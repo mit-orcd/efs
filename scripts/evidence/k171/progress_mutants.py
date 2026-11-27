@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K171 change 1, commit 1: every mutant of src/client/progress.c must fail tests/test_k171_progress.py.
+"""K171 change 1: every mutant of src/client/progress.c must fail tests/test_k171_progress.py.
 
 A mutant is killed by an assertion, a contract abort or a hang; a build error
 counts as survived. Each runs in its own process group under a time limit.
@@ -18,22 +18,20 @@ source = (root / 'src/client/progress.c').read_text()
 test = root / 'tests/test_k171_progress.py'
 LIMIT_S = 60
 
-GRANT = 'if (end > until && !w->step_used_ms) {'
+GRANT = 'if (end >= until && !w->step_used_ms) {'
 COUNTED = 'uint64_t counted = end < w->step_used_ms ? end : w->step_used_ms;'
-HANDOFF = '        raise_to(&t_scope->rec->event_ms, load(&source->event_ms));\n'
-WAKE = ('    pthread_mutex_lock(mu);\n    pthread_cond_broadcast(cv);\n'
-        '    pthread_mutex_unlock(mu);\n')
+HANDOFF = '        stamp(t_scope->rec, load(&source->event_ms));\n'
 
 MUTANTS = {
     # events and expiry
     'a renewal stamps now': (
-        'raise_to(&self->event_ms, event);', 'if (event) raise_to(&self->event_ms, efs_wait_now_ms());'),
+        'stamp(self, event);', 'if (event) stamp(self, efs_wait_now_ms());'),
     'the source is ignored': ('    efs_wait_moved(w, event);\n', ''),
     'the start of the wait is ignored': (
         '(w->seen_ms > w->since_ms ? w->seen_ms : w->since_ms) +', 'w->seen_ms +'),
     'what was seen is ignored': (
         '(w->seen_ms > w->since_ms ? w->seen_ms : w->since_ms) +', 'w->since_ms +'),
-    'an event time can go down': ('while (old < v &&', 'while (old != v &&'),
+    'an event time can go down': ('if (old >= at)\n', 'if (old == at)\n'),
     'the absolute end does not clip': (
         'if (t_scope->absolute_ms && t_scope->absolute_ms < until)', 'if (0)'),
     'the thread deadline does not clip': ('if (deadline && deadline < until)', 'if (0)'),
@@ -42,8 +40,18 @@ MUTANTS = {
     'the predicate ignores the scope': (
         'return t_scope || efs_net_deadline_ms() != 0;', 'return efs_net_deadline_ms() != 0;'),
     # steps
-    'no step extension': ('        until = counted;\n', '        (void)counted;\n'),
-    'a step counts more than once': (GRANT, 'if (end > until) {'),
+    'no step extension': ('        until = counted + EFS_WAIT_B_MS;\n', '        (void)counted;\n'),
+    'a step counts more than once': (GRANT, 'if (end >= until) {'),
+    'a step ending at the expiry is not granted': (GRANT, 'if (end > until && !w->step_used_ms) {'),
+    'a step ending at the expiry does not hold': ('if (counted >= until)', 'if (counted > until)'),
+    'a counted end expires an open step': ('until = counted + EFS_WAIT_B_MS;', 'until = counted;'),
+    'the time past the end follows the clock': (
+        'until = counted + EFS_WAIT_B_MS;', 'until = efs_wait_now_ms() + EFS_WAIT_B_MS;'),
+    'no further end for an overlapping step': (
+        '} else if (w->step_used_ms && !w->step_more', '} else if (0 && !w->step_more'),
+    'any number of further ends': ('!w->step_more &&', ''),
+    'a step begun after the counted end is granted': ('end - bound < w->step_used_ms', '1'),
+    'movement does not renew the further end': ('        w->step_more = 0;\n', ''),
     'a counted step holds after the source left it': (COUNTED, 'uint64_t counted = w->step_used_ms;'),
     'a longer later end is followed': (COUNTED, 'uint64_t counted = w->step_used_ms ? end : 0;'),
     'the latest step begun hides the others': ('        if (s->end_ms > end) {', '        if (!end) {'),
@@ -52,9 +60,9 @@ MUTANTS = {
     'a refusal counts as progress': (
         'void efs_step_end(struct efs_step *s)\n{\n',
         'void efs_step_end(struct efs_step *s)\n{\n'
-        '    if (s->rec)\n        raise_to(&s->rec->event_ms, efs_wait_now_ms() + 1);\n'),
+        '    if (s->rec)\n        stamp(s->rec, efs_wait_now_ms() + 1);\n'),
     'progress is not stamped': (
-        '    if (s->rec)\n        raise_to(&s->rec->event_ms, efs_wait_now_ms());\n', ''),
+        '    if (s->rec)\n        stamp(s->rec, efs_wait_now_ms());\n', ''),
     'movement does not renew the step grant': ('        w->step_used_ms = 0;\n', ''),
     # hand-over, chains, fixed sets
     'a completed wait does not take over the last event': (HANDOFF, '        (void)0;\n'),
@@ -63,7 +71,7 @@ MUTANTS = {
     'a step further down the chain is not passed on': (
         'step_set(&w->behind, self, end, bound);', '(void)0;'),
     'a merge keeps the last holder\'s step': ('if (end > load(&into->step_end_ms)) {', 'if (1) {'),
-    'a merge loses events': ('    raise_to(&into->event_ms, load(&from->event_ms));\n', ''),
+    'a merge loses events': ('    stamp(into, load(&from->event_ms));\n', ''),
     "a job's events stay with the job": (
         '    s->rec = rec;\n    s->joined = 1;', '    s->rec = &s->own;\n    s->joined = 1;'),
     # the lock
@@ -72,7 +80,22 @@ MUTANTS = {
         'int rc = l->held || l->head ? EFS_ERR_BUSY : EFS_OK;', 'int rc = l->held ? EFS_ERR_BUSY : EFS_OK;'),
     'a waiter that gave up stays queued': (
         '    qlock_unqueue(l, &me);\n', '    if (rc == EFS_OK)\n        qlock_unqueue(l, &me);\n'),
-    'unlock wakes nobody': ('        pthread_cond_broadcast(&l->cv.cv);\n', '        (void)0;\n'),
+    'unlock wakes nobody': ('        efs_cv_broadcast(&l->cv);\n', '        (void)0;\n'),
+    # wakes
+    'an event wakes nobody': (
+        '    pthread_mutex_lock(&state_mu);\n    rec_wake(rec);\n', '    pthread_mutex_lock(&state_mu);\n'),
+    'a step change wakes nobody': ('    if (changed)\n        rec_wake(rec);\n', '    (void)changed;\n'),
+    'only an ending step wakes': (
+        'int changed = end != load(&rec->step_end_ms);', 'int changed = end < load(&rec->step_end_ms);'),
+    'a new watch wakes nobody': ("    cv_wake(c); /* a source", "    (void)0; /* a source"),
+    'a wake is not counted': ('    c->gen++;\n', ''),
+    'a copied source is not read again': ('me.woken = w->cv_gen != c->gen;', 'me.woken = 0;'),
+    'a wake before the sleep is slept through': (
+        '        if (!me.woken)\n            rc =', '        rc ='),
+    'its own record is not watched': ('        watch_link(&watch, own, c);\n', '        (void)0;\n'),
+    'the lock does not watch its holder': (
+        '        efs_watch_set(&l->watch, l->holder, &l->cv);\n', '        (void)0;\n'),
+    'the lock keeps its watch': ('    efs_watch_drop(&l->watch);\n', ''),
     'a release time enters the record': (
         '    if (me->event_ms > out->event_ms)\n        out->event_ms = me->event_ms;',
         '    if (me->moved_ms > out->event_ms)\n        out->event_ms = me->moved_ms;'),
@@ -85,6 +108,15 @@ MUTANTS = {
     # contract aborts
     'a foreign condition is accepted': (
         'require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");', ''),
+    'a foreign condition is broadcast': (
+        'require(c->made == CV_MADE, "a broadcast of a condition efs_cv_init did not make");', ''),
+    'a foreign condition is watched': (
+        '    require(c->made == CV_MADE, "a watch with a condition efs_cv_init did not make");\n', ''),
+    'a watch may be set twice': ('require(!w->rec, "a watch set twice");', ''),
+    'a watch not on the record may be dropped': (
+        'require(*at == w, "a watch dropped that its record does not have");', 'if (!*at) return;'),
+    'a record may be left watched': (
+        'require(!s->own.watches, "a record left while it is watched");', ''),
     'a scope may be left holding a lock': (
         'require(t_qlocks <= s->qlocks, "a scope left holding a lock");', ''),
     'a scope may be left out of order': (
@@ -101,14 +133,8 @@ MUTANTS = {
         'require(l->held && pthread_equal(l->owner, pthread_self()),\n'
         '            "a lock released by a thread that does not hold it");', ''),
     # cancel
-    'a cancel is ignored': ('        if (cancelled)\n            return EFS_ERR_BUSY;\n', ''),
-    'a cancel wakes nobody': (WAKE, '    (void)mu;\n'),
-    'a cancel wakes without the mutex': (WAKE, '    (void)mu;\n    pthread_cond_broadcast(cv);\n'),
-    'a woken waiter leaves the canceller behind': (
-        'int waking = own->waking;', 'int waking = 0;'),
-    'a woken waiter keeps the mutex from the canceller': (
-        '            pthread_mutex_unlock(mu);\n            while (own->waking)',
-        '            while (own->waking)'),
+    'a cancel is ignored': ('        busy = 1;\n    if (!busy) {', '        (void)0;\n    if (!busy) {'),
+    'a cancel wakes nobody': ('    if (rec->sleeper)\n        sleeper_wake(rec->sleeper);\n', ''),
     'a job run inline cannot be cancelled': (
         's->borrowed = s->prev ? s->prev->borrowed : 1;', 's->borrowed = 1;'),
     'a job is cancelled with its operation': (

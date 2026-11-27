@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K171 change 1, commit 1: waits that end on lack of progress (src/client/progress.c).
+"""K171 change 1: waits that end on lack of progress (src/client/progress.c).
 
 Two builds of the real source: a stepped clock (EFS_WAIT_HOOKS, B = 30 s, every
 sleep ends at its own limit and scripted events run at their time; other
@@ -54,31 +54,43 @@ static void until_queued(int n)
 STEPPED = COMMON + r'''
 #define B EFS_WAIT_B_MS
 #define T0 1000000ull
-static uint64_t now = T0;
+static _Atomic uint64_t now = T0; /* actors read it while the main thread moves it */
 static pthread_t main_thread;
+static __thread uint64_t *my_slept; /* an actor's count of real sleeps */
+/* Run once, on the main thread, the next time progress.c reads the clock. */
+static void (*on_now)(void);
 /* Scripted events, in time order. They run on the sleeping thread with mu
  * released, as another thread would while it waits. */
 static struct ev { uint64_t at; void (*fn)(void *); void *arg; } script[64];
 static int nev, next_ev, sleeps;
-/* One sleep handled by the case itself, mu in its hands. */
-static int (*special)(pthread_cond_t *, pthread_mutex_t *);
 static void at_time(uint64_t at, void (*fn)(void *), void *arg)
 {
     assert(nev < 64 && (!nev || script[nev - 1].at <= at));
     script[nev++] = (struct ev){ at, fn, arg };
 }
-uint64_t efs_wait_now_ms(void) { return now; }
+uint64_t efs_wait_now_ms(void)
+{
+    if (on_now && pthread_equal(pthread_self(), main_thread)) {
+        void (*fn)(void) = on_now;
+        on_now = NULL;
+        fn();
+    }
+    return now;
+}
+#define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+/* For what another thread does once woken: 5 s, then the case fails. */
+#define UNTIL(cond) do { \
+        for (int i_ = 0; !(cond); i_++) { assert(i_ < 25000); usleep(200); } \
+    } while (0)
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until)
 {
-    /* Another operation queued on the lock really sleeps. */
-    if (!pthread_equal(pthread_self(), main_thread))
+    /* Another operation really sleeps: only a wake ends it. The count is
+     * raised with mu held, so whoever sees it wakes a thread that is asleep. */
+    if (!pthread_equal(pthread_self(), main_thread)) {
+        __atomic_add_fetch(my_slept, 1, __ATOMIC_ACQ_REL);
         return pthread_cond_wait(cv, mu);
-    assert(++sleeps < 1000);
-    if (special) {
-        int (*fn)(pthread_cond_t *, pthread_mutex_t *) = special;
-        special = NULL;
-        return fn(cv, mu);
     }
+    assert(++sleeps < 1000);
     if (next_ev < nev && (!until || script[next_ev].at < until)) {
         struct ev e = script[next_ev++];
         if (e.at > now) now = e.at;
@@ -104,11 +116,18 @@ struct actor {
     struct efs_wait_scope scope, job;
     struct efs_step step[3];
     struct efs_wait w;
+    /* A wait of its own that really sleeps (c_wait). */
+    pthread_mutex_t wm;
+    struct efs_cv cv;
+    struct efs_watch watch;
+    const struct efs_progress *member; /* the fixed set, when merged */
+    uint64_t slept;
 };
 static struct actor A, Bx, C;
 static void *actor_main(void *p)
 {
     struct actor *a = p;
+    my_slept = &a->slept;
     for (;;) {
         pthread_mutex_lock(&a->m);
         while (!a->pending)
@@ -128,6 +147,8 @@ static void start(struct actor *a, void (*fn)(struct actor *))
         a->made = 1;
         assert(!pthread_mutex_init(&a->m, NULL));
         assert(!pthread_cond_init(&a->c, NULL));
+        assert(!pthread_mutex_init(&a->wm, NULL));
+        efs_cv_init(&a->cv);
         assert(!pthread_create(&a->thread, NULL, actor_main, a));
     }
     pthread_mutex_lock(&a->m);
@@ -165,6 +186,26 @@ static void c_cancelled(struct actor *a) { a->arg = (uint64_t)efs_wait_cancelled
 static void c_wbegin(struct actor *a) { efs_wait_begin(&a->w); }
 static void c_look(struct actor *a) { a->arg = efs_wait_until(&a->w, a->ptr); }
 static void c_wend(struct actor *a) { efs_wait_end(&a->w, a->ptr); }
+/* Wait on ptr, or on the set made of member, until it gives up. */
+static void c_wait(struct actor *a)
+{
+    struct efs_wait w;
+    struct efs_progress set;
+    const struct efs_progress *source = a->ptr;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&a->wm);
+    int rc;
+    do {
+        if (a->member) {
+            memset(&set, 0, sizeof(set));
+            efs_progress_merge(&set, a->member);
+            source = &set;
+        }
+    } while ((rc = efs_wait_cond(&w, &a->cv, &a->wm, source, 0)) == EFS_OK);
+    pthread_mutex_unlock(&a->wm);
+    efs_wait_end(&w, source);
+    a->arg = (uint64_t)(rc == EFS_ERR_BUSY);
+}
 
 #define REC(a) (&(a).scope.own)
 static void step(struct actor *a, int i, uint64_t bound)
@@ -178,6 +219,19 @@ static void step_close(struct actor *a, int i, void (*how)(struct actor *))
     a->i = i;
     act(a, how);
 }
+/* Start a's wait and return once it sleeps. */
+static void sleep_on(struct actor *a, void (*fn)(struct actor *))
+{
+    uint64_t before = LOAD(a->slept);
+    start(a, fn);
+    UNTIL(LOAD(a->slept) > before);
+}
+static void stop_waiting(struct actor *a)
+{
+    efs_wait_cancel(&a->scope.own);
+    finish(a);
+    assert(a->arg);
+}
 static void ev_event(void *a) { act(a, c_event); }
 static void ev_unlock(void *a) { act(a, c_unlock); }
 static void ev_unlock_mine(void *l) { efs_qlock_unlock(l); }
@@ -190,7 +244,7 @@ static void release(struct actor *a) { act(a, c_unlock); done(a); }
 
 static void reset(void)
 {
-    assert(!efs_wait_current() && !lock.held && !lock.head && !special);
+    assert(!efs_wait_current() && !lock.held && !lock.head && !on_now);
     now += 10 * B;
     nev = next_ev = sleeps = 0;
     net_deadline = 0;
@@ -469,10 +523,10 @@ static void case_step_extends(void)
     holder(&A);
     struct efs_wait_scope me;
     uint64_t t = now;
-    step(&A, 0, 4 * B);             /* silent, but ends by itself at 4 B */
+    step(&A, 0, 4 * B);             /* silent, bounded at 4 B, never ends */
     ENTER(me);
     assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_ERR_BUSY);
-    assert(now == t + 4 * B);
+    assert(now == t + 5 * B);       /* B past its end, once */
     LEAVE(me);
     step_close(&A, 0, c_end);
     release(&A);
@@ -529,22 +583,43 @@ static void case_step_once(void)
     efs_wait_begin(&w);
     uint64_t t = now;
     step(&A, 0, 2 * B);
-    assert(efs_wait_until(&w, REC(A)) == t + 2 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 3 * B);
     step_close(&A, 0, c_end);
+    assert(efs_wait_until(&w, REC(A)) == t + B);
     now = t + B;
-    step(&A, 0, 4 * B);             /* a second step, no event between */
-    assert(efs_wait_until(&w, REC(A)) == t + 2 * B);
+    step(&A, 0, 4 * B);             /* begun before 2 B: the one further end */
+    assert(efs_wait_until(&w, REC(A)) == t + 6 * B);
+    step_close(&A, 0, c_end);
+    now = t + 3 * (B / 2);
+    step(&A, 0, 8 * B);             /* a third, no event between: no more */
+    assert(efs_wait_until(&w, REC(A)) == t + 6 * B);
     step_close(&A, 0, c_end);
     assert(efs_wait_until(&w, REC(A)) == t + B);
     act(&A, c_event);               /* an event: the next step counts */
     step(&A, 0, 4 * B);
-    assert(efs_wait_until(&w, REC(A)) == t + B + 4 * B);
+    assert(efs_wait_until(&w, REC(A)) == now + 5 * B);
     assert(w.step_bound_ms == 4 * B);
     step_close(&A, 0, c_end);
+    uint64_t event = now;
     now += 100;
+    step(&A, 0, 8 * B);             /* and one further one again */
+    assert(efs_wait_until(&w, REC(A)) == now + 9 * B);
+    step_close(&A, 0, c_end);
+    assert(efs_wait_until(&w, REC(A)) == event + B);
     efs_wait_moved(&w, now);        /* so does movement */
     step(&A, 0, 6 * B);
-    assert(efs_wait_until(&w, REC(A)) == now + 6 * B);
+    assert(efs_wait_until(&w, REC(A)) == now + 7 * B);
+    step_close(&A, 0, c_end);
+    efs_wait_end(&w, REC(A));
+    /* A step begun at or after the counted end gets none. */
+    efs_wait_begin(&w);
+    t = now;
+    step(&A, 0, 2 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 3 * B);
+    step_close(&A, 0, c_end);
+    now = t + 2 * B;
+    step(&A, 0, 4 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 3 * B);
     step_close(&A, 0, c_end);
     efs_wait_end(&w, REC(A));
     LEAVE(me);
@@ -564,7 +639,7 @@ static void case_step_nested(void)
     at_time(t + 5 * (B / 2), ev_end1, &A);
     ENTER(me);
     assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_ERR_BUSY);
-    assert(now == t + 4 * B);
+    assert(now == t + 5 * B);
     assert(REC(A)->step_end_ms == t + 4 * B);
     LEAVE(me);
     step_close(&A, 0, c_end);
@@ -572,8 +647,8 @@ static void case_step_nested(void)
     release(&A);
 }
 
-/* A longer step inside the counted one neither extends the wait nor, while the
- * outer one is open, cuts it. */
+/* A longer step of another job, begun before the counted end, is counted; when
+ * it ends the wait goes back to the step still open. */
 static void case_step_inner_longer(void)
 {
     reset();
@@ -584,21 +659,22 @@ static void case_step_inner_longer(void)
     efs_wait_begin(&w);
     uint64_t t = now;
     step(&A, 0, 2 * B);
-    assert(efs_wait_until(&w, REC(A)) == t + 2 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 3 * B);
     now = t + B / 2;
     step(&A, 1, 5 * B);
     assert(REC(A)->step_bound_ms == 5 * B);
-    assert(efs_wait_until(&w, REC(A)) == t + 2 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 13 * (B / 2));
     step_close(&A, 1, c_end);
     assert(REC(A)->step_bound_ms == 2 * B);
     now = t + 3 * (B / 2);
-    assert(efs_wait_until(&w, REC(A)) == t + 2 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 3 * B);
     efs_wait_end(&w, REC(A));
-    /* First seen inside the longer one, then back in the shorter. */
+    /* First seen inside the longer one, then back in the shorter, which ends
+     * before this wait would anyway. */
     efs_wait_begin(&w);
     t = now;
     step(&A, 1, 5 * B);
-    assert(efs_wait_until(&w, REC(A)) == t + 5 * B);
+    assert(efs_wait_until(&w, REC(A)) == t + 6 * B);
     step_close(&A, 1, c_end);       /* the outer step ends at t + B/2 */
     now = t + B / 4;
     assert(efs_wait_until(&w, REC(A)) == t + B);
@@ -606,6 +682,75 @@ static void case_step_inner_longer(void)
     step_close(&A, 0, c_end);
     LEAVE(me);
     done(&A);
+}
+
+static void ev_progress0(void *a) { step_close(a, 0, c_progress); }
+/* The holder's answer to a step of `bound`, stamped just after its end. */
+static void answered_late(uint64_t bound)
+{
+    reset();
+    holder(&A);
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    step(&A, 0, bound);
+    at_time(t + bound + 5, ev_progress0, &A);
+    ENTER(me);
+    assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_ERR_BUSY);
+    assert(now == t + bound + 5 + B);
+    LEAVE(me);
+    release(&A);
+}
+static void case_answer_after_end(void)
+{
+    answered_late(2 * B);
+    answered_late(B);               /* ending exactly at the waiter's expiry */
+    /* Overran and then ended with nothing: seen closed, given up at once. */
+    reset();
+    holder(&A);
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    step(&A, 0, 2 * B);
+    at_time(t + 5 * (B / 2), ev_end0, &A);
+    ENTER(me);
+    assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_ERR_BUSY);
+    assert(now == t + 5 * (B / 2));
+    LEAVE(me);
+    release(&A);
+}
+
+/* Two jobs of one operation: the first ends with nothing while the second,
+ * begun before the first's end, is inside its bound. */
+static void ev_long(void *a) { step(a, 1, 4 * B); }
+static void ev_third(void *a) { step(a, 2, 8 * B); }
+static void case_overlapping_jobs(void)
+{
+    reset();
+    holder(&A);
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    step(&A, 0, 2 * B);
+    at_time(t + B / 2, ev_long, &A);
+    at_time(t + 3 * (B / 2), ev_end0, &A);
+    at_time(t + 4 * B, ev_end1, &A);
+    ENTER(me);
+    assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_ERR_BUSY);
+    assert(now == t + 4 * B);
+    LEAVE(me);
+    release(&A);
+
+    reset();                        /* a third gets nothing */
+    holder(&A);
+    t = now;
+    step(&A, 0, 2 * B);
+    at_time(t + B / 2, ev_long, &A);
+    at_time(t + 5 * (B / 2), ev_third, &A);
+    ENTER(me);
+    assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_ERR_BUSY);
+    assert(now == t + 11 * (B / 2));
+    LEAVE(me);
+    for (int i = 0; i < 3; i++)
+        step_close(&A, i, c_end);
+    release(&A);
 }
 
 static void case_refusal(void)
@@ -644,10 +789,10 @@ static void case_chain(void)
     act(&Bx, c_wbegin);
     Bx.ptr = REC(A);
     act(&Bx, c_look);
-    assert(Bx.arg == t + 3 * B && REC(Bx)->step_end_ms == t + 3 * B);
+    assert(Bx.arg == t + 4 * B && REC(Bx)->step_end_ms == t + 3 * B);
     struct efs_wait_scope me;
     ENTER(me);
-    assert(give_up(REC(Bx)) == t + 3 * B);
+    assert(give_up(REC(Bx)) == t + 4 * B);
     assert(!me.own.step_end_ms && !me.own.steps); /* wait_end dropped it */
     LEAVE(me);
     act(&Bx, c_wend);
@@ -690,27 +835,225 @@ static void case_handoff(void)
     done(&A);
 }
 
-/* A known gap, pinned: H queues on G's lock after W began to wait for H, G
- * stamps events and keeps the lock. H takes them over only when it next looks,
- * at its own expiry, which is later than W's. */
-static void ev_queue(void *a) { start(a, c_lock); until_queued(1); }
-static void case_chain_queued(void)
+/* G holds the lock, H queues on it after W began to wait for H, and G stamps an
+ * event: H and W would both expire at t + B. Whichever looks first, the event
+ * reaches W. */
+static void ev_queue(void *a) { sleep_on(a, c_lock); }
+/* H has looked and sleeps again: the clock may move without catching it
+ * awake at its own expiry. */
+static void relayed(uint64_t event, uint64_t slept)
+{
+    UNTIL(LOAD(REC(Bx)->event_ms) == event && LOAD(Bx.slept) > slept);
+}
+static void ev_stamp_relayed(void *p)
+{
+    (void)p;
+    uint64_t slept = LOAD(Bx.slept);
+    act(&A, c_event);
+    relayed(now, slept);
+}
+static uint64_t stamped_at;
+static void ev_stamp_held(void *p)
+{
+    (void)p;
+    pthread_mutex_lock(&lock.mu);   /* H wakes and cannot look yet */
+    stamped_at = now;
+    act(&A, c_event);               /* a stamp needs no mutex of a waiter */
+    assert(!LOAD(REC(Bx)->event_ms));
+    efs_cv_broadcast(&gcv);         /* W looks first and sees nothing new */
+}
+static void ev_let_relay(void *p)
+{
+    (void)p;
+    assert(!LOAD(REC(Bx)->event_ms));
+    uint64_t slept = LOAD(Bx.slept);
+    pthread_mutex_unlock(&lock.mu);
+    relayed(stamped_at, slept);
+}
+static void chain_orders(int waiter_first)
 {
     reset();
     holder(&A);                     /* G */
     idle(&Bx);                      /* H */
-    struct efs_wait_scope me;
+    struct efs_wait_scope me;       /* W */
     uint64_t t = now;
+    struct efs_watch of_h = { 0 };
+    efs_watch_set(&of_h, REC(Bx), &gcv);
     at_time(t + 10, ev_queue, &Bx);
-    at_time(t + B / 2, ev_event, &A);
+    if (waiter_first) {
+        at_time(t + B / 2, ev_stamp_held, NULL);
+        at_time(t + B - 1, ev_let_relay, NULL);
+    } else
+        at_time(t + B / 2, ev_stamp_relayed, NULL);
     ENTER(me);
-    assert(give_up(REC(Bx)) == t + B);
-    assert(REC(A)->event_ms == t + B / 2 && !REC(Bx)->event_ms);
+    assert(give_up(REC(Bx)) == t + B / 2 + B);
+    assert(me.own.event_ms == t + B / 2);
     LEAVE(me);
-    act(&A, c_unlock);              /* the release hands it to H */
+    efs_watch_drop(&of_h);
+    act(&A, c_unlock);
     finish(&Bx);
-    assert(REC(Bx)->event_ms == t + B / 2);
     release(&Bx);
+    done(&A);
+}
+static void case_chain_holder_first(void) { chain_orders(0); }
+static void case_chain_waiter_first(void) { chain_orders(1); }
+
+/* The same chain with real sleeps all the way: each link is woken, for an event
+ * and for a step opening and closing. merged: H waits on a fixed set holding G
+ * instead of on G's lock. */
+static void chain_woken(int merged)
+{
+    reset();
+    if (merged) {
+        idle(&A);
+    } else
+        holder(&A);
+    idle(&Bx);
+    idle(&C);
+    if (merged) {
+        Bx.member = REC(A);
+        efs_watch_set(&Bx.watch, REC(A), &Bx.cv);
+        sleep_on(&Bx, c_wait);
+    } else
+        sleep_on(&Bx, c_lock);
+    C.ptr = REC(Bx);
+    efs_watch_set(&C.watch, REC(Bx), &C.cv);
+    sleep_on(&C, c_wait);
+    uint64_t t = now;
+    now = t + B / 2;
+    act(&A, c_event);
+    UNTIL(LOAD(REC(C)->event_ms) == t + B / 2);
+    now = t + B / 2 + 1;
+    step(&A, 0, 4 * B);
+    UNTIL(LOAD(REC(C)->step_end_ms) == t + B / 2 + 1 + 4 * B);
+    step_close(&A, 0, c_end);
+    UNTIL(!LOAD(REC(C)->step_end_ms));
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    if (merged) {
+        stop_waiting(&Bx);
+        efs_watch_drop(&Bx.watch);
+        Bx.member = NULL;
+        done(&Bx);
+        done(&A);
+    } else {
+        act(&A, c_unlock);
+        finish(&Bx);
+        release(&Bx);
+        done(&A);
+    }
+    done(&C);
+}
+static void case_chain_woken(void) { chain_woken(0); }
+static void case_chain_merged(void) { chain_woken(1); }
+
+/* A waiter past its own expiry, kept by a step, is woken by the step's end. */
+static void case_close_wakes(void)
+{
+    reset();
+    idle(&A);
+    idle(&C);
+    uint64_t t = now;
+    step(&A, 0, 2 * B);
+    C.ptr = REC(A);
+    efs_watch_set(&C.watch, REC(A), &C.cv);
+    sleep_on(&C, c_wait);
+    now = t + 2 * B + 1;
+    step_close(&A, 0, c_end);
+    finish(&C);
+    assert(C.arg);
+    efs_watch_drop(&C.watch);
+    done(&C);
+    done(&A);
+}
+
+/* The same on its own record, which nothing watches for it: a job's step. */
+static void case_own_wakes(void)
+{
+    reset();
+    idle(&C);
+    Bx.ptr = REC(C);
+    Bx.arg = 0;
+    act(&Bx, c_join);
+    uint64_t t = now;
+    step(&Bx, 0, 2 * B);
+    C.ptr = REC(C);
+    sleep_on(&C, c_wait);
+    now = t + 2 * B + 1;
+    step_close(&Bx, 0, c_end);
+    finish(&C);
+    assert(C.arg && !C.scope.own.watches);
+    act(&Bx, c_unjoin);
+    done(&C);
+}
+
+/* A source named while the waiter sleeps is looked at. */
+static void case_watch_wakes(void)
+{
+    reset();
+    idle(&A);
+    idle(&C);
+    C.ptr = NULL;
+    sleep_on(&C, c_wait);
+    uint64_t before = LOAD(C.slept);
+    efs_watch_set(&C.watch, REC(A), &C.cv);
+    UNTIL(LOAD(C.slept) > before);
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    efs_watch_drop(&C.watch);       /* not set: nothing */
+    done(&C);
+    done(&A);
+}
+
+/* A record handed over to a slot wakes the slot's watchers. */
+static void case_slot_wakes(void)
+{
+    static struct efs_progress slot;
+    reset();
+    idle(&A);
+    idle(&C);
+    C.ptr = &slot;
+    efs_watch_set(&C.watch, &slot, &C.cv);
+    sleep_on(&C, c_wait);
+    now = now + 100;
+    act(&A, c_event);
+    efs_progress_merge(&slot, REC(A));
+    UNTIL(LOAD(REC(C)->event_ms) == now);
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    done(&C);
+    done(&A);
+}
+
+/* An event that lands after the look and before the sleep, or after the caller
+ * copied its source: the call returns without sleeping. */
+static void stamp_a(void) { act(&A, c_event); }
+static void case_missed_wake(void)
+{
+    reset();
+    idle(&A);
+    struct efs_wait_scope me;
+    ENTER(me);
+    struct efs_watch of_a = { 0 };
+    efs_watch_set(&of_a, REC(A), &gcv);
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&gmu);
+    assert(efs_wait_cond(&w, &gcv, &gmu, REC(A), 0) == EFS_OK && !sleeps);
+    on_now = stamp_a;               /* read at the expiry check: after the look */
+    assert(efs_wait_cond(&w, &gcv, &gmu, REC(A), 0) == EFS_OK && !sleeps);
+    assert(efs_wait_cond(&w, &gcv, &gmu, REC(A), now + 1) == EFS_OK && sleeps == 1);
+    struct efs_progress set;
+    memset(&set, 0, sizeof(set));
+    efs_progress_merge(&set, REC(A));
+    now += 10;
+    act(&A, c_event);               /* after the copy */
+    assert(efs_wait_cond(&w, &gcv, &gmu, &set, 0) == EFS_OK && sleeps == 1);
+    assert(efs_wait_cond(&w, &gcv, &gmu, &set, now + 1) == EFS_OK && sleeps == 2);
+    pthread_mutex_unlock(&gmu);
+    efs_wait_end(&w, REC(A));
+    efs_watch_drop(&of_a);
+    LEAVE(me);
     done(&A);
 }
 
@@ -736,7 +1079,7 @@ static void case_merge(void)
     struct efs_progress m;
     merged(&m);
     assert(m.step_end_ms == t + 3 * B && m.step_bound_ms == 3 * B);
-    assert(efs_wait_until(&w, &m) == t + 3 * B);
+    assert(efs_wait_until(&w, &m) == t + 4 * B);
     step_close(&A, 0, c_end);
     step_close(&Bx, 0, c_end);
     now = t + B / 2;
@@ -787,6 +1130,7 @@ static void case_joined_job(void)
     step_close(&Bx, 0, c_end);      /* ended in the order they began */
     assert(REC(A)->step_end_ms == t + 4 * B);
     step(&Bx, 0, B);
+    assert(REC(A)->step_end_ms == t + 4 * B); /* the shorter, later one */
     step_close(&C, 0, c_end);
     assert(REC(A)->step_end_ms == t + B);
     now = t + 10;
@@ -917,60 +1261,34 @@ static void case_cancel(void)
     LEAVE(me);
 }
 
-/* A cancel that comes after the waiter read the flag and before it sleeps. */
+/* A cancel between the look and the sleep. */
 static struct efs_wait_scope *racing;
-static int sleep_after_cancel(pthread_cond_t *cv, pthread_mutex_t *mu)
-{
-    C.ptr = &racing->own;
-    start(&C, c_cancel);
-    while (!__atomic_load_n(&racing->own.cancelled, __ATOMIC_ACQUIRE))
-        usleep(100);
-    usleep(20000);                  /* a wake sent too early is lost here */
-    return pthread_cond_wait(cv, mu);
-}
+static void cancel_racing(void) { efs_wait_cancel(&racing->own); }
 static void case_cancel_before_sleep(void)
 {
     reset();
     struct efs_wait_scope me;
     ENTER(me);
     racing = &me;
-    special = sleep_after_cancel;
-    uint64_t t = now;
-    assert(give_up(NULL) == t);
-    finish(&C);
-    assert(efs_wait_cancelled() && !me.own.waking);
-    LEAVE(me);
-}
-
-/* The sleep ends by itself while the canceller still wants the mutex. */
-static int wake_while_cancelling(pthread_cond_t *cv, pthread_mutex_t *mu)
-{
-    (void)cv;
-    (void)mu;
-    C.ptr = &racing->own;
-    start(&C, c_cancel);
-    while (!__atomic_load_n(&racing->own.cancelled, __ATOMIC_ACQUIRE))
-        usleep(100);
-    usleep(20000);                  /* it is now blocked on mu */
-    return ETIMEDOUT;
-}
-static void case_cancel_while_waking(void)
-{
-    reset();
-    struct efs_wait_scope me;
-    ENTER(me);
-    racing = &me;
-    special = wake_while_cancelling;
     struct efs_wait w;
     efs_wait_begin(&w);
     pthread_mutex_lock(&gmu);
     assert(efs_wait_cond(&w, &gcv, &gmu, NULL, 0) == EFS_OK);
-    assert(!me.own.waking);         /* the canceller is done with gmu and gcv */
-    assert(efs_wait_cond(&w, &gcv, &gmu, NULL, 0) == EFS_ERR_BUSY);
+    on_now = cancel_racing;
+    assert(efs_wait_cond(&w, &gcv, &gmu, NULL, 0) == EFS_ERR_BUSY && !sleeps);
     pthread_mutex_unlock(&gmu);
     efs_wait_end(&w, NULL);
-    finish(&C);
     LEAVE(me);
+}
+
+static void case_cancel_sleeping(void)
+{
+    reset();
+    idle(&C);
+    C.ptr = NULL;
+    sleep_on(&C, c_wait);
+    stop_waiting(&C);
+    done(&C);
 }
 
 static void case_cancel_lock(void)
@@ -1043,6 +1361,8 @@ static void die(const char *name)
     struct efs_wait_scope me, inner;
     struct efs_step s;
     struct efs_wait w;
+    static struct efs_cv foreign; /* never initialised */
+    static struct efs_watch seen;
 #define IS(n) !strcmp(name, n)
     if (IS("foreign_unlock")) {
         holder(&A);
@@ -1074,10 +1394,23 @@ static void die(const char *name)
         static struct efs_progress other;
         efs_wait_scope_join(&inner, &other, 0);
     } else if (IS("foreign_cv")) {
-        static struct efs_cv foreign = { .cv = PTHREAD_COND_INITIALIZER };
         efs_wait_begin(&w);
         pthread_mutex_lock(&gmu);
         efs_wait_cond(&w, &foreign, &gmu, NULL, 0);
+    } else if (IS("foreign_broadcast")) {
+        efs_cv_broadcast(&foreign);
+    } else if (IS("foreign_watch")) {
+        efs_watch_set(&seen, &me.own, &foreign);
+    } else if (IS("watch_twice")) {
+        efs_watch_set(&seen, &me.own, &gcv);
+        efs_watch_set(&seen, &me.own, &gcv);
+    } else if (IS("drop_copy")) {
+        efs_watch_set(&seen, &me.own, &gcv);
+        struct efs_watch copy = seen;
+        efs_watch_drop(&copy);
+    } else if (IS("leave_watched")) {
+        efs_watch_set(&seen, &me.own, &gcv);
+        LEAVE(me);
     } else
         assert(!"no such case");
 }
@@ -1086,7 +1419,7 @@ int main(int argc, char **argv)
 {
     main_thread = pthread_self();
     assert(efs_qlock_init(&lock) == EFS_OK);
-    assert(efs_cv_init(&gcv) == EFS_OK);
+    efs_cv_init(&gcv);
     if (argc > 2 && !strcmp(argv[1], "die")) {
         die(argv[2]);
         return 0;
@@ -1097,10 +1430,13 @@ int main(int argc, char **argv)
         K(events_stop), K(unrelated_events), K(own_record), K(absolute),
         K(thread_deadline_clips_scope), K(inherited_time), K(older_event),
         K(cycle), K(step_extends), K(step_ended_silently), K(step_once),
-        K(step_nested), K(step_inner_longer), K(refusal), K(chain), K(chain_queued),
+        K(step_nested), K(step_inner_longer), K(answer_after_end),
+        K(overlapping_jobs), K(refusal), K(chain), K(chain_holder_first),
+        K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes),
+        K(own_wakes), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
         K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
-        K(cancel_while_waking), K(cancel_lock), K(reported_once),
+        K(cancel_sleeping), K(cancel_lock), K(reported_once),
         K(short_wait_silent), K(timeout_log),
     };
     int ran = 0;
@@ -1151,7 +1487,7 @@ static void sleeps_not_spins(uint64_t length)
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     static struct efs_cv cv;
     if (!cv.made)
-        assert(efs_cv_init(&cv) == EFS_OK);
+        efs_cv_init(&cv);
     uint64_t start = efs_wait_now_ms(), cpu = cpu_ms();
     net_deadline = start + length;
     struct efs_wait w;
@@ -1244,6 +1580,64 @@ static void *observer(void *arg)
     return NULL;
 }
 
+/* Two operations wait for each other, each with a job that stamps its record
+ * while holding one of the two waiters' mutexes. A wake that needed such a
+ * mutex would deadlock: here a hang is the failure. */
+static struct efs_cv xcv[2];
+static pthread_mutex_t xmu[2] = { PTHREAD_MUTEX_INITIALIZER,
+                                  PTHREAD_MUTEX_INITIALIZER };
+static struct efs_progress *xrec[2];
+static int xready, xdone, xstamped[2];
+static void *x_job(void *arg)
+{
+    int i = (int)(intptr_t)arg;
+    struct efs_wait_scope s;
+    efs_wait_scope_join(&s, xrec[i], 0);
+    for (int n = 0; n < 3000; n++) {
+        struct efs_step st;
+        pthread_mutex_lock(&xmu[(n ^ i) & 1]);
+        efs_step_begin(&st, 5 + n % 7);
+        efs_wait_event();
+        if (n % 2) efs_step_progress(&st); else efs_step_end(&st);
+        pthread_mutex_unlock(&xmu[(n ^ i) & 1]);
+        if (!(n % 100)) usleep(1000);
+    }
+    LEAVE(s);
+    __atomic_store_n(&xstamped[i], 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+static void *x_op(void *arg)
+{
+    int i = (int)(intptr_t)arg;
+    struct efs_wait_scope s;
+    ENTER(s);
+    xrec[i] = &s.own;
+    struct efs_watch watch = { 0 };
+    efs_watch_set(&watch, &s.own, &xcv[!i]);
+    __atomic_add_fetch(&xready, 1, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&xready, __ATOMIC_ACQUIRE) < 2)
+        usleep(50);
+    pthread_t j;
+    assert(!pthread_create(&j, NULL, x_job, arg));
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&xmu[i]);
+    while (!__atomic_load_n(&xstamped[i], __ATOMIC_ACQUIRE)) {
+        int rc = efs_wait_cond(&w, &xcv[i], &xmu[i], xrec[!i],
+                               efs_wait_now_ms() + 1);
+        assert(rc == EFS_OK || rc == EFS_ERR_BUSY);
+    }
+    pthread_mutex_unlock(&xmu[i]);
+    efs_wait_end(&w, xrec[!i]);
+    assert(!pthread_join(j, NULL));
+    __atomic_add_fetch(&xdone, 1, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&xdone, __ATOMIC_ACQUIRE) < 2)
+        usleep(50);             /* the other still reads this record */
+    efs_watch_drop(&watch);
+    LEAVE(s);
+    return NULL;
+}
+
 int main(void)
 {
     assert(efs_qlock_init(&lock) == EFS_OK);
@@ -1262,7 +1656,7 @@ int main(void)
     }
     pthread_mutex_lock(&lock.mu);  /* all nine queued: end the quitter's wait */
     __atomic_store_n(&quit_at, efs_wait_now_ms(), __ATOMIC_RELEASE);
-    pthread_cond_broadcast(&lock.cv.cv);
+    efs_cv_broadcast(&lock.cv);
     pthread_mutex_unlock(&lock.mu);
     assert(!pthread_join(q, NULL));
     assert(qrc == EFS_ERR_BUSY);
@@ -1335,7 +1729,13 @@ int main(void)
     assert(!pthread_join(reader, NULL));
     assert(!op.own.steps && !op.own.step_end_ms && op.own.event_ms);
     LEAVE(op);
-    puts("threads: FIFO, quitter, sleep clock, cancel, exclusion, jobs");
+    for (int i = 0; i < 2; i++)
+        efs_cv_init(&xcv[i]);
+    for (int i = 0; i < 2; i++)
+        assert(!pthread_create(&t[i], NULL, x_op, (void *)(intptr_t)i));
+    for (int i = 0; i < 2; i++)
+        assert(!pthread_join(t[i], NULL));
+    puts("threads: FIFO, quitter, sleep clock, cancel, exclusion, jobs, cycle");
     return 0;
 }
 '''
@@ -1349,6 +1749,11 @@ DIE = {
     'foreign_join': "a job joined on a thread that is in another operation's scope",
     'foreign_cv': 'a wait on a condition efs_cv_init did not make',
     'foreign_unlock': 'a lock released by a thread that does not hold it',
+    'foreign_broadcast': 'a broadcast of a condition efs_cv_init did not make',
+    'foreign_watch': 'a watch with a condition efs_cv_init did not make',
+    'watch_twice': 'a watch set twice',
+    'drop_copy': 'a watch dropped that its record does not have',
+    'leave_watched': 'a record left while it is watched',
 }
 
 
@@ -1389,15 +1794,15 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 34\n' in r.stdout, r.stdout
+        assert 'RAN 44\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once
         assert between(r.stderr, 'short') == []
         assert [x for x in between(r.stderr, 'cancel') if 'timeout' in x] == []
         gave_up = between(r.stderr, 'timeout')
-        assert gave_up[-1] == ('append-wait-timeout ino=9 waited_ms=60000 holder_ino=7 '
-                               'holder_op=closer held_ms=60000 progress_ms_ago=60000 '
+        assert gave_up[-1] == ('append-wait-timeout ino=9 waited_ms=90000 holder_ino=7 '
+                               'holder_op=closer held_ms=90000 progress_ms_ago=90000 '
                                'step_bound_ms=60000'), gave_up
         # Aborts on purpose: not under memcheck, which would report the exit.
         for name, message in DIE.items():

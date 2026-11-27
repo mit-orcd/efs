@@ -14,23 +14,31 @@
  * EFS_WAIT_B_MS after the later of its start and the last event of what it
  * waits for. A waiter takes over the source's event TIME, never "now", so an
  * event passes up a chain of waiters unchanged and waiters in a cycle cannot
- * renew each other. A source inside a step that has its own bound keeps the
- * waiter until that bound, once per event.
+ * renew each other.
+ *
+ * Steps. A source inside a step that has its own bound, ending at or after the
+ * waiter's expiry, keeps the waiter until the step is seen ended without
+ * progress; at the latest B after the step's end (a step that overran). One
+ * step end counts per event, and one more for a longer step that began before
+ * the counted end: jobs of one record overlap, and a retry begun in that time
+ * cannot be told from them.
  *
  * Progress and refusal. efs_wait_event and efs_step_progress are for results
  * that advance the operation. A refusal (BUSY, STALE, NOT_FOUND, a quota), an
  * error or a timeout is none: leave its step with efs_step_end and stamp
  * nothing, or a retry loop renews itself and its waiters for ever.
  *
- * When a waiter learns of an event. An event wakes nobody (a lock release
- * does). A waiter reads its source when woken and at its expiry, so at most B
- * after the last event it saw, or at the end of the step it counts. It loses
- * nothing: the expiry is recomputed from the event's own time. A CHAIN can
- * lose one: if X waits for Y and Z inherits from X, an event of Y reaches Z only
- * once X has looked, and Z gives up if it expires first. So Y's progress must
- * broadcast the condition X sleeps on, and nothing may inherit from an operation
- * while it is queued on a qlock: a known gap, not enforced here (the test's
- * chain_queued case).
+ * When a waiter learns of progress. A record wakes the conditions watched on it
+ * when its last event rises and when the end of its latest open step changes.
+ * So whatever names a record for others to wait on holds an efs_watch of it
+ * with the condition those waiters sleep on, from before they can read it until
+ * before it can go; each member of a fixed set is watched that way. A woken
+ * waiter looks, takes over what it sees and so wakes the watchers of its own
+ * record: progress passes up a chain. Only a rise or a change wakes and a look
+ * copies times, never "now", so a cycle cannot renew itself. A wake takes only
+ * progress.c's own lock: events and steps may be made with any mutex held, the
+ * waiter's included. A wait behind a record nothing watches sees it only when
+ * its own sleep ends.
  *
  * The clock is monotonic. If it jumps past an expiry (a paused VM), every wait
  * behind a source that has stamped nothing since ends at its next look: a
@@ -44,7 +52,7 @@
  * with a "progress-contract" line if a scope is left out of order or on
  * another thread, or with a qlock taken inside it still held, and if the
  * outermost one is left while another thread has joined the record, a step or
- * wait on it is open, or a canceller is inside it.
+ * wait on it is open, or it is watched.
  *
  * Owner: progress.c alone writes struct efs_progress; the event and step times
  * are atomic, so a waiter may read another operation's record while that
@@ -61,15 +69,18 @@ struct efs_step {
     uint64_t end_ms, bound_ms;
 };
 
+struct efs_sleeper;
+struct efs_watch;
+
 /* Zero one to use it as a merge target or a hand-over slot. */
 struct efs_progress {
     uint64_t event_ms; /* monotonic ms of the last event; 0 none */
     uint64_t step_end_ms, step_bound_ms; /* the latest-ending open step */
     struct efs_step *steps;
+    struct efs_watch *watches;
+    struct efs_sleeper *sleeper; /* the owner's current one, for a canceller */
     unsigned joined; /* scopes other jobs have on this record */
-    int cancelled, waking;
-    pthread_cond_t *wake_cv; /* the owner's current sleep, for a canceller */
-    pthread_mutex_t *wake_mu;
+    int cancelled;
 };
 
 struct efs_wait_scope {
@@ -110,16 +121,19 @@ void efs_step_end(struct efs_step *s);      /* it is not: see above */
 
 /* A source for a wait on a fixed set (the PUT windows open at entry, queued
  * jobs): zero one struct efs_progress, merge each holder's record into it
- * under the mutex that keeps them alive, and wait on it. The same call hands a
- * record over to an object when its holder leaves, outside any step. */
+ * under the mutex that keeps them alive, and wait on it. Each holder is watched
+ * with the condition waited on. The same call hands a record over to an object
+ * when its holder leaves, outside any step. */
 void efs_progress_merge(struct efs_progress *into,
                         const struct efs_progress *from);
 
 struct efs_wait {
     uint64_t since_ms;
     uint64_t seen_ms;       /* newest source event or movement */
-    uint64_t step_used_ms;  /* the one step end counted since that */
+    uint64_t step_used_ms;  /* the step end counted since that */
+    int step_more;          /* the one further end has been counted */
     uint64_t step_bound_ms; /* its length, for the give-up log; 0 none */
+    uint64_t cv_gen;        /* of the condition when this wait last returned */
     struct efs_step behind; /* the source's step, passed on to our waiters */
 };
 
@@ -134,19 +148,34 @@ void efs_wait_moved(struct efs_wait *w, uint64_t at_ms);
  * operation's own record = a retry loop or a sleep of its own. */
 uint64_t efs_wait_until(struct efs_wait *w, const struct efs_progress *source);
 
-/* A condition these waits can sleep on: it runs on their clock. Signal .cv as
- * any condition. A wait aborts on one that efs_cv_init did not make. */
+/* A condition these waits sleep on, woken with efs_cv_broadcast from any
+ * thread, with or without a mutex held. A wait aborts on one that efs_cv_init
+ * did not make. Nothing to destroy: it outlives its sleepers and watches. */
 struct efs_cv {
-    pthread_cond_t cv;
+    struct efs_sleeper *sleepers;
+    uint64_t gen; /* wakes so far */
     unsigned made;
 };
-int efs_cv_init(struct efs_cv *c);
+void efs_cv_init(struct efs_cv *c);
+void efs_cv_broadcast(struct efs_cv *c);
+
+/* While set, rec's progress wakes c. Zero one before its first set; the owner
+ * serialises set and drop, and drops it before rec can go. */
+struct efs_watch {
+    struct efs_watch *next;
+    struct efs_progress *rec; /* NULL: not set */
+    struct efs_cv *cv;
+};
+void efs_watch_set(struct efs_watch *w, struct efs_progress *rec,
+                   struct efs_cv *c);
+void efs_watch_drop(struct efs_watch *w); /* no-op if not set */
 
 /* One sleep of a "while (condition not met)" loop, with mu held: EFS_ERR_BUSY
  * when expired or cancelled, EFS_OK after a wake or at the expiry (re-check the
  * condition, then call again), EFS_ERR_IO if the wait fails. wake_ms (0 none)
  * bounds this one sleep earlier. The condition is always checked before the
- * expiry. A cancel may release mu for a moment, as the sleep itself does. */
+ * expiry. One struct efs_wait sleeps on one condition. A call may return at once
+ * (its first does), as after any wake. */
 int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
                   const struct efs_progress *source, uint64_t wake_ms);
 /* Every wait that was begun and looked at is ended, whatever the outcome.
@@ -157,15 +186,18 @@ void efs_wait_end(struct efs_wait *w, const struct efs_progress *source);
 
 /* Any thread: the operation that owns rec is to stop waiting. Its current and
  * later efs_wait_cond calls return EFS_ERR_BUSY; jobs that joined the record
- * go on. The caller keeps rec alive across the call and holds no mutex that a
- * waiter sleeps with. efs_wait_cancelled tells the owner why it woke. */
+ * go on. The caller keeps rec alive across the call.
+ * efs_wait_cancelled tells the owner why it woke. */
 void efs_wait_cancel(struct efs_progress *rec);
 int efs_wait_cancelled(void);
 
-/* The clock and the one blocking call; a test builds with EFS_WAIT_HOOKS and
- * supplies both. until_ms 0 = no limit. Returns 0, ETIMEDOUT or an error. */
+/* The clock. A test builds with EFS_WAIT_HOOKS and supplies it and the one
+ * blocking call, a sleep on a condition progress.c made on that clock;
+ * until_ms 0 = no limit. Returns 0, ETIMEDOUT or an error. */
 uint64_t efs_wait_now_ms(void);
+#ifdef EFS_WAIT_HOOKS
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);
+#endif
 
 /* The append lock: FIFO, and its waiters follow the holder's progress. A
  * release renews the waits queued at that moment and hands them the releaser's
@@ -177,7 +209,8 @@ struct efs_qlock {
     struct efs_qlock_waiter *head, *tail;
     int held;
     pthread_t owner;
-    const struct efs_progress *holder; /* NULL: the holder has no scope */
+    struct efs_progress *holder; /* NULL: the holder has no scope */
+    struct efs_watch watch;      /* of the holder, waking cv */
     uint64_t holder_ino, held_since_ms;
     const char *holder_op;
 };
