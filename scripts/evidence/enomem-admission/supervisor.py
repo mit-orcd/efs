@@ -3,7 +3,7 @@
 
 No activation/systemd-run/SSH command is executed here. --owned-unit refuses
 unless a fresh exact grant and the existing Linux owner unit both validate.
-Current global-inventory qualification remains fail-closed and NOTRUN.
+Global inventory is fail-closed; historical qualification does not admit this run.
 """
 import argparse,json,os,signal,sys
 from pathlib import Path

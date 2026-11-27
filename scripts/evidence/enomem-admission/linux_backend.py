@@ -1,7 +1,7 @@
 """Linux-only pinned cgroup adapter and conservative all-process inventory.
 No CLI, allocation, remote execution, service discovery or recursive deletion.
 An admitted supervisor must create its own delegated cgroup before constructing
-this adapter. Actual Linux qualification and complete launcher assembly NOTRUN.
+this adapter. Source-bound Linux qualification is recorded under results/soak; a new run still requires admission.
 """
 import ctypes,os,re,signal,stat,struct,sys,time
 from pathlib import Path
