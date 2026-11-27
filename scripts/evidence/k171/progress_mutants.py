@@ -72,7 +72,7 @@ MUTANTS = {
         'int rc = l->held || l->head ? EFS_ERR_BUSY : EFS_OK;', 'int rc = l->held ? EFS_ERR_BUSY : EFS_OK;'),
     'a waiter that gave up stays queued': (
         '    qlock_unqueue(l, &me);\n', '    if (rc == EFS_OK)\n        qlock_unqueue(l, &me);\n'),
-    'unlock wakes nobody': ('        pthread_cond_broadcast(&l->cv.cv);\n', '        ;\n'),
+    'unlock wakes nobody': ('        pthread_cond_broadcast(&l->cv.cv);\n', '        (void)0;\n'),
     'a release time enters the record': (
         '    if (me->event_ms > out->event_ms)\n        out->event_ms = me->event_ms;',
         '    if (me->moved_ms > out->event_ms)\n        out->event_ms = me->moved_ms;'),
