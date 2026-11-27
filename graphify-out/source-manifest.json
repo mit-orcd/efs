@@ -516,6 +516,10 @@
     "scripts/evidence/pk/figures.py": 3,
     "scripts/evidence/pk/in_range.py": 1,
     "scripts/evidence/pk/instrument.py": 2,
+    "scripts/evidence/pk/k152_instrument.py": 2,
+    "scripts/evidence/pk/k152_mutants.sh": 1,
+    "scripts/evidence/pk/k152_runs.sh": 1,
+    "scripts/evidence/pk/k152_timeline.py": 4,
     "scripts/evidence/pk/run.py": 17,
     "scripts/evidence/pk/tally.py": 2,
     "scripts/evidence/precandidate/run_one.sh": 1,
@@ -1627,7 +1631,7 @@
     "tests/test_k150_lock_proof.py": 1,
     "tests/test_k150_reader_guard.py": 1,
     "tests/test_k150_sweep_refusal.py": 1,
-    "tests/test_k152_double_stale.py": 3,
+    "tests/test_k152_double_stale.py": 6,
     "tests/test_k154_foreign_retry.py": 6,
     "tests/test_k154_prepared_retry.py": 3,
     "tests/test_k157_stop_lock.py": 7,
@@ -2751,6 +2755,10 @@
     "scripts/evidence/pk/figures.py": "481da487b2e047584fce07fac941a4ec96427f5ec3e44aae2eae01d44e55a7e5",
     "scripts/evidence/pk/in_range.py": "e4030d79538541f04ea2e2846454fb349f84eb61100213e1295e87ac5f951118",
     "scripts/evidence/pk/instrument.py": "eeaaf000f5e89c3fd343da6a724839915d106f8fed1595813dbb40a7a7da9bc4",
+    "scripts/evidence/pk/k152_instrument.py": "d66b0d4be80125ed3ec81ed3bef410603a5ec34badae988bab8d935b1b7b3a2d",
+    "scripts/evidence/pk/k152_mutants.sh": "bcab7766758a51e3e999c3e43b00e4e816af48acf6f13a98ddc4a69e3d1a8a5d",
+    "scripts/evidence/pk/k152_runs.sh": "681331e8be3fd39de92daa8f167be41a0241bfdf855e1d8084c8cd2f271f6f39",
+    "scripts/evidence/pk/k152_timeline.py": "76f363bc37588f212e411f31df53186100ae5d1d0b73dd60b9b76683b51e9caa",
     "scripts/evidence/pk/run.py": "3fd142d1ad8b70e55da382f73f1548726df368e472a35171be4e7b0902e24360",
     "scripts/evidence/pk/tally.py": "8c5275e9910829d0ef4d9c2695638774dab7cb7a3ee81d5de325220a0120d0d8",
     "scripts/evidence/precandidate/run_one.sh": "77a57dd875a17ee3f975e588a4ef02b0fa80422f8f5ea1b15fc4151290fc6fa5",
@@ -3877,7 +3885,7 @@
     "tests/test_k150_lock_proof.py": "f9066f7d47fabe70a46f5e8567c35b78079ddb5ddce6fa39d292c814d6bfdc57",
     "tests/test_k150_reader_guard.py": "a61662da192e73e3c0a3775047e539a87a6dabb6922b30281c7fb851f7d753f3",
     "tests/test_k150_sweep_refusal.py": "585a018b5ad508e6cc8b0151c281352e78f83b040bfd064fd7a724b4b5b6ea46",
-    "tests/test_k152_double_stale.py": "c3ca098a10f850f5503023a9fedf89e6f21f785f175841f1394b5b026e5f67fc",
+    "tests/test_k152_double_stale.py": "e0b8eb583c0fc29a4415a440c18635ea7b9587dacb18314ff05c845851a9937e",
     "tests/test_k154_foreign_retry.py": "0fdb7cbd692c927a15523cf64e02019c3132c743f81433cad38166eae9e7a159",
     "tests/test_k154_prepared_retry.py": "90bb3b3a71e27d3d5a375732671c7eadbd0f8103716b972855e324f1c5c84009",
     "tests/test_k157_stop_lock.py": "cbbfcba33fd93fb1568839cd6197052aca9bc19eeebdb22190400fb5784671e9",
@@ -4437,10 +4445,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3342
+    "calls": 3344
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "31cc06b36ddc3d79d70ca88e2707d26a99024980"
+  "source_commit": "a7351320fb81e68cf39fb4a5a769c9f6a3dbfcfb"
 }

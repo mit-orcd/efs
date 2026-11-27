@@ -1651,6 +1651,8 @@ living documents stay here, including the dated
 
 ### Current
 
+[K152 test: a staged row after the EIO](../status/2026-11/k152-stage-after-eio-20261127.md): test race (the test's own child processes sent the third REPORT), not a product defect; fixed test PASS 30 of 30 on intel1 on `claude/pk-k152-stage`; full gate NOTRUN, not merged.
+
 [R3 renamed-file stale attributes](../status/2026-11/r3-renamed-file-stale-attrs-20261127.md): reproduced on devel (FAIL) and fixed on `claude/r3-stale-attrs` `acc5047f0` (same table fresh on nuc and node9900, PASS): data-affecting: a renamed file kept the renaming mount's old size and mtime, and its 1-byte write put the old length back on disk with zeros past another mount's truncate (byte check on a fresh mount, no client setting: before FAIL, after PASS 6 of 6); reviewed (merge with nits, applied; new two-mount test in test-long), not merged, no gate run; row K174 (blocks alpha yes).
 [Candidate dry run, Nov 26](../status/2026-11/candidate-dry-run-20261126.md): FAIL on devel `6ede10a1e`: 29 K rows FAIL, 101 PASS, 7 NOTRUN (TCP and RDMA hosts, soaks and stalled-follower runs left out). Most failures are two batch groups (a ceiling, one failed repetition); no row moves state. K017 rerun (Nov 27): harness PASS; reclaim no finding under a rule changed after the run (at most 0.60 GB garbage per member, ratio to the tree not rising); K017 cell PASS under a criterion changed after the run (no unconverged publication line; n1 67 `pub-stale`). One 150 s xorinox run (devel `19bdc27db`, other host and build) FAILed on 2 bad reads in client B's final pass; a race in the check or a product read error, not shown. `DC` and a second batch attempt owed.
 
