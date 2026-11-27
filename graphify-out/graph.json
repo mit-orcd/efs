@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "89299d49acd46aeb7c0d3770dfc4105cfa92325e"
+      "source_commit": "1fe90af518309e045d44e073e312e7fb21e5c297"
     }
   },
   "links": [
@@ -378114,7 +378114,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k171_progress_linux",
       "source_file": "scripts/evidence/k171/progress_linux.sh",
-      "source_location": "L15",
+      "source_location": "L19",
       "target": "scripts_evidence_k171_progress_linux_step",
       "weight": 1.0
     },
@@ -378125,7 +378125,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k171_progress_linux",
       "source_file": "scripts/evidence/k171/progress_linux.sh",
-      "source_location": "L10",
+      "source_location": "L14",
       "target": "scripts_evidence_k171_progress_linux_tmpdir",
       "weight": 1.0
     },
@@ -378137,7 +378137,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k171_progress_linux_sh__entry",
       "source_file": "scripts/evidence/k171/progress_linux.sh",
-      "source_location": "L26",
+      "source_location": "L30",
       "target": "scripts_evidence_k171_progress_linux_step",
       "weight": 1.0
     },
@@ -1228992,7 +1228992,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k171/progress_linux.sh",
-      "source_location": "L15"
+      "source_location": "L19"
     },
     {
       "_origin": "ast",
@@ -1229007,7 +1229007,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k171/progress_linux.sh",
-      "source_location": "L10"
+      "source_location": "L14"
     },
     {
       "_origin": "ast",

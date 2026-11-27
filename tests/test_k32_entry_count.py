@@ -307,7 +307,7 @@ int main(int argc, char **argv)
 '''
 o = (root / 'src/client/put_ticket_owner.c').read_text()
 o_before = o
-for old, new in [('if (rc == EFS_OK && admit_batched(out))', 'if (0 && admit_batched(out))'),
+for old, new in [('int batched = admit_batched(out);', 'int batched = 0 && admit_batched(out);'),
                  ('total + g_pass[order[b]].n <= EFS_PUT_TICKET_BATCH_MAX; b++)', '0; b++)')]:
     assert o_before.count(old) == 1, old
     o_before = o_before.replace(old, new)

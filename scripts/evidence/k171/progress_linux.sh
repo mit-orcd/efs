@@ -1,11 +1,15 @@
 #!/bin/bash
 # K171 change 1: Linux unit run of src/client/progress.c and the two job queues
 # that wait with it. Run from the source root; each part is under 300 s.
-# usage: progress_linux.sh <log directory> <commit> core|loops|tree
+# usage: progress_linux.sh <log directory> <commit> core|loops|tree|rows|k153
 #   core   build, test_wb_interface, the progress and queue tests plain and under
 #          TSan, ASan/UBSan and (progress) memcheck, both mutant sets
 #   loops  the same tests many times, most of them under load
 #   tree   after core: the unit tests that read client sources (sliced_run.py)
+#   rows   after core: commit 2's other rows. Their tests under TSan and
+#          ASan/UBSan, the C unit binaries, the tests the Mac cannot build, and
+#          the K170 and held-unit mutants
+#   k153   after core: the K153 buffer-pressure mutants
 set -u
 L=$(mkdir -p "$1" && cd "$1" && pwd); C=$2; part=$3; export TMPDIR=$HOME/efs-k171/tmp
 mkdir -p "$TMPDIR"
@@ -60,6 +64,35 @@ loops)
 tree)
     step sliced python3 scripts/evidence/k171/sliced_run.py "$L/sliced" 16 100
     ;;
-*) echo "part: core, loops or tree" >&2; exit 2 ;;
+rows)
+    # test_bufpool_cgroup is built only: it runs inside a cgroup the host gives.
+    bins="test_put_window_interface test_bufpool test_buf_memory_limit"
+    step bins make -j16 libefs.a tests/test_bufpool_cgroup $(for b in $bins; do echo tests/$b; done)
+    for b in $bins; do step $b ./tests/$b; done
+    for n in k171_ticket_wait k171_report_wait k171_buffer_admission put_window_deadline; do
+        step $n-tsan env EFS_TEST_TSAN=1 TSAN_OPTIONS="halt_on_error=1 detect_deadlocks=0 exitcode=66" python3 tests/test_$n.py
+        step $n-asan env EFS_TEST_SANITIZE=1 python3 tests/test_$n.py
+    done
+    # FUSE-source tests that need Linux or libefs.a; those that start daemons
+    # (b_geometry, k33_*, w153_formation) or bind cluster ports (qualify_driver)
+    # are not unit runs. k32_entry_count links verbs.
+    printf '#!/bin/sh\nexec /usr/bin/gcc "$@" -libverbs -lrdmacm\n' >"$L/ccverbs"
+    chmod +x "$L/ccverbs"
+    for n in alloc_value_guard apply_unsupported dir_migrate_visibility faults_env_ignored host_outbox \
+        k150_collector mkdir_admission_apply namespace_bounds namespace_session_apply put_drain \
+        put_ticket_batch raft_ack_window readindex_pair readindex_publish receive_persist \
+        submit_unknown_tag txn_apply_exact txn_batch_apply txn_batch_mixed txn_decision_sweep \
+        txn_read_authority; do
+        step linux-$n python3 tests/test_$n.py
+    done
+    step linux-k32_entry_count env CC="$L/ccverbs" python3 tests/test_k32_entry_count.py
+    step k170_mutants python3 scripts/evidence/k170/drain_scratch_mutants.py
+    step held_unit_mutants python3 scripts/evidence/k171/held_unit_mutants.py
+    echo "tsan warnings: $(cat "$L"/*tsan.log | grep -c 'WARNING: ThreadSanitizer')" >>"$S"
+    ;;
+k153)
+    step k153_mutants python3 -u scripts/evidence/k153/pressure_mutants.py
+    ;;
+*) echo "part: core, loops, tree, rows or k153" >&2; exit 2 ;;
 esac
 ! grep -q 'rc=[^0]' "$S"

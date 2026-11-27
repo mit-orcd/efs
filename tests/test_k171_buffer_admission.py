@@ -177,7 +177,10 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-k171-buffer-') as d:
     p=Path(d)/'test.c';p.write_text(code);exe=str(p.with_suffix(''))
-    cmd=shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror',
+    cc=shlex.split(os.environ.get('CC','cc'))
+    # gcc's TSan does not model bufpool.c's fences (they are K153's) and says so.
+    gcc=[] if 'clang' in subprocess.run(cc+['--version'],capture_output=True,text=True).stdout else ['-Wno-tsan']
+    cmd=cc+gcc+cflags()+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror',
         '-Wno-unused-function','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),
         '-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',str(root/'src/client/progress.c')]
     subprocess.run(cmd+[str(p),'-o',exe],check=True)

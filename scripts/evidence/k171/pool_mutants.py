@@ -139,13 +139,13 @@ MUTANTS = {
     'admission: a reservation renews nobody behind': (
         BUFS, 'w->moved_ms = now;', '(void)now;', BUF),
     'admission: a new low renews nothing': (
-        BUFS, 'w->moved_ms = efs_wait_now_ms();', ';', BUF),
+        BUFS, 'w->moved_ms = efs_wait_now_ms();', '(void)0;', BUF),
     'admission: any shortfall renews': (
         BUFS, 'if (shortfall < w->best) {', 'if (shortfall <= w->best + (g_hard << 1)) {', BUF),
     'admission: becoming head renews': (
         BUFS, 'if (w->best != UINT64_MAX)', 'if (1)', BUF),
     'admission: a wait takes no movement': (
-        BUFS, 'efs_wait_moved(&w->wait, w->moved_ms);', ';', BUF),
+        BUFS, 'efs_wait_moved(&w->wait, w->moved_ms);', '(void)0;', BUF),
     'admission: notifications carry a wait past its bound': (
         BUFS, 'if (efs_wait_current()) {\n            uint64_t until', 'if (0 && efs_wait_current()) {\n            uint64_t until', BUF),
     'admission: a scoped drain BUSY fails the write': (
@@ -196,7 +196,7 @@ MUTANTS = {
     'budget: a failed REPORT asks at once': (
         PUT, 'report_drain_again(100);\n        return shape_rc;', 'report_drain_again(10);\n        return shape_rc;', SNAP),
     'budget: an applied REPORT asks for no drain': (
-        PUT, 'if (rc == EFS_OK)\n            report_drain_again(10);', ';', LOOP),
+        PUT, 'if (rc == EFS_OK)\n            report_drain_again(10);', '(void)0;', LOOP),
     'budget: a failed send asks at once': (
         PUT, 'report_drain_again(100);\n    }\n    return rc;', 'report_drain_again(10);\n    }\n    return rc;', LOOP),
     'slots: a queue behind a slot wait follows nobody': (
@@ -211,7 +211,7 @@ MUTANTS = {
     'REPORT: the loop ends at 8 s in a scope': (
         PUT, '(applied ? own_wait_expired(applied)\n                         : now >= budget0 + 8000ull)',
         '(now >= budget0 + 8000ull)', LOOP),
-    'REPORT: its wait is never begun': (PUT, 'efs_wait_begin(applied);', ';', LOOP),
+    'REPORT: its wait is never begun': (PUT, 'efs_wait_begin(applied);', '(void)0;', LOOP),
     'REPORT: a replay acknowledgement renews it': (
         PUT, 'efs_wait_until(own, NULL);', 'efs_wait_until(own, efs_wait_record());', LOOP),
     'REPORT: every replay renews it': (
@@ -242,9 +242,9 @@ MUTANTS = {
     'REPORT: an async publication gets a wait': (
         PUT, 'sync && efs_wait_current() ? &own : NULL', 'efs_wait_current() ? &own : NULL', HELD),
     'writeback: a queued job is not watched': (
-        WB, 'efs_watch_set(&g_wb.queued[g_wb.tail], g_wb.q[g_wb.tail].rec,\n                      &g_wb.left);', ';', QUEUE),
+        WB, 'efs_watch_set(&g_wb.queued[g_wb.tail], g_wb.q[g_wb.tail].rec,\n                      &g_wb.left);', '(void)0;', QUEUE),
     'writeback: a running job is not watched': (
-        WB, 'efs_watch_set(&g_wb.running[wid], job.rec, &g_wb.left);', ';', WORKER),
+        WB, 'efs_watch_set(&g_wb.running[wid], job.rec, &g_wb.left);', '(void)0;', WORKER),
     'writeback: a pop keeps the queued watch': (
         WB, 'efs_watch_drop(&g_wb.queued[g_wb.head]);', '', WORKER),
     'writeback: a finished job wakes no drain': (WB, '        efs_cv_broadcast(&g_wb.left);\n', '', WORKER),
@@ -253,11 +253,11 @@ MUTANTS = {
     'writeback: a job leaving renews no drain': (
         WB, 'if (left < before) /* one of them left */\n            efs_wait_moved(&wait, efs_wait_now_ms());', '(void)before;', DRAIN),
     'writeback: queued records renew no drain': (
-        WB, 'efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);', ';', DRAIN),
+        WB, 'efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);', '(void)0;', DRAIN),
     'writeback: running records renew no drain': (
-        WB, 'efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', ';', DRAIN),
+        WB, 'efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', '(void)0;', DRAIN),
     'window: a window carries no record': (
-        PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', ';', WIN),
+        PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', '(void)0;', WIN),
     'window: any thread closes it': (
         PW, 'if (w->ino != ino || w->watch.rec != rec)', 'if (w->ino != ino + 0u * !rec)', WIN),
     'window: a close keeps the watch': (PW, '        efs_watch_drop(&w->watch); /* before', '        /* before', WIN),
@@ -278,9 +278,9 @@ MUTANTS = {
     'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
     'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
     'batch: the sender is not watched': (
-        OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', ';', TICKET),
+        OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', '(void)0;', TICKET),
     'batch: the sender\'s progress renews nothing': (
-        OWNER, 'efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);', ';', TICKET),
+        OWNER, 'efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);', '(void)0;', TICKET),
     'batch: a batch ahead renews nothing': (
         OWNER, 'batches = g_admit.batches[g];\n                efs_wait_moved(&wait, efs_wait_now_ms());',
         'batches = g_admit.batches[g];', TICKET),

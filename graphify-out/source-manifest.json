@@ -2666,9 +2666,9 @@
     "scripts/evidence/k170/standin_writer.py": "e033915f83b815ba5f351ba04758d95e66da702b2b72353b49646452f9d1387e",
     "scripts/evidence/k171/content_check.py": "266e9967563e1070ff365a8f555c1d6055ceac57f2c60af1e957fa031a28e412",
     "scripts/evidence/k171/held_unit_mutants.py": "ab55d133c8f65ecbe25f48f5cab20fab0a1e52d79015f7431408539dc15e0ef8",
-    "scripts/evidence/k171/pool_mutants.py": "4deb8b7a9edb79834bf4afa82378d6e3c0e2bb867f0e961dbd48418abbd4649e",
+    "scripts/evidence/k171/pool_mutants.py": "f88041025d13d604dca4900064cef3108a29daf1461d716174c2b283642aaa51",
     "scripts/evidence/k171/progress_before.py": "b0909f9b28db348ba17f7e7d0e6fcd7fc3a05ee0a5e05b43a2d02d3e0cc8b398",
-    "scripts/evidence/k171/progress_linux.sh": "1d828b725fcd87a0f9255ca759ee306fe0379bf92da2972e578dc8c3b3754ed5",
+    "scripts/evidence/k171/progress_linux.sh": "af56ddcc853d784af3549918dff9819142bdf5d040fa455a4611b124db2a112c",
     "scripts/evidence/k171/progress_mutants.py": "ac5ec84c148e8bba4ffd81a8899acb2f6bfad7c824fc01d01c0a983342baa252",
     "scripts/evidence/k171/progress_wake_bench.py": "a4dc76cc07c01283543f4251255ae0d71676bc662864d198a49cd859b6b79507",
     "scripts/evidence/k171/sliced_run.py": "3b490699e2240d2379d5da681a0326bcb9bd88842bd0752621a48aa8e4df4e75",
@@ -3933,7 +3933,7 @@
     "tests/test_k168_hint_writers.py": "599aa08b807c18b124df3ed1a556ae53599a717ee991f48ee4b578339b93e653",
     "tests/test_k170_drain_scratch.py": "8278bcf3a7c0538c3e6fa9b90191634e01e53837f283bad61b5e3679fd9e15b5",
     "tests/test_k170_replay_refusal.py": "66693d301fb638a22add7316d950dae16109d127f44ba67fed0e0db1221855c3",
-    "tests/test_k171_buffer_admission.py": "f6e84c0a51fbc3e59b0d5fec7e52da3f42498311ff8537cb3d3ccd9b731ff7a5",
+    "tests/test_k171_buffer_admission.py": "8efa005efe619db42c18e3850d9b935edc808b756c9ccb97ce79b4841f875076",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
     "tests/test_k171_held_unit_deadline.py": "06ef06a4c5276971e69ca72019a4019e2b267cd18197334127cec4bf7ea283b5",
     "tests/test_k171_progress.py": "eb0c4934959d6e77ecb9df2b4d0103e71cbbb96a2a183460e026c4f9fc516d9d",
@@ -3943,7 +3943,7 @@
     "tests/test_k21_retry_fairness.py": "b55752273f129763d04dfe1aa618c6ea84537eaabbf450914c14f8062ae0832c",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
     "tests/test_k22_snapshot_import.py": "29e87cbfebf5cd3254cc22414175d0b4673cbed7f1bf1f93048b08834d4e44b3",
-    "tests/test_k32_entry_count.py": "12774d1486ed8d63bd53fbf78134418a27c8320385481ab0559953a75df3f951",
+    "tests/test_k32_entry_count.py": "c021ccebaf79123795a76ba71844643311eb569eb33ba895a8fd8b787a59cb68",
     "tests/test_k33_autoid.py": "2e63de9e9bf23062bb39bd81973e1f34e01bf5f3f698d881e409b57d6da0b8a7",
     "tests/test_k33_bookkeeping.py": "21b6f7d5cd057bfe4a81140db0f3446b4e02c4e9eebf9400bd8e6960e56baaf1",
     "tests/test_k33_client_view.py": "e5d61ca1666c7143aec68a48144246bd5d8d590953bdff2e671457c7acb2e24a",
@@ -4478,5 +4478,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "89299d49acd46aeb7c0d3770dfc4105cfa92325e"
+  "source_commit": "1fe90af518309e045d44e073e312e7fb21e5c297"
 }
