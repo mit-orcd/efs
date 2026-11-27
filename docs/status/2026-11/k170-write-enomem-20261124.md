@@ -314,10 +314,11 @@ a seventh of the ior runs on node9900 above, and there the unfixed tree failed a
 
 ## ior comparison on node9900 (design fixed 2026-11-27)
 
-Verdict: **NOTRUN: not a reproducer.** The control showed ENOMEM in 1 of 12 attempts at 32 tasks, under the 2 fixed in advance, so
-the run stopped after that block and says nothing about D either way. Item: [K170](../k/K170.md), the row's ior reproducer on what
+Verdict: **NOTRUN.** The first 12 pairs were not a reproducer: the control showed ENOMEM in 1 of 12 attempts at 32 tasks, under the
+2 fixed in advance, so that run stopped there. An [extension to 48 pairs](#extension-to-48-pairs-fixed-2026-11-27) is fixed and has
+not run. Item: [K170](../k/K170.md), the row's ior reproducer on what
 devel carries. Design: coordinator, fixed before the run; script `scripts/evidence/k170/ior_pairs.py`, whose header states the
-counting rules. Outcome under [Result](#result-2026-11-27).
+counting rules. Outcome of the first 12 pairs under [Result](#result-2026-11-27).
 
 Arms: C = control `6ede10a1e`, D = devel `5360d98ee`. Shape: node9900, 3 loopback members on port base 19300, one mount, TCP,
 ior 4.0.0, 512 MiB per task, 2 MiB transfers, default dcache limits, `--quota 200G`; one harness copy (arm D's
@@ -332,7 +333,7 @@ ENOMEM on D is only as strong as that number. A void attempt (setup failure) or 
 Limit: ior prints no errno for a failed `close()`, so an ENOMEM at close is seen only if the client log has an `rc=-12` line, which the
 summary lists and does not count.
 
-Commands, on the Mac in bash, from the root of a checkout that holds this script (ORCD access only through the coordinator's socket
+Commands of the first 12 pairs (script at `ee27e815a`), on the Mac in bash, from the root of a checkout that holds this script (ORCD access only through the coordinator's socket
 wrapper `$O`):
 
     O=/Users/mike/git/efs/.claude/coord-scripts/orcd
@@ -399,6 +400,41 @@ All 19 ior `partial write()` lines (8 returned 1048576 of 2097152 bytes, 11 retu
 refused 1 MiB request is the second half of a short write or the start of a failed one. So the short counts are this ENOMEM, not a
 separate error. The attempt's `valid: false` is the failed easy write itself.
 
+Each attempt, easy write MiB/s and the 1-minute load before it:
+
+| Pair | C MiB/s | C load | D MiB/s | D load |
+| --- | --- | --- | --- | --- |
+| 1 | 443.6 | 0.91 | 454.1 | 1.81 |
+| 2 | 462.5 | 1.93 | 398.8 | 1.98 |
+| 3 | 416.0 | 1.87 | 451.0 | 1.82 |
+| 4 | 408.7 | 1.83 | 430.2 | 1.78 |
+| 5 | 422.5 | 1.82 | 423.0 | 1.88 |
+| 6 | 440.6 | 1.85 | 417.1 | 1.93 |
+| 7 | 426.9 | 1.81 | 428.0 | 1.98 |
+| 8 | 426.9 | 1.78 | 425.7 | 1.85 |
+| 9 | ENOMEM, no figure | 1.71 | 421.4 | 1.58 |
+| 10 | 457.3 | 1.74 | 454.7 | 1.97 |
+| 11 | 433.1 | 1.70 | 436.5 | 1.95 |
+| 12 | 423.5 | 1.72 | 406.7 | 1.80 |
+
+Lines of `np32-09-C`: the first six that the classifier kept from `ior-easy_write.log`,
+
+    WARNING: task 29, partial write(), 1048576 of 2097152 bytes at offset 16777216
+    WARNING: task 0, partial write(), 1048576 of 2097152 bytes at offset 0
+    WARNING: write(29, 0x7f6efda5c000, 2097152) failed Cannot allocate memory
+    WARNING: write(29, 0x7fdd5e0e2000, 2097152) failed Cannot allocate memory
+    WARNING: task 28, partial write(), 1048576 of 2097152 bytes at offset 10485760
+    WARNING: write(29, 0x7f2c8183b000, 2097152) failed Cannot allocate memory
+
+and from the client log, in order (date and the metadata fields cut):
+
+    11:32:20.910Z dcache-pressure live=308674560 reserved=0 backing=335544320 limit=402653184 request=5242880 ... failed=body
+    11:32:21.646Z write-admission-fail entry=write_buf stage=buffer ino=12325 size=1048576 offset=17825792 flags=32770 rc=-12 now_ms=6191000770 deadline_ms=6191030024
+    11:32:21.647Z dcache-pressure live=335544320 reserved=0 backing=335544320 limit=402653184 request=5242880 ... failed=body
+    11:32:21.647Z write-admission-fail entry=write_buf stage=buffer ino=86053 size=1048576 offset=1048576 flags=32770 rc=-12 now_ms=6191000770 deadline_ms=6191030024
+    11:32:21.647Z write-admission-fail entry=write_buf stage=buffer ino=131109 size=1048576 offset=0 flags=32770 rc=-12 now_ms=6191000771 deadline_ms=6191030033
+    11:32:21.647Z background-pressure ino=4133 rc=-2 retained
+
 D's 0 of 12 shows nothing: an arm failing at C's rate seen here (1 in 12) would give 0 of 12 about one time in three, (11/12)^12 = 0.35.
 If that were the true rate, a control would reach the 2 of 12 gate only about one time in four.
 
@@ -407,6 +443,31 @@ Raw output, not in Git: `~/efs-artifacts/k170-20261124/ior-20261127/` on the ORC
 (`np32-09-C/np32-09-C-n3-r1/efs-fuse-mnt0.log`) `c28e85e6f1ee33085a669c304510c9eb9866aa761dadbdc84638a3d14824b9a7`. `summary.txt`,
 `attempts.jsonl` and `run.log` are also under `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`, checked against those sums.
 `/tmp/efs-k170-ior-20261127` was deleted (`edelete`, 0 errors); no process or mount of the run and no listener on a 19xxx port is left.
+
+### Extension to 48 pairs (fixed 2026-11-27)
+
+Verdict: **NOTRUN.** Fixed by the coordinator after seeing the first 12 pairs, which count in the result: 36 more alternated pairs at
+32 tasks, same shape, same two commits, no 16-task block. Pooled, 48 attempts per arm. Valid if C shows ENOMEM in at least 3 of its
+48. Valid and D with ENOMEM in 0 of 48: K170 moves to VERIFY. Any ENOMEM on D: the row stays OPEN, with that attempt's logs, whatever
+C shows (this last clause was fixed with the script, before the start). C under 3 of 48 with D clean: the reproducer no longer
+reproduces on this host and the coordinator decides the row on the deterministic tests. Other write errors are counted separately.
+
+Chance of D passing with no change in behaviour: at a control rate of 1 in 12, 48 clean attempts occur about 1.5 percent of the time,
+(11/12)^48; at the lowest rate that passes the gate, 3 in 48, about 4.5 percent, (15/16)^48. Both assume independent attempts, and
+neither allows for the extension having been chosen after 12 clean D attempts were seen. At 1 in 12 the control meets the gate (2 or
+more further failures in 36 attempts) about four times in five.
+
+Commands: script sha256 `c956f804...e1f2e1`; build both trees and copy it as above, at the same path `$R` (the first run's trees were
+deleted). Compare the new `efsd` and `efs-fuse` sha256 with the four above; a difference is reported here (same source, other binary).
+Then, on the host, keep the first run's files under new names and resume into the same directory:
+
+    A=$HOME/efs-artifacts/k170-20261124/ior-20261127
+    for f in attempts.jsonl summary.txt run.log SHA256SUMS; do cp -n $A/$f $A/$f.first12; done; mv -n $A/done $A/done.first12
+    sha256sum $A/attempts.jsonl.first12 $A/SHA256SUMS.first12   # 8f0efe9e..., c426a9e7...
+
+and start the same screen command: the script skips the 24 recorded attempts and runs `np32-13-C` to `np32-48-D`. Expected duration
+about 3.5 hours (the first 24 attempts took 70 minutes). Afterwards `head -n 24 attempts.jsonl | sha256sum` still gives `8f0efe9e...`,
+and the sums and cleanup are as above.
 
 ## Row text proposed (for the coordinator; K170 is not edited here)
 
