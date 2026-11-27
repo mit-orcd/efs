@@ -1052,9 +1052,15 @@ The rows that were left in commit 2, and the questions open before them, are in 
 
 ## 17. Change 1, commit 2, part 2: the other rows and the entry scope
 
-**Verdict: PASS for a Linux build and unit tests (`xorinox`, `9488c1c4c`) and the mutants on macOS and Linux; NOTRUN for the gate, gcc 11, any daemon, mount or cluster, and RDMA.** K171/K172 stay open. Change 1 still lacks commits 3 to 5.
+**Verdict: PASS for a Linux build and unit tests (`xorinox`, `9488c1c4c`), the touched sanitizer gate entries (`e2dd50f58`) and the mutants on macOS and Linux; NOTRUN for the gate, gcc 11, any daemon, mount or cluster, and RDMA.** K171/K172 stay open. Change 1 still lacks commits 3 to 5.
 
-**The entry scope is a departure, and no mount has run it.** Since `1fe90af51`, `efs_fuse_write`, `efs_fuse_write_buf`, `efs_append_flush_report` and `fuse_pressure_flush` install a wait scope that ends at the deadline they already set (the inherited one, at most now + 30 s). So every row below is live in a mount; section 14 put the scope in commit 5. The entry's own end does not grow. Under it the smaller totals of the rows (8 s, the 128 BUSY resends, the REPORT's 8 s) give way to "30 s without progress, clipped by that end". Leaving the outermost scope aborts the client if its record is still watched, joined or has an open step. It is the last commit of commit 2, so it can be dropped alone.
+**The entry scope is a departure, and no mount has run it.** Since `1fe90af51`, `efs_fuse_write`, `efs_fuse_write_buf`, `efs_append_flush_report` and `fuse_pressure_flush` install a wait scope that ends at the deadline they already set (the inherited one, at most now + 30 s). So every row below is live in a mount; section 14 put the scope in commit 5. The entry's own end does not grow. Under it the smaller totals of the rows (8 s, the 128 BUSY resends, the REPORT's 8 s) give way to "30 s without progress, clipped by that end". Leaving the outermost scope aborts the client if its record is still watched, joined or has an open step. It is the last code commit of commit 2, so it can be dropped alone.
+
+As a caller sees it: a `write()` whose buffer drain got BUSY returned `EAGAIN` at once and now waits for room up to the entry's end (at most 30 s) before it returns `EAGAIN`. A record still watched when an entry leaves its scope aborts the client, and then every open file on the mount fails. No mount has run either path: the tests that mount `efs-fuse` (among them `test_b_geometry.py`, `test_k33_bookkeeping.py`, `test_k33_interrupt.py`, `test_k171_close_slow_put.py`, `test_u1_flush_direct_mounted.py`) are the missing evidence for `1fe90af51`.
+
+*Dropping it:* revert `1fe90af51`, rebuild the code graph, edit this section. The revert applies without a source conflict on `e2dd50f58` (`git merge-tree`, tree `d93041d6b`; `graph.json` goes through its merge driver, hence the rebuild); `test_write_budget`, `test_pressure_cohort`, `test_pressure_contention` and `test_append_lock_attribution` pass on that tree (`xorinox`). Nothing else was run on it.
+
+*Cost on the write path: unmeasured.* Entering a scope takes no lock. Under the global `state_mu` of `progress.c`: leaving the outermost scope, a stamp that advances a record's time, `efs_cv_broadcast`, a watch set or dropped, a job joining, and line and wait bookkeeping. A `write()` can take it several times. The wake bench measured wake-ups, not the write path.
 
 | Row | Commit | In a wait scope | Without one |
 |---|---|---|---|
@@ -1109,9 +1115,15 @@ A `pthread_cancel` inside an entry would leave the scope installed on an exiting
 | `loops` | 400 loaded runs of the progress test, 1200 of the queue tests, 40 TSan runs in a row: no failure |
 | `k153` | 14 mutants killed; the one that survives (`drop waiter fence`) is marked to survive on x86 |
 
-No TSan warning. The deadlock detector is off, and gcc's TSan does not model the fences of `bufpool.c`. **NOTRUN:** `test_bufpool_cgroup` (built only), and the tests that start daemons or bind cluster ports (`b_geometry`, `k33_*`, `w153_formation`, `qualify_driver`).
+No TSan warning. The deadlock detector is off, and gcc's TSan does not model the fences of `bufpool.c`. **NOTRUN:** `test_bufpool_cgroup` (built only), and the tests that start daemons, mount or bind cluster ports (the mount tests, the other `k33_*`, `w153_formation`, `qualify_driver`, the rest of the `DAEMONS` set of `sliced_run.py`).
 
 **What the first run (`1fe90af51`) found,** fixed in `9488c1c4c`: `89299d49a` had broken the source patch of `test_k32_entry_count.py`; the buffer admission test, listed in the TSan gate since `d3296d7ad`, did not build under gcc's TSan; 8 of the pool mutants did not build under gcc and counted as survivors.
+
+**Sanitizer gate entries** (`xorinox`, `git archive` of `e2dd50f58`, `EFS_SAN_TIMEOUT=60`): the entries of `tests/sanitizer_check.sh` whose test or linked client source changed since `3bab6a2a1`. TSan 37 of 37 passed, ASan/UBSan 24 of 24, no sanitizer report in any output. The other entries and the full gate are NOTRUN. Logs and the entry names (one `.out` per entry): `/Users/mike/efs-artifacts/k171-change1-20261127/san-e2dd50f58/` (`SHA256SUMS`, itself `9c8418ab2152d48910ca19213622d9d884773e74b5ad938cfcd57cee211eabe4`). `~/efs-k171` on the host is deleted.
+
+```bash
+EFS_SAN_ONLY="<entries>" EFS_SAN_TIMEOUT=60 EFS_SAN_LOGDIR=<dir> bash tests/sanitizer_check.sh tsan   # then asan
+```
 
 **Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27): 255 `tests/test_*.py` that read client or FUSE sources, run with `EXTRA_CFLAGS="'-Dpthread_condattr_setclock(a,b)=0'"`: the same 28 fail with the code of `1fe90af51` and on `89299d49a`, with the same first errors (they need Linux or `libefs.a`); 145 of 145 pool mutants at `9488c1c4c`.
 
