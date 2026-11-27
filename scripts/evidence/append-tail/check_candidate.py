@@ -12,11 +12,16 @@ commands = [[sys.executable, 'tests/test_' + name + '.py'] for name in tests]
 commands += [[sys.executable, 'tests/test_append_prepared.py', option]
              for option in ('--sanitize', '--mutations')]
 commands += [[sys.executable, 'scripts/evidence/append-tail/order_probe.py']]
+incomplete = []
 for command in commands:
     result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
-    print(('PASS' if result.returncode == 0 else 'FAIL') + ': ' + ' '.join(command[1:]), flush=True)
+    skipped = 'SKIP' in result.stdout or 'NOTRUN' in result.stdout
+    if skipped: incomplete.append(command)
+    if result.stdout: sys.stdout.write(result.stdout)
+    print(('NOTRUN' if skipped else 'PASS' if result.returncode == 0 else 'FAIL') + ': ' + ' '.join(command[1:]), flush=True)
     if result.returncode:
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
         raise SystemExit(result.returncode)
-print(f'PASS: {len(commands)} local commands; Linux/mounted gates NOTRUN')
+print(f'{"INCOMPLETE" if incomplete else "PASS"}: {len(commands)} commands; {len(incomplete)} skipped; broader qualification separate')
+raise SystemExit(3 if incomplete else 0)
