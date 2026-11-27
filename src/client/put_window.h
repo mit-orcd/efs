@@ -48,8 +48,7 @@
  *                    without a scope renews it only by closing.
  *   efs_dcache_put_win_wait  the reader's wait: 0 at once, without the
  *                    mutex, when no window of any inode is open; otherwise
- *                    put_win_wait in a wait scope of its own that ends at the
- *                    thread's RPC deadline.
+ *                    put_win_wait(ino, 8000). No reader has a wait scope.
  *
  * The window does not tell you what bounds the PUT itself (its deadline,
  * retries, quorum and completion): that is docs/how-it-works/put-lifecycle.md. */

@@ -130,16 +130,12 @@ int put_win_wait(efs_ino_t ino, unsigned max_ms)
  * dcache_copy misses, the map has no row, and the read is a "hole" of
  * zeros (posix writev_readv_chunk_straddle, Oct 1 07:30Z: W30 PUTs the
  * completed chunk 0 during the writev; the readv raced it). A reader
- * waits for the inode's windows first. Lock-free when none is open.
- * A reader has no wait scope, so this wait gets its own, ending at the
- * thread's deadline if it has one (K171). */
+ * waits for the inode's windows first, at most 8 s and no later than the
+ * thread's deadline: D64's wait on progress is for write and close, not
+ * read. Lock-free when none is open. */
 int efs_dcache_put_win_wait(efs_ino_t ino)
 {
     if (!__atomic_load_n(&put_win_total, __ATOMIC_ACQUIRE))
         return 0;
-    struct efs_wait_scope scope;
-    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
-    int rc = put_win_wait(ino, 8000u);
-    efs_wait_scope_leave(&scope);
-    return rc;
+    return put_win_wait(ino, 8000u);
 }

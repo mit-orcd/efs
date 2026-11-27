@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The PUT window wait: without a wait scope it ends at the earlier of its own
 bound and the caller's deadline; in one (K171) it ends B after the later of its
-start and the progress of the windows open at entry. A reader waits in a scope
-of its own.
+start and the progress of the windows open at entry. A reader has no scope: its
+wait ends at 8 s or the thread's deadline, whatever the openers do.
 
 The real put_window.c over the real progress.c, the clock stopped for the scoped
 cases. Every case ends with no window open and the mutex free.
@@ -173,7 +173,7 @@ static void the_threads_deadline_ends_a_scoped_wait(void) {
     block(&w); advance(B / 2, 0); end(&w, EFS_ERR_BUSY);
     tell(&h, CLOSE); quit(&h);
 }
-static void a_reader_waits_in_a_scope_of_its_own(void) {
+static void a_reader_waits_8s_whatever_the_openers_do(void) {
     struct holder h = { .ino = 10, .scoped = 1 };
     struct waiter w = { .ino = 10, .reader = 1 };
     assert(!pthread_create(&w.th, NULL, wait_for, &w)); end(&w, 0); /* none open */
@@ -182,9 +182,14 @@ static void a_reader_waits_in_a_scope_of_its_own(void) {
     assert(!pthread_create(&w.th, NULL, wait_for, &w)); end(&w, 0);
     w = (struct waiter){ .ino = 10, .reader = 1 };
     block(&w);
-    advance(9 * B / 10, 1); tell(&h, EVENT);
-    advance(9 * B / 10, 1); WAITING(w);
-    advance(B / 10, 0); end(&w, EFS_ERR_BUSY);
+    for (unsigned t = 0; t + B / 2 < 8000; t += B / 2) {
+        advance(B / 2, 1); WAITING(w); tell(&h, EVENT);
+    }
+    advance(B / 2 - 1, 1); WAITING(w);
+    advance(1, 0); end(&w, EFS_ERR_BUSY);
+    w = (struct waiter){ .ino = 10, .reader = 1 };      /* silence does not cut it to B */
+    block(&w); advance(2 * B, 1); WAITING(w);
+    advance(8000 - 2 * B, 0); end(&w, EFS_ERR_BUSY);
     w = (struct waiter){ .ino = 10, .reader = 1, .deadline = fake_now + 30 };
     block(&w); advance(30, 0); end(&w, EFS_ERR_BUSY);
     tell(&h, CLOSE); quit(&h);
@@ -199,10 +204,10 @@ int main(void) {
     a_window_without_a_scope_renews_by_closing();
     only_its_opener_closes_a_window();
     the_threads_deadline_ends_a_scoped_wait();
-    a_reader_waits_in_a_scope_of_its_own();
+    a_reader_waits_8s_whatever_the_openers_do();
     assert(!put_wins && !put_win_total);
     puts("PUT window: own bound and caller deadline without a scope; in one, B after the entry "
-         "windows' progress or close; reader scope; closes by the opener only PASS");
+         "windows' progress or close; a reader 8 s; closes by the opener only PASS");
     return 0;
 }
 '''
