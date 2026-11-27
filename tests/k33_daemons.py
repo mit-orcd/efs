@@ -71,6 +71,7 @@ class Cluster:
         self.held = [h for h in (hold_port(self.hosts.get(i, HOST), p) for i, p in self.ports.items()) if h]
         self.procs = {}
         self.mounts = []      # live Mounts of this cluster, unmounted by stop_all
+        self.mount_logs = []  # every mount ever made, for stop_all's transport lines
         self.expected = set() # nodes whose death the test arranged (expect_exit)
         self.dead = None      # message once the watchdog saw an unexpected death
         self.notes = []       # what stop_all had to clean up
@@ -235,6 +236,15 @@ class Cluster:
         self.held = []
         self._wd_stop.set()
         self._report()
+        # run_cmds.sh sets MEMBER_PROOF: the test deletes the work directory, so every member's and mount's own transport
+        # lines go to its output first (the proof an rdma batch repetition is judged by).
+        if os.environ.get('MEMBER_PROOF'):
+            for f in [self.dir / f'n{i}.log' for i in self.ports] + self.mount_logs:
+                # a member this cluster declares that never made a log is named as one without a transport line
+                text = f.read_text(errors='replace') if f.exists() else ''
+                said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', text)))
+                lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
+                print('\n'.join(lines), file=sys.stderr, flush=True)
 
     def _report(self):
         for n in self.notes:
@@ -399,6 +409,7 @@ class Mount:
         self.logp = c.dir / f'{name}.log'
         self.log = open(self.logp, 'w')
         self.c = c
+        c.mount_logs.append(self.logp)
         self.closing = False
         self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f'],
                                   stdout=self.log, stderr=subprocess.STDOUT,

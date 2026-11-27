@@ -3,12 +3,15 @@
  *
  * Runs on every daemon; works only for the metadata groups this node leads
  * (at most one packer per group). Each pass of a group:
- *   1. abandon: cancel ACTIVE segments with PENDING records that this
- *      packer (this node, this term) does not own; a crashed or deposed
- *      packer's copies are then reclaimed by the retirement pass. Each
- *      pass examines a bounded window of the group's segment index from a
- *      per-group cursor (restarted on a term change), so a full sweep takes
- *      ceil(segments / PK_ABANDON_KEYS) passes;
+ *   1. abandon: cancel ACTIVE segments with PENDING records, whoever
+ *      admitted them: the sweep runs between this packer's segments, so none
+ *      of them is still being copied (a crashed or deposed packer's, or this
+ *      one's whose admission or cancel was reported failed); the retirement
+ *      pass then reclaims them. Each pass examines a bounded window of the
+ *      group's segment index from a per-group cursor (restarted on a term
+ *      change), so a full sweep takes ceil(segments / PK_ABANDON_KEYS) passes
+ *      (more when over 64 are pending); a failed cancel ends the pass's sweep,
+ *      which resumes at that record once and then steps over it;
  *   2. select: walk the group's candidate index (creation epoch order) and
  *      re-validate each file on the local replica: same generation, linked,
  *      regular, at most EFS_PACK_THRESHOLD bytes, only chunk zero, a plain
@@ -86,6 +89,8 @@
 /* The candidate index position a pass resumes at (inclusive); unset = the start. */
 struct pk_cur { uint64_t epoch; efs_ino_t ino; int set; };
 struct pk_lag { uint64_t wrap, prev; };
+/* A segment compaction could take nothing from, passed over until `until`. */
+struct pk_stuck { uint64_t id, until; };
 static struct {
     struct efsd_server *s;
     pthread_t tid;
@@ -116,7 +121,9 @@ static struct {
         int busy;
         struct pk_cur cur;                    /* where the next candidate scan resumes (step 2) */
         struct efs_pack_abandon_scan abandon; /* resumable sweep (step 1) */
-        uint64_t abandon_term;
+        uint64_t abandon_term, abandon_failed; /* the record whose cancel failed last */
+        struct pk_stuck *stuck;                   /* sorted by segment id */
+        uint32_t nstuck, stuck_cap;
     } g[2];
     struct efs_packer_status st;
     pthread_mutex_t mu;
@@ -190,7 +197,7 @@ static void pk_owner(uint8_t group, uint64_t term, struct efs_opid *o)
     o->seq = 1;
 }
 
-/* ---- 1. abandon foreign pending segments ---- */
+/* ---- 1. abandon pending segments ---- */
 /* Keys examined per pass: the scan resumes from a per-group cursor, so a
  * pass costs a window, not the group's whole segment index (it scanned and
  * decoded every object every pass). */
@@ -202,16 +209,19 @@ static int pk_propose(uint8_t group, const uint8_t *cmd, uint32_t len)
     __atomic_fetch_add(&pk.g[pk_gi(group)].own, 1, __ATOMIC_RELAXED);
     return server_raft_host_pack_propose(group, cmd, len);
 }
-static void pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
+static int pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 {
     uint8_t cmd[18];
     cmd[0] = EFS_MD_CMD_PACK_CANCEL; cmd[1] = group;
     wr64(cmd + 2, id); wr64(cmd + 10, gen);
-    (void)pk_propose(group, cmd, sizeof(cmd));
+    return pk_propose(group, cmd, sizeof(cmd));
 }
 static void pk_abandon(struct efs_kv *kv, uint8_t group, uint64_t term)
 {
-    struct efs_opid me;
+    /* The scan spares `me`'s admissions; no ledger has an all-zero owner. This
+     * thread's segments have all returned, so their pending records are dead
+     * too: apply refuses a switch of a cancelled record. */
+    struct efs_opid nobody = {0};
     uint64_t ids[64], gens[64];
     uint32_t n = 0;
     struct efs_pack_abandon_scan *sc = &pk.g[pk_gi(group)].abandon;
@@ -221,13 +231,23 @@ static void pk_abandon(struct efs_kv *kv, uint8_t group, uint64_t term)
         sc->cursor_len = 0;
         pk.g[pk_gi(group)].abandon_term = term;
     }
-    pk_owner(group, term, &me);
     uint64_t scanned = sc->scanned, refused = sc->refused;
-    if (efs_pack_abandon_scan(kv, group, &me, sc, PK_ABANDON_KEYS, ids, gens, 64, &n) != EFS_OK) return;
+    if (efs_pack_abandon_scan(kv, group, &nobody, sc, PK_ABANDON_KEYS, ids, gens, 64, &n) != EFS_OK) return;
     STAT_ADD(abandon_scanned, sc->scanned - scanned);
-    STAT_ADD(abandon_actionable, n);
     STAT_ADD(abandon_refused, sc->refused - refused);
-    for (uint32_t i = 0; i < n; i++) { pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }
+    for (uint32_t i = 0; i < n; i++) {
+        STAT_ADD(abandon_actionable, 1);
+        if (pk_cancel(group, ids[i], gens[i]) == EFS_OK) { STAT_ADD(abandoned, 1); continue; }
+        /* A failed cancel may have waited out the apply cap on the thread both
+         * groups share: stop here. The next sweep resumes at this record (a start
+         * one byte short of its key); one that fails twice running is stepped
+         * over, so it cannot hold back the records behind it. */
+        int again = pk.g[pk_gi(group)].abandon_failed == ids[i];
+        pk.g[pk_gi(group)].abandon_failed = ids[i];
+        if (efs_pack_object_key(group, ids[i], gens[i], sc->cursor) == EFS_OK)
+            sc->cursor_len = EFS_PACK_OBJECT_KEY_BYTES - !again;
+        break; /* the sweep ends here */
+    }
 }
 
 /* ---- 2. select ---- */
@@ -1154,9 +1174,46 @@ static uint64_t pk_segment_age_ns(uint64_t segment_id, uint64_t now_ns)
     const uint64_t m = (1ull << 56) - 1;
     return ((now_ns & m) - (segment_id >> 8)) & m;
 }
+/* A segment with a record that cannot move (its file open or changed), one
+ * that cannot be read, or a lone underfilled one with nothing to merge with is
+ * passed over for PK_STUCK_PERIODS idle periods, so the candidates ranked below
+ * it get their turn; then it is tried again. This is a reclaim schedule: while
+ * the cluster stays idle, such a segment is reclaimed up to that long, plus the
+ * wait for the next batch, after its file closes. */
+#define PK_STUCK_PERIODS 10u
+static int pk_stuck_cmp(const void *a, const void *b)
+{
+    const struct pk_stuck *x = a, *y = b;
+    return x->id < y->id ? -1 : x->id > y->id;
+}
+static void pk_stuck_add(uint8_t group, const uint64_t *ids, uint32_t n, uint64_t now)
+{
+    uint32_t gi = pk_gi(group), sorted = pk.g[gi].nstuck;
+    uint64_t until = now + PK_STUCK_PERIODS * pk.compact_idle_ns;
+    for (uint32_t i = 0; i < n; i++) {
+        struct pk_stuck key = {ids[i], until}, *v = pk.g[gi].stuck;
+        struct pk_stuck *at = sorted ? bsearch(&key, v, sorted, sizeof(key), pk_stuck_cmp) : NULL;
+        if (at) { at->until = until; continue; }
+        if (pk.g[gi].nstuck == pk.g[gi].stuck_cap) {
+            uint32_t cap = pk.g[gi].stuck_cap ? 2 * pk.g[gi].stuck_cap : 2 * PK_COMPACT_MAX;
+            v = realloc(v, (size_t)cap * sizeof(*v));
+            if (!v) break; /* the rest are looked at again next pass */
+            pk.g[gi].stuck = v;
+            pk.g[gi].stuck_cap = cap;
+        }
+        v[pk.g[gi].nstuck++] = key;
+    }
+    /* Expired entries leave here, so retired segments do not accumulate. */
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < pk.g[gi].nstuck; i++)
+        if (pk.g[gi].stuck[i].until > now) pk.g[gi].stuck[kept++] = pk.g[gi].stuck[i];
+    pk.g[gi].nstuck = kept;
+    if (kept) qsort(pk.g[gi].stuck, kept, sizeof(pk.g[gi].stuck[0]), pk_stuck_cmp);
+}
 /* The whole index is scanned; the PK_COMPACT_MAX best candidates are kept:
  * every segment with a hole, and underfilled ones (merged together). */
-struct pk_cscan { struct pk_seg *s; uint32_t n, small; uint64_t now; struct efs_pack_object tmp; };
+struct pk_cscan { struct pk_seg *s; uint32_t n, small; uint64_t now; const struct pk_stuck *stuck; uint32_t nstuck;
+                  struct efs_pack_object tmp; };
 static int pk_cscan_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {
     struct pk_cscan *c = u;
@@ -1168,6 +1225,9 @@ static int pk_cscan_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v,
     int holes = u2.dead_bytes > 0;
     int small = u2.live_bytes < PK_SMALL_BYTES;
     if (!holes && !small) return 0;
+    struct pk_stuck key = {c->tmp.ledger.segment_id, 0};
+    const struct pk_stuck *st = c->nstuck ? bsearch(&key, c->stuck, c->nstuck, sizeof(key), pk_stuck_cmp) : NULL;
+    if (st && st->until > c->now) return 0;
     double score = pk_compact_priority(u2.live_bytes, u2.total_bytes,
                                        pk_segment_age_ns(c->tmp.ledger.segment_id, c->now),
                                        (c->tmp.ledger.flags & EFS_PACK_LEDGER_F_COLD) != 0);
@@ -1302,13 +1362,20 @@ static int pk_candidate_gone(struct efs_kv *kv, const struct efs_pack_candidate 
     return 1;
 }
 
+/* One output segment. Returns the records moved; *passed counts the
+ * candidates newly passed over, which is progress too: the next pass ranks
+ * others in their place. */
 static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
-                           const struct efs_node *nodes, uint32_t count)
+                           const struct efs_node *nodes, uint32_t count, uint32_t *passed)
 {
-    uint32_t moved = 0;
+    uint32_t moved = 0, npassed = 0;
+    uint64_t pass_over[PK_COMPACT_MAX];
+    *passed = 0;
     struct pk_cscan sc;
     memset(&sc, 0, sizeof(sc));
     sc.now = pk_now_ns();
+    sc.stuck = pk.g[pk_gi(group)].stuck;
+    sc.nstuck = pk.g[pk_gi(group)].nstuck;
     sc.s = calloc(PK_COMPACT_MAX, sizeof(struct pk_seg));
     struct pk_file *files = calloc(EFS_PACK_MAX_RECORDS, sizeof(*files));
     /* One source image at a time (its live records are copied out before
@@ -1326,18 +1393,25 @@ static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
     qsort(sc.s, sc.n, sizeof(sc.s[0]), pk_seg_cmp);
     struct efs_pack_candidate *c = calloc(1, sizeof(*c));
     if (!c) goto out;
-    uint32_t used_segs = 0;
+    uint32_t used_segs = 0, last_used = 0;
     for (uint32_t si = 0; si < sc.n && nfiles < EFS_PACK_MAX_RECORDS; si++) {
         const struct efs_pack_object *o = &sc.s[si].o;
+        /* Whole or not at all: a source copied in part frees nothing until
+         * its last record has moved, and one that cannot fit is not read. */
+        struct efs_pack_ledger_usage use;
+        efs_pack_ledger_usage(&o->ledger, &use);
+        if (nfiles + use.live > EFS_PACK_MAX_RECORDS ||
+            used + use.live * EFS_PACK_RECORD_BYTES + use.live_bytes > EFS_SEGMENT_MAX_SIZE) continue;
         struct efs_pack_view view;
         int read_rc = pk_read_segment(nodes, count, o, work, &view);
         if (read_rc != EFS_OK) {
             pk_read_failure("segment", group, o->ledger.segment_id,
                             o->ledger.segment_generation, read_rc);
             STAT_ADD(read_errors, 1);
+            pass_over[npassed++] = o->ledger.segment_id;
             continue;
         }
-        uint32_t before = nfiles;
+        uint32_t before = nfiles, used_before = used, data_before = data_used;
         /* Validated once by pk_read_segment; each record is checked against it. */
         for (uint32_t r = 0; r < view.count && nfiles < EFS_PACK_MAX_RECORDS; r++) {
             struct efs_pack_ref ref;
@@ -1345,7 +1419,6 @@ static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
             if (efs_pack_view_record_at(&view, r, &ref) != EFS_OK ||
                 efs_pack_ledger_slot(&o->ledger, &ref, &at) != EFS_OK ||
                 o->ledger.state[at] != EFS_PACK_LIVE) continue;
-            if (used + EFS_PACK_RECORD_BYTES + ref.len > EFS_SEGMENT_MAX_SIZE) break;
             /* The file must still point at exactly this record. */
             uint8_t x[EFS_PACK_REF_BYTES], y[EFS_PACK_REF_BYTES];
             if (efs_meta_pack_candidate(kv, ref.ino, ref.inode_generation, c) != EFS_OK ||
@@ -1366,12 +1439,20 @@ static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
             used += EFS_PACK_RECORD_BYTES + ref.len;
             nfiles++;
         }
-        if (nfiles > before) used_segs++;
+        /* Every live record or none: one that cannot move (open, changed, gone
+         * since the scan) keeps the segment, so copying the others would only add
+         * dead bytes. */
+        if (nfiles - before == use.live) { used_segs++; last_used = si; }
+        else {
+            nfiles = before; used = used_before; data_used = data_before;
+            pass_over[npassed++] = o->ledger.segment_id;
+        }
     }
     free(c);
     /* Worth a copy: it frees a segment with holes, or merges at least two
      * underfilled ones. Scheduled maintenance: no packing tokens. */
-    int worth = used_segs >= 2 || (used_segs == 1 && sc.s[0].holes);
+    int worth = used_segs >= 2 || (used_segs == 1 && sc.s[last_used].holes);
+    if (!worth && used_segs == 1) pass_over[npassed++] = sc.s[last_used].o.ledger.segment_id;
     if (nfiles && worth) {
         qsort(files, nfiles, sizeof(*files), pk_file_cmp);
         moved = pk_segment(group, term, nodes, count, files, nfiles, NULL, NULL, EFS_PACK_LEDGER_F_COLD);
@@ -1379,10 +1460,34 @@ static uint32_t pk_compact(struct efs_kv *kv, uint8_t group, uint64_t term,
         efs_telemetry_log(0, "packer: compact group=%u sources=%u moved=%u/%u\n", group, used_segs, moved, nfiles);
     }
 out:
+    if (npassed) pk_stuck_add(group, pass_over, npassed, sc.now);
+    *passed = npassed;
     free(work); /* every files[].data points into it */
     free(files);
     free(sc.s);
     return moved;
+}
+/* One batch: up to `want` passes while they move records or pass candidates
+ * over, bounded in time. Returns the passes that did. A batch also stops after
+ * compact_batch_budget_ns of work, so a large idle batch spends at most that
+ * much of each idle period. */
+static uint32_t pk_compact_batch(struct efs_kv *kv, uint8_t group, uint64_t term, const struct efs_node *nodes,
+                                 uint32_t count, uint32_t want, uint32_t req)
+{
+    uint32_t built = 0, passed;
+    uint64_t batch_start = pk_now_ns();
+    for (; built < want && !__atomic_load_n(&pk.stop, __ATOMIC_ACQUIRE); built++) {
+        if (built && pk_now_ns() - batch_start > pk.compact_batch_budget_ns) break;
+        /* A failed or degraded segment write, in this pass's packing or in this
+         * batch, backs the group off: no further segment until then. */
+        if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) break;
+        if (!pk_compact(kv, group, term, nodes, count, &passed) && !passed) {
+            if (req && pk_now_ns() >= pk.g[pk_gi(group)].backoff_until_ns)
+                __atomic_store_n(&pk.g[pk_gi(group)].compact_req, 0, __ATOMIC_RELEASE);
+            break;
+        }
+    }
+    return built;
 }
 
 /* ---- backfill: index small files written before the packer ---- */
@@ -1835,14 +1940,7 @@ static int pk_group(uint8_t group, uint64_t term)
         uint32_t req = __atomic_load_n(&pk.g[pk_gi(group)].compact_req, __ATOMIC_ACQUIRE);
         uint32_t manual = req < pk.segments_per_pass ? req : pk.segments_per_pass;
         if (manual > want) want = manual;
-        uint32_t built = 0;
-        /* A batch also stops after compact_batch_budget_ns of work, so a
-         * large idle batch spends at most that much of each idle period. */
-        uint64_t batch_start = pk_now_ns();
-        for (; built < want && !__atomic_load_n(&pk.stop, __ATOMIC_ACQUIRE); built++) {
-            if (built && pk_now_ns() - batch_start > pk.compact_batch_budget_ns) break;
-            if (!pk_compact(kv, group, term, nodes, count)) { if (req) __atomic_store_n(&pk.g[pk_gi(group)].compact_req, 0, __ATOMIC_RELEASE); break; }
-        }
+        uint32_t built = pk_compact_batch(kv, group, term, nodes, count, want, req);
         if (req && built) {
             uint32_t cur = __atomic_load_n(&pk.g[pk_gi(group)].compact_req, __ATOMIC_ACQUIRE);
             __atomic_store_n(&pk.g[pk_gi(group)].compact_req, cur > built ? cur - built : 0, __ATOMIC_RELEASE);
@@ -2053,5 +2151,6 @@ void server_packer_stop(void)
     if (!pk.started) return;
     __atomic_store_n(&pk.stop, 1, __ATOMIC_RELEASE);
     pthread_join(pk.tid, NULL);
+    for (int g = 0; g < 2; g++) { free(pk.g[g].stuck); pk.g[g].stuck = NULL; pk.g[g].nstuck = pk.g[g].stuck_cap = 0; }
     pk.started = 0;
 }

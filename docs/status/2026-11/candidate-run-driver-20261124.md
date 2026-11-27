@@ -1,5 +1,8 @@
 # Candidate run driver (Task S6, Nov 24)
 
+**Dry run of Nov 26: FAIL**, results in [candidate dry run](candidate-dry-run-20261126.md). The paragraph below is the
+state of Nov 24, before it.
+
 **Verdict: NOTRUN.** The driver and the machine-readable plan are written and unit-tested with stub commands on the Mac (round 3: one directory is one attempt, `--combine`); no group ran on a host and no candidate is frozen. Phase 2 (a dry run on devel's head on `fstor007` and `node9900`) waits for the tech lead's message.
 
 - **Purpose and gate:** run the [candidate run plan](candidate-run-plan-20261124.md) (every FIXED or VERIFY K row owes one run on the frozen candidate) with one command per host and print a verdict per row. It changes no K row, checklist mark or ledger entry.
@@ -13,7 +16,7 @@
 | `scripts/candidate_plan.tsv` | One line per FIXED or VERIFY row of `docs/status/k/` (134; K165 and K169 added Nov 24 after the wave 124 gate, K170 is OPEN and not in the plan): tier (a live command, b recipe test, c none), run groups, the recipe tests it owes, the qualify gates a Q cell must show for it, transport, members, longest wall time (minutes). |
 | `scripts/candidate_groups.tsv` | The 30 run groups: transport, members, estimate, **ceiling `timeout_s`** and its source, `proof`, exact command with `{SRC}`, `{FAULTS}`, `{SHA}`, `{DIR}`, `{RDMA_DEV}`, `{RDMA_IP}`. Order is run order. `Q` is six cells, `SI` two transports; `SC` is TCP only (see below). |
 | `scripts/candidate_run.py` | The driver. Takes `identity_key` and `candidate_mismatch` from `scripts/qualify.py` and the recipe result of `scripts/make_test_summary.sh`. |
-| `tests/test_candidate_run.py` | Plan check: every FIXED or VERIFY row (read with `scripts/check_k_register.py`) has exactly one line; no line names a missing group, recipe test, qualify gate or script; a tier-a row with only `G` and no test is refused; a Q cell needs gates. Driver cases (verdicts asserted per row): pass, fail, missing command, NOTRUN by exit 3 and by verdict line, a FAIL line with exit 0, timeout (children killed), interrupt, Q gates and an absent gate, stale and failed `G`, a failure with no timing line, OVERBUDGET, wrong commit, a non-empty directory, `--combine` (missing directory, foreign commit, FAIL on one host and PASS on the other). |
+| `tests/test_candidate_run.py` | Plan check: every FIXED or VERIFY row (read with `scripts/check_k_register.py`) has exactly one line; no line names a missing group, recipe test, qualify gate or script; a tier-a row with only `G` and no test is refused; a Q cell needs gates (the driver refuses such a plan at start). Driver cases (verdicts asserted per row): pass, fail, missing command, NOTRUN by exit 3 and by verdict line, a FAIL line with exit 0, timeout (children killed), interrupt, Q gates and an absent gate, stale and failed `G`, a failure with no timing line, OVERBUDGET, wrong commit, a non-empty directory, `--combine` (missing directory, foreign commit, FAIL on one host and PASS on the other). |
 
 A line for a row that is no longer FIXED or VERIFY may stay; a new FIXED or VERIFY row needs a line, or `make test` fails.
 
@@ -33,7 +36,7 @@ python3 scripts/candidate_run.py --dry --src SRC --faults FAULTS --sha SHA --dir
 python3 scripts/candidate_run.py --src SRC --faults FAULTS --sha SHA --dir DIR --transport tcp
 ```
 
-On `fstor007` add `--transport rdma --rdma-dev mlx5_0 --rdma-ip <ipv4 of mlx5_0>` (both required; the driver also exports `EFS_RDMA_DEV`). Long runs go in `screen` (`SCREENDIR=$HOME/.screen`). `--rows` or `--groups` select. `--make-test DIR` answers recipe rows from a result when `G` is not run here; its `commit` file is the operator's word (when `G` runs here, the driver writes it).
+On the TCP host add `--copy-to COPY` (an absolute path outside `DIR` and outside Git, on another filesystem than `DIR` if the copy is to survive it): group `DC` copies the decoder check's output to `COPY/decoder` and verifies it there, and is NOTRUN without it; a `COPY/decoder` that exists is refused at start. On `fstor007` add `--transport rdma --rdma-dev mlx5_0 --rdma-ip <ipv4 of mlx5_0>` (both required; the driver also exports `EFS_RDMA_DEV`). Long runs go in `screen` (`SCREENDIR=$HOME/.screen`). `--rows` or `--groups` select. `--make-test DIR` answers recipe rows from a result when `G` is not run here; its `commit` file is the operator's word (when `G` runs here, the driver writes it).
 
 ```bash
 python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--incomplete-ok]
@@ -43,36 +46,41 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 
 **Round-5 rules.**
 - `--transport rdma` skips every tcp group (SKIP) and `--groups X` runs every group of every row naming X (so the other groups of those rows run too). A row not requested is not written at all; `--combine` prints a plan row no attempt lists as NOTRUN "in no attempt". `--ignore` on a group that passed is refused.
-- A hung or interrupted group is killed with SIGINT and SIGTERM blocked from the moment the timeout or first interrupt fires until the record is on disk; a stop request that arrives meanwhile stays pending and stops the driver right after the record is written (the run is then `interrupted`). The log is read afterwards in every case. A group that never got its record (the driver died) is read at `--combine --incomplete-ok` time for `VERDICT ... FAIL` lines, failed repetitions and qualify's `[ts] gate NAME FAIL` lines; such a FAIL cannot be ignored.
-- A Q cell whose `run.json` is missing (qualify writes it only at the end) takes a gate's FAIL from the `[ts] gate NAME FAIL` line in its log. An RDMA gate that failed stays FAIL without the device proof.
+- SIGINT, SIGTERM, SIGHUP and SIGQUIT (one already ignored, as SIGHUP under `nohup`, stays ignored) stay blocked from before a group starts until its record is on disk. The driver looks for a pending one five times a second; it then kills the group, sweeps, writes the record and only then stops (the run is `interrupted`). No handler can skip the kill or the sweep, and an error in the wait still does both. The log is read afterwards in every case. A group that never got its record (the driver died) is read at `--combine --incomplete-ok` time for `VERDICT ... FAIL` lines, failed repetitions and qualify's `[ts] gate NAME FAIL` lines; such a FAIL cannot be ignored.
+- A Q cell whose `run.json` is missing (qualify writes it only at the end) takes a gate's FAIL from the `[ts] gate NAME FAIL` line in its log. An RDMA gate that failed stays FAIL without the transport proof.
 - G answers a test as PASS only when G finished; after a timeout or interrupt a partial result can still FAIL a test, never PASS it, and the note lists the `tmp/fail-*.log` files left in the tree.
-- `complete` is part of `SHA256SUMS` and checked by `--combine`. A process of another user (EPERM) is treated as gone and never signalled.
+- `--combine` checks every file `SHA256SUMS` lists, and every file `decoder/SHA256SUMS` lists when that one is listed: a partial or changed copy is refused. Without the `complete` marker (the driver may have written on after its last sums) every listed file must be there and only the tables must match. A process of another user (EPERM) is treated as gone and never signalled.
 
 
-- **Refusals (nothing is printed as a result):** a directory that is missing, named twice, without `results.tsv` and `groups.tsv` matching its `SHA256SUMS`, without the `complete` marker (the driver writes it last; `interrupted` is also refused), or that carries another commit or another hash of the plan and groups files.
+- **Refusals (nothing is printed as a result):** a directory that is missing, named twice, without `results.tsv` and `groups.tsv` matching its `SHA256SUMS`, with a listed file missing or changed (above), without the `complete` marker (the driver writes it last; `interrupted` is also refused), or that carries another commit or another hash of the plan and groups files.
 - **`--incomplete-ok`** accepts an interrupted or crashed attempt and folds in, per row, what its `groups.tsv` recorded: a FAIL, or a group that was `started` with no record (NOTRUN, "started, no record").
 - **`--ignore DIR:GROUP`** (repeatable): after reading its log, the operator leaves one inconclusive (NOTRUN) group of one attempt out; the table says "ignored by operator: DIR:GROUP, was NOTRUN (note)". A FAIL cannot be ignored (the table says so); a typo is an error.
 - Before a group runs, `groups.tsv` gets a `started` line (and `results.tsv` is rewritten); the result replaces it.
+- **What combine may mix:** attempts of different hosts and transports, and a second attempt of a group, all of one commit and one plan hash. It cannot mix a part of a batch label into a PASS: a label (and the whole batch for `*` rows) reads PASS in an attempt only when that attempt ran every repetition of it and its driver recorded the group, so a ceiling-cut NOTRUN is answered only by another attempt that ran the whole label. Without `--ignore` the cut keeps the row NOTRUN. Read the cut log before ignoring it: a repetition that hung is in it, and a later PASS does not explain it. An ignored cut plus a second attempt that ran only part of the label reads NOTRUN; combine does not refuse it (coordinator, Nov 27: that is fail-closed; a test pins it).
 
 ## What the driver does
 
-- **Groups:** one `bash -c` per group in `SRC` with the ceiling `timeout_s`. On a timeout or SIGINT or SIGTERM it kills the group's whole process tree by parent links (SIGTERM, then SIGKILL; tests and `qualify.py` start their own sessions, which a process-group kill misses) and records FAIL TIMEOUT or NOTRUN interrupted; the groups not reached are NOTRUN. `DIR/groups.tsv` has one line per group, logs are `DIR/logs/GROUP.log`.
-- **Group verdict:** a line `VERDICT <name> FAIL` is FAIL whatever the exit code; otherwise exit 0 PASS, exit 3 or 77 NOTRUN, any other exit FAIL (127 is "command not found"). A NOTRUN verdict line (`VERDICT <name> NOTRUN`, a line starting `NOTRUN`, or `<label>: NOTRUN`) with exit 0 is NOTRUN; the word in prose is not. A group with a `proof` that its output does not show (OR, SIR) is NOTRUN.
+- **Groups:** one `bash -c` per group in `SRC` with the ceiling `timeout_s`. On a timeout or one of those four signals it kills the group's whole process tree by parent links (SIGTERM, then SIGKILL; tests and `qualify.py` start their own sessions, which a process-group kill misses) and records FAIL TIMEOUT (an own-run batch with finished, unfailed repetitions: NOTRUN, the cut labels listed in the group note and as `CUT at the ceiling:` under the table; the run exits non-zero) or NOTRUN interrupted; the groups not reached are NOTRUN. After every group it then removes what the group left (found in the first starts of the dry run: a daemonized `efs-fuse` leaves the process tree): every `efs-fuse`, `efsd` or fault client that was not there before the group and names `--dir` or the run's own `TMPDIR` is killed by pid, and every FUSE mount below them is unmounted with `fusermount3 -u` (`-uz` if busy); each is a `LEFTOVER` line in the group's log. `TMPDIR` unset or `/tmp` is never used as such a root. `DIR/groups.tsv` has one line per group, logs are `DIR/logs/GROUP.log`.
+- **Group verdict:** a line `VERDICT <name> FAIL` is FAIL whatever the exit code; otherwise exit 0 PASS, exit 3 or 77 NOTRUN, any other exit FAIL (127 is "command not found"). A NOTRUN verdict line (`VERDICT <name> NOTRUN`, a line starting `NOTRUN`, or `<label>: NOTRUN`) with exit 0 is NOTRUN; the word in prose is not. An RDMA batch (OR, SIR) with a repetition that does not show every member and mount on rdma, or the RDMA soak (SR) with a member or mount that does not, is NOTRUN (below). Refused at start: an `rdma` group without `proof` `@members`, an unknown `proof` value, and `@members` on a group the driver has no proof for (not a Q cell, batch or soak).
 - **Rows:** worst of their checks; a row with no check is NOTRUN ("no evidence"); tier c is NOTRUN.
-- **`G`:** `make test-all` runs once through `scripts/make_test_summary.sh`; stale `timings.tsv` and `summary.txt` are deleted first. Each recipe test is looked up by whole word: failed in `timings.tsv` or listed as a failure in `summary.txt` is FAIL (also when it has no timing line), listed NOTRUN is NOTRUN, absent is NOTRUN, an OVERBUDGET test passes with "(OVERBUDGET)" in the reason. A failed or result-less `G` makes the recipe rows NOTRUN with that reason.
+- **Batch rows, per repetition (coordinator, Nov 26):** a row on `OT`, `OR`, `SIT` or `SIR` is judged by the repetition labels the `reps` column of `scripts/candidate_plan.tsv` names for it (checks `OT/<label>`; `*` is the whole batch; `-` says no repetition answers). FAIL: one of its repetitions exited non-zero or printed a FAIL line. NOTRUN: one did not run in full (`planned.tsv`, which `run_cmds.sh` writes for every command file before the first repetition, against `results.tsv`), printed a NOTRUN line, or, in an RDMA batch, its own log does not show every member and mount on rdma. Else PASS. A batch cut at its ceiling with no failed repetition is NOTRUN, so a repetition that hung until the ceiling reads NOTRUN, not FAIL, and the run exits 1. With no repetition finished at the ceiling the batch is FAIL TIMEOUT and gets a `no row:` line. A driver that died in a batch leaves no PASS.
+- **A failure that fails no row (coordinator, Nov 26):** a failed gate or repetition no row names, or a failed group with nothing more specific, gets its own line `no row: <key>` (FAIL) in the table, which fails the run and `--combine`.
+- **Plan check:** a row naming a Q cell with no gate, or a batch with no repetition label or one its command files do not have, fails `tests/test_candidate_run.py`. One `-` exists, K043 on `OR` (`rdma-h04.cmds` has no k43 repetition; `scripts/evidence/task-gd/h/k43-rdma-variant.cmds` is not in the batch): K043 cannot pass until that is ruled.
+- **`G`:** `make test-all` runs once through `scripts/make_test_summary.sh`, without `EFS_TRANSPORT` (found in the dry run: exported, `test_settings_listing` fails because the setting then reads as set by the environment); stale `timings.tsv` and `summary.txt` are deleted first. Each recipe test is looked up by whole word: failed in `timings.tsv` or listed as a failure in `summary.txt` is FAIL (also when it has no timing line), listed NOTRUN is NOTRUN, absent is NOTRUN, an OVERBUDGET test passes with "(OVERBUDGET)" in the reason. A failed or result-less `G` makes the recipe rows NOTRUN with that reason.
 - **`Q` cells:** each row is answered from the gates the plan names for it in the cell's `run.json`; `qualify.py` exit 3 does not decide. A gate absent from `run.json` is NOTRUN.
-- **Output:** `DIR/results.tsv` (with commit, host and the checks), `DIR/results.md`, `DIR/groups.tsv`, `DIR/SHA256SUMS` (those, `logs/` and `make-test/`, not the sub-drivers' stores), rewritten after every group and on interrupt. Exit 1 when a row is FAIL.
+- **Output:** `DIR/results.tsv` (with commit, host and the checks), `DIR/results.md`, `DIR/groups.tsv`, `DIR/SHA256SUMS` (those, `logs/` and `make-test/`, not the sub-drivers' stores), rewritten after every group and on interrupt. For `DC` the sums also cover `decoder/SHA256SUMS`, `summary.json` and `build.log`; `decoder/SHA256SUMS`, written by `decoder_check.py` when it ran to its end, covers everything in `decoder/` but `build/`. Exit 1 when a row is FAIL, a group was cut at its ceiling or the attempt was interrupted.
 
 ## How a failure reaches each group's exit code
 
 | Group | Command, and where failure becomes the exit code |
 | --- | --- |
 | G | `scripts/make_test_summary.sh`: 0 PASS or COMPLETE, 1 a test failed, 3 INCOMPLETE; the rows use the per-test lines |
-| DC | `make decoder-check`: make exits non-zero on the first failed target |
-| Q3T to Q9R | `scripts/qualify.py run`: 0 PASS, 1 FAIL, 3 NOTRUN; rows use the gates in `run.json`. The RDMA cells need a gate `result.json` that records `--rdma-dev` as present (`host_env`); this shows the device was named and exists, not that traffic used it |
+| DC | `scripts/decoder_check.py --jobs 26`: 1 if any target failed or ran past its duration plus 60 s; 77 (NOTRUN, nothing runs) on a host with fewer than 52 cores or without `--copy-to`. Then, after the check and under its own limit (`copy_s`, outside the 7,500 s ceiling: 60 s, the floor the coordinator set on the measured 1.25 s times three), the `copy` column runs [copy_decoder.sh](../../../scripts/evidence/s6/copy_decoder.sh): it copies the output (not `build/`) to `--copy-to` and verifies it against `decoder/SHA256SUMS`. Check PASS and copy verified (rc 0): PASS. Check PASS and the copy missing, failed (rc 1) or cut at `copy_s`: NOTRUN "evidence not copied". A copy that does not verify (rc 4): FAIL. A failed check stays FAIL whatever the copy does (coordinator, Nov 27). The driver itself reads any group with a `copy` command and no `--copy-to` as not copied, never PASS |
+| Q3T to Q9R | `scripts/qualify.py run`: 0 PASS, 1 FAIL, 3 NOTRUN; rows use the gates in `run.json`. A gate of an RDMA cell needs the transport proof below, else it is NOTRUN |
 | OT, OR | `scripts/evidence/x6/own_runs.sh`: 1 if any `.cmds` file failed; `run_cmds.sh`: 1 if any repetition's command exited non-zero. The per-command logs are also read for the verdict lines |
+| Hg | `c1_one_host.py`'s exit; when it passed, `space_series.py`'s: 1 (and `VERDICT K17 FAIL reclaim PRODUCT`) when a member's garbage is above 4.1 GB, or the reclaim rule of Nov 27 (K017 section below) finds a rising ratio or garbage rising without the tree; 3 (NOTRUN) when the samples do not cover the last 30 min (K017 section below) |
 | SC | ten runs of `tests/test_k38_shared_chunk_pressure.py --clients 2`, `exit 1` on the first non-zero (the test asserts on EIO and torn reads; not re-read here) |
-| SAN | `tests/sanitizer_check.sh asan`, then `tsan`: 1 on a failed run, 3 NOTRUN without the runtime. **Labelled tcp**: the script never reads `EFS_RDMA_DEV` and its log names `rdma_handler_alignment`, so it cannot show an RDMA run |
+| SANA, SANT | `tests/sanitizer_check.sh asan` and `tsan`, one group each: 1 on a failed run, 3 NOTRUN without the runtime. TCP on node9900: the script never reads `EFS_RDMA_DEV` and K049's `rdma_handler_alignment` needs no HCA |
 | E3 | `tests/test_e3_catchup.py 3` and `5`: non-zero on a mismatch |
 | SIT, SIR | `run_cmds.sh` over `tcp-h15.cmds`: each command's exit |
 | SK | `scripts/soak.py`: non-zero when a check fails, 77 is a skip; tcp |
@@ -84,12 +92,18 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | LF | two passes of six parallel copies of `scripts/evidence/k163/live_fence.py {SRC} 6` (72 fences), exit 1 if any failed; each copy exits 1 when any `raft-session fence` exits non-zero |
 | RH | the four K164 and K166 scripts joined with `&&`: 0 no defect, 1 defect, 2 setup failure (FAIL here), `NOTRUN` without the fault client |
 | PN | `scripts/evidence/k159/unconsumed_pin.py`: exits 1 when the other mount's rename, truncate or unlink of a pinned name is blocked or refused. **This is a different property from K159's invariant** (a rename over a name is atomic for a concurrent open), which `tests/test_k131_rename_open.py` in `G` covers; lease counts are reported, not asserted |
-| RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`): exit 1 on a violation, 2 on a setup failure (both read as FAIL here) |
+| RN | K165's three fault-build reproducers (`held_pin_truncate.py` in hold mode and `MODE=fail`, `split_drop.py`) and K167's `held_capture_open.py` (`K167H PASS`), joined with `&&`: exit 1 on a violation, 2 on a setup failure (both read as FAIL here), NOTRUN without FUSE |
 | ML | `K161_SUITE=1 scripts/evidence/k161/mkdir_create_loop.py`: 1 on any failure |
+
+## Foreign processes (wave 126)
+
+Each group's log starts with `FOREIGN start HH:MM:SS efsd processes: N | pid etime args ... | load L` and ends with the same line `FOREIGN end ...`. Groups run one at a time, so at both moments every `efsd` on the host belongs to another session. A group that failed with a foreign `efsd` in either line, or a load far above the start line, is a disturbed group to repeat on a quiet host, not yet a defect. Only the two moments are seen: a process that started and ended inside the group is not.
 
 ## Ceilings
 
-Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/candidate_groups.tsv`: an existing budget (`SC` 200 s = 10 x the 20 s of `tests/budgets.tsv:95`; `E3` 475 s = 200 + 275 s, lines 110 and 112), else the plan page's estimate in seconds. The plan's 8 h for SI is its own number: neither `run_cmds.sh` nor the `.cmds` file carries a deadline. A 600 s floor for single-script reproducers whose page time is seconds, and the guesses for `Hh` (3600), `K111` (7200) and `ML` (1800), are mine and marked so. A group over its ceiling is a FAIL, never a longer wait.
+Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/candidate_groups.tsv`: an existing budget (`SC` 200 s = 10 x the 20 s of `tests/budgets.tsv:95`; `E3` 475 s = 200 + 275 s, lines 110 and 112), else the plan page's estimate in seconds. The plan's 8 h for SI is its own number: neither `run_cmds.sh` nor the `.cmds` file carries a deadline. A 600 s floor for single-script reproducers whose page time is seconds, and the guesses for `Hh` (3600), `K111` (7200) and `ML` (1800), are mine and marked so. A group over its ceiling is a FAIL (a cut batch with unfailed repetitions: NOTRUN and exit 1), never a longer wait.
+
+**OT and OR (coordinator, Nov 26):** the dry run cut both batches (OT 92 repetitions all rc 0, k102-removed-inode and owed-harnesses not run; OR 71 finished, one failed, 9 not run). Each ceiling is the batch's measured repetition times, plus the repetitions not run estimated from the same harness measured elsewhere that night, plus 10 percent: OT 4,800 s, OR 5,650 s (`ceiling_src` has the figures). OT no longer repeats `owed-harnesses`: TCP runs the same five as groups Ha to He (K005, the only row naming OT for one of them, names Hb); OR keeps them, RDMA has no H groups. `rdma-k42-e2.cmds` kept its logs under a fixed Nov 9 artifact path (it read nothing from there); they now go to `$KEEP`, `DIR/or.keep/rdma-k42-e2/`. A second attempt of OT and OR goes in its own table.
 
 ## Findings for the plan page (not corrected here)
 
@@ -110,25 +124,91 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 | K111 | 60 rounds at 3 and 5 members | `--rounds 60` at both (was 20) |
 | K015, K029, K043 | RDMA soak | `SR` (D63) next to `SK` (TCP): the rows are credited with the RDMA soak only when its `transport.txt` shows every member on RDMA |
 | K105 | a `candidate-gone` line observed in a run (or the next sighting explained), to show the new branch ran | **NOTRUN, tier c.** Absence of the line proves nothing and the member logs are mostly not under `DIR`; no group keeps them. Needs a group that keeps member logs and greps them |
-| K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SAN` is the row's check and counts for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
+| K049 | asan then tsan; reproducer `rdma_handler_alignment` in `make asan-check` and `make tsan-check` (a unit test, no HCA) | `SANA` and `SANT` are the row's checks and count for its verdict; that no RDMA host ran it stays a note (coordinator, Nov 25) |
 | K016 | `test_frag_record`, `test_store_durability`, `test_store_gc`, `tests/test_get_integrity.py`; F4 `fragment-integrity` | those four are the row's recipe tests (in `G`); `Q3T` answers with `fragment-integrity`; `Q3R`, `Q6R`, `Q9R` answer with `e1-manifest` (coordinator, Nov 25) |
-| OR, SIR | RDMA | PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Per repetition (coordinator, Nov 25): a repetition that started members (`n*.log` present) and shows no `transport rdma: rdma on` line gets `NOTRUN: <label> rep <i> started members and none shows rdma` in its log, which makes the group NOTRUN. Every line of an rdma batch runs with `EFS_TRANSPORT=rdma`, so an efsd that cannot use RDMA refuses to start. Remaining weakness: a repetition passes if some member showed RDMA, not every member |
+| OR, SIR | RDMA | History (superseded Nov 26 by the transport proof below): PASS only if the output shows an efsd member that started on RDMA: `efsd: transport rdma: rdma on <dev> (TCP carries setup)` (`src/common/rdma.c`, `efs_transport_startup`). **Corrected Nov 25:** earlier I wrote that efsd prints no transport line; it does, on stderr at start. It was lost because each repetition's member logs are in the repetition's `$T`, deleted before the group ends; `run_cmds.sh` now copies the unique transport lines (`MEMBER-TRANSPORT <n> efsd: transport ...`) into the repetition log before deleting `$T`, and the proof regex reads those. Per repetition (coordinator, Nov 25): a repetition that started members (`n*.log` present) and shows no `transport rdma: rdma on` line gets `NOTRUN: <label> rep <i> started members and none shows rdma` in its log, which makes the group NOTRUN. Every line of an rdma batch runs with `EFS_TRANSPORT=rdma`, so an efsd that cannot use RDMA refuses to start. Remaining weakness: a repetition passes if some member showed RDMA, not every member. **Corrected Nov 26:** the dry run showed RDMA for 4 of 72 `OR` repetitions: most harnesses delete their work directory before `run_cmds.sh` reads it, and `append_failover.py` and `k14_atomic_cluster.sh` name member logs `efsd-n<i>.log`, which it did not match. Now `tests/k33_daemons.py` `stop_all` prints the members' transport lines when `run_cmds.sh` sets `MEMBER_PROOF`, both log names are read, and `rdma-h14.cmds` keeps the k05 gate's directory (`K05_KEEP=1`). Not run on a host. `test_w130_dir_fault.py`, `test_dir_ops_busy.py` and `test_ao_readdir_live.py` set `EFS_TRANSPORT=tcp` themselves, so their `OR` repetitions stay NOTRUN (K006, K048, K050) until ruled |
+
+## Transport proof of an RDMA claim (D63; review of Nov 26)
+
+`proof` `@members` in the groups file. The line is the one `efs_transport_startup` prints at each start: `<efsd|efs-fuse>: transport rdma: rdma on <--rdma-dev>`. Any other transport line (tcp, `auto`, another device) fails the proof.
+
+- **Q cells, per gate:** every member and mount that the cell's `cluster.json` names has its log in `o/loopback/` with that line and no other; every member and mount log the gate kept under `o/gates/<gate>/` (a cluster of its own) too; a gate whose `result.json` says transport tcp is not shown. Members are recognised by file name (`efsd*`, `efs-fuse*`, `n<i>`, `*mnt*`, `*fuse*`; qualify's numbered command logs are not members).
+- **Batches, per repetition:** `run_cmds.sh` (from the logs under `$T`) and `tests/k33_daemons.py` `stop_all` (before the test deletes its directory) write `MEMBER-TRANSPORT <log> <line>` for every member and mount log and `MEMBER-TRANSPORT-NONE <log>` for one without a line, including a member a `k33_daemons` cluster declares that made no log at all. A repetition needs at least one member on rdma, no NONE line and no other transport line anywhere in its log.
+- **The soak (`SR`):** `o/logs/` must hold `n<i>.log` for members 1 to 5 and every member the schedule in `o/result.json` adds, `mnt-0`, `mnt-1`, `mnt-final-0`, `mnt-final-1` and one `mnt-<v>-r*` log per scheduled client remount; each, and any other member or mount log there, shows that line and no other. Unit-tested on generated soak output, and the rule of commit `864959bdd` run read-only over the Nov 25 RDMA rehearsal output (`soak-rdma`, head `291f944e8`, 12 logs): shown on `mlx5_0`, refused for `mlx5_1`. No 4 h soak has run under it.
+- **Limit:** only a `k33_daemons` cluster says which members it planned. A member that never made a log is not missed in the repetitions of `tests/live/append_failover.py` (`rdma-h01`), `k14_atomic_cluster.sh` (`rdma-h02`), `tests/live/gc_reclamation.py` (`rdma-h06`) and `k05_session_fence_gate.sh` (`rdma-h14`). Every other label of `OR` and `SIR` reaches a `k33_daemons` cluster (read in the source, not run).
+- **Limit (soak):** that each member restart and client remount came up on RDMA rests on `soak.py`'s own assert (`prove_transport` after each one fails the run without the line). The driver's rule over the kept logs only sees that each holds an RDMA line and no other: a restart that printed nothing would pass it alone.
+- **Limit:** a member whose log neither collector sees (another file name, or a harness that deletes its directory without `stop_all`) is not checked; a repetition with no member line at all is NOTRUN. A restart that died before printing leaves the earlier start's line.
+
+A prototype of this rule (not the committed code), run read-only over the dry run's cells: every member log it found on the shared home for `Q3R`, `Q6R`, `Q9R` showed rdma, except that **gate `soak` of `Q3R` ran on TCP** (7 members and 5 mounts logged `transport tcp`), which the old device-only check could not see. No plan row asks that gate; that `qualify.py`'s soak gate ignores the cell's transport is a follow-up. One loopback member log per cell is over 50 MB, was not copied and was not read. The committed code has not been replayed over real logs. **Status: unit-tested and live over TCP only** (xorinox, Nov 27, commit `342469220`, review table below). How many `OR` repetitions the proof will pass is not known. Owed (coordinator, Nov 27): one live check of the committed code on fstor007, a single `Q3R` gate or one batch repetition with one member forced to tcp to see the refusal, in a slot after K171's window.
+
+## Review of `e84822659` (independent, Nov 26): what changed
+
+| item | change |
+| --- | --- |
+| test time | no ceiling waits out the wall clock (a 1 s ceiling is reached when the group's command writes to a fifo), one efsd stub per commit, no orphan holding the output open; 42 tests in about 10 s on the Mac, and 48 runs in six rounds of eight parallel copies all passed in 15 to 19 s (before: 34 tests in 19.5 s here, 112 s on the reviewer's load). On xorinox (16 CPU, Python 3.12.15, not a gate host) at `342469220`: three runs alone 4.4 to 4.6 s, eight in parallel all passed within 4.8 s. Found on the way, both fixed in the driver: a driver that died inside a group left SIGINT and SIGTERM blocked, so every later kill in the same process took 10 s; a stop request that arrived while a group was starting left its processes running |
+| K017 reclaim | `Hg` runs `space_series.py` after a passed run (table above). Ceiling 3,720 -> 4,100 s: the passing 3,600 s run of Nov 27 on node9900 took 3,720 s, so the old ceiling left no time to judge the series; 3,720 s plus 10 percent (kept, coordinator, Nov 27: a ceiling equal to a passing run's time cuts every pass; it is not a product timeout). The reclaim rule changed on Nov 27 (below); the test cases are series labelled generated, plus a replay of that run's recorded series |
+| K106 | quota justified, ceiling 1,300 s (above) |
+| cut batch | exit 1, labels listed; combine rule above |
+| RDMA proof | every member and mount (above). Live check on xorinox over TCP, same commit: `make efsd efs-fuse efs-mgmt tests/faults/efsd`, then `run_cmds.sh` over `tests/test_operator_workflows.py` (8 s, PASS) and `tests/test_k102_removed_inode_flush.py` (20 s, PASS): each log holds a `MEMBER-TRANSPORT` line for every member and mount log, no `-NONE`, and the driver's repetition rule reads them as not RDMA (`transport tcp`); no daemon, mount or work directory left |
+| untested rules | tests for "a batch the driver died in passes nothing" and "a cell cut at its ceiling is FAIL whatever run.json says" |
+| smaller | groups file comment; a row naming a Q cell without a gate or a batch without a repetition is refused at start; `DC` output sealed by the driver and copied and verified by [copy_attempt.sh](../../../scripts/evidence/s6/copy_attempt.sh) (superseded: see the second review below; `after_dry_run.sh`, a one-time script, keeps its own); `dry_run_host.sh` refuses an existing `TMPDIR` |
+
+Ceiling sources (`ceiling_src` has the same figures): `Q3T` 5,700 s from a passing 4,746 s run; `Q6T` 3,700 s from a passing 3,098 s run; `Q3R` 5,700 s from a 5,284 s run whose `d4-progress` gate failed (**no passing whole run exists**; 8 percent margin); `OT` and `OR` from the finished repetitions of the cut batches plus estimates (**no whole passing batch exists**); `DC` from the script's own minimum (no finished run then; it passed on node9900 on Nov 27 in 7,224 s, [dry-run page](candidate-dry-run-20261126.md)); `Hg` 4,100 s from the passing 3,720 s run of Nov 27 (row above).
+
+## Second review (`e84822659..bb236ee61`, Nov 27): what changed
+
+| item | change |
+| --- | --- |
+| a sparse window passed | coverage rule and dropped-sample count (K017 section below); tests: the reviewer's sparse series, a gap, 39 samples, empty ends, a member with only `-`, two members |
+| a late step was under-read | second measure, first against last 120 s (K017 section below); tests at 30 s and at the recorded 43 s cadence, and one inside the stated blind spot |
+| RDMA proof for the soak, unknown proof | `SR` has `proof` `@members` and the member check; the refusals at start (above) |
+| `DC` PASS without a copy | the copy and its check are part of the group's command; `--combine` verifies every listed file |
+| signals | blocked from group start to record; polled (above) |
+| smaller | `ceiling_src` of `G`, `SK`, `SR`, `SIT`, `SIR` says no passing whole run exists yet, `LF`, `Q6R`, `Q9R` cite their passing dry-run walls (no `timeout_s` changed); the `K106` row of the order table; a declared member without a log fails the proof |
+
+Every new rule was removed in turn and a test failed. 48 tests: about 12 s on the Mac (Python 3.15.2 and 3.9.6); on
+xorinox (Linux, 16 CPU, Python 3.12.15, not a gate host) three runs of 47 tests (the head before the last test) at 6.3 s each. The first xorinox run, on an archive
+tree, failed one test that assumed a Git checkout; fixed. Live over TCP on xorinox, tree of commit `6bebbfa60`:
+`make efsd efs-fuse efs-mgmt tests/faults/efsd`, then `run_cmds.sh` over `tests/test_operator_workflows.py` (9 s, PASS)
+and `tests/test_k102_removed_inode_flush.py` (20 s, PASS): 5 and 10 `MEMBER-TRANSPORT` lines, no `-NONE`, so declared
+members all had logs there; no process or mount of this run left. Another session's K106 runs were on that host at the
+same time. Eight copies in parallel on the Mac, three rounds on each Python: all passed within 20 s (budget 30 s;
+before this round 15 to 19 s). `SIR`'s command file (`tcp-h15.cmds`) starts every member its two harnesses declare (read,
+not run). Not run: a soak, an RDMA host, the `DC` group, the new sampler cadence on a cluster.
+
+## Third review (`510b79707`, Nov 27): what changed
+
+| item | change |
+| --- | --- |
+| duplicate rows filled the 40; any 3 members | distinct sample times are counted; the members must be exactly `--members` (1,2,3) |
+| an early step, or a rise from the window's start, passed | the rise is measured from a baseline before the window (K017 section below); tests for both, and the late-60 s limit kept |
+| `DC` copy | own `copy` and `copy_s` columns and four outcomes (table above), one test each; the copy script says 1 (not copied) or 4 (does not verify) |
+| SIGHUP, SIGQUIT left children running | both stop a run like SIGTERM |
+| sampler | monotonic clock; a slow round skips ticks (K017 section below), tested on a stub clock |
+| RDMA cell proof chosen by name | chosen by the group's transport column |
+| soak restarts; harnesses without a member list | stated as limits (transport proof section) |
+| `after_dry_run.sh` | deleted: groups `Hg` and `DC` do its work |
+
+52 driver tests pass on the Mac (Python 3.15.2 and 3.9.6) and on node9900 (Linux, Python 3.9.25, 06:59:51Z to 07:00:54Z
+Nov 27, beside the K017 campaign below). The new rules were removed one at a time and a test failed; the `nohup` rule can
+only be told apart on Linux, where the first test of it did not (fixed, checked there). No soak, RDMA host, `DC` group
+under the new copy limit, or cluster run of the new sampler.
 
 ## Phase 2 commands (prepared, not run)
 
-**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.0 h, RDMA about 4.4 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
+The dry run is built from this branch's head, not from a wave: the product is devel `<commit>` and the driver is `<branch head>`; both commits are filled in at the start signal, after merging the then-current devel.
+
+**Scope of the dry run (coordinator, Nov 25).** `--skip SK,SR,SIT,SIR` leaves out the 4 hour soaks (TCP `SK`, RDMA `SR`) and the two 8 hour stalled-follower runs; those go once, on the final candidate (D60 question 4). The dry run finds broken commands and failing rows. TCP is about 11.7 h, RDMA about 4.7 h. Rows that depend only on these groups (K022, K108, K109, K113) read NOTRUN with every check SKIP in the dry run, reason "skipped in this attempt: SK,SIT,SIR" (coordinator: no separate SKIP row verdict); K015, K029 and K043 lose their SK and SR checks (SKIP) and keep OT and OR. Their Owed lines ask for an RDMA soak: the user decided to add one (D63), group `SR`.
 
 **Host facts (coordinator, probed read-only Nov 25).** Both hosts have `/dev/fuse`, `/usr/bin/fusermount3`, Python 3.9.25 and ior at `$HOME/efs-tools/ior-4.0.0/bin/ior` (shared home); fstor007 has valgrind, node9900 does not (no group needs it). `efs-fuse` is built only with libfuse from a prefix: `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse` on node9900 (read-only use), `EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse` on fstor007 (leave that directory alone). `TMPDIR=/tmp/efs-s6-tmp`. Build with `EFS_GIT_ID=<full sha>` so the identity gate matches. The RDMA address on fstor007 is 172.16.4.127 (netdev `ibp33s0f0` behind `mlx5_0`).
 
-On each host: `SHA` is the devel head of the wave before the run; `SRC=/tmp/efs-s6-src` and `FAULTS=/tmp/efs-s6-faults` come from `COPYFILE_DISABLE=1 git archive SHA | gzip | orcd HOST "tar -xz -C DIR"`. Build `SRC` with `EFS_GIT_ID=SHA EFS_FUSE_PREFIX=... make -j16 all efsd efs-fuse efs-mgmt` and `FAULTS` with `EFS_FAULTS=1` and the same variables plus `tests/faults/efsd tests/faults/symlink-replay-client`; check both with `efsd --version`. Artifacts: `$HOME/efs-artifacts/s6-20261124/{tcp,rdma}` (the driver wants them absent or empty), console copies `{tcp,rdma}.out` beside them. Screens: `s6-tcp` on node9900, `s6-rdma` on fstor007, `SCREENDIR=$HOME/.screen`.
+**How each host runs it (corrected Nov 25 and 26 after two stopped starts).** [`scripts/evidence/s6/dry_run_host.sh`](../../../scripts/evidence/s6/dry_run_host.sh) builds `SRC` and the `EFS_FAULTS=1` tree from a base archive (`git archive` of the devel commit, on the shared home) plus a gzipped `git diff --binary BASE HEAD -- . ':!graphify-out'`, then runs one attempt and copies logs and tables to the shared home. The earlier commands on this page were wrong in four ways: `--dir` was on the NFS home, where `efsd` refuses a store (`storage: incompatible, busy or corrupt root`); `SRC` was built without `tests/faults/efsd`, which K125, PN, SC, E3 and the Q cells start from it; the build set no `EFS_GIT_DESCRIBE`, which is the identity `efsd --version` reports and the driver checks; and `EFS_FUSE_PREFIX` was not exported to the driver, whose `G` group rebuilds.
 
 ```bash
-# node9900
-export TMPDIR=/tmp/efs-s6-tmp; mkdir -p $TMPDIR
-SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport tcp --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/tcp > $HOME/efs-artifacts/s6-20261124/tcp.out 2>&1'
-# fstor007
-SCREENDIR=$HOME/.screen screen -dmS s6-rdma bash -c 'cd /tmp/efs-s6-src && TMPDIR=/tmp/efs-s6-tmp python3 scripts/candidate_run.py --transport rdma --rdma-dev mlx5_0 --rdma-ip 172.16.4.127 --skip SK,SR,SIT,SIR --src /tmp/efs-s6-src --faults /tmp/efs-s6-faults --sha SHA --dir $HOME/efs-artifacts/s6-20261124/rdma > $HOME/efs-artifacts/s6-20261124/rdma.out 2>&1'
-# afterwards, on the Mac with both directories copied back (SHA256SUMS first)
+# node9900 (fstor007: tcp -> rdma, EFS_FUSE_PREFIX=/tmp/efs-merge117-fuse RDMA_DEV=mlx5_0 RDMA_IP=172.16.4.127, screen s6-rdma)
+A=$HOME/efs-artifacts/s6-20261124
+SCREENDIR=$HOME/.screen screen -dmS s6-tcp bash -c "EFS_FUSE_PREFIX=/data1/efs/deps/libfuse BRANCH=BRANCH bash $A/dry_run_host.sh tcp SHA $HOME/efs-base-6ede10a1e.tar.gz $A/driver.patch.gz $A > $A/tcp-script.out 2>&1"
+# afterwards, with both directories copied back (SHA256SUMS first)
 python3 scripts/candidate_run.py --combine tcp rdma --plan scripts/candidate_plan.tsv
 ```
 
@@ -149,37 +229,43 @@ Group order and expected wall time (the order of `candidate_groups.tsv`, shortes
 | 9 | SC | 3 | 10 | 200 | 17 |
 | 10 | E3 | 5 | 10 | 475 | 27 |
 | 11 | RN | 3 | 10 | 600 | 37 |
-| 12 | SAN | 0 | 18 | 1080 | 47 |
-| 13 | K106 | 3 | 20 | 1200 | 65 |
-| 14 | Hh | 3 | 0 | 3600 | 85 |
-| 15 | Hi | 3 | 0 | 3600 | 85 |
-| 16 | G | 3 | 30 | 1800 | 85 |
-| 17 | K111 | 5 | 30 | 7200 | 115 |
-| 18 | ML | 3 | 30 | 1800 | 145 |
-| 19 | LF | 4 | 40 | 2400 | 175 |
-| 20 | Q3T | 3 | 54 | 3240 | 215 |
-| 21 | Q6T | 6 | 55 | 3300 | 269 |
-| 22 | Hg | 3 | 62 | 3720 | 324 |
-| 23 | OT | 3 | 72 | 4320 | 386 |
-| 24 | Q9T | 9 | 80 | 4800 | 458 |
-| 25 | DC | 0 | 120 | 7200 | 538 |
+| 12 | SANA | 0 | 10 | 900 | 47 |
+| 13 | SANT | 0 | 15 | 1200 | 57 |
+| 14 | Hh | 3 | 0 | 3600 | 72 |
+| 15 | Hi | 3 | 0 | 3600 | 72 |
+| 16 | G | 3 | 30 | 1800 | 72 |
+| 17 | K111 | 5 | 30 | 7200 | 102 |
+| 18 | ML | 3 | 30 | 1800 | 132 |
+| 19 | K106 | 3 | 32 | 1300 | 162 |
+| 20 | LF | 4 | 40 | 2400 | 194 |
+| 21 | Q6T | 6 | 52 | 3700 | 234 |
+| 22 | Hg | 3 | 62 | 4100 | 286 |
+| 23 | OT | 3 | 73 | 4800 | 348 |
+| 24 | Q3T | 3 | 79 | 5700 | 421 |
+| 25 | Q9T | 9 | 80 | 4800 | 500 |
+| 26 | DC | 0 | 120 | 7500 | 580 |
 
-Total 658 min (11.0 h); Hh and Hi are unmeasured and counted as 0.
+Wall and start times are the dry run's plan (`DC` is now estimated at 125 min); the ceilings are the current groups file. Total 700 min (11.7 h); the dry run of Nov 25 ran `SAN` as one group, 18 min, ceiling 1,080 s, too short; coordinator, Nov 26); Hh and Hi are unmeasured and counted as 0.
 
 **RDMA order** (file order = run order; start in minutes from the beginning):
 
 | # | group | members | wall min | ceiling s | starts at min |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | Q3R | 3 | 54 | 3240 | 0 |
-| 2 | Q6R | 6 | 55 | 3300 | 54 |
-| 3 | OR | 3 | 74 | 4440 | 109 |
-| 4 | Q9R | 9 | 80 | 4800 | 183 |
+| 1 | Q6R | 6 | 55 | 3300 | 0 |
+| 2 | Q3R | 3 | 75 | 5700 | 55 |
+| 3 | Q9R | 9 | 80 | 4800 | 130 |
+| 4 | OR | 3 | 86 | 5650 | 210 |
 
-Total 263 min (4.4 h); Hh and Hi are unmeasured and counted as 0.
+Total 296 min (4.9 h); Hh and Hi are unmeasured and counted as 0.
 
 The hosts run in parallel, so the dry run takes the TCP host's time. Not yet run on any host: expect setup errors that these numbers do not include.
 
-**K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Ceiling:** 1,200 s = 30 x 40 s, from the 40 s per run the test's docstring and the Nov 12 page give (amd). I did not re-measure it on node9900 or fstor007: both were at load 13 to 15 from other sessions' work on Nov 25, so a timing would be contaminated and would load their runs. If a run takes longer than 40 s on the host, the group ends as TIMEOUT (FAIL, with every finished run in the log); the first dry-run log's per-run seconds are the measurement.
+**K106's "4 of 30" and the group (coordinator, Nov 25).** The count comes from `docs/status/2026-11/k106-halt-fsync-20261112.md` (round 5, Nov 12, lines 254 and 279): `tests/test_k106_halt_fsync_live.py` failed 4 of 30 on devel `8e639ae86` (wave 89) and 4 of 30 on the round-5 branch, a different tree from the fix. The plan page of Nov 24 (lines 45, 152, 261) carries it as "still fails 4 of 30 on the fixed tree". The fix that closes the row is Z2's `ad5ebe700` (Nov 22, wave 115); its page `k106-inflight-halt-z2-20261122.md` reports DATA_COMMIT waiting 6.0 s in 3 of 3 runs and gives no 30-run count for the halt-fsync test. No measurement of that test exists on the fixed tree, so the group `K106` runs it thirty times: each run's rc and seconds are in the log (the output of a failing run too), PASS means 30 of 30 and its reason says so (`VERDICT K106 PASS 30 of 30`), otherwise FAIL with the count (`27 of 30`); a run that prints NOTRUN stops the group as NOTRUN. This run decides whether K106 stays VERIFY. **Quota (coordinator, Nov 26):** `K106_QUOTA=16G`, the value the [K106 row](../k/K106.md)'s reproducer names. It is needed on this host: in the second stopped start (node9900, `dade73e1d`, default 1 GiB per member) 18 of 19 runs failed and 17 of those 18 carried errno 28, the fixture filling (runs stopping near 32,780 operations: about 8,200 files of 256 KiB, 2 GiB logical), which is not the row. With 16 GiB (dry run, 30 runs) 25 passed and the 5 failures carry no errno 28. **Ceiling:** 1,300 s = 30 x 39 s, the slowest of those 25 passing runs (36 to 39 s; the whole group 1,125 s), plus 10 percent. The 2,400 s set before came from failing 1 GiB runs and is withdrawn.
+
+## Lines for the other sessions (send at the start signal, N = the start time)
+
+- node9900 is in the candidate dry run (TCP) from the start signal for about 11.7 hours (plan time 700 min, growing if a group is repeated). No other efsd, no build under `/tmp/efs-s6-tmp`, no test there until I say it is free.
+- fstor007 is in the candidate dry run (RDMA, `--skip SK,SR,SIT,SIR`) from the start signal for about 4.9 hours (plan time 296 min). Same rule. I say "fstor007 is free" when the RDMA run ends; the node9900 run goes on after that.
 
 ## D63 rehearsals (Nov 25, head `291f944e8`)
 
@@ -192,6 +278,216 @@ Purpose: prove `scripts/soak.py --transport` with the 15 minute `rehearsal` prof
 | TCP control try 1 | node9900 | FAIL, host not quiet | 213 s | the soak's quiet-host monitor stopped it: K170's `/tmp/efs-k170-f/efsd` members started during the run (a scheduling slip, not a product result). Kept as `soak-tcp-try1` |
 | TCP control | node9900 | **PASS** | 1,054 s | head `c2f08fd0b`; same 9 events and 512 files as the RDMA run; result `transport` `tcp`, scope "one physical host, TCP, ..."; no `transport.txt` (tcp proves nothing), no `RDMA` line in the member logs, `efsd: transport tcp (EFS_TRANSPORT=tcp)` once per member start; RSS NOTRUN (rehearsal profile). Raw output `soak-tcp` (28 files, SHA256SUMS) |
 
+## K017 rerun: quota and reclaim rule (set Nov 26, before the run)
+
+Run on Nov 27: [result](candidate-dry-run-20261126.md) (harness PASS; the reclaim rule below, set before the run, read it as still climbing and was **replaced after the run**; under the replacement it is not a finding).
+
+The Nov 26 dry run's Hg group refused writes on quota from about 3100 s at 1 GiB per member, so K017 FAILs in that
+table (K017 verdict unchanged by anything below). One rerun on node9900 after the TCP half, own result:
+
+```bash
+python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W-smoke
+```
+
+```bash
+python3 scripts/evidence/k17/c1_one_host.py --seconds 3600 --work W
+```
+
+```bash
+python3 scripts/evidence/k17/space_series.py W/out/space.tsv
+```
+
+* Quota 6 GiB per member (`--quota`, the harness docstring holds the calculation): up to 1.24 GB live per member at
+  3600 s plus two 60 s compaction periods at 34 MB/s (4.1 GB) = 5.34 GB, plus about 20 %. Set once, one run.
+* The 150 s smoke must show the quota line in `n1.log`, numeric `data_bytes` for three members, non-zero tree bytes
+  and `VERDICT K17 PASS`.
+* Reclaim ([space_series.py](../../../scripts/evidence/k17/space_series.py)): garbage = `data_bytes` minus half the
+  tree bytes, per member. Product finding, even on a pass: garbage above 4.1 GB, or a line fitted over the last 30 min
+  rising more than 10 % of that window's median. Otherwise the fixture explains the Nov 26 refusal. Report min, median
+  and max per 10 min. A quota refusal at 6 GiB ends it: send the series, no second quota.
+
+**Reclaim rule since Nov 27 (coordinator; replaces the last bullet above, after the run).** That rule is ill-posed for
+this workload: its live data grows for the whole run, so garbage that follows live data read as climbing.
+`space_series.py` now says PRODUCT (exit 1) when, on any member, garbage is above 4.1 GB; or garbage over half the tree
+bytes (the ratio) rose over the last 30 min by more than 10 % of its value; or garbage rose by more than 10 % over the
+last 30 min while the tree bytes did not grow (1 % at most). "Rose" is the change of the line fitted over those 30 min,
+"its value" the window's median (the same measure as before). Garbage that rises with a growing tree and no such rise of
+the ratio is printed, not a finding.
+
+**Two measures and a coverage rule (second and third review and a ruling after it, Nov 27, after the rerun).** The
+change over the last 30 min is judged by the fitted line (above) **and** by the median of the load's last 120 s less the
+median of a baseline, against the baseline: the samples of the 180 s up to the window's start, else the last sample
+before that. (Until the third review the baseline was the window's first 120 s, which a +20 % step in the window's first
+45 s, or a straight 10.5 % rise from its start, passed.) Either measure finds, so a 15 % step in the last 3 minutes under
+a flat tree is a finding (the line alone reads it as about 8 %).
+
+**Known limits.** The compared end stays 120 s (two compaction periods), although the coverage ends are 180 s: read over
+180 s, a straight 10.5 % rise from the window's start is 9.98 % and passes. 120 s was chosen after looking at one
+recorded run, whose ratio moves by +8.7 % between single end samples and −2.4 % between 120 s ends; no second run has
+tested the choice. At the 60 s cadence a step that begins in about the last 90 s of the load may not be seen (it moves
+at most one of the two or three samples compared). A straight rise that begins at the window's start is measured at about
+95 % of its size, so one under about 10.6 % can pass. If no sample falls in the last 120 s, the last sample is compared.
+The 4.1 GB bound applies in every case.
+
+**Coverage.** The members sampled must be exactly 1, 2 and 3 (`--members`), each with at least 20 sample times in the
+last 30 min (a time written twice counts once; a 60 s sampler gives 30), no gap over 5 min counting the window's edges,
+2 samples in each 180 s end and one in the 5 min up to the window's start; else INCOMPLETE (exit 3, NOTRUN), never exit
+0. A finding of a covered member, or the broken bound, still reads PRODUCT. Dropped samples (`data_bytes` `-`:
+`gc-status` timed out) are counted and printed.
+
+**Sampler (coordinator, Nov 27: 30 s did not fit rounds of 10 to 13 s, which would walk the mount under test about 40 %
+of the time).** `c1_one_host.py` samples at multiples of 60 s on the monotonic clock (`space_series.each_tick`); a round
+(tree walk on mount A plus three `gc-status`) that ends past ticks skips them, and the next is the first multiple at
+least 15 s after it ended: **a round over 45 s skips a tick.** **What makes the series incomplete:** every round between
+45 and 105 s gives one sample per 120 s, 15 or 16 in the window; 11 or more of the window's 30 ticks lost (to rounds
+over 45 s or to `gc-status` timeouts) leaves under 20; two of the three ticks lost in an end, or a round of about
+5 min, does too. Each row of `space.tsv` carries `round_s`, what its round took, and `space_series.py` prints the median
+and longest. In the Nov 27 series on node9900 the interval was 40 to 43 s in the window with a 30 s sleep between
+rounds, so rounds of about 10 to 13 s. Tested on a stub clock and a stub cluster; this schedule has not run on a real
+cluster. Replay of that recorded series (30 s cadence) under the current rules: exit 0, FIXTURE (ratio −0.003 fitted,
+−0.044 from the baseline to the last 120 s; garbage +28 % there with the tree +32 %).
+
+**K017 criterion since Nov 27 (coordinator, the row's Owed item; changed after the rerun).** `c1_one_host.py` passes when
+both workers exit 0 with `errors=0 mismatch=0 verified_bad=0`, the cross-check is clean, and no mount or member log,
+read after the unmounts, holds `publish-stalled`, `flush-meta`, `report-stuck`, `report-no-progress`, `report-loop`,
+`report-sync-fail` or `report-slot-timeout` (the last two added later on Nov 27, coordinator).
+`pub-stale` refusals are printed per member and per `why`, with no limit: each is the designed STALE answer, which the
+client replays. **Known gap:** nothing ties one refusal to the final result of its publication (no publication id on the
+server line, no client line for success after STALE). Tested over the real harness with a stub cluster and one generated
+line of each kind.
+
+**One 150 s run of that harness on xorinox (Nov 27): FAIL, on a criterion the change did not touch.** Tested: product
+devel `19bdc27db` (the branch changes no source), tree of commit `4903c2967`, 16 CPU, TCP, quota 6G. Product, host and
+build all differ from the node9900 rerun (`EFS_FAULTS=1` tree of `6ede10a1e`), so this does not show that the new
+harness fails where the old one passed; the 43 driver tests passed there in 5.1 s. All five counts 0, `pub-stale` n1 2 (`image-base`), A PASS, cross-check clean; **B `verified_bad=2`** in its
+final pass (one file read 0 bytes, one 1,435,910 bytes matching no version), `mismatch=0`, 10 earlier reads settled on
+re-read. B's final pass reads each file once, without the re-read its running readers use
+([w125_concurrent.py](../../../scripts/evidence/w125/w125_concurrent.py), `final_verify` against `remote_check`), and
+B started late and runs shorter, so both stop together: B's result was written 2.8 s before A's, while A's last
+modifications may still have been in flight. **Whether these two reads are that race in the check or a product read
+error is not shown:** the harness passes no `--mismatch-dir`, so the bytes of the two reads were not saved
+(`saved=0`). If it is the check's race, `Hg` can fail on any product. One run, with the check as it was; changed
+afterwards (below). Kept for an open investigation: xorinox `~/efs-s6-k17-xorinox-20261127/` (stores, logs,
+identity; 301 MB; `SHA256SUMS` sha256 `7a424213…`). Full sum:
+`7a4242131ac77e3300b3e28719e399d494a4889412e544b44e8ec4a648d34dff`. Command, in a tree of that commit after
+`make efsd efs-fuse efs-mgmt tests/faults/efsd`: `python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W`.
+
+**B's final verification (since Nov 27, coordinator).** At commit `510b79707` nothing orders B's final reads after A's
+last write: `c1_one_host.py` lines 97-103 start A for N s and B 60 s later for N-60 s, line 104 waits only after each has
+run its own final verify; `w125_concurrent.py` lines 605-610 go from the client's own timer to `final_verify`, and lines
+560-578 read each file once, with no lock and no re-read (the running readers re-read three times, lines 337-367). A
+never calls fsync; its `close()` is the publication point (lines 408-431). So the check could read a file A was still
+modifying. Now:
+
+* A writes one line per modification (name, version, operation, ok, start, end; `--writes-log`). The harness waits for
+  A's process to exit and only then renames that file to `out/a.stopped`.
+* B's final verification starts only once A has exited: it waits on a pipe the harness closes after putting `a.stopped`
+  in place (`--writer-done`, `--writer-gone-fd`; an event, no poll, since later on Nov 27, after the campaign's binaries
+  and harness were built, which poll for the file). Without it after 600 s it is not run and counts one `verified_bad`.
+* Every final read matching no version is `verified_bad`. It is read once more and printed with both readings:
+  `BAD-HEALED` (the second read is exactly A's last successful version) or `BAD-STAYS` (anything else).
+* A running reader's mismatch that settled on a version is printed as `TRANSIENT` and counted
+  (`transient_while_writer_wrote`); one on a read begun after A had exited is a mismatch. One that never settles is a
+  mismatch, as before.
+* Every mismatching read of both clients keeps its bytes (`out/mismatch-a`, `out/mismatch-b`; `--save-cap 10000`, an
+  overflow prints `SAVE-CAP`). After both ended, each such file is read from a fresh mount on member 3 into
+  `out/settled`.
+* `--no-reread` runs the earlier check (B verifies on its own timer, one read), with the same logs and bytes.
+* No sync is added: `close()` is the contract under test. A first-pass read that matches **any** version still passes, as
+  before, so a stale but whole version is not seen by client B.
+
+Tested: the w125 self-tests (a generated case per rule) and the harness with a stub cluster, on the Mac. No run over a
+product with this change yet.
+
+## K017 check on two sources (node9900, after DC; set Nov 27, before the runs)
+
+Coordinator: settle by content whether the xorinox `verified_bad=2` is the check's race or a product read error. Devel
+`19bdc27db` and `6ede10a1e` (the source of the 3,600 s runs; without `ced200c52`, `fd00ab623`, `7aed33063`), each with the
+same `scripts/evidence/k17` and `w125` of this branch, built as the failing xorinox run was (plain make; node9900 has 192
+CPUs, xorinox 16).
+
+* **First, the kept xorinox stores** (result below): [k17_replay.py](../../../scripts/evidence/s6/k17_replay.py) starts a cluster on a
+  copy of them with the `19bdc27db` build and reads `w3/d002/f000302` and `w0/d001/f000401` from a fresh mount. That run
+  saved no bytes of the two bad reads, so only the settled content can be judged. A file equal to no version stops
+  everything.
+* **Then**, per source, alternating, 10 runs of 150 s with the earlier check (`--no-reread`), then 10 with B verifying
+  after A exited; TCP, quota 6G. A run with nothing wrong and no saved read is deleted; any other keeps stores and logs.
+* **Classifier** ([k17_ab_report.py](../../../scripts/evidence/s6/k17_ab_report.py)): each saved read is cut into the
+  product's 128 KiB chunks, each labelled against version k (the highest whose modification had begun when the read ended)
+  and k-1, by prefix: `k`, `k-1`, `both` (equal to both), `zeros`, `OTHER`; rolled up per 1 MiB `write(2)` block of the
+  harness, where a block holding more than one of k, k-1 and zeros is `mixed`. The coordinator asked for the write block;
+  a 1 MiB block of a rewrite in flight can hold several chunks of different age, so the finer cut decides, and cannot hide
+  foreign bytes. An `OTHER` chunk is shown again in 4 KiB pieces.
+* **Truncate in flight** (coordinator, Nov 27, provisional, set after the series first stopped: an in-flight state for
+  the harness; whether the product may show it at all is a contract question the coordinator takes to the user and
+  records in a row). A class of its own when the read is version k's bytes followed by zeros up to k-1's length, k is a
+  `shrink` whose window overlaps the read's, and the re-read or the settled content is k; the chunk holding the cut is
+  then labelled `k+zeros`. The window is the writes log's, A's `open` start to `close` end: the `ftruncate`'s own start
+  is not logged, so an overlap with that call is not shown. Neither is the read's end: its window runs to when its bytes
+  were saved. A `zeros` chunk where k-1 had data is `OTHER` unless a truncate of k (shrink or rewrite) is in flight.
+* **The series stops** at an `OTHER` chunk, at settled content that is not A's last successful version (deleted files
+  excepted), at a `BAD-STAYS`, or at a mismatch client A reads on its own files. A `BAD-HEALED` does not stop it.
+* No failure of the earlier check in 20 runs would mean not reproduced on this host, not a rate, and the other 20 would
+  then settle nothing.
+
+[k17_ab.sh](../../../scripts/evidence/s6/k17_ab.sh) runs all of it. `DIR` is on the host's local disk and holds the two
+archives and, under `xroot/`, the copy of the kept stores (`xroot/w/k17/n1..n3`, checked against that copy's
+`SHA256SUMS`). `COMMIT` is the branch commit the harness is taken from (recorded with the result).
+
+```bash
+git archive 19bdc27db -- . ':(exclude)scripts/evidence/k17' ':(exclude)scripts/evidence/w125' | tar -x -C NEW && git archive COMMIT scripts/evidence/k17 scripts/evidence/w125 | tar -x -C NEW && COPYFILE_DISABLE=1 tar -czf new.tar.gz -C NEW .
+```
+
+(the same for `6ede10a1e` as `old.tar.gz`)
+
+```bash
+EFS_FUSE_PREFIX=/data1/efs/deps/libfuse EDELETE=$HOME/bin/edelete NEW_SHA=19bdc27db OLD_SHA=6ede10a1e bash k17_ab.sh DIR 10 150
+```
+
+Tested before the runs: both scripts' `--self-check`, and `k17_ab.sh` once on the Mac over a stub tree without stores
+(order, phases, stop, used-DIR refusal). The replay runs on a real cluster for the first time in the campaign.
+
+**Replay result (Nov 27, 06:57:14Z, node9900, `19bdc27db` build, on a copy of the stores; 10,880 files checked against
+the copy's sums first).** The final content of `w3/d002/f000302` equals version 5 (1,435,910 bytes) and that of
+`w0/d001/f000401` equals version 4 (2 bytes; the failing read was 0 bytes). By the coordinator's rule the two bad reads
+were transient. Whether these are the writer's **last** versions cannot be checked: that run kept no writes log. The
+campaign's runs keep it.
+
+**Campaign: stopped at 07:11:12Z by its own rule, on the fifth run (unchanged check, `19bdc27db`, run 3); resumed at
+07:20:02Z with the class above** (`k17_ab.sh` with `RESUME=1`: the same binaries, checked against `identity.txt`, and the
+same harness; the five runs reclassified from their kept files into `reclass.txt`, `results.txt` left as it was).
+
+- **Where and what:** node9900 (192 CPUs), TCP, quota 6G, 150 s per run; harness of `87665fb95` over `19bdc27db`
+  (`efsd` `140da27f…`, `efs-fuse` `077039a2…`) and over `6ede10a1e` (`efsd` `79a0a15c…`, `efs-fuse` `3734e353…`).
+  Command: the `k17_ab.sh` line above. Beside the first runs: this session's driver tests, 06:59:51Z to 07:00:54Z and
+  07:07:00Z to 07:07:24Z.
+- **The read that stopped it, and what the product did** (one case, `19bdc27db`): client B read
+  `w2/d002/f003952` and got version 0's length, **198,604 bytes, holding version 1: its 35,114 bytes, then zeros to the
+  end** (compared whole). A's version 1 was a "shrink": `open`, `fstat`, one `ftruncate` to 35,114, `close`, from
+  07:10:43.9503Z to .9563Z; B's read began .9518, 1.4 ms after A's `open` began, and had returned by .9572. So the length
+  B used was the one from before the truncate and the tail it got was the one from after. B's re-read 2 s later and a
+  fresh mount after both clients ended read version 1. B's client log has no line naming the inode (330411), so it does
+  not tell whether the length came from a cached attribute, the `open` or a `getattr`, nor whether the zeros came from a
+  trimmed chunk, a missing chunk read as a hole, or the kernel filling a short reply. The one related line is the hole
+  count (`efs: read hole`, at most one a second): 208 at .730 and 210 at 07:10:44.912, so one hole in between was not
+  printed; whose it was is not known. The first classifier said `OTHER` (the cut lies inside a 128 KiB chunk).
+- **Raw** (not in Git): node9900 `/tmp/efs-s6-k17ab/` (all five runs, stores and logs; kept for this open question);
+  Mac `/Users/mike/efs-artifacts/s6-k017-other-20261127/` (the saved reads of the stopping run, its settled file, A's
+  writes log, `campaign-results.txt` `c16e1bcc…`; `SHA256SUMS` `9dc9e316…`); the stopping read's sha256 `ea77345f…`.
+  The xorinox stores' copy: `/Users/mike/efs-artifacts/s6-k017-mismatch-20261127/`, `SHA256SUMS` `7a424213…`.
+
+## After the dry run on node9900: K017 rerun, then DC alone
+
+Run once on Nov 27 by a one-time script, `after_dry_run.sh`, since deleted (third review): `git show
+e84822659:scripts/evidence/s6/after_dry_run.sh` (sha256 `a4fb972e…`, the copy that ran). It ran, with nothing of this
+session beside it, the K017 150 s smoke, one 3600 s K017 run, then group `DC` alone with that branch's `scripts/`
+against the dry run's binaries, and copied `DC`'s output to `ARTIFACTS/dc-only` itself. The driver does this now:
+`--groups Hg,DC --copy-to COPY` (the `DC` row above).
+
+Checks of that run: `ARTIFACTS/after.rc` (`DC rc=0`), `hg-rerun/series.txt` (`VERDICT reclaim`), `hg-rerun/long.out`
+(`VERDICT K17`), `dc-only/groups.tsv`. Output stays outside Git with `SHA256SUMS`. Afterwards delete
+`/tmp/efs-s6-run/{hg-rerun,dc}` and the decoder build tree under `~/efs-artifacts/decoder-check/`.
+
 ## Not verified
 
-No group ran. The commands' flags were read in the scripts' argument parsers, not run (`--work`, `--rel`, `--root`, `--port`). The `proof` of OR and SIR (`transport rdma` in the output) is a guess at a line no product code prints. The `Q` row-to-gate mapping (`gates` column) is taken from the plan page's row text. Remaining gate: phase 2.
+No group ran. The commands' flags were read in the scripts' argument parsers, not run (`--work`, `--rel`, `--root`, `--port`). The `Q` row-to-gate mapping (`gates` column) is taken from the plan page's row text. Remaining gate: phase 2.

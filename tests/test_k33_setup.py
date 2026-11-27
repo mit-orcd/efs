@@ -82,7 +82,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 for failed_exit in (False, True):
     with tempfile.TemporaryDirectory(prefix='efs-mount-setup-') as directory:
-        c = SimpleNamespace(dir=Path(directory), env={}, mounts=[], notes=[], ep=lambda i: '127.0.0.1:19999')
+        c = SimpleNamespace(dir=Path(directory), env={}, mounts=[], mount_logs=[], notes=[], ep=lambda i: '127.0.0.1:19999')
         process = Mock()
         process.poll.return_value = 1 if failed_exit else None
         process.wait.return_value = 0

@@ -297,6 +297,12 @@ int main(void){
    rc=efs_client_rpc_report_dirty_pub(1,r,2,&irec,1,1,&pid);uint64_t sent=efs_client_rpc_last_sent();
    deadline=0;phase=2;t0=now;rc=efs_client_rpc_report_resolve(1,r,2,&irec,1,1,&pid,sent,rc,4242); }
  assert(rc==EFS_ERR_IO && applies==2 && now-t0>=8000 && now-t0<8000+1000);
+ /* K170: a budget cut (EFS_ERR_DRAIN_BUDGET) is not a transient code: it comes back
+  * unchanged, with nothing asked or re-sent, although this identity reached a server. */
+ reset();recs2(r);
+ { struct efs_ino_size_rec irec={.ino=4242,.size=2u<<20};pid.mint_ns++;pid.seq++;
+   assert(efs_client_rpc_report_resolve(1,r,2,&irec,1,1,&pid,1,-1000,4242)==-1000);
+   assert(!queries[1] && !queries[2] && !queries[3] && !execs[1] && !execs[2] && !execs[3] && !applies); }
  /* F: one record lost its CAS (another writer moved chunk 1), reply lost:
   * the receipt says partial, a definite STALE (replay the loser), not EIO. */
  reset();recs2(r);committed[1]=77;r[1].base_gen=5;drop_reply=1;rc=report(r,2);

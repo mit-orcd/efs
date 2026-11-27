@@ -88,6 +88,7 @@ static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci)
 static void dcache_pin_release(struct dcache_ent *e){e->pin_held=0;}
 void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
+void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 static uint64_t dcache_seq_next(struct dcache_ent *e){e->snap_seq=++seqctr;return seqctr;}
 static void export_forget_unreported(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out)
