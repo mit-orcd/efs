@@ -734,11 +734,83 @@ screen or mount left.
 
 ## K183 step 1: one-hour heap profile
 
-Three servers on amd, member 1 under valgrind massif for 65 minutes
-(`run.py massif`, sites summed by
-[`massif_sites.py`](../../../scripts/evidence/k183/massif_sites.py)): its live
-heap did not grow, and no allocation site without a limit was found. Details are
-written with the long run's result.
+Not a gate; decides nothing. **Result: no server memory growth in this hour, and
+no allocation site in `efsd` without a limit was found.** The 2.6–7.6 MiB/h of
+the 4 hour runs did not appear here (3 servers instead of 5, no server stopped,
+65 minutes).
+
+**What was run.** Source `42923e467`, amd (32 CPUs, 119 GB, glibc 2.43), TCP on
+loopback, O_DIRECT, quota 8G. Three servers; member 1 under valgrind 3.26.0
+massif (heaptrack is not installed), built for baseline x86-64
+(`EXTRA_DEFS="-march=x86-64-v3 -mtune=generic"`) because valgrind cannot run the
+AVX-512 build; members 2 and 3 native. Two mounts. Load for 3900 s: the long
+run's load below (the soak's writers and verifies plus the rename/delete lane).
+512 files, 30416 acknowledged `fsync` writes, 15200 create–rename–delete cycles,
+4 full read-backs on both mounts: no call failed, exit 0. `raft.log` grew from 4
+to 350 MiB on each server without rotating. Group 0 was led by member 1 and
+group 2 by member 2 throughout.
+
+```bash
+make -j32 EFS_GIT_ID=42923e467ed2 all tests/faults/efsd
+```
+
+```bash
+gcc -O2 -Wall -Wextra -shared -fPIC -o heapstat.so heapstat.c -lpthread
+```
+
+```bash
+python3 k183/run.py massif TREE HELPERS WORK OUT 42923e467ed25c8eb2013381cd20a3aa6501381e 3900 VGTREE/tests/faults/efsd
+```
+
+```bash
+python3 scripts/evidence/k183/massif_sites.py OUT/massif.vgdb.*
+```
+
+(`VGTREE` is a second copy of the source built with the `EXTRA_DEFS` above;
+[`run.py`](../../../scripts/evidence/k183/run.py) takes a snapshot of member 1
+every 10 minutes. The copy that ran, `67ef40c7…` in `binaries.txt`, did not yet
+take the 10 minute memory maps added for the long run.)
+
+**Measured.** Member 1's live heap at minutes 10, 20, …, 60: 37.7, 36.8, 33.5,
+38.0, 36.8, 34.2 MiB; short peaks to 60 MiB. Members 2 and 3, heap in use,
+10 minute medians 36.0–39.3 MiB; anonymous memory 45 → 47 → 42 and
+42 → 44 → 41 MiB. Mounts: client 0 heap in use rose 125 → 217 MiB in the first
+30 minutes and then stayed about level, while its anonymous memory kept rising,
+106 → 235 MiB; client 1 heap 89 → 188 MiB then level, anonymous level at
+167 MiB. Massif sees `malloc` only: not direct `mmap`, thread stacks or free
+space held by the allocator.
+
+**Allocation sites in `efsd` and what limits each** (member 1, KiB at the six
+snapshots; sites from
+[`massif_sites.py`](../../../scripts/evidence/k183/massif_sites.py)). Limits are
+from reading the code, not from forcing them.
+
+| Site | KiB | Limit |
+| --- | --- | --- |
+| `raft_disk.c` record buffer | 8192 | one per process |
+| `raft_disk.c` command cache | 4095–4082 | 2 MiB per hosted Raft group, trimmed |
+| `reclaim.c` fence tables, `raft_host.c` start-up tables, request receipts, telemetry ring, KV open | 6144, 4337, 640, 513, 102 | fixed at start |
+| `handler.c` per-connection request and reply buffers | 2800–5200 | at most 1 MiB each per connection thread, freed when it ends; at most 4096 connections; idle pooled ones closed after 30 s. No total byte limit: the product of those is about 8 GiB |
+| `query_disk.c` index state | 2269 + 2048 | one generation held, two during a refresh, inside a 256 MiB budget |
+| `query_catalog.c` | 112 | per index generation |
+| KV memtable (`kv_lsm.c`) | up to about 3100 | memory budget, 128 MiB on this host; applies are refused at it |
+| KV memtable copy for a snapshot (peak only) | 2253 | freed with the snapshot |
+| KV block cache (`kv_seg.c`) | 650–1400 | 256 blocks of about 8 KiB per open segment, freed with the segment |
+| KV sparse index, block hashes, bloom filters | up to about 510 | per segment: one index entry per block, hashes at most 128 KiB |
+| `iostats.c`, `store.c` I/O buffers | 71–156, 136 | one per live thread, freed when it ends |
+| KV scratch buffers, heartbeat, inode rows | at most 65, 66, 50 | largest item seen; fixed; stored inodes |
+| packer pass, AppendEntries frames (peak only) | 6336, 3072 | freed after the pass; frames queued for a peer at most 16 MiB and 2048 |
+
+Two limits grow with **what is stored, not with time**: block cache and sparse
+index are per segment, and the number of segments is not capped at 64 (level 1
+may exceed it). Here the 25 segments hold 1.7 MiB per server.
+
+Evidence (Mac): `/Users/mike/efs-artifacts/k183-12h-20261127/`,
+`SHA256SUMS.step1` (28 files: build logs, binary hashes, snapshots, samples,
+server logs, store sizes), its own sha256
+`f44ad1368dd7ace9a0b7542ef467d58f7a4b48498f7e675defc554fcca869787`.
+`efsd` under massif `de8fcf38…`, native `tests/faults/efsd` `4d8a5e0c…`; full
+values in `binaries.txt` there.
 
 ## K183 long run: decision rule, fixed before the start
 
