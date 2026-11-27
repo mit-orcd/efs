@@ -1,6 +1,6 @@
 # Append prepared admission — Linux qualification
 
-Verdict: **INCOMPLETE — second native-host gate remains open.**
+Verdict: **PASS for the scoped append qualification; declared host limits remain NOTRUN.**
 
 Current runtime source is `65615f71e15302ee28f44701b42d3c567b09df3e`;
 archive SHA-256 `d9c088b0f7c1f1bd57ffdaaf47d728a002f2da3998d6df47c3b8dd6834b5bcee`.
@@ -26,7 +26,7 @@ result is relabeled as having tested that later documentation integration.
 | Pressure release and expiry | PASS; g7-append-release and g7-append-deadline |
 | Four-writer, step-down and lost-reservation failover | PASS, all three; g7-failover |
 | Declared Stage 2 loopback-3 | PASS, all eight requested gates; g7-stage2; three members on one host, not distributed topology |
-| Required second native host | IN PROGRESS on user-selected node9901; node9900 remains NOTRUN because another campaign occupies it |
+| Second native host, node9901 | COMPLETE, 885 commands, FAIL 0, OVERBUDGET 0, NOTRUN 3 declared host limits; g7-full |
 | Additive G/H integration controls on 5a21dcca9 | PASS, two commands / 25 tests, under unchanged 30-second budgets |
 | Third-host broad and focused sanitizers | PASS on intel1: 86 ASan/UBSan, 72 TSan, 14 focused checks; prior-source results below remain historical |
 | Final merge and bulk cleanup | OPEN |
@@ -637,7 +637,7 @@ Broad binary manifests were retained before cleanup as
 TSan efsd `be403f68bfa08b6e3e4f7c16dc3f1bbc9ca78407174f515928678ec1b60557cc`.
 These are distinct from ordinary/fault build hashes and from historical
 node9901 sanitizer builds. Broad and focused sanitizer gates are closed;
-the second native-host gate and final merge are still open.
+the second native-host gate was still open at this receipt; its later completion is recorded below.
 
 
 Driver reproduction from qualification follow-up
@@ -705,7 +705,7 @@ node9900 remains NOTRUN because another campaign owns it. The host guide names
 node9900 by operational convention, not an append correctness requirement.
 node9901 passed admission and normal/fault builds using the same source archive
 and two-job driver. Its live daemons and mounts are protected. The independent
-native lane is in progress under `/tmp/efs-aq28`, with receipts at
+native lane completed under `/tmp/efs-aq28`, with receipts at
 `node9901:~/efs-artifacts/append-final-20261127-node9901`. This substitution
 does not claim RDMA qualification or change the general host guide.
 No merge or final bulk cleanup is yet claimed.
@@ -716,3 +716,43 @@ qualification-logic controls and unconditionally labels actual hardware runs
 NOTRUN. The full runner counts that marker as a declared host-limit row;
 this is not a hardware inventory or evidence of missing cards. No live RDMA
 qualification is claimed from either native command-suite result.
+
+
+### Completed second native host and final review
+
+User-selected node9901 closes the independent second native lane on exact
+`65615f71e15302ee28f44701b42d3c567b09df3e`, using the same archive and two-job
+driver hashes above. Normal/fault builds PASS (34.826/35.289s), fault fixture
+PASS, all 35 post-build controls PASS without skips. Full native **COMPLETE**:
+885 commands, zero failures, zero budget overruns, three declared NOTRUN rows.
+Suite time 3,212s plus 12s build; complete invocation 3,224.728s. The NOTRUN
+rows are absent external cluster scripts, absent valgrind headers, and the
+live-RDMA fixture marker described above. node9900 itself remains NOTRUN.
+
+Environment: bare-metal AMD EPYC 9474F (two 48-core sockets, 192 logical CPUs),
+Linux 5.14.0-503.38.1.el9_5.x86_64, GCC 11.5.0 (Red Hat 11.5.0-14), Python
+3.9.25, FUSE `/data1/efs/deps/libfuse`; local TCP fixtures, not a distributed
+or live RDMA qualification. Four-CPU affinity 0–3, 8 GiB memory, zero swap,
+2048 runtime tasks; cpu.max unavailable. All original budgets and accounting
+limits apply. Closure exit 0, no owned processes/mounts and no guard failures.
+858 accounting samples; max scan 5.266221s, peak 7,490,850,816 bytes,
+minimum free 1,852,508,278,784 bytes.
+
+Retained summary/timings/commands/progress/build/enumeration:
+`node9901:~/efs-artifacts/append-final-20261127-node9901/g7-full/retained`.
+Summary SHA-256 `ef623cfed6be8caff49ef94c6d2f3be67113f0a43e9319870bc52aa4a25b4036`;
+timings `8f2c37181335433382e2b707869f04da96f03f37d53b88542deb0f97a29049ef`.
+The same evidence root holds `g7-build/{normal,fault}-binaries.json` and
+`review-source-audit.json`: all 4,328 tracked files in each normal/fault tree
+match the verified archive; all five binaries in each tree match their initial
+build manifests. Normal efsd SHA-256
+`51a30f7a4a6609ab219c6ea4e34ef6bdc9d65b58df4997b1f066123c49f840df`;
+fault efsd `384010fd18c258a4373197527e797207f2239d3e7e583d3c4f24111a0aa9be8e`.
+
+Final read-only review verified the source identities, original failures,
+corrected reruns and explicit open gates. The final integration retains the
+qualified product bytes; later tooling deltas and their checks are separately
+identified above. Canonical navigation rebuilt after the latest devel merge:
+13 tests PASS (91.296s), eight known-bug routes checked; 3,447 unresolved calls
+remain navigation coverage gaps. Documentation checks PASS. These checks do
+not promote the separate Stage 3 release gates or the declared NOTRUN rows.
