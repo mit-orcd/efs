@@ -634,12 +634,19 @@ mounts are UNRESOLVED. Only member 5 is BELOW.
 - **Run:** 11:53:05Z to 15:56:10Z on Nov 27, `amd`, same environment and
   commands as above. Idle at preflight. Sampler `errors.log` empty; 10206 process
   samples and 495 mapping samples.
-- **Build** (11:40:20Z, 19 `warning:` lines): `efsd` `e58ed09c…6b06501`,
-  `tests/faults/efsd` `f318b0f6…ba6ce8123c`, `efs-fuse` `113dbfa5…81522`,
-  `efs-mgmt` `fd976adb…aaf3526ccd5`, `efs-bench` `b9452e75…55da`; full values in
-  `run4hs4-extra/binaries.txt`.
+- **Build:** 11:40:20Z, 19 `warning:` lines; binaries in the table below.
+- **Status polls:** the 9 non-zero status results in `timeline.jsonl` all fall
+  between a scheduled event's start and end.
 - **Peaks:** `VmHWM` 27–113 MiB per member and at most 194 MiB per mount, within
   the D4 bounds.
+
+| Binary | sha256 |
+| --- | --- |
+| `efsd` | `e58ed09cfab36a42c901f3d9762a29faa5f1f887cc82ee7709af904366b06501` |
+| `tests/faults/efsd` | `f318b0f6ffc392c3df13e5a573692d9646bdd917f6e77fbbdb0b05ba6ce8123c` |
+| `efs-fuse` | `113dbfa5003d3c1f916523f68ff2aedb580dede1cd9e1dad650a008c27781522` |
+| `efs-mgmt` | `fd976adb77e2bc7619c0624f8334257241979a443a99795f71607eaf3526ccd5` |
+| `efs-bench` | `b9452e759f94534d7356a7d53dd6c4a8f044a69191d7a1f7140b9939157f55da` |
 
 ### H by instance (MiB/h [95 %])
 
@@ -706,8 +713,8 @@ result:
 - **Mounts:** after age 60 minutes most of the growth is one step each (mount 0
   +7.9 MiB at age 107, mount 1 +6.9 MiB at 182) inside one anonymous mapping of
   98316 KiB, present in every sample from age 16 minutes on. Its resident part
-  went from 64.3 MiB to 80.8 and 72.5 MiB, so that mapping can add at most about
-  15 and 24 MiB more. Its owner was not identified. About 3 MiB per mount grew
+  went from 64.3 MiB to 80.8 and 72.5 MiB, so if it is one mapping (the sampler
+  keys by size) it can add at most about 15 and 24 MiB more. Its owner was not identified. About 3 MiB per mount grew
   elsewhere. The first run's mounts were BELOW on older source; the difference is
   not attributed.
 - **Member 4** after its last leadership gain (ages 90 to 201 minutes): raw
