@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Private coordinator: bounded K170 Linux build/fixture stages; no soak."""
+import argparse,json,os,subprocess,sys,time,threading,shutil,hashlib
+from pathlib import Path
+p=argparse.ArgumentParser();p.add_argument('role',choices=['supervise','worker']);p.add_argument('--root',required=True);p.add_argument('--out',required=True);p.add_argument('--source',required=True);p.add_argument('--stage',choices=['build','fixtures','full','asan','tsan','mounted-normal','mounted-fault','fault-release','fault-deadline'],required=True);a=p.parse_args()
+R=Path(a.root);O=Path(a.out);S=R/'normal';unit='efs-append-q26-'+a.stage
+pid_limit=2048 if a.stage in ('full','asan','tsan','mounted-normal','mounted-fault','mounted-owner','fault-release','fault-deadline') else 256
+assert (R/'OWNER').read_text().strip()=='efs-append-linux-qualification-20261126'
+assert (R/'SOURCE').read_text().strip()==a.source
+O.mkdir(parents=True,exist_ok=True)
+limits={'build':3600,'fixtures':2400,'full':5400,'asan':7200,'tsan':7200,'owner-build':3600,'mounted-normal':3600,'mounted-fault':3600,'mounted-owner':3600,'fault-release':1230,'fault-deadline':1230}
+env=dict(os.environ,EFS_FUSE_PREFIX='/data1/efs/deps/libfuse',EFS_GIT_ID=a.source[:12],EFS_GIT_DESCRIBE=a.source[:12]+'-append-qualification',EFS_GIT_BRANCH='qualify/append-linux',EFS_BUILD_JOBS='4',EFS_TEST_JOBS='4',EFS_SAN_JOBS='4',TMPDIR=str(R/'tmp'))
+(R/'tmp').mkdir(exist_ok=True)
+def record(name,value): (O/name).write_text(json.dumps(value,indent=2)+'\n')
+def run(label,cmd,seconds,cwd=S,extra=None,expected=0):
+ start=time.time();log=O/(label+'.log')
+ with log.open('xb') as f:
+  r=subprocess.run(['timeout','-k','10',str(seconds)]+cmd,cwd=cwd,env=dict(env,**(extra or {})),stdout=f,stderr=subprocess.STDOUT)
+ row={'label':label,'command':cmd,'source':('da0e6577f23070013fe4261d9afc6f740c147a5a' if a.stage in ('owner-build','mounted-owner') else a.source),'seconds':time.time()-start,'exit':r.returncode,'expected_exit':expected,'log':str(log),'sha256':hashlib.sha256(log.read_bytes()).hexdigest()}
+ with (O/'rows.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
+ print(json.dumps(row),flush=True)
+ if r.returncode!=expected: raise RuntimeError('failed '+label)
+if a.role=='worker':
+ cg=Path('/sys/fs/cgroup')/Path('/proc/self/cgroup').read_text().strip().split('::',1)[1].lstrip('/')
+ actual={k:(cg/k).read_text().strip() for k in ('memory.max','pids.max')}
+ actual['cpu_affinity']=sorted(os.sched_getaffinity(0))
+ actual['cpu.max']=(cg/'cpu.max').read_text().strip() if (cg/'cpu.max').exists() else 'UNAVAILABLE'
+ record(a.stage+'-containment.json',{'cgroup':str(cg),'limits':actual})
+ assert actual['memory.max']=='8589934592' and actual['pids.max']==str(pid_limit)
+ assert len(actual['cpu_affinity'])==4, 'four CPU affinity not enforced'
+ record(a.stage+'-environment.json',{'source':a.source,'uname':os.uname(),'env':{k:v for k,v in env.items() if k.startswith('EFS_') or k=='TMPDIR'},'started':time.time()})
+ if a.stage=='build':
+  for name in ('normal','fault'):
+   run(name+'-build',['make','-j4','all']+(['EFS_FAULTS=1'] if name=='fault' else []),1800,cwd=R/name)
+   record(name+'-binaries.json',{f:hashlib.sha256((R/name/f).read_bytes()).hexdigest() for f in ('efsd','efs-fuse','efs-mgmt','efs-bench','libefs.a')})
+ elif a.stage=='fixtures':
+  run('candidate-controls',[sys.executable,'scripts/evidence/append-tail/check_candidate.py'],2200)
+ elif a.stage=='full':run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all'})
+ elif a.stage in ('asan','tsan'):run(a.stage,['bash','tests/sanitizer_check.sh',a.stage],7100,extra={'EFS_SAN_LOGDIR':str(O/a.stage)})
+ elif a.stage in ('fault-release','fault-deadline'):
+  manifest={'source_id':a.source,'efs_faults':1,'binaries':{f:hashlib.sha256((R/'fault'/f).read_bytes()).hexdigest() for f in ('efsd','efs-fuse','efs-mgmt')}}
+  record(a.stage+'-manifest.json',manifest)
+  run(a.stage,[sys.executable,str(S/'scripts/evidence/k170-linux/mounted_fault.py'),'run','--case',a.stage.split('-',1)[1],'--tree',str(R/'fault'),'--source-id',a.source,'--fault-manifest',str(O/(a.stage+'-manifest.json')),'--root',str(R/'scanner-live-work'),'--out',str(O),'--tag',a.stage,'--port',str(19820 if a.stage=='fault-release' else 19830),'--case-seconds','1200'],1210,cwd=R)
+ else:
+  tree={'mounted-normal':'normal','mounted-fault':'fault','mounted-owner':'owner-full'}[a.stage]
+  run(a.stage,[sys.executable,str(S/'scripts/evidence/k170-linux/mounted.py'),'--tree',str(R/tree),'--root',str(R/'scanner-live-work'),'--out',str(O),'--tag',a.stage,'--port',str({'mounted-normal':19880,'mounted-owner':19850,'mounted-fault':19860}[a.stage])],3300,cwd=R)
+ record(a.stage+'-worker.json',{'status':'PASS','source':('da0e6577f23070013fe4261d9afc6f740c147a5a' if a.stage in ('owner-build','mounted-owner') else a.source)});sys.exit(0)
+# Admission is repeated immediately before every stage. Never stop other work.
+foreign=subprocess.run(['pgrep','-u',str(os.getuid()),'-af','make_test_summary|sanitizer_check|qualify.py|ior_scaling|efs-merge|candidate_run'],capture_output=True,text=True).stdout
+foreign=[l for l in foreign.splitlines() if str(R) not in l and not l.startswith(str(os.getpid())+' ') and 'pgrep ' not in l]
+if os.getloadavg()[0]>20:foreign.append('load above 20')
+if foreign:record(a.stage+'-admission.json',{'status':'BUSY','foreign':foreign});sys.exit(75)
+assert shutil.disk_usage(R).free>10*1024**3
+faults=[];stop=threading.Event()
+scanner=S/'scripts/evidence/k170-linux/disk_measure.py'
+expected_scanner=hashlib.sha256(scanner.read_bytes()).hexdigest()
+assert hashlib.sha256(scanner.read_bytes()).hexdigest()==expected_scanner
+# Canonicalize only trusted, already admitted native roots; never a mounted view.
+account_roots=[str(x.resolve(strict=True)) for x in (R,O)]
+record(a.stage+'-disk-policy.json',{'scanner_sha256':expected_scanner,'roots':account_roots,'deadline_seconds':15,'attempts':3,'aggregate_cap':20*1024**3,'free_floor':5*1024**3})
+def measure_disk():
+ for attempt in range(3):
+  start=time.monotonic()
+  q=subprocess.run([sys.executable,str(scanner)]+account_roots,capture_output=True,text=True,timeout=15)
+  v=json.loads(q.stdout)
+  if q.returncode==0 and v.get('status')=='OK':
+   used=v['allocated_bytes'];assert isinstance(used,int) and used>=0
+   assert used<20*1024**3,'20 GiB scratch/evidence bound'
+   free=shutil.disk_usage(R).free;assert free>5*1024**3,'5 GiB free floor'
+   with (O/(a.stage+'-disk-samples.jsonl')).open('a') as f:f.write(json.dumps({'time':time.time(),'seconds':time.monotonic()-start,'bytes':used,'free':free,'excluded_mounts':v['excluded_mounts'],'kernel_excluded_mounts':v['kernel_excluded_mounts']})+'\n')
+   return
+  retry=q.returncode==75 and v.get('status')=='RETRY_MISSING' and 'allocated_bytes' not in v
+  with (O/'guard-retries.jsonl').open('a') as f:f.write(json.dumps({'time':time.time(),'attempt':attempt+1,'exit':q.returncode,'result':v,'retryable_missing_file':retry})+'\n')
+  if not retry or attempt==2:raise RuntimeError('physical disk accounting failed: '+str(v))
+  if stop.wait(.05):return
+ raise AssertionError('unreachable')
+measure_disk() # Enforce cap before any workload starts.
+def guard():
+ while not stop.wait(3):
+  try:measure_disk()
+  except Exception as e:
+   faults.append(repr(e));subprocess.run(['systemctl','--user','stop',unit],timeout=30);return
+cmd=['systemd-run','--user','--wait','--pipe','--unit='+unit,'-p','Type=exec','-p','RuntimeMaxSec='+str(limits[a.stage]),'-p','MemoryMax=8G','-p','MemorySwapMax=0','-p','TasksMax='+str(pid_limit),'-p','KillMode=control-group','-p','TimeoutStopSec=10','taskset','-c',','.join(map(str,sorted(os.sched_getaffinity(0))[:4])),sys.executable,str(Path(__file__).resolve()),'worker','--root',str(R),'--out',str(O),'--source',a.source,'--stage',a.stage]
+t=threading.Thread(target=guard,daemon=True);t.start()
+try:
+ with (O/(a.stage+'-supervisor.log')).open('xb') as f:r=subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT,timeout=limits[a.stage]+45)
+except BaseException:
+ subprocess.run(['systemctl','--user','stop',unit],timeout=30)
+ raise
+finally:stop.set();t.join(55)
+assert not t.is_alive(), "guard did not terminate"
+show=subprocess.check_output(['systemctl','--user','show',unit,'-p','ActiveState','-p','SubState','-p','Result','-p','ControlGroup'],text=True)
+props=dict(l.split('=',1) for l in show.splitlines());group=props.get('ControlGroup','')
+if (O/(a.stage+'-containment.json')).exists():group=json.loads((O/(a.stage+'-containment.json')).read_text())['cgroup'].removeprefix('/sys/fs/cgroup')
+remaining=[]
+if group:
+ g=Path('/sys/fs/cgroup')/group.lstrip('/')
+ if g.exists():
+  for f in g.rglob('cgroup.procs'):remaining+=f.read_text().split()
+mounts=[l for l in Path('/proc/self/mountinfo').read_text().splitlines() if str(R) in l]
+record(a.stage+'-closure.json',{'exit':r.returncode,'unit':props,'remaining_pids':remaining,'mounts':mounts,'guard_failures':faults,'source':a.source})
+assert not remaining and not mounts and not faults,'closure/guard failure'
+sys.exit(r.returncode)
