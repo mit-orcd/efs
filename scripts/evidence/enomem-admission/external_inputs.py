@@ -33,7 +33,7 @@ def identity(path):
             generation=array.array('l',[0]);fcntl.ioctl(fd,0x80087601,generation,True)
             fields=dict(line.split(':',1) for line in Path('/proc/self/fdinfo',str(fd)).read_text().splitlines())
             extra=dict(generation=generation[0]&0xffffffff,mount_id=int(fields['mnt_id']),filesystem_id=os.fstatvfs(fd).f_fsid)
-        return dict(**extra,path=str(path),resolved=str(resolved),links=links,metadata=[getattr(before,k) for k in FIELDS],sha256=digest.hexdigest())
+        return dict(**extra,device=[os.major(before.st_dev),os.minor(before.st_dev)],path=str(path),resolved=str(resolved),links=links,metadata=[getattr(before,k) for k in FIELDS],sha256=digest.hexdigest())
     finally:os.close(fd)
 
 def freeze(paths):

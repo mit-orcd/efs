@@ -10,12 +10,13 @@ from readiness import check
 def program(nonce):
     check(re.fullmatch('[0-9a-f]{32}',nonce) is not None,'kernel trace nonce')
     scope='''
- $kn=curtask->cgroups->dfl_cgrp->kn; $ours=0; $anchor=0;
+ $cg=curtask->cgroups->dfl_cgrp; $ours=0; $anchor=(uint64)0;
  unroll(8) {
-  if ($kn != 0) {
+  if ($cg != 0) {
+   $kn=$cg->kn;
    $name=str($kn->name,64);
    if ($name == "efs-qual-parent-NONCE.service" || $name == "efs-diag-NONCE.service") { $ours=1; $anchor=$kn->id; }
-   $kn=$kn->parent;
+   if ($cg->self.parent != 0) { $cg=$cg->self.parent->cgroup; } else { $cg=(struct cgroup*)0; }
   }
  }
 '''.replace('NONCE',nonce)
@@ -37,7 +38,7 @@ def program(nonce):
         else:body=body.replace('PATH','-').replace('ARGS','')
         if hook=='security_file_open':body=' if (($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) {\n'+body+' }\n'
         parts.append('fentry:'+hook+' {\n'+scope+regular+body+' }\n}\n')
-    parts.append('tracepoint:sched:sched_process_exec {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\n",$anchor,cgroup,pid,tid,str(args.filename)); }\n}\n')
+    parts.append('rawtracepoint:sched_process_exec {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\n",$anchor,cgroup,pid,tid,str(((struct linux_binprm*)arg2)->filename)); }\n}\n')
     parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,args.parent_pid,args.child_pid); }\n}\n')
     parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,pid,tid); }\n}\n')
     parts.append('END { printf("DONE\\n"); print(@events); clear(@events); }\n')
@@ -78,3 +79,48 @@ def parse(text,stderr=''):
     check(counts and counts[0]==len(events) and all(v==0 for v in counts[1:]),'kernel event loss/count mismatch')
     check(any(e['kind']=='EXEC' for e in events),'missing initial exec coverage')
     return events
+
+
+def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False):
+    """Bind observed file objects to a PRE-execution manifest, or report gaps.
+
+    Discovery never yields PASS. It returns candidate paths and unresolved keys;
+    a later run must freeze them before starting either execution root.
+    """
+    from external_inputs import verify
+    anchors={int(row['inode']):int(row['MainPID']) for row in bindings}
+    check(len(anchors)==2 and all(k>1 and v>1 for k,v in anchors.items()),'two independent live cgroup bindings required')
+    check(all(e['anchor'] in anchors for e in events),'unexpected cgroup anchor')
+    for anchor,pid in anchors.items():
+        check(any(e['kind']=='EXEC' and e['anchor']==anchor and e['pid']==pid for e in events),'missing execution-root startup')
+        check(any(e['kind']=='EXIT' and e['anchor']==anchor and e['pid']==pid and e['other']==pid for e in events),'execution root not retired')
+    children={e['other'] for e in events if e['kind']=='FORK'}
+    ended={e['other'] for e in events if e['kind']=='EXIT'}
+    check(children<=ended,'unretired/missing descendant exit')
+    known={(*row['device'],row['metadata'][1],row['generation']):path for path,row in manifest.items()}
+    paths={};owner_keys=set();needed=set()
+    def owned(path):
+        path=path.removesuffix(' (deleted)')
+        return any(path==root or path.startswith(root+'/') for root in owned_roots)
+    for event in events:
+        if event['kind']!='FILE':continue
+        check(event['mntns']==mount_namespace,'unqualified file mount namespace')
+        key=tuple(event['key'])
+        if event['op'] in ('OPEN','MMAP') or event.get('mask',0)&4:needed.add(key)
+        if event['op']=='ACCESS':
+            path=event['path']
+            if owned(path):owner_keys.add(key)
+            elif event['mask']&4:
+                check(not path.endswith(' (deleted)'),'deleted external input')
+                paths.setdefault(key,set()).add(path)
+    # An external read takes precedence over an owner path for the same inode.
+    external=needed-(owner_keys-set(paths))
+    unresolved=external-set(known)
+    candidates=sorted({path for key in external for path in paths.get(key,())})
+    if accepted:
+        check(not unresolved,'observed input absent from pre-execution manifest')
+        verify(manifest)
+    return dict(verdict='PASS' if accepted else 'DISCOVERY_ONLY',
+                scope='observed regular-file read/exec/mapping inputs',
+                candidates=candidates,unresolved=[list(k) for k in sorted(unresolved)],
+                external_files=len(external),owner_files=len(needed-external))

@@ -12,7 +12,8 @@ def config(path,root,helper):
     check(st.st_uid==0 and not st.st_mode&0o022,'root trace config required')
     row=json.loads(path.read_text());check(row['root']==str(root) and row['helper']==str(helper),'trace config binding')
     check(row['phase'] in ('discovery','verify'),'trace phase')
-    check(row['initial_fds_proved'] is True,'prelaunch descriptor proof')
+    check(row['backend'] in ('ptrace','kernel'),'qualification input observer')
+    if row['backend']=='ptrace':check(row['initial_fds_proved'] is True,'prelaunch descriptor proof')
     verify(row['external_manifest'])
     return row
 

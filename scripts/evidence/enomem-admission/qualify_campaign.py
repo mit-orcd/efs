@@ -68,7 +68,7 @@ def main(root,uid,mode="normal",trace_config=None):
     inputs['build_digest']=build_identity(plan,inputs)
     manifest=root/'input/manifest.json'
     args=unit_argv(plan,nonce,str(manifest));args[-3:]=[str(helper/'qualification_gate.py'),str(manifest)]
-    if trace:args=service_argv(args,control,uid)
+    if trace and trace['backend']=='ptrace':args=service_argv(args,control,uid)
     env=dict(os.environ,XDG_RUNTIME_DIR='/run/user/'+str(uid),DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/'+str(uid)+'/bus',PYTHONDONTWRITEBYTECODE='1')
     output=control/'inner.jsonl';log=control/'unit.log'
     started=time.monotonic();child=None;pidfd=None;cli_stopped=False
@@ -84,9 +84,17 @@ def main(root,uid,mode="normal",trace_config=None):
                 if pid:break
                 check(time.monotonic()<end,'unit bootstrap timeout');time.sleep(.05)
             pidfd=os.pidfd_open(pid)
-            if trace:
+            if trace and trace['backend']=='ptrace':
                 binding=move_tracer(pid,nonce)
                 (control/'tracer-binding.json').write_text(json.dumps(binding))
+            if trace and trace['backend']=='kernel':
+                own=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
+                unit_group=user_command([tools['systemctl'],'--user','show',unit,'-p','ControlGroup','--value']).stdout.strip()
+                bindings=[]
+                for group,main_pid in [(own,os.getpid()),(unit_group,pid)]:
+                    check(group.endswith('/efs-qual-parent-'+nonce+'.service') or group.endswith('/efs-diag-'+nonce+'.service'),'kernel scope cgroup')
+                    bindings.append(dict(ControlGroup=group,MainPID=main_pid,inode=(Path('/sys/fs/cgroup')/group.lstrip('/')).stat().st_ino))
+                (control/'kernel-bindings.json').write_text(json.dumps(bindings))
             # Hold systemd-run's bus reference until root has checked the dead
             # unit. Otherwise systemd may garbage-collect its InvocationID.
             os.kill(child.pid,signal.SIGSTOP);cli_stopped=True
