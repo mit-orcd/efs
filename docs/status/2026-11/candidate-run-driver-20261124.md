@@ -522,6 +522,27 @@ Per source, both checks together: `19bdc27db` 20 runs, 160 reads = 155 rewrite i
   version, new data and zeros 0 / 2. So a read with the length from before a truncate and zeros from after it occurred on
   both sources. These are accepted for the harness as in flight; whether the product may show them belongs to the same
   open contract question.
+**Facts for the contract question** (open, with the user: may a read that races a truncate show the old length with
+zeros?). All reads below are client B's, each has version k-1's length, with k's modification in flight (a `shrink` is
+one `ftruncate`; a rewrite is `ftruncate` to 0, then writes). `new` is `19bdc27db`, `old` is `6ede10a1e`, 20 runs each.
+Re-read: B's, about 2 s apart, until a version matched; final: a fresh mount after both clients ended. Source: the
+`SHAPE` lines of `shapes.txt`.
+
+| shape of the read | new | old | re-read: version k / later / file gone | final: version k / later / file gone |
+| --- | ---: | ---: | --- | --- |
+| truncate in flight: version k, then zeros | 3 | 0 | new 3 / 0 / 0 | new 1 / 0 / 2 |
+| shrink in flight: old data to 512 KiB or 1 MiB, then zeros ("rest") | 2 | 2 | new 0 / 1 / 1; old 1 / 1 / 0 | new 0 / 1 / 1; old 0 / 0 / 2 |
+| rewrite in flight: all zeros | 2 | 3 | new 1 / 0 / 1; old 3 / 0 / 0 | new 0 / 0 / 2; old 1 / 0 / 2 |
+| rewrite in flight: old data to 512 KiB, then zeros | 2 | 2 | new 1 / 1 / 0; old 2 / 0 / 0 | new 0 / 1 / 1; old 0 / 1 / 1 |
+
+No read of these shapes ended in content that matches no version. Not in the table: rewrite reads with the new length and
+zeros before, between or after new data (30 / 18), two partial 3 MiB rewrite reads (old source), and empty reads.
+
+**Coordinator's record (Nov 27):** K017's cell stands as PASS under the new criterion; the xorinox mismatch is recorded
+as a race of the check, whose harness verified while the writer ran (since fixed), not reproduced under the earlier check
+in 20 runs. The runs here did not show that race; the support is the replay (both files hold a version) and the harness's
+missing order between A's last write and B's final reads.
+
 - **Limits:** one host, TCP, 40 short runs. The window test uses A's `open` start to `close` end and B's read start to
   save time. Which layer supplied the old length is not known (above); no line of B's client log names any of the 16 inodes
   whose read had the old length and zeros (3 truncate in flight, 4 rest, 9 rewrite), so it does not say where those
@@ -531,7 +552,7 @@ Per source, both checks together: `19bdc27db` 20 runs, 160 reads = 155 rewrite i
   (1,494 files): `/Users/mike/efs-artifacts/s6-k017-campaign-20261127/` with `files/` (`results.txt` `fe762a7e…`,
   `reclass.txt` `cbfcacf1…`, each run's saved reads, settled files, A's writes log and client logs; no stores, no daemon
   logs), `SHA256SUMS` `e45a46dc…`, and made from them `final.txt` `2e00662a…` (`reclass.txt` and `results.txt` from line
-  87), `table.txt` `3fb5d82a…` (`k17_ab_report.py --table final.txt`) and `shapes.txt` `06ef1d9c…`
+  87), `table.txt` `3fb5d82a…` (`k17_ab_report.py --table final.txt`) and `shapes.txt` `1aca8fe6…`
   (`k17_shapes.py files final.txt w125_concurrent.py`). The stopping read's sha256 `ea77345f…`. The xorinox stores' copy:
   `/Users/mike/efs-artifacts/s6-k017-mismatch-20261127/`, `SHA256SUMS` `7a424213…`.
 
