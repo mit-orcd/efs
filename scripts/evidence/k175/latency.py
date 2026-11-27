@@ -31,7 +31,8 @@ def read(d):
         elif f := re.match(r'k175-lat type=(\d+) attempts=(\d+) .*us=(\d+)', text):
             r['lat']['rpc type ' + f[1]].append(int(f[3]))
             r['count']['rpc max attempts ' + f[1]] = max(r['count']['rpc max attempts ' + f[1]], int(f[2]))
-        elif f := re.match(r'k175-(scanwait|wrwait|rdwait) us=(\d+)(?: rc=(-?\d+))?', text):
+        elif text == 'k175-statbusy': r['count']['statbusy'] += 1
+        elif f := re.match(r'k175-(scanwait|askwait|wrwait|rdwait) us=(\d+)(?: rc=(-?\d+))?', text):
             r['count'][f[1]] += 1
             r['count'][f[1] + ' full'] += int(f[2]) >= FULL
             r['count'][f[1] + ' max_ms'] = max(r['count'][f[1] + ' max_ms'], int(f[2]) // 1000)
@@ -72,9 +73,9 @@ def cell(v, *qs):
 
 table = sys.argv[1:2] == ['--table']
 if table:
-    print('| run | windows / s in them / longest s | full scan waits | LOOKUP p99 / p99.9 / max | CREATE p99 / max '
-          '| syscall max: open-create / unlink / stat | syscalls over 10 s | failed syscalls |')
-    print('|' + '---|' * 8)
+    print('| run | windows / s in them / longest s | full scan waits | full writer / reader waits | LOOKUP p99 / p99.9 / max '
+          '| CREATE p99 / max | syscall max: open-create / unlink / stat | syscalls over 10 s | failed syscalls | stat gave up |')
+    print('|' + '---|' * 10)
 pool = collections.defaultdict(list)
 windowed = 0
 for d in sys.argv[1 + table:]:
@@ -85,11 +86,15 @@ for d in sys.argv[1 + table:]:
         stats = lat.get('sys stat-dir', []) + lat.get('sys stat-name', [])
         slow = sum(x > 1e7 for k, v in lat.items() if k.startswith('sys ') for x in v)
         bad = sum(n for k, n in r['count'].items() if ' errno ' in k)
+        c = r['count']
+        # a fixed tree has no scan wait to count: its runs are named fix*
+        scans = 'n/a' if not patched or os.path.basename(d.rstrip('/')).startswith('fix') else c['scanwait full']
         print(f'| {os.path.basename(d.rstrip("/"))} | {len(u)} / {sum(b - a for a, b in u):.1f} / '
-              f'{max((b - a for a, b in u), default=0):.2f} | {r["count"]["scanwait full"] if patched else "n/a"} | '
+              f'{max((b - a for a, b in u), default=0):.2f} | {scans} | '
+              f'{str(c["wrwait full"]) + " / " + str(c["rdwait full"]) if patched else "n/a"} | '
               f'{cell(lat.get("fuse LOOKUP", []), .99, .999, 1)} | {cell(lat.get("fuse CREATE", []), .99, 1)} | '
               f'{cell(lat.get("sys open-create", []), 1)} / {cell(lat.get("sys unlink", []), 1)} / {cell(stats, 1)} | '
-              f'{slow} | {bad} |')
+              f'{slow} | {bad} | {c["statbusy"] if patched else "n/a"} |')
         continue
     chains = r['chains']
     longest = max(chains, key=lambda c: c[1] - c[0], default=None)

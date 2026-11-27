@@ -2,8 +2,9 @@
 """Which callbacks that run inside a KV read section can reach a coordinator or a Raft wait? Static, textual, over src/.
 Lists every call of a scan API with its callback, follows wrappers that pass their own `cb` on, and prints for each
 callback the shortest static call chain to a target (or `-`). Function pointers other than the targets below are listed
-as `indirect` so they get read by hand. usage: scan_callbacks.py [repo-root]  (`--selftest` checks the K175 chain)"""
-import re, sys
+as `indirect` so they get read by hand. usage: scan_callbacks.py [repo-root]. `--selftest` checks that the search finds a
+planted chain (the K175 shape, through a helper) and that no live scan of the tree reaches a target."""
+import re, sys, tempfile
 from collections import deque
 from pathlib import Path
 
@@ -114,11 +115,18 @@ def main(root):
 if __name__ == '__main__':
     argv = [a for a in sys.argv[1:] if not a.startswith('--')]
     rows, wrappers = main(argv[0] if argv else '.')
-    if '--selftest' in sys.argv:
-        hit = [r for r in rows if r[4] == 'red_cb' and 'coord at src/meta/txn.c' in r[5]]
-        assert hit, 'red_cb no longer reaches the coordinator call'
-        print('selftest ok'); sys.exit(0)
     reach = [r for r in rows if r[5] not in ('-', 'wrapper', 'unresolved')]
+    if '--selftest' in sys.argv:
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'src').mkdir()
+            Path(d, 'src', 'a.c').write_text(
+                'static int ask(int (*coord)(void)) {\n    return coord();\n}\n'
+                'static int cb(void *u) {\n    return ask(u);\n}\n'
+                'static int f(void *kv) {\n    return efs_kv_scan_prefix(kv, "p", 1, cb, kv);\n}\n')
+            planted = [r[5] for r in main(d)[0] if r[4] == 'cb']
+        assert planted and 'coord at src/a.c:2' in planted[0], planted
+        assert not reach, reach
+        print('selftest ok'); sys.exit(0)
     print(f'{len(rows)} scan call sites; {len(reach)} with a static path to a coordinator or Raft wait; '
           f'wrappers: {", ".join(sorted(n for n in wrappers if n not in SCANS + PRIVATE))}')
     for file, at, name, api, cb, path, ind in rows:

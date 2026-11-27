@@ -3,9 +3,11 @@
 Every line gets the product's own millisecond log stamp (src/common/log_ts.c, written synchronously).
 Client (EFS_K175_LAT=1): `k175-fuse op=LOOKUP|CREATE us= rc=` for each whole FUSE callback; `k175-lat type= attempts=
 busy= status= us=` for each metadata RPC call that returned a reply (a call that ran out already prints retry-stop).
-Server, when 100 ms or more: `k175-scanwait us= rc=` (a reduction scan callback, inside the KV read section, asking for
-a decision), `k175-wrwait us=` (a KV writer waiting for view_rw), `k175-rdwait us=` (a new KV reader waiting behind it).
-Each server line is followed by `k175-bt kind= frames` of the waiting thread (resolve with addr2line)."""
+Server, when 100 ms or more: `k175-scanwait us= rc=` (a tree from before the fix: a reduction scan callback, inside the
+KV read section, asking for a decision) or `k175-askwait us= rc=` (a fixed tree: the same ask, after the scan),
+`k175-wrwait us=` (a KV writer waiting for view_rw), `k175-rdwait us=` (a new KV reader waiting behind it).
+Each of these is followed by `k175-bt kind= frames` of the waiting thread (resolve with addr2line). Also, every time,
+`k175-statbusy` when getattr gives up after EFS_META_STAT_TRIES unstable collects."""
 import sys
 from pathlib import Path
 
@@ -31,27 +33,32 @@ patch('src/client/inode_rpc.c', """    unsigned long long us;
     if (status != EFS_INODE_RPC_OK || t0 == 0)
         return;
 """)
-patch('src/meta/txn.c', """    rc = decide_visible(a->coord, a->ctx, &t, &p, &dec);
-    if (rc != EFS_OK) {
-        a->rc = rc;
-        return 1;
-    }
-""", """    {
-        struct timespec k0, k1;
-        clock_gettime(CLOCK_MONOTONIC, &k0);
-        rc = decide_visible(a->coord, a->ctx, &t, &p, &dec);
-        clock_gettime(CLOCK_MONOTONIC, &k1);
-        long long us = (k1.tv_sec - k0.tv_sec) * 1000000ll + (k1.tv_nsec - k0.tv_nsec) / 1000;
-        if (us >= 100000) {
-            fprintf(stderr, "k175-scanwait us=%lld rc=%d\\n", us, rc);
-            K175_BT("scan");
+def timed_ask(rel, call, kind):
+    patch(rel, call, """{
+            struct timespec k0, k1;
+            clock_gettime(CLOCK_MONOTONIC, &k0);
+    """ + call + """        clock_gettime(CLOCK_MONOTONIC, &k1);
+            long long us = (k1.tv_sec - k0.tv_sec) * 1000000ll + (k1.tv_nsec - k0.tv_nsec) / 1000;
+            if (us >= 100000) {
+                fprintf(stderr, "k175-""" + kind + """wait us=%lld rc=%d\\n", us, rc);
+                K175_BT(\"""" + kind + """\");
+            }
         }
-    }
-    if (rc != EFS_OK) {
-        a->rc = rc;
-        return 1;
-    }
 """)
+
+
+if 'rc = decide_visible(a->coord' in (tree / 'src/meta/txn.c').read_text():
+    timed_ask('src/meta/txn.c', "    rc = decide_visible(a->coord, a->ctx, &t, &p, &dec);\n", 'scan')
+else:
+    timed_ask('src/meta/txn.c', "        rc = decide_visible(coord, ctx, &t, &p, &dec);\n", 'ask')
+patch('src/meta/meta_apply/attr.c', """    return EFS_ERR_BUSY;
+}
+
+/* Push a per-lane update""", """    fputs("k175-statbusy\\n", stderr);
+    return EFS_ERR_BUSY;
+}
+
+/* Push a per-lane update""")
 patch('src/kv/kv_lsm_internal.h', """        pthread_rwlock_wrlock(&l->view_rw);
         pthread_mutex_lock(&l->peek_mu);
         o->yielded = 0;
