@@ -277,11 +277,13 @@ int efs_buf_pressure_wait(uint64_t end_ms)
     pthread_mutex_lock(&g_bp_mu);
     for (;;) {
         efs_wait_moved(&w->wait, w->moved_ms);
-        /* In a scope the wait ends without movement, notified or not. */
+        /* In a scope the wait ends without movement, notified or not. The
+         * condition comes first: the head whose room is there is not refused. */
         if (efs_wait_current()) {
             uint64_t until = efs_wait_until(&w->wait, NULL);
             if (until && efs_wait_now_ms() >= until) {
-                rc = EFS_ERR_BUSY;
+                if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))
+                    rc = EFS_ERR_BUSY;
                 break;
             }
         }

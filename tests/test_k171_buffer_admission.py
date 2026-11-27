@@ -162,6 +162,36 @@ static void notifications_do_not_carry_past_the_bound(void) {
     quiet();
 }
 
+/* The condition before the expiry: the head told at its expiry that its room is
+ * there goes on; with room it may not take (queued behind) it is refused. */
+static void at_the_expiry_the_heads_room_comes_first(void) {
+    hold_mb(30);
+    struct efs_wait_scope scope;
+    struct efs_buf_pressure_waiter w;
+    efs_wait_scope_enter(&scope, 0);
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(MB, 0);
+    efs_buf_pressure_reset();
+    __atomic_add_fetch(&fake_now, B, __ATOMIC_ACQ_REL);
+    efs_buf_pressure_progress();
+    assert(efs_buf_pressure_wait(0) == EFS_OK);
+    assert(reserve(MB) == EFS_OK);
+    efs_buf_pressure_end(&w);
+    struct writer a = { .bytes = 20 * MB };  /* the head: unscoped, no end */
+    block(&a);
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(MB, 0);
+    efs_buf_pressure_reset();
+    __atomic_add_fetch(&fake_now, B, __ATOMIC_ACQ_REL);
+    efs_buf_pressure_progress();
+    assert(efs_buf_pressure_wait(0) == EFS_ERR_BUSY);
+    efs_buf_pressure_end(&w);
+    efs_wait_scope_leave(&scope);
+    while (held > 8) drop();
+    end(&a); assert(a.rc == EFS_OK);
+    quiet();
+}
+
 int main(void) {
     assert(!setenv("EFS_DCACHE_HARD_BYTES", "33554432", 1));
     fake_now = 1000;
@@ -171,6 +201,7 @@ int main(void) {
     a_reservation_renews_those_behind();
     only_a_new_low_renews_the_head();
     notifications_do_not_carry_past_the_bound();
+    at_the_expiry_the_heads_room_comes_first();
     puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead or the head's new low PASS");
     return 0;
 }
