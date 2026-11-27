@@ -4,7 +4,8 @@ Verdict: **FAIL: reproduced, the first cases without any timing. Design below re
 proceed with changes); no fix is built and no `src/` file is changed.** Row [K185](../k/K185.md) (OPEN, blocks alpha: yes), decision [D65](../decisions.md): a read racing a
 truncate must not return the old length with zeros past the new end. Source `04793a68d605b06ee77fd02554fd928f1625e541`
 plus the client trace of [`trace.py`](../../../scripts/evidence/k185/trace.py) (stderr lines only, applied to a host
-copy). Source line numbers below are that commit.
+copy). Source line numbers below are that commit. The last section,
+[K186](#k186-one-read-across-several-requests), is a separate row with its own run.
 
 ## Run
 
@@ -291,10 +292,11 @@ None of the files reserved to other sessions is edited. `inode_rpc.c` is relied 
 - Gate `tests/test_k185_read_truncate.py` (new, two mounts). No fixed sleep: after each step of A it waits until the
   member's size (`raft-getattr`) is the expected one; where B's 200 ms freshness decides, it repeats B's read up to a
   deadline, each answer in the allowed set, until the "must reach" value.
-- Race part: 0 BAD, and for files of one request (at most 512 KiB) no read mixes old-only bytes with another length.
+- Race part: 0 BAD, and for a file read by one request (`read()` of at most 512 KiB into one buffer) no read mixes
+  old-only bytes with another length.
 - The row's harness, `scripts/evidence/s6/k17_ab.sh` with `k17_ab_report.py`: class `truncate-in-flight` must read 0.
   By reading, not run. It opens the file for each read, so a held descriptor is covered by the gate only. Old data
-  ending at a request step (case 1) can still be saved, as class `rest` or `rewrite-in-flight`.
+  ending at a request step (case 1, K186) can still be saved, as class `rest` or `rewrite-in-flight`.
 - Sliced-source tests that cover `ops.c`, `read.c`, `raft_host.c`, `attr.c`.
 
 **Expected values.** OLD = the old version, NEW = the new one, EMPTY = 0 bytes. In every step: no zero at or past the
@@ -321,15 +323,17 @@ Today the held and rewrite cases fail (zeros to the old length).
 - Per-chunk epochs alone: no signal on absent or locally installed chunks, and none for a same-epoch grow.
 - A seen epoch in the cached row: needs the `idx_mu` proof (A2) and is lost when the row is evicted.
 - GETATTR after every read: one RPC per direct-I/O read.
-- A fence or lease on truncate: new protocol; the writer waits for readers.
+- A fence or lease on truncate, for K185: new protocol; the writer waits for readers. Weighed again for
+  [K186](#k186-one-read-across-several-requests), where nothing smaller meets the ruling.
 
 ## What a read may still show after this (D65)
 
 The row's invariant is "the file as it was before or as it is after". Rulings by the coordinator on review.
 
-1. **A `read()` over 512 KiB** is several requests, each judged alone: old data ending at a 512 KiB step, or on a
-   rewrite old bytes followed by new ones. No zeros past the new end. **Accepted for alpha by the coordinator** as what
-   a local file system also shows; the user can overrule. Not built.
+1. **A `read()` the kernel splits** (over 512 KiB, or smaller into many small buffers) is several requests, each
+   judged alone: old data ending at a request step, or on a rewrite old bytes followed by new ones. No zeros past the
+   new end. **A defect** (D66, row K186; the user's ruling). This fix does not mend it and does not wait for it:
+   [K186](#k186-one-read-across-several-requests).
 2. **Held descriptor and another client's growth: stale today** (grow run: 30 s, until `fstat`). Not K185; a separate
    row, the coordinator opens it. The design makes the rewrite sequence reach it: B can read EMPTY until its next stat
    or open, where today it reads new bytes and zeros.
@@ -356,3 +360,191 @@ The row's invariant is "the file as it was before or as it is after". Rulings by
   (`apply_chunk_recs` has no order test, today too); an unlinked file held open serves cached mappings on `NOT_FOUND`
   even if one predates a grow. Each could show a new length with old or masked bytes: Owed.
 - Remaining: review of this revision; case 4 (ii); the fix, its tests and a gate.
+
+## K186: one read across several requests
+
+**Design only, nothing built. Verdict: FAIL, reproduced** (nuc, `04793a68d` plus test hooks). D66, as the coordinator
+records the user's ruling: one `read()` that overlaps another client's truncate or shrink returns the file as it was
+before or as it is after, also when the kernel splits it into several requests; old data ending at a request step, or
+old bytes followed by new ones, is a defect. Row K186. The K185 base fix above is unchanged and not held up by this.
+
+### What the application gets (run, part `overlap`)
+
+Mount B calls `pread(fd, buf, 1 MiB, 0)` on a 1 MiB file. Its second request is kept waiting in the client while mount A
+acts and closes and B calls `fstat`; then it goes on. The `fstat` stands in for the size refresh that the K185 fix does
+by itself, so these rows are also what that fix leaves (without it today's shrink case returns K185's zeros).
+
+| A, during B's `pread` | B's `pread` returns | D66 allows |
+| --- | --- | --- |
+| `ftruncate(100000)`, `close` | 524288: the old bytes, no error | the old 1 MiB, or the new 100000 bytes |
+| `ftruncate(0)`, writes 1 MiB, `close` | 1048576: first 512 KiB old, the rest new | all old, or all new |
+
+POSIX (XSH 2.9.7, "Thread Interactions with Regular File Operations") lists `read`, `readv`, `pread`, `ftruncate`,
+`truncate` and `open` among calls where each sees all of another's effects or none; it speaks of two threads and says
+nothing about two hosts. Nothing wrong reaches disk; the wrong bytes are in the reader's buffer. The hold places A's step between the two
+requests; how often that happens without it was not measured.
+
+### Run
+
+- Host nuc (8 cores, 30 GB, kernel 6.12.0-211.67.1.el10_2.x86_64). 3 members on loopback TCP, 1 GiB store quota each,
+  ports from 18900 (the script refuses one outside 18900-18999), mounts on nodes 1 and 2. FUSE direct I/O (every
+  regular open). Fault build of `efsd`, no fault switched on.
+- Source `04793a68d` plus [`patch.py`](../../../scripts/evidence/k186/patch.py) (client test hooks on a host copy:
+  request log, held, failed or shortened replies, `max_read`, mapping freshness, read cache off).
+  Cases: [`read_split.py`](../../../scripts/evidence/k186/read_split.py). Its `VERDICT K186-facts PASS` line says the
+  run measured; it is **not** a K186 verdict.
+- sha256: `efsd` `ad394e82f627b05d5df667a80c3feaa45a670892aa8a2975c080591f57c0446b`, `efs-fuse`
+  `f1eb0e7639749f56d480e782e6b00417738407bb826043d4c47db1c8a8439389`, `efs-mgmt`
+  `f233307b29a5195dedc05a14b7ffcb5fe4528696e4c4b9d2237bed4e97831186`.
+- Evidence: nuc `~/efs-artifacts/k186-20261127/`, Mac `/Users/mike/efs-artifacts/k186-20261127/`, sha256 of
+  `SHA256SUMS`: `69f58b7b11ad3372a5169b154cd9f767d26c1d86b6bfc6905da240ec42688f6e`. Run stores and trees deleted.
+
+From this branch on the Mac, then on nuc; cleanup: remove `~/efs-k186`.
+
+```bash
+git archive 04793a68d | ssh nuc 'mkdir -p ~/efs-k186/src && tar -x -C ~/efs-k186/src'
+```
+
+```bash
+scp -r scripts/evidence/k186 nuc:efs-k186/src/scripts/evidence/
+```
+
+```bash
+cd ~/efs-k186/src && python3 scripts/evidence/k186/patch.py . && EFS_GIT_ID=04793a68d EFS_GIT_DESCRIBE=04793a68d-k186 EFS_GIT_BRANCH=k186 make -j8 tests/faults/efsd efs-fuse efs-mgmt
+```
+
+```bash
+timeout 240 python3 scripts/evidence/k186/read_split.py --work ~/efs-k186/split --parts split,maxread,overlap > ~/efs-k186/split.out 2>&1
+```
+
+```bash
+timeout 200 python3 scripts/evidence/k186/read_split.py --work ~/efs-k186/life --parts life > ~/efs-k186/life.out 2>&1
+```
+
+"Upstream" below is Linux v6.12 `fs/fuse` (`file.c`, `inode.c`, `fuse_i.h`) as fetched from the public tree;
+nuc's distribution kernel source was not read.
+
+### (a) Where the step comes from
+
+- The mount asks for `max_read=524288` ([main.c:896-903](../../../src/client/efs_fuse/main.c),
+  [plock_init.c:338](../../../src/client/efs_fuse/plock_init.c)). The kernel cuts one `read()` into consecutive
+  requests, each at most `max_read` and at most `max_pages` page slots of the caller's buffers (upstream
+  `fuse_direct_io`). EFS sets no `max_pages`; libfuse negotiates it from `max_write` (the `open.c` comment at 1303,
+  written for libfuse 3.10.2; not checked for nuc's 3.16.2).
+- Why 512 KiB (`main.c` comment): with 256 pages, a buffer not page-aligned splits a 1 MiB request unevenly.
+- Run: `pread` of 2 MiB, buffer aligned or at offset 16: four requests of 524288. `preadv` into 1024 buffers of
+  1 KiB: four of **262144**, since each buffer takes a slot. So the step is not one number; smaller buffers give a
+  smaller one (by that rule; not run).
+- It can be raised to 1 MiB on this kernel and no further: with `max_read=4194304` the mount shows it and requests stay
+  1048576 (256 pages, upstream `FUSE_MAX_MAX_PAGES`); at buffer offset 16 they are 1048560, 1048576, 1048576, 16.
+  A newer kernel's `fs.fuse.max_pages_limit` is from memory; nuc has no such file. **Raising it only moves the step.**
+
+### (b) A later request cannot fail the call
+
+- Run, `pread` of 2 MiB: the request at 524288 answered `EIO`: returns **524288**, no error. The request at 1048576
+  answered `EIO`: returns 1048576. The first answered `EIO`: errno 5. The request at 524288 answered with 100 bytes:
+  returns 524388 and no further request is sent.
+- Upstream agrees: after progress `fuse_direct_io` returns the count, not the error, and a short reply ends the loop.
+- So "fail closed" on any request but the first reaches the application as D66's defect.
+- Only synchronous reads were run. For asynchronous direct I/O (libaio, io_uring; the mount asks `ASYNC_DIO`) upstream
+  sends the requests in parallel and keeps the longest leading part; not run.
+
+### (c) The client cannot tell a continuation
+
+- A request carries pid, file handle, offset, size, flags and lock owner (`ll_read`, ll_run.c:272); upstream
+  `fuse_read_args_fill` fills nothing that groups the requests of one call.
+- Run: one `pread` of 1 MiB and two `pread`s of 512 KiB by one thread produced **identical request lines** (offsets 0
+  and 524288, same pid, handle, flags, lock owner).
+- "Starts where the previous full one ended, same handle and thread" is a guess, and "full" varies (262144 above). A
+  request answered short ends a synchronous `read()`; a `read()` of an exact multiple of the step ends on a full one,
+  and nothing tells the client.
+
+| Answer to a guessed continuation after a cut | The application gets | |
+| --- | --- | --- |
+| error, or 0 bytes | a short count at the step | the defect |
+| the current version | old then new, or a short count | the defect |
+| old bytes kept for it | the complete old version, if the guess is right and the chunks are still held; if it is a new `read()` begun after A's `ftruncate` returned, pre-truncate bytes | a stale read after a completed truncate: worse |
+
+### (d) How long the old bytes stay
+
+By code:
+
+- Once the truncate is applied every view a member serves is masked by the inode's fence history
+  ([chunk.c](../../../src/meta/meta_apply/chunk.c) 192-268, 361); no request asks for an older epoch. The masked
+  record still names the base object (the record is filled from `view.base`, raft_host.c 28505-28550), a wholly cut
+  chunk's until the sweep, any chunk's until a rewrite.
+- A chunk wholly past the cut is swept no sooner than 2 s after the group leader first sees the truncate
+  (raft_host.c 11954-11979, leader memory; the GC loop is 1 s, 9754); the sweep queues the object
+  ([tsweep.c](../../../src/meta/meta_apply/tsweep.c) 155-171).
+- The chunk the cut falls in keeps its object, clipped (tsweep.c 173), until the chunk is rewritten. The packer leaves
+  a file that any session holds open alone (packer.c 1673, pack.c 148).
+- A rewrite supersedes objects, and they are deleted within about a second, with no grace (read.c 747-752).
+- A read request maps its own chunks and, when sequential, up to 64 ahead
+  ([read.c](../../../src/client/read.c) 2242-2253, 2547; `EFS_GETCHUNKS_MAX`).
+
+Run: a 600000-byte file (128 KiB chunks), B holding it open. A either truncates it to 100000 ("shrink") or to 0 and
+writes 600000 new bytes ("rewrite"). B probes 4 KiB at offset 397312 (chunk 3) and at 110000 (chunk 0, where the shrink
+cuts), keeps each mapping 600 s with the read cache off, and reads about every 100 ms; 3 runs each, idle cluster. Times
+from the start of A's `ftruncate`.
+
+| Case | Old bytes still returned until | Then B gets |
+| --- | --- | --- |
+| shrink, chunk wholly past the cut | 2.70, 3.62, 3.49 s | zeros (B still holds the old size, K185) |
+| shrink, the cut chunk, past the cut | all 3 still old at 14.9 s (probe ends) | |
+| `ftruncate(0)` and rewrite, chunk 3 | 0.45, 0.45, 0.45 s | the new bytes |
+| `ftruncate(0)` and rewrite, chunk 0 | 0.67, 0.77, 0.78 s | the new bytes |
+
+**Could a reader that began at epoch E keep reading the old version from pinned mappings for a bounded time?** Only for
+chunks it mapped before the cut, and with no guaranteed time: after a rewrite nothing holds the objects. "Fail closed
+when a chunk is gone" is, past the first request, a short count (b). Today the client does not fail there at all: it
+pulls the mapping again and returns new bytes or zeros.
+
+### Options
+
+**No option found meets D66 with neither a wire change nor a new cluster rule.** None below uses a sleep or a longer
+timeout. A client that cannot get or keep what an option needs must fail the request, which after the first is a short
+count (b).
+
+| # | Option | Needs | Meets D66 | Cost and bound |
+| --- | --- | --- | --- | --- |
+| 1 | `max_read` 1 MiB | mount setting | no | a page-aligned `read()` up to 1 MiB is one request; larger, unaligned or many-buffer reads still split; brings back the uneven splits. Speed not measured |
+| 2 | client alone keeps old mappings for a guessed continuation | nothing | no | stale read after a returned truncate; only chunks already mapped; objects can go within a second |
+| 3 | members keep superseded and trimmed objects while another session holds the file open; client pins mappings | new rule (sweep, reaper) | no | store growth with no bound while a descriptor is open; chunks not mapped before a rewrite are unreachable without a view-at-epoch request (wire change); end of `read()` unknown, so the stale read of option 2 |
+| 4 | truncate and shrink wait until **no other session holds the file open**, using the existing open lease | new rule and a client change in `open.c` (below); no wire format change found by reading | yes, with both, for readers on other mounts | `ftruncate`/`O_TRUNC` wait with no bound, or are refused, while another host has the file open (a log it tails) |
+| 5 | truncate waits only for `read()`s in progress: a read lease or a recall | new messages and lease state | yes for synchronous reads, only with no expiry | see below |
+| 6 | the kernel marks continuations, or fails the whole call | kernel change | yes, together with 3 and a view-at-epoch request; truncate need not wait | outside this repository |
+
+Option 4. Every open already commits one lease per file and session on the file's metadata group
+([sessions.md](../../how-it-works/protocols/sessions.md), `open.c` 1410); unlink, rename and the packer consult it,
+truncate does not. The new rule would check for other sessions' leases when the truncate is applied. A reader on the
+truncating mount itself shares its session and is not covered. **The lease alone is not enough:** the first open takes
+the size (`open.c` 1377), chunk 0's mapping (756) and starts the prefetch (762) **before** its lease commits (778); the
+mapping fence is set earlier still (`ll_open`, main.c 223). A truncate applied in that gap sees no lease, and that
+mapping stays fresh for 200 ms. So after the lease commits and before `open` returns, the client must fence the map and
+take the size again; today it does neither (by reading). Two forms:
+**refuse** (`ftruncate` fails with `EBUSY`, which POSIX does not give it for this; nothing waits), or **wait** (new opens
+queue behind the waiting truncate; two clients that hold the file open and each truncate it wait for each other for
+ever; today's request deadline would end the wait, and how to wait was not designed). A session the cluster fences must
+fail its further requests, which cuts a `read()` of that one client short.
+
+Option 5. A reader would hold the lease from any request it answers in full, because that request may not be the last
+((a), (c)). Proof that the `read()` ended: a short reply (end of file), a different request from the same thread, or
+close. A thread that reads an exact multiple and then does nothing keeps the truncate waiting until close; a reader that
+waits for the truncating process before its next call deadlocks with it. Better than option 4 for a reader that reaches
+end of file. It costs a lease on the read path (a metadata round trip unless it is held per open and recalled; no recall
+path was looked for in detail) and its rule for asynchronous reads is not worked out. **Any expiry brings the defect
+back** for a reader slower than it. The size and mappings it answers from must likewise be taken after the lease is
+held.
+
+**For the coordinator and the user:** of the options weighed, those inside this repository that meet D66 (4, 5) make a
+truncate on one host wait for, or be refused because of, a reader on another, with no time limit. If that is not
+acceptable, K186 stays open until the kernel can say where a `read()` ends. This page recommends building nothing for it
+before that choice, and not raising `max_read` as a substitute.
+
+### K186 limits
+
+- One host, loopback TCP, one kernel; synchronous `pread`/`preadv` only. No RDMA, load or latency run, no `make test`:
+  no `src/` file changed.
+- Lifetimes: 3 runs each on an idle cluster; they are observations, not guarantees. The packer was not run.
+- Options 3 to 6 are read from code and upstream source, not prototyped; "no wire format change" for option 4 is not
+  proven by a design of its waiting.
