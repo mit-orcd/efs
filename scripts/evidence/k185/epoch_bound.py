@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """epoch_bound.py: the seen-epoch table stays bounded on a live mount, and reads stay right while it is swept.
 
-Three members on loopback, daemons on 18900 to 18999, mounts A (member 1) and B (member 2). B runs with the
-smallest row cache (EFS_CLIENT_META_MB=16) and EFS_STAGE_DBG=1, which prints one `epoch-sweep: kept= next=` line
-per walk. A writes 12,000 files twice, 32 at a time (the second time through O_TRUNC, so each has an epoch); B reads all.
+Three members on loopback, daemons on 18900 to 18999, mounts A (member 1) and B (member 2). B runs with a
+1 MB row cache (EFS_CLIENT_META_MB=1) and EFS_STAGE_DBG=1, which prints one `epoch-sweep: kept= next=` line
+per walk. A writes 1,500 files twice, 32 at a time (the second time through O_TRUNC, so each has an epoch); B reads all.
 A then shrinks every file; B reads all of them again, each answer the old or the new content, and once more past
 its 200 ms mapping freshness, each the new content. VERDICT PASS: no other answer, and B had dropped entries
 before the shrink, so the later passes read files whose entry was gone.
 
 A walk needs more than 4096 entries and a drop needs rows evicted from a cache of at least 16 MB, more files than a
-300 s run writes here. The recorded run uses a host copy with both floors lowered (sweep_floors.py) and
-K185_FILES=1500 K185_META_MB=1.
+300 s run writes here, so this runs only in a host copy with both floors lowered (sweep_floors.py).
 """
 import itertools, os, re, shutil, socket, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -35,7 +34,8 @@ def free_port(host=k.HOST, udp=False):
 
 k.free_port = free_port
 assert k.fuse_ok()
-FILES = int(os.environ.get('K185_FILES') or 12000)
+assert 'EPOCH_SWEEP_MIN 64u' in (root / 'src/client/ops.c').read_text(), 'run in a copy prepared by sweep_floors.py'
+FILES = int(os.environ.get('K185_FILES') or 1500)
 env = {key: value for key, value in os.environ.items() if not key.startswith('EFS_')}
 env['EFS_TRANSPORT'] = 'tcp'
 work = Path(tempfile.mkdtemp(prefix='efs-k185e-', dir=os.environ.get('TMPDIR')))
@@ -70,7 +70,7 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     A = k.Mount(c, 1, 'a')
-    B = k.Mount(c, 2, 'b', env=dict(env, EFS_CLIENT_META_MB=os.environ.get('K185_META_MB') or '16', EFS_STAGE_DBG='1'))
+    B = k.Mount(c, 2, 'b', env=dict(env, EFS_CLIENT_META_MB=os.environ.get('K185_META_MB') or '1', EFS_STAGE_DBG='1'))
     pool = ThreadPoolExecutor(32)
 
     def each(fn):

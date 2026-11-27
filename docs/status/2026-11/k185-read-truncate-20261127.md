@@ -369,8 +369,9 @@ The row's invariant is "the file as it was before or as it is after". Rulings by
 4. **A reader with unpublished data on the file is not checked.**
    (i) Its data ends past the new end: after its publication the file ends there, and zeros between the cut and its own
    write are the hole the file will have. Correct.
-   (ii) Its data ends below the old size it kept: zeros past both ends. **Defect, inside D65, not met; K185 stays
-   blocking.** Not fixable in ops.c alone: it has only the yes/no of `efs_client_ino_has_unpublished_data` (write.c
+   (ii) Its data ends below the old size it kept: zeros past both ends. **Defect, inside D65, not met.** After the review: a run shows it also
+   changes data on disk ([below](#another-clients-truncate-under-an-unflushed-write-the-truncate-is-undone-on-disk));
+   which row tracks it and whether it blocks is the coordinator's call. Not fixable in ops.c alone: it has only the yes/no of `efs_client_ino_has_unpublished_data` (write.c
    1198). Own writes raise the one row size (write.c 6411, 9634) and a refused shrink leaves it (ops.c 1033), so an own
    end below the old size cannot be recovered. It needs an accessor over the unpublished ranges in write.c (reserved):
    Owed.
@@ -549,7 +550,7 @@ timeout 90 python3 scripts/evidence/k185/read_cost.py ~/efs-k185/base
 
 One static review of `38d454042`, `f1de3c3e7`, `58d51cb72`: merge with fixes. Its points, each in POSIX terms first.
 
-Source: code `b32e31302`, scripts `6241ce98b`; base devel `42923e467`. Host nuc, as in [Run](#run-1), Nov 27 18:00 UTC
+Source: code `b32e31302`, scripts as committed with this text; base devel `42923e467`. Host nuc, as in [Run](#run-1), Nov 27 18:00 UTC
 on. sha256: fix `efsd` `f3546af0…`, `efs-fuse` `459dc454…`, `efs-mgmt` `8a53cf75…`, `mapttl-client` `6723c6c0…`; base
 `efsd` `9477829a…`, `efs-fuse` `163b9de6…`, `efs-mgmt` `d351269d…`. The two host copies named below (instrumented,
 lowered floors) were built from these trees and are not the branch.
@@ -561,13 +562,16 @@ File of 1 MiB. B reads it, `pwrite()`s 4 KiB at offset 0, no `fsync`. A at once 
 
 | When | Observed | A local file system |
 | --- | --- | --- |
-| right after A's `close()` | the member's size is 1,048,576 | 102,400 |
+| right after A's `close()` | A reads 102,400 bytes; a member query just after answers size 1,048,576 | 102,400 |
 | 2 s later, B made no call | A reads 1,048,576 bytes: B's 4 KiB, A's bytes to 102,400, zeros to the end | A's 102,400 bytes |
 | B at close + 0.3, 1, 4, 10 s; B after its `fsync` (success); new opens on A and B | the same 1,048,576 bytes | A's 102,400 bytes |
 
 An earlier version of the part queried the member between B's `pwrite` and A's `ftruncate` (one run per build): B's
 4 KiB had been published first and the file ended as A's 102,400 bytes. So the defect needs A's truncate to land while
 B's 4 KiB is unpublished; how long that lasts was not measured.
+
+In every order of the three calls a local file system ends with 102,400 bytes (a write by B after A's truncate lands
+inside them); 1,048,576 bytes occurs in none. B's `pwrite` had returned before A's `ftruncate` was called.
 
 By reading: while B holds unpublished data its cached row refuses a shrink (`adopt_rpc_inode`), and its report sends the
 size it caches (`irecs[].size = inode.size`, [write.c](../../../src/client/write.c) 2449, 2482), so the publication of
@@ -576,13 +580,22 @@ anything is published) rests on the same cached size and the skipped check; thes
 the publication. **Not built:** the end of B's own unpublished data is not available outside `write.c` (reserved), and
 the size claim is made there. The K185 change does not alter this case.
 
+Nearest known row: K174 (a rename left a mark that made a mount with **no** unpublished data keep an old size; its
+invariant covers only such a mount). `docs/status/k/` and `known-errors.md` on devel `42923e467`, searched for
+unflushed, unpublished, dirty or flush with truncate, old length and size claim, showed no row for a mount that does
+hold unpublished data; K185's own row names the reader's zeros.
+
 ### The seen-epoch table is bounded
 
 As first built, client memory grew with each file ever seen truncated, until unmount, unlinked files included. Now the
 staging evictor's thread (1 s) walks the table when it has doubled since the last walk (from 4,096 entries) and drops
 every entry whose inode has no cached row and no open descriptor. Bound: about the larger of 4,096 and twice the entries
 kept at the last walk, plus what arrives within one pass; kept entries are at most the cached rows
-(`EFS_CLIENT_META_MB`) plus the open files.
+(`EFS_CLIENT_META_MB`) plus the open files. In numbers, from structure sizes and not measured: an entry is a 24-byte
+allocation (32 with the allocator); a cached row is at least 200 bytes plus its name and indexes, so the default 256 MiB
+holds at most about 900,000 rows whose chunk rows are gone (a chunk row alone is 1,504 bytes: about 150,000 rows that
+keep one). Worst case, then, about 1.8 million entries, under 60 MiB, chains of about 27 in 65,536 buckets; the limit
+is the cache's, no longer the mount's age.
 
 - Not on FUSE `FORGET`: it does not drop the client's row (a later lookup would not start fresh), `ll_forget` counts
   lookups for virtual inodes only, and a library client has none.
@@ -596,12 +609,14 @@ kept at the last walk, plus what arrives within one pass; kept entries are at mo
   of its reads would leave that read unjudged.
 
 Evidence: unit test (`test_k185_read.py`; six one-line mutations of the sweep each made it fail, tried once with a script
-not committed). Live, [`epoch_bound.py`](../../../scripts/evidence/k185/epoch_bound.py): unmodified build, 16 MiB cache,
-6,000 files: one walk at 4,244 entries, nothing dropped (all rows still cached), 0 wrong in the first read pass; the run
-was cut by its 260 s limit afterwards. To reach eviction, a host copy with floor 64 and a 1 MiB cache
-([`sweep_floors.py`](../../../scripts/evidence/k185/sweep_floors.py)), 1,500 files: two walks, 256 entries dropped before
-A's shrinks, then every one of 1,500 reads old or new and, 0.5 s later, new. PASS. A drop racing a read of the same inode
-under load was not run.
+not committed). Live,
+[`epoch_bound.py`](../../../scripts/evidence/k185/epoch_bound.py): unmodified build, 16 MiB cache,
+6,000 files: one walk at 4,244 entries (read from B's log), nothing dropped (all rows still cached), 0 wrong in the first
+read pass; the run was cut by its 260 s limit afterwards, and the committed script no longer runs unmodified. To reach
+eviction, a host copy with floor 64 and a 1 MiB cache
+([`sweep_floors.py`](../../../scripts/evidence/k185/sweep_floors.py)), 1,500 files, the committed script: four walks,
+1,027 entries dropped (704 before A's shrinks), then every one of 1,500 reads old or new and, 0.5 s later, new. PASS.
+A drop racing a read of the same inode under load was not run.
 
 ### `stat` beside an `O_APPEND` writer
 
@@ -625,8 +640,12 @@ two); `GETs` are fragment reads the three members served during the read (counte
 | read first, overwrite in place | 20.50, 25.20, 21.99 | 18.34, 22.13, 23.18 | 1.32, 1.44, 1.15 | 1.33, 0.87, 0.89 | 7100, 7234, 7058 | 7145, 7232, 7178 |
 | `hot`, 256 MiB | | | 2.09, 2.12 | 2.25, 2.13 | 6273, 6431 | 6319, 6236 |
 
+The writer's own install clears the row's server view, so a refusal needs a `GETCHUNKS` reply to land between the
+object's `PUT` and its publication verdict.
+
 Read-back is not slower beyond the spread between runs, and fetches the same number of fragments: **keeping the image
-(the review's fallback) was not built.** Counted once with a host copy that logs each call: 1,929 puts of a writer's image
+(the review's fallback) was not built.** Counted once with a host copy that logs each call
+([`count_puts.py`](../../../scripts/evidence/k185/count_puts.py)): 1,929 puts of a writer's image
 on the fix, none refused (base 1,692, all accepted). Both builds fetched the chunks from the members again on read-back
 (at least two fragments per chunk read), so the retained image saved nothing in these cases on either. The refusal never
 fired, so its cost when it does was not measured; by reading it is one more fetch of that chunk. One host, loopback.
@@ -644,7 +663,79 @@ still holds the descriptor, that is, B's lease gone (session expired or fenced).
 If one 24-byte table entry cannot be allocated, every later `read()` on that mount fails with `ENOMEM` until unmount (a
 local file system would fail at most that call). Accepted by the review.
 
-@@RESULTS@@
+### Gate, K017 and `make test` on this head
+
+- Gate `tests/test_k185_read_truncate.py`, code `b32e31302`: PASS (every step; race 0 forbidden of 8,221 reads; `gone`
+  4 of 4).
+- `make test`: 705 commands through `scripts/make_test_summary.sh` (8 jobs, private namespaces as before), same code,
+  `test_meta_apply` and `test_k185_read.py` among the passes. 5 failed in that run: the four FUSE mount tests that cannot
+  mount inside the namespace (all pass outside it) and `test_soak_roundtrip_phase_only.py` (95 of 98 UDP datagrams
+  received; passes alone, on this build and on base). 12 NOTRUN (no RDMA device, no valgrind, no `~/git/cluster`); over
+  budget: `test_pack_select`, `test_pack_compact_progress`, `test_pub_stage` (5.6 s of 5),
+  `test_txn_stack_frames`, `test_crc32`. `test_stage_evict_lru.py`, not in `make test`, passes.
+- K017, six runs of `b32e31302`, same command as [above](#results-k017-class-counts-before-and-after). All passed the
+  harness, `verified_bad`, `mismatch`, `BAD-STAYS`: 0. These six ran one after another, later the same day; they were
+  **not alternated** with a base, and the "before" column is the earlier series.
+
+| Saved mismatching reads of mount B | before (`e712d5127`) | `f1de3c3e7` | `b32e31302` |
+| --- | ---: | ---: | ---: |
+| total | 62 | 52 | 41 |
+| class `truncate-in-flight` | 0 | 0 | 0 |
+| class `rest` / `OTHER` | 0 / 0 | 0 / 0 | 0 / 0 |
+| class `rewrite-in-flight` | 62 | 52 | 41 |
+| of them: empty | 62 | 48 | 40 |
+| of them: zeros past the new end (D65, K185) | 0 | 0 | 0 |
+| of them: old bytes past the new end (K186) | 0 | 1 | 0 |
+| of them: new length, zeros inside it while A was still writing | 0 | 3 | 1 |
+
+As before, nuc produced no forbidden K185 answer on any build: the gate shows the fix, this harness does not.
+
+### Reproduction and evidence
+
+Evidence: nuc `~/efs-artifacts/k185-review-20261127/`, Mac `/Users/mike/efs-artifacts/k185-review-20261127/`, sha256 of
+`SHA256SUMS` `a789ff8ed4b3750e96297291b012173bec8dc4dbde71ff38a221baf7c9e7ed0b`. Run stores and trees deleted.
+
+From this branch on the Mac, then on nuc in `~/efs-k185` with `TMPDIR=$HOME/efs-k185/tmp`; each command ends within
+300 s; `W` is an empty directory. Cleanup: remove `~/efs-k185`.
+
+```bash
+git archive HEAD | ssh nuc 'mkdir -p ~/efs-k185/src ~/efs-k185/tmp && tar -x -C ~/efs-k185/src'
+```
+
+```bash
+git archive 42923e467 | ssh nuc 'mkdir -p ~/efs-k185/base && tar -x -C ~/efs-k185/base'
+```
+
+```bash
+cp -r src/scripts/evidence/k185 base/scripts/evidence/ && for t in src base; do make -C $t -j8 tests/faults/efsd efs-fuse efs-mgmt; done && make -C src -j8 tests/faults/mapttl-client
+```
+
+The unflushed writer (in `src`, then in `base`), and the unlinked file:
+
+```bash
+timeout 60 python3 scripts/evidence/k185/read_truncate.py --work W --parts own
+```
+
+```bash
+timeout 280 python3 scripts/evidence/k185/read_truncate.py --work W --parts unlinked
+```
+
+Read-back, `base` and `src` alternately; then the counted copies (`po-base`, `po-src`, whose log is `po-po-base.log`
+and `po-po-src.log`):
+
+```bash
+timeout 130 python3 src/scripts/evidence/k185/read_back.py $PWD/base
+```
+
+```bash
+cp -a src po-src && python3 src/scripts/evidence/k185/count_puts.py po-src && make -C po-src -j8 tests/faults/efsd efs-fuse efs-mgmt && timeout 130 python3 src/scripts/evidence/k185/read_back.py $PWD/po-src
+```
+
+Table bound, in a copy with lowered floors:
+
+```bash
+cp -a src sweep && python3 src/scripts/evidence/k185/sweep_floors.py sweep && make -C sweep -j8 tests/faults/efsd efs-fuse efs-mgmt && timeout 170 python3 sweep/scripts/evidence/k185/epoch_bound.py
+```
 
 ## What is left
 
