@@ -141,7 +141,15 @@ int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
 static int pressure_flush_locked(efs_ino_t ino)
 {
     int rc = efs_dcache_flush_pressure_ino(ino);
-    return rc == EFS_OK ? efs_client_report_pressure_ino(ino) : rc;
+    /* K170: a cohort cut short by the scratch budget still PUT its leading chunks (their
+     * copies are already freed); REPORT commits them and releases their body pins, which
+     * lets the writer's trim free the bodies, the memory this writer can reclaim. */
+    if (rc == EFS_OK || rc == EFS_ERR_NOMEM || rc == EFS_ERR_DRAIN_BUDGET) {
+        int rr = efs_client_report_pressure_ino(ino);
+        /* A budget-cut cohort keeps its origin (the writer waits) when its REPORT is merely BUSY. */
+        if (rr != EFS_OK && (rc == EFS_OK || rr != EFS_ERR_BUSY)) rc = rr;
+    }
+    return rc;
 }
 
 int fuse_pressure_flush(efs_ino_t ino)

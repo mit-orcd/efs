@@ -33,7 +33,7 @@ struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
     pthread_mutex_t *stripes[16];
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
-    int changed, need_set, registered;
+    int changed, need_set, registered, scratch, foreign, idle;
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
 void efs_buf_pressure_end(void *w);
@@ -41,6 +41,15 @@ void efs_buf_pressure_reset(void);
 /* The request this waiter needs room for: a capacity release wakes it only when
  * that room exists. Without it every release wakes it. */
 void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata);
+/* A drain pass was refused scratch by the budget: wake on scratch room too. */
+void efs_buf_pressure_scratch_arm(void);
+void efs_buf_pressure_scratch(int published);
+/* Local-only pressure-flush result, never a wire/storage status. Outside the
+ * scope, even a budget refusal remains NOMEM for existing foreground callers. */
+#define EFS_ERR_DRAIN_BUDGET (-1000)
+void *efs_buf_alloc_result(uint32_t len, int *rc);
+int efs_buf_pressure_alloc_active(void);
+int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);
@@ -715,12 +724,14 @@ void efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
 int efs_dcache_flush_all(void);
 int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
+uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.
- * 0 = cached (size updated if the write grew the file), -1 = cannot cache. */
+ * 0 = cached (size updated if the write grew the file), -1 = cannot cache.
+ * -EAGAIN = acceptance gate expired before any byte was accepted. */
 int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
                          const uint8_t *src);
 /* Staged D25 binding: only a clean existing body may acquire a FileID/epoch.
@@ -757,14 +768,15 @@ int efs_dcache_publication_result(efs_ino_t ino, uint64_t generation, uint32_t c
     uint64_t object, uint64_t sequence, const struct efs_msg_publication_reply *);
 int efs_dcache_complete_publication(efs_ino_t ino, uint64_t generation, uint32_t ci,
     uint64_t object, uint64_t sequence, int verdict);
-/* Whole 128 KiB chunk. `chunk` is efs_buf_alloc'd; stolen on success. */
+/* Whole 128 KiB chunk. `chunk` is efs_buf_alloc'd; stolen on success.
+ * -EAGAIN = acceptance gate expired; caller still owns the entire buffer. */
 int efs_dcache_store_full_owned(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
                                 uint32_t cs);
 /* Clear a dcache present_extra count before the chunk enters the table. */
 void efs_dcache_yield_extra(efs_ino_t ino, uint32_t ci);
 /* O_APPEND: range-track until the first PUT, then keep have_base=1.
  * Flush merge-base is efs_client_fetch_published_chunk (not size-clamped
- * efs_client_read). */
+ * efs_client_read). -EAGAIN refuses the whole patch at the acceptance gate. */
 int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
                                 const uint8_t *src);
 /* If dirty assembled chunks exceed the cap, PUT them now. */
