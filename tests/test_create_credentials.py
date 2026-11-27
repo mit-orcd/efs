@@ -37,7 +37,7 @@ static mode_t parent_mode,captured_mode;
 static uid_t captured_uid;
 static gid_t captured_gid;
 static struct {uint64_t export_id;} g_client={1};
-struct request {struct efs_inode inode;int complete,result,attempted;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
+struct request {struct efs_inode inode;int complete,result,attempted,revoked;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
 struct efs_pending_create {struct request request;};
 static int open_acquired,stage_rc,releases;
 static int check_dir_wx(const struct efs_inode *p){(void)p;return 0;}

@@ -650,7 +650,8 @@ int efs_meta_apply_lookup_path(struct efs_kv *kv, efs_ino_t start,
                                uint32_t cap, uint32_t *n);
 /* Staged one-group CREATE: materialize effective fixed policy and index in
  * the namespace batch. Ordinary CREATE wrappers remain expiry-disabled. */
-int efs_meta_apply_create_refusal(struct efs_kv *,uint32_t shard,const struct efs_opid_req *);
+/* verdict: EFS_ERR_EXIST or EFS_ERR_STALE; a recorded receipt wins. */
+int efs_meta_apply_create_refusal(struct efs_kv *,uint32_t shard,const struct efs_opid_req *,int verdict);
 int efs_meta_apply_create_expiring(struct efs_kv *,const struct efs_meta_attrs *,
                                      efs_ino_t parent,uint32_t mode,
                                      const char *name,efs_ino_t *out);

@@ -9216,6 +9216,45 @@ static int k136_copy_row(void *arg, const uint8_t *key, uint32_t kn,
     } else CHECK(efs_kv_put(c->dst,key,kn,val,vn)==EFS_OK,"snapshot own rows");
     return EFS_OK;
 }
+/* K184: the refusal that seals a retained CREATE whose route moved. Same log as the CREATE: whichever applies first
+ * decides, and the other changes nothing; a transaction's pending receipt is never overruled. */
+static void test_k184_create_refusal(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv,T0)==EFS_OK,"init k184");
+    session_everywhere(kv,184);
+    uint32_t sh=efs_kv_inode_shard(EFS_ROOT_INO);
+    struct efs_opid_req q={.id={.client_uuid={[15]=184},.session_epoch=1,.seq=1}};
+    efs_ino_t want=(efs_ino_t)sh+(1u<<EFS_KV_SHARD_BITS), ino=0;
+    struct efs_meta_dentry d;
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_IO)==EFS_ERR_INVAL,"only a negative verdict");
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_ERR_STALE,"seal first");
+    CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"sealed",want,
+          EFS_META_LAYOUT_LOCAL,&q,q.id.client_uuid,1,&ino)==EFS_ERR_STALE,"a late CREATE meets the seal");
+    CHECK(efs_meta_apply_lookup(kv,EFS_ROOT_INO,"sealed",&d)==EFS_ERR_NOT_FOUND,"and creates nothing");
+    uint64_t writes=efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_ERR_STALE &&
+          efs_kv_mem_batches(kv)==writes,"seal replay writes nothing");
+    q.id.seq=2;
+    CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"first",want,
+          EFS_META_LAYOUT_LOCAL,&q,q.id.client_uuid,1,&ino)==EFS_OK && ino,"CREATE first");
+    writes=efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_OK &&
+          efs_kv_mem_batches(kv)==writes,"the recorded CREATE answers the late seal");
+    q.id.seq=3;
+    struct efs_txid t={{1,2,3}};
+    struct efs_txn_parts parts={.n=1,.shard={sh}};
+    struct efs_opid_reply reply={.seq=3,.rc=EFS_OK,.ino=want};
+    uint8_t key[EFS_KV_KEY_MAX];uint32_t kn=0;
+    CHECK(efs_kv_key_opid(sh,q.id.client_uuid,1,key,&kn)==EFS_OK &&
+          efs_txn_prepare_opid(kv,&t,&parts,key,kn,&q,&reply)==EFS_OK,"pending transaction receipt");
+    writes=efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_ERR_BUSY &&
+          efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_EXIST)==EFS_ERR_BUSY &&
+          efs_kv_mem_batches(kv)==writes,"a pending transaction is not overruled");
+    efs_kv_mem_free(kv);
+}
+
 static void test_k136_create_captured_parent(void)
 {
     struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create(), *snap=efs_kv_mem_create();
@@ -9303,6 +9342,7 @@ int main(int argc, char **argv)
     RUN(test_readlink_committed_unresolved);
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
+    RUN(test_k184_create_refusal);
     RUN(test_xattr);
     RUN(test_xattr_replay);
     RUN(test_mkdir);
