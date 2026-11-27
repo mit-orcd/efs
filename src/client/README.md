@@ -44,7 +44,11 @@ to the STALE replay threads (so their own frees do not re-run the pass at once).
 Copy, merge-base, parity and replay-buffer failures preserve their own result. A
 genuine allocation/storage failure takes precedence over a budget cut in
 `flush_pipe_drain`, in `replay_fan_thread` and between a flush and its REPORT
-(`pressure_flush_locked`); no pool-wide counter classifies errors.
+(`pressure_flush_locked`); no pool-wide counter classifies errors. In the replay
+fan a cut also takes precedence over BUSY (the round's deadline or a replay's
+own), as a flush's cut does over its REPORT's BUSY; `flush_pipe_drain` still
+lets BUSY replace a cut. A replay's progress is not counted as published
+(`pressure_changed_locked`; K170, owed).
 This status is internal, never a wire or stored value. Foreground callers retain
 NOMEM outside that pressure scope.
 

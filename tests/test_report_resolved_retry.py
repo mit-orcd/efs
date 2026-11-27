@@ -53,6 +53,7 @@ static int report_dirty_ino_run(efs_ino_t ino,int sync, REPAIR_SCOPE_ARGS){
  if(mode==1){now+=100;return EFS_ERR_IO;} /* unknown receipt stays a failure */
  if(mode==2){now+=end>now && end-now<1000?end-now:1000;*resolved=1;return EFS_ERR_STALE;}
  if(mode==4){return EFS_ERR_STALE;}
+ if(mode==5){return -1000;} /* K170: EFS_ERR_DRAIN_BUDGET from the run */
  if(mode==3){if(calls==1)return EFS_ERR_AGAIN;}
  if(calls==1 || (mode==3 && calls==2)){
   /* The 8-second send budget expired; receipt resolved PARTIAL at 11 s. */
@@ -83,6 +84,7 @@ if 'int efs_client_report_pressure_ino(' in source:
     cases = r''' reset(3);assert(efs_client_report_pressure_ino(7)==EFS_OK && calls==1 && !flushes && owned && !published);
  reset(0);assert(efs_client_report_pressure_ino(7)==EFS_OK && calls==2 && !flushes && !owned && published);
  reset(1);assert(efs_client_report_pressure_ino(7)==EFS_ERR_IO && calls==1 && owned && !published);
+ reset(5);assert(efs_client_report_pressure_ino(7)==-1000 && calls==1 && !flushes && owned && !alloc_scope);
 '''
     code = code.replace(' puts("K38/K45 receipt-STALE retry:', cases + ' puts("K38/K45 receipt-STALE retry:')
 if 'completion_deadline, &resolved_stale' not in function:
@@ -156,6 +158,9 @@ int main(void){
  assert(run(&resolved)==EFS_ERR_IO&&!resolved&&!replayed&&!inode_reads&&expected_ds.owned);
  replayed=inode_reads=0;resolved_rc=EFS_ERR_STALE;now=17000;resolved=1;
  assert(run(&resolved)==EFS_ERR_BUSY&&!resolved&&!replayed&&!inode_reads&&expected_ds.owned);
+ /* K170: a budget cut from that replay (EFS_ERR_DRAIN_BUDGET) leaves unchanged. */
+ now=12000;replay_rc=-1000;resolved=1;
+ assert(run(&resolved)==-1000&&!resolved&&replayed==1&&expected_ds.owned);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''

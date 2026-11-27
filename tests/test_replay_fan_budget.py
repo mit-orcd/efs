@@ -48,6 +48,14 @@ int main(void) {
  script[0]=EFS_ERR_DRAIN_BUDGET;script[1]=EFS_ERR_IO;g.next=0;g.error=0;replay_fan_thread(&g);assert(g.error==EFS_ERR_IO);
  script[0]=EFS_ERR_IO;script[1]=EFS_ERR_DRAIN_BUDGET;g.next=0;g.error=0;replay_fan_thread(&g);assert(g.error==EFS_ERR_IO);
  script[0]=EFS_ERR_NOMEM;script[1]=EFS_ERR_IO;g.next=0;g.error=0;replay_fan_thread(&g);assert(g.error==EFS_ERR_NOMEM);
+ /* One order: real error > budget cut > BUSY, first of a rank stays. Between two replays ... */
+ static const int order[][3]={{EFS_ERR_DRAIN_BUDGET,EFS_ERR_BUSY,EFS_ERR_DRAIN_BUDGET},{EFS_ERR_BUSY,EFS_ERR_DRAIN_BUDGET,EFS_ERR_DRAIN_BUDGET},
+  {EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_IO},{EFS_ERR_IO,EFS_ERR_BUSY,EFS_ERR_IO}};
+ for(unsigned i=0;i<sizeof(order)/sizeof(order[0]);i++){script[0]=order[i][0];script[1]=order[i][1];g.next=0;g.error=0;replay_fan_thread(&g);assert(g.error==order[i][2]);}
+ /* ... and against the claim loop's own BUSY, when the deadline passes after the first replay. */
+ expire_first=1;
+ static const int first[]={EFS_ERR_DRAIN_BUDGET,EFS_ERR_IO};
+ for(unsigned i=0;i<2;i++){script[0]=first[i];expired=0;calls=0;g.next=0;g.error=0;replay_fan_thread(&g);assert(g.error==first[i]&&calls==1&&g.next==1);}
  return 0;
 }
 '''

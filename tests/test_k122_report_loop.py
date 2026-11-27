@@ -42,7 +42,7 @@ struct unit_sent {int unused;}; struct report_held {int unused;};
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
-static int expected_cn, reply_at, transient, lock_depth;
+static int expected_cn, reply_at, transient, lock_depth, replay_result;
 static int fake_clock_gettime(clockid_t c,struct timespec *t){(void)c;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
 #define clock_gettime fake_clock_gettime
 static uint64_t report_clock_ms(void){return now;}
@@ -57,7 +57,7 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
  if(n)assert(r[0].ino==7);sends++;now++;
  /* A dead exit is diagnosed by a bounded number of sends, not a hang. */
  assert(sends<12);
- if(mode==3)return EFS_ERR_NET;
+ if(mode==3 || mode==6)return EFS_ERR_NET;
  if(mode==4)return EFS_ERR_IO;
  if(mode==2 && sends==2)return transient;
  if(reply_at && sends==reply_at)return EFS_OK;
@@ -66,7 +66,7 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
 static uint64_t efs_client_rpc_last_sent(void){return 1;}
 static int report_retry_pause(unsigned us){(void)us;pauses++;now++;return EFS_OK;}
 static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_chunk_rec *r,uint64_t *s,uint32_t cn,struct efs_ino_size_rec *i,uint32_t in){
- (void)d;(void)ino;(void)r;(void)s;(void)cn;(void)i;(void)in;replays++;return EFS_OK;
+ (void)d;(void)ino;(void)r;(void)s;(void)cn;(void)i;(void)in;replays++;return replay_result;
 }
 static void report_snapshot_lock(efs_ino_t i){(void)i;assert(!lock_depth++);}
 static void report_snapshot_unlock(efs_ino_t i){(void)i;assert(!--lock_depth);}
@@ -88,7 +88,7 @@ static int report_units_shape(struct efs_chunk_rec *r,uint64_t *s,uint32_t *cn,s
 }
 static void report_pubid_mint(struct efs_report_pubid *p){p->seq++;}
 static int efs_client_rpc_report_resolve(int e,struct efs_chunk_rec *r,uint32_t cn,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p,uint64_t sent,int rc,efs_ino_t ino){
- (void)e;(void)r;(void)cn;(void)i;(void)in;(void)sync;(void)p;(void)ino;assert(sent==1);resolves++;return mode==3 ? EFS_OK : rc;
+ (void)e;(void)r;(void)cn;(void)i;(void)in;(void)sync;(void)p;(void)ino;assert(sent==1);resolves++;return mode==3 ? EFS_OK : mode==6 ? EFS_ERR_STALE : rc;
 }
 static int dcache_trace_on(void){return 0;}
 static void cbase_note(struct efs_chunk_rec *r){(void)r;commits++;}
@@ -109,7 +109,7 @@ static int run(void){
  struct efs_report_pubid pubid={0};uint64_t report_sent=0;int shape_rc;
 ''' + loop + r'''
 }
-static void reset(int m,int cn){mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
+static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;}
 int main(void){
  reset(0,1);assert(run()==EFS_ERR_STALE);assert(sends==2 && replays==2 && resolves==0);
@@ -127,6 +127,12 @@ int main(void){
  reset(4,1);assert(run()==EFS_ERR_IO);assert(sends==1 && resolves==1 && remarks==1 && !commits && !drops);
  reset(0,0);assert(run()==EFS_ERR_STALE);assert(sends==1 && !replays && !pauses && !resolves);
  assert(remarks==1 && releases==1 && freed==1 && !drops && !commits && !deadline);
+ /* K170: a replay's budget cut (EFS_ERR_DRAIN_BUDGET) leaves the run unchanged, snapshot
+  * retained: from the send loop's STALE round, and from the replay after a resolved PARTIAL. */
+ reset(0,1);replay_result=-1000;assert(run()==-1000);
+ assert(sends==1 && replays==1 && resolves==1 && remarks==1 && !commits && !drops && !lock_depth && !deadline);
+ reset(6,1);replay_result=-1000;assert(run()==-1000);
+ assert(sends==8 && replays==1 && resolves==1 && remarks==1 && !commits && !drops && !lock_depth && !deadline);
  puts("K122 production REPORT loop: constant/moving/reset/inode refusal and ownership PASS");return 0;
 }
 '''

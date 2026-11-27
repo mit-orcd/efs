@@ -1590,7 +1590,7 @@ static void *replay_fan_thread(void *arg)
             break;
         }
         if (efs_client_rpc_past_deadline()) {
-            if (!f->error)
+            if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
             break;
@@ -1601,8 +1601,14 @@ static void *replay_fan_thread(void *arg)
                                         f->pp[k].absent);
         if (rc != EFS_OK) {
             pthread_mutex_lock(&f->mu);
-            /* As flush_pipe_drain: a real error is not hidden by a budget cut. */
-            if (!f->error || (f->error == EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_DRAIN_BUDGET))
+            /* One order for a round, here and at the deadline above: a real error,
+             * then a budget cut, then BUSY; the first of a rank stays. A cut returns
+             * unchanged and the writer waits within its own deadline. BUSY goes to
+             * the REPORT's receipt lookup, which ends as EIO if the completion
+             * allowance is spent too, although the host's STALE was definite. */
+            if (!f->error || (f->error == EFS_ERR_BUSY && rc != EFS_ERR_BUSY) ||
+                (f->error == EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_DRAIN_BUDGET &&
+                 rc != EFS_ERR_BUSY))
                 f->error = rc;
             pthread_mutex_unlock(&f->mu);
         }

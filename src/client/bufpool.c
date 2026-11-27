@@ -105,6 +105,9 @@ static void pressure_changed_locked(int progress)
                          (!w->need_set || room_for_locked(w->bytes, w->metadata) ||
                           (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
+            /* t_pressure_owner is left out of `foreign` only, not of `changed`.
+             * put_pool_thread carries no owner and a replay PUT does not raise
+             * g_puts_done, so replay progress is invisible to `published` (K170). */
             if (w != t_pressure_waiter && w != t_pressure_owner)
                 w->foreign = 1; /* another thread's event: the waiter's own pass did not make it */
             wake = 1;
