@@ -189,6 +189,11 @@ not run). Not run: a soak, an RDMA host, the `DC` group, the new sampler cadence
 | soak restarts; harnesses without a member list | stated as limits (transport proof section) |
 | `after_dry_run.sh` | deleted: groups `Hg` and `DC` do its work |
 
+52 driver tests pass on the Mac (Python 3.15.2 and 3.9.6) and on node9900 (Linux, Python 3.9.25, 06:59:51Z to 07:00:54Z
+Nov 27, beside the K017 campaign below). The new rules were removed one at a time and a test failed; the `nohup` rule can
+only be told apart on Linux, where the first test of it did not (fixed, checked there). No soak, RDMA host, `DC` group
+under the new copy limit, or cluster run of the new sampler.
+
 ## Phase 2 commands (prepared, not run)
 
 The dry run is built from this branch's head, not from a wave: the product is devel `<commit>` and the driver is `<branch head>`; both commits are filled in at the start signal, after merging the then-current devel.

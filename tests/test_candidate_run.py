@@ -919,7 +919,8 @@ class Driver(unittest.TestCase):
     def test_an_ignored_hangup_stops_nothing(self):
         self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
         signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
-        text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', f'kill -HUP {os.getpid()}')
+        # the group outlives one 0.2 s poll, where a pending request is looked for (Linux keeps a blocked ignored signal pending)
+        text = (self.d / 'groups.tsv').read_text().replace('echo run >> {DIR}/count', f'kill -HUP {os.getpid()}; sleep 1')
         self.assertEqual(self.go('--rows', 'K001', groups=text)[0], 0, 'not an interrupted run')
         self.assertEqual(self.verdicts()['K001']['verdict'], 'PASS')
 
