@@ -1651,6 +1651,7 @@ living documents stay here, including the dated
 
 ### Current
 
+[R3 renamed-file stale attributes](../status/2026-11/r3-renamed-file-stale-attrs-20261127.md): reproduced on devel (FAIL) and fixed on `claude/r3-stale-attrs` `acc5047f0` (same table fresh on nuc and node9900, PASS): data-affecting: a renamed file kept the renaming mount's old size and mtime, and its 1-byte write put the old length back on disk with zeros past another mount's truncate (byte check on a fresh mount, no client setting: before FAIL, after PASS 6 of 6); reviewed (merge with nits, applied; new two-mount test in test-long), not merged, no gate run; row K174 (blocks alpha yes).
 [Candidate dry run, Nov 26](../status/2026-11/candidate-dry-run-20261126.md): FAIL on devel `6ede10a1e`: 29 K rows FAIL, 101 PASS, 7 NOTRUN (TCP and RDMA hosts, soaks and stalled-follower runs left out). Most failures are two batch groups (a ceiling, one failed repetition); no row moves state. K017 rerun (Nov 27): harness PASS; reclaim no finding under a rule changed after the run (at most 0.60 GB garbage per member, ratio to the tree not rising); K017 cell PASS under a criterion changed after the run (no unconverged publication line; n1 67 `pub-stale`). One 150 s xorinox run (devel `19bdc27db`, other host and build) FAILed on 2 bad reads in client B's final pass; a race in the check or a product read error, not shown by that run. Nov 27 on node9900: `DC` alone PASS 26 of 26; both xorinox files, replayed from its stores, hold a version; [40 runs on two sources](../status/2026-11/candidate-run-driver-20261124.md) all harness PASS, the failure not reproduced; reads with the pre-truncate length and zeros from after it seen on both sources, whether the product may show them open. A second batch attempt owed.
 
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
@@ -1658,7 +1659,7 @@ living documents stay here, including the dated
 [K170 nonappend acceptance-gate refusal](../status/2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Targeted Linux and mounted controls PASS on 7aed3306; full runtime had zero correctness failures but remains INCOMPLETE; full ASan passed, TSan reclaim failure corrected and all affected native/ASan/TSan fixtures passed. Historical intermittent32-writer EIO remains unproven; soak stopped.
 
 [K170 Linux fixture correction](../status/2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passed Linux retest per parent; PUT-pool GCC TSan fence-warning build correction passes local native/ASan controls, GCC TSan retest passed on Linux. Final scoped qualification is recorded above; unrelated open gates and stopped soak remain unchanged.
-[AO readdir and u4 wait-queue test time](../status/2026-11/ao-readdir-u4-test-time-20261125.md): a slow retained AO run spends 5.2 of 14.0 s in 400 ms metadata waits, cause not found (fix NOTRUN); a u4 witness race abort is fixed; the reported u4 failure exited 1 after 0.3 s, not a timeout.
+[AO readdir and u4 wait-queue test time](../status/2026-11/ao-readdir-u4-test-time-20261125.md): AO's 400 ms windows traced in one sampled run: a LOOKUP waits for the Raft pump inside a KV scan whose lock the pump needs (fix NOTRUN, no K row yet); a u4 witness race abort is fixed (55 of 55 on Linux under light load); the reported u4 failure exited 1 after 0.3 s, not a timeout.
 
 [K41 test step 1 placement chance](../status/2026-11/k41-step1-placement-chance-20261126.md): one batch can miss node 6 (1 to 3 %); the packer's ring keeps it and placement is not skewed; a step-1 retry failed 4 of 4 when forced and is backed out, so a rare miss still fails the test.
 
@@ -1817,6 +1818,9 @@ Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguar
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
 
 - [P1 tooling integration](../status/2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.
+- [K173 d4 drain criterion](../status/2026-11/k173-d4-drain-20261126.md): the drain now holds under idle pack compaction (pack backlog 0; pending 0 twice or, while compaction moves, two publishes; holed segments falling by at least 10 per 150 s or compaction still for over 150 s, both pack groups led; bound 450 s); driver test and replay of both runs PASS; live on fstor007 (3 members): gate PASS 3 of 3 (drains 120.1, 119.9, 133.4 s), loopback progress, plateau and in-window PASS; a loopback drain ending through compaction (`EFS_D4_COMPACT=drain`, node9900) PASS 2 of 2; way (c), a leader change and 6/9 members not run.
+- [K106 halt waits](../status/2026-11/k106-halt-waits-20261127.md): K106 stays OPEN. With fixes for the REPORT and dial waits the live series passed 30 of 30 on xorinox (unfixed 29 of 30, longest operation 6.2 s against 18.1 s); a member halting 3.5 s into a synchronous REPORT still fails the `fsync`, and the fragment-reply wait and D64 progress waits are open.
+- [Packer compaction findings](../status/2026-11/packer-compaction-findings-20261127.md): starvation, pending records and rising dead bytes shown live at `ced200c52` (defects); fix on `claude/pk-packer-compaction-10d2c6` measured PASS, full gate NOTRUN, not merged.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings
@@ -11075,7 +11079,12 @@ and encodes it 2+1.
    records; a replaced packed record is released. Other members are
    CANCELLED (dead bytes).
 4. `PACK_CANCEL` (MD 75) abandons remaining PENDING records (failed copy,
-   deposed packer).
+   deposed packer). Before each pass the leader's packer also cancels every
+   segment that still has one, its own included: none of its copies is in
+   flight then, and an admission or cancel reported failed may have
+   committed. Each sweep reads a bounded window; a failed cancel ends it,
+   the next resumes at that record, and one that fails twice running is
+   stepped over.
 
 A copy with two fragments acknowledged and the third not (a member down
 before the heartbeat says so, or refusing) switches only after
@@ -11155,9 +11164,22 @@ candidates are kept. Priority is `0.5 × live fraction + 0.5 × coldness`:
 - the live-fraction term clears tiny holes first;
 - coldness is age over 24 h, capped at 1; compacted output counts as cold.
 
-So a cluster left idle or read-only long enough ends with no holes. Live
-records are read back and switched into cold segments, the same way
-packing switches files. Compaction runs on three triggers:
+So a cluster left idle or read-only long enough ends with no holes but
+those in segments it cannot move. Live records are read back and switched
+into cold segments, the same way packing switches files. One pass builds one
+output and takes a source whole or not at all: all its live records must fit
+and be movable at the check (file linked, no delta, no lease). So each source
+copied from is freed and the ledgers' dead bytes do not grow, unless a file is
+opened or changed between that check and the switch: that record is cancelled
+in the output and stays live in its source. A source with a record that cannot
+move, an unreadable one, or a lone underfilled one with nothing to merge with
+is passed over for ten idle periods, so it does not keep the ones ranked below
+it waiting. While the cluster stays idle it is therefore reclaimed up to ten
+idle periods, plus the wait for the next batch, after its file closes (600 to
+660 s at the built-in 60 s). An output with no hole and 8 KiB or more
+live is not a candidate again until a record in it dies, so part-full outputs
+are not merged. A failed or degraded segment write stops the batch until the
+group's backoff ends. Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while

@@ -9,10 +9,13 @@ directory); the client log stays there too.
 FAIL on any operation error (this is the K106 reproducer; it is NOT in the make test-long list because it still fails with the K106
 changes in 4 of 30 runs (2 put-window, 2 REPORT in flight), see docs/status/2026-11/k106-halt-fsync-20261112.md). The client log
 reasons are printed: `stage=put-window` (the PUT window outlasting its 8 s waiter) and `report-slot-timeout`/`report-sync-fail`
-(a REPORT already in flight to the halted leader, K122: not cut). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`. Any
+(a REPORT already in flight to the halted leader; cut since
+Nov 27, docs/status/2026-11/k106-halt-waits-20261127.md). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`. Any
 operation longer than K106_HOLD + the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, 6 s) fails the run.
 The K106 row's reproducer sets K106_QUOTA=16G (per-member quota, default 1G): on a fast host 1G fills and the errno 28
-failures are not K106. Variants for investigation only: K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_KEEP=1 keeps the work dir.
+failures are not K106.
+Variants for investigation only: K106_NOSTOP=1 (no member is stopped, any node-waiter-cut line fails: the false-cut check under
+load, with large K106_SIZE), K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 1G: a long 16-thread run fills it, errno 28), K106_KEEP=1 keeps the work dir.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
 import json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -31,6 +34,7 @@ THREADS = int(os.environ.get('K106_THREADS', 4))
 SIZE = int(os.environ.get('K106_SIZE', 256 * 1024))
 STOP = int(os.environ.get('K106_STOP', 3))
 META = bool(os.environ.get('K106_META'))  # also run the metadata requests (mkdir, stat, readdir, rename, unlink, rmdir) per iteration
+NOSTOP = bool(os.environ.get('K106_NOSTOP'))
 MOUNT_NODE = 1 if STOP != 1 else 2
 # No operation may outlast the hold by more than the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, read from
 # the source): a longer one waited on the halted member beyond the point where the client declares it down.
@@ -110,7 +114,8 @@ def main():
         th.start()
         time.sleep(BASE)
         t_stop = time.time()
-        c.procs[STOP].send_signal(signal.SIGSTOP)
+        if not NOSTOP:
+            c.procs[STOP].send_signal(signal.SIGSTOP)
         try:
             time.sleep(HOLD)
         finally:
@@ -128,6 +133,11 @@ def main():
         pw = log.count('stage=put-window')
         rep = log.count('report-slot-timeout') + log.count('report-sync-fail')
         print(f'  client log: put-window failures {pw}, report-slot-timeout/report-sync-fail lines {rep}', flush=True)
+        if NOSTOP:
+            cuts = [l for l in log.splitlines() if 'node-waiter-cut:' in l]
+            ms = [int(x) for i in (1, 2, 3) for x in re.findall(r'report-receipt [^\n]* ms=(\d+)', c.last_run(i))]
+            print(f'  no member stopped: node-waiter-cut lines {len(cuts)}, REPORT receipt lines (1 s or longer, or an error) {len(ms)}, longest {max(ms, default=0)} ms', flush=True)
+            assert not cuts, cuts[:3]
         assert slow[3] <= HOLD + VERDICT, f'longest operation {slow[1]} took {slow[3]} s, more than the hold {HOLD} s + the verdict {VERDICT} s'
         assert not pw, f'{pw} PUT window waits ended in EBUSY (stage=put-window)'
         assert not (errs and not os.environ.get('K106_PUTWINDOW_ONLY')), f'{len(errs)} operations failed (first: {errs[0]})'

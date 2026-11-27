@@ -168,6 +168,36 @@ class Lifecycle(unittest.TestCase):
             cell.mount.assert_called_once()
             self.assertIn('unmount before easy_read',result['errors'])
 
+    def test_readback_uses_a_fresh_mount_only_after_ior_own_failure(self):
+        for error, mount_error, reads in ((h.IorFailed('close'), None, True),
+                                          (h.IorFailed('close'), RuntimeError('mount failed'), False),
+                                          (subprocess.TimeoutExpired('ior', 1), None, False),
+                                          (RuntimeError('IOR cleanup failed'), None, False)):
+            with self.subTest(error=error, mount=mount_error), tempfile.TemporaryDirectory() as d:
+                a=self.args();a.out=d;a.tag='test';a.easy_t='2m';a.quota='1G'
+                a.rdma_dev=None;a.remount=True;a.keep=True;a.readback=True
+                cell=self.cell(d);cell.tree=Path(d);cell.argvs=[];old=list(cell.mnts)
+                cell.start=Mock();cell.mount=Mock(side_effect=[None,mount_error]);cell.unmount=Mock();cell.groups=Mock()
+                with patch.object(h,'measurement_config',return_value={}),patch.object(h,'Cell',return_value=cell), \
+                     patch.object(h,'open',unittest.mock.mock_open(read_data='0 0 0'),create=True), \
+                     patch.object(h,'sh',return_value=subprocess.CompletedProcess([],0,'5 b\n7 a\n','')), \
+                     patch.object(h,'foreign_procs',return_value=set()),patch.object(h,'disk_dev',return_value='mock'), \
+                     patch.object(h,'Monitor'),patch.object(h,'finish_run'), \
+                     patch.object(h,'run_ior',side_effect=[error,(1,{})]) as run:
+                    result=h.one_run(a,3,1,'test')
+                self.assertEqual([c.args[1] for c in run.call_args_list],['easy_write']+(['easy_readback'] if reads else []))
+                self.assertEqual(result['MBs'],{});self.assertTrue(result['errors'])
+                cell.unmount.assert_not_called()  # the failed clients are left alone
+                if not isinstance(error,h.IorFailed):
+                    self.assertNotIn('readback',result);self.assertEqual(cell.mnts,old)
+                    continue
+                fresh=cell.work/'mnt-readback';back=result['readback']
+                self.assertEqual(cell.mnts,old+[fresh])  # so that finish_run unmounts it
+                self.assertEqual(back['read']=='ok',reads);self.assertFalse(back['content_compared'])
+                if reads:
+                    self.assertEqual(run.call_args.args[0].mnts,[fresh]*2)
+                    self.assertEqual(back['sizes']['files'],['7 a','5 b'])
+
     def test_native_ignored_term_requires_kill(self):
         p=subprocess.Popen([sys.executable,'-u','-c',
             'import signal; signal.signal(signal.SIGTERM,signal.SIG_IGN); print("ready"); signal.pause()'],
