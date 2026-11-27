@@ -239,7 +239,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
     for line in maps_before.splitlines():
      within_bound();fields=line.split(maxsplit=5)
      check(len(fields)>=5 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',fields[0]) and fields[4].isdigit(),'invalid maps record')
-     if int(fields[4]):file_ranges.add(fields[0])
+     if int(fields[4]):file_ranges.add('-'.join(format(int(address,16),'x') for address in fields[0].split('-')))
     mapped=set()
     with os.scandir(map_base/'map_files') as entries:
      for entry in entries:
