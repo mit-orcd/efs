@@ -1,7 +1,7 @@
 #!/bin/bash
 # K184 runs on a private host. usage: intel1.sh ROOT SERIES   (ROOT holds src/{devel,hooks,fix}; output in ROOT/out)
 # SERIES: unit | before | after-eio | det | long | mutants | stress TREE RUNS | load TREE RUNS | review (the short
-# check after review, every step at most 280 s). Daemon ports 18700-18799 (run.py); unit tests run in
+# check after review, every step at most 280 s) | merged (merged head plus the mkdir runs; also needs src/devel). Daemon ports 18700-18799 (run.py); unit tests run in
 # a private network namespace. One run at a time; each is capped by timeout.
 set -u
 root=$1 series=$2; shift 2
@@ -143,6 +143,35 @@ review)
     LOAD_TIMEOUT=200 "$0" "$root" load fix 1
     cat "$root/out/mutants/summary.txt" "$root/out/load-fix/summary.txt" >> "$out/summary.txt"
     rm -rf "$TMPDIR"/efs-k184-???????? ;;
+merged)
+    cd "$root/src/fix" || exit 2
+    targets='efsd efs-fuse efs-mgmt tests/faults/efsd'
+    timeout 280 make -j8 libefs.a $targets tests/test_meta_apply > "$out/build.log" 2>&1 || { echo BUILD FAIL | tee "$out/summary.txt"; exit 1; }
+    timeout 280 unshare -rn sh -c 'ip link set lo up; ./tests/test_meta_apply' > "$out/test_meta_apply.log" 2>&1
+    echo "test_meta_apply rc=$? $(tail -1 "$out/test_meta_apply.log")" | tee "$out/summary.txt"
+    for i in 1 2 3; do
+        timeout 120 python3 "$run" tests/test_k184_create_stale.py > "$out/fix-$i.log" 2>&1
+        echo "held cases run $i rc=$? $(grep -E '^(K184 |AssertionError)' "$out/fix-$i.log" | cut -c1-200 | tr '\n' ' ')" | tee -a "$out/summary.txt"
+    done
+    race=$root/src/fix/scripts/evidence/k184/mkdir_race.py
+    targets="libefs.a $targets"
+    # devel and the merged head as they are, plus the two hold points; then the head with the apply check as well
+    for tree in devel:mkdev fix:mk fix:mkcheck; do
+        from=${tree%:*} to=${tree#*:}
+        rm -rf "$root/src/$to"; cp -a "$root/src/$from" "$root/src/$to"; cd "$root/src/$to" || exit 2
+        extra=; [ "$to" = mkcheck ] && extra=layout-check
+        python3 "$race" patch . $extra > "$out/$to-patch.log" 2>&1 || { echo "$to PATCH FAIL" | tee -a "$out/summary.txt"; continue; }
+        timeout 280 make -j8 $targets > "$out/$to-build.log" 2>&1 || { echo "$to BUILD FAIL" | tee -a "$out/summary.txt"; continue; }
+        for case in plain spread load; do
+            [ "$case" = load ] && [ "$to" = mkcheck ] && continue
+            timeout 250 python3 "$run" "$race" $case > "$out/$to-$case.log" 2>&1
+            echo "mkdir $to $case rc=$? $(grep -E '^K184-MKDIR|Error|Traceback' "$out/$to-$case.log" | cut -c1-400 | tr '\n' ' ')" | tee -a "$out/summary.txt"
+            for d in "$TMPDIR"/efs-k184-mkdir-*; do  # keep the daemon and mount logs, drop the stores
+                [ -d "$d" ] && (cd "$d" && find . -name '*.log' -type f | tar -czf "$out/$to-$case-logs.tar.gz" -T -) && rm -rf "$d"
+            done
+        done
+    done
+    sha256sum "$root"/src/{fix,mkdev,mk,mkcheck}/{tests/faults/efsd,efs-fuse} | sed "s|$root/src/||" > "$out/binaries.txt" ;;
 *) echo unknown series; exit 2 ;;
 esac
 echo "series $series $* done" >> "$out/summary.txt"
