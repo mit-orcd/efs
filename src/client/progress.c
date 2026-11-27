@@ -23,10 +23,20 @@ static uint64_t step_order;
 
 /* One sleep of efs_wait_cond, on the sleeper's stack. */
 struct efs_sleeper {
-    struct efs_sleeper *next;
+    struct efs_sleeper *next;     /* on the condition */
+    struct efs_sleeper *rec_next; /* on its own record, rec */
+    struct efs_progress *rec;     /* NULL: no scope */
     pthread_cond_t cv;
     int woken;
+    int own;   /* answers rec's cancel */
+    /* What of a record's changes concerns it, from its look. Until then, all. */
+    int all;
+    int relay; /* its source is not rec */
+    int held;        /* it sleeps past its plain expiry, kept by a step */
+    uint64_t expiry; /* the plain one; 0: it follows no record */
 };
+
+enum change { EVENT, STEP, CLOSE };
 
 static void require(int ok, const char *broken)
 {
@@ -46,9 +56,16 @@ static void store(uint64_t *p, uint64_t v)
     __atomic_store_n(p, v, __ATOMIC_RELEASE);
 }
 
+#ifdef EFS_WAIT_HOOKS
+uint64_t efs_wait_signals; /* wakes sent, under state_mu */
+#endif
+
 /* state_mu held. */
 static void sleeper_wake(struct efs_sleeper *s)
 {
+#ifdef EFS_WAIT_HOOKS
+    efs_wait_signals++;
+#endif
     s->woken = 1;
     pthread_cond_signal(&s->cv);
 }
@@ -61,11 +78,47 @@ static void cv_wake(struct efs_cv *c)
         sleeper_wake(s);
 }
 
-/* state_mu held. */
-static void rec_wake(struct efs_progress *rec)
+/* state_mu held. Does someone else read rec: a watch, or another job? */
+static int followed(const struct efs_progress *rec)
 {
-    for (struct efs_watch *w = rec->watches; w; w = w->next)
-        cv_wake(w->cv);
+    if (__atomic_load_n(&rec->joined, __ATOMIC_ACQUIRE))
+        return 1;
+    for (const struct efs_watch *w = rec->watches; w; w = w->next)
+        if (!w->passing)
+            return 1;
+    return 0;
+}
+
+/* state_mu held. Must s act on this change of a record watched with its
+ * condition? The rules are in progress.h. */
+static int concerns(const struct efs_sleeper *s, const struct efs_progress *rec,
+                    enum change what)
+{
+    if (s->all || (s->relay && followed(s->rec)))
+        return 1;
+    if (s->held) /* any change may end that, or move its plain expiry */
+        return 1;
+    return what == CLOSE && s->expiry && rec->closed.end_ms >= s->expiry;
+}
+
+/* state_mu held. The condition counts the change whether or not it signals: a
+ * caller not yet listed reads its source again. */
+static void rec_wake(struct efs_progress *rec, enum change what)
+{
+    for (struct efs_watch *w = rec->watches; w; w = w->next) {
+        w->cv->gen++;
+        for (struct efs_sleeper *s = w->cv->sleepers; s; s = s->next)
+            if (concerns(s, rec, what))
+                sleeper_wake(s);
+    }
+}
+
+/* state_mu held. rec has a new reader: what its relays skipped is wanted. */
+static void relays_wake(struct efs_progress *rec)
+{
+    for (struct efs_sleeper *s = rec->sleepers; s; s = s->rec_next)
+        if (s->all || s->relay)
+            sleeper_wake(s);
 }
 
 /* An event: only a rise wakes. */
@@ -78,7 +131,7 @@ static void stamp(struct efs_progress *rec, uint64_t at)
     } while (!__atomic_compare_exchange_n(&rec->event_ms, &old, at, 0,
                                           __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
     pthread_mutex_lock(&state_mu);
-    rec_wake(rec);
+    rec_wake(rec, EVENT);
     pthread_mutex_unlock(&state_mu);
 }
 
@@ -158,6 +211,7 @@ void efs_watch_set(struct efs_watch *w, struct efs_progress *rec,
     pthread_mutex_lock(&state_mu);
     watch_link(w, rec, c);
     cv_wake(c); /* a source the sleepers have not looked at */
+    relays_wake(rec);
     pthread_mutex_unlock(&state_mu);
 }
 
@@ -196,17 +250,17 @@ static void step_publish(struct efs_progress *rec)
     store(&rec->step_seq, seq);
     store(&rec->step_since, since);
     if (changed)
-        rec_wake(rec);
+        rec_wake(rec, STEP);
 }
 
-/* state_mu held. The last close without progress rose: its time passes up a
- * chain as an event's does. */
-static void closed_raise(struct efs_progress *rec, uint64_t seq)
+/* state_mu held. The last close without progress rose: it passes up a chain as
+ * an event does. */
+static void closed_raise(struct efs_progress *rec, const struct efs_closed *to)
 {
-    if (seq <= load(&rec->closed_seq))
+    if (to->seq <= rec->closed.seq)
         return;
-    store(&rec->closed_seq, seq);
-    rec_wake(rec);
+    rec->closed = *to;
+    rec_wake(rec, CLOSE);
 }
 
 /* Open s on rec, or move it if it is open already. seq 0: a step beginning now;
@@ -235,6 +289,8 @@ static void step_drop(struct efs_step *s, int closed)
 {
     if (!s->rec)
         return;
+    struct efs_closed gone = { 0, closed ? efs_wait_now_ms() : 0, s->end_ms,
+                               s->bound_ms, s->seq };
     pthread_mutex_lock(&state_mu);
     struct efs_step **at = &s->rec->steps;
     while (*at && *at != s)
@@ -242,8 +298,10 @@ static void step_drop(struct efs_step *s, int closed)
     require(*at == s, "a step ended that its record does not have");
     *at = s->next;
     step_publish(s->rec);
-    if (closed)
-        closed_raise(s->rec, ++step_order);
+    if (closed) {
+        gone.seq = ++step_order;
+        closed_raise(s->rec, &gone);
+    }
     pthread_mutex_unlock(&state_mu);
     s->rec = NULL;
 }
@@ -280,6 +338,9 @@ void efs_wait_scope_join(struct efs_wait_scope *s, struct efs_progress *rec,
     s->joined = 1;
     s->borrowed = s->prev ? s->prev->borrowed : 1;
     __atomic_add_fetch(&rec->joined, 1, __ATOMIC_ACQ_REL);
+    pthread_mutex_lock(&state_mu);
+    relays_wake(rec);
+    pthread_mutex_unlock(&state_mu);
     scope_install(s, absolute_ms);
 }
 
@@ -377,7 +438,7 @@ void efs_progress_merge(struct efs_progress *set,
     uint64_t since = load(&from->step_since);
     if (since && (!load(&set->step_since) || since < load(&set->step_since)))
         store(&set->step_since, since);
-    closed_raise(set, load(&from->closed_seq));
+    closed_raise(set, &from->closed);
     pthread_mutex_unlock(&state_mu);
     stamp(set, load(&from->event_ms));
 }
@@ -387,7 +448,7 @@ void efs_progress_hand_over(struct efs_progress *slot,
 {
     pthread_mutex_lock(&state_mu);
     require(!from->steps, "a record handed over inside a step");
-    closed_raise(slot, load(&from->closed_seq));
+    closed_raise(slot, &from->closed);
     pthread_mutex_unlock(&state_mu);
     stamp(slot, load(&from->event_ms));
 }
@@ -411,7 +472,8 @@ void efs_wait_moved(struct efs_wait *w, uint64_t at_ms)
 
 /* What a record shows a waiter, read together. */
 struct view {
-    uint64_t event, end, bound, seq, since, closed;
+    uint64_t event, end, bound, seq, since;
+    struct efs_closed closed;
 };
 
 static void count_step(struct efs_wait *w, const struct view *v)
@@ -424,6 +486,7 @@ static void count_step(struct efs_wait *w, const struct view *v)
 static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
 {
     uint64_t deadline = efs_net_deadline_ms();
+    w->plain_ms = 0;
     if (!t_scope)
         return deadline;
     struct efs_progress *self = t_scope->rec;
@@ -434,7 +497,7 @@ static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
         v.bound = load(&source->step_bound_ms);
         v.seq = load(&source->step_seq);
         v.since = load(&source->step_since);
-        v.closed = load(&source->closed_seq);
+        v.closed = source->closed;
         /* After the steps: a step seen gone has stamped its progress. */
         v.event = load(&source->event_ms);
         pthread_mutex_unlock(&state_mu);
@@ -443,7 +506,7 @@ static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
     if (source && source != self) {
         stamp(self, v.event);
         pthread_mutex_lock(&state_mu);
-        closed_raise(self, v.closed);
+        closed_raise(self, &v.closed);
         pthread_mutex_unlock(&state_mu);
         if (v.end)
             step_set(&w->behind, self, v.end, v.bound, v.seq, v.since);
@@ -452,13 +515,24 @@ static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
     }
     uint64_t until = (w->seen_ms > w->since_ms ? w->seen_ms : w->since_ms) +
                      EFS_WAIT_B_MS;
+    w->plain_ms = until;
+    /* A step that closed without progress during this wait, after what it has
+     * seen, and would have been counted by a look while it was open: count it
+     * here, so that its retry is not. */
+    const struct efs_closed *x = &v.closed;
+    if (!w->step_used_ms && x->seq && x->end_ms >= until &&
+        x->at >= w->since_ms && x->at > w->seen_ms) {
+        w->step_used_ms = x->end_ms;
+        w->step_used_seq = x->step_seq;
+        w->step_bound_ms = x->bound_ms;
+    }
     /* One step end counts per event. One more for a longer step that began
      * before the counted one's end and before a close without progress: it was
      * open beside another step, so it is not that step's retry. */
     if (v.end >= until && !w->step_used_ms) {
         count_step(w, &v);
     } else if (w->step_used_ms && !w->step_more && v.end > w->step_used_ms &&
-               v.end - v.bound < w->step_used_ms && v.seq < v.closed) {
+               v.end - v.bound < w->step_used_ms && v.seq < v.closed.seq) {
         count_step(w, &v);
         w->step_more = 1;
     }
@@ -510,7 +584,8 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
 {
     require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");
     struct efs_progress *own = own_record();
-    struct efs_sleeper me = { .woken = 0 };
+    struct efs_sleeper me = { .all = 1, .own = own != NULL,
+                              .rec = t_scope ? t_scope->rec : NULL };
     if (clock_cond_init(&me.cv) != EFS_OK)
         return EFS_ERR_IO;
     /* Listed before the source is read: whatever moves later wakes this sleep.
@@ -521,6 +596,10 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
     me.woken = w->cv_gen != c->gen;
     me.next = c->sleepers;
     c->sleepers = &me;
+    if (me.rec) {
+        me.rec_next = me.rec->sleepers;
+        me.rec->sleepers = &me;
+    }
     /* The record of its own operation is the one source no object watches for
      * it. Any other must wake this condition, or an event could end the chain
      * behind it unseen. */
@@ -536,20 +615,31 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
     int busy = until && efs_wait_now_ms() >= until;
     if (wake_ms && (!until || wake_ms < until))
         until = wake_ms;
+    /* Kept by a step: sleep to the plain expiry first, and look again there, so
+     * that what happens before it need not signal this sleep. */
+    if (w->plain_ms && until > w->plain_ms && efs_wait_now_ms() < w->plain_ms)
+        until = w->plain_ms;
     int rc = 0;
     pthread_mutex_lock(&state_mu);
     if (own && own->cancelled)
         busy = 1;
     if (!busy) {
-        if (own)
-            own->sleeper = &me;
+        /* From here only what concerns this sleep signals it. */
+        me.all = 0;
+        me.relay = me.rec && source && source != me.rec;
+        me.held = source && w->plain_ms && until > w->plain_ms;
+        me.expiry = source ? w->plain_ms : 0;
         pthread_mutex_unlock(mu);
         while (!me.woken && !rc)
             rc = efs_wait_sleep(&me.cv, &state_mu, until);
-        if (own)
-            own->sleeper = NULL;
     }
     cv_unlist(c, &me);
+    if (me.rec) {
+        struct efs_sleeper **at = &me.rec->sleepers;
+        while (*at != &me)
+            at = &(*at)->rec_next;
+        *at = me.rec_next;
+    }
     w->cv_gen = c->gen; /* the caller reads its sources after this */
     pthread_mutex_unlock(&state_mu);
     if (!busy)
@@ -572,8 +662,9 @@ void efs_wait_cancel(struct efs_progress *rec)
 {
     pthread_mutex_lock(&state_mu);
     __atomic_store_n(&rec->cancelled, 1, __ATOMIC_RELEASE);
-    if (rec->sleeper)
-        sleeper_wake(rec->sleeper);
+    for (struct efs_sleeper *s = rec->sleepers; s; s = s->rec_next)
+        if (s->own)
+            sleeper_wake(s);
     pthread_mutex_unlock(&state_mu);
 }
 

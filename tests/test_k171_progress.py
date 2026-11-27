@@ -1167,6 +1167,8 @@ static void chain_woken(int merged)
         sleep_on(&Bx, c_lock);
     C.ptr = REC(Bx);
     efs_watch_set(&C.watch, REC(Bx), &C.cv);
+    struct efs_watch of_c = { 0 };  /* C relays only while it is read */
+    efs_watch_set(&of_c, REC(C), &gcv);
     sleep_on(&C, c_wait);
     uint64_t t = now;
     now = t + B / 2;
@@ -1176,13 +1178,14 @@ static void chain_woken(int merged)
     step(&A, 0, 4 * B);
     UNTIL(LOAD(REC(C)->step_end_ms) == t + B / 2 + 1 + 4 * B);
     step(&A, 1, B);                 /* shorter and younger than the open one */
-    uint64_t closed = LOAD(REC(C)->closed_seq);
+    uint64_t closed = LOAD(REC(C)->closed.seq);
     step_close(&A, 1, c_end);
-    UNTIL(LOAD(REC(C)->closed_seq) > closed);
+    UNTIL(LOAD(REC(C)->closed.seq) > closed);
     step_close(&A, 0, c_end);
     UNTIL(!LOAD(REC(C)->step_end_ms));
     stop_waiting(&C);
     efs_watch_drop(&C.watch);
+    efs_watch_drop(&of_c);
     if (merged) {
         stop_waiting(&Bx);
         efs_watch_drop(&Bx.watch);
@@ -1302,6 +1305,126 @@ static void own_wakes(struct actor *waiter, struct actor *op)
 static void case_own_wakes(void) { own_wakes(&C, &C); }
 static void case_joined_own_wakes(void) { own_wakes(&C, &A); }
 
+/* A step the waiter never saw open, closed without progress: counted at the
+ * close if it reached the expiry, so the retry begun after it is not. */
+static void ev_refused(void *a)
+{
+    step(a, 0, ((struct actor *)a)->arg);
+    step_close(a, 0, c_end);
+}
+static uint64_t refused_at;
+static void ev_refused_long(void *a) { A.arg = 2 * B; ev_refused(a); }
+static void ev_refused_short(void *a) { A.arg = B / 4; ev_refused(a); }
+static void ev_retry(void *a) { step(a, 1, 2 * B); refused_at = now; }
+static void case_counted_at_close(void)
+{
+    for (int reaches = 1; reaches >= 0; reaches--) {
+        reset();
+        idle(&A);
+        struct efs_wait_scope me;
+        struct efs_watch watch = { 0 };
+        uint64_t t = now;
+        at_time(t + B / 4, reaches ? ev_refused_long : ev_refused_short, &A);
+        at_time(t + B / 2, ev_retry, &A);
+        ENTER(me);
+        efs_watch_set(&watch, REC(A), &gcv);
+        /* Short of the expiry it was never to be counted: the next step is. */
+        assert(give_up(REC(A)) == (reaches ? t + B : refused_at + 3 * B));
+        efs_watch_drop(&watch);
+        LEAVE(me);
+        step_close(&A, 1, c_end);
+        done(&A);
+    }
+}
+
+/* Only the sleepers that must act on a change are signalled. C waits on A's
+ * record; each call below has sent its signals when it returns. */
+extern uint64_t efs_wait_signals;
+static uint64_t sent(void) { return LOAD(efs_wait_signals); }
+/* The call signals C, which looks and sleeps again. */
+#define SIGNALS(call) do { \
+        uint64_t s_ = sent(), l_ = LOAD(C.slept); \
+        call; \
+        assert(sent() > s_); \
+        UNTIL(LOAD(C.slept) > l_); \
+    } while (0)
+#define SILENT(call) do { \
+        uint64_t s_ = sent(); \
+        call; \
+        assert(sent() == s_); \
+    } while (0)
+static void case_filtered_wakes(void)
+{
+    reset();
+    idle(&A);
+    idle(&C);
+    C.ptr = REC(A);
+    efs_watch_set(&C.watch, REC(A), &C.cv);
+    sleep_on(&C, c_wait);
+    uint64_t t = now;
+    /* Short of its plain expiry only one change concerns C: a close without
+     * progress of a step that reaches it. */
+    now = t + 10;
+    SILENT(act(&A, c_event));
+    SILENT(step(&A, 0, B / 2));
+    SILENT(step_close(&A, 0, c_end)); /* ends before C's expiry */
+    SILENT(step(&A, 0, 3 * B));
+    SILENT(step_close(&A, 0, c_progress));
+    SILENT(step(&A, 0, 3 * B));
+    SIGNALS(step_close(&A, 0, c_end));
+    SILENT(step(&A, 0, 3 * B));      /* the retry */
+    step_close(&A, 0, c_progress);
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    done(&C);
+    /* Past its plain expiry, kept by a step: every change concerns it. */
+    idle(&C);
+    efs_watch_set(&C.watch, REC(A), &C.cv);
+    t = now;
+    step(&A, 0, 3 * B);
+    sleep_on(&C, c_wait);
+    now = t + 2 * B;
+    SIGNALS(efs_cv_broadcast(&C.cv)); /* it looks there, and holds */
+    SIGNALS(step(&A, 1, 4 * B));
+    SIGNALS(step_close(&A, 1, c_progress));
+    now = t + 2 * B + 1;
+    SILENT(act(&A, c_event));        /* it has a later plain expiry now */
+    SILENT(step(&A, 1, 4 * B));
+    step_close(&A, 1, c_progress);
+    step_close(&A, 0, c_progress);
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    done(&C);
+    /* A relay is signalled while its record is read, and when that begins. */
+    idle(&C);
+    efs_watch_set(&C.watch, REC(A), &C.cv);
+    sleep_on(&C, c_wait);
+    t = now;
+    now = t + 10;
+    SILENT(act(&A, c_event));
+    struct efs_watch of_c = { 0 };
+    SIGNALS(efs_watch_set(&of_c, REC(C), &gcv));
+    assert(REC(C)->event_ms == t + 10);
+    now = t + 20;
+    SIGNALS(act(&A, c_event));
+    assert(REC(C)->event_ms == t + 20);
+    efs_watch_drop(&of_c);
+    now = t + 30;
+    SILENT(act(&A, c_event));
+    Bx.ptr = REC(C);
+    Bx.arg = 0;
+    SIGNALS(act(&Bx, c_join));
+    assert(REC(C)->event_ms == t + 30);
+    now = t + 40;
+    SIGNALS(act(&A, c_event));
+    assert(REC(C)->event_ms == t + 40);
+    act(&Bx, c_unjoin);
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    done(&C);
+    done(&A);
+}
+
 /* A source named while the waiter sleeps is looked at. */
 static void case_watch_wakes(void)
 {
@@ -1329,6 +1452,8 @@ static void case_slot_wakes(void)
     idle(&C);
     C.ptr = &slot;
     efs_watch_set(&C.watch, &slot, &C.cv);
+    struct efs_watch of_c = { 0 };
+    efs_watch_set(&of_c, REC(C), &gcv);
     sleep_on(&C, c_wait);
     now = now + 100;
     act(&A, c_event);
@@ -1336,6 +1461,7 @@ static void case_slot_wakes(void)
     UNTIL(LOAD(REC(C)->event_ms) == now);
     stop_waiting(&C);
     efs_watch_drop(&C.watch);
+    efs_watch_drop(&of_c);
     done(&C);
     done(&A);
 }
@@ -1365,6 +1491,8 @@ static void case_missed_wake(void)
     act(&A, c_event);               /* after the copy */
     assert(efs_wait_cond(&w, &gcv, &gmu, &set, 0) == EFS_OK && sleeps == 1);
     assert(efs_wait_cond(&w, &gcv, &gmu, &set, now + 1) == EFS_OK && sleeps == 2);
+    efs_cv_broadcast(&gcv);         /* with no mutex, between two calls */
+    assert(efs_wait_cond(&w, &gcv, &gmu, REC(A), now + 1) == EFS_OK && sleeps == 2);
     pthread_mutex_unlock(&gmu);
     efs_wait_end(&w, REC(A));
     efs_watch_drop(&of_a);
@@ -1812,7 +1940,7 @@ int main(int argc, char **argv)
         K(scopeless_holder), K(chain_close), K(joined_own_wakes),
         K(refusal), K(chain), K(chain_holder_first),
         K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes), K(line_ends), K(line_fifo), K(line_served_renews), K(line_quitter),
-        K(own_wakes), K(watch_wakes), K(slot_wakes), K(missed_wake),
+        K(own_wakes), K(counted_at_close), K(filtered_wakes), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
         K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
         K(cancel_sleeping), K(cancel_lock), K(reported_once),
@@ -2194,7 +2322,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 55\n' in r.stdout, r.stdout
+        assert 'RAN 57\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

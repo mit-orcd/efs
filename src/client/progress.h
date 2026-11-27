@@ -45,12 +45,27 @@
  * error or a timeout is none: leave its step with efs_step_end and stamp
  * nothing, or a retry loop renews itself and its waiters for ever.
  *
- * When a waiter learns of progress. A record wakes the conditions watched on it
- * when its last event rises, when the end of its latest open step or the begin
- * of its oldest one changes, and on a close without progress.
+ * When a waiter learns of progress. A record's changes are: its last event
+ * rises; the end of its latest open step or the begin of its oldest one
+ * changes; a close without progress. A change signals, among the sleepers on the
+ * conditions watched on the record, those that must act on it:
+ *   a relay, one that follows another record while its own is watched or joined:
+ *   every change;
+ *   one sleeping past its plain expiry (B after what it has seen), kept by a
+ *   step: every change;
+ *   any other that follows a record: a close without progress of a step that
+ *   reaches its plain expiry. Its look counts that step, so the retry after it
+ *   is not counted.
+ * The rest read the record when their own time comes: a sleep never goes past
+ * the plain expiry without a look there. Events and steps, however many, signal
+ * nobody else. A broadcast of the
+ * condition and a new watch with it wake all its sleepers. A new watch or a new
+ * job on a record wakes that record's relays, which then pass on what they had
+ * skipped; a look made before they ran sees the record as it was, so watch a
+ * record from before it can be waited on.
  * So whatever names a record for others to wait on holds an efs_watch of it
  * with the condition those waiters sleep on, from before they can read it until
- * before it can go; each member of a fixed set is watched that way. A woken
+ * before it can go; each member of a fixed set is watched that way. A signalled
  * waiter looks, takes over what it sees and so wakes the watchers of its own
  * record: progress passes up a chain. Only a rise or a change wakes and a look
  * copies times, never "now", so a cycle cannot renew itself. A wake takes only
@@ -93,6 +108,15 @@ struct efs_step {
     uint64_t since; /* the oldest begin it stands for */
 };
 
+/* The last close without progress (efs_step_end) a record has seen: the step
+ * that closed, so that a waiter that did not look while it was open can still
+ * count it. */
+struct efs_closed {
+    uint64_t seq; /* the close's place in the order of steps; 0 none */
+    uint64_t at;  /* monotonic ms */
+    uint64_t end_ms, bound_ms, step_seq;
+};
+
 struct efs_cv;
 struct efs_sleeper;
 struct efs_watch;
@@ -103,10 +127,10 @@ struct efs_progress {
     uint64_t step_end_ms, step_bound_ms; /* the latest-ending open step */
     uint64_t step_seq;   /* that step's place in the order of steps */
     uint64_t step_since; /* the oldest open step's; 0 none */
-    uint64_t closed_seq; /* the last close without progress */
+    struct efs_closed closed;
     struct efs_step *steps;
     struct efs_watch *watches;
-    struct efs_sleeper *sleeper; /* the owner's current one, for a canceller */
+    struct efs_sleeper *sleepers; /* of the threads whose own record this is */
     const struct efs_cv *set_cv; /* a set: the condition it is waited on with */
     unsigned joined; /* scopes other jobs have on this record */
     int cancelled;
@@ -169,6 +193,7 @@ struct efs_wait {
     int step_more;          /* the one further end has been counted */
     uint64_t step_bound_ms; /* its length, for the give-up log; 0 none */
     uint64_t cv_gen;        /* of the condition when this wait last returned */
+    uint64_t plain_ms;      /* B after seen: the expiry no step has extended */
     struct efs_step behind; /* the source's step, passed on to our waiters */
 };
 

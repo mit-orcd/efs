@@ -51,7 +51,7 @@ MUTANTS = {
         '} else if (w->step_used_ms && !w->step_more', '} else if (0 && !w->step_more'),
     'any number of further ends': ('!w->step_more &&', ''),
     'a step begun after the counted end is granted': ('v.end - v.bound < w->step_used_ms', '1'),
-    'a retry is granted the further end': ('v.seq < v.closed', '1'),
+    'a retry is granted the further end': ('v.seq < v.closed.seq', '1'),
     'a counted step holds after it ended': ('v.since <= w->step_used_seq', '1'),
     'only the youngest open step is shown': (
         'if (!since || s->since < since)', 'if (s->since > since)'),
@@ -59,11 +59,11 @@ MUTANTS = {
         'v.bound, v.seq, v.since);', 'v.bound, v.seq, v.seq);'),
     'a merge keeps the later begin': (
         'since < load(&set->step_since)', 'since > load(&set->step_since)'),
-    'a merge loses closes': ('    closed_raise(set, load(&from->closed_seq));\n', ''),
+    'a merge loses closes': ('    closed_raise(set, &from->closed);\n', ''),
     'a close is not recorded': ('    step_drop(s, 1);\n', '    step_drop(s, 0);\n'),
-    'a close is not passed up': ('        closed_raise(self, v.closed);\n', ''),
+    'a close is not passed up': ('        closed_raise(self, &v.closed);\n', ''),
     'a close wakes nobody': (
-        '    store(&rec->closed_seq, seq);\n    rec_wake(rec);\n', '    store(&rec->closed_seq, seq);\n'),
+        '    rec->closed = *to;\n    rec_wake(rec, CLOSE);\n', '    rec->closed = *to;\n'),
     'movement does not renew the further end': ('        w->step_more = 0;\n', ''),
     'a counted step holds after the source left it': (COUNTED, 'uint64_t counted = w->step_used_ms;'),
     'a longer later end is followed': (COUNTED, 'uint64_t counted = w->step_used_ms ? v.end : 0;'),
@@ -113,14 +113,15 @@ MUTANTS = {
         '        efs_cv_broadcast(&l->cv);\n', ''),
     # wakes
     'an event wakes nobody': (
-        '    pthread_mutex_lock(&state_mu);\n    rec_wake(rec);\n', '    pthread_mutex_lock(&state_mu);\n'),
-    'a step change wakes nobody': ('    if (changed)\n        rec_wake(rec);\n', '    (void)changed;\n'),
+        '    pthread_mutex_lock(&state_mu);\n    rec_wake(rec, EVENT);\n', '    pthread_mutex_lock(&state_mu);\n'),
+    'a step change wakes nobody': ('    if (changed)\n        rec_wake(rec, STEP);\n', '    (void)changed;\n'),
     'only an ending step wakes': (
         'int changed = end != load(&rec->step_end_ms) ||', 'int changed = end < load(&rec->step_end_ms) ||'),
     'a change of the oldest begin wakes nobody': (
         ' ||\n                  since != load(&rec->step_since);', ';'),
     'a new watch wakes nobody': ("    cv_wake(c); /* a source", "    (void)0; /* a source"),
-    'a wake is not counted': ('    c->gen++;\n', ''),
+    'a broadcast is not counted': ('    c->gen++;\n', ''),
+    'a change of a record is not counted': ('        w->cv->gen++;\n', ''),
     'a copied source is not read again': ('me.woken = w->cv_gen != c->gen;', 'me.woken = 0;'),
     'a wake before the sleep is slept through': (
         'while (!me.woken && !rc)', 'me.woken = 0;\n        while (!me.woken && !rc)'),
@@ -165,6 +166,41 @@ MUTANTS = {
         '    efs_wait_end(&w, &source);\n    qlock_unqueue', '    efs_wait_end(&w, NULL);\n    qlock_unqueue'),
     'no report at one second': ('#define QLOCK_REPORT_MS 1000u', '#define QLOCK_REPORT_MS 3600000u'),
     'a cancelled wait is logged as a timeout': ('if (!efs_wait_cancelled())', 'if (1)'),
+    # who a change signals
+    'a change signals every sleeper': ('if (s->all || (s->relay', 'if (1 || (s->relay'),
+    'a sleep keeps taking every change': ('        me.all = 0;\n', '        me.all = 1;\n'),
+    'a relay is not signalled': (
+        '(s->relay && followed(s->rec))', '(s->relay && followed(s->rec) && 0)'),
+    'an unread relay is signalled': (
+        '(s->relay && followed(s->rec))', '(s->relay && (followed(s->rec) || 1))'),
+    'a joined record is not read': (
+        'if (__atomic_load_n(&rec->joined, __ATOMIC_ACQUIRE))', 'if (0)'),
+    'a held sleeper is signalled like any other': ('if (s->held) /*', 'if (0) /*'),
+    'a close signals nobody': (
+        'rec->closed.end_ms >= s->expiry;', 'rec->closed.end_ms >= s->expiry && !s;'),
+    'every close signals': (
+        'rec->closed.end_ms >= s->expiry;', '(rec->closed.end_ms >= s->expiry || s);'),
+    'a change of steps signals every follower': (
+        'return what == CLOSE && s->expiry && rec->closed.end_ms >= s->expiry;',
+        'return what != EVENT && s->expiry && (what == STEP || rec->closed.end_ms >= s->expiry);'),
+    'an event signals every follower': (
+        'return what == CLOSE && s->expiry && rec->closed.end_ms >= s->expiry;',
+        'return s->expiry && (what == EVENT || (what == CLOSE && rec->closed.end_ms >= s->expiry));'),
+    'a held sleep skips the plain expiry': ('        until = w->plain_ms;\n', '        (void)0;\n'),
+    # a step counted at its close
+    'a closed step is not counted': (
+        'if (!w->step_used_ms && x->seq', 'if (0 && x->seq'),
+    'a closed step replaces a counted one': (
+        'if (!w->step_used_ms && x->seq', 'if (x->seq'),
+    'a closed step short of the expiry is counted': ('x->seq && x->end_ms >= until', 'x->seq'),
+    'a step closed before the wait is counted': ('        x->at >= w->since_ms && ', '        '),
+    'a step closed before the event is counted': ('&& x->at > w->seen_ms) {', ') {'),
+    'a new watch leaves the relays asleep': (
+        '    relays_wake(rec);\n    pthread_mutex_unlock(&state_mu);\n}\n\nvoid efs_watch_drop',
+        '    pthread_mutex_unlock(&state_mu);\n}\n\nvoid efs_watch_drop'),
+    'a new job leaves the relays asleep': (
+        '    pthread_mutex_lock(&state_mu);\n    relays_wake(rec);\n    pthread_mutex_unlock(&state_mu);\n',
+        ''),
     # contract aborts
     'a foreign condition is accepted': (
         'require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");', ''),
@@ -194,7 +230,7 @@ MUTANTS = {
         '            "a lock released by a thread that does not hold it");', ''),
     # cancel
     'a cancel is ignored': ('        busy = 1;\n    if (!busy) {', '        (void)0;\n    if (!busy) {'),
-    'a cancel wakes nobody': ('    if (rec->sleeper)\n        sleeper_wake(rec->sleeper);\n', ''),
+    'a cancel wakes nobody': ('        if (s->own)\n            sleeper_wake(s);\n', '        (void)s;\n'),
     'a job run inline cannot be cancelled': (
         's->borrowed = s->prev ? s->prev->borrowed : 1;', 's->borrowed = 1;'),
     'a job is cancelled with its operation': (

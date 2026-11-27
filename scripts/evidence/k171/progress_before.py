@@ -41,7 +41,7 @@ code = harness['STEPPED']
 assert code.count('#include "progress.h"\n') == 1
 code = code.replace('#include "progress.h"\n', '#include "progress.h"\n#include "shims.h"\n')
 # Fields the old record does not have, read only by cases not run here.
-for new in ('closed_seq', 'step_since'):
+for new in ('closed.seq', 'step_since'):
     code = code.replace(f'->{new}', '->event_ms').replace(f'.{new}', '.event_ms')
 # The pool line is newer than both: its cases are cut out.
 code, cut = re.subn(r'/\* A bounded pool:.*?(?=static void case_free_lock)', '', code, flags=re.S)

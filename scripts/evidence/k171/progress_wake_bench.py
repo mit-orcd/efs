@@ -6,7 +6,9 @@ usage: progress_wake_bench.py [seconds per row]   (from the source root)
 
 N threads queue on one efs_qlock. In "event" rows its holder reports one event
 per millisecond; in "step" rows it opens a step on one half millisecond and ends
-it with progress on the next, so a record changes twice per millisecond. Each row
+it with progress on the next, so a record changes twice per millisecond. A "step"
+row's step ends within a second, long before any waiter's expiry; a "long" row's
+outlasts it (60 s), so every waiter has to count it. Each row
 is one window: calls made, process CPU in cores, voluntary switches (Linux), CPU
 per switch, and the time the holder spends inside one call.
 """
@@ -60,7 +62,8 @@ int main(int argc, char **argv)
 {
     if (argc != 4)
         return 2;
-    int n = atoi(argv[1]), steps = argv[3][0] == 's';
+    int n = atoi(argv[1]), steps = argv[3][0] != 'e';
+    uint64_t bound = argv[3][0] == 'l' ? 60000 : 1000;
     int ms = atoi(argv[2]) * 1000 * (steps ? 2 : 1); /* ticks */
     uint64_t tick = steps ? 500000u : 1000000u;
     struct efs_step step;
@@ -92,7 +95,7 @@ int main(int argc, char **argv)
         if (!steps)
             efs_wait_event();
         else if (sent % 2 == 0)
-            efs_step_begin(&step, 1000);
+            efs_step_begin(&step, bound);
         else
             efs_step_progress(&step);
         cost[sent++] = ns(CLOCK_MONOTONIC) - now;
@@ -125,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-bench-') as d:
     print(f'cpus {os.cpu_count()}, {seconds} s per row')
     print(f'{"mode":>5} {"waiters":>7} {"calls/s":>9} {"cores":>8} {"switches/s":>10} '
           f'{"us cpu/sw":>12} {"p50 us":>9} {"p99 us":>9}')
-    for mode in ('event', 'step'):
+    for mode in ('event', 'step', 'long'):
         for n in (0, 1, 8, 32, 48, 128):
             r = subprocess.run([str(exe), str(n), seconds, mode], check=True, timeout=60,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
