@@ -24,6 +24,13 @@ def main(root,helper,trace,phase):
     check((own_cgroup/'memory.max').read_text().strip()==str(1024**3),'controller memory limit')
     quota,period=map(int,(own_cgroup/'cpu.max').read_text().split());check(quota==period,'controller CPU limit')
     check((own_cgroup/'memory.swap.max').read_text().strip()=='0','controller swap limit')
+    memory=dict(line.split(':',1) for line in Path('/proc/meminfo').read_text().splitlines())
+    available=int(memory['MemAvailable'].split()[0])*1024
+    fs=os.statvfs(root);free=fs.f_bavail*fs.f_frsize
+    declared=3*1024**3+512*1024**2+2*1024**3
+    check(available>=declared+512*1024**2,'insufficient RAM headroom for all four envelopes')
+    check(free>=6*1024**3+256*1024**2,'insufficient disk headroom')
+    (trace/'resource-preflight.json').write_text(json.dumps(dict(available_memory=available,declared_memory=declared,reserve_memory=512*1024**2,free_disk=free)))
     receipt=json.loads((trace/'source-receipt.json').read_text())
     for name,digest in receipt['files'].items():
         p=helper/name;check(Path(name).name==name and p.is_file() and not p.is_symlink(),'staged file')
@@ -56,6 +63,10 @@ def main(root,helper,trace,phase):
         end=time.monotonic()+30
         while not out.exists() or 'READY' not in out.read_text():
             check(time.monotonic()<end and (not err.exists() or not err.stat().st_size),'observer readiness');time.sleep(.1)
+        observer_properties=subprocess.check_output(['systemctl','show',obs,'-p','ControlGroup','-p','MainPID','-p','MemoryMax','-p','MemorySwapMax','-p','CPUQuotaPerSecUSec','-p','RuntimeMaxUSec','-p','InvocationID'],text=True)
+        (trace/'observer-properties.txt').write_text(observer_properties)
+        props=dict(line.split('=',1) for line in observer_properties.splitlines())
+        check(props['MemoryMax']==str(1024**3) and props['MemorySwapMax']=='0' and props['CPUQuotaPerSecUSec']=='1s','observer limits')
         command=['systemd-run','--wait','--pipe','--unit=efs-qual-parent-'+nonce,'-p','RuntimeMaxSec=1300','-p','MemoryMax=512M','-p','CPUQuota=100%','--setenv=PYTHONDONTWRITEBYTECODE=1','python3',str(helper/'qualify_campaign.py'),str(root),'1000','normal',str(trace/'config.json')]
         (trace/'campaign-command.json').write_text(json.dumps(command))
         with (trace/'campaign.log').open('wb') as log:

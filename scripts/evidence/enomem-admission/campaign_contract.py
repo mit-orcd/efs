@@ -52,10 +52,11 @@ def build_identity(plan,inputs):
     """Noncircular digest of frozen inputs, command and build environment.
     Generated source and resulting ELF hashes are recorded separately afterward.
     """
-    return digest({'schema':1,'source_digest':inputs['source_digest'],
-                   'external_files':inputs['external_files'],'build_argv':plan['build'],
-                   'environment':plan['environment'],'tools':plan['tools'],
-                   'qualification_trace':inputs.get('qualification_trace')})
+    identity={'schema':1,'source_digest':inputs['source_digest'],
+              'external_files':inputs['external_files'],'build_argv':plan['build'],
+              'environment':plan['environment'],'tools':plan['tools']}
+    if 'qualification_trace' in inputs:identity['qualification_trace']=inputs['qualification_trace']
+    return digest(identity)
 
 
 def unit_argv(plan,nonce,manifest_path):
