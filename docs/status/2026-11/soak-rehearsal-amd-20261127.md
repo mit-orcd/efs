@@ -65,6 +65,11 @@ positives.
 
 ## Commands
 
+Scripts:
+[`run.sh`](../../../scripts/evidence/s8/run.sh),
+[`sample.sh`](../../../scripts/evidence/s8/sample.sh),
+[`rdma_tests.sh`](../../../scripts/evidence/s8/rdma_tests.sh).
+
 Prerequisites on the host: gcc, libfuse3 and rdma-core development files,
 Python 3, `screen`, and `~/bin/edelete` (a passing soak removes its work tree
 with it). From a checkout of the tested commit:
@@ -145,17 +150,19 @@ failed**. Every role also had at least one passing window; no role was missing.
 | member 3 | 2 / 10 | 6.4 (42236, 2696), 7.7 (59804, 4604) |
 | member 4 | 2 / 10 | 8.7 (27548, 2384), 9.4 (36672, 3456) |
 | member 5 | 4 / 8 | 6.2 (23316, 1448), 11.3 (21988, 2484), 17.5 (24848, 4344), 7.1 (19216, 1364) |
-| member 6 | 2 / 6 | 14.5 (20752, 3016), 5.0 (21360, 1072) |
+| member 6 | 2 / 6 | 14.5 (20752, 3016), 5.02 (21360, 1072) |
 | member 7 | 1 / 4 | 6.8 (20908, 1432) |
 | client 0 | 1 / 11 | 5.8 (91204, 5264) |
 | client 1 | 0 / 12 | |
 
 The failing growth is 1.0–5.1 MiB on processes whose window peak is 19–89 MiB.
-Longer series from the sampler (one reading per 300 s) show no unbounded rise
-in this run: members 6 and 7, never restarted after their addition, went from
-18.4 to 24.4 MiB and from 16.9 to 23.8 MiB and then stayed level or fell, and
-every mount instance that ran more than 45 minutes peaked between 179 and
-190 MiB. Four hours cannot exclude a slow leak. The
+The sampler's longer series (one reading per 300 s) do not show a settled size.
+Members 6 and 7, never restarted after their addition, rose from 18.4 to
+24.4 MiB and from 16.9 to 23.8 MiB, with dips on the way, and were at their
+highest reading when the run ended. So was every mount instance that ran more
+than 45 minutes, at 179–190 MiB. Successive instances ended within 12 MiB of
+each other, but this data neither shows unbounded growth nor rules out
+continued growth. The
 [batch S soak](batch-s-soak-20261109.md) (another harness, four hosts) saw 12
 windows of 5.3–14.7 % fail a 5 % last-third rule and reported them without
 gating on them; `soak.py` gates on them. My judgment: with this rule and
@@ -179,6 +186,12 @@ so a later spike can be missing. Disk is `du` of the member's store.
 | mount 1 | 185.3 | 183.9 | | |
 
 Host free space fell by about 6.8 GiB; the highest sampled load was 4.9.
+
+On members 1–4 the first instances reached 40–60 MiB `VmHWM`; the highest
+(117–140 MiB) belong to instances started 06:25–06:55Z, far above their sampled
+RSS. Members 5–7, with an empty Raft log, stayed at 19–25 MiB. A restart spike
+that grows with `raft.log` would fit, but this is a correlation only; nothing
+measured when the peak occurred.
 
 ### Findings that did not fail the run
 
@@ -245,8 +258,11 @@ comparable to RDMA hardware, and this says nothing about hardware.
   (TCP carries setup)` for members 1–7 (and every restart) and for each mount
   instance (`mnt-0`, `mnt-1`, the restarted `mnt-0-r6`, both final mounts).
 - All 3895 `RDMA counters` lines show `violations=0` and `post_setup_tcp=0/0`.
+  44 of them have non-zero `stalls` (up to 9729); not investigated.
   No `FAILED` line and no halt, `ENOMEM`, `EAGAIN` or admission signature in
   the soak logs.
+- As in the TCP runs, the members listen on 127.0.0.1:19820–19826 (TCP setup);
+  `--rdma-ip` selects the RoCE address.
 - The kernel took the `rxe0` port down and up three times during the soak
   (08:34:28Z, 08:35:02Z, 08:40:10Z, each back within about a second; the one
   checked coincides with the Wi-Fi interface moving to another access point).
