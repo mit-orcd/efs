@@ -511,7 +511,7 @@ static uint32_t pull_group_end(uint32_t start, uint32_t end)
 static struct { efs_ino_t ino; uint32_t ci; uint64_t us; } map_fresh[MAP_FRESH_SLOTS];
 static pthread_mutex_t map_fresh_mu[MAP_FRESH_STRIPES];
 static pthread_once_t map_fresh_once = PTHREAD_ONCE_INIT;
-static const uint64_t map_fresh_ttl = 200000; /* microseconds */
+static uint64_t map_fresh_ttl = 200000; /* microseconds */
 #define MAP_OPEN_SLOTS 4096u
 static uint64_t map_open_us[MAP_OPEN_SLOTS];
 
@@ -519,6 +519,12 @@ static void map_fresh_init(void)
 {
     for (uint32_t i = 0; i < MAP_FRESH_STRIPES; i++)
         pthread_mutex_init(&map_fresh_mu[i], NULL);
+#if EFS_FAULTS
+    /* K185: a test removes an object under a mapping that is still fresh. */
+    const char *ttl = getenv("EFS_FAULT_MAP_TTL_MS");
+    if (ttl)
+        map_fresh_ttl = strtoull(ttl, NULL, 10) * 1000;
+#endif
 }
 
 /* Microseconds: an open and the pull that follows it usually fall in the
