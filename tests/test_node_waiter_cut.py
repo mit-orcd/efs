@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_counted|dial_answered (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_counted|dial_answered|dial_answered_silent (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -38,12 +38,15 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
  dial_marked    the verdict lands while the dial is still connecting: no declaration is sent, the dial ends as silent;
  dial_counted   no waiter, no verdict: a silent dial that is the EFS_NODE_DOWN_FAILS-th failure marks the member down and ends the
           dials still inside their declaration (K106);
- dial_answered  the verdict shuts a dial's socket after the member has answered its declaration: the dial is not silent, the
-          mark is dropped and the same checkout dials again and gets a connection (K106)."""
+ dial_answered  the verdict shuts a dial's socket after the member has answered its declaration: the dial is not silent and
+          the same checkout dials once more past the mark, which stands until that redial's declaration is answered; then the
+          mark is cleared and the connection is used (K106);
+ dial_answered_silent  as dial_answered, but the redial's declaration is not answered: the mark stands unchanged, no other
+          checkout is let in while the redial waits, and the dial ends as cut (silent, no connection, no warning) (K106)."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_counted','dial_answered'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_counted','dial_answered','dial_answered_silent'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -167,6 +170,7 @@ enum{SILENT,ANSWER};static int mode,declares,gated;static int64_t deadline_abs;
 static sem_t entered,go;static pthread_t runner;
 #define DECLARES __atomic_load_n(&declares,__ATOMIC_SEQ_CST)
 static int peer[2];static int refuse,mark_in_connect,late_answer;static __thread int hang,answered;static sem_t dialing;
+static int redial_silent,seen_mute;static int64_t seen_down;static sem_t redialing,redial_go;
 int efs_conn_peer_closed(const struct efs_conn *c){(void)c;return 0;}
 void efs_conn_bind_gen(struct efs_conn *c,uint64_t *slot){(void)c;(void)slot;}
 void efs_conn_note_ok(struct efs_conn *c){(void)c;}
@@ -186,7 +190,10 @@ static __thread int silent_once; /* the exchange's own bound has run out */
 int efs_net_remaining_ms(int cap){if(silent_once){silent_once=0;return 0;}if(!deadline_abs)return cap;int64_t r=deadline_abs-monotonic_ms();return r<=0?0:r<cap?(int)r:cap;}
 int efs_conn_declare(struct efs_conn *c){
  __atomic_fetch_add(&declares,1,__ATOMIC_SEQ_CST);
- if(answered)return EFS_OK;
+ if(answered){ /* the redial */
+  pthread_mutex_lock(&g_client.conn_lock[0]);seen_mute=g_client.node_mute[0];seen_down=g_client.node_down_until_ms[0];pthread_mutex_unlock(&g_client.conn_lock[0]);
+  if(!redial_silent)return EFS_OK;
+  sem_post(&redialing);while(sem_wait(&redial_go)&&errno==EINTR);return EFS_ERR_NET;}
  if(hang){char x;sem_post(&dialing);while(recv((int)(intptr_t)c-1,&x,1,0)<0&&errno==EINTR){} /* ends only when its socket is shut down */
   if(late_answer){answered=1;return EFS_OK;}return EFS_ERR_NET;} /* late_answer: the reply was read just before the shutdown */
  runner=pthread_self();
@@ -274,9 +281,21 @@ int main(int argc,char **argv){
    pthread_t d;assert(!pthread_create(&d,NULL,dialer,NULL));sem_wait(&dialing);   /* the dial holds slot 0 */
    start(&w[0],1);pthread_join(w[0].t,NULL);pthread_join(d,NULL);
    assert(dial_got&&!dial_op&&DECLARES==3&&g_client.conn[0][0]==dial_got&&g_client.conn_busy[0][0]);
+   assert(seen_mute&&seen_down>monotonic_ms());                                    /* the mark stood during the redial */
    assert(!g_client.node_mute[0]&&!g_client.node_fail_streak[0]&&!g_client.node_down_until_ms[0]);
    assert(!g_client.conn_wait[0][0]&&!g_client.conn_dial_fd[0][0]);
    efs_client_conn_release(3,dial_got);finish(&w[0],1);
+  }else if(!strcmp(which,"dial_answered_silent")){
+   alarm(10);sem_init(&dialing,0,0);sem_init(&redialing,0,0);sem_init(&redial_go,0,0);mode=SILENT;late_answer=redial_silent=1;g_client.node_probe_after_ms[0]=INT64_MAX;
+   pthread_t d;assert(!pthread_create(&d,NULL,dialer,NULL));sem_wait(&dialing);   /* the dial holds slot 0 */
+   start(&w[0],1);pthread_join(w[0].t,NULL);sem_wait(&redialing);                 /* the redial is inside its declaration */
+   assert(seen_mute&&seen_down>monotonic_ms());
+   g=efs_client_conn_get(3);                                                     /* no other checkout is let in */
+   assert(!g&&DECLARES==3);
+   sem_post(&redial_go);pthread_join(d,NULL);
+   assert(!dial_got&&dial_op&&DECLARES==3&&g_client.node_mute[0]&&g_client.node_down_until_ms[0]==seen_down);
+   assert(!g_client.conn[0][0]&&!g_client.conn_busy[0][0]&&!g_client.conn_wait[0][0]&&!g_client.conn_dial_fd[0][0]);
+   finish(&w[0],1);
   }else if(!strcmp(which,"dial_counted")){
    alarm(10);sem_init(&dialing,0,0);mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;g_client.node_fail_streak[0]=EFS_NODE_DOWN_FAILS-2;
    pthread_t d;assert(!pthread_create(&d,NULL,dialer,NULL));sem_wait(&dialing);   /* the dial holds slot 0 */
@@ -373,5 +392,6 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_counted':[],'dial_answered':['conns=1 dials=1 '],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
+want={'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_counted':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
+assert case!='dial_answered_silent' or 'did not answer the protocol' not in err,err
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl

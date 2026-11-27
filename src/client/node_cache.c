@@ -870,7 +870,9 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             host[sizeof(host) - 1] = '\0';
             g_client.conn_busy[idx][free_slot] = 1;
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
+            int passed = 0; /* this dial already redialed: the mark is older than its proof of life */
 
+dial: ;
             /* The checkout limit includes DNS, TCP connect and optional
              * upgrade. Network helpers must not start fresh local budgets. */
             uint64_t previous = efs_client_rpc_deadline_ms();
@@ -896,8 +898,10 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                 if (nc) {
                     pthread_mutex_lock(&g_client.conn_lock[idx]);
                     /* K106: a verdict that landed during the connect refuses this dial as the gate above
-                     * would; one that lands during the declaration shuts the socket down. */
-                    int cut = g_client.node_mute[idx] && g_client.node_down_until_ms[idx] > monotonic_ms();
+                     * would (not the one redial below); one that lands during the declaration shuts the
+                     * socket down. */
+                    int cut = !passed && g_client.node_mute[idx] &&
+                              g_client.node_down_until_ms[idx] > monotonic_ms();
                     if (!cut)
                         g_client.conn_dial_fd[idx][free_slot] = fd + 1;
                     pthread_mutex_unlock(&g_client.conn_lock[idx]);
@@ -907,6 +911,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                     g_client.conn_wait[idx][free_slot] = 0;
                     g_client.conn_dial_fd[idx][free_slot] = 0;
                     pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                    cut |= passed && drc != EFS_OK; /* an unanswered redial ends as cut */
                     if (drc != EFS_OK || cut) {
                         /* a verdict, or the local bound ran out (not the caller's); an answer is never silence */
                         redial = drc == EFS_OK;
@@ -938,15 +943,11 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                 }
             }
             efs_client_rpc_set_deadline_ms(previous);
-            if (redial) {
-                /* K106: the member answered, so it is up; drop the mark and dial again inside this checkout */
-                pthread_mutex_lock(&g_client.conn_lock[idx]);
-                g_client.node_mute[idx] = 0;
-                g_client.node_fail_streak[idx] = 0;
-                g_client.node_down_until_ms[idx] = 0;
-                g_client.conn_busy[idx][free_slot] = 0;
-                pthread_cond_signal(&g_client.conn_cv[idx]);
-                continue;
+            if (redial && !passed && monotonic_ms() < admission_end) {
+                /* K106: that answer may be older than the mark, so the mark stands and no other
+                 * checkout is let in; only the redial's own answered declaration clears it. */
+                passed = 1;
+                goto dial;
             }
             if (!nc) {
                 pthread_mutex_lock(&g_client.conn_lock[idx]);
@@ -961,7 +962,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                     g_client.node_mute[idx] = 1;
                     efs_client_op_silent_mark(node_id); /* K106: this operation only */
                 }
-                if (!local_failure && (now < admission_end || silent)) {
+                if (!local_failure && !redial && (now < admission_end || silent)) {
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;
                     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS &&
