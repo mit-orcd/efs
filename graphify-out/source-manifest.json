@@ -3001,7 +3001,7 @@
     "scripts/evidence/stage3/gh/correlate.c": "8a0393eab654cc4b074d683157271ddbb6722367e6e636ee973579b9d2fef9fb",
     "scripts/evidence/stage3/gh/correlate.h": "2c7adfb49fe56c36345fb7ea9293653fb0eb1266dbd5ba46a3f4d6d549e27b27",
     "scripts/evidence/stage3/gh/correlate.py": "97503c23e170a375dc8dfed41ca0c4236e1cedc64eb60397521fd3cfa439c014",
-    "scripts/evidence/stage3/gh/h_hooks.py": "cf717dbad786563192ff812faf5cd2026168234487187fa193cb359a58784176",
+    "scripts/evidence/stage3/gh/h_hooks.py": "a47f2f2029505ae88fcb9dc2170e4516415797cf9e8e53748864a338c0fa73d2",
     "scripts/evidence/stage3/gh/live.py": "240702ddc6b7396e7e17ee6baef6f72f1c7a170c02a9c76a9d27423740d8f721",
     "scripts/evidence/stage3/gh/native_control.c": "17c1ea00ff25d0ab1358848e35ebf11aea535cd0b47d860e741ac9ac6f3964e6",
     "scripts/evidence/stage3/gh/prepare.py": "eb70c1b4082d32e10dd73b822188e1d38c395f4a8d2241784baa230372aaf38a",
@@ -4686,5 +4686,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a803ed77e194654c7a362366f5ef8d18724c9303"
+  "source_commit": "3f3d820a82a14d73de9ee7a8cb271734985fc9f7"
 }
