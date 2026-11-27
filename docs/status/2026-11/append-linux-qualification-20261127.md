@@ -226,3 +226,49 @@ Both sanitizer build trees and `/tmp/efs-append-q26` were removed with
 `PRUNED.txt`; earlier setup failures, guard stop and manual mount closures remain
 available. No shared devel, live cluster, other owner workload, push or soak
 restart was performed. Parent owns integration after the open gates are resolved.
+
+## Accounting repair and integrated rerun (in progress)
+
+The final rerun integrates devel `0b2c6c583828c9839e2b0bfe58a18a729d9f3de4`.
+Earlier results above remain bound to their original source, not this merge.
+The merge gates remain open until the new native, sanitizer and scoped matrix
+runs finish. No release-performance or endurance acceptance is implied.
+
+Reproduction sources:
+
+- `scripts/evidence/append-tail/linux_controller.py`: resource admission,
+  builds, focused controls, native/sanitizer gates and scoped matrix invocation.
+- `scripts/evidence/append-tail/check_candidate.py` and
+  `scripts/evidence/append-tail/order_probe.py`: source-bound append controls.
+- `scripts/evidence/append-tail/mounted_prefix.py` and
+  `scripts/evidence/append-tail/copy_fault.c`: actual mounted append prefix,
+  peer truncate, concurrent records and allocation refusal before reserve.
+- `scripts/evidence/append-tail/append_pressure.py`: mounted release/deadline
+  pressure runs; `scripts/evidence/append-tail/retain_k129.py` retains the
+  original idle-appender diagnostic.
+- `scripts/evidence/disk-churn/check.py`: missing-directory and rename controls.
+- `scripts/evidence/append-tail/namespace_guard.c`: qualification-only preload
+  observer; removal and rename hold shared locks on a pinned run lock.
+- `scripts/evidence/append-tail/locked_scan.py`: exclusive admission followed by
+  exec of the unchanged scanner under the same 15-second outer timeout.
+- `scripts/evidence/append-tail/check_namespace_guard.py`: Linux exclusion,
+  identity, timeout, process termination, fork and actual openat2 controls.
+  `QUAL_GUARD_MUTANT=no-lock python3 scripts/evidence/append-tail/check_namespace_guard.py Controls.test_all_operations_wait_for_scan`
+  must fail; the ordinary invocation must pass all eight controls.
+
+The canonical scanner remains SHA-256
+`0b2b63b316af38c087731c17b4c5d80608d0d628b70f83d4fea21f76f35d90a1`.
+No ENOENT is ignored, no prior total is reused, and no cap, retry count, scanner
+or test deadline is raised. Lock admission consumes the existing scan deadline.
+The supervisor records the observer hash and lock identity. The observer covers
+libc unlink/rmdir/remove/unlinkat/rename/renameat/renameat2 in inheriting workers;
+it does not claim interception of direct syscalls or processes replacing their
+preload environment. Such uncoordinated changes still face the unchanged
+fail-closed scanner. Allocation continues during scans, as in the original
+periodic accounting contract. These instrumented runs are correctness evidence,
+not performance measurements.
+
+The earlier topology NOTRUN came from an undeclared invocation. The matrix
+already declares `loopback-3` as three members on one host with private ports;
+the corrected controller uses that declaration. Distinct-host coverage is not
+claimed or required by that shape.

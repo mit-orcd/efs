@@ -1640,6 +1640,8 @@ living documents stay here, including the dated
 
 ### Start here
 
+[Append prepared-admission Linux qualification](../status/2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; native INCOMPLETE on disk-scanner churn and required host/topology gates open.
+
 | Need | Read |
 | --- | --- |
 | Ordered work and unresolved source findings | [Work queue](#appendix-2--work-queue--ordered-items-and-source-findings), preserving existing order and recorded verdicts |
