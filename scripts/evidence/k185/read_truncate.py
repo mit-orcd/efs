@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow,held,own,unlinked] [--race-seconds 60]
+"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow,held,own,unlinked,midwrite] [--race-seconds 60]
 
 K185 (D65): what mount B reads while mount A, on another member, shrinks a file. 3 members, mounts A (node 1) and
 B (node 2). Content is random non-zero bytes, so a zero in a read is never file content; each read is printed as its
@@ -21,6 +21,8 @@ length and runs of o (the old version's bytes), n (the new one's), z (zeros), x 
 
   own     B holds 4 KiB of unflushed write; A empties the file, writes 100 KiB and closes. What B reads.
   unlinked  B holds a descriptor; A shrinks or rewrites the file and unlinks it. What B reads for 30 s.
+  midwrite  B reads while A is part way through a rewrite whose report goes without one chunk's record (fault client),
+          then after the record follows. Each of B's reads is printed between two member queries of size and rows.
 
 Daemons listen on 18900 to 18999 only.
 
@@ -56,6 +58,7 @@ a = h.parse(__doc__, lambda p: [p.add_argument('--parts', default='window,gap,ra
                                 p.add_argument('--race-seconds', type=int, default=60)])
 v = h.Verdicts()
 env = h.base_env(a)
+env['EFS_FAULT_REPORT_FILE'] = str(Path(a.work).resolve() / 'report-fault')  # absent except in midwrite
 c = h.cluster(a, 'k185', [1, 2, 3], env)
 assert all(18900 <= p <= 18999 for p in c.ports.values()), c.ports
 K = 1024
@@ -457,12 +460,87 @@ def unlinked(A, B):
     print(f'unlinked read errors: {dict(errors) or 0}', flush=True)
 
 
+def member_state(ino):
+    """(size, set of chunk indexes with a row) as the members answer them; one getchunks page, 64 rows."""
+    size = member_size(ino)
+    for i in (1, 2, 3):
+        p = subprocess.run([str(MGMT), 'raft-getchunks', c.ep(i), str(ino)], capture_output=True, text=True, env=env,
+                           timeout=30)
+        if 'status=0 ' in p.stdout:
+            return size, {int(x) for x in p.stdout.split(' cis=')[1].split('\n')[0].split(',') if x}
+    return size, None
+
+
+def ranges(cis):
+    out = []
+    for i in sorted(cis):
+        if out and out[-1][1] == i - 1:
+            out[-1][1] = i
+        else:
+            out.append([i, i])
+    return ','.join(f'{x}' if x == y else f'{x}-{y}' for x, y in out) or '-'
+
+
+def midwrite(A, B):
+    """A empties a file, writes 4 MiB and fsyncs while its client leaves the record of one chunk (index 8, the first
+    128 KiB of the second MiB) out of its reports: a fault-client stand-in for a report that goes while that write(2)
+    is still unpublished. B reads (open, read to EOF) between two queries of the members' size and chunk rows; then
+    the record is let through and B reads again, before and after A's close. Needs A's client built EFS_FAULTS=1."""
+    cs, n = 128 * K, 32
+    ctl = Path(env['EFS_FAULT_REPORT_FILE'])
+    for r in range(3):
+        name = f'm-{r}'
+        old, new = content(name + 'old', 1000), content(name, n * cs)
+        write(A.path / name, old)
+        assert read_all(B.path / name)[1] == old
+        ino = os.stat(B.path / name).st_ino
+
+        def until(want):
+            end = time.time() + 5
+            while True:
+                size, rows = member_state(ino)
+                if rows is not None and want(size, rows):
+                    return 'reached'
+                if time.time() > end:
+                    return 'NOT REACHED'
+
+        def look(step):
+            before = member_state(ino)
+            data = read_all(B.path / name)[1]
+            after = member_state(ino)
+            m = ' then '.join(f'size={size} rows={ranges(rows)}' for size, rows in (before, after))
+            print(f'midwrite {name} {step}: members {m}; B {show(data, old, new)}', flush=True)
+
+        def sync():
+            try:
+                os.fsync(fd)
+                print(f'midwrite {name} A fsync returned 0', flush=True)
+            except OSError as e:
+                print(f'midwrite {name} A fsync errno={e.errno}', flush=True)
+
+        fd = os.open(A.path / name, os.O_WRONLY)
+        os.ftruncate(fd, 0)
+        for at in range(0, len(new), 1024 * K):
+            os.pwrite(fd, new[at:at + 1024 * K], at)
+        ctl.write_text(f'WITHHOLD {ino}:8\n')
+        t = threading.Thread(target=sync)
+        try:
+            t.start()
+            look(f'1 chunk 8 withheld ({until(lambda size, rows: size == n * cs and len(rows) == n - 1)})')
+        finally:
+            ctl.write_text('OFF\n')
+            t.join()
+        look(f'2 let through, A open ({until(lambda size, rows: len(rows) == n)})')
+        os.close(fd)
+        look('3 A closed')
+
+
 def body():
     h.form(c)
     A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b', env=dict(env, EFS_K185='1'))
     for part in a.parts.split(','):
         {'window': window, 'gap': gap, 'race': race, 'grow': grow, 'held': held,
-         'own': own, 'unlinked': unlinked}[part](A, B)
+         'own': own, 'unlinked': unlinked, 'midwrite': midwrite}[part](A, B)
     v.row('K185', not bad, f'reads longer than the new version with zeros past its end: {dict(bad) or 0}')
 
 
