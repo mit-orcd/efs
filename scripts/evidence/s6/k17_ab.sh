@@ -9,13 +9,24 @@
 # (k17_ab_report.py). A run with nothing wrong and no saved read is deleted; any other keeps its stores and logs under
 # DIR/runs. The series ends at wrong data (STOP in DIR/rc), a harness failure or a process left behind. DIR/rc is the done
 # marker. Environment: EFS_FUSE_PREFIX (required), NEW_SHA, OLD_SHA (build identity), EDELETE (default edelete). It refuses
-# a DIR already used.
+# a DIR already used, except with RESUME=1: a stopped series goes on with the binaries identity.txt names (no build, no
+# replay), moving the old rc aside and skipping every run results.txt already has a start line for.
 set -u
 D=$(cd "$1" && pwd) N=${2:-10} S=${3:-150}
 here=$(cd "$(dirname "$0")" && pwd)
 done_() { echo "$1 $(date -u '+%FT%TZ')" | tee "$D/rc"; exit; }
-[ -e "$D/runs" ] || [ -e "$D/new" ] || [ -e "$D/old" ] && { echo "k17_ab: $D was used" >&2; exit 2; }
 export TMPDIR=$D/tmp EFS_FUSE_PREFIX=${EFS_FUSE_PREFIX:?}
+if [ "${RESUME:-}" ]; then
+  [ -f "$D/rc" ] && [ -f "$D/results.txt" ] || { echo "k17_ab: $D holds no stopped series" >&2; exit 2; }
+  mv "$D/rc" "$D/rc.before-resume-$(date -u '+%H%M%S')" || exit 2
+  mkdir -p "$D/tmp" "$D/runs" || done_ SETUP
+  for src in new old; do
+    (cd "$D/$src" && sha256sum efsd efs-fuse efs-mgmt tests/faults/efsd) > "$D/tmp/sums" || done_ "SETUP $src"
+    while read -r line; do grep -qxF "$line" "$D/identity.txt" || done_ "SETUP $src differs from identity.txt"; done < "$D/tmp/sums"
+  done
+  echo "resume $(date -u '+%FT%TZ')" >> "$D/results.txt"
+else
+[ -e "$D/runs" ] || [ -e "$D/new" ] || [ -e "$D/old" ] && { echo "k17_ab: $D was used" >&2; exit 2; }
 mkdir "$D/tmp" "$D/runs" || done_ SETUP
 for src in new old; do
   case $src in new) sha=${NEW_SHA:?} ;; old) sha=${OLD_SHA:?} ;; esac
@@ -30,11 +41,13 @@ if [ -d "$D/xroot" ]; then
   { echo "replay rc=$rc $(date -u '+%FT%TZ')"; grep '^REPLAY' "$D/replay.log"; } >> "$D/results.txt"
   [ $rc = 3 ] && done_ "STOP replay: a file equals no version or cannot be read"
 fi
+fi
 for phase in unchanged fixed; do
   flag=""; [ $phase = unchanged ] && flag=--no-reread
   for ((i = 1; i <= N; i++)); do
     for src in new old; do
       W=$D/runs/$phase-$src-$i
+      grep -qs "^start $phase $src $i " "$D/results.txt" && continue
       mkdir "$W" || done_ "SETUP $W"
       echo "start $phase $src $i $(date -u '+%FT%TZ')" >> "$D/results.txt"
       (cd "$D/$src" && python3 scripts/evidence/k17/c1_one_host.py --seconds "$S" $flag --work "$W") > "$W.log" 2>&1
