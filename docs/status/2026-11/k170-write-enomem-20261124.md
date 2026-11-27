@@ -457,8 +457,24 @@ Chance of D passing with no change in behaviour: at a control rate of 1 in 12, 4
 neither allows for the extension having been chosen after 12 clean D attempts were seen. At 1 in 12 the control meets the gate (2 or
 more further failures in 36 attempts) about four times in five.
 
-Commands: script sha256 `c956f804...e1f2e1`; build both trees and copy it as above, at the same path `$R` (the first run's trees were
-deleted). Compare the new `efsd` and `efs-fuse` sha256 with the four above; a difference is reported here (same source, other binary).
+Devel moved to `04793a68d` (wave 131) after the first 12 pairs; `git diff 5360d98ee 04793a68d -- src/client efs_fuse` is empty, so D
+stays `5360d98ee` for comparability.
+
+Shared-host rule (coordinator, fixed after another workstream's compile was found on node9900 and before any extension attempt; it
+applies to pairs 13 and up, in both arms; the first 24 rows predate it and count). The load and the `efsd`, `efs-fuse`, `cc1` and
+`make` processes outside the run's own process tree are recorded at an attempt's start and end. An attempt that saw a foreign `efsd`
+or compile process is `shared`: counted in neither arm and replaced after the plan, at most 12 replacements (a cap hit is reported).
+`efs-fuse` is only recorded (the orcd-mini client is always mounted). An attempt starts only with the load under 2 and no foreign
+`efsd` or compile; after 10 minutes without that the run stops. Two additions of the script's author: samples also every 5 s during
+the attempt, and a D ENOMEM that falls in a shared attempt, with none in a counted one, makes the finished run UNDECIDED, never
+VERIFY.
+
+Aborted first start: 14:37:54Z, with another run (`append-q27-node9900`) compiling on the host; stopped at 14:38:08Z while the
+harness was still waiting, no attempt launched, `attempts.jsonl` unchanged. `run.log` keeps the traceback of that stop.
+
+Commands: script at `e14a2ff0d` (sha256 `1a966d0e...c9cf`); build both trees and copy it as above, at the same path `$R` (the first
+run's trees were deleted), adding the first run's build times, `EFS_BUILD_TIME=2026-11-27T10:41:16Z` for C and `10:42:31Z` for D:
+the build compiles its time in, and with those all six binaries came out byte-identical to the first run's (sha256 prefixes above).
 Then, on the host, keep the first run's files under new names and resume into the same directory:
 
     A=$HOME/efs-artifacts/k170-20261124/ior-20261127
@@ -466,7 +482,7 @@ Then, on the host, keep the first run's files under new names and resume into th
     sha256sum $A/attempts.jsonl.first12 $A/SHA256SUMS.first12   # 8f0efe9e..., c426a9e7...
 
 and start the same screen command: the script skips the 24 recorded attempts and runs `np32-13-C` to `np32-48-D`. Expected duration
-about 3.5 hours (the first 24 attempts took 70 minutes). Afterwards `head -n 24 attempts.jsonl | sha256sum` still gives `8f0efe9e...`,
+about 3.5 hours (the first 24 attempts took 70 minutes), more with replacements and waits. Afterwards `head -n 24 attempts.jsonl | sha256sum` still gives `8f0efe9e...`,
 and the sums and cleanup are as above.
 
 ## Row text proposed (for the coordinator; K170 is not edited here)
