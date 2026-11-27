@@ -12,8 +12,8 @@ says otherwise; the daily compaction window is pinned 12 h away in every mode.
 converge  d4_progress.py load (--load-s, --threads), files kept, then idle until
           compacted_total is unchanged for --flat-s (or --max-s); then 500
           truncates and 240 s more (index refresh triggers).
-stuck     two sets of 8 KiB files, both packed and holed; every survivor of set A
-          is held open. Minimum age 2 s, compaction idle 20 s. --hold-s with the
+stuck     two sets of 8 KiB files in one directory (one metadata group), packed one
+          after the other and holed; every survivor of set A is held open. Minimum age 2 s, compaction idle 20 s. --hold-s with the
           files open, then they close and --release-s more.
 holes     see holes() below; ends when compacted_total and the holed and underfilled
           counts are unchanged for --flat-s (or at --max-s).
@@ -119,11 +119,14 @@ def wait_until(what, cond, timeout, every=1.0):
     raise AssertionError(f'not seen within {timeout} s: {what}')
 
 
-def write_files(d, n, size=8192):
-    d.mkdir()
+def body(name, i):
+    return (f'{name}-{i}\n'.encode() * 1025)[:8192]
+
+
+def write_files(d, name, n):
     for i in range(n):
-        with open(d / f'f{i:06d}', 'wb') as f:
-            f.write((f'{d.name}-{i}\n'.encode() * (size // 8 + 1))[:size])
+        with open(d / f'{name}{i:06d}', 'wb') as f:
+            f.write(body(name, i))
 
 
 def converge(load, fg):
@@ -166,22 +169,23 @@ def stuck(load, fg):
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
     held = []
-    da, db = load.path / 'a', load.path / 'b'
+    d = load.path / 'f'  # one directory: both sets are packed by one metadata group
+    d.mkdir()
     phase('write set A')
-    write_files(da, a.files)
+    write_files(d, 'a', a.files)
     wait_until('A packed', lambda: total(summary(), 'files_packed') >= a.files, 180)
     phase('write set B')
-    write_files(db, a.files)
+    write_files(d, 'b', a.files)
     wait_until('B packed', lambda: total(summary(), 'files_packed') >= 2 * a.files, 180)
     phase('hold set A open')
     for i in range(a.files):
         if i % 8:
-            held.append(os.open(da / f'f{i:06d}', os.O_RDONLY))
+            held.append(os.open(d / f'a{i:06d}', os.O_RDONLY))
     phase('punch holes: every 8th of A, every 2nd of B')
     for i in range(0, a.files, 8):
-        os.unlink(da / f'f{i:06d}')
+        os.unlink(d / f'a{i:06d}')
     for i in range(0, a.files, 2):
-        os.unlink(db / f'f{i:06d}')
+        os.unlink(d / f'b{i:06d}')
     phase(f'held ({len(held)} files open)')
     watch(a.hold_s, 5)
     phase('release set A')
@@ -190,9 +194,8 @@ def stuck(load, fg):
     phase('released')
     watch(a.release_s, 5)
     for i in range(1, a.files, 2):  # survivors read back exactly after the moves
-        for d in (da, db):
-            want = (f'{d.name}-{i}\n'.encode() * 1025)[:8192]
-            assert (d / f'f{i:06d}').read_bytes() == want, f'{d.name}/{i} differs'
+        for name in 'ab':
+            assert (d / f'{name}{i:06d}').read_bytes() == body(name, i), f'{name}{i} differs'
     phase('survivors exact')
 
 
