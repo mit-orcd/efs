@@ -52,3 +52,5 @@ phase, repetition, transport, features, I/O mode, observation overhead and loss,
 with before/after run IDs. All live P1/private A/B/affected Stage 2/P3/P4 gates
 are explicitly NOTRUN. The older ticket-owner RPC-call fixture remains useful
 and intentionally unchanged.
+
+The next [private G/H server capture](gh/README.md) prepares production source hooks; full-file correlation and all live gates remain NOTRUN.
