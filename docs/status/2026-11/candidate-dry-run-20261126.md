@@ -230,7 +230,10 @@ against the 4.1 GB bound and no write was refused on quota. The dry run's table 
   log, with `errors=0` on both clients and a clean cross-check. This run, counted over the five full logs after the run:
   **0, 0, 0, 0, 0**; the rest as above. So the cell is **PASS**. The harness of this run counted the first two only,
   before the unmounts. **Known gap:** nothing ties one refusal to the final result of its publication (the server line
-  has no publication id; the client writes no line for success after STALE).
+  has no publication id; the client writes no line for success after STALE). Client A's mount log holds 64
+  `report-stale` lines (B's none) against the 67 server refusals; they carry counts and times (`chunks`, `runs`,
+  `committed`, `replayed`, `retained`, `pull_ms`, `replay_ms`), no id. `report-sync-fail` and `report-slot-timeout`,
+  of the same client family but not in the criterion, are 0 in all five logs.
 - **Garbage per member**, GB, min / median / max (`data_bytes` minus half the tree bytes):
 
 | minutes | samples | member 1 | member 2 | member 3 |

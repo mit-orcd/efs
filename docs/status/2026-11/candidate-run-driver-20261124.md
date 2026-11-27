@@ -280,15 +280,19 @@ client replays. **Known gap:** nothing ties one refusal to the final result of i
 server line, no client line for success after STALE). Tested over the real harness with a stub cluster and one generated
 line of each kind.
 
-**Live check of that harness (xorinox, Nov 27, commit `4903c2967`, 16 CPU, TCP, `--seconds 150`): FAIL, not on the new
-lines.** All five counts 0, `pub-stale` n1 2 (`image-base`), A PASS, cross-check clean; **B `verified_bad=2`** in its
+**One 150 s run of that harness on xorinox (Nov 27): FAIL, on a criterion the change did not touch.** Tested: product
+devel `19bdc27db` (the branch changes no source), tree of commit `4903c2967`, 16 CPU, TCP, quota 6G. Product, host and
+build all differ from the node9900 rerun (`EFS_FAULTS=1` tree of `6ede10a1e`), so this does not show that the new
+harness fails where the old one passed; the 43 driver tests passed there in 5.1 s. All five counts 0, `pub-stale` n1 2 (`image-base`), A PASS, cross-check clean; **B `verified_bad=2`** in its
 final pass (one file read 0 bytes, one 1,435,910 bytes matching no version), `mismatch=0`, 10 earlier reads settled on
 re-read. B's final pass reads each file once, without the re-read its running readers use
 ([w125_concurrent.py](../../../scripts/evidence/w125/w125_concurrent.py), `final_verify` against `remote_check`), and
 B started late and runs shorter, so both stop together: B's result was written 2.8 s before A's, while A's last
 modifications may still have been in flight. **Whether these two reads are that race in the check or a product read
-error is not shown.** One run. Kept for an open investigation: xorinox `~/efs-s6-k17-xorinox-20261127/` (stores, logs,
-identity; 301 MB; `SHA256SUMS` sha256 `7a424213…`). Command, in a tree of that commit after
+error is not shown:** the harness passes no `--mismatch-dir`, so the bytes of the two reads were not saved
+(`saved=0`). If it is the check's race, `Hg` can fail on any product. The check is unchanged. One run. Kept for an open investigation: xorinox `~/efs-s6-k17-xorinox-20261127/` (stores, logs,
+identity; 301 MB; `SHA256SUMS` sha256 `7a424213…`). Full sum:
+`7a4242131ac77e3300b3e28719e399d494a4889412e544b44e8ec4a648d34dff`. Command, in a tree of that commit after
 `make efsd efs-fuse efs-mgmt tests/faults/efsd`: `python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W`.
 
 ## After the dry run on node9900: K017 rerun, then DC alone
