@@ -18,6 +18,8 @@ living documents stay here, including the dated
 
 ## Current
 
+[4 h soak rehearsal on amd, Nov 27](2026-11/soak-rehearsal-amd-20261127.md): TCP 4 h **FAIL** on `ced200c52`, only the RSS plateau rule (18 of 97 windows); 33/33 events and 17/17 verifies passed. 15 min TCP and soft-RoCE RDMA PASS; 4 h RDMA NOTRUN.
+
 [K170 Linux qualification — scoped PASS](2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
 [K170 nonappend acceptance-gate refusal](2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Targeted Linux and mounted controls PASS on 7aed3306; full runtime had zero correctness failures but remains INCOMPLETE; full ASan passed, TSan reclaim failure corrected and all affected native/ASan/TSan fixtures passed. Historical intermittent32-writer EIO remains unproven; soak stopped.
