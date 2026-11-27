@@ -79,3 +79,52 @@ traces and measured overhead, frozen P1 three repetitions at each required topol
 (including 3/6/9), measured private A/B, affected Stage2, K13/K14, K1 stop,
 leader-change/slow-follower, TSan and P4. None was executed. J leader admission
 queue producer and K171/K172/K173 fixes remain outside this work.
+
+## Final exact-source record
+
+Tested implementation: `28ac83b1e7f7ab17c1f785cd585b732bfd06ac5b`.
+All three final metadata records have `source_dirty=false`. Twelve H controls
+PASS native, ASan+UBSan and Python 3.9.6 in 1.709/7.727/2.044 s respectively
+(test duration, not performance). Environment: macOS 27.2.1 arm64, Apple clang
+21.0.0. Exact compiler/build argv, source-file hashes, generated config hash and
+participant/FileID rosters are retained in `final-*/metadata.json`. Each
+`owner-build.json` additionally records the transformed real ticket-owner binary
+and exact compile/link command; its original stdout/stderr are retained.
+
+Fixture size: two synthetic FileIDs, twelve 16-byte request records and twelve
+one-byte replies, 512 observer slots/process. No actual file payload, quota,
+filesystem I/O mode or durability model is represented. The overflow control
+attempts 1,000 events. A void-worker negative control retains its actual `-5`
+job result on scope exit. The final writer count excludes RELEASE as well as
+background SETTLE: five unique file commits, three foreground-request-awaited
+rounds per file. Application/kernel scheduler blocking remains outside this
+request-level observer.
+
+| Lane | Observer binary SHA-256 | Ticket-owner binary SHA-256 |
+| --- | --- | --- |
+| native | `d4af3996d262455f60d086cd7bf4ee3b31f215cb43b55fac2ba28e59d9d52830` | `8ef96bfa6e29b04e1f10eae16e5d925171dbfbd71c623ba7fdfc2a08702939cc` |
+| sanitizer | `8750d6a7f68f13b84763bf84e00906450f64935760d270b6cb637e9fe0ddbe48` | `f8fa0e030ce47cb8710ea0f81d2e7ea1bc0924716c94f626f8eb942581d6bd7c` |
+| python39 | `e0af4d095164a61c614eda2a87e6d805a9bc406aa1e65cb3f3c1ea2e0c1b1bad` | `fa5cb780b940e677ae1b693c50b060e865a93f31694e78926c56cd60e9225bd4` |
+
+Metadata SHA-256 (native / sanitizer / Python 3.9):
+
+- `final-native/metadata.json`: `534eff78987805a593da44aaca148fd026f65d0844f194c7d11ab49db41e5d23`.
+- `final-sanitizer/metadata.json`: `d09cfc5487a00229390b1f262c0dd0521fb063337cf701a8d8a94bf89ff335ef`.
+- `final-python39/metadata.json`: `40d0654d31f2df6e229306dd3a1b48f8858ac045c6cde63015698fdd180a098c`.
+
+Prepared-archive validation PASS: ten transformed C units and the private
+Makefile match their manifest hashes; the final host and H config hashes match
+too. No EFS executable was built or started. Source binding
+`784f2fa7012c759ccf746e159222ffbcb8dbe0a4c5da6c03deb0fb1d19e07031`.
+The exact manifest is `prepare-final.json`; `prepared-source-check.txt` records
+the checks. Reproducible archive scratch was pruned, as recorded in `PRUNED.txt`.
+
+Existing G controls eight PASS and prior Stage3 fixture nine PASS. Full
+`make docs-check`, catalogue selector/tests and TMPDIR hygiene PASS. The initial
+doc-link check reported five orphan observer source files; direct status-page
+links fixed it. Canonical graph rebuild PASS: 24,619 nodes, 101,034 edges, eight
+known-bug checks. Final graph tests 13 PASS, community labels four PASS. Existing
+coverage gaps remain: protocol-header parse warning, 91 symbol-free files and
+3,266 unresolved calls. No graph edge is treated as runtime coverage.
+
+All live/acceptance gates listed above remain NOTRUN after this completion.
