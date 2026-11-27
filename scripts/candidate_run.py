@@ -579,9 +579,10 @@ def run_group(g, a, out):
         text += ''.join(f.read_text(errors='replace') for f in sorted((out / g.lower()).rglob('*.log')))
     verdict, note = outcome(g, gr, rc, status, text, out, a.rdma_dev)
     # the evidence copy: under its own limit, after the check's; 77: the check refused to start, there is nothing to copy
-    if gr.get('copy') and a.copy_to and rc != 77:
-        if status == 'interrupted':
-            verdict, note = with_copy(verdict, note, status, rc, 0)
+    if gr.get('copy') and rc != 77:
+        if status == 'interrupted' or not a.copy_to:
+            none = (status, rc) if status == 'interrupted' else ('done', 'of no copy: no --copy-to')
+            verdict, note = with_copy(verdict, note, *none, 0)
         else:
             t1 = time.time()
             with log.open('a') as f:

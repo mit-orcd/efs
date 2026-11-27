@@ -673,6 +673,13 @@ class Driver(unittest.TestCase):
                 self.assertFalse((dest / 'decoder/build').exists())
         self.assertEqual(cr.with_copy('PASS', 'n', 'timeout', 0, 5)[0], 'NOTRUN', 'a copy cut at its limit is no copy, whatever it exits')
 
+    def test_a_copy_without_a_destination_passes_nothing(self):
+        head = 'group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\tcopy_s\tcopy\n'
+        self.go('--rows', 'K001', groups=head + 'OK\ttcp\t3\t1\t30\ttest\t-\ttrue\t30\ttrue\n')
+        v = self.verdicts()['K001']
+        self.assertEqual(v['verdict'], 'NOTRUN')
+        self.assertIn('no --copy-to', v['reason'])
+
     def test_copy_destination(self):
         groups = 'group\ttransport\tmembers\twall_min\ttimeout_s\tceiling_src\tproof\tcommand\nOK\ttcp\t3\t1\t30\ttest\t-\techo "to={COPY_TO}"\n'
         self.assertEqual(self.go('--rows', 'K001', '--copy-to', str(self.d / 'away'), groups=groups)[0], 0)
