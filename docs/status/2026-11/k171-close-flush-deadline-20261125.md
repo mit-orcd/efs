@@ -940,6 +940,8 @@ Source SHA-256 (first 8 hex): `progress.c` `1ba1478f`, `progress.h` `e0573402`, 
 
 **After the merge of devel `5360d98ee`** (wave 130; no conflicts; this branch's changes to the files both sides touched are unchanged). [`sliced_run.py`](../../../scripts/evidence/k171/sliced_run.py) (arguments: log directory, jobs, seconds per command; from the source root, after `make all`) runs, with the Makefile's own command lines, the unit tests that read client sources, the K170 and K171 ones among them; tests that start daemons or mounts are left out.
 
+At `d21b286c7`: **`xorinox`** (as above), after `make -j16 all` (no warning names the client sources searched: `write`, `bufpool`, `append`, `inode_rpc`, `node_cache`, `progress`): 162 of 162 commands pass (127 test files, 8 jobs), and `progress_linux.sh` passes again with 49 of 49 mutants killed and no failed repeat. **Mac:** 137 of 162; the 25 failing commands are the same set that fails on a `git archive` of devel `5360d98ee` there (135 of 160), so none is this branch's; `test_k170_replay_refusal.py` and `test_k170_drain_scratch.py` pass; 48 of 48 mutants. NOTRUN: the daemon and mount tests, the gate. Logs: `merge-d21b286c7/` in the same directory (`merge-SHA256SUMS`, itself `f82cfe2d7827b74c2c31684a277a099f086b340f6e15f8d0fa37ea5ea76ad322`); the host tree was deleted.
+
 **What later commits must respect.**
 
 - A wait sleeps only on a `struct efs_cv` made by `efs_cv_init`. The static conditions and locks on the path need a runtime init, the 64 append stripes too (`efs_qlock_init`; there is no static initializer).
