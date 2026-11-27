@@ -801,6 +801,31 @@ from reading the code, not from forcing them.
 | KV scratch buffers, heartbeat, inode rows | at most 65, 66, 50 | largest item seen; fixed; stored inodes |
 | packer pass, AppendEntries frames (peak only) | 6336, 3072 | freed after the pass; frames queued for a peer at most 16 MiB and 2048 |
 
+**Connection buffers on reconnect.** They are allocated again: each connection
+has its own thread, the two buffers are thread-local, grown by `realloc` on the
+first frames that need them (`handler.c:238`, `:533`) and freed by
+`server_handler_tls_cleanup()` when that connection's thread ends
+(`efsd.c:667`).
+
+**Mount memory (outside the verdict).** File bodies in `efs-fuse` come from one
+pool (`src/client/bufpool.c`): `EFS_DCACHE_HARD_BYTES` 256 MiB, plus
+`EFS_DCACHE_DRAIN_BYTES` 64 MiB, plus `EFS_DCACHE_READ_BYTES` 64 MiB, so at most
+**384 MiB** of buffers (320 MiB for writes); no cgroup limit lowers it on amd.
+128 KiB buffers come from 32 MiB slabs that are never freed; larger ones are
+allocated and freed one at a time. A level heap under rising resident memory
+reads as already allocated pages being touched for the first time (inferred from
+the long run's memory maps, where large mappings were still filling).
+
+| mount, step 1 | resident anonymous, MiB | heap in use, MiB | expected to level off at |
+| --- | --- | --- | --- |
+| 0 | 106 → 235 | 125 → 217 | about 280 MiB, inferred: the long run's mount 0 at load minute 57 had 251 MiB resident, heap 218, and about 30 MiB of its large mappings untouched |
+| 1 | level at 167 | 89 → 188 | reached |
+
+If the present heap were all pool and the pool filled to its cap, resident memory
+would end near 450 MiB (384 plus about 60 outside it). The split between pool and
+other heap was not measured. The long run's result table lists both mounts
+against these figures.
+
 Two limits grow with **what is stored, not with time**: block cache and sparse
 index are per segment, and the number of segments is not capped at 64 (level 1
 may exceed it). Here the 25 segments hold 1.7 MiB per server.
@@ -812,10 +837,75 @@ server logs, store sizes), its own sha256
 `efsd` under massif `de8fcf38…`, native `tests/faults/efsd` `4d8a5e0c…`; full
 values in `binaries.txt` there.
 
+## K183: growth around server stops in the 4 hour runs (post hoc)
+
+Decides nothing. Asked while the long run was running; computed from the saved
+10 second `VmRSS` samples by
+[`events.py`](../../../scripts/evidence/k183/events.py):
+
+```bash
+python3 scripts/evidence/k183/events.py /Users/mike/efs-artifacts/s8-20261127/run4h/out /Users/mike/efs-artifacts/s8-20261127/run4hs4/out
+```
+
+Each server process, from age 10 minutes to its own stop, is split exactly into
+**event windows** (10 s before a stop, crash or join of *another* member until
+120 s after it ended) and the **quiet** stretches between. First run
+(`ced200c52`, an event every 10 minutes); second (`0b2c6c583`, every 40).
+
+| member (processes) | 1st: quiet MiB (MiB/h) | 1st: event MiB (windows) | 2nd: quiet MiB (MiB/h) | 2nd: event MiB (windows) |
+| --- | --- | --- | --- | --- |
+| 1 (5; 2) | +32.0 (+14.3) | +23.8 (21) | +12.1 (+3.5) | +0.5 (5) |
+| 2 (5; 2) | +7.4 (+3.4) | +21.1 (19) | +12.0 (+3.4) | -4.8 (5) |
+| 3 (6; 2) | -12.5 (-5.6) | +46.2 (20) | +5.6 (+1.6) | +10.8 (5) |
+| 4 (5; 2) | +14.2 (+6.2) | +25.1 (22) | +8.6 (+2.5) | +8.7 (5) |
+| 5 (5; 2), no Raft group | +12.2 (+5.6) | -4.3 (21) | +9.4 (+2.8) | -1.4 (4) |
+| 6 (1), **never stopped**, no Raft group | +8.9 (+4.7) | -7.9 (17) | - | - |
+| 7 (1), **never stopped**, no Raft group | +4.2 (+3.5) | -0.8 (10) | - | - |
+| all | **+66.5 (+4.7)** over 14.2 h | **+103.2** over 5.2 h (130) | **+47.8 (+2.7)** over 17.4 h | **+13.9** over 0.9 h (24) |
+
+- Only members 6 and 7 of the first run were never stopped, and they host no Raft
+  group. The other rows are processes between their own stops.
+- **Both.** First run: 61 % of the growth fell in event windows, 27 % of the
+  time; 14 windows rose by 5 MiB or more (+104 MiB together), on members 1–4
+  only. With the windows moved 5 minutes into quiet time they hold -9.1 MiB, so
+  the rise goes with the events, not with the sawtooth. Second run: 77 % of the
+  growth was **between** events, on every member; its event windows (+13.9) are
+  not told apart from moved ones (+12.6), though single steps of 7–9 MiB are
+  visible (member 4 at minute 80, member 3 at minute 160).
+- The step at member 4 coincides with its leadership gain; the second run's page
+  section reads member 3's the same way. The server logs rate-limit that line, so
+  steps are not counted by leadership here.
+- With a 300 s tail the first run splits +47.1 quiet / +122.7 event; its moved
+  control then overlaps the next event and controls nothing.
+- Limits: first-run processes of members 1–5 lived at most 50 minutes, so their
+  quiet growth includes warm-up; "quiet" in a run with stops is not steady load without any.
+
+### Proposed run that would settle it (not started)
+
+Same source, load, once-a-minute sampling, 12.5 h and judge constants, with
+**members 1 and 4 stopped alternately** (one every 20 minutes from minute 20,
+clean and `SIGKILL` in turn, about 36 events) and members 2, 3 and 5 never
+stopped. Members 2 and 3 host both groups; each stopped member hosts one, so each
+group keeps two of three voters. Judged: members 2, 3 and 5. Rule changes, to be
+committed before the start: "restarted" applies to those three only; the leader
+condition becomes "both groups led by member 2 or 3 and unchanged after
+warm-up"; at least 25 events after warm-up, each followed by the member
+rejoining; the event split above is reported. 12.5 h because the first
+`raft.log` rotation is computed at 7.9–12.5 h. A never-stopped server that gains
+a group's leadership keeps it here, so that step is tested once, and follower
+loss, reconnect and catch-up about 30 times. It judges members 1 and 4
+not at all. Risk: steps widen the intervals and can leave a series undecided.
+
 ## K183 long run: decision rule, fixed before the start
 
 Written and committed before the run was launched. K183 stays a blocker until
 this run is judged. The question: is `efsd` memory bounded?
+
+**Scope (added during the run, after the split of the 4 hour runs below).** This
+run stops no server. A "bounded" verdict from it means **bounded under steady
+load with no server stopped**, nothing more. Server memory stepped around server
+stops in the earlier runs, so this run alone does not settle K183, whatever the
+rule below says about the row. No constant or verdict condition changed.
 
 **Run.** Source `42923e467` (devel), built on amd. Five servers, two mounts, TCP,
 one host, ports 18600–18606, 12.5 h of load, **no server is stopped**
@@ -874,7 +964,7 @@ undecided, not growing.
 3. **Bounded** (K183 goes to VERIFY) if all ten server series are flat.
 4. Otherwise **incomplete**.
 
-"Bounded" means: after warm-up and across a `raft.log` rotation, no server
+"Bounded" means (with no server stopped): after warm-up and across a `raft.log` rotation, no server
 series grew by 0.5 MiB/h (12 MiB a day) or more under this load. A slower leak is
 not excluded. Rotation times are reported per member; a member that did not
 rotate has only the whole-series judgement. The mounts get the same table and a
