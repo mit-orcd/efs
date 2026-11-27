@@ -64,7 +64,7 @@ def main(root,uid,mode="normal",trace_config=None):
             'external_files':{p:file_hash(p) for p in sorted(external)},'host_identity':host,
             'inventory_socket':str(endpoint),'host_processes':[],'host_infrastructure_cgroups':infrastructure}
     if trace:
-        inputs['external_files'].update({p:r['sha256'] for p,r in trace['external_manifest'].items()})
+        inputs['external_files'].update({r['resolved']:r['sha256'] for r in trace['external_manifest'].values()})
     inputs['build_digest']=build_identity(plan,inputs)
     manifest=root/'input/manifest.json'
     args=unit_argv(plan,nonce,str(manifest));args[-3:]=[str(helper/'qualification_gate.py'),str(manifest)]
