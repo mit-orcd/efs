@@ -2665,7 +2665,7 @@
     "scripts/evidence/k171/held_unit_mutants.py": "ab55d133c8f65ecbe25f48f5cab20fab0a1e52d79015f7431408539dc15e0ef8",
     "scripts/evidence/k171/pool_mutants.py": "2266a2696afa6cbd036a3ebe47de3d6aed97844e9581d583efab77517a5b1da2",
     "scripts/evidence/k171/progress_before.py": "b0909f9b28db348ba17f7e7d0e6fcd7fc3a05ee0a5e05b43a2d02d3e0cc8b398",
-    "scripts/evidence/k171/progress_linux.sh": "411c5688b46e3c84f002dadbcc351d0728f1b56a661c0045f80b05e6054b90f5",
+    "scripts/evidence/k171/progress_linux.sh": "1d828b725fcd87a0f9255ca759ee306fe0379bf92da2972e578dc8c3b3754ed5",
     "scripts/evidence/k171/progress_mutants.py": "4e44ff39c6db9aa1ab4c68f6d1d37dfc60aa9f80e889fced27d24787dcddef1f",
     "scripts/evidence/k171/progress_wake_bench.py": "a4dc76cc07c01283543f4251255ae0d71676bc662864d198a49cd859b6b79507",
     "scripts/evidence/k171/sliced_run.py": "3b490699e2240d2379d5da681a0326bcb9bd88842bd0752621a48aa8e4df4e75",
@@ -4137,7 +4137,7 @@
     "tests/test_put_orphan_server.c": "2f97fd969bf70cab99d05d0a8cd809e1b91a5a697e5d0a42744be71f732579af",
     "tests/test_put_orphan_spin.py": "5274524d915b56e2da87b52a7359e23d0c1e6ebbe6e6a87a41e2ca8be69c525f",
     "tests/test_put_phase.py": "b5a064c019aedea0b969b0bb2100534fb8b54011666a916023018c431c03e5ff",
-    "tests/test_put_pool_budget.py": "5858a81e6e80912600ba964d136464298b8dc268ec47d51878779c9dd11686fa",
+    "tests/test_put_pool_budget.py": "09a1941b5a778d4be827c906e63dfb2d8273e56ecbb3f5a4b26818e419ccc7e3",
     "tests/test_put_quota_reclaim.py": "3a8caba5a52290b594b04cd8cde01048f15c55f07f9e61256f1f57d3fac45b07",
     "tests/test_put_reply_deadline.py": "cd0864f99964b24bb7e322ba9f3ceb577a52d186c485f311d2baeabe270ae689",
     "tests/test_put_retry_budget.py": "58b137f313d5e02975aa89907c3b0069094dd87c07a095700c3f157ae39523c9",
@@ -4472,5 +4472,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f470b84429362e58bbf13f802fc3fbde355bfadc"
+  "source_commit": "75040290fbff7dafa74b646be75c6ee7ef19744b"
 }

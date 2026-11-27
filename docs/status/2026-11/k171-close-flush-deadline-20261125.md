@@ -1059,3 +1059,10 @@ python3 scripts/evidence/k171/progress_wake_bench.py 5
 | Publication slot of an inode; PUT windows and the 512-slot overflow; writeback jobs of an inode; ticket batch | another operation's record | the first callers of the watch and set API of commit 1 |
 
 The writeback inode lock and the held-unit writers go with commit 3.
+
+**Open before these rows (none started).**
+
+- *Stream full.* The server refuses an admission with `EFS_ERR_BUSY` when the stream holds 4096 live tickets. Section 13 keeps the 20 ms pause for it ("no event"); section 14 replaces the sleep with a settle signal. A settle that retires a ticket of that stream is such an event; whether the same code can reach the client for a cause with no event is not yet checked.
+- *Pool rows.* Per row, whether waiters follow the holders' records as the job queues do (publication slots: a slot held by a progressing REPORT; ticket ledger: only the settle thread makes room).
+- *Slots.* `pub_cv` serves three waits (slots full, an inode held, the report budget); a line for "slots full" must not make a waiter for a held inode block those behind it.
+- *New-best rows* (report budget, admission) need a head credit the line does not have.
