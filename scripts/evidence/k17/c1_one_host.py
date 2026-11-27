@@ -7,11 +7,12 @@ Host-free port of scripts/evidence/orcd-mini/orcd_mini_c1.sh. 3 members, two mou
      SECONDS - b-delay (it discovers A's published files by listing)
   a compaction loop `efs-mgmt pack-compact ADDR 64` every 60 s while A runs (as the original).
 When both end: cross-check (every file A lost must be one B deleted; no deleted file reappears), then the mounts
-stop. Pass (the K17 invariant, acceptance definition BT-4): both workers exit 0 with `errors=0 mismatch=0
-verified_bad=0`, cross-check rc 0, no `publish-stalled` or `flush-meta` line in either client log. The count of
-`pub-stale` refusals in the daemon logs is printed per run: the Nov 10 run met everything but showed 41
-`why=authority` ones, and whether that fails the row is the coordinator's open decision, so it is reported and
-does not change the verdict.
+stop. Pass (K17 criterion of Nov 27, coordinator): both workers exit 0 with `errors=0 mismatch=0 verified_bad=0`, a
+clean cross-check, and every refused publication converged: no `publish-stalled`, `flush-meta`, `report-stuck`,
+`report-no-progress` or `report-loop` in any mount or member log, read after the unmounts. A `pub-stale` refusal is the
+member's designed STALE answer, which the client replays; its count per member and `why` is a figure with no limit.
+Known gap: nothing ties one refusal to the final result of its publication (the server line has no publication id, and
+the client writes no line for success after STALE).
 Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA, on one host (the original
 two hosts were the two clients' machines, not a property of the check).
 Does not prove: cross-host timing between the clients. The original run was 3600 s (70 min with setup); the
@@ -32,6 +33,7 @@ Usage: c1_one_host.py --work EMPTY_DIR [--seconds 3600] [--b-delay 60] [--quota 
        [--rdma-dev HCA --rdma-ip IP]
 """
 import os, re, subprocess, sys, threading, time
+from collections import Counter
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
@@ -44,6 +46,7 @@ v = h.Verdicts()
 env = h.base_env(a)
 c = h.cluster(a, 'k17', [1, 2, 3], env)
 W125 = h.ROOT / 'scripts/evidence/w125/w125_concurrent.py'
+UNCONVERGED = ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop')
 out = a.work / 'out'
 out.mkdir()
 
@@ -106,14 +109,18 @@ def body():
     finals = [next((l for l in (out / f'{n}.txt').read_text().splitlines() if l.startswith('final')), 'no final line')
               for n in 'ab']
     clean = all(re.search(r'errors=0\b', f) and re.search(r'mismatch=0\b', f) and re.search(r'verified_bad=0\b', f) for f in finals)
-    stalled = sum(len(re.findall(r'publish-stalled|flush-meta', m.text())) for m in (A, B))
-    stale = sum(len(re.findall(r'pub-stale', c.log(i))) for i in (1, 2, 3))
-    v.row('K17', rca == 0 and rcb == 0 and clean and cross and not stalled,
-          f'{a.seconds} s, quota {a.quota}: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
-          f'missing_not_deleted_by_B={len(miss - deleted)} reappeared={len(again)}; publish-stalled/flush-meta lines {stalled}; '
-          f'pub-stale refusals {stale} (criterion open, not in the verdict)')
-    A.close()
+    A.close()   # first: a line written while unmounting counts too
     B.close()
+    seen, stale = Counter(), []
+    for i, text in [(0, A.text()), (0, B.text())] + [(i, c.log(i)) for i in (1, 2, 3)]:
+        seen.update({k: text.count(k) for k in UNCONVERGED})
+        if i:
+            why = Counter(re.findall(r'pub-stale why=([\w-]+)', text))
+            stale.append(f'n{i} {text.count("pub-stale")}' + (f' ({", ".join(f"{k} {n}" for k, n in sorted(why.items()))})' if why else ''))
+    v.row('K17', rca == 0 and rcb == 0 and clean and cross and not sum(seen.values()),
+          f'{a.seconds} s, quota {a.quota}: A rc={rca} B rc={rcb}; A: {finals[0]}; B: {finals[1]}; A_missing={len(miss)} B_deleted={len(deleted)} '
+          f'missing_not_deleted_by_B={len(miss - deleted)} reappeared={len(again)}; '
+          f'{" ".join(f"{k}={seen[k]}" for k in UNCONVERGED)}; pub-stale per member (figure): {"; ".join(stale)}')
 
 
 sys.exit(h.main(body, v, [c]))

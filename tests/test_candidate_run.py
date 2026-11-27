@@ -6,6 +6,7 @@ with stub commands. Nothing waits out the wall clock: a group with a 1 s ceiling
 import contextlib
 import importlib.util
 import io
+import json
 import signal
 from unittest import mock
 import os
@@ -199,6 +200,43 @@ class Plan(unittest.TestCase):
                 got, note = cr.outcome('Hg', g, r.returncode, 'done', r.stdout + r.stderr, Path(d))
                 self.assertEqual(got, want, f'{name}: {note} {r.stderr}')
                 self.assertIn(why, r.stdout + note, name)
+
+    def test_hg_harness_requires_every_refusal_to_converge(self):
+        """The real c1_one_host.py over a stub cluster and workload (GENERATED lines): K17's criterion of Nov 27."""
+        with tempfile.TemporaryDirectory() as d:
+            v1, w125 = Path(d) / 'scripts/evidence/v1', Path(d) / 'scripts/evidence/w125'
+            for p in (v1, w125, Path(d) / 'scripts/evidence/k17'):
+                p.mkdir(parents=True)
+            harness = Path(d) / 'scripts/evidence/k17/c1_one_host.py'
+            harness.write_text((ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
+            (v1 / 'k33_daemons.py').write_text('MGMT = "unused"\n')
+            (w125 / 'w125_concurrent.py').write_text('import os\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
+            (v1 / 'common.py').write_text(
+                'import argparse, json, os\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n'
+                'LOGS = json.loads(os.environ["LOGS"])\n'
+                'def parse(doc, extra):\n    p = argparse.ArgumentParser()\n    p.add_argument("--work", type=Path)\n    extra(p)\n'
+                '    a = p.parse_args()\n    a.work.mkdir()\n    return a\n'
+                'class Cluster:\n    def __init__(s, work): s.work = work\n    def ep(s, i): return ""\n    def log(s, i): return LOGS.get(f"n{i}", "")\n'
+                'class Mount:\n    def __init__(s, c, node, name):\n        s.path, s.name, s.closed = c.work / name, name, False\n        s.path.mkdir()\n'
+                '    def text(s): return LOGS.get(s.name, "") + (LOGS.get(s.name + " at unmount", "") if s.closed else "")\n'
+                '    def close(s): s.closed = True\n'
+                'class Verdicts:\n    def row(s, row, ok, why):\n        s.rc = int(not ok)\n        print("VERDICT", row, "PASS" if ok else "FAIL", why)\n'
+                'def base_env(a): return dict(os.environ)\ndef cluster(a, *x): return Cluster(a.work)\ndef form(c, **kw): pass\n'
+                'def main(body, v, clusters):\n    body()\n    return v.rc\n')
+            stale = {'n1': 'raft-host: pub-stale why=authority ino=1\nraft-host: pub-stale why=image-base ino=2\n'
+                           'raft-host: pub-stale why=authority ino=3\n'}
+            figure = 'n1 3 (authority 2, image-base 1); n2 0; n3 0'
+            cases = [('refusals that converged', stale, '0', 0, figure),
+                     ('a worker error', {}, '1', 1, 'errors=1')]
+            cases += [(f'{k} in a mount log', dict(stale, b=f'{k} ino=1\n'), '0', 1, f'{k}=1') for k in
+                      ('publish-stalled', 'flush-meta', 'report-stuck', 'report-no-progress', 'report-loop')]
+            cases += [('written while unmounting', {'a at unmount': 'flush-meta stage=report\n'}, '0', 1, 'flush-meta=1'),
+                      ('in a member log', {'n3': 'report-loop ino=1\n'}, '0', 1, 'report-loop=1')]
+            for n, (name, logs, errors, rc, why) in enumerate(cases):
+                r = subprocess.run([sys.executable, str(harness), '--work', f'{d}/w{n}', '--seconds', '0', '--b-delay', '0'],
+                                   capture_output=True, text=True, env=dict(os.environ, LOGS=json.dumps(logs), ERRORS=errors))
+                self.assertEqual(r.returncode, rc, f'{name}: {r.stdout}{r.stderr}')
+                self.assertIn(why, r.stdout, name)
 
     def test_rdma_cell_needs_every_member_and_mount(self):
         tcp = '2026-11-26T00:00:00 efsd: transport tcp (EFS_TRANSPORT=tcp)\n'
