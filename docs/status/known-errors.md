@@ -21,7 +21,7 @@ These are open and still block alpha. They are named here because their evidence
 
 | Row | Why it is a candidate | What decides |
 | --- | --- | --- |
-| [K170](k/K170.md): `write()` returns `ENOMEM` when the client's write cache is full | The fix is on devel. The original workload failed 2 of 2 on one host and 1 of 12 on another, so the proof that the fix works is hard to obtain | The 48-pair run on node9900 (in progress Nov 27): no `ENOMEM` on devel and at least 3 on the old build moves the row to VERIFY; too few failures on the old build makes it a parking candidate |
+| [K170](k/K170.md): `write()` returns `ENOMEM` when the client's write cache is full | The fix is on devel. The original workload fails too rarely to prove it: 48 pairs of runs on node9900 (Nov 27) gave `ENOMEM` in 2 of 48 on the old build and 0 of 48 on devel, which chance alone gives about one time in eight | The deterministic tests of the fix on current devel (asked of the K170 session Nov 27): every known path waits and the tests are named moves the row to VERIFY; a path still returning `ENOMEM` keeps it open |
 
 ## Left this page
 

@@ -473,6 +473,10 @@
     "scripts/evidence/k175/stacks.py": 1,
     "scripts/evidence/k175/stress.py": 4,
     "scripts/evidence/k18/ior_hard.py": 6,
+    "scripts/evidence/k183/heapstat.c": 2,
+    "scripts/evidence/k183/judge.py": 21,
+    "scripts/evidence/k183/massif_sites.py": 5,
+    "scripts/evidence/k183/run.py": 13,
     "scripts/evidence/k185/match.py": 1,
     "scripts/evidence/k185/read_truncate.py": 21,
     "scripts/evidence/k185/trace.py": 2,
@@ -2328,7 +2332,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "a05626e2fca69d868838d6cb43eca76c681cca6a131a3ea392401b324f50e64c",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "cbd0586ccb8ab3503a34322687be5ddd8f2db556462dccbb52c6c1888472145d",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "3505bc7aa2bc43fcfea1a8c7b23b67aef06ae46eac6c36a0067dd4f13aab5014",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -2812,6 +2816,10 @@
     "scripts/evidence/k175/stacks.py": "7cd0f946dc811e21278c99e37972c637331cac656f37ebfc88cc1c1db86abb05",
     "scripts/evidence/k175/stress.py": "49dd8d6b1461c547acc1ace9c8655703a8d08340bf5f3e887cd8f8a8b76b0e0d",
     "scripts/evidence/k18/ior_hard.py": "56449ca01f3a521c55b6de7ad926c31f728f46b9a6d36bda774407b18b456c03",
+    "scripts/evidence/k183/heapstat.c": "9676e95095bbbefe29879d51762aef7d6722ef04b0de6c73c63558f708be2d5b",
+    "scripts/evidence/k183/judge.py": "3b8e88c5acd7c74e94ff0567afaecfd1a0ef8d934f2583da7438c3e87aa0f01d",
+    "scripts/evidence/k183/massif_sites.py": "ac44e224a7ec25807172774464240224e9db6ddb3907cc185cd79a94a7882615",
+    "scripts/evidence/k183/run.py": "ccd6bd6b1e97f4047c83a4514a7e4c89e70802cac03f1d7a6f4b85ad50869ba9",
     "scripts/evidence/k185/match.py": "74b6aee5c277dacac44ec6ca5f73bff19f87654656f8d4a21d4f3d4c331abe44",
     "scripts/evidence/k185/read_truncate.py": "54ddf4f36ad2511a0274fb9e1cbdbb5c3c2118e68144dda89abfb31fc49fba8f",
     "scripts/evidence/k185/trace.py": "3cf799bbadd43ec21a037313723fab5135a12eb38dd2883f99ceb01c836929f6",
@@ -4645,10 +4653,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3483
+    "calls": 3498
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ba8c1ce2bd66d9805c7e77b10e444996e39cbaef"
+  "source_commit": "2eac6461eb6edaabf473c43133c624d0d9014a39"
 }

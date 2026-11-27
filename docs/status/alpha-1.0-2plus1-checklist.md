@@ -311,8 +311,9 @@ Historical October 22 legend (retained):
 | K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | OPEN | yes | [K185](k/K185.md) |
 | K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | OPEN | no | [K186](k/K186.md) |
 | K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | OPEN | no | [K187](k/K187.md) |
+| K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | OPEN | yes | [K188](k/K188.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 64 VERIFY / 4 CLOSED / 6 DECIDED / 13 OPEN (187 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 64 VERIFY / 4 CLOSED / 6 DECIDED / 14 OPEN (188 rows).
 <!-- K-REGISTER:END -->
 
 
