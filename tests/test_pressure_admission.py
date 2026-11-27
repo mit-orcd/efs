@@ -12,6 +12,7 @@ code=r'''
 #include <stdio.h>
 #include <assert.h>
 #include <unistd.h>
+#define EFS_ERR_DRAIN_BUDGET -1000
 #define EFS_OK 0
 #define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
@@ -31,6 +32,9 @@ struct efs_buf_pressure_waiter;
 #define waiter ((struct efs_buf_pressure_waiter *)0)
 static void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w){(void)w;}
 static void efs_buf_pressure_need(uint64_t b,uint64_t m){(void)b;(void)m;}
+static void efs_buf_pressure_scratch(int published){(void)published;}
+static void efs_buf_pressure_scratch_arm(void){}
+static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
 static int efs_buf_pressure_wait(uint64_t end){waits++;now=end-now<100?end:now+100;available=1;return now==end?EFS_ERR_BUSY:EFS_OK;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}

@@ -22,10 +22,14 @@ code=r'''
 #include <pthread.h>
 #include <assert.h>
 #include <stdio.h>
+#define EFS_ERR_DRAIN_BUDGET -1000
 #define EFS_OK 0
+static __thread int alloc_scope;
+static int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=v;return prev;}
 #define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_IO -1
+#define EFS_ERR_NOMEM -2
 #define EFS_ERR_AGAIN -18
 #define EFS_WRITE_PIPELINE 32
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;

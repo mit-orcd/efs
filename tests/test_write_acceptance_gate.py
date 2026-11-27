@@ -58,7 +58,7 @@ int main(void){
  assert(efs_dcache_try_patch(42,131056,32,payload)==-1);
  assert(logical_size==131072&&server_size==131072&&!pub_has_locked(42));
  int previous=bodies;outer=report_clock_ms()-1;
- assert(efs_dcache_try_patch(42,0,512,payload)==-1&&bodies==previous&&!pub_has_locked(42));outer=0;
+ assert(efs_dcache_try_patch(42,0,512,payload)==-EAGAIN&&bodies==previous&&!pub_has_locked(42));outer=0;
  int slots[PUB_SLOTS];pthread_mutex_lock(&g_client.dirty_mu);
  for(int i=0;i<PUB_SLOTS;i++){slots[i]=pub_take_locked(100+i,NULL,0);assert(slots[i]>=0);}
  pthread_mutex_unlock(&g_client.dirty_mu);outer=report_clock_ms()+5;
