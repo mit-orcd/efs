@@ -143,6 +143,7 @@ if DUAL:
  for(unsigned i=0;i<3;i++){reset();
   int rc=rpc_send_recv_dual_once(EFS_MSG_REPORT_CHUNKS,req,idlen,EFS_MSG_REPORT_CHUNKS_REPLY,&rep,sizeof rep,cut_ms[i]);
   assert(rc==EFS_ERR_BUSY);expect("shrdshrd");assert(hook_calls==2);
+  assert(hook_bound==cut_ms[i]);   /* the hook ends an unbounded wait at the conn's bound: it must already be the call's */
   assert(npick==2&&picked[0]==1&&picked[1]==2);
   assert(nsent==2&&sent_len[0]==idlen&&sent_len[1]==idlen&&!memcmp(sent[0],sent[1],idlen));}  /* same publication id and records */
  /* a bound shorter than the default must not wait for the probe */
@@ -195,13 +196,14 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *n,efs_node_id_t skip){(void)skip;*n=down[1]?2:1;picked[npick++]=(int)*n;return *n==1?&c1:&c2;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;order[on++]='s';
  if(nsent<8&&l<=sizeof sent[0]){memcpy(sent[nsent],b,l);sent_len[nsent]=l;}nsent++;return 0;}
-void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';hook_calls++;down[n]=1;}
-void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)ms;}
+static int hook_bound;
+void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';hook_calls++;down[n]=1;hook_bound=c->recv_timeout_ms;}
+void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){c->recv_timeout_ms=ms>0?ms:0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 '''+dual+r'''
-static void reset(void){hook_calls=on=past=npick=nsent=0;down[1]=down[2]=0;}
+static void reset(void){hook_calls=on=past=npick=nsent=0;down[1]=down[2]=0;hook_bound=-1;c1.recv_timeout_ms=c2.recv_timeout_ms=0;}
 static void expect(const char *s){order[on]=0;char got[64];int i=0;for(;i<on;i++)got[i]=(char)order[i];got[i]=0;
  if(strcmp(got,s)){fprintf(stderr,"order %s want %s\n",got,s);exit(1);}}
 int main(void){

@@ -175,6 +175,18 @@ def rewrite(m):
         os.close(fd)
 
 
+def late_copy_ran(c, held):
+    """The held REPORT reached the publish path after the resume: the same publication id has a receipt on the held member,
+    past the release, with OK (ticket already published: no effect) or STALE (refused), and on the member that served the repeat."""
+    pat = r'report-receipt id=(\S+) ino=\d+ nrec=\d+ how=\w+ rc=(-?\d+)'
+    c.wait_log(held, r'EFS_FAULT_HOLD_REQUEST_FILE released[\s\S]*' + pat, timeout=30)
+    late = re.findall(pat, c.last_run(held).split('EFS_FAULT_HOLD_REQUEST_FILE released')[-1])
+    repeat = {i for n in (1, 2, 3) if n != held for i, _ in re.findall(pat, c.last_run(n))}
+    hits = [(i, int(rc)) for i, rc in late if i in repeat]
+    print(f'K106 late copy on node {held}: {hits or late}', flush=True)
+    assert hits and all(rc in (0, -14) for _, rc in hits), ('the held REPORT did not reach apply', late, repeat)
+
+
 def msg_type(work, name):
     src = work / 'layout.c'
     src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\n'
@@ -193,6 +205,8 @@ def run(name):
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     env['EFS_QUERY_REFRESH_MS'] = '2000'
+    if name == 'reportrewrite':
+        env['EFS_RECEIPT_TRACE'] = '1'  # a receipt line for every REPORT: late_copy_ran reads them
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     line = f'K106 inflight {name} type={mtype} node=- seconds=- result=not-triggered'
     ok = False
@@ -251,6 +265,8 @@ def run(name):
             # the held copy's dispatch line is printed after its handler returned: the late copy has run (or met its receipt)
             c.wait_log(held, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=', timeout=30)
             if result == 'ok':
+                if name == 'reportrewrite':
+                    late_copy_ran(c, held)
                 assert late_state_ok(name, rd, check), f'{name}: state wrong after the late first copy'
         ok = True
     finally:

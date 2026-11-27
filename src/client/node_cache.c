@@ -881,12 +881,24 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                  * accepted declaration); a server that does not accept it is
                  * never used. */
                 if (nc) {
-                    int drc = efs_conn_declare(nc);
-                    if (drc != EFS_OK) {
-                        /* the local bound ran out, not the caller's */
-                        silent = !caller_bound && efs_net_remaining_ms(INT_MAX) == 0;
+                    pthread_mutex_lock(&g_client.conn_lock[idx]);
+                    /* K106: a verdict that landed during the connect refuses this dial as the gate above
+                     * would; one that lands during the declaration shuts the socket down. */
+                    int cut = g_client.node_mute[idx] && g_client.node_down_until_ms[idx] > monotonic_ms();
+                    if (!cut)
+                        g_client.conn_dial_fd[idx][free_slot] = fd + 1;
+                    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                    int drc = cut ? EFS_ERR_NET : efs_conn_declare(nc);
+                    pthread_mutex_lock(&g_client.conn_lock[idx]);
+                    cut |= g_client.conn_wait[idx][free_slot] == CONN_WAIT_CUT;
+                    g_client.conn_wait[idx][free_slot] = 0;
+                    g_client.conn_dial_fd[idx][free_slot] = 0;
+                    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                    if (drc != EFS_OK || cut) {
+                        /* a verdict, or the local bound ran out (not the caller's) */
+                        silent = cut || (!caller_bound && efs_net_remaining_ms(INT_MAX) == 0);
                         static int warned;
-                        if (__sync_fetch_and_add(&warned, 1) < 5)
+                        if (!cut && __sync_fetch_and_add(&warned, 1) < 5)
                             fprintf(stderr, "efs-fuse: node %u refused or did not answer the "
                                     "protocol %u declaration (rc=%d): incompatible server\n",
                                     node_id, EFS_PROTOCOL_VERSION, drc);
@@ -979,7 +991,6 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
 }
 
 /* conn_wait: 0 no wait, 1 an owner waits for a reply, CONN_WAIT_CUT a verdict shut the conn down. */
-#define CONN_WAIT_CUT 2
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn)
 {
     int idx = node_index_for_id(node_id);
@@ -1069,8 +1080,8 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
  * (it is waiting anyway); one waiter per node at a time, the others keep
  * polling their own conn. An answer means the member is alive and the request
  * merely slow: keep waiting. Silence for the whole local bound marks the member
- * down and shuts down every conn whose owner waits here, so those recv calls
- * fail and take the callers' existing retry. The waiter's own deadline still
+ * down and shuts down every conn whose owner waits here and every dial still in
+ * its declaration, so those recv calls fail and take the callers' existing retry. The waiter's own deadline still
  * ends the wait as before. Only TCP conns (RDMA is left waiting as today). */
 void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 {
@@ -1118,7 +1129,7 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
             if (run) {
                 int verdict = node_exchange(host, port, idx, 0);
                 now = monotonic_ms();
-                int cut = 0;
+                int cut = 0, dials = 0;
                 pthread_mutex_lock(&g_client.conn_lock[idx]);
                 g_client.node_exch_busy[idx] = 0;
                 g_client.node_exch_end_ms[idx] = now;
@@ -1127,21 +1138,27 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
                     g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
                     int n = pool_size();
                     for (int s = 0; s < n; s++) {
-                        if (g_client.conn_wait[idx][s] != 1 || !g_client.conn[idx][s])
+                        int dial = g_client.conn_dial_fd[idx][s] - 1;
+                        int fd = dial >= 0 ? dial :
+                                 g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s] ? g_client.conn[idx][s]->fd : -1;
+                        if (fd < 0)
                             continue;
                         /* A reply already queued is not cut: its owner reads it and the conn stays usable. */
-                        struct pollfd rp = {.fd = g_client.conn[idx][s]->fd, .events = POLLIN};
+                        struct pollfd rp = {.fd = fd, .events = POLLIN};
                         if (poll(&rp, 1, 0) > 0 && (rp.revents & POLLIN))
                             continue;
-                        shutdown(g_client.conn[idx][s]->fd, SHUT_RDWR);
+                        shutdown(fd, SHUT_RDWR);
                         g_client.conn_wait[idx][s] = CONN_WAIT_CUT;
-                        cut++;
+                        if (dial >= 0)
+                            dials++;
+                        else
+                            cut++;
                     }
                 }
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
-                if (cut)
-                    fprintf(stderr, "node-waiter-cut: node=%u conns=%d silent for the whole exchange bound\n",
-                            (unsigned)node_id, cut);
+                if (cut || dials)
+                    fprintf(stderr, "node-waiter-cut: node=%u conns=%d dials=%d silent for the whole exchange bound\n",
+                            (unsigned)node_id, cut, dials);
                 last = now;
             }
             remaining = efs_net_remaining_ms(INT_MAX);
