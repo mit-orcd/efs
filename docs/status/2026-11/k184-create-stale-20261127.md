@@ -2,9 +2,10 @@
 
 Verdict: **PASS for the fix on intel1, unmerged, not code-reviewed, full gate NOTRUN.** Three held-create cases fail
 without it and pass with it; a load that spreads directories under creates failed in 10 of 10 runs on devel and in
-0 of 10 fixed. The K175 stress shape did not reproduce the failure on intel1 in either tree. Row
-[K184](../k/K184.md) (blocks alpha: yes). Branch `claude/k184-create-stale-6585b1`, cut from devel `1568fe404`; test
-and hook points `71be5ced4`, fix `808af34d3`, a generated count and test tables `f3658be4c` and `b21158f92`.
+0 of 10 fixed (fault builds spreading at 64 entries). The K175 stress shape did not reproduce the failure on intel1 in
+either tree. Row [K184](../k/K184.md): blocks alpha **yes** at the branch base `1568fe404`; devel has since parked it as
+a known error (D67, "not reproduced on demand"), which the split load below answers: it failed on demand, 10 of 10. Branch `claude/k184-create-stale-6585b1`, cut from devel `1568fe404`; test
+and hook points `71be5ced4`, fix `808af34d3`, a generated count and test tables `f3658be4c` (which also adds the run scripts) and `b21158f92`.
 
 ## Cause
 
@@ -42,11 +43,13 @@ op-id stays the oldest unresolved one, so after the 16-slot window the mount's l
 fail with EBUSY (`create ... efs_rc=-13`, then `mkdir`: EBUSY; `opid-admission: BUSY oldest=14 next=30`), until the
 mount is unmounted.
 
-**A second defect, found by reading and then reproduced: two `O_EXCL` creators of one name both succeed.** In a SPLITTING directory whose name lane is on
-the other Raft group, an identified create of an **existing** name went on to the transaction, whose birth PREPARE took
+**A second POSIX defect, apart from the `EIO`; found by reading, then reproduced: two `O_EXCL` creators of one name
+both succeed.** Two processes on two mounts call `open(O_CREAT|O_EXCL)` on one name; POSIX gives success to one and
+`EEXIST` to the other; devel returned success to both. In a SPLITTING directory whose name lane is on the other Raft
+group, an identified create of an **existing** name went on to the transaction, whose birth PREPARE took
 the dentry's version at that moment and replaced the live entry (devel 22253 and 22330): a second `O_EXCL` creator
-succeeds and the first file is orphaned. Seen in case `same`, and under load on devel: 9 names won twice, in 4 of 5
-contended runs.
+succeeds. Seen in case `same` (the name then holds the second creator's bytes), and under load on devel: 9 names won
+twice, in 4 of 5 contended runs. That the first file's inode is left orphaned is by reading only (not checked).
 
 ## Fix
 
@@ -70,7 +73,10 @@ contended runs.
 
 **Why it cannot create twice.** A resend with the same identity goes through the receipt probe first, and apply refuses
 a second execution. A new identity is used only after the old one holds a durable STALE receipt, which no later submit of
-the old identity can pass (the exception under "Limits").
+the old identity can pass (the exception under "Limits"). A receipt probe also answers STALE for a sequence at or below
+the session's acknowledged floor (K150); the client's `ack` is its oldest in-flight sequence minus one and a create
+keeps its slot until it is complete (`opid_take_locked`, `opid_refresh_ack`, `opid_end` in `inode_rpc.c`), so the floor
+never covers an incomplete create. By reading.
 **Why it ends.** Same-identity resends are inside the existing 30 s inherited deadline (unchanged); the new identity is
 used at most once, because a directory's layout moves a name once (LOCAL to SPLITTING; HASHED keeps the shard).
 
@@ -120,8 +126,10 @@ fault daemon `tests/faults/efsd`. One run at a time. sha256 prefixes, `tests/fau
 stale, and `test_k150_reader_guard` did not list the new receipt-key site in `create.c` (listed, guard rerun: PASS).
 It ran in a private network namespace with `-i`; the four FUSE tests that a mount refusal stopped there
 (`test_k38_swept_hint_live`, `test_k90_unmount_enospc`, `test_k102_removed_inode_flush`, `test_b6_room_claimant`)
-pass outside it. NOTRUN inside `make test`: cluster stop and remount scripts (repository absent), RDMA Memcheck
-(no valgrind headers).
+pass outside it. NOTRUN or skipped inside `make test`: `test_direct_io_required` (its FUSE mount is refused in the
+namespace; not rerun outside), every RDMA run (no usable device), the cluster stop and remount scripts (repository
+absent), RDMA Memcheck (no valgrind headers), and one skipped case in `test_soak_symlink_probe`. `make test` ran at
+`f3658be4c`; at the head only the guard that had failed was rerun.
 
 **K175 stress shape** ([`stress.py`](../../../scripts/evidence/k175/stress.py), 8 writers, 8 statters, 60 s a run,
 spread above 64 entries). It seeds 100 files first, so the directory has spread before the load starts.
@@ -197,6 +205,8 @@ Cleanup: every run stops its own daemons and mounts; remove `R`.
 
 ## Limits
 
+- The split load makes directories spread at 64 entries (`EFS_FAULT_DIR_SPREAD_MIN`, fault builds); a product build
+  spreads at 65,536. The failure rate on a product build was not measured.
 - The K175 stress shape never produced the answer on intel1, so the nuc failure rate was not remeasured. Create
   latency was not recorded in the split load.
 - A create that ends in EBUSY at the 30 s deadline stays pending and the drain resends it, so the name can appear after
