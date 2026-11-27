@@ -541,6 +541,7 @@
     "scripts/evidence/p3d/mac-cond.h": 2,
     "scripts/evidence/p3d/probe.c": 11,
     "scripts/evidence/p3d/run.py": 2,
+    "scripts/evidence/p3j/k14-20261127/run.sh": 2,
     "scripts/evidence/p3j/linux-20261127/remote-build.sh": 2,
     "scripts/evidence/p3j/linux-20261127/remote-k13.sh": 2,
     "scripts/evidence/p3j/linux-20261127/remote-live.sh": 2,
@@ -2445,7 +2446,7 @@
     "scripts/evidence/append-tail/check_namespace_guard.py": "eaa33cbc6004f89b45cc37864a4fe191ee8e0b6dccc872f0572742aaa2bf2cad",
     "scripts/evidence/append-tail/cleanup/sitecustomize.py": "71e49a74713f5c5c1ecc3973ba294148d7eb97d458f61259c67178d1aa589606",
     "scripts/evidence/append-tail/copy_fault.c": "a22d7acf24ac6a40893868645e0c5e1f561b88067b6cea771d74e5a923d66bec",
-    "scripts/evidence/append-tail/linux_controller.py": "053bec53567467913bcaf275c3ccf085548440123c36f8209559dfcdeaafd9ad",
+    "scripts/evidence/append-tail/linux_controller.py": "5daed3266af88cbf95b2ca0dad4d8d65957ec37324438ead28e0c756e0ad5021",
     "scripts/evidence/append-tail/locked_scan.py": "f9e23e27d60f098d5f2c6fd6c5dac38ddd6e154e06bc1db61212fd6a3cd00ccf",
     "scripts/evidence/append-tail/mounted_prefix.py": "e961584edadfcd9dd74547e4c2605101b6c7b6882aebe366d77e41a81ceacdd0",
     "scripts/evidence/append-tail/namespace_guard.c": "617e23fdb6e2ed3327dd957184c34e46a859814c3da75b76f57626058b44d377",
@@ -2851,6 +2852,7 @@
     "scripts/evidence/p3d/mac-cond.h": "30431dc2f0be28a7de77416305c72e43a1c9c6b9e96a1ab2d4b8b83973b450c1",
     "scripts/evidence/p3d/probe.c": "14827dff0a37514b4c3554523fefacd446b0ec0e0fef2a35be7951aae5f12230",
     "scripts/evidence/p3d/run.py": "d630f56d67dbb34965b1cff830232e2377f32bfb6ab531ba3f33acefb54a6468",
+    "scripts/evidence/p3j/k14-20261127/run.sh": "36de0f7e0996e305f8003cf4db0658115d8ecdb73f5c5211c04b15ff06f24bd4",
     "scripts/evidence/p3j/linux-20261127/remote-build.sh": "845e99549fe64e2e374f572bfd4c13e353252443c9c99cc498d79b9bfe201412",
     "scripts/evidence/p3j/linux-20261127/remote-k13.sh": "365ff8441062efc31c49c3d04e99f7d45f37304c6e20a04178dd438b776a0816",
     "scripts/evidence/p3j/linux-20261127/remote-live.sh": "ca956ca7564113d21b6a238219aacbd520c276ccbcb497234b092523ae121cdb",
@@ -4592,5 +4594,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "300dca8c5e304e83685069b14b6b8fe2bf9b2093"
+  "source_commit": "5a21dcca93d860764cd511309c43de0d96aaefda"
 }
