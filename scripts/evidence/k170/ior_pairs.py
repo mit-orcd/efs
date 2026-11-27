@@ -18,7 +18,8 @@ Shared host (added before pairs 13..48; the first 24 rows predate it and count):
 and make processes outside this run are sampled at an attempt's start, every 5 s during it and at its end. An attempt
 that saw a foreign efsd, cc1 or make is `shared` (efs-fuse is only recorded: the orcd-mini client is always mounted):
 recorded, counted in neither arm, and replaced after the plan by one with the next index, at most 12 replacements.
-An ENOMEM in a shared attempt does not decide the verdict; the summary names it. An attempt starts only on a quiet
+An ENOMEM in a shared attempt is not counted and the summary names it; if it was D's and no counted D attempt has one,
+the finished run is UNDECIDED, never VERIFY. An attempt starts only on a quiet
 host (load under 2, no foreign efsd, cc1 or make); after 10 minutes without that the run stops.
 
 Counting rules:
@@ -111,6 +112,8 @@ def verdict(rows):
         return 'OPEN'
     if not all(count(rows, np, arm) == n for np, n in BLOCKS for arm in 'CD'):
         return 'INCOMPLETE'
+    if any(r['arm'] == 'D' and r['enomem'] for r in rows):  # shared: neither counted nor a pass
+        return 'UNDECIDED: D ENOMEM in a shared attempt'
     return 'VERIFY' if count(rows, BLOCKS[0][0], 'C', 'enomem') >= GATE_MIN else 'NOT A REPRODUCER'
 
 
@@ -404,15 +407,19 @@ if tag not in plan['void']: (run / 'ior-easy_write.log').write_text(NOMEM if bad
                 a = case(tags)
                 run(a)
                 assert len(calls(a)) == 96 and verdict(load_rows(a.out)) == 'OPEN'
-            # Shared attempts leave both counts and are replaced; an ENOMEM in one is named but decides nothing.
+            # Shared attempts leave both counts and are replaced; a D ENOMEM in one is neither OPEN nor a pass.
             a = case(three + ('np32-13-D',))
             busy[0] = lambda tag: tag in ('np32-13-D', 'np32-14-C')
             run(a)
             rows, text = load_rows(a.out), summarize(a.out)
             assert len(calls(a)) == 98 and calls(a)[-2:] == ['np32-49-C', 'np32-50-D'], calls(a)[-3:]
-            assert count(rows, 32, 'C') == count(rows, 32, 'D') == 48 and verdict(rows) == 'VERIFY'
+            assert count(rows, 32, 'C') == count(rows, 32, 'D') == 48 and verdict(rows).startswith('UNDECIDED')
             assert 'neither arm): 2 np32-13-D np32-14-C' in text and 'to be decided: np32-13-D' in text, text
             assert 'repeats run: 2 of at most 12\n' in text
+            a = case(three)
+            busy[0] = lambda tag: tag == 'np32-14-C'
+            run(a)
+            assert len(calls(a)) == 97 and verdict(load_rows(a.out)) == 'VERIFY'
             a = case(three)
             busy[0] = lambda tag: tag.endswith('-D') and int(tag.split('-')[1]) >= 40
             run(a)
