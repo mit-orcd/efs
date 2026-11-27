@@ -732,6 +732,89 @@ before this session removed `~/efs-s8`; this session did not remove them. After
 the run: the mapping sampler stopped by PID, `~/efs-s8` removed, no EFS process,
 screen or mount left.
 
+## K183 step 1: one-hour heap profile
+
+Three servers on amd, member 1 under valgrind massif for 65 minutes
+(`run.py massif`, sites summed by
+[`massif_sites.py`](../../../scripts/evidence/k183/massif_sites.py)): its live
+heap did not grow, and no allocation site without a limit was found. Details are
+written with the long run's result.
+
+## K183 long run: decision rule, fixed before the start
+
+Written and committed before the run was launched. K183 stays a blocker until
+this run is judged. The question: is `efsd` memory bounded?
+
+**Run.** Source `42923e467` (devel), built on amd. Five servers, two mounts, TCP,
+one host, ports 18600–18606, 12.5 h of load, **no server is stopped**
+(`--schedule-scale 1000` empties the soak's schedule). Load: the soak's two
+writers (create, overwrite, truncate, shared append, stat and list, full
+read-back every 15 minutes) plus one lane the soak does not have: create 4 KiB,
+`fsync`, `rename`, read back, `unlink`. Driver
+[`run.py`](../../../scripts/evidence/k183/run.py). Once a minute: every process's
+resident memory and anonymous memory, heap in use read inside the process by a
+preloaded helper ([`heapstat.c`](../../../scripts/evidence/k183/heapstat.c),
+not product code), each member's `raft.log` size and inode, and `raft-status`.
+
+```bash
+python3 k183/run.py long TREE HELPERS WORK OUT 42923e467ed25c8eb2013381cd20a3aa6501381e 12.5
+```
+
+```bash
+python3 scripts/evidence/k183/judge.py OUT
+```
+
+[`judge.py`](../../../scripts/evidence/k183/judge.py) is the rule; its constants
+do not change after the launch. The soak's own verdict still applies the old RSS
+rule and does not enter.
+
+**What is judged.** For each of the five servers, two series: resident memory
+and heap in use. Every once-a-minute sample enters, as 10 minute medians. The
+window is from load hour 2 (warm-up) to the end of the load. Two straight-line
+fits with 95 % intervals: the whole window, and its second half.
+
+- **flat:** the second half's upper bound is under 0.5 MiB/h; or the whole
+  window's upper bound is under 0.5 and the second half's under 1.0.
+- **growing:** not flat, and either the second half's lower bound is over
+  0.5 MiB/h, or the whole window's lower bound is over 0.5 and the second half's
+  is over 0.
+- **undecided:** anything else.
+
+**Sawtooth.** Only one rotation per member fits in 12.5 h, so two cycles cannot
+be compared; the rule uses the drop at the rotation. If a series' median in the
+30 minutes after its member's rotation (5 minutes left out on each side) is
+5 MiB or more below the 30 minutes before, it follows `raft.log` and the slopes
+are not used. Instead: what stays after the fall, minus the median of the first
+hour of the window, per hour between them. 0.5 MiB/h or less is flat, over 1.0
+is growing, between is undecided. Without such a drop (what the one-hour heap
+profile suggests), the whole series is judged. If one server's series follows
+`raft.log`, a growing series of that kind on a server that never rotated is
+undecided, not growing.
+
+**Verdicts, in this order.**
+
+1. **Incomplete** (blocking stays, run again) if any of: under 12 h of load; a
+   server restarted or disappeared; after warm-up, a Raft group's leader or term
+   changed, or any `low_capacity` or `capacity_stepdowns` is nonzero; no member
+   rotated `raft.log` at least 35 minutes before the end; a server series misses
+   more than 10 % of its samples.
+2. **Leak** (K183 stays blocking) if any server series is growing.
+3. **Bounded** (K183 goes to VERIFY) if all ten server series are flat.
+4. Otherwise **incomplete**.
+
+"Bounded" means: after warm-up and across a `raft.log` rotation, no server
+series grew by 0.5 MiB/h (12 MiB a day) or more under this load. A slower leak is
+not excluded. Rotation times are reported per member; a member that did not
+rotate has only the whole-series judgement. The mounts get the same table and a
+line of their own and decide nothing.
+
+**Power, checked before the start.** On simulated 12.5 h series with 10 minute
+noise of 0.7 and 1.1 MiB the rule calls a flat series flat, 1 MiB/h growing,
+growth that starts at hour 7 growing, and both sawtooth cases correctly, each in
+at least 95 % of 200 trials (`judge.py --self-test`). Longer-lived servers of the
+second 4 hour run had 0.4–2.8 MiB of such noise, so a noisy series can come out
+undecided.
+
 ## Proposed row text (for the coordinator; no row file was edited)
 
 > **The 4 hour endurance soak fails its memory plateau rule (18 of 97
