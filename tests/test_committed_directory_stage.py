@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Committed directory mirrors owe no new REPORT; existing dirty work survives."""
+"""Committed directory and rename mirrors owe no new REPORT; existing dirty work survives."""
 from pathlib import Path
 import os
 import subprocess
@@ -23,7 +23,7 @@ struct efs_client g_client;
 static __thread uint64_t call_deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return call_deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t value){call_deadline=value;}
-static int pins,locks,marks,admitted,unreserved,pressure,opened,stage_missing;
+static int mark_calls,pins,locks,marks,admitted,unreserved,pressure,opened,stage_missing;
 int efs_client_stage_is_open(efs_ino_t ino){assert(ino==2);return opened;}
 int efs_client_stat_local(efs_ino_t ino,struct efs_inode *out){assert(ino==2);memset(out,0,sizeof(*out));return stage_missing?EFS_ERR_NOT_FOUND:EFS_OK;}
 static uint64_t now(void){return 42;}
@@ -32,7 +32,11 @@ void efs_client_stage_unpin(efs_ino_t ino){(void)ino;pins--;}
 void efs_client_stage_touch(efs_ino_t ino){(void)ino;}
 void efs_client_lock_dir(efs_ino_t ino){(void)ino;locks++;}
 void efs_client_unlock_dir(efs_ino_t ino){(void)ino;locks--;}
-void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1||ino==2);marks|=1<<(ino-1);}
+void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1||ino==2);mark_calls++;marks|=1<<(ino-1);}
+/* The ways a mark leaves write.c's dirty set: a REPORT takes the record, teardown frees all. */
+int efs_client_report_dirty_ino(efs_ino_t ino,int sync){(void)sync;marks&=~(1<<(ino-1));return EFS_OK;}
+int efs_client_report_dirty(int sync){(void)sync;marks=0;return EFS_OK;}
+void efs_client_dirty_sets_free(void){marks=0;}
 struct efs_export *efs_export_table_for_ino(struct efs_export *ex,efs_ino_t ino){(void)ino;return ex;}
 efs_ino_t efs_export_create_with_ino(struct efs_export *ex,efs_ino_t ino,
  efs_ino_t parent,uint32_t mode,uid_t uid,gid_t gid,const char *name){
@@ -120,11 +124,17 @@ int main(void){
  rename_status=EFS_ERR_INVAL;marks=4;
  assert(efs_client_rename_at(2,1,"dir",3,"moved")==EFS_ERR_INVAL);
  assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==5&&inherited_deadline==37);
- /* Regular-file staging protection remains unchanged. */
- rename_status=0;rename_mode=S_IFREG|0644;marks=4;
+ /* A committed regular-file RENAME adds no mark either: a mark with no data
+  * answers the old size and mtime over another mount's change. The row is held
+  * by the pins until after the stripes drop (the stat_refresh stub checks). */
+ rename_status=0;rename_mode=S_IFREG|0644;marks=4;int old_mark_calls=mark_calls;
  assert(!efs_client_rename_at(2,1,"file",3,"moved"));
- assert(marks==6&&!pins&&!locks&&forgot==2&&refreshed==7);
- puts("committed directory stage: MKDIR/RENAME add no REPORT; existing marks, failure cleanup and regular data admission retained PASS");
+ assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==7);
+ /* A file renamed while it owes data keeps that ownership. */
+ marks=6;
+ assert(!efs_client_rename_at(2,1,"file",3,"again"));
+ assert(marks==6&&!pins&&!locks&&forgot==2&&refreshed==9&&mark_calls==old_mark_calls);
+ puts("committed directory stage: MKDIR/RENAME add no REPORT; existing marks, failure cleanup and regular create admission retained PASS");
 }
 '''
 d=Path(tempfile.mkdtemp(prefix='efs-directory-stage-'))

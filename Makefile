@@ -1588,6 +1588,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k149_rename_stale_victim.py
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k128_utimens_writer.py
+	python3 tests/test_renamed_truncate_live.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
