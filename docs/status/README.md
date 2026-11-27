@@ -11,6 +11,7 @@ living documents stay here, including the dated
 
 | Need | Read |
 | --- | --- |
+| Rare defects parked as known errors of alpha 1.0 | [Known errors](known-errors.md) |
 | Ordered work and unresolved source findings | [Work queue](work-queue.md), preserving existing order and recorded verdicts |
 | Execution handoff and scope caveats | [Handoff](in-flight.md) |
 | Accepted architecture and pending decisions | [Decision register](decisions.md), [specification/public-path review](spec-implementation.md) |
