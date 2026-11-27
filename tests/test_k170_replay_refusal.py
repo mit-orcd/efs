@@ -133,7 +133,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k170-replay-') as d:
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-function', '-Wno-unused-variable',
-                   '-Wno-misleading-indentation', '-pthread'] + cflags() +
+                   '-Wno-misleading-indentation', '-pthread'] +
+                   # gcc 11 at -O1: pthread_cleanup_push in efs_buf_pressure_wait is a setjmp, and `rc` trips -Wclobbered
+                   ([] if 'clang' in subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['--version'],
+                                                    capture_output=True, text=True).stdout else ['-Wno-clobbered']) +
+                   cflags() +
                    ['-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(p), '-o', str(p.with_suffix(''))], check=True)
     for mode in modes:
