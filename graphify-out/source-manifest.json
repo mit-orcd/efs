@@ -434,6 +434,7 @@
     "scripts/evidence/k185/gate_ports.py": 2,
     "scripts/evidence/k185/k17_past_end.py": 3,
     "scripts/evidence/k185/match.py": 1,
+    "scripts/evidence/k185/read_cost.py": 2,
     "scripts/evidence/k185/read_truncate.py": 22,
     "scripts/evidence/k185/trace.py": 2,
     "scripts/evidence/k186/patch.py": 2,
@@ -2718,6 +2719,7 @@
     "scripts/evidence/k185/gate_ports.py": "fb607bbc57492e2d023167340c7055693a4bdcfb5b9d9eacd4b9280cd5e2dcb0",
     "scripts/evidence/k185/k17_past_end.py": "d04eb0ef1c1198f2154afffa78cba647e7577e271126b135f4b83c51f0dbc541",
     "scripts/evidence/k185/match.py": "74b6aee5c277dacac44ec6ca5f73bff19f87654656f8d4a21d4f3d4c331abe44",
+    "scripts/evidence/k185/read_cost.py": "be55dd33eaa1ca8a69e08153c9fbd3855c53386142057bd4ff4c34f6360d7ab6",
     "scripts/evidence/k185/read_truncate.py": "80bd8c5103abcc2f8e7f3ade44a23927d37b0426885e1b56f9e6eb9fc25f523b",
     "scripts/evidence/k185/trace.py": "3cf799bbadd43ec21a037313723fab5135a12eb38dd2883f99ceb01c836929f6",
     "scripts/evidence/k186/patch.py": "613d9b904e76b0221a3815537fa49ed8ea41b088a6c4711ca4b937f8f2baf49b",
@@ -4535,10 +4537,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3442
+    "calls": 3443
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e8e18dc6a23e59eebaa0b2f0f84c878770297aef"
+  "source_commit": "14c89ab32ebc351544f8edccae9662835d24feee"
 }
