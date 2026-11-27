@@ -44,8 +44,9 @@ dropped nothing, which fails that case by design, hence one directory per file.
 
 ## Why the mark existed
 
-- `af6f380cf` (Aug 25) added it after rename: the close's size REPORT was batched and async, so the server's rename
-  reply could carry a stale size of 0, and the mark made the local size and mtime go out and stay authoritative.
+- `af6f380cf` (Aug 25) added it after create and both renames (not link) and gives no reason. Likely reason (reading
+  of history): the close's size REPORT was batched and async, so a rename reply could carry a stale size of 0 (the
+  comment `7fa99e806` put on why rename did not upsert the reply), and the mark kept the local size and mtime in charge.
 - A row that owes data now has its own mark, and today's REPORT inode record sends no name, so `718be2fb0`'s later
   reason (the evictor drops the row, the report skips it) cannot lose a name. `1f4ab2a7e` (Nov 10) took directories out.
 - Live after the change: unflushed data across a rename arrived whole, and 800 files written and renamed on a mount
@@ -58,7 +59,10 @@ No, by reading `src/server/raft_host.c` at `19bdc27db`. A REPORT with no chunk r
 (`host_report_once`, `if (count == 0)`), and otherwise an inode record is read only to give its size to the chunk
 records of the same inode (`sz = irecs[j].size`); its mtime is not read there. So the data-less mark draining by itself
 could not push the old size over another mount's truncate. It took a later write on the renaming mount: that file's
-chunk record then carried the stale local size, which is the failure shown above. Not run against an older server.
+chunk record then carried the stale local size, which is the failure shown above. So, from this defect, an existing
+store holds an undone truncate only where the renaming mount wrote to the file afterwards (by reading; the `long-src`
+run below, where B's values survived A's unmount with no write, agrees but does not prove it). Not run against an older
+server.
 
 ## Other callers of `efs_client_mark_ino_dirty`
 
@@ -93,7 +97,8 @@ by reading). Neither version of the test runs the evictor.
 budget 10 s: three loopback daemons, mounts A and B; A renames a file (one B wrote, one it wrote itself), B truncates to
 5000, A stats and writes 1 byte; a third case renames with unflushed data; a fresh mount reads all three. nuc: on the old
 source 2 of 2 runs FAIL (A stats 8192; the fresh mount reads 8192, 3192 zeros; 5.4 and 5.0 s), after the change 3 of 3
-PASS (6.0, 6.7, 6.1 s). Builds: old `ee9e94bf25da5fdc…` `ops.c`, `efs-fuse` `8413f9f2a841606c…`, fault `efsd`
+PASS (6.0, 6.7, 6.1 s). Trees: old is `36ea486db` plus the test; new is `3909bdbd1` plus the `Makefile`, budget row and
+two test files later committed in `0bf8b6941`. Builds: old `ee9e94bf25da5fdc…` `ops.c`, `efs-fuse` `8413f9f2a841606c…`, fault `efsd`
 `9b1cccef39ae4fa4…`; new `0f1a4db9dfbc61c8…`, `72ba4d36762ef823…`, `0f5a9e5325a8bf99…`; test `02eb869a793bf55e…`. The
 changed `test_committed_directory_stage` and `test_make_test_recipe` (177 budget rows, 1657 s of 1750 s) PASS on the Mac
 and nuc.
@@ -253,7 +258,15 @@ bash ~/efs-r3/run.sh bytes-after ~/efs-r3/after ~/efs-r3/byte_check.py KEEP=$HOM
 for t in src:before after:after; do c=; for s in selflink selfchown selfotrunc otrunc_held ftrunc_held; do for o in trunc_down rewrite_short utime_back; do c=$c,$s:$o; done; done; n=others-${t#*:}; bash ~/efs-r3/run.sh $n ~/efs-r3/${t%:*} ~/efs-r3/stale_attrs.py KEEP=$HOME/efs-artifacts/r3-20261127/$n-logs CASES=${c#,}; done
 ```
 
-The gate test, on each tree (old `ops.c`: copy the test into the tree first):
+The gate test is in neither archive above. Copy it into both trees, then run it on each (it needs the build above):
+
+```bash
+for t in src after; do scp tests/test_renamed_truncate_live.py nuc:efs-r3/$t/tests/; done
+```
+
+```bash
+bash ~/efs-r3/run.sh live-before-1 ~/efs-r3/src tests/test_renamed_truncate_live.py
+```
 
 ```bash
 bash ~/efs-r3/run.sh live-after-1 ~/efs-r3/after tests/test_renamed_truncate_live.py
