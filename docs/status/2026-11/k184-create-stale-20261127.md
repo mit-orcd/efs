@@ -1,9 +1,10 @@
 # K184: a create answered STALE reaches the application as EIO (Nov 27 2026)
 
-Verdict: **PASS on intel1 for what is listed as fixed below; one path is narrowed, not closed, and `mkdir` is open. Unmerged, full gate
-NOTRUN.** One review of `be550daaf` asked for fixes; they are made here and not yet reviewed. On devel, creating files in a directory while it spreads can make `open(O_CREAT)` return `EIO` (the file may
-then appear anyway) and can let two `O_EXCL` creators of one name both succeed. The runs use fault builds that spread at
-64 entries.
+Verdict: **PASS on intel1 for what is listed as fixed below; one path is narrowed, not closed; two `mkdir` of one name can
+both succeed, on devel and on the branch (open, shown by held runs). Unmerged, full gate NOTRUN.** One review of
+`be550daaf` asked for fixes; the coordinator read the resulting diff (`ebc651366`) once and accepted it. On devel,
+creating files in a directory while it spreads can make `open(O_CREAT)` return `EIO` (the file may then appear anyway)
+and can let two `O_EXCL` creators of one name both succeed. The create runs use fault builds that spread at 64 entries.
 
 | | after the branch |
 |---|---|
@@ -12,23 +13,24 @@ then appear anyway) and can let two `O_EXCL` creators of one name both succeed. 
 | two `O_EXCL` successes: the transaction replaced a live entry | **fixed** (case `same`; split load) |
 | two `O_EXCL` successes: a log create proposed before the split applied after it started | **fixed** for file creates (case `split`, added after review) |
 | two `O_EXCL` successes or two entries: a late transaction PREPARE after the identity was sealed | **narrowed, open**: needs a folder expiry policy (see "Limits") |
-| two `mkdir` of one name succeed in a spreading directory: a log `mkdir` proposed before the split applies after it | **open, with default settings**: the same old-key write as file creates had; by reading, not run, not changed |
+| two `mkdir` of one name both succeed: in the mount root, or in a spreading directory | **open, on devel and on the branch**: shown by held runs, not seen without a hold, code not changed (see "Two `mkdir` of one name") |
 
 Row [K184](../k/K184.md): blocks alpha yes (parked for some hours under D67, then returned to blocking by devel
 `c7c9c25e2`). Branch `claude/k184-create-stale-6585b1`, cut from `1568fe404`: test and hook points `71be5ced4`, fix
 `808af34d3`, a generated count and test tables `f3658be4c` (which also adds the run scripts) and `b21158f92`, review
-fixes `ebc651366`, merge of devel `c7c9c25e2` `8f7767d27`.
+fixes `ebc651366`, merges of devel `c7c9c25e2` `8f7767d27` and `0fc2c0748` `f9e95f778`.
 
 ## What an application sees on devel
 
-Healthy cluster, several processes creating in one directory while it spreads (it has passed the spread threshold and
-its entries are still moving).
+Healthy cluster. Rows 1 to 3: several processes creating in one directory while it spreads (it has passed the spread
+threshold and its entries are still moving).
 
 | system call and condition | devel returns | POSIX expects | stored data | seen |
 |---|---|---|---|---|
 | `open(O_CREAT)` while other creates run | `EIO` | success, or `EEXIST` | the name can be created after the call failed | nuc: 1 of 2,080 creates; intel1 same shape: 0 of 63,815; split load: 5 of 3,158 (distinct names), 7 of 741 calls (shared names) |
 | two clients `open(O_CREAT\|O_EXCL)` one name | success to both | one gets `EEXIST` | the name refers to one file only; what the other creator wrote is not reachable by it | split load: 9 names, in 4 of 5 shared-name runs; the held `same` case |
 | later creates and `mkdir` on a mount, after an `EIO` caused by the split moving the name, once they have used up its 16-slot operation window (5 more file creates in the test) | `EBUSY` after 30 s, until unmount | success | none stored | the held `moved` case only |
+| two clients `mkdir` one name in the mount root (or in a spreading directory), one of them delayed inside the server | success to both | one gets `EEXIST` | the name refers to the second directory; a file made in the first is not reachable by the name; the parent's `st_nlink` is one too high | held runs only; 0 of 600 name pairs without a hold |
 
 The split load and the held cases use a fault build that spreads at 64 entries; the product threshold is 65,536, and no
 rate was measured there.
@@ -133,6 +135,47 @@ server to hold the submit until the conflicting transaction intent resolves and 
 signals resolution to read waiters); that is a server change in `host_hashed_create_txn` and its PREPARE path, plus the
 client dropping the sleep for STALE and BUSY answers that came from a held submit.
 
+## Two `mkdir` of one name (open)
+
+POSIX: of two concurrent `mkdir` of one name, one succeeds and the other returns `EEXIST`. Both succeed here when the
+first is delayed, inside the server, after it found the name absent and the second completes during that delay. The name
+then refers to the second directory. What the first caller created in its directory is not reachable by that name, and the
+parent counts two subdirectories where it has one (`st_nlink` 4, expected 3), identically on all three replicas. Whether
+the first directory's inode and contents are ever reclaimed was not checked. devel behaves the same; the branch neither
+causes nor fixes it.
+
+**Where.** `server_raft_host_mkdir` ([raft_host.c](../../../src/server/raft_host.c)) commits a `mkdir` as one log entry
+when parent, child and entry shards are in one Raft group, otherwise as a transaction. The transaction path looks the
+name up, reserves an inode (a Raft round), then reads the entry's version and PREPAREs against that version without
+requiring the entry to be absent: a `mkdir` that completed in between is replaced. It runs, with default settings, in the
+**mount root** for names whose new directory is placed in the other group (`efs_kv_mkdir_shard` keeps the children of any
+nested directory in the parent's group), and in a directory that is spreading or has spread for names whose entry shard is
+in the other group (already spread: by reading, not run). A nested directory that has not spread uses the log entry only.
+
+**Runs** ([`mkdir_race.py`](../../../scripts/evidence/k184/mkdir_race.py); the two hold points are patched into scratch
+copies, the branch's server code has none). The state afterwards is read on a third mount made after both calls returned.
+Trees: devel `0fc2c0748`; merged head (`446123bd4`, server code of `f9e95f778`); "check" = merged head plus part 6's
+layout check in `mkdir_batch`. `tests/faults/efsd` / `efs-fuse` sha256 prefixes: devel `b2f66352c021d52b` /
+`80276ffbb509d901`, merged `00deba3c9e21f725` / `dd031cb8a5ba976d`, check `0dfb87a42daf152a` / same client.
+
+| case | what happens | devel | merged head | check |
+|---|---|---|---|---|
+| `plain`: mount root, new directory in the other group | `a` held before its transaction, `b` makes the name and a file in it, `a` released | both succeed | both succeed | both succeed |
+| `spread`: nested directory, 4 entries, spread threshold 4 | `a` held before its log entry, the directory starts to spread, `b` held before its transaction, `a` then `b` released | both succeed | both succeed | both succeed; `a`'s log entry was refused as stale |
+| `load`, `load-root`: no hold, product threshold, 600 names offered by both mounts at once, nested and root | | 0 names won twice | 0 names won twice | not run |
+
+In every `plain` and `spread` run the file made in the first winner's directory then returned `ENOENT` by name, the name
+was listed once and the parent's `st_nlink` was 4 with one subdirectory. In the four loads every name had one success and
+one `EEXIST`, `st_nlink` was 602 for 600 subdirectories and no other error occurred. The hold stands in for a delay between
+the lookup and the inode reservation long enough for the other `mkdir` to finish; how often that happens on a loaded
+cluster is not known.
+
+**Why the layout check is not the fix.** In `spread` with the check, the stale log entry was refused, the call was resent,
+succeeded through the transaction path, and the held transaction replaced it. `plain` has no log entry at all. By reading,
+none tried: the transaction path has to require an absent or tombstoned entry when it reads it and those bytes unchanged
+at PREPARE (as part 5 does for files), **and** `mkdir_batch` needs the layout check, or a log `mkdir` proposed before a
+spread still writes the old key beside the transaction's new one.
+
 ## Test
 
 [`tests/test_k184_create_stale.py`](../../../tests/test_k184_create_stale.py) (`make test-long`): 3 TCP members, 2
@@ -227,7 +270,25 @@ Raw captures (442 MB, not in Git): `/Users/mike/efs-artifacts/k184-20261127/`, m
 `12982fb956eba79a80037df5e6c0e0bbc454766cb5e18fcac426c8c2d0975ca7`. The committed runner is its last version; the
 devel stress series ran an earlier one whose count of failed-create log lines was wrong (that count is not used here).
 
+**Merged head** (series `merged` of `intel1.sh`, tree `446123bd4`; `tests/faults/efsd` / `efs-fuse`
+`a508d94caf0fcdfe` / `dd031cb8a5ba976d`): `test_meta_apply` OK; the four held cases pass in 3 of 3 runs. The `mkdir` runs
+above are from the same series (`spread`, `load`) and from series `mkroot` with the script of `fdb0ad1dc` (`plain`,
+`load-root`). The first `plain` and `load` runs used a nested directory, where `plain` finds no name to hold and says so;
+`plain` was moved to the mount root. Captures (3 MB): subdirectory `mkdir/` of the directory above, `SHA256SUMS` sha256
+`6acfe8e5e2e93aa268b0a4c5baa32e9aa76a3ea0fe5c192ee434e08b13a0b5b6`. intel1 was cleaned afterwards.
+
 ## Reproduce
+
+The merged-head check and the `mkdir` runs (`R/src/fix`: the branch head; `R/src/devel`: `git archive 0fc2c0748`; the
+second command reuses the trees the first built):
+
+```bash
+bash $R/src/fix/scripts/evidence/k184/intel1.sh $R merged
+```
+
+```bash
+bash $R/src/fix/scripts/evidence/k184/intel1.sh $R mkroot
+```
 
 The check after review (one command, every step at most 280 s; needs `src/hooks` and `src/fix`):
 
@@ -298,8 +359,7 @@ Cleanup: every run stops its own daemons and mounts; remove `R`.
   Closing it is a few lines in `efs_txn_prepare_opid` (refuse a sequence that holds a negative receipt) plus a unit
   case, but it changes PREPARE for every namespace operation and the K150 treatment of `txn.c`, so it needs its own
   review. By reading; not reproduced, not fixed.
-- `mkdir_batch` applies a log `mkdir` with the command's layout as file creates did before part 6. By reading; not
-  changed, not tested.
+- Two `mkdir` of one name (section above) is open: no fix was tried beyond the layout check in a scratch copy.
 - The log-command create still does not check a pending transaction intent on the dentry itself (the shard's allocator
   intent already answers BUSY against another create's transaction). By reading.
 - Continuous conflicts on one name's shard for 30 s would end in that EBUSY; no run provoked it.
