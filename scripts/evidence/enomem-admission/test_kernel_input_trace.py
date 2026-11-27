@@ -2,7 +2,7 @@ import unittest
 from kernel_input_trace import parse,program,assess
 from readiness import Refused
 class KernelTraceTests(unittest.TestCase):
- def sample(self):return 'READY\nEVENT\t99\t100\tEXEC\t1\t1\t/usr/bin/python3\nEVENT\t99\t100\tFILE\t1\t1\tACCESS\t253\t3\t42\t7\t100\t4\t/etc/input\nEVENT\t99\t100\tEXIT\t1\t1\nDONE\n@events: 3\n@events: 0\n'
+ def sample(self):return 'READY\nEVENT\t99\t100\t10\tEXEC\t1\t1\t/usr/bin/python3\t253\t3\t8\t1\nEVENT\t99\t100\t11\tFILE\t1\t1\tACCESS\t253\t3\t42\t7\t100\t123\t1\t253\t3\t8\t1\t4\t/etc/input\nEVENT\t99\t100\t12\tEXIT\t1\t1\nDONE\n@events: 3\n@events: 0\n'
  def test_records_bind_generation_and_namespace(self):
   r=parse(self.sample());self.assertEqual(r[1]['key'],(253,3,42,7));self.assertEqual(r[1]['mntns'],100)
  def test_loss_boundaries_and_truncation_refused(self):
@@ -11,7 +11,7 @@ class KernelTraceTests(unittest.TestCase):
  def test_observer_warnings_refuse(self):
   with self.assertRaises(Refused):parse(self.sample(),'Lost 1 events')
  def test_no_initial_exec_refused(self):
-  with self.assertRaises(Refused):parse(self.sample().replace('EVENT\t99\t100\tEXEC\t1\t1\t/usr/bin/python3\n','').replace('@events: 3','@events: 2'))
+  with self.assertRaises(Refused):parse('\n'.join(line for line in self.sample().split('\n') if '\tEXEC\t' not in line).replace('@events: 3','@events: 2'))
  def test_unresolved_generation_namespace_and_coverage_refused(self):
   events=[]
   for anchor,pid in [(99,1),(98,2)]:
@@ -57,6 +57,34 @@ class KernelTraceTests(unittest.TestCase):
   # Child records can precede parent records in cross-CPU output delivery.
   valid=[end(51),fork(50,51),end(50),fork(11,50)]+roots
   self.assertEqual(assess(valid,bindings,{},100,[])['verdict'],'DISCOVERY_ONLY')
+ def test_systemd_runtime_exception_is_startup_scoped(self):
+  import copy
+  events=[];bindings=[];executor=(253,3,8,1)
+  manifest={'/executor':dict(device=[253,3],metadata=[0,8],generation=1)}
+  for anchor,pid in [(99,11),(98,12)]:
+   bindings.append(dict(inode=anchor,MainPID=pid))
+   for ts,key in [(10,executor),(20,(253,3,9,1))]:
+    events.append(dict(kind='EXEC',anchor=anchor,cgroup=anchor,pid=pid,other=pid,path='/exe',exe_key=key,timestamp=ts))
+   events.append(dict(kind='EXIT',anchor=anchor,cgroup=anchor,pid=pid,other=pid,timestamp=30))
+  control=dict(kind='FILE',anchor=99,cgroup=99,pid=11,tid=11,op='ACCESS',key=(0,1,42,0),mntns=100,mask=4,path='/memfd:sd-executor-state (deleted)',exe_key=executor,magic=0x01021994,nlink=0,timestamp=15)
+  policy=dict(name='systemd-live-launch-control-v1',executor='/executor')
+  def result(extra):return assess(events+extra,bindings,manifest,100,[],runtime_policy=policy)
+  row=result([control]);self.assertEqual(len(row['trusted_runtime']),1);self.assertFalse(row['unresolved'])
+  # Record order is irrelevant; kernel time bounds the startup interval.
+  self.assertEqual(assess([control]+list(reversed(events)),bindings,manifest,100,[],runtime_policy=policy)['trusted_runtime'],row['trusted_runtime'])
+  for change in (dict(exe_key=(253,3,9,1)),dict(mntns=101),dict(anchor=98),dict(cgroup=101),dict(timestamp=25),dict(magic=123),dict(nlink=1),dict(path='/memfd:other (deleted)')):
+   bad=copy.deepcopy(control);bad.update(change)
+   with self.assertRaises(Refused):result([bad])
+  write=copy.deepcopy(control);write['mask']=2
+  with self.assertRaises(Refused):result([control,write])
+  child=copy.deepcopy(control);child.update(pid=50,tid=50)
+  fork=dict(kind='FORK',anchor=99,cgroup=99,pid=11,other=50,timestamp=12)
+  end=dict(kind='EXIT',anchor=99,cgroup=99,pid=50,other=50,timestamp=18)
+  with self.assertRaises(Refused):result([fork,child,end])
+  late=copy.deepcopy(control);late.update(timestamp=26,op='MMAP');late.pop('path');late.pop('mask')
+  reexec=dict(kind='EXEC',anchor=99,cgroup=99,pid=11,other=11,path='/executor',exe_key=executor,timestamp=25)
+  with self.assertRaises(Refused):result([control,reexec,late])
+  with self.assertRaises(Refused):assess(events+[control],bindings,manifest,100,[])
  def test_program_nonce_injection_refused(self):
   with self.assertRaises(Refused):program('bad')
   text=program('a'*32);self.assertIn('security_file_permission',text);self.assertIn('efs-qual-parent-'+('a'*32)+'.service',text)

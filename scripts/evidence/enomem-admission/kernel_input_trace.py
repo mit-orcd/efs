@@ -23,14 +23,14 @@ def program(nonce):
  else if (@tracked[tid]) { @events=count(); printf("ESCAPE\\t%d\\t%d\\n",pid,tid); }
 '''.replace('NONCE',nonce)
     regular='''
- $f=args.file;
+ $f=args.file; $exe=curtask->mm->exe_file;
  if ($ours && $f != 0 && ($f->f_inode->i_mode & 0xf000) == 0x8000 &&
      $f->f_inode->i_sb->s_magic != 0x9fa0 && $f->f_inode->i_sb->s_magic != 0x62656572 && $f->f_inode->i_sb->s_magic != 0x63677270) {
 '''
     emit='''
   @events=count();
-  printf("EVENT\\t%llu\\t%llu\\tFILE\\t%d\\t%d\\tOP\\t%u\\t%u\\t%llu\\t%u\\t%u\\tPATH\\n",$anchor,cgroup,pid,tid,
-      $f->f_inode->i_sb->s_dev >> 20,$f->f_inode->i_sb->s_dev & 1048575,$f->f_inode->i_ino,$f->f_inode->i_generation,curtask->nsproxy->mnt_ns->ns.inumARGS);
+  printf("EVENT\\t%llu\\t%llu\\t%llu\\tFILE\\t%d\\t%d\\tOP\\t%u\\t%u\\t%llu\\t%u\\t%u\\t%llu\\t%u\\t%u\\t%u\\t%llu\\t%u\\tPATH\\n",$anchor,cgroup,nsecs,pid,tid,
+      $f->f_inode->i_sb->s_dev >> 20,$f->f_inode->i_sb->s_dev & 1048575,$f->f_inode->i_ino,$f->f_inode->i_generation,curtask->nsproxy->mnt_ns->ns.inum,$f->f_inode->i_sb->s_magic,$f->f_inode->i_nlink,$exe->f_inode->i_sb->s_dev >> 20,$exe->f_inode->i_sb->s_dev & 1048575,$exe->f_inode->i_ino,$exe->f_inode->i_generationARGS);
 '''
     parts=['config = { max_strlen = 512; perf_rb_pages = 256; }\nBEGIN { printf("READY\\n"); }\n']
     for hook,op in [('security_file_open','OPEN'),('security_mmap_file','MMAP'),('security_file_permission','ACCESS')]:
@@ -40,9 +40,9 @@ def program(nonce):
         else:body=body.replace('PATH','-').replace('ARGS','')
         if hook=='security_file_open':body=' if (($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) {\n'+body+' }\n'
         parts.append('fentry:'+hook+' {\n'+scope+regular+body+' }\n}\n')
-    parts.append('rawtracepoint:sched_process_exec {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\n",$anchor,cgroup,pid,tid,str(((struct linux_binprm*)arg2)->filename)); }\n}\n')
-    parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @tracked[args.child_pid]=1; @events=count(); printf("EVENT\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,args.parent_pid,args.child_pid); }\n}\n')
-    parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,pid,tid); delete(@tracked[tid]); }\n}\n')
+    parts.append('rawtracepoint:sched_process_exec {\n'+scope+' if ($ours) { $ef=((struct linux_binprm*)arg2)->file; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\t%u\\t%u\\t%llu\\t%u\\n",$anchor,cgroup,nsecs,pid,tid,str(((struct linux_binprm*)arg2)->filename),$ef->f_inode->i_sb->s_dev >> 20,$ef->f_inode->i_sb->s_dev & 1048575,$ef->f_inode->i_ino,$ef->f_inode->i_generation); }\n}\n')
+    parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @tracked[args.child_pid]=1; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,nsecs,args.parent_pid,args.child_pid); }\n}\n')
+    parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,nsecs,pid,tid); delete(@tracked[tid]); }\n}\n')
     parts.append('tracepoint:syscalls:sys_enter_io_uring_setup {\n'+scope+' if ($ours) { @events=count(); printf("UNSUPPORTED_IO_URING\\n"); }\n}\n')
     parts.append('END { printf("DONE\\n"); print(@events); clear(@events); clear(@tracked); }\n')
     return ''.join(parts)
@@ -57,34 +57,36 @@ def parse(text,stderr=''):
     for line in lines[1:]:
         if line=='DONE':done=True;continue
         match=re.fullmatch(r'@events: (\d+)',line)
-        if match:counts.append(int(match[1]));continue
+        if match:
+            check(done,'counter before observer end');counts.append(int(match[1]));continue
         check(not done,'event after end marker')
         fields=line.split('\t')
-        check(len(fields)>3 and fields[0]=='EVENT' and fields[1].isdigit() and fields[2].isdigit(),'kernel cgroup identity')
-        anchor,cgroup=map(int,fields[1:3]);fields=fields[3:];kind=fields[0]
+        check(len(fields)>4 and fields[0]=='EVENT' and all(x.isdigit() for x in fields[1:4]),'kernel cgroup identity')
+        anchor,cgroup,timestamp=map(int,fields[1:4]);fields=fields[4:];kind=fields[0]
         if kind=='FILE':
-            check(len(fields) in (10,11),'file event fields')
-            _,pid,tid,op,major,minor,inode,generation,mntns,*rest=fields
-            check(op in ('OPEN','MMAP','ACCESS') and all(v.isdigit() for v in [pid,tid,major,minor,inode,generation,mntns]),'file event identity')
-            row=dict(kind=kind,pid=int(pid),tid=int(tid),op=op,key=(int(major),int(minor),int(inode),int(generation)),mntns=int(mntns))
+            check(len(fields) in (16,17),'file event fields')
+            _,pid,tid,op,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen,*rest=fields
+            check(op in ('OPEN','MMAP','ACCESS') and all(v.isdigit() for v in [pid,tid,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen]),'file event identity')
+            row=dict(kind=kind,pid=int(pid),tid=int(tid),op=op,key=(int(major),int(minor),int(inode),int(generation)),mntns=int(mntns),magic=int(magic),nlink=int(nlink),exe_key=tuple(map(int,(emajor,eminor,eino,egen))))
             if op=='ACCESS':
                 check(len(rest)==2 and rest[0].isdigit(),'permission event fields')
                 mask,path=rest;check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
                 row.update(mask=int(mask),path=path)
             else:check(rest==['-'],'file-object event fields')
         elif kind in ('EXEC','FORK','EXIT'):
-            check(len(fields)==(4 if kind=='EXEC' else 3) and fields[1].isdigit() and fields[2].isdigit(),'process event fields')
+            check(len(fields)==(8 if kind=='EXEC' else 3) and fields[1].isdigit() and fields[2].isdigit(),'process event fields')
             row=dict(kind=kind,pid=int(fields[1]),other=int(fields[2]))
             if kind=='EXEC':
                 check(fields[3].startswith('/') and len(fields[3].encode())<511,'exec path truncated/unresolved');row['path']=fields[3]
+                check(all(x.isdigit() for x in fields[4:]),'exec file identity');row['exe_key']=tuple(map(int,fields[4:]))
         else:raise ValueError('unknown kernel event')
-        row.update(anchor=anchor,cgroup=cgroup);events.append(row)
-    check(counts and counts[0]==len(events) and all(v==0 for v in counts[1:]),'kernel event loss/count mismatch')
+        row.update(anchor=anchor,cgroup=cgroup,timestamp=timestamp);events.append(row)
+    check(1<=len(counts)<=2 and counts[0]==len(events) and all(v==0 for v in counts[1:]),'kernel event loss/count mismatch')
     check(any(e['kind']=='EXEC' for e in events),'missing initial exec coverage')
     return events
 
 
-def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None):
+def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None,runtime_policy=None):
     """Bind observed file objects to a PRE-execution manifest, or report gaps.
 
     Discovery never yields PASS. It returns candidate paths and unresolved keys;
@@ -121,12 +123,41 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
     ended={e['other'] for e in events if e['kind']=='EXIT'}
     check(set(children)<=ended,'unretired/missing descendant exit')
     known={(*row['device'],row['metadata'][1],row['generation']):path for path,row in manifest.items()}
+    trusted=[];trusted_indexes=set()
+    if runtime_policy is not None:
+        check(runtime_policy.get('name')=='systemd-live-launch-control-v1','unknown runtime trust policy')
+        executor=runtime_policy.get('executor')
+        check(executor in manifest,'systemd executor absent from prelaunch manifest')
+        row=manifest[executor];executor_key=(*row['device'],row['metadata'][1],row['generation'])
+        windows={}
+        for anchor,pid in anchors.items():
+            starts=sorted((e for e in events if e['kind']=='EXEC' and e['pid']==pid),key=lambda e:e['timestamp'])
+            check(len(starts)>=2 and tuple(starts[0]['exe_key'])==executor_key,'initial systemd executor not proved')
+            check(starts[0]['timestamp']<starts[1]['timestamp'],'ambiguous startup interval')
+            windows[anchor]=(starts[0]['timestamp'],starts[1]['timestamp'])
+        def startup(event):
+            low,high=windows[event['anchor']]
+            return (event['pid']==anchors[event['anchor']] and event['tid']==event['pid'] and event['cgroup']==event['anchor'] and
+                    low<=event['timestamp']<high and tuple(event['exe_key'])==executor_key and
+                    event['mntns']==mount_namespace and event['magic']==0x01021994 and event['nlink']==0)
+        # Only an attributed read admits the exact object within this interval.
+        # Every OPEN/MMAP/ACCESS event must independently satisfy the same scope.
+        objects={(e['anchor'],tuple(e['key'])) for e in events if e['kind']=='FILE' and
+                 e['op']=='ACCESS' and e.get('mask')==4 and
+                 e.get('path')=='/memfd:sd-executor-state (deleted)' and startup(e)}
+        for index,event in enumerate(events):
+            if event['kind']!='FILE' or (event['anchor'],tuple(event['key'])) not in objects:continue
+            check(startup(event),'startup control object used outside trusted interval/process')
+            check(event['op'] in ('OPEN','MMAP') or (event.get('mask')==4 and
+                  event.get('path')=='/memfd:sd-executor-state (deleted)'),'startup control operation/path')
+            trusted_indexes.add(index)
+            trusted.append(dict(category='trusted-systemd-live-launch-control',event=event))
     paths={};owner_keys=set();needed=set()
     def owned(path):
         path=path.removesuffix(' (deleted)')
         return any(path==root or path.startswith(root+'/') for root in owned_roots)
-    for event in events:
-        if event['kind']!='FILE':continue
+    for index,event in enumerate(events):
+        if event['kind']!='FILE' or index in trusted_indexes:continue
         check(event['mntns']==mount_namespace,'unqualified file mount namespace')
         key=tuple(event['key'])
         if event['op'] in ('OPEN','MMAP') or event.get('mask',0)&4:needed.add(key)
@@ -146,6 +177,6 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
         check(not unresolved,'observed input absent from pre-execution manifest')
         verify(manifest)
     return dict(verdict='PASS' if accepted else 'DISCOVERY_ONLY',
-                scope='observed regular-file read/exec/mapping inputs',
+                scope='persistent observed file inputs plus explicitly trusted systemd launch control' if runtime_policy else 'observed regular-file read/exec/mapping inputs',trusted_runtime=trusted,
                 candidates=candidates,unresolved=[list(k) for k in sorted(unresolved)],
                 external_files=len(external),owner_files=len(needed-external))

@@ -21,7 +21,7 @@ if Path(__file__).resolve()!=root/'qualify_kernel_input_fixture.py':raise Runtim
 scratch=root/'scratch';scratch.mkdir(mode=0o700);os.chown(scratch,1000,1000)
 (root/'environment.json').write_text(json.dumps(dict(kernel=os.uname().release,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,observer_memory_max=1024**3,observer_cpu_percent=100)))
 sys.path.insert(0,str(root));from external_inputs import freeze,verify
-before=freeze([root/'input','/usr/bin/python3','/usr/bin/true',*[root/name for name in source_receipt['files']]]);(root/'before.json').write_text(json.dumps(before))
+before=freeze([root/'input','/usr/bin/python3','/usr/bin/true','/usr/lib/systemd/systemd-executor',*[root/name for name in source_receipt['files']]]);(root/'before.json').write_text(json.dumps(before))
 obs='efs-input-observer-'+nonce;out=root/'events.log';err=root/'observer.log';units=[]
 subprocess.run(['systemd-run','--unit='+obs,'-p','MemoryMax=1G','-p','CPUQuota=100%','-p','RuntimeMaxSec=90','-p','StandardOutput=append:'+str(out),'-p','StandardError=append:'+str(err),'bpftrace','-q','-B','line',str(root/'probe.bt')],check=True)
 env=dict(os.environ,XDG_RUNTIME_DIR='/run/user/1000',DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus')
