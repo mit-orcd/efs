@@ -991,7 +991,7 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 
 ## 16. Change 1, commit 2, part 1: the two job queues
 
-**Verdict: PASS for the unit tests on macOS; NOTRUN for Linux at this commit, the gate, gcc 11 and every cluster case.** K171/K172 stay open. Commit 2 is **not** finished.
+**Verdict: PASS for a Linux build and the unit tests on macOS and Linux, at `ee22de498` and `656794757` (a Makefile dependency line on top); NOTRUN for the gate, gcc 11 and every cluster case.** K171/K172 stay open. Commit 2 is **not** finished.
 
 **Built first: the rows of section 14 that wait only for their own place in line**, so nothing here reads another operation's record.
 
@@ -1006,9 +1006,20 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 
 **A stop race found in review of this diff, fixed:** a waiter that ran only after a whole pool stop would have enqueued into the stopped pool and waited for ever (by reading, the old 50 ms poll could do the same). It now returns `EIO`.
 
-**Tests.** `test_k171_progress.py`: `line_ends`, `line_fifo`, `line_served_renews`, `line_quitter` (54 stepped cases; 98 mutants, one Linux only, 8 of them the line's). `test_write_queue.py` gained the scoped line at B = 1 s; against the writeback.c of `4752150e9` (`EFS_WB_SOURCE`) its give-up-at-B case, its order case and its stop case fail, and its moving-line case passes there too (under 8 s). The PUT pool has no new case of its own: `test_put_pool_budget.py` covers the full shard's deadline and shutdown refusal.
+**Tests.** `test_k171_progress.py`: `line_ends`, `line_fifo`, `line_served_renews`, `line_quitter` (54 stepped cases; 98 mutants, one Linux only, 8 of them the line's). `test_write_queue.py` gained the scoped line at B = 1 s; against the writeback.c of `4752150e9` (`EFS_WB_SOURCE`) its give-up-at-B case, its order case and its stop case fail, and its moving-line case passes there too (under 8 s). The PUT pool has no new case of its own: `test_put_pool_budget.py` covers the full shard's deadline and shutdown refusal, and the worker's wake (with its `efs_cv_broadcast` removed the test hangs into its 10 s limit); the order of a shard's line is covered only by the line cases.
 
 **Mac** (Nov 27): the progress test plain, TSan with its deadlock detector (0 warnings), ASan/UBSan and 1500 loaded runs (24 parallel); 97 of 97 mutants killed; the 12 unit tests that read the changed functions; 60 runs of `test_write_queue.py` three at a time. `write.c` does not compile on macOS, with or without this change.
+
+**Linux** (Nov 27): `xorinox` as in section 15; no cluster, network or storage. `progress_linux.sh` on `ee22de498`: build, plain, TSan (0 warnings), ASan/UBSan, memcheck, 98 of 98 mutants, 400 loaded runs and 40 TSan runs, no failure; 266 s in all. On `656794757`: `make -j16 all`, which builds the test programs (its 13 compiler warnings are the same as at `cc1de7b23`, none in a changed file); `test_wb_interface` 20 of 20; the three changed queue tests; 200 runs of `test_write_queue.py` 32 at a time, no failure; `sliced_run.py` 164 of 164 commands (`test_code_graph.py` is not in the recipe it reads). Source SHA-256 (first 8 hex): `progress.c` `634787e7`, `write.c` `eaf1c9c9`, `writeback.c` `bde0719f`, `test_write_queue.py` `04736664`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/commit2-part1/` (`SHA256SUMS`, itself `aa678a0529bb3d3a829d155f27405b2fff066410b34f53da8f7aab34c009951a`); the host tree was deleted.
+
+```bash
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux, from the source root
+make -j16 all && ./tests/test_wb_interface
+python3 scripts/evidence/k171/sliced_run.py <log directory> 8 100
+EFS_WB_SOURCE=<writeback.c of 4752150e9> python3 tests/test_write_queue.py
+```
+
+Neither line wait is cancel safe: a cancelled thread would leave its stack entry in the line. No code in `src/client` calls `pthread_cancel`; whether libfuse can cancel a handler's thread is the open question of the admission row below.
 
 **Rows left in commit 2.**
 
