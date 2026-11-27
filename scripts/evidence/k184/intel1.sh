@@ -1,6 +1,7 @@
 #!/bin/bash
 # K184 runs on a private host. usage: intel1.sh ROOT SERIES   (ROOT holds src/{devel,hooks,fix}; output in ROOT/out)
-# SERIES: unit | before | after-eio | det | long | mutants | stress TREE RUNS | load TREE RUNS. Daemon ports 18700-18799 (run.py); unit tests run in
+# SERIES: unit | before | after-eio | det | long | mutants | stress TREE RUNS | load TREE RUNS | review (the short
+# check after review, every step at most 280 s). Daemon ports 18700-18799 (run.py); unit tests run in
 # a private network namespace. One run at a time; each is capped by timeout.
 set -u
 root=$1 series=$2; shift 2
@@ -62,7 +63,7 @@ long)     # daemon tests next to the changed paths; NOTRUN is reported, not pass
     set -- ;;
 mutants)
     # each mutant runs only the case it targets: a create it breaks would block the mount for the later cases
-    for pair in no-stale-retry:conflict no-renew:moved no-eexist-refusal:same no-live-check:same no-layout-check:split; do
+    for pair in ${MUTANTS:-no-stale-retry:conflict no-renew:moved no-eexist-refusal:same no-live-check:same no-layout-check:split}; do
         m=${pair%:*} case=${pair#*:}
         rm -rf "$root/src/mut"; cp -a "$root/src/fix" "$root/src/mut"; cd "$root/src/mut" || exit 2
         python3 - "$m" <<'PY' || exit 1
@@ -78,7 +79,7 @@ path, old, new = {
 p = Path(path); s = p.read_text(); assert s.count(old) == 1, old; p.write_text(s.replace(old, new))
 PY
         make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd > "$out/$m-build.log" 2>&1 || { echo "$m BUILD FAIL" | tee -a "$out/summary.txt"; continue; }
-        timeout 400 python3 "$run" tests/test_k184_create_stale.py $case > "$out/$m.log" 2>&1
+        timeout 280 python3 "$run" tests/test_k184_create_stale.py $case > "$out/$m.log" 2>&1
         echo "mutant $m case $case rc=$? $(grep -E '^(K184 |AssertionError)' "$out/$m.log" | cut -c1-200 | tr '\n' ' ')" | tee -a "$out/summary.txt"
     done
     rm -rf "$root/src/mut" ;;
@@ -108,7 +109,7 @@ load)     # split_stress.py: directories that spread under load
     for mode in unique contended; do
         for i in $(seq 1 "$runs"); do
             d=$out/$mode-$i; mkdir -p "$d" "$root/tmp/l$mode$i"
-            TMPDIR=$root/tmp/l$mode$i timeout -k 20 600 python3 "$run" "$root/src/fix/scripts/evidence/k184/split_stress.py" $mode > "$d/test.txt" 2>&1
+            TMPDIR=$root/tmp/l$mode$i timeout -k 20 "${LOAD_TIMEOUT:-600}" python3 "$run" "$root/src/fix/scripts/evidence/k184/split_stress.py" $mode > "$d/test.txt" 2>&1
             rc=$?
             echo "$tree $mode run $i rc=$rc $(grep '^K184-RESULT' "$d/test.txt" | sed 's/ fixture .*//')" | tee -a "$out/summary.txt"
             ev=$(echo "$root/tmp/l$mode$i"/efs-k184-load-*/cluster)
@@ -117,6 +118,31 @@ load)     # split_stress.py: directories that spread under load
             rm -rf "$root/tmp/l$mode$i"
         done
     done ;;
+review)
+    cd "$root/src/fix" || exit 2
+    timeout 280 make -j8 libefs.a efsd efs-fuse efs-mgmt tests/test_meta_apply tests/faults/efsd > "$out/build.log" 2>&1 || { echo BUILD FAIL | tee "$out/summary.txt"; exit 1; }
+    timeout 280 unshare -rn sh -c 'ip link set lo up; ./tests/test_meta_apply' > "$out/test_meta_apply.log" 2>&1
+    echo "test_meta_apply rc=$? $(tail -1 "$out/test_meta_apply.log")" | tee "$out/summary.txt"
+    for t in create_admission_wait create_credentials fuse_open_reply k136_create_capture k161_retained_create_parent \
+             retained_create_authority host_cover_route symlink_create_gate txn_stack_frames k150_reader_guard; do
+        timeout 200 python3 tests/test_$t.py > "$out/$t.log" 2>&1
+        echo "sliced $t rc=$? $(grep -m1 NOTRUN "$out/$t.log")" | tee -a "$out/summary.txt"
+    done
+    for i in 1 2 3; do
+        timeout 120 python3 "$run" tests/test_k184_create_stale.py > "$out/fix-$i.log" 2>&1
+        echo "fix run $i rc=$? $(grep -E '^(K184 |AssertionError)' "$out/fix-$i.log" | cut -c1-200 | tr '\n' ' ')" | tee -a "$out/summary.txt"
+    done
+    # unfixed code (the hooks tree) with this test: what the same mount answers after the EIO
+    cp tests/test_k184_create_stale.py "$root/src/hooks/tests/"
+    cd "$root/src/hooks" || exit 2
+    timeout 280 make -j8 efs-fuse efs-mgmt tests/faults/efsd > "$out/hooks-build.log" 2>&1 || echo "hooks BUILD FAIL" | tee -a "$out/summary.txt"
+    timeout 200 python3 "$run" tests/test_k184_create_stale.py moved > "$out/hooks-moved.log" 2>&1
+    echo "unfixed moved rc=$? $(grep -E '^(K184 |AssertionError)' "$out/hooks-moved.log" | cut -c1-250 | tr '\n' ' ')" | tee -a "$out/summary.txt"
+    rm -rf "$TMPDIR"/efs-k184-????????
+    MUTANTS=no-layout-check:split "$0" "$root" mutants
+    LOAD_TIMEOUT=200 "$0" "$root" load fix 1
+    cat "$root/out/mutants/summary.txt" "$root/out/load-fix/summary.txt" >> "$out/summary.txt"
+    rm -rf "$TMPDIR"/efs-k184-???????? ;;
 *) echo unknown series; exit 2 ;;
 esac
 echo "series $series $* done" >> "$out/summary.txt"
