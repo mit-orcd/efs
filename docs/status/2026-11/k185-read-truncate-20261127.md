@@ -10,8 +10,9 @@ for 30 s after A's `close()`. A local file system returns the old content or the
 Nothing on disk is affected.
 
 With the fix, on a healthy cluster, no read run here returned zeros past the new end. After a **shrink**, B gets the
-old bytes or the new, shorter file. During a **rewrite** it can also get 0 bytes or a partly written new file, as
-while A rewrites on one local file system. One answer stays wrong: a descriptor on B that read while the file was
+old bytes or the new, shorter file. During a **rewrite** it can also get 0 bytes or part of the new file, and the K017
+runs saved 3 reads at the final length with zeros where A's data had not arrived yet; a local file system rewritten
+front to back returns 0 bytes, a prefix or the whole file, never such a hole. One answer stays wrong: a descriptor on B that read while the file was
 empty **keeps returning 0 bytes (end of file) after A has written and closed**, for at least the 30 s measured, until
 B calls `fstat()` or opens the file again; a local file system returns the new bytes. That is row K187 (a held
 descriptor does not see another client's write), not changed by this fix; a rewrite now ends there instead of in
@@ -385,7 +386,7 @@ build of `ops.c` (`tests/faults/mapttl-client`).
 - Host nuc (8 cores, 30 GB, kernel 6.12.0-211.67.1.el10_2.x86_64), 3 members on loopback over TCP, mounts on two of
   them, FUSE direct I/O, ports 18900-18999 ([`gate_ports.py`](../../../scripts/evidence/k185/gate_ports.py)). Fault
   build of `efsd`; the gate switches member GC off (`EFS_FAULT_GC_DISABLE=1`), the K017 runs switch no fault on.
-- Fix, `f1de3c3e7` (`src/` and `include/` unchanged since), sha256: `efsd` `e4202c8a…`, `efs-fuse`
+- Fix, `f1de3c3e7` (`src/` unchanged since; `include/` differs only in the regenerated count of `15d068fa9`), sha256: `efsd` `e4202c8a…`, `efs-fuse`
   `3baf497a…`, `mapttl-client` `bf80b745…`, `efs-mgmt` `5092564d…`. Before, devel `e712d5127`: `efsd` `0849399f…`,
   `efs-fuse` `13381337…`, `efs-mgmt` `4ee46ea3…`. Full sums in `build/identity.txt` of the evidence.
 - Evidence (logs, K017 outputs with every saved read): nuc `~/efs-artifacts/k185-build-20261127/`, Mac
@@ -475,10 +476,12 @@ size again and see the rewrite in progress.
 
 ### Results: recheck on the finished branch
 
-Nuc, Nov 27 17:10 to 17:50 UTC. Source `e8e18dc6a` (`src/` as `f1de3c3e7`), base devel `42923e467`. `efsd`,
+Nuc, Nov 27 17:10 to 17:50 UTC. Source `e8e18dc6a` (`src/` as `f1de3c3e7`) plus the files of `15d068fa9`, copied over
+as each was changed; base devel `42923e467`. `efsd`,
 `efs-fuse`: fix `ba9033b4…`, `31eceb2a…` (reproducer parts, harnesses); base `b7f77ad8…`, `e086eb2f…`. The first
 `make test` found `include/efs/settings.h` stale (fault hook count 102, now 103); it was regenerated and the later runs
-(runner, gate, read cost) use the rebuilt fix, `746bd174…`, `00f58928…`.
+(runner, gate, read cost) use the rebuilt fix, `746bd174…`, `00f58928…`. The count is only printed, in the header of
+the settings listing (`settings.c`), so the earlier runs, K017 included, were not repeated.
 
 The row's reproducer, `read_truncate.py` (`held` is new):
 
@@ -503,9 +506,10 @@ Other runs, with the fix:
   does not compile: it does not extract `get_pair_start`, which devel's `read.c` calls; untouched here.
 - Read cost, [`read_cost.py`](../../../scripts/evidence/k185/read_cost.py) (`O_DIRECT` on mount B, 128 MiB file
   overwritten through `O_TRUNC`, 15 rounds a run, four alternating runs each, powersave governor): sequential 1 MiB,
-  run medians 4,565 to 4,816 MiB/s on base and 4,547 to 5,035 with the fix; random 4 KiB, 7.3 to 7.6 µs against 7.4 to
-  8.0 µs, best rounds 6.6 to 7.0 against 6.3 to 6.9. No sequential difference; a 4 KiB cost under about 0.5 µs is
-  neither shown nor excluded. Not ior. A first series with three rounds a run is kept in the evidence and not used:
+  run medians 4,565 to 4,816 MiB/s on base and 4,547 to 5,035 with the fix: no sequential difference. Random 4 KiB,
+  7.3 to 7.6 µs against 7.4 to 8.0 µs: the fix's median was higher in all four pairs, by 0.1 to 0.4 µs (its best round
+  was lower in two pairs, higher in one, equal in one). By the numbers (about 7 µs per 4 KiB) the timed reads were
+  answered from the client's cache; a read that fetches from members was not timed. Not ior. A first series with three rounds a run is kept in the evidence and not used:
   rounds differed two to four times (the fix's 4 KiB medians read 7.2 to 11.7 µs against 7.1 to 7.7).
 
 Evidence: nuc `~/efs-artifacts/k185-build-20261127/recheck/`, Mac
@@ -548,8 +552,8 @@ timeout 90 python3 scripts/evidence/k185/read_cost.py ~/efs-k185/base
 | B holds a descriptor, reads while A's rewrite has the file empty: 0 bytes after A's `close()`, 30 s measured, until `fstat` or open | Same cause as K187; before the fix, the old length with zeros. Run, `held`. Whether K185's "before or after" counts it is the coordinator's call |
 | One `read()` split into several requests | K186, parked (D67), below |
 
-Not covered: RDMA; a degraded cluster or a member restart under the test; ior or multi-client throughput (only the
-single-mount timing above; a row whose epoch a reply did not carry costs one `GETATTR` and each adopted size change a
+Not covered: RDMA; a degraded cluster or a member restart under the test; ior, multi-client or member-fetch read
+throughput (only the single-mount timing above; a row whose epoch a reply did not carry costs one `GETATTR` and each adopted size change a
 new mapping pull, neither measured); `make test-all` and the rest of `test-long`; unit tests of the fences before the
 `SETATTR`, rename and link upserts; `tests/test_k168_hint_down.py` (live, not run).
 
