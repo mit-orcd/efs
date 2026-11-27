@@ -11,8 +11,8 @@ and, on result ok, checks the effect happened once (the late first copy meets th
 Usage: test_k106_inflight_live.py KIND... (no argument: every kind); with K106_EXPECT_VERDICTS=<n> a kind fails when it waited longer than n node-waiter verdicts.
 Not in `make test-long` as a table run; the narrow gate scenarios are tests/test_k114_read_sites_live.py (getchunks, query, mkdir) and
 `commit`, `report` and `reportrewrite` here with K106_EXPECT_VERDICTS=2. `reportlate` (by hand): as `report`, but the member
-stays live with the REPORT held for K106_LATE seconds (3.5) before it stops, past the point where a verdict fits the sync
-REPORT's 8 s."""
+stays live with the REPORT held for K106_LATE seconds (3.5) before it stops. `reportlate` holds the first REPORT of any kind,
+`reportlatesync` the first synchronous one (the caller with 8 s, past 3 s of which no verdict fits)."""
 import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -171,7 +171,8 @@ KINDS['reportrewrite'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w
 
 
 LATE = float(os.environ.get('K106_LATE', 3.5))
-KINDS['reportlate'] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd: (write_op(m, 'w-reportlate'), lambda v: v is True))
+for _n in ('reportlate', 'reportlatesync'):
+    KINDS[_n] = ('EFS_MSG_REPORT_CHUNKS', lambda m, rd, n=_n: (write_op(m, 'w-' + n), lambda v: v is True))
 
 
 def rewrite(m):
@@ -230,6 +231,9 @@ def run(name):
         at = '-1 0'  # any body
         if name == 'reportrewrite':
             at = f'{msg_type(work, "offsetof(struct efs_msg_report_chunks, count)")} {NREC}'
+        if name == 'reportlatesync':  # the low byte of the flags word
+            flags = msg_type(work, 'EFS_REPORT_F_SYNC | EFS_REPORT_F_SESSION | EFS_REPORT_F_PUBID')
+            at = f'{msg_type(work, "offsetof(struct efs_msg_report_chunks, sync)")} {flags}'
         for i in ((1,) if name in SINGLE_HOLD else (1, 2, 3)):
             holds[i].write_text(f'{mtype} {at} {fifo}\n')
         res = {}
@@ -258,7 +262,7 @@ def run(name):
             for i in (1, 2, 3):
                 if i != held:
                     holds[i].unlink(missing_ok=True)  # the other members must not hold a retry
-            if name == 'reportlate':
+            if name.startswith('reportlate'):
                 time.sleep(LATE)  # the scenario's input: the halt comes this long after the member took the request
             c.procs[held].send_signal(signal.SIGSTOP)
             t0 = time.monotonic()
@@ -305,7 +309,7 @@ def run(name):
     return 0
 
 
-WRITE_KINDS = ('ticket', 'report', 'reportlate', 'commit', 'putchunk', 'putsegment')
+WRITE_KINDS = ('ticket', 'report', 'reportlate', 'reportlatesync', 'commit', 'putchunk', 'putsegment')
 META_KINDS = ('create', 'createfile', 'xattr', 'append', 'unlink', 'rename', 'chmod', 'link')
 
 
