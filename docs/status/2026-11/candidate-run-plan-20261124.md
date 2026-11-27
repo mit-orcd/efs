@@ -31,18 +31,18 @@ Not checked: no test was run (no Linux build on the Mac); the recipe check read 
 | --- | --- | --- | --- | --- |
 
 | G | `make test-all` on the candidate tree (`make test` then `make test-long`; build with `make -j16 all efsd`, the second tree with `EFS_FAULTS=1` for `tests/faults/efsd`) | any host; TCP | rc 0 and `scripts/make_test_summary.sh` shows no NOTRUN or INCOMPLETE | 30 min (run map; the wave gate takes 11 to 14 min at `EFS_TEST_JOBS=8` on the gate hosts) |
-| Q | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-N --candidate SHA --work DIR/w --out DIR/o` with N = 3, 6, 9 (Q3T, Q6T, Q9T); on fstor007 add `--rdma-dev mlx5_0` (Q3R, Q6R, Q9R). `QR` = the three RDMA cells | 3, 6, 9 members, one host, private ports; TCP and RDMA | every gate PASS; `topology` is NOTRUN until question 1 is answered | Q3 54 min and Q6 55 min measured by V2 on node9900 (reduced fixture, one failed gate each); Q9 80 min assumed |
+| Q | `python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-N --candidate SHA --work DIR/w --out DIR/o` with N = 3, 6, 9 (Q3T, Q6T, Q9T); on fstor007 add `--rdma-dev mlx5_0` (Q3R, Q6R, Q9R). `QR` = the three RDMA cells | 3, 6, 9 members, one host, private ports; TCP and RDMA | every gate PASS; `topology` is NOTRUN until question 1 is answered | Q3 about 75 to 80 min, Q6 about 55, Q9 80 assumed. **Corrected Nov 26:** the 54 min for Q3 (V2, Nov 22, reduced fixture) did not include the `soak` (about 18 min) and `leader-placement` (10 min) gates that the cell runs now ([dry run](candidate-run-driver-20261124.md)) |
 | OT, OR | `scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/ot tcp`; RDMA: `RDMA_DEV=mlx5_0 RDMA_IP=<ipv4> scripts/evidence/x6/own_runs.sh SRC FAULTS DIR/or rdma` | 3 members (6 for K43), one host, TCP / RDMA | every line of `results.tsv` has rc 0 | 65 + 7 min TCP, 74 min RDMA (batch D and X6 estimates) |
 | SC | `python3 tests/test_k38_shared_chunk_pressure.py --clients 2` at least 10 times, `EFS_TRANSPORT` set to tcp, then rdma | 3 members, 2 mounts | 0 EIO, no torn read in 10 of 10 | 10 min per transport |
-| DC | `make decoder-check` | any host, gcc only | 26 of 26 targets rc 0 | 120 min |
-| SAN | `tests/sanitizer_check.sh asan` then `tsan` with `EFS_RDMA_DEV=mlx5_0` | fstor007 | 0 failed; RDMA entries in the log | 18 min |
+| DC | `python3 scripts/decoder_check.py --jobs 26 --out DIR/decoder` with `DIR` on local disk (the targets of `make decoder-check`, all in parallel; on an NFS home the output writes would thin the fuzz time) | any host, gcc only, at least 52 cores (otherwise NOTRUN) | 26 of 26 targets rc 0 | 125 min. **Corrected Nov 26:** at the default 2 jobs the script needs at least 21,600 s (2 targets of 7,200 s, then 24 of 1,200 s), so the old 120 min could not finish; in parallel it is 7,200 s plus the build and up to 60 s, and every target keeps its duration |
+| SAN | `tests/sanitizer_check.sh asan` (group `SANA`) and `tsan` (group `SANT`), TCP; the list needs no HCA | node9900 | 0 failed in both | 10 and 15 min (ceilings 900 and 1,200 s; the 18 min estimate for both was too short, [dry run](candidate-run-driver-20261124.md)) |
 | E3 | `python3 tests/test_e3_catchup.py 3` and `5` | 3 and 5 members | 0 mismatches | 5 min each |
 | SI | `scripts/evidence/x6/run_cmds.sh SRC FAULTS DIR/si si tcp scripts/evidence/task-ey/controller/h/tcp-h15.cmds`; RDMA: the same with `rdma` and `RDMA_DEV`, `RDMA_IP` (the file name says tcp; `run_cmds.sh` sets `EFS_TRANSPORT` from its argument, and no `rdma-h15.cmds` exists) | 3 members, stalled follower, production caps | RSS within bound through drain; every clean unmount rc 0 during the stall | up to 8 h each (deadline 28,800 s) |
 | SK | `python3 scripts/soak.py --work DIR/s --out DIR/so --hours 4 --profile endurance --source SHA` (the `soak` gate runs the 15-minute rehearsal in `loopback-3`) | 5 to 7 members, TCP (corrected Nov 24: `scripts/soak.py` clears every `EFS_*` variable and sets `EFS_TRANSPORT=tcp`; there is no RDMA soak, so rows credited with one have TCP soak evidence only) | every acknowledged version and append reads back exact; no writer error | 4.5 h |
 | Ha to Hh | `scripts/evidence/k12/create_lost_reply.py` (Ha), `scripts/evidence/k05/partition_client.py` (Hb), `scripts/evidence/k21/seven_clients.py` (Hc), `scripts/evidence/k33/addition_under_load.py` (Hd), `scripts/evidence/k118/local_rebuild.py` (He), `scripts/evidence/k17/c1_one_host.py --seconds 3600` (Hg), `scripts/evidence/k18/ior_hard.py` (Hh); each `cd FAULTS && python3 ... --work DIR/w` | 3 members, TCP or RDMA | the `VERDICT Kn PASS` lines | Ha 6 s, Hb 7 s, Hc 1 min, Hd 70 s, He 10 s, Hg 62 min, Hh see its page |
 | K111 | `python3 scripts/evidence/k111/second_kill.py` at 3 and 5 members (flags per its docstring) | 3 and 5 members, TCP | every fsync returns 0 within its bound, every readback matches | unmeasured |
 | K125 | `python3 tests/live/append_failover.py --root $T/run --port 19500 --rel $S --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5` (no `--settle-before-fsync`) | 3 members | no fsync EIO inside an outage | about 3 min (estimate from the 8k lines) |
-| K106 | `python3 tests/test_k106_halt_fsync_live.py` (in `NOT_WIRED`, by hand) | 3 members | any fsync or close error fails; 4 of 30 runs still fail on the fixed tree | unmeasured |
+| K106 | `python3 tests/test_k106_halt_fsync_live.py` (in `NOT_WIRED`, by hand) | 3 members, `K106_QUOTA=16G` (30 runs) | any fsync or close error fails; 4 of 30 runs still fail on the fixed tree | about 32 min (measured Nov 26: 57 to 72 s per failing run with the default 1 GiB quota, which filled) |
 | LF | `python3 scripts/evidence/k163/live_fence.py TREE 6`, six copies in parallel for load (one cluster of four members per copy) | 4 members, TCP, product tree only | 36 of 36 fences rc 0 (devel 3 of 36) | unmeasured; about 20 min (estimate) |
 | RH | from the FAULTS tree: `python3 scripts/evidence/k164/rmdir_window.py`, `scripts/evidence/k164/held_create_rmdir.py`, `scripts/evidence/k164/rmdir_create_race.py`, `scripts/evidence/k166/rename_into_rmdir.py` | 3 members, 1 or 2 mounts, TCP | exit 0 on each (no defect); exit 2 is a setup failure, not a pass | under 5 min together (holds are 5 to 8 s) |
 | PN | `python3 scripts/evidence/k159/unconsumed_pin.py` from the candidate tree (counts and timings only) | 3 members, 2 mounts | pins released within the open retry worker's limit; other mounts' rename, unlink and truncate not blocked | about 3 min |
@@ -108,7 +108,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K046](../k/K046.md) | FIXED | b | G | A replica with `raft-resync` requested could still win an election: named: test_raft, test_w130_dir_fault |
 | [K047](../k/K047.md) | FIXED | b | G | A packed read with one returned (down-marked) holder answering NET, on: named: test_get_integrity, test_k36_segment_recovery |
 | [K048](../k/K048.md) | VERIFY | a | OT OR | Healthy-quorum listing misses a name with one replica halted (W130): W130 listing storm 3 of 3; ao-readdir gate |
-| [K049](../k/K049.md) | VERIFY | a | SAN | RDMA request dispatch uses misaligned casts and UBSan stops the daemon: asan then tsan on an RDMA host, `EFS_RDMA_DEV` set; RDMA entries in the log |
+| [K049](../k/K049.md) | VERIFY | a | SAN | RDMA request dispatch uses misaligned casts and UBSan stops the daemon: asan then tsan; `rdma_handler_alignment` is a unit test and needs no HCA |
 | [K050](../k/K050.md) | VERIFY | a | OT OR | RMDIR returns EBUSY after a fixed sixteen-attempt admission BUSY cap: rdma-dirops.cmds and the dir-ops lines of tcp-h08 |
 | [K054](../k/K054.md) | FIXED | b | G | Member-down clean unmount: named: test_k37_segment_rebuild, test_k54_member2_unmount, test_k54_member_down_fence |
 | [K055](../k/K055.md) | FIXED | b | G | Task AI real-RDMA full gate on fcstor015: `EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py` (in the recipe): the slow member answers its COMMIT past the 60 s deadline and the write must end with a durable degraded mark or EIO is the failure; real-RDMA case rides on QR |
@@ -204,6 +204,7 @@ Tier a = a row-specific live command; b = the row's own named test is in the rec
 | [K164](../k/K164.md) | VERIFY | a | G RH | A create during rmdir's emptiness check can outlive the directory: test_k164_rmdir_order is a source check; live: `scripts/evidence/k164/rmdir_window.py` (fault build, holds) |
 | [K166](../k/K166.md) | VERIFY | a | G RH | A rename into a hashed directory can slip past its rmdir's guard: test_k166_rename_dseq is a source check; live: `scripts/evidence/k166/rename_into_rmdir.py` |
 | [K168](../k/K168.md) | VERIFY | b | G | A NOT_PRIMARY hint can name a member that is down: test_k168_hint_down (test-long, live four members), test_k168_hint_unit, test_k168_hint_writers |
+| [K173](../k/K173.md) | OPEN | a | Q | The `d4-progress` drain races idle pack compaction: gate d4-progress in every Q cell, beside K147; added Nov 26 after the dry run, not in the counts on this page |
 
 ## Runs by row group
 
@@ -287,11 +288,11 @@ node9900 (TCP) and fstor007 (RDMA) in parallel, from the times in the run table 
 
 | Host | Runs | Minutes |
 | --- | --- | ---: |
-| node9900 (TCP) | G 30, Q3T 54, Q6T 55, Q9T 80, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed) | about 467 (7.8 h) |
+| node9900 (TCP) | G 30, Q3T 79, Q6T 52, Q9T 80, K106 32, OT 72, SC 10, E3 10, Ha to He 3, Hg 62, RH 5, PN 3, LF 20, K125 3, K111 and ML (unmeasured; 30 each assumed), SAN 25 | about 546 (9.1 h) |
 | node9900, SI over TCP | up to 480 (deadline; never measured) | up to +8 h |
-| fstor007 (RDMA) | Q3R 54, Q6R 55, Q9R 80, OR 74, SC 10, SAN 18, DC 120, SK 270 | about 680 (11.3 h) |
+| fstor007 (RDMA) | Q3R 75, Q6R 55, Q9R 80, OR 74, SC 10, DC 125, SK 270 | about 688 (11.5 h) |
 | fstor007, SI over RDMA | up to 480 | up to +8 h |
-| **Per host, in parallel** | | **7.8 h and 11.3 h without SI; 16 h and 19 h with the SI ceilings** |
+| **Per host, in parallel** | | **9.1 h and 11.5 h without SI; 17 h and 19.5 h with the SI ceilings** |
 
 The run map's 11 h counts only the Stage 2 gates (Q cells, E4 at defaults, the soak). The Nov 21 plan counted the Stage 1 runs too and said 17 h wall (node9900 14 h, fstor007 17 h). This plan is about 2 h longer on both hosts at the SI ceilings, from the new reproducers and from `G` carrying nine more tests. The Q cells and the soak serve both plans, so a combined pass is not the sum: they run once.
 
