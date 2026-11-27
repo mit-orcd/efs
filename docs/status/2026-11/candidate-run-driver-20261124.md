@@ -374,14 +374,18 @@ host, not a rate, and the re-read runs would then settle nothing.
 [k17_ab_report.py](../../../scripts/evidence/s6/k17_ab_report.py) (`--self-check`) reads each run.
 
 ```bash
-git archive 19bdc27db | tar -x -C NEW && git archive HEAD scripts/evidence/k17 scripts/evidence/w125 | tar -x -C NEW && tar -czf new.tar.gz -C NEW .
+git archive 19bdc27db -- . ':(exclude)scripts/evidence/k17' ':(exclude)scripts/evidence/w125' | tar -x -C NEW && git archive 2976e64ff scripts/evidence/k17 scripts/evidence/w125 | tar -x -C NEW && COPYFILE_DISABLE=1 tar -czf new.tar.gz -C NEW .
 ```
 
-(the same for `6ede10a1e` as `old.tar.gz`; both into `DIR` on the host)
+(the same for `6ede10a1e` as `old.tar.gz`; both into `DIR` on the host, local disk)
 
 ```bash
-EFS_FUSE_PREFIX=/data1/efs/deps/libfuse NEW_SHA=19bdc27db OLD_SHA=6ede10a1e bash k17_ab.sh DIR 10 150
+EFS_FUSE_PREFIX=/data1/efs/deps/libfuse EDELETE=$HOME/bin/edelete NEW_SHA=19bdc27db OLD_SHA=6ede10a1e bash k17_ab.sh DIR 10 150
 ```
+
+Archives used: `new.tar.gz` sha256 `3ce540b1037ecdcc85eb5a3d6469054f498c30b683b0ec9eadfea5e7e3ef65fb`, `old.tar.gz`
+`3969c7e1381071950dcd1837dd9e082a2668499722086d91d010719dd9543e15` (harness files identical in both; 9 `src` files
+differ). The script was run once on the Mac over a stub tree (order, phases, stop at `BAD-STAYS`, used-DIR refusal).
 
 ## After the dry run on node9900: K017 rerun, then DC alone
 
