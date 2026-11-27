@@ -57,12 +57,16 @@ static void pki(const char *fmt, ...)
 patch('src/server/packer.c', [
     ('#define STAT_ADD(f, n) __atomic_fetch_add(&pk.st.f, (n), __ATOMIC_RELAXED)\n', HELPERS),
     # every cancel, with the proposal's result
-    ('    (void)pk_propose(group, cmd, sizeof(cmd));\n}',
-     '    int rc = pk_propose(group, cmd, sizeof(cmd));\n'
-     '    pki("cancel g=%u id=%llx rc=%d", group, (unsigned long long)id, rc);\n}'),
-    ('    for (uint32_t i = 0; i < n; i++) { pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }',
-     '    for (uint32_t i = 0; i < n; i++) { pki("abandon g=%u term=%llu id=%llx", group, (unsigned long long)term,'
-     ' (unsigned long long)ids[i]); pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }'),
+    [(f'    {how}pk_propose(group, cmd, sizeof(cmd));\n}}',
+      '    int rc = pk_propose(group, cmd, sizeof(cmd));\n'
+      f'    pki("cancel g=%u id=%llx rc=%d", group, (unsigned long long)id, rc);\n{end}}}')
+     for how, end in (('(void)', ''), ('return ', '    return rc;\n'))],
+    [('    for (uint32_t i = 0; i < n; i++) { pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }',
+      '    for (uint32_t i = 0; i < n; i++) { pki("abandon g=%u term=%llu id=%llx", group, (unsigned long long)term,'
+      ' (unsigned long long)ids[i]); pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }'),
+     ('i < n && pk_cancel(group, ids[i], gens[i]) == EFS_OK; i++)',
+      'i < n && (pki("abandon g=%u term=%llu id=%llx", group, (unsigned long long)term, (unsigned long long)ids[i]),'
+      ' pk_cancel(group, ids[i], gens[i])) == EFS_OK; i++)')],
     # admission result
     ('        if (efs_pack_object_encode(o, cmd + 2, EFS_PACK_OBJECT_MAX_BYTES, &olen) != EFS_OK ||\n'
      '            pk_propose(group, cmd, (uint32_t)(2 + olen)) != EFS_OK) {\n',

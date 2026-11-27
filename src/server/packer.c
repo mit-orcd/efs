@@ -207,12 +207,12 @@ static int pk_propose(uint8_t group, const uint8_t *cmd, uint32_t len)
     __atomic_fetch_add(&pk.g[pk_gi(group)].own, 1, __ATOMIC_RELAXED);
     return server_raft_host_pack_propose(group, cmd, len);
 }
-static void pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
+static int pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 {
     uint8_t cmd[18];
     cmd[0] = EFS_MD_CMD_PACK_CANCEL; cmd[1] = group;
     wr64(cmd + 2, id); wr64(cmd + 10, gen);
-    (void)pk_propose(group, cmd, sizeof(cmd));
+    return pk_propose(group, cmd, sizeof(cmd));
 }
 static void pk_abandon(struct efs_kv *kv, uint8_t group, uint64_t term)
 {
@@ -234,7 +234,9 @@ static void pk_abandon(struct efs_kv *kv, uint8_t group, uint64_t term)
     STAT_ADD(abandon_scanned, sc->scanned - scanned);
     STAT_ADD(abandon_actionable, n);
     STAT_ADD(abandon_refused, sc->refused - refused);
-    for (uint32_t i = 0; i < n; i++) { pk_cancel(group, ids[i], gens[i]); STAT_ADD(abandoned, 1); }
+    /* A failed cancel has waited out the apply cap on the thread both groups
+     * share: stop here; a later sweep finds the rest. */
+    for (uint32_t i = 0; i < n && pk_cancel(group, ids[i], gens[i]) == EFS_OK; i++) STAT_ADD(abandoned, 1);
 }
 
 /* ---- 2. select ---- */

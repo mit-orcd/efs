@@ -183,13 +183,17 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
     cut(s, '/* One output segment. Returns', '/* ---- backfill')
 
 abandon = cut(m, '/* Encoded object offsets', 'int efs_pack_chunk_identity') + fn('static void pk_owner(') + r'''
-static void pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
+static int cancel_rc, cancels;
+static int pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 {
     (void)group; (void)gen;
+    cancels++;
+    if (cancel_rc) return cancel_rc;
     struct seg *g = by_id(id);
     for (uint32_t i = 0; i < g->o.ledger.count; i++)
         if (g->o.ledger.state[i] == EFS_PACK_PENDING) g->o.ledger.state[i] = EFS_PACK_CANCELLED;
     (void)efs_pack_ledger_reclaim_begin(&g->o.ledger);
+    return EFS_OK;
 }
 ''' + line('#define PK_ABANDON_KEYS ') + fn('static void pk_abandon(')
 
@@ -336,6 +340,10 @@ int main(int argc, char **argv)
         }
         ino[0] = 9002; ino[1] = 9003;
         old = admit(ino, len, 2, 0, 6, refs);
+        cancel_rc = EFS_ERR_BUSY; /* the group is not applying */
+        pk_abandon((struct efs_kv *)1, 0, 7);
+        assert(cancels == 1 && !pk.st.abandoned && "a failed cancel ends the sweep");
+        cancel_rc = 0;
         pk_abandon((struct efs_kv *)1, 0, 7);
         assert(old->o.ledger.phase == EFS_PACK_RECLAIMING);
         assert(own->o.ledger.phase == EFS_PACK_RECLAIMING && "own pending records are abandoned");
@@ -372,6 +380,8 @@ MUTANTS = [
     ('worth judged by the top candidate', 'used_segs == 1 && sc.s[last_used].holes', 'used_segs == 1 && sc.s[0].holes'),
     ('a lone underfilled segment is not passed over',
      'if (!worth && used_segs == 1) pass_over[npassed++]', 'if (0) pass_over[npassed++]'),
+    ('a failed cancel does not end the sweep',
+     'i < n && pk_cancel(group, ids[i], gens[i]) == EFS_OK; i++)', 'i < n; i++, (void)pk_cancel(group, ids[i - 1], gens[i - 1]))'),
     ('the sweep spares its own admissions', 'efs_pack_abandon_scan(kv, group, &nobody, sc,',
      '(pk_owner(group, term, &nobody), efs_pack_abandon_scan)(kv, group, &nobody, sc,'),
 ]
