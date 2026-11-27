@@ -395,6 +395,7 @@
     "scripts/evidence/k170/drain_scratch_mutants.py": 2,
     "scripts/evidence/k170/mixed_origin_baseline.py": 1,
     "scripts/evidence/k170/pairs.sh": 2,
+    "scripts/evidence/k170/standin_writer.py": 11,
     "scripts/evidence/k18/ior_hard.py": 6,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
@@ -2585,6 +2586,7 @@
     "scripts/evidence/k170/drain_scratch_mutants.py": "c9e6f0c7b3108eda63c8dbfb89a909510cbeec969e63d64e7c1c13116c0e5ad3",
     "scripts/evidence/k170/mixed_origin_baseline.py": "cb8a9c7465c5b3f263a367a35803b5bfa180bdfa913ef22ef1c1d47d3f8c6ca2",
     "scripts/evidence/k170/pairs.sh": "7f6e5569b5ca86140835bff02c7d2a6c101fcf40644448ee26e3ee6fe304c631",
+    "scripts/evidence/k170/standin_writer.py": "e033915f83b815ba5f351ba04758d95e66da702b2b72353b49646452f9d1387e",
     "scripts/evidence/k18/ior_hard.py": "56449ca01f3a521c55b6de7ad926c31f728f46b9a6d36bda774407b18b456c03",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
@@ -4347,10 +4349,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3240
+    "calls": 3262
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2ec3baacb730305dc070343798b1e7b2ce55a286"
+  "source_commit": "ef73f99ad1618783f51303c4b62df9e9077424de"
 }
