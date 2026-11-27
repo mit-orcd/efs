@@ -1,8 +1,9 @@
 #!/bin/bash
 # K171 change 1, commit 1: Linux unit run of src/client/progress.c. Run from the source root.
-# usage: linux_unit.sh <log directory> <commit>
+# usage: progress_linux.sh <log directory> <commit>
 set -u
 L=$1; C=$2; export TMPDIR=$HOME/efs-k171/tmp
+mkdir -p "$L" "$TMPDIR"
 t=tests/test_k171_progress.py
 step() { # name, command...
     local name=$1; shift

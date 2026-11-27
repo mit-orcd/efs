@@ -404,7 +404,7 @@
     "scripts/evidence/k171/content_check.py": 18,
     "scripts/evidence/k171/held_unit_mutants.py": 2,
     "scripts/evidence/k171/progress_linux.sh": 3,
-    "scripts/evidence/k171/progress_mutants.py": 2,
+    "scripts/evidence/k171/progress_mutants.py": 4,
     "scripts/evidence/k171/window.sh": 4,
     "scripts/evidence/k18/ior_hard.py": 6,
     "scripts/evidence/k21/seven_clients.py": 4,
@@ -846,7 +846,7 @@
     "src/client/metadata_read_route.h": 4,
     "src/client/node_cache.c": 43,
     "src/client/ops.c": 79,
-    "src/client/progress.c": 27,
+    "src/client/progress.c": 38,
     "src/client/progress.h": 0,
     "src/client/publication_ack_owner.c": 2,
     "src/client/publication_writeback.c": 4,
@@ -1625,7 +1625,7 @@
     "tests/test_k170_drain_scratch.py": 3,
     "tests/test_k171_close_slow_put.py": 6,
     "tests/test_k171_held_unit_deadline.py": 2,
-    "tests/test_k171_progress.py": 3,
+    "tests/test_k171_progress.py": 5,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
     "tests/test_k22_leader_admission.py": 13,
@@ -2154,7 +2154,7 @@
   },
   "extraction_warnings": [
     "warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 391, 924 symbol(s) extracted)",
-    "warning: 91 code file(s) yielded no symbols (0.28 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+86 more)"
+    "warning: 91 code file(s) yielded no symbols (0.29 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+86 more)"
   ],
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
@@ -2169,7 +2169,7 @@
     "docs/how-it-works/architecture.md": "da3431b6806a943bf62c56d79a334fadb41acb1cef32b57ac4459c5d82944a0c",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
     "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
-    "docs/how-it-works/diagnostics.md": "7301fa10b3a26d91ac4eaa659201d1ff446e090f631cb0c824a102764df02dae",
+    "docs/how-it-works/diagnostics.md": "0552df4bb421013732d37a7b8eebfc4cd58d380c86a454b729830fe5fe7d76e5",
     "docs/how-it-works/failure-routes.md": "80afb8d85381330246f9bed363c88edef235bb0a16e97d83a6ac7da6100a2b03",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
@@ -2609,8 +2609,8 @@
     "scripts/evidence/k170/pairs.sh": "7f6e5569b5ca86140835bff02c7d2a6c101fcf40644448ee26e3ee6fe304c631",
     "scripts/evidence/k171/content_check.py": "266e9967563e1070ff365a8f555c1d6055ceac57f2c60af1e957fa031a28e412",
     "scripts/evidence/k171/held_unit_mutants.py": "ab55d133c8f65ecbe25f48f5cab20fab0a1e52d79015f7431408539dc15e0ef8",
-    "scripts/evidence/k171/progress_linux.sh": "895bc77e5510ee66b024650826c7b3f80cc4e2cd0e373dac9dc954c496afd081",
-    "scripts/evidence/k171/progress_mutants.py": "d4fe28af4457976aa0a79969f40bc4583d7574b6577ad5edfa542d8f0b1510c7",
+    "scripts/evidence/k171/progress_linux.sh": "6dea337f46a8cbe4cb2d1d8183fd80ce9f6f8aaf25464550d7766590b01b2929",
+    "scripts/evidence/k171/progress_mutants.py": "202dc294a1b169e793a15ea019a0a3715cb54a9bc2bdb413c67f125033eb4859",
     "scripts/evidence/k171/window.sh": "311a7c1572346202691074c82c3b8d221ee846d85c3b0a46e3fb8bdc90a22118",
     "scripts/evidence/k18/ior_hard.py": "56449ca01f3a521c55b6de7ad926c31f728f46b9a6d36bda774407b18b456c03",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
@@ -3055,8 +3055,8 @@
     "src/client/metadata_read_route.h": "14d742d17370d118877ebe32e63592c95c1943656713326eb62e75b9bcc5a013",
     "src/client/node_cache.c": "8d4a6089b71c0d8825f319ee64a68c9762f2e8d0885ee6cb321e05c190b2ac33",
     "src/client/ops.c": "ee9e94bf25da5fdcc2232210a0855f5dde5ce8e1bd44465f67f11c435c84a4ac",
-    "src/client/progress.c": "285996d3e6a4cb8e39a78b325ba3eff8f5a1b686f17d851e543468466b6b5f36",
-    "src/client/progress.h": "f3e573d72d91bc5a67aa10890ee4017e443eb9424f9764916453425b393de114",
+    "src/client/progress.c": "1ba1478f82bea39fa2cab5e15ee43a01feedc92655fa5c018b7693a6b61e14d9",
+    "src/client/progress.h": "f024bf656741955acfd4c62d27d6d66b80512a6d819268c26fc3448cded1e2ac",
     "src/client/publication_ack_owner.c": "5282034a23b12cbf94a9ba208982168d297eb684b7071d4424c91a306e0eacf1",
     "src/client/publication_writeback.c": "95dbf4dd3f40f65c88568a6f34830df2f74bfb263df2a63a7db0ad30f172947d",
     "src/client/put_phase.c": "eca5cd0bfb1f9576f05d482c5a0c75f437daa25169175cf79c45051de1e909ee",
@@ -3846,7 +3846,7 @@
     "tests/test_k170_drain_scratch.py": "fccbb6531a3c8f3eec3b26efa8a171686341350921cd3ffd1e29f4103b1dd8e0",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
     "tests/test_k171_held_unit_deadline.py": "71092d3c7a81499243f58f8a2989a47bbddb2548a7f5ce5f84a6f90e8e482ceb",
-    "tests/test_k171_progress.py": "7e0462eeecf9ed62433b71d7b43837175afbaef98970ae7492d3628b27319388",
+    "tests/test_k171_progress.py": "9a2a33de98bac8d7c3ba66345508441ba875da2885aac5850adf1efd982c3a94",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "b55752273f129763d04dfe1aa618c6ea84537eaabbf450914c14f8062ae0832c",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -4379,10 +4379,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3278
+    "calls": 3283
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "65f61e53624bfa46b1e1872eadcf4d3cf7c218c9"
+  "source_commit": "a240b2343b3e45f35c62adaf33818efa6d70c7dd"
 }
