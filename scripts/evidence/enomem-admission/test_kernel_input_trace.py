@@ -41,6 +41,22 @@ class KernelTraceTests(unittest.TestCase):
   with self.assertRaises(Refused):assess(events,bindings,{},100,['/owner'],accepted=True)
   events[-1]['pid']=55
   with self.assertRaises(Refused):assess(events,bindings,{},100,['/owner'])
+ def test_fork_graph_must_reach_same_anchor_root(self):
+  roots=[]
+  for anchor,pid in [(99,11),(98,12)]:
+   roots.extend([dict(kind='EXEC',anchor=anchor,cgroup=anchor,pid=pid,other=pid,path='/exe'),dict(kind='EXIT',anchor=anchor,cgroup=anchor,pid=pid,other=pid)])
+  bindings=[dict(inode=99,MainPID=11),dict(inode=98,MainPID=12)]
+  def fork(parent,child,anchor=99):return dict(kind='FORK',anchor=anchor,cgroup=anchor,pid=parent,other=child)
+  def end(pid,anchor=99):return dict(kind='EXIT',anchor=anchor,cgroup=anchor,pid=pid,other=pid)
+  for extra in ([fork(50,51),fork(51,50),end(50),end(51)],
+                [fork(50,51),end(51)],
+                [fork(11,50,98),end(50,98)],
+                [fork(11,50),end(50,98)]):
+   for accepted in (False,True):
+    with self.assertRaises(Refused):assess(roots+extra,bindings,{},100,[],accepted=accepted,preexisting_external=[])
+  # Child records can precede parent records in cross-CPU output delivery.
+  valid=[end(51),fork(50,51),end(50),fork(11,50)]+roots
+  self.assertEqual(assess(valid,bindings,{},100,[])['verdict'],'DISCOVERY_ONLY')
  def test_program_nonce_injection_refused(self):
   with self.assertRaises(Refused):program('bad')
   text=program('a'*32);self.assertIn('security_file_permission',text);self.assertIn('efs-qual-parent-'+('a'*32)+'.service',text)

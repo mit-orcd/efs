@@ -97,11 +97,29 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
     for anchor,pid in anchors.items():
         check(any(e['kind']=='EXEC' and e['anchor']==anchor and e['pid']==pid for e in events),'missing execution-root startup')
         check(any(e['kind']=='EXIT' and e['anchor']==anchor and e['pid']==pid and e['other']==pid for e in events),'execution root not retired')
-    children={e['other'] for e in events if e['kind']=='FORK'}
-    known_pids=set(anchors.values())|children
-    check(all(e['pid'] in known_pids and e.get('tid',e['pid']) in known_pids for e in events),'process without root/fork provenance')
+    # Per-CPU delivery may reorder records. Resolve the fork graph to roots
+    # without treating membership in an arbitrary cycle as ancestry proof.
+    check(len(set(anchors.values()))==2,'execution roots share a PID')
+    owners={pid:anchor for anchor,pid in anchors.items()}
+    forks=[e for e in events if e['kind']=='FORK']
+    children=[e['other'] for e in forks]
+    check(len(set(children))==len(children) and not set(children)&set(owners),'reused/root child PID')
+    pending=forks[:]
+    while pending:
+        remaining=[]
+        for event in pending:
+            parent,child=event['pid'],event['other']
+            if parent not in owners:remaining.append(event);continue
+            check(owners[parent]==event['anchor'],'cross-anchor fork parent')
+            owners[child]=event['anchor']
+        check(len(remaining)<len(pending),'unrooted fork graph or cycle')
+        pending=remaining
+    for event in events:
+        check(owners.get(event['pid'])==event['anchor'],'process without bound-root ancestry')
+        if event['kind']=='FILE':check(owners.get(event['tid'])==event['anchor'],'thread without bound-root ancestry')
+        if event['kind'] in ('EXEC','EXIT'):check(owners.get(event['other'])==event['anchor'],'unbound process/thread identity')
     ended={e['other'] for e in events if e['kind']=='EXIT'}
-    check(children<=ended,'unretired/missing descendant exit')
+    check(set(children)<=ended,'unretired/missing descendant exit')
     known={(*row['device'],row['metadata'][1],row['generation']):path for path,row in manifest.items()}
     paths={};owner_keys=set();needed=set()
     def owned(path):
