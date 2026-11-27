@@ -24,6 +24,7 @@ int efs_client_rpc_past_deadline(void) {return 0;}
 void efs_export_drop_chunks_from(struct efs_export *e,efs_ino_t i,uint32_t ci) {(void)e;(void)i;dropped_from=(int)ci;}
 int efs_export_upsert_inode(struct efs_export *e,const struct efs_inode *r) {(void)e;(void)r;return 0;}
 void efs_client_stage_touch(efs_ino_t i) {(void)i;}
+void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t ci) {(void)i;(void)ci;invalidated++;}
 void efs_dcache_drop_if_clean(efs_ino_t i,uint32_t ci) {(void)i;(void)ci;}
 '''+f+r'''

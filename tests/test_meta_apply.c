@@ -4852,6 +4852,13 @@ static void test_content_fence_prepared_writers(void)
               efs_meta_unpack_inode(raw, n, &decoded) == EFS_OK && !decoded.content_epoch,
           "D25 prepared inode invisible before decision");
     {
+        struct efs_meta_stat stat;
+        uint64_t epoch = 99;
+        CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, &ctx, &stat, NULL, &epoch) == EFS_OK &&
+                  epoch == 0 && stat.size > 100,
+              "K185 before the shrink: the old size with its own epoch");
+    }
+    {
         struct fence_decision_race race = {kv, 0, 9};
         CHECK(efs_meta_get_chunk_view_tx(kv, ino, row.generation, 0,
                   EFS_MIN_CHUNK_SIZE, fence_racing_coord, &race, &view) == EFS_OK &&
@@ -4881,8 +4888,9 @@ static void test_content_fence_prepared_writers(void)
           "D25 chunk view sees committed stamp and history before resolve");
     {
         struct efs_meta_stat stat;
-        CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &ctx, &stat) == EFS_OK &&
-                  stat.size == 100,
+        uint64_t epoch = 99;
+        CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, &ctx, &stat, NULL, &epoch) == EFS_OK &&
+                  stat.size == 100 && epoch == 1,
               "D25 stat cannot resurrect old lane max_end before resolve");
     }
     {
@@ -4956,8 +4964,9 @@ static void test_content_fence_prepared_writers(void)
                           0, 0, 2, 50, T0 + 7) == EFS_OK,
                   "D25 prepare replacement of existing lane history");
         }
-        CHECK(efs_meta_apply_getattr(kv, ino, fence_racing_coord, &race, &stat) == EFS_OK &&
-                  race.calls > race.commit_at && stat.size == 50 && stat.attempts > 1,
+        uint64_t epoch = 99;
+        CHECK(efs_meta_apply_getattr_rev(kv, ino, fence_racing_coord, &race, &stat, NULL, &epoch) == EFS_OK &&
+                  race.calls > race.commit_at && stat.size == 50 && stat.attempts > 1 && epoch == 2,
               "D25 stat retries commit between old inode and new lane collections");
         CHECK(efs_meta_get_chunk_view_tx(kv, ino, row.generation, 0,
                   EFS_MIN_CHUNK_SIZE, coord_fn, &ctx, &view) == EFS_OK &&
@@ -7786,7 +7795,7 @@ static void k121_look(struct efs_kv *kv, struct coord_ctx *cc, efs_ino_t ino,
                       struct k121_seen *v)
 {
     struct efs_meta_stat st;
-    CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, cc, &st, &v->rev) == EFS_OK &&
+    CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, cc, &st, &v->rev, NULL) == EFS_OK &&
               v->rev != 0, "getattr with a revision, never zero");
     CHECK(efs_meta_apply_get_inode(kv, ino, &v->row) == EFS_OK, "row");
     v->epoch = v->row.content_epoch;

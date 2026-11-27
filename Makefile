@@ -871,6 +871,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_rdcache_steal.py
 	python3 tests/test_read_failure_admission.py
 	python3 tests/test_read_refs_window.py
+	python3 tests/test_k185_read.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
 	python3 tests/test_rollup_budget.py
@@ -1155,6 +1156,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_read_admission.py
 	python3 tests/test_read_failure_admission.py
 	python3 tests/test_read_refs_window.py
+	python3 tests/test_k185_read.py
 	python3 tests/test_client_memory.py
 	python3 tests/test_client_allocator.py
 	python3 tests/test_rollup_allocation_failure.py

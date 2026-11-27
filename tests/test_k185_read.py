@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""K185: no read exit returns data or end of file from a size or a chunk mapping that predates a truncate it has
+seen. Compiles the production seen-epoch table (ops.c) and read rounds (read.c) against a model server."""
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+ops = (root / 'src/client/ops.c').read_text()
+read = (root / 'src/client/read.c').read_text()
+
+
+def fn(s, head):
+    a = s.index(head)
+    return s[a:s.index('\n}\n', a) + 3]
+
+
+epochs = ops[ops.index('#define EPOCH_SLOTS'):ops.index('/* Read keys of the local entries')]
+job = read[read.index('struct chunk_get_job {'):]
+job = job[:job.index('\n};') + 4]
+run = fn(read, 'static int client_read_run(')
+wrap = read[read.index('#define READ_SNAPSHOT_ROUNDS'):]
+wrap = wrap[:wrap.index('\n}\n') + 3]
+body = fn(read, 'static uint32_t refresh_end(') + fn(read, 'static int read_round_check(') + run + wrap
+put = fn(read, 'int efs_rdcache_put_owned(')
+
+# Every success exit behind the size test is judged; the one exception hands out this client's unpublished bytes.
+after = run[run.index('uint64_t file_size = inode.size;'):]
+exits = [m.start() for m in re.finditer(r'\*out_len = (?:size|total);', after)]
+assert len(exits) == 4, len(exits)
+judged = ['read_round_check(' in after[max(0, at - 300):at] for at in exits]
+assert judged == [False, True, True, True], judged
+assert 'efs_dcache_copy_unpub(' in after[exits[0] - 300:exits[0]]
+assert 'return read_round_check(ino, inode.content_epoch, 0, 0, moved);' in after
+
+code = r'''
+#include "efs/metrics.h"
+#include "client_internal.h"
+#include "efs/write_extent.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CS 131072u
+int efs_chunk_size_valid(uint32_t cs){return cs==CS;}
+struct efs_client g_client;
+''' + epochs + r'''
+/* The model: a server file, and the client's one row and four chunk rows. A chunk's bytes are its generation. */
+static struct { uint64_t size, epoch; uint8_t gen[4]; } srv, cli;
+static struct { int have, view; uint8_t gen; uint64_t fence; } map[4];
+static int fresh, fenced, refreshed, pulls, pull_rc, refresh_rc, refresh_epoch_lag, unpub, hit_d, hit_r, rows_local;
+static __thread efs_ino_t t_seq_ino;static __thread uint64_t t_seq_next;static __thread int t_seq_run;
+static uint32_t data_chunk_size(void){return CS;}
+int efs_client_rpc_past_deadline(void){return 0;}
+void efs_client_lock_dir(efs_ino_t i){(void)i;}
+void efs_client_unlock_dir(efs_ino_t i){(void)i;}
+void efs_client_stage_touch(efs_ino_t i){(void)i;}
+int efs_export_get_inode(struct efs_export*e,efs_ino_t i,struct efs_inode*r){(void)e;(void)i;memset(r,0,sizeof(*r));r->size=cli.size;r->content_epoch=cli.epoch;return 0;}
+int efs_client_stat_ino(efs_ino_t i,struct efs_inode*r){(void)i;(void)r;return EFS_ERR_IO;}
+int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
+ if(ci>3||!map[ci].have)return EFS_ERR_NOT_FOUND;
+ if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=map[ci].gen;r->read_view.count=map[ci].view;r->read_view.fence_epoch=map[ci].fence;}return EFS_OK;}
+int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
+int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
+int efs_dcache_put_win_wait(efs_ino_t i){(void)i;return 0;}
+int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return unpub;}
+void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=0;}
+int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return fresh;}
+/* A copy hit needs a fresh mapping to be asked for in production; here it serves the local row's bytes. */
+int efs_dcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!hit_d)return -1;memset(p,map[ci].gen,n);return 0;}
+int efs_rdcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!hit_r)return -1;memset(p,map[ci].gen,n);return 0;}
+/* GETCHUNKS: notes the reply's epoch, installs server rows, drops rows past the size. */
+int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){pulls++;if(pull_rc)return pull_rc;
+ efs_client_epoch_note(i,srv.epoch);
+ for(uint32_t ci=a;ci<b&&ci<4;ci++){map[ci].have=(uint64_t)ci*CS<srv.size;map[ci].view=1;map[ci].fence=srv.epoch;map[ci].gen=srv.gen[ci];}
+ fresh=1;return EFS_OK;}
+int efs_client_stat_refresh(efs_ino_t i,struct efs_inode*r){refreshed++;if(refresh_rc)return refresh_rc;
+ efs_client_epoch_note(i,srv.epoch);cli.size=srv.size;cli.epoch=srv.epoch-refresh_epoch_lag;(void)r;return EFS_OK;}
+int efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)i;memset(k,0,(b-a)*sizeof(*k));return EFS_OK;}
+int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;return 1;}
+static void*demand_read_alloc(uint32_t n){return malloc(n);}
+void efs_buf_free(void*p,uint32_t n){(void)n;free(p);}
+static void maybe_prefetch(int pf,efs_ino_t n,uint64_t off,uint64_t end){(void)pf;(void)n;(void)off;(void)end;}
+''' + job + r'''
+static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
+static uint64_t put_key;static int puts_taken;
+static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed){(void)i;(void)c;(void)s;(void)n;assert(owned);put_key=observed;puts_taken++;return 1;}
+''' + put + body + r'''
+static unsigned char buf[4*CS];static size_t got;
+/* Four chunks of old bytes 10..13 at epoch e, cached and fresh. */
+static efs_ino_t ino=100;
+static void old_file(uint64_t e){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=e;
+ for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=1;map[c].fence=e;map[c].gen=10+c;}
+ fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=0;(void)rows_local;efs_client_epoch_note(ino,e);}
+static void peer_shrinks(uint64_t size){srv.size=size;srv.epoch++;for(int c=0;c<4;c++)srv.gen[c]=20+c;}
+static int rd(uint64_t off,size_t n){memset(buf,0xee,sizeof(buf));got=999;return efs_client_read(ino,off,n,(char*)buf,&got);}
+static int all(size_t a,size_t b,int v){for(size_t i=a;i<b;i++)if(buf[i]!=v)return 0;return 1;}
+int main(void){
+ pthread_mutex_init(&g_client.idx_mu,NULL);uint64_t seen;
+ /* seen table: maximum per inode, never forgotten by the colliding lossy tag slot or by a lower reply. */
+ efs_client_epoch_note(7,5);for(efs_ino_t i=1000;i<200000;i++)efs_client_epoch_note(i,1);
+ efs_client_epoch_note(7,3);assert(efs_client_epoch_get(7)==3&&!efs_client_epoch_seen(7,&seen)&&seen==5);
+ efs_client_epoch_note(8,0);assert(!efs_client_epoch_seen(8,&seen)&&seen==0);
+ ino=300000;
+ /* never truncated: one round, nothing fenced */
+ old_file(0);assert(!rd(0,4*CS)&&got==4*CS&&all(0,CS,10)&&all(3*CS,4*CS,13)&&!fenced&&!refreshed);
+ /* end of run: the pull shows the cut, so the old length is not returned */
+ old_file(0);peer_shrinks(CS);fresh=0;assert(!rd(0,4*CS)&&got==CS&&all(0,CS,20)&&refreshed==1&&fenced==1);
+ /* end-of-file exit: the old size is smaller than the new one */
+ old_file(0);cli.size=CS;srv.epoch=1;efs_client_epoch_note(ino,1);assert(!rd(2*CS,CS)&&got==CS&&all(0,CS,12)&&refreshed==1);
+ /* write-cache and read-cache copy exits */
+ for(int w=0;w<2;w++){old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);if(w)hit_r=1;else hit_d=1;
+  map[0].view=0; assert(!rd(100,10)&&refreshed==1&&fenced==1&&got==10&&all(0,10,w?20:20));}
+ /* old mapping under a new size: the mapping alone is pulled again */
+ old_file(1);srv.epoch=cli.epoch=2;for(int c=0;c<4;c++)srv.gen[c]=20+c;efs_client_epoch_note(ino,2);
+ assert(!rd(0,4*CS)&&got==4*CS&&all(0,CS,20)&&all(3*CS,4*CS,23)&&fenced==1&&!refreshed&&pulls==1);
+ /* a local row (the writer's own, no view) is never "old" */
+ old_file(2);for(int c=0;c<4;c++){map[c].view=0;map[c].fence=0;}assert(!rd(0,4*CS)&&!fenced);
+ /* unpublished local data: this client keeps its own view */
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;assert(!rd(0,4*CS)&&got==4*CS&&!fenced&&!refreshed);
+ /* the refresh finds nothing: EBUSY, not the old length; any other failure is the read's */
+ old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NOT_FOUND;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&refreshed==4);
+ old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got&&refreshed==1);
+ /* a reply that stays behind the newest epoch seen: four rounds, then EBUSY */
+ old_file(0);srv.epoch=1;efs_client_epoch_note(ino,1);refresh_epoch_lag=1;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&refreshed==4);
+ /* pull failure: cached maps only for a file never truncated, or an unlinked one */
+ old_file(0);fresh=0;pull_rc=EFS_ERR_NET;assert(!rd(0,4*CS)&&got==4*CS);
+ old_file(1);fresh=0;pull_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got);
+ old_file(1);fresh=0;pull_rc=EFS_ERR_NOT_FOUND;assert(!rd(0,4*CS)&&got==4*CS);
+ /* the writer's image takes only a row no server installed */
+ old_file(1);puts_taken=0;assert(!efs_rdcache_put_owned(ino,0,buf,CS)&&!puts_taken);
+ map[0].view=0;struct efs_chunk_entry own;assert(!efs_export_get_chunk(NULL,ino,0,&own));
+ assert(efs_rdcache_put_owned(ino,0,buf,CS)==1&&puts_taken==1&&put_key&&put_key==efs_chunk_read_key(&own));
+ map[0].have=0;assert(!efs_rdcache_put_owned(ino,0,buf,CS)&&puts_taken==1);
+ /* one epoch that could not be stored: no read can be judged */
+ old_file(1);g_epoch_seen_lost=1;assert(rd(0,4*CS)==EFS_ERR_NOMEM&&!got);
+ return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k185-read-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(code)
+    subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall', '-Wextra', '-Wno-unused-variable',
+                    '-Wno-unused-function', '-Werror', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
+                    str(p), str(root / 'src/common/metrics.c'), '-o', str(p.with_suffix(''))], check=True)
+    subprocess.run([str(p.with_suffix(''))], check=True, timeout=30)
+print('K185 read rounds: seen epoch, every exit judged, retry outcomes, pull failure, owned put PASS')

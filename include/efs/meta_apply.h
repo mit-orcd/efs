@@ -984,11 +984,14 @@ struct efs_meta_stat {
 /* GETATTR collects of this process that gave up after that many tries (answered BUSY). */
 uint64_t efs_meta_stat_exhausted(void);
 
-/* Same collect, also returning the K121 revision: 1 + the sum of the lane
- * sequence numbers the validated collect saw. Never zero. */
+/* Same collect, also returning the K121 revision (1 + the sum of the lane
+ * sequence numbers the validated collect saw, never zero) and the content
+ * epoch of the row the size was reduced under (K185: a reply must not pair a
+ * size with a later epoch). Either out pointer may be NULL. */
 int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
-                               struct efs_meta_stat *out, uint64_t *revision);
+                               struct efs_meta_stat *out, uint64_t *revision,
+                               uint64_t *content_epoch);
 
 /* GETATTR: the validated double collect (§7.3).
  *

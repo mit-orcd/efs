@@ -7610,19 +7610,6 @@ static int host_propose_hinted(struct efs_raft_host *h, uint8_t group,
     return rc;
 }
 
-/* D25: getattr and truncate replies carry the inode's content epoch, read
- * from the row after the collect (efs_meta_stat is a persisted query-catalog
- * row and stays as it is). A newer epoch than the stat is harmless: the
- * client uses it only to tag images it forms later. */
-static void reply_note_epoch(struct efs_raft_host *h, efs_ino_t ino,
-                             efs_txn_coord_fn coord, void *ctx,
-                             struct efs_inode *out)
-{
-    struct efs_meta_row row;
-    if (efs_meta_apply_get_inode_tx(h->kv, ino, coord, ctx, &row) == EFS_OK)
-        out->content_epoch = row.content_epoch;
-}
-
 /* Fresh create/mkdir: no write lanes, no used dir-shards. The inode row
  * IS the getattr. Skipping host_read_inode_lanes + the full collect saves
  * a ReadIndex (often a follower-forward RPC) on every create. */
@@ -17855,7 +17842,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     struct efs_raft_host *h = g_host;
     struct host_txn_read_context txn={.host=h};
     struct efs_meta_stat st;
-    uint64_t rev = 0;
+    uint64_t rev = 0, epoch = 0;
     int hint = -1;
     int rc;
 
@@ -17897,7 +17884,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
         p1 = now_us_();
     if (rc == EFS_OK)
         rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_read_coord, &txn,
-                                        &st, &rev);
+                                        &st, &rev, &epoch);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_getattr(h,ino,out,need,2);
@@ -17907,7 +17894,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
         out->inode.revision = rev;
-        reply_note_epoch(h, ino, host_txn_read_coord, &txn, &out->inode);
+        out->inode.content_epoch = epoch;
         out->read_node_id = h->s ? h->s->id : 0;
     }
     if (prof) {
@@ -18678,7 +18665,7 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     struct efs_meta_stat st;
     uint32_t psh;
     uint8_t pg;
-    uint64_t lk_rev = 0;
+    uint64_t lk_rev = 0, lk_epoch = 0;
     int hint = -1;
     int rc, found_dentry = 0;
 
@@ -18810,7 +18797,8 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     if (prof)
         p3 = now_us_();
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev);
+        rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev,
+                                        &lk_epoch);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_lookup(h,parent,name,reply,need,2);
@@ -18836,6 +18824,7 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
         out->inode.revision = lk_rev; /* K126: unlink/rename name it */
+        out->inode.content_epoch = lk_epoch; /* K185: the size's epoch */
         out->inode.parent = parent;
         strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
         out->read_node_id = h->s ? h->s->id : 0;
@@ -22818,7 +22807,7 @@ static int host_victim_check(struct efs_raft_host *h, const struct efs_victim *v
         else {
             rc = host_read_inode_lanes_reuse(h, ino, hint, &covered);
             if (rc == EFS_OK)
-                rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev);
+                rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev, NULL);
             if (rc == EFS_OK && (rev != v->revision || st.size != v->size))
                 rc = EFS_ERR_STALE;
         }
@@ -24271,7 +24260,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
      * precondition. Within an attempt it spares the repeat fences, including
      * the lane read after our own committed entry. */
     uint8_t g, covered = 0;
-    uint64_t rev = 0;
+    uint64_t rev = 0, epoch = 0;
     int hint = -1, rc = EFS_ERR_BUSY;
 
     memset(out, 0, sizeof(*out));
@@ -24341,7 +24330,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             continue; /* the capture met a pending transaction or a row that moved: read again (an earlier BUSY is the caller's) */
         if (rc == EFS_OK)
             rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st,
-                                            &rev);
+                                            &rev, NULL);
         /* K121: the session must still be established, and what the caller
          * observed must still be the state. The member that executes this
          * request (any member hosting both groups, not necessarily the
@@ -24516,12 +24505,12 @@ unpin:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_reuse(h, ino, &hint, &covered);
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev);
+        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev, &epoch);
     set_inode_rc(out, rc, hint);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
         out->inode.revision = rev;
-        reply_note_epoch(h, ino, host_txn_coord, h, &out->inode);
+        out->inode.content_epoch = epoch;
     }
 }
 
