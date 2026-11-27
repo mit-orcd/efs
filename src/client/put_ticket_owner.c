@@ -1,4 +1,5 @@
 #include "client_internal.h"
+#include "progress.h"
 #include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
@@ -15,18 +16,58 @@
  * confirmed, its object was superseded, or its PUT failed); settle then
  * retires it (PUBLISHED) or abandons it (REJECTED, body kept for the
  * leader's collector, which seals the stream floor, K133) in per-stream sequence order. */
+#ifndef LEDGER_MAX /* a test compiles a small one */
 #define LEDGER_MAX 65536u
+#endif
+/* With no wait scope and no thread deadline: how long an admission waits for a
+ * settle to make room before it is refused. */
+#define ADMIT_WAIT_MS 1000u
+#ifndef SETTLE_PERIOD_MS /* a test compiles a long one: only kicks settle */
+#define SETTLE_PERIOD_MS 250u
+#endif
 struct ledger_entry {
     struct efs_put_ticket ticket;
     uint8_t putting; /* PUT or its table update in progress: never swept */
     uint8_t done;
     uint8_t sent; /* an ADMIT may have reached a server */
 };
+/* On the stack of an admission refused while its lane-shard stream may be full. */
+struct stream_wait {
+    struct stream_wait *next;
+    uint32_t shard;
+    uint64_t seq;        /* of its own ticket: only older ones renew the wait */
+    uint64_t retired_ms; /* a settle retired one; 0: none since the last look */
+};
 static struct {
     pthread_mutex_t mu, settle_mu;
     struct ledger_entry *e;
     uint32_t n, cap;
-} g_ledger = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, NULL, 0, 0};
+    struct efs_line room;        /* admissions waiting for a ledger slot */
+    struct stream_wait *refused; /* admissions waiting for their stream */
+    struct efs_cv retired;       /* a settle retired a ticket one waits for */
+} g_ledger = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, NULL, 0, 0,
+              EFS_LINE_INIT(NULL, 0), NULL, EFS_CV_INIT};
+
+static int ledger_has_room(const void *arg)
+{
+    (void)arg;
+    return g_ledger.n < LEDGER_MAX;
+}
+
+/* Caller holds g_ledger.mu. A settle may now have more to do than at the last
+ * kick, and an admission is waiting for one. */
+static int settle_wanted(void)
+{
+    return g_ledger.room.head || g_ledger.refused;
+}
+
+/* The end of an admission's wait that nothing else bounds: a wait scope or the
+ * thread's deadline ends it otherwise. */
+static uint64_t admit_wait_end(void)
+{
+    return efs_wait_current() || efs_client_rpc_deadline_ms()
+               ? 0 : efs_wait_now_ms() + ADMIT_WAIT_MS;
+}
 
 static uint32_t ticket_shard(const struct efs_put_ticket *t)
 {
@@ -128,9 +169,16 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     memcpy(p.ch.nodes, nodes, sizeof(p.ch.nodes));
     memcpy(p.ch.checksums, checksums, sizeof(p.ch.checksums));
     pthread_mutex_lock(&g_ledger.mu);
-    if (g_ledger.n >= LEDGER_MAX) {
-        pthread_mutex_unlock(&g_ledger.mu);
-        return EFS_ERR_BUSY;
+    if (g_ledger.n >= LEDGER_MAX || g_ledger.room.head) {
+        /* First come, first served: a freed slot goes to the head. */
+        efs_client_put_settle_kick();
+        int waited = efs_line_wait(&g_ledger.room, &g_ledger.mu, ledger_has_room,
+                                   NULL, admit_wait_end());
+        if (waited == EFS_OK && efs_client_rpc_past_deadline()) waited = EFS_ERR_BUSY;
+        if (waited != EFS_OK) {
+            pthread_mutex_unlock(&g_ledger.mu);
+            return waited;
+        }
     }
     if (g_ledger.n == g_ledger.cap) {
         uint32_t cap = g_ledger.cap ? g_ledger.cap * 2 : 256;
@@ -162,6 +210,7 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     memset(e, 0, sizeof(*e));
     e->ticket = *out;
     e->putting = 1;
+    efs_line_served(&g_ledger.room); /* only a slot taken renews those behind */
     pthread_mutex_unlock(&g_ledger.mu);
     return EFS_OK;
 }
@@ -172,6 +221,58 @@ static void ledger_mark_sent(uint64_t seq)
     struct ledger_entry *e = ledger_find(seq);
     if (e) e->sent = 1;
     pthread_mutex_unlock(&g_ledger.mu);
+}
+
+/* The server refuses an admission while its lane-shard stream holds
+ * EFS_PUT_TICKET_MAX tickets of this session, each of which is in this ledger
+ * as sent. With fewer than that, a refusal has another cause. Called on a
+ * refusal only. */
+int efs_client_put_stream_full(const struct efs_put_ticket *t)
+{
+    uint32_t shard = ticket_shard(t), others = 0;
+    pthread_mutex_lock(&g_ledger.mu);
+    for (uint32_t i = 0; i < g_ledger.n; i++)
+        others += g_ledger.e[i].sent && g_ledger.e[i].ticket.id.seq != t->id.seq &&
+                  ticket_shard(&g_ledger.e[i].ticket) == shard;
+    pthread_mutex_unlock(&g_ledger.mu);
+    return others >= EFS_PUT_TICKET_MAX;
+}
+
+static void stream_enlist(struct stream_wait *me)
+{
+    pthread_mutex_lock(&g_ledger.mu);
+    me->next = g_ledger.refused;
+    g_ledger.refused = me;
+    pthread_mutex_unlock(&g_ledger.mu);
+}
+
+static void stream_unlist(struct stream_wait *me)
+{
+    pthread_mutex_lock(&g_ledger.mu);
+    struct stream_wait **at = &g_ledger.refused;
+    while (*at != me) at = &(*at)->next;
+    *at = me->next;
+    pthread_mutex_unlock(&g_ledger.mu);
+}
+
+/* EFS_OK: a ticket older than me's left its stream, ask again. The tickets that
+ * were there first are a fixed set, so the renewals end. The server picks who
+ * gets a freed place; a newcomer can take it. */
+static int stream_wait(struct stream_wait *me, struct efs_wait *w, uint64_t end_ms)
+{
+    int rc = EFS_OK;
+    pthread_mutex_lock(&g_ledger.mu);
+    while (rc == EFS_OK && !me->retired_ms) {
+        if (end_ms && efs_wait_now_ms() >= end_ms) rc = EFS_ERR_BUSY;
+        else rc = efs_wait_cond(w, &g_ledger.retired, &g_ledger.mu, NULL, end_ms);
+    }
+    if (me->retired_ms) {
+        efs_wait_moved(w, me->retired_ms);
+        me->retired_ms = 0;
+        rc = EFS_OK;
+    }
+    pthread_mutex_unlock(&g_ledger.mu);
+    return rc;
 }
 
 /* ---- K32 · admission group commit ------------------------------------------
@@ -305,13 +406,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
     uint64_t gen = 0;
     int rc = file_generation(ino, &gen);
     if (rc != EFS_OK) return rc;
-    for (unsigned attempt = 0; ; attempt++) {
-        rc = ledger_add(ino, ci, gen, nodes, checksums, frag_len, delta_off, delta_len, order, out);
-        if (rc != EFS_ERR_BUSY) break;
-        efs_client_put_settle_kick();
-        if (efs_client_rpc_past_deadline() || attempt >= 50) return EFS_ERR_BUSY;
-        usleep(20000);
-    }
+    rc = ledger_add(ino, ci, gen, nodes, checksums, frag_len, delta_off, delta_len, order, out);
     if (rc != EFS_OK) return rc;
     /* From here the ticket may be admitted: it stays in the ledger until a
      * settle retires it, whatever this call returns. The lane shard must
@@ -320,19 +415,41 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
     rc = efs_client_session_admit(ticket_shard(out), &out->id);
     if (rc == EFS_OK && admit_batched(out))
         return EFS_OK;
-    for (unsigned attempt = 0; rc == EFS_OK; attempt++) {
-        if (!attempt) ledger_mark_sent(out->id.seq);
+    if (rc == EFS_OK) ledger_mark_sent(out->id.seq);
+    struct stream_wait full = {NULL, ticket_shard(out), out->id.seq, 0};
+    struct efs_wait wait;
+    uint64_t wait_end = 0;
+    int enlisted = 0;
+    /* tries counts the retries no event of this mount leads to. */
+    for (unsigned tries = 0; rc == EFS_OK;) {
         rc = efs_client_rpc_put_ticket(out, 0, &state);
         /* UNREGISTERED: this lane shard has not admitted the session (K5). */
-        if ((rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_NOT_FOUND) && attempt < 8) {
+        if ((rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_NOT_FOUND) && tries < 8) {
             rc = efs_client_session_admit(ticket_shard(out), &out->id);
-            if (rc == EFS_OK) continue;
+            if (rc == EFS_OK) { tries++; continue; }
         }
-        if (rc != EFS_ERR_BUSY || efs_client_rpc_past_deadline() || attempt >= 50) break;
-        /* Stream full: retire what this mount is done with, then retry. */
-        efs_client_put_settle_kick();
-        usleep(20000);
+        if (rc != EFS_ERR_BUSY || efs_client_rpc_past_deadline()) break;
+        if (!efs_client_put_stream_full(out)) {
+            /* A session or proposal answer: nothing here ends it, so pause. */
+            if (tries++ >= 50) break;
+            efs_client_put_settle_kick();
+            usleep(20000);
+        } else if (!enlisted) {
+            efs_wait_begin(&wait);
+            wait_end = admit_wait_end();
+            stream_enlist(&full);
+            enlisted = 1;
+            efs_client_put_settle_kick();
+            /* One more try now sees a retirement from before the listing. */
+        } else {
+            int waited = stream_wait(&full, &wait, wait_end);
+            if (waited != EFS_OK) { rc = waited; break; }
+        }
         rc = EFS_OK;
+    }
+    if (enlisted) {
+        efs_wait_end(&wait, NULL);
+        stream_unlist(&full);
     }
     if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) rc = EFS_ERR_STALE;
     if (rc != EFS_OK) efs_client_put_release(out->id.seq, 0);
@@ -352,24 +469,31 @@ void efs_client_put_release(uint64_t seq, int landed)
         uint32_t at = (uint32_t)(e - g_ledger.e);
         memmove(e, e + 1, (size_t)(g_ledger.n - at - 1) * sizeof(*e));
         g_ledger.n--;
+        efs_line_wake(&g_ledger.room);
     } else if (e) {
         e->putting = 0;
         if (!landed) e->done = 1;
     }
+    int kick = e && settle_wanted();
     pthread_mutex_unlock(&g_ledger.mu);
+    if (kick) efs_client_put_settle_kick();
 }
 
 void efs_client_put_done(efs_ino_t ino, uint32_t ci, uint64_t object)
 {
     if (!object) return;
+    int kick = 0;
     pthread_mutex_lock(&g_ledger.mu);
     for (uint32_t i = 0; i < g_ledger.n; i++) {
         struct ledger_entry *e = &g_ledger.e[i];
         if (e->ticket.object == object && e->ticket.ino == ino && e->ticket.ci == ci &&
-            !e->putting)
+            !e->putting) {
+            kick |= !e->done && settle_wanted();
             e->done = 1;
+        }
     }
     pthread_mutex_unlock(&g_ledger.mu);
+    if (kick) efs_client_put_settle_kick();
 }
 
 /* A repeated definite publication refusal need not manufacture another
@@ -433,6 +557,7 @@ static uint32_t settle_tickets(const uint64_t *seq, uint32_t n, struct efs_put_t
 
 static void settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t mask, int leading)
 {
+    int freed = 0, renewed = 0;
     pthread_mutex_lock(&g_ledger.mu);
     for (uint32_t j = 0; j < n; j++) {
         if (leading ? j >= mask : !(mask >> j & 1u)) continue;
@@ -442,7 +567,15 @@ static void settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t m
         uint32_t at = (uint32_t)(gone - g_ledger.e);
         memmove(gone, gone + 1, (size_t)(g_ledger.n - at - 1) * sizeof(*gone));
         g_ledger.n--;
+        freed = 1;
+        for (struct stream_wait *s = g_ledger.refused; s; s = s->next)
+            if (s->shard == ticket_shard(&t[j]) && t[j].id.seq < s->seq) {
+                s->retired_ms = efs_wait_now_ms();
+                renewed = 1;
+            }
     }
+    if (freed) efs_line_wake(&g_ledger.room);
+    if (renewed) efs_cv_broadcast(&g_ledger.retired);
     pthread_mutex_unlock(&g_ledger.mu);
 }
 
@@ -624,7 +757,8 @@ static void *settle_main(void *arg)
         if (!g_settle.kicked) {
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += 250000000L;
+            ts.tv_sec += SETTLE_PERIOD_MS / 1000u;
+            ts.tv_nsec += (long)(SETTLE_PERIOD_MS % 1000u) * 1000000L;
             if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
             pthread_cond_timedwait(&g_settle.cv, &g_settle.mu, &ts);
         }

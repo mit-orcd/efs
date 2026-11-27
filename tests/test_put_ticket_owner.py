@@ -42,6 +42,7 @@ int efs_client_rpc_past_deadline(void){return 0;}
 static _Thread_local uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 int efs_client_put_id(struct efs_opid *out){memset(out,0,sizeof(*out));out->client_uuid[0]=9;out->session_epoch=1;out->seq=next_seq++;return EFS_OK;}
 int efs_client_rpc_getchunks_fileid(efs_export_id_t e,efs_ino_t ino,uint64_t g,uint32_t start,struct efs_chunk_rec *r,uint32_t *n,uint64_t *resolved)
 {(void)e;(void)g;(void)start;(void)r;(void)n;gen_rpcs++;*resolved=ino==4097?7:0;return gen_rc;}
@@ -370,7 +371,7 @@ int main(void){
 # must not require a prebuilt, possibly differently instrumented libefs.a.
 sources = [os.environ.get('EFS_PUT_OWNER_SOURCE', 'src/client/put_ticket_owner.c'), 'src/meta/put_ticket.c', 'src/kv/kv_key.c',
            'src/common/publication.c', 'src/common/checksum.c',
-           'src/sim/opid.c', 'src/client/stop_phase.c',
+           'src/sim/opid.c', 'src/client/stop_phase.c', 'src/client/progress.c',
            'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c',
            'deps/blake3/blake3_portable.c']
 flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror',

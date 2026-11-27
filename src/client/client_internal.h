@@ -461,6 +461,7 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
  * per-stream sequence order. Background thread: kick after a REPORT. */
 int efs_client_put_settle(void);
 void efs_client_put_settle_kick(void);
+int efs_client_put_stream_full(const struct efs_put_ticket *t);
 void efs_client_put_settle_stop(void);
 uint32_t efs_client_put_outstanding(void);
 /* STATUS does not establish a session; state is not a PUT permit. */

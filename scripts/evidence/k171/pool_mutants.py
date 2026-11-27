@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""K171: each mutant of the writeback and PUT pools' use of progress.h must fail
-the test named with it.
+"""K171: each mutant of the writeback and PUT pools' and the put-ticket owner's
+use of progress.h must fail the test named with it.
 
-Each runs on a copy of src/, include/ and tests/, in its own process group under
+Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
 a time limit. A mutant is killed by an assertion, a contract abort or a hang; a
 build error counts as survived.
 """
@@ -19,6 +19,7 @@ root = Path(__file__).resolve().parents[3]
 LIMIT_S = 60
 WB, PUT = 'src/client/efs_fuse/writeback.c', 'src/client/write.c'
 WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_pool_budget'
+OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
@@ -45,13 +46,41 @@ MUTANTS = {
         'src/client/progress.c', 'if (v.end && !source->of_self)', 'if (v.end)', SHARD),
     'PUT: a queued job renews nobody': (
         PUT, 'efs_line_served(&g_put_sh[si].room);', '', SHARD),
+    'ledger: a settle wakes nobody': (
+        OWNER, 'if (freed) efs_line_wake(&g_ledger.room);', '(void)freed;', TICKET),
+    'ledger: a never-sent release wakes nobody': (
+        OWNER, 'efs_line_wake(&g_ledger.room);\n    } else if (e) {', '} else if (e) {', TICKET),
+    'ledger: a finished PUT asks for no settle': (
+        OWNER, 'if (kick) efs_client_put_settle_kick();\n}\n\nvoid efs_client_put_done', '(void)kick;\n}\n\nvoid efs_client_put_done', TICKET),
+    'ledger: a taken slot renews nobody': (
+        OWNER, 'efs_line_served(&g_ledger.room);', '', TICKET),
+    'ledger: a newcomer takes a slot past the head': (
+        OWNER, 'if (g_ledger.n >= LEDGER_MAX || g_ledger.room.head) {', 'if (g_ledger.n >= LEDGER_MAX) {', TICKET),
+    'ledger: the second cuts a thread deadline': (
+        OWNER, 'efs_wait_current() || efs_client_rpc_deadline_ms()', 'efs_wait_current()', TICKET),
+    'stream: waits right after listing': (
+        OWNER, 'enlisted = 1;\n            efs_client_put_settle_kick();',
+        'enlisted = 1;\n            efs_client_put_settle_kick();\n            if (stream_wait(&full, &wait, wait_end) != EFS_OK) break;', TICKET),
+    'stream: any stream renews': (
+        OWNER, 'if (s->shard == ticket_shard(&t[j]) && t[j].id.seq < s->seq)', 'if (t[j].id.seq < s->seq)', TICKET),
+    'stream: a newer ticket renews': (
+        OWNER, ' && t[j].id.seq < s->seq)', ')', TICKET),
+    'stream: a retirement wakes nobody': (
+        OWNER, 'if (renewed) efs_cv_broadcast(&g_ledger.retired);', '(void)renewed;', TICKET),
+    'stream: a retirement does not renew': (
+        OWNER, 'efs_wait_moved(w, me->retired_ms);', '', TICKET),
+    'stream: every refusal pauses': (
+        OWNER, 'if (!efs_client_put_stream_full(out)) {', 'if (1) {', TICKET),
+    'RPC: a full stream is asked again here': (
+        'src/client/inode_rpc.c', 'if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))',
+        'if(0 && efs_client_put_stream_full(ticket))', RPC),
 }
 
 
 def run(test, path=None, text=None):
     """(exit status or None for a hang, stderr)"""
     with tempfile.TemporaryDirectory(prefix='efs-k171-pool-mut-') as d:
-        for tree in ('src', 'include', 'tests'):
+        for tree in ('src', 'include', 'deps', 'tests'):
             shutil.copytree(root / tree, Path(d) / tree,
                             ignore=shutil.ignore_patterns('*.o', '__pycache__'))
         if path:
@@ -81,7 +110,7 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD):
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

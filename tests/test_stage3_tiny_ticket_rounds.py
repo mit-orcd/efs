@@ -53,7 +53,7 @@ int main(void) {
 '''
 sources = ['src/client/put_ticket_owner.c','src/meta/put_ticket.c','src/kv/kv_key.c',
            'src/common/publication.c','src/common/checksum.c','src/sim/opid.c',
-           'src/client/stop_phase.c','deps/blake3/blake3.c',
+           'src/client/stop_phase.c','src/client/progress.c','deps/blake3/blake3.c',
            'deps/blake3/blake3_dispatch.c','deps/blake3/blake3_portable.c']
 with tempfile.TemporaryDirectory(prefix='efs-p3h-') as d:
     p=Path(d)/'probe.c'; p.write_text(code); exe=p.with_suffix('')
