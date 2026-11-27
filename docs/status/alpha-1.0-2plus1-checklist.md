@@ -309,8 +309,9 @@ Historical October 22 legend (retained):
 | K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | OPEN | yes | [K183](k/K183.md) |
 | K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | OPEN | yes | [K184](k/K184.md) |
 | K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | OPEN | yes | [K185](k/K185.md) |
+| K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | OPEN | yes | [K186](k/K186.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 63 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (185 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 63 VERIFY / 4 CLOSED / 6 DECIDED / 13 OPEN (186 rows).
 <!-- K-REGISTER:END -->
 
 

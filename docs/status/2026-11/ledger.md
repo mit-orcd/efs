@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [D66 recorded, K186 opened](ledger/20261127-007-d66-k186.md): **recorded on devel Nov 27**
 - [Wave 131 merge](ledger/20261127-006-wave-131.md): **merged into devel Nov 27 (gate `080d2102b`)**
 - [New rows K182, K183 and K184; the soak rehearsal page](ledger/20261127-005-rows.md)
 - [Wave 130 merge](ledger/20261127-004-wave-130.md): **merged into devel Nov 27 (gate `31cc06b36`)**
