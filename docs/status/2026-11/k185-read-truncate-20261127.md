@@ -179,7 +179,9 @@ that no caller holds `idx_mu`, or a lock ordered after it, across any of these c
 
 `include/efs/meta_apply.h`, `include/efs/metadata.h`, `src/meta/meta_apply/attr.c`, `src/meta/metadata.c`,
 `src/server/raft_host.c`, `src/client/ops.c`, `src/client/read.c`, `src/client/client_internal.h`. None of the files
-reserved to the K171 session is edited. `inode_rpc.c` is relied on.
+reserved to the K171 session is edited. `inode_rpc.c` is relied on. `struct efs_inode_mem` appears only in
+`metadata.h` and `metadata.c` (allocated and copied in memory, never stored or sent), so `seen_epoch` changes no format;
+it adds 8 bytes to each cached row.
 
 ### Tests
 
@@ -187,6 +189,11 @@ reserved to the K171 session is edited. `inode_rpc.c` is relied on.
   `test_k121_recapture.py`); a client harness for the adopt rules and the retry table.
 - Two mounts: `read_truncate.py --parts gap` with 0 BAD (fails today without timing), then `--parts race`. The gap
   rewrite cases will need their expected values written for the answer to question 2.
+- The row's harness, `scripts/evidence/s6/k17_ab.sh` with `k17_ab_report.py`: class `truncate-in-flight` (the shrunk
+  version, then zeros to the old length) must read 0. By reading, not run: the design alone removes it, because such a
+  read has zeros past the new end and client B only reads. Old data ending at a request step (case 1) would still
+  be saved, as class `rest` after a shrink or `rewrite-in-flight` after a rewrite. The harness opens the file for each
+  read (`read_file`, `w125_concurrent.py`), so case 2, which needs a held descriptor, is covered by the gap part only.
 - Sliced-source tests that cover `ops.c`, `read.c`, `raft_host.c`, `attr.c`.
 
 ## Rejected
@@ -198,6 +205,8 @@ reserved to the K171 session is edited. `inode_rpc.c` is relied on.
 
 ## What a read may still show after this (needs a D65 answer)
 
+The row's invariant is "the file as it was before or as it is after". Cases 1, 2 and 4 below are neither.
+
 1. **A `read()` over 512 KiB** is several requests, each judged alone: old data ending at a 512 KiB step (a length of
    neither version; 2 in this race), or on a rewrite old bytes followed by new ones. No zeros past the new end. Removing
    it needs one snapshot across requests: not proposed.
@@ -207,8 +216,8 @@ reserved to the K171 session is edited. `inode_rpc.c` is relied on.
 3. A read inside the 200 ms map freshness returns the complete old version.
 4. **D65 is not fully met here.** A client with unpublished data on the file is not checked: it can still read the old
    length with zeros past another client's cut until its own publication resolves. (Cases 1 to 3 have no zero tail.)
-5. Same-length in-place rewrite: new and old blocks mixed while the writer writes (left open by D65). Zeros inside the
-   new length during a rewrite's publication were not seen.
+5. Same-length in-place rewrite, left open by D65. Not run. By reading: nothing shrinks, so no epoch moves, the check
+   never fires, and new and old blocks can mix while the writer writes.
 6. `EBUSY` after four shrinks in a row (table above).
 
 ## Limits and remaining gates
