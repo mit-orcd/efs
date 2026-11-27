@@ -1815,3 +1815,7 @@ test-enomem-contracts-local:
 	python3 scripts/evidence/enomem-admission/test_namespace_proof.py
 	python3 scripts/evidence/enomem-admission/test_retirement.py
 	python3 scripts/evidence/enomem-admission/test_workload_result.py
+
+.PHONY: test-enomem-diagnostic-local
+test-enomem-diagnostic-local:
+	@set -e; for test in scripts/evidence/enomem-admission/test_*.py; do python3 "$$test"; python3 -O "$$test"; done

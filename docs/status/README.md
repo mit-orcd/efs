@@ -11,6 +11,8 @@ Prior live G/H check: [isolated xorinox capture validation PASS](2026-11/stage3-
 
 ## Start here
 
+[Launcher integration review](../../results/soak/launcher-parent-integration-20261127.md): launcher-only candidate on current devel; earlier root VM PASS limited by review findings; task/mapping proof strengthened, local compatibility PASS, new real Linux qualification NOTRUN. Soak stays stopped.
+
 [Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): source `65615f71e` passes focused, mounted/fault/pressure, failover and eight declared loopback Stage 2 gates. fstor007 native rerun COMPLETE: 885 commands, zero failures/overruns, three declared host-limit skips. Intel1 sanitizers PASS (86 ASan/UBSan, 72 TSan, 14 focused); two added G/H commands PASS on integrated `5a21dcca9`. Original failures and incomplete attempts retained. Node9901 also COMPLETE: 885 commands, zero failures/overruns, the same three declared limits; occupied node9900 remains NOTRUN. Scoped append qualification PASS; merged into devel at `085160d35`, owned scratch/build cleanup complete, evidence retained.
 
 | Need | Read |
