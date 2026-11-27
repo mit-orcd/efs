@@ -12,7 +12,9 @@ class InventoryTests(unittest.TestCase):
   (p/'stat').write_text('100 (fixture) '+' '.join(fields))
   (p/'mountinfo').write_text('1 0 0:1 / / rw - tmpfs tmpfs rw\n')
   for name in ('cwd','exe','root'):(p/name).symlink_to('/outside')
-  (p/'maps').write_text('');(p/'map_files').mkdir();(p/'task').mkdir();(p/'task/100').symlink_to('..')
+  (p/'maps').write_text('');(p/'map_files').mkdir();(p/'task').mkdir();(p/'task/100').mkdir()
+  for name in ['stat','ns','fd','maps','mountinfo']:(p/'task/100'/name).symlink_to('../../'+name)
+  for name in ['cwd','exe','root']:(p/'task/100'/name).symlink_to('/outside')
   return p
  def test_all_refs_and_mount_namespaces(self):
   with tempfile.TemporaryDirectory() as t:
@@ -38,11 +40,11 @@ class InventoryTests(unittest.TestCase):
    self.assertFalse(inventory('/owned',base)['complete'])
  def test_missing_user_executable_is_incomplete(self):
   with tempfile.TemporaryDirectory() as t:
-   base=Path(t);p=self.fixture(base);(p/'exe').unlink()
+   base=Path(t);p=self.fixture(base);(p/'exe').unlink();(p/'task/100/exe').unlink()
    self.assertFalse(inventory('/owned',base)['complete'])
  def test_missing_kernel_executable_is_allowed(self):
   with tempfile.TemporaryDirectory() as t:
-   base=Path(t);p=self.fixture(base);(p/'exe').unlink()
+   base=Path(t);p=self.fixture(base);(p/'exe').unlink();(p/'task/100/exe').unlink()
    text=(p/'stat').read_text();prefix,tail=text.rsplit(')',1);fields=tail.split();fields[6]=str(0x00200000)
    (p/'stat').write_text(prefix+') '+' '.join(fields))
    result=inventory('/owned',base)
@@ -122,7 +124,7 @@ class InventoryTests(unittest.TestCase):
    self.assertFalse(inventory('/owned',base)['complete'])
  def add_task(self,p,tid=101):
   task=p/'task'/str(tid)
-  shutil.copytree(p,task,symlinks=True,ignore=shutil.ignore_patterns('task'))
+  shutil.copytree(p,task,symlinks=True,ignore=shutil.ignore_patterns('task','map_files'))
   (task/'stat').write_text((task/'stat').read_text().replace('100 (fixture)',str(tid)+' (fixture)'))
   return task
  def scan(self,base,host,reader=None):
@@ -144,7 +146,10 @@ class InventoryTests(unittest.TestCase):
    with self.subTest(target=target),tempfile.TemporaryDirectory() as t:
     base=Path(t);p,host=self.host_fixture(base);task=self.add_task(p)
     (task/'maps').write_text('1000-2000 rw-p 00000000 00:01 42 '+target+'\n')
-    (task/'map_files/1000-2000').symlink_to(target)
+    (p/'maps').write_text((task/'maps').read_text())
+    (p/'map_files/1000-2000').symlink_to(target)
+    self.assertFalse((task/'map_files').exists())
+    self.assertFalse((p/'task/100/map_files').exists())
     (task/'ns/mnt').unlink();(task/'ns/mnt').symlink_to('mnt:[77]')
     (task/'mountinfo').write_text('1 0 0:1 / /alias rw - tmpfs tmpfs rw\n')
     r=self.scan(base,host);self.assertTrue(r['complete'],r)
@@ -176,4 +181,20 @@ class InventoryTests(unittest.TestCase):
       else:(task/'ns/mnt').unlink();(task/'ns/mnt').symlink_to('mnt:[99]')
      return result
     self.assertFalse(self.scan(base,host,reader)['closure_proved'])
+ def test_task_group_mapping_mismatch_refused(self):
+  with tempfile.TemporaryDirectory() as t:
+   base=Path(t);p,host=self.host_fixture(base);task=self.add_task(p)
+   (task/'maps').write_text('1000-2000 rw-p 00000000 00:01 42 /owned/live\n')
+   self.assertFalse(self.scan(base,host)['closure_proved'])
+ def test_mapping_changed_after_task_scan_refused(self):
+  with tempfile.TemporaryDirectory() as t:
+   base=Path(t);p,host=self.host_fixture(base);changed=False
+   def reader(path):
+    nonlocal changed
+    result=dict(mount_id=1,device='0:1',target=os.readlink(path))
+    if not changed and str(path).startswith(str(p)+'/task/'):
+     changed=True;(base/'1/maps').write_text('1000-2000 rw-p 00000000 00:01 42 /owned/live\n')
+     (base/'1/map_files/1000-2000').symlink_to('/owned/live')
+    return result
+   self.assertFalse(self.scan(base,host,reader)['closure_proved'])
 if __name__=='__main__':unittest.main()

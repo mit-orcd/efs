@@ -214,7 +214,12 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
     # A file-backed mapping keeps an inode alive after close(fd). Require a
     # complete matching map_files view, and use the same mount/alias proof as
     # for descriptors. Permission failures or racing VMAs refuse the scan.
+    map_base=proc/str(pid)
     with (base/'maps').open() as stream:maps_before=stream.read(4*1024*1024+1)
+    # Linux exposes map_files only at the thread-group root. Tasks share
+    # the mm; require their maps to match that view, never invent a TID path.
+    with (map_base/'maps').open() as stream:group_maps=stream.read(4*1024*1024+1)
+    check(group_maps==maps_before,'task/group maps differ')
     check(len(maps_before)<=4*1024*1024,'task maps bound')
     map_bytes+=len(maps_before.encode());check(map_bytes<=64*1024*1024,'aggregate maps bound')
     file_ranges=set()
@@ -223,15 +228,15 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
      check(len(fields)>=5 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',fields[0]) and fields[4].isdigit(),'invalid maps record')
      if int(fields[4]):file_ranges.add(fields[0])
     mapped=set()
-    with os.scandir(base/'map_files') as entries:
+    with os.scandir(map_base/'map_files') as entries:
      for entry in entries:
       within_bound();mapping_count+=1
       check(mapping_count<=262144 and re.fullmatch('[0-9a-f]+-[0-9a-f]+',entry.name),'mapping inventory bound/name')
       mapped.add(entry.name);observe(Path(entry.path))
     check(mapped==file_ranges,'incomplete map_files coverage')
     with (base/'maps').open() as stream:maps_after=stream.read(4*1024*1024+1)
-    check(maps_after==maps_before and {p.name for p in (base/'map_files').iterdir()}==mapped,'mapping set changed')
-    map_records.append((base,maps_before,mapped))
+    check(maps_after==maps_before and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'mapping set changed')
+    map_records.append((base,map_base,maps_before,mapped))
     check(identity==process_identity(proc,pid),'process replaced')
    except (OSError,ValueError,IndexError,KeyError) as error:errors.append({'pid':pid,'tid':tid,'error':type(error).__name__,'detail':str(error)})
   if host_proved:
@@ -254,10 +259,11 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
    within_bound()
    check((base/'stat').read_text().rsplit(')',1)[1].split()[19]==start and
          os.readlink(base/'ns/pid')==pid_ns and os.readlink(base/'ns/mnt')==mnt_ns,'task identity/namespace changed')
-  for base,text,mapped in map_records:
+  for base,map_base,text,mapped in map_records:
    within_bound()
    with (base/'maps').open() as stream:final_maps=stream.read(4*1024*1024+1)
-   check(final_maps==text and {p.name for p in (base/'map_files').iterdir()}==mapped,'final mapping set changed')
+   with (map_base/'maps').open() as stream:group_maps=stream.read(4*1024*1024+1)
+   check(final_maps==group_maps==text and {p.name for p in (map_base/'map_files').iterdir()}==mapped,'final mapping set changed')
   check(namespace_fds<=namespaces,'held mount namespace has no observable process')
   for path,text,_ in views.values():
    within_bound()

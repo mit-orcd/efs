@@ -38,3 +38,13 @@ Independent final parent review is pending.
 Raw local logs are in the sibling work directory, outside Git. Reproduce with
 `make test-enomem-diagnostic-local` (Python 3 and native C compiler), then
 `make docs-check`, canonical graph rebuild and `python3 tests/test_code_graph.py`.
+
+
+Re-review caught a draft procfs-layout error: Linux exposes `map_files` only in
+the thread-group directory. Corrected to bind every task's maps to the PID-level
+maps/map_files view, refusing unequal maps or missing coverage. Fixtures now
+omit task-level map_files, matching the kernel interface; private-task maps
+mismatch and changes after an earlier task scan have refusal controls. This
+correction has local tests only and does not change the Linux NOTRUN verdict.
+Kernel source: https://raw.githubusercontent.com/torvalds/linux/master/fs/proc/base.c
+(`tgid_base_stuff` versus `tid_base_stuff`).
