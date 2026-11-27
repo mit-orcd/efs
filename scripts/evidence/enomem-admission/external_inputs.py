@@ -4,11 +4,11 @@ A trace is evidence only when its caller supplies independently established
 initial-fd, process-root and observer provenance. Unsupported trace records
 refuse; this module never upgrades partial capture to complete qualification.
 """
-import ast,hashlib,json,os,re,stat,struct,time
+import ast,hashlib,json,os,re,stat,struct,time,sys
 from pathlib import Path
 from readiness import check
 
-FIELDS=('st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns')
+FIELDS=('st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns','st_nlink')
 
 def identity(path):
     path=Path(path);check(path.is_absolute(),'absolute external input required')
@@ -27,7 +27,13 @@ def identity(path):
         after=os.fstat(fd)
         check(tuple(getattr(before,k) for k in FIELDS)==tuple(getattr(after,k) for k in FIELDS),'input changed while hashing')
         check(resolved.stat().st_ino==before.st_ino,'external input replaced')
-        return dict(path=str(path),resolved=str(resolved),links=links,metadata=[getattr(before,k) for k in FIELDS],sha256=digest.hexdigest())
+        extra={}
+        if sys.platform=='linux':
+            import array,fcntl
+            generation=array.array('l',[0]);fcntl.ioctl(fd,0x80087601,generation,True)
+            fields=dict(line.split(':',1) for line in Path('/proc/self/fdinfo',str(fd)).read_text().splitlines())
+            extra=dict(generation=generation[0]&0xffffffff,mount_id=int(fields['mnt_id']),filesystem_id=os.fstatvfs(fd).f_fsid)
+        return dict(**extra,path=str(path),resolved=str(resolved),links=links,metadata=[getattr(before,k) for k in FIELDS],sha256=digest.hexdigest())
     finally:os.close(fd)
 
 def freeze(paths):
