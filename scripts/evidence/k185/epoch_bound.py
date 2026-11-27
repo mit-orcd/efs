@@ -3,12 +3,17 @@
 
 Three members on loopback, daemons on 18900 to 18999, mounts A (member 1) and B (member 2). B runs with the
 smallest row cache (EFS_CLIENT_META_MB=16) and EFS_STAGE_DBG=1, which prints one `epoch-sweep: kept= next=` line
-per walk. A writes 20,000 files twice (the second time through O_TRUNC, so each has an epoch); B reads all of them.
+per walk. A writes 12,000 files twice, 32 at a time (the second time through O_TRUNC, so each has an epoch); B reads all.
 A then shrinks every file; B reads all of them again, each answer the old or the new content, and once more past
 its 200 ms mapping freshness, each the new content. VERDICT PASS: no other answer, and B had dropped entries
 before the shrink, so the later passes read files whose entry was gone.
+
+A walk needs more than 4096 entries and a drop needs rows evicted from a cache of at least 16 MB, more files than a
+300 s run writes here. The recorded run uses a host copy with both floors lowered (sweep_floors.py) and
+K185_FILES=1500 K185_META_MB=1.
 """
 import itertools, os, re, shutil, socket, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
@@ -30,7 +35,7 @@ def free_port(host=k.HOST, udp=False):
 
 k.free_port = free_port
 assert k.fuse_ok()
-FILES = int(os.environ.get('K185_FILES') or 20000)
+FILES = int(os.environ.get('K185_FILES') or 12000)
 env = {key: value for key, value in os.environ.items() if not key.startswith('EFS_')}
 env['EFS_TRANSPORT'] = 'tcp'
 work = Path(tempfile.mkdtemp(prefix='efs-k185e-', dir=os.environ.get('TMPDIR')))
@@ -51,7 +56,7 @@ def read(path):
 
 
 def sweeps(mount):
-    return [line for line in mount.logp.read_text(errors='replace').splitlines() if line.startswith('epoch-sweep:')]
+    return [line for line in mount.logp.read_text(errors='replace').splitlines() if ' epoch-sweep: ' in line]  # the log stamps each line
 
 
 def total(lines, key):
@@ -65,23 +70,30 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     A = k.Mount(c, 1, 'a')
-    B = k.Mount(c, 2, 'b', env=dict(env, EFS_CLIENT_META_MB='16', EFS_STAGE_DBG='1'))
-    t = time.monotonic()
-    for i in range(FILES):
+    B = k.Mount(c, 2, 'b', env=dict(env, EFS_CLIENT_META_MB=os.environ.get('K185_META_MB') or '16', EFS_STAGE_DBG='1'))
+    pool = ThreadPoolExecutor(32)
+
+    def each(fn):
+        return sum(pool.map(fn, range(FILES)))
+
+    def write_twice(i):
         for data in (b'x', old(i)):
             with open(A.path / f'f{i}', 'wb') as f:
                 f.write(data)
+        return 0
+
+    t = time.monotonic()
+    each(write_twice)
     print(f'epoch-bound wrote {FILES} files twice in {time.monotonic() - t:.0f} s', flush=True)
-    bad = sum(read(B.path / f'f{i}') != old(i) for i in range(FILES))
+    bad = each(lambda i: read(B.path / f'f{i}') != old(i))
     print(f'epoch-bound first pass: wrong={bad} at {time.monotonic() - t:.0f} s', flush=True)
     early = sum(total(sweeps(B), 'dropped'))
     print(f'epoch-bound dropped before the shrink={early}', flush=True)
-    for i in range(FILES):
-        os.truncate(A.path / f'f{i}', len(new(i)))
+    each(lambda i: os.truncate(A.path / f'f{i}', len(new(i))) or 0)
     print(f'epoch-bound shrunk at {time.monotonic() - t:.0f} s', flush=True)
-    mixed = sum(read(B.path / f'f{i}') not in (old(i), new(i)) for i in range(FILES))
+    mixed = each(lambda i: read(B.path / f'f{i}') not in (old(i), new(i)))
     time.sleep(0.5)  # past B's 200 ms freshness; judges nothing before it
-    late = sum(read(B.path / f'f{i}') != new(i) for i in range(FILES))
+    late = each(lambda i: read(B.path / f'f{i}') != new(i))
     lines = sweeps(B)
     kept, dropped = total(lines, 'kept'), total(lines, 'dropped')
     print(f'epoch-bound after shrink: neither={mixed} not_new={late} at {time.monotonic() - t:.0f} s')

@@ -392,12 +392,21 @@ def own(A, B):
     time.sleep(0.3)
     fd = os.open(B.path / name, os.O_RDWR)
     assert os.pread(fd, len(old), 0) == old
+    ino = os.stat(A.path / name).st_ino
+
+    def step(what):
+        got = read_all(A.path / name)[1]
+        print(f'own step {what}: member={member_size(ino)} A reads len={len(got)} own4k={got[:4096] == mine}', flush=True)
+
     os.pwrite(fd, mine, 0)
-    w = os.open(A.path / name, os.O_WRONLY)
+    w = os.open(A.path / name, os.O_WRONLY)  # no query in between: B's 4 KiB must still be unflushed here
     os.ftruncate(w, 0)
     os.pwrite(w, new, 0)
     os.close(w)
-    ino, closed = os.fstat(fd).st_ino, time.time()
+    closed = time.time()
+    step('A closed')
+    time.sleep(2)  # B makes no call
+    step('2 s later')
     for at in (0.3, 1, 4, 10):
         time.sleep(max(0, closed + at - time.time()))
         got = os.pread(fd, len(old), 0)
@@ -407,8 +416,9 @@ def own(A, B):
     got = os.pread(fd, len(old), 0)
     print(f'own after fsync: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine} member={member_size(ino)}')
     os.close(fd)
-    got = read_all(B.path / name)[1]
-    print(f'own new open: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine}', flush=True)
+    for who, mount in (('B', B), ('A', A)):
+        got = read_all(mount.path / name)[1]
+        print(f'own new open on {who}: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine}', flush=True)
 
 
 def unlinked(A, B):

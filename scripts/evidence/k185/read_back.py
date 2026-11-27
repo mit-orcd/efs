@@ -4,7 +4,8 @@
 Three members on loopback from TREE's binaries, daemons on 18900 to 18999, one mount (every EFS open is direct I/O,
 so each read reaches the client). Four cases of 384 MiB, in 1 MiB calls: a new file (write, close, read), a file
 overwritten through O_TRUNC (write, close, read), one descriptor (write, fsync, read), and a file read first and
-then overwritten in place (write, fsync, read). Printed per case: write and read seconds, and the fragment GETs the three members
+then overwritten in place (write, fsync, read); and a fifth, `hot`: 64 files of 4 MiB each read back right after
+its fsync. Printed per case: write and read seconds, and the fragment GETs the three members
 served during the read (efs-mgmt io-stats get_chunk ops; a worker reports in batches of 64, so a count is rough to
 a few hundred). Run base and fix alternately.
 """
@@ -87,6 +88,20 @@ try:
         print(f'READBACK {tree.name} {case} MiB={N} write_s={wrote:.2f} read_s={read:.2f} '
               f'read_MiB_s={N / read:.0f} gets={gets() - before}', flush=True)
         os.unlink(path)
+    # hot: 64 files of 4 MiB, each read back on its descriptor right after fsync, inside the mapping's freshness
+    before, read = gets(), 0.0
+    for n in range(64):
+        fd = os.open(A.path / f'hot{n}', os.O_RDWR | os.O_CREAT, 0o644)
+        for i in range(4):
+            assert os.pwrite(fd, block(f'hot{n}', i), i * M) == M
+        os.fsync(fd)
+        t = time.perf_counter()
+        for i in range(4):
+            assert os.pread(fd, M, i * M) == block(f'hot{n}', i), (n, i)
+        read += time.perf_counter() - t
+        os.close(fd)
+    print(f'READBACK {tree.name} hot MiB=256 read_s={read:.2f} read_MiB_s={256 / read:.0f} gets={gets() - before}',
+          flush=True)
     A.close()
 finally:
     c.stop_all()
