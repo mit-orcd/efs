@@ -278,8 +278,8 @@ its deadline. Under D64 (a write waits on acknowledgement progress, not a fixed 
 
 ## Stand-in reproducer on xorinox (2026-11-26)
 
-Verdict: **NOTRUN.** The stand-in did not fail on the failing control in 3 of 3 attempts, so it is not valid and no other arm was
-measured. Item: [K170](../k/K170.md), the row's ior reproducer. xorinox has no ior and no MPI.
+Verdict: **NOTRUN: not a reproducer.** The stand-in did not fail on the failing control in 3 of 3 attempts, so it is not valid, shows
+nothing either way about any tree, and no other arm was measured. Item: [K170](../k/K170.md), the row's ior reproducer. xorinox has no ior and no MPI.
 
 Source: control `6ede10a1e` (arm C) run; `ced200c52`, `4d0cab866` and this branch's `1ce21185a` built, not run. Each from
 `git archive <commit>`, `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<commit>`, 3 warnings each. C binaries: `efsd` `f98c51ca...`,
@@ -311,6 +311,49 @@ Limits: the client does not log a drain-headroom refusal, so whether the failing
 a seventh of the ior runs on node9900 above, and there the unfixed tree failed at 16 tasks in 1 of 8 runs. Raw logs (not in Git):
 `/Users/mike/efs-artifacts/k170x-20261127/` and the same path under `$HOME/efs-artifacts/` on xorinox, `SHA256SUMS`
 `4c3fbf42c0e03a2dc9086db49541c7a810a99605e461a94559d1316ef96f4a31`.
+
+## ior comparison on node9900 (design fixed 2026-11-27)
+
+Verdict: **NOTRUN** (prepared on the Mac; the run waits for the coordinator's go on node9900). Item: [K170](../k/K170.md), the row's ior
+reproducer on what devel carries. Design: coordinator, fixed before the run; script `scripts/evidence/k170/ior_pairs.py`, whose
+header states the counting rules.
+
+Arms: C = control `6ede10a1e`, D = devel `5360d98ee`. Shape: node9900, 3 loopback members on ports 19300-19302, one mount, TCP,
+ior 4.0.0, 512 MiB per task, 2 MiB transfers, default dcache limits, `--quota 200G`; one harness copy (arm D's
+`scripts/evidence/ior/ior_scaling.py`, all four phases, hard phase 10 segments) for both arms. Order C D C D; 12 attempts per arm at
+32 tasks, then 16 per arm at 16 tasks. An attempt starts when the 1-minute load is under 2 (up to 10 minutes, else the run stops).
+
+Expected checks, fixed before the run: C shows ENOMEM in at least 2 of 12 attempts at 32 tasks, else the run stops there and proves
+nothing (NOT A REPRODUCER). Valid and D with no ENOMEM in any attempt at both sizes: the row can move to VERIFY. Any ENOMEM on D, in
+any call or phase: OPEN, with that attempt's logs. EAGAIN, EIO, short counts (K172, K176) and close failures (K171) are counted per arm
+and not held against K170. An ior failure ends the attempt, so each arm also reports how many attempts finished the easy write; zero
+ENOMEM on D is only as strong as that number. A void attempt (setup failure) or a load stop is not one of the counted attempts.
+Limit: ior prints no errno for a failed `close()`, so an ENOMEM at close is seen only if the client log has an `rc=-12` line, which the
+summary lists and does not count.
+
+Commands, from the repository root on the Mac, in bash (ORCD access only through the coordinator's socket wrapper `$O`):
+
+    O=.claude/coord-scripts/orcd   # in the main checkout
+    R=/tmp/efs-k170-ior-20261127
+    build() { COPYFILE_DISABLE=1 git archive "$2" | gzip | $O node9900 "mkdir -p $R/$1 && tar -xz -C $R/$1 && echo $2 > $R/$1/.commit" &&
+      $O node9900 "cd $R/$1 && EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j32 efsd efs-fuse efs-mgmt EFS_GIT_ID=$2 > build.log 2>&1"; }
+    build C 6ede10a1e; build D 5360d98ee
+    $O node9900 "cat > $R/ior_pairs.py" < scripts/evidence/k170/ior_pairs.py
+    $O node9900 "python3 $R/ior_pairs.py selftest | tail -1; ss -ltn | grep -c ':1930[0-2] '; df -h /tmp; screen -ls; pgrep -af 'efsd|efs-fuse|ior'"
+
+On the host (expected before the start: `selftest ok`, no listener on those ports, no other session's cluster or gate):
+
+    R=/tmp/efs-k170-ior-20261127; mkdir -p $R/tmp; cd $R
+    SCREENDIR=$HOME/.screen screen -dmS efs-k170-ior bash -c 'unset EFS_FUSE_PREFIX; R=/tmp/efs-k170-ior-20261127
+      A=$HOME/efs-artifacts/k170-20261124/ior-20261127; mkdir -p $A
+      TMPDIR=$R/tmp python3 $R/ior_pairs.py run --harness $R/D/scripts/evidence/ior/ior_scaling.py --c $R/C --d $R/D \
+        --ior $HOME/efs-tools/ior-4.0.0/bin/ior --mpiexec $HOME/anaconda3/bin/mpiexec --out $A --work $R/work >> $A/run.log 2>&1
+      echo $? > $A/done'
+
+Afterwards: `cd $A && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS`; copy `summary.txt`,
+`attempts.jsonl`, `run.log` and `SHA256SUMS` to `/Users/mike/efs-artifacts/k170-20261124/ior-20261127/`. Cleanup: confirm no process
+and no mount under `$R`, then `~/bin/edelete --force --delete /tmp/efs-k170-ior-20261127` (that exact path; other `efs-k170-*` trees
+belong to others). The script removes a failed attempt's work tree itself after the same check.
 
 ## Row text proposed (for the coordinator; K170 is not edited here)
 
