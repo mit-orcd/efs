@@ -117,7 +117,9 @@ void efs_txn_ino_fold(struct efs_meta_row *r, const struct efs_txn_ino_delta *d)
 /* Wire payload sizes of the PREPARE kinds (after the key). */
 #define EFS_TXN_REDUCE_WIRE     24 /* max_mtime, max_ctime, mtime_gen (BE) */
 /* Record bytes one reduction read collects from a key before it answers
- * EFS_ERR_BUSY (about 1700 records at the largest, 20000 at two participants). */
+ * EFS_ERR_BUSY and logs reduce-collect-over (1699 records at the largest, 21399
+ * at two participants). Only name operations in a spread directory leave these
+ * records, one per lane each, gone when the operation resolves or drops. */
 #define EFS_TXN_RED_COLLECT_MAX (1u << 20)
 #define EFS_TXN_REDUCE_INO_WIRE 48
 #define EFS_TXN_REDUCE_ADD_WIRE 8
@@ -400,7 +402,8 @@ int efs_txn_reduce_read(struct efs_kv *kv, const uint8_t *lane_key,
 
 struct efs_txn_pending {
     uint8_t n;
-    /* More undecided transactions than can be tracked. The read cannot be
+    /* More undecided transactions than can be tracked, or a collected record
+     * whose decision was reclaimed before it was asked. The read cannot be
      * validated, so the caller must retry rather than trust it. */
     uint8_t overflow;
     struct efs_txid txid[EFS_TXN_MAX_PENDING];

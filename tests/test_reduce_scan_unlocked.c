@@ -26,7 +26,10 @@ static const char *current;
     } while (0)
 
 /* What the coordinator does besides answering, once the view is released. */
-enum act { ANSWER, RESOLVE, UTIMENS, PREPARE_B, RECLAIMED, DECIDE_AT_RECHECK, CHURN };
+enum act {
+    ANSWER, RESOLVE, UTIMENS, PREPARE_B, RECLAIM_COMMIT, RECLAIM_ABORT, RECLAIMED,
+    DECIDE_AT_RECHECK, CHURN
+};
 
 static struct efs_kv *kv;
 static struct {
@@ -122,6 +125,14 @@ static int coord(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
     } else if (ask.act == PREPARE_B && call == 1) {
         prepare(2, 900, 2);
         commit(2, 2);
+    } else if (ask.act == RECLAIM_COMMIT && call == 2) {
+        resolve(2); /* the second record: resolved and reclaimed while the first was asked */
+        return EFS_ERR_STALE;
+    } else if (ask.act == RECLAIM_ABORT && call == 1) {
+        struct efs_txid a = tid(1);
+
+        CHECK(efs_txn_resolve(kv, &a, file.shard, EFS_TXN_ABORT) == EFS_OK, "resolve abort");
+        return EFS_ERR_STALE;
     } else if (ask.act == DECIDE_AT_RECHECK && call == 3) {
         commit(1, 2);
     } else if (ask.act == CHURN) {
@@ -192,12 +203,25 @@ int main(void)
     ask.act = ANSWER;
     CHECK(stat_file(&st) == EFS_OK && st.mtime == 900 && st.ctime == 901, "the next read");
 
-    new_file("reclaimed decision", 5005, RECLAIMED);
+    new_file("committed record reclaimed during the asks", 5005, RECLAIM_COMMIT);
+    prepare(1, 500, 2);
+    commit(1, 2);
+    prepare(2, 600, 2);
+    commit(2, 2);
+    CHECK(stat_file(&st) == EFS_OK && st.mtime == 600 && st.attempts == 2, "collected again");
+
+    new_file("aborted record reclaimed during the ask", 5010, RECLAIM_ABORT);
+    prepare(1, 500, 2);
+    CHECK(stat_file(&st) == EFS_OK && st.mtime == 10, "the aborted time is absent");
+    CHECK(st.attempts == 2, "no seq moved: the reclaim itself forces the retry");
+
+    new_file("reclaimed on every collect", 5011, RECLAIMED);
     prepare(1, 500, 2);
     commit(1, 2);
     gave_up = efs_meta_stat_exhausted();
-    CHECK(stat_file(&st) == EFS_ERR_BUSY && ask.calls == 1, "BUSY, never the old value");
-    CHECK(efs_meta_stat_exhausted() == gave_up, "not an exhaustion");
+    CHECK(stat_file(&st) == EFS_ERR_BUSY && ask.calls == EFS_META_STAT_TRIES,
+          "BUSY after the bounded retries, never the old value");
+    CHECK(efs_meta_stat_exhausted() == gave_up + 1, "exhaustion counted");
 
     new_file("undecided, then decided", 5006, DECIDE_AT_RECHECK);
     prepare(1, 500, 2);

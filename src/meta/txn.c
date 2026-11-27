@@ -5,6 +5,8 @@
 #include "efs/dir_layout.h"
 #include "efs/meta_apply.h"
 #include "efs/session.h"
+#include "efs/telemetry.h"
+#include <time.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1696,13 +1698,12 @@ static int ask_coord(efs_txn_coord_fn coord, void *ctx, const struct efs_txid *t
         *dec = EFS_TXN_UNDECIDED;
         return EFS_OK;
     }
-    /* A retired-and-reclaimed decision is unknown, not undecided: the
-     * record this reader met is a stale view of a resolved transaction.
-     * Refuse the read as retryable; never answer with the old value. */
-    if (rc == EFS_ERR_STALE)
-        return EFS_ERR_BUSY;
+    /* STALE: a retired-and-reclaimed decision is unknown, not undecided: the
+     * record this reader met is a stale view of a resolved transaction. The
+     * caller reads again or answers BUSY; never the old value. */
     if (rc != EFS_OK)
-        return (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY) ? rc : EFS_ERR_IO;
+        return (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY ||
+                rc == EFS_ERR_STALE) ? rc : EFS_ERR_IO;
     return EFS_OK;
 }
 
@@ -1750,7 +1751,7 @@ int efs_txn_read_ex(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
         return rc;
     rc = decide_visible(coord, ctx, &t, &p, &dec);
     if (rc != EFS_OK)
-        return rc;
+        return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
     if (dec == EFS_TXN_UNDECIDED)
         pend_add(pend, &t, &p);
     if (dec == EFS_TXN_COMMIT) {
@@ -1825,8 +1826,8 @@ int efs_txn_pending_recheck(const struct efs_txn_pending *pend,
     }
     for (i = 0; i < pend->n; i++) {
         rc = ask_coord(coord, ctx, &pend->txid[i], &pend->parts[i], &dec);
-        if (rc != EFS_OK)
-            return rc; /* unreachable authority is never "absent" (I9) */
+        if (rc != EFS_OK) /* unreachable authority is never "absent" (I9) */
+            return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
         if (dec != EFS_TXN_UNDECIDED) {
             *moved = 1;
             return EFS_OK;
@@ -1882,9 +1883,11 @@ static int red_cb(void *user, const uint8_t *key, uint32_t klen,
     return 0;
 }
 
-/* The decisions of the collected records, in scan order, with no view held. The
- * copies may have been resolved since: their decision still answers (or is
- * reclaimed: BUSY), and the caller sees the lane's seq move. */
+/* The decisions of the collected records, in scan order, with no view held. A
+ * copy may have been resolved since. Its decision then still answers, and a
+ * COMMIT moved the lane's seq; or the decision is already reclaimed, and a
+ * caller with `pend` is told to read again (an ABORT moves no seq). Without
+ * `pend` that read is BUSY. */
 static int red_fold(const struct red_acc *a, efs_txn_coord_fn coord, void *ctx,
                     struct efs_txn_reduce *out, struct efs_txn_pending *pend)
 {
@@ -1900,8 +1903,12 @@ static int red_fold(const struct red_acc *a, efs_txn_coord_fn coord, void *ctx,
         if (!n)
             return EFS_ERR_PROTO; /* not reached: red_cb copied whole records */
         rc = decide_visible(coord, ctx, &t, &p, &dec);
+        if (rc == EFS_ERR_STALE && pend) {
+            pend->overflow = 1; /* the recheck reports moved */
+            return EFS_OK;
+        }
         if (rc != EFS_OK)
-            return rc;
+            return rc == EFS_ERR_STALE ? EFS_ERR_BUSY : rc;
         if (dec == EFS_TXN_UNDECIDED)
             pend_add(pend, &t, &p);
         if (dec != EFS_TXN_COMMIT)
@@ -1935,6 +1942,22 @@ int efs_txn_reduce_read_ex(struct efs_kv *kv, const uint8_t *lane_key,
 
     return efs_txn_reduce_read_value_ex(kv, lane_key, klen, coord, ctx, out,
                                         pend, buf, &n, &value_rc);
+}
+
+/* A read refused at EFS_TXN_RED_COLLECT_MAX: said at most once a second, with
+ * the count since start. */
+static void red_over_note(uint32_t shard)
+{
+    static uint64_t hits, said;
+    struct timespec ts = {0};
+    uint64_t n = __atomic_add_fetch(&hits, 1, __ATOMIC_RELAXED), sec;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    sec = (uint64_t)ts.tv_sec + 1;
+    if (__atomic_exchange_n(&said, sec, __ATOMIC_RELAXED) != sec)
+        efs_telemetry_log(0, "reduce-collect-over shard=%u cap=%u read=BUSY "
+                          "since_start=%llu\n", shard, EFS_TXN_RED_COLLECT_MAX,
+                          (unsigned long long)n);
 }
 
 int efs_txn_reduce_read_value_ex(struct efs_kv *kv, const uint8_t *lane_key,
@@ -1977,6 +2000,8 @@ int efs_txn_reduce_read_value_ex(struct efs_kv *kv, const uint8_t *lane_key,
     a.cap = sizeof(a.first);
     a.rc = EFS_OK;
     rc = efs_kv_scan_prefix(kv, pref, pl, red_cb, &a);
+    if (a.rc == EFS_ERR_BUSY)
+        red_over_note(key_shard(lane_key)); /* after the scan: no view held */
     if (a.rc != EFS_OK)
         rc = a.rc;
     if (rc == EFS_OK)
