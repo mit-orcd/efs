@@ -806,6 +806,8 @@ def main(argv=None):
     if a.copy_to and (not Path(a.copy_to).is_absolute() or inside_git(a.copy_to)
                       or Path(a.dir).resolve() in (Path(a.copy_to).resolve(), *Path(a.copy_to).resolve().parents)):
         p.error(f'--copy-to {a.copy_to}: an absolute path outside --dir and outside Git')
+    if a.copy_to and (Path(a.copy_to) / 'decoder').exists():
+        p.error(f'--copy-to {a.copy_to}: {a.copy_to}/decoder exists: one destination per attempt')
     out = Path(a.dir)
     if out.exists() and any(out.iterdir()):
         p.error(f'--dir {out} is not empty: one directory is one attempt; use a new one and --combine')

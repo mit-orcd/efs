@@ -602,7 +602,8 @@ class Driver(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.d)  # outside Git: only the absolute-path rule refuses a relative destination
         subprocess.run(['git', 'init', '-q', str(self.d / 'repo')], check=True)  # a gate host runs from an archive, not a repository
-        for bad, out in (('relative', None), (str(self.d / 'repo/away'), None), (str(inside / 'x'), inside), (str(inside), inside)):
+        (self.d / 'used/decoder').mkdir(parents=True)  # an earlier copy: refused at start, not after the two-hour check
+        for bad, out in ((str(self.d / 'used'), None), ('relative', None), (str(self.d / 'repo/away'), None), (str(inside / 'x'), inside), (str(inside), inside)):
             with self.assertRaises(SystemExit, msg=bad):
                 self.go('--rows', 'K001', '--copy-to', bad, out=out, groups=groups)
 
@@ -945,6 +946,16 @@ class Driver(unittest.TestCase):
             self.go('--rows', 'K023', '--groups', 'OT')
         self.assertEqual(self.verdicts()['K023']['verdict'], 'FAIL')
         self.assertEqual((self.out / 'complete').read_text(), 'interrupted\n')  # the held stop request stopped the run after the record
+
+    def test_wait_group_answers_at_the_ceiling(self):
+        """The real wait: the other ceiling cases replace it. A group still running at its ceiling, and one that ended."""
+        for command, ceiling, want in ((['sleep', '30'], 0, ('timeout', -9)), (['true'], 30, ('done', 0))):
+            p = subprocess.Popen(command)
+            try:
+                self.assertEqual(cr.wait_group(p, ceiling), want)
+            finally:
+                p.kill()
+                p.wait()
 
     def test_no_window_skips_the_kill_or_the_sweep(self):
         """Stop requests stay blocked from before a group starts until after its sweep; an error in the wait still kills."""

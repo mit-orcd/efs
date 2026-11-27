@@ -36,7 +36,7 @@ python3 scripts/candidate_run.py --dry --src SRC --faults FAULTS --sha SHA --dir
 python3 scripts/candidate_run.py --src SRC --faults FAULTS --sha SHA --dir DIR --transport tcp
 ```
 
-On the TCP host add `--copy-to COPY` (an absolute path outside `DIR` and outside Git, on another filesystem than `DIR` if the copy is to survive it): group `DC` copies the decoder check's output to `COPY/decoder` and verifies it there, and is NOTRUN without it. On `fstor007` add `--transport rdma --rdma-dev mlx5_0 --rdma-ip <ipv4 of mlx5_0>` (both required; the driver also exports `EFS_RDMA_DEV`). Long runs go in `screen` (`SCREENDIR=$HOME/.screen`). `--rows` or `--groups` select. `--make-test DIR` answers recipe rows from a result when `G` is not run here; its `commit` file is the operator's word (when `G` runs here, the driver writes it).
+On the TCP host add `--copy-to COPY` (an absolute path outside `DIR` and outside Git, on another filesystem than `DIR` if the copy is to survive it): group `DC` copies the decoder check's output to `COPY/decoder` and verifies it there, and is NOTRUN without it; a `COPY/decoder` that exists is refused at start. On `fstor007` add `--transport rdma --rdma-dev mlx5_0 --rdma-ip <ipv4 of mlx5_0>` (both required; the driver also exports `EFS_RDMA_DEV`). Long runs go in `screen` (`SCREENDIR=$HOME/.screen`). `--rows` or `--groups` select. `--make-test DIR` answers recipe rows from a result when `G` is not run here; its `commit` file is the operator's word (when `G` runs here, the driver writes it).
 
 ```bash
 python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--incomplete-ok]
@@ -134,7 +134,7 @@ Each group's `timeout_s` has its source in the `ceiling_src` column of `scripts/
 
 - **Q cells, per gate:** every member and mount that the cell's `cluster.json` names has its log in `o/loopback/` with that line and no other; every member and mount log the gate kept under `o/gates/<gate>/` (a cluster of its own) too; a gate whose `result.json` says transport tcp is not shown. Members are recognised by file name (`efsd*`, `efs-fuse*`, `n<i>`, `*mnt*`, `*fuse*`; qualify's numbered command logs are not members).
 - **Batches, per repetition:** `run_cmds.sh` (from the logs under `$T`) and `tests/k33_daemons.py` `stop_all` (before the test deletes its directory) write `MEMBER-TRANSPORT <log> <line>` for every member and mount log and `MEMBER-TRANSPORT-NONE <log>` for one without a line, including a member a `k33_daemons` cluster declares that made no log at all. A repetition needs at least one member on rdma, no NONE line and no other transport line anywhere in its log.
-- **The soak (`SR`):** `o/logs/` must hold `n<i>.log` for members 1 to 5 and every member the schedule in `o/result.json` adds, `mnt-0`, `mnt-1`, `mnt-final-0`, `mnt-final-1` and one `mnt-<v>-r*` log per scheduled client remount; each, and any other member or mount log there, shows that line and no other. Unit-tested on generated soak output only: no soak has run under it.
+- **The soak (`SR`):** `o/logs/` must hold `n<i>.log` for members 1 to 5 and every member the schedule in `o/result.json` adds, `mnt-0`, `mnt-1`, `mnt-final-0`, `mnt-final-1` and one `mnt-<v>-r*` log per scheduled client remount; each, and any other member or mount log there, shows that line and no other. Unit-tested on generated soak output, and the rule of commit `864959bdd` run read-only over the Nov 25 RDMA rehearsal output (`soak-rdma`, head `291f944e8`, 12 logs): shown on `mlx5_0`, refused for `mlx5_1`. No 4 h soak has run under it.
 - **Limit:** only a `k33_daemons` cluster says which members it planned; from `run_cmds.sh` (the shell harnesses) a member that never made a log is not missed.
 - **Limit:** a member whose log neither collector sees (another file name, or a harness that deletes its directory without `stop_all`) is not checked; a repetition with no member line at all is NOTRUN. A restart that died before printing leaves the earlier start's line.
 
@@ -165,13 +165,15 @@ Ceiling sources (`ceiling_src` has the same figures): `Q3T` 5,700 s from a passi
 | signals | blocked from group start to record; polled (above) |
 | smaller | `ceiling_src` of `G`, `SK`, `SR`, `SIT`, `SIR` says no passing whole run exists yet, `LF`, `Q6R`, `Q9R` cite their passing dry-run walls (no `timeout_s` changed); the `K106` row of the order table; a declared member without a log fails the proof |
 
-Every new rule was removed in turn and a test failed. 47 tests: about 12 s on the Mac (Python 3.15.2 and 3.9.6); on
-xorinox (Linux, 16 CPU, Python 3.12.15, not a gate host) three runs of 6.3 s each. The first xorinox run, on an archive
+Every new rule was removed in turn and a test failed. 48 tests: about 12 s on the Mac (Python 3.15.2 and 3.9.6); on
+xorinox (Linux, 16 CPU, Python 3.12.15, not a gate host) three runs of 47 tests (the head before the last test) at 6.3 s each. The first xorinox run, on an archive
 tree, failed one test that assumed a Git checkout; fixed. Live over TCP on xorinox, tree of commit `6bebbfa60`:
 `make efsd efs-fuse efs-mgmt tests/faults/efsd`, then `run_cmds.sh` over `tests/test_operator_workflows.py` (9 s, PASS)
 and `tests/test_k102_removed_inode_flush.py` (20 s, PASS): 5 and 10 `MEMBER-TRANSPORT` lines, no `-NONE`, so declared
 members all had logs there; no process or mount of this run left. Another session's K106 runs were on that host at the
-same time. Not run: a soak, an RDMA host, the `DC` group, the new sampler cadence on a cluster.
+same time. Eight copies in parallel on the Mac, three rounds on each Python: all passed within 20 s (budget 30 s;
+before this round 15 to 19 s). `SIR`'s command file (`tcp-h15.cmds`) starts every member its two harnesses declare (read,
+not run). Not run: a soak, an RDMA host, the `DC` group, the new sampler cadence on a cluster.
 
 ## Phase 2 commands (prepared, not run)
 
