@@ -33,7 +33,7 @@ if a.role=='worker':
  record(a.stage+'-containment.json',{'cgroup':str(cg),'limits':actual})
  assert actual['memory.max']=='8589934592' and actual['pids.max']==str(pid_limit)
  assert len(actual['cpu_affinity'])==4, 'four CPU affinity not enforced'
- record(a.stage+'-environment.json',{'source':a.source,'uname':os.uname(),'env':{k:v for k,v in env.items() if k.startswith(('EFS_','QUAL_')) or k in ('TMPDIR','PYTHONPATH')},'started':time.time()})
+ record(a.stage+'-environment.json',{'source':a.source,'controller_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'uname':os.uname(),'env':{k:v for k,v in env.items() if k.startswith(('EFS_','QUAL_')) or k in ('TMPDIR','PYTHONPATH')},'started':time.time()})
  if a.stage=='k129-diagnostic':
   run('k129-diagnostic',[sys.executable,'scripts/evidence/append-tail/retain_k129.py',str(O/'k129-diagnostic')],60)
  elif a.stage=='fixture-build':
@@ -62,7 +62,7 @@ if a.role=='worker':
  elif a.stage=='full':run('full',['bash','scripts/make_test_summary.sh'],5300,extra={'EFS_TEST_TARGET':'test-all'})
  elif a.stage in ('d4-check','rerun-failures'):
   names=['d4_progress'] if a.stage=='d4-check' else ['resync_admission','soak_deep_phase','soak_deep_phase_only','soak_names_phase_only','soak_mtime_phase_only','soak_listing_phase_only','soak_roundtrip_phase_only','soak_names_launch','readindex_pair','host_outbox','raft_read_admission','kv_key_prefix','raft_ack_window','stage_evict_lru','sanitizer_gate','d4_progress']
-  budgets={row.split('\t')[0]:float(row.split('\t')[1]) for row in (S/'tests/budgets.tsv').read_text().splitlines() if row and not row.startswith('#')}
+  budgets={row.split('\t')[0]:float(row.split('\t')[1]) for row in (S/'tests/budgets.tsv').read_text().splitlines() if row and not row.startswith(('#','command\t'))}
   for name in names:
    budget=budgets['python3 tests/test_'+name+'.py']
    for i in range(3):run(name+'-'+str(i+1),[sys.executable,'tests/test_'+name+'.py'],budget)
