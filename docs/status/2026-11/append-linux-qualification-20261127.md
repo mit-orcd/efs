@@ -406,3 +406,67 @@ The new pathlib/legacy-accessor control fails on the original wrapper
 (`cleanup-signature-green.log`, 1.431s). The `cleanup-check` stage repeats the
 actual expiry test three times under its existing 145-second budget, alongside
 the complete controls and expected no-lock mutant refusal, before a new full run.
+
+
+Cleanup-owner audit limitation: the separate audit at
+`862424b210b268652786a0095fc2b5f500b903f8` (tools `d62bd18ca`) documents
+nonparticipating native fixture cleanup, external removal tools, and live
+server GC directory removal. The selected observer therefore makes **no
+complete cleanup-coverage claim**. Its narrow Python/shared native-helper
+coordination addresses the witnessed fixture race; all other churn still
+faces the unchanged scanner and can fail a run. A passing bounded runtime
+lane establishes only that lane's accounting succeeded, not universal
+exclusion or a proof that future churn cannot stop qualification. The audit
+chat is archived as completed; its clean private branch and unmerged design
+and audit tools are preserved in the disk-churn workspace.
+
+
+Corrected runtime source: `cce29b1e29c25cdf1f637d160faea160c0ab6a3e`,
+archive SHA-256 `50223de8b341a3e0f607cf25c550c495a99f33c63662c2c2f09b9c19c8997ad7`.
+Fresh scratch is `fstor007:/tmp/efs-af29`; earlier af27/af28 scratch remains
+included in aggregate accounting while retained. The `g6-cleanup-check`
+receipt passes all 12 controls, rejects the no-lock mutant as expected, and
+passes expiry three times in 111.759, 111.733 and 112.349 seconds against the
+unchanged 145-second per-run budget. Exit zero and empty process/mount closure,
+no guard failures. Normal/fault builds PASS in 44.869/45.674 seconds.
+Graph v8 rerun PASS all 13 in 95.958 seconds; docs checks PASS. The same source
+is prepared on intel1 under `/tmp/efs-af29`; obsolete unused af28 preparation
+was removed and recorded in its `PRUNED.txt`. No sanitizer result is yet claimed.
+
+
+Original g3 failures and their corrected repetition coverage:
+
+| Original g3 cases | Original outcome | g4b repetition disposition |
+| --- | --- | --- |
+| resync_admission; soak_deep_phase; soak_deep_phase_only; soak_names_phase_only; soak_mtime_phase_only; soak_listing_phase_only; soak_roundtrip_phase_only; soak_names_launch | 8 FAIL with global observer/environment replacement | 3 PASS each, cleanup-only observer |
+| readindex_pair; host_outbox; kv_key_prefix; raft_ack_window; stage_evict_lru | 5 FAIL with sanitizer startup diagnostics | 3 PASS each, no global preload |
+| raft_read_admission | FAIL aggregate assertion; original failing predicate not established | 3 PASS after controlled scheduling/drain correction; mutant preserves coverage assertion |
+| d4_progress | FAIL, 2 packer put errors; foreground checks alone passed | 3 PASS at 87.635/87.946/85.698s |
+| sanitizer_gate | NOTRUN from preload/startup interference, not a host limit | 3 PASS |
+
+The other three g3 NOTRUN cases were the declared missing cluster scripts,
+valgrind headers, and live RDMA hardware limits. Four g3 timing overruns remain
+recorded: k131_rename_open 36.3/30s; k38_shared_pressure 21.2/20s;
+member_limit 17.3/15s; query_subtree_negative 5.2/5s. Their budgets remain
+unchanged, and these isolated g4b results do not turn g3 into a passing suite.
+
+
+### Full g6 result: correctness complete, timing gate INCOMPLETE
+
+On `cce29b1e29c25cdf1f637d160faea160c0ab6a3e`, g6 completed **885/885,
+FAIL 0, NOTRUN 3, STATUS INCOMPLETE**, 1,839 seconds plus 14 seconds build.
+All three NOTRUN results are the existing host limits: cluster stop/remount
+scripts absent; valgrind/memcheck.h absent; live RDMA hardware unavailable.
+Two unchanged budgets were exceeded: K38 shared-chunk pressure 20.2/20s and
+stop-progress 22.6/20s. This is not a passing full gate. There were 455
+successful accounting samples, peak allocated 7,122,980,864 bytes, slowest
+scan 3.181596s, no guard failure and empty process/mount closure. Original
+summary, timings, command list and build/enum logs are in `g6-full/retained`.
+
+`g6-timing-check` uses an externally hashed coordinator (`driver-v10.py`)
+against unchanged cce29 source/binaries. K38 repeated PASS in 18.642 and
+17.988 seconds; repetition 3 reached the unchanged 20-second timeout
+(exit 124 at 20.009s, no captured stdout). Stop-progress repetitions were
+NOTRUN because the sequence stopped on that failure. Empty cgroup/mount
+closure and no guard failures. The failed timing repetition remains FAIL;
+it is not dropped from acceptance evidence.

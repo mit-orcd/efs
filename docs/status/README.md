@@ -7,7 +7,7 @@ living documents stay here, including the dated
 
 ## Start here
 
-[Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; global preload approach withdrawn after 15 native failures; 48 corrected repetitions PASS; final full attempt exposed Python 3.9 pathlib wrapper binding, now corrected with 12 Linux controls; expiry repetitions and final host/topology gates remain in progress.
+[Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; global preload approach withdrawn after 15 native failures; cleanup correction and expiry repetitions PASS; integrated full run completes 885 commands with zero correctness failures, but two timing overruns leave it INCOMPLETE; K38 isolated third repetition times out. Remaining host/topology gates open.
 
 | Need | Read |
 | --- | --- |

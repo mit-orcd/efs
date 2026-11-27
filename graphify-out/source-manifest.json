@@ -131,9 +131,9 @@
     "scripts/evidence/append-tail/append_pressure.py": 1,
     "scripts/evidence/append-tail/check_baseline.py": 1,
     "scripts/evidence/append-tail/check_candidate.py": 1,
-    "scripts/evidence/append-tail/check_cleanup_guard.py": 19,
+    "scripts/evidence/append-tail/check_cleanup_guard.py": 20,
     "scripts/evidence/append-tail/check_namespace_guard.py": 16,
-    "scripts/evidence/append-tail/cleanup/sitecustomize.py": 6,
+    "scripts/evidence/append-tail/cleanup/sitecustomize.py": 8,
     "scripts/evidence/append-tail/copy_fault.c": 2,
     "scripts/evidence/append-tail/linux_controller.py": 5,
     "scripts/evidence/append-tail/locked_scan.py": 2,
@@ -2419,11 +2419,11 @@
     "scripts/evidence/append-tail/append_pressure.py": "cb6c5a52586af41a2de2b83cfe6c8d85a9ab8bcfc5d6bea7be7a4c51344e9ddb",
     "scripts/evidence/append-tail/check_baseline.py": "55e0af0ca14c0b76899efd9e07fefe16052b2b7fe0f95f202cfa93a0d9b2a9bb",
     "scripts/evidence/append-tail/check_candidate.py": "be0b2739c8205d206aadda6028848e49dcd94fd240cfcc293aa57e91c2d16c8f",
-    "scripts/evidence/append-tail/check_cleanup_guard.py": "8839a459251fb5c1b3c6b629bb144270a35c69d8495f12c971ce33c9dea4606d",
+    "scripts/evidence/append-tail/check_cleanup_guard.py": "fd0efe184aeda0387bce4333d513bb2461ca02aca33111c3c1397216f594ae2a",
     "scripts/evidence/append-tail/check_namespace_guard.py": "eaa33cbc6004f89b45cc37864a4fe191ee8e0b6dccc872f0572742aaa2bf2cad",
-    "scripts/evidence/append-tail/cleanup/sitecustomize.py": "aae2a1a1f467d62e3d9c0ca92ed0f1bb76f9a1240b23b23e457e3012c126737b",
+    "scripts/evidence/append-tail/cleanup/sitecustomize.py": "71e49a74713f5c5c1ecc3973ba294148d7eb97d458f61259c67178d1aa589606",
     "scripts/evidence/append-tail/copy_fault.c": "a22d7acf24ac6a40893868645e0c5e1f561b88067b6cea771d74e5a923d66bec",
-    "scripts/evidence/append-tail/linux_controller.py": "0608ed5acbb76a66c899768ab169831cae68e928a74fe8aa53c07efc563fd324",
+    "scripts/evidence/append-tail/linux_controller.py": "9b5c9312b8de9c486bad32e6bcde33db22408bf3ead839eb2fb449330d88f34c",
     "scripts/evidence/append-tail/locked_scan.py": "f9e23e27d60f098d5f2c6fd6c5dac38ddd6e154e06bc1db61212fd6a3cd00ccf",
     "scripts/evidence/append-tail/mounted_prefix.py": "e961584edadfcd9dd74547e4c2605101b6c7b6882aebe366d77e41a81ceacdd0",
     "scripts/evidence/append-tail/namespace_guard.c": "617e23fdb6e2ed3327dd957184c34e46a859814c3da75b76f57626058b44d377",
@@ -4548,5 +4548,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f072d42846c5b74c45c8bfc54a21afb78e20f8ab"
+  "source_commit": "cce29b1e29c25cdf1f637d160faea160c0ab6a3e"
 }
