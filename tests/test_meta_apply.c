@@ -9276,6 +9276,46 @@ static int k136_copy_row(void *arg, const uint8_t *key, uint32_t kn,
     } else CHECK(efs_kv_put(c->dst,key,kn,val,vn)==EFS_OK,"snapshot own rows");
     return EFS_OK;
 }
+/* K189: a MKDIR log entry proposed in a LOCAL directory that applies after the split moved its name writes nothing
+ * and records nothing; the same identity resent on the new route succeeds. A name that did not move applies. */
+static void test_k189_mkdir_moved_route(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv,T0)==EFS_OK,"init k189");
+    session_everywhere(kv,189);
+    efs_ino_t dir=0, want=0, made=0;
+    uint64_t salt=0;
+    CHECK(efs_meta_apply_mkdir(kv,&g_at,EFS_ROOT_INO,S_IFDIR|0755,"p",&dir)==EFS_OK,"parent");
+    CHECK(efs_meta_dir_begin_split(kv,dir)==EFS_OK,"split begins");
+    CHECK(efs_meta_apply_export_salt(kv,&salt)==EFS_OK,"salt");
+    uint32_t home=efs_kv_inode_shard(dir);
+    char moved[16], stays[16];
+    for(int i=0;;i++) {
+        snprintf(moved,sizeof(moved),"m%d",i);
+        if(efs_kv_dentry_shard(dir,moved,EFS_META_LAYOUT_HASHED)!=home)break;
+    }
+    for(int i=0;;i++) {
+        snprintf(stays,sizeof(stays),"s%d",i);
+        if(efs_kv_dentry_shard(dir,stays,EFS_META_LAYOUT_HASHED)==home)break;
+    }
+    struct efs_opid_req q={.id={.client_uuid={[15]=189},.session_epoch=1,.seq=1}};
+    struct efs_meta_row before, after;
+    struct efs_meta_dentry d;
+    CHECK(efs_meta_apply_get_inode(kv,dir,&before)==EFS_OK,"parent before");
+    CHECK(efs_meta_apply_peek_alloc(kv,efs_kv_mkdir_shard(dir,moved,salt),&want)==EFS_OK && want,"peek moved");
+    uint64_t writes=efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_mkdir_log_op(kv,&g_at,dir,S_IFDIR|0755,moved,want,EFS_META_LAYOUT_LOCAL,&q,&made)==
+          EFS_ERR_STALE,"the old route is refused");
+    CHECK(efs_kv_mem_batches(kv)==writes && efs_meta_apply_lookup(kv,dir,moved,&d)==EFS_ERR_NOT_FOUND &&
+          efs_meta_apply_get_inode(kv,dir,&after)==EFS_OK && after.nlink==before.nlink,"and writes nothing");
+    CHECK(efs_meta_apply_mkdir_log_op(kv,&g_at,dir,S_IFDIR|0755,moved,want,EFS_META_LAYOUT_SPLITTING,&q,&made)==
+          EFS_OK && made==want,"the same identity succeeds on the new route");
+    q.id.seq=2;
+    CHECK(efs_meta_apply_peek_alloc(kv,efs_kv_mkdir_shard(dir,stays,salt),&want)==EFS_OK && want,"peek stays");
+    CHECK(efs_meta_apply_mkdir_log_op(kv,&g_at,dir,S_IFDIR|0755,stays,want,EFS_META_LAYOUT_LOCAL,&q,&made)==
+          EFS_OK,"a name whose key did not move applies");
+    efs_kv_mem_free(kv);
+}
 /* K184: the refusal that seals a retained CREATE whose route moved. Same log as the CREATE: whichever applies first
  * decides, and the other changes nothing; a transaction's pending receipt is never overruled. */
 static void test_k184_create_refusal(void)
@@ -9403,6 +9443,7 @@ int main(int argc, char **argv)
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_k184_create_refusal);
+    RUN(test_k189_mkdir_moved_route);
     RUN(test_xattr);
     RUN(test_xattr_replay);
     RUN(test_mkdir);

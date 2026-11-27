@@ -22614,6 +22614,10 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         }
         if (rc == EFS_OK) {
             if(admission_deferred)mkcmd[1]|=HOST_CREATE_F_MKDIR_ADMIT;
+#if EFS_FAULTS
+            if(prow.layout==EFS_META_LAYOUT_LOCAL)
+                host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_LOG_FILE");
+#endif
             phase=prof?now_us_():0;
             rc = host_propose_wait(h, efs_raft_shard_group(psh), mkcmd, mklen,
                                    &hint);
@@ -22628,6 +22632,9 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         if (rc==EFS_OK) rc=host_parts_add(&parts,csh);
         if (rc==EFS_OK) rc=host_parts_add(&parts,dsh);
         if (rc==EFS_OK) {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_TXN_FILE");
+#endif
             fill_txid(h,&t);
             rc=host_mkdir_alloc_reserve(h,csh,&t,&parts,&ino,&hint);
             if (rc!=EFS_OK) (void)host_drop_parts(h,&t,&parts,&hint);
@@ -22686,6 +22693,10 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         stage = 8;
         rc = efs_txn_ver_get(h->kv, k_dent, kd, &dver);
     }
+#if EFS_FAULTS
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK) {
         stage = 9;
         struct host_command_cohort cohort;
