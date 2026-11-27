@@ -242,6 +242,42 @@ Limits: the REPORT driver between `efs_client_report_pressure_ino` and the repla
 NOMEM (not a transient code for `efs_client_rpc_report_resolve`) is from reading. How often a STALE replay meets a full headroom was
 not measured. The new test is not in the sanitizer lists and has not been compiled by gcc. close/fsync keep NOMEM, unchanged.
 
+## Stand-in reproducer on xorinox (2026-11-26)
+
+Verdict: **NOTRUN.** The stand-in did not fail on the failing control in 3 of 3 attempts, so it is not valid and no other arm was
+measured. Item: [K170](../k/K170.md), the row's ior reproducer. xorinox has no ior and no MPI.
+
+Source: control `6ede10a1e` (arm C) run; `ced200c52`, `4d0cab866` and this branch's `1ce21185a` built, not run. Each from
+`git archive <commit>`, `make -j16 efsd efs-fuse efs-mgmt EFS_GIT_ID=<commit>`, 3 warnings each. C binaries: `efsd` `f98c51ca...`,
+`efs-fuse` `57093445...`.
+
+Environment: Ryzen 9 7940HS (16 CPUs), 60 GB, no swap, Linux 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, xfs on NVMe;
+3 members on 127.0.0.1 ports 19000-19022, TCP, one mount, `--quota 200G`, buffered I/O, default dcache limits; cluster lifecycle
+from `scripts/evidence/ior/ior_scaling.py`. Fresh stores per attempt; no efsd or EFS mount on the host before any attempt.
+
+Workload (`scripts/evidence/k170/standin_writer.py`): 16 processes, a 512 MiB file each, 2 MiB `write()` from a random buffer,
+released together by a pipe, `fsync`, `close`. Limit 200 s for the writers, 280 s for the attempt. One call is one attempt:
+
+    timeout -k 15 280 python3 standin_writer.py run --tree <tree with .commit> --arm C --attempt N --out OUT --work WORK --port-base 19000
+    python3 standin_writer.py summarize --out OUT
+    python3 standin_writer.py selftest
+
+Expected on a valid control: a `write()` ENOMEM in at least 2 of 3 attempts. Cleanup: the runner unmounts, stops its members and
+deletes its work tree; the host's build directory was deleted afterwards.
+
+| C attempt | `write()` ENOMEM | other errors, short writes | bytes of 8 GiB | wall s | MiB/s | `dcache-pressure` lines |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 0 | all | 128.2 | 63.9 | 5994, all `failed=body` |
+| 2 | 0 | 0 | all | 134.4 | 60.9 | 6561, all `failed=body` |
+| 3 | 0 | 0 | all | 114.0 | 71.9 | 5718, all `failed=body` |
+
+Every member alive at the end, `efsd` and unmount rc 0, no `write-admission-fail` line.
+
+Limits: the client does not log a drain-headroom refusal, so whether the failing path was entered is unknown. These rates are about
+a seventh of the ior runs on node9900 above, and there the unfixed tree failed at 16 tasks in 1 of 8 runs. Raw logs (not in Git):
+`/Users/mike/efs-artifacts/k170x-20261127/` and the same path under `$HOME/efs-artifacts/` on xorinox, `SHA256SUMS`
+`4c3fbf42c0e03a2dc9086db49541c7a810a99605e461a94559d1316ef96f4a31`.
+
 ## Row text proposed (for the coordinator; K170 is not edited here)
 
 - Cause: Drain copies refused by the budget (live at hard+drain) made the flush return NOMEM and `fuse_write_admit_run` mapped it to ENOMEM at once; no reserve error.
