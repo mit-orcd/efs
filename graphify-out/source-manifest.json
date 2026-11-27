@@ -568,6 +568,7 @@
     "scripts/evidence/s6/k17_shapes.py": 3,
     "scripts/evidence/s6/rdma_proof_k33.py": 4,
     "scripts/evidence/s8/analyze.py": 7,
+    "scripts/evidence/s8/detail.py": 1,
     "scripts/evidence/s8/rdma_tests.sh": 4,
     "scripts/evidence/s8/run.sh": 2,
     "scripts/evidence/s8/sample.sh": 1,
@@ -2845,6 +2846,7 @@
     "scripts/evidence/s6/k17_shapes.py": "1fcfb1cfc033ed5a4fe5b3ea7a008034e94a5093915738d8f27d67ff4a328242",
     "scripts/evidence/s6/rdma_proof_k33.py": "51b848dcdf8b1c9e7e2314acf74b48142165865806a5e08c72c93edc72b25a35",
     "scripts/evidence/s8/analyze.py": "bca785e8686f1ec711fdb93b9d6b38f63f42978dc9495510edac104018ed4b18",
+    "scripts/evidence/s8/detail.py": "e9e36dbb7a8314753f070830e1164b3760afdcd178b35f38f1c3e73541bb5707",
     "scripts/evidence/s8/rdma_tests.sh": "0b706b851b359c523046e8a3eaa19e14249cb8daeb01f6915e70dfc875e89ab0",
     "scripts/evidence/s8/run.sh": "b0fc8ba5d7fbf01985eb75bc50ddbc482122a461cd1cf419bb7f09390791fd37",
     "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
@@ -3388,7 +3390,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "db8d3c2f2955bcd12deee56c901b0c584591fdbe015e5105d6cefabdcb3e3d7d",
+    "tests/budgets.tsv": "2fe5fb71fd9d5cd9befabf6dd8c7c9a6610e0ddb6872567b272663be8aaebffa",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4526,5 +4528,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e712d5127b4058e04c0b60d48c523b1f454ab8ac"
+  "source_commit": "404a5da9f0cb4ba8b639567558efb92b52806dbb"
 }

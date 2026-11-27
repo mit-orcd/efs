@@ -6,6 +6,10 @@ assessed windows above 5 %). Every scheduled event ran and all 17 read-back
 verifies passed. The 15 minute TCP rehearsal before it passed. The RDMA probe
 over soft RoCE is in [its own section](#rdma-over-soft-roce-rxe0).
 
+**Second, diagnostic run** (`0b2c6c583`, [result](#second-run-result)): the same
+rule FAILs again (10 of 105 windows). Read by the rules fixed before it started,
+the result is **Neither**: neither a leak nor a faulty rule is shown.
+
 - **Purpose / gate:** early run of the Stage 2 candidate soak, run SK of the
   [candidate run plan](candidate-run-plan-20261124.md) (decision D60, question
   4), to find soak-only failures before the freeze. It is a rehearsal: it
@@ -618,27 +622,139 @@ ends by itself. Analysis: `slopes.py OUT $E/samples10.jsonl`.
 - Every instance of 30 minutes or more also gets a slope with its interval from
   age 10 minutes. That includes warm-up and decides nothing.
 
+## Second run: result
+
+**Reading by the pre-registered rules: Neither.** No member role is LEAK and
+neither mount is. "The rule" is not met either: members 1, 3 and 4 and both
+mounts are UNRESOLVED. Only member 5 is BELOW.
+
+- **Present soak rule: FAIL**, 10 of 105 windows (first run: 18 of 97; not a
+  like-for-like pair). `result.json` records that assertion as the reason. 7 of 7
+  scheduled events completed and 17 of 17 verifies passed.
+- **Run:** 11:53:05Z to 15:56:10Z on Nov 27, `amd`, same environment and
+  commands as above. Idle at preflight. Sampler `errors.log` empty; 10206 process
+  samples and 495 mapping samples.
+- **Build:** 11:40:20Z, 19 `warning:` lines; binaries in the table below.
+- **Status polls:** the 9 non-zero status results in `timeline.jsonl` all fall
+  between a scheduled event's start and end.
+- **Peaks:** `VmHWM` 27–113 MiB per member and at most 194 MiB per mount, within
+  the D4 bounds.
+
+| Binary | sha256 |
+| --- | --- |
+| `efsd` | `e58ed09cfab36a42c901f3d9762a29faa5f1f887cc82ee7709af904366b06501` |
+| `tests/faults/efsd` | `f318b0f6ffc392c3df13e5a573692d9646bdd917f6e77fbbdb0b05ba6ce8123c` |
+| `efs-fuse` | `113dbfa5003d3c1f916523f68ff2aedb580dede1cd9e1dad650a008c27781522` |
+| `efs-mgmt` | `fd976adb77e2bc7619c0624f8334257241979a443a99795f71607eaf3526ccd5` |
+| `efs-bench` | `b9452e759f94534d7356a7d53dd6c4a8f044a69191d7a1f7140b9939157f55da` |
+
+### H by instance (MiB/h [95 %])
+
+Output of [`slopes.py`](../../../scripts/evidence/s8/slopes.py) as committed at
+`531d13c55`, before the run; it has not changed since.
+
+| Instance | Life min | From age 10 min | H: from age 60 min | H: threads removed | Last hour, threads removed | Threads/h, last hour | Verdict |
+| --- | ---: | --- | --- | --- | ---: | ---: | --- |
+| mount 0 | 237 | +8.6 [+4.7, +12.4] | +4.3 [+1.4, +7.1] | +4.3 [+1.4, +7.1] | +0.9 | 0.0 | UNRESOLVED |
+| mount 1 | 242 | +7.3 [+3.9, +10.6] | +4.7 [+2.1, +7.3] | +4.7 [+2.1, +7.3] | +1.4 | 0.0 | UNRESOLVED |
+| member 1, first | 161 | +4.7 [+3.9, +5.4] | +3.2 [+2.5, +3.9] | +1.7 [+1.1, +2.4] | +2.2 | +0.3 | UNRESOLVED |
+| member 1, second | 82 | +3.2 [+2.3, +4.0] | - | - | - | - | - |
+| member 2, first | 121 | +4.1 [+2.3, +5.9] | +0.6 [-0.8, +1.9] | +0.5 [-1.6, +2.6] | +0.5 | +0.3 | BELOW |
+| member 2, second | 122 | +3.5 [+2.8, +4.2] | +2.6 [+1.2, +4.0] | +2.7 [+1.2, +4.1] | +2.7 | -0.1 | UNRESOLVED |
+| member 3, first | 81 | +6.7 [+4.9, +8.6] | - | - | - | - | - |
+| member 3, second | 162 | +8.2 [+5.1, +11.3] | +7.6 [+0.8, +14.4] | +5.1 [+3.9, +6.3] | +3.2 | -4.5 | UNRESOLVED |
+| member 4, first | 201 | +5.5 [+2.6, +8.4] | +2.9 [-0.3, +6.0] | +1.8 [+1.0, +2.6] | +1.4 | -15.6 | UNRESOLVED |
+| member 4, second | 42 | +13.0 [+9.9, +16.2] | - | - | - | - | - |
+| member 5, first | 41 | +1.8 [-0.3, +3.9] | - | - | - | - | - |
+| member 5, second | 192 | +1.5 [+1.1, +1.9] | +1.0 [+0.8, +1.2] | +0.8 [+0.7, +0.9] | +0.7 | -1.7 | BELOW |
+
+The column from age 10 minutes includes warm-up and decides nothing.
+
+- **Members 1–4 against 5** (longest instances, raw): member 1 differs
+  (+2.5 to +3.9 against +0.8 to +1.2). Member 2 differs only marginally: its
+  lower bound is above member 5's upper bound by 0.015, and its "longest"
+  instance is longer than the other by 60 s, whose interval overlaps. Members 3
+  and 4 do not differ by this rule; their intervals are wide. All four point
+  slopes are above member 5's. Member 5 is not a clean control: it hosts no Raft
+  group (`raft.log` 8 bytes) and ended with a 123 MiB store against
+  742–1568 MiB. Members 6 and 7 were never added.
+- **Not flat either way:** member 5, BELOW, still grows (+1.0 [+0.8, +1.2]).
+  Member 1's first instance has a lower bound above 2 raw but not with threads
+  removed.
+- **The near miss:** member 3's second instance has +5.1 [+3.9, +6.3] with
+  threads removed and +3.2 in the last hour. Of the three conditions only the raw
+  lower bound (+0.8) fails; that condition was added before the run. Post hoc,
+  without it the instance would still be UNRESOLVED: on the 6 blocks after its
+  last leadership gain the threads-removed slope is +2.4 [-4.3, +9.1].
+- **The expected resolution was wrong.** It promised about ±1.4 MiB/h at 20
+  blocks and ±0.8 at 28. Raw half-widths were ±0.7 (member 1), ±1.4 (member 2)
+  and ±0.2 (member 5), but ±6.8 (member 3, 20 blocks), ±3.2 (member 4, 28) and
+  ±2.6 to ±2.8 (mounts, 35–36). Steps widened them. Members 3 and 4 each stepped
+  by about 8 MiB and gained about 25–30 threads at an age of 80–85 minutes, when
+  another member's stop gave them a leadership.
+
+### W and the present rule
+
+W: 10 of 105 windows exceed the threshold (window 000: members 1–4 and both
+mounts; 004: members 2–4; 019: member 4), no instance in two consecutive ones, so
+**W passes this run**. Under the proposed criterion the run still does not pass,
+because H needs every role BELOW. The 10 windows over W's threshold and the
+present rule's 10 failures share no window-and-role pair. The failures are at
+instance ages of 51 to 182 minutes, so they are not warm-up; three are on member
+5 (windows 013, 015, 016; ages 111 to 141 minutes; 9.5, 5.0 and 8.4 %).
+
+### Post hoc: where the growth is (decides nothing)
+
+From [`detail.py`](../../../scripts/evidence/s8/detail.py), written after the
+result:
+
+- In the long instances the growth is anonymous memory; file-backed resident
+  memory did not grow and thread stacks stayed under 1 MiB.
+- **Mounts:** after age 60 minutes most of the growth is one step each (mount 0
+  +7.9 MiB at age 107, mount 1 +6.9 MiB at 182) inside one anonymous mapping of
+  98316 KiB, present in every sample from age 16 minutes on. Its resident part
+  went from 64.3 MiB to 80.8 and 72.5 MiB, so if it is one mapping (the sampler
+  keys by size) it can add at most about 15 and 24 MiB more. Its owner was not identified. About 3 MiB per mount grew
+  elsewhere. The first run's mounts were BELOW on older source; the difference is
+  not attributed.
+- **Member 4** after its last leadership gain (ages 90 to 201 minutes): raw
+  +0.3 [-1.1, +1.7], threads removed +2.1 [+0.9, +3.2] (its threads fell).
+- `raft.log` ended at 619–1413 MiB on members 1–4, one file each: no rotation, as
+  computed above.
+
+### Host
+
+The 1 minute load average was 12.5 in the sample at 15:48:10Z, in the last eight
+minutes of the run (the other samples were at most 3.1; first run at most 4.9);
+the cause was not recorded. Four directories of other sessions (`efs-merge101`,
+`efs-taskGH5`, `efs-taskHD`, `efs-taskHE`) listed at 11:40Z were gone at 16:00Z,
+before this session removed `~/efs-s8`; this session did not remove them. After
+the run: the mapping sampler stopped by PID, `~/efs-s8` removed, no EFS process,
+screen or mount left.
+
 ## Proposed row text (for the coordinator; no row file was edited)
 
 > **The 4 hour endurance soak fails its memory plateau rule (18 of 97
-> windows).** Read by instance (Nov 27): not an early warm-up effect alone (7
-> failures at 20 minutes of age or more); the rule compares two 10 s samples
-> whose noise exceeds its 5 % threshold, and its threshold allows a steady
-> 23–85 MiB/h on a member. Members 1–5 grow 4–24 MiB/h inside instances that never
-> live past 50 minutes, so a leak is neither shown nor excluded; short-term
-> movement follows the thread count (0.2 MiB per thread) and part of the growth
-> coincides with gaining Raft leadership. `raft.log` cannot reach a steady size in 4 h
-> (first rotation computed at 8–12.5 h). Owed: a diagnostic 4 h run with
-> `--schedule-scale 4` and mapping samples, then a rule decision. Blocks alpha:
-> yes.
+> windows).** Read by instance (Nov 27): the rule compares two 10 s samples whose
+> noise exceeds its 5 % threshold, and it allows a steady 23–85 MiB/h on a
+> member. A diagnostic 4 h run (`0b2c6c583`, `--schedule-scale 4`) failed it
+> again (10 of 105 windows, instances 51–182 minutes old). By rules fixed before
+> that run, neither a leak nor a faulty rule is shown: member 5 is below
+> 2 MiB/h (+1.0), members 1–4 and both mounts are unresolved (longest instances
+> +2.6 to +7.6 MiB/h), none meets the leak definition. Members 3 and 4 step by
+> about 8 MiB on gaining leadership; mount growth is mostly one step inside a
+> 96 MiB mapping. Owed: a run that holds instances long enough with stable
+> leadership (past the first `raft.log` rotation, 8–12.5 h), and the owner's
+> decision on the rule. Blocks alpha: yes.
 
 ## Not run, limitations
 
-- No second 4 hour run, and no 4 hour RDMA run.
+- No 4 hour RDMA run. The second 4 hour run is one diagnostic run on different
+  source, not the gate schedule.
 - One physical host: no real network, no power loss (SIGKILL only).
 - No full gate suite and no `qualify.py` gates.
-- No longer-run memory attribution (no heap profile) for the plateau failure;
-  the second run proposed above has not been run.
+- No heap profile: the second run's mapping samples place the growth in
+  anonymous memory and do not name an allocation. No run longer than 4 hours.
 - Python 3.14's forkserver default caused no failure in these runs.
 
 ## Evidence
@@ -656,3 +772,19 @@ preflight, console, sampler output, `result.json`, `plateau.json`,
 `run4h/store-inventory.txt` records the store and `raft.log` sizes. Member
 stores and the build tree were not kept: `~/efs-s8` was removed after the runs;
 the commit and the commands above recreate them.
+
+**Second run**, same two locations: `run4hs4/` and `run4hs4-extra/` (build log,
+binary hashes, `sample10.py` as run, `samples10.jsonl`, `mappings.jsonl`,
+`raft-status.txt`, the empty `errors.log`, `store-inventory.txt`).
+`run4hs4-extra/SHA256SUMS.run4hs4` lists 55 files, verified on both; its own
+sha256 is `8e3a860d3f08037592815c407bc7674c180307d1ff0d8898207cae3bbde50497`.
+The first run's `SHA256SUMS` is unchanged. With `D` the evidence directory
+(Python 3.10 or later):
+
+```bash
+python3 scripts/evidence/s8/slopes.py D/run4hs4/out D/run4hs4-extra/samples10.jsonl
+```
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/evidence/s8/detail.py D
+```
