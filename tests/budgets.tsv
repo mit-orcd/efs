@@ -457,7 +457,7 @@ python3 tests/test_truncate_prefix.py	30	1	fast suite, 30 s ceiling	test	client/
 python3 tests/test_span_selection.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial overwrite must never publish only its uncovered suffix
 python3 tests/test_kv_wal_faults.py	30	1	fast suite, 30 s ceiling	test	common/checksum	Production WAL: failed writes/syncs cannot ACK later bytes behind damage
 python3 tests/test_create_errors.py	30	1	fast suite, 30 s ceiling	test	client/ops	Exercise production create result/error mapping with overlapping RPC outcomes
-python3 tests/test_committed_directory_stage.py	30	1	fast suite, 30 s ceiling	test	client/ops	Committed MKDIR mirrors owe no data REPORT, even under report pressure
+python3 tests/test_committed_directory_stage.py	30	1	fast suite, 30 s ceiling	test	client/ops	Committed MKDIR and RENAME mirrors owe no data REPORT, even under report pressure
 python3 tests/test_create_retry_identity.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Production CREATE wrapper and retry loop preserve identity and real errors
 python3 tests/test_open_lease.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.release,client/efs_fuse.open	Exercise the production inode lease edges, including failed and overlapping opens
 python3 tests/test_unlink_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A losing simple UNLINK must propagate its apply verdict, not just its index

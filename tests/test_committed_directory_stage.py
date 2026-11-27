@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Committed directory mirrors owe no new REPORT; existing dirty work survives."""
+"""Committed directory and rename mirrors owe no new REPORT; existing dirty work survives."""
 from pathlib import Path
 import os
 import subprocess
@@ -120,11 +120,17 @@ int main(void){
  rename_status=EFS_ERR_INVAL;marks=4;
  assert(efs_client_rename_at(2,1,"dir",3,"moved")==EFS_ERR_INVAL);
  assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==5&&inherited_deadline==37);
- /* Regular-file staging protection remains unchanged. */
+ /* A committed regular-file RENAME adds no mark either: a mark with no data
+  * answers the old size and mtime over another mount's change. The row is held
+  * by the pins until after the stripes drop (the stat_refresh stub checks). */
  rename_status=0;rename_mode=S_IFREG|0644;marks=4;
  assert(!efs_client_rename_at(2,1,"file",3,"moved"));
- assert(marks==6&&!pins&&!locks&&forgot==2&&refreshed==7);
- puts("committed directory stage: MKDIR/RENAME add no REPORT; existing marks, failure cleanup and regular data admission retained PASS");
+ assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==7);
+ /* A file renamed while it owes data keeps that ownership. */
+ marks=6;
+ assert(!efs_client_rename_at(2,1,"file",3,"again"));
+ assert(marks==6&&!pins&&!locks&&forgot==2&&refreshed==9);
+ puts("committed directory stage: MKDIR/RENAME add no REPORT; existing marks, failure cleanup and regular create admission retained PASS");
 }
 '''
 d=Path(tempfile.mkdtemp(prefix='efs-directory-stage-'))
