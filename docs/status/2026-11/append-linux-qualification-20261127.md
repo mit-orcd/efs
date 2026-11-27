@@ -276,7 +276,7 @@ claimed or required by that shape.
 
 ### Corrected observer and retained integration attempts
 
-The current runtime candidate is `e145e86591b71cbfb7db15595229668cc0320b35`.
+The historical g3 runtime candidate was `e145e86591b71cbfb7db15595229668cc0320b35`.
 Its product and product-test files equal `eb6973e82986c181e9cb7791dd2fbaae5bfb785b`;
 only the qualification observer, controller and observer controls differ.
 External receipts are under
@@ -307,3 +307,53 @@ External receipts are under
   out-of-root alias receives the optimized exclusion.
 - `g3-*` records the corrected-source rerun. Until it and the other required
   host lanes finish, the merge disposition remains INCOMPLETE.
+
+
+### Cleanup-only correction (merge gates still INCOMPLETE)
+
+The g3 full native run on `e145e86591b71cbfb7db15595229668cc0320b35`
+completed 883 cases: 15 FAIL, 4 NOTRUN, 4 OVERBUDGET. Its 498 disk samples
+had no retries or guard failures (peak allocated 4,156,801,024 bytes), but
+this is **not** acceptance: the global preload observer interfered with
+sanitizer startup and environment-replacement fixtures. D4 also reported
+2 packer put errors despite passing foreground checks. Raw summaries,
+fail logs and D4 receipts remain in `g3-full/retained` and `d4-retained`;
+`d4-open-investigation.tar.gz` retains bulk pending the corrected D4 reruns.
+The four timing overruns remain failures of their existing budgets; no budget
+was widened. Final g3 cgroup and mount closure was empty; `PRUNED.txt`
+records removal of scratch stores. Original failures are not superseded away.
+
+`060238bed1e837099876457cdb60954a15e6f003` withdraws LD_PRELOAD from
+qualification. The historical namespace observer and its controls remain as
+reproducers only. `scripts/evidence/append-tail/cleanup/sitecustomize.py`
+coordinates Python directory removal; the optional hook in
+`tests/test_tmpdir.h` coordinates native fixture directory cleanup. Ordinary
+file operations and product binaries are not interposed. Pinned lock identity,
+kernel-proven mount exclusion and fail-closed refusal remain. The unchanged
+scanner still rejects any uncoordinated directory churn.
+`check_cleanup_guard.py` passed 11 Linux controls, including native/ASan
+cleanup, environment replacement, mount exclusion, fork, lock replacement,
+timeout and actual scanner traversal (`cleanup-controls-v6.log`); disabling
+locking fails the expected mutation control. These are correctness runs,
+not performance evidence.
+
+`1ff45d0161c2717827c60405da0d0fcbb3c2abb8` also corrects a read-admission
+fixture scheduling gap: the pump drains after readers finish, with a forced
+late-pump schedule and a mutant that removes the drain. Production code and
+assertions are unchanged. This proves the scheduling gap, not which predicate
+caused the original aggregate assertion. Builds and fixture build PASS.
+`g4-rerun-failures` failed before tests because the budget TSV header was
+parsed as a number. Corrected driver `40cc3a31b79b389cfabbd88e351f1563d476fed5`
+records its own hash and skips the header. `g4b-rerun-failures` tests the exact
+unchanged `1ff45d0161c2717827c60405da0d0fcbb3c2abb8` source/binaries, three
+repetitions of each previously failed case and sanitizer startup control.
+The complete full host lanes and final-source mounted/Stage 2 gates remain
+open until their receipts are recorded.
+
+The integration candidate additionally includes J tooling from `cf284e5d`
+and evidence from `6e09dde8`. Review corrects archive source identity (never
+borrow an enclosing Git repository), rejects absent/malformed source tokens,
+and accurately documents shutdown dump locking. All 18 local J tests PASS;
+this does not close J private Linux daemon, frozen P1, private A/B, affected
+Stage 2 or performance gates. Generated instrumentation stays outside normal
+product source.

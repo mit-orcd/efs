@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import subprocess
 import tempfile
@@ -15,10 +16,22 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('p3j_reduce',HERE/'reduce.py')
 reducer=importlib.util.module_from_spec(spec);spec.loader.exec_module(reducer)
 def sha(data):return hashlib.sha256(data).hexdigest()
+def source_identity(root=ROOT):
+    try:
+        top=Path(subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=root,text=True,stderr=subprocess.DEVNULL).strip())
+        if top.resolve()!=root.resolve():raise ValueError('enclosing repository is not this source tree')
+        return dict(source_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),
+                    source_dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=root)),source_identity='git')
+    except (subprocess.CalledProcessError,ValueError):
+        commit=os.environ.get('EFS_SOURCE_COMMIT')
+        if commit is not None and not re.fullmatch(r'[0-9a-f]{40}',commit):
+            raise ValueError('invalid EFS_SOURCE_COMMIT')
+        return dict(source_commit=commit,source_dirty=None,source_identity='archive; exact per-file hashes recorded',
+                    source_build_id=os.environ.get('EFS_GIT_ID'))
+
 def produce(out=None):
     if out:out.mkdir(parents=True,exist_ok=False)
-    result={'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
-            'source_dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT)),
+    result={**source_identity(),
             'platform':platform.platform(),'meaning':'native recorder control; live host NOTRUN',
             'sources':{str(p.relative_to(ROOT)):sha(p.read_bytes()) for p in [*HERE.iterdir(),* (ROOT/'include/efs').glob('*.h'),* (ROOT/'src/server').glob('group_view*.h'),ROOT/'scripts/evidence/p3j/p3j_windows.py',ROOT/'src/server/apply_wait.h',ROOT/'src/raft/raft.c',ROOT/'src/raft/raft_mem.c',ROOT/'src/common/batch_obs.c',ROOT/'tests/test_raft.c',ROOT/'scripts/evidence/stage3/telemetry_stub.c'] if p.is_file()},'cases':{}}
     try:

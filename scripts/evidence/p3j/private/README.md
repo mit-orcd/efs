@@ -52,7 +52,8 @@ have commit identities even when they have no host proposal call.
 
 [recorder.h](recorder.h) uses a fixed 8,192 x 768-byte buffer and 256 request
 slots (about 6 MiB plus slot metadata). A private mutex serializes records; it
-is never held while acquiring a product lock or doing output I/O. Cohort scan
+is never held while acquiring a product lock; record paths do no output I/O.
+Shutdown export holds the observation mutex while writing a consistent stream. Cohort scan
 work is bounded by 256 slots. Overflow/truncation increments a nonzero loss
 counter and invalidates the capture; product behavior continues. Graceful process
 exit writes `<prefix>.<pid>.jsonl` exclusively with mode 0600. Kills, failed opens,
@@ -154,3 +155,13 @@ validated separately, and cluster-wide deduplicated phase alignment remains a
 future collection gate. Actual observation overhead, live host semantics,
 leader/slow-follower/deadline/TSan runs, frozen P1, private optimization A/B,
 affected Stage 2 (including K13/K14) and performance acceptance remain NOTRUN.
+
+
+## Integration review corrections
+
+Archived test trees run without `.git`. Controls record `EFS_SOURCE_COMMIT` when
+supplied (validated as a full commit hash), the build ID separately, and unknown
+Git cleanliness; exact per-file source hashes remain authoritative. They never
+borrow an enclosing unrelated repository's HEAD. Missing or malformed capture
+source tokens refuse reduction. The original 16-test handoff remains historical;
+the integrated suite adds source-token and archive-identity controls.

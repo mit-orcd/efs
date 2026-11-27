@@ -11,7 +11,7 @@ assert (R/'OWNER').read_text().strip()=='efs-append-linux-qualification-20261126
 assert (R/'SOURCE').read_text().strip()==a.source
 O.mkdir(parents=True,exist_ok=True)
 limits={'rerun-failures':1800,'d4-check':600,'extra-san':1200,'stage2':7200,'append-release':1230,'append-deadline':1230,'failover':3600,'append-copy':1200,'k129-diagnostic':150,'fixture-build':1800,'postbuild-retry':2400,'postbuild':2400,'append-mounted':1200,'focused-san':1200,'build':3600,'fixtures':2400,'full':5400,'asan':7200,'tsan':7200,'owner-build':3600,'mounted-normal':3600,'mounted-fault':3600,'mounted-owner':3600,'fault-release':1230,'fault-deadline':1230}
-env=dict(os.environ,EFS_FUSE_PREFIX=os.environ.get('EFS_FUSE_PREFIX','/data1/efs/deps/libfuse'),EFS_GIT_ID=a.source[:12],EFS_GIT_DESCRIBE=a.source[:12]+'-append-qualification',EFS_GIT_BRANCH='qualify/append-linux',EFS_BUILD_JOBS='4',EFS_TEST_JOBS='4',EFS_SAN_JOBS='4',TMPDIR=str(R/'tmp'))
+env=dict(os.environ,EFS_FUSE_PREFIX=os.environ.get('EFS_FUSE_PREFIX','/data1/efs/deps/libfuse'),EFS_SOURCE_COMMIT=a.source,EFS_GIT_ID=a.source[:12],EFS_GIT_DESCRIBE=a.source[:12]+'-append-qualification',EFS_GIT_BRANCH='qualify/append-linux',EFS_BUILD_JOBS='4',EFS_TEST_JOBS='4',EFS_SAN_JOBS='4',TMPDIR=str(R/'tmp'))
 (R/'tmp').mkdir(exist_ok=True)
 def record(name,value): (O/name).write_text(json.dumps(value,indent=2)+'\n')
 def run(label,cmd,seconds,cwd=S,extra=None,expected=0):

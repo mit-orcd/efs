@@ -4,6 +4,7 @@ import argparse
 import collections
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 spec=importlib.util.spec_from_file_location('p3j_windows',Path(__file__).parents[1]/'p3j_windows.py')
@@ -17,6 +18,8 @@ def reduce(raw):
     require(len(raw)<=LIMIT,'capture exceeds bound')
     rows=[json.loads(line) for line in raw.splitlines()]
     require(len(rows)>=2 and rows[0].get('kind')=='start' and rows[0].get('version')==1,'missing start/version')
+    token=rows[0].get('source_token')
+    require(isinstance(token,str) and (token=='local-control' or re.fullmatch(r'[0-9a-f]{64}',token)), 'missing/invalid source token')
     require(rows[-1].get('kind')=='end','missing terminal')
     end=rows[-1];events=rows[1:-1]
     require(end['events']==len(events)<=rows[0]['capacity']<=8192 and end['dropped']==0 and end['active']==0,'loss/overflow/active capture')

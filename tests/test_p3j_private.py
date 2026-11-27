@@ -3,6 +3,9 @@
 import copy
 import importlib.util
 import json
+import os
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
@@ -16,6 +19,20 @@ class Private(unittest.TestCase):
         cls.r=control.produce();cls.rows=[json.loads(x) for x in cls.r['cases']['0']['raw'].splitlines()]
     def reduce(self,rows):return control.reducer.reduce(('\n'.join(json.dumps(x) for x in rows)+'\n').encode())
     def summary(self,i):return self.r['cases'][str(i)]['summary']
+    def test_missing_or_malformed_source_token_refused(self):
+        for token in (None,'','not-a-source','a'*63):
+            rows=copy.deepcopy(self.rows);rows[0]['source_token']=token
+            with self.subTest(token=token),self.assertRaisesRegex(ValueError,'source token'):self.reduce(rows)
+    def test_archive_identity_is_explicit(self):
+        with tempfile.TemporaryDirectory(prefix='efs-p3j-archive-') as td:
+            with patch.dict(os.environ,{'EFS_SOURCE_COMMIT':'a'*40,'EFS_GIT_ID':'a'*12},clear=True):
+                identity=control.source_identity(Path(td))
+                self.assertEqual(identity['source_commit'],'a'*40)
+                self.assertIsNone(identity['source_dirty'])
+            with patch.dict(os.environ,{},clear=True):
+                self.assertIsNone(control.source_identity(Path(td))['source_commit'])
+            with patch.dict(os.environ,{'EFS_SOURCE_COMMIT':'invalid'},clear=True):
+                with self.assertRaises(ValueError):control.source_identity(Path(td))
     def test_singletons_and_all_entry_kinds(self):
         s=self.summary(0);self.assertEqual(s['p3j_model']['modeled_entries'],1)
         self.assertEqual(s['admitted_bytes'],1048576);self.assertEqual(s['committed_entries'],5)
