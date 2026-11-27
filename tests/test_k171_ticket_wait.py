@@ -22,7 +22,28 @@ head=r'''
 #include <time.h>
 '''
 code=head+linehooks.C+r'''
+static int idle_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *ts);
+#define pthread_cond_timedwait idle_wait
 #include OWNER
+#undef pthread_cond_timedwait
+static int settle_asleep; /* under g_settle.mu */
+static int idle_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *ts){
+ int settle=mu==&g_settle.mu;
+ if(settle)settle_asleep=1;
+ int rc=pthread_cond_timedwait(cv,mu,ts);
+ if(settle)settle_asleep=0;
+ return rc;
+}
+/* The settle thread has taken every kick and sleeps again: only a later kick
+ * makes it look. */
+__attribute__((unused))
+static void settle_idle(void){
+ for(int idle=0;!idle;sched_yield()){
+  pthread_mutex_lock(&g_settle.mu);
+  idle=settle_asleep&&!g_settle.kicked;
+  pthread_mutex_unlock(&g_settle.mu);
+ }
+}
 struct efs_client g_client;
 static __thread uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
@@ -101,6 +122,7 @@ static void fill(unsigned n){for(unsigned i=0;i<n;i++)assert(!admit(0,&held[i]))
 #if LEDGER_CASES
 static void settle_frees_a_slot(void){
  fill(4);struct caller w={0};start(&w);assert(!DONE(w));
+ settle_idle();
  efs_client_put_release(held[0].id.seq,0); /* done: asks for the settle */
  finish(&w);assert(w.rc==EFS_OK && g_ledger.n==4 && retired==1);
  empty();
@@ -159,6 +181,7 @@ static void a_settle_renews_and_the_retry_is_admitted(void){
  assert(refused_rpcs==2 && !DONE(w)); /* once more after listing, then asleep */
  stream(ADMIT_WAIT_MS-1,1);assert(!DONE(w) && refused_rpcs==2);
  refuse_seq=0;
+ settle_idle();
  efs_client_put_release(old[0].id.seq,0); /* done: asks for the settle */
  finish(&w);assert(w.rc==EFS_OK && refused_rpcs==2);
 }

@@ -93,9 +93,11 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         return -ENOMEM;
     /* The fallback is one absolute 800 ms bound; notifications never renew it. */
     uint64_t wait_deadline = efs_client_rpc_deadline_ms();
-    /* Without a caller deadline: the former eight waits of 100 ms, as one bound. */
+    /* With neither a caller deadline nor a wait scope: the former eight waits of
+     * 100 ms, as one bound. In a scope the wait ends by lack of movement. */
     enum { NO_DEADLINE_WAIT_MS = 8 * 100 };
-    if (!wait_deadline) wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
+    if (!wait_deadline && !efs_wait_current())
+        wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
     /* Only a write that must wait registers: the common write takes no pool lock here. */
     efs_buf_pressure_begin(waiter);
@@ -105,7 +107,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         /* A fenced session fails mutations with EIO; a fence wakes this wait. */
         if (efs_client_session_fenced()) return -EIO;
         /* Recheck after arming, including a release before this pass. */
-        if (stats_now_ms() >= wait_deadline) goto pressure_exhausted;
+        if (wait_deadline && stats_now_ms() >= wait_deadline) goto pressure_exhausted;
         /* Trim AFTER arming: a body still pinned by an earlier scan is freed here, and
          * its last unpin (a progress event) is either seen by this scan or latched. */
         efs_rdcache_trim();
@@ -153,6 +155,9 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 if (!first_held) first_held = ino;
                 continue;
             }
+            /* In a scope a drain's BUSY is no verdict on this write: it waits. */
+            if (rc == EFS_ERR_BUSY && efs_wait_current())
+                break;
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
@@ -182,7 +187,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         }
         int wait_rc = efs_buf_pressure_wait(wait_deadline);
         waits++;
-        if (wait_rc == EFS_ERR_BUSY || stats_now_ms() >= wait_deadline)
+        if (wait_rc == EFS_ERR_BUSY ||
+            (wait_deadline && stats_now_ms() >= wait_deadline))
             goto pressure_exhausted;
         if (wait_rc != EFS_OK) return -EIO;
         /* The next pass re-arms, checks the fence, trims and reserves, in that order. */

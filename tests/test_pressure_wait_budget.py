@@ -20,6 +20,7 @@ code=r'''
 #include <stdio.h>
 #include <string.h>
 #define efs_buf_pressure_wait native_pressure_wait
+#include "src/client/progress.c"
 #include "src/client/bufpool.c"
 uint64_t efs_dcache_puts_done(void){return 0;}
 #undef efs_buf_pressure_wait
@@ -30,9 +31,10 @@ int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now,deadline,ready_at;
 static unsigned waits,flushes,selected;
-static int locked,inflight,storage_rc;
+static int locked,inflight,storage_rc,heal;
 static unsigned char *owned;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
@@ -55,18 +57,19 @@ static int pressure_flush_locked(efs_ino_t ino){
 static int efs_test_pressure_wait(uint64_t end){
  waits++;
  assert(t_pressure_waiter);
- now=ready_at && ready_at<end?ready_at:end;
+ now=ready_at && (!end || ready_at<end)?ready_at:end;
  if(ready_at && now>=ready_at){
+  if(heal)storage_rc=0;
   if(locked){efs_buf_pressure_unlock(&stripe);locked=0;}
   if(inflight && owned)release_body();
  }
- return now>=end?EFS_ERR_BUSY:EFS_OK;
+ return end && now>=end?EFS_ERR_BUSY:EFS_OK;
 }
 #define efs_buf_pressure_wait efs_test_pressure_wait
 '''+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static void reset(uint64_t end,uint64_t ready,int pending){
  assert(!owned && !g_live && !g_reserved && !g_meta_reserved && !t_drain);
- now=1;deadline=end;ready_at=ready;waits=flushes=selected=0;storage_rc=0;
+ now=1;deadline=end;ready_at=ready;waits=flushes=selected=0;storage_rc=heal=0;
  inflight=pending;owned=efs_buf_alloc(HELD_BYTES);assert(owned);
  owned[0]=0xa5;owned[HELD_BYTES-1]=0x5a;
  if(!inflight){pthread_mutex_lock(&stripe);locked=1;}
@@ -105,6 +108,15 @@ int main(void){
   reset(30001,901,0);storage_rc=errors[i];
   assert(fuse_write_admit(262144)==expected[i]);
   assert(now==901 && flushes==1 && owned && deadline==30001);cleanup(0);
+ }
+ /* K171: in a wait scope a drain's BUSY keeps the writer waiting, and with no
+  * caller deadline there is no 800 ms bound. */
+ for(int bounded=1;bounded>=0;bounded--){
+  struct efs_wait_scope scope;
+  reset(bounded?30001:0,901,0);pthread_mutex_unlock(&stripe);locked=0;
+  storage_rc=EFS_ERR_BUSY;heal=1;
+  efs_wait_scope_enter(&scope,0);rc=fuse_write_admit(262144);efs_wait_scope_leave(&scope);
+  assert(!rc && flushes==2 && waits==1 && now==901);cleanup(1);
  }
  /* Internal callers without a deadline still have a finite fallback. */
  reset(0,0,1);assert(fuse_write_admit(262144)==-EAGAIN);

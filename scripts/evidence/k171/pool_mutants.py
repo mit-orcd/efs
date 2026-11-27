@@ -22,6 +22,7 @@ WB, PUT = 'src/client/efs_fuse/writeback.c', 'src/client/write.c'
 WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_pool_budget'
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
+BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
@@ -76,6 +77,33 @@ MUTANTS = {
     'RPC: a full stream is asked again here': (
         'src/client/inode_rpc.c', 'if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))',
         'if(0 && efs_client_put_stream_full(ticket))', RPC),
+    'admission: a newcomer reserves past the head': (
+        BUFS, '(!head || head == t_pressure_waiter) && ', '((void)head, 1) && ', BUF),
+    'admission: a prefetch takes the head\'s room': (
+        BUFS, '(speculative && pressure_head_locked())', '(speculative && 0 && pressure_head_locked())', BUF),
+    'admission: a request that never fits holds the line': (
+        BUFS, 'w->need_set && w->bytes <= g_hard && w->metadata <= (8ull << 20)', 'w->need_set', BUF),
+    'admission: the queue is a stack': (
+        BUFS, 'while (*last) last = &(*last)->next;\n    *last = w;',
+        'w->next = *last;\n    *last = w;', BUF),
+    'admission: a head that leaves wakes nobody': (
+        BUFS, 'if (was_head && head) {', 'if (0 && was_head && head) {', BUF),
+    'admission: a reservation renews nobody behind': (
+        BUFS, 'w->moved_ms = now;', '(void)now;', BUF),
+    'admission: a new low renews nothing': (
+        BUFS, 'w->moved_ms = efs_wait_now_ms();', ';', BUF),
+    'admission: any shortfall renews': (
+        BUFS, 'if (shortfall < w->best) {', 'if (shortfall <= w->best + (g_hard << 1)) {', BUF),
+    'admission: becoming head renews': (
+        BUFS, 'if (w->best != UINT64_MAX)', 'if (1)', BUF),
+    'admission: a wait takes no movement': (
+        BUFS, 'efs_wait_moved(&w->wait, w->moved_ms);', ';', BUF),
+    'admission: notifications carry a wait past its bound': (
+        BUFS, 'if (efs_wait_current()) {\n            uint64_t until', 'if (0 && efs_wait_current()) {\n            uint64_t until', BUF),
+    'admission: a scoped drain BUSY fails the write': (
+        ADMIT, 'if (rc == EFS_ERR_BUSY && efs_wait_current())', 'if (0 && rc == EFS_ERR_BUSY && efs_wait_current())', ADMITW),
+    'admission: a scope keeps the 800 ms': (
+        ADMIT, 'if (!wait_deadline && !efs_wait_current())', 'if (!wait_deadline)', ADMITW),
     'slots: a freed slot wakes nobody': (
         PUT, 'efs_line_wake(&pub_room);\n    efs_line_wake(&report_room);', 'efs_line_wake(&report_room);', SLOTS),
     'slots: the line follows no holder': (
@@ -164,7 +192,7 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP):
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

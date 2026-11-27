@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""K171: writers short of buffer room are admitted in order of registration, the
+head's wait is renewed by a new low of what it is short of, and demand reads and
+drains allocate whoever is queued.
+
+The real pool of bufpool.c over the real progress.c with a stopped clock. The
+admission loop of efs_fuse/write.c is not here (test_pressure_wait_budget.py).
+"""
+from pathlib import Path
+import os,shlex,subprocess,tempfile
+from sanitize_env import cflags, wrap
+import linehooks
+root=Path(__file__).resolve().parents[1]
+pool=Path(os.environ.get('EFS_BUFPOOL_SOURCE',root/'src/client/bufpool.c')).resolve()
+code=r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "progress.h"
+'''+linehooks.C+r'''
+#include "'''+str(pool)+r'''"
+uint64_t efs_dcache_puts_done(void){return 0;}
+void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
+int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
+uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
+#define B EFS_WAIT_B_MS
+#define MB (1u << 20)
+#define LOAD(x) __atomic_load_n(&(x),__ATOMIC_ACQUIRE)
+#define STORE(x,v) __atomic_store_n(&(x),v,__ATOMIC_RELEASE)
+/* The shape of the admission loop: reset, try, wait. A storm is a notification
+ * before every wait. It holds what it reserved until told to go. */
+struct writer {
+    pthread_t th; uint64_t bytes, end; int scoped, storm; int rc, done, go, stormed;
+};
+static void *admit(void *arg) {
+    struct writer *c = arg;
+    struct efs_wait_scope scope;
+    struct efs_buf_pressure_waiter w;
+    if (c->scoped) efs_wait_scope_enter(&scope, 0);
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(c->bytes, 0);
+    for (;;) {
+        efs_buf_pressure_reset();
+        c->rc = efs_buf_reserve_request(c->bytes, 0);
+        if (c->rc != EFS_ERR_BUSY) break;
+        if (c->storm) { efs_buf_pressure_progress(); STORE(c->stormed, 1); sched_yield(); }
+        c->rc = efs_buf_pressure_wait(c->end);
+        if (c->rc != EFS_OK) break;
+    }
+    efs_buf_pressure_end(&w);
+    STORE(c->done, 1);
+    UNTIL(LOAD(c->go));
+    efs_buf_unreserve();
+    if (c->scoped) efs_wait_scope_leave(&scope);
+    return NULL;
+}
+static void run(struct writer *c) { assert(!pthread_create(&c->th, NULL, admit, c)); }
+static void block(struct writer *c) { unsigned n = SLEPT(); run(c); UNTIL(SLEPT() > n); assert(!LOAD(c->done)); }
+static void end(struct writer *c) { UNTIL(LOAD(c->done)); STORE(c->go, 1); assert(!pthread_join(c->th, NULL)); }
+#define DONE(c) LOAD((c).done)
+static void advance(uint64_t ms, unsigned stay) { advance_line(&g_bp_mu, &g_pressure_cv, ms, stay); }
+
+/* The pool is 32 MiB; `held` MiB of it is taken, one body per MiB. */
+static void *body[32];
+static int held;
+static void hold_mb(int n) { while (held < n) { body[held] = efs_buf_alloc(MB); assert(body[held]); held++; } }
+static void drop(void) { assert(held); efs_buf_free(body[--held], MB); }
+static void quiet(void) {
+    while (held) drop();
+    assert(!g_live && !g_reserved && !g_pressure_waiters);
+}
+static int reserve(uint64_t bytes) {
+    int rc = efs_buf_reserve_request(bytes, 0);
+    if (!rc) efs_buf_unreserve();
+    return rc;
+}
+
+static void nobody_takes_the_heads_room(void) {
+    hold_mb(10);
+    struct writer a = { .bytes = 28 * MB };
+    struct writer b = { .bytes = 1 * MB };
+    block(&a);
+    assert(reserve(MB) == EFS_ERR_BUSY);     /* it would fit */
+    block(&b);                               /* queued behind: it waits too */
+    assert(!efs_buf_alloc_prefetch(EFS_CHUNK_SIZE));
+    void *read = efs_buf_alloc_read(EFS_CHUNK_SIZE), *write = efs_buf_alloc(EFS_CHUNK_SIZE);
+    efs_buf_drain_enter();
+    void *copy = efs_buf_alloc(EFS_CHUNK_SIZE);
+    efs_buf_drain_leave();
+    assert(read && write && copy);           /* never refused for a queued writer */
+    efs_buf_free(read, EFS_CHUNK_SIZE); efs_buf_free(write, EFS_CHUNK_SIZE);
+    efs_buf_free(copy, EFS_CHUNK_SIZE);
+    while (held > 4) drop();                 /* room for the head */
+    UNTIL(DONE(a)); assert(a.rc == EFS_OK && !DONE(b));
+    end(&a); end(&b); assert(b.rc == EFS_OK);
+    void *p = efs_buf_alloc_prefetch(EFS_CHUNK_SIZE); assert(p);
+    efs_buf_free(p, EFS_CHUNK_SIZE);
+    quiet();
+}
+static void a_request_that_never_fits_blocks_nobody(void) {
+    struct writer a = { .bytes = 40 * MB };
+    block(&a);
+    assert(reserve(MB) == EFS_OK);
+    a.end = 0; /* it ends at its own bound */
+    struct writer b = { .bytes = MB };
+    run(&b); end(&b); assert(b.rc == EFS_OK && !DONE(a));
+    __atomic_add_fetch(&fake_now, 100, __ATOMIC_ACQ_REL);
+    efs_buf_pressure_progress();
+    assert(!DONE(a));
+    STORE(a.end, 1); efs_buf_pressure_progress(); end(&a); assert(a.rc == EFS_ERR_BUSY);
+    quiet();
+}
+static void a_head_that_leaves_wakes_the_next_and_renews_nobody(void) {
+    hold_mb(10);
+    struct writer a = { .bytes = 28 * MB };
+    struct writer b = { .bytes = 4 * MB, .scoped = 1 };
+    a.end = fake_now + 4 * B / 5;
+    block(&a); block(&b);
+    advance(4 * B / 5, 0);                   /* a ends; b, now head, fits */
+    end(&a); assert(a.rc == EFS_ERR_BUSY);
+    end(&b); assert(b.rc == EFS_OK);
+    a = (struct writer){ .bytes = 28 * MB, .end = fake_now + 4 * B / 5 };
+    b = (struct writer){ .bytes = 28 * MB, .scoped = 1 };
+    block(&a); block(&b);
+    advance(4 * B / 5, 1); end(&a);
+    advance(B / 5, 0); end(&b); assert(b.rc == EFS_ERR_BUSY); /* B after its start */
+    quiet();
+}
+static void a_reservation_renews_those_behind(void) {
+    hold_mb(31);
+    struct writer a = { .bytes = 2 * MB, .scoped = 1 };
+    struct writer b = { .bytes = 31 * MB, .scoped = 1 };
+    block(&a); block(&b);
+    advance(4 * B / 5, 2);
+    drop(); UNTIL(DONE(a)); assert(a.rc == EFS_OK);
+    advance(4 * B / 5, 1); assert(!DONE(b)); /* past B from its start */
+    advance(B / 5, 0); end(&b); assert(b.rc == EFS_ERR_BUSY);
+    end(&a); quiet();
+}
+static void only_a_new_low_renews_the_head(void) {
+    hold_mb(30);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1 };
+    block(&a);
+    for (int i = 0; i < 6; i++) {            /* short 17 .. 12, past several B */
+        advance(9 * B / 10, 1); assert(!DONE(a));
+        drop(); advance(0, 1);
+    }
+    advance(9 * B / 10, 1); assert(!DONE(a));
+    hold_mb(held + 1); drop(); advance(0, 1); /* up and down to the same low */
+    advance(B / 10, 0); end(&a); assert(a.rc == EFS_ERR_BUSY);
+    quiet();
+}
+static void notifications_do_not_carry_past_the_bound(void) {
+    hold_mb(30);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1, .storm = 1 };
+    run(&a);
+    UNTIL(LOAD(a.stormed));                  /* its wait has begun */
+    __atomic_add_fetch(&fake_now, B, __ATOMIC_ACQ_REL);
+    end(&a); assert(a.rc == EFS_ERR_BUSY);
+    quiet();
+}
+
+int main(void) {
+    assert(!setenv("EFS_DCACHE_HARD_BYTES", "33554432", 1));
+    fake_now = 1000;
+    nobody_takes_the_heads_room();
+    a_request_that_never_fits_blocks_nobody();
+    a_head_that_leaves_wakes_the_next_and_renews_nobody();
+    a_reservation_renews_those_behind();
+    only_a_new_low_renews_the_head();
+    notifications_do_not_carry_past_the_bound();
+    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead or the head's new low PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k171-buffer-') as d:
+    p=Path(d)/'test.c';p.write_text(code);exe=str(p.with_suffix(''))
+    cmd=shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror',
+        '-Wno-unused-function','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),
+        '-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',str(root/'src/client/progress.c')]
+    subprocess.run(cmd+[str(p),'-o',exe],check=True)
+    subprocess.run(wrap()+[exe],check=True,timeout=10)

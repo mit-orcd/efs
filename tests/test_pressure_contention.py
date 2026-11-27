@@ -35,6 +35,7 @@ typedef uint64_t efs_ino_t;
 struct efs_buf_pressure_waiter;
 #define waiter ((struct efs_buf_pressure_waiter *)0)
 static void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w){(void)w;}
+static void *efs_wait_current(void){return NULL;}
 static void efs_buf_pressure_need(uint64_t b,uint64_t m){(void)b;(void)m;}
 static void efs_buf_pressure_scratch(int published){(void)published;}
 static void efs_buf_pressure_scratch_arm(void){}

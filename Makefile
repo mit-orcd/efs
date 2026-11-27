@@ -838,6 +838,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_pressure_notifications.py
+	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
 	python3 tests/test_k170_drain_scratch.py
 	python3 tests/test_k170_replay_refusal.py
@@ -1134,14 +1135,14 @@ efs-mgmt: $(MGMT_OBJ) $(LIB)
 tests/test_reply_buffers: tests/test_reply_buffers.c src/client/reply_buffers.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< -lpthread
 
-tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/common.c src/common/settings.c src/common/version.c -lpthread
+tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 tests/test_buf_memory_limit: tests/test_buf_memory_limit.c src/client/buf_memory_limit.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
 
-tests/test_bufpool_cgroup: tests/test_bufpool_cgroup.c src/client/bufpool.c src/client/buf_memory_limit.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/common.c src/common/settings.c src/common/version.c -lpthread
+tests/test_bufpool_cgroup: tests/test_bufpool_cgroup.c src/client/bufpool.c src/client/buf_memory_limit.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_memory_limit
 	python3 tests/test_fuse_workers.py
@@ -1168,7 +1169,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_publication_writeback.py
 	python3 tests/test_lane_bootstrap_export.py
 
-$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h
+$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h src/client/progress.h
 src/client/write.o src/client/read.o src/client/put_window.o: src/client/put_window.h
 src/client/progress.o src/client/write.o src/client/efs_fuse/writeback.o: src/client/progress.h
 $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h src/client/stop_control.h
