@@ -65,6 +65,7 @@ static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1
 static void put_win_open(efs_ino_t i){assert(i==7);windows++;}
 static void put_win_close(efs_ino_t i){assert(i==7);windows--;}
 void *efs_buf_alloc(uint32_t n){return malloc(n);}
+void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n){(void)n;free(p);}
 static int dcache_fetch_merge_base(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t n,struct efs_chunk_entry *o,int *h){(void)i;(void)c;(void)b;(void)n;(void)o;(void)h;assert(0);return EFS_ERR_IO;}
 static void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;(void)off;(void)len;assert(0);}

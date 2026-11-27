@@ -256,8 +256,16 @@ int main(void)
     /* Writer exhaustion cannot consume the dedicated drain reserve. */
     efs_buf_drain_enter();
     efs_buf_drain_enter();
-    for (int i = 256; i < 512; i++) {
+    /* K170: chunk-sized drain copies stop short of the parity reserve; the parity fragments of
+     * their PUTs (half a chunk, charged a chunk) take the rest of the drain headroom. */
+    int copies = 512 - (int)(BUF_PARITY_RESERVE / EFS_CHUNK_SIZE);
+    for (int i = 256; i < copies; i++) {
         p[i] = efs_buf_alloc(EFS_CHUNK_SIZE);
+        assert(p[i]);
+    }
+    assert(!efs_buf_alloc(EFS_CHUNK_SIZE));
+    for (int i = copies; i < 512; i++) {
+        p[i] = efs_buf_alloc(EFS_CHUNK_SIZE / 2);
         assert(p[i]);
     }
     assert(!efs_buf_alloc(1));

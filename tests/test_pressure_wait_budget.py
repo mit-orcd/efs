@@ -21,6 +21,7 @@ code=r'''
 #include <string.h>
 #define efs_buf_pressure_wait native_pressure_wait
 #include "src/client/bufpool.c"
+uint64_t efs_dcache_puts_done(void){return 0;}
 #undef efs_buf_pressure_wait
 #define FUSE_PRESSURE_CONTENDED 1
 #define HELD_BYTES (32u << 20)

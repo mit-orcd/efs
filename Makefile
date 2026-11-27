@@ -792,6 +792,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pending_create_cleanup.py
 	python3 tests/test_open_retry_fairness.py
 	python3 tests/test_write_acceptance_gate.py
+	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_readdir_permission_authority.py
@@ -829,6 +830,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_pressure_notifications.py
 	python3 tests/test_pressure_signals.py
+	python3 tests/test_k170_drain_scratch.py
 	python3 tests/test_pressure_index.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py
@@ -904,6 +906,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k165_drop_faults.py
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
+	python3 tests/test_k167_setattr_estale.py
 	python3 tests/test_k134_mtime_rerun.py
 	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py

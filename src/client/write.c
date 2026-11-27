@@ -965,6 +965,7 @@ static void pub_release(int slot)
  * no cache/table mutex is held while waiting or doing data I/O. */
 static uint64_t report_clock_ms(void);
 static void meta_flush_enqueue(efs_ino_t ino);
+/* Slot index on success; -EAGAIN means no body was accepted by this gate. */
 static int write_accept_begin(efs_ino_t ino)
 {
     uint64_t deadline = report_clock_ms() + 30000;
@@ -975,7 +976,7 @@ static int write_accept_begin(efs_ino_t ino)
     for (;;) {
         if (report_clock_ms() >= deadline) {
             pthread_mutex_unlock(&g_client.dirty_mu);
-            return -1;
+            return -EAGAIN;
         }
         for (int i = 0; i < PUB_SLOTS; i++)
             if (pub_slots[i].used && pub_slots[i].ino == ino &&
@@ -4554,6 +4555,7 @@ struct chunk_put_job {
     int rc;
     int deferred;
     uint64_t object_gen;
+    int pressure_alloc; /* submitting pressure scope, restored after worker job */
     int flush_put; /* 1: dcache_put_now(flush_buf) — W3 fsync pipeline */
     const uint8_t *flush_buf;
     uint32_t flush_len;
@@ -5142,9 +5144,10 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                delta_len < chunk_size;
     /* CAS expected stays on e->base_gen; this is the object write only. */
     frag_len = stripe / 2;
-    parity = efs_buf_alloc(frag_len);
+    int alloc_rc;
+    parity = efs_buf_alloc_result(frag_len, &alloc_rc);
     if (!parity)
-        return EFS_ERR_NOMEM;
+        return alloc_rc;
 
     uint8_t *frags[EFS_NUM_FRAGMENTS];
     frags[0] = (uint8_t *)(uintptr_t)chunk;
@@ -6477,7 +6480,7 @@ int efs_dcache_store_full_owned(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
 {
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return -1;
+        return slot;
     int rc = dcache_store_full_owned_run(ino, ci, chunk, cs);
     write_accept_end(slot);
     return rc;
@@ -6526,7 +6529,7 @@ int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
 {
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return -1;
+        return slot;
     int rc = dcache_try_patch_run(ino, offset, len, src);
     write_accept_end(slot);
     return rc;
@@ -6646,7 +6649,7 @@ int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
 {
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return -1;
+        return slot;
     int rc = dcache_try_patch_sparse_run(ino, offset, len, src);
     write_accept_end(slot);
     return rc;
@@ -7131,11 +7134,14 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     *seq_out = dcache_seq_next(e);
     /* Keep the authoritative local bytes until REPORT, including full
      * overwrites. The allocator hard bound covers these retained bodies. */
-    copy = efs_buf_alloc(len);
+    /* The pool tells a drain copy from a parity fragment by length (bufpool.c BUF_PARITY_RESERVE):
+     * a copy is always charged, and sized for the reserve, as a whole chunk. */
+    int alloc_rc;
+    copy = efs_buf_alloc_result(len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE, &alloc_rc);
     if (!copy) {
         pthread_mutex_unlock(mu);
         pthread_mutex_unlock(io);
-        return EFS_ERR_NOMEM;
+        return alloc_rc;
     }
     memcpy(copy, e->data, len);
     DTRACE(e, "snap-copy");
@@ -7151,7 +7157,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     int merged = 0;
     if (bg != EFS_CHUNK_BASE_UNCOND) {
         merged = 1;
-        uint8_t *base = efs_buf_alloc(len);
+        uint8_t *base = efs_buf_alloc_result(len, &alloc_rc);
         uint8_t i;
 
         if (!base) {
@@ -7165,7 +7171,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
-            return EFS_ERR_NOMEM;
+            return alloc_rc;
         }
         struct efs_chunk_entry obs;
         int have_obs = 0;
@@ -7316,6 +7322,12 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
     return 1;
 }
 
+static uint64_t g_puts_done;
+uint64_t efs_dcache_puts_done(void)
+{
+    return __atomic_load_n(&g_puts_done, __ATOMIC_RELAXED);
+}
+
 /* Complete one submitted pipeline snapshot. Retirement reports through the
  * inode writeback error; ordinary failure restores retry eligibility. Both
  * paths release the copy before closing the window. Neither publishes REPORT. */
@@ -7332,6 +7344,8 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
     else
         dcache_flush_keep(job->ino, job->ci, *copy, len,
                           rc == EFS_OK, job->flush_seq);
+    if (rc == EFS_OK)
+        __atomic_add_fetch(&g_puts_done, 1, __ATOMIC_RELAXED);
     efs_buf_free(*copy, len);
     *copy = NULL;
     dcache_snapshot_done(job->ino, job->ci);
@@ -7362,7 +7376,9 @@ static int flush_pipe_drain(struct flush_pipe *p)
     for (i = 0; i < p->n; i++) {
         int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
-        if (p->rc == EFS_OK)
+        /* A real error from another job must not be hidden by a budget cut. */
+        if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
+                               rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
             p->rc = rc;
     }
     p->n = 0;
@@ -7503,7 +7519,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         uint64_t seq = dcache_seq_next(e);
         int full = dcache_full_overwrite(have_base, slot_bg, nrange);
         uint8_t *copy;
-        copy = efs_buf_alloc(len);
+        copy = efs_buf_alloc(len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
         if (!copy) {
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
@@ -7815,7 +7831,10 @@ static int dcache_flush_ino_pass(efs_ino_t ino, uint32_t max_chunks)
  * records; in-flight and failed entries remain charged and indexed. */
 int efs_dcache_flush_pressure_ino(efs_ino_t ino)
 {
-    return dcache_flush_ino_pass(ino, EFS_WRITE_PIPELINE);
+    int previous = efs_buf_pressure_alloc_scope(1);
+    int rc = dcache_flush_ino_pass(ino, EFS_WRITE_PIPELINE);
+    efs_buf_pressure_alloc_scope(previous);
+    return rc;
 }
 
 int efs_dcache_flush_ino(efs_ino_t ino)
@@ -9283,7 +9302,9 @@ static void *put_pool_thread(void *arg)
             job->rc = EFS_ERR_BUSY;
         } else {
             efs_client_put_cohort_enter(&job->bp->cohort);
+            int alloc_previous = efs_buf_pressure_alloc_scope(job->pressure_alloc);
             chunk_put_worker(job);
+            efs_buf_pressure_alloc_scope(alloc_previous);
             efs_client_put_cohort_leave();
         }
         efs_client_rpc_set_deadline_ms(previous);
@@ -9367,6 +9388,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         int si = (int)(((unsigned)base + i) % (unsigned)g_put_pool.nworkers);
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
+        jobs[i].pressure_alloc = efs_buf_pressure_alloc_active();
         pthread_mutex_lock(&g_put_sh[si].mu);
         while (g_put_sh[si].count == PUT_POOL_QDEPTH &&
                !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE) &&

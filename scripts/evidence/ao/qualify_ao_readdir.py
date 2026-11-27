@@ -38,7 +38,7 @@ def run(a):
     pause=a.work/'readdir-pause';mount=None;pool=None;stop=threading.Event();errors=[];writer=None;churn_count=[0];churn_started=threading.Event()
     result=dict(verdict='RUNNING',transport=a.transport,checks=[],errors=errors)
     listing_serial=[0]
-    def record(name):result['checks'].append(name);print('AO PASS',name,flush=True)
+    def record(name):result['checks'].append(name);result.setdefault('check_s',[]).append(round(time.monotonic()-started,2));print('AO PASS',name,'at_s',result['check_s'][-1],flush=True)
     try:
         for i in (1,2,3):c.start(i,join=None if i==1 else 1,extra_env={'EFS_FAULT_READDIR_LAYOUT_FILE':str(pause)})
         c.wait_voters((1,2,3),lambda i,v:v=={0:(1,7),2:(1,7)})

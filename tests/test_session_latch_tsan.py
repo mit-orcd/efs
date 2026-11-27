@@ -38,6 +38,7 @@ harness = r'''
 #include <errno.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -85,16 +86,41 @@ static char g_session_end_reason[128];
 #endif
 #define CHECKERS 6
 #define FENCERS 3
-static int go, fence_now, stop;
-static unsigned long checks, regressions, unfenced;
+/* Park only the harness's pre-operation waiters. No gate lock spans a
+ * production check/start/fence, so those operations still race unchanged. */
+struct gate { pthread_mutex_t mu; pthread_cond_t cv; int open; };
+static struct gate go = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0};
+static struct gate fence_now = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0};
+static void gate_wait(struct gate *gate) {
+    struct timespec deadline;
+    assert(clock_gettime(CLOCK_REALTIME, &deadline) == 0);
+    deadline.tv_sec += 2;
+    assert(pthread_mutex_lock(&gate->mu) == 0);
+    while (!gate->open)
+        assert(pthread_cond_timedwait(&gate->cv, &gate->mu, &deadline) == 0);
+    assert(pthread_mutex_unlock(&gate->mu) == 0);
+}
+static void gate_open(struct gate *gate) {
+    assert(pthread_mutex_lock(&gate->mu) == 0);
+    gate->open = 1;
+    assert(pthread_cond_broadcast(&gate->cv) == 0);
+    assert(pthread_mutex_unlock(&gate->mu) == 0);
+}
+static int stop;
+static unsigned long checks, regressions, unfenced, yields;
 static void *checker(void *arg) {
     (void)arg; int seen = 0; unsigned long n = 0, bad = 0;
-    while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE)) ;
+    gate_wait(&go);
     while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
         int rc = efs_client_session_check(); n++;
         if (rc == EFS_ERR_FENCED) seen = 1;
         else if (rc != EFS_OK || seen) bad++;
+        /* Six hot readers can occupy all four admitted CPUs. Yield between
+         * bounded batches, after checking every result; do not add a lock or
+         * order production reads against the fencers. */
+        if (!(n & 255u)) (void)sched_yield();
     }
+    __atomic_fetch_add(&yields, n / 256, __ATOMIC_RELAXED);
     if (efs_client_session_check() != EFS_ERR_FENCED) __atomic_fetch_add(&unfenced, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&checks, n, __ATOMIC_RELAXED);
     __atomic_fetch_add(&regressions, bad, __ATOMIC_RELAXED);
@@ -102,32 +128,32 @@ static void *checker(void *arg) {
 }
 static void *fencer(void *arg) {
     (void)arg;
-    while (!__atomic_load_n(&fence_now, __ATOMIC_ACQUIRE)) ;
+    gate_wait(&fence_now);
     efs_client_session_fence(EFS_ERR_FENCED);
     return NULL;
 }
 static void pause_us(long us) { struct timespec ts = {0, us * 1000}; nanosleep(&ts, NULL); }
 int main(void) {
     for (unsigned r = 0; r < ROUNDS; r++) {
-        /* No thread runs between rounds: reset with the same atomic stores. */
+        /* No thread runs between rounds: gate resets cannot race waiters. */
         __atomic_store_n(&g_client.session_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&g_client.session_fenced, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&go, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&fence_now, 0, __ATOMIC_RELEASE);
+        go.open = 0;
+        fence_now.open = 0;
         __atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
         pthread_t c[CHECKERS], f[FENCERS];
         for (int i = 0; i < CHECKERS; i++) pthread_create(&c[i], NULL, checker, NULL);
         for (int i = 0; i < FENCERS; i++) pthread_create(&f[i], NULL, fencer, NULL);
-        __atomic_store_n(&go, 1, __ATOMIC_RELEASE);      /* checkers race mount start */
+        gate_open(&go);      /* checkers race mount start */
         pause_us(200 + (r % 7) * 50);
-        __atomic_store_n(&fence_now, 1, __ATOMIC_RELEASE); /* fencers race each other */
+        gate_open(&fence_now); /* fencers race each other */
         for (int i = 0; i < FENCERS; i++) pthread_join(f[i], NULL);
         pause_us(200);
         __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
         for (int i = 0; i < CHECKERS; i++) pthread_join(c[i], NULL);
     }
-    printf("checks=%lu regressions=%lu unfenced=%lu owner_queries=%lu rounds=%u\n",
-           checks, regressions, unfenced, owner_queries, (unsigned)ROUNDS);
+    printf("checks=%lu regressions=%lu unfenced=%lu owner_queries=%lu rounds=%u yields=%lu\n",
+           checks, regressions, unfenced, owner_queries, (unsigned)ROUNDS, yields);
     /* Every fencer's latch signals pressure waiters (they re-check the fence). */
     assert(progress_calls >= (unsigned long)ROUNDS * FENCERS);
     /* The unmount path latches fenced and signals, through the production function. */
@@ -136,7 +162,7 @@ int main(void) {
     unsigned long before = progress_calls;
     assert(efs_client_session_end() == EFS_OK);
     assert(efs_client_session_fenced() && progress_calls == before + 1);
-    assert(checks > 0 && !regressions && !unfenced && owner_queries > 0);
+    assert(checks > 0 && yields > 0 && !regressions && !unfenced && owner_queries > 0);
     return 0;
 }
 '''

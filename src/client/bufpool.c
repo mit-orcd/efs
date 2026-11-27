@@ -21,6 +21,7 @@ static void *g_slabs[BUF_SLAB_MAX];
 static int g_bp_n, g_bp_slabs;
 static uint64_t g_live, g_reserved, g_heap, g_backing, g_metadata, g_meta_reserved;
 static uint64_t g_hard, g_drain, g_read;
+static __thread int t_pressure_alloc;
 static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
@@ -55,6 +56,29 @@ static int room_for_locked(uint64_t bytes, uint64_t metadata)
            g_metadata + g_meta_reserved <= (8ull << 20) - metadata;
 }
 
+/* A drain copy leaves the parity fragments of the PUTs in flight their room: the PUT pool takes
+ * one per job (at most EFS_WRITE_PIPELINE workers, each charged a whole chunk: buf_charge) from the
+ * same headroom, and a cohort of copies that took all of it would starve its own PUTs
+ * (dcache_put_now_budgeted) and publish nothing. */
+#define BUF_PARITY_RESERVE ((uint64_t)EFS_WRITE_PIPELINE * EFS_CHUNK_SIZE)
+/* A parity fragment is told from a copy by length alone (len > EFS_CHUNK_SIZE / 2). */
+_Static_assert(EFS_CHUNK_SIZE == 128 * 1024, "BUF_PARITY_RESERVE assumes 128 KiB chunks: re-derive it");
+
+/* The reserve never takes more than the headroom can give: a small memory budget scales g_drain
+ * down (efs_buf_fit_memory), and a reserve of all of it would refuse every copy. The headroom
+ * must hold a copy and its parity (two chunks) for the drain to publish anything. */
+static uint64_t parity_reserve_locked(void)
+{
+    uint64_t room = g_drain > EFS_CHUNK_SIZE ? g_drain - EFS_CHUNK_SIZE : 0;
+    return room < BUF_PARITY_RESERVE ? room : BUF_PARITY_RESERVE;
+}
+
+/* Room for one more drain copy, as buf_alloc decides it for a draining thread. */
+static int scratch_room_locked(void)
+{
+    return g_live + g_reserved + EFS_CHUNK_SIZE + parity_reserve_locked() <= g_hard + g_drain;
+}
+
 static void pressure_init(void)
 {
 #ifdef __APPLE__
@@ -77,8 +101,11 @@ static void pressure_changed_locked(int progress)
         /* Capacity events wake only a waiter the freed room can satisfy;
          * progress (reclaimable memory) wakes every waiter. */
         if (progress || (w != t_pressure_waiter &&
-                         (!w->need_set || room_for_locked(w->bytes, w->metadata)))) {
+                         (!w->need_set || room_for_locked(w->bytes, w->metadata) ||
+                          (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
+            if (w != t_pressure_waiter)
+                w->foreign = 1; /* another thread's event: the waiter's own pass did not make it */
             wake = 1;
         }
     }
@@ -116,6 +143,8 @@ void efs_buf_pressure_reset(void)
     pthread_mutex_lock(&g_bp_mu);
     if (t_pressure_waiter) {
         t_pressure_waiter->changed = 0;
+        t_pressure_waiter->scratch = 0;
+        t_pressure_waiter->foreign = 0;
         memset(t_pressure_waiter->stripes, 0, sizeof(t_pressure_waiter->stripes));
     }
     pthread_mutex_unlock(&g_bp_mu);
@@ -129,6 +158,39 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
         t_pressure_waiter->need_set = 1;
     }
     pthread_mutex_unlock(&g_bp_mu);
+}
+/* Before a drain pass: another thread freeing drain scratch while the pass runs wakes this waiter. */
+void efs_buf_pressure_scratch_arm(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (t_pressure_waiter)
+        t_pressure_waiter->scratch = 1;
+    pthread_mutex_unlock(&g_bp_mu);
+}
+/* A drain pass ended because the pool refused its scratch (live is at the cap
+ * including drain headroom): other drains hold it and give it back as they
+ * finish. A pass that published a chunk retries at once (it made room and progress);
+ * one that published nothing waits for another thread's event, not for its own: its
+ * closed PUT windows and freed copies are no reason to run the same pass again. */
+void efs_buf_pressure_scratch(int published)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    struct efs_buf_pressure_waiter *w = t_pressure_waiter;
+    if (w) {
+        /* One retry of a pass that published nothing when room exists (a lone writer's transient
+         * failure has no other thread to wake it); a second one in a row waits for an event. */
+        int retry = !published && !w->foreign && !w->idle && scratch_room_locked();
+        w->idle = published || w->foreign ? 0 : w->idle | retry;
+        w->changed = published || w->foreign || retry;
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+}
+int efs_buf_pressure_alloc_active(void) { return t_pressure_alloc; }
+int efs_buf_pressure_alloc_scope(int active)
+{
+    int previous = t_pressure_alloc;
+    t_pressure_alloc = active;
+    return previous;
 }
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
 {
@@ -158,7 +220,7 @@ void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
         for (int i = 0; i < 16; i++)
             if (w->stripes[i] == stripe) {
                 w->stripes[i] = NULL;
-                w->changed = wake = 1;
+                w->changed = wake = w->foreign = 1; /* the holder is another thread */
             }
     if (wake && !g_pressure_error) pthread_cond_broadcast(&g_pressure_cv);
     pthread_mutex_unlock(&g_bp_mu);
@@ -349,7 +411,7 @@ void efs_buf_budget_stats(uint64_t *live, uint64_t *reserved,
 #if EFS_FAULTS
 /* An owned recovery worker retains REAL charged scratch, rather than faking
  * malloc failure. Only fault builds and an explicit owned file enable it. */
-static void *buf_alloc(uint32_t len, int speculative);
+static void *buf_alloc(uint32_t len, int speculative, int *rc);
 static pthread_mutex_t fault_drain_mu = PTHREAD_MUTEX_INITIALIZER;
 static void *fault_drain_bodies[(5ull << 30) / EFS_CHUNK_SIZE];
 static unsigned fault_drain_count;
@@ -370,7 +432,7 @@ static void fault_drain_update(void)
     } else if (t_drain && !fault_drain_count &&
                g_hard + g_drain <= sizeof(fault_drain_bodies)/sizeof(void *) * EFS_CHUNK_SIZE) {
         while (fault_drain_count < sizeof(fault_drain_bodies)/sizeof(void *)) {
-            void *body = buf_alloc(EFS_CHUNK_SIZE, 0);
+            void *body = buf_alloc(EFS_CHUNK_SIZE, 0, NULL);
             if (!body) break;
             memset(body,0xa5,EFS_CHUNK_SIZE); /* resident, not merely virtual */
             fault_drain_bodies[fault_drain_count++] = body;
@@ -388,10 +450,11 @@ static void fault_drain_update(void)
 
 /* speculative: 1 = cache admission (half the normal budget), 2 = demand
  * read (normal budget plus drain and read headroom), 0 = write/other. */
-static void *buf_alloc(uint32_t len, int speculative)
+static void *buf_alloc(uint32_t len, int speculative, int *rc)
 {
     void *p = NULL;
     uint64_t charge = buf_charge(len), credit;
+    int malloc_failed = 0;
     pthread_once(&g_bp_once, buf_init);
 #if EFS_FAULTS
     fault_drain_update();
@@ -409,6 +472,10 @@ static void *buf_alloc(uint32_t len, int speculative)
     uint64_t limit = speculative ? g_hard / 2 :
         read ? g_hard + extra :
         (t_drain || credit == charge ? g_hard + g_drain : g_hard);
+    if (t_drain && !speculative && !read && len > EFS_CHUNK_SIZE / 2) {
+        uint64_t reserve = parity_reserve_locked();
+        limit = limit > reserve ? limit - reserve : 0;
+    }
     if (charge - credit > limit ||
         g_live + g_reserved > limit - (charge - credit))
         goto out;
@@ -420,8 +487,10 @@ static void *buf_alloc(uint32_t len, int speculative)
         /* Serialize creation: the registered slab and its free-list become
          * visible together. Slabs remain registered for process lifetime. */
         p = malloc((size_t)SLAB_BYTES);
-        if (!p)
+        if (!p) {
+            malloc_failed = 1;
             goto out;
+        }
         g_slabs[g_bp_slabs++] = p;
         g_backing += SLAB_BYTES;
         (void)efs_rdma_zc_region_add(p, (size_t)SLAB_BYTES);
@@ -432,6 +501,8 @@ static void *buf_alloc(uint32_t len, int speculative)
         p = malloc((size_t)charge);
         if (p)
             g_heap += charge;
+        else
+            malloc_failed = 1;
     }
     if (p) {
         g_live += charge;
@@ -439,6 +510,9 @@ static void *buf_alloc(uint32_t len, int speculative)
         g_reserved -= credit;
     }
 out:
+    if (rc)
+        *rc = p ? EFS_OK :
+              (!malloc_failed && t_pressure_alloc ? EFS_ERR_DRAIN_BUDGET : EFS_ERR_NOMEM);
     pthread_mutex_unlock(&g_bp_mu);
     return p;
 }
@@ -446,10 +520,11 @@ out:
 /* Speculative/cache admission is atomic with allocation. It never spends
  * request credit or drain capacity, and leaves half the normal budget for
  * demand reads and writes, including when queued jobs retain their bodies. */
-void *efs_buf_alloc_prefetch(uint32_t len) { return buf_alloc(len, 1); }
+void *efs_buf_alloc_prefetch(uint32_t len) { return buf_alloc(len, 1, NULL); }
 /* Demand reads: normal budget plus the drain and read headroom. */
-void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2); }
-void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0); }
+void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2, NULL); }
+void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0, NULL); }
+void *efs_buf_alloc_result(uint32_t len, int *rc) { return buf_alloc(len, 0, rc); }
 
 void efs_buf_free(void *p, uint32_t len)
 {

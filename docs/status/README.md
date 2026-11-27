@@ -18,6 +18,15 @@ living documents stay here, including the dated
 
 ## Current
 
+[K170 Linux qualification — scoped PASS](2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
+
+[K170 nonappend acceptance-gate refusal](2026-11/k170-acceptance-refusal-20261125.md): production-extracted deadline-to-EIO defect reproduced; nonappend explicit refusal/exact-prefix fix passes local native and ASan/UBSan controls. Append matches frozen baseline in 13 parity cases; the separate preexisting reservation-tail regression remains FAIL/OPEN. Targeted Linux and mounted controls PASS on 7aed3306; full runtime had zero correctness failures but remains INCOMPLETE; full ASan passed, TSan reclaim failure corrected and all affected native/ASan/TSan fixtures passed. Historical intermittent32-writer EIO remains unproven; soak stopped.
+
+[K170 Linux fixture correction](2026-11/k170-linux-fixture-correction-20261125.md): parent reported full normal/fault links and core fixtures PASS, followed by GCC rejection of a branch fixture before execution. Formatting/archive-identity correction passed Linux retest per parent; PUT-pool GCC TSan fence-warning build correction passes local native/ASan controls, GCC TSan retest passed on Linux. Final scoped qualification is recorded above; unrelated open gates and stopped soak remain unchanged.
+[AO readdir and u4 wait-queue test time](2026-11/ao-readdir-u4-test-time-20261125.md): AO's 400 ms windows traced in one sampled run: a LOOKUP waits for the Raft pump inside a KV scan whose lock the pump needs (fix NOTRUN, no K row yet); a u4 witness race abort is fixed (55 of 55 on Linux under light load); the reported u4 failure exited 1 after 0.3 s, not a timeout.
+
+[K41 test step 1 placement chance](2026-11/k41-step1-placement-chance-20261126.md): one batch can miss node 6 (1 to 3 %); the packer's ring keeps it and placement is not skewed; a step-1 retry failed 4 of 4 when forced and is backed out, so a rare miss still fails the test.
+
 [P3-C private rehabilitation](../../results/stage3/p3c-rehabilitation-20261125.md): local correctness and mutation controls PASS; [mutation tool](../../scripts/evidence/p3c/mutations.py) and tests separable from the private optimization. Frozen P1, end-to-end A/B, Linux and affected Stage 2 remain NOTRUN. No performance acceptance or soak restart.
 [Proof experiment rehabilitation](2026-11/stage3-proof-rehabilitation-20261125.md): portable GETCHUNKS safety oracle and bounded negative controls PASS locally on current scalar code and a private overlap candidate. Test/tool subset only; failed-first helper drain remains a product limitation. P1, real A/B and affected Stage 2 gates NOTRUN; P3-E/F remain OPEN.
 [Stage 3 measurement preparation](2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.

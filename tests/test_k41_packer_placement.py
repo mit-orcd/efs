@@ -56,7 +56,7 @@ env.update(EFS_FAULT_PACK_MIN_AGE_MS='20000', EFS_FAULT_PACK_INTERVAL_MS='200',
                                                  + 720) % 1440),
            EFS_FAULT_PACK_PLACE_DOWN='6', EFS_FAULT_SEGMENT_PUT_REFUSE=str(flags))
 SIZES = (300, 4096, 9000, 12000, 16384)
-BATCH = 60  # about 12 segments of 128 KiB over the two groups
+BATCH = 60  # about five segments of 128 KiB over the two groups
 files = {}
 t0 = time.time()
 

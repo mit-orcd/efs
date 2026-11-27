@@ -58,6 +58,8 @@ static void put_win_close(efs_ino_t ino) { (void)ino;windows--; }
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;(void)rc;return 0; }
 static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }
 void *efs_buf_alloc(uint32_t n) { return malloc(n); }
+static int alloc_fail_at,alloc_seen,alloc_error;
+void *efs_buf_alloc_result(uint32_t n,int *rc){if(++alloc_seen==alloc_fail_at){*rc=alloc_error;return NULL;}void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n) { (void)n;free(p); }
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *absent) {
     assert(ino==1&&lo==0&&hi==1);pulls++;*absent=no_row?1:0;return pull_error;
@@ -127,6 +129,12 @@ static int steal(uint8_t **copy,uint64_t *bg,struct efs_chunk_entry *obs,int *ha
 }
 int main(void) {
     uint8_t *copy;uint64_t bg;struct efs_chunk_entry obs;int have;
+    for(int at=1;at<=2;at++)for(int reason=0;reason<2;reason++){
+        reset();alloc_fail_at=at;alloc_seen=0;alloc_error=reason?EFS_ERR_DRAIN_BUDGET:EFS_ERR_NOMEM;
+        assert(steal(&copy,&bg,&obs,&have)==alloc_error);
+        assert(!windows&&dirty_bytes==CS&&g_dcache.e[0].dirty);
+    }
+    alloc_fail_at=alloc_seen=0;
     for(int path=0;path<2;path++) {
         for(int absent=0;absent<2;absent++) {
             reset();no_row=absent;

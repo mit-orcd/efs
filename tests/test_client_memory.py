@@ -31,6 +31,8 @@ static void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (voi
 #include <unistd.h>
 #include <pthread.h>
 #include "client_internal.h"
+static uint64_t g_puts_done;
+uint64_t efs_dcache_puts_done(void){return __atomic_load_n(&g_puts_done,__ATOMIC_RELAXED);}
 #include "efs/writer_state.h"
 #include "efs/publication.h"
 #include "efs/put_ticket.h"

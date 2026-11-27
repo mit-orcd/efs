@@ -66,6 +66,8 @@ static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty
 static void dcache_note_dirty_bytes(int64_t bytes) { (void)bytes; }
 static int dcache_trace_on(void) { return 0; }
 void *efs_buf_alloc(uint32_t n) { return malloc(n); }
+static int alloc_error;
+void *efs_buf_alloc_result(uint32_t n,int *rc){if(alloc_error){*rc=alloc_error;return NULL;}void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n) { (void)n;free(p); }
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out) {
     (void)ino;(void)ci;*out=map;return 0;
@@ -197,6 +199,11 @@ static void replay_tests(void) {
     assert(sent_obs.ndelta==1);free(slot.data); /* tombstone carries no bytes */
 }
 static void put_tests(void) {
+    for(int i=0;i<2;i++){
+        reset();alloc_error=i?EFS_ERR_DRAIN_BUDGET:EFS_ERR_NOMEM;
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,0,0,NULL)==alloc_error);
+        alloc_error=0;free(slot.data);
+    }
     struct efs_chunk_entry before;
     reset();map=remote;map.generation=200;before=map;
     slot.snap_seq=50;slot.object_seq=50;slot.object_gen=200;slot.image_epoch=6;

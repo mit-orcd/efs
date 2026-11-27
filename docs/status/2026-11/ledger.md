@@ -4,6 +4,12 @@
 
 ## Recent evidence and remaining acceptance
 
+- [New rows K176, K177 and K178](ledger/20261127-003-rows.md)
+- [New rows K174 and K175, a decided criterion for K017, row text after D64](ledger/20261127-002-rows.md)
+- [Wave 129 merge](ledger/20261127-001-wave-129.md): **merged into devel Nov 27 (gate `ebf56dfca`)**
+- [K173 opened: the D4 drain races idle compaction](ledger/20261126-002-k173.md): **opened on Nov 26, documentation only**
+- [K106 reopened by the candidate dry run](ledger/20261126-001-k106-reopened.md): **reopened on Nov 26, documentation only**
+- [K171 traced, K172 opened](ledger/20261125-005-k171-k172.md): **documentation only, Nov 25**
 - [Wave 126 merge](ledger/20261125-004-wave-126.md): **merged into devel Nov 25 (gate `3ee28a879`)**
 - [K171 opened](ledger/20261125-003-k171.md): **a new row opened on Nov 25, documentation only**
 - [D63: the soak gets an RDMA mode](ledger/20261125-002-d63-rdma-soak.md): **the user decided on Nov 25 that the 4 hour endurance soak gets an RDMA mode**

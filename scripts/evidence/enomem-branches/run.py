@@ -4,8 +4,24 @@ Uses unchanged production admission/pool code with deterministic pressure adapte
 Run from any directory: python3 scripts/evidence/enomem-branches/run.py
 """
 from pathlib import Path
-import os, re, shlex, subprocess, tempfile, sys, hashlib, platform, json
+import os, re, shlex, subprocess, tempfile, sys, hashlib, platform, json, argparse
 root=Path(__file__).resolve().parents[3]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--source-id',help='full 40-hex commit ID of a verified source archive')
+args=parser.parse_args()
+if args.source_id is not None and not re.fullmatch(r'[0-9a-f]{40}',args.source_id):
+    parser.error('--source-id must be a full lowercase 40-hex commit ID')
+if (root/'.git').exists():
+    top=Path(subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=root,text=True).strip()).resolve()
+    if top!=root:parser.error('Git metadata does not identify this source root')
+    source_id=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
+    if args.source_id is not None and args.source_id!=source_id:
+        parser.error('--source-id does not match Git HEAD')
+    source_identity='git-head'
+else:
+    if args.source_id is None:parser.error('source archive requires explicit --source-id')
+    source_id=args.source_id
+    source_identity='caller-supplied-archive; archive hash verification required'
 sys.path.insert(0,str(root/"tests"))
 import csrc
 s=csrc.module('efs_fuse','PRESSURE_WAIT_SOURCE')
@@ -27,6 +43,7 @@ static int test_setspecific(pthread_key_t k,const void *v){return fail_setspecif
 #define calloc test_calloc
 #define pthread_setspecific test_setspecific
 #include "src/client/bufpool.c"
+uint64_t efs_dcache_puts_done(void){return 0;}
 #undef calloc
 #undef pthread_setspecific
 #undef efs_buf_pressure_wait
@@ -59,7 +76,8 @@ int efs_dcache_flush_pressure_ino(efs_ino_t ino){
 }
 int efs_client_report_pressure_ino(efs_ino_t ino){
  assert(ino==42 && t_drain==1);reports++;
- if(!report_rc)release_body();return report_rc;
+ if(!report_rc)release_body();
+ return report_rc;
 }
 static int efs_test_pressure_wait(uint64_t end){
  waits++;
@@ -111,8 +129,9 @@ int main(int argc,char **argv){
   assert(rc==-ENOMEM && !selected && !waits && !flushes);
   assert(!t_credit_owner && owned && now==1);
  }else if(mode==4 || mode==6){
-  assert(rc==-ENOMEM && flushes==1 && waits==1 && owned && now==901);
-  assert(t_credit_owner && reports==(mode==6));
+  /* K170: a flush cut by NOMEM is REPORTed too (mode 4 publishes and frees the body). */
+  assert(rc==-ENOMEM && flushes==1 && waits==1 && (mode==6)==(owned!=NULL) && now==901);
+  assert(t_credit_owner && reports==1);
  }else if(mode==5){
   assert(rc==-EAGAIN && !flushes && waits==1 && owned && now==30001);
  }else{
@@ -135,4 +154,4 @@ with tempfile.TemporaryDirectory(prefix='efs-pressure-wait-') as d:
     for mode in range(7):
         for size in (4,7,262144,1048528):
             subprocess.run([str(p.with_suffix('')),str(mode),str(size)],check=True,timeout=5)
-    print(json.dumps({"source":subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip(),"platform":platform.platform(),"compiler":subprocess.check_output(shlex.split(os.environ.get('CC','cc'))+["--version"],text=True).splitlines()[0],"generated_c_sha256":hashlib.sha256(code.encode()).hexdigest(),"binary_sha256":hashlib.sha256(p.with_suffix('').read_bytes()).hexdigest(),"cases":28,"scope":"deterministic branch fixture; natural reproduction NOTRUN"},sort_keys=True))
+    print(json.dumps({"source":source_id,"source_identity":source_identity,"platform":platform.platform(),"compiler":subprocess.check_output(shlex.split(os.environ.get('CC','cc'))+["--version"],text=True).splitlines()[0],"generated_c_sha256":hashlib.sha256(code.encode()).hexdigest(),"binary_sha256":hashlib.sha256(p.with_suffix('').read_bytes()).hexdigest(),"cases":28,"scope":"deterministic branch fixture; natural reproduction NOTRUN"},sort_keys=True))
