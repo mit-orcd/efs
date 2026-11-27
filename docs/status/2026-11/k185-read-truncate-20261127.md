@@ -16,13 +16,19 @@ front to back returns 0 bytes, a prefix or the whole file, never such a hole. On
 empty **keeps returning 0 bytes (end of file) after A has written and closed**, for at least the 30 s measured, until
 B calls `fstat()` or opens the file again; a local file system returns the new bytes. That is row K187 (a held
 descriptor does not see another client's write), not changed by this fix; a rewrite now ends there instead of in
-zeros. Also different ([What is left](#what-is-left)): a reader that itself holds unpublished data for the file (zeros
-past the new end remain possible), one `read()` the kernel splits (K186, parked), `EBUSY` for a reused inode number or
-after four rounds that each met a new truncate.
+zeros.
+
+**One case changes data on disk, with and without this fix** (found after the review, [below](#another-clients-truncate-under-an-unflushed-write-the-truncate-is-undone-on-disk)):
+B `write()`s 4 KiB into a 1 MiB file and does not `fsync`; A then `ftruncate(0)`s it, writes 100 KiB and closes. A local
+file system leaves A's 100 KiB. EFS ends with a 1 MiB file: B's 4 KiB over A's first 4 KiB, A's bytes to 100 KiB, zeros
+to 1 MiB, for every client, B's `fsync` reporting success.
+
+Also different ([What is left](#what-is-left)): one `read()` the kernel splits (K186, parked), `EBUSY` after four rounds
+that each met a new truncate, or for a reused inode number while B still caches or holds open the old one.
 
 Verdict: **PASS for the base fix on nuc (gate, race, reproducer, `make test`); the row's invariant is not met for a
 reader with unpublished data, nor, if it counts, for the held descriptor after a rewrite.** Row [K185](../k/K185.md) (blocks alpha: yes), decision [D65](../decisions.md). Fix:
-[Built](#built); one code review is owed. The sections from here to the build are the reproduction and the design as
+[Built](#built); its one code review said merge with fixes, done in [After the review](#after-the-review). The sections from here to the build are the reproduction and the design as
 written before it: source `04793a68d605b06ee77fd02554fd928f1625e541` plus the client trace of
 [`trace.py`](../../../scripts/evidence/k185/trace.py) (stderr lines only, applied to a host copy); their source line
 numbers are that commit's.
@@ -375,7 +381,8 @@ The row's invariant is "the file as it was before or as it is after". Rulings by
 
 Commits `38d454042` (fix) and `f1de3c3e7` (gate) on `claude/r5-k185-read-truncate`, devel `e712d5127` merged. As
 designed above. Server: the GETATTR, LOOKUP and SETATTR replies carry the epoch their size collect validated. Client:
-a never-evicted table of the newest epoch seen per inode; the map fenced before a changed size or epoch is published;
+a table of the newest epoch seen per inode (never evicted as first built; bounded
+[after the review](#after-the-review)); the map fenced before a changed size or epoch is published;
 every read exit judged (old size, old server mapping), four rounds, then `EBUSY`; on a truncated file a failed layout
 pull fails the read instead of serving cached mappings; the writer's image no longer takes a server-installed row's
 read-cache key. No row, wire or stored format changed. Added for the A1 test only: `EFS_FAULT_MAP_TTL_MS` in the fault
@@ -538,16 +545,118 @@ timeout 90 python3 scripts/evidence/k185/read_cost.py ~/efs-k185/base
 (`read_cost.py` takes the tree whose binaries it runs; copy the script and `read_truncate.py` into the base tree.)
 
 
+## After the review
+
+One static review of `38d454042`, `f1de3c3e7`, `58d51cb72`: merge with fixes. Its points, each in POSIX terms first.
+
+Source: code `b32e31302`, scripts `6241ce98b`; base devel `42923e467`. Host nuc, as in [Run](#run-1), Nov 27 18:00 UTC
+on. sha256: fix `efsd` `f3546af0…`, `efs-fuse` `459dc454…`, `efs-mgmt` `8a53cf75…`, `mapttl-client` `6723c6c0…`; base
+`efsd` `9477829a…`, `efs-fuse` `163b9de6…`, `efs-mgmt` `d351269d…`. The two host copies named below (instrumented,
+lowered floors) were built from these trees and are not the branch.
+
+### Another client's truncate under an unflushed write: the truncate is undone on disk
+
+File of 1 MiB. B reads it, `pwrite()`s 4 KiB at offset 0, no `fsync`. A at once opens it, `ftruncate(0)`, writes
+100 KiB at 0, `close()`s. `read_truncate.py --parts own`; base and fix, 3 runs each, the same in all six.
+
+| When | Observed | A local file system |
+| --- | --- | --- |
+| right after A's `close()` | the member's size is 1,048,576 | 102,400 |
+| 2 s later, B made no call | A reads 1,048,576 bytes: B's 4 KiB, A's bytes to 102,400, zeros to the end | A's 102,400 bytes |
+| B at close + 0.3, 1, 4, 10 s; B after its `fsync` (success); new opens on A and B | the same 1,048,576 bytes | A's 102,400 bytes |
+
+An earlier version of the part queried the member between B's `pwrite` and A's `ftruncate` (one run per build): B's
+4 KiB had been published first and the file ended as A's 102,400 bytes. So the defect needs A's truncate to land while
+B's 4 KiB is unpublished; how long that lasts was not measured.
+
+By reading: while B holds unpublished data its cached row refuses a shrink (`adopt_rpc_inode`), and its report sends the
+size it caches (`irecs[].size = inode.size`, [write.c](../../../src/client/write.c) 2449, 2482), so the publication of
+4 KiB restores the old length. The review's read-side case (B's `read()` returns 1 MiB with zeros past 100 KiB before
+anything is published) rests on the same cached size and the skipped check; these runs did not catch a B read before
+the publication. **Not built:** the end of B's own unpublished data is not available outside `write.c` (reserved), and
+the size claim is made there. The K185 change does not alter this case.
+
+### The seen-epoch table is bounded
+
+As first built, client memory grew with each file ever seen truncated, until unmount, unlinked files included. Now the
+staging evictor's thread (1 s) walks the table when it has doubled since the last walk (from 4,096 entries) and drops
+every entry whose inode has no cached row and no open descriptor. Bound: about the larger of 4,096 and twice the entries
+kept at the last walk, plus what arrives within one pass; kept entries are at most the cached rows
+(`EFS_CLIENT_META_MB`) plus the open files.
+
+- Not on FUSE `FORGET`: it does not drop the client's row (a later lookup would not start fresh), `ll_forget` counts
+  lookups for virtual inodes only, and a library client has none.
+- A later lookup of a dropped inode starts from a new row. Adopting a new row fences every cached mapping before the row
+  is visible, so the next read pulls; the reply notes the epoch again (also an empty reply) before the read is judged.
+  Row eviction need not remove all of the inode's chunk rows (a dropped shard table takes only its own); one that
+  survives is judged by its own view epoch against the new size's, as before.
+- A reused inode number: the old entry goes once the number is neither cached nor open, so the `EBUSY` of A3 lasts only
+  that long.
+- Limit: a library client registers no open table, so only the row keeps an entry; by reading, a row evicted during one
+  of its reads would leave that read unjudged.
+
+Evidence: unit test (`test_k185_read.py`; six one-line mutations of the sweep each made it fail, tried once with a script
+not committed). Live, [`epoch_bound.py`](../../../scripts/evidence/k185/epoch_bound.py): unmodified build, 16 MiB cache,
+6,000 files: one walk at 4,244 entries, nothing dropped (all rows still cached), 0 wrong in the first read pass; the run
+was cut by its 260 s limit afterwards. To reach eviction, a host copy with floor 64 and a 1 MiB cache
+([`sweep_floors.py`](../../../scripts/evidence/k185/sweep_floors.py)), 1,500 files: two walks, 256 entries dropped before
+A's shrinks, then every one of 1,500 reads old or new and, 0.5 s later, new. PASS. A drop racing a read of the same inode
+under load was not run.
+
+### `stat` beside an `O_APPEND` writer
+
+A `GETATTR` could read the append frontier after its validated collect, and so pair a size from after another client's
+truncate with the epoch from before it (three commits in one window). The frontier is now read before the second row
+read, inside what the epoch comparison covers. A source check in `test_k185_read.py` holds the order; the race itself
+was not run.
+
+### Reading back what the client just wrote
+
+The writer's image no longer enters the read cache when the chunk's row came from a member meanwhile.
+[`read_back.py`](../../../scripts/evidence/k185/read_back.py): 384 MiB in 1 MiB calls on one mount (every open is direct
+I/O), base and fix alternately; `hot` is 64 files of 4 MiB each read right after its `fsync`. Three runs each (`hot`:
+two); `GETs` are fragment reads the three members served during the read (counted in batches, rough to a few hundred).
+
+| Case | base write s | fix write s | base read s | fix read s | base GETs | fix GETs |
+| --- | --- | --- | --- | --- | --- | --- |
+| new file | 7.87, 8.80, 9.26 | 7.45, 7.97, 9.18 | 0.80, 0.68, 0.68 | 0.76, 0.69, 0.70 | 6835, 6792, 6741 | 7025, 6783, 6893 |
+| `O_TRUNC` overwrite | 6.78, 7.54, 7.65 | 6.55, 7.24, 7.82 | 0.70, 0.76, 0.77 | 0.68, 0.76, 0.66 | 6850, 6695, 6799 | 6742, 6720, 6811 |
+| write, `fsync`, read, one descriptor | 7.03, 7.62, 7.66 | 6.84, 7.53, 7.65 | 0.61, 0.68, 0.62 | 0.61, 0.62, 0.61 | 6633, 6782, 6839 | 6601, 6646, 6769 |
+| read first, overwrite in place | 20.50, 25.20, 21.99 | 18.34, 22.13, 23.18 | 1.32, 1.44, 1.15 | 1.33, 0.87, 0.89 | 7100, 7234, 7058 | 7145, 7232, 7178 |
+| `hot`, 256 MiB | | | 2.09, 2.12 | 2.25, 2.13 | 6273, 6431 | 6319, 6236 |
+
+Read-back is not slower beyond the spread between runs, and fetches the same number of fragments: **keeping the image
+(the review's fallback) was not built.** Counted once with a host copy that logs each call: 1,929 puts of a writer's image
+on the fix, none refused (base 1,692, all accepted). Both builds fetched the chunks from the members again on read-back
+(at least two fragments per chunk read), so the retained image saved nothing in these cases on either. The refusal never
+fired, so its cost when it does was not measured; by reading it is one more fetch of that chunk. One host, loopback.
+
+### An unlinked file held open
+
+B holds a descriptor; A shrinks or rewrites the file and removes its only name (either order), two sizes:
+`read_truncate.py --parts unlinked`, fix only. 6 cases, reads at 0, 0.3, 1, 4, 30 s: the old content once at +0 (the
+200 ms mapping freshness), then the new, **no error**; `fstat` shows the new size and 0 links. B's open lease keeps
+`GETATTR` answering until the last close, so the `EBUSY` of the retry table needs `GETATTR` to answer `NOT_FOUND` while B
+still holds the descriptor, that is, B's lease gone (session expired or fenced). By reading, not run; kept as fail closed.
+
+### One failed allocation
+
+If one 24-byte table entry cannot be allocated, every later `read()` on that mount fails with `ENOMEM` until unmount (a
+local file system would fail at most that call). Accepted by the review.
+
+@@RESULTS@@
+
 ## What is left
 
 | Case (B's view) | State |
 | --- | --- |
-| B holds unpublished data that ends below the old size it kept, A cuts below it: zeros past both ends | **Owed, D65 unmet.** Needs an accessor for B's unpublished end in `write.c` (reserved) |
+| B holds unpublished data below the old size it kept, A cuts below it: B's reads keep the old length (zeros past both ends), and B's publication restores that length **on disk** for everyone | **Not built; data on disk affected.** [Run](#another-clients-truncate-under-an-unflushed-write-the-truncate-is-undone-on-disk), base and fix alike. Needs `write.c` (reserved): the size claim, and an accessor for B's unpublished end |
 | B's own append reservation: the size is set from the server's reserved end without a fence (`efs_fuse/append.c` 598) | Owed, by reading; could show a new length with old or masked bytes |
 | An older mapping reply applied after a newer one at the same epoch; an unlinked file held open serving a cached mapping on `NOT_FOUND` that predates a grow | Owed, by reading; today too |
 | Same-length rewrite in place | Owed (D65 left it open) |
-| An inode number reused while B still remembers a higher epoch for it (A3) | Every read of the new file fails `EBUSY` until remount; never wrong bytes. Accepted as fail closed (coordinator). Reuse is not excluded by proof |
-| Four rounds that each meet a new truncate; or an old size whose refresh finds no inode (cut by a peer, then unlinked, held open) | `EBUSY` |
+| An inode number reused while B still remembers a higher epoch for it (A3) | Every read of the new file fails `EBUSY` while B caches or holds open the number (until remount before the table was bounded); never wrong bytes. Accepted as fail closed (coordinator). Reuse is not excluded by proof |
+| Four rounds that each meet a new truncate; or an old size whose refresh finds no inode while B holds the file open (its lease gone) | `EBUSY`. A file cut and unlinked under a live lease reads correctly ([run](#an-unlinked-file-held-open)) |
+| One 24-byte allocation of the seen-epoch table fails | Every read on the mount: `ENOMEM` until unmount. Accepted by the review |
 | B holds a descriptor and A appends: end of file at the old size until `fstat` or open | Row K187. **Not changed by this fix** (run, `grow`): the check fires on a newer truncate epoch, an append moves none |
 | B holds a descriptor, reads while A's rewrite has the file empty: 0 bytes after A's `close()`, 30 s measured, until `fstat` or open | Same cause as K187; before the fix, the old length with zeros. Run, `held`. Whether K185's "before or after" counts it is the coordinator's call |
 | One `read()` split into several requests | K186, parked (D67), below |
