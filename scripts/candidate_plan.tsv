@@ -141,6 +141,7 @@ K168	b	G	test_k168_hint_down,test_k168_hint_unit,test_k168_hint_writers	-	-	tcp	
 K169	a	G,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	test_find_res_interface	*=d3-efs-load	-	either	9	80
 K173	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=d4-progress	-	either	9	80
 K174	b	G	test_committed_directory_stage,test_renamed_truncate_live	-	-	tcp	3	30
+K175	b	G	test_reduce_scan_unlocked	-	-	tcp	3	30
 K179	b	G	test_pack_compact_progress	-	-	tcp	3	30
 K180	b	G	test_pack_compact_progress	-	-	tcp	3	30
 K181	b	G	test_pack_compact_progress	-	-	tcp	3	30

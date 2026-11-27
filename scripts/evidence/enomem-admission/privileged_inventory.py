@@ -1,0 +1,130 @@
+"""Fixed-root procfs broker. No command execution or deletion API.
+Freezes only the nonce-bound fixture cgroup during each process snapshot.
+
+The admitted root parent creates the socket, fixes the owner inode/nonce/UID and
+services requests. Clients authenticate root using Linux SO_PEERCRED. The parent
+must keep its executable and socket directory outside the fixture UID's control.
+"""
+import contextlib,json,os,socket,stat,struct,time
+from pathlib import Path
+from containment import PinnedRoot
+from linux_backend import inventory,process_identity
+from readiness import check
+
+MAX_REPLY=8*1024*1024
+
+def receive(connection,limit):
+    data=bytearray()
+    while True:
+        chunk=connection.recv(min(65536,limit+1-len(data)))
+        if not chunk:break
+        data.extend(chunk);check(len(data)<=limit,'inventory protocol bound')
+    return json.loads(data)
+
+
+def credentials(connection):
+    return struct.unpack('3i',connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+
+
+def request(endpoint,nonce,root_identity,host_identity):
+    path=Path(endpoint)
+    info=path.stat(follow_symlinks=False)
+    check(stat.S_ISSOCK(info.st_mode) and info.st_uid==0,'inventory endpoint is not root-owned socket')
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(20);connection.connect(str(path))
+        check(credentials(connection)[1]==0,'inventory server is not root')
+        connection.sendall(json.dumps({'nonce':nonce,'root_identity':list(root_identity)}).encode())
+        connection.shutdown(socket.SHUT_WR)
+        reply=receive(connection,MAX_REPLY)
+    check(reply.get('nonce')==nonce and reply.get('root_identity')==list(root_identity) and
+          reply.get('host_identity')==host_identity,'inventory reply identity')
+    check(reply.get('error') is None,'privileged inventory: '+str(reply.get('error')))
+    return reply['observation'],reply['cgroups'],reply['allocation']
+
+
+class Broker:
+    def __init__(self,endpoint,root,nonce,uid,host_identity,infrastructure=(),allocated=None):
+        check(os.geteuid()==0 and uid>0,'separate privileged observer required')
+        self.endpoint=Path(endpoint);self.root=Path(root);self.nonce=nonce;self.uid=uid;self.host=host_identity;self.infrastructure=tuple(infrastructure);self.scan_retries=[];self.allocated=allocated
+        parent=self.endpoint.parent.stat(follow_symlinks=False)
+        check(parent.st_uid==0 and not parent.st_mode&0o022,'root-controlled socket directory required')
+        with PinnedRoot(root) as pinned:self.identity=list(pinned.identity)
+        self.socket=socket.socket(socket.AF_UNIX);self.socket.bind(str(endpoint))
+        os.chmod(endpoint,0o666);self.socket.listen(1)
+    @contextlib.contextmanager
+    def frozen(self,pid):
+        prefix=f'/user.slice/user-{self.uid}.slice/user@{self.uid}.service/app.slice/efs-diag-{self.nonce}.service'
+        membership=Path('/proc',str(pid),'cgroup').read_text().strip()
+        check(membership in ('0::'+prefix,'0::'+prefix+'/supervisor'),'inventory peer outside admitted cgroup')
+        with PinnedRoot(Path('/sys/fs/cgroup')/prefix.lstrip('/')) as parent,contextlib.ExitStack() as stack:
+            check(os.fstat(parent.fd).st_uid==self.uid,'fixture cgroup owner mismatch')
+            roles=set(os.listdir(parent.fd)) & {'supervisor','build','workload','client1','client2','node1','node2','node3'}
+            phases=[['build','workload'],['client1','client2'],['node1','node2','node3'],['supervisor']] if roles else [[None]]
+            frozen=[];deadline=time.monotonic()+8
+            try:
+                # Let the servers complete calls from each layer before freezing
+                # that layer. Freezing FUSE callers and servers simultaneously
+                # can leave a caller stuck in an uninterruptible kernel wait.
+                for phase in phases:
+                    current=[]
+                    for role in phase:
+                        if role is not None and role not in roles:continue
+                        group=parent if role is None else stack.enter_context(PinnedRoot(Path('/sys/fs/cgroup')/prefix.lstrip('/')/role))
+                        check(os.fstat(group.fd).st_uid==self.uid,'fixture role owner mismatch')
+                        fd=os.open('cgroup.freeze',os.O_WRONLY|os.O_NOFOLLOW,dir_fd=group.fd)
+                        frozen.append(fd);check(os.write(fd,b'1')==1,'cgroup freeze write');current.append(group)
+                    for group in current:
+                        while True:
+                            events=os.open('cgroup.events',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=group.fd)
+                            try:values=dict(line.split() for line in os.read(events,4096).decode().splitlines())
+                            finally:os.close(events)
+                            if values.get('frozen')=='1':break
+                            check(time.monotonic()<deadline,'fixture freeze timeout');time.sleep(.01)
+                yield
+            finally:
+                errors=[]
+                for fd in reversed(frozen):
+                    try:
+                        os.lseek(fd,0,os.SEEK_SET);check(os.write(fd,b'0')==1,'cgroup thaw write')
+                    except BaseException as error:errors.append(str(error))
+                    finally:os.close(fd)
+                check(not errors,'fixture thaw failures: '+str(errors))
+    def serve(self):
+        connection,_=self.socket.accept()
+        with connection:
+            connection.settimeout(20)
+            reply={'nonce':self.nonce,'root_identity':self.identity,'host_identity':self.host}
+            try:
+                pid,uid,_=credentials(connection);check(uid==self.uid,'inventory peer UID')
+                message=receive(connection,4096)
+                check(message=={'nonce':self.nonce,'root_identity':self.identity},'inventory request binding')
+                with PinnedRoot(self.root) as pinned:check(list(pinned.identity)==self.identity,'inventory root replaced')
+                with self.frozen(pid):
+                    check(self.allocated is not None,'allocation collector required')
+                    allocation=self.allocated()
+                    deadline=time.monotonic()+6
+                    def clock():
+                        check(time.monotonic()<deadline,'broker snapshot deadline');return time.monotonic()
+                    for attempt in range(3):
+                        row=inventory(self.root,expected_host=self.host,clock=clock)
+                        if row['complete']:break
+                        self.scan_retries.append(row['errors'])
+                    groups={}
+                    for identity in row['processes']:
+                        process=identity['pid']
+                        groups[str(process)]=Path('/proc',str(process),'cgroup').read_text().strip()
+                        check(identity==process_identity(Path('/proc'),process),'process changed during cgroup read')
+                row['infrastructure_tasks']=[]
+                for identity in row['processes']:
+                    group=groups[str(identity['pid'])].removeprefix('0::')
+                    if group in self.infrastructure:
+                        with PinnedRoot(Path('/sys/fs/cgroup')/group.lstrip('/')) as pinned:
+                            info=os.fstat(pinned.fd)
+                            check(info.st_uid==0 and not info.st_mode&0o022,'infrastructure cgroup is delegated/writable')
+                        row['infrastructure_tasks'].append(identity)
+                reply.update(observation=row,cgroups=groups,allocation=allocation)
+            except Exception as error:reply['error']=str(error)
+            data=json.dumps(reply).encode();check(len(data)<=MAX_REPLY,'inventory reply bound')
+            connection.sendall(data)
+    def close(self):
+        self.socket.close();self.endpoint.unlink()

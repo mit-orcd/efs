@@ -40,7 +40,7 @@ State: slot fields of `g_dcache.e[]` under the slot's `dcache_mu`; the local chu
 
 Entry points: `efs_dcache_try_patch`, `efs_dcache_try_patch_sparse`, `efs_dcache_store_full_owned`, `efs_dcache_admit_lane_write`, `efs_dcache_write_lane`, `efs_dcache_copy`, `efs_dcache_overlay`, `efs_dcache_drop_if_clean`, `efs_dcache_has`, `efs_dcache_get`. Also called from other files: `dcache_image_current` `dcache_note_size` `efs_dcache_admit_lane_write` `efs_dcache_bind_writer` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_drop_if_clean` `efs_dcache_get` `efs_dcache_has` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_store_full_owned` `efs_dcache_trim_metadata` `efs_dcache_try_patch` `efs_dcache_try_patch_sparse` `efs_dcache_write_lane` `efs_dcache_yield_extra`
 
-Functions: `chunk_obs_has_live_spans` `chunk_obs_masked` `efs_dcache_trim_metadata` `dcache_full_overwrite` `efs_dcache_has` `efs_dcache_get` `dcache_range_covered` `dcache_unpublished` `dcache_image_current` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_bind_writer` `efs_dcache_write_lane` `efs_dcache_drop_if_clean` `dcache_store_owned_locked` `dcache_merge_owned` `dcache_add_range` `dcache_patch_full` `dcache_patch` `dcache_load_and_patch` `dcache_note_size` `dcache_store_full_chunk` `dcache_store_full_owned_run` `efs_dcache_store_full_owned` `dcache_try_patch_run` `efs_dcache_try_patch` `dcache_patch_sparse` `dcache_load_sparse` `dcache_try_patch_sparse_run` `efs_dcache_try_patch_sparse` `dcache_take` `dcache_account_extra` `efs_dcache_yield_extra` `efs_dcache_admit_lane_write` `dcache_install_image` `dcache_body_to_rdcache` `dcache_img_to_rdcache` `dcache_fetch_merge_base` `span_of`
+Functions: `chunk_obs_has_live_spans` `chunk_obs_masked` `efs_dcache_trim_metadata` `dcache_full_overwrite` `efs_dcache_has` `efs_dcache_get` `dcache_range_covered` `dcache_unpublished` `dcache_image_current` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_bind_writer` `efs_dcache_write_lane` `efs_dcache_drop_if_clean` `dcache_store_owned_locked` `dcache_merge_owned` `dcache_add_range` `dcache_patch_full` `dcache_patch` `dcache_load_and_patch` `dcache_note_size` `dcache_store_full_chunk` `dcache_store_full_owned_run` `efs_dcache_store_full_owned` `dcache_try_patch_run` `efs_dcache_try_patch` `dcache_patch_sparse` `dcache_load_sparse` `dcache_try_patch_sparse_run` `efs_dcache_try_patch_sparse` `dcache_take` `dcache_account_extra` `efs_dcache_yield_extra` `efs_dcache_admit_lane_write` `dcache_install_image` `dcache_body_to_rdcache` `dcache_img_to_rdcache` `dcache_fetch_merge_base` `span_of` `efs_dcache_bind_writer_run` `efs_dcache_write_lane_run` `efs_dcache_admit_lane_write_run`
 
 Logs: none.
 
@@ -297,3 +297,21 @@ Outer lock first. Only pairs held together in this file are listed; each is show
 7. `g_unit_mu` should come before the putid and dcache locks (comment above `struct unit_span`); no function of this file holds it while taking them, so the order is stated, not exercised: not determined beyond the comment.
 8. `put_win_mu` (a leaf in `put_window.c`; its operations take no other lock; `put_win_open` is called with `dcache_io_mu` then `dcache_mu` held, `put_win_close` with both held or with neither, see the lock text in `put_window.h`), `g_dgobj_mu`, `g_wb_error_mu`, `g_reclaim.mu` and the `g_put_sh[]` queue mutexes are taken alone: none of their functions takes a second mutex while holding one.
 
+
+## Prepared append admission
+
+Does: Allocates and copies request bodies before reserving EOF. Admission pins
+an exclusive publication slot and an empty unit; commit installs the prepared
+bodies and the exact reserved extent without a post-reservation allocation.
+Leave releases admission on reserve failure; free drops all prepared references.
+
+State: `efs_append_stage`, publication slot under `g_client.dirty_mu`, retained
+unit and `prepared_refs` under `g_unit_mu`; commit uses the cache shard locks.
+
+Entry points: the five stage operations called from the FUSE append path.
+
+Functions: `efs_client_append_stage_alloc` `efs_client_append_stage_enter` `efs_client_append_stage_leave` `efs_client_append_stage_commit` `efs_client_append_stage_free`
+
+Logs: failures return before reserve; no additional diagnostics.
+
+Tests: `tests/test_append_prepared.py` `tests/test_append_stage_order.py` `tests/test_append_extent.py`

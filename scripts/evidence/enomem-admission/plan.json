@@ -1,0 +1,92 @@
+{
+  "state": "LOCAL_ASSEMBLY_IMPLEMENTED_LINUX_NOTRUN",
+  "source": "9bbf68382b410d2f4f3b074b210df737efcf0a9a",
+  "scope": "write-admission ENOMEM and fixture-close EIO; natural cause unresolved",
+  "host": null,
+  "topology": {
+    "daemons": 3,
+    "client_mounts": 2,
+    "bind": "127.0.0.1",
+    "transport": "tcp",
+    "io": "same normal binary defaults as soak",
+    "quota_per_node": "2G"
+  },
+  "resources": {
+    "aggregate_cpu_percent": 200,
+    "aggregate_memory_bytes": 3221225472,
+    "node_memory_bytes": 536870912,
+    "client_memory_bytes": 262144000,
+    "allocated_scratch_bytes": 6442450944,
+    "unit_runtime_seconds": 1200,
+    "workload_seconds": 240,
+    "normal_operation_seconds": 45,
+    "truncate_case_seconds": 180,
+    "truncate_wrapper_seconds": 190,
+    "warmup_seconds": 20,
+    "workload_workers": 4,
+    "max_operations_per_worker": 64,
+    "diagnostic_events_max": 1024,
+    "sequence_range": [
+      87,
+      150
+    ]
+  },
+  "payload": {
+    "large_fixture_bytes": 314572800,
+    "ordinary_write_bytes": 262144,
+    "max_generated_cumulative_bytes": 536870912
+  },
+  "required_before_launch": [
+    "fresh coordinator grant and private nonce/root/ports",
+    "all-user process and namespace mount inventory",
+    "source/binary/launcher hashes",
+    "normal control and diagnostic observations distinguished",
+    "aggregate cgroup plus individual client limits verified",
+    "reserved root mount-safe allocated-byte guard",
+    "lease and bounded shutdown wired through tested lifecycle"
+  ],
+  "cleanup": [
+    "stop only nonce-owned units",
+    "verify MainPID0 and empty control groups",
+    "verify all-user cwd/exe/fd references absent",
+    "verify all namespace mounts absent and ports free",
+    "retain logs, failure chains, cgroup counters, binaries/source hashes",
+    "remove only new synthetic stores through separately admitted root sealer after two verified closure proofs; never preserved soak evidence"
+  ],
+  "limits": "Local controller/discriminator controls are not Linux lifecycle qualification or a natural reproduction. No active soak use. No deadline, quota or memory increases to manufacture PASS. Full host launcher remains NOTRUN.",
+  "related_truncate_ebusy": {
+    "status": "OBSERVED; phase and cause unresolved; separate from ENOMEM verdict",
+    "evidence": "/Users/mike/Documents/Codex/efs-soak-devel-24h-20261122-01/ebusy-recurrence-20261123.json",
+    "sha256": "0d82ff46d48e639f950d74fffb865b9febf111ac00a7a0095fadc829465bde5d",
+    "latest_seeds": [
+      44419,
+      44467
+    ],
+    "latest_statement": "f.truncate(0)",
+    "cross_host_gap_seconds": 2.175095558166504,
+    "recurrence_seconds": {
+      "efs1": 4799.201798915863,
+      "efs2": 4798.4698574543
+    },
+    "hypothesis": "Association with coverage cadence; neither cross-host simultaneity nor cadence proves shared contention or SETTLE causality.",
+    "isolated_comparison": [
+      "Keep no-coverage control and coverage-overlap diagnostic arms distinct, with identical resource bounds and operation deadlines.",
+      "Replay sparse operation seeds 44419 and 44467 on separate mounts, preserving payload size and syscall order; separate truncate and fdatasync error attribution in diagnostics.",
+      "Record monotonic start/end and result for dirty-cache flush, per-inode REPORT, GETATTR and guarded SETATTR; SETTLE association requires its own bounded evidence.",
+      "Use the existing bounded truncate coverage case as an initial narrow overlap probe only; a negative result cannot dismiss the full coverage workload association.",
+      "No full 80-minute cadence recreation fits the current 240-second workload; do not extend the reservation implicitly."
+    ],
+    "acceptance": "Retain each failure and control outcome. No increased 8-second truncate budget, relaxed limits, repeat-until-green or active-soak instrumentation."
+  },
+  "stopped_soak_outcome": "INTERRUPTED_BY_USER_BEFORE_24H_WITH_FAILURES",
+  "execution_enabled": false,
+  "diagnostics": {
+    "capacity": 1024,
+    "kind": "terminal ENOMEM only",
+    "capture": "fixed memory; diagnostic main copy hooks dump after FUSE loop return; full-client Linux qualification NOTRUN",
+    "request_identity": "producer-bound process-local sequence; native descriptor controls PASS, independently verified Linux provenance NOTRUN",
+    "loss": "explicit total/retained/dropped/finished counts; incomplete capture refused",
+    "ebusy": "separate frozen-export parser integrated; producer hookup and syscall attribution NOTRUN"
+  },
+  "engine_admitted_boolean": "Internal fixture test switch only; not a grant or lifecycle readiness proof"
+}

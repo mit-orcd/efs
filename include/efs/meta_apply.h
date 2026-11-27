@@ -981,6 +981,8 @@ struct efs_meta_stat {
 /* Bounded, because a continuously-written file could otherwise starve the
  * retry loop forever. */
 #define EFS_META_STAT_TRIES 4
+/* GETATTR collects of this process that gave up after that many tries (answered BUSY). */
+uint64_t efs_meta_stat_exhausted(void);
 
 /* Same collect, also returning the K121 revision: 1 + the sum of the lane
  * sequence numbers the validated collect saw. Never zero. */

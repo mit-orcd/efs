@@ -34,6 +34,13 @@ int lane_seq_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return EFS_OK;
 }
 
+static uint64_t stat_exhausted;
+
+uint64_t efs_meta_stat_exhausted(void)
+{
+    return __atomic_load_n(&stat_exhausted, __ATOMIC_RELAXED);
+}
+
 int efs_meta_apply_getattr(struct efs_kv *kv, efs_ino_t ino,
                            efs_txn_coord_fn coord, void *ctx,
                            struct efs_meta_stat *out)
@@ -214,6 +221,7 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
         out->attempts = tries;
         return EFS_OK;
     }
+    __atomic_add_fetch(&stat_exhausted, 1, __ATOMIC_RELAXED);
     return EFS_ERR_BUSY;
 }
 

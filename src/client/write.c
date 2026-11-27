@@ -18,6 +18,7 @@
 #include "efs/write_extent.h"
 #include "efs/pack_mapping.h"
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -895,6 +896,7 @@ void efs_client_dirty_sets_free(void)
 struct pub_slot {
     int used;
     unsigned acceptors; /* writes installing bodies and their logical EOF */
+    unsigned exclusive; /* prepared append: no other body admission */
     efs_ino_t ino;       /* single-inode REPORT */
     uint64_t *keys;      /* whole-set REPORT: alias of ds->ino_keys */
     uint64_t mask;
@@ -950,6 +952,7 @@ static void pub_release(int slot)
     pthread_mutex_lock(&g_client.dirty_mu);
     pub_slots[slot].used = 0;
     pub_slots[slot].acceptors = 0;
+    pub_slots[slot].exclusive = 0;
     pub_slots[slot].ino = 0;
     pub_slots[slot].keys = NULL;
     pub_slots[slot].mask = 0;
@@ -980,7 +983,7 @@ static int write_accept_begin(efs_ino_t ino)
         }
         for (int i = 0; i < PUB_SLOTS; i++)
             if (pub_slots[i].used && pub_slots[i].ino == ino &&
-                pub_slots[i].acceptors) {
+                pub_slots[i].acceptors && !pub_slots[i].exclusive) {
                 pub_slots[i].acceptors++;
                 pthread_mutex_unlock(&g_client.dirty_mu);
                 return i;
@@ -5752,7 +5755,7 @@ static int dcache_keep_on_drop(const struct dcache_ent *e)
                            e->committed_seq != e->object_seq));
 }
 
-int efs_dcache_bind_writer(efs_ino_t ino, uint64_t generation, uint32_t ci,
+static int efs_dcache_bind_writer_run(efs_ino_t ino, uint64_t generation, uint32_t ci,
                            const struct efs_msg_inode_writer_view_reply *view)
 {
     if (!ino || !generation || !view || view->status != EFS_INODE_RPC_OK)
@@ -5793,6 +5796,16 @@ int efs_dcache_bind_writer(efs_ino_t ino, uint64_t generation, uint32_t ci,
     return rc;
 }
 
+int efs_dcache_bind_writer(efs_ino_t ino, uint64_t generation, uint32_t ci,
+                           const struct efs_msg_inode_writer_view_reply *view)
+{
+    int slot = write_accept_begin(ino);
+    if (slot < 0) return EFS_ERR_BUSY;
+    int rc = efs_dcache_bind_writer_run(ino, generation, ci, view);
+    write_accept_end(slot);
+    return rc;
+}
+
 /* Staged typed admission: no RPC under the slot lock and no adoption of
  * previously accepted legacy bytes. Caller obtains lane authority first. */
 static int dcache_typed_admission_idle(const struct dcache_ent *e,
@@ -5810,7 +5823,7 @@ static int dcache_typed_admission_idle(const struct dcache_ent *e,
     return dcache_metadata_idle(&same);
 }
 
-int efs_dcache_write_lane(efs_ino_t ino, uint64_t generation, uint32_t ci,
+static int efs_dcache_write_lane_run(efs_ino_t ino, uint64_t generation, uint32_t ci,
     const struct efs_msg_lane_writer_view_reply *view,
     uint32_t off, const uint8_t *src, uint32_t len)
 {
@@ -5840,6 +5853,17 @@ int efs_dcache_write_lane(efs_ino_t ino, uint64_t generation, uint32_t ci,
             dcache_note_dirty_bytes((int64_t)e->len);
     }
     pthread_mutex_unlock(mu);
+    return rc;
+}
+
+int efs_dcache_write_lane(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *view,
+    uint32_t off, const uint8_t *src, uint32_t len)
+{
+    int slot = write_accept_begin(ino);
+    if (slot < 0) return EFS_ERR_BUSY;
+    int rc = efs_dcache_write_lane_run(ino, generation, ci, view, off, src, len);
+    write_accept_end(slot);
     return rc;
 }
 
@@ -6826,7 +6850,7 @@ static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
 
 /* A private candidate is not accepted until body and sidecar install together.
  * Existing legacy dirty bytes cannot be retroactively assigned new authority. */
-int efs_dcache_admit_lane_write(efs_ino_t ino, uint64_t generation, uint32_t ci,
+static int efs_dcache_admit_lane_write_run(efs_ino_t ino, uint64_t generation, uint32_t ci,
     const struct efs_msg_lane_writer_view_reply *view, uint32_t off,
     const uint8_t *src, uint32_t len)
 {
@@ -6835,7 +6859,7 @@ int efs_dcache_admit_lane_write(efs_ino_t ino, uint64_t generation, uint32_t ci,
     struct efs_msg_lane_writer_view request={ino,generation,ci,view->chunk_size};
     int rc=efs_lane_writer_view_reply_valid(&request,view);
     if (rc!=EFS_OK) return rc;
-    rc=efs_dcache_write_lane(ino,generation,ci,view,off,src,len);
+    rc=efs_dcache_write_lane_run(ino,generation,ci,view,off,src,len);
     if (rc!=EFS_ERR_BUSY) return rc;
     uint32_t slot=dcache_slot(ino,ci);pthread_mutex_t *mu=dcache_mu(slot);
     pthread_mutex_lock(mu);
@@ -6867,6 +6891,17 @@ int efs_dcache_admit_lane_write(efs_ino_t ino, uint64_t generation, uint32_t ci,
     }
     if (body) efs_buf_free(body,view->chunk_size);
     if (rc==EFS_OK) dcache_account_extra(ino,ci);
+    return rc;
+}
+
+int efs_dcache_admit_lane_write(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *view, uint32_t off,
+    const uint8_t *src, uint32_t len)
+{
+    int slot = write_accept_begin(ino);
+    if (slot < 0) return EFS_ERR_BUSY;
+    int rc = efs_dcache_admit_lane_write_run(ino, generation, ci, view, off, src, len);
+    write_accept_end(slot);
     return rc;
 }
 
@@ -8064,6 +8099,7 @@ struct unit_ino {
     struct unit_ino *next;
     efs_ino_t ino;
     uint32_t n, cap;
+    unsigned append_prepared, prepared_refs;
     struct unit_span *span;
 };
 static struct unit_ino *g_units[UNIT_BUCKETS];
@@ -8116,6 +8152,10 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len)
     if (!u) {
         pthread_mutex_unlock(&g_unit_mu);
         return EFS_ERR_NOMEM;
+    }
+    if (u->append_prepared) {
+        pthread_mutex_unlock(&g_unit_mu);
+        return EFS_ERR_AGAIN;
     }
     while (grew) { /* a widened interval can reach one more unit */
         grew = 0;
@@ -8426,6 +8466,222 @@ static void report_units_remark(const struct report_held *held, uint32_t nheld)
         efs_client_mark_chunk_dirty(held[i].ino, held[i].ci);
         efs_client_mark_ino_dirty(held[i].ino);
     }
+}
+
+/* Append admission has no fallible operation after the owner grants an
+ * offset. Reserve bodies and sidecars for the worst alignment, exclude body
+ * writers and REPORT only during each reserve attempt, and install sparse
+ * ranges without fetching a base. Flush/read merge those ranges with the
+ * authoritative base, exactly as other have_base=0 cache entries do. */
+struct efs_append_stage {
+    efs_ino_t ino;
+    size_t size;
+    uint32_t cs, count;
+    int slot;
+    struct unit_ino *unit;
+    uint8_t **body;
+    struct dcache_ent **node;
+};
+
+void efs_client_append_stage_leave(struct efs_append_stage *p)
+{
+    if (!p || p->slot < 0) return;
+    pthread_mutex_lock(&g_unit_mu);
+    p->unit->append_prepared = 0;
+    pthread_cond_broadcast(&g_unit_cv);
+    pthread_mutex_unlock(&g_unit_mu);
+    pub_release(p->slot);
+    p->slot = -1;
+}
+
+void efs_client_append_stage_free(struct efs_append_stage *p)
+{
+    if (!p) return;
+    efs_client_append_stage_leave(p);
+    pthread_mutex_lock(&g_unit_mu);
+    if (p->unit && --p->unit->prepared_refs == 0 && !p->unit->n &&
+        !p->unit->append_prepared) {
+        /* Other prepared stages retain pointers across unlocks. Empty rows
+         * can be reclaimed only after their last preparation is released. */
+        struct unit_ino **link = &g_units[(p->ino * 0x9E3779B97F4A7C15ull) >> 56];
+        while (*link != p->unit) link = &(*link)->next;
+        *link = p->unit->next;
+        free(p->unit->span);
+        free(p->unit);
+    }
+    pthread_mutex_unlock(&g_unit_mu);
+    for (uint32_t i = 0; i < p->count; ++i) {
+        if (p->body && p->body[i]) efs_buf_free(p->body[i], p->cs);
+        if (p->node && p->node[i]) efs_buf_metadata_free(p->node[i], sizeof(*p->node[i]));
+    }
+    free(p->body); free(p->node); free(p);
+}
+
+int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_stage **out)
+{
+    if (!out) return EFS_ERR_INVAL;
+    *out = NULL;
+    uint32_t cs = data_chunk_size();
+    if (!ino || !size || !efs_chunk_size_valid(cs) || size > INT_MAX)
+        return EFS_ERR_INVAL;
+    struct efs_append_stage *p = calloc(1, sizeof(*p));
+    if (!p) return EFS_ERR_NOMEM;
+    p->ino = ino; p->size = size; p->cs = cs; p->slot = -1;
+    p->count = (uint32_t)((size + cs - 1) / cs) + 1;
+    p->body = calloc(p->count, sizeof(*p->body));
+    p->node = calloc(p->count, sizeof(*p->node));
+    if (!p->body || !p->node) goto nomem;
+    for (uint32_t i = 0; i < p->count; ++i) {
+        p->body[i] = efs_buf_alloc(cs);
+        p->node[i] = efs_buf_metadata_alloc(sizeof(*p->node[i]));
+        if (!p->body[i] || !p->node[i]) goto nomem;
+        memset(p->body[i], 0, cs);
+        memset(p->node[i], 0, sizeof(*p->node[i]));
+    }
+    /* Allocate an empty unit slot before any reservation, without changing
+     * existing members. No request writer is registered by preparation. */
+    pthread_mutex_lock(&g_unit_mu);
+    p->unit = unit_find(ino, 1);
+    if (p->unit) ++p->unit->prepared_refs;
+    if (p->unit && !p->unit->cap) {
+        p->unit->span = calloc(1, sizeof(*p->unit->span));
+        if (p->unit->span) p->unit->cap = 1;
+    }
+    int ready = p->unit && p->unit->cap;
+    pthread_mutex_unlock(&g_unit_mu);
+    if (!ready) goto nomem;
+    *out = p;
+    return EFS_OK;
+nomem:
+    efs_client_append_stage_free(p);
+    return EFS_ERR_NOMEM;
+}
+
+int efs_client_append_stage_enter(struct efs_append_stage *p)
+{
+    if (!p || p->slot >= 0) return EFS_ERR_INVAL;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    if (!pub_has_locked(p->ino)) {
+        p->slot = pub_take_locked(p->ino, NULL, 0);
+        if (p->slot >= 0) {
+            pub_slots[p->slot].acceptors = 1;
+            pub_slots[p->slot].exclusive = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (p->slot < 0) return EFS_ERR_BUSY;
+    pthread_mutex_lock(&g_unit_mu);
+    /* A refused earlier write may have left an idle unit with no bytes.
+     * REPORT has no chunk records with which to visit it. Retire only units
+     * whose every chunk proves settled and has no unpublished object. */
+    for (uint32_t k = 0; k < p->unit->n; ) {
+        struct unit_span *span = &p->unit->span[k];
+        int empty = !span->writers;
+        for (uint32_t ci = span->lo; empty && ci <= span->hi; ++ci) {
+            uint64_t object = 0;
+            empty = unit_chunk_state(p->ino, ci, &object) && !object;
+        }
+        if (empty) p->unit->span[k] = p->unit->span[--p->unit->n];
+        else ++k;
+    }
+    int occupied = p->unit->n != 0 || p->unit->append_prepared;
+    if (!occupied) p->unit->append_prepared = 1;
+    pthread_mutex_unlock(&g_unit_mu);
+    if (occupied) {
+        pub_release(p->slot); p->slot = -1;
+        return EFS_ERR_AGAIN;
+    }
+    /* Offset is not known yet. Refuse unsupported typed ownership or sparse
+     * range overflow anywhere on this inode before the RPC. Body admissions
+     * share the exclusive publication slot, so none can appear after this
+     * scan. Background snapshots may settle existing bytes but cannot add
+     * application ranges or typed ownership. */
+    dcache_ensure();
+    for (uint32_t sh = 0; sh < DCACHE_SHARDS; ++sh) {
+        int conflict = 0;
+        pthread_mutex_lock(&g_dcache.shard[sh]);
+        for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64 && !conflict; ++w) {
+            uint64_t bits = g_dcache.pressure_slots[sh][w];
+            while (bits && !conflict) {
+                unsigned bit = (unsigned)__builtin_ctzll(bits);
+                uint32_t s = (w * 64 + bit) * DCACHE_SHARDS + sh;
+                bits &= bits - 1;
+                for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
+                    if (e->ino == p->ino && (efs_writer_state_owned(e->writer) ||
+                        (e->data && e->len != p->cs) ||
+                        (!e->have_base && e->nrange >= DCACHE_NR))) {
+                        conflict = 1; break;
+                    }
+                }
+            }
+        }
+        pthread_mutex_unlock(&g_dcache.shard[sh]);
+        if (conflict) {
+            efs_client_append_stage_leave(p);
+            return EFS_ERR_BUSY;
+        }
+    }
+    return EFS_OK;
+}
+
+void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset, const void *bytes)
+{
+    /* Owner validates geometry before granting; these are programming and
+     * wire-contract invariants, never post-reservation admission checks. */
+    if (!p || p->slot < 0 || !bytes ||
+        efs_write_extent_valid(offset, p->size, p->cs) != EFS_OK) abort();
+    const uint8_t *src = bytes;
+    uint64_t pos = offset;
+    size_t left = p->size;
+    for (uint32_t i = 0; left; ++i) {
+        uint32_t ci = (uint32_t)(pos / p->cs), off = (uint32_t)(pos % p->cs);
+        uint32_t n = left < p->cs - off ? (uint32_t)left : p->cs - off;
+        uint32_t s = dcache_slot(p->ino, ci);
+        pthread_mutex_t *mu = dcache_mu(s);
+        pthread_mutex_lock(mu);
+        struct dcache_ent *e = dcache_find_meta(s, p->ino, ci);
+        if (!e) {
+            e = p->node[i]; p->node[i] = NULL;
+            e->next = g_dcache.e[s].next; g_dcache.e[s].next = e;
+            dcache_index_set(g_dcache.chain_slots, s);
+        }
+        if (efs_writer_state_owned(e->writer) || (e->data && e->len != p->cs)) abort();
+        if (!e->data) {
+            if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
+            p->body[i] = NULL;
+            /* Never claim zeros outside our range are a published base. */
+            struct dcache_init in = {0, 0, 0, off, n};
+            dcache_apply_init(e, &in);
+        } else {
+            if (!e->dirty) {
+                dcache_set_dirty(e, s); dcache_pin_add(e);
+                dcache_note_dirty_bytes((int64_t)e->len);
+            }
+            dcache_add_range(e, off, n);
+        }
+        memcpy(e->data + off, src, n);
+        pthread_mutex_unlock(mu);
+        efs_rdcache_invalidate(p->ino, ci);
+        dcache_account_extra(p->ino, ci);
+        src += n; pos += n; left -= n;
+    }
+    pthread_mutex_lock(&g_unit_mu);
+    uint32_t lo, hi;
+    if (p->unit->n || !p->unit->append_prepared) abort();
+    if (unit_range(offset, p->size, &lo, &hi))
+        p->unit->span[p->unit->n++] = (struct unit_span){lo, hi, 0, ++g_unit_version};
+    pthread_mutex_unlock(&g_unit_mu);
+    /* Reflect the authoritative reservation, including a peer truncate.
+     * Do not dirty metadata before PUT: that could release the owner's
+     * append barrier while only our local cache holds the bytes. */
+    efs_client_lock_dir(p->ino);
+    pthread_mutex_lock(&g_client.idx_mu);
+    struct efs_inode cur;
+    if (efs_export_get_inode(&g_client.export, p->ino, &cur) == EFS_OK)
+        efs_export_set_size(&g_client.export, p->ino, offset + p->size);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    efs_client_unlock_dir(p->ino);
+    efs_client_append_stage_leave(p);
 }
 
 /* The host committed OUR object `gen` for (ino,ci): the slot's CAS base is
