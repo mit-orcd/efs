@@ -7394,15 +7394,21 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         pthread_mutex_unlock(io);
         return alloc_rc;
     }
+    /* Window open before the entry turns clean: until flush_pipe_drain /
+     * flush_pipe_add after the PUT, the chunk may be in no dirty set. */
+    int window_rc = put_win_open(ino);
+    if (window_rc != EFS_OK) {
+        efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
+        pthread_mutex_unlock(mu);
+        pthread_mutex_unlock(io);
+        return window_rc;
+    }
     memcpy(copy, e->data, len);
     DTRACE(e, "snap-copy");
     e->dirty = 0;
     dcache_dirty_unlink(e, s);
     dcache_note_dirty_bytes(-(int64_t)len);
-    /* Window open: the entry is clean, the chunk not yet in the dirty
-     * set. Closed by flush_pipe_drain / flush_pipe_add after the PUT. */
     ++e->snapshots;
-    put_win_open(ino);
     pthread_mutex_unlock(mu);
     pthread_mutex_unlock(io);
     int merged = 0;
@@ -7776,13 +7782,18 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(io);
             return EFS_ERR_NOMEM;
         }
+        if (put_win_open(ino) != EFS_OK) {
+            efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
+            pthread_mutex_unlock(mu);
+            pthread_mutex_unlock(io);
+            return EFS_ERR_NOMEM;
+        }
         memcpy(copy, e->data, len);
         DTRACE(e, "snap-inner");
         e->dirty = 0;
         dcache_dirty_unlink(e, s);
         dcache_note_dirty_bytes(-(int64_t)len);
         ++e->snapshots;
-        put_win_open(ino);
         pthread_mutex_unlock(mu);
         pthread_mutex_unlock(io);
         struct efs_chunk_entry merge_obs;
@@ -8105,10 +8116,10 @@ int efs_dcache_flush_ino(efs_ino_t ino)
      * one more pass picks it up. Then the caller's REPORT snapshot sees
      * every chunk this inode has written. */
     w = put_win_wait(ino, 8000u);
-    if (w == EFS_ERR_BUSY) {
+    if (w < 0) {
         fprintf(stderr, "dcache-flush-fail ino=%llu stage=put-window rc=%d\n",
                 (unsigned long long)ino, w);
-        return EFS_ERR_BUSY;
+        return w;
     }
     if (w == 1)
         rc = dcache_flush_ino_pass(ino, 0);

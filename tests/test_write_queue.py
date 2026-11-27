@@ -32,9 +32,12 @@ static struct {
     struct efs_line room;
     struct efs_watch work[1];
     struct efs_wb_job q[EFS_WB_DEPTH];
+    struct efs_cv left;
+    struct efs_watch queued[EFS_WB_DEPTH];
+    uint64_t seq;
     int count,tail,head,ready,shutdown;
     uint64_t queued_bytes,inflight_bytes,admission_waits,admission_timeouts;
-} g_wb={.mu=PTHREAD_MUTEX_INITIALIZER,.not_full=PTHREAD_COND_INITIALIZER,
+} g_wb={.left=EFS_CV_INIT,.mu=PTHREAD_MUTEX_INITIALIZER,.not_full=PTHREAD_COND_INITIALIZER,
         .not_empty=PTHREAD_COND_INITIALIZER,.idle=PTHREAD_COND_INITIALIZER,
         .room=EFS_LINE_INIT(g_wb.work,1)};
 static uint64_t deadline;
@@ -85,6 +88,7 @@ static void advance(uint64_t ms,unsigned stay) {
 static void pop(int wake) {
     pthread_mutex_lock(&g_wb.mu);
     struct efs_wb_job *j=&g_wb.q[g_wb.head];
+    efs_watch_drop(&g_wb.queued[g_wb.head]); /* before its submitter can leave */
     if (j->done) { *j->done_rc=EFS_OK; *j->done=1; pthread_cond_signal(j->done_cv);
                    wb_job_release_buf(j->buf,j->free_base,j->buf_cap); }
     g_wb.head=(g_wb.head+1)%EFS_WB_DEPTH; --g_wb.count;
@@ -102,7 +106,13 @@ static void filled_by(uint64_t ino) {
         if (full) break;
         sched_yield();
     }
-    assert(newest.ino==ino && newest.rec); /* with its submitter's record */
+    /* with its submitter's record, watched, and numbered as it entered */
+    assert(newest.ino==ino && newest.rec);
+    pthread_mutex_lock(&g_wb.mu);
+    unsigned at=(g_wb.tail+EFS_WB_DEPTH-1)%EFS_WB_DEPTH;
+    assert(g_wb.queued[at].rec==newest.rec && g_wb.queued[at].cv==&g_wb.left);
+    assert(newest.seq==g_wb.seq && newest.seq);
+    pthread_mutex_unlock(&g_wb.mu);
 }
 static int release;
 static void *held_worker(void *a) {

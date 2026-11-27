@@ -34,10 +34,11 @@ struct efs_wb_job {
     pthread_cond_t *done_cv;
     struct efs_progress *rec; /* the submitter's, NULL without a scope */
     uint64_t absolute_ms;     /* the end of the submitter's scope; 0 none */
+    uint64_t seq;             /* order of entry into the pool */
 };
 
-/* g_wb.mu covers every field, ready and shutdown included; not_empty and idle
- * are its condition variables, room its line. workers[] and nworkers are
+/* g_wb.mu covers every field, ready and shutdown included; not_empty, idle and
+ * left are its condition variables, room its line. workers[] and nworkers are
  * written only by wb_start_locked with shutdown clear, so wb_join_locked
  * may read them with the mutex dropped. */
 struct efs_wb_state {
@@ -58,6 +59,11 @@ struct efs_wb_state {
     size_t busy_len[EFS_WB_WORKERS_MAX];
     int nworkers;
     struct efs_watch work[EFS_WB_WORKERS_MAX]; /* of the jobs' records */
+    /* A job left the pool, or one that is in it advanced: efs_wb_sync_ino.
+     * The record of every job in the ring or with a worker is watched. */
+    struct efs_cv left;
+    struct efs_watch queued[EFS_WB_DEPTH], running[EFS_WB_WORKERS_MAX];
+    uint64_t seq, busy_seq[EFS_WB_WORKERS_MAX];
 };
 
 /* Per-ino write serialization. WB workers run jobs concurrently, but two jobs
@@ -83,6 +89,7 @@ static struct efs_wb_state g_wb = {
     .not_empty = PTHREAD_COND_INITIALIZER,
     .room = EFS_LINE_INIT(g_wb.work, EFS_WB_WORKERS_MAX),
     .idle = PTHREAD_COND_INITIALIZER,
+    .left = EFS_CV_INIT,
 };
 
 /* glibc mmaps allocations >= 128 KiB. Every 128k/1M write_buf was then
@@ -265,6 +272,10 @@ static void *efs_wb_thread(void *arg)
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job.deadline);
         int rc = EFS_OK;
+        if (job.rec)
+            efs_watch_set(&g_wb.running[wid], job.rec, &g_wb.left);
+        efs_watch_drop(&g_wb.queued[g_wb.head]);
+        g_wb.busy_seq[wid] = job.seq;
         g_wb.head = (g_wb.head + 1) % EFS_WB_DEPTH;
         g_wb.count--;
         g_wb.queued_bytes -= job.size;
@@ -274,7 +285,7 @@ static void *efs_wb_thread(void *arg)
         efs_line_wake(&g_wb.room);
         /* Own the inode from the pop on. A job that was waiting below
          * for an overlapping in-flight job was in neither the queue nor
-         * busy_ino[], so efs_wb_ino_pending_locked() said "nothing
+         * busy_ino[], so the pool's pending check said "nothing
          * pending" between the first job's finish and this worker
          * re-taking the mutex: utimens flushed + SETATTR, then this
          * job's PUT re-dirtied the chunk and close published it under
@@ -340,6 +351,7 @@ static void *efs_wb_thread(void *arg)
 
         pthread_mutex_lock(&g_wb.mu);
         efs_line_idle(&g_wb.room, (unsigned)wid);
+        efs_watch_drop(&g_wb.running[wid]); /* before its submitter can leave */
         if (job.done) {
             *job.done_rc = rc;
             *job.done = 1;
@@ -370,6 +382,7 @@ static void *efs_wb_thread(void *arg)
         g_wb.busy_off[wid] = 0;
         g_wb.busy_len[wid] = 0;
         pthread_cond_broadcast(&g_wb.idle);
+        efs_cv_broadcast(&g_wb.left);
         pthread_mutex_unlock(&g_wb.mu);
     }
 }
@@ -499,6 +512,10 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
     g_wb.q[g_wb.tail].rec = efs_wait_record();
     g_wb.q[g_wb.tail].absolute_ms =
         efs_wait_current() ? efs_wait_current()->absolute_ms : 0;
+    g_wb.q[g_wb.tail].seq = ++g_wb.seq;
+    if (g_wb.q[g_wb.tail].rec)
+        efs_watch_set(&g_wb.queued[g_wb.tail], g_wb.q[g_wb.tail].rec,
+                      &g_wb.left);
     g_wb.tail = (g_wb.tail + 1) % EFS_WB_DEPTH;
     g_wb.count++;
     efs_line_served(&g_wb.room);
@@ -510,11 +527,13 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
     return job_rc;
 }
 
+/* Every wait under g_wb.mu releases it, so the drains take it without a
+ * budget. */
 int efs_wb_sync(void)
 {
-    int rc = wb_lock_budget(&g_wb.mu);
-    if (rc != EFS_OK)
-        return rc;
+    int rc;
+    if (pthread_mutex_lock(&g_wb.mu))
+        return EFS_ERR_IO;
     if (!g_wb.ready) {
         pthread_mutex_unlock(&g_wb.mu);
         return EFS_OK;
@@ -533,18 +552,28 @@ int efs_wb_sync(void)
     return err;
 }
 
-static int efs_wb_ino_pending_locked(efs_ino_t ino)
+/* Caller holds g_wb.mu. The jobs of ino in the ring or with a worker that
+ * entered the pool no later than last; their records go into set, if any. */
+static unsigned wb_ino_jobs_locked(efs_ino_t ino, uint64_t last,
+                                   struct efs_progress *set)
 {
+    unsigned n = 0;
     for (int i = 0; i < g_wb.count; i++) {
         int idx = (g_wb.head + i) % EFS_WB_DEPTH;
-        if (g_wb.q[idx].ino == ino)
-            return 1;
+        if (g_wb.q[idx].ino != ino || g_wb.q[idx].seq > last)
+            continue;
+        n++;
+        if (set && g_wb.q[idx].rec)
+            efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);
     }
     for (int i = 0; i < g_wb.nworkers; i++) {
-        if (g_wb.busy_ino[i] == ino)
-            return 1;
+        if (g_wb.busy_ino[i] != ino || g_wb.busy_seq[i] > last)
+            continue;
+        n++;
+        if (set && g_wb.running[i].rec)
+            efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);
     }
-    return 0;
+    return n;
 }
 
 int efs_wb_pending(efs_ino_t ino)
@@ -553,7 +582,7 @@ int efs_wb_pending(efs_ino_t ino)
 
     pthread_mutex_lock(&g_wb.mu);
     if (g_wb.ready)
-        pending = ino ? efs_wb_ino_pending_locked(ino)
+        pending = ino ? wb_ino_jobs_locked(ino, UINT64_MAX, NULL) != 0
                       : g_wb.count + g_wb.inflight;
     pthread_mutex_unlock(&g_wb.mu);
     return pending;
@@ -574,19 +603,37 @@ void efs_wb_stop(void)
  * for every other file in the pool. */
 int efs_wb_sync_ino(efs_ino_t ino)
 {
-    int rc = wb_lock_budget(&g_wb.mu);
-    if (rc != EFS_OK)
-        return rc;
+    if (pthread_mutex_lock(&g_wb.mu))
+        return EFS_ERR_IO;
     if (!g_wb.ready) {
         pthread_mutex_unlock(&g_wb.mu);
         return EFS_OK;
     }
-    while (efs_wb_ino_pending_locked(ino)) {
-        rc = wb_wait_idle_budget();
-        if (rc != EFS_OK) {
-            pthread_mutex_unlock(&g_wb.mu);
-            return rc;
-        }
+    /* In a wait scope: the jobs of ino in the pool now, for as long as one of
+     * them leaves or advances. Without one: until ino has none, to the
+     * thread's deadline. */
+    const uint64_t last = efs_wait_current() ? g_wb.seq : UINT64_MAX;
+    struct efs_wait wait;
+    struct efs_progress jobs;
+    unsigned before = 0;
+    int rc = EFS_OK;
+    efs_wait_begin(&wait);
+    for (;;) {
+        efs_progress_set(&jobs, &g_wb.left);
+        unsigned left = wb_ino_jobs_locked(ino, last, &jobs);
+        if (!left)
+            break;
+        if (left < before) /* one of them left */
+            efs_wait_moved(&wait, efs_wait_now_ms());
+        before = left;
+        rc = efs_wait_cond(&wait, &g_wb.left, &g_wb.mu, &jobs, 0);
+        if (rc != EFS_OK)
+            break;
+    }
+    efs_wait_end(&wait, &jobs);
+    if (rc != EFS_OK) {
+        pthread_mutex_unlock(&g_wb.mu);
+        return rc;
     }
     int err = EFS_OK;
     if (g_wb.err != EFS_OK && g_wb.err_ino == ino) {

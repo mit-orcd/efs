@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
 shard, put tickets, publication slots, REPORT record budget, buffer admission,
-the PUT's retries and its stamps, the REPORT's wait) must fail the test
+the PUT's retries and its stamps, the REPORT's wait, a drain of one inode's
+writeback jobs, the PUT windows) must fail the test
 named with it.
 
 Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
@@ -26,6 +27,8 @@ SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 HELD = 'test_k171_held_unit_deadline'
+DRAIN = 'test_wb_drain_budget'
+PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
@@ -238,6 +241,42 @@ MUTANTS = {
         PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
     'REPORT: an async publication gets a wait': (
         PUT, 'sync && efs_wait_current() ? &own : NULL', 'efs_wait_current() ? &own : NULL', HELD),
+    'writeback: a queued job is not watched': (
+        WB, 'efs_watch_set(&g_wb.queued[g_wb.tail], g_wb.q[g_wb.tail].rec,\n                      &g_wb.left);', ';', QUEUE),
+    'writeback: a running job is not watched': (
+        WB, 'efs_watch_set(&g_wb.running[wid], job.rec, &g_wb.left);', ';', WORKER),
+    'writeback: a pop keeps the queued watch': (
+        WB, 'efs_watch_drop(&g_wb.queued[g_wb.head]);', '', WORKER),
+    'writeback: a finished job wakes no drain': (WB, '        efs_cv_broadcast(&g_wb.left);\n', '', WORKER),
+    'writeback: a drain waits for later jobs': (
+        WB, 'efs_wait_current() ? g_wb.seq : UINT64_MAX', 'UINT64_MAX', DRAIN),
+    'writeback: a job leaving renews no drain': (
+        WB, 'if (left < before) /* one of them left */\n            efs_wait_moved(&wait, efs_wait_now_ms());', '(void)before;', DRAIN),
+    'writeback: queued records renew no drain': (
+        WB, 'efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);', ';', DRAIN),
+    'writeback: running records renew no drain': (
+        WB, 'efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', ';', DRAIN),
+    'window: a window carries no record': (
+        PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', ';', WIN),
+    'window: any thread closes it': (
+        PW, 'if (w->ino != ino || w->watch.rec != rec)', 'if (w->ino != ino + 0u * !rec)', WIN),
+    'window: a close keeps the watch': (PW, '        efs_watch_drop(&w->watch); /* before', '        /* before', WIN),
+    'window: a close wakes nobody': (PW, '    efs_cv_broadcast(&put_win_cv);\n    pthread_mutex_unlock', '    pthread_mutex_unlock', WIN),
+    'window: a later window renews it': (PW, '        if (w->order > entry)\n            continue;\n', '        (void)entry;\n', WIN),
+    'window: done once the entry windows are': (PW, '    return open;\n', '    (void)open;\n    return *left != 0;\n', WIN),
+    'window: a close renews nothing': (
+        PW, 'if (left < before) /* one of them closed */\n            efs_wait_moved(&wait, efs_wait_now_ms());', '(void)before;', WIN),
+    'window: every look renews it': (PW, 'if (left < before) /* one', 'if (left < before + 4096u) /* one', WIN),
+    'window: the openers renew nobody': (
+        PW, 'efs_progress_merge(set, w->watch.rec, &put_win_cv);', '(void)set;', WIN),
+    'window: a scope keeps the old bound': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', 'efs_wait_now_ms() + max_ms', WIN),
+    'window: no bound without a scope': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', '0 * max_ms', WIN),
+    'window: the reader has no scope': (
+        PW, '    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());\n    int rc = put_win_wait(ino, 8000u);\n    efs_wait_scope_leave(&scope);\n',
+        '    (void)scope;\n    int rc = put_win_wait(ino, 8000u);\n', WIN),
+    'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino);', 'int window_rc = EFS_OK;', CALLERS),
+    'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
+    'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
 }
 
 
@@ -269,13 +308,13 @@ def judge(item):
     rc, err = run(test, path, source.replace(old, new))
     # A build error would prove nothing.
     killed = rc is None or (rc != 0 and 'error:' not in err and any(
-        s in err for s in ('ssert', 'progress-contract', 'TimeoutExpired')))
+        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired')))
     why = 'time limit' if rc is None else 'hang' if 'TimeoutExpired' in err else 'assertion'
     return killed, name, f'{test}: {why}', err
 
 
 for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, RETRY, REPLY,
-             HELD):
+             HELD, DRAIN, WIN, CALLERS):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:

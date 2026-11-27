@@ -26,8 +26,9 @@ static struct {
  struct efs_wb_job q[2];int count,head,shutdown,inflight,nworkers,err;
  efs_ino_t busy_ino[2],err_ino;uint64_t busy_off[2],queued_bytes,inflight_bytes;
  size_t busy_len[2];
+ struct efs_cv left;struct efs_watch queued[2],running[2];uint64_t busy_seq[2];
 } g_wb={.mu=PTHREAD_MUTEX_INITIALIZER,.not_empty=PTHREAD_COND_INITIALIZER,
-.room=EFS_LINE_INIT(g_wb.work,2),.idle=PTHREAD_COND_INITIALIZER};
+.room=EFS_LINE_INIT(g_wb.work,2),.idle=PTHREAD_COND_INITIALIZER,.left=EFS_CV_INIT};
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static __thread uint64_t deadline;
 static unsigned freed,writes,begins,ends;
@@ -45,6 +46,8 @@ static struct efs_progress *submitter; /* the job's record */
 int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p) {(void)i;(void)o;(void)n;assert(*p=='X'&&deadline&&!efs_client_rpc_past_deadline());writes++;
  /* The job's I/O is the submitter's, and the line follows it. */
  assert(efs_wait_record()==submitter&&g_wb.work[0].rec==submitter);
+ /* Watched for a drain of the inode, no longer as a queued job. */
+ assert(g_wb.running[0].rec==submitter&&!g_wb.queued[0].rec&&g_wb.busy_seq[0]==5);
  efs_wait_event();return EFS_OK;}
 static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t off,size_t n,const char *p) {(void)op;(void)rc;(void)i;(void)off;(void)n;(void)p;}
 const char *efs_strerror(int rc) {(void)rc;return "error";}
@@ -56,12 +59,15 @@ static void run(int overlap,int locked,int expired) {
  g_wb.head=0;g_wb.count=1;g_wb.shutdown=1;g_wb.nworkers=2;g_wb.err=0;
  g_wb.busy_ino[1]=overlap?42:0;g_wb.busy_len[1]=overlap?131072:0;
  char *p=malloc(1);*p='X';
- g_wb.q[0]=(struct efs_wb_job){.ino=42,.size=1,.buf=p,.done=&done,.done_rc=&rc,.done_cv=&cv,.deadline=stats_now_ms()+(expired?0:20),.rec=submitter};
+ g_wb.q[0]=(struct efs_wb_job){.ino=42,.size=1,.buf=p,.done=&done,.done_rc=&rc,.done_cv=&cv,.deadline=stats_now_ms()+(expired?0:20),.rec=submitter,.seq=5};
+ if(submitter)efs_watch_set(&g_wb.queued[0],submitter,&g_wb.left);
  g_wb.queued_bytes=1;
  if(locked)pthread_mutex_lock(&stripe);
+ uint64_t wakes=g_wb.left.gen;
  deadline=777;uint64_t start=stats_now_ms();efs_wb_thread(NULL);
+ assert(g_wb.left.gen>wakes); /* a drain of the inode looks again */
  if(locked)pthread_mutex_unlock(&stripe);
- assert(!g_wb.work[0].rec&&!efs_wait_current());
+ assert(!g_wb.work[0].rec&&!g_wb.running[0].rec&&!g_wb.queued[0].rec&&!efs_wait_current());
  assert(done&&deadline==777&&!g_wb.count&&!g_wb.inflight&&!g_wb.inflight_bytes&&!g_wb.queued_bytes&&!g_wb.busy_ino[0]);
  assert(stats_now_ms()-start<200);
  assert(rc==((overlap||locked||expired)?EFS_ERR_BUSY:EFS_OK));

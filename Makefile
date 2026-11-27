@@ -1223,8 +1223,8 @@ tests/test_find_res_interface: tests/test_find_res_interface.c src/client/efs_fu
 
 # Task U1: the real PUT window through put_window.h; the test defines the two
 # symbols the module takes from elsewhere (RPC deadline, pressure notify), so no $(LIB).
-tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c $(LDFLAGS)
+tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c src/client/progress.c $(LDFLAGS)
 
 # K142: the ordered append wait, pure data structure with a parameter clock.
 tests/test_append_queue: tests/test_append_queue.c src/server/append_queue.c src/server/append_queue.h
