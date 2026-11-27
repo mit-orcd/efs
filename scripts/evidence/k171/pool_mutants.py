@@ -26,6 +26,7 @@ OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', '
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
+APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
 RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 HELD = 'test_k171_held_unit_deadline'
 DRAIN = 'test_wb_drain_budget'
@@ -154,6 +155,10 @@ MUTANTS = {
     'admission: a scoped drain BUSY leaves the scratch wait armed': (
         ADMIT, 'efs_wait_current()) {\n                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);',
         'efs_wait_current()) {', SCRATCH),
+    'append: a refused stage counts against the attempts': (
+        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', '', STAGE),
+    'append: a refused stage is exempt without a deadline': (
+        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', 'attempt--;', STAGE),
     'admission: a scope keeps the 800 ms': (
         ADMIT, 'if (!wait_deadline && !efs_wait_current())', 'if (!wait_deadline)', ADMITW),
     'slots: a freed slot wakes nobody': (
@@ -357,7 +362,7 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, SCRATCH, RETRY, REPLY,
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, SCRATCH, STAGE, RETRY, REPLY,
              HELD, DRAIN, WIN, CALLERS, ENTRY):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'

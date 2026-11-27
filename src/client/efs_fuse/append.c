@@ -496,6 +496,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                     if (rc != EFS_ERR_BUSY) break;
                     rc = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (rc != EFS_OK) break;
+                    /* K171: nothing was asked of the owner. Under a deadline
+                     * this is not one of the attempts: the deadline ends it. */
+                    if (efs_client_rpc_deadline_ms()) attempt--;
                     continue;
                 }
             }
