@@ -1,5 +1,8 @@
 # K170: a write under cache pressure fails with ENOMEM instead of waiting
 
+State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: the flush a `write()` runs itself still returns `ENOMEM`** (unit probe); see
+[State on devel](#state-on-devel-0fc2c0748-2026-11-27).
+
 ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
 advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
 
@@ -571,27 +574,80 @@ Cleanup (18:36Z): the run's screen had ended; no process had its executable or w
 `/tmp/efs-k170-ior-20261127`, and no mount of it was left; the tree was deleted (`edelete`, 0 errors). `efsd` count on the host 0. The
 orcd-mini client mount (one `efs-fuse`), the other owner's `/tmp/efs-k170-q25-*` and a dead screen of another workstream were left alone.
 
+## State on devel `0fc2c0748` (2026-11-27)
+
+Verdict: **FAIL for the row's invariant; proposal OPEN.** Item: [K170](../k/K170.md). Mac, macOS arm64, Apple clang, Python 3.15; no
+cluster, mount or network; no host run. Source: `claude/k170-ior` after merging devel `0fc2c0748` (`src`, `include`, `tests`,
+`Makefile` identical to devel).
+
+**Tests.** From the tree root, each `python3 tests/<name>.py`; all 23 PASS: `test_k170_drain_scratch`, `test_k170_replay_refusal`,
+`test_replay_fan_budget`, `test_write_gate_refusal`, `test_put_pool_budget`, `test_append_prepared`, `test_append_reserve_budget`,
+`test_append_extent`, `test_append_stage_order`, `test_write_acceptance_gate`, `test_write_budget`, `test_pressure_wait_budget`,
+`test_pressure_admission`, `test_pressure_cohort`, `test_pressure_signals`, `test_pressure_notifications`,
+`test_pressure_contention`, `test_stale_recovery`, `test_report_resolved_retry`, `test_k122_report_loop`, `test_w155_report_resolve`,
+`test_client_memory`, `test_pub_units`. `scripts/evidence/k170/drain_scratch_mutants.py`: exit 0, 37 of 37 killed.
+`scripts/evidence/k170/replay_delta_mutants.py`: exit 0, 27 mutants, 0 not killed. Linux, recorded and not rerun: `src` and `include`
+equal `65615f71e`, whose full native suite (885 commands, FAIL 0, fstor007 and node9901) and ASan/UBSan and TSan lanes (intel1) are in
+the [append qualification](append-linux-qualification-20261127.md); `tests` has since gained only the two Stage 3 capture tests.
+
+**On the old build `6ede10a1e`** (its `git archive`, with devel's `tests/` over it): `test_write_gate_refusal` fails on behaviour, but
+with `EIO` where `EAGAIN` is expected, not on `ENOMEM`. `test_k170_drain_scratch` stops at a source-text check and
+`test_k170_replay_refusal`, `test_replay_fan_budget`, `test_put_pool_budget` and `test_append_prepared` do not compile or slice there,
+so they show nothing about its behaviour. Behaviour without the fix is shown by the mutants above, by the recorded `ENOMEM` column of
+[Tests](#tests) (an earlier version of the drain test, on devel before the fix) and by the recorded `ced200c52` failures of
+[Replay delta](#replay-delta-on-ced200c52-2026-11-26).
+
+**Open path.** `python3 scripts/evidence/k170/open_flush_probe.py` exits 1 (also under Python 3.9.6):
+
+    held=2528 unit_flush: write #8 returns -12; append burst flush: rc=-2, write() returns -12 (ENOMEM=-12)
+
+It runs the real pool, unit table, flush functions and the two FUSE callers; the dirty copy is its one allocation, PUT, REPORT and
+locks are stubs. Controls: with the whole budget held, the pressure flush returns the budget status (the writer waits); with it free,
+both paths succeed. The pressure allocation scope is opened for admission's pressure flush, the replay fan, the pressure REPORT and the
+PUT pool, not for `efs_dcache_flush_ino`, so a refused drain copy there is `EFS_ERR_NOMEM` and `fuse_stat_errno` makes it `ENOMEM`.
+In system-call terms, while no drain copy fits the budget:
+
+| `write()` | Where | Shown by |
+| --- | --- | --- |
+| Multi-chunk writes that share chunks (not aligned to the 128 KiB chunk, or overlapping), until the unpublished unit would pass 64 chunks | `fuse_unit_begin` | probe (1 MiB writes at offset 4096: the 8th) |
+| `O_APPEND`, at the periodic publication (32 appends or 1 s) | `append_publish_burst` | probe (burst decision stubbed true) |
+| `O_APPEND` that finds pending units at reservation | `append_reserve_offset` | reading |
+| `O_SYNC` / `O_DSYNC`, the flush after the data was accepted | `efs_fuse_sync_write_result` | reading |
+
+Chunk-aligned sequential writes never merge units, so the ior shape of this row does not reach the first line. Not seen on a mount.
+The other workstream's append commits (`d12219d21` and its controls `548fe07a7`, `141995d24`) move append allocation ahead of the
+reservation; they do not change what this flush returns. By reading, a multi-chunk write while an append is being prepared on the
+same file reaches `fuse_unit_begin`'s flush too.
+
+**The FAIL case (charged-drain release).** On `6c96f545`, 32 writers with the drain fault hook: the release was logged only after the
+30 s write deadline, one `write()` returned `EIO` with 0 bytes and another `EAGAIN` (no `ENOMEM`); the 32 writers can occupy all 32
+FUSE workers, so the release is not a fair test in that shape
+([qualification](k170-linux-qualification-20261125.md)). A deadline-to-`EIO` defect found afterwards is fixed (`7aed3306`, in devel,
+`test_write_gate_refusal`); it is not proven to be that `EIO`. Five repeats of the old timing on a diagnostic branch of `6c96f545`
+gave `EAGAIN` and no `EIO`. The 16-writer release and deadline cases pass (`7aed3306`; `O_APPEND`
+on `65615f71e`). The 32-writer form is NOTRUN on current source, and no test shows it failing today.
+
+**Fix size (not done).** One wait-and-retry within the write's deadline around the flush, for `fuse_unit_begin` and the append
+callers (the sync write shares `fsync`'s flush), with this probe turned into a test: one session. The care point: the writer holds its
+admission reservation while it would wait, and close and `fsync` share the same flush.
+
 ## Row text proposed (for the coordinator)
 
-[K170.md](../k/K170.md) is edited on `claude/k170-ior` only where this run changes a fact: Reproducer, Owed, and a dated lead on
-Disposition and on Finding on devel. State and "Blocks alpha" are unchanged. The lines below are on devel only or in files this
-session does not edit.
+[K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
+does not edit.
 
-- K170.md, last sentence of "In POSIX terms": "The fix is on devel; the original workload did not reproduce often enough to prove it
-  (Nov 27, 32 tasks: old build 2 of 48, devel 0 of 48)."
-- `docs/status/known-errors.md`, K170 candidate line, "Why" cell: "The fix is on devel. The original workload fails
-  rarely: 16 tasks 1 of 1 (node9900, Nov 24, the one kept run); 32 tasks 2 of 48 on the old build (node9900, Nov 27), so the proof that
-  the fix works is hard to obtain." "What decides" cell: "The 48-pair run of Nov 27 had too few failures on the old build (2, under 3;
-  devel 0 of 48): by this line a parking candidate; the coordinator decides."
-- `docs/status/README.md`, a line linking this page's section "Extension result (2026-11-27)": "K170 ior comparison on node9900:
-  NOTRUN, not a reproducer (old build 2 of 48 with ENOMEM, under 3; devel 0 of 48, no evidence for the fix); K170 stays OPEN."
-- K170.md "Cause" still ends "one path is open", which wave 130 closed.
+- `docs/status/known-errors.md`, K170 candidate line, "Why" cell: "Most of the fix is on devel; one `write()` path still returns
+  `ENOMEM` (unit probe, Nov 27). The ior workload fails rarely: 16 tasks 1 of 1 (the one kept run), 32 tasks 2 of 48 on the old build."
+  "What decides": "The fix of the remaining path. It fails on demand at unit level and returns an error to one client on a healthy
+  cluster, so by the rule above it is not a parking candidate."
+- `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, the flush inside `write()` still returns ENOMEM (unit probe); the 48-pair
+  ior run was not a reproducer (old build 2 of 48, devel 0 of 48)."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 
 ## Not checked
 
-- `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
+- (Shown by test on Nov 27: [State on devel](#state-on-devel-0fc2c0748-2026-11-27).) `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
   would join too many publication units; that flush is the foreground one and can return the same drain NOMEM, which maps to
   an errno at once. Not changed, listed as owed with close and fsync.
 - Can a real malloc failure be told from scratch exhaustion? Yes, in the cases that matter. The counter counts only drain allocations (copies and parity,
