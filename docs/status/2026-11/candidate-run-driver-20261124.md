@@ -272,6 +272,25 @@ last 30 min while the tree bytes did not grow (1 % at most). "Rose" is the chang
 "its value" the window's median (the same measure as before). Garbage that rises with a growing tree and no such rise of
 the ratio is printed, not a finding. Missing samples in the last 5 min stay NOTRUN.
 
+**K017 criterion since Nov 27 (coordinator, the row's Owed item; changed after the rerun).** `c1_one_host.py` passes when
+both workers exit 0 with `errors=0 mismatch=0 verified_bad=0`, the cross-check is clean, and no mount or member log,
+read after the unmounts, holds `publish-stalled`, `flush-meta`, `report-stuck`, `report-no-progress` or `report-loop`.
+`pub-stale` refusals are printed per member and per `why`, with no limit: each is the designed STALE answer, which the
+client replays. **Known gap:** nothing ties one refusal to the final result of its publication (no publication id on the
+server line, no client line for success after STALE). Tested over the real harness with a stub cluster and one generated
+line of each kind.
+
+**Live check of that harness (xorinox, Nov 27, commit `4903c2967`, 16 CPU, TCP, `--seconds 150`): FAIL, not on the new
+lines.** All five counts 0, `pub-stale` n1 2 (`image-base`), A PASS, cross-check clean; **B `verified_bad=2`** in its
+final pass (one file read 0 bytes, one 1,435,910 bytes matching no version), `mismatch=0`, 10 earlier reads settled on
+re-read. B's final pass reads each file once, without the re-read its running readers use
+([w125_concurrent.py](../../../scripts/evidence/w125/w125_concurrent.py), `final_verify` against `remote_check`), and
+B started late and runs shorter, so both stop together: B's result was written 2.8 s before A's, while A's last
+modifications may still have been in flight. **Whether these two reads are that race in the check or a product read
+error is not shown.** One run. Kept for an open investigation: xorinox `~/efs-s6-k17-xorinox-20261127/` (stores, logs,
+identity; 301 MB; `SHA256SUMS` sha256 `7a424213…`). Command, in a tree of that commit after
+`make efsd efs-fuse efs-mgmt tests/faults/efsd`: `python3 scripts/evidence/k17/c1_one_host.py --seconds 150 --work W`.
+
 ## After the dry run on node9900: K017 rerun, then DC alone
 
 The combined table is made off the host, with the running build's own driver and plan, from copies of the two attempt

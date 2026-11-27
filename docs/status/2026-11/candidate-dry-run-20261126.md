@@ -193,20 +193,20 @@ shown: the proof fix is newer than this run).
 ## Remaining gates
 
 - Group `DC` alone with the new command (node9900; addendum below).
-- K017: the rerun's reclaim series is ruled (addendum below); the row's `pub-stale` criterion needs the coordinator's decision.
+- K017: the rerun's cell and reclaim series are ruled (addendum below); the row's Invariant text is the coordinator's.
 - A second attempt of `OT` and `OR` in its own table.
 - `SK`, `SR`, `SIT`, `SIR` on the frozen candidate.
 
 ## Addendum Nov 27: K017 rerun with a 6 GiB quota
 
-**Harness: PASS. Reclaim series: no finding, under a rule changed after the run.** Under the
+**K017 cell of this rerun: PASS, criterion changed Nov 27 after the run** (below). Harness: PASS under the criterion it
+ran with. **Reclaim series: no finding, under a rule changed after the run.** Under the
 [rule fixed before the run](candidate-run-driver-20261124.md) (Nov 26) the series read **PRODUCT, still climbing**
 (+0.14 GB per 30 min on each member). The coordinator, whose rule it was, replaced it on Nov 27, after seeing this
 series: it read a rise of more than 10 % as a finding whatever the tree did, while the live data of this workload grows
 for the whole run (tree +28 % over the last 30 min), so garbage that merely follows live data read as a finding. Under the
 [new rule](candidate-run-driver-20261124.md) the series is not a finding. Garbage stayed at most 0.599 GB per member
-against the 4.1 GB bound and no write was refused on quota. The K017 row's `pub-stale` criterion is open (figures
-below). The dry run's table above is unchanged.
+against the 4.1 GB bound and no write was refused on quota. The dry run's table above is unchanged.
 
 - **Where and what:** node9900, `EFS_FAULTS=1` tree of the dry run (`efsd` `d5ef6691…`, `efs-fuse` `43ba48a3…`,
   `efs-mgmt` `e6c2b280…`, the same hashes as the dry run's identity file), `c1_one_host.py` `12f815b4…` and
@@ -217,12 +217,20 @@ below). The dry run's table above is unchanged.
   and all three member logs; `errors=0`, `mismatch=0`, `verified_bad=0` on both clients; cross-check
   `missing_not_deleted_by_B=0` (of 7,656 files A lost) and `reappeared=0` (the one-host harness computes the
   cross-check itself, there is no separate script rc); `pub-stale` refusals per member: **n1 67** (`why=authority` 40,
-  `why=image-base` 27, all `epoch=0`), n2 0, n3 0. The row asks for none; the coordinator decides that criterion.
+  `why=image-base` 27, all `epoch=0`), n2 0, n3 0. The row asked for no `pub-stale` refusal, which this run does not meet.
   By 10 min from the start the 67 were 13, 10, 12, 15, 9, 8 (`image-base` 11, 6, 2, 5, 2, 1).
   `n3.log` is 211 MB, over the 50 MB copy limit: counted on the host (`/tmp/efs-s6-run/hg-rerun/long/k17/n3.log`,
   sha256 `7a1000ad…`), not in the shared-home copy. Of its 2.75 million lines, 1.37 million are `telemetry: overflow=`
   lines, 778,000 `rename guard attempt` begin and done, 375,000 `opid-receipt: replay`; in `n1.log` (362,000 lines)
   half are `telemetry: overflow=` lines too.
+- **Criterion changed Nov 27, after the run** (coordinator, the row's Owed item): no limit on `pub-stale`, which is the
+  member's designed STALE answer to a record whose truncate epoch or full-image base is out of date (the client backs
+  off, pulls again, replays and republishes under a new publication id). Instead every refusal must converge, shown by
+  none of `publish-stalled`, `flush-meta`, `report-stuck`, `report-no-progress`, `report-loop` in any mount or member
+  log, with `errors=0` on both clients and a clean cross-check. This run, counted over the five full logs after the run:
+  **0, 0, 0, 0, 0**; the rest as above. So the cell is **PASS**. The harness of this run counted the first two only,
+  before the unmounts. **Known gap:** nothing ties one refusal to the final result of its publication (the server line
+  has no publication id; the client writes no line for success after STALE).
 - **Garbage per member**, GB, min / median / max (`data_bytes` minus half the tree bytes):
 
 | minutes | samples | member 1 | member 2 | member 3 |
