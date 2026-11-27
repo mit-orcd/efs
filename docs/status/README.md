@@ -11,7 +11,7 @@ Prior live G/H check: [isolated xorinox capture validation PASS](2026-11/stage3-
 
 ## Start here
 
-[Launcher integration review](../../results/soak/launcher-parent-integration-20261127.md): launcher-only candidate on current devel; earlier root VM PASS limited by review findings; task/mapping proof strengthened, local compatibility PASS, new real Linux qualification NOTRUN. Soak stays stopped.
+[Launcher integration review](../../results/soak/launcher-parent-integration-20261127.md): reviewed launcher-only integration; three review findings corrected, 108 unit tests per Python mode plus diagnostic controls PASS, graph13/docs PASS; earlier root VM PASS source-bound, strengthened scanner real Linux qualification NOTRUN. Soak stays stopped.
 
 [Append prepared-admission Linux qualification](2026-11/append-linux-qualification-20261127.md): source `65615f71e` passes focused, mounted/fault/pressure, failover and eight declared loopback Stage 2 gates. fstor007 native rerun COMPLETE: 885 commands, zero failures/overruns, three declared host-limit skips. Intel1 sanitizers PASS (86 ASan/UBSan, 72 TSan, 14 focused); two added G/H commands PASS on integrated `5a21dcca9`. Original failures and incomplete attempts retained. Node9901 also COMPLETE: 885 commands, zero failures/overruns, the same three declared limits; occupied node9900 remains NOTRUN. Scoped append qualification PASS; merged into devel at `085160d35`, owned scratch/build cleanup complete, evidence retained.
 
@@ -55,7 +55,7 @@ Prior live G/H check: [isolated xorinox capture validation PASS](2026-11/stage3-
 
 [Stage 3 measurement preparation](2026-11/stage3-measurement-20261125.md): local source-bound G/H/J fixture and loss controls; live P1, private A/B, affected Stage 2 and P3/P4 remain NOTRUN. No product behavior change or soak restart.
 
-[ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): nonexecuting local contracts selected; executable launcher/backend and privileged cleanup remain OPEN and excluded. Soak stays stopped; K170 is not closed by diagnostic controls.
+[Historical ENOMEM launcher contract review](../../results/soak/enomem-contract-review-20261124.md): that review selected nonexecuting contracts and excluded executable launch/cleanup. The later launcher integration above adds reviewed tooling; fresh Linux qualification remains OPEN. Soak stays stopped; K170 is not closed by diagnostic controls.
 
 [Ready diagnostic integration](../../results/soak/ready-integration-20261124.md): EBUSY, unlock, coverage, and bounded ENOMEM capture controls selected; no natural cause or product fix claimed. ENOMEM launcher remains OPEN. Soak stays stopped, interrupted before 24h with failures.
 

@@ -34,7 +34,8 @@ new task/mapping/refusal and observer exemption controls. Initial unittest
 collection failed because it forwarded discovery arguments into the parent's
 source-id parser; the new Make target executes each script separately and keeps
 the parent test's compiler/source-ID behavior unchanged.
-Independent final parent review is pending.
+Independent final parent review: **PASS for selective tooling integration**;
+real Linux/root qualification of the strengthened scanner remains **NOTRUN**.
 Raw local logs are in the sibling work directory, outside Git. Reproduce with
 `make test-enomem-diagnostic-local` (Python 3 and native C compiler), then
 `make docs-check`, canonical graph rebuild and `python3 tests/test_code_graph.py`.
@@ -48,3 +49,24 @@ mismatch and changes after an earlier task scan have refusal controls. This
 correction has local tests only and does not change the Linux NOTRUN verdict.
 Kernel source: https://raw.githubusercontent.com/torvalds/linux/master/fs/proc/base.c
 (`tgid_base_stuff` versus `tid_base_stuff`).
+
+
+Final parent review checked candidate `b3553caf347e70625821fbc50859caac8daf6854`.
+The reviewer independently reproduced the two missing-reference findings on
+`7b298ef70` and the procfs-layout refusal on `601ab5ba3`; corrected implementation
+`ab25ce6e5` passed 108 unit tests in each normal/optimized Python mode, plus the
+standalone native diagnostic controls and documentation checks. Later candidate
+changes are README clarification and generated navigation only. All graph input
+hashes match the final tree; final canonical graph tests PASS (13, 104.557s).
+Graph coverage gaps remain: partial protocol parsing, symbol-less files and
+3,488 unresolved calls; 4/26 paraphrases reach their owner within ten nodes.
+
+The parent verified that `src`, `include`, `deps`, the five reused contracts,
+and existing discriminator/source-identity tests are byte-identical to devel
+`7c65080d0`. No product changes from the older private branch are imported.
+Historical source/failure ancestry is preserved at
+`archive/enomem-launcher-vm-20261127`, targeting
+`7b298ef7091e57ae74405b0337f9999aac18f8cb`. Independent review logs remain under
+`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/launcher-review`.
+The soak remains stopped. This integration neither activates the launcher nor
+claims a fresh Linux/root pass or resolution of the original soak's ENOMEM cause.
