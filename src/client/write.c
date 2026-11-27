@@ -18,6 +18,7 @@
 #include "efs/put_upload.h"
 #include "efs/write_extent.h"
 #include "efs/pack_mapping.h"
+#include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
@@ -4586,6 +4587,7 @@ struct chunk_put_job {
     int flush_have_obs;
     struct efs_chunk_entry flush_obs; /* row the merge fetched (or unused) */
     struct put_batch *bp;
+    struct efs_progress *rec; /* the submitter's, NULL without a scope */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     struct efs_put_ticket ticket; /* admitted ticket of object_gen (K13) */
@@ -9286,6 +9288,7 @@ static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;     /* the worker's: a job arrived, or shutdown */
     struct efs_line room;  /* producers waiting for a slot, in order */
+    struct efs_watch busy; /* of the record of the worker's job */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
     int head, tail, count;
 } g_put_sh[EFS_WRITE_PIPELINE];
@@ -9313,9 +9316,13 @@ static void *put_pool_thread(void *arg)
         job = g_put_sh[si].q[g_put_sh[si].head];
         g_put_sh[si].head = (g_put_sh[si].head + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count--;
-        if (g_put_sh[si].room.head)
-            efs_cv_broadcast(&g_put_sh[si].room.cv);
+        efs_line_busy(&g_put_sh[si].room, 0, job->rec);
+        efs_line_wake(&g_put_sh[si].room);
         pthread_mutex_unlock(&g_put_sh[si].mu);
+        /* The job's I/O is the submitter's progress. */
+        assert(!efs_wait_current());
+        struct efs_wait_scope joined;
+        efs_wait_scope_join(&joined, job->rec, 0);
 
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
@@ -9329,6 +9336,10 @@ static void *put_pool_thread(void *arg)
             efs_client_put_cohort_leave();
         }
         efs_client_rpc_set_deadline_ms(previous);
+        efs_wait_scope_leave(&joined);
+        pthread_mutex_lock(&g_put_sh[si].mu);
+        efs_line_idle(&g_put_sh[si].room, 0);
+        pthread_mutex_unlock(&g_put_sh[si].mu);
 
         struct put_batch *bp = job->bp;
         pthread_mutex_lock(&bp->mu);
@@ -9352,7 +9363,8 @@ static int put_pool_ensure(void)
         for (i = 0; i < n; i++) {
             pthread_mutex_init(&g_put_sh[i].mu, NULL);
             pthread_cond_init(&g_put_sh[i].cv, NULL);
-            g_put_sh[i].room = (struct efs_line)EFS_LINE_INIT;
+            g_put_sh[i].room =
+                (struct efs_line)EFS_LINE_INIT(&g_put_sh[i].busy, 1);
         }
         for (i = 0; i < n; i++) {
             if (pthread_create(&g_put_pool.tids[i], NULL, put_pool_thread,
@@ -9362,7 +9374,7 @@ static int put_pool_ensure(void)
                 for (s = 0; s < n; s++) {
                     pthread_mutex_lock(&g_put_sh[s].mu);
                     pthread_cond_broadcast(&g_put_sh[s].cv);
-                    efs_cv_broadcast(&g_put_sh[s].room.cv);
+                    efs_line_wake(&g_put_sh[s].room);
                     pthread_mutex_unlock(&g_put_sh[s].mu);
                 }
                 for (j = 0; j < i; j++)
@@ -9418,6 +9430,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         int si = (int)(((unsigned)base + i) % (unsigned)g_put_pool.nworkers);
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
+        jobs[i].rec = efs_wait_record();
         jobs[i].pressure_alloc = efs_buf_pressure_alloc_active();
         pthread_mutex_lock(&g_put_sh[si].mu);
         /* The thread deadline, the batch's, clips the wait; in a scope it
@@ -9439,6 +9452,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         g_put_sh[si].q[g_put_sh[si].tail] = &jobs[i];
         g_put_sh[si].tail = (g_put_sh[si].tail + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count++;
+        efs_line_served(&g_put_sh[si].room);
         /* Wake immediately: waiting for all dispatches can deadlock when
          * concurrent producers fill shards before any batch signals them. */
         pthread_cond_signal(&g_put_sh[si].cv);

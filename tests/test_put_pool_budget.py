@@ -3,6 +3,7 @@
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 from sanitize_env import cflags,wrap,timeout
+import linehooks
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/write.c').read_text()
 def fn(name):
  m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',s,re.M);return s[m.start():s.index('\n}',m.end())+2]
@@ -20,7 +21,7 @@ code=r'''
 #include <unistd.h>
 #include <sys/wait.h>
 #include <time.h>
-'''+block('put_batch')+block('chunk_put_job')+'\n'+s[a:b]+r'''
+'''+linehooks.C+block('put_batch')+block('chunk_put_job')+'\n'+s[a:b]+r'''
 #undef PUT_POOL_QDEPTH
 #define PUT_POOL_QDEPTH 1
 static __thread uint64_t deadline;
@@ -32,7 +33,7 @@ static void *test_malloc(size_t n){return force_malloc_failure?NULL:malloc(n);}
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static unsigned writes,creates;static int fail_create;
-static uint64_t report_clock_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+static uint64_t report_clock_ms(void) {return efs_wait_now_ms();}
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
@@ -40,9 +41,28 @@ int efs_client_rpc_past_deadline(void) {return deadline&&report_clock_ms()>=dead
 static unsigned cohort_in,cohort_out;
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *c) {assert(c);__sync_fetch_and_add(&cohort_in,1);}
 void efs_client_put_cohort_leave(void) {assert(!efs_buf_pressure_alloc_active());__sync_fetch_and_add(&cohort_out,1);}
+/* Job 100 stays in its worker until told: 1 report an acknowledged fragment,
+ * 2 a refused attempt, 3 finish. */
+static int told,did;
+static void held_job(void) {
+ for(;;){
+  int what;UNTIL((what=__atomic_load_n(&told,__ATOMIC_ACQUIRE))!=0);
+  __atomic_store_n(&told,0,__ATOMIC_RELEASE);
+  if(what==1)efs_wait_event();
+  if(what==2){struct efs_step s;efs_step_begin(&s,100);efs_step_end(&s);}
+  __atomic_add_fetch(&did,1,__ATOMIC_ACQ_REL);
+  if(what==3)return;
+ }
+}
+static void tell(int what) {
+ int before=__atomic_load_n(&did,__ATOMIC_ACQUIRE);
+ __atomic_store_n(&told,what,__ATOMIC_RELEASE);
+ UNTIL(__atomic_load_n(&did,__ATOMIC_ACQUIRE)>before);
+}
 static void *chunk_put_worker(void *p) {
  struct chunk_put_job *j=p;assert(deadline&&!efs_client_rpc_past_deadline());
  __sync_fetch_and_add(&writes,1);
+ if(j->ci==100){held_job();j->rc=EFS_OK;return NULL;}
  if(j->flush_len){
   assert(efs_buf_pressure_alloc_active()==(int)j->ci);
   force_malloc_failure=j->deferred;
@@ -64,7 +84,101 @@ static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n)
 '''+fn('flush_pipe_drain')+r'''
 static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
 '''+fn('efs_dcache_flush_pressure_ino')+r'''
+/* One submitter in a wait scope, two jobs each. */
+struct sub {struct chunk_put_job jobs[3];uint32_t n;int done;pthread_t t;};
+static void *submit(void *p) {
+ struct sub *u=p;struct efs_wait_scope s;efs_wait_scope_enter(&s,0);
+ assert(!put_pool_run(u->jobs,u->n));
+ efs_wait_scope_leave(&s);__atomic_store_n(&u->done,1,__ATOMIC_RELEASE);return NULL;
+}
+static void *line_tail(void) {
+ pthread_mutex_lock(&g_put_sh[0].mu);void *t=g_put_sh[0].room.tail;
+ pthread_mutex_unlock(&g_put_sh[0].mu);return t;
+}
+static void start_in_line(struct sub *u) {
+ void *before=line_tail();assert(!pthread_create(&u->t,NULL,submit,u));
+ UNTIL(line_tail()!=before);
+}
+static void full_shard(void) {
+ g_put_pool.ready=1;g_put_pool.nworkers=1;g_put_sh[0].count=1;
+ pthread_mutex_init(&g_put_sh[0].mu,NULL);pthread_cond_init(&g_put_sh[0].cv,NULL);
+ g_put_sh[0].room=(struct efs_line)EFS_LINE_INIT(&g_put_sh[0].busy,1);
+}
+/* The test as the worker: take the queued job, in its place leave room, and
+ * complete it. A full shard at the start holds no real job. */
+static uint32_t take_job(void) {
+ uint32_t ci;UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);int full=g_put_sh[0].count==1;
+  pthread_mutex_unlock(&g_put_sh[0].mu);full;}));
+ pthread_mutex_lock(&g_put_sh[0].mu);
+ struct chunk_put_job *j=g_put_sh[0].q[g_put_sh[0].head];
+ g_put_sh[0].head=(g_put_sh[0].head+1)%PUT_POOL_QDEPTH;g_put_sh[0].count--;
+ efs_line_wake(&g_put_sh[0].room);
+ pthread_mutex_unlock(&g_put_sh[0].mu);
+ if(!j)return 0;
+ ci=j->ci;j->rc=EFS_OK;struct put_batch *bp=j->bp;
+ pthread_mutex_lock(&bp->mu);if(--bp->remaining==0)pthread_cond_signal(&bp->cv);pthread_mutex_unlock(&bp->mu);
+ return ci;
+}
+static void scoped_scenario(unsigned which) {
+ static struct sub a,b,c;
+ a.n=b.n=c.n=2;
+ for(int i=0;i<2;i++){a.jobs[i].ci=1+i;b.jobs[i].ci=11+i;c.jobs[i].ci=21+i;}
+ if(which==5){ /* first come, first served, each job of a batch anew */
+  __atomic_store_n(&fake_now,1000000,__ATOMIC_RELEASE);
+  full_shard();start_in_line(&a);start_in_line(&b);start_in_line(&c);
+  /* 1.8 B pass with no event: each slot served keeps those behind. */
+  static const uint32_t first[]={0,1,11};
+  for(int i=0;i<3;i++){
+   advance_line(&g_put_sh[0].mu,&g_put_sh[0].room.cv,3*EFS_WAIT_B_MS/5,3);
+   void *before=line_tail();
+   assert(take_job()==first[i]);
+   UNTIL(line_tail()!=before); /* the served one is back, behind the rest */
+  }
+  assert(take_job()==21&&take_job()==2&&take_job()==12&&take_job()==22);
+  assert(!pthread_join(a.t,NULL)&&!pthread_join(b.t,NULL)&&!pthread_join(c.t,NULL));
+  for(int i=0;i<2;i++)assert(!a.jobs[i].rc&&!b.jobs[i].rc&&!c.jobs[i].rc);
+  return;
+ }
+ if(which==6){ /* a stop: one wake, and each that leaves wakes the next */
+  full_shard();start_in_line(&a);start_in_line(&b);start_in_line(&c);
+  pthread_mutex_lock(&g_put_sh[0].mu);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  efs_line_wake(&g_put_sh[0].room);
+  pthread_mutex_unlock(&g_put_sh[0].mu);
+  assert(!pthread_join(a.t,NULL)&&!pthread_join(b.t,NULL)&&!pthread_join(c.t,NULL));
+  for(int i=0;i<2;i++)assert(a.jobs[i].rc==EFS_ERR_IO&&b.jobs[i].rc==EFS_ERR_IO&&c.jobs[i].rc==EFS_ERR_IO);
+  assert(!writes&&g_put_sh[0].count==1);
+  return;
+ }
+ /* The real worker, held in one job for three times B. 7: the job keeps
+  * acknowledging, and the producer in line waits it out. 8: it is only refused. */
+ assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
+ __atomic_store_n(&fake_now,1000000,__ATOMIC_RELEASE);
+ a.n=3;a.jobs[0].ci=100;a.jobs[1].ci=1;a.jobs[2].ci=2;
+ start_in_line(&a);
+ /* Job 0 held, job 1 queued, job 2 asleep in line. */
+ UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
+  int there=g_put_sh[0].count==1&&g_put_sh[0].q[g_put_sh[0].head]->ci==1&&g_put_sh[0].room.head;
+  pthread_mutex_unlock(&g_put_sh[0].mu);there;}));
+ for(int i=0;i<(which==7?4:2);i++){
+  /* The job acts, then 0.8 B passes and the waiter looks. */
+  tell(which==7?1:2);
+  /* 8: at the second step it is past B and gives up. */
+  advance_line(&g_put_sh[0].mu,&g_put_sh[0].room.cv,4*EFS_WAIT_B_MS/5,which==7||!i);
+ }
+ if(which==8)UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);int gone=!g_put_sh[0].room.head;
+  pthread_mutex_unlock(&g_put_sh[0].mu);gone;}));
+ tell(3);
+ assert(!pthread_join(a.t,NULL));
+ assert(!a.jobs[0].rc&&!a.jobs[1].rc&&a.jobs[2].rc==(which==7?EFS_OK:EFS_ERR_BUSY));
+ assert(!g_put_sh[0].busy.rec);
+ __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+ g_put_pool.nworkers=actual;
+ for(int i=0;i<actual;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+ for(int i=0;i<actual;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+}
 static void scenario(unsigned which) {
+ if(which>=5){scoped_scenario(which);return;}
  struct chunk_put_job jobs[4]={{0}};
  if(which==4){
   assert(!efs_buf_pressure_alloc_active());
@@ -96,7 +210,7 @@ static void scenario(unsigned which) {
  if(which==1||which==2) {
   g_put_pool.ready=1;g_put_pool.nworkers=1;g_put_sh[0].count=1;
   pthread_mutex_init(&g_put_sh[0].mu,NULL);pthread_cond_init(&g_put_sh[0].cv,NULL);
-  g_put_sh[0].room=(struct efs_line)EFS_LINE_INIT;
+  g_put_sh[0].room=(struct efs_line)EFS_LINE_INIT(&g_put_sh[0].busy,1);
   uint64_t start=report_clock_ms();deadline=start+10;
   if(which==2)g_put_pool.shutdown=1;
   assert(!put_pool_run(jobs,4)&&!writes&&g_put_sh[0].count==1);
@@ -114,7 +228,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<5;i++) {pid_t p=fork();assert(p>=0);if(!p){scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<9;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''
@@ -130,6 +244,6 @@ if '-fsanitize=thread' in san_flags:
   fence_warning=['-Wno-error=tsan']
 with tempfile.TemporaryDirectory(prefix='efs-put-pool-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(cc+san_flags+fence_warning+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(cc+san_flags+fence_warning+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-DEFS_WAIT_HOOKS','-DEFS_WAIT_B_MS=1000u',f'-DCHILD_S={int(timeout(10))}','-o',str(p.with_suffix(''))],check=True)
  subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(10))
 print('PUT pool + pressure-origin (real allocator, queued/inline, mixed failure priority, scope restoration): expired inline, full queue timeout, shutdown refusal, worker wakeup and startup recovery PASS')

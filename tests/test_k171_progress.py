@@ -271,7 +271,8 @@ static uint64_t give_up(const struct efs_progress *src)
 }
 
 /* A bounded pool: `room` free slots and its line. */
-static struct efs_line line = EFS_LINE_INIT;
+static struct efs_watch job_watch[1];
+static struct efs_line line = EFS_LINE_INIT(job_watch, 1);
 static pthread_mutex_t lmu = PTHREAD_MUTEX_INITIALIZER;
 static int room, nserved, room_left; /* free when a caller gave up */
 static struct actor *served[8];
@@ -280,9 +281,11 @@ static int take(struct actor *a, uint64_t end)
 {
     pthread_mutex_lock(&lmu);
     int rc = efs_line_wait(&line, &lmu, has_room, NULL, end);
+    cancel_here = 0;                /* the wait is over */
     if (rc == EFS_OK) {
         room--;
         served[nserved++] = a;
+        efs_line_served(&line);
     } else {
         room_left = room;
     }
@@ -295,7 +298,7 @@ static void make_room(int n, int wake)
     pthread_mutex_lock(&lmu);
     room += n;
     if (wake)
-        efs_cv_broadcast(&line.cv);
+        efs_line_wake(&line);
     pthread_mutex_unlock(&lmu);
 }
 static void ev_serve(void *a) { make_room(1, 1); finish(a); }
@@ -367,6 +370,118 @@ static void case_line_quitter(void)
     done(&A);
 }
 
+/* A worker of the pool takes, then finishes, a job of a's record. */
+static void c_job(struct actor *a)
+{
+    pthread_mutex_lock(&lmu);
+    efs_line_busy(&line, 0, REC(*a));
+    pthread_mutex_unlock(&lmu);
+}
+static void c_job_done(struct actor *a)
+{
+    (void)a;
+    pthread_mutex_lock(&lmu);
+    efs_line_idle(&line, 0);
+    pthread_mutex_unlock(&lmu);
+}
+static void ev_room(void *p) { (void)p; make_room(1, 1); }
+static void ev_short_refusal(void *a)
+{
+    step(a, 0, B / 4);
+    step_close(a, 0, c_end);
+}
+static void ev_job_progress(void *a) { step_close(a, 0, c_progress); }
+/* The head waits while the job that will make its room advances, and only
+ * then: a refusal, or silence, ends it. */
+static void case_line_follows_work(void)
+{
+    reset();
+    line_reset();
+    idle(&A);
+    act(&A, c_job);
+    struct efs_wait_scope me;
+    ENTER(me);
+    uint64_t t = now;
+    at_time(t + 9 * (B / 10), ev_event, &A);
+    at_time(t + 18 * (B / 10), ev_event, &A);
+    at_time(t + 27 * (B / 10), ev_room, NULL);
+    assert(take(NULL, 0) == EFS_OK && now == t + 27 * (B / 10));
+    t = now;                        /* then silence */
+    at_time(t + B / 2, ev_event, &A);
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + B / 2 + B);
+    t = now;                        /* refusals renew nothing */
+    for (int k = 1; k <= 4; k++)
+        at_time(t + k * (B / 5), ev_short_refusal, &A);
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + B);
+    t = now;                        /* a step of the job keeps it */
+    step(&A, 0, 2 * B);
+    at_time(t + 3 * (B / 2), ev_job_progress, &A);
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + 5 * (B / 2));
+    act(&A, c_job_done);            /* no longer in a worker */
+    t = now;
+    at_time(t + 9 * (B / 10), ev_event, &A);
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + B);
+    LEAVE(me);
+    line_done();
+    done(&A);
+}
+
+/* So does everyone behind it. */
+static void ev_serve_head(void *a)
+{
+    make_room(1, 1);
+    finish(a);
+}
+static void case_line_follower_follows_work(void)
+{
+    reset();
+    line_reset();
+    idle(&A);
+    idle(&Bx);
+    act(&A, c_job);
+    sleep_on(&Bx, c_take);
+    struct efs_wait_scope me;
+    ENTER(me);
+    uint64_t t = now;
+    at_time(t + 9 * (B / 10), ev_event, &A);
+    at_time(t + 18 * (B / 10), ev_event, &A);
+    at_time(t + 27 * (B / 10), ev_serve_head, &Bx);
+    at_time(t + 3 * B, ev_room, NULL);
+    assert(take(NULL, 0) == EFS_OK && now == t + 3 * B);
+    assert(Bx.arg == EFS_OK);
+    LEAVE(me);
+    act(&A, c_job_done);
+    line_done();
+    done(&Bx);
+    done(&A);
+}
+
+/* A caller that ends without its room, though the line answered OK, is not
+ * progress for those behind. */
+static void c_refuse(struct actor *a)
+{
+    pthread_mutex_lock(&lmu);
+    a->arg = (uint64_t)efs_line_wait(&line, &lmu, has_room, NULL, 0);
+    room = 0;                       /* and takes none: refused */
+    pthread_mutex_unlock(&lmu);
+}
+static void case_line_refused_renews_nobody(void)
+{
+    reset();
+    line_reset();
+    idle(&A);
+    sleep_on(&A, c_refuse);
+    struct efs_wait_scope me;
+    ENTER(me);
+    uint64_t t = now;
+    at_time(t + 3 * (B / 4), ev_serve_head, &A);
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + B);
+    assert(A.arg == EFS_OK);
+    LEAVE(me);
+    line_done();
+    done(&A);
+}
+
 static void case_line_ends(void)
 {
     reset();
@@ -406,7 +521,6 @@ static void *victim(void *arg)
     } else if (kind == 1) {
         cancel_here = 1;
         assert(take(NULL, UINT64_MAX) == EFS_OK); /* an end: it reads the clock */
-        cancel_here = 0;
     } else {
         cancel_here = 1;
         assert(efs_qlock_lock(&lock, 7, "victim") == EFS_OK);
@@ -1500,6 +1614,54 @@ static void case_filtered_wakes(void)
     done(&A);
 }
 
+/* Room made signals the head alone; a head that leaves signals the next alone. */
+static void case_line_wakes_head(void)
+{
+    reset();
+    line_reset();
+    idle(&A);
+    idle(&Bx);
+    idle(&C);
+    sleep_on(&A, c_take);
+    sleep_on(&Bx, c_take);
+    sleep_on(&C, c_take);
+    uint64_t s = sent(), slept = LOAD(A.slept);
+    make_room(0, 1);
+    assert(sent() == s + 1);
+    UNTIL(LOAD(A.slept) > slept);
+    s = sent();
+    slept = LOAD(Bx.slept);
+    efs_wait_cancel(REC(A));        /* one for the cancel, one for the next */
+    finish(&A);
+    UNTIL(LOAD(Bx.slept) > slept);
+    assert(sent() == s + 2);
+    efs_wait_cancel(REC(C));
+    finish(&C);
+    efs_wait_cancel(REC(Bx));
+    finish(&Bx);
+    pthread_mutex_lock(&lmu);
+    efs_line_wake(&line);           /* nobody in line */
+    pthread_mutex_unlock(&lmu);
+    line_done();
+    done(&C);
+    /* A job taken of a record whose relay sleeps: the relay is signalled. */
+    done(&Bx);
+    done(&A);
+    idle(&A);
+    idle(&C);
+    C.ptr = REC(A);
+    efs_watch_set(&C.watch, REC(A), &C.cv);
+    sleep_on(&C, c_wait);
+    pthread_mutex_lock(&lmu);
+    SIGNALS(efs_line_busy(&line, 0, REC(C)));
+    efs_line_idle(&line, 0);
+    pthread_mutex_unlock(&lmu);
+    stop_waiting(&C);
+    efs_watch_drop(&C.watch);
+    done(&C);
+    done(&A);
+}
+
 /* A source named while the waiter sleeps is looked at. */
 static void case_watch_wakes(void)
 {
@@ -1987,6 +2149,11 @@ static void die(const char *name)
     } else if (IS("hand_over_in_step")) {
         efs_step_begin(&s, 5);
         efs_progress_hand_over(&set, &me.own);
+    } else if (IS("worker_twice")) {
+        efs_line_busy(&line, 0, &me.own);
+        efs_line_busy(&line, 0, &me.own);
+    } else if (IS("worker_unknown")) {
+        efs_line_busy(&line, 1, &me.own);
     } else if (IS("leave_watched")) {
         efs_watch_set(&seen, &me.own, &gcv);
         LEAVE(me);
@@ -2015,7 +2182,9 @@ int main(int argc, char **argv)
         K(scopeless_holder), K(chain_close), K(joined_own_wakes),
         K(refusal), K(chain), K(chain_holder_first),
         K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes), K(line_ends), K(line_fifo), K(line_served_renews), K(line_quitter),
-        K(own_wakes), K(counted_at_close), K(filtered_wakes), K(watch_wakes), K(slot_wakes), K(missed_wake),
+        K(line_follows_work), K(line_follower_follows_work),
+        K(line_refused_renews_nobody),
+        K(own_wakes), K(counted_at_close), K(filtered_wakes), K(line_wakes_head), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
         K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
         K(cancel_sleeping), K(cancel_lock), K(reported_once),
@@ -2346,6 +2515,8 @@ DIE = {
     'watch_twice': 'a watch set twice',
     'drop_copy': 'a watch dropped that its record does not have',
     'leave_watched': 'a record left while it is watched',
+    'worker_twice': 'a worker given a second job',
+    'worker_unknown': 'a worker the line has no place for',
     'wait_unwatched': 'a wait on a source that does not wake its condition',
     'wait_other_cv': 'a wait on a source that does not wake its condition',
     'wait_other_set': 'a wait on a source that does not wake its condition',
@@ -2397,7 +2568,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 58\n' in r.stdout, r.stdout
+        assert 'RAN 62\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

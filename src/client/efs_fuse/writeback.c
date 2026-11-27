@@ -6,6 +6,8 @@
 #include "open.h"
 #include "../progress.h"
 
+#include <assert.h>
+
 /* Pool state: private to this file (contract in writeback.h). */
 #define EFS_WB_DEPTH        256
 
@@ -30,6 +32,7 @@ struct efs_wb_job {
     int *done;
     int *done_rc;
     pthread_cond_t *done_cv;
+    struct efs_progress *rec; /* the submitter's, NULL without a scope */
 };
 
 /* g_wb.mu covers every field, ready and shutdown included; not_empty and idle
@@ -53,6 +56,7 @@ struct efs_wb_state {
     uint64_t busy_off[EFS_WB_WORKERS_MAX];
     size_t busy_len[EFS_WB_WORKERS_MAX];
     int nworkers;
+    struct efs_watch work[EFS_WB_WORKERS_MAX]; /* of the jobs' records */
 };
 
 /* Per-ino write serialization. WB workers run jobs concurrently, but two jobs
@@ -76,7 +80,7 @@ static pthread_mutex_t *efs_wb_ino_lock(efs_ino_t ino)
 static struct efs_wb_state g_wb = {
     .mu = PTHREAD_MUTEX_INITIALIZER,
     .not_empty = PTHREAD_COND_INITIALIZER,
-    .room = EFS_LINE_INIT,
+    .room = EFS_LINE_INIT(g_wb.work, EFS_WB_WORKERS_MAX),
     .idle = PTHREAD_COND_INITIALIZER,
 };
 
@@ -265,8 +269,8 @@ static void *efs_wb_thread(void *arg)
         g_wb.queued_bytes -= job.size;
         g_wb.inflight_bytes += job.size;
         g_wb.inflight++;
-        if (g_wb.room.head)
-            efs_cv_broadcast(&g_wb.room.cv);
+        efs_line_busy(&g_wb.room, (unsigned)wid, job.rec);
+        efs_line_wake(&g_wb.room);
         /* Own the inode from the pop on. A job that was waiting below
          * for an overlapping in-flight job was in neither the queue nor
          * busy_ino[], so efs_wb_ino_pending_locked() said "nothing
@@ -303,6 +307,10 @@ static void *efs_wb_thread(void *arg)
             g_wb.busy_len[wid] = claim_len;
         }
         pthread_mutex_unlock(&g_wb.mu);
+        /* The job's I/O is the submitter's progress. */
+        assert(!efs_wait_current());
+        struct efs_wait_scope joined;
+        efs_wait_scope_join(&joined, job.rec, 0);
 
         /* Partial-chunk RMW is not atomic. Full-chunk overwrites of
          * distinct ranges are independent — the per-ino lock used to
@@ -327,8 +335,10 @@ static void *efs_wb_thread(void *arg)
             pthread_mutex_unlock(ilock);
         wb_job_release_buf(job.buf, job.free_base, job.buf_cap);
         efs_client_rpc_set_deadline_ms(previous);
+        efs_wait_scope_leave(&joined);
 
         pthread_mutex_lock(&g_wb.mu);
+        efs_line_idle(&g_wb.room, (unsigned)wid);
         if (job.done) {
             *job.done_rc = rc;
             *job.done = 1;
@@ -384,7 +394,7 @@ static int wb_worker_count(void)
 static void wb_join_locked(void)
 {
     g_wb.shutdown = 1;
-    efs_cv_broadcast(&g_wb.room.cv);
+    efs_line_wake(&g_wb.room); /* each that leaves wakes the next */
     pthread_cond_broadcast(&g_wb.not_empty);
     pthread_mutex_unlock(&g_wb.mu);
     for (int i = 0; i < g_wb.nworkers; i++)
@@ -485,8 +495,10 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
     g_wb.q[g_wb.tail].done = &done;
     g_wb.q[g_wb.tail].done_rc = &job_rc;
     g_wb.q[g_wb.tail].done_cv = &done_cv;
+    g_wb.q[g_wb.tail].rec = efs_wait_record();
     g_wb.tail = (g_wb.tail + 1) % EFS_WB_DEPTH;
     g_wb.count++;
+    efs_line_served(&g_wb.room);
     pthread_cond_signal(&g_wb.not_empty);
     while (!done)
         pthread_cond_wait(&done_cv, &g_wb.mu);

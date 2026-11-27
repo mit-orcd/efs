@@ -100,17 +100,33 @@ MUTANTS = {
     'a newcomer takes the room': ('if (!l->head && ready(arg))', 'if (ready(arg))'),
     'any waiter in line takes the room': (
         'while (l->head != &me || !ready(arg)) {', 'while (!ready(arg)) {'),
-    'a waiter served renews nobody': ('            b->served_ms = now;\n', '            (void)now;\n'),
-    'a waiter that quit renews those behind': (
-        '    if (rc == EFS_OK) {\n        uint64_t now = efs_wait_now_ms();',
-        '    if (1) {\n        uint64_t now = efs_wait_now_ms();'),
-    'the place moving is ignored': (
-        '        efs_wait_moved(&w, me.served_ms);\n', ''),
+    'a caller served renews nobody': ('        b->served_ms = now;\n', '        (void)now;\n'),
+    'the line credits those behind before the caller has taken': (
+        '    if (!prev) /* a new head',
+        '    if (rc == EFS_OK)\n        efs_line_served(l);\n    if (!prev) /* a new head'),
+    'a waiter ignores its credit': ('        efs_wait_moved(&w, me.served_ms);\n', ''),
+    'the line ignores the work': (
+        '        if (l->work[i].rec)\n', '        if (!l)\n'),
+    'only the head follows the work': (
+        '        line_work(l, &work);\n        efs_wait_moved(',
+        '        line_work(l, &work);\n        if (l->head != &me)\n'
+        '            efs_progress_set(&work, &l->cv);\n        efs_wait_moved('),
     'the line ignores its end': ('if (end_ms && efs_wait_now_ms() >= end_ms) {', 'if (0) {'),
     'a waiter that quit stays in line': ('    *at = me.next;\n', '    if (rc == EFS_OK)\n        *at = me.next;\n'),
     'a new head is not told': (
-        '    if (!prev && l->head) /* a new head, which may have room at once */\n'
-        '        efs_cv_broadcast(&l->cv);\n', ''),
+        '    if (!prev) /* a new head, which may have room at once */\n'
+        '        efs_line_wake(l);\n', '    (void)prev;\n'),
+    'room made signals the whole line': ('        if (s->tag == l->head)\n', '        if (s->tag)\n'),
+    'a worker may be given two jobs': (
+        'require(!l->work[worker].rec, "a worker given a second job");', ''),
+    'any worker has a place': (
+        '    require(worker < l->nwork, "a worker the line has no place for");\n    require(!l',
+        '    require(!l'),
+    'a job taken leaves the relays asleep': (
+        '    watch_link(&l->work[worker], rec, &l->cv);\n    relays_wake(rec);\n',
+        '    watch_link(&l->work[worker], rec, &l->cv);\n'),
+    'a job done stays followed': (
+        '    efs_watch_drop(&l->work[worker]);\n', ''),
     # wakes
     'an event wakes nobody': (
         '    pthread_mutex_lock(&state_mu);\n    rec_wake(rec, EVENT);\n', '    pthread_mutex_lock(&state_mu);\n'),
@@ -208,8 +224,8 @@ MUTANTS = {
     'a lock wait can be cancelled': (
         'int was = cancel_off(); /* the report', 'int was = PTHREAD_CANCEL_ENABLE; /* the report'),
     'the cancel state is not restored': (
-        '    int rc = wait_cond(w, c, mu, source, wake_ms);\n    pthread_setcancelstate(was, NULL);',
-        '    int rc = wait_cond(w, c, mu, source, wake_ms);\n    (void)was;'),
+        '    int rc = wait_cond(w, c, mu, source, wake_ms, NULL);\n    pthread_setcancelstate(was, NULL);',
+        '    int rc = wait_cond(w, c, mu, source, wake_ms, NULL);\n    (void)was;'),
     # contract aborts
     'a foreign condition is accepted': (
         'require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");', ''),

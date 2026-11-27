@@ -16,17 +16,18 @@ code=r'''
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
+#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 #define EFS_WB_DEPTH 2
 '''+job+r'''
 static struct {
- pthread_mutex_t mu;pthread_cond_t not_empty,idle;struct efs_line room;
+ pthread_mutex_t mu;pthread_cond_t not_empty,idle;struct efs_line room;struct efs_watch work[2];
  struct efs_wb_job q[2];int count,head,shutdown,inflight,nworkers,err;
  efs_ino_t busy_ino[2],err_ino;uint64_t busy_off[2],queued_bytes,inflight_bytes;
  size_t busy_len[2];
 } g_wb={.mu=PTHREAD_MUTEX_INITIALIZER,.not_empty=PTHREAD_COND_INITIALIZER,
-.room=EFS_LINE_INIT,.idle=PTHREAD_COND_INITIALIZER};
+.room=EFS_LINE_INIT(g_wb.work,2),.idle=PTHREAD_COND_INITIALIZER};
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static __thread uint64_t deadline;
 static unsigned freed,writes,begins,ends;
@@ -40,7 +41,11 @@ static pthread_mutex_t *efs_wb_ino_lock(efs_ino_t i) {(void)i;return &stripe;}
 static void lookup_memo_mutation_begin(void) {begins++;}
 static void lookup_memo_mutation_end(void) {ends++;}
 static void wb_job_release_buf(char *p,char *base,size_t n) {(void)base;(void)n;free(p);freed++;}
-int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p) {(void)i;(void)o;(void)n;assert(*p=='X'&&deadline&&!efs_client_rpc_past_deadline());writes++;return EFS_OK;}
+static struct efs_progress *submitter; /* the job's record */
+int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p) {(void)i;(void)o;(void)n;assert(*p=='X'&&deadline&&!efs_client_rpc_past_deadline());writes++;
+ /* The job's I/O is the submitter's, and the line follows it. */
+ assert(efs_wait_record()==submitter&&g_wb.work[0].rec==submitter);
+ efs_wait_event();return EFS_OK;}
 static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t off,size_t n,const char *p) {(void)op;(void)rc;(void)i;(void)off;(void)n;(void)p;}
 const char *efs_strerror(int rc) {(void)rc;return "error";}
 '''
@@ -51,7 +56,7 @@ static void run(int overlap,int locked,int expired) {
  g_wb.head=0;g_wb.count=1;g_wb.shutdown=1;g_wb.nworkers=2;g_wb.err=0;
  g_wb.busy_ino[1]=overlap?42:0;g_wb.busy_len[1]=overlap?131072:0;
  char *p=malloc(1);*p='X';
- g_wb.q[0]=(struct efs_wb_job){.ino=42,.size=1,.buf=p,.done=&done,.done_rc=&rc,.done_cv=&cv,.deadline=stats_now_ms()+(expired?0:20)};
+ g_wb.q[0]=(struct efs_wb_job){.ino=42,.size=1,.buf=p,.done=&done,.done_rc=&rc,.done_cv=&cv,.deadline=stats_now_ms()+(expired?0:20),.rec=submitter};
  g_wb.queued_bytes=1;
  if(locked)pthread_mutex_lock(&stripe);
  deadline=777;uint64_t start=stats_now_ms();efs_wb_thread(NULL);
@@ -61,7 +66,27 @@ static void run(int overlap,int locked,int expired) {
  assert(rc==((overlap||locked||expired)?EFS_ERR_BUSY:EFS_OK));
  pthread_cond_destroy(&cv);
 }
-int main(void) {run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&writes==1&&begins==1&&ends==1);return 0;}
+/* A producer standing in line while the worker pops. */
+static int queue_empty(const void *a) {(void)a;return !g_wb.count;}
+static void *in_line(void *a) {
+ pthread_mutex_lock(&g_wb.mu);
+ assert(!efs_line_wait(&g_wb.room,&g_wb.mu,queue_empty,NULL,0));
+ pthread_mutex_unlock(&g_wb.mu);return a;
+}
+static void *scoped_run(void *arg) {(void)arg;run(0,0,0);assert(!efs_wait_current());return NULL;}
+int main(void) {run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&writes==1&&begins==1&&ends==1);
+ /* A job of an operation in a scope, on a worker's own thread. Leaving the
+  * scope aborts if the worker kept the record. */
+ struct efs_wait_scope s;efs_wait_scope_enter(&s,0);submitter=efs_wait_record();
+ pthread_t t;assert(!pthread_create(&t,NULL,scoped_run,NULL)&&!pthread_join(t,NULL));
+ assert(writes==2&&submitter->event_ms&&!g_wb.work[0].rec);
+ efs_wait_scope_leave(&s);
+ pthread_t waiter;g_wb.count=1;
+ assert(!pthread_create(&waiter,NULL,in_line,NULL));
+ for(;;){pthread_mutex_lock(&g_wb.mu);int there=g_wb.room.head!=NULL;
+  pthread_mutex_unlock(&g_wb.mu);if(there)break;sched_yield();}
+ submitter=NULL;g_wb.work[0].rec=NULL;run(1,0,0); /* the pop wakes it */
+ assert(!pthread_join(waiter,NULL));return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-wb-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)

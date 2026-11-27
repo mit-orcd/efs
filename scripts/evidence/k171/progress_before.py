@@ -6,8 +6,9 @@ usage: progress_before.py <empty work directory>   (from the source root)
 
 The new calls are shims over the old ones. The wrong uses of item A were
 accepted then; the mutants that remove each abort show that the aborts matter.
-Each case runs alone under a 10 s limit. The earlier comparison with 28e1153b9
-is this script as of 7da8e4416, run on that checkout.
+Each case runs alone under a 10 s limit. The harness is the test as it was at
+ee22de498: later cases use calls the old file does not have. The earlier
+comparison with 28e1153b9 is this script as of 7da8e4416, run on that checkout.
 """
 import ast
 import re
@@ -15,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-OLD = '05e554726'
+OLD, HARNESS = '05e554726', 'ee22de498'
 CASES = '''refused_retries held_beside_a_refusal chain_close overlapping_jobs
 step_inner_longer merge'''.split()
 # Included by the harness only, after the old header.
@@ -34,14 +35,16 @@ for name in ('progress.c', 'progress.h'):
         ['git', 'show', f'{OLD}:src/client/{name}'], check=True, capture_output=True).stdout)
 (work / 'shims.h').write_text(SHIMS)
 harness = {}
-for node in ast.parse((root / 'tests/test_k171_progress.py').read_text()).body:
+test = subprocess.run(['git', 'show', f'{HARNESS}:tests/test_k171_progress.py'],
+                      check=True, capture_output=True, text=True).stdout
+for node in ast.parse(test).body:
     if isinstance(node, ast.Assign) and node.targets[0].id in ('COMMON', 'STEPPED'):
         exec(compile(ast.Module([node], []), 'harness', 'exec'), harness)
 code = harness['STEPPED']
 assert code.count('#include "progress.h"\n') == 1
 code = code.replace('#include "progress.h"\n', '#include "progress.h"\n#include "shims.h"\n')
 # Fields the old record does not have, read only by cases not run here.
-for new in ('closed.seq', 'step_since'):
+for new in ('closed_seq', 'step_since'):
     code = code.replace(f'->{new}', '->event_ms').replace(f'.{new}', '.event_ms')
 # The pool line is newer than both: its cases are cut out.
 code, cut = re.subn(r'/\* A bounded pool:.*?(?=static void case_free_lock)', '', code, flags=re.S)

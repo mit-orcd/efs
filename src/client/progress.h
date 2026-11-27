@@ -269,16 +269,28 @@ uint64_t efs_wait_look(struct efs_wait *w, const struct efs_progress *source);
 #endif
 
 /* The line for a bounded pool: first come, first served, and nobody overtakes.
- * mu is the pool's mutex, held around every call; whatever may have made room
- * broadcasts cv under it. A queued caller waits for nothing but its own place:
- * in a scope it gives up B after the later of its start and the last time a
- * waiter ahead of it was served. One that gives up renews nobody. */
+ * mu is the pool's mutex, held around every call here.
+ *
+ * Whatever may have made room calls efs_line_wake: only the head can use it, so
+ * it alone is signalled; a head that leaves signals the next. A caller that
+ * takes its room calls efs_line_served before it releases mu; one that ends
+ * without taking it, whatever efs_line_wait answered, does not.
+ *
+ * In a scope a queued caller gives up B after the latest of its start, the last
+ * time a caller ahead of it was served, and the progress of the work that will
+ * make the room: it follows the records of the jobs in the pool's workers
+ * (efs_line_busy), by the rules of every source, so an event of such a job
+ * renews it, a step of one keeps it, and a refusal does neither. */
 struct efs_line_waiter;
 struct efs_line {
     struct efs_line_waiter *head, *tail;
     struct efs_cv cv;
+    struct efs_watch *work; /* one per worker: the record of its job */
+    unsigned nwork;
 };
-#define EFS_LINE_INIT { NULL, NULL, EFS_CV_INIT }
+/* work: nwork zeroed watches that live as long as the line. */
+#define EFS_LINE_INIT(work_, nwork_) \
+    { NULL, NULL, EFS_CV_INIT, (work_), (nwork_) }
 /* EFS_OK: ready(arg) holds and nobody is ahead; the caller takes its room
  * before it releases mu. EFS_ERR_BUSY: gave up, at B or the thread deadline, or
  * at end_ms (0 none; the clock of efs_wait_now_ms). EFS_ERR_IO: the sleep
@@ -286,6 +298,14 @@ struct efs_line {
 int efs_line_wait(struct efs_line *l, pthread_mutex_t *mu,
                   int (*ready)(const void *arg), const void *arg,
                   uint64_t end_ms);
+void efs_line_served(struct efs_line *l);
+void efs_line_wake(struct efs_line *l);
+/* worker has taken a job of record rec (NULL: of no scope), in the mutex hold
+ * that took it from the queue and wakes the line. efs_line_idle comes before
+ * the job's completion can be seen: rec may go right after. */
+void efs_line_busy(struct efs_line *l, unsigned worker,
+                   struct efs_progress *rec);
+void efs_line_idle(struct efs_line *l, unsigned worker);
 
 /* The append lock: FIFO, and its waiters follow the holder's progress. A
  * release renews the waits queued at that moment and hands them the releaser's

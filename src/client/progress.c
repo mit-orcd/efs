@@ -26,6 +26,7 @@ struct efs_sleeper {
     struct efs_sleeper *next;     /* on the condition */
     struct efs_sleeper *rec_next; /* on its own record, rec */
     struct efs_progress *rec;     /* NULL: no scope */
+    const void *tag;              /* a line waiter's, for efs_line_wake */
     pthread_cond_t cv;
     int woken;
     int own;   /* answers rec's cancel */
@@ -590,12 +591,14 @@ static int cancel_off(void)
 }
 
 static int wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
-                     const struct efs_progress *source, uint64_t wake_ms)
+                     const struct efs_progress *source, uint64_t wake_ms,
+                     const void *tag)
 {
     require(c->made == CV_MADE, "a wait on a condition efs_cv_init did not make");
     struct efs_progress *own = own_record();
     struct efs_sleeper me = { .all = 1, .own = own != NULL,
-                              .rec = t_scope ? t_scope->rec : NULL };
+                              .rec = t_scope ? t_scope->rec : NULL,
+                              .tag = tag };
     if (clock_cond_init(&me.cv) != EFS_OK)
         return EFS_ERR_IO;
     /* Listed before the source is read: whatever moves later wakes this sleep.
@@ -665,7 +668,7 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
                   const struct efs_progress *source, uint64_t wake_ms)
 {
     int was = cancel_off();
-    int rc = wait_cond(w, c, mu, source, wake_ms);
+    int rc = wait_cond(w, c, mu, source, wake_ms, NULL);
     pthread_setcancelstate(was, NULL);
     return rc;
 }
@@ -699,6 +702,57 @@ struct efs_line_waiter {
     uint64_t served_ms; /* the last time a waiter ahead was served */
 };
 
+void efs_line_wake(struct efs_line *l)
+{
+    require(l->cv.made == CV_MADE, "a wake of a line that was not set up");
+    if (!l->head)
+        return;
+    pthread_mutex_lock(&state_mu);
+    l->cv.gen++;
+    for (struct efs_sleeper *s = l->cv.sleepers; s; s = s->next)
+        if (s->tag == l->head)
+            sleeper_wake(s);
+    pthread_mutex_unlock(&state_mu);
+}
+
+void efs_line_served(struct efs_line *l)
+{
+    uint64_t now = efs_wait_now_ms();
+    for (struct efs_line_waiter *b = l->head; b; b = b->next)
+        b->served_ms = now;
+}
+
+void efs_line_busy(struct efs_line *l, unsigned worker,
+                   struct efs_progress *rec)
+{
+    require(l->cv.made == CV_MADE, "a worker of a line that was not set up");
+    require(worker < l->nwork, "a worker the line has no place for");
+    require(!l->work[worker].rec, "a worker given a second job");
+    if (!rec)
+        return;
+    pthread_mutex_lock(&state_mu);
+    /* No wake of the line: the caller wakes its head, and the rest look at their
+     * own time. */
+    watch_link(&l->work[worker], rec, &l->cv);
+    relays_wake(rec);
+    pthread_mutex_unlock(&state_mu);
+}
+
+void efs_line_idle(struct efs_line *l, unsigned worker)
+{
+    require(worker < l->nwork, "a worker the line has no place for");
+    efs_watch_drop(&l->work[worker]);
+}
+
+/* mu held. What the jobs in the workers have reached. */
+static void line_work(const struct efs_line *l, struct efs_progress *out)
+{
+    efs_progress_set(out, &l->cv);
+    for (unsigned i = 0; i < l->nwork; i++)
+        if (l->work[i].rec)
+            efs_progress_merge(out, l->work[i].rec, &l->cv);
+}
+
 static int line_wait(struct efs_line *l, pthread_mutex_t *mu,
                      int (*ready)(const void *arg), const void *arg,
                      uint64_t end_ms)
@@ -713,18 +767,21 @@ static int line_wait(struct efs_line *l, pthread_mutex_t *mu,
     l->tail = &me;
     struct efs_wait w;
     efs_wait_begin(&w);
+    struct efs_progress work;
     int rc = EFS_OK;
     while (l->head != &me || !ready(arg)) {
         if (end_ms && efs_wait_now_ms() >= end_ms) {
             rc = EFS_ERR_BUSY;
             break;
         }
+        line_work(l, &work);
         efs_wait_moved(&w, me.served_ms);
-        rc = efs_wait_cond(&w, &l->cv, mu, NULL, end_ms);
+        rc = wait_cond(&w, &l->cv, mu, &work, end_ms, &me);
         if (rc != EFS_OK)
             break;
     }
-    efs_wait_end(&w, NULL);
+    line_work(l, &work);
+    efs_wait_end(&w, &work);
     struct efs_line_waiter **at = &l->head, *prev = NULL;
     while (*at != &me) {
         prev = *at;
@@ -733,13 +790,8 @@ static int line_wait(struct efs_line *l, pthread_mutex_t *mu,
     *at = me.next;
     if (l->tail == &me)
         l->tail = prev;
-    if (rc == EFS_OK) {
-        uint64_t now = efs_wait_now_ms();
-        for (struct efs_line_waiter *b = l->head; b; b = b->next)
-            b->served_ms = now;
-    }
-    if (!prev && l->head) /* a new head, which may have room at once */
-        efs_cv_broadcast(&l->cv);
+    if (!prev) /* a new head, which may have room at once */
+        efs_line_wake(l);
     return rc;
 }
 
