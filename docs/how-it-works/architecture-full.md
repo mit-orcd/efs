@@ -1812,7 +1812,7 @@ Private mount-inspection/live control: `scripts/evidence/cgroup-budget/mountguar
 ENOMEM diagnostic-only tools: [enomem-admission/README.md](../../scripts/evidence/enomem-admission/README.md) [enomem-admission/capture.h](../../scripts/evidence/enomem-admission/capture.h) [enomem-admission/discriminator.py](../../scripts/evidence/enomem-admission/discriminator.py) [enomem-admission/terminal.h](../../scripts/evidence/enomem-admission/terminal.h) [enomem-admission/test_capture.py](../../scripts/evidence/enomem-admission/test_capture.py) [enomem-admission/test_discriminator.py](../../scripts/evidence/enomem-admission/test_discriminator.py) [enomem-branches/run.py](../../scripts/evidence/enomem-branches/run.py) remain local controls; launcher and mounted qualification OPEN.
 
 - [P1 tooling integration](../status/2026-11/p1-tooling-integration-20261125.md): local accounting, bounded closure and scratch ownership controls PASS; live qualification and Stage 3 remain OPEN.
-- [K106 halt waits](../status/2026-11/k106-halt-waits-20261127.md): K106 stays OPEN. Both signatures reproduced on intel2 and traced; fixes for the REPORT and dial waits pass their unit and in-flight checks; the post-fix live series are NOTRUN (host down) and the fragment-reply wait and D64 progress waits are open.
+- [K106 halt waits](../status/2026-11/k106-halt-waits-20261127.md): K106 stays OPEN. With fixes for the REPORT and dial waits the live series passed 30 of 30 on xorinox (unfixed 29 of 30, longest operation 6.2 s against 18.1 s); a member halting 3.5 s into a synchronous REPORT still fails the `fsync`, and the fragment-reply wait and D64 progress waits are open.
 
 
 ## Appendix 2 — Work queue — ordered items and source findings
