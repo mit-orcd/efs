@@ -1,7 +1,7 @@
 """Qualification-only strace setup; never used by the ordinary launcher.
 The trusted prelaunch controller owns root configuration and frozen manifests.
 """
-import json,os,select,time
+import json,os,select,time,hashlib
 from pathlib import Path
 from external_inputs import TRACE,verify
 from linux_backend import process_identity
@@ -10,11 +10,12 @@ from readiness import check
 def config(path,root,helper):
     path=Path(path);st=path.stat(follow_symlinks=False)
     check(st.st_uid==0 and not st.st_mode&0o022,'root trace config required')
-    row=json.loads(path.read_text());check(row['root']==str(root) and row['helper']==str(helper),'trace config binding')
+    raw=path.read_bytes();row=json.loads(raw);check(row['root']==str(root) and row['helper']==str(helper),'trace config binding')
     check(row['phase'] in ('discovery','verify'),'trace phase')
     check(row['backend'] in ('ptrace','kernel'),'qualification input observer')
     if row['backend']=='ptrace':check(row['initial_fds_proved'] is True,'prelaunch descriptor proof')
     verify(row['external_manifest'])
+    row['config_sha256']=hashlib.sha256(raw).hexdigest()
     return row
 
 def service_argv(args,control,uid):

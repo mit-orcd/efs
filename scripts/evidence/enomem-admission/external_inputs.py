@@ -162,13 +162,18 @@ def inode_catalog(root='/',exclude=()):
     check(sys.platform=='linux','Linux inode catalog required')
     import fcntl,array
     root=Path(root);device=root.stat().st_dev;rows={};deadline=time.monotonic()+120;count=0
-    for directory,dirs,files in os.walk(root,followlinks=False):
+    skipped=[]
+    def refuse_walk(error):raise error
+    for directory,dirs,files in os.walk(root,followlinks=False,onerror=refuse_walk):
         check(time.monotonic()<deadline,'inode census deadline')
         kept=[]
         for name in dirs:
             p=Path(directory)/name
             if any(str(p)==x or str(p).startswith(x+'/') for x in exclude):continue
-            if not p.is_symlink() and p.stat().st_dev==device:kept.append(name)
+            st=p.lstat()
+            if stat.S_ISLNK(st.st_mode):skipped.append(dict(path=str(p),reason='symlink'));continue
+            if st.st_dev==device:kept.append(name)
+            else:skipped.append(dict(path=str(p),reason='other filesystem',device=[os.major(st.st_dev),os.minor(st.st_dev)]))
         dirs[:]=kept
         for name in files:
             p=Path(directory)/name;st=p.lstat()
@@ -181,4 +186,4 @@ def inode_catalog(root='/',exclude=()):
                 key=f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}:{st.st_ino}:{version[0]&0xffffffff}'
                 rows.setdefault(key,[]).append(str(p))
             finally:os.close(fd)
-    return rows
+    return dict(files=rows,complete=True,root=str(root),device=[os.major(device),os.minor(device)],excluded=list(exclude),skipped=skipped,regular_files=count)

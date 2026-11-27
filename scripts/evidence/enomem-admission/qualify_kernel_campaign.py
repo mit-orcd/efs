@@ -18,6 +18,12 @@ def main(root,helper,trace,phase):
     check(phase in ('discovery','verify'),'phase')
     for p in (helper,trace):check(not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o022,'root-owned control directory')
     check(not (trace/'prelaunch.json').exists(),'fresh trace directory')
+    own_group=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
+    check(own_group=='/system.slice/efs-input-controller-'+nonce+'.service','bounded controller unit required')
+    own_cgroup=Path('/sys/fs/cgroup')/own_group.lstrip('/')
+    check((own_cgroup/'memory.max').read_text().strip()==str(1024**3),'controller memory limit')
+    quota,period=map(int,(own_cgroup/'cpu.max').read_text().split());check(quota==period,'controller CPU limit')
+    check((own_cgroup/'memory.swap.max').read_text().strip()=='0','controller swap limit')
     receipt=json.loads((trace/'source-receipt.json').read_text())
     for name,digest in receipt['files'].items():
         p=helper/name;check(Path(name).name==name and p.is_file() and not p.is_symlink(),'staged file')
@@ -39,10 +45,12 @@ def main(root,helper,trace,phase):
     inputs.update(freeze([trace/'config.json',trace/'probe.bt',trace/'candidate-paths.json']))
     pre=dict(policy=policy,manifest=inputs,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
              source=receipt,observer=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1350,trace_bytes_max=256*1024**2),
-             total_memory_envelopes=3*1024**3+512*1024**2+1024**3)
+             controller=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1500),
+             trace_disk_enforcement='checkpoint/postrun refusal, not a continuous write cap',
+             total_memory_envelopes=3*1024**3+512*1024**2+2*1024**3)
     (trace/'prelaunch.json').write_text(json.dumps(pre))
     obs='efs-input-observer-'+nonce;out=trace/'events.log';err=trace/'observer.log'
-    subprocess.run(['systemd-run','--unit='+obs,'-p','MemoryMax=1G','-p','CPUQuota=100%','-p','RuntimeMaxSec=1350','-p','StandardOutput=append:'+str(out),'-p','StandardError=append:'+str(err),'bpftrace','-q','-B','line',str(trace/'probe.bt')],check=True)
+    subprocess.run(['systemd-run','--unit='+obs,'-p','MemoryMax=1G','-p','MemorySwapMax=0','-p','CPUQuota=100%','-p','RuntimeMaxSec=1350','-p','StandardOutput=append:'+str(out),'-p','StandardError=append:'+str(err),'bpftrace','-q','-B','line',str(trace/'probe.bt')],check=True)
     campaign_rc=None
     try:
         end=time.monotonic()+30
@@ -65,15 +73,16 @@ def main(root,helper,trace,phase):
         check(sum(p.stat().st_blocks*512 for p in trace.rglob('*') if p.is_file())<=256*1024**2,'trace disk bound')
         events=parse(out.read_text(),err.read_text())
         bindings=json.loads((Path('/run')/('efs-enomem-'+nonce)/'kernel-bindings.json').read_text())
-        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root)],accepted=phase=='verify',preexisting_external=catalog,runtime_policy=policy))
+        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy))
         # Add names for OPEN/MMAP-only objects by exact prelaunch inode identity.
         candidate=set(result['candidates'])
         for key in result['unresolved']:
-            candidate.update(catalog.get(':'.join(map(str,key)),[]))
+            candidate.update(catalog['files'].get(':'.join(map(str,key)),[]))
         (trace/'next-candidate-paths.json').write_text(json.dumps(sorted(candidate)))
         result['event_count']=len(events)
         if campaign_rc:result['verdict']='FAIL'
     except Exception as error:result['error']=type(error).__name__+': '+str(error)
+    (trace/'controller-metrics.json').write_text(json.dumps({name:(own_cgroup/name).read_text() for name in ('memory.peak','cpu.stat','memory.max','cpu.max','memory.swap.max')}))
     (trace/'assessment.json').write_text(json.dumps(result,indent=2))
     print(json.dumps({k:v for k,v in result.items() if k not in ('trusted_runtime','candidates','unresolved')},indent=2),flush=True)
     return 0 if result['verdict'] in ('PASS','DISCOVERY_ONLY') else 1

@@ -54,7 +54,8 @@ def build_identity(plan,inputs):
     """
     return digest({'schema':1,'source_digest':inputs['source_digest'],
                    'external_files':inputs['external_files'],'build_argv':plan['build'],
-                   'environment':plan['environment'],'tools':plan['tools']})
+                   'environment':plan['environment'],'tools':plan['tools'],
+                   'qualification_trace':inputs.get('qualification_trace')})
 
 
 def unit_argv(plan,nonce,manifest_path):

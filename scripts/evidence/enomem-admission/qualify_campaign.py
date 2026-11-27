@@ -64,6 +64,7 @@ def main(root,uid,mode="normal",trace_config=None):
             'external_files':{p:file_hash(p) for p in sorted(external)},'host_identity':host,
             'inventory_socket':str(endpoint),'host_processes':[],'host_infrastructure_cgroups':infrastructure}
     if trace:
+        inputs['qualification_trace']={key:trace.get(key) for key in ('backend','phase','runtime_policy','config_sha256')}
         inputs['external_files'].update({r['resolved']:r['sha256'] for r in trace['external_manifest'].values()})
     inputs['build_digest']=build_identity(plan,inputs)
     manifest=root/'input/manifest.json'

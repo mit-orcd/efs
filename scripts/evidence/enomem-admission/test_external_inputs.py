@@ -68,4 +68,20 @@ class ExternalInputTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'script';p.write_text('#!/usr/bin/python3\npass\n');self.assertEqual(interpreter(p),'/usr/bin/python3')
 
+class CensusTests(unittest.TestCase):
+ def test_directory_enumeration_error_refuses(self):
+  from unittest.mock import patch
+  from external_inputs import inode_catalog
+  def failed_walk(root,followlinks,onerror):
+   onerror(PermissionError('directory unreadable'))
+   return iter(())
+  with tempfile.TemporaryDirectory() as root, patch('external_inputs.sys.platform','linux'), patch('external_inputs.os.walk',failed_walk):
+   with self.assertRaises(PermissionError):inode_catalog(root)
+ def test_empty_census_reports_exact_scope(self):
+  from unittest.mock import patch
+  from external_inputs import inode_catalog
+  with tempfile.TemporaryDirectory() as root, patch('external_inputs.sys.platform','linux'), patch('external_inputs.os.walk',return_value=iter(())):
+   row=inode_catalog(root)
+   self.assertTrue(row['complete']);self.assertEqual(row['root'],root)
+   self.assertEqual(row['files'],{});self.assertEqual(row['excluded'],[])
 if __name__=='__main__':unittest.main()
