@@ -1,8 +1,9 @@
 # A mount that renamed a file kept its old size and mtime (Nov 27 2026)
 
-Verdict: **defect reproduced on devel `19bdc27db` (FAIL); fixed by `acc5047f0` on branch `claude/r3-stale-attrs`, the
-same table fresh after it (PASS). Not merged, not reviewed, no gate run.** Found while measuring
-[K167](../k/K167.md). No K row yet; recommended **blocks alpha: yes** until the fix is merged and gated.
+Verdict: **data-affecting defect, reproduced on devel `19bdc27db` (FAIL): after another mount truncated a file, a
+1-byte write on the mount that had renamed it put the old length back on disk, zeros past the new end. Fixed by
+`acc5047f0` on branch `claude/r3-stale-attrs` (PASS: the byte check and the same table after it). Not merged, not
+reviewed, no gate run.** Found while measuring [K167](../k/K167.md). No K row yet; proposed **blocks alpha: yes**.
 
 ## Cause
 
@@ -11,11 +12,63 @@ same table fresh after it (PASS). Not merged, not reviewed, no gate run.** Found
 - `efs_client_ino_has_unpublished_data` ([write.c](../../../src/client/write.c)) counts that mark. So
   `overlay_local_size` answered `getattr` and `lookup` with the renaming mount's own size and mtime over the server's,
   and `adopt_rpc_inode` refused a shrink or an older mtime into the local row.
-- A later non-append write on that mount published the old length (observed; the write path was not traced in code).
+- A later non-append write on that mount published the old length ([bytes on disk](#wrong-bytes-on-disk); the write
+  path was not traced in code).
 - This explains truncate down, shorter rewrite and times set back. Growth and a newer mtime are adopted even with the
   mark, and `chmod` is fresh because mode is never overlaid.
 - Traced live before the fix: `overlay ino=6281 rpc=5000/… local=8192/… rec=1 marked=1 chunks=0 pub=0 dcache_pin=0`.
   After it, no line of the traced renaming mount has `rec=1 marked=1 chunks=0`.
+
+## Wrong bytes on disk
+
+[`byte_check.py`](../../../scripts/evidence/r3/byte_check.py) on nuc: product `efsd` and `efs-fuse` (not the fault
+build), 3 members, no `EFS_CLIENT_*`, `EFS_FAULT_*` or `EFS_TEST_*` setting, `EFS_TRANSPORT=tcp`. Sequence: a file of
+8192 bytes; rename on mount A; truncate to 5000 on mount B (B reads 5000); on A open, write 1 byte at offset 0, close;
+unmount A and B; a new mount C on the third member reads size and content. No call returned an error.
+
+| Case | Before: C reads | After: C reads |
+|---|---|---|
+| A only renamed a file B wrote; nothing on A between B's truncate and the open | **8192 bytes, zeros from 5000** | 5000, exact |
+| A wrote the file, closed it, renamed it (A stats it before the write: 8192 before, 5000 after) | **8192, zeros from 5000** | 5000, exact |
+| control: never renamed | 5000, exact | 5000, exact |
+| A writes, renames with the descriptor open and nothing flushed, writes 100 more, closes (to a new name; over a file) | 8292, exact | 8292, exact |
+| not a default: a third mount with `EFS_CLIENT_META_MB=16` writes and renames 800 files, one per directory | 800 exact; evictor dropped 4551 rows, 701 tabs | 800 exact; 4448 rows, 704 tabs |
+| Verdict | FAIL, 2 of 6 cases | PASS, 6 of 6 |
+
+An earlier revision of the script (A also stat'ed in the first case) gave the same two failures and the same pass
+(runs `byte-before2`, `byte-after`). Its first run (`byte-before`) put 1500 files in one directory; the evictor
+dropped nothing, which fails that case by design, hence one directory per file.
+
+## Why the mark existed
+
+- `af6f380cf` (Aug 25) added it, after the unlock. The client then applied a mutation to its own snapshot beside the
+  server's (before Raft and KV) and treated a dirty row's size and mtime as its own. The commit message gives no reason
+  for the rename mark.
+- `718be2fb0` (Sep 26) moved it before the unlock and added stage pins, with the reason: a mark after the unlock let
+  the evictor forget the row, "and the report then skipped a name that was no longer staged". The REPORT inode record,
+  then and now, carries inode, size, mtime, flags and atime, **no name**; a skipped record could only lose that file's
+  size and times, and a file with unpublished size or times holds its own marks and pins
+  ([stage_evict.c](../../../src/client/stage_evict.c) rules 1 and 2; by reading).
+- `1f4ab2a7e` (Nov 10) dropped it for directories, kept it for regular files and added the only assertion that required
+  it (`marks==6`, `tests/test_committed_directory_stage.py`).
+- Now the server commits a rename before it answers, so no rename case needs a mark without data. Live after the change:
+  unflushed data across a rename arrived whole, and renamed rows evicted under a 16 MB cap read back exact (table
+  above). The first of these is also the `open_written_renamed` state of the matrix below.
+- Guard: `tests/test_committed_directory_stage.py` (a marked file keeps its mark across a rename; see Fix). The live
+  guard for unflushed data across a rename is `byte_check.py`, which no make target runs.
+
+## Other callers of `efs_client_mark_ino_dirty`
+
+| Caller | Marks a file that has no data? |
+|---|---|
+| `efs_client_rename_at` | yes: removed by `acc5047f0` |
+| `create_stage_inode` with publish | yes for a regular file, reached only through `efs_client_create*` (`efs_bench`, `tests/test_k88_chunk_hints.c`). FUSE reaches publish only through `mkdir` (a directory is not marked); FUSE create and symlink pass publish 0 |
+| five in `write.c`: `dirty_snap_remark_locked`, `dcache_put_now_budgeted`, `dcache_note_size`, `report_units_remark`, `write_chunks_no_replicate` | no, by name and reading: a failed flush re-marked, after a PUT, a write's size, held chunk records, written chunks; the paths were not each run |
+| hard link, `chmod`, `chown`, set times, truncate, `O_TRUNC` | do not call it: link and setattr apply the reply; truncate publishes dirty data first, then sends setattr |
+
+Live on nuc, before and after: A hard-links, chowns or rewrites with `O_TRUNC` a file, or holds one it opened with
+`O_TRUNC` or `ftruncate`d; B then truncates, rewrites shorter or sets the time back. 15 of 15 cases were fresh on A at
+its first stat with both builds ([`stale_attrs.py`](../../../scripts/evidence/r3/stale_attrs.py)).
 
 ## Fix
 
@@ -38,6 +91,10 @@ evictor.
 |---|---|---|
 | nuc: Rocky 10.2, kernel 6.12.0-211.67.1.el10_2, libfuse 3.16.2, GCC 14.3.1, 8 cores | `36ea486db` (`src` as devel): `efsd` `f6b7cb4ff625178b…`, `efs-fuse` `d65674a9f638908c…` | `acc5047f0`: `efsd` `b72e7f2c5fcaa9a8…`, `efs-fuse` `7386b2160d37b200…` |
 | node9900: kernel 5.14.0-687.39.1.el9_8, GCC 11.5.0, 192 CPUs, libfuse from `/data1/efs/deps/libfuse` | tar of `6ede10a1e` plus diff `d22ac6c7f15f0cf8…` to devel: `efsd` `ea3cc3594b406008…`, `efs-fuse` `b671144a32db7003…` | same tar plus diff `f24b5d01afef56a3…` to `acc5047f0`: `efsd` `183c79afcfbff269…`, `efs-fuse` `8e2e210748a9330d…` |
+
+The byte check and the 15 caller cases used a later nuc build of the same two sources (`36ea486db`; `cec3e6986`,
+`src` as `acc5047f0`): `efsd` `be7f9e3ce0b0bf4a…` and `8b8dfe1a5fcba1d5…`, `efs-fuse` `9f176bc9648707a1…` and
+`797b27772da70042…`; `byte_check.py` `a47940ed0a3aff0c…`.
 
 `ops.c` is `ee9e94bf25da5fdc…` before and `0f1a4db9dfbc61c8…` after on both. Cluster: 3 members on loopback,
 `tests/k33_daemons.py` defaults, stores under the run directory, two FUSE mounts (A on member 1, B on member 2); on nuc
@@ -104,19 +161,20 @@ line on unchanged devel `19bdc27db`; they were not run on Linux.
 
 ## Proposed K row
 
-- Title: A mount that renamed a file keeps its old size and mtime after another mount changes it, and its next overwrite restores the old size
-- Cause: efs_client_rename_at marked a renamed file dirty with no data; the getattr overlay counts the mark as unpublished data and answers the local size and mtime over the server's.
+- Title: A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back on disk
+- Cause: efs_client_rename_at marked a renamed file dirty with no data; the overlay took the mark for unpublished data, kept the local size and mtime over the server's, and a later write published that length.
 - Owners: src/client/ops.c (efs_client_rename_at, overlay_local_size, adopt_rpc_inode); src/client/write.c (efs_client_ino_has_unpublished_data)
-- Reproducer: 3 members, 2 mounts: A renames a file, B truncates it to 5000, A stats 8192; A writes 1 byte and closes, B reads 8192, zeros from 5000. devel 19bdc27db on nuc, Nov 27.
+- Reproducer: scripts/evidence/r3/byte_check.py: rename on A, truncate to 5000 on B, 1-byte write on A; a fresh mount reads 8192, zeros from 5000. Default settings, 3 members, devel 19bdc27db source, nuc, Nov 27.
 - Invariant: A mount with no unpublished data for a file shows the server's size and mtime, and its later write never undoes another mount's completed truncate or rewrite.
-- Owed: Review and gate of acc5047f0; no two-mount test in a gate; the write.c callers of efs_client_mark_ino_dirty and the 4096-operation drain are untested.
+- Owed: Review and gate of acc5047f0; no two-mount test in a make target; byte check not run on kernel 5.14.
+- Blocks alpha: yes. With default settings another mount's completed truncate or rewrite is undone on disk and no error is returned.
 
 ## Not covered
 
 No gate run. No two-mount test was added to a make target: the failing-before test is the extracted-function one. The
-other callers of `efs_client_mark_ino_dirty` (`create_stage_inode` with publish, which FUSE reaches only for `mkdir`,
-and five in `write.c` named like data or re-mark paths) were not tested. Hard links, symlinks and a rename racing a
-write on the same mount were not run. The cost of a close after a rename was not measured.
+`write.c` callers of the mark were read, not each run. The byte check was not run on kernel 5.14. Symlinks, a rename
+racing a write on the same mount and the 4096-operation report drain were not run. The cost of a close after a rename
+was not measured.
 
 ## Reproduce
 
@@ -162,6 +220,20 @@ A=$HOME/efs-artifacts/r3-20261127; bash ~/efs-r3/run.sh before-trace ~/efs-r3/tr
 A=$HOME/efs-artifacts/r3-20261127; bash ~/efs-r3/run.sh long-src ~/efs-r3/src ~/efs-r3/stale_attrs.py POLL=60 NOACT=1 END_UMOUNT=1 KEEP=$A/long-src-logs CASES=renamed_only:trunc_down,renamed_only:utime_back,renamed_over:trunc_down
 ```
 
+The byte check (about 80 s per tree), then the 15 caller cases:
+
+```bash
+bash ~/efs-r3/run.sh bytes-before ~/efs-r3/src ~/efs-r3/byte_check.py KEEP=$HOME/efs-artifacts/r3-20261127/bytes-before-logs
+```
+
+```bash
+bash ~/efs-r3/run.sh bytes-after ~/efs-r3/after ~/efs-r3/byte_check.py KEEP=$HOME/efs-artifacts/r3-20261127/bytes-after-logs
+```
+
+```bash
+for t in src after; do c=; for s in selflink selfchown selfotrunc otrunc_held ftrunc_held; do for o in trunc_down rewrite_short utime_back; do c=$c,$s:$o; done; done; bash ~/efs-r3/run.sh others-$t ~/efs-r3/$t ~/efs-r3/stale_attrs.py KEEP=$HOME/efs-artifacts/r3-20261127/others-$t-logs CASES=${c#,}; done
+```
+
 [matrix.py](../../../scripts/evidence/r3/matrix.py), [actions.py](../../../scripts/evidence/r3/actions.py) and
 [trace_of.py](../../../scripts/evidence/r3/trace_of.py) print the tables from the `.out` files;
 [ports.py](../../../scripts/evidence/r3/ports.py), [run.sh](../../../scripts/evidence/r3/run.sh) and
@@ -174,4 +246,5 @@ directory on node9900.
 Raw output (outside Git): nuc `~/efs-artifacts/r3-20261127/` and the Mac copy `~/efs-artifacts/r3-20261127/nuc/`,
 `SHA256SUMS` sha256 `d0c0ceb3550dc3fc…` (192 files); node9900 `~/efs-artifacts/r3-20261127/` and the Mac copy
 `~/efs-artifacts/r3-20261127/node9900/`, `SHA256SUMS` sha256 `eb31221139eb6541…` (31 files). Runs named `t-*` used
-earlier revisions of `stale_attrs.py` that are not kept.
+earlier revisions of `stale_attrs.py` that are not kept. The byte check and caller runs (`byte-*`, `bytes-*`,
+`others-before`, `others-after`) are in `SHA256SUMS-bytes` there, sha256 `94636e35145e9698…` (45 files), on both.

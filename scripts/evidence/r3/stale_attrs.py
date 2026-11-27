@@ -14,7 +14,10 @@ STATES = ('closed', 'fsync_closed', 'open_written', 'open_synced', 'open_readonl
           'renamed_only', 'renamed_held',  # B wrote the file; A only renamed it (renamed_held: A also holds it open read-only)
           'mknod',  # A created it with mknod (no open, no write); B then wrote it
           'selftrunc', 'selfutime', 'selfchmod',  # A wrote and closed, then A changed it by path (truncate / utime / chmod)
-          'open_written_renamed')  # A wrote, renamed with the descriptor open and nothing flushed (safety control)
+          'open_written_renamed',  # A wrote, renamed with the descriptor open and nothing flushed (safety control)
+          # other operations on A, then B changes: does any of them leave a dirty mark without data?
+          'selflink', 'selfchown', 'selfotrunc',  # B wrote it, A hard-linked / chowned it; A rewrote it with O_TRUNC
+          'otrunc_held', 'ftrunc_held')  # A opened it with O_TRUNC (B then rewrote it) / ftruncated it, and holds it
 # renamed_held_rw / renamed_held_ap: renamed_held with a read-write (append) descriptor, for the write actions
 OPS = ('trunc_down', 'trunc_up', 'rewrite_short', 'utime_back', 'utime_fwd', 'chmod')
 SIZE = 8192
@@ -102,6 +105,22 @@ def main():
                 fd = os.open(src, os.O_CREAT | os.O_RDWR, 0o644)
                 os.write(fd, b'A' * SIZE)
                 os.rename(src, pa)
+            elif state in ('selflink', 'selfchown'):
+                src = b.path / f'd/src-{state}-{op}' if state == 'selflink' else pb
+                src.write_bytes(b'B' * SIZE)
+                if state == 'selflink': os.link(a.path / 'd' / src.name, pa)
+                else: os.chown(pa, -1, os.getgid())
+            elif state == 'selfotrunc':
+                pa.write_bytes(b'A' * 12000)
+                pa.write_bytes(b'A' * SIZE)
+            elif state in ('otrunc_held', 'ftrunc_held'):
+                pb.write_bytes(b'B' * SIZE)
+                if state == 'otrunc_held':
+                    fd = os.open(pa, os.O_RDWR | os.O_TRUNC)
+                    pb.write_bytes(b'B' * SIZE)
+                else:
+                    fd = os.open(pa, os.O_RDWR)
+                    os.ftruncate(fd, SIZE)
             elif state == 'mknod':
                 os.mknod(pa, 0o100644)
                 pb.write_bytes(b'B' * SIZE)
