@@ -21,7 +21,10 @@ exact. On top, from the daemon logs: KV compactions completed during the
 load (`kv-compact: end ... rc=0`) on every member, and no packer read or
 put error. EFS_D4_ARTIFACTS=DIR keeps the driver's JSON there; EFS_D4_LOAD_S,
 EFS_D4_THREADS and EFS_D4_REFRESH_MS change the load and the refresh;
-EFS_D4_QUOTA the per-store quota (default 1G).
+EFS_D4_QUOTA the per-store quota (default 1G). EFS_D4_COMPACT=drain (not in
+make; 90 s load, 4G quota) makes the drain end through compaction: files stay
+too young to pack for 40 s, the compaction window starts now, and the run
+fails unless the drain passed 30 s and ended with compaction `fell`.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
 import calendar, json, os, re, shutil, sys, tempfile, time
@@ -40,11 +43,14 @@ for b in (EFSD, MGMT):
 if not fuse_ok():
     print('D4 bounded progress: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
-LOAD_S = float(os.environ.get('EFS_D4_LOAD_S', '45'))
+# EFS_D4_COMPACT=drain: a drain that must end by the compaction rule (b). Files stay too young to pack for 40 s, so
+# the backlog holds the drain past 30 s, and the compaction window starts now, so every idle pass compacts.
+COMPACT_DRAIN = os.environ.get('EFS_D4_COMPACT') == 'drain'
+LOAD_S = float(os.environ.get('EFS_D4_LOAD_S', '90' if COMPACT_DRAIN else '45'))
 THREADS = int(os.environ.get('EFS_D4_THREADS', '8'))
 # Per-store quota: 1G fits the 45 s default load; a 20-minute run (F1 RSS
 # plateau) fills it (913 MB stores, ENOSPC), so long runs pass EFS_D4_QUOTA.
-QUOTA = os.environ.get('EFS_D4_QUOTA', '1G')
+QUOTA = os.environ.get('EFS_D4_QUOTA', '4G' if COMPACT_DRAIN else '1G')
 FG_DEADLINE_S = 10.0
 DRAIN_S = 150.0
 # Under the F1 sanitizer gates (EFS_TEST_SANITIZE / EFS_TEST_TSAN) the
@@ -64,10 +70,12 @@ REFRESH_MS = os.environ.get('EFS_D4_REFRESH_MS', '2000')
 env.update(EFS_FAULT_PACK_MIN_AGE_MS='1000', EFS_FAULT_PACK_INTERVAL_MS='200', EFS_QUERY_REFRESH_MS=REFRESH_MS,
            EFS_FAULT_MEMTABLE_BYTES=str(256 * 1024))
 env.pop('EFS_GC_DISABLE', None)
+if COMPACT_DRAIN:
+    env.update(EFS_FAULT_PACK_MIN_AGE_MS='40000')
 # The packer compacts on every pass inside its daily 2 h window (UTC), which makes the run ~2x slower: pin the window
 # 12 h away so the time does not depend on the hour. EFS_D4_WINDOW=in starts it now, to time the window case.
 _m = time.gmtime().tm_hour * 60 + time.gmtime().tm_min
-env['EFS_FAULT_PACK_COMPACT_DAILY_START_MIN'] = str(_m if os.environ.get('EFS_D4_WINDOW') == 'in' else (_m + 720) % 1440)
+env['EFS_FAULT_PACK_COMPACT_DAILY_START_MIN'] = str(_m if COMPACT_DRAIN or os.environ.get('EFS_D4_WINDOW') == 'in' else (_m + 720) % 1440)
 t0 = time.time()
 
 
@@ -109,6 +117,9 @@ try:
     comp = {i: compactions(c, i, started) for i in (1, 2, 3)}
     assert all(n > 0 for n in comp.values()), f'KV compactions per member during the run: {comp}'
     samples = json.loads((out / 'd4-samples.json').read_text())
+    if COMPACT_DRAIN:
+        d = m['drain_state']
+        assert d['compaction'] == 'fell' and d['moved'] > 0 and m['drain_s'] >= 30, (m['drain_s'], d)
     last = next(s['pack'] for s in reversed(samples) if s.get('pack'))
     assert last['put_errors'] == 0 and last['read_errors'] == 0, f'packer errors: {last}'
     m['kv_compactions_logged'] = comp
@@ -122,7 +133,8 @@ try:
           f'{INDEX_AGE_S * 1000:.0f}; packed {m["files_packed_during_load"]} files, '
           f'{m["index_generations_during_load"]} index generations, KV flushes '
           f'{m["kv_flushes_during_load"]} and compactions {m["kv_compactions_during_load"]} during the load; drained in {m["drain_s"]} s '
-          f'<= {DRAIN_S} (index {m["drain_state"]["index"]}, {m["drain_state"]["moved"]} files compacted in it); '
+          f'<= {DRAIN_S} (index {m["drain_state"]["index"]}, compaction {m["drain_state"]["compaction"]}, '
+          f'{m["drain_state"]["moved"]} files compacted in it, holed plus underfilled {m["drain_state"]["work"]}); '
           f'{m["load_live_files"] + m["fg_files"]} files exact')
 finally:
     for mt in mounts:

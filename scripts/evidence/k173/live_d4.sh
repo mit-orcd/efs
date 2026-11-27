@@ -1,7 +1,8 @@
 #!/bin/bash
 # K173 live proof on one host: the d4-progress qualify gate RUNS times at 3 members, then the two loopback tests
-# that drain through the same driver (test_d4_progress, test_d4_plateau) and the first again with pack compaction
-# running from the start. usage: live_d4.sh BUILT_TREE SHA ARTIFACT_DIR [RUNS]
+# that drain through the same driver (test_d4_progress, test_d4_plateau), the first again with pack compaction running
+# from the start, and with EFS_D4_COMPACT=drain (a drain that must end through compaction).
+# usage: live_d4.sh BUILT_TREE SHA ARTIFACT_DIR [RUNS]
 # BUILT_TREE has `make all efsd efs-fuse efs-mgmt tests/faults/efsd` done; EFS_FUSE_PREFIX set as for that build;
 # RDMA_DEV set runs the gate over RDMA. Run inside screen on a quiet host. Stores go to a run directory under TMPDIR that is
 # removed; the gate's result files and logs are kept in ARTIFACT_DIR (outside Git). About 15 minutes per gate run.
@@ -44,4 +45,5 @@ loopback() { # NAME TEST [EFS_D4_WINDOW]
 loopback progress test_d4_progress
 loopback plateau test_d4_plateau
 loopback window-in test_d4_progress in # the in-window case on purpose; the two above pin the daily window away
+EFS_D4_COMPACT=drain loopback compact-drain test_d4_progress
 echo done > "$A/DONE"
