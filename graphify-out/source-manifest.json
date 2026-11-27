@@ -505,6 +505,8 @@
     "scripts/evidence/s8/rdma_tests.sh": 4,
     "scripts/evidence/s8/run.sh": 2,
     "scripts/evidence/s8/sample.sh": 1,
+    "scripts/evidence/s8/sample10.py": 1,
+    "scripts/evidence/s8/slopes.py": 16,
     "scripts/evidence/stage3/measurement.py": 7,
     "scripts/evidence/stage3/probe.c": 3,
     "scripts/evidence/stage3/telemetry_stub.c": 1,
@@ -2698,6 +2700,8 @@
     "scripts/evidence/s8/rdma_tests.sh": "0b706b851b359c523046e8a3eaa19e14249cb8daeb01f6915e70dfc875e89ab0",
     "scripts/evidence/s8/run.sh": "b0fc8ba5d7fbf01985eb75bc50ddbc482122a461cd1cf419bb7f09390791fd37",
     "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
+    "scripts/evidence/s8/sample10.py": "3e6da4de5798bcd9604c0f37ce8afd371bff141b24a5a113378ae14d0b68f75b",
+    "scripts/evidence/s8/slopes.py": "98f9d7360004611099b5c7b158a821bf488280c1ab3058fffa5ed63e28617522",
     "scripts/evidence/stage3/measurement.py": "6a80db655f1c392fbb2d0beabdfc5d87ebd5d073f828dd088ba0ce1493be4c8a",
     "scripts/evidence/stage3/probe.c": "4a100268072a3fd16e11d5f6d891c7c37da14c02d2e238f6e9660f84c10ec4dc",
     "scripts/evidence/stage3/telemetry_stub.c": "d3475e9cacfb9970f965b04755c75385df4ee32e66788866dc8850973efc1d13",
@@ -4353,10 +4357,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3240
+    "calls": 3258
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3c7f1dca4e5e135c3e1f18578f59cd1e8ab4a09e"
+  "source_commit": "20b6ed13f504a0e8bd093f0b61d48f5e88d2fe80"
 }
