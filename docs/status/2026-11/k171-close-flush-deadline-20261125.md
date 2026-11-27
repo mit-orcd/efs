@@ -408,12 +408,12 @@ python3 -c 'import json; print(json.load(open("result.json"))["MBs"].get("easy_w
 
 ## 11. Trace-on arm with step 1: criterion, stated before the run
 
-Written Nov 26 before any run on the host. Coordinator's order: step 1 as a trace-on arm of P1's control, fstor007, RDMA, six attempts, compared with P1's `devel` trace-on arm of the same morning.
+Written Nov 26 before any run on the host. Coordinator's order: step 1 as a trace-on arm of P1's control, fstor007, RDMA, six attempts, compared with P1's `devel` trace-on arm of Nov 26 (14:06 to 14:49Z). The step 1 arm did not start that day (the Mac was offline); it runs Nov 27 UTC.
 
 ### What the arm can and cannot show
 
-- **Base: `6ede10a1e` plus step 1, nothing else** (coordinator, Nov 26), the commit of P1's arm of the same morning. `devel` moved to `ced200c52` that day with changes to write acceptance on the path the arm exercises, so building on it would change more than one thing. The live test and the byte check run on the same tree. Step 1 on the newer `devel` is covered at merge time: the rehearsal below, then the wave gate.
-- **One difference besides step 1:** the arms ran hours apart.
+- **Base: `6ede10a1e` plus step 1, nothing else** (coordinator, Nov 26), the commit of P1's arm. `devel` moved to `ced200c52` on Nov 26 with changes to write acceptance on the path the arm exercises, so building on it would change more than one thing. The live test and the byte check run on the same tree. Step 1 on the newer `devel` is covered at merge time: the rehearsal below, then the wave gate.
+- **One difference in the trees' runs besides step 1:** the arms run on different days, more than 13 hours apart, on a host that other work used in between.
 - **No switch added.** P1's `k172_controls.sh` and `ior_scaling.py` from `59e7b756e` (harness `sha256 6f0f9fa859a7...`, the one P1's `result.json` records), the same two `--set-env` switches, 6 members, 4 mounts, 16 tasks, `--easy-b 2g --hard-s 4000`. `EFS_RPC_PROF` stays off: it adds client log lines, the variable under suspicion. So a held-unit flush that succeeds prints nothing, and **the arm cannot show that step 1's leg ran**. That proof is the live test (`tests/test_k171_close_slow_put.py`), both forms, on builds of one devel base with and without step 1.
 - **Exposure.** `devel`'s two close failures came in `hard_write`, and an attempt whose `easy_write` fails never runs it: `devel` reached `hard_write` in a2, a4 and a6 only, and `close()` failed in 2 of those 3. Three exposures and a rate estimated from them make a zero weak evidence.
 
