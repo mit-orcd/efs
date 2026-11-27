@@ -1,5 +1,7 @@
 # P3-J private leader-window producer — November 26, 2026
 
+Historical handoff below; see [November 27 Linux results](p3j-linux-live-20261127.md) for subsequent scoped live execution.
+
 Verdict: local recorder, generated-core and adapter compile controls PASS;
 production-host execution and Stage 3 acceptance NOTRUN. Purpose: fill P3-J's
 private instrumentation implementation gap recorded in

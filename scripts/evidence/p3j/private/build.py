@@ -24,7 +24,10 @@ def main():
         generation=subprocess.run([sys.executable,str(HERE/'instrument.py'),'--dest',str(a.dest)],capture_output=True,text=True,timeout=60,check=True)
         (a.out/'generation.txt').write_text(generation.stdout+generation.stderr)
         result['source']=json.loads((a.dest/'p3j-source.json').read_text())
-        argv=['make','-j2','efsd','CC=cc',"EXTRA_DEFS=-DEFS_PRIVATE_P3J_OUTPUT='\""+a.capture_prefix+"\"'"]
+        # The strict HELLO field is bounded; retain the full commit in the manifest.
+        build_id=result['source']['source_commit'][:12]+'-p3j'
+        result['build_id']=build_id
+        argv=['make','-j2','efsd','CC=cc','EFS_GIT_ID='+build_id,"EXTRA_DEFS=-DEFS_PRIVATE_P3J_OUTPUT='\""+a.capture_prefix+"\"'"]
         result['argv']=argv
         with (a.out/'build.log').open('wb') as log:
             run=subprocess.run(argv,cwd=a.dest,stdout=log,stderr=subprocess.STDOUT,timeout=600)

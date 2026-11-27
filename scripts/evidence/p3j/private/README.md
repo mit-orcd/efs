@@ -123,7 +123,10 @@ python3 scripts/evidence/p3j/private/build.py \
 ```
 
 [build.py](build.py) records source/generated hashes, exact make argv, build
-log and daemon SHA-256; it never launches anything. The baseline daemon and
+log and daemon SHA-256; it never launches anything. The strict HELLO label
+is the first 12 source-commit characters plus `-p3j`; do not append a suffix to
+a full 40-character commit, which can exceed the wire field. Full source identity
+stays in the manifest. The baseline daemon and
 clients must be built separately from the **same frozen commit** with ordinary
 flags. Keep their hashes and the private hash distinct. A private IOR tree uses
 this daemon and those exact ordinary clients; retain the composition manifest.
