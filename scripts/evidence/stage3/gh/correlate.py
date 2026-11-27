@@ -10,6 +10,8 @@ from pathlib import Path
 _spec=importlib.util.spec_from_file_location('gh_reduce',Path(__file__).with_name('reduce.py'))
 base=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(base)
 LIMIT=32*1024*1024
+MAX_EVENTS=32768
+MAX_INPUT_BYTES=16*1024*1024
 ZERO='0'*64
 PHASE={1:'create',2:'write',3:'fsync',4:'close',5:'admit',6:'put',7:'publish',8:'settle',9:'job',10:'enqueue',11:'status',12:'background_publish',50:'server'}
 
@@ -46,12 +48,13 @@ def parse(raw, session, source):
 def summarize(captures,session,source,participants,expected_files):
     """participants is the externally admitted complete process roster, not inferred."""
     if not 1<=len(captures)<=64:raise ValueError('H process bound')
+    if sum(len(raw) for raw in captures)>MAX_INPUT_BYTES:raise ValueError('H aggregate input bound')
     streams=dict()
     for raw in captures:
         p,events=parse(raw,session,source)
         if p in streams:raise ValueError('duplicate process lifetime')
         streams[p]=events
-    if sum(len(e) for e in streams.values())>8192:raise ValueError('H analysis event bound')
+    if sum(len(e) for e in streams.values())>MAX_EVENTS:raise ValueError('H analysis event bound')
     if not 1<=len(expected_files)<=128:raise ValueError('H workload file bound')
     expected={tuple(f) for f in expected_files}
     if len(expected)!=len(expected_files) or any(len(f)!=3 or any(type(n) is not int or n<0 for n in f) or not f[1] or not f[2] for f in expected):raise ValueError('expected FileID roster')
@@ -240,6 +243,15 @@ def summarize(captures,session,source,participants,expected_files):
         if s is not None:
             for a in ancestors(s):linked[a].add(index)
             for f in files_of(s):perfile[f]['entries'].add(index)
+    # A successful index-only completion cannot inherit a term merely because
+    # that index appears in the census. Only a causally linked exact proposal
+    # in its request subtree may establish that entry for the caller.
+    unresolved_index_only=0
+    for key,s,x in index_only:
+        index=tuple(x[:2])
+        if s is None or index not in linked[s] or commits[index][1]!=x[3]:
+            unresolved_index_only+=1
+            for f in files_of(s):perfile[f]['uncommitted']+=1
     dependency_cache={}
     def depends(root,node):
         if root in dependency_cache:return bool(dependency_cache[root]&ancestry[node])
@@ -294,7 +306,7 @@ def summarize(captures,session,source,participants,expected_files):
                            blocked_entries=[dict(group=i[0],index=i[1],term=commits[i][0],tag=commits[i][1]) for i in sorted(v['blocked'])],
                            lifecycle_complete=not missing and not incomplete_tickets and not v['uncommitted']))
     return dict(verdict='PASS',meaning='causal accounting of supplied roster only; not performance acceptance',files=output,
-                index_only_completions=len(index_only),unlinked_inbound_requests=unlinked_requests,unique_committed_entries=len(commits),unassigned_committed_entries=len(set(commits)-attributed),
+                index_only_completions=len(index_only),unresolved_index_only_completions=unresolved_index_only,unlinked_inbound_requests=unlinked_requests,unique_committed_entries=len(commits),unassigned_committed_entries=len(set(commits)-attributed),
                 accepted_without_observed_commit=uncommitted,phases_additive=False,handoff_latency_us=None,
                 unbound_file_scopes=unbound_file_scopes,writer_definition='EFS foreground create/write/fsync/flush request waits; excludes release and kernel/application scheduler claims',
                 observation_overhead='NOTRUN',performance_comparable=False,

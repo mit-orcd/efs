@@ -125,6 +125,31 @@ class Correlation(unittest.TestCase):
                 break
         with self.assertRaises(ValueError):self.reduce(rows)
 
+    def test_aggregate_budget_boundary_and_index_only_refusal(self):
+        rows=copy.deepcopy(self.rows)
+        stream=next(s for s in rows if any(r.get('kind')==5 for r in s))
+        prototype=copy.deepcopy(next(r for r in stream if r.get('kind')==5 and r['x'][1]==900))
+        stream[0]['capacity']=65536
+        extra=h.MAX_EVENTS-sum(len(s)-2 for s in rows)
+        terminal=stream.pop();last_ns=max(r.get('ns',0) for r in stream)
+        for i in range(extra):
+            row=copy.deepcopy(prototype);row.update(seq=len(stream),thread=9999,ns=last_ns+i+1)
+            stream.append(row)
+        terminal['events']=len(stream)-1;stream.append(terminal)
+        out=self.reduce(rows)
+        self.assertEqual([f['committed_rounds'] for f in out['files']],[5,5])
+        row=copy.deepcopy(stream[-2]);row['seq']+=1;row['ns']+=1
+        stream.insert(-1,row);stream[-1]['events']+=1
+        with self.assertRaisesRegex(ValueError,'event bound'):self.reduce(rows)
+        with self.assertRaisesRegex(ValueError,'aggregate input bound'):
+            h.summarize([b'x'*(h.MAX_INPUT_BYTES+1)],self.session,self.source,self.roster,[(1,1,7),(1,2,7)])
+        rows=copy.deepcopy(self.rows)
+        proposal=next(r for stream in rows for r in stream if r.get('kind')==4 and r['ref'] and r['x'][0]==1)
+        proposal['kind']=12;proposal['x'][2]=0
+        out=self.reduce(rows)
+        self.assertEqual(sum(f['lifecycle_complete'] for f in out['files']),1)
+        self.assertEqual(out['unresolved_index_only_completions'],2)
+
     def test_native_job_failure_is_preserved(self):
         before=set(self.directory.glob('capture.h.*.jsonl'))
         subprocess.run([str(self.directory/'probe'),'joberror','0'],check=True,timeout=10)

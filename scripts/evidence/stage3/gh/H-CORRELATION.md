@@ -87,10 +87,15 @@ scopes are counted separately rather than silently dropping the denominator.
 
 ## Bounds and capture requirements
 
-The bounded workload requires one foreground writer per FileID. Overlapping
-client create/admit/PUT/publish work on another thread must carry an explicit
-job/cohort dependency; otherwise the reducer refuses instead of undercounting
-writer rounds. Independent background settlement is deliberately exempt.
+The bounded workload requires one foreground writer per FileID. Concurrent
+foreground work must carry an explicit job/cohort dependency. Async metadata
+publication has a distinct background scope: overlap alone is not a writer
+wait. Each actual timed publication-slot wait records its publisher owners
+under dirty_mu and its original condition-wait result; missing owners refuse
+capture. Background settlement remains independent. Socket-specific pending
+requests identify reply waits, including the dedicated PUT-reply receiver;
+declaration exchanges and inbound server reads are not replies. PUT readiness
+polling and scheduler sleep are outside the measured receive-call duration.
 
 - Fixed 65,536 immutable rows/process, at most 32 CAS reservation attempts. Sticky
   loss on capacity, contention, clock or setup failure; no slot recycling.
@@ -99,7 +104,7 @@ writer rounds. Independent background settlement is deliberately exempt.
 - Start/end markers, source/session/hostname/PID, sequence, original outcomes and
   incomplete finalization are explicit. Unknown event/field/type, dropped records,
   malformed waits, conflicting identities and missing roster members fail closed.
-- Reader limits: 32 MiB/process, 64 processes, 8,192 total events, 1,024 waits,
+- Reader limits: 32 MiB/process, 64 processes, 32,768 total events (16 MiB aggregate input before parsing), 1,024 waits,
   128 completion dependencies, causal depth 64, and 128 declared workload FileIDs.
   Exceeding a bound refuses the attempt; do not stretch the run or trim records.
 - Require a fresh session for each cluster/run and unique hostnames. Run the
@@ -177,3 +182,7 @@ term-bearing local proposals. Committed callbacks and accepted local proposals
 still require nonzero terms. An exact remote proposal may be attributed through
 the explicit request graph; the index-only completion itself does not prove a
 file's committed entry.
+
+Index-only completions without an exact causal descendant proposal remain
+unresolved; any affected file is lifecycle-incomplete, even if the same index
+exists in the global committed census.
