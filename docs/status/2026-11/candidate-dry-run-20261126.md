@@ -269,6 +269,34 @@ against the 4.1 GB bound and no write was refused on quota. The dry run's table 
 - **Raw output** (not in Git): `~/efs-artifacts/s6-20261124/hg-rerun/`, `SHA256SUMS` verified, its own sha256
   `e3ddb77f22cb74d68ab48f4c5b97007450192239cf2f9df471591e5c447ba863`.
 
+## Addendum Nov 27: group `DC` alone
+
+**`DC` check: PASS, 26 of 26 targets** (group wall 7,224.5 s under its 7,500 s ceiling; copy verified). `apply` and
+`declaration` ran 7,200 s each, the other 24 targets 1,200 to 1,212 s. Row K002 in this attempt reads NOTRUN: its `Q`
+cells were skipped.
+
+- **Where and what:** node9900 (192 CPUs, gcc 11.5.0, ASan and UBSan build), source `/tmp/efs-s6-src` of
+  `dade73e1d` (`scripts/decoder_check.py` `d6ef4e09…`), driver and groups file of `e84822659`, run by the one-time
+  `after_dry_run.sh` (`git show e84822659:scripts/evidence/s6/after_dry_run.sh`, sha256 `a4fb972e…`). Command, from its
+  `DC` step: `candidate_run.py --transport tcp --groups DC --skip Q3T,Q6T,Q9T --src /tmp/efs-s6-src --faults
+  /tmp/efs-s6-faults --sha dade73e1d… --dir /tmp/efs-s6-run/dc`; the group runs `decoder_check.py --jobs 26 --out
+  DIR/decoder`. Plan hash differs from the dry run's, so it is not combined with the table below.
+- **Time:** 04:54:56Z to 06:55:20Z. Host line: no `efsd` at start or end, load 4.4 then 2.0.
+- **Copy:** done by 06:55:22Z, 1.25 s after the driver's last write (06:55:20.79Z to 06:55:22.04Z): 393,955,661 bytes,
+  60 files, from local disk to the NFS home without `decoder/build`, then both `SHA256SUMS` files checked and `du`.
+  That figure times three is the `copy_s` of the current groups file; one measurement, with the source in page cache.
+- **Log sizes (a finding for a later cleanup, no fuzzer failure):** `apply/run.log` 390,781,454 bytes, 4,388,306
+  lines, all but 7 of them `raft-host: recovery-mark …` refusals (3,785,562 `invalid argument`, 602,737 `object not
+  live`). `declaration/run.log` 3,005,327 bytes, 23,336 `handler: refused declaration of protocol …` lines. `apply`
+  reports 11,264,126,544 cases.
+- **Beside it:** the logs carry no timestamps, so a rate per target over 05:12Z to 05:45Z cannot be read. `sar` on the
+  host, 10 min means of busy CPU: 3.4 % (05:00-05:10Z), 5.1 %, 3.5 % (to 05:30Z), 1.4 % (to 05:40Z), then about 1.1 %;
+  it does not say whose processes. This session's own activity there during the run: reads of logs (13 MB about
+  06:00Z, small ones 06:19Z to 06:55Z), file copies to the NFS home about 06:19Z and 06:31:35Z to 06:32:47Z, a few
+  listings of a 300 MB archive on the NFS home at 06:54Z.
+- **Raw output** (not in Git): `~/efs-artifacts/s6-20261124/dc-only/`; `SHA256SUMS` sha256 `81684fbc…`,
+  `decoder/SHA256SUMS` `b9236412…`, `decoder/summary.json` `bb348bfe…`, `decoder/apply/run.log` `845cddf0…`.
+
 ## Combined table (`--combine`, verbatim)
 
 Candidate `dade73e1d3e7b06b8ed4c944ab03a60b16904897`

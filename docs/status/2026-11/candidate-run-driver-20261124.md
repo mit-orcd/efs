@@ -153,7 +153,7 @@ A prototype of this rule (not the committed code), run read-only over the dry ru
 | untested rules | tests for "a batch the driver died in passes nothing" and "a cell cut at its ceiling is FAIL whatever run.json says" |
 | smaller | groups file comment; a row naming a Q cell without a gate or a batch without a repetition is refused at start; `DC` output sealed by the driver and copied and verified by [copy_attempt.sh](../../../scripts/evidence/s6/copy_attempt.sh) (superseded: see the second review below; `after_dry_run.sh`, a one-time script, keeps its own); `dry_run_host.sh` refuses an existing `TMPDIR` |
 
-Ceiling sources (`ceiling_src` has the same figures): `Q3T` 5,700 s from a passing 4,746 s run; `Q6T` 3,700 s from a passing 3,098 s run; `Q3R` 5,700 s from a 5,284 s run whose `d4-progress` gate failed (**no passing whole run exists**; 8 percent margin); `OT` and `OR` from the finished repetitions of the cut batches plus estimates (**no whole passing batch exists**); `DC` from the script's own minimum (**no finished run yet**); `Hg` 4,100 s from the passing 3,720 s run of Nov 27 (row above).
+Ceiling sources (`ceiling_src` has the same figures): `Q3T` 5,700 s from a passing 4,746 s run; `Q6T` 3,700 s from a passing 3,098 s run; `Q3R` 5,700 s from a 5,284 s run whose `d4-progress` gate failed (**no passing whole run exists**; 8 percent margin); `OT` and `OR` from the finished repetitions of the cut batches plus estimates (**no whole passing batch exists**); `DC` from the script's own minimum (no finished run then; it passed on node9900 on Nov 27 in 7,224 s, [dry-run page](candidate-dry-run-20261126.md)); `Hg` 4,100 s from the passing 3,720 s run of Nov 27 (row above).
 
 ## Second review (`e84822659..bb236ee61`, Nov 27): what changed
 
