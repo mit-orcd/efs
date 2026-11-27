@@ -1361,6 +1361,15 @@ static void chain_orders(int waiter_first)
 static void case_chain_holder_first(void) { chain_orders(0); }
 static void case_chain_waiter_first(void) { chain_orders(1); }
 
+/* The last close a record watched with gcv shows, read under progress.c's lock. */
+static uint64_t closed_of(const struct efs_progress *rec)
+{
+    struct efs_progress set;
+    efs_progress_set(&set, &gcv);
+    efs_progress_merge(&set, rec, &gcv);
+    return set.closed.seq;
+}
+
 /* The same chain with real sleeps all the way: each link is woken, for an event
  * and for a step opening and closing. merged: H waits on a fixed set holding G
  * instead of on G's lock. */
@@ -1392,9 +1401,9 @@ static void chain_woken(int merged)
     step(&A, 0, 4 * B);
     UNTIL(LOAD(REC(C)->step_end_ms) == t + B / 2 + 1 + 4 * B);
     step(&A, 1, B);                 /* shorter and younger than the open one */
-    uint64_t closed = LOAD(REC(C)->closed.seq);
+    uint64_t closed = closed_of(REC(C));
     step_close(&A, 1, c_end);
-    UNTIL(LOAD(REC(C)->closed.seq) > closed);
+    UNTIL(closed_of(REC(C)) > closed);
     step_close(&A, 0, c_end);
     UNTIL(!LOAD(REC(C)->step_end_ms));
     stop_waiting(&C);
