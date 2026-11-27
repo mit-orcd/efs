@@ -415,6 +415,7 @@
     "scripts/evidence/k171/held_unit_mutants.py": 2,
     "scripts/evidence/k171/progress_linux.sh": 3,
     "scripts/evidence/k171/progress_mutants.py": 4,
+    "scripts/evidence/k171/sliced_run.py": 2,
     "scripts/evidence/k171/window.sh": 4,
     "scripts/evidence/k173/compact_batches.py": 1,
     "scripts/evidence/k173/drain_replay.py": 0,
@@ -2660,6 +2661,7 @@
     "scripts/evidence/k171/held_unit_mutants.py": "ab55d133c8f65ecbe25f48f5cab20fab0a1e52d79015f7431408539dc15e0ef8",
     "scripts/evidence/k171/progress_linux.sh": "6dea337f46a8cbe4cb2d1d8183fd80ce9f6f8aaf25464550d7766590b01b2929",
     "scripts/evidence/k171/progress_mutants.py": "cc240b2df1fdebd5e1c71baa75d804d084bd289cc41e816aabba8079ac5e9f73",
+    "scripts/evidence/k171/sliced_run.py": "3b490699e2240d2379d5da681a0326bcb9bd88842bd0752621a48aa8e4df4e75",
     "scripts/evidence/k171/window.sh": "311a7c1572346202691074c82c3b8d221ee846d85c3b0a46e3fb8bdc90a22118",
     "scripts/evidence/k173/compact_batches.py": "ec7e4be70ac64d55281f39c9340f0cc58e3762cac7f4893434a20690e40b07bc",
     "scripts/evidence/k173/drain_replay.py": "c8268cedc2a8c5ec38a0fcfba79d936aa457b71c06c7328fd1f5603c958f6760",
@@ -4457,10 +4459,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3370
+    "calls": 3373
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "642ed6bcd5c049a7aa67fc9fbc5375ccb70a8520"
+  "source_commit": "b1e27c3b725c3266100732a911695c87b912b37e"
 }

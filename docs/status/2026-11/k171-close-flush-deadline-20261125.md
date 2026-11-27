@@ -938,6 +938,8 @@ bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux,
 
 Source SHA-256 (first 8 hex): `progress.c` `1ba1478f`, `progress.h` `e0573402`, test `b9b10762`, mutants `cc240b2d`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/review-c65ca775b/`, `review-1ee46f81d/` and `review-f86362990/` (`review-SHA256SUMS`, itself `b836ac21e0672ba80b5195fab187ea653b58f45175fe04c1ba58f481fe948422`); the host tree was deleted. The earlier runs on `65f61e536` and `a240b2343` are in this section's Git history, with their logs in the same directory (`SHA256SUMS`, itself `f087f1ed0a0575169146a2da4ec348ae6d73b631913d384606dc1033880ae2eb`).
 
+**After the merge of devel `5360d98ee`** (wave 130; no conflicts; this branch's changes to the files both sides touched are unchanged). [`sliced_run.py`](../../../scripts/evidence/k171/sliced_run.py) (arguments: log directory, jobs, seconds per command; from the source root, after `make all`) runs, with the Makefile's own command lines, the unit tests that read client sources, the K170 and K171 ones among them; tests that start daemons or mounts are left out.
+
 **What later commits must respect.**
 
 - A wait sleeps only on a `struct efs_cv` made by `efs_cv_init`. The static conditions and locks on the path need a runtime init, the 64 append stripes too (`efs_qlock_init`; there is no static initializer).
