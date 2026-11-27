@@ -426,6 +426,31 @@ static void case_line_follows_work(void)
     done(&A);
 }
 
+/* The caller's own earlier job is in the worker, and a step of it is refused:
+ * the caller gives up when the refusal ends, and holds nothing of it. */
+static struct efs_step own_step;
+static void ev_own_open(void *p) { (void)p; efs_step_begin(&own_step, B / 2); }
+static void ev_own_refused(void *p) { (void)p; efs_step_end(&own_step); }
+static void case_line_own_job(void)
+{
+    reset();
+    line_reset();
+    struct efs_wait_scope me;
+    ENTER(me);
+    pthread_mutex_lock(&lmu);
+    efs_line_busy(&line, 0, efs_wait_record());
+    pthread_mutex_unlock(&lmu);
+    uint64_t t = now;
+    at_time(t + 9 * (B / 10), ev_own_open, NULL);
+    at_time(t + 12 * (B / 10), ev_own_refused, NULL);
+    assert(take(NULL, 0) == EFS_ERR_BUSY && now == t + 12 * (B / 10));
+    pthread_mutex_lock(&lmu);
+    efs_line_idle(&line, 0);
+    pthread_mutex_unlock(&lmu);
+    LEAVE(me);
+    line_done();
+}
+
 /* So does everyone behind it. */
 static void ev_serve_head(void *a)
 {
@@ -2182,7 +2207,7 @@ int main(int argc, char **argv)
         K(scopeless_holder), K(chain_close), K(joined_own_wakes),
         K(refusal), K(chain), K(chain_holder_first),
         K(chain_waiter_first), K(chain_woken), K(chain_merged), K(close_wakes), K(step_wakes), K(line_ends), K(line_fifo), K(line_served_renews), K(line_quitter),
-        K(line_follows_work), K(line_follower_follows_work),
+        K(line_follows_work), K(line_follower_follows_work), K(line_own_job),
         K(line_refused_renews_nobody),
         K(own_wakes), K(counted_at_close), K(filtered_wakes), K(line_wakes_head), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
@@ -2568,7 +2593,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 62\n' in r.stdout, r.stdout
+        assert 'RAN 63\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

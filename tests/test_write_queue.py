@@ -4,7 +4,6 @@
 K171: a full queue is waited for in arrival order; in a wait scope the wait
 ends B (here 1 s) after the caller's place in line last moved, not after 8 s.
 The scoped cases run on a stopped clock and order themselves on the line.
-EFS_WB_SOURCE substitutes another writeback.c, for the run before the change.
 """
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
@@ -12,8 +11,6 @@ import csrc
 import linehooks
 root=Path(__file__).resolve().parents[1]
 f=csrc.module('efs_fuse')
-if os.environ.get('EFS_WB_SOURCE'):
-    f=Path(os.environ['EFS_WB_SOURCE']).read_text()
 def function(name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',f,re.M)
     return f[m.start():f.index('\n}',m.end())+2]

@@ -136,6 +136,7 @@ struct efs_progress {
     struct efs_watch *watches;
     struct efs_sleeper *sleepers; /* of the threads whose own record this is */
     const struct efs_cv *set_cv; /* a set: the condition it is waited on with */
+    int of_self; /* a set that holds the merger's own record */
     unsigned joined; /* scopes other jobs have on this record */
     int cancelled;
 };
@@ -179,7 +180,9 @@ void efs_step_end(struct efs_step *s);      /* it is not: see above */
 /* A source for a wait on a fixed set (the PUT windows open at entry, queued
  * jobs): make it with efs_progress_set for the condition waited on, then merge
  * each member's record into it under the mutex that keeps them alive. Each
- * member must be watched with that condition. A set may stay empty. */
+ * member must be watched with that condition. A set may stay empty. The step of
+ * a set that holds the merger's own record is not passed on to it: it would read
+ * as an open step of its own after the real one closed. */
 void efs_progress_set(struct efs_progress *set, const struct efs_cv *c);
 void efs_progress_merge(struct efs_progress *set,
                         const struct efs_progress *from, const struct efs_cv *c);

@@ -61,6 +61,7 @@ static void run(int overlap,int locked,int expired) {
  if(locked)pthread_mutex_lock(&stripe);
  deadline=777;uint64_t start=stats_now_ms();efs_wb_thread(NULL);
  if(locked)pthread_mutex_unlock(&stripe);
+ assert(!g_wb.work[0].rec&&!efs_wait_current());
  assert(done&&deadline==777&&!g_wb.count&&!g_wb.inflight&&!g_wb.inflight_bytes&&!g_wb.queued_bytes&&!g_wb.busy_ino[0]);
  assert(stats_now_ms()-start<200);
  assert(rc==((overlap||locked||expired)?EFS_ERR_BUSY:EFS_OK));
@@ -73,13 +74,13 @@ static void *in_line(void *a) {
  assert(!efs_line_wait(&g_wb.room,&g_wb.mu,queue_empty,NULL,0));
  pthread_mutex_unlock(&g_wb.mu);return a;
 }
-static void *scoped_run(void *arg) {(void)arg;run(0,0,0);assert(!efs_wait_current());return NULL;}
+static void *scoped_run(void *arg) {(void)arg;run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);return NULL;}
 int main(void) {run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&writes==1&&begins==1&&ends==1);
  /* A job of an operation in a scope, on a worker's own thread. Leaving the
   * scope aborts if the worker kept the record. */
  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);submitter=efs_wait_record();
  pthread_t t;assert(!pthread_create(&t,NULL,scoped_run,NULL)&&!pthread_join(t,NULL));
- assert(writes==2&&submitter->event_ms&&!g_wb.work[0].rec);
+ assert(freed==8&&writes==2&&submitter->event_ms);
  efs_wait_scope_leave(&s);
  pthread_t waiter;g_wb.count=1;
  assert(!pthread_create(&waiter,NULL,in_line,NULL));

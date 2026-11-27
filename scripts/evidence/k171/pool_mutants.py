@@ -41,6 +41,8 @@ MUTANTS = {
         PUT, 'job->rec);\n        efs_line_wake(&g_put_sh[si].room);', 'job->rec);', SHARD),
     'PUT: a job carries no record': (
         PUT, 'jobs[i].rec = efs_wait_record();', 'jobs[i].rec = NULL;', SHARD),
+    'a refused step of the caller\'s own job holds it': (
+        'src/client/progress.c', 'if (v.end && !source->of_self)', 'if (v.end)', SHARD),
     'PUT: a queued job renews nobody': (
         PUT, 'efs_line_served(&g_put_sh[si].room);', '', SHARD),
 }

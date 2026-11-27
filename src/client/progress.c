@@ -439,6 +439,8 @@ void efs_progress_merge(struct efs_progress *set,
     uint64_t since = load(&from->step_since);
     if (since && (!load(&set->step_since) || since < load(&set->step_since)))
         store(&set->step_since, since);
+    if (t_scope && from == t_scope->rec)
+        set->of_self = 1;
     closed_raise(set, &from->closed);
     pthread_mutex_unlock(&state_mu);
     stamp(set, load(&from->event_ms));
@@ -509,7 +511,7 @@ static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
         pthread_mutex_lock(&state_mu);
         closed_raise(self, &v.closed);
         pthread_mutex_unlock(&state_mu);
-        if (v.end)
+        if (v.end && !source->of_self)
             step_set(&w->behind, self, v.end, v.bound, v.seq, v.since);
         else
             step_drop(&w->behind, 0);

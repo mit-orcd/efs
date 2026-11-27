@@ -42,14 +42,17 @@ static unsigned cohort_in,cohort_out;
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *c) {assert(c);__sync_fetch_and_add(&cohort_in,1);}
 void efs_client_put_cohort_leave(void) {assert(!efs_buf_pressure_alloc_active());__sync_fetch_and_add(&cohort_out,1);}
 /* Job 100 stays in its worker until told: 1 report an acknowledged fragment,
- * 2 a refused attempt, 3 finish. */
+ * 2 a refused attempt, 3 finish, 4 begin an attempt, 5 have it refused. */
 static int told,did;
 static void held_job(void) {
+ struct efs_step open;
  for(;;){
   int what;UNTIL((what=__atomic_load_n(&told,__ATOMIC_ACQUIRE))!=0);
   __atomic_store_n(&told,0,__ATOMIC_RELEASE);
   if(what==1)efs_wait_event();
   if(what==2){struct efs_step s;efs_step_begin(&s,100);efs_step_end(&s);}
+  if(what==4)efs_step_begin(&open,100);
+  if(what==5)efs_step_end(&open);
   __atomic_add_fetch(&did,1,__ATOMIC_ACQ_REL);
   if(what==3)return;
  }
@@ -150,8 +153,10 @@ static void scoped_scenario(unsigned which) {
   assert(!writes&&g_put_sh[0].count==1);
   return;
  }
- /* The real worker, held in one job for three times B. 7: the job keeps
-  * acknowledging, and the producer in line waits it out. 8: it is only refused. */
+ /* The real worker, held in one job. 7: for three times B the job keeps
+  * acknowledging, and the producer in line, its submitter, waits it out. 8: it
+  * is only refused. 9: an attempt begins past the producer's end and it looks
+  * while that is open; the refusal ends the wait. */
  assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
  __atomic_store_n(&fake_now,1000000,__ATOMIC_RELEASE);
  a.n=3;a.jobs[0].ci=100;a.jobs[1].ci=1;a.jobs[2].ci=2;
@@ -160,13 +165,20 @@ static void scoped_scenario(unsigned which) {
  UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
   int there=g_put_sh[0].count==1&&g_put_sh[0].q[g_put_sh[0].head]->ci==1&&g_put_sh[0].room.head;
   pthread_mutex_unlock(&g_put_sh[0].mu);there;}));
- for(int i=0;i<(which==7?4:2);i++){
+ if(which==9){
+  tell(2);
+  advance_line(&g_put_sh[0].mu,&g_put_sh[0].room.cv,4*EFS_WAIT_B_MS/5,1);
+  __atomic_add_fetch(&fake_now,4*EFS_WAIT_B_MS/5,__ATOMIC_ACQ_REL);
+  unsigned before=SLEPT();
+  tell(4);UNTIL(SLEPT()>before);
+  tell(5);
+ }else for(int i=0;i<(which==7?4:2);i++){
   /* The job acts, then 0.8 B passes and the waiter looks. */
   tell(which==7?1:2);
   /* 8: at the second step it is past B and gives up. */
   advance_line(&g_put_sh[0].mu,&g_put_sh[0].room.cv,4*EFS_WAIT_B_MS/5,which==7||!i);
  }
- if(which==8)UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);int gone=!g_put_sh[0].room.head;
+ if(which>=8)UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);int gone=!g_put_sh[0].room.head;
   pthread_mutex_unlock(&g_put_sh[0].mu);gone;}));
  tell(3);
  assert(!pthread_join(a.t,NULL));
@@ -228,7 +240,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<9;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<10;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''

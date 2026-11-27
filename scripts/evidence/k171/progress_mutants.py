@@ -57,6 +57,8 @@ MUTANTS = {
         'if (!since || s->since < since)', 'if (s->since > since)'),
     'a passed step loses the older ones': (
         'v.bound, v.seq, v.since);', 'v.bound, v.seq, v.seq);'),
+    'a step is passed back to the record it came from': (
+        'if (v.end && !source->of_self)', 'if (v.end)'),
     'a merge keeps the later begin': (
         'since < load(&set->step_since)', 'since > load(&set->step_since)'),
     'a merge loses closes': ('    closed_raise(set, &from->closed);\n', ''),
