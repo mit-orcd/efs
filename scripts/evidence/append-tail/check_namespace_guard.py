@@ -26,13 +26,16 @@ from pathlib import Path
 c=ctypes.CDLL(None,use_errno=True);r=Path(sys.argv[1]);op=sys.argv[2]
 os.write(1,b'READY\n')
 fd=os.open(r,os.O_RDONLY|os.O_DIRECTORY)
+d= -100 if os.getenv("ABSOLUTE_AT") else fd
+a=os.fsencode(r/"a") if d==-100 else b"a"
+b=os.fsencode(r/"b") if d==-100 else b"b"
 if op=='unlink':rc=c.unlink(os.fsencode(r/'a'))
 elif op=='rmdir':rc=c.rmdir(os.fsencode(r/'dir'))
 elif op=='remove':rc=c.remove(os.fsencode(r/'a'))
-elif op=='unlinkat':rc=c.unlinkat(fd,b'a',0)
+elif op=='unlinkat':rc=c.unlinkat(d,a,0)
 elif op=='rename':rc=c.rename(os.fsencode(r/'a'),os.fsencode(r/'b'))
-elif op=='renameat':rc=c.renameat(fd,b'a',fd,b'b')
-elif op=='renameat2':rc=c.renameat2(fd,b'a',fd,b'b',0)
+elif op=='renameat':rc=c.renameat(d,a,d,b)
+elif op=='renameat2':rc=c.renameat2(d,a,d,b,0)
 else:raise AssertionError(op)
 print(rc,ctypes.get_errno(),flush=True)
 os.close(fd)
@@ -90,7 +93,7 @@ class Controls(unittest.TestCase):
         fcntl.flock(self.fd,fcntl.LOCK_EX)
         for op in ('unlink','rmdir','remove','unlinkat','rename','renameat','renameat2'):
             with self.subTest(op=op):
-                p=self.start([sys.executable,'-c',WORKER,str(view),op],env=self.env)
+                p=self.start([sys.executable,'-c',WORKER,str(view),op],env=dict(self.env,ABSOLUTE_AT='1'))
                 out,err=p.communicate(timeout=2)
                 self.assertEqual(p.returncode,0,err)
                 self.assertEqual(out.splitlines()[-1],b'-1 '+str(errno.ENOENT).encode())
