@@ -32,6 +32,20 @@ Every passing stage above closed with no remaining processes or mounts and
 no accounting failures. The full native attempt also closed empty and had no
 accounting failures, but its timing verdict remains INCOMPLETE.
 
+### Separate Stage 3 release gates
+
+Append qualification does not complete all of Stage 3. The original physical
+32-writer ENOMEM/EIO cause and crash-safe unused-tail reclamation remain open.
+[J K13 Linux correctness](p3j-linux-live-20261127.md) and
+[J K14 correctness](p3j-k14-live-20261127.md) are scoped passes on their own
+bc6c8c0bc and 71649d624 sources. K13 crash capture remains incomplete; all
+three K14 workload captures overflowed and were correctly refused. Frozen P1,
+private optimization A/B, full affected Stage 2/Stage 3 and performance
+acceptance remain NOTRUN. [G/H integration](stage3-gh-devel-integration-20261127.md)
+passes its bounded capture validation on its recorded source; its remaining
+performance, topology and failure-path gates are not promoted by this merge.
+No soak restart or push is part of this qualification.
+
 ### Historical qualification and original failures
 
 The sections below retain their original source identities and verdicts.
@@ -544,6 +558,15 @@ as stop-scheduler-red/green; both runtime timing failures stay in this summary.
 
 ### Current g7 full and mounted receipts
 
+fstor007 (`fstor007-mgmt`), erbmi1 account: AMD EPYC 9274F, 96 logical CPUs,
+Linux 5.14.0-687.66.1.el9_8.x86_64, GCC 11.5.0 (Red Hat 11.5.0-14),
+Python 3.9.25. Private FUSE prefix
+`$HOME/orcd/scratch/efs/orcd-test/deps/libfuse`. Verified worker CPU affinity
+0–3, memory.max=8589934592; cpu.max unavailable. Build task cap 256,
+runtime cap 2048, no swap; unchanged 20 GiB aggregate disk cap, 5 GiB free
+floor and 10 GiB admission. Mounted/Stage 2 fixtures use private ports and
+three local TCP members; no distributed or RDMA-host verdict is implied.
+
 On source `65615f71e15302ee28f44701b42d3c567b09df3e`, the fstor007 full run
 completed 885/885 in 1,847 seconds plus 14 seconds build: FAIL 0, NOTRUN 3,
 STATUS INCOMPLETE, OVERBUDGET 2. The unchanged host limits are absent cluster
@@ -619,3 +642,13 @@ two-job native `e525422f2c95217fa0e5fc5a4fcdc704700d7f034c7ff854ec972d5dc10e3bce
 The latter changes only test concurrency from four to two, within the same
 four-CPU affinity and every unchanged budget/resource limit. Its complete
 native verdict must be accepted separately from isolated timing diagnostics.
+
+
+Post-run intel1 source audit PASS: all 4,328 archived tracked files match in
+each normal/fault tree, and all 2,368 runtime build inputs (`Makefile`, src,
+include, tests, scripts and deps) match in each ASan/TSan build tree. Expected
+bytes are read directly from the independently SHA-256-verified frozen source
+archive; compare regular-file bytes and symlink targets with the corresponding
+extracted paths. Receipt: `intel1:~/efs-artifacts/append-final-20261127-intel1/review-source-audit.json`.
+An initial SSH timeout/reset prevented the audit (NOTRUN, no test verdict);
+the successful reconnect produced the complete zero-mismatch receipt.
