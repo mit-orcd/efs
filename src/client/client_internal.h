@@ -597,6 +597,17 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
 uint64_t efs_client_rpc_resolve_budget_ms(void);
 /* Nodes the calling thread's last metadata RPC was sent to (bit nid-1). */
 uint64_t efs_client_rpc_last_sent(void);
+/* Prepared append owns enough bodies/metadata for every possible alignment.
+ * Allocation and enter may refuse; commit after a granted reservation cannot.
+ * enter is nonwaiting and returns AGAIN when existing units must be published.
+ * Leave before any publication wait/retry. Only commit transfers bytes. */
+struct efs_append_stage;
+int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_stage **out);
+int efs_client_append_stage_enter(struct efs_append_stage *stage);
+void efs_client_append_stage_leave(struct efs_append_stage *stage);
+void efs_client_append_stage_commit(struct efs_append_stage *stage, uint64_t offset, const void *bytes);
+void efs_client_append_stage_free(struct efs_append_stage *stage);
+
 /* W77 · atomic publication units (write.c). A write request touching two
  * or more chunks is one unit: begin links its chunks with every unpublished
  * unit they overlap and holds it open until end. A REPORT publishes a unit

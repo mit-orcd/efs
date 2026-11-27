@@ -1,3 +1,4 @@
+#include "efs/write_extent.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "efs/meta_setattr_command.h"
@@ -21357,6 +21358,22 @@ static int host_append_close_batched(struct efs_raft_host *h,efs_ino_t ino,uint6
     return rc;
 }
 
+/* A granted offset must be representable by the client cache/wire geometry.
+ * Reject before proposing any reservation, not after advancing its cursor. */
+static int host_append_extent(struct efs_raft_host *h, uint64_t offset, uint64_t len)
+{
+    pthread_mutex_lock(&h->s->lock);
+    struct efs_export *ex = server_export_acquire_locked(h->s, 1);
+    /* A cold metadata owner may not have received a data PUT. As in
+     * lane bootstrap and GETCHUNKS, the single formatted default export
+     * uses default geometry until its local data-export object exists.
+     * Absence of that cache object does not invalidate an append. */
+    uint32_t cs = server_data_chunk_size(ex);
+    pthread_mutex_unlock(&h->s->lock);
+    if (ex) server_export_put(h->s, ex);
+    return efs_write_extent_valid(offset, len, cs);
+}
+
 static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
                                     const struct efs_opid_req *q,uint64_t *offset,int *hint)
 {
@@ -21395,6 +21412,7 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     struct efs_meta_append_plan *plan=malloc(sizeof(*plan));
     if(!plan)return EFS_ERR_NOMEM;
     rc=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan);
+    if(rc==EFS_OK)rc=host_append_extent(h,plan->offset,len);
     if(rc==EFS_OK) {
         *offset=plan->offset;fill_txid(h,&t);
         rc=host_append_atomic_eligible(h,plan) ?

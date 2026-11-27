@@ -43,7 +43,8 @@ int fuse_pressure_kick(void);
 void fuse_pressure_stop(void);
 int efs_utimens_flush_dirty(efs_ino_t ino);
 off_t append_end_offset(efs_ino_t ino);
-int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out);
+int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
+                          struct efs_append_stage *stage);
 int append_publish_burst(efs_ino_t ino);
 void append_publish_idle(void);
 

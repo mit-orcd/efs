@@ -15,6 +15,9 @@
 #define EFS_TEST_TMPDIR_H
 
 #include <ftw.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -30,6 +33,27 @@
 static char **efs_test_owned;
 static int efs_test_nowned;
 static pid_t efs_test_owner;
+/* Optional qualification observer, captured before tests replace their env.
+ * Only directory removal is serialized; file disappearance is already covered
+ * by the canonical scanner's confirmed leaf-absence rule. */
+static char *efs_test_cleanup_lock;
+static unsigned long long efs_test_cleanup_dev, efs_test_cleanup_ino;
+static int efs_test_cleanup_guard(void)
+{
+    if (!efs_test_cleanup_lock) return -1;
+    int fd = open(efs_test_cleanup_lock, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st, now;
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+        (st.st_mode & 07777) != 0600 || st.st_uid != geteuid() || st.st_nlink != 1 ||
+        (unsigned long long)st.st_dev != efs_test_cleanup_dev ||
+        (unsigned long long)st.st_ino != efs_test_cleanup_ino ||
+        flock(fd, LOCK_SH) || lstat(efs_test_cleanup_lock, &now) ||
+        now.st_dev != st.st_dev || now.st_ino != st.st_ino) {
+        fprintf(stderr, "qualification cleanup lock: invalid or unavailable\n");
+        _exit(125);
+    }
+    return fd;
+}
 
 static EFS_TEST_UNUSED const char *efs_test_tmpdir(void) { return efs_tmpdir(); }
 
@@ -45,8 +69,14 @@ static EFS_TEST_UNUSED char *efs_test_path(char *buf, size_t len, const char *fm
 
 static int efs_test_rm_one(const char *p, const struct stat *s, int flag, struct FTW *w)
 {
-    (void)s; (void)flag; (void)w;
+    (void)s; (void)w;
+    int guard = (flag == FTW_DP || flag == FTW_D) ? efs_test_cleanup_guard() : -1;
     remove(p);
+    if (guard >= 0) {
+        /* Explicit unlock also releases a description inherited by a fork. */
+        if (flock(guard, LOCK_UN)) _exit(125);
+        close(guard);
+    }
     return 0;
 }
 
@@ -88,6 +118,13 @@ static EFS_TEST_UNUSED const char *efs_test_own(const char *path)
 {
     if (!efs_test_owner) {
         efs_test_owner = getpid();
+        const char *lock = getenv("QUAL_DISK_LOCK");
+        if (lock && *lock) {
+            const char *dev = getenv("QUAL_DISK_DEV"), *ino = getenv("QUAL_DISK_INO");
+            if (!dev || !ino || !(efs_test_cleanup_lock = strdup(lock))) _exit(125);
+            efs_test_cleanup_dev = strtoull(dev, NULL, 10);
+            efs_test_cleanup_ino = strtoull(ino, NULL, 10);
+        }
 #ifdef __GLIBC__
         on_exit(efs_test_on_exit, NULL);
 #else

@@ -1,4 +1,6 @@
 {"routes": [
+ {"question": "leader admission proposal windows", "component": "harness/stage3",
+  "why": "scripts/evidence/p3j/private/README.md describes the bounded generated host/core producer; actual host arrival and ready proposal cohorts preserve identities and loss accounting; live Linux/P1/AB/Stage2 remain NOTRUN"},
  {"question": "Stage 3 round phases committed entries measurement", "component": "harness/stage3",
   "why": "scripts/evidence/stage3/measurement.py emits bounded source-bound local fixture evidence for G/H/J; real-core commits are separate from calls, virtual phases and fixture windows; live per-file and production queue measurement remains NOTRUN"},
  {"question": "mtime_monotonic_many_writes timeout", "component": "harness",

@@ -326,6 +326,9 @@ test-report-pressure:
 	python3 tests/test_append_failover_accounting.py
 	python3 tests/test_append_failover_settle.py
 	python3 tests/test_append_reserve_budget.py
+	python3 tests/test_append_prepared.py
+	python3 tests/test_append_stage_order.py
+	python3 tests/test_append_extent.py
 	python3 tests/test_append_idle_publish.py
 	python3 tests/test_k150_reader_guard.py
 	python3 tests/test_k150_collect_gate.py
@@ -784,6 +787,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
 	python3 tests/test_stage3_measurement.py
+	python3 tests/test_p3j_private.py
 	python3 tests/test_stage3_gh_capture.py
 	python3 tests/test_stage3_h_correlation.py
 	python3 tests/test_put_ticket_batch.py
@@ -1812,3 +1816,7 @@ test-enomem-contracts-local:
 	python3 scripts/evidence/enomem-admission/test_namespace_proof.py
 	python3 scripts/evidence/enomem-admission/test_retirement.py
 	python3 scripts/evidence/enomem-admission/test_workload_result.py
+
+.PHONY: test-enomem-diagnostic-local
+test-enomem-diagnostic-local:
+	@set -e; for test in scripts/evidence/enomem-admission/test_*.py; do python3 "$$test"; python3 -O "$$test"; done
