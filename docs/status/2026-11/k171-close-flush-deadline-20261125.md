@@ -906,9 +906,9 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 
 ## 15. Change 1, commit 1: progress waits
 
-**Verdict: PASS for the unit tests on macOS; NOTRUN for a Linux build, the gate and every host case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
+**Verdict: PASS for the unit tests on macOS and Linux and for a Linux build; NOTRUN for the gate and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
 
-`src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, `efs_client_rpc_bounded` and the append lock's FIFO type. Test: [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py), which builds the real file twice, with a stepped clock (22 cases and the exact log lines) and with real threads at B = 200 ms (queue order, a waiter that gives up mid-queue, exclusion). Nothing calls the code, so there is no failing-before run against the old behaviour; the failing runs are 18 mutants, each killed by an assertion: [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py).
+`src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, `efs_client_rpc_bounded` and the append lock's FIFO type. Test: [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py), which builds the real file twice, with a stepped clock (22 cases and the exact log lines) and with real threads at B = 200 ms (queue order, a waiter that gives up mid-queue, a sleep that really sleeps, exclusion). Nothing calls the code, so there is no failing-before run against the old behaviour; the failing runs are 19 mutants (one Linux only), each killed by an assertion: [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py).
 
 ```bash
 python3 tests/test_k171_progress.py
@@ -917,7 +917,11 @@ EFS_TEST_TSAN=1 python3 tests/test_k171_progress.py
 EFS_TEST_SANITIZE=1 python3 tests/test_k171_progress.py
 ```
 
-Run Nov 27 on a Mac (Apple clang), on the source of the commit that adds this section: all four pass, and `make docs-check` and `tests/test_make_test_recipe.py` pass. The Linux branches of `efs_wait_sleep` and `efs_wait_cond_init` were only parsed (a stub for `pthread_condattr_setclock`, `-std=c99 -D_GNU_SOURCE`), never compiled for Linux or run.
+**Mac** (Apple clang, Nov 27): all four pass (the Linux-only mutant prints `NOTRUN`), as do `make docs-check` and `tests/test_make_test_recipe.py`.
+
+**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `65f61e536`. [`progress_linux.sh`](../../../scripts/evidence/k171/progress_linux.sh) (arguments: log directory, commit label; run from the source root) did `make -j16 all` (no warning names `progress`; this build has other warnings), then the test plain, under TSan (0 warnings), under ASan/UBSan with leak detection and under memcheck, the mutants, 400 runs 32 at a time and 40 TSan runs in a row: no failure. A separate memcheck run with a log per binary shows 0 errors for both harnesses.
+
+That run left one gap: with the monotonic clock removed from `efs_wait_cond_init`, the `65f61e536` test **passed** on Linux (a timed wait returns at once and the loop spins to the right time). This section's commit adds the sleep-clock case and that mutant. The same script then passed on `65f61e536` plus the new test and mutant files (SHA-256 `7e0462ee…`, `d4fe28af…`; `progress.c` unchanged, `285996d3…`), with 19 of 19 mutants killed. Python 3.9 and gcc 11 (the gate host) are NOTRUN. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/` (`SHA256SUMS`, itself `f087f1ed0a0575169146a2da4ec348ae6d73b631913d384606dc1033880ae2eb`); the host tree was deleted.
 
 | Mutant | Killed by |
 |---|---|
@@ -939,6 +943,7 @@ Run Nov 27 on a Mac (Apple clang), on the source of the commit that adds this se
 | the queue moving renews nothing | `queue_moves` |
 | the releaser's last event is lost | `queue_moves` |
 | no report at one second | log-line check |
+| the condition clock is not the monotonic one (Linux) | threads |
 
 **What later commits must respect.**
 

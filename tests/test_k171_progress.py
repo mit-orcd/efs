@@ -695,6 +695,22 @@ int main(void)
         assert(order[i] == i);
     assert(!lock.head && !lock.tail && !lock.held);
 
+    /* The sleep sleeps: a condition variable on another clock than the
+     * expiry's returns at once, and the loop spins to its end. */
+    pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t cv;
+    assert(efs_wait_cond_init(&cv) == EFS_OK);
+    net_deadline = efs_wait_now_ms() + 100;
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    int wakes = 0;
+    pthread_mutex_lock(&mu);
+    while (efs_wait_cond(&w, &cv, &mu, NULL, 0) == EFS_OK)
+        wakes++;
+    pthread_mutex_unlock(&mu);
+    assert(wakes >= 1 && wakes <= 10);
+    net_deadline = 0;
+
     /* Real clock: a silent holder is given up on after B, not before. */
     struct efs_wait_scope s;
     assert(efs_qlock_lock(&lock, 1, "main") == EFS_OK);
@@ -711,7 +727,7 @@ int main(void)
     for (int i = 0; i < N; i++)
         assert(!pthread_join(t[i], NULL));
     assert(!lock.head && !lock.tail && !lock.held);
-    puts("threads: FIFO, quitter, real clock, exclusion");
+    puts("threads: FIFO, quitter, sleep clock, real clock, exclusion");
     return 0;
 }
 '''

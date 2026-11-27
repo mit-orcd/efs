@@ -44,6 +44,16 @@ MUTANTS = {
         '        l->released_event_ms = load(&l->holder->event_ms);\n', '        (void)0;\n'),
     'no report at one second': ('#define QLOCK_REPORT_MS 1000u', '#define QLOCK_REPORT_MS 3600000u'),
 }
+# Compiled out on macOS, which has no clock for a condition variable.
+LINUX_MUTANTS = {
+    'the condition clock is not the monotonic one': (
+        'rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);', 'rc = 0;'),
+}
+if sys.platform == 'linux':
+    MUTANTS.update(LINUX_MUTANTS)
+else:
+    for name in LINUX_MUTANTS:
+        print(f'NOTRUN   {name}: Linux only')
 
 
 def run(text):
