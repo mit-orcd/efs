@@ -19,12 +19,28 @@ class KernelTraceTests(unittest.TestCase):
   events.append(dict(kind='FILE',anchor=99,cgroup=99,pid=1,tid=1,op='MMAP',key=(253,3,42,7),mntns=100))
   bindings=[dict(inode=99,MainPID=1),dict(inode=98,MainPID=2)]
   # Real bindings require non-init PIDs.
-  for event in events:event['pid']+=10;event['other']=event.get('other',0)+10
+  for event in events:
+   event['pid']+=10;event['other']=event.get('other',0)+10
+   if 'tid' in event:event['tid']+=10
   bindings[0]['MainPID']=11;bindings[1]['MainPID']=12
   with self.assertRaises(Refused):assess(events,bindings,{},100,[],accepted=True)
   self.assertEqual(assess(events,bindings,{},100,[])['verdict'],'DISCOVERY_ONLY')
   with self.assertRaises(Refused):assess(events,bindings,{},101,[])
   with self.assertRaises(Refused):assess(events,bindings[:1],{},100,[])
+ def test_escape_and_unsupported_io_refused(self):
+  for record in ('ESCAPE\t11\t11','UNSUPPORTED_IO_URING'):
+   with self.assertRaises(Refused):parse(self.sample().replace('DONE',record+'\nDONE'))
+ def test_old_inode_in_owner_tree_remains_external(self):
+  events=[]
+  for anchor,pid in [(99,11),(98,12)]:
+   events.extend([dict(kind='EXEC',anchor=anchor,cgroup=anchor,pid=pid,other=pid,path='/exe'),dict(kind='EXIT',anchor=anchor,cgroup=anchor,pid=pid,other=pid)])
+  events.append(dict(kind='FILE',anchor=99,cgroup=99,pid=11,tid=11,op='ACCESS',key=(253,3,42,7),mntns=100,mask=4,path='/owner/alias'))
+  bindings=[dict(inode=99,MainPID=11),dict(inode=98,MainPID=12)]
+  result=assess(events,bindings,{},100,['/owner'],preexisting_external=['253:3:42:7'])
+  self.assertEqual(result['unresolved'],[[253,3,42,7]])
+  with self.assertRaises(Refused):assess(events,bindings,{},100,['/owner'],accepted=True)
+  events[-1]['pid']=55
+  with self.assertRaises(Refused):assess(events,bindings,{},100,['/owner'])
  def test_program_nonce_injection_refused(self):
   with self.assertRaises(Refused):program('bad')
   text=program('a'*32);self.assertIn('security_file_permission',text);self.assertIn('efs-qual-parent-'+('a'*32)+'.service',text)

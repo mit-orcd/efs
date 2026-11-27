@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Explicit disposable-root-VM fixture; no soak access or automatic admission."""
-import json,subprocess,time,sys,os
+import json,subprocess,time,sys,os,re
 from pathlib import Path
-root=Path(sys.argv[1]);nonce=sys.argv[2];scratch=root/'scratch';scratch.mkdir(mode=0o700);os.chown(scratch,1000,1000)
+if os.geteuid()!=0 or len(sys.argv)!=3:raise RuntimeError('root and fixture path/nonce required')
+root=Path(sys.argv[1]);nonce=sys.argv[2]
+if re.fullmatch('[0-9a-f]{32}',nonce) is None or str(root)!='/var/tmp/efs-kernel-fixture-'+nonce:raise RuntimeError('invalid disposable fixture root')
+if root.is_symlink() or root.stat().st_uid!=0 or root.stat().st_mode & 0o022:raise RuntimeError('fixture root ownership/mode')
+if any((root/name).exists() for name in ('scratch','events.log','observer.log','before.json')):raise RuntimeError('fixture must be fresh')
+scratch=root/'scratch';scratch.mkdir(mode=0o700);os.chown(scratch,1000,1000)
+(root/'environment.json').write_text(json.dumps(dict(kernel=os.uname().release,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,observer_memory_max=1024**3,observer_cpu_percent=100)))
 sys.path.insert(0,str(root));from external_inputs import freeze,verify
 before=freeze([root/'input','/usr/bin/python3','/usr/bin/true']);(root/'before.json').write_text(json.dumps(before))
 obs='efs-input-observer-'+nonce;out=root/'events.log';err=root/'observer.log';units=[]
@@ -42,6 +48,8 @@ try:
   binding['ExecMainStatus']=row['ExecMainStatus']
  (root/'bindings.json').write_text(json.dumps(bindings));verify(before)
 finally:
+ metrics=subprocess.run(['systemctl','show',obs,'-p','MemoryPeak','-p','CPUUsageNSec','-p','ControlGroup','-p','InvocationID','-p','Result'],capture_output=True,text=True)
+ (root/'observer-metrics.txt').write_text(metrics.stdout+metrics.stderr)
  subprocess.run(['systemctl','kill','--signal=SIGINT',obs],check=False)
  time.sleep(1)
  for user,name in units:

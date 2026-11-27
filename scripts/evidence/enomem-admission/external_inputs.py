@@ -150,3 +150,35 @@ def accept(manifest,observation):
     check(not missing,'new observed external inputs: '+str(sorted(missing)[:10]))
     verify(manifest)
     return {'verdict':'PASS','scope':'observed regular-file inputs only','files':len(manifest)}
+
+
+def inode_catalog(root='/',exclude=()):
+    """Prelaunch root-filesystem identity census, without reading file payloads.
+
+    This is not a hash manifest and never admits an input. It prevents an old
+    external inode linked into the owner tree from being called newly generated.
+    Other filesystems remain unresolved until independently inventoried.
+    """
+    check(sys.platform=='linux','Linux inode catalog required')
+    import fcntl,array
+    root=Path(root);device=root.stat().st_dev;rows={};deadline=time.monotonic()+120;count=0
+    for directory,dirs,files in os.walk(root,followlinks=False):
+        check(time.monotonic()<deadline,'inode census deadline')
+        kept=[]
+        for name in dirs:
+            p=Path(directory)/name
+            if any(str(p)==x or str(p).startswith(x+'/') for x in exclude):continue
+            if not p.is_symlink() and p.stat().st_dev==device:kept.append(name)
+        dirs[:]=kept
+        for name in files:
+            p=Path(directory)/name;st=p.lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_dev!=device:continue
+            count+=1;check(count<=200000,'inode census file bound')
+            fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+            try:
+                current=os.fstat(fd);check((current.st_dev,current.st_ino)==(st.st_dev,st.st_ino),'census replacement')
+                version=array.array('l',[0]);fcntl.ioctl(fd,0x80087601,version,True)
+                key=f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}:{st.st_ino}:{version[0]&0xffffffff}'
+                rows.setdefault(key,[]).append(str(p))
+            finally:os.close(fd)
+    return rows

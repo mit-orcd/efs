@@ -19,11 +19,13 @@ def program(nonce):
    if ($cg->self.parent != 0) { $cg=$cg->self.parent->cgroup; } else { $cg=(struct cgroup*)0; }
   }
  }
+ if ($ours) { @tracked[tid]=1; }
+ else if (@tracked[tid]) { @events=count(); printf("ESCAPE\\t%d\\t%d\\n",pid,tid); }
 '''.replace('NONCE',nonce)
     regular='''
  $f=args.file;
  if ($ours && $f != 0 && ($f->f_inode->i_mode & 0xf000) == 0x8000 &&
-     $f->f_inode->i_sb->s_magic != 0x9fa0 && $f->f_inode->i_sb->s_magic != 0x62656572) {
+     $f->f_inode->i_sb->s_magic != 0x9fa0 && $f->f_inode->i_sb->s_magic != 0x62656572 && $f->f_inode->i_sb->s_magic != 0x63677270) {
 '''
     emit='''
   @events=count();
@@ -39,9 +41,10 @@ def program(nonce):
         if hook=='security_file_open':body=' if (($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) {\n'+body+' }\n'
         parts.append('fentry:'+hook+' {\n'+scope+regular+body+' }\n}\n')
     parts.append('rawtracepoint:sched_process_exec {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\n",$anchor,cgroup,pid,tid,str(((struct linux_binprm*)arg2)->filename)); }\n}\n')
-    parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,args.parent_pid,args.child_pid); }\n}\n')
-    parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,pid,tid); }\n}\n')
-    parts.append('END { printf("DONE\\n"); print(@events); clear(@events); }\n')
+    parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @tracked[args.child_pid]=1; @events=count(); printf("EVENT\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,args.parent_pid,args.child_pid); }\n}\n')
+    parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,pid,tid); delete(@tracked[tid]); }\n}\n')
+    parts.append('tracepoint:syscalls:sys_enter_io_uring_setup {\n'+scope+' if ($ours) { @events=count(); printf("UNSUPPORTED_IO_URING\\n"); }\n}\n')
+    parts.append('END { printf("DONE\\n"); print(@events); clear(@events); clear(@tracked); }\n')
     return ''.join(parts)
 
 
@@ -81,7 +84,7 @@ def parse(text,stderr=''):
     return events
 
 
-def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False):
+def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None):
     """Bind observed file objects to a PRE-execution manifest, or report gaps.
 
     Discovery never yields PASS. It returns candidate paths and unresolved keys;
@@ -95,6 +98,8 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False):
         check(any(e['kind']=='EXEC' and e['anchor']==anchor and e['pid']==pid for e in events),'missing execution-root startup')
         check(any(e['kind']=='EXIT' and e['anchor']==anchor and e['pid']==pid and e['other']==pid for e in events),'execution root not retired')
     children={e['other'] for e in events if e['kind']=='FORK'}
+    known_pids=set(anchors.values())|children
+    check(all(e['pid'] in known_pids and e.get('tid',e['pid']) in known_pids for e in events),'process without root/fork provenance')
     ended={e['other'] for e in events if e['kind']=='EXIT'}
     check(children<=ended,'unretired/missing descendant exit')
     known={(*row['device'],row['metadata'][1],row['generation']):path for path,row in manifest.items()}
@@ -114,7 +119,9 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False):
                 check(not path.endswith(' (deleted)'),'deleted external input')
                 paths.setdefault(key,set()).add(path)
     # An external read takes precedence over an owner path for the same inode.
-    external=needed-(owner_keys-set(paths))
+    if accepted:check(preexisting_external is not None,'pre-execution inode census required')
+    old={tuple(map(int,k.split(':'))) if isinstance(k,str) else tuple(k) for k in (preexisting_external or ())}
+    external=needed-(owner_keys-set(paths)-old)
     unresolved=external-set(known)
     candidates=sorted({path for key in external for path in paths.get(key,())})
     if accepted:
