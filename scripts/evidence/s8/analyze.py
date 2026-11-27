@@ -4,7 +4,8 @@
 Reads OUT_DIR (soak.py --out): plateau.json, rss-quiet-*.txt, timeline.jsonl
 and logs/n*.log. Read-only; prints the tables of the rehearsal page. An
 "instance" is one process from its start to its end; age counts from its
-first RSS sample."""
+first RSS sample. Also reads OUT_DIR/../samples.txt (sample.sh). Needs Python
+3.10 or later."""
 import calendar, collections, json, re, statistics as st, sys, time
 from pathlib import Path
 
@@ -87,6 +88,18 @@ need = {n: [0.05 * w['peak'] / 1024 / w['span'] * 3600 for w in ws]
 print('smallest growth the rule can fail, MiB/h: ' + ', '.join(
     f'{n} median {st.median(v):.0f} ({min(v):.0f}-{max(v):.0f})' for n, v in need.items())
     + f"; last-third span median {st.median(w['span'] for w in assessed):.0f} s")
+
+noise = collections.defaultdict(list)  # |10 s step| inside what the rule reads
+for w in assessed:
+    if w['role'].startswith('node'):
+        pts = from_ps(out / w['path'])[w['pid']]
+        sel = [k / 1024 for t, k in pts if t >= pts[0][0] + 120]
+        noise[w['pid']] += [abs(b - a) for a, b in zip(sel, sel[1:])]
+p95 = {pid: sorted(v)[int(len(v) * .95)] for pid, v in noise.items()}
+ratio = [p95[w['pid']] / (0.05 * w['peak'] / 1024) for w in members]
+print(f"members, assessed window samples: p95 10 s step per instance {min(p95.values()):.1f}-{max(p95.values()):.1f} MiB; "
+      f"5 % of window peak {min(0.05 * w['peak'] / 1024 for w in members):.1f}-{max(0.05 * w['peak'] / 1024 for w in members):.1f} MiB; "
+      f"p95 step at or above 5 % of peak in {sum(r >= 1 for r in ratio)} of {len(ratio)} windows")
 
 print('\n## Instances: median MiB by age (10 min blocks), 10 s noise, 5 % of peak')
 print('| role (PID) | started by, at min | life min | blocks | median / p95 10 s step MiB | 5 % of peak MiB | first to last block MiB/h |')
@@ -171,4 +184,85 @@ for role in sorted(same):
     vals = [v for _, v in same[role]]
     if len(vals) >= 2:
         print(f'| {role} | {vals[-1] - st.median(vals[:-1]):+.1f} |')
+
+print('\n## Member activity while growing (instances of 40 minutes or more)')
+sampled = collections.defaultdict(list)  # sample.sh: PID -> (RSS KiB, threads, fds)
+for line in open(out.parent / 'samples.txt'):
+    f = line.split()
+    if f[1] == 'proc':
+        sampled[f[3]].append((int(f[5]), int(f[9]), int(f[11])))
+logs = {}
+for node in range(1, 8):
+    logs[node] = []
+    for line in open(out / 'logs' / f'n{node}.log', errors='replace'):
+        m = re.match(r'(\d{4}-\d\d-\d\dT[\d:]{8})\S*Z (\S+ \S*)', line)
+        if m:
+            logs[node].append((calendar.timegm(time.strptime(m[1], '%Y-%m-%dT%H:%M:%S')),
+                               re.sub(r'\d+', 'N', m[2]), line))
+
+
+def corr(a, b):
+    if len(a) < 3 or len(set(a)) < 2 or len(set(b)) < 2:
+        return None
+    return st.correlation(a, b)
+
+
+print('| role (PID) | MiB first -> last 10 min | r(RSS, memtable bytes), 1 min | r(RSS, L1 tables) | threads first -> last '
+      '| r(RSS, threads), 300 s |')
+rt, rm, steps = [], [], {'node 1-4': [], 'node 5-7': []}
+for pid, s in series.items():
+    born, end = s[0][0], s[-1][0]
+    if not roles[pid].startswith('node') or end - born < 2400:
+        continue
+    kv = [(t, dict(re.findall(r'(\w+)=(\d+)', line))) for t, k, line in logs[int(roles[pid][5:])]
+          if k.startswith('kv-obs') and born <= t <= end]
+    pairs = collections.defaultdict(list)
+    for a in range(0, int(end - born), 60):
+        rss = [v for t, v in s if born + a <= t < born + a + 60]
+        near = [d for t, d in kv if born + a <= t < born + a + 60]
+        if rss and near:
+            for key in ('mt_bytes', 'l1'):
+                pairs[key].append((st.median(rss), st.median(int(d[key]) for d in near)))
+    r = {k: corr([x for x, _ in v], [y for _, y in v]) for k, v in pairs.items()}
+    th = sampled[pid]
+    c = corr([x[0] for x in th], [x[1] for x in th])
+    # 300 s changes: removes the common upward trend of both series
+    steps['node 1-4' if int(roles[pid][5:]) <= 4 else 'node 5-7'] += [
+        ((b[0] - a[0]) / 1024, b[1] - a[1]) for a, b in zip(th, th[1:])]
+    if c is not None:
+        rt.append(c)
+    if r.get('mt_bytes') is not None:
+        rm.append(r['mt_bytes'])
+    show = lambda x: '-' if x is None else f'{x:+.2f}'
+    print(f"| {roles[pid]} ({pid}) | {median(pid, 0, 600):.0f} -> {st.median(v for t, v in s if t > end - 600):.0f} "
+          f"| {show(r.get('mt_bytes'))} | {show(r.get('l1'))} | {th[0][1]} -> {th[-1][1]} | {show(c)} |")
+print(f'r(RSS, memtable): {min(rm):+.2f} to {max(rm):+.2f}; r(RSS, threads): median {st.median(rt):+.2f}, '
+      f'{min(rt):+.2f} to {max(rt):+.2f}, above +0.5 in {sum(x > .5 for x in rt)} of {len(rt)}')
+
+for group, v in steps.items():
+    x, y = [t for _, t in v], [m for m, _ in v]
+    print(f'{group}: 300 s changes n={len(v)}, r(dRSS, dthreads) {st.correlation(x, y):+.2f}, '
+          f'slope {st.linear_regression(x, y).slope:.2f} MiB per thread')
+
+print('\n## Log line kinds, mean count per 5 min before and after a leadership gain (members 1-4)')
+before, after, count = collections.Counter(), collections.Counter(), 0
+for node in range(1, 5):
+    moments = []
+    for t, _, line in logs[node]:
+        if 'became leader' in line and t - logs[node][0][0] >= 300 and (not moments or t - moments[-1] > 60):
+            moments.append(t)
+    for g in moments:
+        count += 1
+        for t, k, _ in logs[node]:
+            if g - 300 <= t < g + 300:
+                (before if t < g else after)[k] += 1
+print(f'gains: {count}')
+for k in sorted(set(before) | set(after), key=lambda k: before[k] - after[k]):
+    if abs(after[k] - before[k]) >= 3 * count:
+        print(f'| {k} | {before[k] / count:.1f} | {after[k] / count:.1f} |')
+
+print('\n## Log line kinds of members 5-7 over the whole run')
+for node in (5, 6, 7):
+    print(f'| member {node} |', ', '.join(f'{k} x{v}' for k, v in
+          collections.Counter(k for _, k, _ in logs[node]).most_common(10)), '|')
 
