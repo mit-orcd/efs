@@ -1774,12 +1774,12 @@ int efs_txn_read(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
     return efs_txn_read_ex(kv, key, klen, coord, ctx, val, vlen, NULL);
 }
 
+/* The records one reduce scan met: their values back to back. */
 struct red_acc {
-    efs_txn_coord_fn coord;
-    void *ctx;
-    struct efs_txn_reduce *out;
-    struct efs_txn_pending *pend;
+    uint8_t *buf; /* first[] until it outgrows it */
+    uint32_t len, cap;
     int rc;
+    uint8_t first[1024];
 };
 
 static void pend_add(struct efs_txn_pending *p, const struct efs_txid *t,
@@ -1835,40 +1835,86 @@ int efs_txn_pending_recheck(const struct efs_txn_pending *pend,
     return EFS_OK;
 }
 
+/* [txid][parts][reduce payload]: the record's length, 0 for any other shape. */
+static uint32_t red_record(const uint8_t *val, uint32_t vlen, struct efs_txid *t,
+                           struct efs_txn_parts *p)
+{
+    uint32_t used = 0;
+
+    if (parse_parts_txid(val, vlen, t, p, &used) != EFS_OK ||
+        16 + used + EFS_TXN_REDUCE_WIRE > vlen)
+        return 0;
+    return 16 + used + EFS_TXN_REDUCE_WIRE;
+}
+
+/* Copies only. The scan holds the KV read section, which apply needs and the
+ * coordinator's authority may wait on apply, so nothing asks here (K175). */
 static int red_cb(void *user, const uint8_t *key, uint32_t klen,
                   const uint8_t *val, uint32_t vlen)
 {
     struct red_acc *a = user;
     struct efs_txid t;
     struct efs_txn_parts p;
-    uint32_t used = 0;
-    int dec = 0, rc;
-    const uint8_t *pay;
 
     (void)key;
     (void)klen;
-    rc = parse_parts_txid(val, vlen, &t, &p, &used);
-    if (rc != EFS_OK)
+    if (!vlen || red_record(val, vlen, &t, &p) != vlen)
         return 0;
-    if (16 + used + EFS_TXN_REDUCE_WIRE != vlen)
-        return 0;
-    rc = decide_visible(a->coord, a->ctx, &t, &p, &dec);
-    if (rc != EFS_OK) {
-        a->rc = rc;
+    if (vlen > EFS_TXN_RED_COLLECT_MAX - a->len) {
+        a->rc = EFS_ERR_BUSY;
         return 1;
     }
-    if (dec == EFS_TXN_UNDECIDED)
-        pend_add(a->pend, &t, &p);
-    if (dec != EFS_TXN_COMMIT)
-        return 0;
-    pay = val + 16 + used;
-    if (rd64(pay) > a->out->max_mtime)
-        a->out->max_mtime = rd64(pay);
-    if (rd64(pay + 8) > a->out->max_ctime)
-        a->out->max_ctime = rd64(pay + 8);
-    if (rd64(pay + 16) > a->out->mtime_gen)
-        a->out->mtime_gen = rd64(pay + 16);
+    if (vlen > a->cap - a->len) {
+        uint32_t cap = 2 * a->cap; /* a record is smaller than first[] */
+        uint8_t *grown = realloc(a->buf == a->first ? NULL : a->buf, cap);
+
+        if (!grown) {
+            a->rc = EFS_ERR_NOMEM;
+            return 1;
+        }
+        if (a->buf == a->first)
+            memcpy(grown, a->first, a->len);
+        a->buf = grown;
+        a->cap = cap;
+    }
+    memcpy(a->buf + a->len, val, vlen);
+    a->len += vlen;
     return 0;
+}
+
+/* The decisions of the collected records, in scan order, with no view held. The
+ * copies may have been resolved since: their decision still answers (or is
+ * reclaimed: BUSY), and the caller sees the lane's seq move. */
+static int red_fold(const struct red_acc *a, efs_txn_coord_fn coord, void *ctx,
+                    struct efs_txn_reduce *out, struct efs_txn_pending *pend)
+{
+    uint32_t off, n;
+
+    for (off = 0; off < a->len; off += n) {
+        struct efs_txid t;
+        struct efs_txn_parts p;
+        const uint8_t *pay;
+        int dec = 0, rc;
+
+        n = red_record(a->buf + off, a->len - off, &t, &p);
+        if (!n)
+            return EFS_ERR_PROTO; /* not reached: red_cb copied whole records */
+        rc = decide_visible(coord, ctx, &t, &p, &dec);
+        if (rc != EFS_OK)
+            return rc;
+        if (dec == EFS_TXN_UNDECIDED)
+            pend_add(pend, &t, &p);
+        if (dec != EFS_TXN_COMMIT)
+            continue;
+        pay = a->buf + off + n - EFS_TXN_REDUCE_WIRE;
+        if (rd64(pay) > out->max_mtime)
+            out->max_mtime = rd64(pay);
+        if (rd64(pay + 8) > out->max_ctime)
+            out->max_ctime = rd64(pay + 8);
+        if (rd64(pay + 16) > out->mtime_gen)
+            out->mtime_gen = rd64(pay + 16);
+    }
+    return EFS_OK;
 }
 
 int efs_txn_reduce_read(struct efs_kv *kv, const uint8_t *lane_key, uint32_t klen,
@@ -1926,14 +1972,17 @@ int efs_txn_reduce_read_value_ex(struct efs_kv *kv, const uint8_t *lane_key,
     rc = efs_kv_key_reduce_prefix(lane_key, klen, pref, &pl);
     if (rc != EFS_OK)
         return rc;
-    memset(&a, 0, sizeof(a));
-    a.coord = coord;
-    a.ctx = ctx;
-    a.out = out;
-    a.pend = pend;
+    a.buf = a.first;
+    a.len = 0;
+    a.cap = sizeof(a.first);
+    a.rc = EFS_OK;
     rc = efs_kv_scan_prefix(kv, pref, pl, red_cb, &a);
     if (a.rc != EFS_OK)
-        return a.rc;
+        rc = a.rc;
+    if (rc == EFS_OK)
+        rc = red_fold(&a, coord, ctx, out, pend);
+    if (a.buf != a.first)
+        free(a.buf);
     return rc;
 }
 
