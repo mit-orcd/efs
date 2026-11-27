@@ -24,8 +24,7 @@ The test target creates only local temporary fixtures. It does not invoke Linux
 services, mount/unmount anything, signal unrelated processes, use root privileges,
 or activate remote resources. Cleanup tests simulate ownership transitions;
 real root cleanup is covered by the separate source-bound VM receipt. Test scripts and evidence are linked
-from the repository testing guide. Each optimized unittest suite is also run
-independently with a 30-second outer bound. Native diagnostic limits remain
+from the repository testing guide. The Make target executes each script separately in normal and optimized mode. Native diagnostic limits remain
 15-second compilation, 5-second native case, 30-second actual-owner suite.
 
 [supervisor.py](supervisor.py) offers `--review MANIFEST` for pure validation and
@@ -92,8 +91,8 @@ unfinished requests, malformed output, changed identities or replaced paths.
 
 A process-start digest is SHA256 of compact sorted JSON containing boot ID, PID,
 PID namespace link text and procfs start ticks. The stopped-child handshake records
-it before exec. Native controls test binding; full-client Linux execution remains
-NOTRUN. The separate EBUSY parser is not a duplicate launcher; its producer hookup
+it before exec. Native controls test binding; the historical full-client Linux
+run is source-bound to the qualification report. The separate EBUSY parser is not a duplicate launcher; its producer hookup
 and per-syscall phase attribution remain NOTRUN. No aggregate counters imply a
 natural failure cause.
 
@@ -119,14 +118,17 @@ observed mount namespace. The scanner requires independently admitted host boot
 and PID namespace identity, rejects hidden/incomplete procfs, unknown held mount
 namespaces and persistent nsfs mounts, and checks actual reference mount IDs so
 detached mounts do not disappear from proof. Enumeration keeps its own procfs
-FD iterator open; metadata and identity snapshots must stay stable. Only the
+FD iterator open; every task has stable identity/namespace checks. Task maps
+must match the PID-level maps/map_files view with complete stable range coverage.
+Missing permissions or racing tasks/mappings refuse proof. Only the
 collector's exact pinned root/sealed-store directory handles can be exempted,
 never data-file handles. These are conservative snapshots, not deletion authority.
 
 [pinned_cleanup.py](pinned_cleanup.py) is a separate, unactivated root-only helper
 for NEW synthetic stores. It refuses privileged fixtures, non-fresh nonce roots,
-unverified owner records, non-root/sticky parents, symlinks, hardlinks, mount
-crossings, replacement entries, or absent closure. It seals the owner root and
+unverified owner records, non-root/sticky parents, hardlinks, special files, mount
+crossings, replacement entries, or absent closure. Symlink inodes are checked
+with lstat and unlinked without opening or changing their targets. It seals the owner root and
 stores as root-only, then requires a **second** global closure proof. This removes
 the fixture UID's ability to replace names after proof. Directory-relative
 openat2 operations never cross mounts. Only literal `stores` children are removed;
@@ -134,9 +136,9 @@ owner/evidence/source/build paths are not traversed for deletion. The empty stor
 directory is retained and evidence access restored after deletion. A failed proof
 leaves sealed data for parent review. Root/admin actors are trusted. The helper
 inherits the campaign deadline and adds no runtime allowance (maximum 30 seconds
-within remaining time). Actual privilege separation, openat2 and cleanup are
-NOTRUN and require explicit parent admission; no sudo or root service is started
-by this package. Preserved soak trees are ineligible.
+within remaining time). Historical root cleanup passed on its recorded source;
+root qualification with the strengthened inventory is NOTRUN and requires
+explicit parent admission. Preserved soak trees are ineligible.
 
 ## Remaining admission gates
 
