@@ -91,10 +91,17 @@ or claim a complete crash-run denominator. No crash-run batching metric issued.
 
 ## Reproduction and retention
 
-Exact historical launch scripts are committed under
-`scripts/evidence/p3j/linux-20261127/`: remote-build.sh (includes initial overlong
-label), remote-live.sh (includes failed attempt), remote-rebuild.sh (successful
-label and mounted smoke), remote-k13.sh (both K13 variants and reducers).
+Exact historical launch scripts are committed as:
+
+- `scripts/evidence/p3j/linux-20261127/remote-build.sh`: includes the initial overlong label.
+- `scripts/evidence/p3j/linux-20261127/remote-live.sh`: includes the failed attempt.
+- `scripts/evidence/p3j/linux-20261127/remote-rebuild.sh`: successful label and mounted smoke.
+- `scripts/evidence/p3j/linux-20261127/remote-k13.sh`: both K13 variants and reducers.
+
+These scripts preserve the historical attempts and their individual `.exit`
+receipts; successful shell completion alone is not a passing gate. Inspect each
+control/build/launch exit receipt and reduction result, including expected refusals.
+
 Prerequisites: exclusive idle Linux host, toolchain/make/Python3, fuse3 development
 files and /dev/fuse access, libibverbs development files, timeout, free ports
 19360–19382, sufficient home storage; no MPI required for these scoped tests.

@@ -132,10 +132,12 @@ def run(c,env=None):
 # oracle is valid: unrelated test clusters must not consume that allowance.
 # REPORT step-down also owns a strict per-operation 3 s fault bound. Six
 # pool slots did not keep a new two-slot snapshot importer off its disk.
+# Stop-progress also asserts a five-second small-client stop and observes
+# a three-second stalled revoke; keep unrelated pooled I/O off those clocks.
 # Their workloads, age windows and deadlines remain unchanged.
 EXCLUSIVE=re.compile(r"rdma|shutdown|client_processes|server_processes|cluster_stop|opid_admission|"
                      r"tsan|leak|make_test|fork_oracle|stage_evict_lru|storage_root_inventory|"
-                     r"bench|test_soak\.py|test_pack_dup_candidate|test_w166_authority|test_report_stepdown")
+                     r"bench|test_soak\.py|test_pack_dup_candidate|test_w166_authority|test_report_stepdown|test_stop_progress")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
 import threading

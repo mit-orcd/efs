@@ -470,3 +470,37 @@ against unchanged cce29 source/binaries. K38 repeated PASS in 18.642 and
 NOTRUN because the sequence stopped on that failure. Empty cgroup/mount
 closure and no guard failures. The failed timing repetition remains FAIL;
 it is not dropped from acceptance evidence.
+
+
+After retaining failed K38 text logs and verifying no owned processes/mounts,
+obsolete af27/af28 source/build/scratch trees and af29 transient scratch were
+pruned (`pre-prune-closure.json`, top-level `PRUNED.txt`). They are no longer
+accounting roots because they no longer exist; all retained evidence remains
+counted. No workload, test assertion, scanner rule or budget changed.
+`g6b-timing-check` then PASSes all six repetitions on the same cce29 source:
+K38 17.482/18.310/17.578s; stop-progress 16.060/15.883/16.292s, each below 20s.
+Empty process/mount closure, no guard failure. Driver-v10 is reproducible from
+`2a1161be8`'s linux_controller.py and records its own SHA separately. This
+comparison does not establish pruning as the sole cause of the timing change;
+the complete full gate must still be rerun and g6 remains INCOMPLETE.
+
+The final J handoff follow-ups bc6c8c0bc and 71649d624 are integrated as tooling,
+tests and documentation only. The [scoped Linux receipt](p3j-linux-live-20261127.md)
+remains bound to its exact bc6c8c0bc source: controls, mounted capture and ordinary/
+private K13 correctness PASS; K13 crash measurement incomplete; P1, optimization
+A/B, full affected Stage2/K14 and performance acceptance NOTRUN. Review adds
+manifest path/identity refusal and retains unknown archive Git cleanliness,
+passing 20 local tests. These review edits are not relabeled as the historical
+17-test Linux source. Product src/public-header bytes are unchanged from cce29.
+Devel's subsequent 1568fe404 update is documentation only and is integrated.
+
+
+The runner's isolation policy also omitted stop-progress despite its 5-second
+small-client stop assertion and 3-second stalled-revoke observation. It now
+runs in the existing exclusive group after pooled I/O. The scheduler control
+fails before the change (stop-progress starts before pooled.done, exit 9) and
+passes after it. This verifies ordering, not that contention alone caused the
+original 22.6-second result. Test workload, internal assertions, outer resource
+limits and 20-second budget are unchanged. K38 remains in its original pool.
+The original failed control and corrected full runner-control logs are retained
+as stop-scheduler-red/green; both runtime timing failures stay in this summary.

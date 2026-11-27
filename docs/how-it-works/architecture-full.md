@@ -1640,7 +1640,7 @@ living documents stay here, including the dated
 
 ### Start here
 
-[Append prepared-admission Linux qualification](../status/2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; global preload approach withdrawn after 15 native failures; cleanup correction and expiry repetitions PASS; integrated full run completes 885 commands with zero correctness failures, but two timing overruns leave it INCOMPLETE; K38 isolated third repetition times out. Remaining host/topology gates open.
+[Append prepared-admission Linux qualification](../status/2026-11/append-linux-qualification-20261127.md): focused checks pass on `258efeeb4`; broad sanitizers PASS; original native INCOMPLETE on disk-scanner churn retained; global preload approach withdrawn after 15 native failures; cleanup correction and expiry repetitions PASS; integrated full run completes 885 commands with zero correctness failures, but two timing overruns leave it INCOMPLETE; original isolated K38 timeout retained; after scratch cleanup, all six timing repetitions PASS. Full rerun and remaining host/topology gates open.
 
 | Need | Read |
 | --- | --- |
