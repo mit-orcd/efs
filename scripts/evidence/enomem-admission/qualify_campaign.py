@@ -18,13 +18,17 @@ from retirement import finalize
 from pinned_cleanup import cleanup_stores
 
 
-def main(root,uid,mode="normal"):
+def main(root,uid,mode="normal",trace_config=None):
     check(mode in ("normal","interrupt-build","interrupt-client1","cleanup-control"),"qualification mode")
     root=Path(root);uid=int(uid);nonce=root.name.removeprefix('efs-enomem-')
     check(os.geteuid()==0 and uid>0 and root.name=='efs-enomem-'+nonce,'isolated root qualification parent')
     helper=Path(__file__).resolve().parent
     check(helper.stat().st_uid==0 and not helper.stat().st_mode&0o022,'immutable root helpers required')
     host={'boot_id':Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'pid_namespace':os.readlink('/proc/1/ns/pid')}
+    trace=None
+    if trace_config:
+        from qualification_trace import config,service_argv,move_tracer
+        trace=config(trace_config,root,helper)
     control=Path('/run')/('efs-enomem-'+nonce);control.mkdir(mode=0o711)
     infrastructure=['/system.slice/systemd-udevd.service/udev','/system.slice/systemd-userdbd.service']
     def accounting():
@@ -35,7 +39,12 @@ def main(root,uid,mode="normal"):
             if not path.exists():usage[component]=0;continue
             row=store_inspection.inspect_store(path);check(row['ok'],'component allocation incomplete');usage[component]=row['bytes']
         whole=store_inspection.inspect_store(root);check(whole['ok'] and whole['bytes']>=sum(usage.values()),'frozen allocation snapshot changed')
-        usage['evidence']+=whole['bytes']-sum(usage.values());return usage
+        usage['evidence']+=whole['bytes']-sum(usage.values())
+        if trace:
+            trace_bytes=sum(p.stat().st_blocks*512 for parent in (control,Path(trace['trace_directory'])) for p in parent.rglob('*') if p.is_file())
+            check(trace_bytes<=256*1024**2,'qualification trace disk bound')
+            usage['evidence']+=trace_bytes
+        return usage
     endpoint=control/'inventory.sock';broker=Broker(endpoint,root,nonce,uid,host,infrastructure,accounting)
     toolnames={'make':'make','cc':'gcc','python':'python3','fusermount':'fusermount3','systemctl':'systemctl','systemd_run':'systemd-run'}
     tools={k:str(Path('/usr/bin',v).resolve()) for k,v in toolnames.items()}
@@ -54,9 +63,12 @@ def main(root,uid,mode="normal"):
     inputs={'source_digest':source['digest'],'required_source_files':sorted(source['files']),
             'external_files':{p:file_hash(p) for p in sorted(external)},'host_identity':host,
             'inventory_socket':str(endpoint),'host_processes':[],'host_infrastructure_cgroups':infrastructure}
+    if trace:
+        inputs['external_files'].update({p:r['sha256'] for p,r in trace['external_manifest'].items()})
     inputs['build_digest']=build_identity(plan,inputs)
     manifest=root/'input/manifest.json'
     args=unit_argv(plan,nonce,str(manifest));args[-3:]=[str(helper/'qualification_gate.py'),str(manifest)]
+    if trace:args=service_argv(args,control,uid)
     env=dict(os.environ,XDG_RUNTIME_DIR='/run/user/'+str(uid),DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/'+str(uid)+'/bus',PYTHONDONTWRITEBYTECODE='1')
     output=control/'inner.jsonl';log=control/'unit.log'
     started=time.monotonic();child=None;pidfd=None;cli_stopped=False
@@ -72,6 +84,9 @@ def main(root,uid,mode="normal"):
                 if pid:break
                 check(time.monotonic()<end,'unit bootstrap timeout');time.sleep(.05)
             pidfd=os.pidfd_open(pid)
+            if trace:
+                binding=move_tracer(pid,nonce)
+                (control/'tracer-binding.json').write_text(json.dumps(binding))
             # Hold systemd-run's bus reference until root has checked the dead
             # unit. Otherwise systemd may garbage-collect its InvocationID.
             os.kill(child.pid,signal.SIGSTOP);cli_stopped=True
