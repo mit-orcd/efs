@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow] [--race-seconds 60]
+"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow,held] [--race-seconds 60]
 
 K185 (D65): what mount B reads while mount A, on another member, shrinks a file. 3 members, mounts A (node 1) and
 B (node 2). Content is random non-zero bytes, so a zero in a read is never file content; each read is printed as its
@@ -15,6 +15,9 @@ length and runs of o (the old version's bytes), n (the new one's), z (zeros), x 
 
   grow    B holds the file open and has read it; A appends and closes. B reads on the held descriptor at later times,
           then after an fstat. STALE = fewer bytes than the member's size on the held descriptor (not part of the verdict).
+  held    B holds the file open; A rewrites it shorter (ftruncate 0, write, close). B reads on the held descriptor
+          0.3 to 30 s after the close, then through a second open, then after an fstat; with and without a B read
+          while A had it open.
 
 Daemons listen on 18900 to 18999 only.
 
@@ -347,11 +350,41 @@ def grow(A, B):
         os.close(fd)
 
 
+def held(A, B):
+    cases = []
+    for label, s0, s1 in SIZES:
+        for between in ('read', 'quiet'):
+            name = f'h-{label}-{between}'
+            old, new = content(name + 'old', s0), content(name + 'new', s1)
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            os.fstat(fd)
+            w = os.open(A.path / name, os.O_WRONLY)
+            os.ftruncate(w, 0)
+            if between == 'read':
+                print(f'held {name} while A open: {show(os.pread(fd, s0, 0), old, new, kind="held")}', flush=True)
+            os.pwrite(w, new, 0)
+            os.close(w)
+            cases.append((name, fd, old, new, time.time()))
+    for at in (0.3, 1, 4, 10, 30):
+        for name, fd, old, new, closed in cases:
+            time.sleep(max(0, closed + at - time.time()))
+            print(f'held {name} close+{at}s: {show(os.pread(fd, len(old), 0), old, new, kind="held")}', flush=True)
+    for name, fd, old, new, closed in cases:
+        print(f'held {name} second open: {show(read_all(B.path / name)[1], old, new, kind="held")}', flush=True)
+        print(f'held {name} held fd after second open: {show(os.pread(fd, len(old), 0), old, new, kind="held")}',
+              flush=True)
+        size = os.fstat(fd).st_size
+        print(f'held {name} after fstat={size}: {show(os.pread(fd, len(old), 0), old, new, kind="held")}', flush=True)
+        os.close(fd)
+
+
 def body():
     h.form(c)
     A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b', env=dict(env, EFS_K185='1'))
     for part in a.parts.split(','):
-        {'window': window, 'gap': gap, 'race': race, 'grow': grow}[part](A, B)
+        {'window': window, 'gap': gap, 'race': race, 'grow': grow, 'held': held}[part](A, B)
     v.row('K185', not bad, f'reads longer than the new version with zeros past its end: {dict(bad) or 0}')
 
 

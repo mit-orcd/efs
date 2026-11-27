@@ -67,6 +67,8 @@ int main(void){struct efs_msg_inode_lookup_reply r;
  }
  forward=0;missing_name=missing_inode=0;
  host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==0);
+ /* K185: the reply names the epoch the size collect validated. */
+ assert(r.rpc.inode.content_epoch==3);
  struct lookup_server server={.id=3};h.s=&server;
  host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==3);h.s=0;
  forward=1;missing_name=missing_inode=0;

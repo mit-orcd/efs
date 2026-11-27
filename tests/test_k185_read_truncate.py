@@ -134,7 +134,8 @@ def steps(A, B):
         assert got == want, f'{name} new open: len={len(got)} want {len(want)}'
         print(f'steps {name}: PASS', flush=True)
 
-    for label, s0, s1 in (('s6', 198604, 35114), ('over512k', 600000, 250000), ('over1m', 1300000, 290000)):
+    for label, s0, s1 in (('1chunk', 100000, 35114), ('s6', 198604, 35114), ('over512k', 600000, 250000),
+                          ('over1m', 1300000, 290000)):
         for before in ('open', 'fstat'):
             name = f'held-{label}-{before}'
             old, fd, ino = make(name, s0)
