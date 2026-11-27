@@ -502,6 +502,7 @@
     "scripts/evidence/pump-logging/pump_logging_slots.py": 2,
     "scripts/evidence/rdma/qualify_rdma.py": 4,
     "scripts/evidence/s8/analyze.py": 7,
+    "scripts/evidence/s8/detail.py": 1,
     "scripts/evidence/s8/rdma_tests.sh": 4,
     "scripts/evidence/s8/run.sh": 2,
     "scripts/evidence/s8/sample.sh": 1,
@@ -2697,6 +2698,7 @@
     "scripts/evidence/pump-logging/pump_logging_slots.py": "10e4fb29d00e794b31415700acccbe974756ed6d3a820409a63f87502b4ccf73",
     "scripts/evidence/rdma/qualify_rdma.py": "9e0d464cb90e8cf200e907a4c909608eb19186ec578ad5517996ff27a98bdf62",
     "scripts/evidence/s8/analyze.py": "bca785e8686f1ec711fdb93b9d6b38f63f42978dc9495510edac104018ed4b18",
+    "scripts/evidence/s8/detail.py": "e9e36dbb7a8314753f070830e1164b3760afdcd178b35f38f1c3e73541bb5707",
     "scripts/evidence/s8/rdma_tests.sh": "0b706b851b359c523046e8a3eaa19e14249cb8daeb01f6915e70dfc875e89ab0",
     "scripts/evidence/s8/run.sh": "b0fc8ba5d7fbf01985eb75bc50ddbc482122a461cd1cf419bb7f09390791fd37",
     "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
@@ -4362,5 +4364,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "20b6ed13f504a0e8bd093f0b61d48f5e88d2fe80"
+  "source_commit": "531d13c55cbd717c892c7cfc29c2556a90140632"
 }

@@ -18,7 +18,7 @@ living documents stay here, including the dated
 
 ## Current
 
-[4 h soak rehearsal on amd, Nov 27](2026-11/soak-rehearsal-amd-20261127.md): TCP 4 h **FAIL** on `ced200c52`, only the RSS plateau rule (18 of 97 windows); 33/33 events and 17/17 verifies passed. 15 min TCP and soft-RoCE RDMA PASS; 4 h RDMA NOTRUN.
+[4 h soak rehearsal on amd, Nov 27](2026-11/soak-rehearsal-amd-20261127.md): TCP 4 h **FAIL** on `ced200c52`, only the RSS plateau rule (18 of 97 windows); 33/33 events and 17/17 verifies passed. 15 min TCP and soft-RoCE RDMA PASS; 4 h RDMA NOTRUN. A diagnostic second 4 h run on `0b2c6c583` **FAIL**s the same rule (10 of 105 windows); by its pre-registered rules neither a leak nor a faulty rule is shown.
 
 [K170 Linux qualification — scoped PASS](2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
