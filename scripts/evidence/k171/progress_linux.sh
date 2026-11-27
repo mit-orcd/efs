@@ -1,11 +1,12 @@
 #!/bin/bash
 # K171 change 1: Linux unit run of src/client/progress.c and the two job queues
 # that wait with it. Run from the source root; each part is under 300 s.
-# usage: progress_linux.sh <log directory> <commit> core|mutants|loops|tree|rows|rowloops|k153
+# usage: progress_linux.sh <log directory> <commit> core|mutants|loops|tsanloop|tree|rows|rowloops|k153
 #   core   build, test_wb_interface, the progress and queue tests plain and under
 #          TSan, ASan/UBSan and (progress) memcheck
 #   mutants after core: both mutant sets (their own part: with core they pass 280 s)
-#   loops  the same tests many times, most of them under load
+#   loops  the same tests many times under load
+#   tsanloop  40 TSan runs of the progress test, one after another
 #   tree   after core: the unit tests that read client sources (sliced_run.py)
 #   rows   after core: commit 2's other rows. Their tests under TSan and
 #          ASan/UBSan, the C unit binaries, the tests the Mac cannot build, and
@@ -63,6 +64,8 @@ loops)
     step loaded bash -c "n=\$(seq 1 400 | xargs -P 32 -I{} sh -c 'python3 $t >/dev/null 2>&1 || echo FAILED {}' | tee /dev/stderr | wc -l); echo failures of 400: \$n; [ \$n -eq 0 ]"
     # Each of the three queue tests 400 times, 48 at a time; their output stays.
     step pool_loaded bash -c "n=\$(for i in \$(seq 1 400); do for p in $pool; do echo \$p \$i; done; done | L='$L' xargs -P 48 -n 2 sh -c 'python3 \$0 >\"\$L/q/\$(basename \$0 .py).\$1.log\" 2>&1 || echo FAILED \$0 \$1' | tee /dev/stderr | wc -l); echo failures of 1200: \$n; [ \$n -eq 0 ]"
+    ;;
+tsanloop)
     step tsanloop bash -c "i=0; f=0; while [ \$i -lt 40 ]; do EFS_TEST_TSAN=1 TSAN_OPTIONS=detect_deadlocks=0 python3 $t >/dev/null 2>&1 || f=\$((f+1)); i=\$((i+1)); done; echo failures of 40: \$f; [ \$f -eq 0 ]"
     ;;
 tree)
@@ -79,9 +82,7 @@ rows)
     done
     # FUSE-source tests that need Linux or libefs.a; those that start daemons
     # (b_geometry, k33_*, w153_formation) or bind cluster ports (qualify_driver)
-    # are not unit runs. k32_entry_count links verbs.
-    printf '#!/bin/sh\nexec /usr/bin/gcc "$@" -libverbs -lrdmacm\n' >"$L/ccverbs"
-    chmod +x "$L/ccverbs"
+    # are not unit runs.
     for n in alloc_value_guard apply_unsupported dir_migrate_visibility faults_env_ignored host_outbox \
         k150_collector mkdir_admission_apply namespace_bounds namespace_session_apply put_drain \
         put_ticket_batch raft_ack_window readindex_pair readindex_publish receive_persist \
@@ -89,7 +90,7 @@ rows)
         txn_read_authority; do
         step linux-$n python3 tests/test_$n.py
     done
-    step linux-k32_entry_count env CC="$L/ccverbs" python3 tests/test_k32_entry_count.py
+    step linux-k32_entry_count python3 tests/test_k32_entry_count.py
     step k170_mutants python3 scripts/evidence/k170/drain_scratch_mutants.py
     step held_unit_mutants python3 scripts/evidence/k171/held_unit_mutants.py
     echo "tsan warnings: $(cat "$L"/*tsan.log | grep -c 'WARNING: ThreadSanitizer')" >>"$S"
@@ -102,6 +103,6 @@ rowloops)
 k153)
     step k153_mutants python3 -u scripts/evidence/k153/pressure_mutants.py
     ;;
-*) echo "part: core, mutants, loops, tree, rows, rowloops or k153" >&2; exit 2 ;;
+*) echo "part: core, mutants, loops, tsanloop, tree, rows, rowloops or k153" >&2; exit 2 ;;
 esac
 ! grep -q 'rc=[^0]' "$S"
