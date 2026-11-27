@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 122 diagnostic keys in 300 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 123 diagnostic keys in 301 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -81,6 +81,7 @@ Found: 122 diagnostic keys in 300 (key, function) rows, 30 error codes; 406 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `cmd_settings` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
+| `epoch-sweep` | `src/client/ops.c` | `efs_client_epoch_sweep` | `client/ops` |
 | `flush-meta` | `src/client/efs_fuse/write.c` | `efs_fuse_flush_ino` | `client/efs_fuse.write` |
 | `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` | `client/efs_fuse.append` |
 | `force-discard` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |

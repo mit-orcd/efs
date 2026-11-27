@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow] [--race-seconds 60]
+"""read_truncate.py --work EMPTY_DIR [--parts window,gap,race,grow,held,own,unlinked,midwrite] [--race-seconds 60]
 
 K185 (D65): what mount B reads while mount A, on another member, shrinks a file. 3 members, mounts A (node 1) and
 B (node 2). Content is random non-zero bytes, so a zero in a read is never file content; each read is printed as its
@@ -15,6 +15,14 @@ length and runs of o (the old version's bytes), n (the new one's), z (zeros), x 
 
   grow    B holds the file open and has read it; A appends and closes. B reads on the held descriptor at later times,
           then after an fstat. STALE = fewer bytes than the member's size on the held descriptor (not part of the verdict).
+  held    B holds the file open; A rewrites it shorter (ftruncate 0, write, close). B reads on the held descriptor
+          0.3 to 30 s after the close, then through a second open, then after an fstat; with and without a B read
+          while A had it open.
+
+  own     B holds 4 KiB of unflushed write; A empties the file, writes 100 KiB and closes. What B reads.
+  unlinked  B holds a descriptor; A shrinks or rewrites the file and unlinks it. What B reads for 30 s.
+  midwrite  B reads while A is part way through a rewrite whose report goes without one chunk's record (fault client),
+          then after the record follows. Each of B's reads is printed between two member queries of size and rows.
 
 Daemons listen on 18900 to 18999 only.
 
@@ -50,6 +58,7 @@ a = h.parse(__doc__, lambda p: [p.add_argument('--parts', default='window,gap,ra
                                 p.add_argument('--race-seconds', type=int, default=60)])
 v = h.Verdicts()
 env = h.base_env(a)
+env['EFS_FAULT_REPORT_FILE'] = str(Path(a.work).resolve() / 'report-fault')  # absent except in midwrite
 c = h.cluster(a, 'k185', [1, 2, 3], env)
 assert all(18900 <= p <= 18999 for p in c.ports.values()), c.ports
 K = 1024
@@ -57,6 +66,7 @@ SIZES = (('1chunk', 100000, 35114), ('s6', 198604, 35114), ('over512k', 600000, 
          ('over1m', 1300000, 290000))
 NZ = bytes([1] + list(range(1, 256)))
 bad = Counter()
+errors = Counter()
 
 
 def content(seed, n):
@@ -347,11 +357,190 @@ def grow(A, B):
         os.close(fd)
 
 
+def held(A, B):
+    cases = []
+    for label, s0, s1 in SIZES:
+        for between in ('read', 'quiet'):
+            name = f'h-{label}-{between}'
+            old, new = content(name + 'old', s0), content(name + 'new', s1)
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            os.fstat(fd)
+            w = os.open(A.path / name, os.O_WRONLY)
+            os.ftruncate(w, 0)
+            if between == 'read':
+                print(f'held {name} while A open: {show(os.pread(fd, s0, 0), old, new, kind="held")}', flush=True)
+            os.pwrite(w, new, 0)
+            os.close(w)
+            cases.append((name, fd, old, new, time.time()))
+    for at in (0.3, 1, 4, 10, 30):
+        for name, fd, old, new, closed in cases:
+            time.sleep(max(0, closed + at - time.time()))
+            print(f'held {name} close+{at}s: {show(os.pread(fd, len(old), 0), old, new, kind="held")}', flush=True)
+    for name, fd, old, new, closed in cases:
+        print(f'held {name} second open: {show(read_all(B.path / name)[1], old, new, kind="held")}', flush=True)
+        print(f'held {name} held fd after second open: {show(os.pread(fd, len(old), 0), old, new, kind="held")}',
+              flush=True)
+        size = os.fstat(fd).st_size
+        print(f'held {name} after fstat={size}: {show(os.pread(fd, len(old), 0), old, new, kind="held")}', flush=True)
+        os.close(fd)
+
+
+def own(A, B):
+    """B holds 4 KiB it has not flushed; A empties the file, writes 100 KiB and closes. Not part of the verdict."""
+    name = 'own-1m'
+    old, new, mine = content(name + 'old', 1024 * K), content(name + 'new', 100 * K), content(name + 'mine', 4096)
+    write(A.path / name, old)
+    time.sleep(0.3)
+    fd = os.open(B.path / name, os.O_RDWR)
+    assert os.pread(fd, len(old), 0) == old
+    ino = os.stat(A.path / name).st_ino
+
+    def step(what):
+        got = read_all(A.path / name)[1]
+        print(f'own step {what}: member={member_size(ino)} A reads len={len(got)} own4k={got[:4096] == mine}', flush=True)
+
+    os.pwrite(fd, mine, 0)
+    w = os.open(A.path / name, os.O_WRONLY)  # no query in between: B's 4 KiB must still be unflushed here
+    os.ftruncate(w, 0)
+    os.pwrite(w, new, 0)
+    os.close(w)
+    closed = time.time()
+    step('A closed')
+    time.sleep(2)  # B makes no call
+    step('2 s later')
+    for at in (0.3, 1, 4, 10):
+        time.sleep(max(0, closed + at - time.time()))
+        got = os.pread(fd, len(old), 0)
+        print(f'own close+{at}s: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine} '
+              f'fstat={os.fstat(fd).st_size} member={member_size(ino)}', flush=True)
+    os.fsync(fd)
+    got = os.pread(fd, len(old), 0)
+    print(f'own after fsync: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine} member={member_size(ino)}')
+    os.close(fd)
+    for who, mount in (('B', B), ('A', A)):
+        got = read_all(mount.path / name)[1]
+        print(f'own new open on {who}: {show(got[4096:], old, new, 4096)} own4k={got[:4096] == mine}', flush=True)
+
+
+def unlinked(A, B):
+    """B holds a descriptor; A shrinks or rewrites the file and removes its only name."""
+    for label, s0, s1 in (SIZES[1], SIZES[3]):
+        for shape in ('shrink-unlink', 'unlink-shrink', 'rewrite-unlink'):
+            name = f'u-{label}-{shape}'
+            old = content(name + 'old', s0)
+            new = content(name + 'new', s1) if shape == 'rewrite-unlink' else old[:s1]
+            write(A.path / name, old)
+            time.sleep(0.3)
+            fd = os.open(B.path / name, os.O_RDONLY)
+            assert os.pread(fd, s0, 0) == old
+            ino = os.fstat(fd).st_ino
+            w = os.open(A.path / name, os.O_WRONLY)
+            if shape == 'unlink-shrink':
+                os.unlink(A.path / name)
+            os.ftruncate(w, 0 if shape == 'rewrite-unlink' else s1)
+            if shape == 'rewrite-unlink':
+                os.pwrite(w, new, 0)
+            os.close(w)
+            if shape != 'unlink-shrink':
+                os.unlink(A.path / name)
+            gone = time.time()
+            for at in (0, 0.3, 1, 4, 30):
+                time.sleep(max(0, gone + at - time.time()))
+                try:
+                    seen = show(os.pread(fd, s0, 0), old, new, kind='unlinked')
+                except OSError as e:
+                    seen = f'errno={e.errno}'
+                    errors[f'unlinked errno={e.errno}'] += 1
+                print(f'unlinked {name} +{at}s: {seen} member={member_size(ino)}', flush=True)
+            st = os.fstat(fd)
+            print(f'unlinked {name} fstat size={st.st_size} nlink={st.st_nlink}', flush=True)
+            os.close(fd)
+    print(f'unlinked read errors: {dict(errors) or 0}', flush=True)
+
+
+def member_state(ino):
+    """(size, set of chunk indexes with a row) as the members answer them; one getchunks page, 64 rows."""
+    size = member_size(ino)
+    for i in (1, 2, 3):
+        p = subprocess.run([str(MGMT), 'raft-getchunks', c.ep(i), str(ino)], capture_output=True, text=True, env=env,
+                           timeout=30)
+        if 'status=0 ' in p.stdout:
+            return size, {int(x) for x in p.stdout.split(' cis=')[1].split('\n')[0].split(',') if x}
+    return size, None
+
+
+def ranges(cis):
+    out = []
+    for i in sorted(cis):
+        if out and out[-1][1] == i - 1:
+            out[-1][1] = i
+        else:
+            out.append([i, i])
+    return ','.join(f'{x}' if x == y else f'{x}-{y}' for x, y in out) or '-'
+
+
+def midwrite(A, B):
+    """A empties a file, writes 4 MiB and fsyncs while its client leaves the record of one chunk (index 8, the first
+    128 KiB of the second MiB) out of its reports: a fault-client stand-in for a report that goes while that write(2)
+    is still unpublished. B reads (open, read to EOF) between two queries of the members' size and chunk rows; then
+    the record is let through and B reads again, before and after A's close. Needs A's client built EFS_FAULTS=1."""
+    cs, n = 128 * K, 32
+    ctl = Path(env['EFS_FAULT_REPORT_FILE'])
+    for r in range(3):
+        name = f'm-{r}'
+        old, new = content(name + 'old', 1000), content(name, n * cs)
+        write(A.path / name, old)
+        assert read_all(B.path / name)[1] == old
+        ino = os.stat(B.path / name).st_ino
+
+        def until(want):
+            end = time.time() + 5
+            while True:
+                size, rows = member_state(ino)
+                if rows is not None and want(size, rows):
+                    return 'reached'
+                if time.time() > end:
+                    return 'NOT REACHED'
+
+        def look(step):
+            before = member_state(ino)
+            data = read_all(B.path / name)[1]
+            after = member_state(ino)
+            m = ' then '.join(f'size={size} rows={ranges(rows)}' for size, rows in (before, after))
+            print(f'midwrite {name} {step}: members {m}; B {show(data, old, new)}', flush=True)
+
+        def sync():
+            try:
+                os.fsync(fd)
+                print(f'midwrite {name} A fsync returned 0', flush=True)
+            except OSError as e:
+                print(f'midwrite {name} A fsync errno={e.errno}', flush=True)
+
+        fd = os.open(A.path / name, os.O_WRONLY)
+        os.ftruncate(fd, 0)
+        for at in range(0, len(new), 1024 * K):
+            os.pwrite(fd, new[at:at + 1024 * K], at)
+        ctl.write_text(f'WITHHOLD {ino}:8\n')
+        t = threading.Thread(target=sync)
+        try:
+            t.start()
+            look(f'1 chunk 8 withheld ({until(lambda size, rows: size == n * cs and len(rows) == n - 1)})')
+        finally:
+            ctl.write_text('OFF\n')
+            t.join()
+        look(f'2 let through, A open ({until(lambda size, rows: len(rows) == n)})')
+        os.close(fd)
+        look('3 A closed')
+
+
 def body():
     h.form(c)
     A, B = h.Mount(c, 1, 'a'), h.Mount(c, 2, 'b', env=dict(env, EFS_K185='1'))
     for part in a.parts.split(','):
-        {'window': window, 'gap': gap, 'race': race, 'grow': grow}[part](A, B)
+        {'window': window, 'gap': gap, 'race': race, 'grow': grow, 'held': held,
+         'own': own, 'unlinked': unlinked, 'midwrite': midwrite}[part](A, B)
     v.row('K185', not bad, f'reads longer than the new version with zeros past its end: {dict(bad) or 0}')
 
 

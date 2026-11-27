@@ -15,12 +15,18 @@ static int rdcache_ready(efs_ino_t n,uint32_t ci,uint32_t len){(void)n;(void)ci;
 int efs_client_rpc_past_deadline(void){return 0;}static unsigned char data[131072];
 static __thread efs_ino_t t_seq_ino;static __thread uint64_t t_seq_next;static __thread int t_seq_run;
 static uint32_t data_chunk_size(void){return 131072;}
-int efs_export_get_inode(struct efs_export*e,efs_ino_t n,struct efs_inode*r){(void)e;(void)n;memset(r,0,sizeof(*r));r->size=262144;return 0;}
+static uint64_t row_epoch,seen;static int opened,refreshed,unpub;
+int efs_export_get_inode(struct efs_export*e,efs_ino_t n,struct efs_inode*r){(void)e;(void)n;memset(r,0,sizeof(*r));r->size=262144;r->content_epoch=row_epoch;return 0;}
+/* K185: the round check on the refs path. */
+int efs_client_epoch_seen(efs_ino_t n,uint64_t *e){(void)n;*e=seen;return EFS_OK;}
+int efs_client_ino_has_unpublished_data(efs_ino_t n){(void)n;return unpub;}
+void efs_client_map_opened(efs_ino_t n){(void)n;opened++;}
+int efs_client_stat_refresh(efs_ino_t n,struct efs_inode *r){(void)n;(void)r;refreshed++;return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;pulls++;return EFS_OK;}
-static int fresh;int efs_client_map_fresh(efs_ino_t n,uint32_t a,uint32_t b){(void)n;assert(a<b);return fresh;}
+static uint64_t map_epoch;static int fresh;int efs_client_map_fresh(efs_ino_t n,uint32_t a,uint32_t b){(void)n;assert(a<b);return fresh;}
 int efs_dcache_put_win_wait(efs_ino_t n){(void)n;return window_rc;}
 int efs_dcache_has(efs_ino_t n,uint32_t ci){(void)n;(void)ci;return 0;}
-int efs_export_get_chunk(struct efs_export*e,efs_ino_t n,uint32_t ci,struct efs_chunk_entry*r){(void)e;(void)n;(void)ci;memset(r,0,sizeof(*r));return 0;}
+int efs_export_get_chunk(struct efs_export*e,efs_ino_t n,uint32_t ci,struct efs_chunk_entry*r){(void)e;(void)n;(void)ci;memset(r,0,sizeof(*r));if(map_epoch){r->read_view.count=1;r->read_view.fence_epoch=map_epoch;}return 0;}
 void *efs_rdcache_pin(efs_ino_t n,uint32_t ci,uint32_t len,const uint8_t **p){(void)n;(void)ci;(void)len;pins++;*p=data;return data;}
 void efs_rdcache_unpin(void*p){assert(p==data);unpins++;}
 void efs_client_stage_touch(efs_ino_t n){(void)n;}
@@ -46,6 +52,13 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  int s0=snapshots,u0=unpins,p0=pins;assert(s0>0);
  snap_rc=EFS_ERR_BUSY;assert(!efs_client_read_refs(42,0,262144,refs,2)&&snapshots==s0+1&&pins==p0);snap_rc=EFS_OK;
  snap_same=0;assert(!efs_client_read_refs(42,0,262144,refs,2)&&pins==p0+2&&unpins==u0+2);snap_same=1;
+ /* K185: a size older than the newest epoch seen, or a mapping older than
+  * the size, releases the pins; the copy path judges and retries. */
+ for(int i=0;i<4;i++){row_epoch=i<2?0:3;seen=i<2?2:3;map_epoch=i<2?0:2;unpub=i&1;opened=refreshed=0;p0=pins;u0=unpins;
+  int got=efs_client_read_refs(42,0,262144,refs,2);
+  if(unpub){assert(got==2&&!opened&&!refreshed);for(int j=0;j<2;j++)efs_rdcache_unpin(refs[j].pin);}
+  else assert(!got&&pins==p0+2&&unpins==u0+2&&opened==1&&refreshed==(i<2));}
+ unpub=0;row_epoch=seen=map_epoch=3;opened=0;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&!opened);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);
  return 0;
 }
 '''

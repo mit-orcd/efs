@@ -682,6 +682,8 @@ static void *stage_evict_main(void *arg)
         g_evict_kick = 0;
         pthread_mutex_unlock(&g_evict_mu);
 
+        efs_client_epoch_sweep(); /* K185: rows evicted or unlinked since */
+
         /* Over the cap: drain rows oldest first down to the low
          * watermark, within a time budget per wake. */
         uint64_t bytes = stage_bytes_now();

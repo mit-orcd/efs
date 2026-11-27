@@ -57,6 +57,7 @@ static unsigned pins,dir_locks;
 void efs_client_stage_pin(efs_ino_t ino) {(void)ino;pins++;}
 void efs_client_stage_unpin(efs_ino_t ino) {(void)ino;assert(pins);pins--;}
 void efs_client_stage_touch(efs_ino_t ino) {(void)ino;}
+void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 void efs_client_lock_dir(efs_ino_t ino) {(void)ino;dir_locks++;}
 void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;assert(dir_locks);dir_locks--;}
 void efs_client_lock_dirs2(efs_ino_t a,efs_ino_t b) {(void)a;(void)b;dir_locks++;}

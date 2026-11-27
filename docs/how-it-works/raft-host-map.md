@@ -350,7 +350,7 @@ State: none (per call); `host_export_salt` reads the immutable salt record under
 
 Entry points: none public. In file: `host_read_inode_lanes`, `host_read_inode_lanes_mask`, `host_stat_from_row`, `set_inode_rc`.
 
-Functions: `stat_to_inode` `reply_note_epoch` `host_stat_from_row` `host_export_salt` `rc_to_inode_status` `host_reply_hint` `set_inode_rc` `host_row_lanes_hosted` `host_read_inode_lanes_reuse` `host_read_inode_lanes_covered` `host_read_inode_lanes_mask` `host_read_inode_lanes`
+Functions: `stat_to_inode` `host_stat_from_row` `host_export_salt` `rc_to_inode_status` `host_reply_hint` `set_inode_rc` `host_row_lanes_hosted` `host_read_inode_lanes_reuse` `host_read_inode_lanes_covered` `host_read_inode_lanes_mask` `host_read_inode_lanes`
 
 Logs: `raft-host` lines from `set_inode_rc`
 
