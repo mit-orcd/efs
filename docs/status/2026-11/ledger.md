@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 137 merge](ledger/20261127-013-wave-137.md): **merged into devel Nov 27 (gate `cba13e1e4`)**
 - [Wave 136 (docs)](ledger/20261127-012-wave-136.md): **merged into devel Nov 27**
 - [Wave 135 (docs)](ledger/20261127-011-wave-135.md): **merged into devel Nov 27**
 - [Wave 134 (docs)](ledger/20261127-010-wave-134.md): **merged into devel Nov 27**
