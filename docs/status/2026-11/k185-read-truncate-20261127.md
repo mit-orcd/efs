@@ -603,6 +603,8 @@ is the cache's, no longer the mount's age.
   is visible, so the next read pulls; the reply notes the epoch again (also an empty reply) before the read is judged.
   Row eviction need not remove all of the inode's chunk rows (a dropped shard table takes only its own); one that
   survives is judged by its own view epoch against the new size's, as before.
+- A row published without an epoch (rename or link of an uncached file) is judged the same way: the pull after its fence
+  notes the epoch, and an open also sends a `GETATTR` (`efs_client_stat_refresh`) before it returns. By reading.
 - A reused inode number: the old entry goes once the number is neither cached nor open, so the `EBUSY` of A3 lasts only
   that long.
 - Limit: a library client registers no open table, so only the row keeps an entry; by reading, a row evicted during one
@@ -611,7 +613,7 @@ is the cache's, no longer the mount's age.
 Evidence: unit test (`test_k185_read.py`; six one-line mutations of the sweep each made it fail, tried once with a script
 not committed). Live,
 [`epoch_bound.py`](../../../scripts/evidence/k185/epoch_bound.py): unmodified build, 16 MiB cache,
-6,000 files: one walk at 4,244 entries (read from B's log), nothing dropped (all rows still cached), 0 wrong in the first
+6,000 files: one walk at 4,244 entries (read from B's log, which was not kept), nothing dropped (all rows still cached), 0 wrong in the first
 read pass; the run was cut by its 260 s limit afterwards, and the committed script no longer runs unmodified. To reach
 eviction, a host copy with floor 64 and a 1 MiB cache
 ([`sweep_floors.py`](../../../scripts/evidence/k185/sweep_floors.py)), 1,500 files, the committed script: four walks,
