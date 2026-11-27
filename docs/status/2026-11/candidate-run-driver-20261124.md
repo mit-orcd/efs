@@ -445,6 +445,38 @@ the copy's sums first).** The final content of `w3/d002/f000302` equals version 
 were transient. Whether these are the writer's **last** versions cannot be checked: that run kept no writes log. The
 campaign's runs keep it.
 
+**Campaign: stopped at 07:11:12Z by its own rule, on the fifth run (unchanged check, `19bdc27db`, run 3); not resumed.**
+Verdict of the comparison: **not run to its end**; no rate per source is claimed from 3 and 2 runs.
+
+- **Where and what:** node9900 (192 CPUs), TCP, quota 6G, 150 s per run; harness of `87665fb95` over `19bdc27db`
+  (`efsd` `140da27f…`, `efs-fuse` `077039a2…`) and over `6ede10a1e` (`efsd` `79a0a15c…`, `efs-fuse` `3734e353…`).
+  Command: the `k17_ab.sh` line above. Beside the first runs: this session's driver tests, 06:59:51Z to 07:00:54Z and
+  07:07:00Z to 07:07:24Z.
+- **The read that stopped it:** `w2/d002/f003952`, client B, while A ran its version 1 "shrink", one `ftruncate` from
+  198,604 to 35,114 bytes and `close` (07:10:43.9503Z to .9563Z; B's read began .9518, was saved .9572). B read
+  **198,604 bytes (the old length): version 1 exactly (35,114 bytes), then zeros to the end.** Compared whole. B's
+  re-read 2 s later and a fresh mount after both clients ended read version 1. The classifier says `OTHER` because the
+  cut lies inside the first 128 KiB chunk (4 KiB pieces: 8 equal both versions, 23 zeros, 1 mixed, the one holding the
+  cut); it has no label for a new prefix with a zero tail. Whether a reader on another mount may see the old length with
+  the new data during an `ftruncate` is the coordinator's ruling, open.
+- **Counts** (every run: K017 harness PASS, A `verified_bad` 0 and `mismatch` 0, B final 0, `BAD-HEALED` 0,
+  `BAD-STAYS` 0, every earlier mismatch of B settled):
+
+| | `19bdc27db` | `6ede10a1e` |
+| --- | ---: | ---: |
+| runs | 3 | 2 |
+| runs with `verified_bad` | 0 | 0 |
+| saved mismatching reads (all in flight) | 19 | 16 |
+| of them 0 bytes | 14 | 16 |
+| modification in flight: rewrite / shrink | 17 / 2 | 16 / 0 |
+| 128 KiB chunks `k` / `k-1` / both / zeros / `OTHER` | 4 / 11 / 1 / 28 / 1 | none (0-byte reads have no chunk) |
+| files with a saved read, settled: last version / deleted | 4 / 14 | 3 / 11 |
+
+- **Raw** (not in Git): node9900 `/tmp/efs-s6-k17ab/` (all five runs, stores and logs; kept for this open question);
+  Mac `/Users/mike/efs-artifacts/s6-k017-other-20261127/` (the saved reads of the stopping run, its settled file, A's
+  writes log, `campaign-results.txt` `c16e1bcc…`; `SHA256SUMS` `9dc9e316…`); the stopping read's sha256 `ea77345f…`.
+  The xorinox stores' copy: `/Users/mike/efs-artifacts/s6-k017-mismatch-20261127/`, `SHA256SUMS` `7a424213…`.
+
 ## After the dry run on node9900: K017 rerun, then DC alone
 
 Run once on Nov 27 by a one-time script, `after_dry_run.sh`, since deleted (third review): `git show
