@@ -47,6 +47,13 @@ void efs_kv_lsm_set_decode_error(struct efs_kv *,
     void (*)(void *, const uint8_t *, uint32_t), void *);
 
 
+#if EFS_FAULTS
+/* 1 while the calling thread holds any LSM view, shared (a get, or a scan and
+ * its callback) or exclusive. K175: apply needs the view, so such a thread must
+ * not wait for Raft progress. */
+int efs_kv_lsm_thread_holds_view(void);
+#endif
+
 /* Bounded maintenance scan: counts merged keys including tombstones.
  * rc1 with resume_len>0 is a work stop; resume is the last consumed key.
  * Restart inclusively and skip that key in the callback. rc0 is exhaustion;

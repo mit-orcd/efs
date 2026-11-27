@@ -298,7 +298,7 @@ Historical October 22 legend (retained):
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFY | yes | [K173](k/K173.md) |
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
-| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | OPEN | yes | [K175](k/K175.md) |
+| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | VERIFY | yes | [K175](k/K175.md) |
 | K176 | A write to a full store returns EAGAIN or a short count, not ENOSPC | client, write admission on a full cluster | OPEN | yes | [K176](k/K176.md) |
 | K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | OPEN | no | [K177](k/K177.md) |
 | K178 | The soak gate inside the RDMA qualify cells runs over TCP | live gate coverage (qualify matrix, RDMA cells) | OPEN | no | [K178](k/K178.md) |
@@ -308,8 +308,9 @@ Historical October 22 legend (retained):
 | K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | OPEN | no | [K182](k/K182.md) |
 | K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | OPEN | yes | [K183](k/K183.md) |
 | K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | OPEN | yes | [K184](k/K184.md) |
+| K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | OPEN | yes | [K185](k/K185.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 62 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (184 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 63 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (185 rows).
 <!-- K-REGISTER:END -->
 
 

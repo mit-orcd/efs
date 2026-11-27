@@ -1,10 +1,11 @@
 # Two gate tests near their time limit: AO readdir and the u4 wait queue (Nov 25 2026)
 
 Verdict: **AO readdir: cause of the 400 ms windows found in one sampled run (a LOOKUP waits for the Raft pump from
-inside a KV scan, while the pump waits for that scan's lock); fix NOTRUN. u4 wait queue: a race abort in the witness
-is fixed and 55 of 55 repetitions pass on Linux under light load; the one reported failure exited 1 after 0.3 s, so it
-was not a timeout.** Budgets and time limits unchanged. No K row yet. Blocks alpha: not decided; in these runs a create
-stalls 400 ms and is answered BUSY.
+inside a KV scan, while the pump waits for that scan's lock); fixed on a branch on Nov 27 (K175 page). u4 wait queue:
+a race abort in the witness is fixed and 55 of 55 repetitions pass on Linux under light load; the one reported failure
+exited 1 after 0.3 s, so it was not a timeout.** Budgets and time limits unchanged. The AO cause is
+[K175](../k/K175.md) (OPEN, blocks alpha: yes); in these runs a create stalls 400 ms and is answered BUSY. Client
+latency, the callback audit and the fix are on the [K175 page](k175-scan-wait-20261127.md).
 
 ## AO readdir (`tests/test_ao_readdir_live.py`, budget 15 s)
 
@@ -104,10 +105,10 @@ Limits: one sampled run. The five other runs with windows, and the node9900 run 
 not the same stacks. `eu-stack` stops each member about ten times a second, so load1's 16.92 s is not a time to hold
 against the 15 s budget; the unsampled runs show windows without it. None of the three `applied + 1` waits suspected
 on Nov 25 (`host_lease_intent_wait`, `server_raft_host_lookup`, `server_raft_host_report` waiting on apply) is in a
-window's stacks. Other callbacks that reach a coordinator under a scan were not audited.
+window's stacks. The other scan callbacks were audited on Nov 27 ([K175 page](k175-scan-wait-20261127.md)).
 
-Fix direction (not made): obtain the coordinator's authority or decision outside the scan's read section, before it or
-after releasing it. No time limit or grant changes.
+Fix ([K175 page](k175-scan-wait-20261127.md), on a branch, code review owed): the decision is asked after the scan
+has released its read section. No time limit or grant changes. The AO test's wall time was not measured again.
 
 Reproduce (Linux with `eu-stack`; `yama/ptrace_scope` 0 on the host used):
 
