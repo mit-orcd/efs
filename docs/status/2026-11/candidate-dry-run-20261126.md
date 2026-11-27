@@ -227,6 +227,8 @@ on quota. The dry run's table above is unchanged.
   0.66, 0.62, 0.64, 0.61, 0.56. The tree grows for the whole run, so garbage that follows live data also reads as
   climbing. Whether it levels off once the tree stops growing is **not shown** by this run; the verdict stays as the
   rule gives it.
+- **Same series, current rule code:** `space_series.py` of commit `342469220` (it adds exit codes) reads this run's
+  `space.tsv` as PRODUCT with the same three figures and exits 1.
 - **Limitations:** one run; the sampler walks the whole tree through mount A for every sample (17 samples in the first
   10 min, 14 in the last: the walk grew to about 13 s of each cycle), so it adds load that grows over the run.
 - **Raw output** (not in Git): `~/efs-artifacts/s6-20261124/hg-rerun/`, `SHA256SUMS` verified, its own sha256
