@@ -54,3 +54,39 @@ close correlation, exact cross-RPC entry links, actual writer waits. The reducer
 fields. No J queue changes and no K171/K172 deadline or K173 drain changes.
 Frozen P1 three repetitions per topology (including 3/6/9), private A/B, affected
 Stage2, K13/K14, K1, TSan, leader-change/slow-follower and P4 remain NOTRUN.
+
+## Final local source-bound evidence
+
+Tested implementation commit `66c1e33deb4f815e66df27c266b2e9db0dbb87ea`,
+`source_dirty=false` in each final capture. All eight cases PASS in native,
+ASan+UBSan and Python 3.9 lanes (0.370/0.413/0.441 s; test duration only).
+Apple clang 21.0.0; macOS 27.2.1 arm64. Exact argv, complete compiler version,
+generated C hash and per-file source SHA-256 are in each `metadata.json`.
+
+| Evidence directory | Native fixture binary SHA-256 | Metadata SHA-256 |
+| --- | --- | --- |
+| `final-native` | `ced35b046890abc881efcd1c8d21177c2f5c20e02070b354279423df32dfd582` | `d4906fa942b63541af849df6a0d1aeb9db2a342f5b705d017061d1304687d486` |
+| `final-sanitizer` | `ec6ef11583dc9e22c6a3de133df3d8c3e069c84a60dc004144c5f1cba10cbb67` | `b971bb22366cb1665d38efd0f18c1c0347a5d6c67865b3eb1f2c6c73bbf38799` |
+| `final-python39` | `98cce4bfa1657ad19dc937a3a5b8efcda8700007ebdb66590c05f79818226f9b` | `096793c31445241af48a63ff4fbf06a89acf001582b63b53a985b25d4e397660` |
+
+Archive preparation PASS with no build or execution: `prepare-final.json`,
+source binding `1ffab68fc6fb7ad0fefce03e50975397cebb0676fe2829806eb4599f49629264`,
+instrumented host SHA-256
+`3d9f2c48b22f14e7f75a1f742790bac1aaaeb1df0ff34f07d26394c77e992a76`.
+An earlier preparation attempt correctly refused dirty tracked source: concurrent
+graph tests changed their query-cache stamp (`prepare-stderr.txt`). Earlier
+`clean-*` metadata honestly records `source_dirty=true`; those are not the final
+clean captures. After graph completion the incidental cache stamp was restored,
+and final captures/preparation succeeded. No failure logs were replaced.
+
+Existing Stage3 fixture nine cases PASS. Full `make docs-check`, catalogue
+selector/tests and TMPDIR hygiene PASS. Initial docs-check failed on generated
+architecture copies after the status index changed; the repository generator
+updated them and the full gate passed. Canonical graph rebuild PASS: 24,541
+nodes, 100,782 edges, eight known-bug navigation checks; graph tests 13 PASS,
+community labels four PASS. Coverage gaps remain: protocol-header parse warning,
+90 symbol-free files, 3,263 unresolved calls; graph links are not runtime proof.
+
+The generated private archive was used only to verify preparation, then pruned
+as reproducible bulk; `validation/PRUNED.txt` records the removal. Exact manifest
+and concise logs remain. Full-file H and production execution remain NOTRUN.
