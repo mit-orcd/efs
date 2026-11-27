@@ -29,7 +29,7 @@ result is relabeled as having tested that later documentation integration.
 | Second native host, node9901 | COMPLETE, 885 commands, FAIL 0, OVERBUDGET 0, NOTRUN 3 declared host limits; g7-full |
 | Additive G/H integration controls on 5a21dcca9 | PASS, two commands / 25 tests, under unchanged 30-second budgets |
 | Third-host broad and focused sanitizers | PASS on intel1: 86 ASan/UBSan, 72 TSan, 14 focused checks; prior-source results below remain historical |
-| Final merge and bulk cleanup | OPEN |
+| Final merge and bulk cleanup | COMPLETE; qualified integration 085160d35 merged into devel; cleanup receipts below |
 
 Current receipts are under
 `fstor007:~/efs-artifacts/append-final-20261127-fstor007/g7-*`.
@@ -373,7 +373,7 @@ this is **not** acceptance: the global preload observer interfered with
 sanitizer startup and environment-replacement fixtures. D4 also reported
 2 packer put errors despite passing foreground checks. Raw summaries,
 fail logs and D4 receipts remain in `g3-full/retained` and `d4-retained`;
-`d4-open-investigation.tar.gz` retains bulk pending the corrected D4 reruns.
+`d4-open-investigation.tar.gz` originally retained bulk pending corrected D4 reruns; after those gates and the final merge, it was pruned as recorded below.
 The four timing overruns remain failures of their existing budgets; no budget
 was widened. Final g3 cgroup and mount closure was empty; `PRUNED.txt`
 records removal of scratch stores. Original failures are not superseded away.
@@ -708,7 +708,7 @@ and two-job driver. Its live daemons and mounts are protected. The independent
 native lane completed under `/tmp/efs-aq28`, with receipts at
 `node9901:~/efs-artifacts/append-final-20261127-node9901`. This substitution
 does not claim RDMA qualification or change the general host guide.
-No merge or final bulk cleanup is yet claimed.
+At that point merge and bulk cleanup were pending; both are complete as recorded below.
 
 
 RDMA interpretation: `tests/test_qualify_rdma_live.py` passes its mocked
@@ -756,3 +756,33 @@ identified above. Canonical navigation rebuilt after the latest devel merge:
 13 tests PASS (91.296s), eight known-bug routes checked; 3,447 unresolved calls
 remain navigation coverage gaps. Documentation checks PASS. These checks do
 not promote the separate Stage 3 release gates or the declared NOTRUN rows.
+
+
+### Devel merge and cleanup
+
+Qualified integration `085160d355606506cf205fb8094d344398b86eef` was
+fast-forwarded into canonical devel on 2026-11-27. Original J tested history
+is retained at `archive/p3j-qualified-20261127` (target b512d1f5069e9f59b5d27c40a4b51705e5f41a95).
+No push or soak restart. Existing canonical local changes were preserved.
+
+After verifying each owned tree's OWNER marker, successful closure receipts,
+no processes using the paths and no mounts beneath them, cleanup removed:
+
+- fstor007 `/tmp/efs-af29`, `/tmp/efs-af30`, `/tmp/efs-af31` and the closed
+  `g3-full/d4-open-investigation.tar.gz` bulk capture.
+- intel1 `/tmp/efs-af29`, `/tmp/efs-af30` and `g7-asan/asan/build`,
+  `g7-tsan/tsan/build` under its final evidence root.
+- node9901 `/tmp/efs-aq28`; protected live infrastructure was not changed.
+- 112 enumerated local temporary files and failed scheduler fixture directories;
+  their failure logs and check outputs were retained in the review workspace.
+
+Each host's `~/efs-artifacts/append-final-20261127-HOST/PRUNED.txt` and
+`PRUNED-final.json` records exact removals. Text logs, original failures,
+results, source audits, binary manifests and final timings remain retained.
+The first Intel cleanup SSH connection stalled without a remote cleanup process;
+a fresh connection completed cleanup and the stalled local transport was closed.
+Completed qualification, G/H and J chats are archived. Unmerged independent
+work and its source histories remain preserved. The parent integration clone
+can be discarded because the qualified commits and preservation tag are now
+reachable in canonical Git; compact local receipts remain under
+`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/append-final-20261127`.
