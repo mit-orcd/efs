@@ -511,6 +511,11 @@ The second failure, `np32-24-C` (started 16:00:50Z, load 1.70), in the easy writ
 before its own deadline, `dcache-pressure ... failed=body` lines before them and no `write-pressure-exhausted` line. The client and
 the three members stopped with rc 0. Lines were not matched one to one by offset for this attempt.
 
+All counts of the ior shape (512 MiB per task, 2 MiB transfers) on builds without the fix, node9900, attempts with ENOMEM per build:
+16 tasks 1 of 1 on `ee69fc295` (`ctl2/np16-n3-r1`, the one such run in session P1's kept records; the row said 2 of 2 before) and
+1 of 8 on `d8c094684`; 32 tasks 1 of 3 on `d8c094684`, 1 of 5 on `ec999268e`, 2 of 48 on `6ede10a1e`. 14 tasks, and 16 tasks at 1 MiB
+transfers, passed one run each on `ee69fc295`.
+
 Pairs 13 to 48, easy write MiB/s and the 1-minute load before the attempt (pairs 1 to 12 are in the table above):
 
 | Pair | C MiB/s | C load | D MiB/s | D load |
