@@ -159,8 +159,13 @@ class Plan(unittest.TestCase):
         head = 's\tmember\tdata_bytes\tgc_pending\ttree_files\ttree_bytes\n'
         self.assertIn(head[:-1].replace('\t', '\\t'), (ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
 
-        def series(garbage, tree=lambda s: 1e9, end=3600):  # GENERATED: 30 s samples of 3 members, data = garbage + tree/2
-            return head + ''.join(f'{s}\t{m}\t{int(garbage(s) + tree(s) / 2)}\t0\t10\t{int(tree(s))}\n' for s in range(30, end + 1, 30) for m in (1, 2, 3))
+        def series(garbage, tree=lambda s: 1e9, end=3600, every=30, off=0):  # GENERATED: samples of 3 members, data = garbage + tree/2
+            return head + ''.join(f'{s}\t{m}\t{int(garbage(s) + tree(s) / 2)}\t0\t10\t{int(tree(s))}\n'
+                                  for s in range(every + off, end + 1, every) for m in (1, 2, 3))
+
+        def lose(odd_to):  # a 60 s series with member 1's ticks 1980, 2100, ... up to `odd_to` lost: from 31 in the window
+            return cut(series(lambda s: 1e9, every=60), lambda s, m: m == '1' and s in range(1980, odd_to + 1, 120))
+        rise = lambda s: 1e9 * (1 + .105 * max(0, s - 1800) / 1800)  # noqa: E731
 
         def line(base, share):  # base at the middle of the last 30 min, changing by `share` of it over those 30 min
             return lambda s: base * (1 + share * (s - 2700) / 1800)
@@ -198,12 +203,21 @@ class Plan(unittest.TestCase):
                 ('generated: up, empty tree', series(climb, lambda s: 0), 0, 'FAIL', 'while the tree did not grow'),
                 ('generated: cut short', series(lambda s: 1e9, end=3000), 0, 'NOTRUN', 'reclaim INCOMPLETE'),
                 ('generated: sparse member, high at the end', cut(late, lambda s, m: m == '3' and 600 < s < 3590), 0, 'NOTRUN',
-                 'member 3: 1 samples in the window (at least 40)'),
+                 'member 3: 1 samples in the window (at least 20)'),
                 ('generated: a gap', cut(flat, lambda s, m: m == '2' and 2400 <= s <= 2670), 0, 'NOTRUN', 'widest gap 330 s (at most 300)'),
                 ('generated: a gap of 5 min', cut(flat, lambda s, m: m == '2' and 2400 <= s < 2670), 0, 'PASS', '9 dropped'),
-                ('generated: 39 samples', cut(flat, lambda s, m: m == '1' and s % 90 != 0 and s < 3000), 0, 'NOTRUN', 'at least 40'),
-                ('generated: no samples at the end', cut(flat, lambda s, m: m == '1' and s > 3450), 0, 'NOTRUN', '0 in its thinner 120 s end'),
-                ('generated: no samples at the start', cut(flat, lambda s, m: m == '1' and 1800 <= s < 1950), 0, 'NOTRUN', '0 in its thinner 120 s end'),
+                ('generated: 60 s, 20 samples', lose(3180), 0, 'PASS', '(20 in the last 30 min)'),
+                ('generated: 60 s, 19 samples', lose(3300), 0, 'NOTRUN', '19 samples in the window (at least 20)'),
+                ('generated: every round over 45 s', series(lambda s: 1e9, every=120), 0, 'NOTRUN', '16 samples in the window (at least 20)'),
+                ('generated: no samples at the end', cut(flat, lambda s, m: m == '1' and s > 3390), 0, 'NOTRUN', '0 in its thinner 180 s end'),
+                ('generated: one sample at the end', cut(flat, lambda s, m: m == '1' and s > 3420), 0, 'NOTRUN', '1 in its thinner 180 s end'),
+                ('generated: no samples at the start', cut(flat, lambda s, m: m == '1' and 1800 <= s < 2010), 0, 'NOTRUN', '0 in its thinner 180 s end'),
+                ('generated: round durations are shown', ''.join(x + ('\tround_s' if x.startswith('s\t') else '\t12.5') + '\n' for x in flat.splitlines()),
+                 0, 'PASS', 'sampler rounds: median 12.5 s, longest 12.5 s'),
+                ('generated: one low sample at the window start is no baseline', series(lambda s: 1e9 * (.85 if s == 1800 else 1), lambda s: 2e9), 0, 'PASS',
+                 'VERDICT reclaim FIXTURE'),
+                ('generated: a step, nothing in the last 120 s', ''.join(x + '\n' for x in step(3420).splitlines() if not x.split('\t')[0] in
+                 ('3480', '3510', '3540', '3570', '3600')), 0, 'FAIL', 'before the window to last 120 s'),
                 ('generated: a member never answered', cut(flat, lambda s, m: m == '3'), 0, 'NOTRUN',
                  'member 3: 0 samples used (0 in the last 30 min), 120 dropped'),
                 ('generated: two members', head + ''.join(x + '\n' for x in flat.splitlines()[1:] if x.split('\t')[1] != '3'), 0, 'NOTRUN',
@@ -211,12 +225,14 @@ class Plan(unittest.TestCase):
                 ('generated: another member in place of one', flat.replace('\t3\t1500000000', '\t4\t1500000000'), 0, 'NOTRUN',
                  'members sampled 1,2,4, expected 1,2,3'),
                 ('generated: seven times, each six times', head + ''.join(f'{s}\t{m}\t1500000000\t0\t10\t1000000000\n' for s in range(1800, 3601, 300)
-                 for m in (1, 2, 3) for _ in range(6)), 0, 'NOTRUN', '7 samples in the window (at least 40)'),
+                 for m in (1, 2, 3) for _ in range(6)), 0, 'NOTRUN', '7 samples in the window (at least 20)'),
                 ('generated: nothing up to the window start', cut(flat, lambda s, m: m == '1' and s <= 1800), 0,
                  'NOTRUN', 'none in the 300 s up to its start'),
                 ('generated: 20 % step in the first 45 s of the window', step(1845, up=1.2), 0, 'FAIL', 'before the window to last 120 s'),
-                ('generated: 10.5 % straight rise from the window start', series(lambda s: 1e9 * (1 + .105 * max(0, s - 1800) / 1800),
-                 lambda s: 2e9), 0, 'FAIL', 'before the window to last 120 s'),
+                ('generated: 10.5 % straight rise from the window start', series(rise, lambda s: 2e9), 0, 'FAIL', 'before the window to last 120 s'),
+                ('generated: the same, 60 s cadence, 13 s rounds', series(rise, lambda s: 2e9, every=60, off=13), 0, 'FAIL', 'before the window to last 120 s'),
+                ('generated: 20 % early step, 60 s cadence, 13 s rounds', series(lambda s: 1e9 * (1.2 if s >= 1845 else 1), lambda s: 2e9, every=60, off=13),
+                 0, 'FAIL', 'before the window to last 120 s'),
                 ('generated: a finding beside an uncovered member', cut(series(climb, lambda s: 1e9 + s * 5e4), lambda s, m: m == '3'),
                  0, 'FAIL', 'member 1 ratio rising'),
                 ('generated: only an uncovered member climbs: not judged', head + ''.join(
@@ -245,7 +261,7 @@ class Plan(unittest.TestCase):
         """space_series.each_tick over a stub clock: the stated cadence, and no tick run late or back to back."""
         ss = runpy.run_path(str(ROOT / 'scripts/evidence/k17/space_series.py'))
 
-        def starts(rounds, every=30):
+        def starts(rounds, every=60):
             now, left, got = [1000.0], list(rounds), []
 
             def wait(s):  # GENERATED clock: only waiting and the rounds move it
@@ -257,10 +273,10 @@ class Plan(unittest.TestCase):
                 now[0] += left.pop(0)
             ss['each_tick'](every, SimpleNamespace(wait=wait), sample, lambda: now[0])
             return got
-        self.assertEqual(starts([0] * 5), [30, 60, 90, 120, 150], 'N rounds, N samples at the cadence')
-        self.assertEqual(starts([13, 15, 2]), [30, 60, 90], 'a round up to half a cadence shifts nothing')
-        self.assertEqual(starts([5, 100, 5]), [30, 60, 180], 'missed ticks are skipped')
-        self.assertEqual(starts([16, 0, 31, 0]), [30, 90, 120, 180], 'never sooner than half a cadence after a round ended')
+        self.assertEqual(starts([0] * 5), [60, 120, 180, 240, 300], 'N rounds, N samples at the cadence')
+        self.assertEqual(starts([13, 45, 2]), [60, 120, 180], 'a round up to 45 s shifts nothing')
+        self.assertEqual(starts([46, 0]), [60, 180], 'a longer one skips a tick')
+        self.assertEqual(starts([5, 100, 5]), [60, 120, 240], 'missed ticks are skipped')
 
     def test_hg_harness_requires_every_refusal_to_converge(self):
         """The real c1_one_host.py over a stub cluster and workload (GENERATED lines): K17's criterion of Nov 27."""
@@ -271,8 +287,11 @@ class Plan(unittest.TestCase):
             harness = Path(d) / 'scripts/evidence/k17/c1_one_host.py'
             harness.write_text((ROOT / 'scripts/evidence/k17/c1_one_host.py').read_text())
             harness.with_name('space_series.py').write_text((ROOT / 'scripts/evidence/k17/space_series.py').read_text())
-            (v1 / 'k33_daemons.py').write_text('MGMT = "unused"\n')
-            (w125 / 'w125_concurrent.py').write_text('import os, sys\nprint(" ".join(sys.argv))\nif "--remote" in sys.argv and os.environ.get("BAD"):\n    d = sys.argv[sys.argv.index("--mismatch-dir") + 1]\n    for i, n in enumerate(os.environ["BAD"].split()):\n        os.makedirs(f"{d}/{i}"); open(f"{d}/{i}/meta.json", "w").write(\'{"name": "%s"}\' % n)\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
+            mgmt = Path(d) / 'mgmt'
+            mgmt.write_text('#!/bin/sh\nsleep 0.1\necho data_usage_bytes=5 pending_estimate=2\n')  # three of these are the round
+            mgmt.chmod(0o755)
+            (v1 / 'k33_daemons.py').write_text(f'MGMT = "{mgmt}"\n')
+            (w125 / 'w125_concurrent.py').write_text('import os, sys, time\nprint(" ".join(sys.argv))\nif "--remote" in sys.argv and os.environ.get("SPACE"):  # until the sampler has written a round\n    t = os.path.dirname(sys.argv[sys.argv.index("--mismatch-dir") + 1]) + "/space.tsv"; end = time.time() + 20\n    while time.time() < end and not (os.path.exists(t) and open(t).read().count(chr(10)) >= 4): time.sleep(0.01)\nif "--remote" in sys.argv and os.environ.get("BAD"):\n    d = sys.argv[sys.argv.index("--mismatch-dir") + 1]\n    for i, n in enumerate(os.environ["BAD"].split()):\n        os.makedirs(f"{d}/{i}"); open(f"{d}/{i}/meta.json", "w").write(\'{"name": "%s"}\' % n)\nprint("final verified_bad=0 mismatch=0 errors=" + os.environ["ERRORS"])\n')
             (v1 / 'common.py').write_text(
                 'import argparse, json, os\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n'
                 'LOGS = json.loads(os.environ["LOGS"])\n'
@@ -313,6 +332,15 @@ class Plan(unittest.TestCase):
                 self.assertIn('--save-cap 10000', a)
                 self.assertIn('--save-cap 10000', b)
                 self.assertFalse((w / 'fresh').exists(), 'no fresh mount without a mismatch')
+            w = Path(d) / 'space'  # the sampler writes a round's rows with what the round took
+            subprocess.run([sys.executable, str(harness), '--work', str(w), '--seconds', '0', '--b-delay', '0', '--sample-s', '0.02'],
+                           capture_output=True, env=dict(os.environ, LOGS='{}', ERRORS='0', SPACE='1'), check=True)
+            rows = [x.split('\t') for x in (w / 'out/space.tsv').read_text().splitlines()]
+            self.assertEqual(rows[0], ['s', 'member', 'data_bytes', 'gc_pending', 'tree_files', 'tree_bytes', 'round_s'])
+            self.assertEqual([r[1:4] for r in rows[1:4]], [[m, '5', '2'] for m in '123'])
+            self.assertEqual([len(r) for r in rows[1:4]], [7, 7, 7])
+            self.assertEqual(len({r[6] for r in rows[1:4]}), 1, 'one duration per round')
+            self.assertGreaterEqual(float(rows[1][6]), 0.3)
             w = Path(d) / 'bad'  # every file with a saved read is read again from a fresh mount
             subprocess.run([sys.executable, str(harness), '--work', str(w), '--seconds', '0', '--b-delay', '0'],
                            capture_output=True, env=dict(os.environ, LOGS='{}', ERRORS='0', BAD='w/f w/lost w/dir'), check=True)

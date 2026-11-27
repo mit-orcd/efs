@@ -284,7 +284,8 @@ cells were skipped.
 - **Time:** 04:54:56Z to 06:55:20Z. Host line: no `efsd` at start or end, load 4.4 then 2.0.
 - **Copy:** done by 06:55:22Z, 1.25 s after the driver's last write (06:55:20.79Z to 06:55:22.04Z): 393,955,661 bytes,
   60 files, from local disk to the NFS home without `decoder/build`, then both `SHA256SUMS` files checked and `du`.
-  That figure times three is the `copy_s` of the current groups file; one measurement, with the source in page cache.
+  Three times that, with a floor of 60 s (coordinator), gives the current groups file's `copy_s` of 60 s; one
+  measurement, with the source in page cache.
 - **Log sizes (a finding for a later cleanup, no fuzzer failure):** `apply/run.log` 390,781,454 bytes, 4,388,306
   lines, all but 7 of them `raft-host: recovery-mark …` refusals (3,785,562 `invalid argument`, 602,737 `object not
   live`). `declaration/run.log` 3,005,327 bytes, 23,336 `handler: refused declaration of protocol …` lines. `apply`

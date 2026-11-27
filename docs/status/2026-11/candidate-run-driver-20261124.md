@@ -75,7 +75,7 @@ python3 scripts/candidate_run.py --combine DIR1 DIR2 [--ignore DIR:GROUP] [--inc
 | Group | Command, and where failure becomes the exit code |
 | --- | --- |
 | G | `scripts/make_test_summary.sh`: 0 PASS or COMPLETE, 1 a test failed, 3 INCOMPLETE; the rows use the per-test lines |
-| DC | `scripts/decoder_check.py --jobs 26`: 1 if any target failed or ran past its duration plus 60 s; 77 (NOTRUN, nothing runs) on a host with fewer than 52 cores or without `--copy-to`. Then, after the check and under its own limit (`copy_s`, outside the 7,500 s ceiling), the `copy` column runs [copy_decoder.sh](../../../scripts/evidence/s6/copy_decoder.sh): it copies the output (not `build/`) to `--copy-to` and verifies it against `decoder/SHA256SUMS`. Check PASS and copy verified (rc 0): PASS. Check PASS and the copy missing, failed (rc 1) or cut at `copy_s`: NOTRUN "evidence not copied". A copy that does not verify (rc 4): FAIL. A failed check stays FAIL whatever the copy does (coordinator, Nov 27). The driver itself reads any group with a `copy` command and no `--copy-to` as not copied, never PASS |
+| DC | `scripts/decoder_check.py --jobs 26`: 1 if any target failed or ran past its duration plus 60 s; 77 (NOTRUN, nothing runs) on a host with fewer than 52 cores or without `--copy-to`. Then, after the check and under its own limit (`copy_s`, outside the 7,500 s ceiling: 60 s, the floor the coordinator set on the measured 1.25 s times three), the `copy` column runs [copy_decoder.sh](../../../scripts/evidence/s6/copy_decoder.sh): it copies the output (not `build/`) to `--copy-to` and verifies it against `decoder/SHA256SUMS`. Check PASS and copy verified (rc 0): PASS. Check PASS and the copy missing, failed (rc 1) or cut at `copy_s`: NOTRUN "evidence not copied". A copy that does not verify (rc 4): FAIL. A failed check stays FAIL whatever the copy does (coordinator, Nov 27). The driver itself reads any group with a `copy` command and no `--copy-to` as not copied, never PASS |
 | Q3T to Q9R | `scripts/qualify.py run`: 0 PASS, 1 FAIL, 3 NOTRUN; rows use the gates in `run.json`. A gate of an RDMA cell needs the transport proof below, else it is NOTRUN |
 | OT, OR | `scripts/evidence/x6/own_runs.sh`: 1 if any `.cmds` file failed; `run_cmds.sh`: 1 if any repetition's command exited non-zero. The per-command logs are also read for the verdict lines |
 | Hg | `c1_one_host.py`'s exit; when it passed, `space_series.py`'s: 1 (and `VERDICT K17 FAIL reclaim PRODUCT`) when a member's garbage is above 4.1 GB, or the reclaim rule of Nov 27 (K017 section below) finds a rising ratio or garbage rising without the tree; 3 (NOTRUN) when the samples do not cover the last 30 min (K017 section below) |
@@ -314,31 +314,38 @@ last 30 min while the tree bytes did not grow (1 % at most). "Rose" is the chang
 "its value" the window's median (the same measure as before). Garbage that rises with a growing tree and no such rise of
 the ratio is printed, not a finding.
 
-**Two measures and a coverage rule (second and third review, Nov 27, after the rerun).** The change over the last 30 min
-is judged by the fitted line (above) **and** by the median of the load's last 120 s less the median of a baseline,
-against the baseline: the samples of the 120 s before the window starts, else the last sample before that. (Until the
-third review the baseline was the window's first 120 s, which a +20 % step in the window's first 45 s, or a straight
-10.5 % rise from its start, passed.) Either measure finds, so a 15 % step in the last 3 minutes under a flat tree is a
-finding (the line alone reads it as about 8 %).
+**Two measures and a coverage rule (second and third review and a ruling after it, Nov 27, after the rerun).** The
+change over the last 30 min is judged by the fitted line (above) **and** by the median of the load's last 120 s less the
+median of a baseline, against the baseline: the samples of the 180 s up to the window's start, else the last sample
+before that. (Until the third review the baseline was the window's first 120 s, which a +20 % step in the window's first
+45 s, or a straight 10.5 % rise from its start, passed.) Either measure finds, so a 15 % step in the last 3 minutes under
+a flat tree is a finding (the line alone reads it as about 8 %).
 
-**Known limits.** 120 s (two compaction periods) was chosen after looking at one recorded run, whose ratio moves by
-+8.7 % between single end samples and −2.4 % between 120 s ends; no second run has tested the choice. A step that begins
-in about the last 60 s of the load is not seen. A straight rise that begins at the window's start is measured at about
-29/30 of its size, so one under about 10.2 % passes. The 4.1 GB bound applies in all three.
+**Known limits.** The compared end stays 120 s (two compaction periods), although the coverage ends are 180 s: read over
+180 s, a straight 10.5 % rise from the window's start is 9.98 % and passes. 120 s was chosen after looking at one
+recorded run, whose ratio moves by +8.7 % between single end samples and −2.4 % between 120 s ends; no second run has
+tested the choice. At the 60 s cadence a step that begins in about the last 90 s of the load may not be seen (it moves
+at most one of the two or three samples compared). A straight rise that begins at the window's start is measured at about
+95 % of its size, so one under about 10.6 % can pass. If no sample falls in the last 120 s, the last sample is compared.
+The 4.1 GB bound applies in every case.
 
-**Coverage.** The members sampled must be exactly 1, 2 and 3 (`--members`), each with at least 40 sample times in the
-last 30 min (a time written twice counts once; a 30 s sampler gives 60), no gap over 5 min counting the window's edges,
-2 samples in each 120 s end and one in the 5 min up to the window's start; else INCOMPLETE (exit 3, NOTRUN), never exit
+**Coverage.** The members sampled must be exactly 1, 2 and 3 (`--members`), each with at least 20 sample times in the
+last 30 min (a time written twice counts once; a 60 s sampler gives 30), no gap over 5 min counting the window's edges,
+2 samples in each 180 s end and one in the 5 min up to the window's start; else INCOMPLETE (exit 3, NOTRUN), never exit
 0. A finding of a covered member, or the broken bound, still reads PRODUCT. Dropped samples (`data_bytes` `-`:
 `gc-status` timed out) are counted and printed.
 
-**Sampler.** `c1_one_host.py` samples at multiples of 30 s on the monotonic clock (`space_series.each_tick`); a round
+**Sampler (coordinator, Nov 27: 30 s did not fit rounds of 10 to 13 s, which would walk the mount under test about 40 %
+of the time).** `c1_one_host.py` samples at multiples of 60 s on the monotonic clock (`space_series.each_tick`); a round
 (tree walk on mount A plus three `gc-status`) that ends past ticks skips them, and the next is the first multiple at
-least 15 s after it ended. **So rounds over 15 s halve the rate, 30 samples in the window, and `Hg` reads NOTRUN.** In
-the Nov 27 series on node9900 the interval was 40 to 43 s in the window with a 30 s sleep between rounds, so rounds of
-about 10 to 13 s. Tested on a stub clock; this schedule has not run on a cluster. Replay of that recorded series under
-both measures: FIXTURE (ratio −0.003 fitted, −0.044 from the baseline to the last 120 s; garbage +26 % there with the
-tree +32 %).
+least 15 s after it ended: **a round over 45 s skips a tick.** **What makes the series incomplete:** every round between
+45 and 105 s gives one sample per 120 s, 15 or 16 in the window; 11 or more of the window's 30 ticks lost (to rounds
+over 45 s or to `gc-status` timeouts) leaves under 20; two of the three ticks lost in an end, or a round of about
+5 min, does too. Each row of `space.tsv` carries `round_s`, what its round took, and `space_series.py` prints the median
+and longest. In the Nov 27 series on node9900 the interval was 40 to 43 s in the window with a 30 s sleep between
+rounds, so rounds of about 10 to 13 s. Tested on a stub clock and a stub cluster; this schedule has not run on a real
+cluster. Replay of that recorded series (30 s cadence) under the current rules: exit 0, FIXTURE (ratio −0.003 fitted,
+−0.044 from the baseline to the last 120 s; garbage +28 % there with the tree +32 %).
 
 **K017 criterion since Nov 27 (coordinator, the row's Owed item; changed after the rerun).** `c1_one_host.py` passes when
 both workers exit 0 with `errors=0 mismatch=0 verified_bad=0`, the cross-check is clean, and no mount or member log,
@@ -398,7 +405,7 @@ Coordinator: settle by content whether the xorinox `verified_bad=2` is the check
 same `scripts/evidence/k17` and `w125` of this branch, built as the failing xorinox run was (plain make; node9900 has 192
 CPUs, xorinox 16).
 
-* **First, the kept xorinox stores:** [k17_replay.py](../../../scripts/evidence/s6/k17_replay.py) starts a cluster on a
+* **First, the kept xorinox stores** (result below): [k17_replay.py](../../../scripts/evidence/s6/k17_replay.py) starts a cluster on a
   copy of them with the `19bdc27db` build and reads `w3/d002/f000302` and `w0/d001/f000401` from a fresh mount. That run
   saved no bytes of the two bad reads, so only the settled content can be judged. A file equal to no version stops
   everything.
@@ -431,6 +438,12 @@ EFS_FUSE_PREFIX=/data1/efs/deps/libfuse EDELETE=$HOME/bin/edelete NEW_SHA=19bdc2
 
 Tested before the runs: both scripts' `--self-check`, and `k17_ab.sh` once on the Mac over a stub tree without stores
 (order, phases, stop, used-DIR refusal). The replay runs on a real cluster for the first time in the campaign.
+
+**Replay result (Nov 27, 06:57:14Z, node9900, `19bdc27db` build, on a copy of the stores; 10,880 files checked against
+the copy's sums first).** The final content of `w3/d002/f000302` equals version 5 (1,435,910 bytes) and that of
+`w0/d001/f000401` equals version 4 (2 bytes; the failing read was 0 bytes). By the coordinator's rule the two bad reads
+were transient. Whether these are the writer's **last** versions cannot be checked: that run kept no writes log. The
+campaign's runs keep it.
 
 ## After the dry run on node9900: K017 rerun, then DC alone
 
