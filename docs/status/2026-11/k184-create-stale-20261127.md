@@ -1,13 +1,22 @@
 # K184: a create answered STALE reaches the application as EIO (Nov 27 2026)
 
-Verdict: **PASS for the fix on intel1, unmerged, not code-reviewed, full gate NOTRUN.** On devel, creating files in a
-directory while it spreads can make `open(O_CREAT)` return `EIO` (the file may then appear anyway) and can let two
-`O_EXCL` creators of one name both succeed. A load that does this failed in 10 of 10 runs on devel and in 0 of 10 with
-the branch; three held-create cases fail without the fix and pass with it. These runs use fault builds that spread at 64
-entries. The fix changes the server as well as the client. Row [K184](../k/K184.md): blocks alpha yes at the branch base
-`1568fe404`; devel has since parked it as a known error (D67). Branch `claude/k184-create-stale-6585b1`: test and hook
-points `71be5ced4`, fix `808af34d3`, a generated count and test tables `f3658be4c` (which also adds the run scripts) and
-`b21158f92`.
+Verdict: **PASS on intel1 for what is listed as fixed below; one path is narrowed, not closed. Unmerged, full gate
+NOTRUN.** One review of `be550daaf` asked for fixes; they are made here and not yet reviewed. On devel, creating files in a directory while it spreads can make `open(O_CREAT)` return `EIO` (the file may
+then appear anyway) and can let two `O_EXCL` creators of one name both succeed. The runs use fault builds that spread at
+64 entries.
+
+| | after the branch |
+|---|---|
+| `EIO` from a STALE answer: transaction conflict, or the split moved the name | **fixed** (held cases `conflict`, `moved`; split load) |
+| mount answers `EBUSY` until unmount after the moved-name `EIO` | **fixed** (case `moved` creates a file and a directory on that mount afterwards) |
+| two `O_EXCL` successes: the transaction replaced a live entry | **fixed** (case `same`; split load) |
+| two `O_EXCL` successes: a log create proposed before the split applied after it started | **fixed** for file creates (case `split`, added after review) |
+| two `O_EXCL` successes or two entries: a late transaction PREPARE after the identity was sealed | **narrowed, open**: needs a folder expiry policy (see "Limits") |
+
+Row [K184](../k/K184.md): blocks alpha yes (parked for some hours under D67, then returned to blocking by devel
+`c7c9c25e2`). Branch `claude/k184-create-stale-6585b1`, cut from `1568fe404`: test and hook points `71be5ced4`, fix
+`808af34d3`, a generated count and test tables `f3658be4c` (which also adds the run scripts) and `b21158f92`, review
+fixes `ebc651366`, merge of devel `c7c9c25e2` `8f7767d27`.
 
 ## What an application sees on devel
 
@@ -18,12 +27,10 @@ its entries are still moving).
 |---|---|---|---|---|
 | `open(O_CREAT)` while other creates run | `EIO` | success, or `EEXIST` | the name can be created after the call failed | nuc: 1 of 2,080 creates; intel1 same shape: 0 of 63,815; split load: 5 of 3,158 (distinct names), 7 of 741 calls (shared names) |
 | two clients `open(O_CREAT\|O_EXCL)` one name | success to both | one gets `EEXIST` | the name refers to one file only; what the other creator wrote is not reachable by it | split load: 9 names, in 4 of 5 shared-name runs; the held `same` case |
-| any later create or `mkdir` on a mount, after an `EIO` caused by the split moving the name | `EBUSY` after 30 s, until unmount | success | none stored | the held `moved` case only |
+| later creates and `mkdir` on a mount, after an `EIO` caused by the split moving the name, once they have used up its 16-slot operation window (5 more file creates in the test) | `EBUSY` after 30 s, until unmount | success | none stored | the held `moved` case only |
 
 The split load and the held cases use a fault build that spreads at 64 entries; the product threshold is 65,536, and no
-rate was measured there. Devel's `docs/status/known-errors.md` parks a row only when no reproducer fails on demand and
-nothing wrong stays stored. These results contradict both for K184: the split load fails on demand, and the first two
-rows leave wrong state behind. Whether it stays parked is the coordinator's and the user's call.
+rate was measured there.
 
 ## Cause
 
@@ -71,11 +78,11 @@ twice, in 4 of 5 contended runs. That the first file's inode is left orphaned is
 
 ## Fix
 
-**It is not only a client retry.** It changes the server and the apply path (+89 / -42 lines in `src` and `include`; the
+**It is not only a client retry.** It changes the server and the apply path (+99 / -42 lines in `src` and `include`; the
 log command `CREATE_REFUSAL` gains a verdict byte). **Do not take the client resend without the server changes.** By
 reading devel, not run: after a shared-name conflict the resent create finds the name, goes to the transaction again
 and replaces the other creator's entry (the `EIO` becomes two successes); after a moved route it resends until the 30 s
-deadline and the mount stays blocked. The mutants below show that the branch needs each of its four parts.
+deadline and the mount stays blocked. The mutants below show that each tested part is needed.
 
 1. Client, [namespace.c](../../../src/client/efs_fuse/namespace.c): `efs_fuse_create_resume_wait` resends the same
    identity on STALE as on BUSY and NET. A **terminal** STALE (`known=1`) on a request that was not revoked is reset and
@@ -90,6 +97,15 @@ deadline and the mount stays blocked. The mutants below show that the branch nee
    EEXIST receipt first (then BUSY, so the resend replays it).
 5. `host_hashed_create_txn`: the dentry must be absent or a tombstone when read (live: STALE), and its PREPARE requires
    those bytes unchanged.
+6. Apply, `create_file_batch` (after review): a log create whose layout puts the name on another shard than the parent's
+   **current** layout does (proposed while LOCAL, applied after the split started) writes nothing, records nothing and
+   answers STALE. Before, it wrote the old key while a create transaction for the same name guarded only the new one.
+   The check comes after the receipt probe, so a replay still answers its receipt, and a name whose key does not move
+   (dir lane 0) applies. A resent retained create then meets the moved route (part 2); `symlink` and other plain creates
+   already resend STALE under the same identity (`stale_retryable`).
+7. Client (after review): `efs_fuse_create_at` sets one 30 s deadline (or the earlier inherited one) around both
+   identities and both waits. `mknod(S_IFREG)` arrives with no deadline, and with the loop of part 1 it could wait about
+   120 s before `EBUSY` (about 60 s on devel). By reading; no run times it.
 
 `src/client/inode_rpc.c` is **not changed**. Adding `CREATE_RETAINED` to `stale_retryable` would resend a terminal
 `known=1` STALE inside the RPC layer until the deadline; the layer already passes this type's BUSY and STALE to
@@ -101,8 +117,14 @@ the old identity can pass (the exception under "Limits"). A receipt probe also a
 the session's acknowledged floor (K150); the client's `ack` is its oldest in-flight sequence minus one and a create
 keeps its slot until it is complete (`opid_take_locked`, `opid_refresh_ack`, `opid_end` in `inode_rpc.c`), so the floor
 never covers an incomplete create. By reading.
-**Why it ends.** Same-identity resends are inside the existing 30 s inherited deadline (unchanged); the new identity is
-used at most once, because a directory's layout moves a name once (LOCAL to SPLITTING; HASHED keeps the shard).
+**Why it ends.** All resends are inside one 30 s deadline (part 7); the new identity is used at most once, because a
+directory's layout moves a name once (LOCAL to SPLITTING; HASHED keeps the shard).
+
+**What changes for an application that still gets an error.** A STALE answer with no receipt that never clears is now
+resent until the 30 s deadline and `open` returns `EBUSY`; devel returned `EIO` at once. As on devel after an `EIO`, the
+unfinished request is then queued and resent in the background. No such STALE was seen. A **second** sealed STALE (not
+expected, since a name moves once) returns `EIO`: `fuse_create_errno` passes STALE to `fuse_stat_errno`, which has no
+case for it ([support.c](../../../src/client/efs_fuse/support.c)). It is `EIO`, not `ESTALE`.
 
 **Left as it was: the 1 ms sleep** in `efs_fuse_create_resume_wait`. No existing event fires when the server-side
 conflict clears: `efs_client_opid_wait(1)` is the same 1 ms cap woken by unrelated slot events. An event wait needs the
@@ -115,16 +137,17 @@ client dropping the sleep for STALE and BUSY answers that came from a held submi
 [`tests/test_k184_create_stale.py`](../../../tests/test_k184_create_stale.py) (`make test-long`): 3 TCP members, 2
 mounts, fault daemon, directories spread above 4 entries with their migration held. One create of mount `a` is held at a
 server FIFO, mount `b` changes the directory, the create is released. Hook points (fault builds only):
-`EFS_FAULT_CREATE_HOLD_RETAINED_FILE`, `..._TXN_FILE`, `..._CAPTURED_FILE`.
+`EFS_FAULT_CREATE_HOLD_RETAINED_FILE`, `..._TXN_FILE`, `..._CAPTURED_FILE`, `..._LOCAL_FILE`.
 
 | case | change while held | asserted |
 |---|---|---|
-| `moved` | the LOCAL directory goes SPLITTING | success; server logged the sealed route |
+| `moved` | the LOCAL directory goes SPLITTING | success; server logged the sealed route; then 17 creates and one `mkdir` on the same mount succeed |
 | `conflict` | another name of the same lane is created (allocator moved) | success; the client saw `rc=-14 probe=0` |
 | `same` | the same name is created | `a` gets EEXIST, the other file's bytes stay |
+| `split` | held after the route check, before the log entry; the directory goes SPLITTING and `b` starts an `O_EXCL` create of the same name, held after it found the name absent | `a` succeeds, `b` gets EEXIST, one entry; a log entry was refused as stale |
 
-All three also assert the exact listing, contents, distinct inodes and identical replicas. Unit cases:
-`test_k184_create_refusal` in [`tests/test_meta_apply.c`](../../../tests/test_meta_apply.c);
+All four also assert the exact listing, contents, distinct inodes and identical replicas. Unit cases:
+`test_create_stale_layout` and `test_k184_create_refusal` in [`tests/test_meta_apply.c`](../../../tests/test_meta_apply.c);
 STALE retry, bound and terminal cases in [`tests/test_create_admission_wait.py`](../../../tests/test_create_admission_wait.py);
 moved-route cases in [`tests/test_retained_create_authority.py`](../../../tests/test_retained_create_authority.py).
 
@@ -155,6 +178,24 @@ namespace; not rerun outside), every RDMA run (no usable device), the cluster st
 absent), RDMA Memcheck (no valgrind headers), and one skipped case in `test_soak_symlink_probe`. `make test` ran at
 `f3658be4c`; at the head only the guard that had failed was rerun.
 
+**Check after review** (series `review` of `intel1.sh`; tree `e5c3a3c17`, which has the review fixes and devel
+`c7c9c25e2`; `tests/faults/efsd` / `efs-fuse` `1b8e411cd23158a5` / `6d1934d2fe369923`, hooks tree rebuilt
+`b06ade2bdbbefe41` / `fa8a7a6d46995744`):
+
+| series | result |
+|---|---|
+| `test_meta_apply`; `test_create_admission_wait`, `_create_credentials`, `_fuse_open_reply`, `_k136_create_capture`, `_k161_retained_create_parent`, `_retained_create_authority`, `_host_cover_route`, `_symlink_create_gate`, `_txn_stack_frames`, `_k150_reader_guard` | all rc 0 |
+| four held cases, 3 runs | 3 of 3 pass; `split`: one success, one `EEXIST`, one entry |
+| mutant without the apply layout check, case `split` | fails: both `O_EXCL` creates succeed, the name holds the second creator's bytes |
+| split load, one run each | `unique` 6,400 ok, 0 errors; `contended` 6,400 ok and 6,400 `EEXIST`, 0 errors, no name won twice |
+
+The first form of the after-create assertion in `moved` (one create, one `mkdir`) also passed on the unfixed tree, so
+it proved nothing. With 17 creates and one `mkdir` the case was run again: unfixed, the create returns `EIO`, 5 later
+creates succeed and the sixth returns `EBUSY`; fix, 3 of 3 full runs pass (6.2 to 6.9 s), all 18 operations succeed.
+The committed test differs from the file that ran only in one comment. Not rerun on the review head: the four earlier
+mutants, the daemon tests of the `long` series, `make test`. The passing load runs kept no daemon logs, so whether they
+reached the new apply refusal is not known; the held `split` case does.
+
 **K175 stress shape** ([`stress.py`](../../../scripts/evidence/k175/stress.py), 8 writers, 8 statters, 60 s a run,
 spread above 64 entries). It seeds 100 files first, so the directory has spread before the load starts.
 
@@ -180,10 +221,20 @@ In all 20 runs the listing had distinct inodes, every successful name was presen
 identical.
 
 Raw captures (442 MB, not in Git): `/Users/mike/efs-artifacts/k184-20261127/`, manifest `SHA256SUMS` with sha256
-`84979be50aaa56e9fadcdda456b8abc1cbf1cb39204091f2e92ffbeb417853eb`. The committed runner is its last version; the
+`84979be50aaa56e9fadcdda456b8abc1cbf1cb39204091f2e92ffbeb417853eb`. The check after review is in its subdirectory
+`review/` with its own `SHA256SUMS`, sha256
+`12982fb956eba79a80037df5e6c0e0bbc454766cb5e18fcac426c8c2d0975ca7`. The committed runner is its last version; the
 devel stress series ran an earlier one whose count of failed-create log lines was wrong (that count is not used here).
 
 ## Reproduce
+
+The check after review (one command, every step at most 280 s; needs `src/hooks` and `src/fix`):
+
+```bash
+bash $R/src/fix/scripts/evidence/k184/intel1.sh $R review
+```
+
+The earlier series:
 
 Linux with FUSE, gcc, unprivileged user namespaces (unit series), free ports 18700 to 18799. `R` holds `src/devel`
 (`git archive 1568fe404`), `src/hooks` (`71be5ced4`), `src/fix` (the branch head) and a copy of
@@ -235,11 +286,21 @@ Cleanup: every run stops its own daemons and mounts; remove `R`.
   latency was not recorded in the split load.
 - A create that ends in EBUSY at the 30 s deadline stays pending and the drain resends it, so the name can appear after
   the application got an error (`efs_pending_create_queue`; the same on devel after BUSY or NET). By reading.
-- With a folder expiry policy (births), an old-route submit is a transaction; a PREPARE that arrives after the seal is
-  not refused by an existing receipt (`prepare_reduce_rec` does not read receipts). The existing births refusal has the
-  same gap. By reading; not reproduced.
-- Pre-existing, by reading, not changed: the log-command create applies with the layout the command carries, without
-  comparing it with the parent's current layout, and does not check pending transaction intents on the dentry.
+- **Narrowed, open: a folder expiry policy is set.** Every regular-file create is then a transaction, also in a LOCAL
+  directory. If one create is executing twice on the servers (the client resent it while the first execution had not
+  reached its PREPARE) and the split moves the name in between, the second execution seals the identity STALE, and the
+  PREPARE of the first is still accepted: neither `prepare_reduce_rec` nor `efs_txn_prepare_opid`
+  ([txn.c](../../../src/meta/txn.c)) reads a receipt. The client has meanwhile created under a new identity. The
+  application can then see `open(O_CREAT|O_EXCL)` fail with `EEXIST` although only it created the name (an empty file
+  stays), or succeed while a second entry for the name sits under the old key. Without an expiry policy a LOCAL create
+  is a log entry, which the receipt and part 6 order correctly. The older births EEXIST refusal has the same gap.
+  Closing it is a few lines in `efs_txn_prepare_opid` (refuse a sequence that holds a negative receipt) plus a unit
+  case, but it changes PREPARE for every namespace operation and the K150 treatment of `txn.c`, so it needs its own
+  review. By reading; not reproduced, not fixed.
+- `mkdir_batch` applies a log `mkdir` with the command's layout as file creates did before part 6. By reading; not
+  changed, not tested.
+- The log-command create still does not check a pending transaction intent on the dentry itself (the shard's allocator
+  intent already answers BUSY against another create's transaction). By reading.
 - Continuous conflicts on one name's shard for 30 s would end in that EBUSY; no run provoked it.
 - `host_fwd_create` forwards without the pinned route when a member does not host both groups (not the case with 3
   members).

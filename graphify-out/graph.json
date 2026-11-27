@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "8f7767d27cc32dc1252ddd5af16751e8ab10bf5d"
+      "source_commit": "e5c3a3c178024da2f8f523d324a75bc5ab48aace"
     }
   },
   "links": [
@@ -940660,7 +940660,7 @@
       "relation": "contains",
       "source": "tests_test_k184_create_stale",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L131",
+      "source_location": "L138",
       "target": "tests_test_k184_create_stale_main",
       "weight": 1.0
     },
@@ -940684,7 +940684,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L161",
+      "source_location": "L168",
       "target": "tests_k33_daemons_assert_replicas_identical",
       "weight": 1.0
     },
@@ -940697,7 +940697,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L142",
+      "source_location": "L149",
       "target": "tests_k33_daemons_cluster",
       "weight": 1.0
     },
@@ -940710,7 +940710,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L132",
+      "source_location": "L139",
       "target": "tests_k33_daemons_fuse_ok",
       "weight": 1.0
     },
@@ -940723,7 +940723,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L149",
+      "source_location": "L156",
       "target": "tests_k33_daemons_mount",
       "weight": 1.0
     },
@@ -940736,7 +940736,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L158",
+      "source_location": "L165",
       "target": "tests_k33_daemons_mount_close",
       "weight": 1.0
     },
@@ -940749,7 +940749,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L148",
+      "source_location": "L155",
       "target": "tests_k33_daemons_place_leaders",
       "weight": 1.0
     },
@@ -940761,7 +940761,7 @@
       "relation": "calls",
       "source": "tests_test_k184_create_stale_main",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L153",
+      "source_location": "L160",
       "target": "tests_test_k184_create_stale_run_case",
       "weight": 1.0
     },
@@ -1397786,7 +1397786,7 @@
       "id": "tests_test_k184_create_stale_main",
       "label": "main()",
       "source_file": "tests/test_k184_create_stale.py",
-      "source_location": "L131"
+      "source_location": "L138"
     },
     {
       "_origin": "ast",

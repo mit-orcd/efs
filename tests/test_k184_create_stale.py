@@ -98,10 +98,16 @@ def run_case(case, c, a, b, gate):
     t.join(timeout=60)
     assert not t.is_alive() and not rival.is_alive(), f'{case}: a create did not return'
     after = {}
-    if case == 'moved':  # the mount keeps working: an abandoned identity answers EBUSY until unmount
-        after = {'after-file': attempt(lambda: (d / 'after-file').write_bytes(b'')),
-                 'after-dir': attempt((d / 'after-dir').mkdir)}
-        print(f'K184 moved: create -> {result}, then on the same mount {after}', flush=True)
+    if case == 'moved':
+        # The mount keeps working. An abandoned identity stays the oldest in the client's 16-slot receipt window, so
+        # later operations answer EBUSY only once they have used up the window (unfixed: the sixth later create).
+        for name in [f'after{j}' for j in range(17)] + ['after-dir']:
+            path = d / name
+            after[name] = attempt(path.mkdir if name == 'after-dir' else lambda: path.write_bytes(b''))
+            if after[name] != 'ok':
+                break
+        print(f'K184 moved: create -> {result}, then {list(after.values()).count("ok")} of 18 later operations on '
+              f'the same mount ok, last {list(after.items())[-1]}', flush=True)
     listing = sorted(os.listdir(b.path / case))
     want = sorted(set(seeds + other + [target] + list(after)))
     expect = 'EEXIST' if case == 'same' else 'ok'
@@ -110,7 +116,8 @@ def run_case(case, c, a, b, gate):
         print(f'K184 split: two O_EXCL creates -> {result} and {rival_result}, {listing.count(target)} entries listed',
               flush=True)
     assert result == [expect], f'{case}: create returned {result}, want {expect} (content now {content!r})'
-    assert all(v == 'ok' for v in after.values()), f'{case}: the mount answered {after} afterwards'
+    blocked = {n: v for n, v in after.items() if v != 'ok'}
+    assert not blocked, f'{case}: the mount answered {blocked} afterwards'
     if case == 'split':
         assert rival_result == ['EEXIST'], \
             f'split: the second O_EXCL create returned {rival_result}, want EEXIST (content now {content!r})'
