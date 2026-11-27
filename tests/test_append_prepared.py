@@ -127,6 +127,7 @@ int main(void){
   clean();efs_buf_fault_alloc_after(failure);
   int rc=api?efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi):efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi);
   assert(rc==-ENOMEM&&!reserve_calls&&owner_end==100&&!g_live&&!g_metadata);
+  assert(!unit_find(1,0));
  }
  clean();fail_copy=1;
  assert(efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi)==-EIO&&!reserve_calls&&owner_end==100);
@@ -142,7 +143,7 @@ int main(void){
  assert(dcache_range_covered(e,100,6)&&!memcmp(e->data+104,data,2));
  clean();reflected=999; /* Peer truncate: replace the stale high-water. */
  assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&owner_end==108&&reflected==108);
- assert(!old_store_calls&&!old_unit_calls);clean();
+ assert(!old_store_calls&&!old_unit_calls&&!unit_find(1,0));clean();
  /* Alignment is unknown until grant; a crossing write gets a whole unit. */
  owner_end=EFS_CHUNK_SIZE-4;reflected=owner_end;
  assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);
@@ -158,6 +159,14 @@ int main(void){
  assert(!efs_client_append_stage_alloc(1,8,&p));
  assert(!efs_client_append_stage_enter(p)&&!p->unit->n);
  efs_client_append_stage_free(p);clean();
+ /* Two prepared requests retain the shared empty unit until both leave. */
+ struct efs_append_stage *other=NULL;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(!efs_client_append_stage_alloc(1,8,&other));
+ assert(p->unit==other->unit);
+ efs_client_append_stage_free(p);assert(unit_find(1,0)==other->unit);
+ assert(!efs_client_append_stage_enter(other));
+ efs_client_append_stage_free(other);assert(!unit_find(1,0));clean();
  /* An active publisher prevents admission before RPC. */
  int slot=pub_take_locked(1,NULL,0);assert(slot>=0);
  assert(!efs_client_append_stage_alloc(1,8,&p));

@@ -8080,7 +8080,7 @@ struct unit_ino {
     struct unit_ino *next;
     efs_ino_t ino;
     uint32_t n, cap;
-    unsigned append_prepared;
+    unsigned append_prepared, prepared_refs;
     struct unit_span *span;
 };
 static struct unit_ino *g_units[UNIT_BUCKETS];
@@ -8479,6 +8479,18 @@ void efs_client_append_stage_free(struct efs_append_stage *p)
 {
     if (!p) return;
     efs_client_append_stage_leave(p);
+    pthread_mutex_lock(&g_unit_mu);
+    if (p->unit && --p->unit->prepared_refs == 0 && !p->unit->n &&
+        !p->unit->append_prepared) {
+        /* Other prepared stages retain pointers across unlocks. Empty rows
+         * can be reclaimed only after their last preparation is released. */
+        struct unit_ino **link = &g_units[(p->ino * 0x9E3779B97F4A7C15ull) >> 56];
+        while (*link != p->unit) link = &(*link)->next;
+        *link = p->unit->next;
+        free(p->unit->span);
+        free(p->unit);
+    }
+    pthread_mutex_unlock(&g_unit_mu);
     for (uint32_t i = 0; i < p->count; ++i) {
         if (p->body && p->body[i]) efs_buf_free(p->body[i], p->cs);
         if (p->node && p->node[i]) efs_buf_metadata_free(p->node[i], sizeof(*p->node[i]));
@@ -8511,6 +8523,7 @@ int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_
      * existing members. No request writer is registered by preparation. */
     pthread_mutex_lock(&g_unit_mu);
     p->unit = unit_find(ino, 1);
+    if (p->unit) ++p->unit->prepared_refs;
     if (p->unit && !p->unit->cap) {
         p->unit->span = calloc(1, sizeof(*p->unit->span));
         if (p->unit->span) p->unit->cap = 1;
