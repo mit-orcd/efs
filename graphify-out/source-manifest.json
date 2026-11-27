@@ -568,6 +568,7 @@
     "scripts/evidence/s6/k17_shapes.py": 3,
     "scripts/evidence/s6/rdma_proof_k33.py": 4,
     "scripts/evidence/s8/analyze.py": 7,
+    "scripts/evidence/s8/detail.py": 1,
     "scripts/evidence/s8/rdma_tests.sh": 4,
     "scripts/evidence/s8/run.sh": 2,
     "scripts/evidence/s8/sample.sh": 1,
@@ -2834,6 +2835,7 @@
     "scripts/evidence/s6/k17_shapes.py": "1fcfb1cfc033ed5a4fe5b3ea7a008034e94a5093915738d8f27d67ff4a328242",
     "scripts/evidence/s6/rdma_proof_k33.py": "51b848dcdf8b1c9e7e2314acf74b48142165865806a5e08c72c93edc72b25a35",
     "scripts/evidence/s8/analyze.py": "bca785e8686f1ec711fdb93b9d6b38f63f42978dc9495510edac104018ed4b18",
+    "scripts/evidence/s8/detail.py": "e9e36dbb7a8314753f070830e1164b3760afdcd178b35f38f1c3e73541bb5707",
     "scripts/evidence/s8/rdma_tests.sh": "0b706b851b359c523046e8a3eaa19e14249cb8daeb01f6915e70dfc875e89ab0",
     "scripts/evidence/s8/run.sh": "b0fc8ba5d7fbf01985eb75bc50ddbc482122a461cd1cf419bb7f09390791fd37",
     "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
@@ -4504,5 +4506,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5e1c886139bdd107e1ab485d09ef2efa3373b0c2"
+  "source_commit": "f04ab24117b699613725fff781801054bb8f9480"
 }
