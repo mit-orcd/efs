@@ -906,9 +906,20 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 
 ## 15. Change 1, commit 1: progress waits
 
-**Verdict: PASS for the unit tests on macOS and Linux and for a Linux build, at `cc1de7b23` (after the third review, of `7da8e4416`); NOTRUN for the gate, gcc 11 (the gate host) and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
+**Verdict: PASS for the unit tests on macOS and Linux and for a Linux build, at `f470b8442` (after the fourth review, of `cc1de7b23`; the Linux run is in [section 16](#16-change-1-commit-2-part-1-the-two-job-queues)); NOTRUN for the gate, gcc 11 (the gate host) and every cluster case.** K171/K172 stay open: no caller is changed, so the product behaves as before.
 
 `src/client/progress.c` and [`progress.h`](../../../src/client/progress.h) (the contract) hold the operation records, the wait scope, the waits, `efs_client_rpc_bounded` and the append lock's FIFO type.
+
+**Fourth review (Nov 27, of `cc1de7b23`): item A accepted; ruling B's wording withdrawn for the departure below.**
+
+| Item | Now | Case |
+|---|---|---|
+| 1. a sleeper's temporary watch of its own record let another sleeper's wait pass the watch check | the watch is marked `passing` and counts for nobody else (`c72f362d8`) | aborts `wait_passing`, `merge_passing` |
+| 2. a look later than the expiry can count a step begun after seen + B | **argued, not built.** The review's form (count only a step begun before the expiry) gives up beside live work: a record shows only its latest-ending open step, so a younger, longer one hides an older one that began in time and is still open. The bound carries the term instead | `step_masked`; mutant "a late look drops the step that hides an older one" |
+| 3. every change signalled every sleeper: [cost of a wake](#cost-of-a-wake) | ruled a defect; a change signals only the sleepers that must act (`d7f11f63d`, rules in the header) | `filtered_wakes`, `counted_at_close` |
+| cancellation | `efs_wait_cond`, `efs_line_wait` and `efs_qlock_lock` (beyond the ruling: same stack entries, and its report writes) disable cancellation and restore the caller's state (`fab135d41`) | `thread_cancel` |
+
+The Linux TSan run also found a race in the test itself (an unlocked read of `closed.seq`; fixed in `700f28c8c`).
 
 **Third review (Nov 27, of `7da8e4416`): proceed with changes before commit 3.**
 
@@ -919,9 +930,9 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 | low: coalesce wakes or justify the cost | measured and left as it is: [cost of a wake](#cost-of-a-wake) | `progress_wake_bench.py` |
 | low: a freed hand-over slot is not checked | the lifetime rule is in the header | none |
 
-**One departure from the ruling's words on B.** "Stop holding the waiter once the counted step began before that close" would also release a counted step that is still open beside another job's refusal, undoing the second review's item 3. So the close decides only who may get the further end; the hold ends when every open step of the source began after the counted one (`held_beside_a_refusal`). Order is a counter, so two steps in one millisecond are told apart.
+**Ruling B** was written as "stop holding the waiter once the counted step began before that close"; the fourth review withdrew those words for what is built. They would also release a counted step that is still open beside another job's refusal, undoing the second review's item 3. So the close decides only who may get the further end; the hold ends when every open step of the source began after the counted one (`held_beside_a_refusal`). Order is a counter, so two steps in one millisecond are told apart.
 
-**Total bound** (in the header). "Seen" is the source's last event, or the wait's start if later; L its longest step bound. A first counted step is open at a look no later than seen + B, so it ends by seen + B + L; the further one began before that end, so it ends by seen + B + 2 L. A source whose steps keep their bounds is given up on by **seen + B + 2 L**; one that overran holds B more: **seen + 2 B + 2 L**. No step: seen + B. `absolute` and the thread deadline clip all of these.
+**Total bound** (in the header). "Seen" is the source's last event, or the wait's start if later; L its longest step bound; d the time the first look at or after seen + B takes to run. A first counted step is open at a look no later than that one, so it ends by seen + B + d + L; the further one began before that end, so it ends by seen + B + d + 2 L. A source whose steps keep their bounds is given up on by **seen + B + d + 2 L**; one that overran holds B more: **seen + 2 B + d + 2 L**. No step: seen + B + d. `absolute` and the thread deadline clip all of these. A step begun in those d may be counted (fourth review, item 2).
 
 **Second review (Nov 27).**
 
@@ -937,7 +948,7 @@ Answered Nov 27, each written in above: (1) interrupts act only on a pending `SI
 
 **First review (Nov 27, of `65f61e536`)**, still in force: a waiter sees the open step that ends last (`step_nested`, `step_inner_longer`); `efs_wait_end` and a lock release hand the last event on (`handoff`, `old_release`); pool jobs join the submitter's record (`joined_job`); contract breaks abort with `progress-contract` (the abort cases); a refusal is no progress (`refusal`); `efs_wait_moved`, `efs_progress_merge` and `efs_wait_cancel` (`moved`, `merge`, `cancel*`).
 
-**Test.** [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py) builds the real file twice: with a stepped clock (50 cases, the 22 abort cases and the exact log lines; the other operations are real threads, which sleep until woken) and with real threads at B = 200 ms (queue order with a waiter that gives up mid-queue, a sleep that sleeps, a silent holder, 200 cross-thread cancels, lock stress, joined jobs observed while they run, two operations waiting for each other while their jobs stamp under the waiters' mutexes). [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py) runs 90 mutants (one Linux only), each under a 60 s limit in its own process group; an assertion, a contract abort or a hang kills it, a build error counts as survived. [`progress_before.py`](../../../scripts/evidence/k171/progress_before.py) runs the cases of item B against the `progress.c` of `05e554726`, the new calls shimmed over the old: `refused_retries`, `chain_close`, `step_inner_longer` and `merge` fail, and `held_beside_a_refusal` and `overlapping_jobs` pass, as unchanged behaviour should. Item A's failing-before evidence is the mutants that remove each abort. The second review's comparison with `28e1153b9` (21 cases: 18 fail or hang; `step_ended_silently`, `cancel` and `cancel_sleeping` pass) is that script as of `7da8e4416`, on that checkout. [`progress_wake_bench.py`](../../../scripts/evidence/k171/progress_wake_bench.py) measures the wake cost.
+**Test.** [`tests/test_k171_progress.py`](../../../tests/test_k171_progress.py) builds the real file twice: with a stepped clock (63 cases, the 26 abort cases and the exact log lines; the other operations are real threads, which sleep until woken) and with real threads at B = 200 ms (queue order with a waiter that gives up mid-queue, a sleep that sleeps, a silent holder, 200 cross-thread cancels, lock stress, joined jobs observed while they run, two operations waiting for each other while their jobs stamp under the waiters' mutexes). [`progress_mutants.py`](../../../scripts/evidence/k171/progress_mutants.py) runs 131 mutants (one Linux only), each under a 60 s limit in its own process group; an assertion, a contract abort or a hang kills it, a build error counts as survived. [`progress_before.py`](../../../scripts/evidence/k171/progress_before.py) (its harness is the test as of `ee22de498`) runs the cases of item B against the `progress.c` of `05e554726`, the new calls shimmed over the old: `refused_retries`, `chain_close`, `step_inner_longer` and `merge` fail, and `held_beside_a_refusal` and `overlapping_jobs` pass, as unchanged behaviour should. Item A's failing-before evidence is the mutants that remove each abort. The second review's comparison with `28e1153b9` (21 cases: 18 fail or hang; `step_ended_silently`, `cancel` and `cancel_sleeping` pass) is that script as of `7da8e4416`, on that checkout. [`progress_wake_bench.py`](../../../scripts/evidence/k171/progress_wake_bench.py) measures the wake cost.
 
 ```bash
 python3 tests/test_k171_progress.py
@@ -946,7 +957,7 @@ python3 scripts/evidence/k171/progress_before.py <work directory>
 python3 scripts/evidence/k171/progress_wake_bench.py [seconds per row]
 EFS_TEST_TSAN=1 python3 tests/test_k171_progress.py
 EFS_TEST_SANITIZE=1 python3 tests/test_k171_progress.py
-bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux, from the source root
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> core   # Linux, from the source root
 ```
 
 **Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of `cc1de7b23`. `progress_linux.sh` ran `make -j16 all` (no warning names `progress`), the test plain, under TSan with the deadlock detector off (0 warnings), ASan/UBSan with leak detection and memcheck (the abort cases run without it), the mutants (90 of 90 killed), 400 runs 32 at a time and 40 TSan runs in a row: no failure. Source SHA-256 (first 8 hex): `progress.c` `f6e7560f`, `progress.h` `fe618ca8`, test `621e8fd6`, mutants `1ede142f`, wake bench `46ca24e8` (committed after the run; run beside nothing else on the extracted tree). Logs and the before-run: `/Users/mike/efs-artifacts/k171-change1-20261127/review3/` (`review3-SHA256SUMS`, itself `06ae03badc63f46fcf816e9b07b271d1ee568cc433d5c8a77c915aea798c1988`); the host tree was deleted.
@@ -955,22 +966,23 @@ bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux,
 
 #### Cost of a wake
 
-Each rise of a record's event and each change of its steps takes `progress.c`'s one process-wide lock and signals every sleeper of every condition watching it. On `xorinox` (5 s per row; "event": one `efs_wait_event` per ms; "step": a step begun and ended with progress in alternate half milliseconds; N threads queued on one lock):
+Measured on `xorinox` with `progress_wake_bench.py`, 5 s per row, N threads queued on one lock whose holder reports. "event": one `efs_wait_event` per ms. "step": a step begun and ended with progress in alternate half milliseconds, ending within a second. "long": the same with a 60 s step bound, which outlasts the waiters' expiry. Before: `progress.c` of `3bab6a2a1` (`634787e7`), every change signalling every sleeper. After: `f470b8442` (`f7f749d3`). Bench `a4dc76cc`; one run each.
 
-| Mode | Queued | Process CPU, cores | Switches/s | Holder's call, p50 / p99 µs |
-|---|---|---|---|---|
-| event | 0 | 0.00 | 999 | 1.7 / 2.0 |
-| event | 8 | 0.10 | 19,207 | 9.2 / 19.4 |
-| event | 32 | 0.44 | 94,463 | 37.4 / 42.8 |
-| event | 48 | 0.64 | 142,593 | 52.9 / 58.5 |
-| event | 128 | 1.13 | 286,732 | 113.3 / 142.1 |
-| step | 32 | 0.84 | 192,306 | 37.5 / 103.5 |
-| step | 48 | 1.09 | 287,839 | 49.5 / 157.0 |
-| step | 128 | 1.72 | 475,862 | 73.9 / 507.1 |
+| Mode | Queued | Cores, before → after | Switches/s, before → after | Holder's call p50 µs, before → after | p99 µs, before → after |
+|---|---|---|---|---|---|
+| event | 0 | 0.002 → 0.006 | 999 → 999 | 1.7 → 1.5 | 2.0 → 1.6 |
+| event | 8 | 0.101 → 0.002 | 18,788 → 999 | 9.6 → 0.2 | 16.6 → 4.2 |
+| event | 32 | 0.440 → 0.011 | 94,684 → 999 | 37.0 → 11.9 | 42.6 → 13.3 |
+| event | 48 | 0.641 → 0.019 | 142,847 → 999 | 52.8 → 17.2 | 58.4 → 18.0 |
+| event | 128 | 1.125 → 0.037 | 286,744 → 999 | 124.9 → 35.4 | 141.6 → 46.4 |
+| step | 32 | 0.830 → 0.023 | 192,318 → 1,657 | 37.5 → 9.9 | 104.3 → 13.4 |
+| step | 48 | 1.093 → 0.008 | 287,432 → 1,944 | 49.5 → 1.1 | 160.1 → 19.2 |
+| step | 128 | 1.647 → 0.060 | 455,436 → 1,586 | 75.9 → 33.5 | 531.9 → 52.6 |
+| long | 32 | 0.831 → 0.025 | 192,376 → 1,407 | 37.4 → 11.9 | 104.9 → 13.4 |
+| long | 48 | 1.092 → 0.027 | 287,671 → 1,809 | 49.1 → 2.3 | 162.7 → 20.0 |
+| long | 128 | 1.702 → 0.066 | 468,594 → 1,525 | 75.3 → 33.8 | 494.4 → 51.7 |
 
-How many can queue behind one holder: at most the 32 FUSE workers (`max_threads`' default; the mount option raises it), 16 writeback workers and the pressure thread, about 49 by default. That row costs up to 0.64 cores with events at the millisecond cap and 1.09 with 2000 step changes a second, and the holder spends about 50 µs of each call under the process-wide lock (5 to 10 % of the time at those rates, which delays every other record's stamps and steps). Event stamps wake at most once a millisecond; step changes have no cap.
-
-**Judgement: accepted for now.** No caller uses the lock yet; the rows need that many threads behind one lock while its holder reports continuously, and section 14's bounded steps are whole RPCs, not thousands a second. Measure again when commit 3 wires the lock in. If it matters then, the exact remedy is to signal only a sleeper that must act on a rise (one whose own record is watched, or one holding past a counted step end), not a timed coalescing, which would delay a relayed event. Not built.
+48 queued is about the default ceiling (32 FUSE workers, 16 writeback workers and the pressure thread). The holder's call still grows with the queue, because it walks the sleepers under the one process-wide lock to decide whom to signal. A relay (a waiter whose own record is watched or joined) and a sleeper held past its plain expiry are still signalled on every change; these rows have neither.
 
 Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit tests that read client sources after the merge of devel `5360d98ee`: `xorinox` 162 of 162; Mac 137 of 162 with the same 25 failing on plain devel) are in this section's Git history; [`sliced_run.py`](../../../scripts/evidence/k171/sliced_run.py) (log directory, jobs, seconds per command; after `make all`) repeats that run. Their logs: `/Users/mike/efs-artifacts/k171-change1-20261127/` (the run after the merge: `merge-d21b286c7/`, `merge-SHA256SUMS`, itself `f82cfe2d7827b74c2c31684a277a099f086b340f6e15f8d0fa37ea5ea76ad322`).
 
@@ -991,44 +1003,61 @@ Earlier results (heads `65f61e536` to `d21b286c7`, including the run of the unit
 
 ## 16. Change 1, commit 2, part 1: the two job queues
 
-**Verdict: PASS for a Linux build and the unit tests on macOS and Linux, at `ee22de498` and `656794757` (a Makefile dependency line on top); NOTRUN for the gate, gcc 11 and every cluster case.** K171/K172 stay open. Commit 2 is **not** finished.
+**Verdict: PASS for a Linux build and the unit tests on macOS and Linux, at `f470b8442` (after the review of `ee22de498` and `656794757`: proceed with changes); NOTRUN for the gate, gcc 11 and every cluster case.** K171/K172 stay open. Commit 2 is **not** finished.
 
 **Built first: the rows of section 14 that wait only for their own place in line**, so nothing here reads another operation's record.
 
 | Row | Was | Now |
 |---|---|---|
-| Writeback queue full (`writeback.c`) | 50 ms poll; 8 s or the caller's deadline; a later caller could take a freed slot first | first come, first served; woken by the job that leaves. In a scope: B after the place in line last moved, clipped by the thread deadline. Without one: 8 s and the deadline, as before |
+| Writeback queue full (`writeback.c`) | 50 ms poll; 8 s or the caller's deadline; a later caller could take a freed slot first | first come, first served; the head is woken by the job that leaves. In a scope: B after the later of the place in line moving and progress of a job in a worker, clipped by the thread deadline. Without one: 8 s and the deadline, as before |
 | PUT pool shard full (`write.c`, `put_pool_run`) | 50 ms poll to the batch's deadline; no order | first come, first served per shard; the batch's deadline clips; in a scope also B |
 
-`efs_line_wait` (`progress.c`, new): a waiter is served when it is first and there is room. **Only a waiter ahead being served renews those behind**; one that gives up renews nobody, or a stalled pool would hold its N callers for N times B.
+**The line** (`efs_line_wait`, `progress.c`): a waiter is served when it is first and there is room.
 
-**No product change from the scope yet:** no entry point installs one. Order and the event wake apply with or without a scope. The batch's 30 s default stays: section 14 removes it with the PUT retry row.
+| Review item | Now | Case |
+|---|---|---|
+| 4. every pop broadcast to the whole line (live without a scope) | `efs_line_wake` signals the head only; a head that leaves signals the next, so a stop wakes the line one by one | `line_wakes_head`; shutdown with three callers in line in both queue tests |
+| 5. the head gave up after B while the only worker was inside a job that was still being acknowledged | each worker's job record is watched by the line (`efs_line_busy`/`idle`) and the worker joins it. A queued caller gives up B after the latest of its start, the last caller ahead being served, and the progress of those jobs: events renew, steps keep, refusals neither | `line_follows_work`, `line_follower_follows_work`; PUT pool 7 (acknowledging) and 8 (refused) |
+| 6. a waiter that left with room and then refused (deadline, stop) renewed those behind | only a caller that took its room calls `efs_line_served`, in the same mutex hold | `line_refused_renews_nobody` |
+| 7. `test_write_queue.py` ordered threads by sleeping and had its timeout raised | a stopped clock (`tests/linehooks.py`), ordering on a caller asleep in line, 10 s again | the test |
+| two cases asked for | a PUT shard line through `put_pool_run` (order, renewal, stop); shutdown with callers in line | `test_put_pool_budget.py` 5 to 9 |
 
-**A stop race found in review of this diff, fixed:** a waiter that ran only after a whole pool stop would have enqueued into the stopped pool and waited for ever (by reading, the old 50 ms poll could do the same). It now returns `EIO`.
+**The argument for 5.** Every waiter in line follows the workers' records, not only the head: a follower renewed only by service would give up at B while the head is being renewed, against D64 (a departure from "the head must be renewed"). It ends: while anyone is in line nobody enters the queue except a caller ahead of them, each served once per pass, so the jobs a waiter can ever follow are a finite set; each is a finite operation, only its acknowledged progress renews, and a record's step counts once per event (section 15's bound). **Nothing stamps an acknowledgement yet** (no code in `src/client` calls `efs_wait_event`), so the mechanism and its cases are built and the PUT path gets it with the PUT rows; nothing here is shown end to end. A caller whose record has joined jobs is a relay and is signalled on every change of what it follows.
 
-**Tests.** `test_k171_progress.py`: `line_ends`, `line_fifo`, `line_served_renews`, `line_quitter` (54 stepped cases; 98 mutants, one Linux only, 8 of them the line's). `test_write_queue.py` gained the scoped line at B = 1 s; against the writeback.c of `4752150e9` (`EFS_WB_SOURCE`) its give-up-at-B case, its order case and its stop case fail, and its moving-line case passes there too (under 8 s). The PUT pool has no new case of its own: `test_put_pool_budget.py` covers the full shard's deadline and shutdown refusal, and the worker's wake (with its `efs_cv_broadcast` removed the test hangs into its 10 s limit); the order of a shard's line is covered only by the line cases.
+**Found while testing, fixed** (`6dab0c4e0`): a caller in line whose own earlier job was in a worker passed that job's step to its own record, which it follows. After the real step closed the relay still read as open, so a refused step held the caller for B past the refusal's end (`line_own_job`; PUT pool 9). A set that holds the merger's own record is no longer passed on. Between two operations that follow each other the relayed step can still outlive the real one, by at most that step's end plus B (a cycle copies times and cannot renew itself).
 
-**Mac** (Nov 27): the progress test plain, TSan with its deadlock detector (0 warnings), ASan/UBSan and 1500 loaded runs (24 parallel); 97 of 97 mutants killed; the 12 unit tests that read the changed functions; 60 runs of `test_write_queue.py` three at a time. `write.c` does not compile on macOS, with or without this change.
+**Test defect found on Linux, fixed** (`f470b8442`): a caller's first sleep in a line returns at once, so the queue test's "in line" did not mean asleep; `test_write_queue.py` failed 5 of 600 loaded runs, and 0 of 400 after (with the other two queue tests, 1200 runs).
 
-**Linux** (Nov 27): `xorinox` as in section 15; no cluster, network or storage. `progress_linux.sh` on `ee22de498`: build, plain, TSan (0 warnings), ASan/UBSan, memcheck, 98 of 98 mutants, 400 loaded runs and 40 TSan runs, no failure; 266 s in all. On `656794757`: `make -j16 all`, which builds the test programs (its 13 compiler warnings are the same as at `cc1de7b23`, none in a changed file); `test_wb_interface` 20 of 20; the three changed queue tests; 200 runs of `test_write_queue.py` 32 at a time, no failure; `sliced_run.py` 164 of 164 commands (`test_code_graph.py` is not in the recipe it reads). Source SHA-256 (first 8 hex): `progress.c` `634787e7`, `write.c` `eaf1c9c9`, `writeback.c` `bde0719f`, `test_write_queue.py` `04736664`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/commit2-part1/` (`SHA256SUMS`, itself `aa678a0529bb3d3a829d155f27405b2fff066410b34f53da8f7aab34c009951a`); the host tree was deleted.
+**No product change from the scope yet:** no entry point installs one. Order, the head-only wake and the stop answer apply with or without a scope. The batch's 30 s default stays: section 14 removes it with the PUT retry row.
+
+**A stop race found in review of this diff, fixed:** a waiter that ran only after a whole pool stop would have enqueued into the stopped pool and waited for ever (by reading, the old 50 ms poll could do the same). It returns `EIO`. **Not covered:** that `EIO` through a FUSE write. `efs_wb_stop` is called only from `efs_fuse_destroy` ([`main.c`](../../../src/client/efs_fuse/main.c):48), and the job was never enqueued, so no data reported written is lost.
+
+**Cancellation.** The waits are not cancellation points (section 15). Nothing in `src/client` calls `pthread_cancel`; libfuse 3.16.2 upstream runs handlers with cancellation disabled, and the product no longer depends on that.
+
+**Tests.** `test_k171_progress.py` as in section 15 (the line cases included). The queue tests: `test_write_queue.py`, `test_wb_worker_budget.py`, `test_put_pool_budget.py`; [`pool_mutants.py`](../../../scripts/evidence/k171/pool_mutants.py) breaks the two pools' use of the line 12 ways, all killed. Failing-before for items 4 to 6 is those mutants and the progress mutants; the older run of the scoped queue case against the `writeback.c` of `4752150e9` is the test of `3bab6a2a1`, on that checkout.
+
+**Mac** (macOS 27.2, Apple clang 21.0.0, Nov 27): the progress test plain, TSan and ASan/UBSan; 130 of 130 mutants (one Linux only `NOTRUN`); the three queue tests under TSan and ASan/UBSan (5 runs each) and 576 loaded runs; the unit tests that slice the changed functions. `write.c` does not compile on macOS, with or without this change.
+
+**Linux** (Nov 27): `xorinox`, Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores; no cluster, network or storage. Source: `git archive` of the commit named. At `f470b8442`, `progress_linux.sh` part `core`: `make -j16 all` (no warning names `progress`), `test_wb_interface`, the progress test plain, TSan with the deadlock detector off, ASan/UBSan and memcheck, the three queue tests plain, TSan and ASan/UBSan, 131 of 131 and 12 of 12 mutants, 0 TSan warnings; part `tree`: `sliced_run.py` 164 of 164 commands (`test_code_graph.py` is not in the recipe it reads); 1200 loaded queue runs, no failure. At `700f28c8c` (sources of `src/` the same), part `loops`: 400 loaded and 40 TSan runs of the progress test, no failure; 300 loaded queue runs, 1 failure (the test defect above). Source SHA-256 (first 8 hex): `progress.c` `f7f749d3`, `progress.h` `2daeecd9`, `write.c` `aeab73cf`, `writeback.c` `f1740d27`, test `0da8fc7a`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/fixes-f470b8442/` (`SHA256SUMS`, itself `1449c41c67d40c84c4e059bbce7279d9f0f8997a7dbd851e7468829b85927b73`). Part 1's own run (`ee22de498`, `656794757`) is in `commit2-part1/` there.
 
 ```bash
-bash scripts/evidence/k171/progress_linux.sh <log directory> <commit>   # Linux, from the source root
-make -j16 all && ./tests/test_wb_interface
-python3 scripts/evidence/k171/sliced_run.py <log directory> 8 100
-EFS_WB_SOURCE=<writeback.c of 4752150e9> python3 tests/test_write_queue.py
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> core    # Linux, from the source root
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> loops
+bash scripts/evidence/k171/progress_linux.sh <log directory> <commit> tree    # after core
+python3 scripts/evidence/k171/pool_mutants.py
+python3 scripts/evidence/k171/progress_wake_bench.py 5
 ```
 
-Neither line wait is cancel safe: a cancelled thread would leave its stack entry in the line. No code in `src/client` calls `pthread_cancel`; whether libfuse can cancel a handler's thread is the open question of the admission row below.
+The 1200 loaded queue runs are the three queue tests, 400 times each, 48 at a time.
 
 **Rows left in commit 2.**
 
 | Row | Waits on | Note |
 |---|---|---|
-| Buffer admission | own place, head's best | **needs a `progress.c` change first:** `efs_wait_cond` is not cancel safe (it sleeps holding its lock with a sleeper on the stack), and `test_pressure_notifications.py` cancels a thread in the admission wait. FUSE handlers are believed to run with cancel off; not checked |
+| Buffer admission | own place, head's best | the cancel case of `test_pressure_notifications.py` changes with the row: a cancel takes effect after the wait ends |
 | 64 publication slots; report record budget | own place | same shape as this part |
 | Put-ticket ledger and stream | own place | the 20 ms sleep goes |
-| PUT retry split, PUT call and pool defaults, REPORT 8 s | own record | needs the pool jobs to join the record (and the assert before each job) |
+| PUT retry split, PUT call and pool defaults, REPORT 8 s | own record | the pool jobs join the record since this part |
 | Publication slot of an inode; PUT windows and the 512-slot overflow; writeback jobs of an inode; ticket batch | another operation's record | the first callers of the watch and set API of commit 1 |
 
 The writeback inode lock and the held-unit writers go with commit 3.
