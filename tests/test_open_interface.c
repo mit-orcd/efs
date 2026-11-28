@@ -193,6 +193,7 @@ void efs_client_receipt_collector_start(void) {}
 void efs_client_receipt_collector_stop(void) {}
 void lookup_pin_expire(void) {}
 void efs_client_stage_pin(efs_ino_t ino) { (void)ino; }
+void efs_client_append_closed(efs_ino_t ino) { (void)ino; } /* K188: asserted in test_fuse_lease_retention.py */
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out) { (void)ino; (void)out; return EFS_OK; }
 struct efs_client g_client;
