@@ -372,10 +372,9 @@ static int opid_room_locked(void)
 
 /* Sleep until, after a change no other sleeper has left on, an identity can be taken and no append that first slept
  * earlier is asleep for one; or for max_ms. So each change lets at most one go, the oldest, instead of all racing
- * for each freed identity. It orders the sleepers only:
- * opid_take_locked admits every caller as before, so one that is not asleep may take ahead of them, and one that has
- * left and then blocks elsewhere holds nobody back. Who leaves calls efs_client_opid_notify once it has taken or
- * given up: the next one looks then. */
+ * for each freed identity. It orders the sleepers only: opid_take_locked admits every caller as before, so one that
+ * is not asleep may take ahead of them, and one that has left and then blocks elsewhere holds nobody back. Who leaves
+ * calls efs_client_opid_notify once it has taken or given up: the next one looks then. */
 void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms)
 {
     struct timespec until;
@@ -383,6 +382,8 @@ void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms)
     until.tv_sec += max_ms / 1000;
     until.tv_nsec += (long)(max_ms % 1000) * 1000000;
     if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+    int cancel; /* *me is on this stack and linked: no cancellation inside the sleep */
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel);
     pthread_mutex_lock(&opid_mu);
     if (!me->order) me->order = ++opid_turn_order;
     struct efs_append_turn **at = &opid_turns;
@@ -398,6 +399,7 @@ void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms)
     for (at = &opid_turns; *at != me; at = &(*at)->next) {}
     *at = me->next;
     pthread_mutex_unlock(&opid_mu);
+    pthread_setcancelstate(cancel, NULL);
 }
 
 /* opid_mu is held. Allocation and the receipt-window check are one action;
