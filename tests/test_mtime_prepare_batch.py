@@ -23,6 +23,8 @@ import os,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
+staged=s[s.index('#define HOST_STAGED_TXNS'):]
+staged=staged[:staged.index('\n}',staged.index('static int host_txn_stage('))+3]
 def function(name):
  a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)
@@ -168,7 +170,7 @@ static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
+'''+cohort+'\n'+builder+'\n'+staged+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
 
 static struct efs_raft_disk disk;
 static struct efs_raft_host host={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&disk,.r={{.role=EFS_RAFT_LEADER,.voters=7},{0},{.role=EFS_RAFT_LEADER,.voters=7}}};

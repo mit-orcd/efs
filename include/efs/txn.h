@@ -4,7 +4,6 @@
 #include "efs/common.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
-#include "efs/kv_lsm.h" /* EFS_KV_APPLY_KEYS */
 #include "efs/opid.h"
 #include "efs/fence_view.h"
 

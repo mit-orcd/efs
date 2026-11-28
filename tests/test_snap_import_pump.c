@@ -1107,16 +1107,19 @@ static void test_queued_import_dropped(uint64_t applied, int role, int expect_dr
     fixture_free(&f);
 }
 
-/* K199: a transaction record set that does not fit one RESOLVE halts the group with one line naming the entry and the
- * transaction; nothing of the entry reaches the store. A failed allocation is still retried, and DROP takes any number
- * of records. */
+/* K199: one entry takes any number of a transaction's records up to the apply ceiling; past it the group halts with one
+ * line naming the entry, the transaction and the cause, and nothing of the entry reaches the store. A failed allocation
+ * is still retried, and DROP takes any number of records. */
 static __thread unsigned calloc_countdown; /* this thread's n-th calloc from now fails */
 static __thread int calloc_failed;
+static __thread unsigned grow_blocks_failed, grow_items_failed; /* failed allocations that grow a RESOLVE batch */
 void *__real_calloc(size_t, size_t);
 void *__wrap_calloc(size_t n, size_t sz)
 {
     if (calloc_countdown && !--calloc_countdown) {
         calloc_failed = 1;
+        grow_blocks_failed += n == EFS_TXN_RESOLVE_BLOCK && sz > EFS_TXN_RECORD_MAX;
+        grow_items_failed += n > EFS_TXN_RESOLVE_BLOCK && sz == sizeof(struct efs_kv_item);
         return NULL;
     }
     return __real_calloc(n, sz);
@@ -1306,11 +1309,12 @@ static void test_k199_resolve_halt(void)
      * it is reopened, as a restart does. */
     uint32_t refused = 0, reopened = 0, k;
 
-    for (k = 1; k < 256; k++) {
+    grow_blocks_failed = grow_items_failed = 0;
+    for (k = 1; k < 512; k++) {
         k199_make(&f);
         g = &f.h->g[0];
         t = k199_txid(6);
-        k199_guards(f.h, 6, 1, 200);
+        k199_guards(f.h, 6, 1, 100);
         pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
         calloc_failed = 0;
         calloc_countdown = k;
@@ -1322,7 +1326,7 @@ static void test_k199_resolve_halt(void)
             fixture_free(&f);
             break;
         }
-        CHECK(rc == EFS_ERR_NOMEM && !k199_cursor(f.h, 2) && k199_pending(f.h, 6, 1, 200) == 200,
+        CHECK(rc == EFS_ERR_NOMEM && !k199_cursor(f.h, 2) && k199_pending(f.h, 6, 1, 100) == 100,
               "refused, nothing applied, to be retried");
         rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
         if (rc == EFS_ERR_IO) {
@@ -1330,13 +1334,15 @@ static void test_k199_resolve_halt(void)
             k199_reopen(&f);
             rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
         }
-        CHECK(rc == EFS_OK && !g->incompatible && k199_cursor(f.h, 2) && !k199_pending(f.h, 6, 1, 200),
+        CHECK(rc == EFS_OK && !g->incompatible && k199_cursor(f.h, 2) && !k199_pending(f.h, 6, 1, 100),
               "the retried entry applied");
         refused++;
         fixture_free(&f);
     }
-    CHECK(refused >= 8 && k < 256, "every allocation was tried, the batch growth ones among them");
-    printf("K199 allocation failures tried: %u, of which %u needed the store reopened\n", refused, reopened);
+    printf("K199 allocation failures tried: %u (%u value blocks, %u item arrays), %u needed the store reopened\n",
+           refused, grow_blocks_failed, grow_items_failed, reopened);
+    /* 100 records: value blocks 2 and 3, one doubled item array past 48 and one past 96 */
+    CHECK(k < 512 && grow_blocks_failed == 2 && grow_items_failed == 2, "every allocation was tried, each growth one");
 }
 
 int main(void)
