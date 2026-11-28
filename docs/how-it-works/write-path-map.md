@@ -118,13 +118,13 @@ Tests: `tests/test_put_retry_budget.py` `tests/test_get_integrity.py` `tests/tes
 
 ## PUT replies and degraded acknowledgements
 
-Does: Reads each member's PUT reply, maps the replies to one verdict (`put_drain_verdict`: STALE, QUOTA, ack count, BUSY past the deadline, NET, NO_QUORUM) and keeps the table of objects that two of three members acknowledged, so REPORT can mark the stripe degraded (`EFS_CHUNK_REC_F_MISSING`).
+Does: Reads each member's PUT reply, maps the replies to one verdict (`put_drain_verdict`: STALE, QUOTA, ack count, BUSY past the deadline, NET, NO_QUORUM) and keeps the table of objects that two of three members acknowledged, so REPORT can mark the stripe degraded (`EFS_CHUNK_REC_F_MISSING`). Keeps what each member last said about being full (K176, `put_full.h`): a refusal as full is resent until that verdict is final or the call ends, and ends as QUOTA (`ENOSPC`).
 
-State: `g_dgobj`, `g_dgobj_mask`/`live`/`used` under `g_dgobj_mu`; a fault-build collision injector with its own static mutex.
+State: `g_dgobj`, `g_dgobj_mask`/`live`/`used` under `g_dgobj_mu`; a fault-build collision injector with its own static mutex; `g_put_full` (per member) under `g_put_full_mu`.
 
-Entry points: `efs_client_degraded_flags`, `efs_client_degraded_drop`, `efs_client_degraded_pending`.
+Entry points: `efs_client_degraded_flags`, `efs_client_degraded_drop`, `efs_client_degraded_pending`, `efs_client_put_cluster_full`.
 
-Functions: `put_reply_fault` `put_recv_reply` `dgobj_hash` `dgobj_find` `dgobj_rehash` `dgobj_note` `efs_client_degraded_flags` `efs_client_degraded_drop` `efs_client_degraded_pending` `degraded_ack_log` `put_drain_verdict` `put_reply_pollfds` `degraded_why` `degraded_record`
+Functions: `put_full_wait_ms` `put_full_accepted` `put_full_refused` `put_full_slots_final` `efs_client_put_cluster_full` `put_reply_fault` `put_recv_reply` `dgobj_hash` `dgobj_find` `dgobj_rehash` `dgobj_note` `efs_client_degraded_flags` `efs_client_degraded_drop` `efs_client_degraded_pending` `degraded_ack_log` `put_drain_verdict` `put_reply_pollfds` `degraded_why` `degraded_record`
 
 Logs: `put-reply fault` (fault builds), `put_fragments ... degraded acknowledgement`, `put_fragments: N more degraded acknowledgements` (capped at 100/s).
 
