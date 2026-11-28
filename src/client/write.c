@@ -932,6 +932,7 @@ struct pub_slot {
     int used;
     unsigned acceptors; /* writes installing bodies and their logical EOF */
     unsigned exclusive; /* prepared append: no other body admission */
+    unsigned wanted;    /* a caller waited while this slot held its file */
     efs_ino_t ino;       /* single-inode REPORT */
     uint64_t *keys;      /* whole-set REPORT: alias of ds->ino_keys */
     uint64_t mask;
@@ -1061,6 +1062,23 @@ static void pub_holders_locked(efs_ino_t ino, struct efs_progress *set)
             efs_progress_merge(set, pub_held[i].rec, &pub_cv);
 }
 
+/* Caller holds dirty_mu. A caller waits for ino: its holders keep that until
+ * they leave, also when the caller gives up. */
+static void pub_want_locked(efs_ino_t ino)
+{
+    for (int i = 0; i < PUB_SLOTS; i++)
+        if (pub_slot_holds(i, ino))
+            pub_slots[i].wanted = 1;
+}
+
+static int pub_wanted(int slot)
+{
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int wanted = pub_slots[slot].wanted != 0;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return wanted;
+}
+
 #define PUB_HELD (-1) /* wait for the inode */
 #define PUB_FULL (-2) /* wait for a free slot */
 /* The slot taken, or for a writer joined; ino 0 is a whole-set REPORT. turn:
@@ -1106,6 +1124,8 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
             break;
         }
         turn = 0;
+        if (slot == PUB_HELD)
+            pub_want_locked(ino);
         if (!listed && ino) {
             struct pub_queued **at = &pub_queue;
             while (*at)
@@ -3005,7 +3025,14 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
 
             for (uint32_t k = 0; k < cn; ++k)
                 dcache_cycle_sent(&crecs[k], cseq[k]);
+            /* K171: a background pass has no caller's end. It sends one
+             * receive bound at a time, so that a lost reply comes back here. */
+            if (!sync && !outer)
+                efs_client_rpc_set_deadline_ms(report_clock_ms() +
+                                               EFS_IO_TIMEOUT_MS + cn / 2);
             rc = report_send_records(crecs, cn, irecs, in, sync, &pubid);
+            if (!sync && !outer)
+                efs_client_rpc_set_deadline_ms(0);
             report_sent |= efs_client_rpc_last_sent();
             t_rpc_ms += report_mono_ms() - t0;
         }
@@ -3153,6 +3180,15 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             rc != EFS_ERR_NOT_PRIMARY && rc != EFS_ERR_BUSY &&
             rc != EFS_ERR_NOT_FOUND)
             break;
+        /* A leader that accepts and never answers must not keep the file from
+         * its writers, fsync and close: they wait for this slot. The records
+         * stay marked. */
+        if (!sync && pub_wanted(pub)) {
+            fprintf(stderr, "report-yield ino=%llu rounds=%d recs=%u rc=%d: no "
+                    "answer, and a caller waited for the file\n",
+                    (unsigned long long)only_ino, rounds, cn, rc);
+            break;
+        }
         if (attempt >= 7)
             break;
         prev_sig = 0; /* a resend after BUSY/NET is not two STALE rounds in a row */

@@ -12,7 +12,7 @@
   | `dcache-inode-gone`, `force-discard` | Flush pipeline, Write-back error state |
   | `put_fragments ... only N/M peers live`, `... placing again`, `put quota backpressure` | Fragment PUT send, Node notes and rerouting |
   | `put_fragments ... degraded acknowledgement`, `put-reply fault` | PUT replies and degraded acknowledgements |
-  | `report-stuck`, `report-loop`, `report-sync-fail stage=`, `report-slot-timeout` | REPORT driver |
+  | `report-stuck`, `report-loop`, `report-sync-fail stage=`, `report-slot-timeout`, `report-yield` | REPORT driver |
   | `report-pressure`, `report-admission timeout` | REPORT admission and publication slots |
   | `report-stale`, `report-replay`, `report-span-lost` | Stale replay |
   | `publish-contention`, `publish-stalled` | Publication units |

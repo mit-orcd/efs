@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 127 diagnostic keys in 312 (key, function) rows, 30 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
+Found: 128 diagnostic keys in 313 (key, function) rows, 30 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -329,6 +329,7 @@ Found: 127 diagnostic keys in 312 (key, function) rows, 30 error codes; 408 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
+| `report-yield` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `rpc-create` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_audit_node` | `server/segment_rebuild` |

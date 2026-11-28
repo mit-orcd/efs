@@ -69,6 +69,8 @@ static int mode, sends, replays, pauses, resolves, remarks, releases, drops, com
 /* K171: what a send and a replay take, which replay rounds (a bit each) find a
  * record applied, and what the resolve is answered with. */
 static int scoped, send_ms, replay_ms, land, resolve_rc;
+/* K171: a background pass; who waits for its file, from which send on (0: nobody). */
+static int background, wanted_from;
 static uint64_t caller_deadline, resolve_deadline, resolve_at, began, landed_at;
 static struct efs_wait own_wait;
 uint64_t efs_wait_now_ms(void){return now;}
@@ -86,7 +88,11 @@ static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
 static uint64_t written(uint32_t ci){return (uint64_t)ci*131072+100+(uint64_t)replays;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
- (void)p;assert(sync && in==(two?2u:1u) && i[0].ino==7);
+ (void)p;assert(sync==!background && in==(two?2u:1u) && i[0].ino==7);
+ if(mode==7){ /* a leader that accepts and never answers: the send ends at the thread's deadline */
+  sends++;assert(sends<12);
+  assert(deadline==(caller_deadline?caller_deadline:now+EFS_IO_TIMEOUT_MS+n/2));
+  now=deadline;if(caller_deadline)caller_deadline=deadline+=100;return EFS_ERR_BUSY;}
  /* K188: a rebuilt round claims the end of what it carries, as of that rebuild. */
  if(HAS_CLAIM && replays && n)assert(i[0].size==written(r[n-1].chunk_index));
  if(!land)assert((int)n==(mode==5 && sends ? 0 : expected_cn));
@@ -140,6 +146,7 @@ static int dcache_note_committed(efs_ino_t i,uint32_t c,uint64_t b,uint64_t g,ui
 static void report_units_published(struct unit_sent *u,uint32_t n){(void)u;(void)n;}
 static void report_units_remark(struct report_held *h,uint32_t n){(void)h;(void)n;}
 static void pub_release(int p){(void)p;releases++;}
+static __attribute__((unused)) int pub_wanted(int p){(void)p;return wanted_from && sends>=wanted_from;}
 static void dirty_snap_free(struct dirty_snap *d){(void)d;freed++;}
 static void dirty_snap_remark_locked(struct dirty_snap *d){(void)d;assert(lock_depth);remarks++;}
 /* K171: an applied publication asks for a drain at once, one that kept its
@@ -151,7 +158,7 @@ static int run_loop(void);
 static int run(void){asked=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));return rc;}
 static int run_loop(void){
  efs_ino_t only_ino=7,inos[8]={7,7,7,7,7,7,7,7};uint32_t idxs[8]={0,1,2,3,4,5,6,7};
- int sync=1,pub=0,resolved=0,*resolved_stale=&resolved;
+ int sync=!background,pub=0,resolved=0,*resolved_stale=&resolved;
  uint64_t completion_deadline=17000;
  struct efs_wait *applied=scoped?&own_wait:NULL;
  assert(expected_cn<=8);
@@ -169,7 +176,7 @@ static int run_loop(void){
 }
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
- scoped=replay_ms=land=resolve_rc=two=holds=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -233,6 +240,21 @@ int main(void){
  reset(0,1);two=1;reply_at=1;efs_client_append_reserved(9,0,1u<<20);
  assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(9);
 #endif
+ /* K171: a background pass gets no reply. With nobody waiting it goes on to its
+  * attempt cap, one receive bound a send; once somebody waited it leaves after
+  * the send under way. Its records stay marked, and it sets no end of its own
+  * beyond the send. */
+ reset(7,3);background=1;began=now;assert(run()==EFS_ERR_BUSY);
+ assert(sends==8 && !resolves && !deadline && remarks==1 && releases==1 && !commits && !drops);
+ assert(now-began>=8*(EFS_IO_TIMEOUT_MS+1));
+ for(int from=1;from<=3;from+=2){
+  reset(7,1);background=1;wanted_from=from;assert(run()==EFS_ERR_BUSY);
+  assert(sends==from && !deadline && remarks==1 && releases==1 && !commits);}
+ /* A caller's deadline is left as it is, and a sync REPORT never leaves for a waiter. */
+ reset(7,1);background=1;wanted_from=1;deadline=caller_deadline=5000;assert(run()==EFS_ERR_BUSY && sends==1);
+ reset(3,1);wanted_from=1;assert(run()==EFS_OK && sends==8 && resolves==1);
+ /* An answered background pass is untouched by a waiter. */
+ reset(1,1);background=1;wanted_from=1;reply_at=1;assert(run()==EFS_OK && sends==1 && commits==1 && !deadline);
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
