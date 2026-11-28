@@ -106,15 +106,20 @@ try:
     fw = open(a.path / 'W', 'wb+')
     fw.write(data)
     fw.flush()
+    os.close(os.dup(fw.fileno()))  # FUSE FLUSH drains PUTs without fsync/COMMIT
     wait_barrier(c, (1, 2, 3))
     # Share the two restarts between W's LLD case and X's DML case.
     # W is covered on all three members before either restart. X is written
     # with the first member absent, then covered on the second before restart.
     c.stop(first, sig=signal.SIGKILL)
+    before_x = a.logp.read_text().count('\n')
     data2 = payload('X', SIZE)
     fx = open(a.path / 'X', 'wb+')
     fx.write(data2)
     fx.flush()
+    os.close(os.dup(fx.fileno()))  # keep the original descriptor, drain writes
+    x_tail = ''.join(a.logp.read_text().splitlines(True)[before_x:])
+    assert 'published degraded for rebuild on return' in x_tail, x_tail[-2000:]
     c.restart(first)
     up(c, first)
     verified(c, first)
