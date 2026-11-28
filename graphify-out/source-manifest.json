@@ -2488,7 +2488,7 @@
     "scripts/check_k_register.py": "bb253cb7def5f61a252c9a86d5da26e111ea62b3c0ecc248a7c5694f1251d080",
     "scripts/check_put_lifecycle.py": "c826d860f3709eebd8718e74fb2ad43621a089063c75df72c364f860d984f933",
     "scripts/client.sh": "26f8609a6901bc6dbcdb4ea29d9e4d4e88de3788bb9d150011059a83655f6e8d",
-    "scripts/client_processes.py": "3e717086af4f37770010fb778a2878f8202dbca4c7d776d0df228fb0fb4be38c",
+    "scripts/client_processes.py": "cafe029604dbe859548fb0ccaf6bc7f4772a394588a0dc154cce8bde59674c01",
     "scripts/d4_progress.py": "7607b872303cd3eef3b52e2c8fa53717a8ec95db492e7b4883cb7b3fec275a63",
     "scripts/dead_symbols.sh": "74a9b1c2d33c320406ce6e02c5a00567875caffbeae786407c8f5a8eda85213d",
     "scripts/decoder_check.py": "d6ef4e09acd7bbf282685a5e4d4cda872ceff2a046619088e9adea8018793dda",
@@ -4025,7 +4025,7 @@
     "tests/test_client_leader_forget.py": "76f82f0d1411e19835693bcdf4cbade26c350051d5c90b0e8d3abac6baeb656e",
     "tests/test_client_memory.py": "c830bd35829131d014aab69396df7857b96423dab65da0c13b9afede8542277e",
     "tests/test_client_metadata_authority.py": "eaf9aac63fe67621467d0f8a9d3f72fa0ecb087eed7facea965d1306a2faffa4",
-    "tests/test_client_processes.py": "9097983ce5a0566b7af4bafdbf23c75df24d2ebcdc12280d6ef8b75698be6c14",
+    "tests/test_client_processes.py": "4f72ae3414c6f8c5ead12fa29dcbd8d7e53b8ad1008bacf211cbb66a3befd3a0",
     "tests/test_client_ready.py": "85ada89979d600696b29fd3b67786cfe70543dfbc47e17e7188a10176e123fed",
     "tests/test_client_stop.py": "4f72cc00d70f8797c225442d87f0fd4945c8bcd0e141690f346326c2e951e411",
     "tests/test_close_effects.py": "30edb219ab32b4adfdf6e7693e732c2617f2c82d7fdd7a761a0a58bc2015cbcb",
@@ -4782,5 +4782,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a7bc2aa7f8da5db4839e6969e2b783ade937913a"
+  "source_commit": "70b5dcfaaa8f2dc3d34b9f842a53e1a335f1e53b"
 }

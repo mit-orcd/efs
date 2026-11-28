@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "a7bc2aa7f8da5db4839e6969e2b783ade937913a"
+      "source_commit": "70b5dcfaaa8f2dc3d34b9f842a53e1a335f1e53b"
     }
   },
   "links": [
@@ -57563,7 +57563,7 @@
       "source": "efs:file:scripts/client_processes.py",
       "source_file": "scripts/client_processes.py",
       "source_location": "L1",
-      "target": "scripts_client_processes_rationale_303"
+      "target": "scripts_client_processes_rationale_308"
     },
     {
       "confidence": "EXTRACTED",
@@ -57581,7 +57581,7 @@
       "source": "efs:file:scripts/client_processes.py",
       "source_file": "scripts/client_processes.py",
       "source_location": "L1",
-      "target": "scripts_client_processes_rationale_360"
+      "target": "scripts_client_processes_rationale_365"
     },
     {
       "confidence": "EXTRACTED",
@@ -57590,7 +57590,7 @@
       "source": "efs:file:scripts/client_processes.py",
       "source_file": "scripts/client_processes.py",
       "source_location": "L1",
-      "target": "scripts_client_processes_rationale_373"
+      "target": "scripts_client_processes_rationale_378"
     },
     {
       "confidence": "EXTRACTED",
@@ -57599,7 +57599,7 @@
       "source": "efs:file:scripts/client_processes.py",
       "source_file": "scripts/client_processes.py",
       "source_location": "L1",
-      "target": "scripts_client_processes_rationale_399"
+      "target": "scripts_client_processes_rationale_404"
     },
     {
       "confidence": "EXTRACTED",
@@ -335005,7 +335005,7 @@
       "relation": "contains",
       "source": "scripts_client_processes",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L372",
+      "source_location": "L377",
       "target": "scripts_client_processes_clients",
       "weight": 1.0
     },
@@ -335016,7 +335016,7 @@
       "relation": "contains",
       "source": "scripts_client_processes",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L302",
+      "source_location": "L307",
       "target": "scripts_client_processes_controller",
       "weight": 1.0
     },
@@ -335104,7 +335104,7 @@
       "relation": "contains",
       "source": "scripts_client_processes",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L432",
+      "source_location": "L437",
       "target": "scripts_client_processes_main",
       "weight": 1.0
     },
@@ -335126,7 +335126,7 @@
       "relation": "contains",
       "source": "scripts_client_processes",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L359",
+      "source_location": "L364",
       "target": "scripts_client_processes_name",
       "weight": 1.0
     },
@@ -335148,7 +335148,7 @@
       "relation": "contains",
       "source": "scripts_client_processes",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L398",
+      "source_location": "L403",
       "target": "scripts_client_processes_retire",
       "weight": 1.0
     },
@@ -335159,7 +335159,7 @@
       "relation": "contains",
       "source": "scripts_client_processes",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L416",
+      "source_location": "L421",
       "target": "scripts_client_processes_seconds",
       "weight": 1.0
     },
@@ -335309,7 +335309,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_clients",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L380",
+      "source_location": "L385",
       "target": "scripts_client_processes_controller",
       "weight": 1.0
     },
@@ -335321,7 +335321,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_clients",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L384",
+      "source_location": "L389",
       "target": "scripts_client_processes_controllers",
       "weight": 1.0
     },
@@ -335333,7 +335333,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_clients",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L381",
+      "source_location": "L386",
       "target": "scripts_client_processes_endpoint",
       "weight": 1.0
     },
@@ -335345,7 +335345,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_clients",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L377",
+      "source_location": "L382",
       "target": "scripts_client_processes_mounts",
       "weight": 1.0
     },
@@ -335357,7 +335357,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_clients",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L389",
+      "source_location": "L394",
       "target": "scripts_client_processes_name",
       "weight": 1.0
     },
@@ -335369,7 +335369,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L306",
+      "source_location": "L311",
       "target": "scripts_client_processes_canonical",
       "weight": 1.0
     },
@@ -335381,7 +335381,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L327",
+      "source_location": "L332",
       "target": "scripts_client_processes_descriptors",
       "weight": 1.0
     },
@@ -335393,7 +335393,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L318",
+      "source_location": "L323",
       "target": "scripts_client_processes_detached_candidates",
       "weight": 1.0
     },
@@ -335405,7 +335405,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L315",
+      "source_location": "L320",
       "target": "scripts_client_processes_endpoint",
       "weight": 1.0
     },
@@ -335417,7 +335417,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L350",
+      "source_location": "L355",
       "target": "scripts_client_processes_euid",
       "weight": 1.0
     },
@@ -335429,7 +335429,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L316",
+      "source_location": "L321",
       "target": "scripts_client_processes_listening",
       "weight": 1.0
     },
@@ -335441,7 +335441,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L307",
+      "source_location": "L312",
       "target": "scripts_client_processes_mounts",
       "weight": 1.0
     },
@@ -335453,7 +335453,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L325",
+      "source_location": "L330",
       "target": "scripts_client_processes_owned_processes",
       "weight": 1.0
     },
@@ -335465,7 +335465,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L319",
+      "source_location": "L324",
       "target": "scripts_client_processes_socket_owner",
       "weight": 1.0
     },
@@ -335477,7 +335477,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L329",
+      "source_location": "L334",
       "target": "scripts_client_processes_stat_fields",
       "weight": 1.0
     },
@@ -335489,7 +335489,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_controller",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L350",
+      "source_location": "L355",
       "target": "scripts_client_processes_stop_record",
       "weight": 1.0
     },
@@ -335561,8 +335561,20 @@
       "relation": "calls",
       "source": "scripts_client_processes_detached_candidates",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L292",
+      "source_location": "L297",
       "target": "scripts_client_processes_canonical",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "scripts_client_processes_detached_candidates",
+      "source_file": "scripts/client_processes.py",
+      "source_location": "L292",
+      "target": "scripts_client_processes_euid",
       "weight": 1.0
     },
     {
@@ -335587,6 +335599,18 @@
       "source_file": "scripts/client_processes.py",
       "source_location": "L287",
       "target": "scripts_client_processes_stat_fields",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "scripts_client_processes_detached_candidates",
+      "source_file": "scripts/client_processes.py",
+      "source_location": "L292",
+      "target": "scripts_client_processes_stop_record",
       "weight": 1.0
     },
     {
@@ -335621,7 +335645,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L454",
+      "source_location": "L459",
       "target": "scripts_client_processes_canonical",
       "weight": 1.0
     },
@@ -335633,7 +335657,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L439",
+      "source_location": "L444",
       "target": "scripts_client_processes_clients",
       "weight": 1.0
     },
@@ -335645,7 +335669,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L445",
+      "source_location": "L450",
       "target": "scripts_client_processes_controller",
       "weight": 1.0
     },
@@ -335657,7 +335681,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L455",
+      "source_location": "L460",
       "target": "scripts_client_processes_describe",
       "weight": 1.0
     },
@@ -335669,7 +335693,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L453",
+      "source_location": "L458",
       "target": "scripts_client_processes_euid",
       "weight": 1.0
     },
@@ -335681,7 +335705,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L438",
+      "source_location": "L443",
       "target": "scripts_client_processes_mounts",
       "weight": 1.0
     },
@@ -335693,7 +335717,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L461",
+      "source_location": "L466",
       "target": "scripts_client_processes_retire",
       "weight": 1.0
     },
@@ -335705,7 +335729,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L458",
+      "source_location": "L463",
       "target": "scripts_client_processes_seconds",
       "weight": 1.0
     },
@@ -335717,7 +335741,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_main",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L453",
+      "source_location": "L458",
       "target": "scripts_client_processes_stop_record",
       "weight": 1.0
     },
@@ -335741,7 +335765,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_name",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L365",
+      "source_location": "L370",
       "target": "scripts_client_processes_canonical",
       "weight": 1.0
     },
@@ -335753,7 +335777,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_name",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L366",
+      "source_location": "L371",
       "target": "scripts_client_processes_endpoint",
       "weight": 1.0
     },
@@ -335862,9 +335886,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_client_processes_rationale_303",
+      "source": "scripts_client_processes_rationale_308",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L303",
+      "source_location": "L308",
       "target": "scripts_client_processes_controller",
       "weight": 1.0
     },
@@ -335884,9 +335908,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_client_processes_rationale_360",
+      "source": "scripts_client_processes_rationale_365",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L360",
+      "source_location": "L365",
       "target": "scripts_client_processes_name",
       "weight": 1.0
     },
@@ -335895,9 +335919,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_client_processes_rationale_373",
+      "source": "scripts_client_processes_rationale_378",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L373",
+      "source_location": "L378",
       "target": "scripts_client_processes_clients",
       "weight": 1.0
     },
@@ -335906,9 +335930,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_client_processes_rationale_399",
+      "source": "scripts_client_processes_rationale_404",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L399",
+      "source_location": "L404",
       "target": "scripts_client_processes_retire",
       "weight": 1.0
     },
@@ -335953,7 +335977,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_retire",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L405",
+      "source_location": "L410",
       "target": "scripts_client_processes_alive",
       "weight": 1.0
     },
@@ -335965,7 +335989,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_retire",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L406",
+      "source_location": "L411",
       "target": "scripts_client_processes_await_exit",
       "weight": 1.0
     },
@@ -335977,7 +336001,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_retire",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L404",
+      "source_location": "L409",
       "target": "scripts_client_processes_canonical",
       "weight": 1.0
     },
@@ -335989,7 +336013,7 @@
       "relation": "calls",
       "source": "scripts_client_processes_retire",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L407",
+      "source_location": "L412",
       "target": "scripts_client_processes_controller",
       "weight": 1.0
     },
@@ -1268602,7 +1268626,7 @@
       "id": "scripts_client_processes_clients",
       "label": "clients()",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L372"
+      "source_location": "L377"
     },
     {
       "_callable": true,
@@ -1268614,7 +1268638,7 @@
       "id": "scripts_client_processes_controller",
       "label": "controller()",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L302"
+      "source_location": "L307"
     },
     {
       "_callable": true,
@@ -1268710,7 +1268734,7 @@
       "id": "scripts_client_processes_main",
       "label": "main()",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L432"
+      "source_location": "L437"
     },
     {
       "_callable": true,
@@ -1268734,7 +1268758,7 @@
       "id": "scripts_client_processes_name",
       "label": "name()",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L359"
+      "source_location": "L364"
     },
     {
       "_callable": true,
@@ -1268842,10 +1268866,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Client processes",
       "file_type": "rationale",
-      "id": "scripts_client_processes_rationale_303",
+      "id": "scripts_client_processes_rationale_308",
       "label": "(pid, stamp) controlling mount, None when no process controls it. Raises\u2026",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L303"
+      "source_location": "L308"
     },
     {
       "_origin": "ast",
@@ -1268864,10 +1268888,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Client processes",
       "file_type": "rationale",
-      "id": "scripts_client_processes_rationale_360",
+      "id": "scripts_client_processes_rationale_365",
       "label": "Name a detached own client's mount: one argv entry whose endpoint is path. Only\u2026",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L360"
+      "source_location": "L365"
     },
     {
       "_origin": "ast",
@@ -1268875,10 +1268899,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Client processes",
       "file_type": "rationale",
-      "id": "scripts_client_processes_rationale_373",
+      "id": "scripts_client_processes_rationale_378",
       "label": "(pid, mount, stamp) of every client this caller controls, mounted or detached.\u2026",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L373"
+      "source_location": "L378"
     },
     {
       "_origin": "ast",
@@ -1268886,10 +1268910,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Client processes",
       "file_type": "rationale",
-      "id": "scripts_client_processes_rationale_399",
+      "id": "scripts_client_processes_rationale_404",
       "label": "Await the drained, unmounted controller identified by `has`. Unmount makes the\u2026",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L399"
+      "source_location": "L404"
     },
     {
       "_origin": "ast",
@@ -1268934,7 +1268958,7 @@
       "id": "scripts_client_processes_retire",
       "label": "retire()",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L398"
+      "source_location": "L403"
     },
     {
       "_callable": true,
@@ -1268946,7 +1268970,7 @@
       "id": "scripts_client_processes_seconds",
       "label": "seconds()",
       "source_file": "scripts/client_processes.py",
-      "source_location": "L416"
+      "source_location": "L421"
     },
     {
       "_callable": true,
