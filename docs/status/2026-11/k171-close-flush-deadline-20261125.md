@@ -1892,11 +1892,11 @@ The metadata leader accepted the file's REPORTs and answered none (the test's ho
 | Call, in order | devel and `2edbaa798` | fixed |
 |---|---|---|
 | `close()` of the first write | `EIO` after 30 s | `EIO` after 30 s |
-| second `pwrite()` of the same file | **`EAGAIN` after 30 s** (not allowed for a blocking regular file) | returns the full count at once |
+| second `pwrite()` of the same file, after that `close()` returned | **`EAGAIN` after 30 s** (not allowed for a blocking regular file) | returns the full count at once: the background pass has left by then |
 | `fsync()`, then `close()` of it | `EIO` after 30 s each | `EIO` after 30 s each |
 | another file: `pwrite()`, `close()` | full count; `EIO` after 30 s | the same |
 
-Nothing was published while the leader was silent; the bytes stayed marked in the client's cache. When the held copies ran, a fresh mount read the newer bytes (the K122 property).
+Nothing was published while the leader was silent; the bytes stayed marked in the client's cache. A `pwrite()` issued while the background pass still holds the file was not measured; by the code it waits until that pass's send ends and then goes on. When the held copies ran, a fresh mount read the newer bytes (the K122 property).
 
 ### Cause
 
@@ -1924,13 +1924,14 @@ Rocky 10, gcc 14.3, 16 cores, loopback TCP, buffered, three daemons, quota the f
 | forced order, new test, devel binaries | 3 of 3 fail at 96 s: `4 REPORT copies held; the close is over` |
 | forced order, fixed tree | 9 of 9 pass (default 5, `control` 2, `two` 2); one default run held 2 copies and took 78 s, the others 1 copy and 46 to 48 s; 0 late holds |
 | forced order, `delta`, `two-delta` | NOTRUN: 4 runs, the order did not form (no REPORT before `close()`); they ran as natural ones and pass |
+| devel moved to `e05447ac8` (K199): tree `1f9b251f4b` = merge of it and `0b6a0d15c`; `efs-fuse` `de4c6120`, `efs-mgmt` `5ea0bb5a`, `tests/faults/efsd` `cac52a8b`; 4 build warnings in that three-target build | `test_k122_report_loop.py`, `test_k171_report_wait.py` PASS; forced default 2 of 2 and `control` 3 of 3 pass, 1 copy, 46 to 47 s (a third default run did not form the order, passed); natural 32 of 32, 45 to 48 s, 1 copy, 0 late holds. NOTRUN on this base: the unit, mutant, sanitizer and other mounted steps |
 
 ### Limits
 
 - **The first `close()` still fails** in this order, on devel as before: its 30 s wait and the holder's 30 s receive end within milliseconds of each other. One lost reply to a background REPORT on a healthy cluster fails the `close()` that waits behind it.
 - A REPORT of many records has a receive bound above 30 s (0.5 ms a record), so a waiter can still time out first; `write()` then returns `EAGAIN`. Also so behind a `sync` holder. For commit 4.
 - A background pass that nobody waits for now gives up after its 8 attempts, about 4 minutes (about 32 before). The records stay marked until the next write, `fsync` or `close` of the file.
-- If the forced order with 2 copies met `control`, `delta` or `two-delta`, that run would pass 70 s, their budget rows (not seen: natural runs 0 in this order, `control` forced 46 and 48 s).
+- **The 70 s rows can be passed.** In this order the holder may leave a moment before the `close()` gives up; the `close()` then sends a second copy with under 0.3 s left, and the test waits its 40 s after that copy. The one default run with it took 78 s. In `control`, `delta` or `two-delta`, whose rows are 70 s, the same would be over the row (not seen: 0 natural runs in this order, 5 forced `control` runs 46 to 48 s). Not sending with that little left is commit 4's rule.
 - NOTRUN: the gate, gcc 11, fstor007, across hosts, RDMA, a live leader that answers after more than 30 s.
 - While the unit run was going I replaced `head_linux.sh` in its tree; after its last step bash ran one U1 step without the fault build (rc=1, no leftovers). The unit steps had finished.
 
@@ -1946,4 +1947,4 @@ python3 scripts/evidence/k171/k122_order_probe.py --probe   # from a tree root; 
 
 devel "new test": a copy of the devel tree with the fixed `tests/test_k122_late_report.py` and `tests/k33_daemons.py`. A run that `timeout` kills can leave its `efs-fuse`; one did (stopped by pid).
 
-Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/k122/` (`SHA256SUMS`, itself `e4a7c94b0b6de82c804067ccef2658f525244e8bda6ef02a04aa0ed6c7725d15`; `PRUNED.txt`).
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/k122/` (`SHA256SUMS`, itself `0daffec2d9494bdfea8fbf0b8b7bbb868002b0515ff68ea852833b71269e70ec`; `PRUNED.txt`).
