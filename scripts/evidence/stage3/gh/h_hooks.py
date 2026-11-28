@@ -112,22 +112,44 @@ def instrument(files):
     result[p]=s
     p='src/client/write.c';s=result[p]
     s=scope(s,'dcache_put_now_budgeted','ino, ci, chunk, chunk_size, base_gen, snap_seq, delta_off, delta_len, obs','GHH_PUT','ino')
-    s=scope(s,'report_dirty_ino_run','only_ino, sync, completion_deadline, resolved_stale','sync ? GHH_PUBLISH : GHH_BACKGROUND_PUBLISH','only_ino')
+    s=scope(s,'report_dirty_ino_run','only_ino, sync, completion_deadline, resolved_stale, applied','sync ? GHH_PUBLISH : GHH_BACKGROUND_PUBLISH','only_ino')
     s=once(s,'struct pub_slot {','struct pub_slot {\n    uint64_t ghh_owner;')
     s=once(s,'        pub_slots[i].used = 1;','        pub_slots[i].used = 1;\n        pub_slots[i].ghh_owner = ghh_current();')
-    s=once(s,'            pthread_cond_timedwait(&pub_cv, &g_client.dirty_mu, &until);',        '''            /* dirty_mu protects the exact publisher whose release we await. */
-            for (unsigned ghh_i=0;ghh_i<PUB_SLOTS;ghh_i++) {
-                struct pub_slot *ghh_slot=&pub_slots[ghh_i];
-                if (!ghh_slot->used) continue;
-                if (!only_ino || ghh_slot->ino==only_ino ||
-                    dirty_set_has(ghh_slot->keys,ghh_slot->mask,only_ino) || pub_full_locked()) {
-                    if (ghh_slot->ghh_owner) ghh_depends_on(ghh_slot->ghh_owner);
-                    else ghh_entry(99,0,0,0,0,0);
-                }
-            }
-            uint64_t ghh_wait_id=ghh_wait(3,ghh_current());
-            int ghh_wait_rc=pthread_cond_timedwait(&pub_cv, &g_client.dirty_mu, &until);
-            ghh_waited(ghh_wait_id,ghh_wait_rc);''')
+    # The REPORT's two publication waits; a writer's (report == 0) is not observed.
+    s=once(s,'static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)',
+           '''/* dirty_mu protects the exact publisher whose release we await. */
+static uint64_t ghh_pub_wait(efs_ino_t ino)
+{
+    unsigned ghh_owners=0;
+    for (int ghh_i=0;ghh_i<PUB_SLOTS;ghh_i++) {
+        struct pub_slot *ghh_slot=&pub_slots[ghh_i];
+        if (!ghh_slot->used) continue;
+        if (!ino || pub_slot_holds(ghh_i,ino) || pub_full_locked()) {
+            if (ghh_slot->ghh_owner) { ghh_depends_on(ghh_slot->ghh_owner); ghh_owners++; }
+            else ghh_entry(99,0,0,0,0,0);
+        }
+    }
+    if (!ghh_owners) ghh_entry(99,0,0,0,0,0); /* behind a queued caller only */
+    return ghh_wait(3,ghh_current());
+}
+
+static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)''')
+    s=once(s,'''            if (efs_line_wait(&pub_room, &g_client.dirty_mu, pub_has_room,
+                              NULL, end_ms) != EFS_OK)
+                break;''','''            uint64_t ghh_wait_id=report?ghh_pub_wait(ino):0;
+            int ghh_wait_rc=efs_line_wait(&pub_room, &g_client.dirty_mu, pub_has_room,
+                                          NULL, end_ms);
+            ghh_waited(ghh_wait_id,ghh_wait_rc);
+            if (ghh_wait_rc != EFS_OK)
+                break;''')
+    s=once(s,'''        if (efs_wait_cond(&w, &pub_cv, &g_client.dirty_mu, &holders,
+                          end_ms) != EFS_OK)
+            break;''','''        uint64_t ghh_wait_id=report?ghh_pub_wait(ino):0;
+        int ghh_wait_rc=efs_wait_cond(&w, &pub_cv, &g_client.dirty_mu, &holders,
+                                      end_ms);
+        ghh_waited(ghh_wait_id,ghh_wait_rc);
+        if (ghh_wait_rc != EFS_OK)
+            break;''')
     s=scope(s,'efs_client_put_fragments_parallel','ino, chunk_index, nodes, fragments, frag_len, checksums, delta_off, delta_len, ticket','GHH_PUT','ino',
             after='''    if (ticket && ticket->ino && ticket->inode_gen) {
         uint64_t ghh_id=ghh_file(g_client.export_id,ticket->ino,ticket->inode_gen,ticket->id.client_uuid,ticket->id.session_epoch,ticket->id.seq);
@@ -153,8 +175,13 @@ def instrument(files):
     result[p]=s
     p='src/client/put_ticket_owner.c';s=result[p]
     s=scope(s,'efs_client_put_admit','ino, ci, nodes, checksums, frag_len, delta_off, delta_len, out','GHH_ADMIT','ino')
-    s=once(s,'    int done, admitted;','    int done, admitted;\n    uint64_t ghh_origin;')
-    s=once(s,'    struct admit_slot me = {NULL, t, 0, 0};','    struct admit_slot me = {NULL, t, 0, 0, ghh_current()};')
+    s=once(s,'    int taken, done, admitted;','    int taken, done, admitted;\n    uint64_t ghh_origin;')
+    s=once(s,'    struct admit_slot me = {NULL, t, 0, 0, 0};','    struct admit_slot me = {NULL, t, 0, 0, 0, ghh_current()};')
+    # In a wait scope a queued ticket waits on the sender here instead.
+    s=once(s,'            int rc = efs_wait_cond(&wait, &g_admit.answered, &g_admit.mu, &sender, 0);',
+           '''            uint64_t ghh_wait_id=ghh_wait(2,ghh_current());
+            int rc = efs_wait_cond(&wait, &g_admit.answered, &g_admit.mu, &sender, 0);
+            ghh_waited(ghh_wait_id,rc);''')
     s=once(s,'            pthread_cond_wait(&g_admit.cv, &g_admit.mu);',
            '            ghh_cond_wait(&g_admit.cv, &g_admit.mu, ghh_current());')
     s=once(s,'            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);',

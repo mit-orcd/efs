@@ -5,6 +5,7 @@ matching a container-local /proc/1 is not evidence that it is the host namespace
 No deletion authority is produced by this module.
 """
 import re
+from functools import lru_cache
 from pathlib import PurePosixPath
 from readiness import check
 
@@ -48,6 +49,16 @@ def project_aliases(device,owner_fs_path,namespace_mounts):
     return sorted(set(map(str,aliases))),sorted(set(holds))
 
 
+@lru_cache(maxsize=4096)
+def alias_parts(alias):
+    path=PurePosixPath(alias)
+    return path.anchor,path.parts
+
 def refers_to_owner(target,aliases):
-    path=PurePosixPath(target.removesuffix(' (deleted)'))
-    return any(path==PurePosixPath(a) or path.is_relative_to(PurePosixPath(a)) for a in aliases)
+    # Compare normalized components without rebuilding every ancestor Path.
+    # PurePosixPath still supplies the original '.', slash and '..' semantics.
+    path=PurePosixPath(target.removesuffix(' (deleted)'));parts=path.parts
+    for alias in aliases:
+        anchor,prefix=alias_parts(alias)
+        if path.anchor==anchor and parts[:len(prefix)]==prefix:return True
+    return False

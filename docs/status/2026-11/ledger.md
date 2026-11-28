@@ -4,6 +4,9 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 139 merge](ledger/20261128-003-wave-139.md): **merged into devel Nov 28 (gate `e57625c18`)**
+- [Host evidence deleted](ledger/20261128-002-host-evidence.md)
+- [Wave 138 merge](ledger/20261128-001-wave-138.md): **merged into devel Nov 28 (gate `45cb9c74b`)**
 - [Wave 137 merge](ledger/20261127-013-wave-137.md): **merged into devel Nov 27 (gate `cba13e1e4`)**
 - [Wave 136 (docs)](ledger/20261127-012-wave-136.md): **merged into devel Nov 27**
 - [Wave 135 (docs)](ledger/20261127-011-wave-135.md): **merged into devel Nov 27**

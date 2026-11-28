@@ -53,7 +53,7 @@ static __attribute__((unused)) void dcache_pin_release(struct dcache_ent *e) { e
 static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci; }
 static void dcache_snapshot_done_locked(struct dcache_ent *e) { (void)e; }
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
-static void put_win_open(efs_ino_t ino) { (void)ino;windows++; }
+static int put_win_open(efs_ino_t ino) { (void)ino;windows++;return 0; }
 static void put_win_close(efs_ino_t ino) { (void)ino;windows--; }
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;(void)rc;return 0; }
 static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }

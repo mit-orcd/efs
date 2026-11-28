@@ -182,7 +182,7 @@ int main(int argc,char **argv){
 }
 '''
 sources = ['src/meta/put_ticket.c', 'src/kv/kv_key.c', 'src/common/publication.c',
-           'src/common/checksum.c', 'src/sim/opid.c', 'src/client/stop_phase.c',
+           'src/common/checksum.c', 'src/sim/opid.c', 'src/client/stop_phase.c', 'src/client/progress.c',
            'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c', 'deps/blake3/blake3_portable.c']
 flags = ['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),
          '-I'+str(root/'src/client'),'-I'+str(root/'deps/blake3'),

@@ -33,6 +33,10 @@ CFLAGS = -O3 -g -fno-omit-frame-pointer -march=native -mtune=native \
          -DEFS_BUILD_TIME='"$(EFS_BUILD_TIME)"' $(EXTRA_DEFS)
 ifeq ($(EFS_FAULTS),1)
 CFLAGS += -DEFS_FAULTS=1
+else
+# K171: a watch left on a leaving wait record is logged and unlinked (progress.c);
+# fault builds and the unit tests abort on it.
+CFLAGS += -DEFS_WATCH_LEAK_ABORT=0
 endif
 # Separate instrumentation-only build; never enable in normal acceptance.
 ifeq ($(EFS_PUT_PHASE_DIAGNOSTICS),1)
@@ -137,7 +141,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/client/ops.c \
               src/client/read.c \
               src/client/write.c \
-              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c \
+              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c src/client/progress.c \
               src/client/inode_rpc.c \
               src/client/stage_evict.c \
               src/client/node_cache.c
@@ -255,7 +259,10 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 .PHONY: test-fence-read test-fence-view test-lookup-memo test-fold-observation test-create-errors test-report-pressure
 test-report-pressure:
 	python3 tests/test_report_pressure.py
+	python3 tests/test_k171_report_wait.py
 	python3 tests/test_report_resolved_retry.py
+	python3 tests/test_k171_held_unit_deadline.py
+	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
 	python3 tests/test_report_retry_budget.py
@@ -783,6 +790,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
 	python3 tests/test_put_ticket_owner.py
+	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
@@ -840,6 +848,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_pressure_notifications.py
+	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
 	python3 tests/test_k170_drain_scratch.py
 	python3 tests/test_k170_replay_refusal.py
@@ -1138,14 +1147,14 @@ efs-mgmt: $(MGMT_OBJ) $(LIB)
 tests/test_reply_buffers: tests/test_reply_buffers.c src/client/reply_buffers.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< -lpthread
 
-tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/common.c src/common/settings.c src/common/version.c -lpthread
+tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 tests/test_buf_memory_limit: tests/test_buf_memory_limit.c src/client/buf_memory_limit.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
 
-tests/test_bufpool_cgroup: tests/test_bufpool_cgroup.c src/client/bufpool.c src/client/buf_memory_limit.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/common.c src/common/settings.c src/common/version.c -lpthread
+tests/test_bufpool_cgroup: tests/test_bufpool_cgroup.c src/client/bufpool.c src/client/buf_memory_limit.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_memory_limit
 	python3 tests/test_fuse_workers.py
@@ -1173,8 +1182,9 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_publication_writeback.py
 	python3 tests/test_lane_bootstrap_export.py
 
-$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h
+$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h src/client/progress.h
 src/client/write.o src/client/read.o src/client/put_window.o: src/client/put_window.h
+src/client/progress.o src/client/write.o src/client/efs_fuse/writeback.o: src/client/progress.h
 $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h src/client/stop_control.h
 $(META_APPLY_SRCS:.c=.o): $(wildcard src/meta/meta_apply/*.h)
 src/raft/raft_disk.o src/raft/raft_log.o: src/raft/raft_disk_internal.h
@@ -1211,8 +1221,8 @@ tests: $(TEST_BINS)
 # Task DM: the real write-back pool through writeback.h; the test defines the
 # PUT path and the helpers writeback.c takes from other files, so no $(LIB).
 # --wrap=pthread_create lets it fail one worker start (Task DT).
-tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/writeback.c -Wl,--wrap=pthread_create $(LDFLAGS)
+tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback.c src/client/progress.c src/client/progress.h $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/writeback.c src/client/progress.c -Wl,--wrap=pthread_create $(LDFLAGS)
 
 # Task EB: the real open-reference table through open.h; the test defines the
 # lease edge RPCs and the helpers open.c takes from other files, so no $(LIB).
@@ -1226,8 +1236,8 @@ tests/test_find_res_interface: tests/test_find_res_interface.c src/client/efs_fu
 
 # Task U1: the real PUT window through put_window.h; the test defines the two
 # symbols the module takes from elsewhere (RPC deadline, pressure notify), so no $(LIB).
-tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c $(LDFLAGS)
+tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c src/client/progress.c $(LDFLAGS)
 
 # K142: the ordered append wait, pure data structure with a parameter clock.
 tests/test_append_queue: tests/test_append_queue.c src/server/append_queue.c src/server/append_queue.h

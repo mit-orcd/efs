@@ -38,12 +38,14 @@ code = swap(code, 'void *efs_buf_alloc(uint32_t len){return malloc(len);}\nvoid 
 static int fail_malloc;
 static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 #define malloc test_malloc
+#include "src/client/progress.c"
 #include "src/client/bufpool.c"
 #undef malloc
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 int efs_client_session_fenced(void){return 0;}
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 int efs_client_rpc_past_deadline(void){return 0;}
 #define REPLAY_THREADS 16

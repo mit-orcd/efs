@@ -3,6 +3,7 @@
 #include "client_internal.h"
 #include "put_window.h"
 #include "put_phase.h"
+#include "progress.h"
 #include "sparse_metadata.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -17,6 +18,7 @@
 #include "efs/put_upload.h"
 #include "efs/write_extent.h"
 #include "efs/pack_mapping.h"
+#include <assert.h>
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
@@ -843,6 +845,9 @@ static struct ino_dirty *idirty_get(efs_ino_t ino)
     return r;
 }
 
+/* REPORT record budget admissions, set up with the publication slots below. */
+static struct efs_line report_room;
+
 /* Unlink and free a record (its arrays are the caller's if they were
  * moved out first — pass them NULL via idirty_detach). */
 static void idirty_free(struct ino_dirty *r)
@@ -865,6 +870,7 @@ static void idirty_free(struct ino_dirty *r)
     free(r);
     if (g_idirty_n)
         g_idirty_n--;
+    efs_line_wake(&report_room); /* fewer records in use */
 }
 
 static void dirty_sets_clear(void)
@@ -891,7 +897,12 @@ void efs_client_dirty_sets_free(void)
  * client still holds the newer one. A second REPORT of an inode that is
  * in flight waits here (sync) or leaves it for the next kick (async), so
  * two REPORTs never carry the same chunk. Guarded by g_client.dirty_mu;
- * pub_cv is broadcast when a slot is released. */
+ * pub_cv is broadcast when a slot is released.
+ *
+ * Two waits. For an inode that is held: on pub_cv, in order of arrival, ended by
+ * a lack of progress of the holders. For a free slot: first come, first served
+ * in pub_room, renewed by the holders' progress. Holders with a wait scope are
+ * followed. */
 #define PUB_SLOTS 64
 struct pub_slot {
     int used;
@@ -902,20 +913,33 @@ struct pub_slot {
     uint64_t mask;
     uint64_t pressure_records, since_ms;
 };
+/* On the stack of a caller waiting for an inode's publication. */
+struct pub_queued {
+    struct pub_queued *next;
+    efs_ino_t ino;
+    int report;
+    uint64_t moved_ms; /* a holder left, or one ahead was served */
+};
 static struct pub_slot pub_slots[PUB_SLOTS];
-static pthread_cond_t pub_cv = PTHREAD_COND_INITIALIZER;
+static struct efs_cv pub_cv = EFS_CV_INIT;
+static struct efs_watch pub_held[PUB_SLOTS], pub_work[PUB_SLOTS];
+static struct efs_line pub_room = EFS_LINE_INIT(pub_work, PUB_SLOTS);
+static struct pub_queued *pub_queue;
+/* Admissions to the REPORT record budget, first come, first served. */
+static struct efs_line report_room = EFS_LINE_INIT(NULL, 0);
+
+static int pub_slot_holds(int i, efs_ino_t ino)
+{
+    return pub_slots[i].used && (pub_slots[i].ino == ino ||
+           dirty_set_has(pub_slots[i].keys, pub_slots[i].mask, ino));
+}
 
 /* Caller holds dirty_mu. */
 static int pub_has_locked(efs_ino_t ino)
 {
-    for (int i = 0; i < PUB_SLOTS; i++) {
-        if (!pub_slots[i].used)
-            continue;
-        if (pub_slots[i].ino == ino)
+    for (int i = 0; i < PUB_SLOTS; i++)
+        if (pub_slot_holds(i, ino))
             return 1;
-        if (dirty_set_has(pub_slots[i].keys, pub_slots[i].mask, ino))
-            return 1;
-    }
     return 0;
 }
 
@@ -927,8 +951,14 @@ static int pub_full_locked(void)
     return 1;
 }
 
+static int pub_has_room(const void *arg)
+{
+    (void)arg;
+    return !pub_full_locked();
+}
+
 /* Caller holds dirty_mu. Returns the slot index, or -1 when all are in
- * use (the caller waits on pub_cv). */
+ * use. */
 static int pub_take_locked(efs_ino_t ino, uint64_t *keys, uint64_t mask)
 {
     for (int i = 0; i < PUB_SLOTS; i++) {
@@ -938,9 +968,40 @@ static int pub_take_locked(efs_ino_t ino, uint64_t *keys, uint64_t mask)
         pub_slots[i].ino = ino;
         pub_slots[i].keys = keys;
         pub_slots[i].mask = mask;
+        struct efs_progress *rec = efs_wait_record();
+        if (rec) {
+            efs_watch_set(&pub_held[i], rec, &pub_cv);
+            efs_line_busy(&pub_room, (unsigned)i, rec);
+        }
         return i;
     }
     return -1;
+}
+
+/* Caller holds dirty_mu: the slot's record may leave its scope after this. */
+static void pub_unfollow_locked(int slot)
+{
+    efs_watch_drop(&pub_held[slot]);
+    efs_line_idle(&pub_room, (unsigned)slot);
+}
+
+/* A holder of the slot left: those queued for what it holds moved. */
+static void pub_moved_locked(int slot)
+{
+    uint64_t now = efs_wait_now_ms();
+    for (struct pub_queued *q = pub_queue; q; q = q->next)
+        if (pub_slot_holds(slot, q->ino))
+            q->moved_ms = now;
+}
+
+static void pub_free_locked(int slot)
+{
+    pub_moved_locked(slot);
+    pub_unfollow_locked(slot);
+    pub_slots[slot] = (struct pub_slot){0};
+    efs_cv_broadcast(&pub_cv);
+    efs_line_wake(&pub_room);
+    efs_line_wake(&report_room);
 }
 
 /* Drop the alias. Must run before the snapshot array is freed or merged
@@ -950,17 +1011,121 @@ static void pub_release(int slot)
     if (slot < 0)
         return;
     pthread_mutex_lock(&g_client.dirty_mu);
-    pub_slots[slot].used = 0;
-    pub_slots[slot].acceptors = 0;
-    pub_slots[slot].exclusive = 0;
-    pub_slots[slot].ino = 0;
-    pub_slots[slot].keys = NULL;
-    pub_slots[slot].mask = 0;
-    pub_slots[slot].pressure_records = 0;
-    pub_slots[slot].since_ms = 0;
-    pthread_cond_broadcast(&pub_cv);
+    pub_free_locked(slot);
     pthread_mutex_unlock(&g_client.dirty_mu);
 }
+
+/* Is anyone queued for ino ahead of me (NULL: of all queued) that this caller
+ * lets go first? A writer passes no queued REPORT, a REPORT passes nobody. */
+static int pub_behind_locked(const struct pub_queued *me, efs_ino_t ino,
+                             int report)
+{
+    for (const struct pub_queued *q = pub_queue; q && q != me; q = q->next)
+        if (q->ino == ino && (report || q->report))
+            return 1;
+    return 0;
+}
+
+/* Whom a queued caller waits on: the holders of its inode or, with none (the
+ * one ahead waits for a free slot), the holders of the slots. */
+static void pub_holders_locked(efs_ino_t ino, struct efs_progress *set)
+{
+    int held = pub_has_locked(ino);
+    efs_progress_set(set, &pub_cv);
+    for (int i = 0; i < PUB_SLOTS; i++)
+        if (pub_held[i].rec && (!held || pub_slot_holds(i, ino)))
+            efs_progress_merge(set, pub_held[i].rec, &pub_cv);
+}
+
+#define PUB_HELD (-1) /* wait for the inode */
+#define PUB_FULL (-2) /* wait for a free slot */
+/* The slot taken, or for a writer joined; ino 0 is a whole-set REPORT. turn:
+ * this caller left pub_room as its head. */
+static int pub_enter_locked(efs_ino_t ino, int report,
+                            const struct pub_queued *me, int turn)
+{
+    if (!report && !pub_behind_locked(me, ino, 0))
+        for (int i = 0; i < PUB_SLOTS; i++)
+            if (pub_slots[i].used && pub_slots[i].ino == ino &&
+                pub_slots[i].acceptors && !pub_slots[i].exclusive) {
+                pub_slots[i].acceptors++;
+                return i;
+            }
+    if (ino && (pub_behind_locked(me, ino, report) || pub_has_locked(ino)))
+        return PUB_HELD;
+    if (!turn && pub_room.head)
+        return PUB_FULL;
+    int slot = pub_take_locked(ino, NULL, 0);
+    if (slot < 0)
+        return PUB_FULL;
+    if (!report)
+        pub_slots[slot].acceptors = 1;
+    if (turn)
+        efs_line_served(&pub_room);
+    return slot;
+}
+
+/* Caller holds dirty_mu, which a wait releases. Returns the slot, or
+ * PUB_REFUSED at end_ms (0 none; the clock of efs_wait_now_ms), at the thread
+ * deadline or, in a wait scope, after B without progress. */
+#define PUB_REFUSED (-3)
+static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
+{
+    struct pub_queued me = { NULL, ino, report, 0 };
+    struct efs_wait w;
+    struct efs_progress holders;
+    int listed = 0, waited = 0, turn = 0, got = PUB_REFUSED;
+    while (!end_ms || efs_wait_now_ms() < end_ms) {
+        int slot = pub_enter_locked(ino, report, listed ? &me : NULL, turn);
+        if (slot >= 0) {
+            got = slot;
+            break;
+        }
+        turn = 0;
+        if (!listed && ino) {
+            struct pub_queued **at = &pub_queue;
+            while (*at)
+                at = &(*at)->next;
+            *at = &me;
+            listed = 1;
+        }
+        if (slot == PUB_FULL) {
+            if (efs_line_wait(&pub_room, &g_client.dirty_mu, pub_has_room,
+                              NULL, end_ms) != EFS_OK)
+                break;
+            turn = 1;
+            continue;
+        }
+        if (!waited) {
+            efs_wait_begin(&w);
+            waited = 1;
+        }
+        pub_holders_locked(ino, &holders);
+        efs_wait_moved(&w, me.moved_ms);
+        if (efs_wait_cond(&w, &pub_cv, &g_client.dirty_mu, &holders,
+                          end_ms) != EFS_OK)
+            break;
+    }
+    if (waited) {
+        pub_holders_locked(ino, &holders);
+        efs_wait_end(&w, &holders);
+    }
+    if (listed) {
+        struct pub_queued **at = &pub_queue;
+        while (*at != &me)
+            at = &(*at)->next;
+        *at = me.next;
+        /* Those behind may go now; only a served caller renews them. */
+        uint64_t now = efs_wait_now_ms();
+        for (struct pub_queued *q = me.next; got >= 0 && q; q = q->next)
+            if (q->ino == ino)
+                q->moved_ms = now;
+        if (pub_queue)
+            efs_cv_broadcast(&pub_cv);
+    }
+    return got;
+}
+/* ---- end of the publication slots ---- */
 
 /* A reclaim PUT may finish as soon as a dirty body becomes visible. Keep
  * REPORT from snapshotting that body before its matching logical EOF is
@@ -971,43 +1136,19 @@ static void meta_flush_enqueue(efs_ino_t ino);
 /* Slot index on success; -EAGAIN means no body was accepted by this gate. */
 static int write_accept_begin(efs_ino_t ino)
 {
-    uint64_t deadline = report_clock_ms() + 30000;
-    uint64_t outer = efs_client_rpc_deadline_ms();
-    if (outer && outer < deadline)
-        deadline = outer;
-    pthread_mutex_lock(&g_client.dirty_mu);
-    for (;;) {
-        if (report_clock_ms() >= deadline) {
-            pthread_mutex_unlock(&g_client.dirty_mu);
-            return -EAGAIN;
-        }
-        for (int i = 0; i < PUB_SLOTS; i++)
-            if (pub_slots[i].used && pub_slots[i].ino == ino &&
-                pub_slots[i].acceptors && !pub_slots[i].exclusive) {
-                pub_slots[i].acceptors++;
-                pthread_mutex_unlock(&g_client.dirty_mu);
-                return i;
-            }
-        if (!pub_has_locked(ino)) {
-            int slot = pub_take_locked(ino, NULL, 0);
-            if (slot >= 0) {
-                pub_slots[slot].acceptors = 1;
-                pthread_mutex_unlock(&g_client.dirty_mu);
-                return slot;
-            }
-        }
-        struct timespec until;
-        clock_gettime(CLOCK_REALTIME, &until);
-        uint64_t now = report_clock_ms();
-        if (now >= deadline)
-            continue;
-        uint64_t remaining = deadline - now;
-        if (remaining > 50) remaining = 50;
-        until.tv_nsec += (long)remaining * 1000000;
-        until.tv_sec += until.tv_nsec / 1000000000;
-        until.tv_nsec %= 1000000000;
-        pthread_cond_timedwait(&pub_cv, &g_client.dirty_mu, &until);
+    /* In a wait scope the end is a lack of progress; the thread deadline clips
+     * either way. */
+    uint64_t end = 0;
+    if (!efs_wait_current()) {
+        end = efs_wait_now_ms() + 30000;
+        uint64_t outer = efs_client_rpc_deadline_ms();
+        if (outer && outer < end)
+            end = outer;
     }
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_get_locked(ino, 0, end);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return slot >= 0 ? slot : -EAGAIN;
 }
 
 static void write_accept_end(int slot)
@@ -1016,8 +1157,13 @@ static void write_accept_end(int slot)
     pthread_mutex_lock(&g_client.dirty_mu);
     if (--pub_slots[slot].acceptors == 0) {
         ino = pub_slots[slot].ino;
-        pub_slots[slot] = (struct pub_slot){0};
-        pthread_cond_broadcast(&pub_cv);
+        pub_free_locked(slot);
+    } else {
+        /* The first writer's record goes with its scope. */
+        if (pub_held[slot].rec && pub_held[slot].rec == efs_wait_record())
+            pub_unfollow_locked(slot);
+        pub_moved_locked(slot);
+        efs_cv_broadcast(&pub_cv);
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
     if (ino)
@@ -1080,6 +1226,43 @@ void efs_client_report_pressure_stats(struct efs_report_pressure *out)
     pthread_mutex_unlock(&g_client.dirty_mu);
 }
 
+struct report_need {
+    uint64_t records, limit;
+    uint64_t *best; /* the fewest records seen in use by this wait */
+};
+
+/* dirty_mu held. 1 it fits; -1 not yet, with fewer records in use than ever. */
+static int report_fits(const void *arg)
+{
+    const struct report_need *need = arg;
+    struct efs_report_pressure s;
+    report_pressure_locked(&s, 0);
+    uint64_t used = s.pending_records + report_reserved;
+    if (used <= need->limit - need->records)
+        return 1;
+    if (used >= *need->best)
+        return 0;
+    int first = *need->best == UINT64_MAX;
+    *need->best = used;
+    return first ? 0 : -1;
+}
+
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms);
+
+/* While an admission waits for record room, ask the flush pool for a whole-set
+ * drain. The callers are what leaves a drain something to do; one that skipped
+ * an inode or found no slot is followed by the end of what was in its way.
+ * delay_ms 100: a REPORT failed and kept its records, and no event says when
+ * the next may succeed. */
+static void report_drain_again(unsigned delay_ms)
+{
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int waits = report_room.head != NULL;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (waits)
+        meta_flush_enqueue_in(0, delay_ms);
+}
+
 int efs_client_report_admit(uint64_t records)
 {
     if (!g_client.meta_batch || !records)
@@ -1092,77 +1275,50 @@ int efs_client_report_admit(uint64_t records)
     if (records > limit)
         return EFS_ERR_BUSY;
     efs_client_ensure_dir_locks();
-    uint64_t start = report_clock_ms();
-    int waited = 0;
-    for (;;) {
+    uint64_t start = report_clock_ms(), best = UINT64_MAX;
+    struct report_need need = { records, limit, &best };
+    int rc = EFS_OK, waited = 0;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    if (efs_client_rpc_past_deadline()) {
+        rc = EFS_ERR_BUSY;
+    } else if (report_room.head || report_fits(&need) != 1) {
         struct efs_report_pressure stats;
-        pthread_mutex_lock(&g_client.dirty_mu);
-        report_pressure_locked(&stats, 0);
-        uint64_t now = report_clock_ms();
-        uint64_t request_deadline = efs_client_rpc_deadline_ms();
-        if ((waited && now - start >= report_admit_ms) ||
-            (request_deadline && now >= request_deadline)) {
-            ++report_timeouts;
-            pthread_mutex_unlock(&g_client.dirty_mu);
-            return EFS_ERR_BUSY;
-        }
-        if (stats.pending_records <= limit - records &&
-            report_reserved <= limit - records - stats.pending_records) {
-            report_reserved += records;
-            report_request_records = records;
-            pthread_mutex_unlock(&g_client.dirty_mu);
-            return EFS_OK;
-        }
-        if (!waited) {
-            report_pressure_locked(&stats, 1);
-            ++report_waits;
-            waited = 1;
-            fprintf(stderr, "report-pressure records=%llu inflight=%llu bytes=%llu "
-                    "reserved=%llu oldest_ms=%llu waits=%llu timeouts=%llu\n",
-                    (unsigned long long)stats.pending_records,
-                    (unsigned long long)stats.inflight_records,
-                    (unsigned long long)stats.pending_bytes,
-                    (unsigned long long)stats.reserved_records,
-                    (unsigned long long)stats.oldest_ms,
-                    (unsigned long long)report_waits,
-                    (unsigned long long)report_timeouts);
-        }
-        uint64_t elapsed = report_clock_ms() - start;
-        uint64_t deadline = efs_client_rpc_deadline_ms();
-        uint64_t current = report_clock_ms();
-        uint64_t outer = !deadline ? UINT64_MAX :
-                         current < deadline ? deadline - current : 0;
-        if (elapsed >= report_admit_ms || outer == 0) {
-            ++report_timeouts;
-            pthread_mutex_unlock(&g_client.dirty_mu);
-            fprintf(stderr, "report-admission timeout records=%llu waited_ms=%llu\n",
-                    (unsigned long long)records, (unsigned long long)elapsed);
-            return EFS_ERR_BUSY;
-        }
+        report_pressure_locked(&stats, 1);
+        ++report_waits;
+        waited = 1;
+        fprintf(stderr, "report-pressure records=%llu inflight=%llu bytes=%llu "
+                "reserved=%llu oldest_ms=%llu waits=%llu timeouts=%llu\n",
+                (unsigned long long)stats.pending_records,
+                (unsigned long long)stats.inflight_records,
+                (unsigned long long)stats.pending_bytes,
+                (unsigned long long)stats.reserved_records,
+                (unsigned long long)stats.oldest_ms,
+                (unsigned long long)report_waits,
+                (unsigned long long)report_timeouts);
+        /* A drain that ends before the line is joined is seen on joining. */
         pthread_mutex_unlock(&g_client.dirty_mu);
         meta_flush_enqueue(0);
         pthread_mutex_lock(&g_client.dirty_mu);
-        /* Drain completion may precede this lock: recheck before waiting so
-         * a fast acknowledgement cannot become a lost wakeup. */
-        report_pressure_locked(&stats, 0);
-        if (stats.pending_records <= limit - records &&
-            report_reserved <= limit - records - stats.pending_records) {
-            pthread_mutex_unlock(&g_client.dirty_mu);
-            continue;
-        }
-        /* A short realtime wait, bounded by a monotonic overall deadline.
-         * Recheck even without a wake: a pool failure retains its marks. */
-        struct timespec until;
-        clock_gettime(CLOCK_REALTIME, &until);
-        uint64_t wait = report_admit_ms - elapsed;
-        if (wait > 100) wait = 100;
-        if (wait > outer) wait = outer;
-        until.tv_nsec += (long)wait * 1000000;
-        until.tv_sec += until.tv_nsec / 1000000000;
-        until.tv_nsec %= 1000000000;
-        pthread_cond_timedwait(&pub_cv, &g_client.dirty_mu, &until);
-        pthread_mutex_unlock(&g_client.dirty_mu);
+        /* With no wait scope: report_admit_ms, as the thread deadline allows. */
+        rc = efs_line_wait(&report_room, &g_client.dirty_mu, report_fits, &need,
+                           efs_wait_current() ? 0
+                               : efs_wait_now_ms() + report_admit_ms);
+        if (rc == EFS_OK && efs_client_rpc_past_deadline())
+            rc = EFS_ERR_BUSY;
     }
+    if (rc == EFS_OK) {
+        report_reserved += records;
+        report_request_records = records;
+        efs_line_served(&report_room);
+    } else {
+        ++report_timeouts;
+    }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (rc != EFS_OK && waited)
+        fprintf(stderr, "report-admission timeout records=%llu waited_ms=%llu\n",
+                (unsigned long long)records,
+                (unsigned long long)(report_clock_ms() - start));
+    return rc;
 }
 
 void efs_client_report_unreserve(void)
@@ -1172,8 +1328,11 @@ void efs_client_report_unreserve(void)
     pthread_mutex_lock(&g_client.dirty_mu);
     report_reserved -= report_request_records;
     report_request_records = 0;
-    pthread_cond_broadcast(&pub_cv);
+    efs_line_wake(&report_room);
+    int waits = report_room.head != NULL;
     pthread_mutex_unlock(&g_client.dirty_mu);
+    if (waits) /* its records are marked: a drain can take them */
+        meta_flush_enqueue(0);
 }
 
 int efs_client_ino_is_dirty(efs_ino_t ino)
@@ -1372,7 +1531,10 @@ static void report_landed_note(efs_ino_t ino)
         n = r->landed;
         r->landed = 0;
     }
+    int waits = report_room.head != NULL;
     pthread_mutex_unlock(&g_client.dirty_mu);
+    if (waits) /* a record landed for a drain to take */
+        meta_flush_enqueue(0);
     if (n) {
         fprintf(stderr, "report-landed: ino=%llu %u chunks landed, kicking REPORT\n",
                 (unsigned long long)ino, n);
@@ -2000,6 +2162,35 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
     return stale_repull_replay(ds,only_ino,crecs,cseq,cn);
 }
 
+/* K171: B has passed since the start of this wait and since its last movement:
+ * a PUT's own new acknowledgements, a REPORT's own applied records. The
+ * operation's record also carries other work, so it is not asked. */
+static int own_wait_expired(struct efs_wait *own)
+{
+    uint64_t until = efs_wait_until(own, NULL);
+    return until && efs_wait_now_ms() >= until;
+}
+
+/* Records of the snapshot still to publish. */
+static uint64_t report_snap_live(const struct dirty_snap *ds)
+{
+    uint64_t n = 0;
+    for (uint64_t i = 0; i < ds->chunk_count; i++)
+        n += ds->chunk_inos[i] != 0;
+    return n;
+}
+
+/* K171: records of this publication applied. That is the operation's progress
+ * and renews a sync REPORT's own wait (NULL without a wait scope). Each record
+ * applies once, so the renewals end. Nothing else renews that wait: not a
+ * replay's PUT acknowledgement, not a host view another writer moved. */
+static void report_applied(struct efs_wait *applied)
+{
+    efs_wait_event();
+    if (applied)
+        efs_wait_moved(applied, efs_wait_now_ms());
+}
+
 /* Phase 2b: report the dirty set to the metadata primary (chunk mappings +
  * inode size/mtime) instead of blob-flushing the whole table. The primary
  * applies them to its in-memory table; the server meta-flush thread persists
@@ -2254,7 +2445,8 @@ static const struct report_streak *report_rec_stuck(const struct report_streak *
 }
 
 static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
-                               uint64_t completion_deadline, int *resolved_stale)
+                               uint64_t completion_deadline, int *resolved_stale,
+                               struct efs_wait *applied)
 {
     *resolved_stale = 0;
     if (efs_client_rpc_past_deadline())
@@ -2280,53 +2472,24 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     pthread_mutex_unlock(&g_client.dirty_mu);
 
     /* Take the pub slot BEFORE detaching the marks, so the inode never
-     * reads clean while its REPORT is being set up. Lock order is table
-     * lock, then dirty_mu; the wait drops both (the in-flight REPORT
-     * needs the table lock to finish). */
+     * reads clean while its REPORT is being set up. The slot is waited for
+     * with no table lock held (the in-flight REPORT needs it to finish); lock
+     * order is table lock, then dirty_mu. */
     uint64_t slot_begin = report_clock_ms();
-    for (;;) {
-        report_snapshot_lock(only_ino);
-        pthread_mutex_lock(&g_client.dirty_mu);
-        if (!(only_ino && pub_has_locked(only_ino)) &&
-            (pub = pub_take_locked(only_ino, NULL, 0)) >= 0)
-            break;
-        if (!sync) {
-            pthread_mutex_unlock(&g_client.dirty_mu);
-            report_snapshot_unlock(only_ino);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    pub = sync ? pub_get_locked(only_ino, 1, 0)
+               : pub_enter_locked(only_ino, 1, NULL, 0);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (pub < 0) {
+        if (!sync)
             return EFS_OK;
-        }
-        pthread_mutex_unlock(&g_client.dirty_mu);
-        report_snapshot_unlock(only_ino);
-        pthread_mutex_lock(&g_client.dirty_mu);
-        while ((only_ino && pub_has_locked(only_ino)) || pub_full_locked()) {
-            if (efs_client_rpc_past_deadline()) {
-                pthread_mutex_unlock(&g_client.dirty_mu);
-                fprintf(stderr, "report-slot-timeout ino=%llu wait_ms=%llu\n",
-                        (unsigned long long)only_ino,
-                        (unsigned long long)(report_clock_ms()-slot_begin));
-                return EFS_ERR_BUSY;
-            }
-            struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
-            uint64_t wait = 50;
-            uint64_t deadline = efs_client_rpc_deadline_ms();
-            uint64_t now = report_clock_ms();
-            if (deadline && now >= deadline) {
-                pthread_mutex_unlock(&g_client.dirty_mu);
-                fprintf(stderr, "report-slot-timeout ino=%llu wait_ms=%llu\n",
-                        (unsigned long long)only_ino,
-                        (unsigned long long)(report_clock_ms()-slot_begin));
-                return EFS_ERR_BUSY;
-            }
-            if (deadline && deadline - now < wait)
-                wait = deadline - now;
-            until.tv_nsec += (long)wait * 1000000;
-            until.tv_sec += until.tv_nsec / 1000000000;
-            until.tv_nsec %= 1000000000;
-            pthread_cond_timedwait(&pub_cv, &g_client.dirty_mu, &until);
-        }
-        pthread_mutex_unlock(&g_client.dirty_mu);
+        fprintf(stderr, "report-slot-timeout ino=%llu wait_ms=%llu\n",
+                (unsigned long long)only_ino,
+                (unsigned long long)(report_clock_ms()-slot_begin));
+        return EFS_ERR_BUSY;
     }
+    report_snapshot_lock(only_ino);
+    pthread_mutex_lock(&g_client.dirty_mu);
     dirty_snap_save_locked(&ds, only_ino);
     pub_slots[pub].pressure_records = ds.ino_count + 2 * ds.chunk_count;
     pub_slots[pub].since_ms = ds.since_ms;
@@ -2387,6 +2550,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         pub_release(pub);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
+        report_drain_again(100);
         return EFS_ERR_NOMEM;
     }
     /* W41: a per-inode snapshot holds only only_ino's marks (the old
@@ -2438,6 +2602,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         pub_release(pub);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
+        report_drain_again(100);
         return shape_rc;
     }
     for (uint64_t i = 0; i <= ds.ino_mask; i++) {
@@ -2562,7 +2727,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     int rc = EFS_ERR_NET;
     /* W17.1: one sync report, 8s wall. The data flush is not capped.
      * A killed writer used to sit in this loop (64 STALE rounds, each
-     * REPORT up to 16 retries) until the kernel FUSE request returned. */
+     * REPORT up to 16 retries) until the kernel FUSE request returned.
+     * K171: in a wait scope (applied) there is no 8 s: the loop ends B after
+     * the later of its start and the last records of it that applied. */
     struct timespec ts_budget;
     uint64_t budget0 = report_clock_ms();
     uint64_t outer = efs_client_rpc_deadline_ms();
@@ -2575,16 +2742,19 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
                   (uint64_t)ts_budget.tv_nsec / 1000000ull;
-        if (!outer || outer > budget0 + 8000ull)
+        if (!applied && (!outer || outer > budget0 + 8000ull))
             efs_client_rpc_set_deadline_ms(budget0 + 8000ull);
+        if (applied && !applied->since_ms)
+            efs_wait_begin(applied);
     }
     /* STALE needs more than the NET budget: the peer fsyncs the same
      * chunk many times (n1 = 16 pwrite+fsync per 128 KiB) and each
      * publish invalidates this client's expected gen. K122: a replay that
      * loses to another live writer is a normal outcome, so the number of
      * STALE rounds is not a bound. The bounds are the 8 s budget of a sync
-     * caller (at the deadline it gets EIO, report-loop below), the async
-     * cut at attempt 2 and the attempt 7 cut of every non-STALE error. */
+     * caller, or in a wait scope its wait for applied records (at that end
+     * it gets EIO, report-loop below), the async cut at attempt 2 and the
+     * attempt 7 cut of every non-STALE error. */
     for (int attempt = 0; ; attempt++) {
         if (sync) {
             struct timespec ts;
@@ -2592,7 +2762,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             clock_gettime(CLOCK_MONOTONIC, &ts);
             now = (uint64_t)ts.tv_sec * 1000ull +
                   (uint64_t)ts.tv_nsec / 1000000ull;
-            if (now >= budget0 + 8000ull ||
+            if ((applied ? own_wait_expired(applied)
+                         : now >= budget0 + 8000ull) ||
                 (efs_client_rpc_deadline_ms() &&
                  now >= efs_client_rpc_deadline_ms())) {
                 hit_budget = 1;
@@ -2650,7 +2821,11 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             {
                 uint64_t t0 = report_mono_ms();
 
+                uint64_t live = report_snap_live(&ds);
                 int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
+                /* Only a record found applied leaves the snapshot there. */
+                if (report_snap_live(&ds) < live)
+                    report_applied(applied);
                 if (replay_rc != EFS_OK) {
                     rc = replay_rc;
                     break;
@@ -2791,6 +2966,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         int sent_rc = rc;
         /* Resolution may outlive the 8 s send phase, as before, but every
          * lookup/rebuild shares the caller's original completion deadline. */
+        if (applied) { /* its allowance from now, inside the caller's end */
+            uint64_t end = efs_wait_now_ms() + efs_client_rpc_resolve_budget_ms();
+            completion_deadline = outer && outer < end ? outer : end;
+        }
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
@@ -2800,9 +2979,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
              * original snapshot before freeing it or shaping another REPORT.
              * Use only the remaining absolute completion allowance. */
             uint64_t before=report_mono_ms();
+            uint64_t live=report_snap_live(&ds);
             int replay_rc=efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
                 report_replay_snapshot(&ds,only_ino,crecs,cseq,cn,irecs,in);
             t_replay_ms+=report_mono_ms()-before;
+            if (report_snap_live(&ds) < live)
+                report_applied(applied);
             if (replay_rc==EFS_OK) *resolved_stale=1;
             else rc=replay_rc;
         }
@@ -2838,6 +3020,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */
         report_units_remark(uheld, nuheld);
+        if (cn)
+            report_applied(applied);
         if (nuheld)
             rc = EFS_ERR_AGAIN;
     }
@@ -2852,6 +3036,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * in-flight. */
         pub_release(pub);
         dirty_snap_free(&ds);
+        /* Applied records: what was marked meanwhile can go. Held units wait
+         * for their writer, whose end asks. */
+        if (rc == EFS_OK)
+            report_drain_again(10);
     } else {
         /* Re-mark first, release the slot second, so the inodes never
          * read clean in between (the evictor would drop a row with
@@ -2862,6 +3050,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         pub_release(pub);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
+        report_drain_again(100);
     }
     return rc;
 }
@@ -2873,7 +3062,11 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     const char *stage = "report";
     uint64_t outer = efs_client_rpc_deadline_ms();
     uint64_t completion_deadline = outer;
-    if (sync) {
+    /* K171: in a wait scope a sync REPORT narrows no deadline; its own wait,
+     * begun by the run, ends it for lack of applied records. */
+    struct efs_wait own = {0};
+    struct efs_wait *applied = sync && efs_wait_current() ? &own : NULL;
+    if (sync && !applied) {
         uint64_t deadline = report_clock_ms() + 8000;
         completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
         if (outer && outer < completion_deadline)
@@ -2882,18 +3075,32 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             efs_client_rpc_set_deadline_ms(deadline);
     }
     int resolved_stale = 0;
-    int rc = report_dirty_ino_run(only_ino, sync, completion_deadline, &resolved_stale);
+    int rc = report_dirty_ino_run(only_ino, sync,
+                                  completion_deadline, &resolved_stale, applied);
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
      * definite PARTIAL/STALE AFTER the inner send loop has ended. The run
      * retained its snapshot and putids; a new run mints a new pubid and uses
      * normal authoritative STALE repull/replay. Only that definite receipt
      * result may use the remaining resolution allowance for recovery.
-     * Unknown outcomes (IO) remain failures. No deadline is renewed. */
+     * Unknown outcomes (IO) remain failures. That recovery renews nothing.
+     * K171: a held unit follows a REPORT that applied. Waiting for it and
+     * flushing it is the caller's own work, under the caller's deadline, and
+     * the REPORT after it is a new publication with a new 8 s and allowance,
+     * both inside that deadline. A caller without one has only the first 8 s.
+     * In a wait scope the new publication has a new wait, and a recovery
+     * shares the old one: it renews only by records its replay found applied. */
     for (unsigned round = 0; sync &&
          ((wait_held && rc == EFS_ERR_AGAIN) || resolved_stale) && round < 16; round++) {
         if (resolved_stale)
             efs_client_rpc_set_deadline_ms(completion_deadline);
-        if (efs_client_rpc_past_deadline())
+        else if (outer)
+            efs_client_rpc_set_deadline_ms(outer);
+        /* The 20 ms unit poll below has no end of its own until it follows
+         * the writers: without a thread deadline, the REPORT's wait. */
+        if (applied && !outer && !resolved_stale)
+            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));
+        if (efs_client_rpc_past_deadline() ||
+            (applied && resolved_stale && own_wait_expired(applied)))
             break;
         if (rc == EFS_ERR_AGAIN) {
             stage = "held-unit-wait";
@@ -2906,14 +3113,28 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 rc = only_ino ? efs_dcache_flush_ino(only_ino) : efs_dcache_flush_all();
                 flush_ms += report_clock_ms() - before;
             }
+            if (rc == EFS_OK && applied) {
+                efs_wait_end(applied, NULL);
+                applied->since_ms = 0; /* the next run begins its own */
+                efs_client_rpc_set_deadline_ms(outer);
+            } else if (rc == EFS_OK && outer) {
+                uint64_t deadline = report_clock_ms() + 8000;
+                completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
+                if (outer < completion_deadline)
+                    completion_deadline = outer;
+                efs_client_rpc_set_deadline_ms(deadline < outer ? deadline : outer);
+            }
         } else {
             rc = EFS_OK;
         }
         if (rc == EFS_OK) {
             stage = "report-retry";
-            rc = report_dirty_ino_run(only_ino, sync, completion_deadline, &resolved_stale);
+            rc = report_dirty_ino_run(only_ino, sync,
+                                      completion_deadline, &resolved_stale, applied);
         }
     }
+    if (applied)
+        efs_wait_end(applied, NULL);
     if (rc == EFS_ERR_AGAIN)
         rc = sync && wait_held ? EFS_ERR_BUSY : EFS_OK;
     if (sync && rc != EFS_OK)
@@ -2954,7 +3175,8 @@ int efs_client_report_pressure_ino(efs_ino_t only_ino)
  * runs the blocking REPORT off the FUSE worker threads; an inode that
  * is already in flight is left for its next kick by report_dirty_ino.
  * The queue dedupes, so a burst of kicks for one inode is one entry. */
-static void meta_flush_enqueue(efs_ino_t ino)
+/* delay_ms: from the first kick of a burst to its dispatch. */
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
 {
     unsigned i;
 
@@ -2972,7 +3194,7 @@ static void meta_flush_enqueue(efs_ino_t ino)
         /* Background-only coalescing. Later kicks never move this boundary.
          * Explicit fsync/close and pressure drains bypass this queue. */
         clock_gettime(CLOCK_MONOTONIC, &g_client.meta_flush_ready);
-        g_client.meta_flush_ready.tv_nsec += 10000000; /* 10 ms */
+        g_client.meta_flush_ready.tv_nsec += (long)delay_ms * 1000000L;
         if (g_client.meta_flush_ready.tv_nsec >= 1000000000) {
             g_client.meta_flush_ready.tv_nsec -= 1000000000;
             g_client.meta_flush_ready.tv_sec++;
@@ -2999,6 +3221,11 @@ static void meta_flush_enqueue(efs_ino_t ino)
     }
     pthread_cond_signal(&g_client.meta_flush_cv);
     pthread_mutex_unlock(&g_client.meta_flush_mu);
+}
+
+static void meta_flush_enqueue(efs_ino_t ino)
+{
+    meta_flush_enqueue_in(ino, 10);
 }
 
 static void *meta_flush_main(void *arg)
@@ -3191,6 +3418,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
 #endif
         efs_client_node_note_ok(nid);
         efs_client_conn_release(nid, conn);
+        efs_wait_event(); /* a new acknowledgement: the operation advanced */
         if (seq_out)
             *seq_out = seq;
         if (epoch_out)
@@ -4170,7 +4398,8 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                       uint64_t seq[EFS_NUM_FRAGMENTS],
                                       uint64_t epoch[EFS_NUM_FRAGMENTS],
                                       uint64_t pos[EFS_NUM_FRAGMENTS],
-                                      uint32_t *unreachable_mask)
+                                      uint32_t *unreachable_mask,
+                                      struct efs_wait *own)
 {
     efs_ino_t ino = ticket->ino;
     uint32_t chunk_index = ticket->ci;
@@ -4188,12 +4417,18 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
-    for (int attempt = 1; attempt <= 128; attempt++) {
+    /* In a wait scope a BUSY member does not use up the 128 attempts: those
+     * resends end when own_wait_expired does. Everything else counts as before. */
+    const int scoped = efs_wait_current() != NULL;
+    for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
+        int had = acked[0] + acked[1] + acked[2];
         memset(quota, 0, sizeof(quota));
         *quota_mask = 0;
         struct efs_put_phase_token attempt_phase=efs_put_phase_begin(EFS_PP_ATTEMPT);
         rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);
         efs_put_phase_end(attempt_phase,rc);
+        if (acked[0] + acked[1] + acked[2] > had)
+            efs_wait_moved(own, efs_wait_now_ms());
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             if (acked[i])
                 node_note_back(nodes[i]);
@@ -4251,10 +4486,11 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
              * budget that runs out fails the write, nothing acknowledged. */
             int mi = __builtin_ctz(missing);
             if (failed[mi] == 3 && nodes[mi] != 0 && !efs_client_node_is_down(nodes[mi])) {
-                if (efs_client_rpc_past_deadline())
+                if (efs_client_rpc_past_deadline() || (scoped && own_wait_expired(own)))
                     return EFS_ERR_BUSY;
                 int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
                 if (pause_rc != EFS_OK) return pause_rc;
+                counted -= scoped;
                 continue;
             }
             /* A member skipped only by this client's down-mark (a cooldown
@@ -4287,8 +4523,11 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         /* Pressure is a healthy negative reply. Keep the same ticket and
          * placement, retry only inside the inherited whole-operation budget. */
         if (rc == EFS_ERR_BUSY) {
+            if (scoped && own_wait_expired(own))
+                return rc;
             int pause_rc = EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000));
             if (pause_rc != EFS_OK) return pause_rc;
+            counted -= scoped;
             continue;
         }
         ++hard_attempts;
@@ -4364,8 +4603,10 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     if (!ticket) return EFS_ERR_INVAL;
     memset(ticket, 0, sizeof(*ticket));
     uint64_t previous = efs_client_rpc_deadline_ms();
-    if (!previous)
+    if (!previous && !efs_wait_current())
         efs_client_rpc_set_deadline_ms(report_clock_ms() + EFS_IO_TIMEOUT_MS);
+    struct efs_wait own; /* K171: renewed by this PUT's acknowledgements only */
+    efs_wait_begin(&own);
     const uint64_t snap_order = efs_put_snap_order; /* K122: every placement of these bytes carries it */
     efs_put_snap_order = 0;
     int rc = EFS_OK;
@@ -4404,7 +4645,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             break;
         struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
-                                        ack_pos, &away_mask);
+                                        ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
@@ -4475,6 +4716,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     if (rc != EFS_OK && getenv("EFS_PUT_TICKET_DBG"))
         fprintf(stderr, "put ino=%llu ci=%u seq=%llu rc=%d\n", (unsigned long long)ino,
                 chunk_index, (unsigned long long)ticket->id.seq, rc);
+    efs_wait_end(&own, NULL);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -4575,6 +4817,8 @@ struct chunk_put_job {
     int flush_have_obs;
     struct efs_chunk_entry flush_obs; /* row the merge fetched (or unused) */
     struct put_batch *bp;
+    struct efs_progress *rec; /* the submitter's, NULL without a scope */
+    uint64_t absolute_ms;     /* the end of the submitter's scope; 0 none */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     struct efs_put_ticket ticket; /* admitted ticket of object_gen (K13) */
@@ -7184,15 +7428,21 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         pthread_mutex_unlock(io);
         return alloc_rc;
     }
+    /* Window open before the entry turns clean: until flush_pipe_drain /
+     * flush_pipe_add after the PUT, the chunk may be in no dirty set. */
+    int window_rc = put_win_open(ino);
+    if (window_rc != EFS_OK) {
+        efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
+        pthread_mutex_unlock(mu);
+        pthread_mutex_unlock(io);
+        return window_rc;
+    }
     memcpy(copy, e->data, len);
     DTRACE(e, "snap-copy");
     e->dirty = 0;
     dcache_dirty_unlink(e, s);
     dcache_note_dirty_bytes(-(int64_t)len);
-    /* Window open: the entry is clean, the chunk not yet in the dirty
-     * set. Closed by flush_pipe_drain / flush_pipe_add after the PUT. */
     ++e->snapshots;
-    put_win_open(ino);
     pthread_mutex_unlock(mu);
     pthread_mutex_unlock(io);
     int merged = 0;
@@ -7566,13 +7816,18 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(io);
             return EFS_ERR_NOMEM;
         }
+        if (put_win_open(ino) != EFS_OK) {
+            efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
+            pthread_mutex_unlock(mu);
+            pthread_mutex_unlock(io);
+            return EFS_ERR_NOMEM;
+        }
         memcpy(copy, e->data, len);
         DTRACE(e, "snap-inner");
         e->dirty = 0;
         dcache_dirty_unlink(e, s);
         dcache_note_dirty_bytes(-(int64_t)len);
         ++e->snapshots;
-        put_win_open(ino);
         pthread_mutex_unlock(mu);
         pthread_mutex_unlock(io);
         struct efs_chunk_entry merge_obs;
@@ -7895,10 +8150,10 @@ int efs_dcache_flush_ino(efs_ino_t ino)
      * one more pass picks it up. Then the caller's REPORT snapshot sees
      * every chunk this inode has written. */
     w = put_win_wait(ino, 8000u);
-    if (w == EFS_ERR_BUSY) {
+    if (w < 0) {
         fprintf(stderr, "dcache-flush-fail ino=%llu stage=put-window rc=%d\n",
                 (unsigned long long)ino, w);
-        return EFS_ERR_BUSY;
+        return w;
     }
     if (w == 1)
         rc = dcache_flush_ino_pass(ino, 0);
@@ -9526,7 +9781,9 @@ void efs_dcache_reclaim_stop(void)
 #define PUT_POOL_QDEPTH 32
 static struct {
     pthread_mutex_t mu;
-    pthread_cond_t cv;
+    pthread_cond_t cv;     /* the worker's: a job arrived, or shutdown */
+    struct efs_line room;  /* producers waiting for a slot, in order */
+    struct efs_watch busy; /* of the record of the worker's job */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
     int head, tail, count;
 } g_put_sh[EFS_WRITE_PIPELINE];
@@ -9543,7 +9800,6 @@ static void *put_pool_thread(void *arg)
     int si = (int)(intptr_t)arg;
     for (;;) {
         struct chunk_put_job *job;
-        int was_full;
 
         pthread_mutex_lock(&g_put_sh[si].mu);
         while (g_put_sh[si].count == 0 && !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE))
@@ -9552,13 +9808,16 @@ static void *put_pool_thread(void *arg)
             pthread_mutex_unlock(&g_put_sh[si].mu);
             return NULL;
         }
-        was_full = (g_put_sh[si].count == PUT_POOL_QDEPTH);
         job = g_put_sh[si].q[g_put_sh[si].head];
         g_put_sh[si].head = (g_put_sh[si].head + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count--;
-        if (was_full)
-            pthread_cond_signal(&g_put_sh[si].cv);
+        efs_line_busy(&g_put_sh[si].room, 0, job->rec);
+        efs_line_wake(&g_put_sh[si].room);
         pthread_mutex_unlock(&g_put_sh[si].mu);
+        /* The job's I/O is the submitter's progress. */
+        assert(!efs_wait_current());
+        struct efs_wait_scope joined;
+        efs_wait_scope_join(&joined, job->rec, job->absolute_ms);
 
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
@@ -9572,6 +9831,10 @@ static void *put_pool_thread(void *arg)
             efs_client_put_cohort_leave();
         }
         efs_client_rpc_set_deadline_ms(previous);
+        efs_wait_scope_leave(&joined);
+        pthread_mutex_lock(&g_put_sh[si].mu);
+        efs_line_idle(&g_put_sh[si].room, 0);
+        pthread_mutex_unlock(&g_put_sh[si].mu);
 
         struct put_batch *bp = job->bp;
         pthread_mutex_lock(&bp->mu);
@@ -9595,6 +9858,8 @@ static int put_pool_ensure(void)
         for (i = 0; i < n; i++) {
             pthread_mutex_init(&g_put_sh[i].mu, NULL);
             pthread_cond_init(&g_put_sh[i].cv, NULL);
+            g_put_sh[i].room =
+                (struct efs_line)EFS_LINE_INIT(&g_put_sh[i].busy, 1);
         }
         for (i = 0; i < n; i++) {
             if (pthread_create(&g_put_pool.tids[i], NULL, put_pool_thread,
@@ -9604,6 +9869,7 @@ static int put_pool_ensure(void)
                 for (s = 0; s < n; s++) {
                     pthread_mutex_lock(&g_put_sh[s].mu);
                     pthread_cond_broadcast(&g_put_sh[s].cv);
+                    efs_line_wake(&g_put_sh[s].room);
                     pthread_mutex_unlock(&g_put_sh[s].mu);
                 }
                 for (j = 0; j < i; j++)
@@ -9624,6 +9890,13 @@ static int put_pool_ensure(void)
     return 0;
 }
 
+static int put_shard_has_room(const void *shard)
+{
+    const __typeof__(g_put_sh[0]) *sh = shard;
+    return sh->count < PUT_POOL_QDEPTH ||
+           __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
+}
+
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 {
     struct put_batch bp;
@@ -9631,7 +9904,9 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     uint32_t i;
     if (!batch)
         return 0;
-    uint64_t deadline = previous ? previous : report_clock_ms() + 30000;
+    /* In a scope the waits end by lack of progress, not by a total of 30 s. */
+    const struct efs_wait_scope *scope = efs_wait_current();
+    uint64_t deadline = previous || scope ? previous : report_clock_ms() + 30000;
     efs_client_rpc_set_deadline_ms(deadline);
     if (batch == 1 || put_pool_ensure() != 0) {
         for (i = 0; i < batch; i++) {
@@ -9652,27 +9927,20 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         int si = (int)(((unsigned)base + i) % (unsigned)g_put_pool.nworkers);
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
+        jobs[i].rec = efs_wait_record();
+        jobs[i].absolute_ms = scope ? scope->absolute_ms : 0;
         jobs[i].pressure_alloc = efs_buf_pressure_alloc_active();
         pthread_mutex_lock(&g_put_sh[si].mu);
-        while (g_put_sh[si].count == PUT_POOL_QDEPTH &&
-               !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE) &&
-               !efs_client_rpc_past_deadline()) {
-            uint64_t now = report_clock_ms();
-            if (now >= deadline)
-                break;
-            uint64_t wait = deadline - now;
-            if (wait > 50) wait = 50;
-            struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
-            until.tv_nsec += (long)wait * 1000000;
-            until.tv_sec += until.tv_nsec / 1000000000;
-            until.tv_nsec %= 1000000000;
-            pthread_cond_timedwait(&g_put_sh[si].cv, &g_put_sh[si].mu, &until);
-        }
+        /* The thread deadline, the batch's, clips the wait; in a scope it
+         * also ends B after the place in line last moved. */
+        int room_rc = efs_line_wait(&g_put_sh[si].room, &g_put_sh[si].mu,
+                                    put_shard_has_room, &g_put_sh[si],
+                                    deadline);
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
-        if (shutdown || efs_client_rpc_past_deadline()) {
+        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline()) {
             pthread_mutex_unlock(&g_put_sh[si].mu);
-            jobs[i].rc = shutdown ? EFS_ERR_IO : EFS_ERR_BUSY;
+            jobs[i].rc = shutdown ? EFS_ERR_IO :
+                         room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;
             jobs[i].bp = NULL;
             pthread_mutex_lock(&bp.mu);
             --bp.remaining;
@@ -9682,6 +9950,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         g_put_sh[si].q[g_put_sh[si].tail] = &jobs[i];
         g_put_sh[si].tail = (g_put_sh[si].tail + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count++;
+        efs_line_served(&g_put_sh[si].room);
         /* Wake immediately: waiting for all dispatches can deadlock when
          * concurrent producers fill shards before any batch signals them. */
         pthread_cond_signal(&g_put_sh[si].cv);

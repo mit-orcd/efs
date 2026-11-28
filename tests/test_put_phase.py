@@ -115,24 +115,31 @@ def flow_source():
     original = (ROOT/'tests/test_put_retry_budget.py').read_text()
     exec(compile(original[:original.index('# Moved from the retired')], str(ROOT/'tests/test_put_retry_budget.py'), 'exec'), namespace)
     code = namespace['code'].split('int main(void){', 1)[0]
-    code = code.replace('#include <time.h>', r'''
+    def swap(old, new):  # a stub that moved must fail here, not drop its event
+        nonlocal code
+        assert old in code, old
+        code = code.replace(old, new)
+    swap('#include <time.h>', r'''
 #include <time.h>
 #include <errno.h>
 static uint64_t virtual_ns=1000000000, clock_calls;
 static char transcript[256];static unsigned event_count;
 static void event(unsigned n){assert(event_count<255);transcript[event_count++]=(char)n;transcript[event_count]=0;}
 static int virtual_sleep(unsigned us){event(80);virtual_ns+=(uint64_t)us*1000;return 0;}
-#define usleep virtual_sleep
 uint64_t efs_put_phase_test_clock(int *ok){clock_calls++;*ok=1;return virtual_ns;}
 ''')
-    start = code.index('static uint64_t report_clock_ms(void)')
-    end = code.index('\n', start)
-    code = code[:start] + 'static uint64_t report_clock_ms(void){return virtual_ns/1000000;}\n' + code[end+1:]
-    code = code.replace('admitted_on[admits%8]', 'event(65);virtual_ns+=3000000;admitted_on[admits%8]')
-    code = code.replace('releases++;}', 'event(82);releases++;}')
-    code = code.replace('stripes++;return stripe_rc;', 'event(83);virtual_ns+=7000000;stripes++;return stripe_rc;')
-    code = code.replace('calls++;if((degrade_hard', 'event(84);calls++;if((degrade_hard')
-    code = code.replace('usleep(5000);', 'virtual_ns+=5000000;')
+    # progress.c, report_clock_ms and the owner's usleep all use the virtual clock
+    swap('static uint64_t stepped;\n', '')
+    swap('uint64_t efs_wait_now_ms(void){struct timespec t;if(stepped)return stepped;'
+         'clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}',
+         'uint64_t efs_wait_now_ms(void){return virtual_ns/1000000;}')
+    swap('static int test_usleep(unsigned us){if(stepped){stepped+=us/1000;return 0;}return usleep(us);}',
+         'static int test_usleep(unsigned us){return virtual_sleep(us);}')
+    swap('admitted_on[admits%8]=', 'event(65);virtual_ns+=3000000;admitted_on[admits%8]=')
+    swap('releases++;}', 'event(82);releases++;}')
+    swap('stripes++;return stripe_rc;', 'event(83);virtual_ns+=7000000;stripes++;return stripe_rc;')
+    swap('calls++;seen_deadline=deadline;', 'event(84);calls++;seen_deadline=deadline;')
+    swap('usleep(5000);', 'virtual_ns+=5000000;')
     return code + r'''
 int main(int argc,char **argv){
  assert(argc==3);int scenario=atoi(argv[2]);
@@ -176,18 +183,18 @@ class PutPhaseTests(unittest.TestCase):
             *shlex.split(os.environ.get('PUT_PHASE_TEST_CFLAGS','')),
             '-I'+str(ROOT/'src/client'),str(ROOT/'scripts/soak/put_phase_read.c'),'-o',str(cls.reader)],check=True)
         flow = flow_source()
-        cls.off = cls.build('off', flow, False)
-        cls.on = cls.build('on', flow, True)
+        cls.off = cls.build('off', flow, False, flow=True)
+        cls.on = cls.build('on', flow, True, flow=True)
         # Deliberate attribution faults, not filesystem behavior mutations.
-        cls.bad_pause = cls.build('bad_pause', flow.replace('EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE,', 'EFS_PUT_PHASE_VALUE(EFS_PP_ATTEMPT,'), True)
-        cls.bad_stripe = cls.build('bad_stripe', flow.replace('efs_put_phase_begin(EFS_PP_STRIPE)', 'efs_put_phase_begin(EFS_PP_COUNT)'), True)
+        cls.bad_pause = cls.build('bad_pause', flow.replace('EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE,', 'EFS_PUT_PHASE_VALUE(EFS_PP_ATTEMPT,'), True, flow=True)
+        cls.bad_stripe = cls.build('bad_stripe', flow.replace('efs_put_phase_begin(EFS_PP_STRIPE)', 'efs_put_phase_begin(EFS_PP_COUNT)'), True, flow=True)
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
     @classmethod
-    def build(cls, name, code, enabled, include_owner=False):
+    def build(cls, name, code, enabled, include_owner=False, flow=False):
         src = cls.work/(name+'.c'); src.write_text(code)
         cmd = shlex.split(os.environ.get('CC', 'cc')) + ['-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror',
             *shlex.split(os.environ.get('PUT_PHASE_TEST_CFLAGS','')),
@@ -195,6 +202,8 @@ class PutPhaseTests(unittest.TestCase):
             '-I'+str(ROOT/'include'), '-I'+str(ROOT/'src/client'), str(src)]
         if enabled and not include_owner:
             cmd.append(str(ROOT/'src/client/put_phase.c'))
+        if flow:
+            cmd += ['-D_GNU_SOURCE', '-DEFS_WAIT_HOOKS', str(ROOT/'src/client/progress.c')]
         exe = cls.work/name
         subprocess.run(cmd+['-pthread', '-o', str(exe)], check=True, capture_output=True)
         return exe

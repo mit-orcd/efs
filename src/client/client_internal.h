@@ -10,6 +10,7 @@
 #include "efs/opid.h"
 #include <pthread.h>
 #include <sys/types.h>
+#include "progress.h"
 
 /* Chunk-buffer pool (bufpool.c): recycles <=EFS_CHUNK_SIZE buffers so the
  * dcache/rdcache/flush churn stays out of malloc (arena bloat added ~17 GB
@@ -24,8 +25,11 @@ void efs_buf_free(void *p, uint32_t len);
 /* Local capacity contention returns BUSY; QUOTA is reserved for backend verdicts. */
 int efs_buf_reserve(uint64_t bytes);
 int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
-/* One stack waiter per admission; no cache/append lock across wait. The
- * pool mutex protects registration, interests and notification predicates.
+/* One stack waiter per admission; no cache/append lock across wait. Waiters are
+ * queued in order of registration; the first with a request the budget can hold
+ * is the head, and while there is one nobody else reserves and no prefetch
+ * allocates (demand reads and drains do). The pool mutex protects
+ * registration, interests and notification predicates.
  * Stripe interests are installed BEFORE trylock; unlock publishes afterward.
  * Capacity notifications exclude their own thread (drain scratch is not
  * progress); PUT-window completion includes it (another cohort may be due). */
@@ -33,6 +37,9 @@ struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
     pthread_mutex_t *stripes[16];
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
+    struct efs_wait wait;     /* one for the whole admission */
+    uint64_t moved_ms;        /* head: a new low of `best`; else one ahead reserved */
+    uint64_t best;            /* as head, the least its request has been short of */
     int changed, need_set, registered, scratch, foreign, idle;
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
@@ -56,7 +63,10 @@ int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope *
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);
-int efs_buf_pressure_wait(uint64_t deadline_ms);
+/* Sleep until this waiter's notification. EFS_ERR_BUSY: at end_ms (0 none) or
+ * the thread deadline, or, in a wait scope, B after the registration or the last
+ * movement of moved_ms. Not a cancellation point. */
+int efs_buf_pressure_wait(uint64_t end_ms);
 void efs_buf_unreserve(void);
 int efs_buf_should_drain(void);
 void efs_buf_drain_enter(void);
@@ -461,6 +471,7 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
  * per-stream sequence order. Background thread: kick after a REPORT. */
 int efs_client_put_settle(void);
 void efs_client_put_settle_kick(void);
+int efs_client_put_stream_full(const struct efs_put_ticket *t);
 void efs_client_put_settle_stop(void);
 uint32_t efs_client_put_outstanding(void);
 /* STATUS does not establish a session; state is not a PUT permit. */

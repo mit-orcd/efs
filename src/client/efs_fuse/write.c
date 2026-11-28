@@ -93,9 +93,11 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         return -ENOMEM;
     /* The fallback is one absolute 800 ms bound; notifications never renew it. */
     uint64_t wait_deadline = efs_client_rpc_deadline_ms();
-    /* Without a caller deadline: the former eight waits of 100 ms, as one bound. */
+    /* With neither a caller deadline nor a wait scope: the former eight waits of
+     * 100 ms, as one bound. In a scope the wait ends by lack of movement. */
     enum { NO_DEADLINE_WAIT_MS = 8 * 100 };
-    if (!wait_deadline) wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
+    if (!wait_deadline && !efs_wait_current())
+        wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
     /* Only a write that must wait registers: the common write takes no pool lock here. */
     efs_buf_pressure_begin(waiter);
@@ -105,7 +107,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         /* A fenced session fails mutations with EIO; a fence wakes this wait. */
         if (efs_client_session_fenced()) return -EIO;
         /* Recheck after arming, including a release before this pass. */
-        if (stats_now_ms() >= wait_deadline) goto pressure_exhausted;
+        if (wait_deadline && stats_now_ms() >= wait_deadline) goto pressure_exhausted;
         /* Trim AFTER arming: a body still pinned by an earlier scan is freed here, and
          * its last unpin (a progress event) is either seen by this scan or latched. */
         efs_rdcache_trim();
@@ -153,6 +155,12 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 if (!first_held) first_held = ino;
                 continue;
             }
+            /* In a scope a drain's BUSY is no verdict on this write: it waits,
+             * after the one more pass a drain that published nothing gets. */
+            if (rc == EFS_ERR_BUSY && efs_wait_current()) {
+                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
+                break;
+            }
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
@@ -182,7 +190,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         }
         int wait_rc = efs_buf_pressure_wait(wait_deadline);
         waits++;
-        if (wait_rc == EFS_ERR_BUSY || stats_now_ms() >= wait_deadline)
+        if (wait_rc == EFS_ERR_BUSY ||
+            (wait_deadline && stats_now_ms() >= wait_deadline))
             goto pressure_exhausted;
         if (wait_rc != EFS_OK) return -EIO;
         /* The next pass re-arms, checks the fence, trims and reserves, in that order. */
@@ -436,9 +445,14 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    /* K171: waits of this thread and its jobs end by lack of progress; the
+     * scope still ends where the deadline does. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -739,9 +753,14 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    /* K171: waits of this thread and its jobs end by lack of progress; the
+     * scope still ends where the deadline does. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

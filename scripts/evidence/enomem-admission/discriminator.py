@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Diagnostic-only copy generator. No operation-path logging; no deployment.
 Usage: discriminator.py SOURCE_ROOT FRESH_OUTPUT_DIRECTORY
-Collector must call enomem_dump after joining workers; until wired, full-client
-capture is NOTRUN. An output directory is not an execution grant.
+Collector must call enomem_dump after joining workers. Source-bound full-client
+capture evidence lives under results/soak. An output directory is not an execution grant.
 """
 from pathlib import Path
 import hashlib,json,re,sys
@@ -132,4 +132,4 @@ if __name__=='__main__':
     out.mkdir(exist_ok=False)
     for name,data in {'write.c':w,'append.c':a,'main.c':instrument_main(inputs['main.c'].decode()),**{n:Path(__file__).with_name(n).read_text() for n in ('terminal.h','capture.h')}}.items():
         (out/name).write_text(data)
-    print(json.dumps({'inputs':{n:hashlib.sha256(v).hexdigest() for n,v in inputs.items()},'outputs':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in out.iterdir()},'scope':'diagnostic only; collector lifecycle NOTRUN'},sort_keys=True))
+    print(json.dumps({'inputs':{n:hashlib.sha256(v).hexdigest() for n,v in inputs.items()},'outputs':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in out.iterdir()},'scope':'diagnostic generation only; this command does not execute the collector'},sort_keys=True))
