@@ -1,5 +1,87 @@
 # K177: detached client discovery and teardown control (T6, 2026-11-28)
 
+## Rework after the wave 147 gate (2026-11-28)
+
+Row K177. Verdict on nuc: the window is closed and the stop tests PASS; the loaded run in its required form (eight at once, every command under 300 s) FAIL, with no refusal in any attempt; with a 900 s command limit five of five loaded rounds PASS. The gcc 11.5 / Python 3.9 gate, TSan and ASan are NOTRUN on this head.
+
+### What failed
+
+The coordinator's `make test` with `f295b423c` merged (node9900 and fstor007, gcc 11.5, Python 3.9, 8 tests at once) failed ordinary stops of healthy mounts: `ERROR: PID <n> (efs-fuse) holds the control endpoint of <mount> without a FUSE connection; refusing`, exit 1. Seven tests failed this way across the two hosts; none fail on devel. The line itself is in the logs of `test_bench_published`, `test_stop_progress` (both hosts), `test_k157_stop_lock` and `posix_expiry`. The `test_k54_member2_unmount` and `test_k109_stalled_member_unmount` logs show a stop that exits 1 while its client exits 0, and `test_pump_logging` shows only a failed stop before its 900 s limit.
+
+### Cause
+
+After the unmount the client publishes stop record `detached`, closes `/dev/fuse`, flushes, settles and revokes while it still holds the control socket, then closes the socket, writes the final record and exits (`efs_fuse_main_mt`, `efs_stop_exit`), so the record was never late. `retire` listed the holder's descriptors once and then walked `/proc` again to confirm it: a client that finished in between was not found again, and the old list (socket held, no `/dev/fuse`) became the refusal, which in every log with the line comes from `retire`'s first look (`Unmounting` with no `Awaiting drained` after it). The window needs the client still in teardown when the tool arrives and gone before the second look ends, so it depends on how those two durations fall against each other. Why the loaded gate hosts hit it in seven tests and the quiet VM never did was not measured; the likely reason is that member `fsync`s stretch the teardown and a busier process table stretches the walk, but on nuc the rate swung widely between runs and an added disk writer did not raise it.
+
+### Change
+
+`controller()` in `scripts/client_processes.py` judges a holder without `/dev/fuse` by what it reads after the descriptor list:
+
+| Read after the list | Answer |
+| --- | --- |
+| process gone | no client; `retire` reads the final record |
+| stop record other than `serving` | client on its way out; `retire` waits for its exit |
+| endpoint closed | the closed-endpoint rule, as before |
+| alive, endpoint still held, record `serving` or none, or not `efs-fuse` | refused, as before |
+
+The second `/proc` walk is no longer part of this decision. The client is unchanged: `efs_stop_detach()` already publishes `detached` under the control lock before `fuse_session_unmount()` closes `/dev/fuse`. If the record cannot be written, it stays `serving` and the stop refuses. A detached client that is stuck is still told apart by its `BUSY` answer to the stop request: both stops exit 1 with PID and state. No sleep, retry or time limit was added or changed. A concurrent `efs-fuse --stop`/`--resume` helper can no longer make this decision ambiguous; it still can once the endpoint is closed.
+
+### Tests
+
+`tests/test_k177_stop_window.py` (new, `make test-long`, Linux) runs the real `client.sh` and tool against a stand-in daemon that stops between closing `/dev/fuse` and removing its socket until a FIFO cue lets it go; its exit is awaited on a pidfd. Three cases: the client leaves once the tool is waiting (exit 0, `Unmounted`); it leaves right after the tool listed its descriptors (same); it is lazily detached and never leaves (both stops exit 1 with PID and state, force says it cannot discard). On `f295b423c` the first case passes and the second fails with the gate's message. A plain hold therefore does not reproduce the defect; the second case does. `tests/test_client_processes.py` gains the case where the endpoint closes and the record goes after the list.
+
+### Runs
+
+Tested commit `4f876e11e` (devel `e05447ac8` merged), built from `git archive` on nuc: Rocky Linux 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, 8 CPUs, 30 GiB, `/home` on NVMe, loopback TCP, default direct/buffered settings of each test. Each command had a 300 s limit.
+
+```
+bash scripts/evidence/k177/rework.sh single
+BIG_WRITERS=2 bash scripts/evidence/k177/rework.sh load 5
+bash scripts/evidence/k177/rework.sh load 5
+SYNC_WRITERS=0 bash scripts/evidence/k177/rework.sh load 1
+bash scripts/evidence/k177/rework.sh gate 5
+SYNC_WRITERS=0 BIG_WRITERS=1 bash scripts/evidence/k177/rework.sh gate 5
+LIMIT=900 bash scripts/evidence/k177/rework.sh gate 5
+# many ordinary stops; OLD and NEW are built throwaway trees (the tool is instrumented in place)
+python3 scripts/evidence/k177/stops.py OLD 100 0
+bash scripts/evidence/k177/rework.sh beside python3 scripts/evidence/k177/stops.py OLD 100 0
+python3 scripts/evidence/k177/stops.py NEW 100 0
+bash scripts/evidence/k177/rework.sh beside python3 scripts/evidence/k177/stops.py NEW 150 0
+```
+
+Prerequisites: Linux with FUSE, gcc, Python 3, `screen` for the long modes. `rework.sh` puts logs, `TMPDIR` and load files in the parent of the tree (`WORK` overrides); remove that directory when done. The load is `dd` writers on the file system that holds the test stores: `SYNC_WRITERS` (default 1) write 4 KiB `O_DSYNC` records, `BIG_WRITERS` (default 0) write 1 GiB `O_DIRECT` files with `fdatasync`, both until the round ends. `load` adds a second `test_stop_progress` as the eighth test. The `single` run and the first two `load` variants ran earlier forms of the script with the same commands and limits.
+
+The new test against the old tool (stop tool of `f295b423c`): first case PASS, second case FAIL with the gate's message, exit 1. On the head: three cases PASS.
+
+| Run (nuc) | Result |
+| --- | --- |
+| `rework.sh single` on `4f876e11e` | 14 commands, all exit 0: `make -j8` 51 s, fault server 21 s; `test_stop_progress` 55 s, `test_k54_member2_unmount` 11 s, `test_bench_published` 6 s, `test_k157_stop_lock` 13 s, `test_k109_stalled_member_unmount` 125 s, `posix_expiry --private` 125 s, `test_pump_logging` 91 s; `test_client_processes` 14 s, `test_client_stop` 1 s, `test_k177_stop_window` 1 s; `make test-stop-control` (builds `tests/test_stop_control` as the Makefile does) 71 s; `detached.py` 161 s |
+| `detached.py` in that run | both stops exit 1, PID and `detached`, phase `draining`; force says it cannot discard; client alive at 150 s, ended by its own SIGTERM |
+| `rework.sh single` on `53be683ac` (before devel was merged) | 14 commands, all exit 0 |
+| `LIMIT=900 rework.sh gate 5`, one `O_DSYNC` writer | 5 of 5 rounds 7 of 7 PASS, 0 refusals; rounds took 366 to 496 s; disk 98 % busy, 4 to 7 MiB/s. K109 147 to 305 s (over 300 s in rounds 3 and 4: 303.5 and 304.5), `posix_expiry` 137 to 217 s, `test_stop_progress` 167 to 210 s, `test_pump_logging` 86 to 99 s, `test_k157_stop_lock` 14 to 16 s, `test_k54_member2_unmount` 10 to 14 s, `test_bench_published` 9 to 10 s |
+| first instrumented loop, old tool, quiet, 8 mounts | 1 refusal in 572 ordinary stops (record `done` rc 0, process gone, socket closed at the moment of the refusal); with 30 extra processes of 900 descriptors each, 0 in 316 |
+| `stops.py`, old tool, quiet | 40 refusals in 414 stops (the loop ends at 40) |
+| `stops.py`, old tool, beside one `O_DSYNC` writer | 40 refusals in 754 stops |
+| `stops.py`, head, quiet, 100 s | 0 refusals in 1337 stops; 1310 found the client already without `/dev/fuse` |
+| `stops.py`, head, beside one `O_DSYNC` writer, 150 s | 0 refusals in 1543 stops; 1540 found it so |
+
+The old-tool tree held binaries of `3f6fe1067` (client and server sources of the stop path identical) with the stop tool of `f295b423c`.
+
+Loaded attempts that did not finish inside their limits, all on `4f876e11e`, **no refusal in any of them**:
+
+| Schedule | Own load | Limit per command | Rounds | Over the limit or failed on their own checks |
+| --- | --- | --- | --- | --- |
+| seven plus a second `test_stop_progress`, all at once (`load`) | two direct writers and one `O_DSYNC` writer; 218 to 249 MiB/s, disk 99 % busy | 300 s | 2 and part of a third | both `test_stop_progress` and K109 over; `test_pump_logging` made fewer than its 20 required writes; `posix_expiry` failed on its timing (a file expired before the test used it) |
+| same | one `O_DSYNC` writer; 99 % busy | 300 s | 1 and part of a second | `test_stop_progress` twice, K109 and `posix_expiry` over; in round 2 `test_pump_logging` failed its write count |
+| same | none; the tests alone keep the disk 88 % busy | 300 s | 1 | the same four over |
+| `gate` | one `O_DSYNC` writer | 300 s | 3 and part of a fourth | rounds 1 and 3 passed 7 of 7; round 2: K109 over (it took 149 s, over 300 s and 299 s in the three rounds) |
+| `gate` | one direct writer; 155 MiB/s | 300 s | 1 and part of a second | `test_stop_progress` and K109 over |
+
+So eight at once beside a disk load with every command under 300 s was not met on nuc: these tests do not share its synchronous write rate. The passing five rounds use the gate runner's own scheduling at 8 jobs (`scripts/make_test_summary.sh`: pool slots from `tests/budgets.tsv`, `test_stop_progress` and `test_bench_published` alone) and its 900 s command limit, inside `screen`. The same tests were not timed on devel under the same load.
+
+Not run: `make test` as a whole, a gcc 11 / Python 3.9 host (changed and new Python parses with the 3.9 grammar), TSan, ASan. The full ASan K109 result below was not repeated.
+
+Raw logs: `/Users/mike/efs-artifacts/k177-rework-20261128/` with `SHA256SUMS` (manifest SHA256 `9d9f7664b49d116d387c266ae82cc405b1f4d14d8070dd81e0cc983cd9465ebb`).
+
 ## Purpose and verdict
 
 K177 concerns stop-tool/process behaviour, not a POSIX syscall change. A successful `write()` does not establish durability; the reproduction's `close()` reports `ENOSPC`. A lazy unmount detaches the pathname but does not imply that its daemon has exited. The defect is `client.sh stop` reporting success while that daemon remains alive.
@@ -30,7 +112,7 @@ SIGTERM at this stage has its default action: libfuse's signal handlers have alr
 
 ## Change
 
-The control server remains present through destroy. A synchronized detach transition waits for any outstanding control worker, while subsequent control requests receive BUSY without entering drain/resume/settings callbacks against freed state. Final socket removal occurs after session destroy. Once `/dev/fuse` closes, the retained endpoint is recognized only with a matching non-serving stop record and matching live process argv/starttime. The tool explicitly labels the process mounted or detached. No timeout, retry bound or sleep is added or increased.
+The control server remains present through destroy. A synchronized detach transition waits for any outstanding control worker, while subsequent control requests receive BUSY without entering drain/resume/settings callbacks against freed state. Final socket removal occurs after session destroy. Once `/dev/fuse` closes, the retained endpoint is recognized by its holder's non-serving stop record (see the rework above; `f295b423c` also required a second process-table match). The tool explicitly labels the process mounted or detached. No timeout, retry bound or sleep is added or increased.
 
 Discovery falls back to inspectable live `efs-fuse` processes whose argv names the requested mount, with lexical canonicalization and PID starttime. This is a conservative refusal proof, never authority to signal. A matching owned stop record also identifies a zombie main thread with live sibling threads, when cwd/cmdline has disappeared. Foreign processes are filtered by uid; ambiguity or inspection errors fail closed. The stop script prints the retained PID and stop phase, refuses forced discard when the controller is unavailable but a process remains, and checks again before reporting success.
 
