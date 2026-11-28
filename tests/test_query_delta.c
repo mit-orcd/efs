@@ -20,8 +20,8 @@ static int run_fixture(void)
     struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_NOSYNC,0,4,0};
     struct efs_kv *kv=efs_kv_lsm_open(store,&cfg);CHECK(kv);if(!kv)return 1;
     struct efs_meta_attrs attrs={1000,1000,100};efs_ino_t dir;
-    unsigned files=6000;const char *n=getenv("EFS_QUERY_DELTA_FILES");
-    if(n){unsigned long value=strtoul(n,NULL,10);if(value<6000 || value>100000)return 2;files=(unsigned)value;}
+    unsigned files=4097;const char *n=getenv("EFS_QUERY_DELTA_FILES");
+    if(n){unsigned long value=strtoul(n,NULL,10);if(value<4097 || value>100000)return 2;files=(unsigned)value;}
     unsigned lane_count=getenv("EFS_QUERY_DELTA_MULTI_LANES")?4:1;
     unsigned parents=0;efs_ino_t parent_ids[512];
     const char *p=getenv("EFS_QUERY_DELTA_PARENTS");
@@ -170,9 +170,17 @@ static int run_fixture(void)
          * still agrees with the full RAM oracle on both sides of the bound, and
          * a larger existing caller budget permits bounded scratch growth. */
         efs_ino_t dirs[1025];
+        /* The closure bound counts directories, not occupied shards. Keep
+         * both shard parities (and therefore both metadata groups), without
+         * making thousands of unrelated catalog files in this fixture. */
+        uint64_t salt=0;CHECK(!efs_meta_apply_export_salt(kv,&salt));
+        unsigned candidate=0;
         for(unsigned i=0;i<1025;i++){
-            char name[32];snprintf(name,sizeof(name),"dir-%04u",i);
+            char name[32];
+            do {snprintf(name,sizeof(name),"dir-%u",candidate++);}
+            while(efs_kv_mkdir_shard(EFS_ROOT_INO,name,salt)!=2+(i&1));
             CHECK(!efs_meta_apply_mkdir(kv,&attrs,EFS_ROOT_INO,S_IFDIR|0755,name,&dirs[i]));
+            CHECK(efs_kv_inode_shard(dirs[i])==2+(i&1));
         }
         CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
         CHECK(!efs_query_catalog_build_disk(cache,source,old,4<<20,NULL,NULL,&next));
