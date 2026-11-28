@@ -58,7 +58,7 @@ static void efs_dcache_trim_metadata(void){}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after?0:42;}
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
-static int __attribute__((unused)) efs_append_flush_report(void*f,efs_ino_t ino){(void)f;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
+static int __attribute__((unused)) efs_append_flush_report(const char*c,efs_ino_t ino){(void)c;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
 static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
 '''+s[a:b].replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)')+r'''
 /* The caller of that run, over a stubbed one: how a refusal on a full cluster is told. */

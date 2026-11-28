@@ -7,8 +7,10 @@ the target mount and its owning uid (`user_id=`), and the controller is
 the one process the caller can inspect that holds both a FUSE device
 descriptor and the mount's control endpoint (the listening socket that
 client.sh drains). Linux does not map a /dev/fuse descriptor to its
-connection, so the endpoint, which efs-fuse binds after mounting and closes
-before unmounting, is the binding between mount and process. Foreign
+connection, so the endpoint binds the mount to its serving controller.
+During teardown it stays reachable but refuses new drains. If it has gone,
+a live efs-fuse argv naming the mount is sufficient to refuse success;
+this conservative process-table check never authorizes signalling. Foreign
 processes are only filtered by their world-readable status and comm;
 their argv, cwd and descriptors are never read.
 """
@@ -272,6 +274,43 @@ def controllers(proc, uid, tmp):
     return result
 
 
+def detached_candidates(mount, proc, uid, tmp):
+    """Fail-closed process-table discovery after the endpoint has closed.
+    Never authorizes a signal: require the client name, live process
+    identity and an argv pathname matching the requested mount.
+    """
+    found = []
+    for pid in owned_processes(proc, uid):
+        try:
+            if (proc/str(pid)/'comm').read_text().strip() != 'efs-fuse':
+                continue
+            stamp = stat_fields(proc, pid)[19]
+            if not alive(pid, stamp, proc):
+                continue
+            # A zombie leader can still have live threads, but no readable
+            # cwd/cmdline. Its mount-specific stop record survives that gap.
+            record = stop_record(mount, pid, euid(proc, pid), tmp)
+            record_matches = False
+            if record is not None and record['phase'] not in FINAL_PHASES:
+                boot = next(int(line.split()[1]) for line in (proc/'stat').read_text().splitlines()
+                            if line.startswith('btime '))
+                started = boot + int(stamp) / os.sysconf('SC_CLK_TCK')
+                record_matches = os.stat(stop_record_path(mount, tmp)).st_mtime >= started
+            if record_matches:
+                found.append((pid, stamp))
+                continue
+            args = (proc/str(pid)/'cmdline').read_bytes().split(b'\0')
+            cwd = os.readlink(proc/str(pid)/'cwd')
+            if any(a and not a.startswith(b'-') and canonical(os.fsdecode(a), cwd) == mount
+                   for a in args[1:]):
+                found.append((pid, stamp))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    if len(found) > 1:
+        raise RuntimeError(f'multiple detached clients for {mount}; ownership ambiguous')
+    return found[0] if found else None
+
+
 def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
     """(pid, stamp) controlling mount, None when no process controls it.
     Raises RuntimeError when ownership is foreign or ambiguous."""
@@ -288,7 +327,7 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
     path = endpoint(mount, tmp)
     inodes = listening(proc, path)
     if not inodes:
-        return None  # no control endpoint: stale mount or no client
+        return detached_candidates(mount, proc, uid, tmp)
     holder = socket_owner(path)
     if holder is not None and owner is not None and holder != owner:
         raise RuntimeError(f'control endpoint {path} for {mount} belongs to uid {holder}, '
@@ -306,7 +345,7 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
             continue  # never establishes ownership; refused below if nothing else does
     if not found:
         if not listening(proc, path) & inodes:
-            return None  # the controller closed its endpoint during the scan
+            return detached_candidates(mount, proc, uid, tmp)
         raise RuntimeError(f'control endpoint {path} for {mount} is held by no process '
                            f'uid {uid} can inspect; refusing')
     if len(found) > 1:
@@ -314,14 +353,29 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
         raise RuntimeError(f'multiple processes ({pids}) hold the control endpoint of {mount}; '
                            f'ownership ambiguous')
     pid, fields, links = found[0]
+    stamp = fields[19]
+    record = None
     try:
         comm = (proc/str(pid)/'comm').read_text().strip()
+        if comm == 'efs-fuse':
+            if '/dev/fuse' in links:
+                return pid, stamp
+            record = stop_record(mount, pid, euid(proc, pid), tmp)
     except (FileNotFoundError, ProcessLookupError):
         return None
-    if comm != 'efs-fuse' or '/dev/fuse' not in links:
-        raise RuntimeError(f'PID {pid} ({comm}) holds the control endpoint of {mount} '
-                           f'without a FUSE connection; refusing')
-    return pid, fields[19]
+    # `links` is old by now: the client may have finished while we read other
+    # processes. efs-fuse publishes a record other than "serving" before it
+    # closes /dev/fuse, and removes it or makes it final only after it has
+    # closed the endpoint (K177). So: gone is no client, a published teardown
+    # is a client on its way out, and a closed endpoint is judged as closed.
+    if not alive(pid, stamp, proc):
+        return None
+    if record and record['phase'] != 'serving':
+        return pid, stamp
+    if not listening(proc, path) & inodes:
+        return detached_candidates(mount, proc, uid, tmp)
+    raise RuntimeError(f'PID {pid} ({comm}) holds the control endpoint of {mount} '
+                       f'without a FUSE connection; refusing')
 
 
 def name(proc, pid, path):
@@ -414,6 +468,13 @@ def main():
         if not found:
             return 1
         print(f'{found[0]} {found[1]}')
+    elif command == 'state' and len(sys.argv) == 3:
+        found = controller(sys.argv[2])
+        if found:
+            pid, stamp = found
+            record = stop_record(sys.argv[2], pid, euid(Path('/proc'), pid))
+            location = 'mounted' if any(row[0] == canonical(sys.argv[2]) for row in mounts()) else 'detached'
+            print(f'efs-fuse PID {pid} remains alive ({location}): {describe(record)}', file=sys.stderr)
     elif command == 'retire':
         args = sys.argv[2:]
         stall, deadline = seconds(args, '--stall'), seconds(args, '--deadline')

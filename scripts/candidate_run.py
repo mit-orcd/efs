@@ -27,7 +27,8 @@ labels listed (`CUT at the ceiling:`), and the run exits non-zero. A row on a ba
 the repetitions its `reps` column names (checks `OT/label`; `*` the whole batch; `-` none answers): FAIL if one of them failed,
 NOTRUN if one did not run in full or (RDMA) does not show the transport, else PASS. Whatever failed in a group and fails no row
 gets a line of its own (`no row: key`) and fails the run; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a batch
-repetition that does not show every member and mount on rdma (`proof` @members), is NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
+repetition that does not show every member and mount on rdma (`proof` @members), is NOTRUN. A row with the gate `SK=memory` also takes
+the soak's memory verdict from its o/result.json, an absent one reading NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
 timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
 run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
 the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; a gate of an RDMA cell needs `transport rdma: rdma on <dev>`,
@@ -340,6 +341,11 @@ def checks(r, groups, mt, out, a):
                 for rv, rwhy in rep_checks(out, g, a.rdma_dev if gr['proof'] == '@members' else None).values():
                     if RANK[rv] > RANK[v]:
                         v, why = rv, f'{g} {rwhy}'
+            if g in SOAKS and 'memory' in gates_for(r['gates'], g):  # a soak that passed has not thereby judged memory
+                said = dig(read_json(out / g.lower() / 'o' / 'result.json'), 'rss', 'verdict')
+                mv = said if said in ('PASS', 'FAIL', 'NOTRUN') else 'NOTRUN'
+                if RANK[mv] > RANK[v]:
+                    v, why = mv, f'{g} memory {said or "verdict absent"} in o/result.json'
             res.append((g, v, why, sec))
     return res
 

@@ -163,11 +163,9 @@ struct efs_meta_append_ops {
     int (*decide)(void *, const struct efs_txid *, const struct efs_txn_parts *, int);
     int (*resolve)(void *, const struct efs_txid *, const struct efs_txn_parts *, int);
 };
-/* Bound collection. The caller retains the existing per-shard image limit
- * and shrinks a batch if its active-lane distribution needs more guards. */
+/* Offsets one completion transaction takes; it also bounds the captured images. */
 #define EFS_META_APPEND_COMPLETE_MAX 8u
-/* One completion entry, bounded allocation; existing per-shard transaction
- * image limits are unchanged. Oversized backlog refuses before mutation. */
+/* One completion entry, bounded allocation. Oversized backlog refuses before mutation. */
 /* Leave two keys for the cursor and Raft applied marker inside the existing
  * 32,768-key atomic apply scope; do not increase that engine limit. */
 #define EFS_META_APPEND_CATCHUP_MAX 32766u
