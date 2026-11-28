@@ -86,6 +86,8 @@ for name in ['wr32','wr64','ticket_shard','ticket_key','efs_put_ticket_encode','
     source+='\n'+function(ticket_source,name)
 for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer_run','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane_run','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
     source += '\n'+function(w,name)
+source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
+source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
 for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
@@ -220,6 +222,27 @@ int main(void) {
     assert(dcache_note_committed(1,0,0,10,7));
     assert(!e->data && !e->nrange && !dcache_keep_on_drop(e) && !g_live);
     assert(!e->wend); /* K188: applied, and the slot holds nothing newer */
+    {   /* K188: stat's lookup, from the cached size down to the server's; past 64 empty chunks it walks the table. */
+        const uint64_t cs=EFS_CHUNK_SIZE;
+        const efs_ino_t me=5;
+        assert(!efs_client_ino_written_end(me,0,200*cs));
+        uint32_t s=dcache_slot(me,3),far=dcache_slot(me,70);
+        static uint64_t was[64][16];memcpy(was,g_dcache.pressure_slots,sizeof(was));
+        struct dcache_ent *a=&g_dcache.e[s],*b=&g_dcache.e[far];
+        assert(s!=far&&!a->ino&&!a->next&&!b->ino&&!b->next);
+        a->ino=b->ino=me;a->ci=3;b->ci=70;a->wend=7;b->wend=5;a->dirty=b->dirty=1;
+        dcache_index_set(g_dcache.pressure_slots,s);dcache_index_set(g_dcache.pressure_slots,far);
+        assert(efs_client_ino_written_end(me,0,71*cs)==70*cs+5);
+        assert(efs_client_ino_written_end(me,0,10*cs)==3*cs+7);       /* highest chunk within the span */
+        assert(efs_client_ino_written_end(me,3*cs+7,10*cs)==3*cs+7);  /* the caller's "none past above" */
+        assert(!efs_client_ino_written_end(me,4*cs,10*cs));           /* below the span: not looked at */
+        assert(efs_client_ino_written_end(me,0,300*cs)==70*cs+5);     /* the table walk */
+        assert(!efs_client_ino_written_end(me,cs,cs));
+        b->dirty=0;                                                  /* applied: no longer own */
+        assert(efs_client_ino_written_end(me,0,71*cs)==3*cs+7&&efs_client_ino_written_end(me,0,300*cs)==3*cs+7);
+        memset(a,0,sizeof(*a));memset(b,0,sizeof(*b));
+        memcpy(g_dcache.pressure_slots,was,sizeof(was));
+    }
     /* Full-image bytes survive a successful PUT until exact REPORT ACK. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);p[0]=77;
     struct dcache_init full={.full=1};

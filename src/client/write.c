@@ -8431,11 +8431,28 @@ static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci)
     return end;
 }
 
-/* K188: the largest such end over every chunk of ino that no REPORT has applied. */
-uint64_t efs_client_ino_written_end(efs_ino_t ino)
+/* K188: the largest such end that no REPORT has applied and that lies in (above, upto]; the caller ignores an
+ * end at or below above. Looked up chunk by chunk from upto down, so a stat() beside a streaming write takes one
+ * or a few slot locks. A span of more than 64 chunks with nothing in the top 64 walks the table once.
+ * shortcut: a file kept that far past the server's size with only low chunks unpublished (cut by another client)
+ * pays 64 lookups and the walk per stat until its cached size follows. */
+uint64_t efs_client_ino_written_end(efs_ino_t ino, uint64_t above, uint64_t upto)
 {
     uint64_t end = 0, cs = data_chunk_size();
+    if (upto <= above)
+        return 0;
     dcache_ensure();
+    uint64_t low = above / cs, ci = (upto - 1) / cs;
+    for (unsigned n = 0; n < DCACHE_SHARDS; ++n, --ci) {
+        uint32_t s = dcache_slot(ino, (uint32_t)ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find_meta(s, ino, (uint32_t)ci);
+        if (e && e->wend && dcache_keep_on_drop(e))
+            end = ci * cs + e->wend;
+        pthread_mutex_unlock(dcache_mu(s));
+        if (end || ci == low)
+            return end;
+    }
     for (uint32_t sh = 0; sh < DCACHE_SHARDS; ++sh) {
         pthread_mutex_lock(&g_dcache.shard[sh]);
         for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64; ++w) {

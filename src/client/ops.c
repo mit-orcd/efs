@@ -1236,7 +1236,7 @@ static void overlay_local_size(struct efs_inode *child, int more)
         /* K188: past the authority's size only this client's own unpublished
          * bytes count; the cached size may predate another client's truncate. */
         if (local.size > child->size) {
-            uint64_t end = efs_client_ino_written_end(child->ino);
+            uint64_t end = efs_client_ino_written_end(child->ino, child->size, local.size);
             if (end > local.size)
                 end = local.size;
             if (end > child->size)

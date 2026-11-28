@@ -23,7 +23,7 @@ static struct {struct efs_export export;pthread_mutex_t idx_mu,dirty_mu;} g_clie
 static struct efs_inode staged;
 static int dirty,pinned,drops;
 /* K188: the end of this client's own unapplied bytes. */
-static uint64_t written;uint64_t efs_client_ino_written_end(efs_ino_t ino){assert(ino==42);return written;}
+static uint64_t written;uint64_t efs_client_ino_written_end(efs_ino_t ino,uint64_t a,uint64_t u){assert(ino==42&&a<u);return written;}
 static void efs_client_stage_touch(efs_ino_t ino){assert(ino==42);}
 static void efs_client_lock_dir(efs_ino_t ino){assert(ino==42 || ino==1);}
 static void efs_client_unlock_dir(efs_ino_t ino){(void)ino;}
