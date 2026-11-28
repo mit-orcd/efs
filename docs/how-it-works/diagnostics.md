@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 126 diagnostic keys in 308 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 127 diagnostic keys in 309 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -50,6 +50,7 @@ Found: 126 diagnostic keys in 308 (key, function) rows, 30 error codes; 406 `fpr
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
 | `append-foreign-open` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-idle-publish` | `src/client/efs_fuse/append.c` | `append_publish_idle` | `client/efs_fuse.append` |
+| `append-no-identity` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
 | `append-wait` | `src/client/progress.c` | `qlock_report` | `client/progress` |

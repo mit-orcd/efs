@@ -603,6 +603,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         fflush(stderr);
     }
     if (slot >= 0) efs_client_append_end(slot);
+    if (slot == -2) {
+        fprintf(stderr, "append-no-identity ino=%llu len=%llu: none free by the deadline, or the sequence is used up; nothing sent\n",
+                (unsigned long long)ino, (unsigned long long)len);
+        fflush(stderr);
+    }
     /* Never fall back to an unreserved local end: under 9-way that
      * overlapped another process's reservation and dropped ~40 lines.
      * Do not clamp to local_end either — that overwrites a peer's

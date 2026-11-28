@@ -153,7 +153,7 @@ static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t le
  * FOREIGN_OPEN). It is scripted here (hold_*); append_holder_query itself is the real one, so
  * the deadline save/restore and the unlock before the query are observed (stripe_free_at_query,
  * deadline_at_query). The caller's own uuid is byte 0 = 7 (efs_client_append_try_begin). */
-static unsigned holder_asks,hold_n,hold_epoch[4],stripe_free_at_query,cause_lines;
+static unsigned holder_asks,hold_n,hold_epoch[4],stripe_free_at_query,cause_lines,identity_lines;
 static int hold_rc;static uint8_t hold_more,hold_uuid[4][16];static uint64_t deadline_at_query;
 static char cause_line[600];
 struct efs_append_holder {uint8_t uuid[16];uint32_t epoch;};
@@ -172,6 +172,7 @@ static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 #include <stdarg.h>
 static int cause_fprintf(FILE *f,const char *fmt,...) {
  (void)f;char b[sizeof(cause_line)];va_list ap;va_start(ap,fmt);int n=vsnprintf(b,sizeof(b),fmt,ap);va_end(ap);
+ if(!strncmp(b,"append-no-identity",18))identity_lines++;
  if(!strncmp(b,"append-foreign-open",19)){memcpy(cause_line,b,sizeof(b));cause_lines++;}
  return n;
 }
@@ -200,7 +201,7 @@ static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=0;
- hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
+ identity_lines=0;hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
  cached_size=flush_calls=flush_rc=clear_publish_on_wait=unit_rc=0;pub_waits=unit_waits=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe.m));
 }
@@ -238,7 +239,7 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* Without a deadline: one second over all rounds. */
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==4 && id_waits==1 && last_wait==1000 && !calls && !ends);free_stripe();
- reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && !id_waits && !calls && !ends);free_stripe();
+ reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
  reset();accept_after=1;extent_failure=1;
  assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
  reset();accept_after=1;
