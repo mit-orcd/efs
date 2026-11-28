@@ -4197,7 +4197,7 @@
     "tests/test_k171_held_unit_deadline.py": "06ef06a4c5276971e69ca72019a4019e2b267cd18197334127cec4bf7ea283b5",
     "tests/test_k171_progress.py": "d3e3d12ae101a46beb5e39d97740d84623d220f1628a97734180788aecd4cabe",
     "tests/test_k171_report_wait.py": "58160ad2a1e04c424793350f392440741cd09d09d06b255b044804fa4f85814b",
-    "tests/test_k171_ticket_wait.py": "71b8f03c05d49288fb350b46f6a21749c1718c1a14a16e99f0688602aacf4474",
+    "tests/test_k171_ticket_wait.py": "80ce16ae5797ab3bd89c03e464f37f45230aca7b1a6bd718319ae37459c8499f",
     "tests/test_k184_create_stale.py": "035f17d6bc78256ac27dcbb78ce4cecae9f81e92b0d8d32d1a41ec496cb2f8d6",
     "tests/test_k185_read.py": "2b2c3b15e49eeb60207605509333cceee7719536b281460ee8985c23d9c19b9f",
     "tests/test_k185_read_truncate.py": "68ffb9bfc0efee4645a97edc6479b1c29b8ee49622656350a5ba6549f0d4f351",
@@ -4744,5 +4744,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f0b52fc05ee950c31180f83139e3b08a0d745358"
+  "source_commit": "66a9d3721a34280a89bed72f86e21bd06c3ebc6b"
 }
