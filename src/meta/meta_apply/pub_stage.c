@@ -212,6 +212,42 @@ int efs_meta_pub_pinned(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     return any ? EFS_ERR_BUSY : EFS_OK;
 }
 
+struct pub_reach { uint64_t off; int rc; };
+static int pub_reach_cb(void *user, const uint8_t *key, uint32_t klen,
+                        const uint8_t *val, uint32_t vlen)
+{
+    struct pub_reach *a = user;
+    struct efs_meta_pub p;
+    struct efs_txid owner;
+    uint32_t used = 0;
+    (void)key; (void)klen;
+    a->rc = efs_txn_record_head_parse(val, vlen, &owner, NULL, &used);
+    if (a->rc == EFS_OK)
+        a->rc = efs_meta_pub_stage_decode(val + used, vlen - used, &p, NULL);
+    if (a->rc == EFS_OK && p.new_size > a->off)
+        a->rc = EFS_ERR_BUSY;
+    return a->rc != EFS_OK;
+}
+
+int efs_meta_pub_staged_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t off)
+{
+    struct pub_reach a = {off, EFS_OK};
+
+    if (!kv || !ino)
+        return EFS_ERR_INVAL;
+    for (uint32_t lane = 0; lane < EFS_META_LANES; lane++) {
+        uint8_t key[24];
+        int rc = pub_stage_key(ino, gen, lane, key); /* chunk index = lane: any chunk of that lane */
+        if (rc == EFS_OK)
+            rc = efs_kv_scan_prefix(kv, key, 20, pub_reach_cb, &a);
+        if (a.rc != EFS_OK)
+            return a.rc;
+        if (rc != EFS_OK)
+            return rc;
+    }
+    return EFS_OK;
+}
+
 int efs_meta_pub_stage_visible(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                                uint32_t chunk_index, efs_txn_coord_fn coord,
                                void *ctx, struct efs_txn_pending *pend)

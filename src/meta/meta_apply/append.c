@@ -1222,9 +1222,10 @@ int efs_meta_collect_append_completion(struct efs_kv *kv,efs_ino_t ino,uint64_t 
 
 /* K191: take the OPEN reservation at off back: the row goes, the watermark returns to off, the size does not grow.
  * The caller proves that its owner will never publish into the range (it abandoned that identity, or its session
- * is revoked). Here: the row ends at the watermark and nothing is published past off. Every lane row read is an
- * exact image of the transaction, so a publication before the decision aborts it. *released 0: nothing emitted. */
-static int append_release(struct efs_kv *kv,efs_ino_t ino,uint64_t off,
+ * is revoked). Here: the row ends at the watermark and nothing is published, or staged in `stored`, past off. Every
+ * lane row read is an exact image of the transaction, so a publication before the decision aborts it. *released 0:
+ * nothing emitted. */
+static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
 {
     struct efs_meta_row row;struct append_cur cur;struct append_rsv rsv;
@@ -1253,6 +1254,8 @@ static int append_release(struct efs_kv *kv,efs_ino_t ino,uint64_t off,
         if(rc!=EFS_OK)return rc;
         if(ln.fenced_epoch>=row.content_epoch && ln.max_end>off)return EFS_OK;
     }
+    rc=efs_meta_pub_staged_past(stored,ino,row.generation,off);
+    if(rc!=EFS_OK)return rc==EFS_ERR_BUSY?EFS_OK:rc;
     cur.nopen--;cur.watermark=off;
     /* The last OPEN row: every lower row is DONE, so the frontier has reached it. */
     if(!cur.nopen && cur.frontier!=off)return EFS_ERR_PROTO;
@@ -1282,11 +1285,11 @@ static int append_release(struct efs_kv *kv,efs_ino_t ino,uint64_t off,
     return rc;
 }
 
-int efs_meta_collect_append_discard(struct efs_kv *kv,efs_ino_t ino,uint64_t off,int outcome,
-    int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
+int efs_meta_collect_append_discard(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
+    int outcome,int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
 {
-    if(!kv || !ino || !emit || !released || outcome==EFS_META_APPEND_COMPLETED)return EFS_ERR_INVAL;
-    int rc=append_release(kv,ino,off,emit,ctx,released);
+    if(!kv || !stored || !ino || !emit || !released || outcome==EFS_META_APPEND_COMPLETED)return EFS_ERR_INVAL;
+    int rc=append_release(kv,stored,ino,off,emit,ctx,released);
     if(rc!=EFS_OK || *released)return rc;
     return meta_append_resolve(kv,ino,off,outcome,emit,ctx);
 }

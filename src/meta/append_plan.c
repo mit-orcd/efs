@@ -169,7 +169,7 @@ struct finish_capture {
     struct finish_image *images;
     uint32_t count, capacity, mutations;
     efs_ino_t close_ino,release_ino; /* release_ino: a reservation of it is taken back (K191) */
-    uint64_t release_gen;
+    uint64_t release_gen,release_off;
     int refused; /* finish_execute: the refused PREPARE's rc (COMMIT never proposed) */
 };
 static int finish_data_key(const uint8_t *key,uint32_t n)
@@ -339,9 +339,10 @@ static int finish_execute(struct finish_capture *capture,const struct efs_txid *
                 (uint64_t)q.expected[6]<<8 | q.expected[7]);
             rc=held<0?held:held?EFS_ERR_BUSY:EFS_OK;
         }
-        /* K191: a publication staged by anyone may reach into a released range and commit after it. With the
-         * inode prepared no new stage can pin the file, and each older one still shows its pin. */
-        if(rc==EFS_OK && !i && c.release_ino)rc=efs_meta_pub_pinned(c.base,c.release_ino,c.release_gen);
+        /* K191: a publication staged since the plan may reach into the released range and commit after it. Every
+         * lane is prepared now, so no further one can be staged; the retry sees it and leaves a hole. */
+        if(rc==EFS_OK && i+1==c.count && c.release_ino)
+            rc=efs_meta_pub_staged_past(c.base,c.release_ino,c.release_gen,c.release_off);
         if(rc!=EFS_OK) {
             capture->refused=rc;
             int aborted=ops->decide(ctx,t,&parts,EFS_TXN_ABORT);
@@ -560,9 +561,9 @@ int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gener
        ((uint32_t)value[32]<<24 | (uint32_t)value[33]<<16 |
         (uint32_t)value[34]<<8 | value[35])!=epoch))rc=EFS_ERR_STALE;
     int released=0;
-    if(rc==EFS_OK)rc=efs_meta_collect_append_discard(&capture,ino,offset,
+    if(rc==EFS_OK)rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
                                       EFS_META_APPEND_FENCED_HOLE,finish_batch,&c,&released);
-    if(released){c.release_ino=ino;c.release_gen=generation;}
+    if(released){c.release_ino=ino;c.release_gen=generation;c.release_off=offset;}
     if(rc==EFS_OK && c.mutations)rc=finish_refusal(&c,finish_execute(&c,t,ops,ctx),wait);
     finish_free(&c);return rc;
 }
@@ -1213,9 +1214,9 @@ static int abandon_inner(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
                 ; /* a later reservation holds this offset: not this identity's to touch */
             else if(!value[44]) {
                 int released=0;
-                rc=efs_meta_collect_append_discard(&capture,ino,offset,
+                rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
                     EFS_META_APPEND_ABORTED_HOLE,finish_batch,&c,&released);
-                if(released){c.release_ino=ino;c.release_gen=row.generation;}
+                if(released){c.release_ino=ino;c.release_gen=row.generation;c.release_off=offset;}
                 if(rc==EFS_OK)*retired=1;
             }
         }

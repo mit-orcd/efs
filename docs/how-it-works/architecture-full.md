@@ -11010,10 +11010,12 @@ writes share an inode.
   offset, the size does not grow, and the next reservation gets that offset.
   Only the reservation that ends at the watermark is released, with nothing
   published past its offset (the inode row and every active lane row are
-  images of the transaction) and no staged publication pinning the file
-  (checked again once the inode is prepared; a pin answers BUSY). Revoked
-  rows are finished from the highest down, so each is the tail in turn. Any
-  other OPEN row becomes one of the holes above. The last-close step does the
+  images of the transaction) and no staged publication of anyone reaching past
+  it. Staged publications are scanned for the plan and again once every row is
+  prepared, when no further one can be staged; one found only then answers
+  BUSY, and the next attempt writes a hole. Revoked rows are finished from the
+  highest down, so each is the tail in turn. Any other OPEN row becomes one of
+  the holes above. The last-close step does the
   same for a revoked owner, answers BUSY while the revoke runs, and writes a
   hole for a live one: a mount whose flush failed still holds those bytes and
   may publish them.

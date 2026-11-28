@@ -6,6 +6,7 @@
  * never overtaken. */
 #include "efs/meta_apply.h"
 #include "efs/session.h"
+#include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <stdio.h>
@@ -311,41 +312,69 @@ static void publish_races_release(void)
  efs_kv_mem_free(kv);
 }
 
-/* A publication staged on the file may reach into the range and commit later:
- * its pin keeps the release waiting, also one that lands after the plan. */
-static struct efs_txid pin_tx;
-static void pin_file(struct efs_kv *kv,efs_ino_t ino)
+/* A chunk staged for publication on its lane shard, undecided, by owner 42: end is the size it would publish. */
+static struct efs_txid stage_tx;static uint32_t stage_shard;
+static int try_stage(struct efs_kv *kv,efs_ino_t ino,uint64_t end)
 {
- struct efs_meta_row row;uint8_t key[EFS_KV_KEY_MAX],pin[EFS_PUB_PIN_LEN];uint32_t kl;
- struct efs_txn_parts parts={.n=1,.shard={efs_kv_inode_shard(ino)}};
- pin_tx=next_tx();
- assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK);
- efs_meta_pub_pin_encode(row.generation,row.content_epoch,pin);
- assert(efs_kv_key_inode(parts.shard[0],ino,key,&kl)==EFS_OK);
- assert(efs_txn_apply_prepare(kv,EFS_TXN_PUBLISH,&pin_tx,&parts,key,kl,pin,sizeof(pin))==EFS_OK);
+ struct efs_meta_row row;struct efs_meta_chunk old;struct efs_put_ticket ticket;
+ struct efs_opid session={0};uint8_t key[EFS_KV_KEY_MAX],pay[EFS_PUB_STAGE_PREPARE_LEN]={0};uint32_t kl;
+ session.client_uuid[0]=42;session.session_epoch=1;session.seq=9;
+ assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK && efs_meta_apply_get_chunk(kv,ino,1,&old)==EFS_OK);
+ struct efs_meta_pub p=publication(ino,row.generation,1,end,0);
+ p.candidate_gen=efs_meta_candidate_gen(session.client_uuid,1,session.seq,1,0);p.expected_gen=old.generation;
+ p.content_epoch=row.content_epoch;p.mtime_gen=row.mtime_gen;p.lane_local=1;p.fresh_object=1;
+ p.ticketed=1;p.put_id=session;p.publication_id=session;p.put_fragment_len=EFS_DEFAULT_CHUNK_SIZE/2;
+ p.put_member_mask=7;
+ stage_shard=efs_kv_lane_shard(ino,1);
+ assert(efs_session_establish(kv,stage_shard,session.client_uuid,1)==EFS_OK);
+ assert(efs_put_ticket_from_pub(&p,&ticket)==EFS_OK);
+ int admitted=efs_put_ticket_admit(kv,&ticket);
+ if(admitted!=EFS_OK)return admitted; /* the lane is held */
+ struct efs_txn_parts parts={.n=2,.shard={efs_kv_inode_shard(ino),stage_shard}};
+ stage_tx=next_tx();
+ assert(efs_meta_pub_stage_encode(&p,&session,pay)==EFS_OK);
+ assert(efs_kv_key_chunk(stage_shard,ino,row.generation,1,1,key,&kl)==EFS_OK);
+ return efs_txn_apply_prepare(kv,EFS_TXN_PUBLISH,&stage_tx,&parts,key,kl,pay,sizeof(pay));
 }
-static efs_ino_t pin_ino;static int pin_armed;
-static int prepare_after_pin(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
-                             const struct efs_meta_append_image *q)
+static efs_ino_t stage_ino;static int stage_armed,stage_late;
+static int prepare_after_stage(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                               const struct efs_meta_append_image *q)
 {
- if(pin_armed){pin_armed=0;pin_file(ctx,pin_ino);}
+ if(stage_armed){stage_armed=0;assert(try_stage(ctx,stage_ino,204)==EFS_OK);}
  return prepare(ctx,t,p,q);
 }
-static void staged_publication_waits(void)
+static int decide_after_stage(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
 {
- for(int late=0;late<2;late++) {
+ if(stage_late){stage_late=0;assert(try_stage(ctx,stage_ino,204)==EFS_ERR_BUSY);}
+ return decide(ctx,t,p,d);
+}
+/* A publication staged past a reservation can still apply: that range stays a hole, and its commit applies. One that
+ * lands between the plan and the PREPAREs aborts the attempt; once the lanes are prepared none can be staged; one
+ * that ends at the reservation or below does not matter. */
+static void staged_publication_keeps_range(void)
+{
+ for(int c=0;c<4;c++) {
   efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
   uint32_t open;uint64_t size;unsigned retired=9;
   struct efs_opid_req a=identity(42,1,0);
   assert(grant(kv,ino,&a)==200);
-  if(late){pin_ino=ino;pin_armed=1;} else pin_file(kv,ino);
-  const struct efs_meta_append_ops pinning={prepare_after_pin,decide,resolve};
+  stage_ino=ino;stage_armed=c==1;stage_late=c==3;
+  if(c==0)assert(try_stage(kv,ino,204)==EFS_OK);
+  if(c==2)assert(try_stage(kv,ino,200)==EFS_OK);
+  const struct efs_meta_append_ops staging={prepare_after_stage,decide_after_stage,resolve};
   struct efs_txid t=next_tx();
-  assert(efs_meta_abandon_append(kv,ino,8,&a,&t,&pinning,kv,&retired)==EFS_ERR_BUSY && !retired && !pin_armed);
-  state(kv,ino,&open,&size);assert(open==1 && watermark_of(kv,ino)==208);
-  assert(efs_txn_drop(kv,&pin_tx,efs_kv_inode_shard(ino))==EFS_OK);
-  assert(abandon(kv,ino,&a,&retired)==EFS_OK && retired==1);
-  state(kv,ino,&open,&size);assert(!open && size==200 && !row_there(kv,ino,gen,200));
+  int rc=efs_meta_abandon_append(kv,ino,8,&a,&t,&staging,kv,&retired);
+  if(c==1) {
+   assert(rc==EFS_ERR_BUSY && !retired && !stage_armed);
+   state(kv,ino,&open,&size);assert(open==1 && watermark_of(kv,ino)==208);
+   rc=abandon(kv,ino,&a,&retired);
+  }
+  assert(rc==EFS_OK && retired==1 && !stage_late);
+  state(kv,ino,&open,&size);
+  if(c<2) {
+   assert(!open && size==208 && row_outcome(kv,ino,gen,200)==EFS_META_APPEND_ABORTED_HOLE);
+  } else assert(!open && size==200 && !row_there(kv,ino,gen,200));
+  if(c!=3)assert(efs_meta_apply_txn_resolve(kv,&stage_tx,stage_shard,EFS_TXN_COMMIT)==EFS_OK);
   efs_kv_mem_free(kv);
  }
 }
@@ -795,7 +824,7 @@ int main(void)
  abandon_order();
  published_range_stays();
  publish_races_release();
- staged_publication_waits();
+ staged_publication_keeps_range();
  release_applied_twice();
  old_identity_new_row();
  completed_then_cleanup();

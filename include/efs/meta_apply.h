@@ -235,8 +235,9 @@ int efs_meta_collect_append_completion(struct efs_kv *kv, efs_ino_t ino,
                                         void *ctx);
 /* K191: as a hole completion (outcome ABORTED_HOLE or FENCED_HOLE), but an unpublished tail reservation is
  * released instead (*released 1). Only for an owner that can never publish into it: an abandoned identity or a
- * revoked session. A caller that commits a release must refuse it while the file holds a publication pin. */
-int efs_meta_collect_append_discard(struct efs_kv *, efs_ino_t, uint64_t offset, int outcome,
+ * revoked session. `stored` is the KV behind a recording reader: its staged publications are scanned, never
+ * recorded. A caller that commits a release must check efs_meta_pub_staged_past again after its PREPAREs. */
+int efs_meta_collect_append_discard(struct efs_kv *, struct efs_kv *stored, efs_ino_t, uint64_t offset, int outcome,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released);
 int efs_meta_collect_append_barrier_retirement(struct efs_kv *, efs_ino_t,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx);
@@ -1172,6 +1173,8 @@ int efs_meta_pub_stage_peek(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             struct efs_txn_parts *parts);
 /* BUSY while any publication pins this FileID. */
 int efs_meta_pub_pinned(struct efs_kv *kv, efs_ino_t ino, uint64_t gen);
+/* BUSY while a staged publication of this FileID, on any lane, publishes a size past off (K191). */
+int efs_meta_pub_staged_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t off);
 /* Read validation of one chunk's stored mapping: OK when it is the visible
  * one (no stage, an aborted stage, or an undecided one, which `pend`
  * records for the collect's recheck); BUSY while a committed stage is not

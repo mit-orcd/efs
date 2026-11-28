@@ -132,7 +132,7 @@ p.add_argument('--tiny-create-only',action='store_true',help='finite eight-worke
 p.add_argument('--tiny-mixed-only',action='store_true',help='run only the mixed-load cold-read/reclamation gate; implies --tiny-mixed')
 p.add_argument('--tiny-mixed-files',type=int,default=512,help='8..8192 tiny files, divisible by eight; use 4096 for longer mixed-load timing')
 p.add_argument('--fixture-quota',choices=('0','1G','4G','16G'),help='explicit per-daemon private quota; default preserves each gate existing quota')
-p.add_argument('--session-append',action='store_true',help='bounded revoked-session append holes, cold half-completion and exact epoch resume')
+p.add_argument('--session-append',action='store_true',help='bounded revoked-session append releases, cold half-completion and exact epoch resume')
 p.add_argument('--session-cleanup',action='store_true',help='staged bounded lease/lock cleanup, global barrier, exact replay and cold physical reclaim')
 p.add_argument('--deferred-close',action='store_true',help='staged identified close, 64 cross-group OPEN appends, crash/resume, exact holes and bounded retirement')
 p.add_argument('--typed-writeback',action='store_true',help='retired (K13): the staged unticketed typed driver; refused')
@@ -1571,19 +1571,19 @@ try:
             assert 'rc=0' in result.stdout,result.stdout
             records.append(result.stdout)
         records.append(run([inspector,'late',str(a.port),str(ino),uuid,'131072'],capture_output=True,text=True,timeout=45).stdout)
-        expected=len(body)+64*131072
-        assert path.stat().st_size==expected and path.read_bytes()==body+bytes(expected-len(body)), 'revoked append cleanup corrupts original bytes/holes'
+        expected=len(body) # K191: nothing of the 64 reservations was published, so each is released
+        assert path.stat().st_size==expected and path.read_bytes()==body, 'revoked append cleanup corrupts original bytes or keeps an unpublished range'
         unmount();stop()
         after=[run([inspector,'inspect',root/'mdraft/kv',str(ino)],capture_output=True,text=True).stdout for root in roots]
         assert all('open=0 ' in text and 'reservations=0 ' in text and 'receipts=0' in text for text in after),after
         start();mount_client()
-        assert path.stat().st_size==expected and path.read_bytes()==body+bytes(expected-len(body))
+        assert path.stat().st_size==expected and path.read_bytes()==body
         released=run([source/'efs-mgmt','raft-session',f'127.0.0.1:{a.port}','cleanup-leases',uuid,'1',str(shard)],capture_output=True,text=True,timeout=180)
         assert 'rc=0' in released.stdout,released.stdout
         records.append(released.stdout)
         path.unlink();wait(lambda:not files(ino),'revoked append physical reclaim',180)
         (work/'session-append.json').write_text(json.dumps({'ino':ino,'reserved':reserved,'records':records,'before':before,'after':after,'routing':routing,'expected_bytes':expected},indent=2))
-        print('bounded revoked-session append: 32+32 cold transactions, exact retry, original bytes/holes, physical reclaim PASS',flush=True)
+        print('bounded revoked-session append: 32+32 cold transactions, exact retry, original bytes with the ranges released, physical reclaim PASS',flush=True)
     if a.deferred_close:
         helper=work/'deferred-lease';inspector=work/'close-step'
         for output,cfile in ((helper,'lease_edges.c'),(inspector,'close_step.c')):
