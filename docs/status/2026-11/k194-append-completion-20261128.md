@@ -91,6 +91,11 @@ model over its 1750 s bound once merged with devel `e4553e67b`; the one row give
 | `python3 scripts/evidence/k188/owed_mutants.py` (client owed-end rules) | 12 of 12 killed |
 | tests that read the changed sources, Mac | pass, or fail the same way on a devel copy (Linux-only); those 33 on nuc pass, three of them excepted because they need arguments |
 
+**After merging devel `e4553e67b`** (`7d5b30cc5`; the table above ran before it), nuc, same commands: eight cases,
+197 fast Python tests reading `raft_host.c` or `append.c`, the first 14 live commands of the list above, and
+`test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_txn`, `test_declaration_gate`: all PASS.
+REPORT step-down and K122 not repeated. Binaries: `efsd` `5f65aeab`, `efs-fuse` `f6b6d03a`, fault `efsd` `222c3652`.
+
 **Appends per second** (`scripts/evidence/k188/append_rate.py --appenders N --seconds S`, four alternated runs per
 tree; rule: slower beyond noise when a median is lower by more than the larger max-to-min spread):
 
@@ -108,5 +113,5 @@ read a local one; not measured again.
 Binaries of the final runs (sha256 prefixes): fix, server sources of `d00d34541`: `efsd` `4c0cdc25`, `efs-fuse`
 `769135ec`, fault `efsd` `d81a942e`; devel `b3efcf2b8`: `efsd` `badb3667`, `efs-fuse` `b3bc0eac`, fault `efsd`
 `2e2dda06`. Raw logs and full hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`,
-its own sha256 `b2d7dc8f8be59544`). On a shared
+its own sha256 `8411dfecf8be915c`). On a shared
 host pin the ports first (`ports_patch.py` with the captures). Remove the run tree afterwards.
