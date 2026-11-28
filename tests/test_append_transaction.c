@@ -801,6 +801,9 @@ static void caught_up(unsigned count,int cold)
  assert(!efs_session_create(kv,other.client_uuid,1));
  assert(!efs_session_register(kv,other.client_uuid,1,shard));
  assert(!efs_session_establish(kv,shard,other.client_uuid,1));
+ assert(efs_meta_apply_append_owns(kv,ino,&q.id)==1&&efs_meta_apply_append_owns(kv,ino,&other)==0);
+ struct efs_opid later=q.id;later.session_epoch++;
+ assert(efs_meta_apply_append_owns(kv,ino,&later)==0&&efs_meta_apply_append_owns(kv,ino,NULL)==EFS_ERR_INVAL);
  assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,&other));
  assert(efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,NULL)==EFS_ERR_INVAL);
  assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&frontier==200&&open==count);

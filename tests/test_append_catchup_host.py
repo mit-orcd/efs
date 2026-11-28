@@ -94,11 +94,15 @@ static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,uin
  const struct efs_meta_row *row,const struct efs_opid *owner,int *hint,int *handled){
  (void)h;(void)ino;(void)sz;(void)row;(void)owner;(void)hint;*handled=0;return 0;
 }
+static int owns=1; /* what the ownership read answers: 1, 0 or negative */
+static int efs_meta_apply_append_owns(void *kv,efs_ino_t ino,const struct efs_opid *owner){
+ (void)kv;assert(ino==11&&owner&&owner->client_uuid[0]==42&&owner->session_epoch==3&&authorities);return owns;
+}
 static __thread const char *host_resolve_why;
 ''' + function('host_size_claim') + '\n' + function('host_resolve_caught_up') + '\n' + function('apply_append_catchup_cmd') + r'''
 static void reset(void){
  watermark=80000;remaining=20000;completed=proposals=retirements=authorities=apply_calls=0;
- state_error=authority_error=inode_error=proposal_error=retirement_error=metadata_error=0;
+ state_error=authority_error=inode_error=proposal_error=retirement_error=metadata_error=0;owns=1;
 }
 static const struct efs_ino_size_rec *claim(uint64_t size){static struct efs_ino_size_rec s;s=(struct efs_ino_size_rec){.ino=11,.size=size};return &s;}
 int main(void){
@@ -131,6 +135,13 @@ int main(void){
   reset();inode_error=EFS_ERR_NOT_FOUND;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"inode"));
   reset();state_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_IO&&!proposals);
   reset();watermark=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!authorities);
+  /* K194: no CATCHUP for a requester with no open row, whether others hold many or one; its REPORT is answered as it
+   * stood. A read that cannot tell proposes, as before. */
+  reset();owns=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!retirements&&remaining==20000);
+  reset();owns=0;remaining=1;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!retirements);
+  reset();owns=EFS_ERR_PROTO;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&proposals==1&&retirements==1);
+  /* none open at all: only the barriers remain to retire, whoever reports */
+  reset();owns=0;remaining=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&retirements==1);
  puts("append catchup host: one completion proposal for 20k, strict route/wire, failed verdicts, partial REPORT and interrupted retirement retry PASS");
 }
 '''

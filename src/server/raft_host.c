@@ -26442,16 +26442,21 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
             if(rc || handled)return rc;
         }
         if(open>EFS_META_APPEND_CATCHUP_MAX)return EFS_ERR_OVERFLOW;
-        uint8_t cmd[58]={EFS_MD_CMD_APPEND_CATCHUP};
-        wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);
-        wr64be(cmd+17,row.content_epoch);wr64be(cmd+25,sz);
-        wr32be(cmd+33,open);cmd[37]=1;
-        memcpy(cmd+38,session->client_uuid,EFS_OPID_UUID_LEN);
-        wr32be(cmd+54,session->session_epoch);
-        host_resolve_why="catchup";
-        rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),
-                             cmd,sizeof(cmd),hint);
-        if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+        /* K194: a catch-up completes the requester's rows only, so for a requester with none it is an entry that
+         * changes nothing and can still answer BUSY. The read follows host_append_authority's read index, which
+         * covers every grant this requester was answered. It skips on a definite "none" only. */
+        if(efs_meta_apply_append_owns(h->kv,ino,session)!=0) {
+            uint8_t cmd[58]={EFS_MD_CMD_APPEND_CATCHUP};
+            wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);
+            wr64be(cmd+17,row.content_epoch);wr64be(cmd+25,sz);
+            wr32be(cmd+33,open);cmd[37]=1;
+            memcpy(cmd+38,session->client_uuid,EFS_OPID_UUID_LEN);
+            wr32be(cmd+54,session->session_epoch);
+            host_resolve_why="catchup";
+            rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),
+                                 cmd,sizeof(cmd),hint);
+            if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+        }
     }
     /* A partial REPORT leaves the remaining reservation barriers intact.
      * A crash/lost reply after completion retries only barrier retirement. */
