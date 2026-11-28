@@ -393,6 +393,7 @@ python3 tests/test_qualify_standalone.py	30	1	fast suite, 30 s ceiling	test	harn
 python3 tests/test_qualify_rdma_live.py	30	1	fast suite, 30 s ceiling	test	harness	Live qualification gates select RDMA from the cluster description (Task BS)
 python3 tests/test_refit_test_budgets.py	30	1	fast suite, 30 s ceiling	test	harness	Calibration uses the maximum host median, preserves scope and rejects bad data
 python3 tests/test_soak_driver.py	30	1	fast suite, 30 s ceiling	test	harness	Task D pure scheduling/health and exact acknowledgement regressions
+python3 tests/test_memory_rule.py	5	1	fast suite, 5 s ceiling	test	harness	The soak's memory rule on synthetic series: 1 MiB/h leaks of a member and a mount failed, the client cap, short runs NOTRUN
 python3 tests/test_fence_read.py	30	1	fast suite, 30 s ceiling	test	client/read,common/common	Exercise production captured-view reads with deterministic object/GC stubs
 python3 tests/test_read_cache_reuse.py	30	1	fast suite, 30 s ceiling	test	client/ops	Production mapping equality: unchanged views reuse, every byte identity change evicts
 ./tests/test_fence_view	30	1	fast suite, 30 s ceiling	test	harness	Fence view capture and comparison
@@ -958,3 +959,5 @@ python3 tests/test_write_gate_refusal.py	30	1	fast suite, 30 s ceiling	test	clie
 python3 tests/test_p3j_private.py	30	1	local native under 1 s and ASan under 3 s; Linux budget NOTRUN	test	harness/stage3	P3-J private leader recorder: exact host/core seams, native concurrent/loss/identity controls; live host gates NOTRUN
 python3 tests/test_stage3_gh_capture.py	30	1	Linux 0.223 s on xorinox; 30 s ceiling	test	harness/stage3	Private G/H bounded server capture: native multithread commit dedup, overflow and loss refusals; bounded full-file live validation PASS; performance gates NOTRUN
 python3 tests/test_stage3_h_correlation.py	30	1	Linux 4.585 s on xorinox; bounded loopback control; 30 s ceiling	test	harness/stage3	Full-file H causal observation: worker dependencies, RPC proposal/commit joins, exact ticket outcomes, async settle exclusions and fail-closed roster/loss controls
+python3 tests/test_append_images_one_shard.py	30	1	fast suite, 30 s ceiling	test	meta/append_plan	K199: an append transaction of 13 images on one shard prepares and commits; only the whole capture is bounded
+python3 tests/test_k177_stop_window.py	10	1	local Linux under 2 s; 10 s ceiling	test-long	harness	K177: client.sh stop while the client is between closing /dev/fuse and removing its control socket: an ordinary stop exits 0, a detached client exits 1 with PID and state

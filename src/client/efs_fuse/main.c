@@ -32,6 +32,7 @@ static void unmount_unclean(const char *reason)
 static void efs_fuse_destroy(void *userdata)
 {
     (void)userdata;
+    efs_stop_detach();
     lookup_pin_drop_all();
     efs_client_set_stop_observer(efs_stop_phase);
     efs_stop_phase("flushing", 0, 0);
@@ -1087,12 +1088,13 @@ static int efs_fuse_main_mt(int argc, char *argv[])
     (void)ll_inval_start();
     ret = fuse_session_loop_mt(g_fuse_se, config);
     fuse_loop_cfg_destroy(config);
-    efs_stop_finish();
+    efs_stop_detach();
     ll_inval_stop();
 
     fuse_remove_signal_handlers(g_fuse_se);
     fuse_session_unmount(g_fuse_se);
     fuse_session_destroy(g_fuse_se);
+    efs_stop_finish();
     g_fuse_se = NULL;
 
 out:

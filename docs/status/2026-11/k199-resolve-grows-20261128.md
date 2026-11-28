@@ -2,10 +2,12 @@
 
 Verdict: **PASS on intel2 at `7368d3bde` (devel `595b1266d`, wave 148, merged): a directory rename and an
 expiry-policy create into a deep one-shard chain succeed, the group keeps applying, and a group that the old build
-stalled, or that step 1 halted, applies the entry after a restart. One failure elsewhere: on amd (gcc 15, before wave
-148 was merged) the stack frame test fails, as it does on devel there, with one frame larger here; it passes under gcc
-14. NOTRUN: full gate, gcc 11 frames, TSan, ASan, Python 3.9 execution (changed scripts only parsed under 3.9.6),
-RDMA.** Row [K199](../k/K199.md). Branch `claude/k199-resolve-paging`, on top of
+stalled, or that step 1 halted, applies the entry after a restart. The [follow-ups after
+review](#follow-ups-after-review) PASS at `fee32c4ba` (devel `af91becf4`, wave 149, merged). The stack frame test passes
+under gcc 14, and under gcc 11 by the reviewer's run on `78abe43a2` (tech lead, node9900); under gcc 15 (amd, before
+wave 148 was merged) it fails, as it does on devel there. NOTRUN: full gate by this session, TSan, ASan, Python 3.9
+execution (changed scripts only parsed under 3.9.6, except the append test, which ran), RDMA.** Row
+[K199](../k/K199.md). Branch `claude/k199-resolve-paging`, on top of
 [step 1](k199-apply-halt-20261128.md) (`7336a2e07`, on devel as `e05447ac8`).
 
 ## What an application sees
@@ -22,6 +24,12 @@ So step 1's statement that recovery needs a fresh format does not hold for this 
 by `3fb2b260d`, started on devel `595b1266d` (all three members logged the halt) and then on this change, which applied
 the entry. `595b1266d` and this change speak protocol 7 and `3fb2b260d` speaks 6, so `efs-mgmt` and the mounts are
 restarted from the new build together with the servers.
+
+The old server stalled; it could not apply part of such an entry (by reading `3fb2b260d`). A full accumulator sets an
+error that nothing clears, and `efs_txn_resolve` returns it before its one batch write. What the same entry had already
+staged (publication stage commits, earlier commands of a `TXN_BATCH`) sits in the apply scope: `host_apply` returns
+`ENOMEM` and ends the scope without the cursor, which discards all of it, and the same index is retried. So a stalled
+store holds nothing of that entry.
 
 POSIX lists no `EOVERFLOW` for `rename()` or `mknod()`; the server already answered it there on devel.
 
@@ -44,7 +52,11 @@ POSIX lists no `EOVERFLOW` for `rename()` or `mknod()`; the server already answe
 - A retained create whose refusal cannot be recorded now answers why it could not be recorded, so the client keeps
   resending; before, the application got `EOVERFLOW` while the file could still appear later. The simulator counts an
   entry that can never apply as not applied.
-- No wire change beyond step 1's `CREATE_REFUSAL` verdict byte.
+- No wire change beyond step 1's `CREATE_REFUSAL` verdict byte. A `CREATE_REFUSAL` entry with a verdict byte above 2,
+  a wrong length or a shard of another group now halts the group: it answered `EFS_ERR_PROTO`, which `host_apply` counts
+  as applied, so the log moved on with no receipt (also on devel). An `EXPIRY_RENEW` entry with a wrong length or for the
+  other group's inode halts the same way, for the same reason; no build writes that entry (by reading: the renewal request
+  runs as a transaction, and the request path answers a malformed one with `EFS_ERR_INVAL`).
 
 ## Did anything else depend on 48?
 
@@ -57,8 +69,10 @@ One more user came with step 1: a compile-time assert in `src/meta/append_plan.c
 on one shard (12 images and 2 owner records, 43 items) fit the 48. It is **removed, no longer needed**: there is no
 per-shard capacity left, and the whole completion is small by its own run-time checks: at most `EFS_META_LANES` + 4 +
 `EFS_META_APPEND_COMPLETE_MAX` captured records, one more when it closes the file (77 in all, `EFS_ERR_INVAL` above
-that), plus at most two owner records added once per transaction: under 80, against 8,192. The check of 12 images per
-shard stays. K194 (wave 148) adds no records to a transaction (its author, by reading).
+that), plus at most two owner records added once per transaction: under 80, against 8,192. The run-time check of 12
+images per shard protected only that capacity (by reading: nothing after it holds a per-shard array) and is removed too;
+`tests/test_append_images_one_shard.py` prepares and commits 13 images of one shard. K194 (wave 148) adds no records to
+a transaction (its author, by reading).
 
 ## The ceiling in operator terms
 
@@ -208,7 +222,8 @@ The unit tests of this change are in the first row:
 Under gcc 15 the test fails on devel and here: `host_put_orphan_pass` 8,208 and `server_raft_host_mkdir` 29,256 bytes
 on both; `host_report_once` 31,704 on devel and 38,360 here, over its 26,624. The difference is inlining: here gcc 15
 puts `host_resolve_caught_up` (22,256 on devel) into `host_report_once` and keeps `host_pub_unit_commit` (11,696) out
-of line, on devel the other way round. gcc 15 has not seen the merged head, and gcc 11 is NOTRUN. The other checks of
+of line, on devel the other way round. gcc 15 has not seen the merged head and is not part of K199;
+gcc 11, which the gate hosts build with, passed on `78abe43a2` in the review (tech lead, node9900). The other checks of
 that run passed too (235 `csrc` tests, 66 of the 67 others, the daemon and recovery runs).
 
 Runner mistakes in the raw logs, not failures: `test_txn_batch_apply BUILD FAIL` in the unit summary (it is a Python
@@ -218,11 +233,39 @@ none); `*.old-harness.log` in the recovery logs (the script then checked the new
 and only the recovery cases were run again; the three through step 1 also had the timeout diagnostics of the committed
 script).
 
+## Follow-ups after review
+
+On top of `78abe43a2`: the 12-images check is gone, a malformed `CREATE_REFUSAL` or `EXPIRY_RENEW` halts the group, and
+the limit of the per-thread record count is written down as a `shortcut:` comment. intel2, gcc 14.3.1, no kernel errors in the final
+run's last 20 minutes. `ee0eddbe6` differs from `b111563a3` by one `noinline` on `host_resolve_caught_up`, which was
+tried and dropped (gcc 15 frames fail on devel too and are not part of K199).
+
+| source | check | result |
+|---|---|---|
+| `ee0eddbe6` | 13 unit binaries; 236 `csrc` tests; `mkdir_alloc_claim_gate.py`; the 68 other tests reading the changed sources (the frame test and the new test among them) | pass |
+| `ee0eddbe6` | daemon: `test_k184_create_stale.py`; `test_k188_held_append.py` three times | pass |
+| `b111563a3` | rebuild; frame test; 13 unit binaries; 236 `csrc` tests; `test_k184_create_stale.py`; K188 `rewrite`; the new test | pass |
+| `fee32c4ba` (devel `af91becf4` merged) | build; frame test; `mkdir_alloc_claim_gate.py`; 13 unit binaries; 237 `csrc` tests; 63 of the 68 other reading tests (the five cluster ones not rerun); `test_k184_create_stale.py`; K188 `rewrite` | pass |
+| the same, with the `EXPIRY_RENEW` line put back to `EFS_ERR_PROTO` | `test_txn_apply_exact.py` | fails as expected (`renew truncated`: the entry counts as applied) |
+
+`test_txn_apply_exact.py` now also drives the production `CREATE_REFUSAL` and `EXPIRY_RENEW` branches: with the DECIDE
+and `TXN_RETIRE` cases, 668 malformed entries halt the group with the store unchanged; a valid refusal is recorded and a
+well-formed renewal of a missing inode advances the log. `test_append_images_one_shard.py` failed on the code before
+the change (13 images refused) and passes with it. Reproduce with the commands under Reproduce plus
+`python3 tests/test_append_images_one_shard.py`; add `|append_plan\.c` to the `grep` pattern there to get the 68. By
+reading, the arrays of the production append operations count records over the whole transaction (none per shard) and
+refuse past their end, and no server path calls the multi-offset completion. Not run on these commits: live deep rename
+and expiry create, recovery, benchmarks, full gate, gcc 11, TSan, ASan, RDMA. Under Python 3.9 the append test ran
+(Mac, 3.9.6, at `b111563a3` plus comments); the other changed tests were only parsed.
+
 ## Limits
 
 - The "value over the record bound" halt is **untested**: a PREPARE bounds a value to 4,095 bytes and the folds write
   bounded buffers, so no stored record reaches it.
 - A halt on the apply ceiling by an entry other than a RESOLVE was not run.
+- By reading, not run: the metadata submit request logs a frame after checking its tag (and a `TXN_BATCH` frame), so a
+  sender that puts a malformed `CREATE_REFUSAL` on it halts that group, as a malformed `DECIDE` or `TXN_RETIRE` already
+  does. No build of this tree sends one. A malformed `EXPIRY_RENEW` request is answered and never logged.
 - One run is unexplained. Of five runs of the recovery through step 1 on this head, one gave up after 30 s waiting for
   all three members to log step 1's halt; this change's server had not been started yet, and the member logs of that run
   were not kept, and no recovery was attempted in it. In the other four all three logged it (the last three with a
@@ -233,7 +276,10 @@ script).
   `test_kv_lsm` takes 5.4 s on intel2, over its 5 s budget row, as the build without this change did.
 
 Raw logs (not in Git): `/Users/mike/efs-artifacts/k199-step2-20261128/`, `SHA256SUMS` sha256
-`2f815e5a1f2ddb0edc6d2ea9921371acbb8ec7c98817c8a14bec18eb445ec20e`. The run above is under `logs/intel2-7368d3bde/` with its
-runner scripts, which only confine ports and run the lists above (`run.sh` names the phases). The other folders
-under `logs/` are earlier runs of this change (amd, and intel2 before waves 147 and 148), superseded by this one except for the
-gcc 15 frames.
+`b6ffc1fa4be4f246e5c71720e23cfebc592a323cee36bbc3bd0319e1aa3d8f31`. The run on `7368d3bde` is under
+`logs/intel2-7368d3bde/` with its runner scripts, which only confine ports and run the lists above (`run.sh` names the
+phases); the follow-up runs are under `logs/intel2-followups-ee0eddbe6/` (with `all.sh`) and
+`logs/intel2-followups-b111563a3/`; the run on `fee32c4ba` under `logs/intel2-followups-fee32c4ba/` (with `all.sh`;
+`first-attempt-timeout.txt` is a first attempt whose ssh connection to intel2 timed out before anything ran there). The
+other folders under `logs/` are earlier runs of this change (amd, and intel2
+before waves 147 and 148), superseded except for the gcc 15 frames.

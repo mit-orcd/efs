@@ -1673,6 +1673,8 @@ Private qualification tools: [full input controller](../../scripts/evidence/enom
 
 [K198: mount 0 memory, Nov 28](../status/2026-11/k198-fuse-memory-20261128.md): staging-table array, buffer pool and `g_dcache`, each bounded; no unbounded growth found; the 12.5 h fall not reproduced. Not a gate.
 
+[Soak memory rule replaced, Nov 28](../status/2026-11/soak-memory-rule-20261128.md): one slope rule for members and mounts plus a mount cap; fails no saved run, one mount of each 12.5 h run NOTRUN; under the endurance schedule no trend can be judged. 15 min live soak on intel1 rc 0, memory NOTRUN; K183 and K198 will read NOTRUN in the candidate run, accepted by the user Nov 28: the 12.5 h runs are their evidence, a 12 h soak is owed after alpha. Not a gate.
+
 [RDMA mount over soft RoCE, Nov 28](../status/2026-11/k178-rdma-mount-rxe-20261128.md): the default (background) `efs-fuse` mount over `rxe0` **FAIL**s on `906c1791d` and `ced200c52` (first send after the fork returns `EACCES`); `-f` mounts pass. Hardware RDMA not shown either way. Blocks the K178 live check on amd.
 
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
@@ -2053,6 +2055,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D68 — The two 12.5 h soak runs are the memory evidence for K183 and K198 (user, Nov 28)
+
+Asked whether the two existing 12.5 h soak runs count as the evidence for the two memory rows, or whether a new soak of at least 12 h is needed first, the user answered: "Accept the runs". What holds: [K183](../status/k/K183.md) and [K198](../status/k/K198.md) take those two runs as their evidence (every judged server process grew less than 0.5 MiB per hour; the client stayed under its stated bounds), together with the cap check that every candidate soak makes on each mount process. The candidate's 4 h soak reads the memory trend NOTRUN by design, and that does not fail it. Owed after alpha 1.0: one soak of at least 12 h (20 h for a noisy member) that leaves the members and one mount unstopped. [Rule and replay](../status/2026-11/soak-memory-rule-20261128.md).
 
 ### D67 — Rare defects are parked as known errors (user, Nov 27)
 
