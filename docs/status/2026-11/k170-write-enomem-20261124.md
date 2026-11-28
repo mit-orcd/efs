@@ -3,7 +3,8 @@
 State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` runs itself still fails at once, with `ENOMEM`** (unit probe) or `EIO` (from reading); see
 [State on devel](#state-on-devel-0fc2c0748-2026-11-27). K171 as of `176d6b2c7` does not change this:
 [K171 and the open paths](#k171-and-the-open-paths-2026-11-27). A fix is on a branch, not merged:
-[Fix for the open paths](#fix-for-the-open-paths-2026-11-27).
+[Fix for the open paths](#fix-for-the-open-paths-2026-11-27), with its
+[Linux and mounted runs](#open-path-fix-linux-and-mounted-runs-2026-11-28).
 
 ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
 advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
@@ -680,7 +681,7 @@ passes `NOMEM` on, which `efs_fuse_fsync_ino` makes `EIO`.
 
 ## Fix for the open paths (2026-11-27)
 
-Verdict: **PASS at unit level on the Mac; Linux and mounted runs NOTRUN.** Item: [K170](../k/K170.md). Branch
+Verdict: **PASS at unit level on the Mac**; Linux and mounted runs [below](#open-path-fix-linux-and-mounted-runs-2026-11-28). Item: [K170](../k/K170.md). Branch
 `claude/k170-flush-wait`, cut from K171's `66a9d3721`; not merged.
 
 **Change.** The four `write()` paths call `efs_append_flush_report_write` (`src/client/efs_fuse/append.c`). It opens the pressure
@@ -735,8 +736,67 @@ read from the code are now shown at unit level:
 d=$(mktemp -d); PYTHONPATH=tests python3 -c 'import csrc, subprocess, sys; [open(sys.argv[1] + "/" + m + ".c", "w").write("".join(subprocess.check_output(["git", "show", "66a9d3721:" + f], text=True) for f in csrc.MODULES[m][1])) for m in ("efs_fuse", "write")]' "$d" && EFS_FUSE_SOURCE="$d/efs_fuse.c" EFS_WRITE_SOURCE="$d/write.c" python3 tests/test_k170_open_flush.py; echo "exit $?"
 ```
 
-**Remaining.** gcc 11 build and the two NOTRUN tests on Linux; one mounted run in which `write-room-wait` lines appear and no `write()`
-ends in `ENOMEM` or `EIO` (a run with no such line proves nothing).
+## Open-path fix: Linux and mounted runs (2026-11-28)
+
+Verdict: **Linux unit level PASS; mounted PASS with the refusal forced by a fault hook; mounted under natural load NOTRUN (no refusal
+on either build, so it shows nothing).** Item: [K170](../k/K170.md).
+
+**Source and builds.** Fix `bc61629a9` (the branch with devel `56c751ff9` merged; `src` differs from devel only by this change), base
+devel `56c751ff9`. node9900 (192 CPUs, 376 GiB, `/tmp` on md RAID), gcc 11.5.0, Python 3.9.25, libfuse from
+`/data1/efs/deps/libfuse`. Binaries (sha256 prefix): fix `efsd` `bd16a606`, `efs-fuse` `01caaa2b`, `tests/faults/efsd` `603ac755`;
+base `efsd` `229a3f06`, `efs-fuse` `a54c2b0f`; fault builds (`EFS_FAULTS=1`) fix `efs-fuse` `afbb471d`, base `67b0928e`. Compiler
+warnings: the same three in fix and base, none new.
+
+**Tests (fix tree), all exit 0:** 82 test files (`tests/test_k170*.py`, `test_k171*.py`, `test_*append*.py`, `test_*write*.py`,
+`test_*pressure*.py`, the 23 named under [State on devel](#state-on-devel-0fc2c0748-2026-11-27),
+`test_k38_shared_chunk_pressure` and the other files of the Mac list above), including `test_k171_close_slow_put` and
+`test_k38_shared_chunk_pressure`; the new test also with `EFS_TEST_SANITIZE=1` and `EFS_TEST_TSAN=1` (0 ThreadSanitizer warnings);
+`open_flush_mutants.py` 13 mutants, 0 not killed. No log reports a skipped case.
+
+**Mounted reproduction.** One client on three loopback members (TCP, `--quota 200G`), driver
+`scripts/evidence/k170/open_flush_mounted.py` (its header describes the four writer shapes). Prerequisites: Linux, FUSE 3,
+`~/bin/edelete`, ports 19100 to 19102 free. Build each of the two commits in its own tree twice, plain and with `EFS_FAULTS=1`, write
+the commit id into `<tree>/.commit`, then, alternating base and fix:
+
+```bash
+timeout -k 15 600 python3 scripts/evidence/k170/open_flush_mounted.py run --tree TREE --arm fix --attempt 1 --out OUT --work /tmp/DIR --port-base 19100 --hard-mib 128 --drain-mib 32 --per-shape 4 --pulse 2 3
+```
+
+`python3 scripts/evidence/k170/open_flush_mounted.py summarize --out OUT` prints one line per attempt. The driver removes its work tree
+and stops its members; `OUT` holds the logs and `result.json`.
+
+**Forced condition** (fault builds, budgets 128 and 32 MiB, 16 writers, every free drain buffer held for 2 s out of each 5 s; script
+sha256 `9b473c27`). Every logged hold was under 2 s.
+
+| Pair | Base: failed `write()` (of 16 writers) | Base: refused drain copies logged | Fix: failed `write()`, short writes, mismatches | Fix: `write-room-wait` lines (all `rc=0`) |
+| --- | --- | --- | --- | --- |
+| 1 | 2 `EIO` (mixed) | 2 | none | 3 (append 2, mixed 1; longest 104 ms, 7 passes) |
+| 2 | 1 `EIO` (append) | 1 | none | 0 |
+| 3 | 2 `EIO` (mixed 1, sync 1) | 2 | none | 2 (append 1, mixed 1) |
+
+No writer of either build saw `ENOMEM`, `EAGAIN` or a read-back mismatch. A refused copy logs `dcache-flush-fail ... rc=-2` on the
+base only; the fix logs the wait instead. One earlier pair of the same shape with 1 MiB `write()` calls (script before the
+single-request change, so a failed second request shows as a short write): base 4 refused copies and 4 short writes (append 3, mixed
+1); fix no failure and no short write, 5 waits covering all four shapes (unit, append, mixed, sync), all `rc=0`. In the three pairs
+above the unit shape never waited, and the sync shape never waited in the fix attempts. The base never answered `ENOMEM` on the mount
+(the unit and periodic paths); that stays shown by the unit test.
+
+**Natural load** (plain builds, no hook, 32 writers, 1 MiB calls, earlier driver without `--pulse`): budgets 32/32 MiB, two base and
+one fix attempt; 128/32 and 256/32 MiB, one base attempt each. No failure, no refused copy, no wait: these loads never ran out of
+drain copy room (why was not traced). Not a reproducer.
+
+**Seen while building the harness (both builds, not part of this change).** In a first pair the hook's release went unnoticed (every
+thread was waiting, so none allocated) and each hold lasted a full 30 s. Both builds then ended writes in `EAGAIN` (admission;
+base 5, fix 6) and `EIO` (base 4, fix 2). The fix's two `EIO` had no `write-room-wait` line: their append RPC (type 71,
+`EFS_MSG_INODE_APPEND`) logged `retry-stop ... reason=deadline` a few milliseconds after it was sent, then `append-abandon` for the
+same files. By that reading an `O_APPEND` write that gets through admission just before its deadline sends the append request with
+almost no time left and answers `EIO`. Not traced further.
+
+**Records.** node9900 NFS home (ORCD), `~/efs-artifacts/k170-20261124/openfix-20261128/` (528 files, 15 MiB), `SHA256SUMS` sha256
+`7122d4f92b141e8a04aa7523a5329e9a0f115b4fc0d6c58e887ff5104e6e3f81`; no copy elsewhere. The run tree under `/tmp` was deleted.
+
+**Not covered.** RDMA, direct I/O, six or nine members, more writers than FUSE workers, a sanitizer on the mounted client, `fsync`,
+close, `fallocate` and `utimens` (unchanged, they still fail at once).
 
 ## Row text proposed (for the coordinator)
 
@@ -751,12 +811,13 @@ does not edit.
   ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
   paths read from the code; K171 `176d6b2c7` does not close it."
 - `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: the four `write()` paths that
-  publish first now wait for cache room inside the write's deadline; PASS at unit level on the Mac, Linux and mounted runs NOTRUN."
+  publish first now wait for cache room inside the write's deadline; PASS at unit level (Mac, Linux) and on a mount with the
+  refusal forced by a fault hook; not reproduced under natural load."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 - When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
-  (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Mounted run of the wait in the flush inside `write()`
-  (`tests/test_k170_open_flush.py` passes at unit level; `fsync`, close, `fallocate` and `utimens` still fail at once)"; the probe is
+  (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Wait in the flush inside `write()` built (`tests/test_k170_open_flush.py`; mounted PASS with the refusal forced, not under
+  natural load); `fsync`, close, `fallocate` and `utimens` still fail at once"; the probe is
   removed, kept at `a19c30281`.
 
 ## Not checked
