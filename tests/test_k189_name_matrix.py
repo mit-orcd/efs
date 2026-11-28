@@ -406,7 +406,7 @@ def table(rows):
 
 def known_open(shape, first, kind, second):
     """the family of a cell that fails today, None for a cell that must pass
-    (docs/status/2026-11/k189-name-matrix-20261127.md). D: rename(file, name) while the name becomes a directory
+    (docs/status/2026-11/k189-name-matrix-20261127.md). D (K193): rename(file, name) while the name becomes a directory
     answers EINVAL, not EISDIR; nothing else may be wrong."""
     cell = (first, kind, second)
     return 'D' if cell in (('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
