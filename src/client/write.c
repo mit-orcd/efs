@@ -1079,6 +1079,20 @@ static int pub_wanted(int slot)
     return wanted;
 }
 
+/* A background pass whose send got no answer leaves when a caller waits for the
+ * file: its writers, fsync and close wait for this slot. Its records stay
+ * marked. A sync REPORT never leaves for a waiter. */
+static int report_yields(int sync, int pub, efs_ino_t ino, int rounds,
+                         uint32_t recs, int rc)
+{
+    if (sync || !pub_wanted(pub))
+        return 0;
+    fprintf(stderr, "report-yield ino=%llu rounds=%d recs=%u rc=%d: no "
+            "answer, and a caller waited for the file\n",
+            (unsigned long long)ino, rounds, recs, rc);
+    return 1;
+}
+
 #define PUB_HELD (-1) /* wait for the inode */
 #define PUB_FULL (-2) /* wait for a free slot */
 /* The slot taken, or for a writer joined; ino 0 is a whole-set REPORT. turn:
@@ -3132,15 +3146,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             rc != EFS_ERR_NOT_PRIMARY && rc != EFS_ERR_BUSY &&
             rc != EFS_ERR_NOT_FOUND)
             break;
-        /* A leader that accepts and never answers must not keep the file from
-         * its writers, fsync and close: they wait for this slot. The records
-         * stay marked. */
-        if (!sync && pub_wanted(pub)) {
-            fprintf(stderr, "report-yield ino=%llu rounds=%d recs=%u rc=%d: no "
-                    "answer, and a caller waited for the file\n",
-                    (unsigned long long)only_ino, rounds, cn, rc);
+        if (report_yields(sync, pub, only_ino, rounds, cn, rc))
             break;
-        }
         if (attempt >= 7)
             break;
         prev_sig = 0; /* a resend after BUSY/NET is not two STALE rounds in a row */
@@ -3152,6 +3159,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             hit_budget = 1;
             break;
         }
+        /* Marked during the pause: leave before the next send, not after it. */
+        if (report_yields(sync, pub, only_ino, rounds, cn, rc))
+            break;
     }
     efs_client_rpc_set_deadline_ms(outer);
     if (hit_budget) {

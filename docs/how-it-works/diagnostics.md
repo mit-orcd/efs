@@ -334,7 +334,7 @@ Found: 129 diagnostic keys in 316 (key, function) rows, 32 error codes; 408 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
-| `report-yield` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
+| `report-yield` | `src/client/write.c` | `report_yields` | `client/write` |
 | `rpc-create` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_audit_node` | `server/segment_rebuild` |

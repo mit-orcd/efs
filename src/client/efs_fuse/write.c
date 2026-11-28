@@ -236,8 +236,8 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
 
 /* W77: one FUSE write request is one atomic publication unit. When joining
  * the units it overlaps would exceed EFS_PUB_UNIT_MAX chunks, publish this
- * file's pending units first (an O_APPEND caller already holds append_mu). */
-static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size, int append_held,
+ * file's pending units first. O_APPEND does not come here. */
+static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size,
                            struct efs_unit_writer *writer)
 {
     for (unsigned round = 0; ; round++) {
@@ -248,15 +248,7 @@ static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size, int appe
             return rc == EFS_OK ? 0 : fuse_stat_errno(rc);
         if (round == 8)
             return -EBUSY;
-        if (append_held) {
-            rc = efs_wb_sync_ino(ino);
-            if (rc == EFS_OK)
-                rc = efs_dcache_flush_ino(ino);
-            if (rc == EFS_OK)
-                rc = efs_client_report_dirty_ino(ino, 1);
-        } else {
-            rc = efs_append_flush_report(NULL, ino);
-        }
+        rc = efs_append_flush_report(NULL, ino);
         if (rc != EFS_OK)
             return fuse_stat_errno(rc);
     }
@@ -327,14 +319,9 @@ static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, 
     int append = fi && (fi->flags & O_APPEND);
     if (append) return fuse_append_prepared(ino, buf, size);
     struct efs_unit_writer writer = {0};
-    rc = fuse_unit_begin(ino, (uint64_t)offset, size, append, &writer);
-    if (rc != 0) {
-        if (append) {
-            efs_client_stage_unpin(ino);
-            efs_buf_pressure_unlock(append_mu(ino));
-        }
+    rc = fuse_unit_begin(ino, (uint64_t)offset, size, &writer);
+    if (rc != 0)
         return rc;
-    }
     rc = efs_fuse_write_store(path, buf, size, offset, ino, append);
     efs_client_unit_end(ino, (uint64_t)offset, size, &writer);
     return rc;
@@ -546,14 +533,9 @@ static int efs_fuse_write_buf_admitted_run_inner(const char *path, struct fuse_b
         return rc;
     }
     struct efs_unit_writer writer = {0};
-    rc = fuse_unit_begin(ino, (uint64_t)offset, size, append, &writer);
-    if (rc != 0) {
-        if (append) {
-            efs_client_stage_unpin(ino);
-            efs_buf_pressure_unlock(append_mu(ino));
-        }
+    rc = fuse_unit_begin(ino, (uint64_t)offset, size, &writer);
+    if (rc != 0)
         return rc;
-    }
     rc = efs_fuse_write_buf_store(buf, size, offset, ino, append);
     efs_client_unit_end(ino, (uint64_t)offset, size, &writer);
     return rc;
