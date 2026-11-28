@@ -393,6 +393,7 @@ python3 tests/test_qualify_standalone.py	30	1	fast suite, 30 s ceiling	test	harn
 python3 tests/test_qualify_rdma_live.py	30	1	fast suite, 30 s ceiling	test	harness	Live qualification gates select RDMA from the cluster description (Task BS)
 python3 tests/test_refit_test_budgets.py	30	1	fast suite, 30 s ceiling	test	harness	Calibration uses the maximum host median, preserves scope and rejects bad data
 python3 tests/test_soak_driver.py	30	1	fast suite, 30 s ceiling	test	harness	Task D pure scheduling/health and exact acknowledgement regressions
+python3 tests/test_memory_rule.py	5	1	fast suite, 5 s ceiling	test	harness	The soak's memory rule on synthetic series: 1 MiB/h leaks of a member and a mount failed, the client cap, short runs NOTRUN
 python3 tests/test_fence_read.py	30	1	fast suite, 30 s ceiling	test	client/read,common/common	Exercise production captured-view reads with deterministic object/GC stubs
 python3 tests/test_read_cache_reuse.py	30	1	fast suite, 30 s ceiling	test	client/ops	Production mapping equality: unchanged views reuse, every byte identity change evicts
 ./tests/test_fence_view	30	1	fast suite, 30 s ceiling	test	harness	Fence view capture and comparison

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Task D pure scheduling/health and exact acknowledgement regressions; no cluster."""
+import contextlib
 import importlib.util
+import io
 import json
+import threading
 from pathlib import Path
 import tempfile
 import sys
@@ -184,36 +187,47 @@ with tempfile.TemporaryDirectory() as d:
  assert not (Path(d)/'must-not-exist').exists()
 print('failed client transition: stop before unlock and unmounted IO refusal PASS')
 
-# Compressed churn/readback is not a steady-load memory plateau. Keep the 5%
-# rule, reject bad samples and preserve real late growth in a long enough run.
+# rss_plateau stays for its other callers (D4): reject bad samples and preserve
+# real late growth in a long enough window.
+sys.path.insert(0,str(ROOT/'scripts'))
+import rss_plateau
 flat=[(t,1000) for t in range(0,601,10)]
-assert s.RSS.assess_points(flat)['verdict']=='PASS'
-assert s.RSS.assess_points([(t,1000+t*10) for t in range(0,601,10)])['verdict']=='FAIL'
-assert s.RSS.assess_points(flat[:17])['verdict']=='NOTRUN'
-assert s.RSS.assess_points([(0,1),(0,2)])['verdict']=='FAIL'
-assert s.RSS.assess_points([(0,-1)])['verdict']=='FAIL'
+assert rss_plateau.assess_points(flat)['verdict']=='PASS'
+assert rss_plateau.assess_points([(t,1000+t*10) for t in range(0,601,10)])['verdict']=='FAIL'
+assert rss_plateau.assess_points(flat[:17])['verdict']=='NOTRUN'
+assert rss_plateau.assess_points([(0,1),(0,2)])['verdict']=='FAIL'
+assert rss_plateau.assess_points([(0,-1)])['verdict']=='FAIL'
 # Allocation before the fixed warmup is excluded; a late cache/growth jump
 # during genuine write load is NOT silently excluded.
 warm=[(t,100 if t<120 else 1000) for t in range(0,601,10)]
-assert s.RSS.assess_points(warm)['verdict']=='PASS'
+assert rss_plateau.assess_points(warm)['verdict']=='PASS'
 jump=[(t,1000 if t<550 else 2000) for t in range(0,601,10)]
-assert s.RSS.assess_points(jump)['verdict']=='FAIL'
+assert rss_plateau.assess_points(jump)['verdict']=='FAIL'
+# The soak's own verdict is scripts/soak/memory_rule.py (its power: test_memory_rule.py).
+# A FAIL stops the soak; a run too short to judge reports NOTRUN and goes on.
 with tempfile.TemporaryDirectory() as d:
- h=s.Soak.__new__(s.Soak);h.out=Path(d);h.quiet=lambda begin:None
- h.c=types.SimpleNamespace(procs={1:None});h.rss_roles={'1':'node-1','2':'client-0','3':'client-1'}
- h.a=types.SimpleNamespace(profile='endurance');p=h.out/'rss-quiet-000.txt';h.quiet_files=[p]
- p.write_text('\n'.join(f'{t} 1:1000 2:1000 3:1000' for t in range(0,601,10)))
- assert h.plateau()['verdict']=='PASS'
- h.c.procs[2]=None
- try:h.plateau()
- except AssertionError:pass
- else:raise AssertionError('unmeasured joined node accepted')
- h.a.profile='rehearsal'
- assert h.plateau()['verdict']=='NOTRUN'
- p.write_text('\n'.join(f'{t} 1:{1000+t*10} 2:1000 3:1000' for t in range(0,601,10)))
- try:h.plateau()
- except AssertionError:pass
- else:raise AssertionError('genuine RSS growth hidden in rehearsal')
+ h=s.Soak.__new__(s.Soak);h.out=Path(d);h.quiet=lambda begin:None;h.mu=threading.RLock()
+ h.rss_roles={'1':'node-1','2':'client-0'};h.caps={2:800.0};h.load_epoch,h.load_end=0,900
+ h.mem={pid:dict(role=role,rss=[(t,100) for t in range(0,900,10)],regions=[(t,20,60) for t in range(0,900,60)])
+        for pid,role in ((1,'node-1'),(2,'client-0'))}
+ printed=io.StringIO()
+ with contextlib.redirect_stdout(printed):got=h.plateau()
+ assert got['verdict']=='NOTRUN' and got==json.loads((h.out/'plateau.json').read_text()),got
+ assert got['processes']==h.rss_roles and len(printed.getvalue().splitlines())==2,printed.getvalue()
+ h.caps={2:99.0}
+ with contextlib.redirect_stdout(io.StringIO()):
+  try:h.plateau()
+  except AssertionError:pass
+  else:raise AssertionError('client over its cap accepted')
+ assert json.loads((h.out/'plateau.json').read_text())['verdict']=='FAIL'
+# The cap comes from the settings the mount runs with; a refused or partial answer stops the soak.
+with tempfile.TemporaryDirectory() as d:
+ h=s.Soak.__new__(s.Soak);h.mu=threading.RLock();h.caps={};h.note=lambda *a,**kw:None
+ h.command=lambda *a,**kw:(1,'refused')
+ try:h.client_cap(types.SimpleNamespace(path=Path(d),p=types.SimpleNamespace(pid=1)))
+ except AssertionError as e:assert 'refused' in str(e)
+ else:raise AssertionError('unread settings accepted')
+ assert not h.caps
 # Read verification closes the writer window before touching any mount.
 h=s.Soak.__new__(s.Soak);h.rss_fp=object();steps=[];h.quiet=lambda begin:steps.append(begin)
 h.note=lambda *args,**kwargs:None
@@ -226,7 +240,7 @@ h.mount_mu=[RefuseLock(),RefuseLock()]
 try:h.verify()
 except RuntimeError:pass
 else:raise AssertionError('fixture did not abort')
-print('RSS: long-window growth negative controls, per-role coverage, rehearsal RSS left unqualified, verification isolation PASS')
+print('RSS: window rule negative controls, soak memory verdict and cap, verification isolation PASS')
 
 
 # STALE is a definite refusal, never BUSY permission. Capture exact product

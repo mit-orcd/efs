@@ -1316,6 +1316,9 @@ python3 scripts/evidence/k183/events.py /Users/mike/efs-artifacts/k183-stop-2026
 
 ## Replacing the soak's memory rule (note for the soak's owner)
 
+Done on Nov 28, with differences from this note:
+[the rule as built](soak-memory-rule-20261128.md).
+
 Coordinator's decision (Nov 28): the two-sample rule gives way to the judge's
 rule inside the soak. No soak file was edited. This supersedes the earlier
 [proposed criterion](#proposed-criterion-for-the-soaks-owner-no-soak-file-was-edited).
