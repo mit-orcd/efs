@@ -18,7 +18,8 @@ With --expiry-create, the cluster expiry policy is switched on and the first dir
 policy; the call under test is then mknod of a file in the deepest directory (an expiry birth reads all DEPTH
 directories), not a rename; K199_CALL=symlink makes it a symlink. K199_REPEAT=N repeats the call up to N times
 (stopping at EBUSY or no answer) and then makes two files at the mount root. K199_SPREAD=1 names the chain plainly,
-so its directories fall on many shards (the 144-ancestor limit rather than the per-shard one).
+so its directories fall on many shards. K199_TIMES=1 (with the servers built from a tree that apply_time.py patched)
+prints how long each member took to apply each RESOLVE entry that the call under test committed.
 
 usage: deep_rename.py DEPTH [--restart-with TREE | --recover-with TREE | --expiry-create]
 Needs Linux, FUSE, tests/faults/efsd (no fault armed) and efs-fuse in the tree the script lies in. Starts three
@@ -144,6 +145,10 @@ def restarted(cl, tree, tag, left):
             cl.c.stop(i)
 
 
+def apply_times(cl, i):
+    return [f'{a}:{b}' for a, b in re.findall(r'k199-apply len=(\d+) us=(\d+)', cl.c.log(i))]
+
+
 def replayed(cl, tree, made, tag):
     """the same stores under TREE's server: it applies what is committed, the made entry is there, replicas agree"""
     for mount in list(cl.mounts):
@@ -196,11 +201,18 @@ def main():
             call = ('symlink', 'target', deepest / 'born')
         else:
             call = ('mknod', deepest / 'born')
+        seen = {i: len(apply_times(cl, i)) for i in (1, 2, 3)}
         answer, p = timed(40, *call)
         left.append(p)
         print(f'K199 depth={depth}: {call[0]} -> {answer}', flush=True)
+        if os.environ.get('K199_TIMES'):
+            os.mkdir(cl.a.path / 'settled')  # a later entry of the group: the call's RESOLVE is applied before it
+            for i in (1, 2, 3):
+                new = apply_times(cl, i)[seen[i]:]
+                print(f'K199 depth={depth}: member {i}: RESOLVE entries of the call, bytes:us = '
+                      f'{" ".join(new)}', flush=True)
         if os.environ.get('K199_REPEAT'):
-            # the same refused call again and again on one mount, then calls that nothing refuses
+            # the same call again and again on one mount, then calls that nothing refuses
             answers = {}
             for i in range(int(os.environ['K199_REPEAT'])):
                 a, p = timed(40, *call[:-1], deepest / f'again-{i}')
@@ -214,12 +226,10 @@ def main():
                 a, p = timed(45, 'mknod', cl.a.path / f'plain-{i}')
                 left.append(p)
                 print(f'K199 depth={depth}: mknod at the root -> {a} in {time.monotonic() - t0:.0f} s', flush=True)
-            print(f'K199 depth={depth}: server "ancestry-shard" lines now: {cl.count("ancestry-shard")}', flush=True)
         probe, p = timed(20, 'mkdir', cl.a.path / 'after')
         left.append(p)
         print(f'K199 depth={depth}: mkdir at the root afterwards -> {probe}', flush=True)
-        for text in ('ancestry-shard', 'INCOMPATIBLE'):
-            print(f'K199 depth={depth}: server log lines with "{text}": {cl.count(text)}')
+        print(f'K199 depth={depth}: server log lines with "INCOMPATIBLE": {cl.count("INCOMPATIBLE")}')
         for i in (1, 2, 3):
             for line in k.mgmt(cl.c.env, 'raft-status', cl.c.ep(i))[1].splitlines():
                 if re.search(r'\bgroup[= ]0\b', line):
