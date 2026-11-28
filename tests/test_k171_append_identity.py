@@ -51,7 +51,7 @@ admission = (fn(rpc, 'opid_take_locked') + fn(rpc, 'opid_begin') + fn(rpc, 'opid
              fn(rpc, 'efs_client_opid_wait', True) + fn(rpc, 'efs_client_opid_wait_changed', True) +
              fn(rpc, 'opid_room_locked') + fn(rpc, 'efs_client_append_turn_wait').replace(
                  'int efs_client_append_turn_wait(', 'static int real_turn_wait(') +
-             fn(rpc, 'efs_client_append_begin') + fn(rpc, 'efs_client_append_end') +
+             fn(rpc, 'efs_client_append_end') +
              fn(rpc, 'opid_try_begin') + fn(rpc, 'efs_client_append_try_begin', True))
 def line(pattern):
     return ''.join(m + '\n' for m in re.findall(pattern, fuse, re.M))

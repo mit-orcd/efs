@@ -649,26 +649,6 @@ void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms)
     pthread_mutex_unlock(&opid_mu);
 }
 
-/* A reservation identity lives across the entire FUSE BUSY retry loop,
- * not just one transport attempt. Share namespace's contiguous-ACK tracker;
- * append's distinct KV kind keeps its result namespace separate. The full
- * mount UUID is shared with lease and lock ownership. */
-int efs_client_append_begin(struct efs_opid_req *q)
-{
-    /* W143: read once, per-op path. Any thread may be first: the static is
-     * read and set atomically and the function uses its local copy (TSan). */
-    static int env_opid_verbose_s = -1;
-    int env_opid_verbose = __atomic_load_n(&env_opid_verbose_s, __ATOMIC_ACQUIRE);
-    if (env_opid_verbose < 0) {
-        env_opid_verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
-        __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
-    }
-    int slot = opid_begin(q);
-    if (slot >= 0 && env_opid_verbose)
-        fprintf(stderr,"opid-owner: seq=%llu kind=APPEND\n",(unsigned long long)q->id.seq);
-    return slot;
-}
-
 void efs_client_append_end(int slot)
 {
     opid_end(slot);
@@ -2694,7 +2674,10 @@ static int opid_try_begin(struct efs_opid_req *q)
 }
 
 /* The append take, made under the append stripe just before the send: it does
- * not wait (K171). */
+ * not wait (K171). The identity then lives across the whole FUSE BUSY retry
+ * loop, not one transport attempt. It shares namespace's contiguous-ACK
+ * tracker (append's distinct KV kind keeps the result namespace separate) and
+ * the full mount UUID with lease and lock ownership. */
 int efs_client_append_try_begin(struct efs_opid_req *q)
 {
     /* W143: read once, per-op path. Any thread may be first: the static is
