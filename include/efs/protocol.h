@@ -464,8 +464,10 @@ struct efs_msg_pack_compact_reply {
  * authentication.
  * Version history: 2 = packed references in GETCHUNKS (W125);
  * 3 = every request gated, exact version match (W133);
- * 4 = every metadata mutation carries a registered session (K5/W134). */
-#define EFS_PROTOCOL_VERSION 6u /* bounded atomic symlink CREATE payload */
+ * 4 = every metadata mutation carries a registered session (K5/W134);
+ * 5 = every data PUT names a ticket (K13); 6 = bounded atomic symlink CREATE;
+ * 7 = the REPORT size record carries the owed append end and its epoch (K194). */
+#define EFS_PROTOCOL_VERSION 7u /* REPORT owed append end with its content epoch */
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
 struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
 /* Send the declaration and check the reply; 0 when accepted. */
@@ -1880,9 +1882,11 @@ struct efs_ino_size_rec {
      * size despite an older mtime. ecopy futimens pins times locally and
      * piggybacks them on the close REPORT instead of a SETATTR RPC. */
     uint32_t flags;
-    efs_ino_t reserved_ino;
-    uint32_t reserved_off;
-    uint32_t reserved_len;
+    /* K194: an end of an O_APPEND this client was granted that it still asks to have counted, and the content epoch of
+     * the grant. The host takes it only for a file at that epoch: a cut since moves the epoch. owed_end 0: none, and
+     * owed_epoch is then 0. */
+    uint64_t owed_end;
+    uint64_t owed_epoch;
     uint64_t atime;
 };
 

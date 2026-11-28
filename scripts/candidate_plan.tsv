@@ -153,3 +153,4 @@ K189	b	G	test_k189_mkdir_exclusive,test_k189_name_matrix,test_k189_still_local,t
 K196	b	G	test_k196_txid_unique	-	-	tcp	3	30
 K183	a	SK	-	SK=memory	-	tcp	7	270
 K198	a	SK	-	SK=memory	-	tcp	7	270
+K194	b	G	test_k194_report_resolve,test_k188_held_append,test_append_catchup_host	-	-	tcp	3	30
