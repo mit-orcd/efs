@@ -265,6 +265,8 @@ class Cluster:
         raise AssertionError(out)
 
     def wait_voters(self, ids, want, timeout=60):
+        for i in ids:   # its own readiness line: asked before that, a member can refuse the connection
+            self.wait_log(i, r'node \d+ listening on ', timeout)
         end, got = time.time() + timeout * SLOW, {}
         while time.time() < end:
             got = {i: self.status(i) for i in ids}
