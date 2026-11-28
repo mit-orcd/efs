@@ -28,14 +28,15 @@ run shows deadline behaviour instead. --no-kick leaves that write out, to get th
 purpose. fsync and close run only after the last pulse. Keep --per-shape at 4 with --pulse: the client has 32
 FUSE workers and some must stay free.
 
---readback asks what a failed O_APPEND write() left in the file. The append writers' bytes are then never
-zero and name their writer, call and position; a writer whose call fails does one more 4 KiB append after the
-last pulse and closes. After all writers the client is unmounted and mounted again, and result.json lists, per
-append file, its size, the bytes write() accepted, every run of zero bytes, and the first byte differing from
-what was accepted. The client's append-abandon lines are listed beside them.
+--readback asks what a failed O_APPEND write() left in the file. The bytes of the append and mixed writers
+(the shapes with an O_APPEND descriptor) are then never zero and name their writer, call and position; such a
+writer whose call fails does one more 4 KiB append after the last pulse and closes. After all writers the
+client is unmounted and mounted again, and result.json lists, per such file, its size, the bytes write()
+accepted, whether the content is exactly those, and every run of zero bytes. The client's append-abandon
+lines are listed beside them.
 Bound the whole attempt from outside: timeout -k 15 600 python3 open_flush_mounted.py run ...
 """
-import argparse, collections, errno, json, multiprocessing, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import argparse, collections, errno, hashlib, json, multiprocessing, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 MIB = 1 << 20
@@ -66,11 +67,14 @@ def zero_runs(data):
 
 def writer(shape, rank, path, gates, out, writes, readback=False):
     ready, go, written, quiet = gates
-    readback = readback and shape == 'append'
+    readback = readback and shape in ('append', 'mixed')
     r = {'shape': shape, 'rank': rank, 'ino': None, 'calls': 0, 'error': None, 'short_writes': 0, 'max_call_s': 0,
          'mismatch_at': None, 'verified_bytes': None}
     model, fds, call = bytearray(), [], 'open'
     t0 = time.monotonic()
+
+    def body(number, size=CALL):
+        return stamp(rank, number, size) if readback else os.urandom(size)
 
     def write(fd, off, data):
         """One write of all of data; off None is an O_APPEND descriptor. The model holds what was accepted."""
@@ -101,20 +105,18 @@ def writer(shape, rank, path, gates, out, writes, readback=False):
             fds.append(os.open(path, os.O_WRONLY | os.O_APPEND))
         if shape == 'mixed':  # the head is set up before any pulse
             call = 'setup'
-            write(fds[0], 0, os.urandom(HEAD))
+            write(fds[0], 0, body(90000, HEAD))
             os.fsync(fds[0])
         ready.set()
         go.wait()
         t0 = time.monotonic()
         call = 'write'
         for i in range(writes):
-            if readback:
-                write(fds[0], None, stamp(rank, i))
-            elif shape == 'append':
-                write(fds[0], None, os.urandom(CALL))
+            if shape == 'append':
+                write(fds[0], None, body(i))
             elif shape == 'mixed':
-                write(fds[0], SKEW + i % (HEAD // CALL - 1) * CALL, os.urandom(CALL))
-                write(fds[1], None, os.urandom(CALL))
+                write(fds[0], SKEW + i % (HEAD // CALL - 1) * CALL, body(10000 + i))
+                write(fds[1], None, body(i))
             else:
                 write(fds[0], SKEW + i * CALL, os.urandom(CALL))
         written.set()
@@ -139,10 +141,11 @@ def writer(shape, rank, path, gates, out, writes, readback=False):
             written.set()
             quiet.wait()
             try:  # one more append, so a hole left by the failed call shows inside the file
-                write(fds[0], None, stamp(rank, 99999, 4096))
+                write(fds[-1], None, body(99999, 4096))
                 r['after_error'] = 'appended'
                 call = 'close'
-                os.close(fds.pop())
+                while fds:
+                    os.close(fds.pop())
             except OSError as again:
                 r['after_error'] = call + ' ' + errno.errorcode.get(again.errno, str(again.errno))
     finally:
@@ -155,28 +158,21 @@ def writer(shape, rank, path, gates, out, writes, readback=False):
                 pass
         r['elapsed_s'] = round(time.monotonic() - t0, 3)
         r['accepted'] = len(model)
+        if readback:
+            r['sha256'] = hashlib.sha256(model).hexdigest()
         Path(out).write_text(json.dumps(r))
 
 
-def expected(r):
-    """The file a --readback append writer's accepted write() calls describe."""
-    tail = stamp(r['rank'], 99999, 4096) if r.get('after_error') == 'appended' else b''
-    n = r['error']['accepted_end'] if r['error'] else r['accepted']
-    return b''.join(stamp(r['rank'], i, min(CALL, n - i * CALL)) for i in range((n + CALL - 1) // CALL)) + tail
-
-
 def read_back(d, ranks):
+    """Per file of a --readback writer: what a fresh read finds against what its write() calls were told."""
     out = []
     for r in ranks:
-        if r['shape'] != 'append':
+        if 'sha256' not in r:
             continue
-        data, want = (d / f"append.{r['rank']}").read_bytes(), expected(r)
-        differs = next((o + next(i for i, (a, b) in enumerate(zip(data[o:o + MIB], want[o:o + MIB])) if a != b)
-                        for o in range(0, min(len(data), len(want)), MIB)
-                        if any(a != b for a, b in zip(data[o:o + MIB], want[o:o + MIB]))), None)
-        out.append({k: r.get(k) for k in ('rank', 'ino', 'error', 'failed_call', 'after_error')} |
-                   {'st_size': len(data), 'accepted': len(want), 'zero_runs': zero_runs(data),
-                    'first_difference': differs})
+        data = (d / f"{r['shape']}.{r['rank']}").read_bytes()
+        out.append({k: r.get(k) for k in ('shape', 'rank', 'ino', 'error', 'failed_call', 'after_error', 'accepted')} |
+                   {'st_size': len(data), 'same_as_accepted': hashlib.sha256(data).hexdigest() == r['sha256'],
+                    'zero_runs': zero_runs(data)})
     return out
 
 
@@ -410,15 +406,15 @@ def selftest():
         d = Path(d)
         (d / 'out').mkdir()
         w = run_writers(d, d / 'out', 1, writes=2, sync_writes=1, limit=60, readback=True)
-        back = read_back(d, w['ranks'])
-        assert len(back) == 1 and back[0]['st_size'] == back[0]['accepted'] == 2 * CALL, back
-        assert back[0]['first_difference'] is None and not back[0]['zero_runs'], back
-        failed = {'rank': 0, 'shape': 'append', 'error': {'accepted_end': CALL + 100}, 'after_error': 'appended'}
-        want = expected(failed)
-        assert len(want) == CALL + 100 + 4096 and want[CALL:CALL + 100] == stamp(0, 1, 100) and 0 not in want
-        (d / 'append.0').write_bytes(want[:CALL + 100] + bytes(5000) + want[CALL + 100:])
-        got = read_back(d, [failed])[0]
-        assert got['zero_runs'] == [(CALL + 100, 5000)] and got['first_difference'] == CALL + 100, got
+        back = {f['shape']: f for f in read_back(d, w['ranks'])}
+        assert set(back) == {'append', 'mixed'}, back
+        assert back['append']['st_size'] == back['append']['accepted'] == 2 * CALL, back
+        assert back['mixed']['st_size'] == back['mixed']['accepted'] == HEAD + 2 * CALL, back
+        assert all(f['same_as_accepted'] and not f['zero_runs'] for f in back.values()), back
+        whole = (d / 'append.0').read_bytes()
+        (d / 'append.0').write_bytes(whole[:CALL] + bytes(5000) + whole[CALL:])
+        got = {f['shape']: f for f in read_back(d, w['ranks'])}['append']
+        assert got['zero_runs'] == [(CALL, 5000)] and not got['same_as_accepted'] and got['st_size'] == 2 * CALL + 5000, got
     log = client_log('flush-room-wait caller=unit ino=7 passes=3 waited_ms=12 rc=0\n'
                      'flush-room-wait caller=unit ino=7 passes=2 waited_ms=40 rc=0\n'
                      'append-reserve ino=7 seq=1 start=0 end=8 len=8\nappend-abandon ino=7 seq=2 len=8 rc=0 retired=1\n'
