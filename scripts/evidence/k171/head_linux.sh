@@ -30,9 +30,11 @@ unit)
         lease_request metadata_retry_budget opid_admission publication_session_rpc put_ticket_rpc \
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
         u4_wait_owner k122_report_loop k171_progress k191_owed_abandon fuse_lease_retention open_lease \
-        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity; do
+        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity k170_open_flush; do
         step edited-$t python3 tests/test_$t.py
     done
+    # K170 (wave 152) sits on the reserve loop and the unit gate: its two sets the rows part does not run
+    for m in open_flush replay_delta; do step k170_${m}_mutants python3 scripts/evidence/k170/${m}_mutants.py; done
     step append bash $K/append_linux.sh "$L/append"
     for t in append_prepared meta_flush_batch put_drain report_pressure report_stepdown w155_report_resolve \
         w166_authority write_acceptance_gate write_gate_refusal k33_payload; do
@@ -40,7 +42,7 @@ unit)
     done
     common="wb_interface open_interface put_window_interface u1_owned_write k170_drain_scratch write_gate_refusal \
 k171_progress k171_ticket_wait k171_report_wait k171_unit_gate k171_append_handoff k171_append_identity k191_owed_abandon \
-k171_commit_wait k171_buffer_admission u1_refusal_error put_window_callers_ok put_window_callers_fail \
+k171_commit_wait k171_buffer_admission k170_open_flush k170_replay_refusal u1_refusal_error put_window_callers_ok put_window_callers_fail \
 put_window_callers_retired put_window_callers_drain put_window_callers_nomem put_window_callers_fetch \
 put_window_callers_fetch_retired data_commit put_ticket_batch read_sites_report k122_flush_direct k122_report_loop"
     step tsan env EFS_SAN_ONLY="$common waiter_cut_gating waiter_cut_ticket_src" EFS_SAN_LOGDIR="$L/san-tsan" bash tests/sanitizer_check.sh tsan
