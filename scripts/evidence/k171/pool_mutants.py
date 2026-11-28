@@ -209,7 +209,6 @@ MUTANTS = {
     'identity: an applied one is freed': (APPEND, 'id->q, 1) != 1)', 'id->q, 1) == 0)', IDENT),
     'identity: freed by the plain abandon': (APPEND, 'id->q, 1) != 1)', 'id->q, 0) != 1)', IDENT),
     'identity: a freed one still counts as sent': (APPEND, '    *id->sent = 0;\n', '', STAGE),
-    'identity: held through the holder query': (APPEND, 'if (slot >= 0) { efs_client_append_end(slot);', 'if (slot >= 0 && !foreign) { efs_client_append_end(slot);', IDENT),
     'append: a late end forgets the foreign refusal': (
         APPEND, 'rc=append_publication_wait(ino,&held,&id);', 'foreign = 0;\n            rc=append_publication_wait(ino,&held,&id);', IDENT),
     'append: a foreign refusal outlives a later answer': (

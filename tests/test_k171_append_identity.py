@@ -9,8 +9,8 @@ append whose reservation answered BUSY: before the wait for the file's writers
 and for a running publication it fences its identity, frees it and sends under a
 new one (sent-writers, sent-publication); it keeps it when a copy had applied
 (applied-*), when the fence was not delivered (lost-*), and in the stripe retake
-and the queue for the publication slot (sent-stripe, sent-slot). The holder query of a foreign refusal runs with no identity held
-(foreign-end). The identity sleeps run on the monotonic clock (clocks).
+and the queue for the publication slot (sent-stripe, sent-slot). The holder query of a foreign refusal, after an answered abandon,
+runs with no identity held (foreign-end). The identity sleeps run on the monotonic clock (clocks).
 With no identity free at the take, the append sleeps for one holding neither its
 stripe nor its stage, and starts its round again. Those asleep take freed
 identities in the order they first slept (order), one release wakes as many as
@@ -308,8 +308,9 @@ static void held_wait(unsigned n) {
  if(after_send)assert(fences==(!strcmp(waiting,"writers") || !strcmp(waiting,"publication")));
 }
 
-/* A foreign refusal whose fence is not delivered ends the write with the identity held up to its abandon: the
- * holder query that follows runs without it. */
+/* A foreign refusal whose fence is not delivered ends the write with the identity held up to its abandon. Answered
+ * (as scripted here) it ends there, so the holder query that follows runs without it; unanswered it stays owed
+ * through the query (K191). */
 static void foreign_held(void) {
  static struct appender a={.ino=1};
  foreign_end=1;fence_says=0;a.deadline=stats_now_ms()+EFS_RPC_ANSWER_MS+200;

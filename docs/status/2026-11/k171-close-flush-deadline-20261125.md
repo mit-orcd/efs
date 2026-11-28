@@ -2134,7 +2134,7 @@ A caller that started to wait during a background REPORT's retry pause waited fo
 ### A sent append identity and the two long waits (`b46d9deff`)
 
 - **What an application saw** (by reading, not reproduced): a `write()` on an `O_APPEND` file whose reservation answered `BUSY` kept the request identity through the wait for a running publication, and through the wait for the file's other writers and the publication after it. Once 16 later identities were issued, every create, rename and other append of the mount stopped, for up to about 30 s.
-- **Change.** Before those two waits the identity is fenced (the K137 form) and freed when no copy had applied; an applied copy or an undelivered fence keeps it. It also ends before the 1 s holder query. Cost: one Raft entry per such wait.
+- **Change.** Before those two waits the identity is fenced (the K137 form) and freed when no copy had applied; an applied copy or an undelivered fence keeps it. It also ends before the 1 s holder query (since [section 28](#28-k191-the-client-half-of-the-release-nov-28) only when its abandon was answered there; an unanswered one stays owed through the query). Cost: one Raft entry per such wait.
 - **Still held** (a `shortcut:` comment in `append.c`): across the retake of the append stripe, across the queue for the publication slot, and during the 10 s abandon of a failed write. A fence there would cost a Raft entry on every `BUSY` replay.
 - **Found in K191's change and fixed here:** a write that ended "no time left to send" after a foreign refusal whose fence was not delivered forgot the refusal (no `append-foreign-open` line).
 
