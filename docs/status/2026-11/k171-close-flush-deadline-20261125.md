@@ -1671,6 +1671,18 @@ python3 scripts/evidence/k171/txid_census.py <member>/mdraft/log/raft.log [--sho
 cc -std=gnu11 -Iinclude -Isrc -ffunction-sections scripts/evidence/k171/resolve_overflow.c src/meta/txn.c src/kv/kv_mem.c src/kv/kv_key.c -Wl,-undefined,dynamic_lookup -o /tmp/k171-resolve && /tmp/k171-resolve
 ```
 
+### The identity sleepers leave in arrival order
+
+On `55a6483a0` every identity that ended woke every sleeping append and each ran a round, so the one asleep longest could lose many times (above: up to 81 sleeps in one take). As built (`6c8d2bce6`, `48750c78a`; the coordinator allowed an ordering, not an admission change):
+
+- A sleeper's place is set by its first sleep. After a change (an identity ended, or one that left said so), at most one sleeper leaves: the first in order, when `opid_take_locked`'s two conditions would admit it. One that leaves notifies once it has taken or given up.
+- The sleep is on `CLOCK_MONOTONIC` (`pthread_cond_clockwait`). `opid_begin`'s slice, `efs_client_opid_wait` and the K21 wait, all older than this branch, still sleep on the wall clock.
+- Not changed: `opid_take_locked`, the slot count, `EFS_OPID_REPLY_CACHE`. This is not a queue in front of the take: an append that is not asleep may take first, and one that has left and then waits for its stripe or a publication holds nobody back (the next change lets the next go).
+
+Unit: `test_k171_append_identity.py` `order`, `room`, `parked` (17 cases, macOS); each of six source mutants fails one of them (any sleeper leaves; no notify after a take; newest first; several per change; no room test; the window ignored). Linux build, sanitizers and the mounted measurement: below.
+
+**Criterion for the measurement, stated before it ran.** `6c8d2bce6`..`48750c78a` (`line`) against `6edb2848d` (`prev`), the one-mount stress above, 30 runs each, alternated. Over each source's passing runs: median and maximum of the calls over 2 s per run, and median and maximum of the longest call. `line` is "not worse" if none of the four is above `prev`'s. Runs that fail are counted per source and left out of these four.
+
 ### What commits 4 and 5 still need
 
 By reading; no code for any of it. Items marked review come from the one static review of commit 3.
