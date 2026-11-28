@@ -838,13 +838,13 @@ Proposed here, not in the rulings: each becomes FIFO (the last two sit in commit
 
 Two defects are next to it: new writers can keep a held unit busy, and new writers can keep joining a slot a REPORT waits for. Only deadlines end both today. The tables close both sets.
 
-**As built (section 20): the closer keeps the lock; the paragraph below was not built.**
+**As built (section 20): the closer keeps the lock. The release described in the next paragraph, all of "Where the release happens" and the "Longest hold" below were not built; section 20 has the gate and the longest hold as built.**
 
 **Change.** The closer releases the lock while it waits for held units: each round is lock, flush, REPORT, unlock, wait for the **non-append** writers, lock. Each flush and its REPORT stay under one hold, which is what the concurrent-append defect needs (to be checked by that test). The gate stops new non-append writers of the held units and lifts when the next REPORT takes its snapshot. Append writers must not be gated: one holding the lock and waiting at the gate, with the closer waiting for the lock, would be a real cycle. They need no gate: a stream of them ends at the closer's place in the FIFO, each marks its unit only under the lock, so once the closer has the lock the units are idle, and its flush takes their bytes. A gated writer holds admission credits; the closer's flush uses drain headroom.
 
-**Where the release happens.** `unit_wait_idle` stays inside `report_dirty_ino_complete` (`write.c`), which gets a hook around it: release before, take the lock after, then flush. Only the closer passes the hook (`append.c:108`). The unit-cap publication of an append writer (`efs_fuse/write.c:240`) passes none; setattr and truncate (`ops.c:1560`, `:1686`) take no append lock and pass none. When the 16 rounds run out the closer returns what it returns today (the REPORT's `EAGAIN`, a failed `close`).
+**Where the release happens** (not built). `unit_wait_idle` stays inside `report_dirty_ino_complete` (`write.c`), which gets a hook around it: release before, take the lock after, then flush. Only the closer passes the hook (`append.c:108`). The unit-cap publication of an append writer (`efs_fuse/write.c:240`) passes none; setattr and truncate (`ops.c:1560`, `:1686`) take no append lock and pass none. When the 16 rounds run out the closer returns what it returns today (the REPORT's `EAGAIN`, a failed `close`).
 
-**Longest hold after the change:** one flush and one REPORT. No wall-clock total (D64): as long as they advance, then at most B plus the step in flight (PUT attempt 30 s; REPORT reply 30 s + 0.5 ms per record). Other inodes on the stripe wait on that holder's progress. One longer holder remains: an append writer at the unit cap publishes under its reservation (`efs_fuse/write.c:240`) and cannot release.
+**Longest hold after the change** (not built): one flush and one REPORT. No wall-clock total (D64): as long as they advance, then at most B plus the step in flight (PUT attempt 30 s; REPORT reply 30 s + 0.5 ms per record). Other inodes on the stripe wait on that holder's progress. One longer holder remains: an append writer at the unit cap publishes under its reservation (`efs_fuse/write.c:240`) and cannot release.
 
 **Log and order.** Every wait passing 1 s prints once, from one timed wake: `append-wait ino= waited_ms= holder_ino= holder_op= held_ms= progress_ms_ago= step_bound_ms=`, and giving up prints `append-wait-timeout` with the same fields. FIFO lock on a mutex and a condition variable (macOS has no `pthread_mutex_timedlock`). `efs_buf_pressure_unlock` and `_watch` take the new type; the pressure drain's try fails while the lock is held or queued.
 
@@ -1288,7 +1288,7 @@ No mounted entry produces such a thread: each sets a deadline.
 
 ### Owed to commit 3 (from the review; no code here)
 
-All of this list is answered in section 20.
+Section 20 answers F3 to F6, Q2, Q3 and M2's unit-row path, and says what a reading found for M1.
 
 - **F3** (`bufpool.c:91-104`, `:404`): queued admission followers are renewed only by a reservation ahead, never by the head's progress, so a follower gives up B after its own last move while the head is renewed. The entry's end fires first today. When the clip is lifted: stamp `moved_ms` on those behind the head in `pressure_head_near_locked` when it sets a new low.
 - **F4** (`put_ticket_owner.c:389`): a scoped follower behind an unscoped sender has no record to follow, and returns BUSY at B with its ticket unsent while the batch RPC still runs.
@@ -1370,7 +1370,7 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/ticket-stream/` (`SHA256S
 
 ## 20. Change 1, commit 3: the flush, append lock, unit and COMMIT waits (Nov 27)
 
-**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`.** K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
+**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`, and any mount in which a member is silent or restarted during the changed COMMIT wait (`test_k110_barrier_history.py`, which goes through `fsync`, was not run on this commit).** K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
 
 Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also merges devel `56c751ff9` (K189, no conflict).
 
@@ -1395,6 +1395,14 @@ Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also m
 - **A refused stage ends the write** (the slot wait already ran to its end). Section 19's M2 loop and its uncounted rounds are gone. Cached bytes or units in the way answer `AGAIN`: the loop waits for the writes in the file's units, publishes and enters again, each round counted in the 400.
 - **Still polled or counted:** the 100 ms handoff window after a publication is one exact sleep; the receipt window's 1 ms poll (`append_identity_begin`) is commit 4; the reserve's `BUSY`/`FOREIGN_OPEN` backoff and 400 attempts stay.
 - **Log lines:** `flush-prepare-fail stage=append-lock rc=` BUSY can now mean B without progress of the holder, not only the caller's end. `append-wait` and `append-wait-timeout` also come from the writeback inode lock.
+
+### The longest hold of the append lock
+
+By reading. One hold now covers the data flush, the REPORT and then up to 16 rounds of held-unit wait, held flush and REPORT, all of one closer (the queued writeback jobs are waited for before the lock). The wait and the REPORTs end on lack of progress and at the closer's own end, 30 s until commit 5; after commit 5 there is no wall-clock bound while the holder advances.
+
+Section 12's signature (`stage=append-lock` after 30,000 ms: other flushes waiting on a stripe held through the held-unit leg) **can still occur until commit 5**: a waiter's own end is 30 s after its entry and the holder may use all of its own. The queue gives the lock in order of arrival but does not shorten a hold. After commit 5 a waiter ends only B without the holder's progress. Not reproduced.
+
+**M1** (section 19, a pressure drain that stays `BUSY`): no code here. By reading, the typed-writer refusals have no source in a mount: nothing in `src/` calls `efs_dcache_bind_writer`, or `efs_client_publication_admit_write`, the one caller of `efs_dcache_admit_lane_write`. Other lasting causes were not walked to the end; not mounted.
 
 ### The COMMIT wait
 
@@ -1425,11 +1433,13 @@ The from-the-head case is back: `empty()` of `test_k171_ticket_wait.py` retires 
 | `O_APPEND` write | 10.9 M / 5.1 M | 91 / 2,821 | 176 (425) | 5.3 M, 969 (6,425) |
 | writeback job | 6.6 M / 2.1 M | 151 / 6,848 | 590 (4,325) | 1.86 M, 6,530 (20,100) |
 
-48 waiters watching 48 records that are stamped each millisecond: 932 wakes/s and 0.152 cores, against 0.140 with no waiter. **No code change:** `state_mu` does limit these loops, at rates far above what a mount reached in any run on this page; no mount profile was taken.
+48 waiters watching 48 records that are stamped each millisecond: 932 wakes/s and 0.152 cores, against 0.140 with no waiter. **No code change.** `state_mu` does limit these loops: at 16 threads with 2 µs of work between writes the job calls reach 1.86 M/s where the mutex reaches 7.7 M/s; with 20 µs they keep 774 k of 796 k/s. Leaving it is a judgement without a mount profile: the request rate of a mount was not measured.
 
 ### Tests
 
 New: `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_k171_commit_wait.py` (5 s row), all three in the sanitizer gate; cases added to the ticket, append, lock, writeback, REPORT, flush-kick and COMMIT tests; `linehooks.py` adds `slept_until`. [`pool_mutants.py`](../../../scripts/evidence/k171/pool_mutants.py): 183 mutants.
+
+**K170's callers.** The refused drain copy and its callers belong to K170's branch. This commit changes three of the four callers, in their waits only: `fuse_unit_begin` registers the unit writer and returns the gated result; `append_publish_burst` carries the publication's watch; `append_reserve_offset` takes the queued lock, waits on the running publication, ends on a refused stage and waits for the unit writers before its unit-row flush. The flush call that receives the refused copy and its errno mapping are unchanged; `efs_fuse_sync_write_result` is untouched. K170's branch changes the same functions, so the two need a merge.
 
 Edited outside this commit's own tests: `test_k170_drain_scratch.py`, the K170 probe `scripts/evidence/k170/open_flush_probe.py`, the K129 mutant script `scripts/evidence/task-gh/k129_mutants_r2.py`, and builds of old drivers that now link `progress.c` (`tests/measure/k55_qualify.py`, `scripts/evidence/an/an_qualify.py`, `scripts/evidence/p3d/run.py`, five files of `tests/review_graph_20261028/`). Already broken on devel and left so: `scripts/evidence/append-tail/repro.py`, `scripts/evidence/k170-append-tail-open.py`, `scripts/evidence/enomem-branches/run.py` (which now also has `efs_qlock` type errors), and the `index` case link of `tests/review_graph_20261028/run.py`.
 
