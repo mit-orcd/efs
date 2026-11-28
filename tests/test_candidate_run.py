@@ -137,7 +137,36 @@ def batch_labels(root, command):
     return [l.split('\t')[0] for f in files for l in f.read_text().splitlines() if l.strip() and not l.startswith('#')]
 
 
+def check_plan():
+    """Read-only docs gate; share the candidate test's validator without running workloads."""
+    errors = plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv',
+                         ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT))
+    for error in errors:
+        print('FAIL candidate plan: ' + error)
+    if not errors:
+        print('PASS candidate plan')
+    return bool(errors)
+
+
 class Plan(unittest.TestCase):
+    def test_docs_check_plan(self):
+        recipe = subprocess.run(['make', '-n', 'docs-check'], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(recipe.returncode, 0, recipe.stderr)
+        self.assertIn('python3 tests/test_candidate_run.py --check-plan', recipe.stdout.splitlines())
+        with tempfile.TemporaryDirectory(prefix='efs-docs-plan-') as d:
+            plan = Path(d) / 'scripts'
+            plan.mkdir()
+            lines = (ROOT / 'scripts/candidate_plan.tsv').read_text().splitlines(True)
+            for row in ('K088', 'K105'):  # FIXED and VERIFY must both be diagnosed.
+                (plan / 'candidate_plan.tsv').write_text(''.join(l for l in lines if not l.startswith(row + '\t')))
+                # Use the real tree for existence checks while replacing only the plan input.
+                real = plan_errors
+                with mock.patch.dict(check_plan.__globals__, {
+                        'plan_errors': lambda root, p, g, gates: real(root, plan / p.name, g, gates)}), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertTrue(check_plan())
+                self.assertIn(row + ': no plan line', out.getvalue())
+
     def test_tree(self):
         self.assertEqual(plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv', ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT)), [])
         unanswered = [(r['row'], g) for r in cr.table(ROOT / 'scripts/candidate_plan.tsv') for g in r['groups'].split(',')
@@ -1242,4 +1271,6 @@ class Driver(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--check-plan']:
+        raise SystemExit(check_plan())
     unittest.main()
