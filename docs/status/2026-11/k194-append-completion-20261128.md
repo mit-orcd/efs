@@ -107,28 +107,40 @@ python3 tests/test_k188_held_append.py
 
 By name only: `held-kept`, `lost-parked`, `lost-killed`, `entries` (arguments of the same script).
 
-**Final runs** (product sources of `0ba991d7e`):
+**Final runs** (tree `2dae8b6fa`, product sources of `0ba991d7e`):
 
 | Check | Result |
 |-------|--------|
 | eight cases | PASS; `held`: A's `fsync()` waited while the completion failed and returned 0 once it could succeed |
-| `lost` on devel `b3efcf2b8` | FAIL: size 135168 while A's append was unpublished |
-| `lost-parked`: the held flush is not released | A's `fsync()` `EIO` after 30.00 s, others saw size 0: no resend publishes behind the hold |
-| `lost-killed`, devel and fix | the table above |
 | `test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_txn`, `test_declaration_gate` | PASS (RDMA frame path NOTRUN) |
+| unit: `test_k188_written_end`, `test_k194_report_resolve`, `test_append_catchup_host` | PASS |
 | 197 fast Python tests that read `raft_host.c` or `append.c` | PASS |
-| live: K110, K129 idle and dead, K137 shared and hold, K142 | PASS, 6 of 6 commands |
+| live: the 14 commands below | PASS, 14 of 14 |
+| live: REPORT step-down, K122 late report (all five variants) | PASS |
 
-**Earlier runs**, before `0ba991d7e` (trees `d00d34541` and `7d5b30cc5`, the second with devel `e4553e67b`):
+```bash
+for t in k110_barrier_history k129_idle_appender k129_dead_appender k137_shared_append k137_foreign_hold k142_ordered_wait; do python3 tests/test_$t.py; done
+```
+
+```bash
+python3 tests/test_k114_false_cut.py append
+for t in k188_flush_after_truncate k42_reap_owed append_sequence; do python3 tests/test_$t.py; done
+for v in report reportrewrite; do K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py $v; done
+for t in k38_protection_now k38_shared_chunk_pressure report_stepdown; do python3 tests/test_$t.py; done
+for v in "" delta two-delta control two; do python3 tests/test_k122_late_report.py $v; done
+```
+
+**Comparisons**, on a build of `0ba991d7e` unless the row names another:
 
 | Check | Result |
 |-------|--------|
-| devel `b3efcf2b8`, the other seven cases | `rewrite`, `cut` PASS; `open`, `closed`, `stale-cut`, `relen`, `held` FAIL (`held`: A's `fsync()` returned 0, no completion tried, B saw size 0) |
-| `held-kept` (completion fails for good) | A's `fsync()` `EIO` after 30.00 s, B saw size 0 |
-| live: the six above and K114 `append`, K188 flush after truncate, K42 reap, append sequence, K106 `report` and `reportrewrite`, K38 two | PASS |
-| live, `d00d34541` only: REPORT step-down, K122 late report (all five variants) | PASS |
-| `python3 tests/test_k194_report_resolve.py` (resolve rules, ten source mutants) | PASS, ten killed |
-| `python3 scripts/evidence/k188/owed_mutants.py` (client owed-end rules) | 12 of 12 killed |
+| `lost` on devel `b3efcf2b8` | FAIL: size 135168 while A's append was unpublished |
+| `lost-parked`: the held flush is not released | A's `fsync()` `EIO` after 30.00 s, others saw size 0: no resend publishes behind the hold |
+| `lost-killed`, devel and fix | the table above |
+| devel `b3efcf2b8`, the other seven cases (before `0ba991d7e`) | `rewrite`, `cut` PASS; `open`, `closed`, `stale-cut`, `relen`, `held` FAIL (`held`: A's `fsync()` returned 0, no completion tried, B saw size 0) |
+| `held-kept`, completion fails for good (before `0ba991d7e`) | A's `fsync()` `EIO` after 30.00 s, B saw size 0 |
+| `python3 tests/test_k194_report_resolve.py` mutants | ten of ten killed |
+| `python3 scripts/evidence/k188/owed_mutants.py` (client owed-end rules, before `0ba991d7e`) | 12 of 12 killed |
 
 **Test time under load** (five runs alone; five beside `scripts/evidence/k188/disk_load.sh`):
 
@@ -164,8 +176,9 @@ Four runs do not exclude a cost of a few percent. The added work: one local inod
 STALE flush one ticket read per record of a file with an open append; before a catch-up one local scan of the file's
 reservations.
 
-Binaries of the final runs (sha256 prefixes), fix `efsd` `4383e618`, `efs-fuse` `286566fe`, fault `efsd` `197f2253`;
-before (`1065c2a0d`) `92f5564c`, `95888a67`, `7f234d03`; devel `b3efcf2b8` `44d404e2`, `004042fa`, `b6b31cd7`. Raw logs
-and full hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`, its own sha256
-`5000a1572d1c5727`). On a shared host pin the ports first (`ports_patch.py` with the captures). Remove the run tree
-afterwards.
+Binaries (sha256 prefixes), final runs: `efsd` `6951b24c`, `efs-fuse` `b5e7c5cc`, `efs-mgmt` `521a3f0f`, fault `efsd`
+`1ed8a194`. Comparisons, entry counts and rates on `0ba991d7e`: `efsd` `4383e618`, `efs-fuse` `286566fe`, fault `efsd`
+`197f2253`; before (`1065c2a0d`) `92f5564c`, `95888a67`, `7f234d03`; devel `b3efcf2b8` `44d404e2`, `004042fa`,
+`b6b31cd7`. Raw logs and full hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`, its
+own sha256 `2df0c99d6ca9caea`). On a shared host pin the ports first (`ports_patch.py` with the captures). Remove the run
+tree afterwards.
