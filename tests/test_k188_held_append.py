@@ -27,7 +27,7 @@ file), which leaves what a client that stops between apply and completion leaves
   lost-parked (by name only) lost's hold kept: prints how long A's fsync() stays parked and what ends it.
   lost-killed (by name only) lost with A killed while parked: prints what another mount's O_APPEND write() and fsynced
              bytes get, before and after the operator fences A's session. Judges nothing.
-  entries    (by name only) A killed holding an append; B pwrite()s elsewhere in the file and fsync()s 20 times:
+  entries    (by name only) A killed holding an append; B pwrite()s the first 4 KiB of A's range and fsync()s 20 times:
              prints Raft entries per fsync. Judges nothing.
 
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
@@ -386,7 +386,7 @@ def entries(c, case):
 
     def syncs(n):
         for k in range(n):
-            assert os.pwrite(w, content(f'b-{k}', SMALL), 8 * CHUNK) == SMALL
+            assert os.pwrite(w, content(f'b-{k}', SMALL), 0) == SMALL  # inside A's range: past it is refused
             os.fsync(w)
     syncs(2)  # allocation and the first publication of that chunk
     a = commit()

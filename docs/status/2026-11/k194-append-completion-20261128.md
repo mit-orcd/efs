@@ -2,8 +2,8 @@
 
 Verdict: **PASS on nuc (loopback TCP) for the eight two-client cases: devel `b3efcf2b8` fails six of them, the fix
 passes all eight. NOTRUN: full gate, gcc 11, TSan, ASan, RDMA, across hosts.** Row [K194](../k/K194.md), related
-[K188](../k/K188.md). Branch `claude/k194-append-completion`; product commits `85e011c2f`, `3e5dd5d27`, `0d4c90ab4`, `d00d34541`.
-Wire change: protocol 7, so mixed builds refuse each other.
+[K188](../k/K188.md). Branch `claude/k194-append-completion`; product commits `85e011c2f`, `3e5dd5d27`, `0d4c90ab4`,
+`d00d34541`, `0ba991d7e`; devel `3fb2b260d` merged in. Wire change: protocol 7, so mixed builds refuse each other.
 
 ## What an application sees on devel
 
@@ -24,16 +24,35 @@ Two more cases of the same unfinished or wrongly finished append:
 - **A file lengthens again after `truncate()`** (case `relen`). B `pwrite()`s inside A's applied append and `fsync()`s,
   then `truncate(0)`; A `pwrite()`s 4 KiB at 0 and `fsync()`s. devel: `stat()` reports 131072 and `read()` returns
   126976 zero bytes past A's 4 KiB; that length is stored. A local file system and the fix: 4096.
-- **A length covers appends not yet flushed** (case `lost`). While A has flushed neither of two appends (stopped), B
-  `pwrite()`s inside the second and `fsync()`s. devel: a third client's `stat()` reports 135168 at once. Fix: 0 until
-  A publishes. A local file system would report 135168 *with A's bytes there*; so here the fix differs from it too:
-  B's `fsync()` returns 0 but its bytes inside A's open range raise no other client's size before A publishes. When A
-  publishes, A's append replaces what B wrote there (publication order, also on devel).
-- **If A dies instead** (case `lost-killed`, same steps, A's client killed). Fix: B's `fsync()` returns 0, B and a third
-  client see size 0 and read nothing, still so 35 s later; nothing releases it by itself (K129: the operator fences the
-  dead session). After `efs-mgmt raft-session ... fence`: size 135168 and B's bytes read back. devel: 135168 with B's
-  bytes at once, because B's flush completed the dead client's reservations. So B's bytes are stored, not lost, but
-  stay unreadable until the fence. A local file system shows them at once.
+- **A length covers an append not yet published** (case `lost`). A appends 131072 and 4096 bytes and calls `fsync()`;
+  that flush is held in a member, so A's data is stored and not published. B `pwrite()`s inside the second append and
+  `fsync()`s. devel: a third client's `stat()` reports 135168 at once. Fix: 0 until A's flush runs. A local file system
+  would report 135168 with the bytes of both writers there, so the fix differs from it too: B's `fsync()` returns 0
+  but its bytes inside A's open range raise no other client's size before A publishes.
+
+## What stays unlike a local file system
+
+**A later write is replaced by an earlier one** (not changed here; devel does the same; a row is to be opened, not
+blocking). A `write()`s (`O_APPEND`) 4096 bytes at offset 131072. B then `pwrite()`s the same range and `fsync()`s,
+which returns 0. A then `fsync()`s, which returns 0. `read()` of the range, from any client, returns A's bytes. A local
+file system returns B's: B's call came after A's `write()` had returned. Bytes B was told are durable are replaced. Seen
+in case `lost`, which records this result in one marked assertion so that a change of it is noticed; it does not require
+it.
+
+**A client that dies holding an append** (ruled acceptable for this merge, Nov 28; case `lost-killed`, A's client
+killed with its flush held):
+
+| Another client, before the dead session is fenced | devel `b3efcf2b8` | fix |
+|----------------------------------------------------|-------------------|-----|
+| `write()` with `O_APPEND` | 4096 after 0.02 s | `EIO` after 26.1 s |
+| bytes it wrote and `fsync()`ed inside the dead client's range | visible at once (size 135168) | not readable: size 0 |
+
+Nothing ends a dead client's session by itself: an operator fences it (`efs-mgmt raft-session ... fence`, K129). After
+the fence the fix shows size 135168, the dead client's unpublished range reads zeros and the other client's bytes are
+there; a flush of the dead client that runs later changes nothing. This is new against devel, where the other client's
+flush completed the dead client's reservations at once, which is the hole this change removes. Whether a dead client's
+session should end by itself was put to the user; nothing is built for it. Unchanged on every build: a `pwrite()` past
+the end of an open append's range, then `fsync()`, answers `EIO` while that append is open.
 
 ## Cause
 
@@ -48,22 +67,35 @@ completion pass for several reservations (catch-up) completed every writer's row
   ([failure route](../../how-it-works/failure-routes.md#raft-host-report-resolve)). Every file of a request is
   resolved, not the first 32.
 - Catch-up completes only the requester's reservations. Its command always names the writer; the form without one is
-  refused.
+  refused. For a requester that holds no open reservation of the file, no catch-up is proposed: it would change nothing
+  and could still answer BUSY. The ownership read follows the leader's read proof and skips only on a definite "none".
 - The client's owed end (K188) travels beside the written size with the content epoch of the grant; the server counts it
   only for a file still at that epoch, so an end from before a `truncate()` changes no length. The append reply carries
   the epoch. The client's mirror of the 32-file limit, its drop on OK and the floor under its cached size are removed.
 
-Not changed: B still polls (400 attempts, about 26 s, then `EIO`) when A is alive but does not publish.
+Not changed: B still polls (400 attempts, about 26 s, then `EIO`) when A is alive but does not publish. A requester
+that does hold an open reservation still gets BUSY if another reservation is added between the host's count and the
+catch-up's apply.
 
 **Remaining:** a client that stops between the apply and the completion (or gives up while the answer stays BUSY)
 leaves the append open until no client holds the file open, or until its session is fenced. While the completion keeps
 failing, A's `fsync()` returns `EIO` after 30 s although its data is stored, and others see the old size.
 
+**A gap, by reading only, not reproduced.** In a STALE round the host reads the PUT ticket of each record
+(`host_report_file_held`) and only afterwards takes the leader's read proof and reads the inode row, its content epoch
+and the open count (`host_resolve_caught_up`). Apply re-checks that the reservation is the session's, that it ends at
+or below the claim, and the file's generation and content epoch; it does not re-check that the records were published.
+The written end in the claim carries no epoch (only the owed end does). So if, between those two reads, the open append
+were completed by another request, the file truncated and the same session granted a new append below the old written
+end, the completion would name the new epoch and could complete that unpublished range. A clean round on devel has the
+same window between its publications and the completion's read of the row.
+
 ## Evidence
 
 nuc: 8 cores, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, three members and the mounts on loopback TCP, store and
-`TMPDIR` on the home disk, ports pinned to 18900-18999. The STALE answer is forced with the test fault
-`EFS_FAULT_REPORT_STALE_FILE`; how often real load produces it was not measured.
+`TMPDIR` on the home disk unless said, ports pinned to 18900-18999. The STALE answer is forced with the test fault
+`EFS_FAULT_REPORT_STALE_FILE`, the held flush with `EFS_FAULT_HOLD_REQUEST_FILE`; how often real load produces either
+state was not measured.
 
 ```bash
 make -j8 efs-fuse efs-mgmt efsd tests/faults/efsd
@@ -73,45 +105,67 @@ make -j8 efs-fuse efs-mgmt efsd tests/faults/efsd
 python3 tests/test_k188_held_append.py
 ```
 
-One budget row of 35 s replaces the two 15 s rows of `rewrite` and `cut`: separate rows for the new cases put the gate
-model over its 1750 s bound once merged with devel `e4553e67b`; the one row gives 1746 s merged.
+By name only: `held-kept`, `lost-parked`, `lost-killed`, `entries` (arguments of the same script).
+
+**Final runs** (product sources of `0ba991d7e`):
 
 | Check | Result |
 |-------|--------|
-| eight cases, devel `b3efcf2b8` with the committed test | `rewrite`, `cut` PASS; `open`, `closed`, `stale-cut`, `lost`, `relen`, `held` FAIL (`held`: A's `fsync()` returned 0, no completion tried, B saw size 0) |
-| eight cases, fix | PASS; `held`: A's `fsync()` waited while the completion failed and returned 0 after 0.08 s once it could succeed |
-| fix, `test_k188_held_append.py held-kept` (completion fails for good; not in the gate) | A's `fsync()` `EIO` after 30.00 s, B saw size 0 |
-| `test_k188_held_append.py lost-killed` (observation, not in the gate), devel and fix | as above: devel 135168 at once; fix 0 until the operator fence, then 135168 with B's bytes |
-| eight cases, five runs alone; five beside `scripts/evidence/k188/disk_load.sh` | PASS, 6.5 to 7.4 s; PASS, 23.5 to 25.8 s |
-| `test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_declaration_gate` (nuc) | PASS (RDMA frame path NOTRUN) |
-| live, fix: K110, K129 idle and dead, K137 shared and hold, K142, K114 `append`, K188 flush after truncate, K42 reap, append sequence, K106 `report` and `reportrewrite`, K38 two, REPORT step-down, K122 late report (all five variants) | PASS, 20 of 20 commands |
-| the 195 fast Python tests that read `raft_host.c` or `append.c` (nuc) | PASS |
-| the rest of the gate | NOTRUN |
+| eight cases | PASS; `held`: A's `fsync()` waited while the completion failed and returned 0 once it could succeed |
+| `lost` on devel `b3efcf2b8` | FAIL: size 135168 while A's append was unpublished |
+| `lost-parked`: the held flush is not released | A's `fsync()` `EIO` after 30.00 s, others saw size 0: no resend publishes behind the hold |
+| `lost-killed`, devel and fix | the table above |
+| `test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_txn`, `test_declaration_gate` | PASS (RDMA frame path NOTRUN) |
+| 197 fast Python tests that read `raft_host.c` or `append.c` | PASS |
+| live: K110, K129 idle and dead, K137 shared and hold, K142 | PASS, 6 of 6 commands |
+
+**Earlier runs**, before `0ba991d7e` (trees `d00d34541` and `7d5b30cc5`, the second with devel `e4553e67b`):
+
+| Check | Result |
+|-------|--------|
+| devel `b3efcf2b8`, the other seven cases | `rewrite`, `cut` PASS; `open`, `closed`, `stale-cut`, `relen`, `held` FAIL (`held`: A's `fsync()` returned 0, no completion tried, B saw size 0) |
+| `held-kept` (completion fails for good) | A's `fsync()` `EIO` after 30.00 s, B saw size 0 |
+| live: the six above and K114 `append`, K188 flush after truncate, K42 reap, append sequence, K106 `report` and `reportrewrite`, K38 two | PASS |
+| live, `d00d34541` only: REPORT step-down, K122 late report (all five variants) | PASS |
 | `python3 tests/test_k194_report_resolve.py` (resolve rules, ten source mutants) | PASS, ten killed |
 | `python3 scripts/evidence/k188/owed_mutants.py` (client owed-end rules) | 12 of 12 killed |
-| tests that read the changed sources, Mac | pass, or fail the same way on a devel copy (Linux-only); those 33 on nuc pass, three of them excepted because they need arguments |
 
-**After merging devel `e4553e67b`** (`7d5b30cc5`; the table above ran before it), nuc, same commands: eight cases,
-197 fast Python tests reading `raft_host.c` or `append.c`, the first 14 live commands of the list above, and
-`test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_txn`, `test_declaration_gate`: all PASS.
-REPORT step-down and K122 not repeated. Binaries: `efsd` `5f65aeab`, `efs-fuse` `f6b6d03a`, fault `efsd` `222c3652`.
+**Test time under load** (five runs alone; five beside `scripts/evidence/k188/disk_load.sh`):
+
+| Command (`test_k188_held_append.py ...`) | alone | loaded | row |
+|------------------------------------------|-------|--------|-----|
+| `rewrite` | 4.5 to 6.8 s | 9.4 to 12.3 s | 15 s, devel's, unchanged |
+| `cut` | 5.3 to 6.2 s | 10.3 to 12.0 s | 15 s, devel's, unchanged |
+| `open closed stale-cut lost relen held` | 5.3 to 7.1 s | 16.3 to 27.6 s | 35 s, new |
+| devel build and devel's test, `rewrite` / `cut`, same hour | not run | 7.7 to 15.1 / 12.8 to 14.6 s | the 15 s rows have little room on devel too |
+
+`rewrite` and `cut` keep their commands and rows; their steps changed with the fix (devel's version of the test
+reports `SETUP` on the fix, because a STALE flush now completes the append, so the fault is told to skip that step).
+
+**Raft entries.** The skipped catch-up saves one entry per flush by a client that holds no open append of a file on
+which another client holds one. `entries` (A killed holding an append, B `pwrite()` + `fsync()` 20 times, commit index
+of both groups, about 5 entries of it in the background), three alternated runs: before (`1065c2a0d`) 81, 82, 81
+(4.05 to 4.10 per `fsync()`); after 63, 61, 61 (3.05 to 3.15). Several appenders on one file
+(`scripts/evidence/task-gh/k137_shared.py --mounts 3 --threads 4 --files 1 --seconds 6`, four alternated runs): 8.7 to
+8.8 entries per record before and after, 236 to 238 records, no failed call. No saving there: a second client's append
+waits while another's is open, so an appender's flush normally owns the open reservation.
 
 **Appends per second** (`scripts/evidence/k188/append_rate.py --appenders N --seconds S`, four alternated runs per
 tree; rule: slower beyond noise when a median is lower by more than the larger max-to-min spread):
 
-| appenders, store, run length | devel median (runs) | fix median (runs) | verdict |
-|------------------------------|---------------------|-------------------|---------|
-| 1, disk, 10 s | 35 (35, 35, 35, 33) | 34 (35, 34, 34, 34) | not slower |
-| 16, disk, 10 s | 124.5 (136, 123, 126, 122) | 129.5 (129, 127, 132, 130) | not slower |
-| 1, tmpfs, 6 s | 123 (112, 123, 123, 134) | 123.5 (118, 124, 134, 123) | not slower |
-| 16, tmpfs, 6 s | 475 (489, 442, 481, 469) | 467.5 (460, 490, 475, 410) | not slower |
+| appenders, store, run length | tree | devel median (runs) | fix median (runs) | verdict |
+|------------------------------|------|---------------------|-------------------|---------|
+| 16, disk, 10 s | `0ba991d7e` | 127.5 (125, 131, 130, 125) | 128.5 (129, 136, 128, 128) | not slower |
+| 16, tmpfs, 6 s | `0ba991d7e` | 471.5 (490, 456, 487, 442) | 437.5 (515, 422, 452, 423) | not slower by the rule (7 % lower, the fix's own spread 93) |
+| 1, disk, 10 s | before `d00d34541` | 35 (35, 35, 35, 33) | 34 (35, 34, 34, 34) | not slower |
+| 1, tmpfs, 6 s | before `d00d34541` | 123 (112, 123, 123, 134) | 123.5 (118, 124, 134, 123) | not slower |
 
-Four runs do not exclude a cost of a few percent. The added work: one inode-row read per append reservation, and in a
-STALE flush one ticket read per record of a file with an open append. Measured before `d00d34541`, which made that row
-read a local one; not measured again.
+Four runs do not exclude a cost of a few percent. The added work: one local inode-row read per append reservation; in a
+STALE flush one ticket read per record of a file with an open append; before a catch-up one local scan of the file's
+reservations.
 
-Binaries of the final runs (sha256 prefixes): fix, server sources of `d00d34541`: `efsd` `4c0cdc25`, `efs-fuse`
-`769135ec`, fault `efsd` `d81a942e`; devel `b3efcf2b8`: `efsd` `badb3667`, `efs-fuse` `b3bc0eac`, fault `efsd`
-`2e2dda06`. Raw logs and full hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`,
-its own sha256 `8411dfecf8be915c`). On a shared
-host pin the ports first (`ports_patch.py` with the captures). Remove the run tree afterwards.
+Binaries of the final runs (sha256 prefixes), fix `efsd` `4383e618`, `efs-fuse` `286566fe`, fault `efsd` `197f2253`;
+before (`1065c2a0d`) `92f5564c`, `95888a67`, `7f234d03`; devel `b3efcf2b8` `44d404e2`, `004042fa`, `b6b31cd7`. Raw logs
+and full hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`, its own sha256
+`5000a1572d1c5727`). On a shared host pin the ports first (`ports_patch.py` with the captures). Remove the run tree
+afterwards.
