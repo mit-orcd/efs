@@ -2243,7 +2243,9 @@ static uint64_t report_owed_under(efs_ino_t ino)
 }
 
 /* A REPORT answered OK: the host resolved, up to the size claimed for it, the appends of each of the REPORT's first
- * REPORT_RESOLVED_FILES files. A file it did not reach, or whose claim fell short of open, keeps the claim. */
+ * REPORT_RESOLVED_FILES files. A file it did not reach, or whose claim fell short of open, keeps the claim.
+ * shortcut: the host does not count a file whose UNIT_NEXT records were all committed before; in a resent REPORT of
+ * more than 32 files with one, the ranks differ by it. Have the reply name the resolved files if that shows. */
 static void report_owed_published(const struct efs_chunk_rec *crecs, uint32_t cn,
                                   const struct efs_ino_size_rec *irecs, uint32_t in)
 {
@@ -2287,6 +2289,12 @@ static void report_owed_settle(const struct efs_ino_size_rec *irecs, uint32_t in
     int any = g_size_owed_n != 0; /* the usual REPORT stops here */
     pthread_mutex_unlock(&g_size_owed_mu);
     for (uint32_t k = 0; any && k < in; k++) {
+        pthread_mutex_lock(&g_size_owed_mu);
+        struct size_owed *o = *report_owed_find(irecs[k].ino);
+        int drops = o && !o->open; /* the snapshot is searched only for these */
+        pthread_mutex_unlock(&g_size_owed_mu);
+        if (!drops)
+            continue;
         int left = 0;
         for (uint32_t i = 0; !left && i < nheld; i++)
             left = held[i].ino == irecs[k].ino;

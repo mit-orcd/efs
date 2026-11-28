@@ -8,7 +8,8 @@ of X's appends, so A's own publication of X fails and keeps X dirty. A then open
 start one report of everything dirty: the member applies X, refuses Y and completes no append in that round. The fault
 is then removed. By case (arguments, default "rewrite"):
 
-  rewrite  A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count.
+  rewrite  A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count. Then B
+           cuts X to 0, A writes 4 KiB at 0 and fsyncs, and B must see 4 KiB: the completed append's end is not claimed.
   open     A writes nothing more and keeps X open; B's write is timed and printed, not judged.
   closed   as open, after A close()s X.
 
@@ -68,7 +69,7 @@ def one(c, case):
     hold.write_text(str(ino))
     try:
         assert os.write(xfd, content('a-x', CHUNK)) == CHUNK, 'SETUP: A append to X'
-        A.wait_log(rf'append-idle-publish ino={ino} rc=-1 retained')  # X's record is stored and still dirty
+        A.wait_log(rf'append-idle-publish ino={ino} rc=-?\d+ retained')  # X's record is stored and still dirty
         releases = 0
         want_line = r'report-stale: .*committed=[1-9]\d* replayed=[1-9].*'
         while not re.search(want_line, A.text()[mark:]):  # the 4096th release since the mount started reports all
@@ -103,6 +104,20 @@ def one(c, case):
     bad = None
     if case == 'rewrite' and not (got == SMALL and waited < BOUND and size == want + SMALL):
         bad = f'{case}: B append {how} after {waited:.2f} s, size={size}'
+    if case == 'rewrite' and not bad:
+        os.close(bfd)
+        bfd = -1
+        os.truncate(B.path / x, 0)
+        w = os.open(A.path / x, os.O_WRONLY)
+        assert os.pwrite(w, content('a-x3', SMALL), 0) == SMALL, 'A write of X after the cut'
+        os.fsync(w)
+        os.close(w)
+        end = time.monotonic() + BOUND
+        while (size := os.stat(B.path / x).st_size) != SMALL and time.monotonic() < end:
+            time.sleep(0.1)
+        print(f'{case}: after B cut X and A wrote {SMALL} bytes: B stat size={size}', flush=True)
+        if size != SMALL:
+            bad = f'{case}: size {size} after the cut, want {SMALL}'
     for fd in (bfd, xfd, yfd):
         if fd >= 0:
             try:

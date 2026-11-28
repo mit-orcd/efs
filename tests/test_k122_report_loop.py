@@ -40,6 +40,9 @@ if 'report_claim_sizes(' in src:
                                       'report_owed_end', 'report_owed_under', 'report_owed_published',
                                       'report_owed_settle', 'report_written_end', 'report_claim_sizes')
                       if n + '(' in src)
+    if 'void efs_client_append_reserved(' in src:
+        a = src.index('void efs_client_append_reserved(')
+        claim += '\n' + src[a:src.index('\n}', a) + 2]
     claim += '\nstatic __attribute__((unused)) void drop_owed(efs_ino_t i){struct size_owed **at=report_owed_find(i);' \
              'if(*at)report_owed_unlink(at);}\n'
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
@@ -231,6 +234,10 @@ int main(void){
  asked=0;assert(run_loop()==EFS_ERR_AGAIN && report_owed_end(9)==1u<<20);drop_owed(9);
  reset(4,1);two=1;report_owed_add(9,1u<<20);report_owed_add(7,50);
  assert(run()==EFS_ERR_IO && !report_owed_end(9) && report_owed_end(7)==50);drop_owed(7);
+ /* The OK answer whose claim reaches an open append's end retires it; one short of it keeps it. The second round's
+  * claim for one record is written(0) = 101. */
+ reset(0,1);efs_client_append_reserved(7,0,101);reply_at=2;assert(run()==EFS_OK && !g_size_owed_n);
+ reset(0,1);efs_client_append_reserved(7,0,102);reply_at=2;assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(7);
 #endif
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
