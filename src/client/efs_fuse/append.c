@@ -604,7 +604,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     }
     if (slot >= 0) efs_client_append_end(slot);
     if (slot == -2) {
-        fprintf(stderr, "append-no-identity ino=%llu len=%llu: none free by the deadline, or the sequence is used up; nothing sent\n",
+        fprintf(stderr, "append-no-identity ino=%llu len=%llu: gave up before a send (no identity free by the deadline, the sequence used up, or the stripe not retaken after the wait); nothing sent\n",
                 (unsigned long long)ino, (unsigned long long)len);
         fflush(stderr);
     }

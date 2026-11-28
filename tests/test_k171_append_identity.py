@@ -13,6 +13,7 @@ usage: test_k171_append_identity.py [case ...]
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
 import csrc
+from sanitize_env import cflags, timeout, wrap
 
 root = Path(__file__).resolve().parents[1]
 fuse = csrc.module('efs_fuse')
@@ -286,13 +287,14 @@ want = sys.argv[1:] or CASES
 with tempfile.TemporaryDirectory(prefix='efs-k171-identity-') as tmp:
     p = Path(tmp) / 't.c'
     p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
-                   ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
+                   shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
+                   ['-g', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
                     f'-I{root}/include', str(p), '-o', str(p.with_suffix(''))], check=True, timeout=60)
     failed = []
     for case in want:
         try:
-            rc = subprocess.run([str(p.with_suffix('')), case], timeout=20).returncode
+            rc = subprocess.run(wrap() + [str(p.with_suffix('')), case], timeout=timeout(20)).returncode
         except subprocess.TimeoutExpired:
             rc = 'timeout'
         if rc:
