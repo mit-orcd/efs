@@ -32,4 +32,6 @@ with tempfile.TemporaryDirectory() as tmp:
     (p/'link').symlink_to(p/'helper');refuses(lambda:identity(p,['link']))
     refuses(lambda:identity(p,['../escape']));refuses(lambda:identity(p,['helper','helper']))
 assert readiness()['execution_enabled'] is False
-print('PASS: local contract controls; build/workload hierarchy, aggregate/child bounds, helper identity, retirement replacement/loss refusals; real backend NOTRUN')
+assert readiness()['state']=='ADMISSION_REQUIRED'
+assert readiness()['qualified_evidence']['root_vm_workload_inventory_retirement_cleanup']['verdict']=='PASS'
+print('PASS: local contract controls; build/workload hierarchy, aggregate/child bounds, helper identity, retirement replacement/loss refusals; this test does not run the real backend')

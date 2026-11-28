@@ -19,6 +19,25 @@ class Inspection(unittest.TestCase):
         self.assertTrue(all(x['timeout'] <= 4 for x in calls))
         return result, len(calls)
 
+    def test_batch_requires_all_exact_counts_and_shared_deadline(self):
+        for output,ok in [('{"/a":2,"/a/b":1}',True),('{"/a":2}',False),('{"/a":true,"/a/b":1}',False),('{"/a":2,"/other":1}',False),('invalid',False)]:
+            calls=[]
+            def run(args,**kwargs):
+                calls.append((args,kwargs));return SimpleNamespace(returncode=0,stdout=output,stderr='')
+            result=module.inspect_stores(['/a','/a/b'],run=run,clock=lambda:0,mount_reader=lambda:'')
+            self.assertEqual(result['ok'],ok);self.assertEqual(len(calls),1);self.assertEqual(calls[0][1]['timeout'],4)
+        ticks=iter([0,1,5])
+        with self.assertRaises(TimeoutError):module.inspect_stores(['/a'],run=run,clock=lambda:next(ticks),mount_reader=lambda:'')
+    @unittest.skipUnless(sys.platform == 'linux','collector requires Linux')
+    def test_batch_matches_individual_pinned_walks(self):
+        import os,tempfile
+        with tempfile.TemporaryDirectory(prefix='efs-batch-') as tmp:
+            root=Path(tmp);(root/'a').mkdir();(root/'b').mkdir();(root/'a'/'file').write_bytes(b'x'*8192)
+            os.link(root/'a'/'file',root/'b'/'link');(root/'symlink').symlink_to(root/'a')
+            paths=[str(root/'a'),str(root/'b'),str(root)]
+            expected={p:module.allocated_bytes(p) for p in paths}
+            self.assertEqual(module.walk_many(paths),expected)
+            result=module.inspect_stores(paths);self.assertTrue(result['ok']);self.assertEqual(result['bytes'],expected)
     def test_disappearing_then_success(self):
         r,n = self.check([self.error(), dict(returncode=0, stdout='70385664\t/owned/run\n', stderr='')])
         self.assertTrue(r['ok']); self.assertEqual(n, 2); self.assertEqual(r['bytes'], 70385664)
