@@ -480,7 +480,7 @@ int efs_meta_retire_append_barriers(struct efs_kv *kv,efs_ino_t ino,
  * same keys from its list later; a key that is already gone is not an error
  * there. Other sessions' rows stay with the reaper. Rows the reaper took
  * first are progress too: no transaction when none is left. */
-#define APPEND_DEAD_PAGE 11 /* + the inode image: the 12 images one shard takes */
+#define APPEND_DEAD_PAGE 11 /* dead rows per transaction, beside the inode image */
 struct dead_scan {struct finish_capture *capture;const uint8_t *uuid;uint32_t epoch,count;int rc;};
 static int dead_row(void *user,const uint8_t *key,uint32_t kl,const uint8_t *val,uint32_t vl)
 {
@@ -561,8 +561,7 @@ int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gener
     finish_free(&c);return rc;
 }
 
-/* Eight deletes plus inode/cursor guards fit the resolver's fixed 48-item
- * per-participant atomic batch (each EXCL consumes up to three items). */
+/* Eight deletes plus inode/cursor guards per cleanup transaction. */
 #define APPEND_PRUNE_PAGE 8
 struct prune_scan {struct finish_capture *capture;unsigned count,minimum;uint64_t frontier;int rc,unsafe;};
 static int prune_row(void *user,const uint8_t *key,uint32_t kl,const uint8_t *val,uint32_t vl)
