@@ -1119,7 +1119,8 @@ void *__wrap_calloc(size_t n, size_t sz)
     if (calloc_countdown && !--calloc_countdown) {
         calloc_failed = 1;
         grow_blocks_failed += n == EFS_TXN_RESOLVE_BLOCK && sz > EFS_TXN_RECORD_MAX;
-        grow_items_failed += n > EFS_TXN_RESOLVE_BLOCK && sz == sizeof(struct efs_kv_item);
+        grow_items_failed += (n == 2u * EFS_TXN_RESOLVE_BLOCK || n == 4u * EFS_TXN_RESOLVE_BLOCK) &&
+                             sz == sizeof(struct efs_kv_item);
         return NULL;
     }
     return __real_calloc(n, sz);

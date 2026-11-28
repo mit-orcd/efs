@@ -23,8 +23,7 @@ import os,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
-staged=s[s.index('#define HOST_STAGED_TXNS'):]
-staged=staged[:staged.index('\n}',staged.index('static int host_txn_stage('))+3]
+staged='static int host_txn_stage(const struct efs_txid *t){(void)t;return 0;}\n'  # K199: test_namespace_bounds runs the real count
 def function(name):
  a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)
