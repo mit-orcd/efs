@@ -301,7 +301,7 @@ static int stale_to_caller(uint8_t type)
  * ACK as older operations finish. Table full = the op
  * receives BUSY before any RPC; no mutation loses its identity. */
 static pthread_mutex_t opid_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t opid_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t opid_cv; /* CLOCK_MONOTONIC: opid_turn_cv_init */
 
 static void opid_seed_locked(void)
 {
@@ -356,14 +356,15 @@ int efs_client_put_id(struct efs_opid *out)
 static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
 static uint64_t opid_turn_order;
 static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
-/* Those sleepers' own condition, on CLOCK_MONOTONIC. Not pthread_cond_clockwait: a ThreadSanitizer that does not
- * intercept it takes opid_mu for held through the sleep (gcc 11's libtsan reported so). Woken with opid_cv. */
+/* Those sleepers' own condition, woken with opid_cv. Both run on CLOCK_MONOTONIC, so a stepped wall clock
+ * stretches no identity sleep. Not pthread_cond_clockwait: a ThreadSanitizer that does not intercept it takes
+ * opid_mu for held through the sleep (gcc 11's libtsan reported so). */
 static pthread_cond_t opid_turn_cv;
 __attribute__((constructor)) static void opid_turn_cv_init(void)
 {
     pthread_condattr_t attr; /* on a realtime condition the deadline would read as past: fail closed */
     if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
-        pthread_cond_init(&opid_turn_cv, &attr))
+        pthread_cond_init(&opid_turn_cv, &attr) || pthread_cond_init(&opid_cv, &attr))
         abort();
     pthread_condattr_destroy(&attr);
 }
@@ -526,7 +527,7 @@ static int opid_begin(struct efs_opid_req *q)
         uint64_t wait_ms = deadline - now_ms;
         if (wait_ms > 50) wait_ms = 50;
         struct timespec until;
-        clock_gettime(CLOCK_REALTIME, &until);
+        clock_gettime(CLOCK_MONOTONIC, &until);
         until.tv_nsec += (long)wait_ms * 1000000;
         until.tv_sec += until.tv_nsec / 1000000000;
         until.tv_nsec %= 1000000000;
@@ -588,7 +589,7 @@ static void opid_end(int slot)
 void efs_client_opid_wait(unsigned max_ms)
 {
     struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
+    clock_gettime(CLOCK_MONOTONIC, &until);
     until.tv_nsec += (long)max_ms * 1000000;
     until.tv_sec += until.tv_nsec / 1000000000;
     until.tv_nsec %= 1000000000;
@@ -623,7 +624,7 @@ void efs_client_opid_notify(void)
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms)
 {
     struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
+    clock_gettime(CLOCK_MONOTONIC, &until);
     until.tv_nsec += (long)max_ms * 1000000;
     until.tv_sec += until.tv_nsec / 1000000000;
     until.tv_nsec %= 1000000000;

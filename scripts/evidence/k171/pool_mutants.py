@@ -257,6 +257,10 @@ MUTANTS = {
     'identity: turn sleepers on the realtime clock': (
         TURN, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||\n        pthread_cond_init(&opid_turn_cv',
         'pthread_cond_init(&opid_turn_cv', IDENT),
+    'identity: the identity sleeps on the realtime condition': (TURN, ' || pthread_cond_init(&opid_cv, &attr))', ')', IDENT),
+    'identity: an admission wait on the wall clock': (
+        TURN, 'clock_gettime(CLOCK_MONOTONIC, &until);\n    until.tv_nsec += (long)max_ms * 1000000;\n    until.tv_sec += until.tv_nsec / 1000000000;\n    until.tv_nsec %= 1000000000;\n    pthread_mutex_lock(&opid_mu);\n    pthread_cond_timedwait',
+        'clock_gettime(CLOCK_REALTIME, &until);\n    until.tv_nsec += (long)max_ms * 1000000;\n    until.tv_sec += until.tv_nsec / 1000000000;\n    until.tv_nsec %= 1000000000;\n    pthread_mutex_lock(&opid_mu);\n    pthread_cond_timedwait', IDENT),
     'identity: a sleeper that gives up says nothing': (
         APPEND, 'if (turn.order) efs_client_opid_notify();', '(void)turn;', IDENT),
     'identity: a sleep costs an attempt': (

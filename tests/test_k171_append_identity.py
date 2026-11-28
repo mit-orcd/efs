@@ -10,7 +10,7 @@ and for a running publication it fences its identity, frees it and sends under a
 new one (sent-writers, sent-publication); it keeps it when a copy had applied
 (applied-*), when the fence was not delivered (lost-*), and in the stripe retake
 and the queue for the publication slot (sent-stripe, sent-slot). The holder query of a foreign refusal runs with no identity held
-(foreign-end).
+(foreign-end). The identity sleeps run on the monotonic clock (clocks).
 With no identity free at the take, the append sleeps for one holding neither its
 stripe nor its stage, and starts its round again. Those asleep take freed
 identities in the order they first slept (order), one release wakes as many as
@@ -30,7 +30,7 @@ fuse = csrc.module('efs_fuse')
 rpc = (root / 'src/client/inode_rpc.c').read_text()
 CASES = ['stripe', 'writers', 'publication', 'slot',
          'sent-stripe', 'sent-writers', 'sent-publication', 'sent-slot',
-         'applied-writers', 'applied-publication', 'lost-writers', 'lost-publication', 'foreign-end',
+         'applied-writers', 'applied-publication', 'lost-writers', 'lost-publication', 'foreign-end', 'clocks',
          'noslot', 'lostwake', 'rounds', 'deadline', 'nodeadline', 'exhausted',
          'order', 'room', 'parked', 'gaveup']
 
@@ -48,6 +48,7 @@ def fn(src, name, optional=False):
 
 admission = (fn(rpc, 'opid_take_locked') + fn(rpc, 'opid_begin') + fn(rpc, 'opid_end') +
              fn(rpc, 'efs_client_opid_sig') + fn(rpc, 'efs_client_opid_notify') +
+             fn(rpc, 'efs_client_opid_wait', True) + fn(rpc, 'efs_client_opid_wait_changed', True) +
              fn(rpc, 'opid_room_locked') + fn(rpc, 'efs_client_append_turn_wait').replace(
                  'void efs_client_append_turn_wait(', 'static void real_turn_wait(') +
              fn(rpc, 'efs_client_append_begin') + fn(rpc, 'efs_client_append_end') +
@@ -75,6 +76,7 @@ code = r'''
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,11 +94,17 @@ static struct {
  uint8_t opid_uuid[EFS_OPID_UUID_LEN];
 } g_client={.idx_mu=PTHREAD_MUTEX_INITIALIZER,.opid_next=1,.opid_epoch=1,.opid_uuid={7}};
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
+#ifdef __APPLE__
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
+#else
+static pthread_cond_t opid_cv; /* the product's constructor gives it its clock */
+#endif
 static void opid_seed_locked(void) {}
 static void collect_idle_edge(void) {}
+static uint64_t clock_step; /* time a case moves the clock on by, instead of sleeping */
 static uint64_t stats_now_ms(void) {
- struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+ struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+ return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000+__atomic_load_n(&clock_step,__ATOMIC_ACQUIRE);
 }
 static __thread uint64_t deadline;
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
@@ -141,19 +149,25 @@ static int efs_qlock_lock(struct efs_qlock *l,uint64_t ino,const char *op) {
 ''' + turn + r'''
 static struct efs_append_turn *opid_turns;
 static uint64_t opid_turn_order,opid_turn_used;
-#ifdef __APPLE__ /* no condition clock there: the sleep's monotonic deadline is made relative */
+static unsigned turn_waits; /* entries into the identity sleep's wait, counted under opid_mu */
+#ifdef __APPLE__ /* no condition clock there: a monotonic deadline is made relative */
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
-static int apple_timedwait(pthread_cond_t *c,pthread_mutex_t *m,const struct timespec *until) {
- if(c!=&opid_turn_cv)return pthread_cond_timedwait(c,m,until);
- struct timespec now,left;clock_gettime(CLOCK_MONOTONIC,&now);
- long long ns=(until->tv_sec-now.tv_sec)*1000000000ll+until->tv_nsec-now.tv_nsec;if(ns<0)ns=0;
- left.tv_sec=ns/1000000000;left.tv_nsec=ns%1000000000;
- return pthread_cond_timedwait_relative_np(c,m,&left);
-}
-#define pthread_cond_timedwait apple_timedwait
 #else
 ''' + turn_cv + r'''
 #endif
+static int counted_timedwait(pthread_cond_t *c,pthread_mutex_t *m,const struct timespec *until) {
+ if(c==&opid_turn_cv)__atomic_add_fetch(&turn_waits,1,__ATOMIC_RELEASE);
+#ifdef __APPLE__
+ if(c==&opid_turn_cv || c==&opid_cv) {
+  struct timespec now,left;clock_gettime(CLOCK_MONOTONIC,&now);
+  long long ns=(until->tv_sec-now.tv_sec)*1000000000ll+until->tv_nsec-now.tv_nsec;if(ns<0)ns=0;
+  left.tv_sec=ns/1000000000;left.tv_nsec=ns%1000000000;
+  return pthread_cond_timedwait_relative_np(c,m,&left);
+ }
+#endif
+ return pthread_cond_timedwait(c,m,until);
+}
+#define pthread_cond_timedwait counted_timedwait
 static void real_turn_wait(struct efs_append_turn *t,unsigned max_ms);
 static int (*on_sleep)(void); /* nonzero: this sleep ends at once */
 static void (*on_stage_leave)(void);
@@ -304,7 +318,8 @@ static int wake_often(void) {
  if(++round_wakes<1000)return 1; /* a round that finds no identity */
  end_oldest();return 0;
 }
-static int wake_soon(void) {usleep(10000);return 1;}
+/* Each such sleep ends at once and moves the clock on: no real second passes. */
+static int wake_soon(void) {__atomic_add_fetch(&clock_step,10,__ATOMIC_ACQ_REL);return 1;}
 
 static void no_slot(const char *c) {
  static struct appender a={.ino=1};
@@ -352,7 +367,7 @@ static void start_sleeper(unsigned i,int park_woken,int hold_send) {
  for(;;) {
   unsigned n=0;pthread_mutex_lock(&opid_mu);for(struct efs_append_turn *t=opid_turns;t;t=t->next)n++;pthread_mutex_unlock(&opid_mu);
   if(n==i+1)break;
-  usleep(1000);
+  sched_yield();
  }
 }
 static void sent_at_least(int n) {
@@ -367,7 +382,7 @@ static void in_order(void) {
  /* Each end of the then oldest identity makes room for exactly one. */
  for(unsigned i=0;i<SLEEPERS;i++) {
   opid_end(others[i]);sent_at_least(i+1);
-  while(held()!=EFS_OPID_INFLIGHT-i-1)usleep(1000); /* that sender has ended its identity */
+  while(held()!=EFS_OPID_INFLIGHT-i-1)sched_yield(); /* that sender has ended its identity */
  }
  join_sleepers(SLEEPERS);
  /* Nobody left a sleep to find no identity: not on a take, nor on an end under a shut window. */
@@ -394,7 +409,14 @@ static void parked_head(void) {
  end_oldest();
  pthread_mutex_lock(&gate_mu);while(!parked)pthread_cond_wait(&gate_cv,&gate_mu);pthread_mutex_unlock(&gate_mu);
  /* One change lets one sleeper go: a wake without another change leaves the second asleep beside the free identity. */
- pthread_mutex_lock(&opid_mu);pthread_cond_broadcast(&opid_cv);pthread_mutex_unlock(&opid_mu);usleep(50000);
+ /* The second one wakes and either sleeps again or sends. */
+ pthread_mutex_lock(&opid_mu);unsigned before=__atomic_load_n(&turn_waits,__ATOMIC_ACQUIRE);
+ pthread_cond_broadcast(&opid_turn_cv);pthread_mutex_unlock(&opid_mu);
+ for(;;) {
+  pthread_mutex_lock(&gate_mu);int gone=nsent;pthread_mutex_unlock(&gate_mu);
+  if(gone || __atomic_load_n(&turn_waits,__ATOMIC_ACQUIRE)!=before)break;
+  sched_yield();
+ }
  assert(!nsent);
  other.deadline=stats_now_ms()+5000;
  struct appender *was=me;append(&other);me=was;
@@ -404,6 +426,16 @@ static void parked_head(void) {
  opid_end(others[2]); /* room for the first again, whether it asks now or after a sleep */
  pthread_mutex_lock(&gate_mu);released=1;pthread_cond_broadcast(&gate_cv);pthread_mutex_unlock(&gate_mu);
  assert(!pthread_join(sleeper_t[0],NULL));assert(!sleeper_a[0].rc && nsent==3);
+}
+
+/* The sleeps on the identity set's own condition last as long as asked: on a realtime condition the monotonic
+ * deadline reads as past, and the reverse as years away. Nothing ends an identity here. */
+static void clocks(void) {
+ uint64_t t=stats_now_ms();
+ efs_client_opid_wait(100);
+ assert(stats_now_ms()-t>=99);
+ efs_client_opid_wait_changed(efs_client_opid_sig(),100);
+ assert(stats_now_ms()-t>=199);
 }
 
 /* The first sleeper is let go by the one end and fails before it takes: it says so as it gives up, and the second
@@ -434,6 +466,7 @@ int main(int argc,char **argv) {
  else if(!strcmp(c,"parked"))parked_head();
  else if(!strcmp(c,"gaveup"))gave_up();
  else if(!strcmp(c,"foreign-end"))foreign_held();
+ else if(!strcmp(c,"clocks"))clocks();
  else if(wait_at!=NONE)held_wait(after_send?1:EFS_OPID_INFLIGHT);
  else no_slot(c);
  return 0;
