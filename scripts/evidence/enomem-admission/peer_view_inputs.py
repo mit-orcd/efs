@@ -31,7 +31,10 @@ def validate(proof,events,owners,mount_namespace):
         binary=observation['executable'];key=(*binary['device'],binary['metadata'][1],binary['generation'])
         check(binary['resolved']==argv[0] and observation['build']['source_digest']==inputs['source_digest'] and observation['build']['build_digest']==inputs['build_digest'],'producer executable source/build')
         check(binary['sha256']==observation['build']['binaries'][argv[0].rsplit('/',1)[1]],'producer executable hash mismatch')
-        starts=[e for e in events if e['kind']=='EXEC' and e['pid']==pid and e['path']==argv[0]]
+        # OwnedChild uses a pinned executable descriptor, so bprm filename may
+        # be /dev/fd/N. The independently hashed inode key remains mandatory.
+        starts=[e for e in events if e['kind']=='EXEC' and e['pid']==pid]
+        check(len(starts)==1 and (starts[0]['path']==argv[0] or re.fullmatch(r'/dev/fd/[0-9]+',starts[0]['path'])),'unexpected producer exec pathname')
         check(len(starts)==1 and tuple(starts[0]['exe_key'])==key,'producer executable identity not observed')
     for i,node in enumerate(cluster['nodes'],1):
         role='node'+str(i);check(node['role']==role and node['endpoint']=='127.0.0.1:'+str(plan['ports'][i-1]),'private node endpoint')

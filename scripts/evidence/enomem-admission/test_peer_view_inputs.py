@@ -50,6 +50,13 @@ class PeerTests(unittest.TestCase):
      if e['kind']=='EXEC':e['exe_key']=(99,99,999,999)
    elif change=='endpoint':proof['plan']['clients']['client2'][1]='remote:1'
    with self.subTest(change=change),self.assertRaises(Refused):dependencies(proof,events,owners,500,{(0,101,42,1)})
+ def test_pinned_descriptor_exec_still_requires_exact_inode(self):
+  proof,events,owners=self.fixture()
+  for e in events:
+   if e['kind']=='EXEC':e['path']='/dev/fd/16'
+  self.assertEqual(len(dependencies(proof,events,owners,500,{(0,101,42,1)})),1)
+  events[0]['exe_key']=(99,99,999,999)
+  with self.assertRaises(Refused):dependencies(proof,events,owners,500,{(0,101,42,1)})
  def test_unrelated_device_is_not_attributed(self):
   proof,events,owners=self.fixture();events[-1]['key']=(0,102,42,1)
   self.assertEqual(dependencies(proof,events,owners,500,{(0,102,42,1)}),[])
