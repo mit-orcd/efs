@@ -110,14 +110,21 @@ class Broker:
     def observe_producers(self,row,groups,clock):
         from external_inputs import identity as file_identity
         prefix=f'/user.slice/user-{self.uid}.slice/user@{self.uid}.service/app.slice/efs-diag-{self.nonce}.service/'
+        processes={p['pid']:p for p in row['processes']}
+        for role,observed in self.producer_observations.items():
+            clock();pid=observed['process']['pid']
+            check(processes.get(pid)==observed['process'] and
+                  groups.get(str(pid),'').removeprefix('0::')==observed['cgroup'],
+                  'producer process replaced')
         for process in row['processes']:
             clock()
             group=groups[str(process['pid'])].removeprefix('0::')
             if not group.startswith(prefix):continue
             role=group[len(prefix):]
             if role not in ('node1','node2','node3','client1','client2'):continue
-            if role in self.producer_observations:
-                check(process==self.producer_observations[role]['process'],'producer process replaced');continue
+            # Helpers inherit the producer's cgroup. The recorded leader was
+            # checked above; descendants retain the normal global scan checks.
+            if role in self.producer_observations:continue
             executable=self.root/'build'/('efsd' if role.startswith('node') else 'efs-fuse')
             if os.readlink('/proc/'+str(process['pid'])+'/exe')!=str(executable):continue
             actual=file_identity(executable,clock=clock)
