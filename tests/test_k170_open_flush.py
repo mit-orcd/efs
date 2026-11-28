@@ -212,7 +212,9 @@ int efs_client_data_commit(efs_ino_t i){(void)i;return EFS_OK;}
 static void efs_fuse_log_err(const char *op,int rc,fuse_ino_t i,uint64_t o,size_t n,const char *p){(void)op;(void)rc;(void)i;(void)o;(void)n;(void)p;}
 /* fallocate around its flush: the range is inside the file, so the flush's result is the answer. */
 typedef void *fuse_req_t;
+#ifndef FALLOC_FL_KEEP_SIZE /* glibc defines it already */
 #define FALLOC_FL_KEEP_SIZE 1
+#endif
 static fuse_req_t t_req;static int replied;
 static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
