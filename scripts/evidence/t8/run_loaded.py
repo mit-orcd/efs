@@ -43,7 +43,7 @@ for run in range(1,6):
      capture.flush()
      with open(capture.name) as transcript:
       transcript.seek(offset);output=transcript.read()
-     completed=('query large delta: PASS' in output if command[0]=='./tests/test_query_delta' else any(line.startswith('fsync') and 'PASS' in line for line in output.splitlines())) and 'NOTRUN' not in output
+     completed=('query large delta: PASS' in output if command[0]=='./tests/test_query_delta' else any(line.startswith('K110 barrier history: fsync') and 'PASS' in line for line in output.splitlines())) and 'NOTRUN' not in output
      result={'command':command,'seconds':elapsed,'exit':rc,'limit':limit,'completed':completed,'full_active':p.poll() is None,'binaries_before':before,'binaries_after':after}
      result['pass']=rc==0 and completed and elapsed<=limit and result['full_active'] and before==after
      probes.append(result);capture.write('T8_TIMING '+json.dumps(result)+'\n');capture.flush()
