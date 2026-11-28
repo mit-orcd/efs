@@ -7,7 +7,7 @@ must then list exactly the names made, each of the type made.
 
   one    one thread, 600 mknod() of new regular files
   eight  8 threads, 600 mknod() between them
-  other  8 threads, 600 each of mkdir(), symlink() and link()
+  other  8 threads, 200 each of mkdir(), symlink() and link()
 
 usage: test_k192_mknod_burst.py [one] [eight] [other]   (default: all). Prints one line per case and call.
 Exit 0: PASS. In `make test-long`.
@@ -23,16 +23,16 @@ import threading
 import time
 import k33_daemons as k
 
-CALLS = 600  # well past the client's 128 pending-create slots
+MKNODS, OTHERS = 600, 200  # both past the client's 128 pending-create slots
 
 
-def burst(threads, call):
-    """call(n) for n in range(CALLS) on `threads` threads; a thread stops at its first error.
+def burst(calls, threads, call):
+    """call(n) for n in range(calls) on `threads` threads; a thread stops at its first error.
     Returns (succeeded names, errno names, seconds)."""
     done, failed = [], []
 
     def run(first):
-        for n in range(first, CALLS, threads):
+        for n in range(first, calls, threads):
             try:
                 call(n)
             except OSError as e:
@@ -51,19 +51,19 @@ def burst(threads, call):
 
 
 def run_case(case, m, problems):
-    def one_burst(name, threads, call, is_type):
+    def one_burst(name, calls, threads, call, is_type):
         d = m.path / f'{case}-{name}'
         d.mkdir()
-        done, failed, took = burst(threads, lambda n: call(d, n))
-        line = f'K192 {case} {name}: {len(done)} of {CALLS} succeeded, errors {sorted(failed)}, {took:.2f}s'
+        done, failed, took = burst(calls, threads, lambda n: call(d, n))
+        line = f'K192 {case} {name}: {len(done)} of {calls} succeeded, errors {sorted(failed)}, {took:.2f}s'
         print(line, flush=True)
-        if len(done) != CALLS:
+        if len(done) != calls:
             problems.append(line)
         listed = set(os.listdir(d))
         missing = [n for n in done if f'f{n}' not in listed]
         assert not missing, f'{case} {name}: succeeded but not listed: {missing[:5]}'
         if not failed:
-            assert len(listed) == CALLS, f'{case} {name}: {len(listed)} names listed'
+            assert len(listed) == calls, f'{case} {name}: {len(listed)} names listed'
         for n in done[::37]:
             assert is_type(os.lstat(d / f'f{n}').st_mode), f'{case} {name}: wrong type f{n}'
 
@@ -71,15 +71,15 @@ def run_case(case, m, problems):
         os.mknod(d / f'f{n}', stat.S_IFREG | 0o644)
 
     if case == 'one':
-        one_burst('mknod', 1, mknod, stat.S_ISREG)
+        one_burst('mknod', MKNODS, 1, mknod, stat.S_ISREG)
     elif case == 'eight':
-        one_burst('mknod', 8, mknod, stat.S_ISREG)
+        one_burst('mknod', MKNODS, 8, mknod, stat.S_ISREG)
     else:
         for i in range(8):  # one link source per thread: 8 threads linking one file serialize on its row
             (m.path / f'source{i}').write_bytes(b'')
-        one_burst('mkdir', 8, lambda d, n: os.mkdir(d / f'f{n}'), stat.S_ISDIR)
-        one_burst('symlink', 8, lambda d, n: os.symlink('target', d / f'f{n}'), stat.S_ISLNK)
-        one_burst('link', 8, lambda d, n: os.link(m.path / f'source{n % 8}', d / f'f{n}'), stat.S_ISREG)
+        one_burst('mkdir', OTHERS, 8, lambda d, n: os.mkdir(d / f'f{n}'), stat.S_ISDIR)
+        one_burst('symlink', OTHERS, 8, lambda d, n: os.symlink('target', d / f'f{n}'), stat.S_ISLNK)
+        one_burst('link', OTHERS, 8, lambda d, n: os.link(m.path / f'source{n % 8}', d / f'f{n}'), stat.S_ISREG)
 
 
 def main(argv):

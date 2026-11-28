@@ -2,8 +2,8 @@
 """K192 measurements: how long mknod() of regular files stays refused, and what a mknod() costs. No faults or holds.
 Run from the tree under test: ../k184/run.py scripts/evidence/k192/refusal.py. Prints K192R lines:
 
-  refused   one thread: calls that succeed before the first error; then, calling again at once and without pause for
-            10 s, the time to the first success and how many succeed and fail
+  refused   one thread: calls that succeed before the first error, and what one open(O_CREAT|O_EXCL) answers right
+            then; then, calling again at once and without pause for 10 s, the time to the first success and how many succeed and fail
   quiet     after 30 s without a call: how many succeed in a row before the next error (at most 600)
   cost      new mounts, 120 calls each (under the 128 slots): p50, p99 and rate of mknod() and of
             open(O_CREAT|O_EXCL)+close(), on 1 and on 8 threads (8 threads: 15 calls each)
@@ -83,6 +83,8 @@ def main():
         begun = time.monotonic()
         first, error = until_error(d, 'a', 600)
         print(f'K192R refused: {first} succeeded in {time.monotonic() - begun:.2f}s, then {error}', flush=True)
+        print(f'K192R at that moment open(O_CREAT|O_EXCL) on the same mount: {attempt(create, d / "o0") or "ok"}',
+              flush=True)
         begun, ok, bad, gaps, last, n = time.monotonic(), 0, {}, [], None, 0
         while time.monotonic() - begun < 10:
             e = attempt(mknod, d / f'b{n}')
