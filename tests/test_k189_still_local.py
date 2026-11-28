@@ -10,6 +10,8 @@ entry), so the coordinator reads the directory row again after its PREPAREs appl
   2  each of the six transactions calls it after its last PREPARE or PREPARE wait and before its COMMIT.
   3  no other function can commit one: every caller of host_txn_commit(_ex) is listed here, and every function that
      builds a DECIDE with the verdict it passes (the finisher and the recovery scan only abort).
+  4  host_aborted_busy, cut the same way: PROTO with ABORT recorded is BUSY (the client resends); any other answer, a
+     COMMIT record or no readable record stays; each of the six calls it after its commit.
 
 Mutants of the source must fail each part."""
 import os
@@ -82,15 +84,51 @@ int main(void)
 '''
 
 
-def run_check(src, tag, directory):
-    body = functions(src).get('host_still_local')
-    assert body, 'K189: raft_host.c has no host_still_local: nothing reads the layout again before COMMIT'
+def run_check(src, tag, directory, name='host_still_local', harness=HARNESS):
+    body = functions(src).get(name)
+    assert body, f'K189: raft_host.c has no {name}'
     p = Path(directory) / (tag + '.c')
-    p.write_text(HARNESS.replace('CHECK', body))
+    p.write_text(harness.replace('CHECK', body))
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
                    ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
                     str(p), '-o', str(p.with_suffix(''))], check=True)
     return subprocess.run([str(p.with_suffix(''))], capture_output=True, text=True)
+
+
+# ---- 4: a COMMIT refused because ABORT is recorded ----
+ABORT_HARNESS = r'''
+#include "efs/common.h"
+#include "efs/txn.h"
+#include <stdio.h>
+struct efs_kv;
+struct efs_raft_host { struct efs_kv *kv; };
+static int get_rc, recorded, reads;
+int efs_txn_decision_get(struct efs_kv *kv, uint32_t coord, const struct efs_txid *t, int *decision)
+{ (void)kv; (void)t; reads++; if (coord != 9) return EFS_ERR_INVAL; if (!get_rc) *decision = recorded; return get_rc; }
+CHECK
+static int bad;
+static void is(const char *what, int rc, int grc, int dec, int want, int want_reads)
+{
+    struct efs_raft_host h = {0};
+    struct efs_txid t = {{0}};
+    get_rc = grc; recorded = dec; reads = 0;
+    int got = host_aborted_busy(&h, &t, 9, rc);
+    if (got != want || reads != want_reads) { printf("FAIL %s: rc=%d reads=%d\n", what, got, reads); bad = 1; }
+}
+int main(void)
+{
+    is("abort recorded", EFS_ERR_PROTO, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 1);
+    is("commit recorded", EFS_ERR_PROTO, 0, EFS_TXN_COMMIT, EFS_ERR_PROTO, 1);
+    is("no record here", EFS_ERR_PROTO, EFS_ERR_NOT_FOUND, 0, EFS_ERR_PROTO, 1);
+    is("record reclaimed", EFS_ERR_PROTO, EFS_ERR_STALE, 0, EFS_ERR_PROTO, 1);
+    is("committed", EFS_OK, 0, EFS_TXN_ABORT, EFS_OK, 0);
+    is("wait ran out", EFS_ERR_BUSY, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 0);
+    is("victim moved", EFS_ERR_STALE, 0, EFS_TXN_ABORT, EFS_ERR_STALE, 0);
+    is("no leader", EFS_ERR_NOT_PRIMARY, 0, EFS_TXN_ABORT, EFS_ERR_NOT_PRIMARY, 0);
+    if (!bad) puts("K189: a COMMIT refused by a recorded ABORT is BUSY PASS");
+    return bad;
+}
+'''
 
 
 # ---- 2 and 3: where the check stands, and who can commit ----
@@ -135,6 +173,8 @@ def audit(src):
         before = body[:commit.start()]
         prepared = max([m.start() for m in re.finditer(r'\bhost_(prep\w*|wait_refs|old_key_prep|ug_pin)\(', before)],
                        default=-1)
+        if 'rc = host_aborted_busy(h, &t, coord, rc);' not in body[commit.start():]:
+            bad.append(f'{n}: a COMMIT refused by a recorded ABORT is not turned into BUSY')
         for pair in pairs:
             at = before.find(f'rc = host_still_local(h, {pair});')
             if at < 0:
@@ -164,6 +204,19 @@ with tempfile.TemporaryDirectory(prefix='efs-k189s-') as t:
         body = functions(text)['host_still_local']
         assert old in body, f'K189 mutant {tag}: pattern missing'
         mutant = run_check(body.replace(old, new, 1), tag, t)
+        assert mutant.returncode != 0, f'K189 mutant {tag} survived'
+        print(f'K189 mutant {tag} killed')
+
+with tempfile.TemporaryDirectory(prefix='efs-k189a-') as t:
+    ok = run_check(text, 'abort', t, 'host_aborted_busy', ABORT_HARNESS)
+    print(ok.stdout.strip() or ok.stderr.strip())
+    assert ok.returncode == 0, 'K189: host_aborted_busy fails its cases'
+    body = functions(text)['host_aborted_busy']
+    for tag, old, new in (('any-record', 'decision == EFS_TXN_ABORT', '1'),
+                          ('never-busy', 'rc = EFS_ERR_BUSY;', '(void)0;'),
+                          ('any-answer', 'rc == EFS_ERR_PROTO &&', 'rc != EFS_OK &&')):
+        assert old in body, f'K189 mutant {tag}: pattern missing'
+        mutant = run_check(body.replace(old, new, 1), tag, t, 'host_aborted_busy', ABORT_HARNESS)
         assert mutant.returncode != 0, f'K189 mutant {tag} survived'
         print(f'K189 mutant {tag} killed')
 

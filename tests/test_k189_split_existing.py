@@ -4,8 +4,9 @@
 `a` (mount on member 1) calls unlink(d/name) or rename(file, d/name) while d is LOCAL and is held at a server FIFO;
 d then starts to split. The name's dir lane is in the other Raft group, so the migration copies it to a second key in
 one transaction and removes the old key in a second one. Cells (call by point):
-  prepared  `a` held with its PREPAREs applied, the migration released: it must not finish the split past them. The
-            proof that it ran is a second splitting directory, which takes turns with d
+  prepared  `a` held with its PREPAREs applied, the migration released: it must be refused for d (the `dir migrate
+            busy` line) and not finish the split past them. The hold ends there, within the 5 s
+            after which recovery would abort the transaction
   held      `a` held before its PREPAREs and released while d is SPLITTING and nothing is moved
   moved     the same, released after the split finished
   between   the same, released between the migration's two transactions: the old key still holds the bytes `a` read,
@@ -32,7 +33,6 @@ CLEANUP = 'EFS_FAULT_DIR_CLEANUP_HOLD_FILE'
 CAPTURED = {'unlink': 'EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE', 'rename': 'EFS_FAULT_RENAME_HOLD_CAPTURED_FILE'}
 PREPARED = {'unlink': 'EFS_FAULT_REMOVE_HOLD_PREPARED_FILE', 'rename': m.PREPARED, 'link': m.PREPARED}
 POINTS = ('prepared', 'held', 'moved', 'between')
-DIR_MIGRATE = 2
 CELLS = [(c, p) for c in CAPTURED for p in POINTS] + [('link', 'prepared')]
 
 
@@ -71,7 +71,7 @@ def finished(cl, ino):
 
 def cell(cl, call, point):
     base = cl.b.path
-    for x in ('d', 's', 'canary'):
+    for x in ('d', 's'):
         (base / x).mkdir()
     d, ino = base / 'd', os.stat(base / 'd').st_ino
     name = next(x for x in (f'n-{j}' for j in range(4096)) if lane(x) % 2 == 1)
@@ -129,14 +129,9 @@ def cell(cl, call, point):
             if finished(cl, ino):
                 wrong.append('the split finished past a pending PUT on the old key')
         else:
-            canary = os.stat(base / 'canary').st_ino
-            for j in range(5):
-                (base / 'canary' / even(f'c{j}')).write_bytes(b'')
             migration.unlink()
-            # two steps of the second directory (3 replicas, so more than 3 lines): a pass between them took d. The
-            # hold must stay under the 5 s after which recovery aborts a prepared transaction
-            moved = f'dir step kind={DIR_MIGRATE} ino={canary} rc=0'
-            wait(cl.c, 'the second directory moved two names', lambda: cl.count(moved) > 3)
+            refused = f'host-fault: dir migrate busy ino={ino}'
+            wait(cl.c, 'the migration of d was refused or done', lambda: cl.count(refused) or finished(cl, ino))
             assert a.is_alive(), f'a returned {result} while held'
             assert finished(cl, ino) == 0, 'the split finished past a pending intent on the old key'
         gate.release()

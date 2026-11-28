@@ -20525,6 +20525,20 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
 }
 
+/* K189: a namespace COMMIT answered PROTO with ABORT recorded: recovery (a transaction HOST_REC_AGE_NS old) or the
+ * finisher decided first. Nothing of it applied and nothing will, so answer BUSY, which the client resends. The DECIDE
+ * answered after applying here, so the record is local; any other PROTO, or no record here, stays PROTO. */
+__attribute__((noinline))
+static int host_aborted_busy(struct efs_raft_host *h, const struct efs_txid *t, uint32_t coord, int rc)
+{
+    int decision = EFS_TXN_UNDECIDED;
+
+    if (rc == EFS_ERR_PROTO && efs_txn_decision_get(h->kv, coord, t, &decision) == EFS_OK &&
+        decision == EFS_TXN_ABORT)
+        rc = EFS_ERR_BUSY;
+    return rc;
+}
+
 /* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
  * values are not symlink targets (EFS_TXN_BASE_VALUE_MAX, the value bound before
  * EFS_TXN_VALUE_MAX admitted them) and the
@@ -21993,6 +22007,10 @@ static void host_dir_spread_pass(struct efs_raft_host *h)
             }
 #endif
             rc = host_dir_migrate(h, dir, cmd, HOST_DIR_LEN, &hint);
+#if EFS_FAULTS
+            if (serve_fault && rc == EFS_ERR_BUSY) /* sync: test-only fault or debug hook */
+                fprintf(stderr, "host-fault: dir migrate busy ino=%llu\n", (unsigned long long)dir);
+#endif
         } else {
             efs_dir_spread_note(dir);
             return;
@@ -22534,6 +22552,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
     return rc;
@@ -22888,6 +22907,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             g_fault_mkdir_defer = 1;
 #endif
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
 #if EFS_FAULTS
             g_fault_mkdir_defer = 0;
 #endif
@@ -23617,6 +23637,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 rmdir_done:
@@ -23940,6 +23961,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 unlink_done:
@@ -25403,6 +25425,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 link_done:
@@ -26184,6 +26207,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 rename_done:
