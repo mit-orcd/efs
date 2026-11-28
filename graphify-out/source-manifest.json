@@ -3501,7 +3501,7 @@
     "src/client/stage_evict.c": "b2270935027abfc1dcd66de54aa0620e378ef1199d63b06d7e0fa6a0c036efe5",
     "src/client/stop_control.h": "fbf5a9f0fe722f193bc462740a6d87d4cabeb41f84810240fefb72965c605575",
     "src/client/stop_phase.c": "ff693f481ac8a0ca7c30c0d75cbf6c32508dc2aa6d1248f15172888173d6bed1",
-    "src/client/write.c": "588003e16bd0f5e7574126535a0085fa6207aa892000e05c4764f6139f7e97ee",
+    "src/client/write.c": "a0eba0933240b9fdb407fec22ddf824f1fc74af12bfb34b8a750598ca845b61a",
     "src/client/writer_state.c": "ada9b17026996ddebd4179e71fb5d698920f6a57b998688c3cd6856f8d57df1e",
     "src/common/README.md": "4702151bcc1b67b74e9971a1a484b2747f9ddc4724fb0a360d921551aadc23fb",
     "src/common/batch_obs.c": "e72017dfec6c94e04e039bf95b4502104039c7285785b0b33bfe8c3756a195b3",
@@ -4286,7 +4286,7 @@
     "tests/test_k171_ticket_wait.py": "80ce16ae5797ab3bd89c03e464f37f45230aca7b1a6bd718319ae37459c8499f",
     "tests/test_k176_flush_park.py": "2791d2f490df501d4c098280db7cb845c8732188fb0cd79e4c4ae1b7dcb9ac25",
     "tests/test_k176_full_ask.py": "9cff5850cb8d7e54d607e2bc34a25815379b15c4d3dee11f79c4478499ff0374",
-    "tests/test_k176_full_store.py": "b8e7127c186247bd1bbfeb18133eeb230092cd3147b9f97f7ff8de3a513b1f7a",
+    "tests/test_k176_full_store.py": "855bbf0a292157508828f51fc04c1224c10f95fe0e6941bff805efc3afdfd81c",
     "tests/test_k176_full_verdict.c": "a040d7f3ad4cb81f9287161ae3ef1736a6431e214d3ac431dcf2ce23f1be8f69",
     "tests/test_k184_create_stale.py": "035f17d6bc78256ac27dcbb78ce4cecae9f81e92b0d8d32d1a41ec496cb2f8d6",
     "tests/test_k185_read.py": "2b2c3b15e49eeb60207605509333cceee7719536b281460ee8985c23d9c19b9f",
@@ -4844,5 +4844,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "1f9d37eb2a04abb13f0f59b30b690ad9edd5ecc4"
+  "source_commit": "ab44e90653edf9be96a10b2bcbd75dcc22d49e5d"
 }

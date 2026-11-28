@@ -3627,8 +3627,7 @@ static void put_full_say(efs_node_id_t id, int full, const char *cause)
     if (g_put_full[id].said == full)
         return;
     g_put_full[id].said = (uint8_t)full;
-    fprintf(stderr, "put-full-verdict node=%u full=%d cause=%s reclaimed=%llu\n",
-            (unsigned)id, full, cause, (unsigned long long)g_put_full[id].high);
+    fprintf(stderr, "put-full-verdict node=%u full=%d cause=%s\n", (unsigned)id, full, cause);
 }
 
 static void put_full_accepted(efs_node_id_t id)

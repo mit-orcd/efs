@@ -270,22 +270,26 @@ try:
           and ' data-rc=-11 ' in refusal[0], '--stop on a full store', r.returncode, refusal)
     r = subprocess.run(ctl + ['--resume', str(p.path)], env=mount_env, capture_output=True, text=True, timeout=HUNG_S)
     check(r.returncode == 0, '--resume', r.stderr)
+    t = time.monotonic()
     quiet = parked(quiet or before)
+    print(f'after --resume: PUTs {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
     check(quiet, 'chunks are sent again for ever after the refused stop', puts())
 
     # Room again: removed files free the members, new writes succeed.
     full = [used(i) for i in (1, 2, 3)]
     for name in [o['name'] for o in outs] + ['late-fsync', 'late-close', 'fill']:
         check(not call(os.unlink, m.path / name)[1], 'unlink', name)
-    end = time.monotonic() + 60   # only ends a hung run
+    t = time.monotonic()
+    end = t + 60   # only ends a hung run
     while not all(used(i) < full[i - 1] // 2 for i in (1, 2, 3)) and time.monotonic() < end:
         time.sleep(0.1)
-    print(f'ledgers after unlink: {[used(i) for i in (1, 2, 3)]} of {full}', flush=True)
+    print(f'ledgers after unlink: {[used(i) for i in (1, 2, 3)]} of {full} after {time.monotonic() - t:.1f} s', flush=True)
     check(time.monotonic() < end, 'room never came back')
     freed = puts()
     check(freed == quiet, 'a parked mount sent a chunk when room returned', quiet, freed)
+    t = time.monotonic()
     got = held.communicate('go\n', timeout=HUNG_S)[0].split()
-    print(f'held file after room: fsync, close = {got}, PUTs {puts()}', flush=True)
+    print(f'held file after room: fsync, close = {got} in {time.monotonic() - t:.1f} s, PUTs {puts()}', flush=True)
     check(got == ['OK', 'OK'], 'fsync of the held file once there is room', got)
     data, e = call((v.path / 'held').read_bytes)
     check(data == payload('held', REQ) * HELD, 'the held bytes are stored', name_of(e))
