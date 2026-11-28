@@ -26,10 +26,25 @@ measured: full again within 30 s). `efs_fuse_create_at` is also `open(O_CREAT)`'
 ## Fix
 
 `efs_pending_create_settle` (`open.c`) clears `mknod()`'s token before the reply, on the call's own 30 s budget; the
-retry pass gets only what is still owed. A running call is then all that holds a slot (32 FUSE threads by default).
-The drain and the new function share one step (`efs_pending_create_step`). A `BUSY` answer is retried after
-`efs_client_opid_wait(1)`, the wait `efs_fuse_create_begin_wait` already uses: no new sleep, no raised bound, same
-table size, no wire or server change.
+retry pass gets only what is still owed. A call that settles holds its slot only while it runs (32 FUSE threads by default).
+The drain and the new function share one step (`efs_pending_create_step`). No new sleep, no raised bound, same table
+size, no wire or server change.
+
+After the review (`e330a9641`):
+
+- A create that finds all 128 slots held now waits for one: `efs_pending_create_free` broadcasts a condition variable
+  on the table's mutex, and `efs_pending_create_alloc` waits on it until the call's deadline (the earlier of the
+  inherited one and 30 s), then answers `EBUSY`, as the create path does at its deadline. `ENOMEM` is left for a
+  failed allocation. This covers `open(O_CREAT)` too.
+- `efs_pending_create_settle` retries `NET` and `NOT_PRIMARY` as well as `BUSY`, on the same budget, and stops at a
+  recorded lease answer, which a retry cannot change.
+- Its wait is `efs_client_opid_wait_changed(sig, 1)` with `sig` read before the attempt. The `BUSY` it can repeat is
+  a full identity window, and that is signalled: `opid_end` bumps the signature and broadcasts `opid_cv`, so the wait
+  ends on the event and one that lands during the attempt is not slept through. `NET` and `NOT_PRIMARY` have no local
+  event, so 1 ms bounds the wait (`efs_fuse_create_resume_wait` sleeps 1 ms for the same). By reading, the lock and
+  lease calls inside the step retry `BUSY` themselves and return it only at the deadline, and the lease and session
+  commands retry a lost reply and `NOT_PRIMARY` themselves while a deadline is set, so these come back to this loop
+  rarely. No election during a burst was run.
 
 ## Results
 
@@ -76,9 +91,12 @@ four of them that need only Linux (`test_namespace_bounds`, `test_k150_collector
 
 ## Limits
 
-- `ENOMEM` is still reachable when 128 creates are owed at once: cleanups that reached their 30 s deadline or got
-  another refusal, creates whose reply was lost (queued as before), or more than 128 creating calls running (needs
-  `max_threads` above the default 32). Not run.
+- When 128 creates are owed at once (cleanups that reached their 30 s deadline or got another refusal, creates whose
+  reply was lost, or more than 128 creating calls running, which needs `max_threads` above the default 32), a further
+  create waits and gets `EBUSY` at its deadline; before the review it got `ENOMEM` at once. A waiting call keeps its
+  FUSE thread. Run only in the unit test (full table: woken by a free; `BUSY` at the deadline).
+- By reading, not reproduced: a cleanup whose lease command has a recorded refusal keeps its slot until unmount (the
+  retry pass requeues it); whether the server can record one for this command was not checked.
 - By reading: while the cleanup cannot commit, a `mknod()` whose file exists now replies only when the cleanup
   succeeds or the 30 s budget ends (then success). The lease call retries lost replies, `NOT_PRIMARY` and `BUSY`
   itself until that deadline, so a leader change does not queue early. No fault was injected.
