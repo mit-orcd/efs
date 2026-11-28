@@ -322,10 +322,10 @@ Historical October 22 legend (retained):
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFY | yes | [K196](k/K196.md) |
 | K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | OPEN | no | [K197](k/K197.md) |
 | K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
-| K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | OPEN | yes | [K199](k/K199.md) |
+| K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 73 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (200 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 74 VERIFY / 4 CLOSED / 6 DECIDED / 16 OPEN (200 rows).
 <!-- K-REGISTER:END -->
 
 
