@@ -1370,7 +1370,7 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/ticket-stream/` (`SHA256S
 
 ## 20. Change 1, commit 3: the flush, append lock, unit and COMMIT waits (Nov 27)
 
-**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`, and any mount in which a member is silent or restarted during the changed COMMIT wait (`test_k110_barrier_history.py`, which goes through `fsync`, was not run on this commit).** After the review's fixes (product source `c90309e92`, which differs by the ledger change only): PASS on `xorinox` for the parts in [Runs after the review](#runs-after-the-review); the other mount tests, `k153`, `rowloops`, `append_linux.sh` and the progress mutants were not rerun. With [the append identity change](#the-append-identity) (product source `c80a389a5`): PASS on `xorinox` for [those parts and the new ones](#runs-with-the-identity-change), `O_APPEND` mounted over loopback TCP included; NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA. K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
+**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`, and any mount in which a member is silent or restarted during the changed COMMIT wait (`test_k110_barrier_history.py`, which goes through `fsync`, was not run on this commit).** After the review's fixes (product source `c90309e92`, which differs by the ledger change only): PASS on `xorinox` for the parts in [Runs after the review](#runs-after-the-review); the other mount tests, `k153`, `rowloops`, `append_linux.sh` and the progress mutants were not rerun. With [the append identity change](#the-append-identity) (product source `c80a389a5`): PASS on `xorinox` for [those parts and the new ones](#runs-with-the-identity-change), `O_APPEND` mounted over loopback TCP included; NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA. On `4739aeb0c` the tree, the touched sanitizer entries and the mounted `O_APPEND` tests pass, and **a [one-mount stress with 32 appending threads](#runs-on-4739aeb0c-and-the-one-mount-stress) FAILED in 2 of 12 runs (0 of 12 on `6edb2848d`): metadata group 0 stopped applying and `write()` and `close()` failed. Cause not found; not shown whether the identity change makes it reachable.** K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
 
 Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also merges devel `56c751ff9` (K189, no conflict).
 
@@ -1432,7 +1432,7 @@ Added before commit 3 landed (coordinator's ruling, Nov 28), from the review of 
 
 **What can still hold the window** (unchanged by the ruling, by reading): a **sent** identity goes through the same waits when its reservation answered `BUSY` or its fence was not delivered, and through the abandon's own 10 s. It can close admission to the whole mount for that long, as an unsent one did. A replay needs the identity.
 
-**Limits.** A woken append retakes the lock, passes the publication wait and queues its stage before it tries again, while a namespace operation tries at the wake. Under a window that stays full an append can lose every race and end `EAGAIN` at its deadline; not measured. `efs_client_opid_wait_changed` sleeps on `CLOCK_REALTIME`: a clock stepped back lengthens that sleep until some identity ends (`opid_begin` rechecks every 50 ms). `efs_client_append_begin` has no caller in `src/` any more and is left in place (`test_append_sequence.py` uses it).
+**Limits.** A woken append retakes the lock, passes the publication wait and queues its stage before it tries again, while a namespace operation tries at the wake. Under a window that stays full an append can lose every race and end `EAGAIN` at its deadline. [Measured](#runs-on-4739aeb0c-and-the-one-mount-stress) with 32 appenders on one mount: no call ended that way in a run without the stall below, but calls over 2 s went from 0 to 4 per run to 4 to 42, longest 6.9 s against 2.7 s. `efs_client_opid_wait_changed` sleeps on `CLOCK_REALTIME`: a clock stepped back lengthens that sleep until some identity ends (`opid_begin` rechecks every 50 ms). `efs_client_append_begin` has no caller in `src/` any more and is left in place (`test_append_sequence.py` uses it).
 
 **Test.** [`test_k171_append_identity.py`](../../../tests/test_k171_append_identity.py) (5 s row, in the sanitizer gate): the real loop over the real admission. For each of the four waits sixteen appends, one per file, are parked in it and 48 creates are admitted and ended meanwhile; one sent append parked in each wait keeps its identity and replays it; six cases for the full window (the sleep holds neither lock nor stage, a change between the refused try and the sleep is seen, 1,000 rounds, the deadline, no deadline, a used-up sequence). The lock case parks the retake after the writers' wait; the entry wait of the old code is the same call there. **Control:** with `append.c` of `6edb2848d` the four unsent cases fail with `a create on another file was not admitted: 16 identities held by parked appends`; its full-window cases fail too (it polled instead), and the sent cases pass.
 
@@ -1573,14 +1573,14 @@ Same host and tool versions, Nov 28, `git archive` of `c80a389a5` under `$HOME`,
 | `k153`, `rowloops` | PASS |
 | `append_linux.sh` (plain, TSan, ASan/UBSan) | 23 of 23 steps, no TSan warning; `stage_busy_probe` `rc=-EAGAIN attempts=1 reserve_rpcs=0 waited_ms=0` |
 | `test_k171_append_identity.py`, 400 runs, 16 at a time | 0 failures |
-| sanitizer gate entries touched | TSan 29 of 29, ASan/UBSan 31 of 31 |
+| sanitizer gate entries touched | TSan 29 of 29, ASan/UBSan 31 of 31; the `k171_append_identity` entry ran **without** a sanitizer (the test ignored the gate's flags until `4739aeb0c`, [rerun](#runs-on-4739aeb0c-and-the-one-mount-stress)) |
 | `test_k171_close_slow_put.py`, `test_k33_bookkeeping.py`, `test_k33_interrupt.py` | PASS: 26 (close's REPORT waited 10,027 ms), 31, 34 s |
 | `test_b_geometry.py` `grow-a`, `grow-b`, `full` | PASS: 55, 70, 48 s |
 | `test_u1_flush_direct_mounted.py` plain, `--zero`, `--restart` | PASS: 7, 7, 9 s |
 | mounted `O_APPEND`: `test_k137_shared_append.py`, `test_k137_foreign_hold.py`, `test_k129_idle_appender.py`, `test_k129_dead_appender.py`, `test_k142_ordered_wait.py`, `test_k114_false_cut.py append` | PASS: 10, 23, 21, 31, 14, 13 s |
 | Mac: `k137_mutants.py` C1 to C11 on `test_append_reserve_budget.py` (anchors of C4 and C6 follow the code) | 11 of 11 killed; its mounted and server mutants not run |
 
-All mounts: daemons and mounts on `127.0.0.1`, free ports, TCP, buffered; no leftover process or mount, no `progress-contract broken` line in a kept log (the six `O_APPEND` tests keep no member or mount log). **No mounted test parks an append in one of the four waits or fills the identity window**, so the full-window sleep is shown by unit test only. Binaries (`EFS_GIT_ID=c80a389a5`), SHA-256 prefixes: `efs-fuse` `e7a1aba4`, `efs-mgmt` `3357a5d7`, `efsd` `3a724f22`, `tests/faults/efsd` `54858141`; U1's fault tree: `fe1b123c`, `69a2c43d`, `12438c8f`.
+All mounts: daemons and mounts on `127.0.0.1`, free ports, TCP, buffered; no leftover process or mount, no `progress-contract broken` line in a kept log (the six `O_APPEND` tests keep no member or mount log). **No mounted test parks an append in one of the four waits or fills the identity window**, so these runs do not exercise the full-window sleep (the [one-mount stress](#runs-on-4739aeb0c-and-the-one-mount-stress) does). Binaries (`EFS_GIT_ID=c80a389a5`), SHA-256 prefixes: `efs-fuse` `e7a1aba4`, `efs-mgmt` `3357a5d7`, `efsd` `3a724f22`, `tests/faults/efsd` `54858141`; U1's fault tree: `fe1b123c`, `69a2c43d`, `12438c8f`.
 
 Commands are those above, plus:
 
@@ -1592,6 +1592,54 @@ bash mount_run.sh <name> <tree> python3 tests/test_k137_shared_append.py    # an
 ```
 
 Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/identity/` (`SHA256SUMS`, itself `981b177d1031dc6ab0bc92a26a0de057a63f06541444b304ede0a1d3848ff67b`; `PRUNED.txt`: build trees and Raft logs removed). `~/efs-k171` on the host is deleted.
+
+### Runs on `4739aeb0c` and the one-mount stress
+
+**Verdict: the parts the landing asks for PASS; the one-mount stress FAILS.** `4739aeb0c` differs from `c80a389a5` in the identity test, in one log string of `append.c` and in README counts. `xorinox` (Rocky 10, gcc 14.3, 16 cores), Nov 28, `git archive` under `$HOME`, each run under 300 s. Binaries (`EFS_GIT_ID=4739aeb0c`), SHA-256 prefixes: `efs-fuse` `3f9a4d57`, `efs-mgmt` `abcc97a1`, `efsd` `d3587991`, `tests/faults/efsd` `71bed0fc`; baseline `6edb2848d` (the head before the identity change): `30c82840`, `6b0075e4`, `06888a70`, `26be4a98`.
+
+| Part | Result |
+|---|---|
+| `progress_linux.sh` `tree` | 180 of 180 commands |
+| sanitizer gate entries touched | TSan 29 of 29, ASan/UBSan 31 of 31; the identity test built with `-fsanitize=thread` and `-fsanitize=address,undefined` (read from its compile line through `CC`) |
+| `test_k171_append_identity.py` solo, then 16 at a time | 0 failures in 400 plain, 80 TSan and 80 ASan runs; longest 1.48, 1.83 and 1.95 s against its 5 s row |
+| the six mounted `O_APPEND` tests | PASS: 10, 25, 21, 31, 13, 13 s |
+| one-mount stress, 32 threads | **FAIL**, below |
+| `core`, `rows`, mutants, `k153`, `rowloops`, `append_linux.sh`, slow put, `k33`, `b_geometry`, U1 | not rerun; ran on `c80a389a5` |
+
+**Stress.** Three members (`tests/faults/efsd`, `--quota 1G`) and one mount on `127.0.0.1`, TCP, buffered; `EFS_OPID_TRACE_VERBOSE=1` (set by the driver). 32 threads append 4 KiB records for 45 s: 32 threads exceed the 16 identities of a mount. Server sources are the same in both heads (the diff is in `src/client/`).
+
+```bash
+# in a built tree, for each head; EFS_OPID_STATS=1 on the runs named why-* and rate-*; --pause 0 is the shape counted below
+EFS_OPID_STATS=1 K137_KEEP=<existing dir> bash scripts/evidence/k171/mount_run.sh <name> <tree under ~/efs-k171> \
+  timeout 200 python3 scripts/evidence/task-gh/k137_shared.py --mounts 1 --threads 32 --files 32 --seconds 45 --pause 0
+```
+
+32 files, no pause, the two heads in turn; 8 of the 12 runs per head are alternated pairs whose count was fixed in advance:
+
+| Measure | `4739aeb0c` | `6edb2848d` |
+|---|---|---|
+| runs; runs that failed | 12; **2** | 12; 0 |
+| records per passing run | 3,913 to 6,069 | 3,592 to 4,596 |
+| calls over 2 s, each passing run | 4, 31, 37, 42, 35, 7, 8, 11, 32, 11 | 1, 1, 0, 0, 1, 0, 0, 4, 0, 1, 2, 0 |
+| longest call, passing runs | 2.6 to 6.9 s | 1.8 to 2.7 s |
+| slowest thread's records, passing runs | 50 to 86 | 73 to 110 |
+
+With a 50 ms pause (one run each): 5,620 against 4,631 records, no call over 2 s, longest 1.6 against 1.4 s. With 4 files and no pause: 2,268 against 2,278 records, no call over 2 s, longest 1.0 s in both. All PASS.
+
+**The two failures.** Both: group 0 stopped applying and did not resume while its log went on; a sent reservation stayed unanswered as the mount's oldest identity, so the mount admitted none for more than 30 s. No member log has a line that explains the stop. `apply-sleep` waits of 100 ms or more: 724 and 1,579 in the two failed runs, none in any passing run whose logs were kept (the 15 passing `rate-*` runs whole, the earlier ones their tails).
+
+| Run | Group 0 | Client |
+|---|---|---|
+| `why-head-c` | members 1 and 2 report `applied=14146` from 06:37:44.9 on; commit 14,286 at shutdown, 06:38:32 | no identity taken from 06:37:44 to 06:38:23 (the oldest then 39 s old); 11 `append-no-identity`; 7 `close()` returned `EIO`. My wrapper ended the driver at 66 s, so the `write()` errnos are unknown |
+| `rate-src-1` | all three members report `applied=10589` from 06:44:49.3 to the end, 69.6 s; 13 s after the group got its leader | 56 failed calls; the first 12, the only ones printed, are `write()`: 1 `EBUSY` after 18.0 s, 6 `EAGAIN` and 5 `EIO` after 30 s; 9 `append-no-identity`. No data check (the driver then printed `OK` for the skipped check; fixed) |
+
+2 of 12 against 0 of 12 does not tell the heads apart (two-sided Fisher p about 0.5). Not found in `known-errors.md` or the K rows of devel `026632195` (searched for apply stalls). Whether the client change makes it reachable is not shown; the cause is server code outside this change. The failed runs' stores and Raft logs are kept.
+
+**The slow calls** (a throwaway probe, one line per identity take, not committed; two runs of the new head, both in the faster mode of about 6,000 records): 5,306 of 5,942 takes and 5,300 of 5,981 slept; one take slept at most 81 times; 52 and 47 takes waited more than 1 s and 3 and 2 more than 2 s (longest 3.1 and 2.5 s), in runs with 7 and 5 calls over 2 s. So the identity wait explains part of the tail there. The runs of about 4,000 records, with 31 to 42 slow calls, were not probed: **their cause is not shown.** By reading, a woken append retakes the lock and queues its stage before it tries again, so a new arrival can take the freed identity first.
+
+The driver now counts a failed `close()` as a failed call (before, it printed a traceback and could still say `PASS`; of the earlier runs only `why-head-c` has a traceback), prints the log-line counts over the whole logs, keeps whole logs, and keeps the run directory of a failed run.
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/stall/` (`SHA256SUMS`, itself `6288802a6bdbc47bc5c4011da24a575958b8aee727efb0114efd0453ca315ce6`; `PRUNED.txt`). **Kept for the open investigation:** `stall-head-c-work.tar.gz` and `rate.tar.gz` (stores of both failed runs). `~/efs-k171` on the host is deleted.
 
 ### What commits 4 and 5 still need
 
@@ -1605,7 +1653,10 @@ By reading; no code for any of it. Items marked review come from the one static 
 
 - **`write()` returns `EAGAIN` at the unit gate** (review; `fuse_unit_gate_wait`). While a scoped `fsync` or `close` of the same file waits for held units, multi-chunk writes of that file, and single-chunk writes inside a unit, now block where they never did. The wait ends B after the latest of its start and the REPORT's progress, or at the write's own end; until commit 5 the write's 30 s comes first. No byte is consumed. A blocking `write()` may not return `EAGAIN`.
 
-- **A reservation sent when the caller can no longer wait for it** (from the review of the K170 fix; `append_reserve_offset`). After a wait for cache room (K170's branch) or any other wait returns near the deadline, the reserve RPC is still sent, with milliseconds left, and times out. `append_abandon_identity` then runs on its own 10 s, not capped by the caller (`bounded` = 0), so `write()` returns `EIO` up to about 40 s after it started with no byte accepted; and if the reservation had applied, the server resolves it as a hole, a run of NUL bytes in an `O_APPEND` file (by reading; the K170 session reads a file back to see whether the hole appears). **Rule: do not send a reservation the caller can no longer wait for.**
+- **First item of commit 4, ahead of the rest: a reservation sent when the caller can no longer wait for it** (`append_reserve_offset`; coordinator, Nov 28: its own row, **blocks alpha**; devel `026632195` opens K191, a failed `O_APPEND` write leaving NUL bytes). Measured by the K170 session, not on this branch (`claude/k170-flush-wait` `666849e8d`, which holds the reproducer and evidence page), with all drain buffers held for about 30 s, on devel `56c751ff9` (4 of 4) and on its fix (11 of 11): a `write()` of 1,040,384 bytes on an `O_APPEND` file returns -1 `EIO` after 30.02 to 30.12 s with no byte reported written, and **the file keeps 1,040,384 NUL bytes at that offset**; a later append lands after them and a fresh mount reads the same. All 18 late reservations were cut by the deadline 1 to 25 ms after the send; none had waited in K170's room wait. Taking the identity last does not by itself stop the late send. `append_abandon_identity` runs on its own 10 s, not capped by the caller (`bounded` = 0). To do:
+  1. decide before the send, from the time left, that the caller can still wait for the answer; **a reservation the caller can no longer wait for is not sent**;
+  2. a sent reservation whose answer is lost must leave no hole: first say what the server does with an abandoned reservation today (who resolves it as a hole, and when) and what must change so the file does not grow by bytes nobody wrote. A server change is written down before it is built;
+  3. a test that fails on devel: force the case, read the file back, assert its size and that it holds no NUL run.
 
 **Commit 5** (entry totals, `EIO` for a blocking write, `SIGKILL`-only interrupts, step 1's `outer` tests):
 
@@ -1615,6 +1666,7 @@ By reading; no code for any of it. Items marked review come from the one static 
   3. no further proof RPCs to a member once the node verdict marks it down; with members down beyond the promise the call fails with `EIO` 30 s after the last answer.
 
   The 60 s job deadline of `stripe_prove` and its join before the second pass follow the same rule. To check there: over RDMA the COMMIT waiter runs no verdict (by reading), so rule 3 needs another source of "down".
+- **Errno mapping** (K170 session's run): one `write()` returned `EIO` instead of `EAGAIN` when the deadline cut write admission's own report, with nothing written (`efs_fuse/write.c:164`).
 - **The identity sleep** has no progress watch, and without a thread deadline it is one second over all rounds: once the 30 s goes, an append on a full window would end `EAGAIN` after one second. Give it the wait's own end.
 - **The append stripe** (review): per file, or released across the wait; measure first (above).
 - **The queued append stage keeps its stripe** (review): pressure drains of other files on it get `CONTENDED` until the stage ends. **The case of a writer that holds an acceptor slot and waits for cache room only this file's flush can free: at this head it does not form** (by reading). Between `write_accept_begin` and `write_accept_end` a writer does not wait for cache room (`efs_buf_alloc` never waits; without a buffer the writer leaves the bracket). It waits only for the fetch of a base chunk (member replies, a connection, a retry pause) and, for a packed base, for a read buffer from the read headroom, which writes never spend. So it ends: the fetch ends at its own bound and the writer leaves; meanwhile the stage, which follows that writer's record (a fetch stamps nothing), ends `BUSY` B after the holder's last progress or at the appender's own end; the `write()` returns `EAGAIN` with nothing reserved and releases the stripe. **Walk it again on the tree merged with K170**, whose writer waits for cache room while it holds the stage or a publishing burst.
