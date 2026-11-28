@@ -321,10 +321,10 @@ Historical October 22 legend (retained):
 | K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | OPEN | no | [K195](k/K195.md) |
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFY | yes | [K196](k/K196.md) |
 | K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | OPEN | no | [K197](k/K197.md) |
-| K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | OPEN | yes | [K198](k/K198.md) |
-| K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | OPEN | no | [K199](k/K199.md) |
+| K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
+| K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | OPEN | yes | [K199](k/K199.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 71 VERIFY / 4 CLOSED / 6 DECIDED / 18 OPEN (199 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 72 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (199 rows).
 <!-- K-REGISTER:END -->
 
 

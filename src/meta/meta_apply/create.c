@@ -13,7 +13,7 @@ int efs_meta_apply_create_refusal(struct efs_kv *kv,uint32_t shard,
 {
     if(!q || !efs_opid_req_valid(q) || !opid_hosted(&q->id) ||
        shard>EFS_KV_SHARD_MASK ||
-       (verdict!=EFS_ERR_EXIST && verdict!=EFS_ERR_STALE))return EFS_ERR_INVAL;
+       (verdict!=EFS_ERR_EXIST && verdict!=EFS_ERR_STALE && verdict!=EFS_ERR_OVERFLOW))return EFS_ERR_INVAL;
     struct efs_opid_reply reply;int rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&reply);
     if(rc<0)return rc;
     if(rc)return reply.rc;

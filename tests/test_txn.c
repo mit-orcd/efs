@@ -1578,6 +1578,65 @@ static int run_unmatched(void)
     return bad;
 }
 
+/* K199: one RESOLVE takes EFS_TXN_RESOLVE_ITEMS items of one transaction on one shard. A GUARD costs one item and a
+ * committed exclusive PUT three (row, version, intent). One record more answers TXN_FULL and changes nothing; DROP
+ * deletes any number of records, a page at a time. */
+static void test_k199_resolve_bound(void)
+{
+    static const struct { int excl; uint32_t fits; uint64_t id; } c[] = {
+        { 0, EFS_TXN_RESOLVE_ITEMS, 71 }, { 1, EFS_TXN_RESOLVE_ITEMS / 3, 72 },
+    };
+    for (int k = 0; k < 2; k++) {
+        for (uint32_t over = 0; over < 2; over++) {
+            struct efs_kv *kv = efs_kv_mem_create();
+            struct efs_txid t;
+            struct efs_txn_parts p = two(1, 2);
+            uint8_t key[70][EFS_KV_KEY_MAX], val[8] = { 7 };
+            uint32_t klen[70], n = c[k].fits + over;
+
+            tid(&t, (uint8_t)c[k].id);
+            CHECK(kv != NULL, "kv");
+            for (uint32_t i = 0; i < n; i++) {
+                CHECK(efs_kv_key_pver(1, 900 + i, key[i], &klen[i]) == EFS_OK, "key");
+                CHECK((c[k].excl ? efs_txn_prepare_excl(kv, &t, &p, key[i], klen[i], 0, EFS_TXN_PUT, val, 8)
+                                 : efs_txn_prepare_guard(kv, &t, &p, key[i], klen[i], 0)) == EFS_OK, "prepare");
+            }
+            CHECK(efs_txn_resolve(kv, &t, 1, EFS_TXN_COMMIT) == (over ? EFS_ERR_TXN_FULL : EFS_OK),
+                  "the 48th item applies, one record more is TXN_FULL");
+            for (uint32_t i = 0; i < n; i++) {
+                uint8_t got[8];
+                uint32_t gl = sizeof(got);
+                int pending = (c[k].excl ? efs_txn_key_busy(kv, key[i], klen[i])
+                                         : efs_txn_key_guarded(kv, key[i], klen[i])) != EFS_OK;
+                CHECK(pending == (int)over, "all records resolved, or none");
+                if (c[k].excl)
+                    CHECK((efs_kv_get(kv, key[i], klen[i], got, &gl) == EFS_OK) == !over, "no row of a refused apply");
+            }
+            efs_kv_mem_free(kv);
+        }
+    }
+    /* DROP: 70 records is three pages. */
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t, other;
+    struct efs_txn_parts p = two(1, 2);
+    uint8_t key[70][EFS_KV_KEY_MAX], keep[EFS_KV_KEY_MAX];
+    uint32_t klen[70], kl = 0;
+
+    tid(&t, 73);
+    tid(&other, 74);
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_kv_key_inode(1, 5000, keep, &kl) == EFS_OK &&
+              efs_txn_prepare_guard(kv, &other, &p, keep, kl, 0) == EFS_OK, "another transaction's guard");
+    for (uint32_t i = 0; i < 70; i++)
+        CHECK(efs_kv_key_inode(1, 900 + i, key[i], &klen[i]) == EFS_OK &&
+                  efs_txn_prepare_guard(kv, &t, &p, key[i], klen[i], 0) == EFS_OK, "guard");
+    CHECK(efs_txn_drop(kv, &t, 1) == EFS_OK, "drop of 70 records");
+    for (uint32_t i = 0; i < 70; i++)
+        CHECK(efs_txn_key_guarded(kv, key[i], klen[i]) == EFS_OK, "every record dropped");
+    CHECK(efs_txn_key_guarded(kv, keep, kl) != EFS_OK, "the other transaction's guard stays");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -1609,6 +1668,7 @@ int main(int argc, char **argv)
     RUN(test_lane_fold_preserves_tail);
     RUN(test_apply_prepare_wire);
     RUN(test_ino_delta_absent_row_intent);
+    RUN(test_k199_resolve_bound);
     if (g_list)
         return 0;
     if (run_unmatched())
