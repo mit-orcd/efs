@@ -77,7 +77,7 @@ static int pressure_flush_locked(efs_ino_t ino){
  if(chain&&ino==42){available=1;return 0;}
  if(!result){available=1;owned=0;}return result;
 }
-''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
+''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + 'int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
 /* As efs_fuse_write: admission runs in the entry's scope. */
 static int write_admit(size_t size){
  struct efs_wait_scope s;efs_wait_scope_enter(&s,deadline);

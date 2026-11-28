@@ -194,6 +194,7 @@ bin=$(mktemp "${TMPDIR:-/tmp}/efs-rdma-message.XXXXXX"); trap 'rm -f "$bin"' EXI
 ./tests/test_apply_wait	30	1	fast suite, 30 s ceiling	test	server/apply_wait	W159: the applied-wait is bounded by progress (src/server/apply_wait.h)
 ./tests/test_telemetry	30	1	fast suite, 30 s ceiling	test	common/telemetry	Telemetry counters and histograms
 ./tests/test_k176_full_verdict	5	1	K176: a fast C unit with a stepped clock, 5 s as the other small interface units	test	client/write	K176: the verdict on a member that refuses as full: final at once with nothing pending, after a quiet period without a rise, never while room is reclaimed; churn, restart, stale answers
+python3 tests/test_k176_full_ask.py	5	1	K176: a fast C unit with a stepped clock, 5 s as the other small interface units	test	client/write	K176: the remembered full verdict: writes unchanged before it, one asker per resend interval and at a time, the rest answered from memory, cleared by a rise or an accept
 python3 tests/test_b6_log_accounting.py	30	1	fast suite, 30 s ceiling	test	harness	The packer counter is per process, not per group or leader term
 python3 tests/test_b6_full_oracle.py	30	1	fast suite, 30 s ceiling	test	harness	K53 oracle replay: the retained ORCD trace fails the old rule and is explained by the new one
 python3 tests/test_decoder_inputs.py	30	1	fast suite, 30 s ceiling	test	common/record_decode	Task C deterministic byte mutations, including caller-state invariance

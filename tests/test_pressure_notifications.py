@@ -98,7 +98,7 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return after<42?42:0;}
 static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==42&&body);efs_buf_free(body,32u<<20);body=NULL;return EFS_OK;
 }
-'''+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static int admission_result;
 static unsigned admission_budget;
 static void *admission(void *unused){

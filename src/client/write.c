@@ -3601,13 +3601,10 @@ static int put_reply_fault(efs_node_id_t nid, efs_ino_t ino, uint32_t ci,
 }
 #endif
 
-/* Consume one PUT reply from a conn that reply_watch marked ready (or whose
- * poll fd fired). 1: stored; 0: quota; -2: retryable pressure/leadership;
- * -3: terminal ticket refusal (not ADMITTED or session fenced); -1: the
- * conn was dropped. */
 /* K176: each member's latest refusal as full (put_full.h). */
 static struct put_full_member g_put_full[EFS_MAX_NODES + 1];
 static pthread_mutex_t g_put_full_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_put_full_latest; /* the latest refusal of any member; 0 none */
 
 /* How long a full member that may free room is waited on after its last rise. */
 static uint64_t put_full_wait_ms(void)
@@ -3635,7 +3632,9 @@ static int put_full_refused(efs_node_id_t id, const struct efs_put_full *answer)
     if (!id || id > EFS_MAX_NODES)
         return 0;
     pthread_mutex_lock(&g_put_full_mu);
-    int rose = put_full_note(&g_put_full[id], answer, report_clock_ms(), EFS_WAIT_B_MS);
+    uint64_t now = report_clock_ms();
+    int rose = put_full_note(&g_put_full[id], answer, now, EFS_WAIT_B_MS);
+    __atomic_store_n(&g_put_full_latest, now, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&g_put_full_mu);
     return rose;
 }
@@ -3654,25 +3653,72 @@ static int put_full_slots_final(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], ui
     return final;
 }
 
-int efs_client_put_cluster_full(void)
+/* g_put_full_mu held. Some member counts as full and fewer than a stripe's worth
+ * of the others are up. Full: its latest answer says so, or with `final` != 0
+ * its verdict is final after that many ms without a rise. */
+static int put_full_no_stripe(uint64_t now, uint64_t final)
 {
     uint32_t count = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
-    unsigned refusing = 0, open = 0;
-    pthread_mutex_lock(&g_put_full_mu);
-    uint64_t now = report_clock_ms();
+    unsigned full = 0, open = 0;
     for (uint32_t n = 0; n < count && n < EFS_MAX_NODES; n++) {
         efs_node_id_t id = g_client.nodes[n].id;
         if (!id || id > EFS_MAX_NODES)
             continue;
-        if (put_full_refusing(&g_put_full[id], now, EFS_WAIT_B_MS))
-            refusing++;
+        if (final ? put_full_final(&g_put_full[id], now, EFS_WAIT_B_MS, final)
+                  : put_full_refusing(&g_put_full[id], now, EFS_WAIT_B_MS))
+            full++;
         else if (!efs_client_node_is_down(id))
             open++;
     }
-    pthread_mutex_unlock(&g_put_full_mu);
-    return refusing && open < EFS_NUM_FRAGMENTS;
+    return full && open < EFS_NUM_FRAGMENTS;
 }
 
+int efs_client_put_cluster_full(void)
+{
+    pthread_mutex_lock(&g_put_full_mu);
+    int full = put_full_no_stripe(report_clock_ms(), 0);
+    pthread_mutex_unlock(&g_put_full_mu);
+    return full;
+}
+
+static struct put_full_ask g_put_full_ask; /* under g_put_full_mu */
+static __thread int g_put_full_asking;
+
+int efs_client_put_full_ask(int claim)
+{
+    /* Every write() short of buffer room asks this: no lock unless a member
+     * refused as full lately. */
+    uint64_t latest = __atomic_load_n(&g_put_full_latest, __ATOMIC_RELAXED);
+    if (!latest || report_clock_ms() - latest >= EFS_WAIT_B_MS)
+        return 0;
+    uint64_t quiet = put_full_wait_ms();
+    int memory = 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    uint64_t now = report_clock_ms();
+    if (put_full_no_stripe(now, quiet)) {
+        memory = put_full_ask_begin(&g_put_full_ask, now, PUT_FULL_ASK_MS,
+                                    EFS_WAIT_B_MS, claim);
+        if (claim && !memory)
+            g_put_full_asking = 1;
+    }
+    pthread_mutex_unlock(&g_put_full_mu);
+    return memory;
+}
+
+void efs_client_put_full_asked(void)
+{
+    if (!g_put_full_asking)
+        return;
+    g_put_full_asking = 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    g_put_full_ask.out = 0;
+    pthread_mutex_unlock(&g_put_full_mu);
+}
+
+/* Consume one PUT reply from a conn that reply_watch marked ready (or whose
+ * poll fd fired). 1: stored; 0: quota; -2: retryable pressure/leadership;
+ * -3: terminal ticket refusal (not ADMITTED or session fenced); -1: the
+ * conn was dropped. */
 static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
                           efs_ino_t ino, uint32_t ci, uint8_t fi,
                           uint64_t *seq_out, uint64_t *epoch_out, uint64_t *ack_out)
@@ -4766,7 +4812,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
                 if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
-                    EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
+                    EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
                 counted--; /* K176: these resends end on the verdict above */
                 continue;
@@ -4806,7 +4852,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
             if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
-                EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
+                EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                 return rc;
             counted--;
             continue;
@@ -9923,6 +9969,7 @@ static void *dcache_reclaim_main(void *arg)
         pthread_mutex_unlock(&g_reclaim.mu);
 
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
+        int refused = 0;
         /* Up to one pipeline of PUTs in flight (the close path's
          * flush_pipe), not one chunk then a wait. Full overwrites are
          * taken even under the dirty cap; partial have_base chunks only
@@ -10013,11 +10060,13 @@ static void *dcache_reclaim_main(void *arg)
                                    dlen, have_obs ? &obs : NULL) != EFS_OK)
                     break;
             }
-            (void)flush_pipe_drain(&pipe);
+            refused = flush_pipe_drain(&pipe) == EFS_ERR_QUOTA;
         }
         pthread_mutex_lock(&g_reclaim.mu);
         g_reclaim.active--;
-        if (npopped == 0) {
+        /* K176: a sweep refused as full did no work: park until a writer kicks,
+         * or the same chunks are sent again at once, for ever. */
+        if (npopped == 0 || refused) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
             if ((int64_t)(g_reclaim.empty_kicks - kicks_seen) < 0)

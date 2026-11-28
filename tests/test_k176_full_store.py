@@ -14,8 +14,12 @@ mount with a small buffer budget, no spare member for any chunk.
   through a second mount).
 - On a further mount, with an empty cache, one small write is accepted and
   cannot be stored: fsync() on one file and close() on another answer ENOSPC.
-- The fault is lifted and the files are removed: the members' ledgers drop and
-  new files are written, fsynced, closed and read back.
+- The fault is lifted. A further mount accepts 1 MiB it cannot store; its
+  background flush stops sending once the refusal is final (the members' count of
+  fragment PUTs stops moving).
+- The files are removed: the members' ledgers drop, no mount sends anything by
+  itself, then fsync() and close() of the held file return 0 with its bytes
+  stored. New files are written, fsynced, closed and read back.
 Every call's result and the client's pressure lines are printed before the
 checks, and every violation is collected, so one run shows all of them.
 Skipped (NOTRUN) without FUSE.
@@ -50,6 +54,32 @@ def used(node):
     m = re.search(r'\bdata_usage_bytes=(\d+)', text)
     assert rc == 0 and m, text
     return int(m[1])
+
+
+def puts():
+    """(fragment PUTs, refused ones) the three members have counted."""
+    total = [0, 0]
+    for i in (1, 2, 3):
+        rc, text = mgmt(env, 'io-stats', c.ep(i))
+        m = re.search(r'\bput_chunk\s+ops=(\d+)\s+bytes=\d+\s+errors=(\d+)', text)
+        assert rc == 0 and m, text
+        total = [total[0] + int(m[1]), total[1] + int(m[2])]
+    return total
+
+
+def parked(before):
+    """The counts once they have moved past `before` and then stayed the same for
+    two seconds of polling; None if the mounts never stop sending."""
+    end = time.monotonic() + 120   # only ends a hung run
+    last, same = None, 0
+    while time.monotonic() < end:
+        now = puts()
+        same = same + 1 if now == last else 0
+        last = now
+        if same == 4 and now[1] > before[1]:
+            return now
+        time.sleep(0.5)
+    return None
 
 
 def call(fn, *args):
@@ -171,8 +201,20 @@ try:
             want = payload(o['name'], REQ) * (o['accepted'] // REQ + 1)
             check((v.path / o['name']).read_bytes() == want[:o['accepted']], 'stored bytes', o['name'])
 
-    # Room again: removed files free the members, new writes succeed.
     fault.unlink()
+    # Whole chunks accepted into an empty cache: the flush thread sends them, is
+    # refused, and has to park once the verdict is final.
+    p = Mount(c, 1, 'mnt-p', env=mount_env)
+    before = puts()
+    held = os.open(p.path / 'held', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    n, e = call(os.write, held, payload('held', REQ))
+    check(n == REQ, 'a write the cache takes', n, name_of(e))
+    t = time.monotonic()
+    quiet = parked(before)
+    print(f'held file: PUTs {before} -> {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
+    check(quiet, 'refused chunks are sent again for ever', before, puts())
+
+    # Room again: removed files free the members, new writes succeed.
     full = [used(i) for i in (1, 2, 3)]
     for name in [o['name'] for o in outs] + ['late-fsync', 'late-close', 'fill']:
         check(not call(os.unlink, m.path / name)[1], 'unlink', name)
@@ -181,6 +223,13 @@ try:
         time.sleep(0.1)
     print(f'ledgers after unlink: {[used(i) for i in (1, 2, 3)]} of {full}', flush=True)
     check(time.monotonic() < end, 'room never came back')
+    freed = puts()
+    check(freed == quiet, 'a parked mount sent a chunk when room returned', quiet, freed)
+    got = [name_of(call(os.fsync, held)[1]), name_of(call(os.close, held)[1])]
+    print(f'held file after room: fsync, close = {got}, PUTs {puts()}', flush=True)
+    check(got == ['OK', 'OK'], 'fsync of the held file once there is room', got)
+    data, e = call((v.path / 'held').read_bytes)
+    check(data == payload('held', REQ), 'the held bytes are stored', name_of(e))
     for name in ('again-0', 'again-1'):
         fd = os.open(m.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         t = time.monotonic()

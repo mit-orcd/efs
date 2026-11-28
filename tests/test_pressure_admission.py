@@ -23,6 +23,10 @@ code=r'''
 typedef uint64_t efs_ino_t;
 static int expired,available=1,credit,kicks,worker=1,high=1,drains,drain_rc,unreserves,cohorts_to_free=1,whole_drains;
 static uint64_t now=1,deadline;static int no_dirty,expire_drain,waits;
+/* K176: a standing full verdict; `due` is the one ask of the resend interval. */
+static int standing,due,claims,releases;
+static int efs_client_put_full_ask(int claim){if(!standing)return 0;if(!due)return 1;if(claim){due=0;claims++;}return 0;}
+static void efs_client_put_full_asked(void){releases++;}
 static int efs_client_session_fenced(void){return 0;}
 static int efs_client_rpc_past_deadline(void){return expired||(deadline&&now>=deadline);}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
@@ -70,7 +74,23 @@ available=0;no_dirty=0;deadline=200;now=101;expire_drain=1;cohorts_to_free=1;
 assert(fuse_write_admit(1)==-EAGAIN&&!credit&&now==deadline);
 expire_drain=0;available=0;no_dirty=1;deadline=1000;now=1;waits=0;
 assert(!fuse_write_admit(1)&&credit&&waits==1&&now<deadline);efs_buf_unreserve();
-puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline PASS");
+/* K176, full for good: a write the buffer takes is accepted as before and asks nothing. */
+standing=1;available=1;high=1;worker=1;deadline=0;now=1;no_dirty=0;drain_rc=EFS_ERR_QUOTA;before=drains;waits=0;
+assert(!fuse_write_admit(1048576)&&credit&&!claims&&drains==before);efs_buf_unreserve();
+/* verdict standing, no interval elapsed: ENOSPC, nothing sent, nothing waited for */
+available=0;due=0;
+assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==before&&!claims&&!waits);
+/* interval elapsed: one write drains (asks), the next is answered from memory */
+due=1;
+assert(fuse_write_admit(1048576)==-ENOSPC&&drains==before+1&&claims==1);
+assert(fuse_write_admit(1048576)==-ENOSPC&&drains==before+1&&claims==1&&!waits);
+/* room returned (the verdict is cleared): writes drain and proceed again */
+standing=0;drain_rc=0;cohorts_to_free=1;
+assert(!fuse_write_admit(1048576)&&credit&&drains==before+2&&claims==1);efs_buf_unreserve();
+/* the asker gives the ask up before it waits */
+standing=1;due=1;available=0;high=1;no_dirty=1;releases=0;waits=0;deadline=1000;now=1;
+assert(!fuse_write_admit(1)&&credit&&claims==2&&waits==1&&releases==1);efs_buf_unreserve();
+puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline, full verdict from memory PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-pressure-admission-') as d:

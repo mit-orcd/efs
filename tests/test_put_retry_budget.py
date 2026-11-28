@@ -14,6 +14,7 @@ code=r'''
 #include "efs/put_ticket.h"
 #include "put_phase.h"
 #include "progress.h"
+#include "put_full.h" /* K176: PUT_FULL_ASK_MS */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

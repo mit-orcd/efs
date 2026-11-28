@@ -29,21 +29,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 from k33_daemons import Cluster, Mount, give_up_held, mgmt, payload  # noqa: E402
 
-if sys.argv[1] == '--writers':   # the writers' process: one "time result" line per write()
+if sys.argv[1] == '--writers':   # the writers' process: "second result calls" lines at its end
     path, count, once = Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == 'stop'
+    tally = [collections.Counter() for _ in range(count)]   # one per thread
 
     def writer(i):
         fd = os.open(path / f'w{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         data = payload(f'w{i}', 1 << 20)
         while True:
             try:
-                got = 'full count' if os.write(fd, data) == len(data) else 'short'
+                got = 'full_count' if os.write(fd, data) == len(data) else 'short'
             except OSError as e:
                 if e.errno in (errno.ENOTCONN, errno.ECONNABORTED):
                     return   # the mount was killed: the measurement is over
                 got = errno.errorcode.get(e.errno, str(e.errno))
-            os.write(1, f'{time.monotonic()} {got}\n'.encode())   # one call per line: threads share stdout
-            if once and got not in ('full count', 'short'):
+            tally[i][int(time.monotonic()), got] += 1
+            if once and got not in ('full_count', 'short'):
                 threading.Event().wait()   # refused: keep the descriptor, call nothing more
 
     ts = [threading.Thread(target=writer, args=(i,)) for i in range(count)]
@@ -53,10 +54,13 @@ if sys.argv[1] == '--writers':   # the writers' process: one "time result" line 
     if once:   # ends when the measurement kills the mount: a held descriptor then reports it
         while os.path.ismount(path):
             time.sleep(0.5)
-        raise SystemExit(0)
-    for t in ts:
-        t.join()
-    raise SystemExit(0)
+    else:
+        for t in ts:
+            t.join()
+    for (sec, got), n in sum(tally, collections.Counter()).items():
+        print(sec, got, n)
+    sys.stdout.flush()
+    os._exit(0)
 WRITERS = int(sys.argv[1])
 WARM, WINDOW = (float(a) for a in sys.argv[2:4]) if len(sys.argv) > 3 else (2.0, 22.0)
 ON_REFUSAL = sys.argv[4] if len(sys.argv) > 4 else 'again'   # 'stop': no further call after an error
@@ -90,8 +94,13 @@ def cpu(m):
     return (time.monotonic(), cpu_s(m.p.pid), sum(cpu_s(c.procs[i].pid) for i in (1, 2, 3)))
 
 
+def log_lines(m, what):
+    with open(m.logp, errors='replace') as f:
+        return sum(what in line for line in f)
+
+
 def connections(m):
-    return m.text().count('RDMA transport up')
+    return log_lines(m, 'RDMA transport up')
 
 
 def cores(a, b):
@@ -141,9 +150,9 @@ try:
                               stdout=f, cwd=os.getcwd())
     time.sleep(WARM)
     mid_puts, mid_at = refused(), time.monotonic()
-    a = cpu(m)
+    a, log_a = cpu(m), m.logp.stat().st_size
     time.sleep(WINDOW)
-    b = cpu(m)
+    b, log_b = cpu(m), m.logp.stat().st_size
     phase('window done')
     asked = time.monotonic()
     last_puts = refused()
@@ -151,17 +160,23 @@ try:
     span = (asked + time.monotonic()) / 2 - start
     window_rate = (last_puts - mid_puts) / ((asked + time.monotonic()) / 2 - mid_at)
     used, idle = cores(a, b), cores(i0, i1)
-    transport = re.search(r'efs-fuse: transport [^\n]*', m.text())
+    with open(m.logp, errors='replace') as f:
+        transport = next(filter(None, (re.search(r'efs-fuse: transport [^\n]*', x) for x in f)), None)
     m.p.kill()             # ends every blocked write(); stop_all() removes the mount
     ws.wait(30)
     phase('writers ended')
-    seen = collections.Counter(
-        r for at, r in (x.split(' ', 1) for x in out.read_text().split('\n') if ' ' in x)
-        if a[0] <= float(at) < b[0])
+    seen = collections.Counter()   # calls that returned in the whole seconds inside the CPU window
+    for x in out.read_text().split('\n'):
+        if x:
+            sec, got, n = x.split()
+            if a[0] <= int(sec) and int(sec) + 1 <= b[0]:
+                seen[got.replace('_', ' ')] += int(n)
+    seconds = int(b[0]) - int(a[0] + 0.999999)
     print(f'writers={WRITERS} on_refusal={ON_REFUSAL} warm={WARM:g}s cpu_window={b[0] - a[0]:.1f}s client_cores={used[0]:.3f} (idle {idle[0]:.3f}) '
-          f'members_cores={used[1]:.3f} (idle {idle[1]:.3f}) writes={dict(seen)} refused_puts={puts} '
+          f'members_cores={used[1]:.3f} (idle {idle[1]:.3f}) writes={dict(seen)} in {seconds}s refused_puts={puts} '
           f'over={span:.1f}s ({puts / span:.0f}/s, in the window {window_rate:.0f}/s) client_connections={conns} '
           f'per_refused_put={conns / puts if puts else 0:.5f} io_stats_took={time.monotonic() - asked:.1f}s '
+          f'mount_log={(log_b - log_a) / (b[0] - a[0]) / 1024:.1f}kB/s admission_fail_lines={log_lines(m, "write-admission-fail")} '
           f'| {transport[0] if transport else "no transport line"}', flush=True)
 finally:
     c.stop_all()

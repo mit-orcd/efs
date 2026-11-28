@@ -68,22 +68,29 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (admission != EFS_ERR_BUSY)
         return -ENOMEM;
     uint64_t live, reserved, backing, limit, meta, meta_reserved, meta_limit;
-    efs_buf_budget_stats(&live, &reserved, &backing, &limit);
-    efs_buf_metadata_stats(&meta, &meta_reserved, &meta_limit);
-    fprintf(stderr, "dcache-pressure live=%llu reserved=%llu backing=%llu "
-            "limit=%llu request=%llu metadata=%llu metadata_reserved=%llu "
-            "metadata_limit=%llu metadata_request=%llu failed=%s\n", (unsigned long long)live,
-            (unsigned long long)reserved, (unsigned long long)backing,
-            (unsigned long long)limit, (unsigned long long)bytes,
-            (unsigned long long)meta, (unsigned long long)meta_reserved,
-            (unsigned long long)meta_limit,
-            (unsigned long long)(chunks * EFS_DCACHE_ENTRY_BUDGET),
-            early_drain ? "high-water" :
-            meta + meta_reserved + chunks * EFS_DCACHE_ENTRY_BUDGET > meta_limit
-                ? "metadata" : "body");
+    /* K176: nothing is logged for a write about to be answered from memory. */
+    if (!efs_client_put_full_ask(0)) {
+        efs_buf_budget_stats(&live, &reserved, &backing, &limit);
+        efs_buf_metadata_stats(&meta, &meta_reserved, &meta_limit);
+        fprintf(stderr, "dcache-pressure live=%llu reserved=%llu backing=%llu "
+                "limit=%llu request=%llu metadata=%llu metadata_reserved=%llu "
+                "metadata_limit=%llu metadata_request=%llu failed=%s\n", (unsigned long long)live,
+                (unsigned long long)reserved, (unsigned long long)backing,
+                (unsigned long long)limit, (unsigned long long)bytes,
+                (unsigned long long)meta, (unsigned long long)meta_reserved,
+                (unsigned long long)meta_limit,
+                (unsigned long long)(chunks * EFS_DCACHE_ENTRY_BUDGET),
+                early_drain ? "high-water" :
+                meta + meta_reserved + chunks * EFS_DCACHE_ENTRY_BUDGET > meta_limit
+                    ? "metadata" : "body");
+    }
     efs_rdcache_trim();
     efs_dcache_trim_metadata();
     admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
+    /* K176: the store is full for good. One write() per resend interval runs the
+     * drain below and so asks the members; the others are told at once. */
+    if (admission == EFS_ERR_BUSY && efs_client_put_full_ask(1))
+        return -ENOSPC;
     if (admission == 0) {
         if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_ino(0))
             return 0;
@@ -189,6 +196,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
             if (!admission) return 0;
             if (admission != EFS_ERR_BUSY) return -ENOMEM;
         }
+        efs_client_put_full_asked(); /* a waiting writer is not asking */
         int wait_rc = efs_buf_pressure_wait(wait_deadline);
         waits++;
         if (wait_rc == EFS_ERR_BUSY ||
@@ -218,6 +226,7 @@ static int fuse_write_admit(size_t size)
     int rc;
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
     rc = fuse_write_admit_run(size, &waiter);
+    efs_client_put_full_asked();
     if (!rc && efs_client_rpc_past_deadline()) {
         efs_buf_unreserve();
         rc = -EAGAIN;

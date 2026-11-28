@@ -46,8 +46,41 @@ static inline int put_full_final(const struct put_full_member *m, uint64_t now,
     return put_full_refusing(m, now, recent) && (!m->wait || now - m->since_ms >= quiet);
 }
 
+/* The pause between two asks of a full member: a PUT's quota resend, and the
+ * write() calls answered from the remembered verdict. */
+#define PUT_FULL_ASK_MS 50u
+
+/* While the verdict stands one caller at a time asks, one per `interval`; the
+ * rest are answered from memory. One for the mount, so also at most one per
+ * member. Zeroed: nothing asked yet. The caller serialises access. */
+struct put_full_ask {
+    uint64_t last_ms; /* the latest claim */
+    uint8_t out;      /* that claimant has not ended its ask */
+};
+
+/* 1: answer from memory. 0: ask; with `claim` the caller now holds the ask. A
+ * claim held for `recent` is taken for lost. */
+static inline int put_full_ask_begin(struct put_full_ask *a, uint64_t now,
+                                     uint64_t interval, uint64_t recent, int claim)
+{
+    if (a->last_ms && now - a->last_ms < (a->out ? recent : interval))
+        return 1;
+    if (claim) {
+        a->last_ms = now;
+        a->out = 1;
+    }
+    return 0;
+}
+
 /* write.c: some member's latest answer is "full" and fewer than a stripe's
  * worth of the other members are up: no chunk can be placed. */
 int efs_client_put_cluster_full(void);
+
+/* write.c: 1 when this write() is to be answered ENOSPC without sending: the
+ * verdict stands (no chunk can be placed even counting only final verdicts) and
+ * another write() asks or has just asked. With `claim`, a 0 under a standing
+ * verdict makes this thread the asker until efs_client_put_full_asked(). */
+int efs_client_put_full_ask(int claim);
+void efs_client_put_full_asked(void);
 
 #endif
