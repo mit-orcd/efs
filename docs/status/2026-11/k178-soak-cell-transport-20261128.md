@@ -1,5 +1,7 @@
 # K178: qualify soak follows its cell transport
 
+> Completion, Nov 28: tested code `78e027e9e99da5a99ca0852c394e4703b5738827` fixes daemonized rxe0 startup and passes the scoped RDMA soak gate. Whole qualification and RSS remain NOTRUN; full qualified TSan remains FAIL from a kernel-confirmed K96 OOM. Historical blocked results below are preserved.
+
 T1, 2026-11-28. Implementation and Linux regressions PASS; live RDMA soak NOTRUN.
 Two live attempts failed while mounting the parent fixture, before the soak began.
 This page does not change the coordinator-owned K178 state or candidate ledger.
@@ -211,3 +213,195 @@ failures; foreground arms complete the file checks. Neither arm has an unusable
 device initialization refusal. A first wrapper-output capture omitted daemon
 transport lines; its result is preserved separately from the corrected explicit
 client-log capture. Fix and live-soak acceptance are pending validation.
+
+## Completion: K197 startup repair and K178 RDMA proof
+
+Purpose: remove K197's prerequisite and establish K178's missing live RDMA
+coverage. Tested product/tool source is `78e027e9e99da5a99ca0852c394e4703b5738827`;
+this merges current devel `b530741b8de0cc37efe1f81f790849d0ec4185dd` into the
+historical T1 branch without rewriting its commits. Later report/graph commits
+are not newly tested product code.
+
+In POSIX terms, K197 is mounting: baseline `scripts/client.sh` exits 1 and
+leaves no mount over rxe0 in daemonized mode. Fixed daemonized and foreground
+mounts both complete create, write 4 MiB, fsync, exact readback and unlink, then
+cleanly stop. Those operations are expected to succeed on a healthy local file
+system too. No stored format or durability semantics change. K178 remains a
+tooling/coverage correction; the soak mutates only its private fixture.
+
+Only `src/client/efs_fuse/main.c` startup/fork product code changes relative to
+devel. Transport startup and cluster bootstrap now execute after fork/setsid,
+before session/FUSE startup, in the serving process. NUMA route/sysfs inspection
+and the heap-only client shell remain before fork. No client wait/write/read or
+teardown implementation changes, compatibility fallback, new sleep, timeout,
+budget or stack-limit increase. The existing misleading “within 30s” early-failure
+message is not corrected by this narrow prerequisite.
+
+### Native regression and identities
+
+Host amd-395, Ubuntu kernel 7.0.0-43, GCC 15.2.0, Python 3.14.4; rxe0 ACTIVE on
+wlp194s0, IPv4/GID 10.0.0.206, unlimited memlock. Fresh identity/process/mount,
+port/device/resource and capacity checks precede each native phase. Software
+RDMA provides functional evidence only. Each arm owns three loopback members,
+4G quota/member, one buffered mount and ports 18640–18642. The committed native
+reproducer is copied untracked into the otherwise unchanged baseline tree.
+Only `-f` differs between each mode's commands; fixtures are fresh per arm.
+
+| Arm | Baseline b530741b8 | Fixed 78e027e9e | Baseline/fixed seconds |
+| --- | --- | --- | --- |
+| daemonized 1 | FAIL, no mount, eight type95 zero-send failures | PASS, all file checks | 8.617 / 5.417 |
+| foreground 1 | PASS, all file checks | PASS, all file checks | 5.647 / 5.442 |
+| daemonized 2 | FAIL, no mount, eight type95 zero-send failures | PASS, all file checks | 8.627 / 5.502 |
+| foreground 2 | PASS, all file checks | PASS, all file checks | 5.647 / 5.329 |
+
+Times include fixture setup/teardown. Every arm proves all three members and
+its client on RDMA. All fixed arms have zero type95 failures and all arms have
+zero unusable-device initialization refusals; the separate late-initialization
+symptom was not encountered. No mounts or readable process references remain.
+The source-order regression fails baseline at “launcher must not open the RDMA
+device” and passes the branch; it supplements this real native regression.
+
+All native normal/fault binaries report the full tested commit, branch
+`agent/t1-rdma-soak-transport`, built 2026-11-28T22:01:54Z on amd-395:
+
+| Binary | SHA256 |
+| --- | --- |
+| efsd | a4816e0744d40900f60b0894da985593cfad9a94fbf0d7f6a22f5afbfbb3675c |
+| efs-fuse | 48be11bfe72461f5021a09af4634de181738970d0443188f12697730ca9eb06b |
+| efs-mgmt | 225fd21f91027ce60b6ac8cfbef2bd5ea712e33654f264134ed75b981ce0c863 |
+| tests/faults/efsd | b861d6d09e04934b4319e1fea000ce2acb2f431ec34eb612e576c7ce6f2b7105 |
+
+Baseline identities and all eight before/after binary hashes are retained;
+none changed during testing. The outer runner's baseline command row mistakenly
+tags the candidate context. The command's explicit baseline SHA, baseline Git
+HEAD, each arm's source, binary identities and `startup-summary.json` give the
+actual b530741b8 identity; the original row and separate correction are retained.
+
+### Actual qualify soak gate
+
+Command, from the clean built tested source (build with `EFS_GIT_ID` and
+`EFS_GIT_DESCRIBE` set to its full SHA, and the branch named above):
+
+```sh
+t1_code=78e027e9e99da5a99ca0852c394e4703b5738827
+EFS_GIT_ID="$t1_code" EFS_GIT_DESCRIBE="$t1_code" \
+  EFS_GIT_BRANCH=agent/t1-rdma-soak-transport \
+  make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd
+python3 scripts/evidence/k197/startup_modes.py --root "$HOME/efs-t1/startup"   --candidate "$t1_code" --rdma-dev rxe0 --rdma-ip 10.0.0.206 --port-base 18640
+python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json   --topology loopback-3 --candidate "$t1_code" --gates soak --allow restart   --rdma-dev rxe0 --rdma-ip 10.0.0.206 --port-base 18640 --private-port-base 18660   --fixture soak_port_base=18600 --fixture soak_hours=0.25   --fixture soak_profile=rehearsal --work "$HOME/efs-t1/live-work"   --out "$HOME/efs-t1/live-out" --keep-work
+```
+
+Prerequisites: an exclusively reserved compatible Linux RDMA/FUSE host, usable
+rxe0/address, unlimited memlock, free assigned ports, adequate fixture capacity,
+`fusermount3`, built fault daemon and `~/bin/edelete`. Use fresh task-owned roots.
+The qualifier parent uses the normal daemonized client.sh route; no foreground
+switch was added. Its three 4G members/two buffered mounts stop for the private
+gate and resume afterward, with ten RDMA starts proved across both generations.
+
+**Soak gate PASS**: 1089.756s; child soak 1086.944s including warmup/final checks,
+900s declared load. Seed 12345, 256 slots/writer, 512 current files verified,
+two concurrent O_DIRECT mounts, fault daemon, 8G/member, loopback ports
+18600–18606, product defaults otherwise. All nine declared events complete:
+five clean member restarts, one member SIGKILL/recovery, one drained client
+kill/exact-session revoke/remount, then additions of members 6 and 7. Every
+acknowledged current version and append reads back exactly; protection/recovery
+and strict post-remount verification pass.
+
+`transport.txt` matches every actual saved startup line: n1–n4 twice each,
+n5 three times, n6/n7 once each (13 member starts across seven IDs); initial
+mnt-0/mnt-1, mnt-0-r6 and final mnt-final-0/mnt-final-1 once each (five client
+starts, two mounts active at a time). All 18 are rxe0 RDMA. The gate identity
+has the tested build key, `changed=false`, `unreadable=[]`.
+
+**Overall qualify NOTRUN, exit 3**: `run.json` records soak PASS and
+`_identity-end` NOTRUN, “starting build identity was not recorded”, because
+`--gates soak` omitted the starting identity gate. The outer runner wrongly
+expected exit 0; its assertion is preserved. A separate strict reconciliation
+checks this exact NOTRUN shape, the passing soak identity/workload, all start
+proofs and parent resume logs; it does not convert the whole run to PASS.
+Whole candidate cells remain owed. **RSS NOTRUN**: the rehearsal is too short
+for the memory rule; no memory/endurance or alpha promotion follows.
+
+### Required checks and limitations
+
+VMs: Fedora42 aarch64, GCC15.0.1/Python3.13.13, 2GiB RAM and about 2GiB swap,
+`TMPDIR=/data1/tmp`. The initial VM source snapshot predates the commit but its
+complete tracked source hashes match the tested code (efs3 lacks only the new
+native reproducer, not used by those gates); source-map SHA256 is
+`e84cf51db5111f3f098cb7f497adecbdbeb1423dcb074185167f94bf42d87db4`.
+Its build labels are `unknown`, not falsely presented as commit-labelled.
+Frozen ASan and native builds identify the full tested commit and retain binary
+hashes/version strings. Python3.9 grammar passes; actual gcc11.5/Python3.9 gates
+remain the coordinator's.
+
+| Command/check | Host | Exit/verdict | Seconds |
+| --- | --- | --- | ---: |
+| make -j8 all | efs3 | 0 | 58.484 |
+| make -j8 efsd | efs3 | 0 | 0.034 |
+| make -j8 tests/faults/efsd | efs3 | 0 | 22.250 |
+| make test | efs3 | 0 | 491.877 |
+| test_make_test_recipe.py | efs3 | 0 | 0.645 |
+| test_candidate_run.py | efs3 | 0 | 9.735 |
+| test_qualify_driver.py | efs3 | 0 | 9.270 |
+| test_qualify_standalone.py / test_soak_transport.py | efs3 | 0 / 0 | 0.051 / 0.056 |
+| gen_settings.py --check | efs3 | 0 | 0.013 |
+| initial docs-check / indexed-source rerun | efs3 | 2 / 0 | 1.511 / not timed |
+| stock full TSan | efs3 | FAIL, aborted -15 | 295.669 |
+| qualified private-runtime full TSan | efs2 | FAIL, 80 entries, one K96 OOM | 1282.350 |
+| initial full ASan/UBSan/LSan | efs3 | PASS, 94/0 | 1154.919 |
+| frozen retained-build full ASan/UBSan/LSan | efs3 | PASS, 94/0 | 918.950 |
+| native product/fault build | amd | 0 | 15.814 |
+| exact baseline/fixed native reproducer | amd | expected 1 / 0 | 28.581 / 21.780 |
+| qualify --gates soak | amd | 3, soak PASS / identity-end NOTRUN | 1096.039 |
+
+The initial docs failure was absent Git metadata in the transfer; the named
+tracked-file index rerun passes. Initial ASan's successful build auto-pruned
+before binary hashing; the frozen rerun explicitly retains its build and exact
+hashes. Both original results are preserved.
+
+Stock TSan reproduces SIGILL at glibc's BTI entry through condition-wait/setjmp;
+a standalone pthread program reproduces without EFS, and its unsanitized control
+passes. The retained T6 procedure matches both stock library hash and guarded
+instruction shapes for [LLVM issue 238305](https://github.com/llvm/llvm-project/issues/238305).
+Private correction changes only four setjmp-family tail-branch register
+sequences. Stock SHA256 is
+`491ca1dbc7ce008e34ffd7c4b30a2d766740192dbabf629d294fcead2ca03038`;
+private SHA256 is
+`dc27c77ae3d3c2b5d0d8a9a557daebd0609420369221a43b92735aedc8e17cc1`.
+Stock condition wait exits -4, private condition wait exits 0, intentional race
+is detected with exit 66. Instruction audit and unchanged system-runtime hash
+are retained; no new suppression/filter or deadline change.
+
+The qualified full TSan gate still FAILS: K96's daemon PID422814 was kernel
+OOM-killed at 21:52:32Z on the 2GiB VM, matching its SIGKILL harness report.
+The other 79 entries pass and no sanitizer report is attributed to K96. This
+is not a clean full TSan gate and is not replaced by an isolated passing retry.
+No K96 fixture, concurrency or held product code was changed. Higher-capacity
+coordinator gates remain required. Hardware RDMA, full Q3R/Q6R/Q9R, long
+endurance/memory acceptance and the early-failure message remain unverified/owed.
+
+Final canonical graph rebuild passes eight known-bug navigation checks. Coverage
+gaps remain: protocol.h parser warning, symbol-empty files and 3818 unresolved
+calls; graph edges are not runtime evidence.
+
+### Completion evidence and cleanup
+
+Raw evidence: `/Users/mike/efs-artifacts/agent-T1-20261128-completion/`.
+Primary `SHA256SUMS`: `2bd5d136a2017340635b99c70547ccb26df8be2c87ff6edde0438e06910976af` (735 files).
+Final docs/graph/ref receipts have a separate `postdoc/SHA256SUMS`; the primary
+runtime manifest is frozen. The original two T1 evidence manifests are unchanged.
+
+`amd/evidence/final/acceptance-summary.json`, `startup-summary.json`, before/after
+binary identities and `amd/live-out/gates/soak/soak/transport.txt` are the concise
+entry points. VM directories retain complete gate/probe/kernel diagnostics and
+methods. No reproduction needs a private store or payload capture: rebuild the
+commits, copy the committed reproducer into the baseline tree, and use fresh roots.
+
+All remote task roots and locks are removed. Source/build/private-runtime trees,
+generated payloads and stores were pruned after verified text-evidence transfer;
+the soak first copies its logs and performs its own recorded runtime cleanup.
+Root and per-host PRUNED/cleanup receipts retain paths, device/inode guards,
+archive hashes and empty mount/readable-process-reference checks. amd's final
+fresh preflight is clean; no /data1 or /data2 writes, 17xxx listeners, unrelated
+process stops or soak restarts were performed there. Coordinator-owned status,
+plan, README, ledger and checklist files are unchanged by T1.
