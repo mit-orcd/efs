@@ -795,7 +795,16 @@ static void caught_up(unsigned count,int cold)
   assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&frontier==200&&open==count);
  }
  /* Half a reservation must stay OPEN; frontier advances over whole ranges. */
- assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,211,count,NULL));
+ /* K194: only the requester's rows complete: another session completes none of them, and a request without one is
+  * refused. */
+ struct efs_opid other={.client_uuid={43},.session_epoch=1};
+ assert(!efs_session_create(kv,other.client_uuid,1));
+ assert(!efs_session_register(kv,other.client_uuid,1,shard));
+ assert(!efs_session_establish(kv,shard,other.client_uuid,1));
+ assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,&other));
+ assert(efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,NULL)==EFS_ERR_INVAL);
+ assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&frontier==200&&open==count);
+ assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,211,count,&q.id));
  assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&frontier==208&&open==count-1);
  struct efs_txid tx={{231}};
  assert(efs_meta_retire_append_barriers(kv,ino,&q.id,&tx,&ops,kv)==EFS_ERR_BUSY);

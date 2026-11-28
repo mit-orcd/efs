@@ -27783,7 +27783,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                  * two or more mapping changes publish after the batch as one
                  * transaction, a single one rides the batch below. */
                 struct host_pub_unit *u = calloc(1, sizeof(*u));
-                uint32_t e = i, pending = 0;
+                uint32_t e = i;
 
                 while (recs[e].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT)
                     e++;
@@ -27820,7 +27820,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 } else if (u->n >= 2) {
                     *units_tail = u;
                     units_tail = &u->next;
-                    pending = u->n;
                     u = NULL;
                 }
                 if (rc == EFS_OK && u && u->n == 1) {
@@ -27830,7 +27829,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     rc = bi == HOST_NGROUPS ? EFS_ERR_INVAL :
                          host_pub_batch_push(h, &bat[bi], u->group[0], u->cmd[0],
                                              HOST_REPORT_REC_LEN, &hint);
-                    pending = 1;
                     if (rc != EFS_OK) {
                         fail_phase = "unit-push";
                         fail_rc = rc;
