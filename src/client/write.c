@@ -10066,6 +10066,8 @@ static void *dcache_reclaim_main(void *arg)
         g_reclaim.active--;
         /* K176: a sweep refused as full did no work: park until a writer kicks,
          * or the same chunks are sent again at once, for ever. */
+        if (refused) /* leftover whole-chunk kicks would keep it running */
+            __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST);
         if (npopped == 0 || refused) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */

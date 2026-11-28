@@ -14,19 +14,41 @@ mount with a small buffer budget, no spare member for any chunk.
   through a second mount).
 - On a further mount, with an empty cache, one small write is accepted and
   cannot be stored: fsync() on one file and close() on another answer ENOSPC.
-- The fault is lifted. A further mount accepts 1 MiB it cannot store; its
-  background flush stops sending once the refusal is final (the members' count of
-  fragment PUTs stops moving).
+- The fault is lifted. A further mount overwrites 6 MiB it had stored before the
+  fill, and cannot store the new bytes; the members' count of fragment PUTs
+  stops moving once the refusal is final.
 - The files are removed: the members' ledgers drop, no mount sends anything by
-  itself, then fsync() and close() of the held file return 0 with its bytes
-  stored. New files are written, fsynced, closed and read back.
+  itself, then fsync() and close() of the overwriting descriptor return 0 with
+  the new bytes stored. New files are written, fsynced, closed and read back.
 Every call's result and the client's pressure lines are printed before the
 checks, and every violation is collected, so one run shows all of them.
+The writers run the production client: their calls reach their own 30 s end
+before the verdict. The other mounts only need a final verdict and run
+tests/faults/fullwait-client with a 1 s wait. That the flush thread parks is
+pinned by tests/test_k176_flush_park.py: here an old build may stop sending too.
 Skipped (NOTRUN) without FUSE.
 """
-import collections, errno, os, re, tempfile, threading, time
+import collections, errno, os, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
+import k33_daemons
 from k33_daemons import Cluster, Mount, fuse_ok, give_up_held, mgmt, payload
+
+if sys.argv[1:2] == ['--hold']:
+    # A process of its own holds the descriptor: any process spawned by one that
+    # holds it (efs-mgmt) closes it before exec, and that close() flushes.
+    fd = os.open(sys.argv[2], os.O_WRONLY)
+
+    def result(fn, *args):
+        try:
+            got = fn(*args)
+        except OSError as e:
+            return errno.errorcode.get(e.errno, str(e.errno))
+        return 'OK' if got is None else str(got)
+
+    print(*[result(os.write, fd, payload('held', 1 << 20)) for _ in range(int(sys.argv[3]))], flush=True)
+    sys.stdin.readline()
+    print(result(os.fsync, fd), result(os.close, fd), flush=True)
+    raise SystemExit(0)
 
 if not fuse_ok():
     print('K176 full store: NOTRUN (FUSE unavailable)')
@@ -36,6 +58,7 @@ REQ = 1 << 20
 WRITERS = 4
 PER_WRITER = 96 << 20   # twice what the cluster holds: no writer can finish
 SLOW_MS = 1000          # 128 refusals take at least 134 s; one call has 30 s
+HELD = 6                # MiB overwritten: whole chunks of a stored file, the flush thread's work
 HUNG_S = 300            # only ends a hung run
 LINES = ('put quota backpressure', 'dcache-pressure', 'write-pressure-exhausted',
          'write-admission-fail', 'background-pressure', 'dcache-flush-fail')
@@ -47,6 +70,15 @@ env.update(EFS_FAULT_PACK_MIN_AGE_MS='600000',  # the packer must not free room 
 mount_env = dict(env, EFS_DCACHE_HARD_BYTES=str(32 << 20),
                  EFS_DCACHE_DRAIN_BYTES=str(32 << 20), EFS_DCACHE_BYTES=str(4 << 20))
 c = Cluster(work, 'full', [1, 2, 3], env)
+
+
+def quick(name):
+    """A mount whose full verdict is final after 1 s."""
+    prod, k33_daemons.FUSE = k33_daemons.FUSE, k33_daemons.root / 'tests/faults/fullwait-client'
+    try:
+        return Mount(c, 1, name, env=dict(mount_env, EFS_FAULT_FULL_WAIT_MS='1000'))
+    finally:
+        k33_daemons.FUSE = prod
 
 
 def used(node):
@@ -145,7 +177,14 @@ try:
     c.start(1, quota=quota); c.start(2, join=1, quota=quota); c.start(3, join=1, quota=quota)
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
-    filler = Mount(c, 1, 'mnt-f', env=mount_env)
+    # A file stored while there is room; its mount overwrites it once there is none.
+    p = quick('mnt-p')
+    fd = os.open(p.path / 'held', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    for _ in range(HELD):
+        assert os.write(fd, payload('old', REQ)) == REQ
+    os.fsync(fd)
+    os.close(fd)
+    filler = quick('mnt-f')
     fill(filler)
     print(f'filled: ledgers {[used(i) for i in (1, 2, 3)]}; the filler unmounted '
           f'(exit, chunks given up) {give_up_held(filler)}', flush=True)
@@ -161,7 +200,7 @@ try:
     hung = [i for i, t in enumerate(ts) if t.is_alive()]
     wall = time.monotonic() - t0
     # A mount with an empty cache, so the write is accepted and only the PUT is refused.
-    late = Mount(c, 1, 'mnt-l', env=mount_env)
+    late = quick('mnt-l')
     by_fsync = small(late, 'late-fsync', 'fsync') if not hung else {}
     by_close = small(late, 'late-close', 'close') if not hung else {}
 
@@ -202,13 +241,13 @@ try:
             check((v.path / o['name']).read_bytes() == want[:o['accepted']], 'stored bytes', o['name'])
 
     fault.unlink()
-    # Whole chunks accepted into an empty cache: the flush thread sends them, is
+    # New bytes accepted for stored chunks: the flush thread sends them, is
     # refused, and has to park once the verdict is final.
-    p = Mount(c, 1, 'mnt-p', env=mount_env)
     before = puts()
-    held = os.open(p.path / 'held', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    n, e = call(os.write, held, payload('held', REQ))
-    check(n == REQ, 'a write the cache takes', n, name_of(e))
+    held = subprocess.Popen([sys.executable, __file__, '--hold', str(p.path / 'held'), str(HELD)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    n = held.stdout.readline().split()
+    check(n == [str(REQ)] * HELD, 'writes the cache takes', n)
     t = time.monotonic()
     quiet = parked(before)
     print(f'held file: PUTs {before} -> {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
@@ -225,11 +264,11 @@ try:
     check(time.monotonic() < end, 'room never came back')
     freed = puts()
     check(freed == quiet, 'a parked mount sent a chunk when room returned', quiet, freed)
-    got = [name_of(call(os.fsync, held)[1]), name_of(call(os.close, held)[1])]
+    got = held.communicate('go\n', timeout=HUNG_S)[0].split()
     print(f'held file after room: fsync, close = {got}, PUTs {puts()}', flush=True)
     check(got == ['OK', 'OK'], 'fsync of the held file once there is room', got)
     data, e = call((v.path / 'held').read_bytes)
-    check(data == payload('held', REQ), 'the held bytes are stored', name_of(e))
+    check(data == payload('held', REQ) * HELD, 'the held bytes are stored', name_of(e))
     for name in ('again-0', 'again-1'):
         fd = os.open(m.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         t = time.monotonic()
