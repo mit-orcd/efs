@@ -288,13 +288,24 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                   uint64_t object_gen, uint64_t object_seq);
 static int dcache_replay_stale_ex(efs_ino_t ino, uint32_t ci, int absent);
 static int report_replay_stale(efs_ino_t ino);
+struct dirty_snap;
+static uint64_t report_snap_live(const struct dirty_snap *ds);
+static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                     uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
-struct unit_sent;
-struct report_held;
+/* A unit the REPORT carries whole. */
+struct unit_sent {
+    efs_ino_t ino;
+    uint32_t lo, hi;
+    uint64_t version;
+};
+struct report_held {
+    efs_ino_t ino;
+    uint32_t ci;
+};
 static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                               struct unit_sent **sent, uint32_t *nsent,
                               struct report_held **held, uint32_t *nheld);
@@ -1176,7 +1187,7 @@ static void write_accept_end(int slot)
 #define REPORT_PRESSURE_RECORD_BYTES 2048ull
 #define EFS_REPORT_REPAIR_MAX 8
 _Static_assert(sizeof(struct efs_chunk_rec) + sizeof(struct efs_ino_size_rec) +
-               sizeof(uint64_t) <= REPORT_PRESSURE_RECORD_BYTES,
+               2 * sizeof(uint64_t) <= REPORT_PRESSURE_RECORD_BYTES,
                "REPORT admission byte charge must cover a chunk and inode");
 static uint64_t report_reserved, report_waits, report_timeouts;
 /* Built in (A8): 8192 records, 16 MiB, 8000 ms admission wait; the unit
@@ -2150,6 +2161,225 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
     return error;
 }
 
+/* K188: what a later REPORT may still have to claim to complete an O_APPEND reservation: the host completes one from
+ * a REPORT it answers OK whose claimed size reaches its end. One entry per file this client was granted an append of
+ * and still holds open; only a grant makes one, the last release drops it (the host completes the append from then
+ * on, and the file may be cut). open: the highest end granted that no such REPORT has claimed. end: a claimed size
+ * of the file not yet known to reach the host's resolve. Only end is ever claimed: open's bytes may not be written.
+ * shortcut: an append whose records all applied in a round answered STALE stays open until a later REPORT of the
+ * file carries a chunk record, or until no client holds the file open; completing it in that round needs the host.
+ * A file closed and opened again before such a REPORT waits for that second case. */
+struct size_owed { efs_ino_t ino; uint64_t end, open; struct size_owed *next; };
+#define SIZE_OWED_BUCKETS 256u
+#define REPORT_RESOLVED_FILES 32u /* host_report_once resolves the first 32 files of a REPORT, in record order */
+static struct size_owed *g_size_owed[SIZE_OWED_BUCKETS]; /* g_size_owed_mu */
+static size_t g_size_owed_n;                             /* g_size_owed_mu */
+static pthread_mutex_t g_size_owed_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* shortcut: 256 chains, entries one per open file with an append not yet shown complete; resize if a mount keeps
+ * many thousands of those. */
+static struct size_owed **report_owed_find(efs_ino_t ino)
+{
+    struct size_owed **at = &g_size_owed[ino % SIZE_OWED_BUCKETS];
+    while (*at && (*at)->ino != ino)
+        at = &(*at)->next;
+    return at;
+}
+
+static void report_owed_unlink(struct size_owed **at)
+{
+    struct size_owed *o = *at;
+    *at = o->next;
+    g_size_owed_n--;
+    free(o);
+}
+
+/* The host granted this client the append [start, end) of ino. An end owed from before cannot reach past start
+ * unless the file was cut since: drop that part. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed **at = report_owed_find(ino);
+    if (!*at && (*at = calloc(1, sizeof(**at))) != NULL) {
+        (*at)->ino = ino;
+        g_size_owed_n++;
+    }
+    if (!*at)
+        fprintf(stderr, "efs: report ino=%llu size not retained (no memory)\n", (unsigned long long)ino);
+    else {
+        if ((*at)->end > start)
+            (*at)->end = start;
+        if (end > (*at)->open)
+            (*at)->open = end;
+    }
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* This client's last release of ino: the caller holds the inode's open stripe, so no descriptor is left to append. */
+void efs_client_append_closed(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed **at = report_owed_find(ino);
+    if (*at)
+        report_owed_unlink(at);
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* A size claimed in a round that applied records of the file but completed nothing. Only a file with an entry: any
+ * other size reached the host with each record it applied, and claimed again it would undo a later truncate. */
+static void report_owed_add(efs_ino_t ino, uint64_t end)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    if (o && end > o->end)
+        o->end = end;
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+static uint64_t report_owed_end(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t end = o ? o->end : 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+    return end;
+}
+
+/* The part of the owed end under an open append. The host refuses a truncate while one is open, and completes it
+ * from this client or once no client holds the file open: while this one does, a cached size below that part is
+ * stale (a getattr answers the unmoved size) and must not lower the claim. */
+static uint64_t report_owed_under(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t end = !o ? 0 : o->end < o->open ? o->end : o->open;
+    pthread_mutex_unlock(&g_size_owed_mu);
+    return end;
+}
+
+/* A REPORT answered OK: the host resolved, up to the size claimed for it, the appends of each of the REPORT's first
+ * REPORT_RESOLVED_FILES files. A file it did not reach, or whose claim fell short of open, keeps the claim.
+ * shortcut: the host does not count a file whose UNIT_NEXT records were all committed before; in a resent REPORT of
+ * more than 32 files with one, the ranks differ by it. Have the reply name the resolved files if that shows. */
+static void report_owed_published(const struct efs_chunk_rec *crecs, uint32_t cn,
+                                  const struct efs_ino_size_rec *irecs, uint32_t in)
+{
+    efs_ino_t first[REPORT_RESOLVED_FILES];
+    uint32_t nfirst = 0;
+    pthread_mutex_lock(&g_size_owed_mu);
+    for (uint32_t c = 0; g_size_owed_n && c < cn; c++) {
+        efs_ino_t ino = crecs[c].ino;
+        uint32_t r = 0;
+        while (r < nfirst && first[r] != ino)
+            r++;
+        if (r == nfirst && nfirst < REPORT_RESOLVED_FILES)
+            first[nfirst++] = ino;
+        if (c && crecs[c - 1].ino == ino)
+            continue;
+        struct size_owed **at = report_owed_find(ino);
+        if (!*at)
+            continue;
+        uint64_t size = 0;
+        for (uint32_t k = 0; k < in; k++)
+            if (irecs[k].ino == ino)
+                size = irecs[k].size;
+        if (r < nfirst && size >= (*at)->open)
+            report_owed_unlink(at);
+        else if (size > (*at)->end)
+            (*at)->end = size;
+    }
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* Largest end of this client's own written bytes among the records of ino (0 none); *carried: one is there. */
+static uint64_t report_written_end(const struct efs_chunk_rec *crecs, uint32_t cn, efs_ino_t ino, int *carried)
+{
+    uint64_t end = 0;
+    *carried = 0;
+    for (uint32_t c = 0; c < cn; c++) {
+        if (crecs[c].ino != ino)
+            continue;
+        *carried = 1;
+        uint64_t w = dcache_written_end(ino, crecs[c].chunk_index);
+        if (w > end)
+            end = w;
+    }
+    return end;
+}
+
+/* Take ino's records out of the REPORT and hold them for a later one; the units they formed stay pending. Returns 0
+ * without memory, with everything left in. */
+static int report_hold_file(efs_ino_t ino, struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
+                             struct unit_sent *sent, uint32_t *nsent, struct report_held **held, uint32_t *nheld)
+{
+    uint32_t cn = *pcn, mine = 0, out = 0, units = 0;
+    for (uint32_t c = 0; c < cn; c++)
+        mine += crecs[c].ino == ino;
+    struct report_held *grown = realloc(*held, ((size_t)*nheld + mine) * sizeof(*grown));
+    if (!grown)
+        return 0;
+    *held = grown;
+    for (uint32_t c = 0; c < cn; c++) {
+        if (crecs[c].ino == ino) {
+            grown[(*nheld)++] = (struct report_held){ino, crecs[c].chunk_index};
+            continue;
+        }
+        crecs[out] = crecs[c];
+        cseq[out++] = cseq[c];
+    }
+    *pcn = out;
+    for (uint32_t u = 0; u < *nsent; u++)
+        if (sent[u].ino != ino)
+            sent[units++] = sent[u];
+    *nsent = units;
+    return 1;
+}
+
+/* K188: the size a REPORT claims for a file is that end, never the cached or a server-learned size, which may
+ * predate another client's truncate. cap is the cached size (UINT64_MAX without a row): it only lowers a claim, and
+ * not below an owed end under an open append.
+ * Called after every report_units_shape: a held record's end is not claimed, a released one's is. A file with
+ * records but no end has no size to send them with, and a record without one has the server reject the whole batch:
+ * they are held back instead. The end is read from the live cache after the snapshot; no path that leaves a record
+ * without one was established, and none was proved impossible.
+ * A held file keeps its size record at 0, which the host reads only for a chunk record: a REPORT rebuilt after STALE
+ * can send the file again. Without memory to hold them the size record goes, and the host rejects the batch, which
+ * retains everything. Returns the count of size records left.
+ * shortcut: files times records, as the host's own lookup; sort when a REPORT of thousands of files shows it.
+ * shortcut: a file that never gets an end stays held, so its fsync fails EBUSY after the held-record passes. */
+static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
+                                   struct efs_ino_size_rec *irecs, uint64_t *cap, uint32_t in,
+                                   struct unit_sent *sent, uint32_t *nsent,
+                                   struct report_held **held, uint32_t *nheld)
+{
+    uint32_t out = 0;
+    for (uint32_t k = 0; k < in; k++) {
+        int carried;
+        uint64_t end = report_written_end(crecs, *pcn, irecs[k].ino, &carried);
+        uint64_t owed = report_owed_end(irecs[k].ino);
+        if (owed > end)
+            end = owed;
+        if (carried && !end) {
+            static int logged;
+            if (logged < 10) {
+                logged++;
+                fprintf(stderr,
+                        "efs: report ino=%llu has no written end for its dirty "
+                        "chunks; held for a later report\n",
+                        (unsigned long long)irecs[k].ino);
+            }
+            if (!report_hold_file(irecs[k].ino, crecs, cseq, pcn, sent, nsent, held, nheld))
+                continue;
+        }
+        irecs[out] = irecs[k];
+        cap[out] = cap[k];
+        uint64_t size = end < cap[out] ? end : cap[out], under = report_owed_under(irecs[out].ino);
+        irecs[out].size = carried && !end ? 0 : size > under ? size : under;
+        out++;
+    }
+    return out;
+}
+
 /* The exact sent snapshot remains owned until a definite STALE verdict
  * has reconciled it. A receipt can provide that verdict after transport
  * returned; rebuilding from live cache rows first loses this authority. */
@@ -2159,7 +2389,12 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
 {
     for (uint32_t k=0;k<in;k++)
         if (irecs[k].ino) (void)report_replay_stale(irecs[k].ino);
-    return stale_repull_replay(ds,only_ino,crecs,cseq,cn);
+    uint64_t live=report_snap_live(ds);
+    int rc=stale_repull_replay(ds,only_ino,crecs,cseq,cn);
+    if (report_snap_live(ds) < live)
+        for (uint32_t k=0;k<in;k++)
+            report_owed_add(irecs[k].ino,irecs[k].size);
+    return rc;
 }
 
 /* K171: B has passed since the start of this wait and since its last movement:
@@ -2538,8 +2773,11 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         crecs = calloc(ds.chunk_count, sizeof(*crecs));
         cseq = calloc(ds.chunk_count, sizeof(*cseq));
     }
+    uint64_t *icap = NULL; /* K188: per irec, the cached size; one allocation with irecs */
     if (ds.ino_count + extra_cap)
-        irecs = calloc(ds.ino_count + extra_cap, sizeof(*irecs));
+        irecs = calloc(ds.ino_count + extra_cap, sizeof(*irecs) + sizeof(*icap));
+    if (irecs)
+        icap = (uint64_t *)(irecs + ds.ino_count + extra_cap);
     if ((ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
         free(crecs);
         free(cseq);
@@ -2614,7 +2852,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         if (efs_export_get_inode(&g_client.export, ds.ino_keys[i], &inode) != 0)
             continue; /* unlinked before the report; skip */
         irecs[in].ino = ds.ino_keys[i];
-        irecs[in].size = inode.size;
+        icap[in] = inode.size;
         irecs[in].mtime = inode.mtime;
         irecs[in].mtime_nsec = inode.mtime_nsec;
         if (efs_client_mtime_is_pinned(ds.ino_keys[i]))
@@ -2647,7 +2885,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             continue;
         }
         irecs[in].ino = cino;
-        irecs[in].size = inode.size;
+        icap[in] = inode.size;
         irecs[in].mtime = inode.mtime;
         irecs[in].mtime_nsec = inode.mtime_nsec;
         if (efs_client_mtime_is_pinned(cino))
@@ -2659,44 +2897,18 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     report_snapshot_unlock(only_ino);
 
     /* Repair chunk-rec inos whose staged row was missing at snapshot time.
-     * Read the server row without adopting it into the local staging table.
-     * A committed EOF can lag accepted unpublished writes. Staging it before
-     * validation would let the next snapshot bypass this check and publish
-     * that stale EOF. NOT_FOUND means the inode was unlinked mid-report —
-     * its recs ship without a size and the server skips them as deleted.
-     * A remote row whose size does not cover this batch's highest dirty
-     * chunk end means the dirty EOF was lost with the evicted row: ship no
-     * size and let the server reject the batch (visible EIO; the retained
-     * snap is retried by the next fsync/close). Attaching that smaller
-     * committed size instead would silently publish a short EOF. */
+     * Read the server row for its times without adopting it into the local
+     * staging table. Its size is never claimed (K188): the claim is this
+     * client's written end; with none known report_claim_sizes holds the
+     * file's records for a later REPORT. NOT_FOUND means the inode was unlinked
+     * mid-report: its recs ship without a size and the server skips them. */
     for (uint32_t r = 0; r < n_repair; r++) {
         struct efs_inode ri;
-        uint64_t cover = 0;
 
         if (efs_client_rpc_getattr(g_client.export_id, repair[r], &ri) != EFS_OK)
             continue;
-        for (uint32_t c = 0; c < cn; c++)
-            if (crecs[c].ino == repair[r]) {
-                uint64_t end = ((uint64_t)crecs[c].chunk_index + 1) *
-                               data_chunk_size();
-                if (end > cover)
-                    cover = end;
-            }
-        if (ri.size < cover) {
-            static int logged;
-            if (logged < 10) {
-                logged++;
-                fprintf(stderr,
-                        "efs: report ino=%llu server size %llu below dirty "
-                        "coverage %llu; server rejects the batch, fsync fails "
-                        "and the report is retried\n",
-                        (unsigned long long)repair[r],
-                        (unsigned long long)ri.size, (unsigned long long)cover);
-            }
-            continue;
-        }
         irecs[in].ino = repair[r];
-        irecs[in].size = ri.size;
+        icap[in] = UINT64_MAX;
         irecs[in].mtime = ri.mtime;
         irecs[in].mtime_nsec = ri.mtime_nsec;
         if (efs_client_mtime_is_pinned(repair[r]))
@@ -2704,6 +2916,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         irecs[in].atime = ri.atime;
         in++;
     }
+    in = report_claim_sizes(crecs, cseq, &cn, irecs, icap, in, usent, &nusent, &uheld, &nuheld);
 
     /* A flush of a clean fd (the rd() after wr() already published)
      * used to send a sync REPORT with no records. That is a Raft
@@ -2895,6 +3108,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             /* A rebuilt REPORT is a new publication with its own units. */
             shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent,
                                           &uheld, &nuheld);
+            in = report_claim_sizes(crecs, cseq, &cn, irecs, icap, in, usent, &nusent, &uheld, &nuheld);
             report_pubid_mint(&pubid);
             report_sent = 0;
             report_snapshot_unlock(only_ino);
@@ -3016,6 +3230,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             putid_drop_snapshot(crecs[k].ino, crecs[k].chunk_index,
                                 crecs[k].chunk_generation, cseq[k]);
         }
+        report_owed_published(crecs, cn, irecs, in);
         report_units_published(usent, nusent);
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */
@@ -4934,6 +5149,9 @@ struct dcache_ent {
     uint8_t reclaim_claimed;
     /* 1 = present_extra on the inode counts this slot (not in the table). */
     uint8_t present_extra;
+    /* K188: end, within the chunk, of this client's own written bytes that no
+     * applied REPORT has covered; 0 none. */
+    uint32_t wend;
 };
 
 _Static_assert(sizeof(struct dcache_ent) <= EFS_DCACHE_ENTRY_BUDGET,
@@ -6482,6 +6700,8 @@ static void dcache_add_range(struct dcache_ent *e, uint32_t off, uint32_t len)
     e->pending_sent = 0;
     efs_wb_cycle_reset(&e->recovery);
     uint32_t end = off + len;
+    if (end > e->wend)
+        e->wend = end;
     int merged = 0;
     for (uint8_t i = 0; i < e->nrange; i++) {
         uint32_t a = e->roff[i], b = a + e->rlen[i];
@@ -6946,6 +7166,8 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
         efs_buf_free(e->data, e->len);
     e->data = chunk;
     e->len = chunk_size;
+    if (e->ino != ino || e->ci != ci)
+        e->wend = 0;
     e->ino = ino;
     e->ci = ci;
     dcache_set_dirty(e, dcache_slot(ino, ci));
@@ -7022,6 +7244,7 @@ static void dcache_apply_init(struct dcache_ent *e,
     if (!in)
         return;
     if (in->full) {
+        e->wend = e->len;
         e->have_base = 1;
         e->nrange = 0;
         e->base_gen = EFS_CHUNK_BASE_UNCOND;
@@ -8295,6 +8518,56 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
     return hit;
 }
 
+/* K188: this client's own written end in (ino, ci) as a file offset; 0 none. */
+static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci)
+{
+    dcache_ensure();
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    uint64_t end = e && e->wend ? (uint64_t)ci * data_chunk_size() + e->wend : 0;
+    pthread_mutex_unlock(dcache_mu(s));
+    return end;
+}
+
+/* K188: the largest such end that no REPORT has applied and that lies in (above, upto]; the caller ignores an
+ * end at or below above. Looked up chunk by chunk from upto down, so a stat() beside a streaming write takes one
+ * or a few slot locks. A span of more than 64 chunks with nothing in the top 64 walks the table once.
+ * shortcut: a file kept that far past the server's size with only low chunks unpublished (cut by another client)
+ * pays 64 lookups and the walk per stat until its cached size follows. */
+uint64_t efs_client_ino_written_end(efs_ino_t ino, uint64_t above, uint64_t upto)
+{
+    uint64_t end = 0, cs = data_chunk_size();
+    if (upto <= above)
+        return 0;
+    dcache_ensure();
+    uint64_t low = above / cs, ci = (upto - 1) / cs;
+    for (unsigned n = 0; n < DCACHE_SHARDS; ++n, --ci) {
+        uint32_t s = dcache_slot(ino, (uint32_t)ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find_meta(s, ino, (uint32_t)ci);
+        if (e && e->wend && dcache_keep_on_drop(e))
+            end = ci * cs + e->wend;
+        pthread_mutex_unlock(dcache_mu(s));
+        if (end || ci == low)
+            return end;
+    }
+    for (uint32_t sh = 0; sh < DCACHE_SHARDS; ++sh) {
+        pthread_mutex_lock(&g_dcache.shard[sh]);
+        for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64; ++w) {
+            for (uint64_t bits = g_dcache.pressure_slots[sh][w]; bits; bits &= bits - 1) {
+                uint32_t s = (w * 64 + (unsigned)__builtin_ctzll(bits)) * DCACHE_SHARDS + sh;
+                for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next)
+                    if (e->ino == ino && e->wend && dcache_keep_on_drop(e) &&
+                        e->ci * cs + e->wend > end)
+                        end = e->ci * cs + e->wend;
+            }
+        }
+        pthread_mutex_unlock(&g_dcache.shard[sh]);
+    }
+    return end;
+}
+
 /* Newest snapshot of the chunk whose PUT landed in its slot or whose REPORT
  * committed; 0 = no slot. */
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci)
@@ -8528,18 +8801,6 @@ static int unit_chunk_state(efs_ino_t ino, uint32_t ci, uint64_t *object)
     *object = gen;
     return settled;
 }
-
-/* A unit the REPORT carries whole. */
-struct unit_sent {
-    efs_ino_t ino;
-    uint32_t lo, hi;
-    uint64_t version;
-};
-
-struct report_held {
-    efs_ino_t ino;
-    uint32_t ci;
-};
 
 static __thread const struct efs_chunk_rec *unit_sort_recs;
 
@@ -9005,6 +9266,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                         !efs_writer_state_owned(e->writer);
         if (owns_body) {
             e->nrange = 0;
+            e->wend = 0;
             dcache_pin_release(e);
         }
         /* D23: the committed full image is the slot's whole content now
