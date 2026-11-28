@@ -696,6 +696,9 @@
     "scripts/evidence/stage3/telemetry_stub.c": 1,
     "scripts/evidence/structure/validate.py": 2,
     "scripts/evidence/t1/split_k_register.py": 7,
+    "scripts/evidence/t4/k41_reconstruct.c": 1,
+    "scripts/evidence/t4/k41_twenty.py": 1,
+    "scripts/evidence/t4/summarize_t4.py": 0,
     "scripts/evidence/task-di/tmp_hygiene.sh": 2,
     "scripts/evidence/task-ey/controller/d4_cpu_sidecar.sh": 1,
     "scripts/evidence/task-ey/controller/final_cleanup.sh": 1,
@@ -2353,7 +2356,7 @@
   },
   "extraction_warnings": [
     "warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 391, 924 symbol(s) extracted)",
-    "warning: 100 code file(s) yielded no symbols (0.31 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+95 more)"
+    "warning: 101 code file(s) yielded no symbols (0.31 MB) \u2014 a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+96 more)"
   ],
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
@@ -3101,6 +3104,9 @@
     "scripts/evidence/stage3/telemetry_stub.c": "d3475e9cacfb9970f965b04755c75385df4ee32e66788866dc8850973efc1d13",
     "scripts/evidence/structure/validate.py": "1d65ea7acebf244299ada6cd2406cdc637f7104f841e0c6ac50915da7ffe006f",
     "scripts/evidence/t1/split_k_register.py": "e440b79f12f4f49002f58e21fe058e6f51d1e01767a0938814c48d859705623d",
+    "scripts/evidence/t4/k41_reconstruct.c": "79e9a6597f47a5b2a9d9ef1c13ca656179f39a82390fe5180cbbd94f22a3c506",
+    "scripts/evidence/t4/k41_twenty.py": "34146ffa9224d65e996c3d21ec6e65bb6823774bd54862ffb95754eb57437f97",
+    "scripts/evidence/t4/summarize_t4.py": "ac6eaf061bed8a74a5110ae2e649dc0c1063babbbefba64279afcd853c6bb86d",
     "scripts/evidence/task-di/tmp_hygiene.sh": "0c09e0ce80388b661dbde59df9f42461cdf712a5ffe636cd5bad018411159f2f",
     "scripts/evidence/task-ey/controller/d4_cpu_sidecar.sh": "04d81ece5e7a3870fad24ba78eee3fe1edf8d142c4024e491c90b9656e455739",
     "scripts/evidence/task-ey/controller/final_cleanup.sh": "c500c8d2189484c341d9b50bbbe5cc08730d12a140a2f062d1db65ce56571fcd",
@@ -3627,7 +3633,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "1d79a2dab95f33fdbe474c5649bbea529029cfd5aa92880adcfdec8c95545032",
+    "tests/budgets.tsv": "00def7a221bd21611f0237ad724c161f99b54d8b3f5d59f121f989dcadaec494",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4782,5 +4788,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2d7e4b3a0cb351550197f8e16158df3bd2293c42"
+  "source_commit": "b22bbefc8108020fadcef69e58e334a5bc954609"
 }
