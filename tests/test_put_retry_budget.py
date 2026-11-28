@@ -54,6 +54,8 @@ static int silent_dial,mark_once;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||!!(blocked_down&(1ull<<n));}
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
 static void node_note_full(efs_node_id_t n){assert(n==3);fulls++;}
+static int says_full; /* K176: member 3's latest answer to this client says full */
+static __attribute__((unused)) int put_full_member(efs_node_id_t n){return says_full&&n==3;}
 /* K176: the members' full verdict (put_full.h, tests/test_k176_full_verdict.c): final from attempt final_at on. */
 static unsigned final_at;
 static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read */
@@ -188,7 +190,25 @@ int main(void){
  calls=0;quota_recover_after=2;before=admits;rel=releases;deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_OK&&calls==3&&admits==before+1&&releases==rel&&notes==nb);
  quota_recover_after=0;
- full_slot=-1;
+ /* K176: it said "full", then gives no answer to a resend before the call ends (failed 2, the local budget): still a
+  * full member, never a degraded acknowledgement. */
+ degrade=1;nodes[2]=3;calls=0;quota_recover_after=1;rel=releases;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&notes==nb&&releases==rel+1&&calls>1);
+ /* with no deadline the unanswered resends are bounded by the 128 attempts */
+ {struct efs_wait_scope scope;uint64_t was=stepped;stepped=500000;efs_wait_scope_enter(&scope,0);
+ calls=0;deadline=0;nb=notes;assert(PUT(&t)==EFS_ERR_QUOTA&&notes==nb&&calls>1&&calls<=129);
+ efs_wait_scope_leave(&scope);stepped=was;deadline=0;}
+ quota_recover_after=0;full_slot=-1;
+ /* the same when the "full" answer went to another PUT of this client */
+ says_full=1;calls=0;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&notes==nb);
+ /* a member marked down is an outage even if its last answer was "full" */
+ down_third=1;reprobe_ok=0;calls=0;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_OK&&notes==nb+1);down_third=0;
+ /* it said "full" and then failed hard: an outage, the degraded acknowledgement stands (D40) */
+ full_slot=2;quota_recover_after=1;degrade_hard=1;calls=0;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_OK&&notes==nb+1);
+ says_full=0;quota_recover_after=0;full_slot=-1;degrade=0;degrade_hard=0;aways=0;
  /* K35: a member that failed hard on a two-fragment acknowledgement: with
   * a spare the object is placed again there (new ticket, the degraded one
   * released, never recorded degraded) and stored on three; without one
@@ -258,6 +278,10 @@ int main(void){
  cluster_full=0;calls=0;deadline=stepped+500;
  assert(PUT(&t)==EFS_ERR_BUSY&&calls>1);
  full_slot=-1;quota_recover_after=0;
+ /* its resend cut by the deadline can look like a hard failure: a member that said full is still full */
+ terminal=EFS_OK;degrade=1;degrade_hard=1;says_full=1;spare_left=0;nodes[2]=3;calls=0;n0=notes;deadline=stepped+3;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&calls==1&&notes==n0);
+ degrade=0;degrade_hard=0;says_full=0;terminal=EFS_ERR_BUSY;
  /* a final verdict: ENOSPC without a refusal of its own, also for a PUT never sent; STALE stays */
  final_full=1;calls=0;deadline=stepped+100;
  assert(PUT(&t)==EFS_ERR_QUOTA&&calls);

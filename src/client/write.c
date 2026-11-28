@@ -4833,6 +4833,17 @@ static int put_quota_has_spares(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], ui
     return 0;
 }
 
+/* Its latest answer to this client says full. */
+static int put_full_member(efs_node_id_t id)
+{
+    if (!id || id > EFS_MAX_NODES)
+        return 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    int full = put_full_refusing(&g_put_full[id], report_clock_ms(), EFS_WAIT_B_MS);
+    pthread_mutex_unlock(&g_put_full_mu);
+    return full;
+}
+
 /* Retries reuse the ticket: same object name, placement and bytes.
  * *quota_mask gets the slots whose member refused the object as full.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
@@ -4859,6 +4870,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     int acked[EFS_NUM_FRAGMENTS] = {0, 0, 0};
     int quota[EFS_NUM_FRAGMENTS] = {0, 0, 0};
     int hard_attempts = 0, resent = 0;
+    uint32_t refused = 0; /* K176: slots whose member answered "full" to any attempt */
     *quota_mask = 0;
     *unreachable_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
@@ -4882,6 +4894,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (quota[i] && !acked[i])
                 *quota_mask |= 1u << i;
         }
+        refused |= *quota_mask;
         if (*quota_mask && (rc == EFS_OK || rc == EFS_ERR_QUOTA) &&
             !put_quota_has_spares(nodes, *quota_mask) && !quota_waited) {
             quota_waited = 1;
@@ -4917,14 +4930,23 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             /* B5: a full member is not an outage. Acknowledging the stripe
              * on two fragments would create protection debt that no
              * rebuild can pay while the member stays full; the caller
-             * places the object again without it, or reports ENOSPC. */
+             * places the object again without it, or reports ENOSPC.
+             * K176: nor is a full member whose resend has no answer: failed
+             * 2, or failed 1 once the caller's deadline has passed (a
+             * connection the deadline cut). The earlier "full" stands. */
+            const int unanswered = !(missing & *quota_mask) && !efs_client_node_is_down(nodes[slot]) &&
+                                   (failed[slot] == 2 ||
+                                    (failed[slot] == 1 && efs_client_rpc_past_deadline())) &&
+                                   ((refused & missing) || put_full_member(nodes[slot]));
+            if (unanswered) *quota_mask |= missing;
             if (missing & *quota_mask) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
                 if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
                     EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
-                counted--; /* K176: these resends end on the verdict above */
+                /* K176: resends after an answered "full" end on the verdict above; unanswered ones count */
+                counted -= !unanswered;
                 continue;
             }
             /* K34: two acks with the third member alive but BUSY (its
