@@ -1578,43 +1578,68 @@ static int run_unmatched(void)
     return bad;
 }
 
-/* K199: one RESOLVE takes EFS_TXN_RESOLVE_ITEMS items of one transaction on one shard. A GUARD costs one item and a
- * committed exclusive PUT three (row, version, intent). One record more answers TXN_FULL and changes nothing; DROP
- * deletes any number of records, a page at a time. */
-static void test_k199_resolve_bound(void)
+/* K199: one RESOLVE puts every record of a transaction on a shard into one batch, however many there are. */
+static void test_k199_resolve_grows(void)
 {
-    static const struct { int excl; uint32_t fits; uint64_t id; } c[] = {
-        { 0, EFS_TXN_RESOLVE_ITEMS, 71 }, { 1, EFS_TXN_RESOLVE_ITEMS / 3, 72 },
-    };
-    for (int k = 0; k < 2; k++) {
-        for (uint32_t over = 0; over < 2; over++) {
-            struct efs_kv *kv = efs_kv_mem_create();
-            struct efs_txid t;
-            struct efs_txn_parts p = two(1, 2);
-            uint8_t key[70][EFS_KV_KEY_MAX], val[8] = { 7 };
-            uint32_t klen[70], n = c[k].fits + over;
+    enum { EXCL = 300, GUARDS = 600 };
+    static uint8_t key[GUARDS][EFS_KV_KEY_MAX];
+    uint32_t klen[GUARDS];
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t;
+    uint8_t val[8] = { 0 }, got[8];
 
-            tid(&t, (uint8_t)c[k].id);
-            CHECK(kv != NULL, "kv");
-            for (uint32_t i = 0; i < n; i++) {
-                CHECK(efs_kv_key_pver(1, 900 + i, key[i], &klen[i]) == EFS_OK, "key");
-                CHECK((c[k].excl ? efs_txn_prepare_excl(kv, &t, &p, key[i], klen[i], 0, EFS_TXN_PUT, val, 8)
-                                 : efs_txn_prepare_guard(kv, &t, &p, key[i], klen[i], 0)) == EFS_OK, "prepare");
-            }
-            CHECK(efs_txn_resolve(kv, &t, 1, EFS_TXN_COMMIT) == (over ? EFS_ERR_TXN_FULL : EFS_OK),
-                  "the 48th item applies, one record more is TXN_FULL");
-            for (uint32_t i = 0; i < n; i++) {
-                uint8_t got[8];
-                uint32_t gl = sizeof(got);
-                int pending = (c[k].excl ? efs_txn_key_busy(kv, key[i], klen[i])
-                                         : efs_txn_key_guarded(kv, key[i], klen[i])) != EFS_OK;
-                CHECK(pending == (int)over, "all records resolved, or none");
-                if (c[k].excl)
-                    CHECK((efs_kv_get(kv, key[i], klen[i], got, &gl) == EFS_OK) == !over, "no row of a refused apply");
-            }
-            efs_kv_mem_free(kv);
+    CHECK(kv != NULL, "kv");
+    for (uint32_t i = 0; i < GUARDS; i++)
+        CHECK(efs_kv_key_pver(1, 900 + i, key[i], &klen[i]) == EFS_OK, "key");
+    /* Rows of 300 exclusive records (900 items): installed, then replaced, then an ABORT changes neither. */
+    for (int round = 1; round <= 3; round++) {
+        int decision = round == 3 ? EFS_TXN_ABORT : EFS_TXN_COMMIT;
+        uint32_t held = 0;
+
+        tid(&t, (uint8_t)(70 + round));
+        val[0] = (uint8_t)round;
+        for (uint32_t i = 0; i < EXCL; i++) {
+            uint64_t ver = 0;
+
+            CHECK(efs_txn_ver_get(kv, key[i], klen[i], &ver) == EFS_OK && ver == (uint64_t)(round - 1), "version");
+            CHECK(efs_txn_prepare_excl(kv, &t, &p, key[i], klen[i], ver, EFS_TXN_PUT, val, 8) == EFS_OK, "prepare");
         }
+        uint64_t batches = efs_kv_mem_batches(kv);
+        CHECK(efs_txn_resolve(kv, &t, 1, decision) == EFS_OK, "resolve 300 exclusive records");
+        CHECK(efs_kv_mem_batches(kv) == batches + 1, "in one batch: a reader sees none or all");
+        for (uint32_t i = 0; i < EXCL; i++) {
+            uint32_t gl = sizeof(got);
+            uint64_t ver = 0, want = decision == EFS_TXN_COMMIT ? (uint64_t)round : 2u;
+
+            held += efs_txn_key_busy(kv, key[i], klen[i]) != EFS_OK;
+            CHECK(efs_kv_get(kv, key[i], klen[i], got, &gl) == EFS_OK && got[0] == (uint8_t)want, "row");
+            CHECK(efs_txn_ver_get(kv, key[i], klen[i], &ver) == EFS_OK && ver == want, "version bumped from current");
+        }
+        CHECK(held == 0, "no intent left");
     }
+    for (int abort = 0; abort < 2; abort++) {
+        uint32_t held = 0;
+
+        tid(&t, (uint8_t)(76 + abort));
+        for (uint32_t i = 0; i < GUARDS; i++) {
+            uint64_t ver = 0;
+
+            CHECK(efs_txn_ver_get(kv, key[i], klen[i], &ver) == EFS_OK &&
+                      efs_txn_prepare_guard(kv, &t, &p, key[i], klen[i], ver) == EFS_OK, "guard");
+        }
+        uint64_t batches = efs_kv_mem_batches(kv);
+        CHECK(efs_txn_resolve(kv, &t, 1, abort ? EFS_TXN_ABORT : EFS_TXN_COMMIT) == EFS_OK &&
+                  efs_kv_mem_batches(kv) == batches + 1, "600 guards, one batch");
+        for (uint32_t i = 0; i < GUARDS; i++)
+            held += efs_txn_key_guarded(kv, key[i], klen[i]) != EFS_OK;
+        CHECK(held == 0, "no guard left");
+    }
+    efs_kv_mem_free(kv);
+}
+
+static void test_k199_drop_pages(void)
+{
     /* DROP: 70 records is three pages. */
     struct efs_kv *kv = efs_kv_mem_create();
     struct efs_txid t, other;
@@ -1668,7 +1693,8 @@ int main(int argc, char **argv)
     RUN(test_lane_fold_preserves_tail);
     RUN(test_apply_prepare_wire);
     RUN(test_ino_delta_absent_row_intent);
-    RUN(test_k199_resolve_bound);
+    RUN(test_k199_resolve_grows);
+    RUN(test_k199_drop_pages);
     if (g_list)
         return 0;
     if (run_unmatched())

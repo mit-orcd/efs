@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 128 diagnostic keys in 316 (key, function) rows, 31 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
+Found: 128 diagnostic keys in 315 (key, function) rows, 32 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -41,7 +41,8 @@ Found: 128 diagnostic keys in 316 (key, function) rows, 31 error codes; 408 `fpr
 | -28 | `EFS_ERR_UNREGISTERED` | request has no valid or established session identity (uuid, epoch) |
 | -29 | `EFS_ERR_UNFORMED` | cluster formation membership not committed yet; no client metadata served |
 | -30 | `EFS_ERR_FOREIGN_OPEN` | append refused: another mount's reservation is still OPEN |
-| -31 | `EFS_ERR_TXN_FULL` | one transaction's records on one shard exceed what one apply takes |
+| -31 | `EFS_ERR_TXN_FULL` | an entry writes more than one apply takes |
+| -32 | `EFS_ERR_TXN_VALUE` | a transaction record value is over the record bound |
 
 ## Diagnostic keys
 
@@ -215,7 +216,6 @@ Found: 128 diagnostic keys in 316 (key, function) rows, 31 error codes; 408 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_admit` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_auto_form` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `host_chain_shard_full` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_clear_incomplete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_coord_assert_no_view` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_create_ex` | `server/raft_host` |

@@ -17,6 +17,10 @@
 #define EFS_KV_PUT 1
 #define EFS_KV_DEL 2
 
+/* What one apply scope of the LSM store takes (efs_kv_lsm_apply_begin, kv_lsm.h). */
+#define EFS_KV_APPLY_KEYS 32768u
+#define EFS_KV_APPLY_BYTES (64ull << 20)
+
 struct efs_kv_item {
     uint8_t op; /* EFS_KV_PUT or EFS_KV_DEL */
     const uint8_t *key;
