@@ -25,13 +25,14 @@ src = r'''
 #include <assert.h>
 #include <errno.h>
 enum {EFS_OK=0,EFS_ERR_ACCES=1,EFS_ERR_BUSY=2,EFS_ERR_NOT_PRIMARY=3,EFS_ERR_NOT_FOUND=4,EFS_ERR_NOMEM=5,
-      EFS_ERR_EXIST=6,EFS_ERR_NAMETOOLONG=7,EFS_ERR_IO=8};
+      EFS_ERR_EXIST=6,EFS_ERR_NAMETOOLONG=7,EFS_ERR_IO=8,EFS_ERR_QUOTA=9};
 ''' + function('fuse_stat_errno') + '\n' + function('open_gone_errno') + r'''
 int main(void) {
  assert(fuse_stat_errno(EFS_ERR_NOT_FOUND) == -ENOENT);   /* missing name: ENOENT */
  assert(open_gone_errno(EFS_ERR_NOT_FOUND) == -ESTALE);   /* vanished inode: ESTALE */
  assert(open_gone_errno(EFS_ERR_ACCES) == -EACCES && open_gone_errno(EFS_ERR_IO) == -EIO);
  assert(open_gone_errno(EFS_ERR_BUSY) == -EBUSY && open_gone_errno(EFS_OK) == 0);
+ assert(fuse_stat_errno(EFS_ERR_QUOTA) == -ENOSPC);        /* full store: ENOSPC, not EIO (K176) */
  return 0;
 }
 '''
