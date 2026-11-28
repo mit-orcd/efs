@@ -25,7 +25,7 @@ static int checked_get(struct efs_kv *kv,const uint8_t *key,uint32_t n,uint8_t *
  own(key,n);return efs_kv_get(kv,key,n,v,vn);
 }
 #define efs_kv_get checked_get
-int efs_txn_key_busy(struct efs_kv *kv,const uint8_t *key,uint32_t n) {(void)kv;own(key,n);return EFS_OK;}  /* K189: no intents here; test_meta_apply covers BUSY */
+int efs_txn_key_exclusive(struct efs_kv *kv,const uint8_t *key,uint32_t n) {(void)kv;own(key,n);return EFS_OK;}  /* K189: no intents here; test_meta_apply covers BUSY */
 int meta_write_batch(struct efs_kv *kv,const struct efs_kv_item *it,uint32_t n) {
  for(uint32_t i=0;i<n;i++)own(it[i].key,it[i].klen);
  return efs_kv_batch(kv,it,n);

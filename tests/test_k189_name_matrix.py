@@ -24,7 +24,7 @@ Hold points of `a`: log/propose = after the lookup, before the log entry; txn = 
 transaction captures anything; captured = after the capture, before PREPARE; prepared = every PREPARE sent, no
 decision.
 
-usage: test_k189_name_matrix.py SHAPE... [--part I/N] [--first CALL] [--second CALL]
+usage: test_k189_name_matrix.py SHAPE... [--part I/N] [--first CALL] [--second CALL] [--families-ab]
        test_k189_name_matrix.py --load ROUNDS SHAPE:FIRST:SECOND...      (no holds; both calls start together, or,
            with K189M_JITTER=N, each after 0 to N-1 lookups of an absent name; K189M_LOAD_S caps each pair)
 Needs tests/faults/efsd and efs-fuse. Exit 0: every cell passes except the known open ones (known_open), which still
@@ -417,9 +417,24 @@ def known_open(shape, first, kind, second):
     return 'D' if (first, kind, second) in (('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
 
 
+# --families-ab (`make test-long`): the root and nested cells that failed before families A and B were built, less the
+# three of family D. A: link() delayed before its PREPARE. B: a log create meeting a PREPAREd name.
+AB = {shape: {(first, kind): tuple(second.split()) for first, kind, second in rows} for shape, rows in {
+    'root': (('mkdir', 'prepared', 'creat mknod symlink'), ('link', 'txn', 'creat mknod mkdir symlink link rename'),
+             ('link', 'captured', 'creat mknod symlink'), ('link', 'prepared', 'creat mknod symlink'),
+             ('rename', 'prepared', 'creat mknod symlink')),
+    'nested': (('link', 'txn', 'creat mknod mkdir symlink link rename'),
+               ('link', 'captured', 'creat mknod mkdir symlink'), ('link', 'prepared', 'creat mknod mkdir symlink'),
+               ('rename', 'prepared', 'creat mknod mkdir symlink'))}.items()}
+
+
 def matrix(args):
     todo = [(s, f, h, x) for s in args.shapes for f in CALLS for h in holds(s, f) for x in CALLS
-            if (not args.first or f == args.first) and (not args.second or x == args.second)]
+            if (not args.first or f == args.first) and (not args.second or x == args.second)
+            and (not args.families_ab or x in AB.get(s, {}).get((f, h), ()))]
+    assert todo and (not args.families_ab or args.first or args.second or len(todo) ==
+                     sum(len(v) for s in args.shapes for v in AB.get(s, {}).values())), 'a listed cell does not exist'
+
     i, n = (int(v) for v in args.part.split('/'))
     todo = todo[i - 1::n]
     rows, cl, broken, unexpected, opened = [], None, [], [], 0
@@ -540,6 +555,7 @@ def main():
     ap.add_argument('--part', default='1/1')
     ap.add_argument('--first', choices=CALLS)
     ap.add_argument('--second', choices=CALLS)
+    ap.add_argument('--families-ab', action='store_true')
     ap.add_argument('--load', type=int, metavar='ROUNDS')
     args = ap.parse_args()
     if not k.fuse_ok():
