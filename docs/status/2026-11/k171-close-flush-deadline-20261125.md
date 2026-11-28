@@ -11,7 +11,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
 - **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id; [K196](../k/K196.md), blocking, owned by another session).
 - **Change 1, commit 3, with devel `b3efcf2b8` merged (section 21): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
-- **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge.
+- **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -796,7 +796,7 @@ A waiter behind a holder that is inside a step with its own bound (a REPORT repl
 | Append publication handoff (`append.c:325`) | caller's deadline | the publisher's record |
 | Ticket batch (`put_ticket_owner.c:255`, `:262`) | the leader's deadline | the leader; its batch answered |
 | Session start (`inode_rpc.c:2486-2497`) | 30 s, 1 ms poll | the starting thread; each session command answered; a condition wait |
-| COMMIT group and proof reserve (`data_commit.c:438`, `:512-520`) | 60 s; proof starts at deadline − min(¼ left, 5 s) | a COMMIT answered; the proof starts when all answered, or B after the last answer. Each COMMIT keeps its 60 s attempt |
+| COMMIT group and proof reserve (`data_commit.c:438`, `:512-520`) | 60 s; proof starts at deadline − min(¼ left, 5 s) | a COMMIT answered; the proof starts when all answered, or B after the last answer (this early start was built and then withdrawn, [section 20](#the-commit-wait)). Each COMMIT keeps its 60 s attempt |
 
 The open-edge locks (`open.c:456` to `:952`) are held across RPCs by open, lock and drain paths, which install no data scope: unchanged; a data thread that reached one would end at B. `g_wb.mu` is the partner of a condition variable and every wait under it releases it: its two `wb_lock_budget` calls (`writeback.c:506`, `:568`) become plain locks.
 
@@ -887,7 +887,7 @@ In commits 2 to 4 the scope's `absolute` is today's 30 s, so a row loses its own
 | writers keep joining a slot | the REPORT gets it |
 | pool order | a later, smaller request does not overtake |
 | more than 512 windows on other inodes | inode A does not wait |
-| COMMIT group; errno mapping | proof B after the last answer; `EIO`, `EAGAIN`, short count |
+| COMMIT group; errno mapping | proof B after the last answer (withdrawn, section 20); `EIO`, `EAGAIN`, short count |
 
 Section 13's tests stand with these changes: PUT BUSY now ends at B when the member acknowledges only other PUTs; the full-store row moves to change 2. Existing tests that change: `test_write_budget.py:32`, `:34-35`; `test_pressure_wait_budget.py` (BUSY drain); `test_put_pool_budget.py:42`; the held-unit test. Section 13's host cases stay.
 
@@ -1383,7 +1383,7 @@ Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also m
 | `566dede00`, `0fc0123d0` | The append lock (64 stripes) and the writeback inode lock are `efs_qlock`: first come, first served; a queued caller ends B after the latest of its start, a release and the holder's progress, clipped by its deadline. The 1 ms trylock poll is gone. Lock stubs refuse a release without a hold |
 | `f5be3ffc2`, `6b3ba12ef`, `ad7b3d905` | The held-unit wait follows the writers registered when it starts, behind a unit gate (below). The 20 ms poll is gone (section 19, Q3) |
 | `786a442f2` | The append reservation waits on the running publication's record, and its stage queues for the publication slot as a REPORT does, so it overtakes no queued REPORT. A background flush kick with a shorter delay moves the coalescing boundary earlier (section 19, Q2) |
-| `a21a8ca3f` | The `fsync` proof also starts B after the last COMMIT answered OK (or after the start) |
+| `a21a8ca3f` | The `fsync` proof also starts B after the last COMMIT answered OK (or after the start); **withdrawn Nov 28**, [below](#the-commit-wait) |
 | `30c531c92`, `cbcf719c5` | F6 benchmark |
 | `106834d1a`, `67404b8c3`, `248f03715` | Tests only: a link stub, two mutant patterns, a stage-queue case ordered on the queue |
 
@@ -1394,6 +1394,7 @@ Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also m
 - **Gate:** while a one-file REPORT in a scope waits, a write of that file that could hold a unit again is refused (any multi-chunk write; a single-chunk write inside a unit). It gives back its report and buffer credits, waits following the REPORT, and starts again. The next snapshot lifts the gate when it holds back none of the file's units. No gate for a whole-mount REPORT or a caller without a scope. If a STALE re-shape finds held units after the gate lifted, the next round raises it again.
 - **A scoped caller without a thread deadline** (none in a mount) relies on the flush waits and, from commit 4, the RPC legs.
 - **The stage** queued for its slot keeps the append stripe: a pressure drain of another inode on that stripe gets `CONTENDED` while it is queued, at most to the wait's end. No slot holder takes an append stripe (by reading).
+- **The COMMIT group wait does not end for lack of progress** (section 14 started the proof B after the last answer): [below](#the-commit-wait).
 - **A refused stage ends the write** (the slot wait already ran to its end). Section 19's M2 loop and its uncounted rounds are gone. Cached bytes or units in the way answer `AGAIN`: the loop waits for the writes in the file's units, publishes and enters again, each round counted in the 400.
 - **Still polled or counted:** the 100 ms handoff window after a publication is one exact sleep; the receipt window's 1 ms poll is gone ([below](#the-append-identity)); the reserve's `BUSY`/`FOREIGN_OPEN` backoff and 400 attempts stay.
 - **Log lines:** `flush-prepare-fail stage=append-lock rc=` BUSY can now mean B without progress of the holder, not only the caller's end. `append-wait` and `append-wait-timeout` also come from the writeback inode lock.
@@ -1410,15 +1411,19 @@ Section 12's signature (`stage=append-lock` after 30,000 ms: other flushes waiti
 
 ### The COMMIT wait
 
-**`fsync` returns no earlier than before; only the degraded marks are written earlier.** The wait for the group only decides when the first proof pass starts. Before the second pass, and so before the call returns, `stripe_prove` joins every COMMIT thread. With one of three members frozen, `fsync` returns 0 with a degraded mark, but only when the frozen member's COMMIT has ended.
+**The proof starts when every COMMIT has ended, or at the reserve before the end, as on devel** (coordinator's ruling, Nov 28). A COMMIT that is only slow gets no degraded mark.
 
-The group wait ends when all COMMITs ended, B after the last that answered OK (or after the start), or at the reserve before the end (a quarter of the time left, at most 5 s; an enclosing scope's earlier end counts). A refusal or failure renews nothing. So with one COMMIT silent the marks can be written about B after the last answer, where they waited to about 55 s.
+The group wait (`commit_group_wait`) ends when all COMMITs ended, or at the reserve before the end (a quarter of the time left, at most 5 s; an enclosing scope's earlier end counts). It does not end for lack of progress, inside a wait scope neither. An answered COMMIT is still reported as progress to an operation around it. `stripe_prove` then joins every COMMIT thread before its second pass, so before the call returns.
+
+So a fragment takes its mark when its own COMMIT has ended without an OK, **or** when that COMMIT still runs at the reserve. The second is needed: two durable fragments must take their mark while the call has time, or a member that never answers turns `fsync` into `EIO` (`test_data_commit.c` `slow-proof`, unchanged from devel). The ruling's words were "only after that member's COMMIT has ended unanswered"; the mark at the reserve is kept beside it.
+
+**Withdrawn:** `a21a8ca3f` also ended the wait B after the last answered COMMIT, and the first pass then marked every open fragment. A healthy member answering between B (30 s) and the reserve (about 55 s under the 60 s of a plain `fsync`) was marked although `fsync` waited for its answer all the same.
+
+**What a mark costs** (by reading, not measured): repair work, not only a flag. It is a Raft command on the stripe's metadata group and a row there. The group leader's rebuild then reads the two other fragments (each half a chunk), recomputes the third, sends it to its member, has it made durable and proposes a second command that clears the mark; nothing on that path asks first whether the member already holds the fragment, and whether its store then writes it again was not checked. Until the clear, `efs-mgmt status` counts the chunk and shows the cluster `DEGRADED`. A mark whose object is superseded is only retired.
 
 **What ends the join** (by reading; no mount with a silent member ran): the COMMIT's job deadline, which is 60 s from the start of the proof, or the calling thread's deadline if that is earlier. `fsync(2)` and `fdatasync(2)` carry no thread deadline at this call (`efs_append_flush_report` restores the previous one before it), so 60 s. A `write()` on an `O_SYNC` or `O_DSYNC` file proves under the write's own deadline, 30 s from its entry until commit 5. A sweep of a full stripe table runs under the deadline of the PUT thread that found it full, if it has one. A COMMIT ends before that deadline only if its connection does. Over TCP the member verdict (K106) cuts the connections of a member that does not answer the probe, after about 6 s, and the second attempt gets none; a member that answers the probe while its COMMIT is stuck is waited for to the deadline. Over RDMA this waiter runs no verdict, and an attempt's receive ends at the deadline or the connection's 30 s, with at most two attempts.
 
-**A behaviour change for a slow member that is healthy** (by reading; ruling asked, no code changed): one whose COMMIT answers more than B after the last other answer, and before the reserve, was waited for and its fragments proven. Now the first pass marks those stripes degraded (two durable, one open) at B; `fsync` still waits for the answer, so it gains nothing there, and a fragment that is on its disk is marked for rebuild.
-
-**The scope covers only the group wait:** the proof RPCs after it get no scope from the sweep and end at the deadline above, as before, and each COMMIT keeps its attempts.
+Tests: `test_k171_commit_wait.py` (stepped clock: silence past B, with and without an enclosing scope, ends nothing before the reserve; then `test_data_commit.c`'s `EFS_K171_SLOW_MEMBER` case with a 50 ms B: a third COMMIT answering after B is not marked, one that ends unanswered is marked then, one running at the reserve is marked there). Against `data_commit.c` of `7e86df96b` both parts fail: the stepped case ends early, and the slow member is marked (`DDK`, then the assertion that no mark was written).
 
 ### The append identity
 
@@ -1721,6 +1726,8 @@ Unit: `test_k171_append_identity.py` `order`, `room`, `parked`, `gaveup` (18 cas
 
 ### The arrival-order measurement
 
+**Ruling (coordinator, Nov 28): accepted for commit 3 with the verdict below standing.** The longest call is not worse (3.0 against 3.3 s at most, 1.7 against 2.1 median) and the median run has no slow call. The cause of the slower mode's count is owed to commit 4.
+
 **Verdict: FAIL by the criterion above: one of its four figures is above the previous head's** (the most calls over 2 s in one run, 15 against 8). `xorinox`, Nov 28; `line` = `48750c78a` (before devel was merged), binaries SHA-256 prefixes `c73a47c3`, `73a39a8a`, `9848902d`, `0848bc70` (`efs-fuse`, `efs-mgmt`, `efsd`, `tests/faults/efsd`), built with `EFS_GIT_ID=48750c78a`.
 
 | Source | Runs | Stalls (round) | Passing runs | Records, median / max | Calls over 2 s, median / max | Longest call s, median / max |
@@ -1775,8 +1782,9 @@ By reading; no code for any of it. Items marked review come from the one static 
   2. a fixed set: the stripes are taken at entry; bytes written later are not this `fsync`'s to prove, so a file that keeps being written cannot extend it;
   3. no further proof RPCs to a member once the node verdict marks it down; with members down beyond the promise the call fails with `EIO` 30 s after the last answer.
 
-  The 60 s job deadline of `stripe_prove` and its join before the second pass follow the same rule. To check there: over RDMA the COMMIT waiter runs no verdict (by reading), so rule 3 needs another source of "down".
-- **Proposed with the hand-over, not ruled** (by reading): (a) a sent identity that can no longer end in time holds the mount's identity window for at most the write's 30 s, one 1 s holder query on the foreign-hold path and the abandon's 10 s (about 41 s): handle it with K191 above; (b) move the older wall-clock sleeps of `inode_rpc.c` to the monotonic clock; (c) the degraded-mark question of the COMMIT wait above: mark a member's stripes only once its `COMMIT` has ended unanswered, as before.
+  The 60 s job deadline of `stripe_prove` and its join before the second pass follow the same rule; the group wait then needs an end of its own for a COMMIT that never ends, and it must end that COMMIT (cut its connection) before it marks, or it marks a running one again. To check there: over RDMA the COMMIT waiter runs no verdict (by reading), so rule 3 needs another source of "down".
+- **To commit 4, ruled Nov 28:** (a) a sent identity that can no longer end in time holds the mount's identity window for at most the write's 30 s, one 1 s holder query on the foreign-hold path and the abandon's 10 s (about 41 s, by reading): with K191 above; (b) the older wall-clock sleeps of `inode_rpc.c` move to the monotonic clock.
+- **The slow runs under the arrival order** (owed, ruled Nov 28): why runs in the slower mode have about twice as many calls over 2 s with the order ([above](#the-arrival-order-measurement)). First guess to test: a head that left the sleep and then waits for something else. **Can it give its place back while it waits for a stage or stripe?** By reading: its place in the list it has already given back, because it unlinks when it leaves the sleep and keeps only its order number. What it keeps is the change it left on: one sleeper leaves per change, so until it takes, gives up, or another identity ends, no other sleeper leaves although an identity is free, and it takes the identity only after the stripe, the publication wait, the writers wait and the stage. Giving that back needs no new mechanism: `efs_client_opid_notify()` when it is about to block lets the next sleeper look, and the first one sleeps first again if it loses. Not built, not measured; not shown to be the cause.
 - **Errno mapping** (K170 session's run): one `write()` returned `EIO` instead of `EAGAIN` when the deadline cut write admission's own report, with nothing written (`efs_fuse/write.c:164`).
 - **The identity sleep** has no progress watch, and without a thread deadline it is one second over all rounds: once the 30 s goes, an append on a full window would end `EAGAIN` after one second. Give it the wait's own end.
 - **The append stripe** (review): per file, or released across the wait; measure first (above).
