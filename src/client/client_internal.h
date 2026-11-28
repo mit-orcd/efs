@@ -593,6 +593,12 @@ struct efs_ino_size_rec;
 void efs_client_rpc_set_deadline_ms(uint64_t mono_ms);
 uint64_t efs_client_rpc_deadline_ms(void);
 int efs_client_rpc_past_deadline(void);
+/* K191: nonzero when the thread's deadline leaves less than one answer time
+ * (never without a deadline). A request that changes the cluster is then not
+ * sent: its answer would be cut, and what it did could not be told from
+ * nothing. *left_ms is the time left. */
+#define EFS_RPC_ANSWER_MS 1000u
+int efs_client_rpc_too_late(uint64_t *left_ms);
 int efs_client_rpc_report_dirty_raft(efs_export_id_t export_id,
                                      const struct efs_chunk_rec *recs,
                                      uint32_t count,

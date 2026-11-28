@@ -36,8 +36,11 @@ int main(void){
  reset();foreign_calls=1;accept_after=2;
  assert(!append_reserve_offset(1,8,&off,&stage)&&calls==2&&abandons==1&&!cached_size);
  finish(&stage);
- reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&calls==1&&probes>0&&!stage_active);free_stripe();
+ /* K191: refused for too little time left, the stage is let go and nothing is sent. */
+ reset();stage_calls=0;deadline=now+EFS_RPC_ANSWER_MS-1;accept_after=1;
+ assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&stage_calls==1&&!calls&&!begins&&!abandons&&!stage_active);free_stripe();
  /* K171: a refused stage waited for the file's slot to its end: it ends the
   * write at once, nothing asked of the owner. */
  reset();stage_calls=0;deadline=now+30000;stage_busy=1;accept_after=1;

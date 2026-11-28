@@ -519,6 +519,19 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * publication slot already ran to its end. */
                 if (rc != EFS_OK) break;
             }
+            /* K191: no reservation goes out that this call cannot wait for:
+             * cut short it is abandoned, and an applied one becomes a hole in
+             * the file. A re-send too: a BUSY does not say whether an earlier
+             * copy applied, and the abandon claims one that did not. */
+            uint64_t left;
+            if (efs_client_rpc_too_late(&left)) {
+                fprintf(stderr, "append-late ino=%llu len=%llu left_ms=%llu sent=%d: no reservation sent, too little time left to wait for its answer\n",
+                        (unsigned long long)ino, (unsigned long long)len, (unsigned long long)left, sent);
+                fflush(stderr);
+                if (stage) efs_client_append_stage_leave(stage);
+                rc = EFS_ERR_BUSY;
+                break;
+            }
             if (slot < 0) { /* else: the sent identity, replayed */
                 slot = append_identity_take(ino, &q, stage, &id_until, &turn, &held);
                 if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */

@@ -49,6 +49,9 @@ admission = (fn(rpc, 'opid_take_locked') + fn(rpc, 'opid_begin') + fn(rpc, 'opid
 loop = (fn(fuse, 'append_lock') + fn(fuse, 'append_retry_wait') +
         fn(fuse, 'append_publication_wait') + fn(fuse, 'append_identity_begin', True) +
         fn(fuse, 'append_identity_take', True) + fn(fuse, 'append_holder_query') +
+        # K191: the real send gate; empty on an older source
+        (re.search(r'^#define EFS_RPC_ANSWER_MS .*$', (root / 'src/client/client_internal.h').read_text(), re.M) or [''])[0] +
+        '\n#define efs_wait_now_ms() stats_now_ms()\n' + fn(rpc, 'efs_client_rpc_too_late', True) +
         fn(fuse, 'append_reserve_offset'))
 
 # the sleepers' condition and the constructor that gives it its clock
@@ -279,7 +282,7 @@ static void no_slot(const char *c) {
  a.deadline=start+60000;
  fill();
  if(!strcmp(c,"exhausted"))g_client.opid_next=UINT64_MAX;
- if(!strcmp(c,"deadline"))a.deadline=start+200;
+ if(!strcmp(c,"deadline"))a.deadline=start+EFS_RPC_ANSWER_MS+200; /* K191: enough to sleep 200 ms and still send */
  if(!strcmp(c,"nodeadline")) {a.deadline=0;on_sleep=wake_soon;}
  if(!strcmp(c,"rounds"))on_sleep=wake_often;
  if(!strcmp(c,"lostwake"))on_stage_leave=end_oldest; /* between the refused take and the sleep */
@@ -301,7 +304,7 @@ static void no_slot(const char *c) {
  } else {
   assert(a.rc==-EAGAIN && !a.reserves && held()==EFS_OPID_INFLIGHT);
   if(!strcmp(c,"exhausted")) assert(!sleeps);
-  else if(!strcmp(c,"deadline")) assert(sleeps==1 && took>=199);
+  else if(!strcmp(c,"deadline")) assert(sleeps==1 && took>=EFS_RPC_ANSWER_MS+199);
   else assert(sleeps>1 && took>=999);
  }
 }

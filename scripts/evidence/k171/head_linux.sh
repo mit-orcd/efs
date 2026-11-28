@@ -15,12 +15,12 @@ mounted() { local n=$1; shift; local s=$(date +%s)
     echo "$n rc=${rc:-notrun} seconds=$(($(date +%s) - s)) | $(grep -E 'PASS|FAIL|VERDICT' "$root/logs/mount/$tree-$n.out" 2>/dev/null | tail -1 | cut -c1-160)" >>"$S"; }
 case $part in
 unit)
-    step build make -j16 EFS_GIT_ID="$C" efs-fuse efs-mgmt efsd tests/faults/efsd libefs.a
+    step build make -j16 EFS_GIT_ID="$C" efs-fuse efs-mgmt efsd tests/faults/efsd tests/faults/symlink-replay-client libefs.a
     sha256sum efs-fuse efs-mgmt efsd tests/faults/efsd >"$L/binaries.sha256"
     for p in core tree rows k153; do step $p bash $K/progress_linux.sh "$L/$p" "$C" $p; done
     step progress_mutants python3 $K/progress_mutants.py
     step pool_mutants_1 python3 $K/pool_mutants.py writeback: PUT: stamp: "a refused step" ledger: stream: RPC: admission: batch:
-    step pool_mutants_2 python3 $K/pool_mutants.py append: identity: handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry:
+    step pool_mutants_2 python3 $K/pool_mutants.py append: identity: K191: handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry:
     step append bash $K/append_linux.sh "$L/append"
     for t in append_prepared meta_flush_batch put_drain report_pressure report_stepdown w155_report_resolve \
         w166_authority write_acceptance_gate write_gate_refusal k33_payload; do
@@ -50,6 +50,7 @@ mounted)
     done
     for c in rewrite cut; do mounted k188_held_append-$c python3 tests/test_k188_held_append.py $c; done
     mounted k188_held_append-k194 python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
+    mounted k191_late_reserve python3 tests/test_k191_late_reserve.py
     for m in same control two delta two-delta; do mounted k122_late-$m python3 tests/test_k122_late_report.py $m; done
     for m in whole 4k-same 4k-disjoint multi8 multi2; do
         a=$m; [ $m = whole ] && a=; mounted k122_chunk-$m python3 tests/test_k122_same_chunk.py $a

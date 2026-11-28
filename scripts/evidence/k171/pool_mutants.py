@@ -199,8 +199,8 @@ MUTANTS = {
         ADMIT, 'efs_wait_current()) {\n                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);',
         'efs_wait_current()) {', SCRATCH),
     'append: a refused slot is retried': (
-        APPEND, 'if (rc != EFS_OK) break;\n            }\n            if (slot < 0) {',
-        'if (rc != EFS_OK) continue;\n            }\n            if (slot < 0) {', STAGE),
+        APPEND, 'if (rc != EFS_OK) break;\n            }\n            /* K191',
+        'if (rc != EFS_OK) continue;\n            }\n            /* K191', STAGE),
     'identity: taken before the publication wait': (
         APPEND, 'rc=append_publication_wait(ino,&held);',
         'if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held);', IDENT),
@@ -497,6 +497,19 @@ for path, function in (('src/client/efs_fuse/write.c', 'int efs_fuse_write'),
                       ('keeps its scope', block.replace(leave, '')),
                       ('scope has no end', block.replace(enter, enter.replace('deadline', '0')))):
         MUTANTS[f'entry: {name} {what}'] = (path, block, new, ENTRY)
+
+
+# K191: the time left is judged before a reservation is sent.
+GATE = '            if (efs_client_rpc_too_late(&left)) {'
+MUTANTS.update({
+    'K191: no floor': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;', 'return deadline && !*left_ms;', RESERVE),
+    'K191: no deadline reads as no time': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;',
+                                           'return *left_ms < EFS_RPC_ANSWER_MS;', RESERVE),
+    'K191: only a first send is judged': (APPEND, GATE, '            if (!sent && efs_client_rpc_too_late(&left)) {', RESERVE),
+    'K191: a refusal keeps the stage': (
+        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                rc = EFS_ERR_BUSY;\n',
+        '                rc = EFS_ERR_BUSY;\n', STAGE),
+})
 
 
 def run(test, path=None, text=None):

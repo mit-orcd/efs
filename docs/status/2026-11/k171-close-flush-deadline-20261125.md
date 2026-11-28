@@ -1771,7 +1771,7 @@ By reading; no code for any of it. Items marked review come from the one static 
 
 - **`write()` returns `EAGAIN` at the unit gate** (review; `fuse_unit_gate_wait`). While a scoped `fsync` or `close` of the same file waits for held units, multi-chunk writes of that file, and single-chunk writes inside a unit, now block where they never did. The wait ends B after the latest of its start and the REPORT's progress, or at the write's own end; until commit 5 the write's 30 s comes first. No byte is consumed. A blocking `write()` may not return `EAGAIN`.
 
-- **First item of commit 4, ahead of the rest: a reservation sent when the caller can no longer wait for it** (`append_reserve_offset`; coordinator, Nov 28: its own row, **blocks alpha**; devel `026632195` opens K191, a failed `O_APPEND` write leaving NUL bytes). Measured by the K170 session, not on this branch (`claude/k170-flush-wait` `666849e8d`, which holds the reproducer and evidence page), with all drain buffers held for about 30 s, on devel `56c751ff9` (4 of 4) and on its fix (11 of 11): a `write()` of 1,040,384 bytes on an `O_APPEND` file returns -1 `EIO` after 30.02 to 30.12 s with no byte reported written, and **the file keeps 1,040,384 NUL bytes at that offset**; a later append lands after them and a fresh mount reads the same. All 18 late reservations were cut by the deadline 1 to 25 ms after the send; none had waited in K170's room wait. Taking the identity last does not by itself stop the late send. `append_abandon_identity` runs on its own 10 s, not capped by the caller (`bounded` = 0). To do:
+- **First item of commit 4, ahead of the rest: a reservation sent when the caller can no longer wait for it** (`append_reserve_offset`; coordinator, Nov 28: its own row, **blocks alpha**; devel `026632195` opens K191, a failed `O_APPEND` write leaving NUL bytes). Measured by the K170 session, not on this branch (`claude/k170-flush-wait` `666849e8d`, which holds the reproducer and evidence page), with all drain buffers held for about 30 s, on devel `56c751ff9` (4 of 4) and on its fix (11 of 11): a `write()` of 1,040,384 bytes on an `O_APPEND` file returns -1 `EIO` after 30.02 to 30.12 s with no byte reported written, and **the file keeps 1,040,384 NUL bytes at that offset**; a later append lands after them and a fresh mount reads the same. All 18 late reservations were cut by the deadline 1 to 25 ms after the send; none had waited in K170's room wait. Taking the identity last does not by itself stop the late send. `append_abandon_identity` runs on its own 10 s, not capped by the caller (`bounded` = 0). To do: **Items 1 and 3 and the write-down of item 2 are done ([section 26](#26-k191-no-reservation-the-write-cannot-wait-for-nov-28)); the server change is not built.**
   1. decide before the send, from the time left, that the caller can still wait for the answer; **a reservation the caller can no longer wait for is not sent**;
   2. a sent reservation whose answer is lost must leave no hole: first say what the server does with an abandoned reservation today (who resolves it as a hole, and when) and what must change so the file does not grow by bytes nobody wrote. A server change is written down before it is built;
   3. a test that fails on devel: force the case, read the file back, assert its size and that it holds no NUL run.
@@ -2015,3 +2015,72 @@ TREES=<name> START_S=100 bash scripts/evidence/k171/k122_loop.sh <batch> 8
 
 Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/tsan-cond/` (`SHA256SUMS`, itself `a56d471e4afbe287ae4560749bf466ecbde233b9b6a4af803f48b273f608ef06`; `PRUNED.txt`). The run stores and trees on `xorinox` are deleted.
 
+
+## 26. K191: no reservation the write cannot wait for (Nov 28)
+
+**Verdict: PASS for the forced condition on `xorinox` (client change); K191 stays OPEN.** A sent reservation whose answer is lost still leaves a hole until the server releases it. Item: [K191](../k/K191.md), commit 4, first item.
+
+### What an application saw
+
+One client, healthy cluster, a file opened with `O_APPEND`. A `write()` that had waited almost its 30 s returned -1 `EIO` with no byte reported written, and the file was longer by that write's length, NUL bytes where its data would have been. A `write()` that fails must leave size and content as they were.
+
+### Cause, confirmed
+
+The forced case of K170 (all drain buffers held about 30 s) on unchanged `10056e673`: 0 holes in run 1, 3 in run 2 (three appenders, 1,040,384 NUL bytes each, read back through a fresh mount). A third run with temporary timing marks (not committed) shows where the time goes: the failing `write()` spent 29.70 to 29.98 s in write admission, before any append step, and sent its reservation with 16 to 297 ms left. Five of those were answered, 97 to 130 ms after the send. The one with 16 ms left was cut, abandoned (`retired=1`) and left the hole. 302 reservations of that run were answered in 145 ms at the median, 289 ms at the 99th percentile and 317 ms at most.
+
+### The change
+
+`append_reserve_offset` (`src/client/efs_fuse/append.c`) judges the time left before every reservation it would send: with less than `EFS_RPC_ANSWER_MS` (1000 ms, `efs_client_rpc_too_late()`, `src/client/inode_rpc.c`) nothing is sent. No identity is taken, the append stage is let go, and the client logs `append-late ino= len= left_ms= sent=`.
+
+- Never sent (`sent=0`): `write()` returns `EAGAIN`, nothing to abandon.
+- Re-send after `BUSY` (`sent=1`): not sent either; the identity is abandoned and `write()` returns `EIO`, as at the deadline before. A `BUSY` does not say whether an earlier copy applied. If none did, the abandon claims the identity and there is no hole; if one did, the abandon makes a hole where a re-send might have learned the offset.
+- No thread deadline: nothing changes.
+- Cost: a reservation that would have been answered in the last second is refused now (five of the six late sends of the marked run were answered).
+
+### What stays open
+
+The server turns an abandoned reservation that applied into a hole (`abandon_inner` → `ABORTED_HOLE` → `base_size = off+len`), and so do the close step and the session fence for an undelivered abandon. A reservation sent in time can still lose its answer. The server rules this needs, the client gate that must come with them (no later reservation of the file before the abandon is answered) and a client-side alternative for after commit 5 are written in the session's hand-over note `k191-server-needs-20261128.md`; no server code is changed here.
+
+### Test
+
+`tests/test_k191_late_reserve.py` (`test-long`): the member cannot complete the file's appends, so the second `write()` waits for the first one's publication; the hold is removed 0.8 s before that `write()`'s deadline, so the appender reaches the gate at its next publication retry with part of that left (301 ms in the run that printed it; every passing run answered at 29.70 s). The client with the RPC fault hooks (`tests/faults/symlink-replay-client`) drops the second reservation reply. Wanted: `EAGAIN`, nothing sent, another mount reads the first chunk only. The one clock wait is the forced condition.
+
+| Source | Runs | `write()` | Another mount reads |
+|---|---|---|---|
+| `10056e673` | 4 of 4 FAIL | `EIO` after 29.74 to 29.77 s | 196,608 bytes, NUL run of 65,536 at 131,072 |
+| with the change | 3 of 3 PASS | `EAGAIN` after 29.70 s | 131,072 bytes, no NUL run |
+| `10056e673`, hold removed 0.8 s early | 2 of 2 FAIL | `EIO` after 29.73 and 29.74 s | 196,608 bytes, same NUL run |
+| with the change, 0.8 s | 5 of 5 PASS (3, the suite's, 1 printing the log) | `EAGAIN` after 29.70 s where printed | 131,072 bytes, no NUL run |
+
+The first two rows removed the hold 0.6 s early; the committed test uses 0.8 s (more room when a loaded host delays the retry), and a passing build that never reached the gate now reports `SETUP:`.
+
+Unit: `test_append_reserve_budget.py` runs the real gate on its stepped clock (floor, exact boundary, no deadline, re-send, after an identity sleep); `test_append_stage_order.py` checks the stage is let go; the identity harness's short-deadline case now sleeps 200 ms above the floor. `pool_mutants.py` has four K191 mutants.
+
+### Runs (`xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs; three members and two mounts on one host, TCP on loopback)
+
+Tested source: tree `478df4e66140cc34084e54c1552d522cf214c20f` (`10056e673` with this change's `src`, `tests`, `Makefile` and mutant script; `head_linux.sh` copied after). The committed test differs from it in the hold lead and the `SETUP:` prefix only; the 0.8 s runs used the committed file.
+
+| Run | Result |
+|---|---|
+| unit: build, core, tree, rows, K153, append and 10 more unit binaries | all rc=0 |
+| mutants: progress, pool part 1, pool part 2 (with the four K191 ones) | 136/136, 92/92, 130/130 killed |
+| progress test and loop test: plain, ThreadSanitizer, AddressSanitizer | rc=0 |
+| mounted: 38 steps, among them `k191_late_reserve` (38 s), K171, K188, K137, K129, K142, K122, K106, U1 | 38 of 38 rc=0 |
+
+Binaries, SHA-256 prefixes. Suite build: `efsd 36dc027a`, `efs-fuse 41228cb1`, `efs-mgmt 4cb50b5c`, `tests/faults/efsd 1fcd06e6`. 0.8 s runs, with the change (same tree after the suites rebuilt parts of it): `efsd 36dc027a`, `efs-mgmt 85a7a31a`, `tests/faults/efsd 4134c563`, `symlink-replay-client 9631a2d0`. Unfixed: `efsd 8aedde7a`, `efs-mgmt 599e1b0f`, `tests/faults/efsd e2588024`, `symlink-replay-client 585eb58f`. K170 forced case, unfixed: `efs-fuse 8cc0986b`.
+
+Raw text logs, run drivers and the temporary trace patch: `/Users/mike/efs-artifacts/k171-change1-20261127/k191/` on the Mac (`k191-forced-and-red-green-logs.tar.gz` `0b738a7a`, `k191-suites-logs.tar.gz` `2e2dbd5d`, `SHA256SUMS`). Sanitizer build trees were not kept.
+
+Not run: `make test-all`, `node9900`, `fstor007`, RDMA, and the new test beside a loaded gate pool (its budget row is from solo runs).
+
+### Reproduce
+
+```bash
+# xorinox, fresh tree ~/efs-k171/<tree> from `git archive <commit>`; in screen
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> unit
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> mounted
+# the test alone
+make -j16 efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client && timeout -s INT -k 15 120 python3 tests/test_k191_late_reserve.py
+```
+
+The forced case of K170 is its driver `scripts/evidence/k170/open_flush_mounted.py` of branch `claude/k170-flush-wait` (`666849e8d`, SHA-256 `59e11142`), on `make EFS_FAULTS=1 efsd efs-fuse efs-mgmt`: `timeout -s TERM -k 15 270 python3 open_flush_mounted.py run --tree TREE --arm head --attempt N --out OUT --work DIR --port-base 19100 --hard-mib 128 --drain-mib 32 --per-shape 4 --pulse 2 3 --no-kick --trace --readback`. Whether a run forces a late send is chance (K170: 4 of 4 on `node9900`; here 2 of 3).

@@ -4060,6 +4060,13 @@ int efs_client_rpc_past_deadline(void)
     return rpc_past_deadline();
 }
 
+int efs_client_rpc_too_late(uint64_t *left_ms)
+{
+    uint64_t deadline = efs_client_rpc_deadline_ms(), now = efs_wait_now_ms();
+    *left_ms = deadline > now ? deadline - now : 0;
+    return deadline && *left_ms < EFS_RPC_ANSWER_MS;
+}
+
 /* rpc_send_recv_shard with the dual-host picker (raft mode reports). Same
  * NOT_PRIMARY hint-following; BUSY backs off and retries. recv_ms > 0
  * bounds the reply wait for this call instead of the conn's 30 s
