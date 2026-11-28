@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Both production FUSE write entry points scope one inherited call budget."""
+"""The production data entry points (FUSE write and write_buf, the flush+REPORT
+and the pressure flush) scope one inherited call budget, and run in a wait scope
+(K171) that ends where that budget does."""
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
@@ -7,6 +9,7 @@ root=Path(__file__).resolve().parents[1];s=csrc.module('efs_fuse')
 def fn(name):
  m=re.search(r'^(?:static )?int '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
+flags=['-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),'-pthread']
 code=r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -15,20 +18,48 @@ code=r'''
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <pthread.h>
+#include "progress.h"
 struct fuse_file_info {int flags;};struct fuse_bufvec {int unused;};
 static uint64_t deadline,seen,now=1000;static int calls,write_result=-EIO,sync_calls,sync_result,sync_data;
+uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
+/* In a wait scope that ends where the budget does. */
+static int scoped(void) {struct efs_wait_scope *s=efs_wait_current();return s&&s->absolute_ms==deadline;}
 static int efs_dcache_trace_on(void) {return 0;}
 static uint64_t efs_file_ino(struct fuse_file_info *fi,int unused) {(void)fi;(void)unused;return 42;}
-static int efs_fuse_fsync_ino(int ino,int data,struct fuse_file_info *fi) {(void)ino;(void)fi;assert(deadline==seen);sync_calls++;sync_data=data;return sync_result;}
+static int efs_fuse_fsync_ino(int ino,int data,struct fuse_file_info *fi) {(void)ino;(void)fi;assert(deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
 static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
-static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;seen=deadline;calls++;return write_result;}
-static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;seen=deadline;calls++;return write_result;}
+static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
+static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
+#define FUSE_PRESSURE_CONTENDED 1
+static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t *append_mu(uint64_t ino) {(void)ino;return &stripe;}
+static void efs_buf_pressure_watch(pthread_mutex_t *m,int on) {(void)m;(void)on;}
+static void efs_buf_pressure_unlock(pthread_mutex_t *m) {pthread_mutex_unlock(m);}
+static int pressure_flush_locked(uint64_t ino) {(void)ino;assert(scoped());seen=deadline;return 7;}
+static int efs_append_flush_report_run(struct fuse_file_info *fi,uint64_t ino,uint64_t prev,uint64_t started) {
+ (void)fi;(void)ino;(void)prev;(void)started;assert(scoped());seen=deadline;return 8;}
+'''+fn('efs_append_flush_report')+fn('fuse_pressure_flush')+r'''
+static int flush_report(void) {return efs_append_flush_report(NULL,42);}
+static int pressure(void) {return fuse_pressure_flush(42);}
+static void flushes(void) {
+ int (*entry[2])(void)={flush_report,pressure};
+ for(int i=0;i<2;i++) {
+  deadline=0;seen=0;assert(entry[i]()==8-i&&seen==31000&&!deadline&&!efs_wait_current());
+  deadline=1100;assert(entry[i]()==8-i&&seen==1100&&deadline==1100&&!efs_wait_current());
+  /* Inside another entry's scope, as at the unit cap. */
+  struct efs_wait_scope outer;efs_wait_scope_enter(&outer,deadline);
+  assert(entry[i]()==8-i&&efs_wait_current()==&outer);efs_wait_scope_leave(&outer);
+ }
+ deadline=0;
+}
 int main(void) {
+ flushes();
  assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&seen==31000&&!deadline);
  deadline=1100;assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO&&seen==1100&&deadline==1100);
  deadline=1000;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EAGAIN&&deadline==1000&&calls==2);
@@ -45,24 +76,25 @@ int main(void) {
  assert(efs_fuse_write_buf(NULL,NULL,0,&fi)==-ENOSPC && sync_calls==3);
  write_result=0;
  assert(efs_fuse_write(NULL,NULL,0,0,&fi)==0 && sync_calls==3);
+ assert(!efs_wait_current());
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-write-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
- result=subprocess.run([str(p.with_suffix(''))],check=True,capture_output=True,text=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
+ result=subprocess.run([str(p.with_suffix(''))],capture_output=True,text=True)
+ assert result.returncode==0,result.stderr
  assert result.stderr.count('write-admission-fail ')==2
  assert 'entry=write stage=entry-deadline ino=42 size=1' in result.stderr
  assert 'entry=write_buf stage=entry-deadline ino=42 size=0' in result.stderr
  assert result.stderr.count('rc=-'+str(__import__('errno').EAGAIN))==2
-print('write call budgets: both entries, nested restoration, synchronous publication/failure and expired refusal PASS')
+print('data call budgets and wait scopes: all four entries, nested restoration, synchronous publication/failure and expired refusal PASS')
 
 # Exercise the actual admission wrappers as well as the public deadline scopes.
 admit_code = code[:code.index('static int efs_fuse_write_run(')]
 admit_code = admit_code.replace('struct fuse_file_info {int flags;}', 'struct fuse_file_info {int flags; uint64_t fh;}')
 admit_code += r'''
-#define EFS_OK 0
 static int report_rc,buffer_rc,report_released,buffer_released,stored;
 static int fuse_validate_write_extent(off_t o,size_t n) {(void)o;(void)n;return 0;}
 static int virt_kind(uint64_t i) {(void)i;return 0;}
@@ -95,7 +127,7 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-write-admission-') as d:
  p=Path(d)/'t.c';p.write_text(admit_code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable',str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable',str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
  result=subprocess.run([str(p.with_suffix(''))],check=True,capture_output=True,text=True)
  assert result.stderr.count('write-admission-fail ')==4
  for entry in ('write','write_buf'):

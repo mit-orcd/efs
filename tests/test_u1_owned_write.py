@@ -77,7 +77,7 @@ struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t i,uint32_t c){(void)s;r
 void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
 void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 void dcache_note_dirty_bytes(int64_t n){(void)n;}
-void put_win_open(efs_ino_t i){assert(i==7);windows++;}
+int put_win_open(efs_ino_t i){assert(i==7);windows++;return 0;}
 void put_win_close(efs_ino_t i){assert(i==7&&windows>0);windows--;}
 void *efs_buf_alloc(uint32_t n){return alloc_failure?NULL:malloc(n);}
 void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}

@@ -40,12 +40,8 @@ void efs_client_unlock_dir(efs_ino_t ino){assert(ino==1);}
 int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *out){(void)ex;assert(ino==1);out->size=reflected;return EFS_OK;}
 int efs_export_set_size(struct efs_export *ex,efs_ino_t ino,uint64_t end){(void)ex;assert(ino==1);reflected=end;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
-#define PUB_SLOTS 64
-'''+block(w,'struct pub_slot {')+r'''
-static struct pub_slot pub_slots[PUB_SLOTS];
-static pthread_cond_t pub_cv=PTHREAD_COND_INITIALIZER;
-'''
-for name in ('pub_has_locked','pub_take_locked','pub_release','write_accept_begin','write_accept_end'):
+'''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
+for name in ('write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
 a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT',a)
 c+='\n'+w[a:b]
@@ -180,7 +176,19 @@ int main(void){
  assert(efs_dcache_admit_lane_write(1,1,0,NULL,0,NULL,1)==EFS_ERR_BUSY);
  deadline=0;
  efs_client_append_stage_free(p);clean();
- puts("prepared append: allocation/copy refusal before reserve; exact short-copy prefix; no post-grant store/admission; alignment, sparse ranges, units and publication exclusion PASS");
+ /* K171: in the entry's wait scope the exclusive slot is followed, and every
+  * way out of a stage lets go (a scope left while watched aborts). */
+ struct efs_wait_scope scope;
+ efs_wait_scope_enter(&scope,0);
+ assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);clean();
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ assert(!efs_client_append_stage_enter(p)&&pub_held[p->slot].rec==scope.rec);
+ assert(write_accept_begin(2)>=0);write_accept_end(1); /* another inode */
+ efs_client_append_stage_leave(p);
+ assert(!efs_client_append_stage_enter(p));
+ efs_client_append_stage_free(p);clean();
+ efs_wait_scope_leave(&scope);
+ puts("prepared append: allocation/copy refusal before reserve; exact short-copy prefix; no post-grant store/admission; alignment, sparse ranges, units, publication exclusion and no watch left in a wait scope PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-prepared-') as tmp:
@@ -194,6 +202,7 @@ with tempfile.TemporaryDirectory(prefix='efs-append-prepared-') as tmp:
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         for label, old, new in (
             ('exclusive admission', 'pub_slots[i].acceptors && !pub_slots[i].exclusive', 'pub_slots[i].acceptors'),
+            ('slot watch released', 'efs_watch_drop(&pub_held[slot]);', ';'),
             ('unit freeze', 'if (u->append_prepared) {', 'if (0) {'),
             ('sparse range ownership', 'struct dcache_init in = {0, 0, 0, off, n};', 'struct dcache_init in = {1, 0, 1, off, n};'),
             ('authoritative EOF', 'p->ino, offset + p->size);', 'p->ino, cur.size);'),

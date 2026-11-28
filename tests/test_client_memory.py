@@ -46,6 +46,7 @@ uint64_t efs_client_epoch_get(efs_ino_t ino) {(void)ino;return 0;}
 void efs_client_epoch_note(efs_ino_t ino,uint64_t e) {(void)ino;(void)e;}
 int efs_client_putid_owns(efs_ino_t ino,uint32_t ci,uint64_t g) {(void)ino;(void)ci;(void)g;return 0;}
 int efs_rdma_zc_region_add(void *p, size_t n) { (void)p; (void)n; return 0; }
+#include "progress.c"
 #include "bufpool.c"
 #include "writer_state.c"
 /* Hash implementation is covered by the durable LSM test; this harness faults
@@ -117,6 +118,7 @@ static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_
 source += r'''
 static uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 static uint64_t stats_now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 int efs_client_rpc_past_deadline(void) {return deadline&&stats_now_ms()>=deadline;}
 static uint32_t fuse_chunk_size(void) { return EFS_CHUNK_SIZE; }
@@ -566,7 +568,7 @@ with tempfile.TemporaryDirectory(prefix='efs-memory-test-') as d:
 
 # Exercise the actual read-cache trim independently: pending reads and
 # zero-copy reply pins must not lose their body under writer pressure.
-source2 = source[:source.index('#define DCACHE_NR')] + r[r.index('#define RDCACHE_SLOTS'):r.index('static struct rdcache_ent *rdcache_find')] + function(r,'efs_rdcache_unpin') + function(r,'rdcache_cancel') + r"""
+source2 = source[:source.index('#define DCACHE_NR')] + 'uint64_t efs_net_deadline_ms(void) {return 0;} /* progress.c */\n' + r[r.index('#define RDCACHE_SLOTS'):r.index('static struct rdcache_ent *rdcache_find')] + function(r,'efs_rdcache_unpin') + function(r,'rdcache_cancel') + r"""
 int main(void) {
     rdcache_ensure();
     for (int i=0;i<3;i++) {

@@ -381,6 +381,9 @@ before/after counts earlier on this page describe the original Oct 24 audit.
 | `EFS_SEGMENT_TEST_AUTHORITY` | `server/segment_store.c` | a test that includes the file supplies its own pack-object oracle | test seam | Keep |
 | `EFS_SEGMENT_TEST_PACK_STATE` | `server/segment_store.c` | a test that includes the file supplies its own pack-object-and-mark oracle (K37 rebuild PUT) | test seam | Keep |
 | `EFS_STOP_MS` | `client/stop_control.h` (60000) | client stop drain bound | test override | Keep (A8): `#ifndef` seam, `tests/test_stop_control.c` builds with 100 ms; no product build overrides it |
+| `EFS_WAIT_B_MS` | `client/progress.h` (`EFS_IO_TIMEOUT_MS`, 30000 ms) | D64: how long a progress wait lasts without progress | test override | Keep: `#ifndef` seam; unit tests build with 200 or 1000 ms, no product build sets it |
+| `EFS_WAIT_HOOKS` | `client/progress.c`, `client/progress.h` | the unit tests supply the wait clock and sleep and count wake-ups | test seam | Unit tests only |
+| `EFS_WATCH_LEAK_ABORT` | `client/progress.c` (1); `Makefile` sets 0 unless `EFS_FAULTS=1` | a wait record left while watched aborts (1), or is logged, unlinked and the client goes on (0) | build variant | Keep: product builds 0; fault builds and unit tests 1 |
 
 ## CLI options and runtime management settings
 

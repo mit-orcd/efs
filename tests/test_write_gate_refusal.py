@@ -24,11 +24,10 @@ pre=r'''
 #include <sys/types.h>
 #include <pthread.h>
 #include <time.h>
-typedef uint64_t efs_ino_t;
+#include "progress.h"
 struct fuse_bufvec {size_t size,cursor;struct {void *mem;} buf[1];};
 #define FUSE_BUFVEC_INIT(n) {.size=(n),.cursor=0,.buf={{NULL}}}
 #define FUSE_BUF_NO_SPLICE 0
-#define EFS_ERR_QUOTA -99
 static int mode,allocs,frees,copies,stores,patches,wbs,unpins,unlocks;
 static uint64_t clock_ms=1000,deadline=1001;
 static size_t accepted,logical_size;static unsigned published;
@@ -61,7 +60,10 @@ static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t pos,size
 static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;return 0;}
 struct {pthread_mutex_t dirty_mu;} g_client={PTHREAD_MUTEX_INITIALIZER};
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
-static uint64_t report_clock_ms(void){return clock_ms;}
+/* progress.c's clocks; no mode here sleeps. */
+uint64_t efs_wait_now_ms(void){return clock_ms;}
+int efs_wait_sleep(pthread_cond_t *cv,pthread_mutex_t *mu,uint64_t until){(void)cv;(void)mu;(void)until;assert(0);return 0;}
+uint64_t efs_net_deadline_ms(void){return deadline;}
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){(void)keys;(void)mask;(void)ino;return 0;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;}
 static void accept(uint64_t pos,const uint8_t *p,size_t len){
@@ -82,9 +84,8 @@ static int dcache_try_patch_run(efs_ino_t ino,uint64_t pos,uint32_t len,const ui
 }
 static int dcache_try_patch_sparse_run(efs_ino_t i,uint64_t p,uint32_t n,const uint8_t *b){return dcache_try_patch_run(i,p,n,b);}
 '''
-a=client.index('#define PUB_SLOTS');b=client.index('/* Caller holds dirty_mu. */',a)
-code=pre+client[a:b]
-for name in ('pub_has_locked','pub_take_locked','write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch','efs_dcache_try_patch_sparse'):
+code=pre+client[client.index('#define PUB_SLOTS'):client.index('/* ---- end of the publication slots ---- */')]
+for name in ('write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch','efs_dcache_try_patch_sparse'):
     code+=fn(client,name)
 code+=fn(fuse,'efs_fuse_write_store')+fn(fuse,'efs_fuse_write_buf_store')
 code+=r'''
@@ -117,7 +118,8 @@ int main(int argc,char **argv){
 resource.setrlimit(resource.RLIMIT_CORE,(0,0))
 with tempfile.TemporaryDirectory(prefix='efs-write-gate-') as tmp:
     p=Path(tmp)/'gate.c';binary=p.with_suffix('')
-    cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread']+cflags()+[str(p),'-o',str(binary)]
+    cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),
+        '-I'+str(root/'src/client'),'-DEFS_WAIT_HOOKS']+cflags()+[str(p),str(root/'src/client/progress.c'),'-o',str(binary)]
     p.write_text(code);subprocess.run(cc,check=True)
     parity=os.environ.get('EFS_GATE_APPEND_ONLY')=='1'
     for mode in range(13):

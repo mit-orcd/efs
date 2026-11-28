@@ -52,6 +52,7 @@ static int counted_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct time
 #else
 #define pthread_cond_timedwait counted_wait
 #endif
+#include "src/client/progress.c"
 #include "src/client/bufpool.c"
 uint64_t efs_dcache_puts_done(void){return 0;}
 #undef pthread_cond_timedwait_relative_np
@@ -60,6 +61,7 @@ void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static __thread uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static uint64_t ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static void await_calls(unsigned n){

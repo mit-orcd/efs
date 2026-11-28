@@ -30,6 +30,7 @@ static unsigned deadline_checks;
 static unsigned waits,syncs,flushes,reports;
 static uint64_t stats_now_ms(void){return now;}
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){if(expire_at_check && ++deadline_checks==2)now=deadline;return deadline && now>=deadline;}
 static int test_usleep(unsigned us){assert(us==1000);waits++;now++;return 0;}
@@ -66,7 +67,7 @@ int main(int argc,char **argv){
   pthread_mutex_lock(&gate);while(!held)pthread_cond_wait(&cv,&gate);pthread_mutex_unlock(&gate);
  }else if(check_expiry)expire_at_check=1;else spend_budget=1;
  int rc=efs_append_flush_report(NULL,ino);
- assert(syncs==1 && deadline==(no_parent?0u:110u));
+ assert(syncs==1 && deadline==(no_parent?0u:110u) && !efs_wait_current());
  if(disjoint){assert(rc==EFS_OK && !waits && flushes==1 && reports==1 && now==100);}
  else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==(no_parent?30100u:110u));assert(waits==(expired?0u:10u));}
  if(expired){assert(!pthread_mutex_trylock(append_mu(ino)));pthread_mutex_unlock(append_mu(ino));}
@@ -81,7 +82,7 @@ int main(int argc,char **argv){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-lock-attribution-') as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),str(p),'-o',str(p.with_suffix(''))],check=True)
     env=dict(os.environ);env.pop('EFS_RPC_PROF',None)
     runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=True,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint','expires-at-lock-check','no-parent')}
     prefix='flush-prepare-fail ino=41755 stage=append-lock rc=-13 '

@@ -42,6 +42,8 @@ static void rpc_retry_peer(uint32_t shard,efs_node_id_t nid,efs_node_id_t *targe
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+static unsigned full; /* the owner says the ticket's stream may be full */
+static int efs_client_put_stream_full(const struct efs_put_ticket *t){assert(t);return (int)full;}
 static int rpc_writer_retry_pause(unsigned n){(void)n;if(deadline){clock_ms+=10;if(clock_ms>deadline)clock_ms=deadline;}return efs_client_rpc_past_deadline()?EFS_ERR_BUSY:EFS_OK;}
 int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]) {
  assert(t->ino==4097 && t->ci==0);memset(out,0x39,EFS_PUT_TICKET_WIRE_LEN);return invalid?EFS_ERR_INVAL:EFS_OK;
@@ -74,7 +76,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *byte
 }
 '''+STUB+h+s[a:b]+r'''
 static void reset(void) {awaits=0;calls=drops=redirect=busy=expired=expire_receive=malformed=fail_receive=query=invalid=no_conn=repicks=mark=0;memset(nodes,0,sizeof(nodes));salt=1;result=EFS_OK;hint=-1;
- session_ready=EFS_OK;fences=session_checks=0;deadline=clock_ms=hint_cycles=0;}
+ session_ready=EFS_OK;fences=session_checks=0;deadline=clock_ms=hint_cycles=0;full=0;}
 int main(void) {
  struct efs_put_ticket t={.ino=4097};uint32_t state=99;
  #define RUN efs_client_rpc_put_ticket(&t,query,&state)
@@ -103,6 +105,10 @@ int main(void) {
  reset();expire_receive=1;assert(RUN==EFS_ERR_BUSY && !state && calls==1);
  reset();malformed=1;assert(RUN==EFS_ERR_PROTO && !state);
  reset();busy=99;assert(RUN==EFS_ERR_BUSY && !state && calls==8);
+ /* A refusal of an admission whose stream may be full goes to the ticket's
+  * owner at once, which waits for a settle; STATUS has no such wait. */
+ reset();busy=99;full=1;deadline=30000;assert(RUN==EFS_ERR_BUSY && !state && calls==1 && !clock_ms);
+ reset();busy=2;full=1;query=1;deadline=30000;assert(!RUN && calls==3);
  /* K33 observed alternating stale hints / lost exchanges at attempts
   * 1,3,5,7 -> NET before the caller expired. Retain every ticket byte and
   * its exact identity across the election window; only real proof admits. */

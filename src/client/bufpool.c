@@ -32,10 +32,8 @@ static int g_credit_key_error;
 static __thread unsigned t_drain;
 
 /* No inverse edge from this mutex to a cache, append or PUT-window lock. */
-static pthread_cond_t g_pressure_cv;
-static pthread_once_t g_pressure_once = PTHREAD_ONCE_INIT;
-static int g_pressure_error;
-static struct efs_buf_pressure_waiter *g_pressure_waiters;
+static struct efs_cv g_pressure_cv = EFS_CV_INIT;
+static struct efs_buf_pressure_waiter *g_pressure_waiters; /* oldest first */
 static __thread struct efs_buf_pressure_waiter *t_pressure_waiter;
 /* Registered waiters, readable without g_bp_mu so a release with nobody waiting
  * (every append unlock, read-cache fill and pin release) takes no lock. A waiter
@@ -80,29 +78,44 @@ static int scratch_room_locked(void)
     return g_live + g_reserved + EFS_CHUNK_SIZE + parity_reserve_locked() <= g_hard + g_drain;
 }
 
-static void pressure_init(void)
+/* The waiter the next capacity is kept for: the first queued whose request the
+ * budget can hold at all. */
+static struct efs_buf_pressure_waiter *pressure_head_locked(void)
 {
-#ifdef __APPLE__
-    g_pressure_error = pthread_cond_init(&g_pressure_cv, NULL);
-#else
-    pthread_condattr_t attr;
-    g_pressure_error = pthread_condattr_init(&attr);
-    if (!g_pressure_error) {
-        g_pressure_error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-        if (!g_pressure_error)
-            g_pressure_error = pthread_cond_init(&g_pressure_cv, &attr);
-        pthread_condattr_destroy(&attr);
+    struct efs_buf_pressure_waiter *w = g_pressure_waiters;
+    while (w && !(w->need_set && w->bytes <= g_hard && w->metadata <= (8ull << 20)))
+        w = w->next;
+    return w;
+}
+/* A head less short of its request than ever renews its wait. The first look as
+ * head sets the mark; only a new low after it counts, so the renewals end. */
+static struct efs_buf_pressure_waiter *pressure_head_near_locked(void)
+{
+    struct efs_buf_pressure_waiter *w = pressure_head_locked();
+    if (!w)
+        return NULL;
+    uint64_t used = g_live + g_reserved, room = g_hard - w->bytes;
+    uint64_t meta = g_metadata + g_meta_reserved, meta_room = (8ull << 20) - w->metadata;
+    uint64_t shortfall = (used > room ? used - room : 0) +
+                         (meta > meta_room ? meta - meta_room : 0);
+    if (shortfall < w->best) {
+        if (w->best != UINT64_MAX)
+            w->moved_ms = efs_wait_now_ms();
+        w->best = shortfall;
     }
-#endif
+    return w;
 }
 static void pressure_changed_locked(int progress)
 {
     int wake = 0;
+    struct efs_buf_pressure_waiter *head = pressure_head_near_locked();
     for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next) {
-        /* Capacity events wake only a waiter the freed room can satisfy;
-         * progress (reclaimable memory) wakes every waiter. */
+        /* Capacity events wake only a waiter the freed room can satisfy, and of
+         * the requests only the head's may be reserved; progress (reclaimable
+         * memory) wakes every waiter. */
         if (progress || (w != t_pressure_waiter &&
-                         (!w->need_set || room_for_locked(w->bytes, w->metadata) ||
+                         (!w->need_set ||
+                          (w == head && room_for_locked(w->bytes, w->metadata)) ||
                           (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
             /* t_pressure_owner is left out of `foreign` only, not of `changed`.
@@ -113,19 +126,21 @@ static void pressure_changed_locked(int progress)
             wake = 1;
         }
     }
-    if (wake && !g_pressure_error)
-        pthread_cond_broadcast(&g_pressure_cv);
+    if (wake)
+        efs_cv_broadcast(&g_pressure_cv);
 }
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w)
 {
-    pthread_once(&g_pressure_once, pressure_init);
     memset(w, 0, sizeof(*w));
+    w->best = UINT64_MAX;
+    efs_wait_begin(&w->wait);
     __atomic_fetch_add(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     w->registered = 1;
     pthread_mutex_lock(&g_bp_mu);
-    w->next = g_pressure_waiters;
-    g_pressure_waiters = w;
+    struct efs_buf_pressure_waiter **last = &g_pressure_waiters;
+    while (*last) last = &(*last)->next;
+    *last = w;
     t_pressure_waiter = w;
     pthread_mutex_unlock(&g_bp_mu);
 }
@@ -134,11 +149,18 @@ void efs_buf_pressure_end(void *arg)
     struct efs_buf_pressure_waiter *w = arg;
     if (!w->registered) return;
     pthread_mutex_lock(&g_bp_mu);
+    int was_head = pressure_head_locked() == w;
     struct efs_buf_pressure_waiter **at = &g_pressure_waiters;
     while (*at && *at != w) at = &(*at)->next;
     if (*at) *at = w->next;
     t_pressure_waiter = NULL;
+    struct efs_buf_pressure_waiter *head = pressure_head_near_locked();
+    if (was_head && head) { /* its turn: the room may be there already */
+        head->changed = 1;
+        efs_cv_broadcast(&g_pressure_cv);
+    }
     pthread_mutex_unlock(&g_bp_mu);
+    efs_wait_end(&w->wait, NULL);
     w->registered = 0;
     __atomic_fetch_sub(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);
 }
@@ -160,6 +182,7 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
         t_pressure_waiter->bytes = bytes;
         t_pressure_waiter->metadata = metadata;
         t_pressure_waiter->need_set = 1;
+        pressure_head_near_locked();
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
@@ -235,7 +258,7 @@ void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
                 w->stripes[i] = NULL;
                 w->changed = wake = w->foreign = 1; /* the holder is another thread */
             }
-    if (wake && !g_pressure_error) pthread_cond_broadcast(&g_pressure_cv);
+    if (wake) efs_cv_broadcast(&g_pressure_cv);
     pthread_mutex_unlock(&g_bp_mu);
 }
 void efs_buf_pressure_progress(void)
@@ -245,30 +268,37 @@ void efs_buf_pressure_progress(void)
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
 }
-static void pressure_wait_unlock(void *mu) { pthread_mutex_unlock(mu); }
-int efs_buf_pressure_wait(uint64_t deadline_ms)
+int efs_buf_pressure_wait(uint64_t end_ms)
 {
-    int rc = 0;
+    struct efs_buf_pressure_waiter *w = t_pressure_waiter;
+    int rc = EFS_OK;
+    if (!w)
+        return EFS_ERR_IO;
     pthread_mutex_lock(&g_bp_mu);
-    pthread_cleanup_push(pressure_wait_unlock, &g_bp_mu);
-    if (g_pressure_error || !t_pressure_waiter) rc = EIO;
-    while (!rc && !t_pressure_waiter->changed) {
-        struct timespec until = { .tv_sec = deadline_ms / 1000,
-            .tv_nsec = (long)(deadline_ms % 1000) * 1000000 };
-#ifdef __APPLE__
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        until.tv_sec -= now.tv_sec;
-        until.tv_nsec -= now.tv_nsec;
-        if (until.tv_nsec < 0) { until.tv_nsec += 1000000000; until.tv_sec--; }
-        if (until.tv_sec < 0) { rc = ETIMEDOUT; break; }
-        rc = pthread_cond_timedwait_relative_np(&g_pressure_cv, &g_bp_mu, &until);
-#else
-        rc = pthread_cond_timedwait(&g_pressure_cv, &g_bp_mu, &until);
-#endif
+    for (;;) {
+        efs_wait_moved(&w->wait, w->moved_ms);
+        /* In a scope the wait ends without movement, notified or not. The
+         * condition comes first: the head whose room is there is not refused. */
+        if (efs_wait_current()) {
+            uint64_t until = efs_wait_until(&w->wait, NULL);
+            if (until && efs_wait_now_ms() >= until) {
+                if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))
+                    rc = EFS_ERR_BUSY;
+                break;
+            }
+        }
+        if (w->changed)
+            break;
+        if (end_ms && efs_wait_now_ms() >= end_ms) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        rc = efs_wait_cond(&w->wait, &g_pressure_cv, &g_bp_mu, NULL, end_ms);
+        if (rc != EFS_OK)
+            break;
     }
-    pthread_cleanup_pop(1);
-    return rc == ETIMEDOUT ? EFS_ERR_BUSY : rc ? EFS_ERR_IO : EFS_OK;
+    pthread_mutex_unlock(&g_bp_mu);
+    return rc;
 }
 
 static uint64_t budget_env(const char *name, uint64_t fallback,
@@ -367,9 +397,15 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata)
         t_credit_owner = owner;
     }
     pthread_mutex_lock(&g_bp_mu);
+    struct efs_buf_pressure_waiter *head = pressure_head_locked();
     ok = !t_credit_owner->body && !t_credit_owner->metadata &&
-         room_for_locked(bytes, metadata);
+         (!head || head == t_pressure_waiter) && room_for_locked(bytes, metadata);
     if (ok) {
+        if (head) { /* those queued behind move up */
+            uint64_t now = efs_wait_now_ms();
+            for (struct efs_buf_pressure_waiter *w = head->next; w; w = w->next)
+                w->moved_ms = now;
+        }
         t_credit_owner->body = bytes;
         g_reserved += bytes;
         t_credit_owner->metadata = metadata;
@@ -490,7 +526,8 @@ static void *buf_alloc(uint32_t len, int speculative, int *rc)
         limit = limit > reserve ? limit - reserve : 0;
     }
     if (charge - credit > limit ||
-        g_live + g_reserved > limit - (charge - credit))
+        g_live + g_reserved > limit - (charge - credit) ||
+        (speculative && pressure_head_locked())) /* prefetch: kept for the head */
         goto out;
     if (len <= EFS_CHUNK_SIZE && g_bp_n) {
         p = g_bp[--g_bp_n];

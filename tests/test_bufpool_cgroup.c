@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdint.h>
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
+uint64_t efs_net_deadline_ms(void);
+uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 #include "../src/client/bufpool.c"
 int main(int argc,char **argv)
 {

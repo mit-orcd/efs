@@ -49,6 +49,7 @@ int efs_conn_reply_watch_quick(struct efs_conn *c){if(c==&conns[2]&&dropped3)tou
 int efs_conn_reply_watch_us(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 int efs_conn_put_reply_watch(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
+static unsigned stamps;static void efs_wait_event(void){stamps++;} /* K171: the operation advanced */
 static uint64_t noted;static uint64_t efs_client_commit_note(efs_node_id_t n){(void)n;return ++noted;}
 int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack){(void)c;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=mode==11 && c==&conns[2]?EFS_PUT_CHUNK_QUOTA_EXCEEDED:(mode==8 && c==&conns[1]) || (mode==10 && c==&conns[2])?EFS_PUT_CHUNK_STALE:mode==6 && c==&conns[2]?EFS_PUT_CHUNK_BUSY:mode==7 && c!=&conns[0]?EFS_PUT_CHUNK_BUSY:mode==13 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==14 && c==&conns[0]?EFS_PUT_CHUNK_BUSY:(mode==16||mode==18||mode==19||mode==20||mode==21) && c==&conns[1]?EFS_PUT_CHUNK_BUSY:mode==17 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==4?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==5?EFS_PUT_CHUNK_BUSY:EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
 '''+reply_fn+drain_fn+pollfds_fn+early_fn+f+r'''
@@ -67,7 +68,11 @@ int main(void){
   /* mode 9: fragments 0 and 1 were acknowledged by an earlier attempt of
    * this object: only fragment 2 is sent, and the two count (K34). */
   int acked[3]={mode==9,mode==9,0},quota[3]={0,0,0};uint64_t seq[3]={0,0,0},epoch[3]={0,0,0},pos[3]={0,0,0};
+  stamps=0;
   int rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  /* K171: one stamp for each new acknowledgement; none for a carried one, a
+   * BUSY, QUOTA or STALE reply, or a silent member. */
+  assert(stamps==(unsigned)(acked[0]+acked[1]+acked[2])-(mode==9?2:0));
   if(mode==9)assert(sends==1&&checkouts==1&&acked[0]&&acked[1]&&!acked[2]);
   /* mode 6: the third member answers BUSY after the quorum: alive, its
    * fragment not stored, so the caller may complete the stripe (K34). */
