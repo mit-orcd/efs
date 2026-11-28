@@ -7,14 +7,16 @@ mounts must show the size of the first record, A's next O_APPEND write() must la
 two records with nothing between them.
 
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
-/dev/fuse, fusermount3 or efs-fuse."""
+/dev/fuse, fusermount3 or efs-fuse. Mount A is the client fault build (`make tests/faults/symlink-replay-client`)."""
 import errno, hashlib, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
 from k33_daemons import Cluster, Mount, EFSD, MGMT, FUSE, fuse_ok  # noqa: E402
 
-for binary in (EFSD, MGMT, FUSE):
+FAULTY = k.root / 'tests/faults/symlink-replay-client'
+for binary in (EFSD, MGMT, FUSE, FAULTY):
     if not binary.exists():
         sys.exit(f'{binary} missing: build it with make')
 if not fuse_ok():
@@ -42,7 +44,9 @@ try:
             c.wait_log(i, r'raft-host: formed: 3 members')
     except Exception as e:
         raise AssertionError(f'SETUP: cluster: {e!r}') from e
+    k.FUSE = FAULTY
     A = Mount(c, 1, 'a', env=dict(env, EFS_FAULT_APPEND_LOSE_EVERY='2', EFS_FAULT_APPEND_LOSE_MAX='1'))
+    k.FUSE = FUSE
     B = Mount(c, 2, 'b')
     fd = os.open(A.path / 'x', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     assert os.write(fd, content('first')) == N, 'short first append'
