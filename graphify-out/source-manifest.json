@@ -4192,7 +4192,7 @@
     "tests/test_k168_hint_unit.py": "3408da89d029c102098ac0d46d194051fed4ced53f0c924e946109a3088587c1",
     "tests/test_k168_hint_writers.py": "599aa08b807c18b124df3ed1a556ae53599a717ee991f48ee4b578339b93e653",
     "tests/test_k170_drain_scratch.py": "d4bd65a181597cc05862d43fb2dbd05cba395988d261f18134f4a11ccf933679",
-    "tests/test_k170_open_flush.py": "30aa90955d50729a8b7bd6c257118a298d123cd3cbe6645ece48859c5b7aaa21",
+    "tests/test_k170_open_flush.py": "51820323064a5eb128af010b2a269f0466856f8806b90c9b89c98f6ae9dac029",
     "tests/test_k170_replay_refusal.py": "66693d301fb638a22add7316d950dae16109d127f44ba67fed0e0db1221855c3",
     "tests/test_k171_buffer_admission.py": "dd595d4b60f46352d634a5befd6ab1e7d3a6a1a2c02175eae312a2c27b2cc337",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
@@ -4746,5 +4746,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "14de67317a107b2958f5c186d0781c3c2d946aa1"
+  "source_commit": "885bddeeb673edd2302c0acc4d6ddafa8d5490dd"
 }
