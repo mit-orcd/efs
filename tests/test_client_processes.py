@@ -246,9 +246,9 @@ elif mode=="threads":
  # the descriptor table, and with it the mount lock, for another second.
  import fcntl,threading
  lk=open(sys.argv[4]+".lock","w");fcntl.flock(lk,fcntl.LOCK_EX)
- def hold(): time.sleep(1);os._exit(0)
+ def hold(): time.sleep(1);stop_record("done");os._exit(0)
  threading.Thread(target=hold).start()
- stop_record("done")
+ stop_record("revoking",1)
  ctypes.CDLL(None).pthread_exit(None)
 elif mode=="progress":
  for step in range(1,12): stop_record("revoking",step);time.sleep(.3)
