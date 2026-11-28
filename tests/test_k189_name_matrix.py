@@ -260,7 +260,7 @@ class Cell:
         return (call, who)
 
     def check(self, view, results):
-        """the list of what is wrong, as an application on another mount sees it"""
+        """(what is wrong, as an application on another mount sees it; the shared root's new expectation)"""
         wrong = []
         d = view.path / self.rel
         entry = self.identify(d / self.name)
@@ -272,8 +272,6 @@ class Cell:
         if sorted(listing) != sorted(want):
             wrong.append(f'listing missing={sorted(want - set(listing))} extra={sorted(set(listing) - want)}'
                          f' entries={len(listing)}')
-        if not self.rel.parts:
-            self.cl.root_names = set(listing)  # one cell's loss is reported once
         dirs = 0
         for x in set(listing):
             try:
@@ -284,8 +282,7 @@ class Cell:
         extra = 2 if self.rel.parts else self.cl.root_extra
         if nlink - dirs != extra:
             wrong.append(f'parent st_nlink={nlink} subdirectories={dirs}, want {dirs + extra}')
-        if not self.rel.parts:
-            self.cl.root_extra = nlink - dirs  # the root is shared: one cell's error is reported once
+        root = None if self.rel.parts else (set(listing), nlink - dirs)
         for who, fd in self.fds.items():
             call = self.calls[who]
             if results.get(who) == 'ok' and entry != (call, who):  # replaced: POSIX takes its link away
@@ -295,8 +292,6 @@ class Cell:
                     links = 0 if e.errno in (errno.ENOENT, errno.ESTALE) else errno.errorcode.get(e.errno, e.errno)
                 if links != 0:
                     wrong.append(f'replaced {call}-{who} still has st_nlink={links} and no name')
-            os.close(fd)
-        self.fds.clear()
         for who, call in self.calls.items():
             if call not in ('link', 'rename'):
                 continue
@@ -309,7 +304,15 @@ class Cell:
                 links = os.stat(p).st_nlink
                 if links != 1 + (entry == ('link', who)):
                     wrong.append(f'link-{who} source st_nlink={links} entry={entry[0]}-{entry[1]}')
-        return wrong
+        return wrong, root
+
+    def done(self, root):
+        """the shared root is one directory for many cells: one cell's loss is reported once"""
+        if root:
+            self.cl.root_names, self.cl.root_extra = root
+        for fd in self.fds.values():
+            os.close(fd)
+        self.fds.clear()
 
 
 def split(cell, results):
@@ -373,7 +376,8 @@ def run_cell(cl, first, kind, second):
         notes.append(f'split returned {results.get("split")}')
     view = cl.mount(3, f'v{cl.n}')
     try:
-        wrong = cell.check(view, results)
+        wrong, root = cell.check(view, results)
+        cell.done(root)
     finally:
         view.close()
         cl.mounts.remove(view)
@@ -478,7 +482,13 @@ def load(rounds, pairs):
             for t in ts:
                 t.join(timeout=60)
                 assert not t.is_alive(), f'{pair}: a call did not return'
-            wrong = cell.check(view, results)
+            wrong, root = cell.check(view, results)
+            if wrong:  # this mount is reused between rounds: only a new mount's reading counts
+                fresh = cl.mount(3, f'v-again-{cl.n}')
+                wrong, root = cell.check(fresh, results)
+                fresh.close()
+                cl.mounts.remove(fresh)
+            cell.done(root)
             done += 1
             if wrong:
                 bad += 1
