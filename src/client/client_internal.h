@@ -10,6 +10,7 @@
 #include "efs/opid.h"
 #include <pthread.h>
 #include <sys/types.h>
+#include "progress.h"
 
 /* Chunk-buffer pool (bufpool.c): recycles <=EFS_CHUNK_SIZE buffers so the
  * dcache/rdcache/flush churn stays out of malloc (arena bloat added ~17 GB
@@ -24,8 +25,11 @@ void efs_buf_free(void *p, uint32_t len);
 /* Local capacity contention returns BUSY; QUOTA is reserved for backend verdicts. */
 int efs_buf_reserve(uint64_t bytes);
 int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
-/* One stack waiter per admission; no cache/append lock across wait. The
- * pool mutex protects registration, interests and notification predicates.
+/* One stack waiter per admission; no cache/append lock across wait. Waiters are
+ * queued in order of registration; the first with a request the budget can hold
+ * is the head, and while there is one nobody else reserves and no prefetch
+ * allocates (demand reads and drains do). The pool mutex protects
+ * registration, interests and notification predicates.
  * Stripe interests are installed BEFORE trylock; unlock publishes afterward.
  * Capacity notifications exclude their own thread (drain scratch is not
  * progress); PUT-window completion includes it (another cohort may be due). */
@@ -33,6 +37,9 @@ struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
     pthread_mutex_t *stripes[16];
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
+    struct efs_wait wait;     /* one for the whole admission */
+    uint64_t moved_ms;        /* head: a new low of `best`; else one ahead reserved */
+    uint64_t best;            /* as head, the least its request has been short of */
     int changed, need_set, registered, scratch, foreign, idle;
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
@@ -56,7 +63,10 @@ int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope *
 void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
 void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
 void efs_buf_pressure_progress(void);
-int efs_buf_pressure_wait(uint64_t deadline_ms);
+/* Sleep until this waiter's notification. EFS_ERR_BUSY: at end_ms (0 none) or
+ * the thread deadline, or, in a wait scope, B after the registration or the last
+ * movement of moved_ms. Not a cancellation point. */
+int efs_buf_pressure_wait(uint64_t end_ms);
 void efs_buf_unreserve(void);
 int efs_buf_should_drain(void);
 void efs_buf_drain_enter(void);
@@ -244,6 +254,9 @@ void efs_client_report_pressure_stats(struct efs_report_pressure *out);
 void efs_client_mark_ino_dirty(efs_ino_t ino);
 int efs_client_ino_is_dirty(efs_ino_t ino);
 int efs_client_ino_has_unpublished_data(efs_ino_t ino);
+/* K188: largest end in (above, upto] of this client's own written bytes that no REPORT has applied; a result at
+ * or below above means none. */
+uint64_t efs_client_ino_written_end(efs_ino_t ino, uint64_t above, uint64_t upto);
 /* Explicit utimens: data-path mtime bumps and REPORT echoes must not
  * put "now" back over a user-set (possibly older) mtime. */
 void efs_client_mtime_pin(efs_ino_t ino);
@@ -269,6 +282,10 @@ void efs_client_stage_evict_kick(void);
  * Balanced pin/unpin around the op. Takes only its own leaf lock. */
 void efs_client_stage_pin(efs_ino_t ino);
 void efs_client_stage_unpin(efs_ino_t ino);
+/* K188 (write.c): the host granted this client the append [start, end) of ino. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end);
+/* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
+void efs_client_append_closed(efs_ino_t ino);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);
@@ -461,6 +478,7 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
  * per-stream sequence order. Background thread: kick after a REPORT. */
 int efs_client_put_settle(void);
 void efs_client_put_settle_kick(void);
+int efs_client_put_stream_full(const struct efs_put_ticket *t);
 void efs_client_put_settle_stop(void);
 uint32_t efs_client_put_outstanding(void);
 /* STATUS does not establish a session; state is not a PUT permit. */
@@ -597,6 +615,17 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
 uint64_t efs_client_rpc_resolve_budget_ms(void);
 /* Nodes the calling thread's last metadata RPC was sent to (bit nid-1). */
 uint64_t efs_client_rpc_last_sent(void);
+/* Prepared append owns enough bodies/metadata for every possible alignment.
+ * Allocation and enter may refuse; commit after a granted reservation cannot.
+ * enter is nonwaiting and returns AGAIN when existing units must be published.
+ * Leave before any publication wait/retry. Only commit transfers bytes. */
+struct efs_append_stage;
+int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_stage **out);
+int efs_client_append_stage_enter(struct efs_append_stage *stage);
+void efs_client_append_stage_leave(struct efs_append_stage *stage);
+void efs_client_append_stage_commit(struct efs_append_stage *stage, uint64_t offset, const void *bytes);
+void efs_client_append_stage_free(struct efs_append_stage *stage);
+
 /* W77 · atomic publication units (write.c). A write request touching two
  * or more chunks is one unit: begin links its chunks with every unpublished
  * unit they overlap and holds it open until end. A REPORT publishes a unit
@@ -687,6 +716,11 @@ void efs_rdcache_invalidate(efs_ino_t ino, uint32_t ci);
 /* D25: the last inode content epoch a server reply showed for ino (0 when
  * unknown). A leaf lock only; safe under any other client lock. */
 void efs_client_epoch_note(efs_ino_t ino, uint64_t epoch);
+/* K185: the newest epoch noted for ino while it was cached or open (0: none
+ * above 0); EFS_ERR_NOMEM once one could not be stored. Leaf lock only. */
+int efs_client_epoch_seen(efs_ino_t ino, uint64_t *epoch);
+/* K185: drop the seen epochs of inodes no longer cached or open (staging evictor). */
+void efs_client_epoch_sweep(void);
 /* This client's own unreported PUT is the staging entry for (ino, ci). */
 int efs_client_putid_owns(efs_ino_t ino, uint32_t ci, uint64_t gen);
 /* W154: EFS_CHUNK_REC_F_MISSING bits for a PUT object two of three nodes

@@ -125,6 +125,7 @@ tests/test_kv_insertion_buffer
 tests/test_retained_namespace_audit
 tests/test_kv_reader_gate
 /tests/faults/efsd
+/tests/faults/mapttl-client
 /tests/faults/server/
 /tests/faults/kv/
 /tests/nodirect_fs

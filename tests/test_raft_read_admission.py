@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Concurrent lock-free admissions select only rounds whose probes follow arrival."""
-import os,shlex,subprocess,tempfile
+import os,shlex,signal,subprocess,tempfile
 from pathlib import Path
 import csrc
 root=Path(__file__).resolve().parents[1]
@@ -44,7 +44,8 @@ static void read_proof_host_kick(struct efs_raft_host*h){(void)h;}
 static void host_publish_view(struct group_views*gv,int i,struct efs_raft*r){(void)gv;(void)i;(void)r;}
 '''+s[a:b]+r'''
 static struct efs_raft_host H;static struct read_proof RP;static struct efs_raft core={.round=0,.term=5,.role=EFS_RAFT_LEADER};
-static int stop;
+static int stop, late_pump;
+static pthread_cond_t readers_done=PTHREAD_COND_INITIALIZER;
 static struct {uint64_t arrival,round;} seen[READERS][PER_READER];
 static void *reader(void *arg){
  unsigned id=(unsigned)(uintptr_t)arg;struct host_view v={1,EFS_RAFT_LEADER,1,5,0};
@@ -56,21 +57,33 @@ static void *reader(void *arg){
  }
  return NULL;
 }
+static void pump_once(void){
+ pthread_mutex_lock(&H.mu);
+ core.quorum=1;struct efs_raft *cores[1]={&core};(void)read_proof_start_requested(&RP,cores);
+ pthread_mutex_unlock(&H.mu);
+}
 static void *pump(void *arg){
  (void)arg;
- while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE)){
+ if(late_pump){
   pthread_mutex_lock(&H.mu);
-  core.quorum=1;struct efs_raft *cores[1]={&core};(void)read_proof_start_requested(&RP,cores);
+  while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE))pthread_cond_wait(&readers_done,&H.mu);
   pthread_mutex_unlock(&H.mu);
  }
+ while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE))pump_once();
+ /* Joining the readers does not imply the pump has run after their requests.
+  * Cover the last requested round before stopping, even under a late schedule. */
+ pump_once();
  return NULL;
 }
-int main(void){
+int main(int argc,char **argv){
+ late_pump=argc>1; (void)argv;
  pthread_mutex_init(&H.mu,NULL);RP.rp_host=&H;RP.rp_slot[0].rp_group=0;
  pthread_t p,t[READERS];assert(!pthread_create(&p,NULL,pump,NULL));
  for(uintptr_t i=0;i<READERS;i++)assert(!pthread_create(&t[i],NULL,reader,(void*)i));
  for(unsigned i=0;i<READERS;i++)assert(!pthread_join(t[i],NULL));
- __atomic_store_n(&stop,1,__ATOMIC_RELEASE);assert(!pthread_join(p,NULL));
+ __atomic_store_n(&stop,1,__ATOMIC_RELEASE);
+ pthread_mutex_lock(&H.mu);pthread_cond_broadcast(&readers_done);pthread_mutex_unlock(&H.mu);
+ assert(!pthread_join(p,NULL));
  unsigned covered=0,shared=0;uint64_t last=0;
  for(unsigned i=0;i<READERS;i++)for(unsigned j=0;j<PER_READER;j++){
   uint64_t r=seen[i][j].round;assert(r>=1 && r<=ROUNDS+2); /* a refused begin at the cap still raises ri_begun */
@@ -89,6 +102,16 @@ with tempfile.TemporaryDirectory(prefix='efs-read-admit-') as d:
  p=Path(d)/'test.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',*shlex.split(os.environ.get('EFS_TEST_CFLAGS','')),'-pthread',str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=60)
+ subprocess.run([str(p.with_suffix('')), '--late-pump'],check=True,timeout=60)
+ # The original schedule bug is deterministic when the pump starts after all
+ # readers: removing the final drain must fail the unchanged coverage assertion.
+ mutant=code.replace(' pump_once();\n return NULL;', ' /* no final drain */\n return NULL;')
+ assert mutant!=code
+ q=Path(d)/'late-mutant.c';q.write_text(mutant)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',*shlex.split(os.environ.get('EFS_TEST_CFLAGS','')),'-pthread',str(q),'-o',str(q.with_suffix(''))],check=True)
+ failed=subprocess.run([str(q.with_suffix('')),'--late-pump'],capture_output=True,text=True,timeout=60)
+ assert failed.returncode==-signal.SIGABRT and 'covered>0' in failed.stderr, failed
+ print('raft read admission: late-pump no-drain counterexample rejected PASS')
 # The direct (!h->s) mode is gone: readers never take h->mu to admit or begin, there is
 # no locked scalar admission and no locked begin in the waiter. Final authority
 # predicates are unchanged.

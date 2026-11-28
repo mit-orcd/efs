@@ -2929,6 +2929,10 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
             *state=(uint32_t)reply.salt;return EFS_OK;
         }
         if(reply.salt)return EFS_ERR_PROTO;
+        /* A full stream ends by a settle, which the ticket's owner waits for:
+         * asking again from here would poll. */
+        if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))
+            return EFS_ERR_BUSY;
         if(reply.rc==EFS_ERR_NOT_PRIMARY) {
             if(reply.leader_hint< -1 || reply.leader_hint>=EFS_MAX_NODES)return EFS_ERR_PROTO;
             rpc_forget_leader(body[0],nid,reply.leader_hint>=0?(efs_node_id_t)(reply.leader_hint+1):0);

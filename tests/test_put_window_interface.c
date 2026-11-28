@@ -1,19 +1,18 @@
 /* Task U1: the PUT window through its owner interface (put_window.h).
  *
- * Links the real src/client/put_window.c and nothing else of the client; the
- * only symbols it takes from elsewhere are efs_client_rpc_deadline_ms and
- * efs_buf_pressure_progress, defined
- * here as a settable stub. Each case leaves every window closed.
+ * Links the real src/client/put_window.c and progress.c and nothing else of
+ * the client; the symbols they take from elsewhere (the two deadline reads and
+ * efs_buf_pressure_progress) are defined here as settable stubs. Each case
+ * leaves every window closed. No case here has a wait scope: those are in
+ * test_put_window_deadline.py.
  *
  * Cases: open then close leaves the window closed; two opens need two
  * closes; windows of other inodes do not block a wait; the wait returns at
  * once when nothing is open; a close wakes a blocked wait; the wait gives up
  * at its own bound and at the caller's RPC deadline and releases the mutex;
- * the reader wait is the same wait with an 8 s bound; more inodes than slots
- * (the overflow count makes every inode busy until it is closed); threads
- * opening and closing concurrently end closed (TSan entry); a close without
- * an open (nothing open: no underflow; another window open: readers see
- * closed, the slot count stays). */
+ * the reader wait ends at the RPC deadline; windows of many inodes block no
+ * other inode; a close without an open does nothing; threads opening and
+ * closing concurrently end closed (TSan entry). */
 #include "put_window.h"
 #include <assert.h>
 #include <pthread.h>
@@ -28,6 +27,7 @@ static uint64_t rpc_deadline; /* 0 = none */
 /* put_win_close() notifies pressure waiters; none exist in this test. */
 void efs_buf_pressure_progress(void) {}
 uint64_t efs_client_rpc_deadline_ms(void) { return __atomic_load_n(&rpc_deadline, __ATOMIC_ACQUIRE); }
+uint64_t efs_net_deadline_ms(void) { return efs_client_rpc_deadline_ms(); } /* progress.c */
 
 static uint64_t now_ms(void)
 {
@@ -152,52 +152,40 @@ static void test_reader_wait(void)
     assert(efs_dcache_put_win_wait(15) == 0);
 }
 
-#define PW_SLOTS 512 /* put_window.c: PUT_WIN_SLOTS */
+#define MANY 600 /* more than the 512 slots there used to be */
 
-static void test_more_inodes_than_slots(void)
+static void test_many_inodes_do_not_block_each_other(void)
 {
     efs_ino_t i;
 
-    for (i = 1000; i < 1000 + PW_SLOTS + 1; i++)
-        put_win_open(i);
-    /* the last inode found no slot: the overflow count makes every inode busy */
-    assert(put_win_wait(99999, 20) == EFS_ERR_BUSY);
-    assert(put_win_wait(1000, 20) == EFS_ERR_BUSY);
-    put_win_close(1000 + PW_SLOTS); /* no slot of its own: ends the overflow window */
+    for (i = 1000; i < 1000 + MANY; i++)
+        assert(put_win_open(i) == EFS_OK);
     assert(put_win_wait(99999, 20) == 0);
+    assert(put_win_wait(1000 + MANY - 1, 20) == EFS_ERR_BUSY);
+    put_win_close(1000 + MANY - 1);
+    assert(put_win_wait(1000 + MANY - 1, 20) == 0);
     assert(put_win_wait(1000, 20) == EFS_ERR_BUSY);
-    for (i = 1000; i < 1000 + PW_SLOTS; i++)
+    for (i = 1000; i < 1000 + MANY - 1; i++)
         put_win_close(i);
-    for (i = 1000; i < 1000 + PW_SLOTS + 1; i++)
+    for (i = 1000; i < 1000 + MANY; i++)
         assert(put_win_wait(i, 20) == 0);
 }
 
-/* put_window.h: a close without a matching open is a caller error the owner
- * does not detect. Pinned here as what happens, not as a feature. */
-static void test_stray_close_with_nothing_open(void)
+/* put_window.h: a close that matches no open window does nothing. */
+static void test_stray_close_does_nothing(void)
 {
-    uint64_t t0 = now_ms();
+    uint64_t t0;
 
-    put_win_close(30); /* no slot, no overflow, total already 0: nothing to decrement */
+    put_win_close(30); /* nothing open: no underflow */
     assert(put_win_wait(30, 20) == 0);
-    put_win_open(30); /* the count did not go below 0: one open still blocks */
+    assert(put_win_open(31) == EFS_OK);
+    put_win_close(32);
+    assert(put_win_wait(31, 20) == EFS_ERR_BUSY);
+    t0 = now_ms();
     __atomic_store_n(&rpc_deadline, t0 + 30, __ATOMIC_RELEASE);
-    assert(efs_dcache_put_win_wait(30) == EFS_ERR_BUSY);
+    assert(efs_dcache_put_win_wait(31) == EFS_ERR_BUSY); /* readers still see it */
     __atomic_store_n(&rpc_deadline, 0, __ATOMIC_RELEASE);
-    put_win_close(30);
-    assert(efs_dcache_put_win_wait(30) == 0);
-}
-
-static void test_stray_close_hides_an_open_window_from_readers(void)
-{
-    put_win_open(31);
-    put_win_close(32); /* stray: takes the all-inode total to 0 */
-    assert(put_win_wait(31, 20) == EFS_ERR_BUSY); /* the slot count is intact */
-    /* Not pinned: the reader fast path answers 0 here because the total is 0.
-     * That is the harm of a stray close, not a guarantee; an owner that learns
-     * to detect the stray close may change it. */
-    put_win_close(31); /* the real close finds total 0 and leaves it there */
-    assert(put_win_wait(31, 20) == 0);
+    put_win_close(31);
     assert(efs_dcache_put_win_wait(31) == 0);
 }
 
@@ -269,9 +257,8 @@ int main(int argc, char **argv)
     RUN(test_wait_gives_up_at_its_bound);
     RUN(test_rpc_deadline_caps_the_wait);
     RUN(test_reader_wait);
-    RUN(test_more_inodes_than_slots);
-    RUN(test_stray_close_with_nothing_open);
-    RUN(test_stray_close_hides_an_open_window_from_readers);
+    RUN(test_many_inodes_do_not_block_each_other);
+    RUN(test_stray_close_does_nothing);
     RUN(test_concurrent_open_close_ends_closed);
     if (g_list)
         return 0;
@@ -283,6 +270,6 @@ int main(int argc, char **argv)
     if (bad)
         return 2;
     puts("put_window interface: open/close, counted opens, other inodes, immediate return, "
-         "close wake, own bound, RPC deadline, reader wait, overflow, concurrent churn PASS");
+         "close wake, own bound, RPC deadline, reader wait, many inodes, stray close, concurrent churn PASS");
     return 0;
 }

@@ -127,7 +127,7 @@ wb_interface|tests/test_wb_interface
 open_interface|tests/test_open_interface
 # Task EC: the real .find result cache (per-caller results, slots, byte budget, fetch limit) through find_res.h.
 find_res_interface|tests/test_find_res_interface
-# Task U1: the real PUT window (counts, bounded wait, overflow, concurrent churn) through put_window.h.
+# Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
 u1_refusal_error|tests/test_u1_refusal_error.py
@@ -150,6 +150,11 @@ session_latch|tests/test_session_latch_tsan.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (the test builds with -Wno-tsan: the fences are K153's).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 write_gate_refusal|tests/test_write_gate_refusal.py
+# K171: the progress waits and the FIFO lock (stepped clock, then real threads).
+k171_progress|tests/test_k171_progress.py
+k171_ticket_wait|tests/test_k171_ticket_wait.py
+k171_report_wait|tests/test_k171_report_wait.py
+k171_buffer_admission|tests/test_k171_buffer_admission.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
@@ -250,12 +255,17 @@ wb_interface|tests/test_wb_interface
 open_interface|tests/test_open_interface
 # Task EC: the real .find result cache (per-caller results, slots, byte budget, fetch limit) through find_res.h.
 find_res_interface|tests/test_find_res_interface
-# Task U1: the real PUT window (counts, bounded wait, overflow, concurrent churn) through put_window.h.
+# Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 write_gate_refusal|tests/test_write_gate_refusal.py
+# K171: the progress waits and the FIFO lock (stepped clock, then real threads).
+k171_progress|tests/test_k171_progress.py
+k171_ticket_wait|tests/test_k171_ticket_wait.py
+k171_report_wait|tests/test_k171_report_wait.py
+k171_buffer_admission|tests/test_k171_buffer_admission.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view

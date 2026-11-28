@@ -33,6 +33,10 @@ CFLAGS = -O3 -g -fno-omit-frame-pointer -march=native -mtune=native \
          -DEFS_BUILD_TIME='"$(EFS_BUILD_TIME)"' $(EXTRA_DEFS)
 ifeq ($(EFS_FAULTS),1)
 CFLAGS += -DEFS_FAULTS=1
+else
+# K171: a watch left on a leaving wait record is logged and unlinked (progress.c);
+# fault builds and the unit tests abort on it.
+CFLAGS += -DEFS_WATCH_LEAK_ABORT=0
 endif
 # Separate instrumentation-only build; never enable in normal acceptance.
 ifeq ($(EFS_PUT_PHASE_DIAGNOSTICS),1)
@@ -137,7 +141,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/client/ops.c \
               src/client/read.c \
               src/client/write.c \
-              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c \
+              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c src/client/progress.c \
               src/client/inode_rpc.c \
               src/client/stage_evict.c \
               src/client/node_cache.c
@@ -255,7 +259,10 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 .PHONY: test-fence-read test-fence-view test-lookup-memo test-fold-observation test-create-errors test-report-pressure
 test-report-pressure:
 	python3 tests/test_report_pressure.py
+	python3 tests/test_k171_report_wait.py
 	python3 tests/test_report_resolved_retry.py
+	python3 tests/test_k171_held_unit_deadline.py
+	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
 	python3 tests/test_report_retry_budget.py
@@ -326,6 +333,9 @@ test-report-pressure:
 	python3 tests/test_append_failover_accounting.py
 	python3 tests/test_append_failover_settle.py
 	python3 tests/test_append_reserve_budget.py
+	python3 tests/test_append_prepared.py
+	python3 tests/test_append_stage_order.py
+	python3 tests/test_append_extent.py
 	python3 tests/test_append_idle_publish.py
 	python3 tests/test_k150_reader_guard.py
 	python3 tests/test_k150_collect_gate.py
@@ -481,6 +491,7 @@ test-wb-runtime:
 	python3 tests/test_report_forward.py
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
+	python3 tests/test_k188_written_end.py
 	python3 tests/test_w155_receipt_table.py
 	python3 tests/test_receipt_pending_pressure.py
 	python3 tests/test_w155_report_resolve.py
@@ -521,7 +532,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -532,6 +543,7 @@ FORCE:
 # both gates independently and fails if either does. It also runs
 # scripts/check_doc_links.py (relative Markdown links resolve).
 docs-check:
+	python3 tests/test_candidate_run.py --check-plan
 	python3 docs/check-architecture.py
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
@@ -600,6 +612,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
+	python3 tests/test_k189_still_local.py
 	python3 tests/test_k161_fault_hooks.py
 	python3 tests/test_k164_rmdir_order.py
 	python3 tests/test_k166_rename_dseq.py
@@ -780,10 +793,12 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
 	python3 tests/test_put_ticket_owner.py
+	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
 	python3 tests/test_stage3_measurement.py
+	python3 tests/test_p3j_private.py
 	python3 tests/test_stage3_gh_capture.py
 	python3 tests/test_stage3_h_correlation.py
 	python3 tests/test_put_ticket_batch.py
@@ -836,6 +851,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_pressure_notifications.py
+	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
 	python3 tests/test_k170_drain_scratch.py
 	python3 tests/test_k170_replay_refusal.py
@@ -873,6 +889,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_rdcache_steal.py
 	python3 tests/test_read_failure_admission.py
 	python3 tests/test_read_refs_window.py
+	python3 tests/test_k185_read.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
 	python3 tests/test_rollup_budget.py
@@ -973,6 +990,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
+	python3 tests/test_k196_txid_unique.py
 	python3 tests/test_k148_peer_silent.py
 	python3 tests/test_fin_abort_handoff.py
 	python3 tests/test_append_single_host.py
@@ -1133,14 +1151,14 @@ efs-mgmt: $(MGMT_OBJ) $(LIB)
 tests/test_reply_buffers: tests/test_reply_buffers.c src/client/reply_buffers.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< -lpthread
 
-tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/common.c src/common/settings.c src/common/version.c -lpthread
+tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 tests/test_buf_memory_limit: tests/test_buf_memory_limit.c src/client/buf_memory_limit.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
 
-tests/test_bufpool_cgroup: tests/test_bufpool_cgroup.c src/client/bufpool.c src/client/buf_memory_limit.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/common.c src/common/settings.c src/common/version.c -lpthread
+tests/test_bufpool_cgroup: tests/test_bufpool_cgroup.c src/client/bufpool.c src/client/buf_memory_limit.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_memory_limit
 	python3 tests/test_fuse_workers.py
@@ -1157,6 +1175,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_read_admission.py
 	python3 tests/test_read_failure_admission.py
 	python3 tests/test_read_refs_window.py
+	python3 tests/test_k185_read.py
 	python3 tests/test_client_memory.py
 	python3 tests/test_client_allocator.py
 	python3 tests/test_rollup_allocation_failure.py
@@ -1167,8 +1186,9 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_publication_writeback.py
 	python3 tests/test_lane_bootstrap_export.py
 
-$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h
+$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h src/client/progress.h
 src/client/write.o src/client/read.o src/client/put_window.o: src/client/put_window.h
+src/client/progress.o src/client/write.o src/client/efs_fuse/writeback.o: src/client/progress.h
 $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h src/client/stop_control.h
 $(META_APPLY_SRCS:.c=.o): $(wildcard src/meta/meta_apply/*.h)
 src/raft/raft_disk.o src/raft/raft_log.o: src/raft/raft_disk_internal.h
@@ -1205,8 +1225,8 @@ tests: $(TEST_BINS)
 # Task DM: the real write-back pool through writeback.h; the test defines the
 # PUT path and the helpers writeback.c takes from other files, so no $(LIB).
 # --wrap=pthread_create lets it fail one worker start (Task DT).
-tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/writeback.c -Wl,--wrap=pthread_create $(LDFLAGS)
+tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback.c src/client/progress.c src/client/progress.h $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/writeback.c src/client/progress.c -Wl,--wrap=pthread_create $(LDFLAGS)
 
 # Task EB: the real open-reference table through open.h; the test defines the
 # lease edge RPCs and the helpers open.c takes from other files, so no $(LIB).
@@ -1220,8 +1240,8 @@ tests/test_find_res_interface: tests/test_find_res_interface.c src/client/efs_fu
 
 # Task U1: the real PUT window through put_window.h; the test defines the two
 # symbols the module takes from elsewhere (RPC deadline, pressure notify), so no $(LIB).
-tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c $(LDFLAGS)
+tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c src/client/progress.c $(LDFLAGS)
 
 # K142: the ordered append wait, pure data structure with a parameter clock.
 tests/test_append_queue: tests/test_append_queue.c src/server/append_queue.c src/server/append_queue.h
@@ -1311,7 +1331,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
-	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1478,6 +1498,13 @@ tests/faults/flock_open.o: src/client/efs_fuse/open.c $(wildcard src/client/efs_
 tests/faults/flock-client: tests/faults/symlink_rpc.o tests/faults/flock_open.o $(filter-out src/client/inode_rpc.o src/client/efs_fuse/open.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
+# K185 probe: only the mapping-freshness window (ops.c) has the fault hook.
+tests/faults/mapttl_ops.o: src/client/ops.c $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -Isrc/client -c -o $@ $<
+tests/faults/mapttl-client: tests/faults/mapttl_ops.o $(filter-out src/client/ops.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
+
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose
@@ -1548,6 +1575,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k37_segment_rebuild.py
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
+	python3 tests/test_k185_read_truncate.py
+	python3 tests/test_k188_flush_after_truncate.py
+	python3 tests/test_k188_held_append.py rewrite
+	python3 tests/test_k188_held_append.py cut
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
@@ -1644,6 +1675,12 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k154_foreign_retry.py cross unlink txn
 	python3 tests/test_k154_prepared_retry.py unlink
 	python3 tests/test_k154_prepared_retry.py rmdir
+	python3 tests/test_k184_create_stale.py
+	python3 tests/test_k189_mkdir_exclusive.py
+	python3 tests/test_k189_name_matrix.py root nested --families-ab
+	python3 tests/test_k189_split_existing.py unlink:between rename:between link:prepared
+	python3 tests/test_k189_commit_aborted.py unlink
+	python3 tests/test_k192_mknod_burst.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py
@@ -1811,3 +1848,7 @@ test-enomem-contracts-local:
 	python3 scripts/evidence/enomem-admission/test_namespace_proof.py
 	python3 scripts/evidence/enomem-admission/test_retirement.py
 	python3 scripts/evidence/enomem-admission/test_workload_result.py
+
+.PHONY: test-enomem-diagnostic-local
+test-enomem-diagnostic-local:
+	@set -e; for test in scripts/evidence/enomem-admission/test_*.py; do python3 "$$test"; python3 -O "$$test"; done

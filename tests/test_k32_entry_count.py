@@ -307,7 +307,7 @@ int main(int argc, char **argv)
 '''
 o = (root / 'src/client/put_ticket_owner.c').read_text()
 o_before = o
-for old, new in [('if (rc == EFS_OK && admit_batched(out))', 'if (0 && admit_batched(out))'),
+for old, new in [('int batched = admit_batched(out);', 'int batched = 0 && admit_batched(out);'),
                  ('total + g_pass[order[b]].n <= EFS_PUT_TICKET_BATCH_MAX; b++)', '0; b++)')]:
     assert o_before.count(old) == 1, old
     o_before = o_before.replace(old, new)
@@ -414,7 +414,7 @@ def build_run(d, name, src, defs, args_list, libs):
     exe = p.with_suffix('')
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-function', '-I' + str(root / 'include'), '-I' + str(root / 'src/client')] + defs +
-                   [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-o', str(exe)], check=True)
+                   [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     out = []
     for a in args_list:
         out += subprocess.run([str(exe)] + a, check=True, timeout=60, capture_output=True,

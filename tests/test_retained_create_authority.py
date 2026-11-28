@@ -20,7 +20,7 @@ static int reads,read_rc,replays,hit,fetches,fetch_rc;
 static unsigned reply_status;
 static struct efs_opid_reply receipt;
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)hint;assert(g==0 || g==2);reads++;return read_rc;}
-static int host_opid_replay(struct efs_raft_host*h,uint32_t sh,const struct efs_opid_req*q,struct efs_opid_reply*r){(void)h;assert(sh==1 || sh==2);assert(q->id.seq==9);replays++;*r=receipt;return hit;}
+static int host_opid_replay(struct efs_raft_host*h,uint32_t sh,const struct efs_opid_req*q,struct efs_opid_reply*r){(void)h;assert(sh>=1 && sh<=3);assert(q->id.seq==9);replays++;*r=receipt;return hit;}
 static void host_opid_reply_ino(struct efs_raft_host*h,efs_ino_t parent,const char*name,const struct efs_opid_reply*r,uint8_t covered,struct efs_msg_inode_reply*out){(void)h;assert(covered&(1u<<efs_raft_shard_group(1)));assert(parent==4097 && !strcmp(name,"f"));out->inode.ino=r->ino;out->status=reply_status;}
 int efs_meta_apply_get_inode(struct efs_kv*kv,efs_ino_t ino,struct efs_meta_row*row){(void)kv;assert(ino==8193);fetches++;row->generation=7;return fetch_rc;}
 ''' + s[a:b] + r'''
@@ -96,6 +96,12 @@ static int host_hosts(struct efs_raft_host*h,uint8_t group){(void)h;(void)group;
 static int host_leader_cover_pick(struct efs_raft_host*h,uint8_t g,const uint8_t*groups,int n){(void)h;(void)g;(void)groups;(void)n;return -1;}
 static void set_inode_rc(struct efs_msg_inode_reply*out,int rc,int hint){(void)hint;out->status=rc==EFS_ERR_STALE?EFS_INODE_RPC_STALE:EFS_INODE_RPC_BUSY;}
 static void host_retained_create_forward(struct efs_raft_host*h,const struct efs_msg_create_retained*r,struct efs_msg_create_retained_reply*out,const uint8_t*g,int n){(void)h;(void)r;(void)g;(void)n;forwards++;out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;}
+#define efs_telemetry_log(...) ((void)0)
+static int seals;
+static int host_create_refuse(struct efs_raft_host*h,uint32_t shard,const struct efs_opid_req*q,int verdict,int*hint){
+ (void)h;(void)hint;assert(shard==3&&q->id.seq==9&&verdict==EFS_ERR_STALE);seals++;
+ hit=1;receipt.rc=EFS_ERR_STALE;receipt.ino=0;return EFS_ERR_STALE;
+}
 static void host_create(efs_ino_t parent,const char*name,uint32_t mode,uint32_t uid,uint32_t gid,uint32_t flags,uint64_t owner,const struct efs_opid_req*q,uint32_t shard,int pinned,uint8_t covered,struct efs_msg_inode_reply*out,uint8_t*settled){
  assert(parent==4097&&!strcmp(name,"f")&&S_ISREG(mode)&&!uid&&!gid&&flags==EFS_CREATE_F_PENDING&&!owner&&q->id.seq==9&&shard==1&&pinned&&covered==(1u<<efs_raft_shard_group(1)));
  submits++;*settled=settled_mode?covered:0;
@@ -133,6 +139,16 @@ int main(void){struct efs_raft_host h={.running=1};g_host=&h;
  assert(submits==1&&out.known&&out.rpc.inode.ino==8193);
 
 
+ /* K184: the pinned shard is no longer the name's: no CREATE, the identity is sealed on the retained shard
+  * and the seal is the known answer. A receipt already there answers without a seal, and a probe seals nothing. */
+ r.shard=3;hit=0;submits=0;
+ server_raft_host_create_retained(&r,&out);
+ assert(seals==1&&!submits&&out.known&&out.shard==3);
+ server_raft_host_create_retained(&r,&out);
+ assert(seals==1&&!submits&&out.known);
+ hit=0;r.probe=1;
+ server_raft_host_create_retained(&r,&out);
+ assert(seals==1&&!submits&&!out.known&&out.shard==3);
  puts("retained CREATE handler: own settled entry saves one round; unknown/forwarded outcomes require fresh proof PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-handler-') as work:

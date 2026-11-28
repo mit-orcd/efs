@@ -61,7 +61,7 @@ K084	a	SANA,SANT	-	-	-	tcp	0	15
 K085	b	G	test_k37_segment_rebuild	-	-	tcp	3	30
 K086	b	G	test_bench_published	-	-	tcp	3	30
 K087	b	G	test_store_durability	-	-	tcp	3	30
-K088	b	G	test_bench_published,test_k88_chunk_hints,test_k88_chunk_hints_live	-	-	tcp	3	30
+K088	b	G	test_bench_published,test_k88_chunk_hints_live	-	-	tcp	3	30
 K089	b	G	test_raft,test_stop_progress	-	-	tcp	3	30
 K090	b	G	test_b6_unavailable,test_k22_snapshot_import,test_k90_unmount_enospc	-	-	tcp	3	30
 K091	b	G	test_member_limit	-	-	tcp	3	30
@@ -78,7 +78,7 @@ K101	b	G	test_find_res_interface	-	-	tcp	3	30
 K102	a	OT	-	-	OT=k102-removed-inode	tcp	3	73
 K103	b	G	test_raft	-	-	tcp	3	30
 K104	b	G	test_ao_readdir_live,test_client_leader_forget,test_remote_cmd_halted_peer	-	-	tcp	3	30
-K105	c	-	-	-	-	tcp	0	0
+K105	b	G	test_pack_candidate_alive,test_d4_progress	-	-	tcp	3	30
 K106	a	G,K106	test_k106_inflight_live	-	-	tcp	3	32
 K107	b	G	test_k96_status_slots_live	-	-	tcp	3	30
 K108	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
@@ -145,3 +145,10 @@ K175	b	G	test_reduce_scan_unlocked	-	-	tcp	3	30
 K179	b	G	test_pack_compact_progress	-	-	tcp	3	30
 K180	b	G	test_pack_compact_progress	-	-	tcp	3	30
 K181	b	G	test_pack_compact_progress	-	-	tcp	3	30
+K184	b	G	test_k184_create_stale	-	-	tcp	3	30
+K185	b	G	test_k185_read_truncate	-	-	tcp	3	30
+K188	b	G	test_k188_flush_after_truncate,test_k188_held_append,test_k188_written_end	-	-	tcp	3	30
+K192	b	G	test_k192_mknod_burst,test_pending_create_cleanup	-	-	tcp	3	30
+K189	b	G	test_k189_mkdir_exclusive,test_k189_name_matrix,test_k189_still_local,test_k189_split_existing,test_k189_commit_aborted	-	-	tcp	3	30
+K196	b	G	test_k196_txid_unique	-	-	tcp	3	30
+K183	a	SK	-	-	-	tcp	7	270

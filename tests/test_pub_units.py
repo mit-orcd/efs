@@ -14,7 +14,7 @@ import subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 s = (root / 'src/client/write.c').read_text()
 a = s.index('/* ---- W77 · atomic publication units (client_internal.h)')
-b = s.index('/* The host committed OUR object `gen` for (ino,ci)', a)
+b = s.index('/* Append admission has no fallible', a)
 block = s[a:b]
 assert 'efs_client_unit_begin' in block and 'report_units_shape' in block
 
@@ -52,6 +52,9 @@ void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
 int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len);
 void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len);
+/* Both declared above the block in write.c. */
+struct unit_sent { efs_ino_t ino; uint32_t lo, hi; uint64_t version; };
+struct report_held { efs_ino_t ino; uint32_t ci; };
 ''' + block + r'''
 static struct efs_chunk_rec rec(efs_ino_t ino, uint32_t ci, uint64_t gen)
 { struct efs_chunk_rec r; memset(&r, 0, sizeof(r)); r.ino = ino; r.chunk_index = ci; r.chunk_generation = gen; return r; }

@@ -27,6 +27,7 @@ code=r'''
 #include "efs/raft.h"
 #include "efs/expiry.h"
 #include "efs/protocol.h"
+#include "efs/txn.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -190,6 +191,25 @@ static void submit_success(int foreign) {
  struct efs_meta_row parent;assert(!efs_meta_apply_get_inode(kv,1,&parent)&&parent.nlink==3);
  efs_kv_mem_free(kv);
 }
+/* K189: BUSY under a pending intent on the name records nothing; the admission it applied stays, and the same
+ * command, applied again after the transaction ended, creates the directory once. */
+static void busy_then_ok(int foreign) {
+ struct efs_kv *kv=efs_kv_mem_create();assert(kv);assert(!efs_meta_apply_init(kv,1));
+ struct efs_raft_host h={.kv=kv};struct efs_opid_req q=identity(foreign);
+ uint8_t cmd[HOST_CMD_MAX];char name[EFS_MAX_NAME];uint32_t bytes=make_cmd(kv,&q,cmd,name);
+ assert(!efs_session_create(kv,q.id.client_uuid,1));
+ if(foreign)assert(!efs_session_register(kv,q.id.client_uuid,1,1));
+ uint32_t sh=efs_kv_inode_shard(1),kn=0;uint8_t key[EFS_KV_KEY_MAX],img[EFS_META_DENT_BYTES];
+ struct efs_meta_dentry other={.ino=99,.generation=1,.type=S_IFLNK};
+ struct efs_txid t={{9}};struct efs_txn_parts p={.n=1,.shard={sh}};
+ assert(!efs_kv_key_dentry(sh,1,name,key,&kn)&&!efs_meta_pack_dentry(&other,img,sizeof(img)));
+ assert(!efs_txn_prepare_excl(kv,&t,&p,key,kn,0,EFS_TXN_PUT,img,sizeof(img)));
+ assert(apply_create_cmd(&h,cmd,bytes,1,0)==EFS_ERR_BUSY);absent(kv,name,&q);
+ assert(!efs_session_accept(kv,1,q.id.client_uuid,1));
+ assert(!efs_txn_drop(kv,&t,sh));assert(!apply_create_cmd(&h,cmd,bytes,2,0));
+ struct efs_meta_row parent;assert(!efs_meta_apply_get_inode(kv,1,&parent)&&parent.nlink==3);
+ efs_kv_mem_free(kv);
+}
 static void cold_scope(int foreign,int failure) {
  char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-mkdir-admit-XXXXXX");assert(efs_test_mkdtemp(path));
  struct efs_kv_lsm_cfg cfg={0};struct efs_kv *kv=efs_kv_lsm_open(path,&cfg);assert(kv);
@@ -217,6 +237,7 @@ int main(void) {
  for(int foreign=0;foreign<2;foreign++){
   for(int failure=0;failure<=6;failure++)scenario(foreign,failure);
   submit_success(foreign);
+  busy_then_ok(foreign);
   cold_scope(foreign,EFS_ERR_IO);cold_scope(foreign,EFS_ERR_NOMEM);cold_scope(foreign,EFS_ERR_UNSUPPORTED);
  }
  puts("mkdir co-commit: real session/namespace/receipt, strict frame, floor/fencing refusal, replay and cold atomic storage-error rollback PASS");

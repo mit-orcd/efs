@@ -31,6 +31,8 @@ static void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (voi
 #include <unistd.h>
 #include <pthread.h>
 #include "client_internal.h"
+static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}
+static void write_accept_end(int slot){(void)slot;}
 static uint64_t g_puts_done;
 uint64_t efs_dcache_puts_done(void){return __atomic_load_n(&g_puts_done,__ATOMIC_RELAXED);}
 #include "efs/writer_state.h"
@@ -44,6 +46,7 @@ uint64_t efs_client_epoch_get(efs_ino_t ino) {(void)ino;return 0;}
 void efs_client_epoch_note(efs_ino_t ino,uint64_t e) {(void)ino;(void)e;}
 int efs_client_putid_owns(efs_ino_t ino,uint32_t ci,uint64_t g) {(void)ino;(void)ci;(void)g;return 0;}
 int efs_rdma_zc_region_add(void *p, size_t n) { (void)p; (void)n; return 0; }
+#include "progress.c"
 #include "bufpool.c"
 #include "writer_state.c"
 /* Hash implementation is covered by the durable LSM test; this harness faults
@@ -74,7 +77,6 @@ static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static uint64_t dcache_seq_now(void) { return 1; }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static void dcache_account_extra(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci; }
-static void dcache_add_range(struct dcache_ent *e,uint32_t off,uint32_t len) { e->nrange=1;e->roff[0]=off;e->rlen[0]=len; }
 void efs_export_present_add(struct efs_export *ex,efs_ino_t ino,int which,int delta) { (void)ex;(void)ino;(void)which;(void)delta; }
 '''
 source += '\n'+(function(w,'dcache_index_set') if 'static void dcache_index_set(' in w else 'static void dcache_index_set(uint64_t a[64][16],uint32_t s){(void)a;(void)s;}')
@@ -82,11 +84,13 @@ source += '\n'+function(w,'dcache_set_dirty')
 ticket_source=(root/'src/meta/put_ticket.c').read_text()
 for name in ['wr32','wr64','ticket_shard','ticket_key','efs_put_ticket_encode','efs_put_ticket_from_pub']:
     source+='\n'+function(ticket_source,name)
-for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
+for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer_run','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane_run','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
     source += '\n'+function(w,name)
+source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
+source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
-for name in ['dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
+for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
 source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''
@@ -100,7 +104,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
 '''
 for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_drain','flush_pipe_add']:
     source += '\n'+function(w,name)
-source += '\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
+source += '\n'+function(w,'efs_dcache_admit_lane_write_run')+'\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
 source += r'''
 static int dcache_store_owned(efs_ino_t ino, uint32_t ci, uint8_t *p, uint32_t len, const struct dcache_init *in) {
     pthread_mutex_t *mu=dcache_mu(dcache_slot(ino,ci));
@@ -115,6 +119,7 @@ static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_
 source += r'''
 static uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 static uint64_t stats_now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 int efs_client_rpc_past_deadline(void) {return deadline&&stats_now_ms()>=deadline;}
 static uint32_t fuse_chunk_size(void) { return EFS_CHUNK_SIZE; }
@@ -192,14 +197,17 @@ int main(void) {
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));
     struct dcache_ent *e=entry(0); e->dirty=0;e->pin_held=0;e->on_dirty=0;
     e->object_gen=9;e->object_seq=6;e->object_delta_len=1;
+    assert(e->wend==1); /* K188: the own written end of the one-byte range */
+    dcache_add_range(e,100,10);dcache_add_range(e,4,2);assert(e->wend==110);
+    e->nrange=1;
     assert(!dcache_note_committed(1,0,0,9,5));
-    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e));
+    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e) && e->wend==110);
     dcache_drop_locked(1,0,1);
     assert(e->data==p);
     /* A concurrent patch stays owned even after its preceding PUT commits. */
     e->dirty=1;
     assert(dcache_note_committed(1,0,0,9,6));
-    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e));
+    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e) && e->wend==110);
     e->dirty=0;
     /* New snapshot clears dirty before its PUT completes: object_seq
      * still names the preceding span. Its ACK must not free the newer
@@ -210,13 +218,37 @@ int main(void) {
     dcache_drop_locked(1,0,1);assert(e->data==p);
     e->object_gen=10;e->object_seq=7;
     assert(!dcache_note_committed(1,0,0,9,6) && e->data==p);
+    assert(e->wend==110);
     assert(dcache_note_committed(1,0,0,10,7));
     assert(!e->data && !e->nrange && !dcache_keep_on_drop(e) && !g_live);
+    assert(!e->wend); /* K188: applied, and the slot holds nothing newer */
+    {   /* K188: stat's lookup, from the cached size down to the server's; past 64 empty chunks it walks the table. */
+        const uint64_t cs=EFS_CHUNK_SIZE;
+        const efs_ino_t me=5;
+        assert(!efs_client_ino_written_end(me,0,200*cs));
+        uint32_t s=dcache_slot(me,3),far=dcache_slot(me,70);
+        static uint64_t was[64][16];memcpy(was,g_dcache.pressure_slots,sizeof(was));
+        struct dcache_ent *a=&g_dcache.e[s],*b=&g_dcache.e[far];
+        assert(s!=far&&!a->ino&&!a->next&&!b->ino&&!b->next);
+        a->ino=b->ino=me;a->ci=3;b->ci=70;a->wend=7;b->wend=5;a->dirty=b->dirty=1;
+        dcache_index_set(g_dcache.pressure_slots,s);dcache_index_set(g_dcache.pressure_slots,far);
+        assert(efs_client_ino_written_end(me,0,71*cs)==70*cs+5);
+        assert(efs_client_ino_written_end(me,0,10*cs)==3*cs+7);       /* highest chunk within the span */
+        assert(efs_client_ino_written_end(me,3*cs+7,10*cs)==3*cs+7);  /* the caller's "none past above" */
+        assert(!efs_client_ino_written_end(me,4*cs,10*cs));           /* below the span: not looked at */
+        assert(efs_client_ino_written_end(me,0,300*cs)==70*cs+5);     /* the table walk */
+        assert(!efs_client_ino_written_end(me,cs,cs));
+        b->dirty=0;                                                  /* applied: no longer own */
+        assert(efs_client_ino_written_end(me,0,71*cs)==3*cs+7&&efs_client_ino_written_end(me,0,300*cs)==3*cs+7);
+        memset(a,0,sizeof(*a));memset(b,0,sizeof(*b));
+        memcpy(g_dcache.pressure_slots,was,sizeof(was));
+    }
     /* Full-image bytes survive a successful PUT until exact REPORT ACK. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);p[0]=77;
     struct dcache_init full={.full=1};
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
     e=entry(0);e->dirty=0;e->on_dirty=0;e->object_gen=12;e->object_seq=20;
+    assert(e->wend==EFS_CHUNK_SIZE);
     dcache_flush_keep(1,0,p,EFS_CHUNK_SIZE,1,20);
     assert(e->data==p&&e->data[0]==77&&e->pin_held&&dcache_keep_on_drop(e));
     e->stalled=1;
@@ -230,7 +262,7 @@ int main(void) {
     e->writer->ranges.bytes.count=0;
     assert(efs_writer_state_free(e->writer)==EFS_OK);e->writer=NULL;
     assert(dcache_note_committed(1,0,12,12,20));
-    assert(!e->data&&!g_live);
+    assert(!e->data&&!g_live&&!e->wend);
     /* Failed PUT re-dirties the retained body; caller frees its snapshot. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE); assert(p); p[0]=44;
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));
@@ -564,7 +596,7 @@ with tempfile.TemporaryDirectory(prefix='efs-memory-test-') as d:
 
 # Exercise the actual read-cache trim independently: pending reads and
 # zero-copy reply pins must not lose their body under writer pressure.
-source2 = source[:source.index('#define DCACHE_NR')] + r[r.index('#define RDCACHE_SLOTS'):r.index('static struct rdcache_ent *rdcache_find')] + function(r,'efs_rdcache_unpin') + function(r,'rdcache_cancel') + r"""
+source2 = source[:source.index('#define DCACHE_NR')] + 'uint64_t efs_net_deadline_ms(void) {return 0;} /* progress.c */\n' + r[r.index('#define RDCACHE_SLOTS'):r.index('static struct rdcache_ent *rdcache_find')] + function(r,'efs_rdcache_unpin') + function(r,'rdcache_cancel') + r"""
 int main(void) {
     rdcache_ensure();
     for (int i=0;i<3;i++) {

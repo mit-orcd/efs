@@ -17,7 +17,7 @@ the client writes no line for success after STALE).
 B's final verification (since Nov 27) starts only after A's process has exited (every file closed; close is where efs
 publishes): a read of it matching no version is `verified_bad`, and is read once more to say whether it stayed.
 Mismatches B's running readers saw earlier, and which settled, are counted and printed as transient. --no-reread keeps
-the earlier check: B verifies on its own timer, one read. Both modes save every mismatching read (out/mismatch-a, -b)
+single-read verification; the writer hand-off is enforced in both modes. Both modes save every mismatching read (out/mismatch-a, -b)
 and A's modification windows (out/a.stopped: name, version, operation, ok, start, end). Every file with a saved read is
 read again from a fresh mount on member 3 after both clients ended (out/settled/NAME, or NAME.gone / NAME.error).
 Proves: the C1 workload and its convergence checks on the candidate, TCP or RDMA, on one host (the original
@@ -121,7 +121,8 @@ def body():
     pb = subprocess.Popen([sys.executable, str(W125), str(rb), str(a.seconds - a.b_delay), '--remote', '--readers', '4',
                            '--deleters', '2', '--deleted-out', str(gone), '--mismatch-dir', str(out / 'mismatch-b'),
                            '--save-cap', str(SAVE_CAP),
-                           *([] if a.no_reread else ['--writer-done', str(stopped), '--writer-gone-fd', str(gone_r)])],
+                           '--writer-done', str(stopped), '--writer-gone-fd', str(gone_r),
+                           *(['--no-final-reread'] if a.no_reread else [])],
                           pass_fds=(gone_r,), stdout=open(out / 'b.txt', 'w'), stderr=subprocess.STDOUT)
     os.close(gone_r)
     rca = pa.wait()

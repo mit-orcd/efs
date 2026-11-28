@@ -270,6 +270,32 @@ int efs_meta_dir_migrate_one(struct efs_kv *kv, efs_ino_t dir)
     return efs_kv_batch(kv, it, n);
 }
 
+/* K189: a PUT still pending on an old key that the split moves adds an entry there at RESOLVE, where nothing would look
+ * after FINISH. A DEL adds none and a lane-0 name keeps its key: neither holds the split, so unlinks, renames and
+ * lane-0 creations running during a split cannot starve it. */
+static int moved_put_cb(void *user, const uint8_t *key, uint32_t klen,
+                        const uint8_t *val, uint32_t vlen)
+{
+    int *found = user;
+    char name[EFS_MAX_NAME];
+    uint32_t nlen;
+    int put;
+
+    /* An intent key is the entry key with one more byte: the name starts at 12. */
+    if (klen <= 12 || klen - 12 >= EFS_MAX_NAME)
+        return 0;
+    nlen = klen - 12;
+    memcpy(name, key + 12, nlen);
+    name[nlen] = 0;
+    if (efs_kv_dir_lane(name) == 0)
+        return 0;
+    put = efs_txn_intent_is_put(val, vlen);
+    if (put == 0)
+        return 0;
+    *found = put < 0 ? put : EFS_ERR_BUSY;
+    return 1;
+}
+
 int efs_meta_dir_finish_hashed(struct efs_kv *kv, efs_ino_t dir)
 {
     struct efs_meta_row row;
@@ -296,6 +322,16 @@ int efs_meta_dir_finish_hashed(struct efs_kv *kv, efs_ino_t dir)
         return rc;
     if (h.found)
         return EFS_ERR_BUSY;
+    uint8_t intents[EFS_KV_KEY_MAX];
+    uint32_t ilen = 0;
+    int pending = EFS_OK;
+    rc = efs_kv_key_intent(pref, plen, intents, &ilen);
+    if (rc == EFS_OK)
+        rc = efs_kv_scan_prefix(kv, intents, ilen, moved_put_cb, &pending);
+    if (rc != EFS_OK && rc != 1)
+        return rc;
+    if (pending != EFS_OK)
+        return pending;
     row.layout = EFS_META_LAYOUT_HASHED;
     /* Idempotent with the migrator's own registration, so finishing does not
      * depend on the migrator having been the one to run last. */

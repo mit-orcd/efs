@@ -45,12 +45,13 @@ int efs_meta_apply_getattr(struct efs_kv *kv, efs_ino_t ino,
                            efs_txn_coord_fn coord, void *ctx,
                            struct efs_meta_stat *out)
 {
-    return efs_meta_apply_getattr_rev(kv, ino, coord, ctx, out, NULL);
+    return efs_meta_apply_getattr_rev(kv, ino, coord, ctx, out, NULL, NULL);
 }
 
 int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
-                               struct efs_meta_stat *out, uint64_t *revision)
+                               struct efs_meta_stat *out, uint64_t *revision,
+                               uint64_t *content_epoch)
 {
     uint64_t seq1[EFS_META_LANES], seq2[EFS_META_LANES];
     uint8_t lanes[EFS_META_LANES];
@@ -167,6 +168,15 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
             if (seq2[i] != seq1[i])
                 stable = 0;
         }
+        /* K185: the frontier is a size too, so it is read before the second
+         * row read: a truncate that commits ahead of it moves the epoch the
+         * comparison below sees. */
+        struct append_cur cur = {0};
+        if (stable && !is_dir) {
+            rc = load_append_cur(kv, ino, row.generation, &cur);
+            if (rc != EFS_OK)
+                return rc;
+        }
         rc = inode_read_tx(kv, ino, coord, ctx, &pend, &again);
         if (rc != EFS_OK)
             return rc;
@@ -185,15 +195,8 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
         if (!stable)
             continue;
 
-        if (!is_dir) {
-            struct append_cur cur;
-
-            rc = load_append_cur(kv, ino, row.generation, &cur);
-            if (rc != EFS_OK)
-                return rc;
-            if (cur.nopen)
-                size = cur.frontier;
-        }
+        if (!is_dir && cur.nopen)
+            size = cur.frontier;
 
         if (revision) {
             /* K121: lane seq only grows and the lane set only grows while the
@@ -205,6 +208,10 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                 sum += seq1[i];
             *revision = sum ? sum : 1;
         }
+        /* K185: the epoch the size above was computed under, from the same
+         * validated collect: never a later one. */
+        if (content_epoch)
+            *content_epoch = row.content_epoch;
         memset(out, 0, sizeof(*out));
         out->ino = row.ino;
         out->generation = row.generation;

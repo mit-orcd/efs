@@ -93,9 +93,11 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         return -ENOMEM;
     /* The fallback is one absolute 800 ms bound; notifications never renew it. */
     uint64_t wait_deadline = efs_client_rpc_deadline_ms();
-    /* Without a caller deadline: the former eight waits of 100 ms, as one bound. */
+    /* With neither a caller deadline nor a wait scope: the former eight waits of
+     * 100 ms, as one bound. In a scope the wait ends by lack of movement. */
     enum { NO_DEADLINE_WAIT_MS = 8 * 100 };
-    if (!wait_deadline) wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
+    if (!wait_deadline && !efs_wait_current())
+        wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
     /* Only a write that must wait registers: the common write takes no pool lock here. */
     efs_buf_pressure_begin(waiter);
@@ -105,7 +107,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         /* A fenced session fails mutations with EIO; a fence wakes this wait. */
         if (efs_client_session_fenced()) return -EIO;
         /* Recheck after arming, including a release before this pass. */
-        if (stats_now_ms() >= wait_deadline) goto pressure_exhausted;
+        if (wait_deadline && stats_now_ms() >= wait_deadline) goto pressure_exhausted;
         /* Trim AFTER arming: a body still pinned by an earlier scan is freed here, and
          * its last unpin (a progress event) is either seen by this scan or latched. */
         efs_rdcache_trim();
@@ -153,6 +155,12 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 if (!first_held) first_held = ino;
                 continue;
             }
+            /* In a scope a drain's BUSY is no verdict on this write: it waits,
+             * after the one more pass a drain that published nothing gets. */
+            if (rc == EFS_ERR_BUSY && efs_wait_current()) {
+                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
+                break;
+            }
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
@@ -182,7 +190,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         }
         int wait_rc = efs_buf_pressure_wait(wait_deadline);
         waits++;
-        if (wait_rc == EFS_ERR_BUSY || stats_now_ms() >= wait_deadline)
+        if (wait_rc == EFS_ERR_BUSY ||
+            (wait_deadline && stats_now_ms() >= wait_deadline))
             goto pressure_exhausted;
         if (wait_rc != EFS_OK) return -EIO;
         /* The next pass re-arms, checks the fence, trims and reserves, in that order. */
@@ -246,6 +255,32 @@ static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size, int appe
     }
 }
 
+/* All fallible copying, allocation and unit draining precedes reservation.
+ * A successful reserve transfers the already-owned bytes without another
+ * store admission, allocation, GET, queue wait or synchronous REPORT. */
+static int fuse_append_prepared(efs_ino_t ino, const void *bytes, size_t size)
+{
+    struct efs_append_stage *stage = NULL;
+    int rc = efs_client_append_stage_alloc(ino, size, &stage);
+    if (rc != EFS_OK) return fuse_stat_errno(rc);
+    rc = append_publish_burst(ino);
+    if (rc == EFS_OK) rc = wb_lock_budget(append_mu(ino));
+    if (rc != EFS_OK) {
+        efs_client_append_stage_free(stage);
+        return fuse_stat_errno(rc);
+    }
+    off_t offset = 0;
+    rc = append_reserve_offset(ino, size, &offset, stage);
+    if (rc == 0) {
+        efs_client_append_stage_commit(stage, (uint64_t)offset, bytes);
+        efs_client_stage_unpin(ino);
+        efs_buf_pressure_unlock(append_mu(ino));
+        rc = (int)size;
+    }
+    efs_client_append_stage_free(stage);
+    return rc;
+}
+
 static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi);
 
@@ -283,15 +318,7 @@ static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, 
     if (fuse_odirect_unaligned(fi, offset, size))
         return -EINVAL;
     int append = fi && (fi->flags & O_APPEND);
-    if (append) {
-        int publish_rc = append_publish_burst(ino);
-        if (publish_rc != EFS_OK)return fuse_stat_errno(publish_rc);
-        int lock_rc = wb_lock_budget(append_mu(ino));
-        if (lock_rc != EFS_OK)
-            return fuse_stat_errno(lock_rc);
-        rc = append_reserve_offset(ino, (uint64_t)size, &offset);
-        if (rc != 0)return rc; /* reserve failure already released stripe */
-    }
+    if (append) return fuse_append_prepared(ino, buf, size);
     rc = fuse_unit_begin(ino, (uint64_t)offset, size, append);
     if (rc != 0) {
         if (append) {
@@ -418,9 +445,14 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    /* K171: waits of this thread and its jobs end by lack of progress; the
+     * scope still ends where the deadline does. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -467,13 +499,19 @@ static int efs_fuse_write_buf_admitted_run_inner(const char *path, struct fuse_b
 
     int append = fi && (fi->flags & O_APPEND);
     if (append) {
-        int publish_rc = append_publish_burst(ino);
-        if (publish_rc != EFS_OK)return fuse_stat_errno(publish_rc);
-        int lock_rc = wb_lock_budget(append_mu(ino));
-        if (lock_rc != EFS_OK)
-            return fuse_stat_errno(lock_rc);
-        rc = append_reserve_offset(ino, (uint64_t)size, &offset);
-        if (rc != 0)return rc; /* reserve failure already released stripe */
+        size_t cap = 0;
+        char *copy = bounce_alloc(size, &cap);
+        if (!copy) return -ENOMEM;
+        struct fuse_bufvec dst = FUSE_BUFVEC_INIT(size);
+        dst.buf[0].mem = copy;
+        ssize_t copied = fuse_buf_copy(&dst, buf, FUSE_BUF_NO_SPLICE);
+        if (copied <= 0 || (size_t)copied > size) {
+            bounce_release(copy, cap);
+            return copied < 0 ? (int)copied : -EIO;
+        }
+        rc = fuse_append_prepared(ino, copy, (size_t)copied);
+        bounce_release(copy, cap);
+        return rc;
     }
     rc = fuse_unit_begin(ino, (uint64_t)offset, size, append);
     if (rc != 0) {
@@ -715,9 +753,14 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    /* K171: waits of this thread and its jobs end by lack of progress; the
+     * scope still ends where the deadline does. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, deadline);
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

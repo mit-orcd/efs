@@ -45,7 +45,7 @@ int efs_meta_apply_lookup_tx(struct efs_kv*k,efs_ino_t i,const char*n,efs_txn_co
 static int host_read_inode_lanes_covered(struct efs_raft_host*p,efs_ino_t i,int*h,uint8_t covered){(void)p;(void)i;(void)h;assert(covered);return lanes_error?lanes_error:missing_inode?EFS_ERR_NOT_FOUND:0;}
 static void host_need_both(uint8_t g[2]){g[0]=0;g[1]=1;}
 int efs_meta_apply_getattr(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_stat*r){(void)k;memset(r,0,sizeof(*r));r->ino=i;if(pending_phase==2){struct efs_txid t={{0}};int d;return f(u,&t,2,&d);}return 0;}
-int efs_meta_apply_getattr_rev(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_stat*r,uint64_t*rev){*rev=1;return efs_meta_apply_getattr(k,i,f,u,r);}
+int efs_meta_apply_getattr_rev(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_stat*r,uint64_t*rev,uint64_t*epoch){*rev=1;if(epoch)*epoch=3;return efs_meta_apply_getattr(k,i,f,u,r);}
 static int host_wait_applied(struct efs_raft_host*p,uint8_t g,uint64_t i,int*hint){(void)g;(void)i;(void)hint;waits++;if(stop_in_wait)p->stopping=1;else missing_inode=0;return stop_in_wait?EFS_ERR_BUSY:EFS_OK;}
 static void set_inode_rc(struct efs_msg_inode_reply*r,int rc,int h){last_hint=h;r->status=rc==0?EFS_INODE_RPC_OK:rc==EFS_ERR_BUSY?EFS_INODE_RPC_BUSY:rc==EFS_ERR_NOT_PRIMARY?EFS_INODE_RPC_NOT_PRIMARY:rc==EFS_ERR_NOT_FOUND?EFS_INODE_RPC_NOT_FOUND:rc==EFS_ERR_INVAL?EFS_INODE_RPC_INVAL:EFS_INODE_RPC_ERROR;}
 static void stat_to_inode(const struct efs_meta_stat*s,struct efs_inode*i){i->ino=s->ino;}
@@ -67,6 +67,8 @@ int main(void){struct efs_msg_inode_lookup_reply r;
  }
  forward=0;missing_name=missing_inode=0;
  host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==0);
+ /* K185: the reply names the epoch the size collect validated. */
+ assert(r.rpc.inode.content_epoch==3);
  struct lookup_server server={.id=3};h.s=&server;
  host_lookup_once(1,"identity",&r);assert(r.rpc.status==EFS_INODE_RPC_OK&&r.rpc.read_node_id==3);h.s=0;
  forward=1;missing_name=missing_inode=0;

@@ -4,6 +4,18 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Test time limits lowered](ledger/20261128-009-budgets.md)
+- [Wave 144 merge](ledger/20261128-008-wave-144.md): **merged into devel Nov 28 (gate `e51810ef3`)**
+- [Wave 143 merge](ledger/20261128-007-wave-143.md): **merged into devel Nov 28 (gate `f645a41c3`)**
+- [Wave 142 merge](ledger/20261128-006-wave-142.md): **merged into devel Nov 28 (gate `4f8a24ab5`)**
+- [Wave 141 merge](ledger/20261128-005-wave-141.md): **merged into devel Nov 28 (gate `7d7bc341b`)**
+- [Rows K191 and K192](ledger/20261128-004-rows.md)
+- [Wave 139 merge](ledger/20261128-003-wave-139.md): **merged into devel Nov 28 (gate `e57625c18`)**
+- [Host evidence deleted](ledger/20261128-002-host-evidence.md)
+- [Wave 138 merge](ledger/20261128-001-wave-138.md): **merged into devel Nov 28 (gate `45cb9c74b`)**
+- [Wave 137 merge](ledger/20261127-013-wave-137.md): **merged into devel Nov 27 (gate `cba13e1e4`)**
+- [Wave 136 (docs)](ledger/20261127-012-wave-136.md): **merged into devel Nov 27**
+- [Wave 135 (docs)](ledger/20261127-011-wave-135.md): **merged into devel Nov 27**
 - [Wave 134 (docs)](ledger/20261127-010-wave-134.md): **merged into devel Nov 27**
 - [Known errors section (D67)](ledger/20261127-009-known-errors.md): **recorded on devel Nov 27**
 - [Wave 132 (docs)](ledger/20261127-008-wave-132.md): **merged into devel Nov 27**

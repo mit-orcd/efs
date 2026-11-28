@@ -58,7 +58,12 @@ static unsigned releases, retire_checks, drops, wb_errors;
 static int expect_completion, expect_dirty, expect_retired;
 static unsigned release_before;
 struct efs_client g_client;
-static void t_open(efs_ino_t i) { opens++; put_win_open(i); }
+static int open_fails;
+static int t_open(efs_ino_t i) {
+    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i);
+    if (rc == EFS_OK) opens++;
+    return rc;
+}
 static void t_close(efs_ino_t i) {
     if (expect_completion) {
         assert(releases == ++release_before);
@@ -70,6 +75,7 @@ static void t_close(efs_ino_t i) {
 #define put_win_open t_open
 #define put_win_close t_close
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
+uint64_t efs_net_deadline_ms(void) { return 0; } /* progress.c */
 static int fetch_error, no_row, put_rc, job0_rc, gone, alloc_fail_at, allocs, concurrent_dirty;
 static int64_t dirty_bytes;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return 0; }
@@ -134,7 +140,7 @@ static void reset(void) {
       .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
-    fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=0;dirty_bytes=CS;
+    fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=open_fails=0;dirty_bytes=CS;
     releases=retire_checks=drops=wb_errors=0;
     expect_completion=expect_dirty=expect_retired=0;
 }
@@ -242,6 +248,17 @@ int main(int argc,char **argv) {
         check("nomem steal");assert(g_dcache.e[0].dirty);
         reset();alloc_fail_at=2;
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_NOMEM);check("nomem direct");
+        /* No window to be had: the entry stays dirty and the copy is freed. */
+        for(int direct=0;direct<2;direct++) {
+            reset();open_fails=1;
+            int rc=direct?dcache_flush_slot_inner_budgeted(0,1,1)
+                         :dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&d,&dl,&o,&h);
+            assert(rc==EFS_ERR_NOMEM&&releases==1&&!opens&&!closes);
+            assert(g_dcache.e[0].dirty&&g_dcache.e[0].on_dirty&&dirty_bytes==CS);
+            assert(!g_dcache.e[0].snapshots);
+            assert(!pthread_mutex_trylock(&mu)&&!pthread_mutex_trylock(&io));
+            pthread_mutex_unlock(&mu);pthread_mutex_unlock(&io);
+        }
     } else if(!strcmp(sc,"fetch")) {
         uint8_t *c;uint32_t l,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
         fetch_error=EFS_ERR_BUSY;
@@ -269,6 +286,6 @@ with tempfile.TemporaryDirectory(prefix='efs-put-window-callers-') as directory:
         '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
     cmd += cflags() + shlex.split(os.environ.get('WRITER_TEST_CFLAGS', ''))
     subprocess.run(cmd + [str(path), str(root / 'src/client/put_window.c'),
-                          '-o', str(path.with_suffix(''))], check=True)
+                          str(root / 'src/client/progress.c'), '-o', str(path.with_suffix(''))], check=True)
     for n in names:
         subprocess.run(wrap() + [str(path.with_suffix('')), n], check=True, timeout=timeout(5))

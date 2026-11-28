@@ -30,6 +30,7 @@ static uint64_t now(void){return 42;}
 void efs_client_stage_pin(efs_ino_t ino){(void)ino;pins++;}
 void efs_client_stage_unpin(efs_ino_t ino){(void)ino;pins--;}
 void efs_client_stage_touch(efs_ino_t ino){(void)ino;}
+void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 void efs_client_lock_dir(efs_ino_t ino){(void)ino;locks++;}
 void efs_client_unlock_dir(efs_ino_t ino){(void)ino;locks--;}
 void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1||ino==2);mark_calls++;marks|=1<<(ino-1);}

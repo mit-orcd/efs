@@ -64,8 +64,9 @@ static int efs_fuse_create_begin_wait(struct efs_client_create_request *request,
     return rc;
 }
 
-/* A transport failure can hide a committed CREATE. Resume its retained
- * request within the caller budget instead of returning EIO after one try. */
+/* A transport failure can hide a committed CREATE, and STALE with no receipt
+ * means a concurrent change of the directory beat it (K184). Resume the
+ * retained request within the caller budget instead of failing after one try. */
 static int efs_fuse_create_resume_wait(struct efs_client_create_request *request)
 {
     uint64_t previous=efs_client_rpc_deadline_ms();
@@ -76,7 +77,7 @@ static int efs_fuse_create_resume_wait(struct efs_client_create_request *request
     while(!efs_client_rpc_past_deadline()) {
         rc=efs_client_create_resume(request,0);
         if(request->complete || !request->active ||
-           (rc!=EFS_ERR_BUSY && rc!=EFS_ERR_NET))break;
+           (rc!=EFS_ERR_BUSY && rc!=EFS_ERR_NET && rc!=EFS_ERR_STALE))break;
         usleep(1000);
     }
     if(!request->complete && efs_client_rpc_past_deadline())rc=EFS_ERR_BUSY;
@@ -108,11 +109,28 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     gid_t gid;
     efs_create_credentials(&parent, &create_mode, &uid, &gid);
     efs_ino_t ino = 0;
-    struct efs_pending_create *pending_create=efs_pending_create_alloc();
-    if(!pending_create)return -ENOMEM;
-    int create_rc=efs_fuse_create_begin_wait(&pending_create->request,parent.ino,
-        name,create_mode,uid,gid);
-    if(create_rc==EFS_OK)create_rc=efs_fuse_create_resume_wait(&pending_create->request);
+    /* One budget for the slot, both identities and both waits: mknod arrives with no inherited deadline. */
+    uint64_t previous=efs_client_rpc_deadline_ms(),end=stats_now_ms()+30000;
+    if(previous && previous<end)end=previous;
+    struct efs_pending_create *pending_create;
+    int create_rc=efs_pending_create_alloc(end,&pending_create);
+    if(create_rc!=EFS_OK) {
+        fprintf(stderr,"create %s failed (no pending-create slot efs_rc=%d)\n",name,create_rc);
+        return fuse_create_errno(create_rc,parent.ino,name);
+    }
+    efs_client_rpc_set_deadline_ms(end);
+    for(int renewed=0;;renewed=1) {
+        create_rc=efs_fuse_create_begin_wait(&pending_create->request,parent.ino,
+            name,create_mode,uid,gid);
+        if(create_rc==EFS_OK)create_rc=efs_fuse_create_resume_wait(&pending_create->request);
+        /* K184: a recorded STALE that revoked nothing is the server's seal of a
+         * route that moved: nothing was or will be created under that identity.
+         * A layout moves a name once, so one new identity is enough. */
+        if(renewed || !pending_create->request.complete || pending_create->request.revoked ||
+           pending_create->request.result!=EFS_ERR_STALE)break;
+        (void)efs_client_create_reset(&pending_create->request);
+    }
+    efs_client_rpc_set_deadline_ms(previous);
     if(create_rc==EFS_OK && pending_create->request.complete) {
         ino=pending_create->request.inode.ino;
         if(created)*created=pending_create->request.inode;
@@ -199,7 +217,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                 return fuse_stat_errno_create(stage_rc, "stage-open", parent.ino, name);
             }
         }
-    } else if(pending_create)efs_pending_create_queue(pending_create);
+    } else if(pending_create)efs_pending_create_settle(pending_create,end);
     if (out_ino)
         *out_ino = ino;
     return 0;

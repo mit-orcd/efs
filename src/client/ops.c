@@ -343,6 +343,97 @@ static void apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec *rec
 static struct { efs_ino_t ino; uint64_t epoch; } g_epochs[EPOCH_SLOTS];
 static pthread_mutex_t g_epoch_mu[64] = {[0 ... 63] = PTHREAD_MUTEX_INITIALIZER};
 
+/* K185: the newest content epoch any reply showed for an inode. Unlike the
+ * lossy table above it does not evict by collision and never goes down: a read
+ * compares it with the epoch of the size it used. Only truncated files (epoch
+ * above 0) get an entry, and efs_client_epoch_sweep drops the entries of
+ * inodes the client no longer caches. Chains are guarded by the same stripes. */
+#define EPOCH_BUCKETS 65536u
+#define EPOCH_SWEEP_MIN 4096u
+struct epoch_seen { struct epoch_seen *next; efs_ino_t ino; uint64_t epoch; };
+static struct epoch_seen *g_epoch_seen[EPOCH_BUCKETS];
+static size_t g_epoch_seen_n;
+static int g_epoch_seen_lost; /* one could not be stored: no read can be judged */
+
+static struct epoch_seen *epoch_seen_find(uint32_t b, efs_ino_t ino)
+{
+    struct epoch_seen *e = g_epoch_seen[b];
+    while (e && e->ino != ino)
+        e = e->next;
+    return e;
+}
+
+static void epoch_seen_raise(efs_ino_t ino, uint64_t epoch)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    if (!e && (e = malloc(sizeof(*e))) != NULL) {
+        *e = (struct epoch_seen){g_epoch_seen[b], ino, 0};
+        g_epoch_seen[b] = e;
+        __atomic_add_fetch(&g_epoch_seen_n, 1, __ATOMIC_RELAXED);
+    }
+    if (!e)
+        __atomic_store_n(&g_epoch_seen_lost, 1, __ATOMIC_RELEASE);
+    else if (epoch > e->epoch)
+        e->epoch = epoch;
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+}
+
+int efs_client_epoch_seen(efs_ino_t ino, uint64_t *epoch)
+{
+    if (__atomic_load_n(&g_epoch_seen_lost, __ATOMIC_ACQUIRE))
+        return EFS_ERR_NOMEM;
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    *epoch = e ? e->epoch : 0;
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    return EFS_OK;
+}
+
+/* K185: keep the table within the row cache, which EFS_CLIENT_META_MB bounds.
+ * An entry goes only when its inode has no row and no open descriptor: no read
+ * can then hold an old size for it. A row that appears later is new, so
+ * adopting it fences every cached mapping, and the pull that follows notes the
+ * epoch again before a read is judged. Called by the staging evictor's thread;
+ * walks the table once it has doubled since the last walk. Lock order: idx_mu
+ * (no row can be added), then a stripe, then the open table's leaf lock.
+ * shortcut: a library client registers no open table, so only the row keeps
+ * its entries. */
+void efs_client_epoch_sweep(void)
+{
+    static size_t again = EPOCH_SWEEP_MIN; /* the evictor thread's alone */
+    if (__atomic_load_n(&g_epoch_seen_n, __ATOMIC_RELAXED) <= again)
+        return;
+    size_t dropped = 0;
+    for (uint32_t lo = 0; lo < EPOCH_BUCKETS; lo += 256) {
+        pthread_mutex_lock(&g_client.idx_mu);
+        for (uint32_t b = lo; b < lo + 256; b++) {
+            pthread_mutex_lock(&g_epoch_mu[b & 63]);
+            for (struct epoch_seen **p = &g_epoch_seen[b]; *p;) {
+                struct epoch_seen *e = *p;
+                struct efs_inode row;
+                if (efs_export_get_inode(&g_client.export, e->ino, &row) == EFS_OK ||
+                    efs_client_stage_is_open(e->ino)) {
+                    p = &e->next;
+                    continue;
+                }
+                *p = e->next;
+                free(e);
+                dropped++;
+                __atomic_sub_fetch(&g_epoch_seen_n, 1, __ATOMIC_RELAXED);
+            }
+            pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+        }
+        pthread_mutex_unlock(&g_client.idx_mu);
+    }
+    size_t kept = __atomic_load_n(&g_epoch_seen_n, __ATOMIC_RELAXED);
+    again = kept > EPOCH_SWEEP_MIN / 2 ? 2 * kept : EPOCH_SWEEP_MIN;
+    if (getenv("EFS_STAGE_DBG"))
+        fprintf(stderr, "epoch-sweep: kept=%zu dropped=%zu next=%zu\n", kept, dropped, again);
+}
+
 void efs_client_epoch_note(efs_ino_t ino, uint64_t epoch)
 {
     uint32_t s = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) & (EPOCH_SLOTS - 1);
@@ -352,6 +443,8 @@ void efs_client_epoch_note(efs_ino_t ino, uint64_t epoch)
     g_epochs[s].ino = ino;
     g_epochs[s].epoch = epoch;
     pthread_mutex_unlock(&g_epoch_mu[s & 63]);
+    if (epoch)
+        epoch_seen_raise(ino, epoch);
 }
 
 uint64_t efs_client_epoch_get(efs_ino_t ino)
@@ -463,7 +556,7 @@ static uint32_t pull_group_end(uint32_t start, uint32_t end)
 static struct { efs_ino_t ino; uint32_t ci; uint64_t us; } map_fresh[MAP_FRESH_SLOTS];
 static pthread_mutex_t map_fresh_mu[MAP_FRESH_STRIPES];
 static pthread_once_t map_fresh_once = PTHREAD_ONCE_INIT;
-static const uint64_t map_fresh_ttl = 200000; /* microseconds */
+static uint64_t map_fresh_ttl = 200000; /* microseconds */
 #define MAP_OPEN_SLOTS 4096u
 static uint64_t map_open_us[MAP_OPEN_SLOTS];
 
@@ -471,6 +564,12 @@ static void map_fresh_init(void)
 {
     for (uint32_t i = 0; i < MAP_FRESH_STRIPES; i++)
         pthread_mutex_init(&map_fresh_mu[i], NULL);
+#if EFS_FAULTS
+    /* K185: a test removes an object under a mapping that is still fresh. */
+    const char *ttl = getenv("EFS_FAULT_MAP_TTL_MS");
+    if (ttl)
+        map_fresh_ttl = strtoull(ttl, NULL, 10) * 1000;
+#endif
 }
 
 /* Microseconds: an open and the pull that follows it usually fall in the
@@ -992,6 +1091,9 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
     pthread_mutex_lock(&g_client.idx_mu);
     struct efs_inode local;
     if (efs_export_get_inode(&g_client.export, rpc->ino, &local) != 0) {
+        /* K185: a read that sees this row's size must not trust an older
+         * mapping: fence first, under the same idx_mu hold. */
+        efs_client_map_opened(rpc->ino);
         (void)efs_export_upsert_inode(&g_client.export, rpc);
         is_new = 1;
     } else if ((rpc->mode & S_IFMT) == S_IFREG) {
@@ -1036,9 +1138,17 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
          * missing until GETATTR/LOOKUP. Merge it here without treating
          * it as a data-layout change. */
         int nlink_changed = rpc->nlink != local.nlink;
-        if (grow || (take_mtime && same) || shrink || nlink_changed) {
+        /* K185: the row keeps the epoch of the size it holds: the reply's
+         * when its size is taken, a newer one when the sizes agree, and
+         * unchanged when unpublished data refused a shrink. */
+        int newer_epoch = same && rpc->content_epoch > local.content_epoch;
+        if (grow || (take_mtime && same) || shrink || nlink_changed || newer_epoch) {
             if (grow || shrink)
                 local.size = rpc->size;
+            if (grow || shrink || newer_epoch) {
+                local.content_epoch = rpc->content_epoch;
+                efs_client_map_opened(rpc->ino); /* before the row shows it */
+            }
             if (take_mtime) {
                 local.mtime = rpc->mtime;
                 local.mtime_nsec = rpc->mtime_nsec;
@@ -1123,7 +1233,15 @@ static void overlay_local_size(struct efs_inode *child, int more)
         /* Pending writes own these data attributes, not an entire inode.
          * Replacing the row also restored stale DAC, name/parent and epoch
          * fields over a successful authority read. */
-        child->size = local.size;
+        /* K188: past the authority's size only this client's own unpublished
+         * bytes count; the cached size may predate another client's truncate. */
+        if (local.size > child->size) {
+            uint64_t end = efs_client_ino_written_end(child->ino, child->size, local.size);
+            if (end > local.size)
+                end = local.size;
+            if (end > child->size)
+                child->size = end;
+        }
         child->mtime = local.mtime;
         child->mtime_nsec = local.mtime_nsec;
     }
@@ -1573,10 +1691,11 @@ static int setattr_rpc_dual_apply(efs_ino_t ino, uint32_t mask, uint32_t mode,
      * size can be stale (0 after a chmod hides the file's data — reads then
      * return empty). Preserve the local data-path size (tracked synchronously
      * by writes) unless this setattr is itself a truncate. */
-    if (!(mask & EFS_SETATTR_SIZE)) {
-        struct efs_inode cur;
-        if (efs_export_get_inode(&g_client.export, ino, &cur) == 0)
-            out.size = cur.size;
+    struct efs_inode cur;
+    int have_cur = efs_export_get_inode(&g_client.export, ino, &cur) == 0;
+    if (!(mask & EFS_SETATTR_SIZE) && have_cur) {
+        out.size = cur.size;
+        out.content_epoch = cur.content_epoch; /* K185: the size's epoch */
     }
     /* Owner reply can lag the data path (mtime still "now" from the
      * write, or a hollow extra-shard row). chmod already applied
@@ -1595,8 +1714,11 @@ static int setattr_rpc_dual_apply(efs_ino_t ino, uint32_t mask, uint32_t mode,
         efs_export_set_mode(&g_client.export, ino, mode);
     if (mask & (EFS_SETATTR_UID | EFS_SETATTR_GID))
         efs_export_set_owner(&g_client.export, ino, uid, gid);
-    if (!(mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID)))
+    if (!(mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID))) {
+        if (!have_cur || out.size != cur.size || out.content_epoch != cur.content_epoch)
+            efs_client_map_opened(ino); /* K185 */
         efs_export_upsert_inode(&g_client.export, &out);
+    }
     if (mask & EFS_SETATTR_MTIME) {
         efs_export_set_mtime_ns(&g_client.export, ino, mtime, mtime_nsec);
         efs_client_mtime_pin(ino);
@@ -1739,6 +1861,7 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         old_nci = cs ? (uint32_t)((old_size + cs - 1) / cs) : 0;
         efs_export_drop_chunks_from(&g_client.export, ino, drop);
     }
+    efs_client_map_opened(ino); /* K185: chunks below the cut may predate a peer's rewrite */
     efs_export_upsert_inode(&g_client.export, &out);
     efs_client_stage_touch(ino);
     pthread_mutex_unlock(&g_client.idx_mu);
@@ -1846,10 +1969,12 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
     if (efs_export_rename_at(&g_client.export, old_parent, old_name,
                              new_parent, new_name) != EFS_OK &&
         efs_export_rename(&g_client.export, ino, new_parent, new_name) != EFS_OK &&
-        out.mode != 0)
+        out.mode != 0) {
         /* mode 0 is a committed rename whose inode was unlinked before
          * the reply (zero stat). Do not plant that over a real row. */
+        efs_client_map_opened(out.ino); /* K185 */
         efs_export_upsert_inode(&g_client.export, &out);
+    }
     if (efs_mode_is_dir(out.mode) &&
         (old_parent != new_parent || strcmp(old_name, new_name) != 0))
         efs_export_forget_name(&g_client.export, old_parent, old_name, ino);
@@ -2009,8 +2134,10 @@ int efs_client_link(efs_ino_t src_ino, efs_ino_t new_parent, const char *new_nam
      * pack fields, chunk mappings) which the server may not have yet (batched
      * flush). Upserting the returned inode would wipe that fresher local state.
      * Fall back to upsert only if the local table lacks the inode. */
-    if (efs_export_link(&g_client.export, src_ino, new_parent, new_name) != EFS_OK)
+    if (efs_export_link(&g_client.export, src_ino, new_parent, new_name) != EFS_OK) {
+        efs_client_map_opened(out.ino); /* K185 */
         efs_export_upsert_inode(&g_client.export, &out);
+    }
     efs_client_stage_touch(src_ino);
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dirs2(src_ino, new_parent);
