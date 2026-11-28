@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `78e027e9e99da5a99ca0852c394e4703b5738827`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 27,138 nodes, 110,676 directed typed edges, 1019 communities.
+Source base: `cf67094bfe966ee3bea975ddaf9eaa5140e78c52`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 27,146 nodes, 110,702 directed typed edges, 954 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,23 +20,23 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 35856
+- `calls`: 35857
 - `case_of`: 124
-- `contains`: 38098
+- `contains`: 38104
 - `contract`: 50
 - `defines`: 2297
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 13325
-- `imports_from`: 1945
+- `imports`: 13341
+- `imports_from`: 1947
 - `indirect_call`: 1357
 - `inherits`: 35
 - `invokes`: 1
 - `mentions_symbol`: 6754
 - `method`: 1724
-- `rationale_for`: 2483
+- `rationale_for`: 2484
 - `references`: 2479
 - `references_path`: 1749
 - `regression_for`: 8
@@ -46,7 +46,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Extraction warnings
 
 - warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 391, 923 symbol(s) extracted)
-- warning: 100 code file(s) yielded no symbols (0.31 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+95 more)
+- warning: 101 code file(s) yielded no symbols (0.31 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+96 more)
 
 ## Limits
 
