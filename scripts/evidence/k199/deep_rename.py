@@ -12,7 +12,7 @@ and cannot apply. They are started a second time to show that the halt returns.
 With --recover-with TREE (a tree whose server applies what stalled this one), the members are started again under
 TREE's server and the call that never returned must have been applied: the entry is there, a mkdir at the root
 succeeds and the replicas are identical. K199_RESTART=1 does the same restart with this tree after a call that
-succeeded.
+succeeded. K199_HALT_FIRST=TREE2 first starts the members under TREE2's server, which has to halt on the entry.
 
 With --expiry-create, the cluster expiry policy is switched on and the first directory of the chain gets a folder
 policy; the call under test is then mknod of a file in the deepest directory (an expiry birth reads all DEPTH
@@ -156,6 +156,16 @@ def replayed(cl, tree, made, tag):
         cl.mounts.remove(mount)
     for i in (1, 2, 3):
         cl.c.stop(i)
+    if os.environ.get('K199_HALT_FIRST'):  # a tree that halts on the entry runs over the stores before TREE does
+        k.EFSD = Path(os.environ['K199_HALT_FIRST']).resolve() / 'tests/faults/efsd'
+        for i in (1, 2, 3):
+            cl.c.restart(i)
+        wait(cl.c, 'every member halted', lambda: cl.count(' INCOMPATIBLE entry ') >= 3)
+        for i in (1, 2, 3):
+            line = [x for x in cl.c.log(i).splitlines() if ' INCOMPATIBLE entry ' in x][-1]
+            print(f'{tag}: halting build, member {i}: {line[line.index("raft-host:"):]}', flush=True)
+            cl.c.stop(i)
+    halts = cl.count(' INCOMPATIBLE entry ')
     k.EFSD = Path(tree).resolve() / 'tests/faults/efsd'
     for i in (1, 2, 3):
         cl.c.restart(i)
@@ -167,7 +177,7 @@ def replayed(cl, tree, made, tag):
     cl.mounts.remove(view)
     k.assert_replicas_identical(cl.c)
     print(f'{tag}: restart with {tree}: the entry is there, mkdir at the root succeeds, replicas identical, '
-          f'{cl.count(" INCOMPATIBLE entry ")} halt lines', flush=True)
+          f'{cl.count(" INCOMPATIBLE entry ") - halts} halt lines from it', flush=True)
 
 
 def main():
