@@ -1,6 +1,6 @@
 # K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built; section 18 is devel merged into that branch; section 19 is the review of that head; section 20 is commit 3 as built; section 21 is devel `b3efcf2b8` merged into it.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built; section 18 is devel merged into that branch; section 19 is the review of that head; section 20 is commit 3 as built; section 21 is devel `b3efcf2b8` merged into it; section 22 is the runs after the COMMIT wait was changed back.
 
 ## Verdict
 
@@ -10,7 +10,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only; the user ruled "wait on progress", D64, Nov 27): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
 - **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id; [K196](../k/K196.md), blocking, owned by another session).
-- **Change 1, commit 3, with devel `b3efcf2b8` merged (section 21): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
+- **Change 1, commit 3, with devel `b3efcf2b8` merged and the COMMIT wait as on devel (sections 20 to 22): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -1411,11 +1411,11 @@ Section 12's signature (`stage=append-lock` after 30,000 ms: other flushes waiti
 
 ### The COMMIT wait
 
-**The proof starts when every COMMIT has ended, or at the reserve before the end, as on devel** (coordinator's ruling, Nov 28). A COMMIT that is only slow gets no degraded mark.
+**The proof starts when every COMMIT has ended, or at the reserve before the end, as on devel** (coordinator's ruling and the second static review, Nov 28). Marks are written when devel writes them: a COMMIT that answers before the reserve (about 55 s under the 60 s of a plain `fsync`) gets none.
 
 The group wait (`commit_group_wait`) ends when all COMMITs ended, or at the reserve before the end (a quarter of the time left, at most 5 s; an enclosing scope's earlier end counts). It does not end for lack of progress, inside a wait scope neither. An answered COMMIT is still reported as progress to an operation around it. `stripe_prove` then joins every COMMIT thread before its second pass, so before the call returns.
 
-So a fragment takes its mark when its own COMMIT has ended without an OK, **or** when that COMMIT still runs at the reserve. The second is needed: two durable fragments must take their mark while the call has time, or a member that never answers turns `fsync` into `EIO` (`test_data_commit.c` `slow-proof`, unchanged from devel). The ruling's words were "only after that member's COMMIT has ended unanswered"; the mark at the reserve is kept beside it.
+So a fragment takes its mark when its own COMMIT has ended without an OK, **or** when that COMMIT still runs at the reserve. The second is needed: with one of three members frozen, two durable fragments must take their mark while the call has time, or `fsync` fails where it succeeds on devel (`test_data_commit.c` `slow-proof`, unchanged). A first ruling, to mark only after the member's COMMIT had ended unanswered, was withdrawn for that reason: over RDMA, or with a member that answers the probe while its COMMIT hangs, the COMMIT runs to the call's own deadline.
 
 **Withdrawn:** `a21a8ca3f` also ended the wait B after the last answered COMMIT, and the first pass then marked every open fragment. A healthy member answering between B (30 s) and the reserve (about 55 s under the 60 s of a plain `fsync`) was marked although `fsync` waited for its answer all the same.
 
@@ -1423,7 +1423,7 @@ So a fragment takes its mark when its own COMMIT has ended without an OK, **or**
 
 **What ends the join** (by reading; no mount with a silent member ran): the COMMIT's job deadline, which is 60 s from the start of the proof, or the calling thread's deadline if that is earlier. `fsync(2)` and `fdatasync(2)` carry no thread deadline at this call (`efs_append_flush_report` restores the previous one before it), so 60 s. A `write()` on an `O_SYNC` or `O_DSYNC` file proves under the write's own deadline, 30 s from its entry until commit 5. A sweep of a full stripe table runs under the deadline of the PUT thread that found it full, if it has one. A COMMIT ends before that deadline only if its connection does. Over TCP the member verdict (K106) cuts the connections of a member that does not answer the probe, after about 6 s, and the second attempt gets none; a member that answers the probe while its COMMIT is stuck is waited for to the deadline. Over RDMA this waiter runs no verdict, and an attempt's receive ends at the deadline or the connection's 30 s, with at most two attempts.
 
-Tests: `test_k171_commit_wait.py` (stepped clock: silence past B, with and without an enclosing scope, ends nothing before the reserve; then `test_data_commit.c`'s `EFS_K171_SLOW_MEMBER` case with a 50 ms B: a third COMMIT answering after B is not marked, one that ends unanswered is marked then, one running at the reserve is marked there). Against `data_commit.c` of `7e86df96b` both parts fail: the stepped case ends early, and the slow member is marked (`DDK`, then the assertion that no mark was written).
+Tests: `test_k171_commit_wait.py` (stepped clock: silence past B, with and without an enclosing scope, ends nothing before the reserve; under a 60 s end a third COMMIT answering at 40 s is waited for, and one that never answers leaves the wait at 55 s; then `test_data_commit.c`'s `EFS_K171_SLOW_MEMBER` case with a 50 ms B: a third COMMIT answering after B is not marked, one that ends unanswered is marked then, one running at the reserve is marked there). Against `data_commit.c` of `7e86df96b` both parts fail: the stepped case ends early, and the slow member is marked (`DDK`, then the assertion that no mark was written).
 
 ### The append identity
 
@@ -1784,6 +1784,13 @@ By reading; no code for any of it. Items marked review come from the one static 
 
   The 60 s job deadline of `stripe_prove` and its join before the second pass follow the same rule; the group wait then needs an end of its own for a COMMIT that never ends, and it must end that COMMIT (cut its connection) before it marks, or it marks a running one again. To check there: over RDMA the COMMIT waiter runs no verdict (by reading), so rule 3 needs another source of "down".
 - **To commit 4, ruled Nov 28:** (a) a sent identity that can no longer end in time holds the mount's identity window for at most the write's 30 s, one 1 s holder query on the foreign-hold path and the abandon's 10 s (about 41 s, by reading): with K191 above; (b) the older wall-clock sleeps of `inode_rpc.c` move to the monotonic clock.
+- **From the second static review of the delta since `0c442e115` and of the devel merge** (Nov 28; verdict merge with fixes, the only fix required before landing being the COMMIT wait above; it reports no slot leak, no unidentified send, no lock-order problem, and the merge right):
+  - the arrival order's turn is used up when the head leaves the sleep, not when it takes an identity: the head then blocks retaking the stripe, in `append_publication_wait` or in `stage_enter` while later sleepers lie beside a free identity; a failed take gives back the file's FIFO publication slot, so a slept appender queues at the back again; new arrivals take ahead of sleepers. Its reading is that this is the head-of-line wait behind the slow runs (not measured). Use the turn only on a successful take, or let the next sleeper look once the head has left the list;
+  - `test_k171_append_identity.py` proves an absence with `usleep(50000)` (`parked_head`), paces with `usleep(10000)` against a real 1 s (`wake_soon`), polls every 1 ms and uses real-clock deadlines: use hold points or the stepped clock;
+  - `opid_room_locked` copies the two conditions of `opid_take_locked`: one shared predicate;
+  - `ledger_remove` refusing in a product build leaves a ticket that was never sent `putting` for ever (only under a corrupt ledger);
+  - `efs_client_append_begin` has no caller: remove it;
+  - at the deadline `write()` returns `EAGAIN` with no byte consumed on this path, as on devel: with the errno mapping below.
 - **The slow runs under the arrival order** (owed, ruled Nov 28): why runs in the slower mode have about twice as many calls over 2 s with the order ([above](#the-arrival-order-measurement)). First guess to test: a head that left the sleep and then waits for something else. **Can it give its place back while it waits for a stage or stripe?** By reading: its place in the list it has already given back, because it unlinks when it leaves the sleep and keeps only its order number. What it keeps is the change it left on: one sleeper leaves per change, so until it takes, gives up, or another identity ends, no other sleeper leaves although an identity is free, and it takes the identity only after the stripe, the publication wait, the writers wait and the stage. Giving that back needs no new mechanism: `efs_client_opid_notify()` when it is about to block lets the next sleeper look, and the first one sleeps first again if it loses. Not built, not measured; not shown to be the cause.
 - **Errno mapping** (K170 session's run): one `write()` returned `EIO` instead of `EAGAIN` when the deadline cut write admission's own report, with nothing written (`efs_fuse/write.c:164`).
 - **The identity sleep** has no progress watch, and without a thread deadline it is one second over all rounds: once the 30 s goes, an append on a full window would end `EAGAIN` after one second. Give it the wait's own end.
@@ -1829,7 +1836,7 @@ Two items are designed or noted but in no commit's row: the base-chunk fetch ("t
 | `get_integrity`, `host_view_spin`, `stage_evict_lru`; `k106_halt_fsync_live`; `k120_flock_resend` `parked`, `granted`, `leader` | PASS |
 | U1 plain, `--zero`, `--restart`, client built with `-DEFS_FAULTS=1` | PASS: 7, 6, 10 s |
 
-U1 waits for a fault hook, so a client without it ends `event deadline expired`. The first run used the production build and failed 3 of 3 for that reason, as production builds of `48750c78a`, `6edb2848d` and devel `f4b28bb59` did. The passing three used a second tree of the same commit built `EXTRA_DEFS=-DEFS_FAULTS=1` (`efs-fuse` `2c14f008`, `efs-mgmt` `caddde48`, `tests/faults/efsd` `4eebca5d`). `head_linux.sh` now rebuilds the tree that way before U1; that step was checked once on this tree (`make -B`, then U1 plain PASS).
+U1 waits for a fault hook, so a client without it ends `event deadline expired`. The first run used the production build and failed 3 of 3 for that reason, as production builds of `48750c78a`, `6edb2848d` and devel `f4b28bb59` did. The passing three used a second tree of the same commit built `EXTRA_DEFS=-DEFS_FAULTS=1` (`efs-fuse` `2c14f008`, `efs-mgmt` `caddde48`, `tests/faults/efsd` `4eebca5d`). `head_linux.sh` now rebuilds the tree that way before U1; that step was checked once on this tree (`make -B`, then U1 plain PASS) and ran whole in [section 22](#22-the-commit-wait-changed-back-the-runs-nov-28).
 
 NOTRUN: `make test-all` (the gate), gcc 11, across hosts, RDMA, and the one-mount stress series on this head.
 
@@ -1843,3 +1850,32 @@ bash scripts/evidence/k171/head_linux.sh <tree> <commit> unit
 bash scripts/evidence/k171/head_linux.sh <tree> <commit> mounted
 ```
 
+## 22. The COMMIT wait changed back: the runs (Nov 28)
+
+**Verdict: PASS on `xorinox`** for the steps below; the change is in [section 20](#the-commit-wait). Rocky 10, gcc 14.3, 16 cores; `git archive c276403cc` (product source of `480f7ce08`) in a fresh tree; `EFS_GIT_ID=c276403cc`; loopback TCP, buffered; each step under 300 s. SHA-256 prefixes: `efs-fuse` `d5782e8a`, `efs-mgmt` `601bb9fe`, `efsd` `b9eea4ca`, `tests/faults/efsd` `2f77ba66`; for U1, built `-DEFS_FAULTS=1`: `aad94af6`, `712ef476`, `tests/faults/efsd` `f28c3143`. 5 build warnings, as before.
+
+| Part | Result |
+|---|---|
+| `head_linux.sh` `unit` | `core` 15 of 15, `tree` 181 of 181, `rows` 36 of 36 (K170 mutants 37 killed, held-unit 24), `k153` 14 killed and the survivor expected on x86, `progress_mutants.py` 136 of 136, `pool_mutants.py` 208 of 208, `append_linux.sh` 23 of 23, sanitizer entries TSan 29 of 29 and ASan/UBSan 31 of 31, identity loops 400, 80 and 80 runs without a failure |
+| `head_linux.sh` `mounted` | every step PASS: the six `O_APPEND` tests, `k188_flush_after_truncate`, `k188_held_append` twice, `k192_mknod_burst`, `k171_close_slow_put`, `k33` twice, `b_geometry` three times, U1 three times, and now `k35_fsync_degraded` (153 s; member down, degraded marks, `EIO` without proof, death during `COMMIT`) and `k110_barrier_history` (6.6 s inside the test, 10 s for the wrapped step) |
+| `test_k171_commit_wait.py` as of `b30241bbc` (adds the two plain-`fsync` cases) | PASS, 1.9 s alone; 16 at a time 200 plain, 80 TSan and 80 ASan/UBSan runs without a failure; sanitizer entries `k171_commit_wait`, `data_commit`, `k171_progress` 3 of 3 under TSan and under ASan/UBSan; `pool_mutants.py commit:` 9 of 9 killed |
+| control: `data_commit.c` of `7e86df96b` | **fails, as it must:** the stepped part ends before the reserve (`stays`), and the slow-member part marks the slow member (`!marks`) |
+| `tests/test_data_commit`, `tests/test_data_commit_index` | PASS |
+| a member halted during `COMMIT`, production binaries rebuilt in the same tree (`b107be2c`, `d61ea7c6`, `f6b16d9e`, `0400b0cc`): `test_k106_halt_fsync_live.py`; `K106_EXPECT_VERDICTS=2 test_k106_inflight_live.py commit` | PASS: 3,548 operations without an error, longest `fsync` 6.2 s; the held `COMMIT` served after 6.2 s |
+
+NOTRUN: the gate, gcc 11, across hosts, RDMA, the other tests of section 21's table (`get_integrity`, `host_view_spin`, `stage_evict_lru`, `k120_flock_resend`: they passed on the merged head and were not rerun), a mount with a member whose `COMMIT` answers between 30 s and the reserve or stays unanswered to it (over TCP the member verdict cuts a halted one at about 6 s), and the one-mount stress.
+
+```bash
+# xorinox, fresh tree ~/efs-k171/<tree> from `git archive <commit>`; in screen
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> unit
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> mounted
+python3 tests/test_k171_commit_wait.py
+git show 7e86df96b:src/client/data_commit.c > /tmp/commit-old.c   # control, on a host with the repository
+EFS_COMMIT_WAIT_SOURCE=<that file> python3 tests/test_k171_commit_wait.py
+EFS_SAN_ONLY="k171_commit_wait data_commit k171_progress" EFS_SAN_LOGDIR=<dir> bash tests/sanitizer_check.sh tsan   # then asan
+python3 scripts/evidence/k171/pool_mutants.py commit:
+```
+
+The loops are `head_linux.sh`'s identity loop with this test's name and `slow member` as the pass line. The control's slow-member part alone: build `test_data_commit.c` with its include pointed at the old file and `-DEFS_WAIT_B_MS=50u -DEFS_K171_SLOW_MEMBER`, linked with `progress.c`.
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/mark/` (`SHA256SUMS`, itself `fc064697d4db7e55a2d1728b9b3ea7a1f3d62c5a5eda83075d8314d13691d2a3`; `PRUNED.txt`).
