@@ -27,6 +27,7 @@ decision.
 usage: test_k189_name_matrix.py SHAPE... [--part I/N] [--first CALL] [--second CALL] [--families-ab]
        test_k189_name_matrix.py --load ROUNDS SHAPE:FIRST:SECOND...      (no holds; both calls start together, or,
            with K189M_JITTER=N, each after 0 to N-1 lookups of an absent name; K189M_LOAD_S caps each pair)
+`make test-long` runs `root nested --families-ab` (36 cells); the rest of the matrix and the loads run by hand.
 Needs tests/faults/efsd and efs-fuse. Exit 0: every cell passes except the known open ones (known_open), which still
 fail; a load exits 0 only with no wrong round at all.
 """
