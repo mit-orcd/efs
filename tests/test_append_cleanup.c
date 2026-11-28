@@ -286,6 +286,31 @@ static void published_range_stays(void)
  efs_kv_mem_free(kv);
 }
 
+/* A tail that cannot be released stays a hole, and with an earlier row open that hole takes no lane row: another
+ * writer's REPORT is not held up by it. */
+static unsigned lane_images;
+static int prepare_count_lanes(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                               const struct efs_meta_append_image *q)
+{
+ lane_images+=q->klen>2&&q->key[2]==EFS_KV_KIND_LANE;
+ return prepare(ctx,t,p,q);
+}
+static void published_tail_hole_takes_no_lane(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0),b=identity(42,2,0);
+ assert(grant(kv,ino,&a)==200 && grant(kv,ino,&b)==208);
+ struct efs_meta_pub p=publication(ino,gen,2,209,30);assert(efs_meta_apply_publish(kv,&p)==EFS_OK);
+ const struct efs_meta_append_ops counting={prepare_count_lanes,decide,resolve};
+ struct efs_txid t=next_tx();
+ assert(efs_meta_abandon_append(kv,ino,8,&b,&t,&counting,kv,&retired)==EFS_OK && retired==1);
+ assert(row_outcome(kv,ino,gen,208)==EFS_META_APPEND_ABORTED_HOLE);
+ state(kv,ino,&open,&size);assert(open==1 && size==200 && watermark_of(kv,ino)==216); /* a is still open below */
+ assert(!lane_images);
+ efs_kv_mem_free(kv);
+}
+
 /* A publication into the range between the plan and its PREPARE aborts the
  * release; the retry sees it and leaves a hole. */
 static struct efs_meta_pub race_pub;static int race_armed;
@@ -828,6 +853,7 @@ int main(void)
  fenced_rows_highest_first();
  abandon_order();
  published_range_stays();
+ published_tail_hole_takes_no_lane();
  publish_races_release();
  staged_publication_keeps_range();
  release_applied_twice();

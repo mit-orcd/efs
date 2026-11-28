@@ -21335,7 +21335,10 @@ static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     struct efs_txid tx;fill_txid(h,&tx);
     if(n) {
         /* K191: a revoked owner can never publish into its range, so it is released from the top as its session
-         * cleanup would. A live owner may still publish: its range completes as a hole. */
+         * cleanup would. A live owner may still publish: its range completes as a hole. Either way the step now reads
+         * the owner's session on the session's owner group: while that group cannot be reached or answers
+         * NOT_PRIMARY the step returns the error, and while the session is FENCING it returns BUSY. Only the cleanup
+         * waits for this: the application's close() has already returned. */
         uint64_t generation,last,salt=0;struct efs_opid owner;unsigned found=0,wait;
         rc=efs_meta_append_last_open(h->kv,ino,&generation,&last,&owner,&found);
         if(rc==EFS_OK && found) {

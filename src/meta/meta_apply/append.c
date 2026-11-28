@@ -1220,11 +1220,29 @@ int efs_meta_collect_append_completion(struct efs_kv *kv,efs_ino_t ino,uint64_t 
     return meta_append_resolve(kv,ino,off,outcome,emit,ctx);
 }
 
+/* *past: an active lane of this content epoch claims bytes past off. */
+static int lanes_reach_past(struct efs_kv *kv,efs_ino_t ino,const struct efs_meta_row *row,uint64_t off,int *past)
+{
+    *past=0;
+    for(uint32_t i=0;i<EFS_META_LANES && !*past;i++) {
+        uint8_t key[EFS_KV_KEY_MAX],val[LANE_VAL];uint32_t kl=0,vl=sizeof(val);struct lane_rec ln;
+        if(!(row->active_lanes&(1ULL<<i)))continue;
+        int rc=efs_kv_key_lane(efs_kv_lane_shard(ino,(uint8_t)i),ino,row->generation,(uint8_t)i,key,&kl);
+        if(rc==EFS_OK)rc=efs_kv_get(kv,key,kl,val,&vl);
+        if(rc==EFS_ERR_NOT_FOUND)continue;
+        if(rc==EFS_OK)rc=unpack_lane(val,vl,&ln);
+        if(rc!=EFS_OK)return rc;
+        *past=ln.fenced_epoch>=row->content_epoch && ln.max_end>off;
+    }
+    return EFS_OK;
+}
+
 /* K191: take the OPEN reservation at off back: the row goes, the watermark returns to off, the size does not grow.
  * The caller proves that its owner will never publish into the range (it abandoned that identity, or its session
- * is revoked). Here: the row ends at the watermark and nothing is published, or staged in `stored`, past off. Every
- * lane row read is an exact image of the transaction, so a publication before the decision aborts it. *released 0:
- * nothing emitted. */
+ * is revoked). Here: the row ends at the watermark and nothing is published, or staged in `stored`, past off. The
+ * lanes are looked at in `stored` first, so that a hole takes no lane image of this check; a release reads every
+ * active lane row again as an exact image of the transaction, so a publication before the decision aborts it.
+ * *released 0: nothing emitted. */
 static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
 {
@@ -1244,18 +1262,13 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
     if(rc!=EFS_OK)return rc;
     if(rsv.state!=APPEND_OPEN || rsv.off!=off || !cur.nopen || rsv.len>UINT64_MAX-off ||
        off+rsv.len!=cur.watermark || row.base_size>off)return EFS_OK;
-    for(uint32_t i=0;i<EFS_META_LANES;i++) {
-        uint8_t key[EFS_KV_KEY_MAX],val[LANE_VAL];uint32_t kl=0,vl=sizeof(val);struct lane_rec ln;
-        if(!(row.active_lanes&(1ULL<<i)))continue;
-        rc=efs_kv_key_lane(efs_kv_lane_shard(ino,(uint8_t)i),ino,row.generation,(uint8_t)i,key,&kl);
-        if(rc==EFS_OK)rc=efs_kv_get(kv,key,kl,val,&vl);
-        if(rc==EFS_ERR_NOT_FOUND)continue;
-        if(rc==EFS_OK)rc=unpack_lane(val,vl,&ln);
-        if(rc!=EFS_OK)return rc;
-        if(ln.fenced_epoch>=row.content_epoch && ln.max_end>off)return EFS_OK;
-    }
+    int past=0;
+    rc=lanes_reach_past(stored,ino,&row,off,&past);
+    if(rc!=EFS_OK || past)return rc;
     rc=efs_meta_pub_staged_past(stored,ino,row.generation,off);
     if(rc!=EFS_OK)return rc==EFS_ERR_BUSY?EFS_OK:rc;
+    rc=lanes_reach_past(kv,ino,&row,off,&past); /* the images of the release */
+    if(rc!=EFS_OK || past)return rc;
     cur.nopen--;cur.watermark=off;
     /* The last OPEN row: every lower row is DONE, so the frontier has reached it. */
     if(!cur.nopen && cur.frontier!=off)return EFS_ERR_PROTO;

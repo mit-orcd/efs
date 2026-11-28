@@ -1211,7 +1211,10 @@ static int abandon_inner(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
             else if(memcmp(value+16,q->id.client_uuid,16) ||
                     efs_load_be32(value+32)!=q->id.session_epoch ||
                     ((uint64_t)efs_load_be32(value+36)<<32|efs_load_be32(value+40))!=q->id.seq)
-                ; /* a later reservation holds this offset: not this identity's to touch */
+                /* A later reservation holds this offset (this identity's range was released and granted again), so
+                 * the row is not this identity's to touch: the abandon answers OK and its receipt goes STALE. Without
+                 * releases such a row could not exist and was answered EFS_ERR_PROTO. */
+                ;
             else if(!value[44]) {
                 int released=0;
                 rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
