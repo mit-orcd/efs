@@ -121,7 +121,7 @@ def parse(text,stderr=''):
             check(event['index'] not in parts,'duplicate dentry component');parts[event['index']]=event['name']
     for event in events:
         if event['kind']=='FILE' and event['op']=='OPEN':
-            key=(event['anchor'],event['tid'],event['timestamp']);opened.add(key);parts=components.get(key,{})
+            key=(event['anchor'],event['tid'],event['timestamp']);check(key not in opened,'duplicate open traversal identity');opened.add(key);parts=components.get(key,{})
             depth=event['walk_depth'];check(set(parts)==set(range(depth)),'missing dentry component')
             event['fs_path']='/'+'/'.join(parts[i] for i in reversed(range(depth))) if event['walk_stable']==1 else '-'
     check(set(components)<=opened,'orphan dentry traversal')

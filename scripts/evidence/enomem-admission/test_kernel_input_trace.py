@@ -111,6 +111,16 @@ class KernelTraceTests(unittest.TestCase):
   self.assertEqual(row['trusted_runtime'][0]['category'],'kernel-process-handle');self.assertFalse(row['unresolved'])
   opened['op']='MMAP'
   with self.assertRaises(Refused):assess(events+[opened],bindings,{},100,[])
+ def test_component_records_refuse_loss_truncation_and_orphans(self):
+  base=self.sample();old=next(line for line in base.splitlines() if '\tFILE\t' in line)
+  opened='EVENT\t99\t100\t11\tFILE\t1\t1\tOPEN\t253\t3\t42\t7\t100\t123\t1\t253\t3\t8\t1\t128\t74\t1048576\t1\t1'
+  part='EVENT\t99\t100\t11\tDENTRY\t1\t1\t0\t3\tnew'
+  raw=base.replace(old,part+'\n'+opened).replace('@events: 3','@events: 4')
+  rows=parse(raw);self.assertEqual(next(r['fs_path'] for r in rows if r.get('op')=='OPEN'),'/new')
+  for bad in (raw.replace(part+'\n','').replace('@events: 4','@events: 3'),raw.replace('\t3\tnew','\t128\tnew'),raw.replace(opened+'\n','').replace('@events: 4','@events: 3')):
+   with self.assertRaises(Refused):parse(bad)
+  exhausted=raw.replace('\t1048576\t1\t1','\t1048576\t0\t1')
+  self.assertEqual(next(r['fs_path'] for r in parse(exhausted) if r.get('op')=='OPEN'),'-')
  def test_program_nonce_injection_refused(self):
   with self.assertRaises(Refused):program('bad')
   text=program('a'*32);self.assertIn('security_file_permission',text);self.assertIn('efs-qual-parent-'+('a'*32)+'.service',text)
