@@ -127,6 +127,9 @@ def main(argv):
     self_test()
     for path in map(Path, argv):
         events = run(path, 120)[1]
+        if len(events) < 2:  # no interval between events, so no windows or control to compare
+            print(f'\n## {path.parent.name}: {len(events)} server events; nothing to split')
+            continue
         gap = st.median(b[0] - a[0] for a, b in zip(events, events[1:]))
         never = sorted({int(r[5:]) for r in json.loads((path / 'plateau.json').read_text())['processes'].values()
                         if r.startswith('node-')} - {v for _, _, v in events if v <= 5})
