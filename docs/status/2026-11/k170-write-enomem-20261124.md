@@ -2,7 +2,8 @@
 
 State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` runs itself still fails at once, with `ENOMEM`** (unit probe) or `EIO` (from reading); see
 [State on devel](#state-on-devel-0fc2c0748-2026-11-27). K171 as of `176d6b2c7` does not change this:
-[K171 and the open paths](#k171-and-the-open-paths-2026-11-27).
+[K171 and the open paths](#k171-and-the-open-paths-2026-11-27). A fix is on a branch, not merged:
+[Fix for the open paths](#fix-for-the-open-paths-2026-11-27).
 
 ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
 advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
@@ -599,7 +600,8 @@ so they show nothing about its behaviour. Behaviour without the fix is shown by 
 [Replay delta](#replay-delta-on-ced200c52-2026-11-26).
 
 **Open path.** The open paths rest on a unit probe with storage and publishing stubbed, built on the Mac only; two of the four rows
-below are read from the code, not run. `python3 scripts/evidence/k170/open_flush_probe.py` exits 1 (also under Python 3.9.6):
+below are read from the code, not run. At `a19c30281`, `python3 scripts/evidence/k170/open_flush_probe.py` exits 1 (also under Python 3.9.6;
+the probe became `tests/test_k170_open_flush.py`, [fix](#fix-for-the-open-paths-2026-11-27)):
 
     held=2528 unit_flush: write #8 returns -12; append burst flush: rc=-2, write() returns -12 (ENOMEM=-12)
 
@@ -634,7 +636,7 @@ FUSE workers, so the release is not a fair test in that shape
 gave `EAGAIN` and no `EIO`. The 16-writer release and deadline cases pass (`7aed3306`; `O_APPEND`
 on `65615f71e`). The 32-writer form is NOTRUN on current source, and no test shows it failing today.
 
-**Fix size (not done).** One wait-and-retry within the write's deadline around the flush, for `fuse_unit_begin` and the append
+**Fix size (done on a branch since: [Fix for the open paths](#fix-for-the-open-paths-2026-11-27)).** One wait-and-retry within the write's deadline around the flush, for `fuse_unit_begin` and the append
 callers (the sync write shares `fsync`'s flush), with this probe turned into a test: one session. The care point: the writer holds its
 admission reservation while it would wait, and close and `fsync` share the same flush. K171 adds wait scopes around these entries,
 but as of `176d6b2c7` no caller here waits on a refused copy ([below](#k171-and-the-open-paths-2026-11-27)).
@@ -659,13 +661,13 @@ places), and none of the four callers gained a branch for it.
 | `O_APPEND` that finds pending units at reservation | the path is not in this source (it predates `d12219d21`) | still `EIO` | reading; the probe cannot tell, it does not run this path |
 | `O_SYNC` / `O_DSYNC` | still `EIO` | still `EIO` | reading; the probe cannot tell, it does not run this path |
 
-**Probe.** `scripts/evidence/k170/open_flush_probe.py` now compiles in the real `progress.c` where the tree has it, reads the real
+**Probe.** `scripts/evidence/k170/open_flush_probe.py` (at `a19c30281`) compiles in the real `progress.c` where the tree has it, reads the real
 monotonic clock (the former constant would have put K171's scope end in the past) and exits 2 when it has not ended after 20 s
 (checked with a copy whose dirty copy sleeps: exit 2). On both commits and on this branch's devel source it printed the line above
 and exited 1 at once, with the scope's end 30 s away. From this branch's root, then remove the temporary directories:
 
 ```bash
-for c in c7241ac62 176d6b2c7; do d=$(mktemp -d); git archive $c src include tests | tar -x -C "$d"; mkdir -p "$d/scripts/evidence/k170"; cp scripts/evidence/k170/open_flush_probe.py "$d/scripts/evidence/k170/"; python3 "$d/scripts/evidence/k170/open_flush_probe.py"; echo "$c exit $?"; done
+for c in c7241ac62 176d6b2c7; do d=$(mktemp -d); git archive $c src include tests | tar -x -C "$d"; mkdir -p "$d/scripts/evidence/k170"; git show a19c30281:scripts/evidence/k170/open_flush_probe.py > "$d/scripts/evidence/k170/open_flush_probe.py"; python3 "$d/scripts/evidence/k170/open_flush_probe.py"; echo "$c exit $?"; done
 ```
 
 **Limits.** Storage and publishing are stubs: writeback sync, the append lock, put windows, PUT, REPORT, the dirty set and the dirty
@@ -675,6 +677,63 @@ By reading on both commits: `dcache_steal_dirty_budgeted` still allocates the co
 allocator's status; `dcache_steal_dirty`, `dcache_flush_ino_pass`, `flush_pipe_drain` and `efs_dcache_flush_ino` pass that status up
 with no retry or wait for room (the drain first finishes the copies already taken). For `O_SYNC`, `efs_file_sync_error` answers `EIO` for a recorded writeback error or a stalled inode and otherwise
 passes `NOMEM` on, which `efs_fuse_fsync_ino` makes `EIO`.
+
+## Fix for the open paths (2026-11-27)
+
+Verdict: **PASS at unit level on the Mac; Linux and mounted runs NOTRUN.** Item: [K170](../k/K170.md). Branch
+`claude/k170-flush-wait`, cut from K171's `66a9d3721`; not merged.
+
+**Change.** The four `write()` paths call `efs_append_flush_report_write` (`src/client/efs_fuse/append.c`). It opens the pressure
+allocation scope, so a refused buffer is a budget cut and a real allocation failure stays `ENOMEM`. On a cut it registers the
+buffer-pressure waiter of write admission, runs the flush and REPORT again with the waiter armed, and then sleeps until room or
+progress, with no append stripe held and no drain copy of its own. It states a request no budget can hold
+(`efs_buf_pressure_need(UINT64_MAX, 0)`), so it is never the queue head and blocks no reservation, and a release wakes it only
+when a drain copy fits; progress events still wake it, as they wake admission. Without that call every free by any thread re-ran
+the flush: 1237 passes in 200 ms in the test's `noise` mode. The wait ends at the write's deadline at the latest (K171's scope; no new constant, sleep or bound).
+One line per write that waited: `write-room-wait`.
+
+| `write()` while no drain copy fits | During the wait the writer holds | At the deadline | Why that errno |
+| --- | --- | --- | --- |
+| Unit past 64 chunks | its admission and REPORT reservations | `EAGAIN` | nothing of this write accepted; admission gives the same answer for the same cause |
+| `O_APPEND` periodic publication | those, the prepared stage; the file's burst stays "publishing", so other appenders poll | `EAGAIN` | nothing accepted, nothing reserved |
+| `O_APPEND` finding pending units at reservation | those, the stage, one append identity slot | `EAGAIN` (`EIO` if an earlier attempt had already sent a reserve) | nothing accepted, nothing reserved |
+| `O_SYNC` / `O_DSYNC` | no reservation (released before the sync) | `EIO` | the bytes are accepted but not durable; a retry of an append would add them twice |
+
+`EAGAIN` on a blocking descriptor is not a POSIX answer; it is what this client's write admission already returns when its 30 s end.
+A write whose first flush ends in a deadline `EBUSY` without ever being refused room is unchanged (`EBUSY`); one that has waited
+answers `EAGAIN`. Before the deadline none of these paths returns for lack of cache room. `fsync`, close, `fallocate` and `utimens` use the same flush
+without the wait and still fail at once.
+
+**Two writers.** A drain copy cannot spend a writer's reservation, so two waiting writers can together be the reason neither gets one.
+Neither depends on the other to end: each wait ends at its own deadline and the write releases its reservation. Test `two`: both end by
+the 300 ms deadline, no reservation left. Test `two_release`: the 300 ms writer gets `EAGAIN`, its release admits the other.
+
+**Test.** `python3 tests/test_k170_open_flush.py` (unit level: real pool, progress waits, unit table, flush functions and FUSE callers;
+storage, REPORT and append RPCs stubbed). For each of the four paths (and `O_DSYNC`): a copy that comes back admits the write; none by
+the deadline gives the errno above after two passes; a real allocation failure does not wait. Also a session fence (`EIO`), `fsync`
+unchanged, memory freed by other threads that fits no copy (`noise`: at most 3 passes), a copy refused twice with room and nobody
+freeing (`transient`: one retry), a deadline that passes inside a pass after a wait (`late`: `EAGAIN`), and the two-writer cases.
+
+**Run (Mac).** Tested source: `a5d922c2b`. macOS 27.2.1 arm64, Apple clang 21.0.0, Python 3.15.2; the test compiles its binary from that
+source. No cluster, no mount, no fault build. All commands from the tree root.
+
+| Command | Result |
+| --- | --- |
+| `python3 tests/test_k170_open_flush.py` | 22 of 22 modes pass; 6 further runs pass |
+| the same with `EFS_TEST_SANITIZE=1`, then with `EFS_TEST_TSAN=1` | pass; 0 ThreadSanitizer warnings |
+| `python3 scripts/evidence/k170/open_flush_mutants.py` | 13 mutants, 0 not killed |
+| base control, below | 16 of 22 modes fail, 6 pass (`malloc` of the five paths, `fsync`) |
+| `tests/test_k170*.py`, `test_k171*.py`, `test_*append*.py`, `test_*write*.py`, `test_*pressure*.py` and `test_fallocate_errno`, `test_k122_flush_direct`, `test_k159_lookup_retry`, `test_k167_truncate_estale`, `test_report_resolved_retry`, `test_report_pressure`, `test_stop_dirty_drain`, `test_truncate_admission` | 73 pass; `test_k171_close_slow_put` and `test_k38_shared_chunk_pressure` NOTRUN (they need a Linux build) |
+
+On the base sources every release and deadline case of all four paths fails (`ENOMEM` or `EIO` at once), so the two paths that were only
+read from the code are now shown at unit level:
+
+```bash
+d=$(mktemp -d); PYTHONPATH=tests python3 -c 'import csrc, subprocess, sys; [open(sys.argv[1] + "/" + m + ".c", "w").write("".join(subprocess.check_output(["git", "show", "66a9d3721:" + f], text=True) for f in csrc.MODULES[m][1])) for m in ("efs_fuse", "write")]' "$d" && EFS_FUSE_SOURCE="$d/efs_fuse.c" EFS_WRITE_SOURCE="$d/write.c" python3 tests/test_k170_open_flush.py; echo "exit $?"
+```
+
+**Remaining.** gcc 11 build and the two NOTRUN tests on Linux; one mounted run in which `write-room-wait` lines appear and no `write()`
+ends in `ENOMEM` or `EIO` (a run with no such line proves nothing).
 
 ## Row text proposed (for the coordinator)
 
@@ -690,6 +749,10 @@ does not edit.
   paths read from the code; K171 `176d6b2c7` does not close it."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
+- When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
+  (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Mounted run of the wait in the flush inside `write()`
+  (`tests/test_k170_open_flush.py` passes at unit level; `fsync`, close, `fallocate` and `utimens` still fail at once)"; the probe is
+  removed, kept at `a19c30281`.
 
 ## Not checked
 
