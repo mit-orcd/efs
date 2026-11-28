@@ -184,7 +184,7 @@ void efs_rdcache_trim(void){
  pthread_mutex_unlock(&test_mu);
 }
 void efs_dcache_trim_metadata(void){}
-'''+pipe_struct+pipe_drain+fn('pressure_flush_locked')+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+pipe_struct+pipe_drain+fn('pressure_flush_locked')+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static void prefill(void){
  for(int i=0;i<=NINO;i++)pthread_mutex_init(&stripes[i],NULL);
  for(int i=1;i<=NINO;i++)for(int k=0;k<PIPE;k++){bodies[i][k]=efs_buf_alloc(CH);assert(bodies[i][k]);}

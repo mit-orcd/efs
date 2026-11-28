@@ -59,6 +59,7 @@ static unsigned final_at;
 static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read */
 static int cluster_full,final_full; /* no stripe by the latest answers / by final verdicts */
 static int put_full_cluster(int refused){return final_full||(refused&&cluster_full);}
+static unsigned kept;static void put_full_stored(void){kept++;} /* a chunk was stored */
 static int put_full_slots_final(const efs_node_id_t *n,uint32_t mask){(void)n;assert(mask);return final_at&&calls>=final_at;}
 static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs++;}
 /* B5: a full member's slot moves to the spare (node 4) while one is left. */
@@ -162,6 +163,9 @@ int main(void){
  assert(PUT(&t)==EFS_ERR_FENCED && !calls);admit_rc=0;
  calls=0;terminal=EFS_ERR_QUOTA;deadline=0;
  assert(PUT(&t)==EFS_ERR_QUOTA && calls==1 && !deadline);
+ /* K176: only a stored chunk is told to the verdict */
+ calls=0;terminal=EFS_OK;deadline=report_clock_ms()+100;{unsigned k=kept;assert(PUT(&t)==EFS_OK&&kept==k+1);
+ calls=0;terminal=EFS_ERR_QUOTA;assert(PUT(&t)==EFS_ERR_QUOTA&&kept==k+1);}
  /* B5: one full member is never a degraded acknowledgement. With a spare
   * the object is placed again (new ticket, the refused one released) and
   * stored on three members; without one the write is QUOTA (ENOSPC). */

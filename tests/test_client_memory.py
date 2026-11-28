@@ -147,6 +147,7 @@ static int fuse_pressure_flush(efs_ino_t ino) {
 int efs_client_session_fenced(void){return 0;}
 static int cluster_full; /* K176 */
 int efs_client_put_cluster_full(void){return cluster_full;}
+uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}
 int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){}
 '''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_admit')
 source += r'''

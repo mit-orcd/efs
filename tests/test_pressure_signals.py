@@ -92,7 +92,7 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
  return after<42?42:0;
 }
 static int pressure_flush_locked(efs_ino_t ino){(void)ino;return EFS_OK;}
-'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static int result;
 static uint64_t elapsed_ms;
 static void *admission(void *budget){

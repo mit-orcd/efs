@@ -3606,6 +3606,8 @@ static struct put_full_member g_put_full[EFS_MAX_NODES + 1];
 static pthread_mutex_t g_put_full_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_put_full_latest; /* the latest refusal of any member; 0 none */
 static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read */
+static uint64_t g_put_refused_all;  /* the refusals every PUT of the mount read */
+static uint64_t g_put_refused_kept; /* that count when a chunk was last stored */
 
 /* How long a full member that may free room is waited on after its last rise. */
 static uint64_t put_full_wait_ms(void)
@@ -3666,6 +3668,7 @@ static int put_full_refused(efs_node_id_t id, const struct efs_put_full *answer)
     if (!id || id > EFS_MAX_NODES)
         return 0;
     g_put_refusals++;
+    __atomic_add_fetch(&g_put_refused_all, 1, __ATOMIC_RELAXED);
     uint64_t quiet = put_full_wait_ms();
     struct put_full_lines due = {0};
     pthread_mutex_lock(&g_put_full_mu);
@@ -3738,6 +3741,26 @@ static int put_full_cluster(int refused)
 int efs_client_put_cluster_full(void)
 {
     return put_full_cluster(0);
+}
+
+/* A chunk was stored: the refusals so far no longer speak for the store. */
+static void put_full_stored(void)
+{
+    __atomic_store_n(&g_put_refused_kept,
+                     __atomic_load_n(&g_put_refused_all, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+}
+
+uint64_t efs_client_put_refused(void)
+{
+    return __atomic_load_n(&g_put_refused_all, __ATOMIC_RELAXED);
+}
+
+int efs_client_put_full_since(uint64_t mark)
+{
+    uint64_t refused = efs_client_put_refused();
+    return refused != mark &&
+           __atomic_load_n(&g_put_refused_kept, __ATOMIC_RELAXED) != refused &&
+           put_full_cluster(1);
 }
 
 static struct put_full_ask g_put_full_ask; /* under g_put_full_mu */
@@ -5081,6 +5104,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         if (rc == EFS_OK && away_mask) /* stays on two fragments */
             rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, -1);
         if (rc == EFS_OK) {
+            put_full_stored(); /* K176 */
             /* K35: fsync proves this object from its acknowledgements. */
             struct efs_put_phase_token stripe_phase=efs_put_phase_begin(EFS_PP_STRIPE);
             rc = efs_client_stripe_note(ticket, ack_seq, ack_epoch, ack_pos);

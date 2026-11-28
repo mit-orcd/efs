@@ -38,10 +38,11 @@ static void unlocked(void) { assert(!pthread_mutex_trylock(&g_put_full_mu)); pth
 struct efs_buf_pressure_waiter { int unused; };
 static void efs_buf_pressure_end(void *p) { (void)p; }
 static void efs_buf_unreserve(void) {}
-static int past, run_rc;
+static int past, run_rc, fenced;
 static int efs_client_rpc_past_deadline(void) { return past; }
-static int efs_client_session_fenced(void) { return 0; }
-static int fuse_write_admit_run(size_t n, struct efs_buf_pressure_waiter *p) { (void)n; (void)p; return run_rc; }
+static int efs_client_session_fenced(void) { return fenced; }
+static void (*during)(void); /* what the mount hears while the call runs */
+static int fuse_write_admit_run(size_t n, struct efs_buf_pressure_waiter *p) { (void)n; (void)p; if (during) during(); return run_rc; }
 ''' + wrapper + r'''
 /* what write() returns when the run ends EAGAIN, and EIO past its deadline */
 static void returns(int again, int io) {
@@ -59,6 +60,12 @@ static void pass(uint64_t ms, uint64_t reclaimed) {
     while (ms) { uint64_t d = ms < 1000 ? ms : 1000; now += d; ms -= d; refuse_all(reclaimed); }
 }
 static int ask(void) { return efs_client_put_full_ask(1); }
+static void hear_refused(void) { refuse_all(100); }
+static void hear_refused_then_stored(void) { refuse_all(100); put_full_stored(); }
+static void hear_stored_then_refused(void) { put_full_stored(); refuse_all(100); }
+static void hear_refused_then_accepted(void) { refuse_all(100); for (unsigned i = 1; i <= 3; i++) put_full_accepted(i); }
+static void hear_one_refused(void) { refuse(1, 1, 100); }
+static void hear(void (*h)(void), int again, int io) { during = h; returns(again, io); during = NULL; }
 int main(void) {
     members(3);
     assert(!efs_client_put_cluster_full() && !ask());
@@ -68,6 +75,18 @@ int main(void) {
     /* a recent refusal is no verdict on a failure with another cause: the call keeps its errno */
     assert(!efs_client_put_cluster_full());
     returns(-EAGAIN, -EIO);
+    /* the call's own window: refused during it and nothing stored since is ENOSPC for the call that
+     * ran out of time or room; an I/O error stays one */
+    hear(hear_refused, -ENOSPC, -EIO);
+    hear(hear_stored_then_refused, -ENOSPC, -EIO);
+    hear(hear_refused_then_stored, -EAGAIN, -EIO);   /* a chunk stored after the refusal */
+    hear(hear_refused_then_accepted, -EAGAIN, -EIO); /* the full members take fragments again */
+    returns(-EAGAIN, -EIO);                          /* a call that began afterwards */
+    fenced = 1; hear(hear_refused, -EAGAIN, -EIO); fenced = 0;
+    members(4); put_full_accepted(2); put_full_accepted(3);
+    hear(hear_one_refused, -EAGAIN, -EIO);           /* a stripe is left to place on */
+    members(3);
+    refuse_all(100);
     pass(EFS_WAIT_B_MS - 1, 100);
     assert(!ask() && !ask() && !g_put_full_asking);
     /* the verdict stands: a peek claims nothing, one caller asks, the others are answered from memory */

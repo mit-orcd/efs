@@ -231,6 +231,7 @@ static int fuse_write_admit(size_t size)
 {
     struct efs_buf_pressure_waiter waiter = { 0 };
     int rc;
+    uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
     rc = fuse_write_admit_run(size, &waiter);
     efs_client_put_full_asked();
@@ -238,11 +239,14 @@ static int fuse_write_admit(size_t size)
         efs_buf_unreserve();
         rc = -EAGAIN;
     }
-    /* K176: no room because nothing can be stored is ENOSPC. So is the EIO of a
-     * request the call's own deadline cut off, a PUT admission among them. */
-    if ((rc == -EAGAIN || (rc == -EIO && efs_client_rpc_past_deadline() &&
-                           !efs_client_session_fenced())) &&
-        efs_client_put_cluster_full())
+    /* K176: no room because nothing can be stored is ENOSPC. Under a final
+     * verdict that covers EAGAIN and the EIO of a request the call's own deadline
+     * cut off, a PUT admission among them. Short of one, only a call that ran
+     * out of time or room (EAGAIN) while the store refused during it. */
+    if ((rc == -EAGAIN || (rc == -EIO && efs_client_rpc_past_deadline())) &&
+        !efs_client_session_fenced() &&
+        (efs_client_put_cluster_full() ||
+         (rc == -EAGAIN && efs_client_put_full_since(refused))))
         rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;

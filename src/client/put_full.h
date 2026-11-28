@@ -79,6 +79,12 @@ static inline int put_full_ask_begin(struct put_full_ask *a, uint64_t now,
  * final says nothing about a failure with another cause. */
 int efs_client_put_cluster_full(void);
 
+/* write.c, for one call's own window. `mark` is efs_client_put_refused() at
+ * its begin. 1 when a PUT was refused as full since, no chunk was stored after
+ * the latest refusal, and by the latest answers none can be placed. */
+uint64_t efs_client_put_refused(void);
+int efs_client_put_full_since(uint64_t mark);
+
 /* write.c: 1 when this write() is to be answered ENOSPC without sending: the
  * verdict stands (no chunk can be placed even counting only final verdicts) and
  * another write() asks or has just asked. With `claim`, a 0 under a standing

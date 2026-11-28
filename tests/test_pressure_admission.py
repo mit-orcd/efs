@@ -44,7 +44,7 @@ static void efs_buf_pressure_scratch(int published){(void)published;}
 static void efs_buf_pressure_scratch_arm(void){}
 static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
-static int efs_buf_pressure_wait(uint64_t end){waits++;now=end-now<100?end:now+100;available=1;return now==end?EFS_ERR_BUSY:EFS_OK;}
+static int starved;static int efs_buf_pressure_wait(uint64_t end){waits++;now=end-now<100?end:now+100;available=!starved;return now==end?EFS_ERR_BUSY:EFS_OK;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;unreserves++;}
 static int efs_buf_should_drain(void){return high;}
@@ -67,6 +67,8 @@ static void efs_buf_pressure_end(void *w){(void)w;}
 static int run_rc,full;
 static int run_stub(size_t size,struct efs_buf_pressure_waiter *w){(void)size;(void)w;return run_rc;}
 static int efs_client_put_cluster_full(void){return full;}
+static int since;static uint64_t efs_client_put_refused(void){return 7;}
+static int efs_client_put_full_since(uint64_t mark){assert(mark==7);return since;}
 '''+s[c:d].replace('fuse_write_admit_run(','run_stub(').replace('fuse_write_admit(size_t size)','admit_caller(size_t size)')+r'''
 int main(void){
 assert(!fuse_write_admit(1048576)&&credit&&kicks==1&&!drains&&!unreserves);
@@ -110,6 +112,14 @@ expired=1;assert(admit_caller(1)==-ENOSPC); /* a request cut off by the deadline
 fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
 run_rc=-ENOMEM;assert(admit_caller(1)==-ENOMEM);
 full=0;run_rc=-EIO;assert(admit_caller(1)==-EIO);run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);
+/* refused during the call, no final verdict: only the call that ran out of time or room */
+since=1;run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
+run_rc=-EIO;assert(admit_caller(1)==-EIO);expired=0;assert(admit_caller(1)==-EIO);
+fenced=1;run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);fenced=0;since=0;
+/* a writer that only waited: every drain finds its file held by another writer */
+standing=0;starved=1;available=0;high=1;no_dirty=0;drain_rc=FUSE_PRESSURE_CONTENDED;expired=0;deadline=30000;now=1;
+before=drains;assert(fuse_write_admit(1)==-EAGAIN&&drains>before&&!credit&&now==deadline);
+run_rc=-EAGAIN;since=1;assert(admit_caller(1)==-ENOSPC);since=0;
 puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline, full verdict from memory PASS");
 }
 '''
