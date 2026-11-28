@@ -23,7 +23,7 @@ if os.environ.get('PLAN_ONLY'):
     sys.exit(0)
 expected = os.environ['EXPECTED'].split(',')
 assert all((out / ('planned-' + n)).exists() for n in expected), 'execution preceded complete plan'
-if sys.argv[5] == 'tcp':
+if sys.argv[5] == 'tcp' and 'tcp-h04' in expected:
     if name == 'tcp-h04':
         with open(out / 'long-ready', 'wb', buffering=0) as f: f.write(b'L')
         with open(out / 'short-ready', 'rb', buffering=0) as f: assert f.read(1) == b'S'
@@ -37,14 +37,23 @@ with (out / 'finished').open('a') as f: f.write(name + '\\n')
 sys.exit(1 if name == os.environ.get('FAIL_GROUP') else 0)
 '''
 
-for transport, failed in (('tcp', ''), ('tcp', 'tcp-h04'), ('tcp', 'tcp-h05'), ('rdma', ''), ('tcp', 'timeout')):
-    expected = TCP if transport == 'tcp' else RDMA
+# files: the TCP list written into the runner's `set --` line instead of its own.
+EXTRA = TCP + ('tcp-h99-extra',)
+NO_LONG = tuple(n for n in TCP if n != 'tcp-h04')
+for transport, failed, files in (('tcp', '', None), ('tcp', 'tcp-h04', None), ('tcp', 'tcp-h05', None),
+                                 ('tcp', '', EXTRA), ('tcp', '', NO_LONG), ('rdma', '', None), ('tcp', 'timeout', None)):
+    expected = files or (TCP if transport == 'tcp' else RDMA)
     with tempfile.TemporaryDirectory(prefix='efs-own-lanes-') as directory:
         work = Path(directory)
         scripts = work / 'scripts/evidence/x6'
         scripts.mkdir(parents=True)
         runner = scripts / 'own_runs.sh'
         shutil.copy2(ROOT / 'scripts/evidence/x6/own_runs.sh', runner)
+        if files:
+            text = runner.read_text()
+            default = 'set -- ' + ' '.join(TCP) + ';;'
+            assert text.count(default) == 1, 'the runner no longer sets the TCP list this test replaces'
+            runner.write_text(text.replace(default, 'set -- ' + ' '.join(files) + ';;'))
         stub = scripts / 'run_cmds.sh'
         stub.write_text(STUB)
         stub.chmod(0o755)
@@ -88,6 +97,6 @@ for transport, failed in (('tcp', ''), ('tcp', 'tcp-h04'), ('tcp', 'tcp-h05'), (
         assert process.returncode == bool(failed), (transport, failed, process.returncode, output)
         finished = (out / 'finished').read_text().splitlines()
         assert sorted(finished) == sorted(expected), (transport, failed, finished)
-        if transport == 'rdma':
+        if transport == 'rdma' or files == NO_LONG:   # one lane: the given order
             assert finished == list(expected), finished
-print('own runs: plan complete before execution; TCP files overlap; every file retained; either lane failure fails; RDMA ordered; real driver timeout retires both lanes PASS')
+print('own runs: plan complete before execution; TCP files overlap; the lanes follow the given list; every file retained; either lane failure fails; RDMA ordered; real driver timeout retires both lanes PASS')

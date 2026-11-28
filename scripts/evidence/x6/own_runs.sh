@@ -23,16 +23,22 @@ rc=0
 # missing repetition. Each command file retains its serial repetitions and its
 # own results/log directory; run_cmds gives every repetition a private TMPDIR.
 run_files 1 "$@" || rc=1
+long= rest=()
 if [ "$tr" = tcp ]; then
+  for n in "$@"; do
+    if [ "$n" = tcp-h04 ]; then long=$n; else rest+=("$n"); fi
+  done
+fi
+if [ -n "$long" ]; then
   # tcp-h04 is the long membership/payload series. Its fixtures use private
   # dynamic ports, except the peer loop's dedicated 19600 range. The other
   # files use separate 19500..19580 ranges or private dynamic ports. Overlap
   # these independent files, not repetitions sharing a fixed port or fixture.
   # Both lanes remain descendants of this batch for candidate_run's timeout
   # cleanup. No test, repetition, assertion or deadline is removed or changed.
-  run_files "" tcp-h04 &
+  run_files "" "$long" &
   long_pid=$!
-  run_files "" tcp-h01-live k110-settled-tcp tcp-h02 tcp-h03 tcp-h05 tcp-h06 tcp-h08 tcp-h14b clean-stop || rc=1
+  run_files "" ${rest[@]+"${rest[@]}"} || rc=1
   wait "$long_pid" || rc=1
 else
   run_files "" "$@" || rc=1
