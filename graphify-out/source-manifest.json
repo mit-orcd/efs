@@ -4640,7 +4640,7 @@
     "tests/test_report_zero_eof.py": "6e6dffbf1030b56ce603dc04775dbf23891f88dce8ea0859c5d795be9492d89f",
     "tests/test_resolver_deadline.py": "dccd54db399c4d4901a76570976af7cf67b4e409bc254457fc5da21fd2ebc0eb",
     "tests/test_resync_admission.py": "39a9961f4a365fe57952fae0aaf95329031677da43b2482153922b0e5558719c",
-    "tests/test_retained_create_authority.py": "90d7f342429af0e9e6aa5b0bf3fb452d266497195486c1f377a9ca125cf4f020",
+    "tests/test_retained_create_authority.py": "5f6a44013729b7ca2f5103b266a238d4109420e209fb1ce6c57b773e3c9f6249",
     "tests/test_retained_namespace_audit.c": "ac5c33f064091f2aaa96d72ab6f982f56db73f3a08255ea734a95c6aa4afb3b5",
     "tests/test_retired_messages.py": "168889fbdefbf516ac03324917d0bafeb2639249cce4f854e228a1897688cfe5",
     "tests/test_retired_root_markers.py": "207cde2b52290c8b5c96e9dc1aeed95e8404b61926fd3dbda22ea774d9eeb729",
@@ -4834,5 +4834,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "255acadd90162ef88f2c145cdc3b101072e84c1e"
+  "source_commit": "318ee7ee8820a0f8497d3d622244db5268e0d7fb"
 }
