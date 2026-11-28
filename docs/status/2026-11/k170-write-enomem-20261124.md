@@ -738,8 +738,25 @@ d=$(mktemp -d); PYTHONPATH=tests python3 -c 'import csrc, subprocess, sys; [open
 
 ## Open-path fix: Linux and mounted runs (2026-11-28)
 
-Verdict: **Linux unit level PASS; mounted PASS with the refusal forced by a fault hook; mounted under natural load NOTRUN (no refusal
-on either build, so it shows nothing).** Item: [K170](../k/K170.md).
+Verdict: **Linux unit level PASS. Mounted, refusal forced by a fault hook with holds under 2 s: PASS for the `O_APPEND` reservation
+path, thin for `O_SYNC`/`O_DSYNC`, the unit and periodic-publication paths not shown. Mounted with holds of 30 s: FAIL, the fixed
+build returned `EIO` twice. Natural load: NOTRUN.** Item: [K170](../k/K170.md).
+
+**The `EIO` that is left (both builds).** `write()` on an `O_APPEND` descriptor, while the client keeps every free drain buffer for
+30 s, returns -1 with `EIO` and no byte of that call accepted (the writer's accepted length ends where the previous call did). POSIX
+gives `EIO` for a physical I/O error; here nothing failed but time ran out. The client log shows the append reservation abandoned
+(`append-abandon ... rc=0 retired=1`) for the same files at the same moment; the file was not read back, so what is stored past the
+accepted length was not checked. Fixed build: 2 of 16 writers (log lines `03:07:58.726` to `.756`). Base build: the same
+`retry-stop` and `append-abandon` pattern at `03:04:10` and `03:04:40`, with `EIO` writers. Details
+[below](#the-30-s-hold-pair). It is not the refused-copy wait of this change: those writers logged no `write-room-wait` line then, and
+`EIO` after a sent append reservation is how `append_reserve_offset` answered before. No owner yet.
+
+| Condition | Base on the mount (holds under 2 s) | Fix on the mount | Mounted verdict |
+| --- | --- | --- | --- |
+| `O_APPEND` finding pending units at reservation | `EIO` in all three pairs | waits `rc=0` in pairs 1 and 3, no failure | PASS |
+| `O_SYNC` / `O_DSYNC` | `EIO` in pair 3 only | no wait in the three pairs; one wait `rc=0` in the earlier 1 MiB pair | thin |
+| Unit past 64 chunks | never failed with `ENOMEM` | one wait `rc=0`, in the earlier 1 MiB pair | not shown: the base failure is unit-level only |
+| `O_APPEND` periodic publication | never failed with `ENOMEM` | `write-room-wait` does not name its caller, so an append file's line cannot be assigned to it | not shown |
 
 **Source and builds.** Fix `bc61629a9` (the branch with devel `56c751ff9` merged; `src` differs from devel only by this change), base
 devel `56c751ff9`. node9900 (192 CPUs, 376 GiB, `/tmp` on md RAID), gcc 11.5.0, Python 3.9.25, libfuse from
@@ -755,8 +772,18 @@ warnings: the same three in fix and base, none new.
 
 **Mounted reproduction.** One client on three loopback members (TCP, `--quota 200G`), driver
 `scripts/evidence/k170/open_flush_mounted.py` (its header describes the four writer shapes). Prerequisites: Linux, FUSE 3,
-`~/bin/edelete`, ports 19100 to 19102 free. Build each of the two commits in its own tree twice, plain and with `EFS_FAULTS=1`, write
-the commit id into `<tree>/.commit`, then, alternating base and fix:
+`~/bin/edelete`, ports 19100 to 19102 free. Each of the two commits gets its own plain tree and its own fault tree
+(`git archive COMMIT | tar -x -C TREE`, the commit id written into `TREE/.commit`), built with:
+
+```bash
+EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j32 efsd efs-fuse efs-mgmt efs-bench tests/faults/efsd
+```
+
+```bash
+EFS_FUSE_PREFIX=/data1/efs/deps/libfuse make -j32 EFS_FAULTS=1 efsd efs-fuse efs-mgmt
+```
+
+Then, in the fault trees, alternating base and fix:
 
 ```bash
 timeout -k 15 600 python3 scripts/evidence/k170/open_flush_mounted.py run --tree TREE --arm fix --attempt 1 --out OUT --work /tmp/DIR --port-base 19100 --hard-mib 128 --drain-mib 32 --per-shape 4 --pulse 2 3
@@ -767,6 +794,8 @@ and stops its members; `OUT` holds the logs and `result.json`.
 
 **Forced condition** (fault builds, budgets 128 and 32 MiB, 16 writers, every free drain buffer held for 2 s out of each 5 s; script
 sha256 `9b473c27`). Every logged hold was under 2 s.
+
+Pair 2 of the fix has no wait line, so by the rule above that attempt is NOTRUN (it did not fail either).
 
 | Pair | Base: failed `write()` (of 16 writers) | Base: refused drain copies logged | Fix: failed `write()`, short writes, mismatches | Fix: `write-room-wait` lines (all `rc=0`) |
 | --- | --- | --- | --- | --- |
@@ -781,22 +810,31 @@ single-request change, so a failed second request shows as a short write): base 
 above the unit shape never waited, and the sync shape never waited in the fix attempts. The base never answered `ENOMEM` on the mount
 (the unit and periodic paths); that stays shown by the unit test.
 
-**Natural load** (plain builds, no hook, 32 writers, 1 MiB calls, earlier driver without `--pulse`): budgets 32/32 MiB, two base and
-one fix attempt; 128/32 and 256/32 MiB, one base attempt each. No failure, no refused copy, no wait: these loads never ran out of
-drain copy room (why was not traced). Not a reproducer.
+**Natural load** (plain builds, no hook, 32 writers, 1 MiB calls): budgets 32/32 MiB, two base and one fix attempt (a third base
+attempt line is missing: the loop was stopped while it ran, its `result.json` is clean); 128/32 and 256/32 MiB, one base attempt each.
+No failure, no refused copy, no wait: these loads never ran out of drain copy room (why was not traced). Not a reproducer. Those
+earlier drivers were not kept; the committed one repeats the shape (calls now 8 KiB shorter) with `--per-shape 8`, no `--pulse`,
+`--hard-mib 32 --drain-mib 32` on the plain trees.
 
-**Seen while building the harness (both builds, not part of this change).** In a first pair the hook's release went unnoticed (every
-thread was waiting, so none allocated) and each hold lasted a full 30 s. Both builds then ended writes in `EAGAIN` (admission;
-base 5, fix 6) and `EIO` (base 4, fix 2). The fix's two `EIO` had no `write-room-wait` line: their append RPC (type 71,
-`EFS_MSG_INODE_APPEND`) logged `retry-stop ... reason=deadline` a few milliseconds after it was sent, then `append-abandon` for the
-same files. By that reading an `O_APPEND` write that gets through admission just before its deadline sends the append request with
-almost no time left and answers `EIO`. Not traced further.
+**Drivers of the two earlier forced pairs** are only in the records: `evid-pulse30s/open_flush_mounted.py.first` and
+`evid-pulse-1m/open_flush_mounted.py`.
+
+### The 30 s-hold pair
+
+In the first forced pair the hook's release went unnoticed (every thread was waiting, so none allocated) and each hold lasted a full
+30 s. Both builds then ended writes in `EAGAIN` (admission; base 5 writers, fix 6) and `EIO` (base 4, fix 2); the base had 4 refused
+drain copies, the fix 3 waits, all `rc=0`. Each of the fix's two `EIO` calls was a first 1047600- or 1047008-byte request of a 1 MiB
+`write()`. About 30 ms before its `append-abandon` line the log has `inode-rpc: retry-stop type=71 ... reason=deadline` with 3 and 4 ms
+elapsed (type 71 is `EFS_MSG_INODE_APPEND`; those lines do not name the file). By that reading an `O_APPEND` request that spent nearly
+all of its 30 s in an earlier wait sends the append reservation with a few milliseconds left and answers `EIO`. Which wait it spent
+the time in was not traced.
 
 **Records.** node9900 NFS home (ORCD), `~/efs-artifacts/k170-20261124/openfix-20261128/` (528 files, 15 MiB), `SHA256SUMS` sha256
 `7122d4f92b141e8a04aa7523a5329e9a0f115b4fc0d6c58e887ff5104e6e3f81`; no copy elsewhere. The run tree under `/tmp` was deleted.
 
-**Not covered.** RDMA, direct I/O, six or nine members, more writers than FUSE workers, a sanitizer on the mounted client, `fsync`,
-close, `fallocate` and `utimens` (unchanged, they still fail at once).
+**Not covered.** The deadline end of the new wait on a mount: every mounted `write-room-wait` line is `rc=0`, so its `EAGAIN` and
+`EIO` answers are unit-level only. RDMA, direct I/O, six or nine members, more writers than FUSE workers, a sanitizer on the mounted
+client, `fsync`, close, `fallocate` and `utimens` (unchanged, they still fail at once).
 
 ## Row text proposed (for the coordinator)
 
@@ -810,14 +848,21 @@ does not edit.
 - `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, a flush inside `write()` still fails at once (ENOMEM in a unit probe); the 48-pair
   ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
   paths read from the code; K171 `176d6b2c7` does not close it."
+- `docs/status/known-errors.md`, K170 line, when `claude/k170-flush-wait` lands: "Why" cell: "The four `write()` paths that publish
+  first now wait for cache room inside their deadline. `fsync` and close still fail at once on the same refusal, and an `O_APPEND`
+  `write()` held for nearly its whole 30 s can still answer `EIO` from its append reservation (both builds, forced hold)." "What
+  decides" cell: "A mounted run that reaches the unit and periodic paths, and an owner for the late-reservation `EIO`."
+- Row text for that `EIO` (new row or a K170 line, for the coordinator): "An `O_APPEND` `write()` that reaches its append
+  reservation with a few milliseconds of its deadline left returns `EIO`, no byte accepted. Seen with every drain buffer held for 30 s
+  by the fault hook, base `56c751ff9` and fix `bc61629a9`."
 - `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: the four `write()` paths that
-  publish first now wait for cache room inside the write's deadline; PASS at unit level (Mac, Linux) and on a mount with the
-  refusal forced by a fault hook; not reproduced under natural load."
+  publish first now wait for cache room inside the write's deadline; unit PASS (Mac, Linux), mounted with a forced refusal PASS for
+  the append reservation only; a late append reservation can still answer EIO."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 - When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
-  (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Wait in the flush inside `write()` built (`tests/test_k170_open_flush.py`; mounted PASS with the refusal forced, not under
-  natural load); `fsync`, close, `fallocate` and `utimens` still fail at once"; the probe is
+  (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Wait in the flush inside `write()` built (`tests/test_k170_open_flush.py`; mounted, forced: reservation shown, unit and
+  periodic paths not); late append reservation `EIO`; `fsync`, close, `fallocate` and `utimens` still fail at once"; the probe is
   removed, kept at `a19c30281`.
 
 ## Not checked
