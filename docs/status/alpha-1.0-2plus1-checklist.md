@@ -317,14 +317,15 @@ Historical October 22 legend (retained):
 | K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | OPEN | yes | [K191](k/K191.md) |
 | K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
 | K193 | rename() onto a name that becomes a directory returns EINVAL, not EISDIR | server and client, errno of rename against a concurrent mkdir of the target name | OPEN | no | [K193](k/K193.md) |
-| K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | OPEN | yes | [K194](k/K194.md) |
+| K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | VERIFY | yes | [K194](k/K194.md) |
 | K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | OPEN | no | [K195](k/K195.md) |
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFY | yes | [K196](k/K196.md) |
 | K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | OPEN | no | [K197](k/K197.md) |
 | K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | OPEN | yes | [K199](k/K199.md) |
+| K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 72 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (199 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 73 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (200 rows).
 <!-- K-REGISTER:END -->
 
 

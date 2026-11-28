@@ -282,8 +282,8 @@ void efs_client_stage_evict_kick(void);
  * Balanced pin/unpin around the op. Takes only its own leaf lock. */
 void efs_client_stage_pin(efs_ino_t ino);
 void efs_client_stage_unpin(efs_ino_t ino);
-/* K188 (write.c): the host granted this client the append [start, end) of ino. */
-void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end);
+/* K188 (write.c): the host granted this client an append of ino at that content epoch. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t content_epoch);
 /* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
 void efs_client_append_closed(efs_ino_t ino);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
@@ -566,7 +566,8 @@ int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
                                uint64_t len, const struct efs_opid_req *q);
 int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
-                                  uint64_t *new_size_out, uint64_t *start_out);
+                                  uint64_t *new_size_out, uint64_t *start_out,
+                                  uint64_t *epoch_out);
 int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
                         uint64_t owner);
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
