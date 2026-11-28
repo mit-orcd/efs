@@ -10,16 +10,17 @@ held at a server FIFO; `b` creates the same name; both are released. The state i
   file     the same, `a` held after it read the name's entry and before PREPARE; `b` creates a file with O_EXCL.
   spread   `a` is held in a LOCAL directory before its log entry; the directory starts to split; `b`'s mkdir is held
            after it found the name absent; `a`, then `b`, run on.
+  intent   mount root: `b`'s symlink() is held before its log entry; `a`'s mkdir is held with its PREPARE of the name
+           pending; the log entry applies under that intent and is answered busy; `a` runs on.
+  link     mount root: `a` calls link() instead, held after it found the name absent; `b` creates a file with O_EXCL.
 
-Not in the default set, because they fail today (open, not closed by K189; docs/status/2026-11/k189-mkdir-exclusive-20261127.md):
+Not in the default set, because it fails today (open; docs/status/2026-11/k189-name-matrix-20261127.md, family C):
 
   late     mount root: `a`'s transaction is held with the LOCAL layout it read; the root starts to split; `b` mkdirs
            the same name, which now has another key.
-  intent   mount root: `b`'s symlink() is held before its log entry; `a`'s mkdir commits and replies, its RESOLVE held;
-           the log entry does not see the transaction's intent.
 
-usage: test_k189_mkdir_exclusive.py [root] [file] [spread] [late] [intent]   (default: the first three).
-`late` and `intent` each need a run of their own. Exit 0: PASS. In `make test-long`.
+usage: test_k189_mkdir_exclusive.py [root] [file] [spread] [intent] [link] [late]   (default: all but `late`, which
+needs a run of its own). Exit 0: PASS. In `make test-long`.
 """
 import errno
 import os
@@ -32,11 +33,12 @@ import traceback
 import k33_daemons as k
 from test_k154_foreign_retry import lane, wait
 
-DEFAULT = ('root', 'file', 'spread')
-ALONE = ('late', 'intent')
+DEFAULT = ('root', 'file', 'spread', 'intent', 'link')
+ALONE = ('late',)
+BUSY = -13  # EFS_ERR_BUSY
 HOOKS = {'txn': 'EFS_FAULT_MKDIR_HOLD_TXN_FILE', 'captured': 'EFS_FAULT_MKDIR_HOLD_CAPTURED_FILE',
          'log': 'EFS_FAULT_MKDIR_HOLD_LOG_FILE', 'local': 'EFS_FAULT_CREATE_HOLD_LOCAL_FILE',
-         'resolve': 'EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE'}
+         'prepared': 'EFS_FAULT_NAME_HOLD_PREPARED_FILE', 'link': 'EFS_FAULT_LINK_HOLD_TXN_FILE'}
 
 
 def attempt(op):
@@ -66,10 +68,16 @@ class Gates:
         self.writers[thread] = os.open(self.path(kind), os.O_WRONLY)  # the held reader is now in read()
         self.path(kind).unlink()
 
-    def release(self, thread):
+    def go(self, thread):
         fd = self.writers.pop(thread)
         os.write(fd, b'1')
         os.close(fd)
+
+    def release(self, thread):
+        self.go(thread)
+        self.join(thread)
+
+    def join(self, thread):
         thread.join(timeout=60)
         assert not thread.is_alive(), 'a held call did not return'
 
@@ -127,11 +135,15 @@ def run_case(case, c, a, b, gates):
     def directory():
         (b.path / rel / name).mkdir()
 
-    ta = call('a', (a.path / rel / name).mkdir)
+    if case == 'link':
+        (a.path / 'linksrc').write_bytes(b'source')
+        ta = call('a', lambda: os.link(a.path / 'linksrc', a.path / name))
+    else:
+        ta = call('a', (a.path / rel / name).mkdir)
     kept = False  # a file was made in the directory the winner got
-    if case in ('root', 'file'):
-        gates.hold('txn' if case == 'root' else 'captured', ta)
-        tb = call('b', exclusive if case == 'file' else directory)
+    if case in ('root', 'file', 'link'):
+        gates.hold({'root': 'txn', 'file': 'captured', 'link': 'link'}[case], ta)
+        tb = call('b', directory if case == 'root' else exclusive)
         tb.start()
         tb.join(timeout=60)
         assert results.get('b') == 'ok', f'{case}: the second call returned {results.get("b")} while `a` was held'
@@ -152,12 +164,13 @@ def run_case(case, c, a, b, gates):
     else:  # intent
         tb = call('b', lambda: os.symlink('elsewhere', b.path / name))
         gates.hold('local', tb)
-        gates.path('resolve').touch()  # `a` replies after its decision; its RESOLVE waits for this to go, 5 s at most
-        ta.start()
-        ta.join(timeout=4)
-        assert not ta.is_alive(), 'intent: mkdir did not reply while its RESOLVE was held'
-        gates.release(tb)
-        gates.path('resolve').unlink(missing_ok=True)
+        gates.hold('prepared', ta)
+        busy = logs().count('host-fault: name busy')
+        gates.go(tb)
+        wait(c, 'the symlink was answered busy, or returned',
+             lambda: logs().count('host-fault: name busy') > busy or not tb.is_alive())
+        gates.release(ta)
+        gates.join(tb)
 
     won = sorted(w for w in results if results[w] == 'ok')
     fresh = k.Mount(c, 3, f'fresh-{case}')  # nothing about the name is cached here
@@ -175,8 +188,10 @@ def run_case(case, c, a, b, gates):
         assert sorted(results.values()) == ['EEXIST', 'ok'], f'{case}: want one success and one EEXIST: {results}'
         assert listing.count(name) == 1 and len(listing) == len(set(listing)), f'{case}: directory holds {listing}'
         assert nlink == 2 + dirs, f'{case}: parent st_nlink {nlink}, want {2 + dirs}'
-        if won == ['b'] and case == 'file':
-            assert kind == 'file' and (view / name).read_bytes() == b'other', f'file: {name} is a {kind}'
+        if won == ['b'] and case in ('file', 'link'):
+            assert kind == 'file' and (view / name).read_bytes() == b'other', f'{case}: {name} is a {kind}'
+            if case == 'link':
+                assert os.stat(view / 'linksrc').st_nlink == 1, 'link: the source gained a link it has no name for'
         else:
             assert kind == ('symlink' if case == 'intent' and won == ['b'] else 'dir'), f'{case}: {name} is a {kind}'
         if kept:
@@ -194,6 +209,9 @@ def run_case(case, c, a, b, gates):
     if case == 'spread':
         assert any('raft-host: apply create rc=-14 ' in x and x.endswith(f'name={name}') for x in logs().splitlines()), \
             'spread: no log entry was refused as stale'
+    if case == 'intent':
+        assert any(f'raft-host: apply create rc={BUSY} ' in x and x.endswith(f'name={name}')
+                   for x in logs().splitlines()), 'intent: no log entry was refused as busy'
     print(f'K189 {case} PASS', flush=True)
 
 
