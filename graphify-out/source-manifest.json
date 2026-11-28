@@ -4143,7 +4143,7 @@
     "tests/test_k106_halt_fsync_live.py": "5f4bf6ccf155d6343b1b4709bdf851f3f43bfd53f705af852173916c97794874",
     "tests/test_k106_inflight_live.py": "52361dccb8cbbb55e4fcf842cdd0399f4c519a68fef0c1b688ef96d2d9bec086",
     "tests/test_k109_stalled_member_unmount.py": "09328f00f41ae097d72046b82524efaf6541387811b81f767b2e523c57af9761",
-    "tests/test_k110_barrier_history.py": "2c8cdd398fb1df316d4ab8cc31a6d9f15fb01d2add692866ea72f25f30c788ff",
+    "tests/test_k110_barrier_history.py": "fe1b3c2fc6b4f0df26970e83f4367ae13ee1fb4078d9cf768e19c81cfb16eb55",
     "tests/test_k114_false_cut.py": "e7a7e5b70f4f7d074846f3dfa4781572ea79359c2c0f5f14a21bb77212808665",
     "tests/test_k114_read_sites.py": "1b838867e3e19244c847c2ef1d1ec0275ff2bc4f9755cf4486d76937bb7dc467",
     "tests/test_k114_read_sites_live.py": "3bd8be799bc2e2355722a11f9dff12cc8412292b3ed46b4e6632e78d304d7f60",
@@ -4782,5 +4782,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "664500cc47bcc0a24d0b7544d076af4c25f2b19b"
+  "source_commit": "0934a13dc07bf775739095889f6ccebf68d02f06"
 }
