@@ -3134,7 +3134,6 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             if (rc == EFS_OK && applied) {
                 efs_wait_end(applied, NULL);
                 applied->since_ms = 0; /* the next run begins its own */
-                efs_client_rpc_set_deadline_ms(outer);
             } else if (rc == EFS_OK && outer) {
                 uint64_t deadline = report_clock_ms() + 8000;
                 completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();

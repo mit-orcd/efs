@@ -194,7 +194,7 @@ MUTANTS = {
         APPEND, 'rc = expired ? EFS_ERR_BUSY : efs_qlock_lock(amu, ino, "flush");',
         'rc = efs_qlock_lock(amu, ino, "flush");', 'test_append_lock_attribution'),
     'lock: a writeback worker keeps its inode lock': (
-        WB, '            efs_qlock_unlock(ilock);', '            ;', 'test_wb_worker_budget'),
+        WB, '            efs_qlock_unlock(ilock);', '            (void)0;', 'test_wb_worker_budget'),
     'admission: a scope keeps the 800 ms': (
         ADMIT, 'if (!wait_deadline && !efs_wait_current())', 'if (!wait_deadline)', ADMITW),
     'slots: a freed slot wakes nobody': (
@@ -277,9 +277,6 @@ MUTANTS = {
     'REPORT: the resolve passes the caller\'s end': (PUT, 'outer && outer < end ? outer : end', 'end', LOOP),
     'REPORT: a new publication keeps the old wait': (
         PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
-    'REPORT: the next run keeps the unit wait\'s deadline': (
-        PUT, '/* the next run begins its own */\n                efs_client_rpc_set_deadline_ms(outer);',
-        '/* the next run begins its own */', HELD),
     'REPORT: a recovery is sent after its wait is over': (
         PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
     'REPORT: an async publication gets a wait': (
