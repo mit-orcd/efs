@@ -1598,7 +1598,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 13,
     "tests/test_bufpool_cgroup.c": 3,
-    "tests/test_candidate_run.py": 115,
+    "tests/test_candidate_run.py": 118,
     "tests/test_cgroup_store_inspection.py": 25,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
@@ -2364,7 +2364,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "2088a8c43b0decf93e8a466be747d1be524202851482bf91c53bb6bf28e2832e",
+    "Makefile": "906d8de44ed9083e6b8e8f35f37c8d022da61485a07c98197a5dea80b2db39be",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2400,7 +2400,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "895cb1ba6d30992068b60ca3aa420ef78fa1dcde579521e83f3fc29a21af22f9",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "e9226f3036a0453bab2f512884635d70a135634fa72a228bc2b67c21afea8510",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "3505bc7aa2bc43fcfea1a8c7b23b67aef06ae46eac6c36a0067dd4f13aab5014",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -4024,7 +4024,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "a421aa19d55601799bd4364caecbfd28db54eadbae7521e565ea52ec352c9edb",
     "tests/test_bufpool_cgroup.c": "2e5a093b982a8b4106015d99848e4a82a8156c72113c07049bbac19ba3ca76d6",
-    "tests/test_candidate_run.py": "0212611bb8da083d9d75972d485fffdfe7da682307430fdac679538780aa1523",
+    "tests/test_candidate_run.py": "c7a34eeb9bab5cc59b4cf667703b805b5610b3b2f08506519d98af500bbbea25",
     "tests/test_cgroup_store_inspection.py": "4f0f01b84d7fcaea41294cb109f75025f36133221447ef36c5819ecf08078fde",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
@@ -4794,5 +4794,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2abd32f68daa2fc9e2ffec3292a1babbfc26b933"
+  "source_commit": "7d7bc341b55ebb134ef8a0ed404e7e6c9dc63060"
 }

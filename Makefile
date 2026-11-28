@@ -542,6 +542,7 @@ FORCE:
 # both gates independently and fails if either does. It also runs
 # scripts/check_doc_links.py (relative Markdown links resolve).
 docs-check:
+	python3 tests/test_candidate_run.py --check-plan
 	python3 docs/check-architecture.py
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
