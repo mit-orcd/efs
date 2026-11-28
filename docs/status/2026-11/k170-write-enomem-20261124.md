@@ -964,8 +964,9 @@ files; any hold shorter than 30 s; K171's branch.
 
 ## On K171 commit 3 (2026-11-28)
 
-Verdict: **PASS for the K170 tests, the append tests and the client unit tests (Mac and Linux). Mounted run of the merged
-tree: NOTRUN. Wave gate: NOTRUN.** Item: [K170](../k/K170.md). `claude/k170-flush-wait` at `5a50447b4`: `666849e8d` merged with K171
+Verdict: **PASS for the K170 tests and the client unit tests (Mac and Linux) and for 13 mounted append and truncate runs
+(Linux). The forced room wait and the late-reservation read-back on a mount of the merged tree: NOTRUN. Wave gate:
+NOTRUN.** Item: [K170](../k/K170.md). `claude/k170-flush-wait` at `5a50447b4`: `666849e8d` merged with K171
 commit 3 (`10056e673`, which contains devel `595b1266d`, protocol 7); `54b9bec4d` adds only the graph rebuild. K171 commit 3
 had not landed; a changed head needs this merge again. Not merged into devel.
 
@@ -982,8 +983,9 @@ of its callers. The wait for another appender's publication and for a unit's wri
 | `drain_scratch_mutants.py`, `replay_delta_mutants.py` | 37 and 27 mutants, 0 not killed (one `replay_delta` pattern follows K171's `report_replay_snapshot`) |
 | `open_flush_probe.py` | removed (kept at `a19c30281`) |
 
-**Mac** (macOS 27.2 arm64, Apple clang, tree of `5a50447b4`): of the 183 test files that read the changed sources, 171 pass.
-The other 12 need Linux, `libefs.a`, `efsd` or a case argument: `test_create_retry_fault`, `test_create_retry_ack`,
+**Mac** (macOS 27.2 arm64, Apple clang, tree of `5a50447b4`): of the 183 test files that read the changed sources, 171
+exit 0, 10 of them printing `NOTRUN` or `SKIP` (no FUSE, or a Linux-only check). The other 12 (all pass on intel1, below)
+need Linux, `libefs.a`, `efsd` or a case argument: `test_create_retry_fault`, `test_create_retry_ack`,
 `test_create_retry_identity`, `test_faults_env_ignored`, `test_k114_read_sites`, `test_k150_collector`,
 `test_k171_close_slow_put`, `test_k188_held_append`, `test_k38_shared_chunk_pressure`, `test_namespace_bounds`,
 `test_node_waiter_cut`, `test_put_drain`. `test_k170_open_flush.py` also passes with `EFS_TEST_SANITIZE=1` and
@@ -999,8 +1001,17 @@ by the runner inside `scripts/make_test_summary.sh` at `EFS_TEST_JOBS=4`: **302 
   (`test_k122_same_chunk.py`, five modes; `test_k131_rename_open.py`; `test_k54_member2_unmount.py`). They ran, on
   loopback ports from `bind(0)` and not the 18700-18799 range given for this host, and passed; nothing was left running.
   `test_k131_rename_open.py` took 86.6 s against its 30 s budget (not investigated; other commands ran beside it).
-- Not run: the 59 selected commands that import a daemon harness, `test_code_graph.py` (passes on the Mac),
-  `test_k128_writer_stall.py` (a reproducer run by hand) and `test_k171_close_slow_put.py` (K171's mounted run by hand).
+- Not run: 47 of the 59 selected commands that import a daemon harness (the other 12 are in the mounted run below),
+  `test_code_graph.py` (passes on the Mac) and `test_k128_writer_stall.py` (a reproducer run by hand).
+
+**Mounted, intel1** (source `git archive d40653a32`, `src`, `include`, `tests` and `Makefile` as `54b9bec4d`; the fault
+build `tests/faults/efsd` sha256 `4a167cf1e9ca`; loopback TCP; three members per run; one command at a time). **13 commands,
+13 PASS, none NOTRUN; 5 to 36 s each; no daemon or mount left.** `test_k188_held_append.py` (`rewrite`, `cut`,
+`open closed stale-cut lost relen held`), `test_k188_flush_after_truncate.py`, `test_k129_idle_appender.py`,
+`test_k129_dead_appender.py`, `test_k137_shared_append.py`, `test_k137_foreign_hold.py`,
+`test_k130_rewrite_after_span.py`, `test_k38_shared_chunk_pressure.py`, `test_k142_ordered_wait.py`,
+`test_k185_read_truncate.py`, `test_k171_close_slow_put.py`. Daemon ports were 18708 to 18799 (39 picks): in the run tree
+only, `free_port` of `tests/k33_daemons.py` was replaced by one that picks from this range.
 
 | Run alone | 3 plain runs | `EFS_TEST_SANITIZE=1` | `EFS_TEST_TSAN=1` |
 | --- | --- | --- | --- |
@@ -1012,11 +1023,12 @@ by the runner inside `scripts/make_test_summary.sh` at `EFS_TEST_JOBS=4`: **302 
 The three K170 mutant scripts: 14, 37 and 27 mutants, 0 not killed. Reproduce on a Linux build host from the commit:
 `EFS_TEST_JOBS=4 bash scripts/make_test_summary.sh` (all of `test-all`, a superset, daemon tests included), then each test
 of the table with the variables named, then `python3 scripts/evidence/k170/open_flush_mutants.py`,
-`drain_scratch_mutants.py` and `replay_delta_mutants.py`. Raw logs, outside Git: `artifacts/k170-20261128-intel1/out/`
-(40 files, `SHA256SUMS` `0ed27cccd1b3c14a2c42377e00241da5e964f676cfbed195a61f775dd7195210`); the run tree on intel1 was
-removed.
+`drain_scratch_mutants.py` and `replay_delta_mutants.py`. Raw logs, outside Git, on the Mac under
+`/Users/mike/git/efs/artifacts/k170-20261128-intel1/`: `out/` (40 files, `SHA256SUMS`
+`0ed27cccd1b3c14a2c42377e00241da5e964f676cfbed195a61f775dd7195210`) and `live/out/` (the mounted run, 19 files,
+`SHA256SUMS` `2a9dd8091b914fb8e3ffd8d33c6a66bde2eb1048c5f7b2210120e1bd6d26e743`); the run trees on intel1 were removed.
 
-**Not run on the merged tree:** a mounted run (the read-back of the late reservation and the forced room wait are of
+**Not run on the merged tree:** the mounted read-back of the late reservation and the forced room wait (both are of
 `f53d0021c`), and a wave gate. K171's order does not by itself stop a reserve from being sent at the end of its deadline (from
 reading).
 
