@@ -6,6 +6,9 @@ State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` ru
 [Fix for the open paths](#fix-for-the-open-paths-2026-11-27), with its
 [Linux and mounted runs](#open-path-fix-linux-and-mounted-runs-2026-11-28).
 
+2026-11-28, **FAIL, stored data, devel too**: an `O_APPEND` `write()` answered `EIO` by a late reservation leaves NUL bytes in the
+file: [Late append reservation](#late-append-reservation-what-the-file-holds-2026-11-28).
+
 ior comparison on devel `5360d98ee` (2026-11-27): **NOTRUN, not a reproducer** (the control failed in 2 of 48, under the 3 fixed in
 advance); see [the run](#ior-comparison-on-node9900-design-fixed-2026-11-27). The verdict below is the earlier branch rounds'.
 
@@ -834,7 +837,8 @@ the time in was not traced.
 
 **Not covered.** The deadline end of the new wait on a mount: every mounted `write-room-wait` line is `rc=0`, so its `EAGAIN` and
 `EIO` answers are unit-level only. RDMA, direct I/O, six or nine members, more writers than FUSE workers, a sanitizer on the mounted
-client, `fsync`, close, `fallocate` and `utimens` (unchanged, they still fail at once).
+client, `fsync`, close, `fallocate` and `utimens` (unchanged, they still fail at once). (The deadline `EAGAIN` and the unit path
+were seen on a mount later: [below](#late-append-reservation-what-the-file-holds-2026-11-28).)
 
 ## Review fixes: identity window, fsync and close (2026-11-27)
 
@@ -886,7 +890,7 @@ Verdict: **FAIL, stored data: an `O_APPEND` `write()` that fails because its res
 NUL bytes in the file, on devel `56c751ff9` and on the fix `f53d0021c`.** Item: [K170](../k/K170.md); the fix is K171's (it owns the
 reservation's deadline handling). Forced condition only (fault hook); natural load NOTRUN.
 
-**What an application sees.** `write()` of 1,040,384 bytes on an `O_APPEND` descriptor returns -1 with `EIO` after 30.00 to 30.12 s,
+**What an application sees.** `write()` of 1,040,384 bytes on an `O_APPEND` descriptor returns -1 with `EIO` after 30.02 to 30.12 s,
 no byte reported accepted. The file nevertheless grows: a run of NUL bytes of exactly 1,040,384 bytes sits at the offset the call's
 data would have taken. One further 4 KiB append after the failure succeeds and lands after the run, so `st_size` is the accepted
 length plus 1,040,384. A fresh mount, after unmounting, reads the same. A `write()` that returns -1 should leave size and content as
@@ -910,6 +914,14 @@ None of those files has a `flush-room-wait` line, so the 30 s were **not** spent
 shown: the client logs nothing for such a file in that time (in fix 2 to 4, 9 of the 11 files last logged their idle publication
 about 29 s before). `retired=1` is the server saying it turned an applied reservation into a hole.
 
+**The room waits on a mount, by caller (fix runs 2 to 4; no wait line in 1 and 3).**
+
+- `reserve`: `rc=0` twice; once `rc=-18` after 29,992 ms, where `write()` answered `EAGAIN` and the file is as accepted (the
+  deadline end of the wait, not seen on a mount before).
+- `unit` and `o_sync`: `rc=0` once each. `fsync`, close and the periodic publication (`burst`): no wait, NOTRUN.
+- Base, the refusals this change waits for (`dcache-flush-fail stage=put rc=-2` on the failed file): one unit writer `ENOMEM`, three
+  append or mixed writers `EIO` after 0.01 to 0.02 s. No fix run has either.
+
 **Other `EIO` in these runs.**
 
 - One in fix 3, no hole: write admission. Its own pressure flush sent a report with the deadline 17 ms away
@@ -917,8 +929,7 @@ about 29 s before). `retired=1` is the server saying it turned an applied reserv
   stage=buffer ... rc=-5`, `now_ms` equal to `deadline_ms`). `fuse_write_admit_run` turns every other flush result into `EIO`
   (`src/client/efs_fuse/write.c:164-167`). Nothing was accepted and the file is as accepted. Expected `EAGAIN`. The admission code and
   `fuse_pressure_flush` are unchanged from `56c751ff9`; not changed here.
-- Base, three append or mixed calls: `EIO` after 0.01 to 0.02 s, file as accepted. No append or mixed call of a fix run failed before
-  29.99 s.
+- The three immediate base `EIO` above left their files as accepted. No append or mixed call of a fix run failed before 29.99 s.
 - Sync shape (fix 14, base 8): each run's count equals its `efs-fuse fsync:` failure lines (the flush after the data was accepted,
   which answers `EIO`). These files were not read back.
 
@@ -943,6 +954,10 @@ Git): node9900 `~/efs-artifacts/k170-20261124/readback-20261128/`, 237 files, `S
 `test_k170_open_flush.py` did not compile on Linux (`FALLOC_FL_KEEP_SIZE` defined twice), so its sanitizer runs and mutants failed
 with it. After the test-only fix (`5d06f5f83`) the test passes plain, with `EFS_TEST_SANITIZE=1` and with `EFS_TEST_TSAN=1` (0
 ThreadSanitizer warnings), and `open_flush_mutants.py` kills all 14.
+The 8 files the Mac could not run (`test_create_retry_ack`, `test_create_retry_identity`, `test_namespace_bounds`,
+`test_faults_env_ignored`, `test_put_drain`, `test_k150_collector`, `test_node_waiter_cut`, `test_k114_read_sites`) pass there too,
+built at `295a61548` (same `src/`), the last two with every case in `tests/budgets.tsv`: 36 invocations, 0 failed. Logs: node9900
+`~/efs-artifacts/k170-20261124/rest-20261128/`, `SHA256SUMS` sha256 `bbd863ea158e2b3511ca1ca0c6d49953018281542e8d9cd910938ec804bb7306`.
 
 **Not checked:** whether the size covers the run when nothing is appended afterwards; which wait uses up the deadline; sync and unit
 files; any hold shorter than 30 s; K171's branch.
