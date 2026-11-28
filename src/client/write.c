@@ -8386,8 +8386,9 @@ int efs_dcache_flush_ino(efs_ino_t ino)
     int w;
 
     if (rc != EFS_OK) {
-        fprintf(stderr, "dcache-flush-fail ino=%llu stage=put rc=%d\n",
-                (unsigned long long)ino, rc);
+        if (rc != EFS_ERR_DRAIN_BUDGET) /* the writer waits and retries (K170) */
+            fprintf(stderr, "dcache-flush-fail ino=%llu stage=put rc=%d\n",
+                    (unsigned long long)ino, rc);
         return rc;
     }
     /* Another flusher (reclaim, a second close) may hold this inode's

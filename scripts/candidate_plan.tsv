@@ -156,3 +156,4 @@ K198	a	SK	-	SK=memory	-	tcp	7	270
 K194	b	G	test_k194_report_resolve,test_k188_held_append,test_append_catchup_host	-	-	tcp	3	30
 K199	b	G	test_namespace_bounds,test_txn_apply_exact,test_k32_entry_count	-	-	tcp	3	30
 K177	b	G	test_client_processes,test_client_stop	-	-	tcp	3	30
+K170	b	G	test_k170_drain_scratch,test_k170_open_flush,test_k170_replay_refusal	-	-	tcp	3	30

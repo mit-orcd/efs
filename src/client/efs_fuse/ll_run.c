@@ -441,7 +441,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
         return;
     }
     end = (uint64_t)offset + (uint64_t)length;
-    rc = efs_append_flush_report(fi, (efs_ino_t)ino);
+    rc = efs_append_flush_report("fallocate", (efs_ino_t)ino);
     if (rc != EFS_OK) {
         lookup_memo_mutation_end();
         t_req = NULL;

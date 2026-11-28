@@ -53,7 +53,7 @@ static int efs_client_busy_retry_take(void){return 0;}
 static void efs_client_opid_wait_changed(uint64_t s,unsigned m){(void)s;(void)m;}
 static int efs_open_close_unadmitted(efs_ino_t i){(void)i;return 0;}
 static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
-static int efs_append_flush_report(struct fuse_file_info*f,efs_ino_t i){(void)f;(void)i;return EFS_OK;}
+static int efs_append_flush_report(const char*c,efs_ino_t i){(void)c;(void)i;return EFS_OK;}
 static int efs_file_sync_error(struct fuse_file_info*f,efs_ino_t i,int stalled,int rc){(void)f;(void)i;(void)stalled;return rc;}
 static void efs_fuse_log_err(const char*w,int rc,efs_ino_t i,uint64_t o,size_t n,const char*p){(void)w;(void)rc;(void)i;(void)o;(void)n;(void)p;logged++;}
 static int efs_client_rpc_flock(unsigned ex,efs_ino_t i,uint32_t op,uint64_t who){assert(ex==1 && i==4097);requests++;operation=op;owner=who;return reply;}

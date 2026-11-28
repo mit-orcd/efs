@@ -37,7 +37,7 @@ M = [  # name, file, old, new, test
  ('deadline BUSY overrides a cut', W, 'if (!f->error) /* BUSY ranks lowest: see below */', 'if (!f->error || f->error == EFS_ERR_DRAIN_BUDGET)', 'replay_fan_budget'),
  ('deadline BUSY overrides a real error', W, 'if (!f->error) /* BUSY ranks lowest: see below */', 'if (1)', 'replay_fan_budget'),
  ('hop stale_repull_replay', W, 'error = replay_fan_run(rp, replayed);', 'error = replay_fan_run(rp, replayed);\n        if (error == -1000) error = EFS_ERR_NOMEM;', 'stale_recovery'),
- ('hop report_replay_snapshot', W, 'return stale_repull_replay(ds,only_ino,crecs,cseq,cn);', 'int h=stale_repull_replay(ds,only_ino,crecs,cseq,cn);return h==-1000?EFS_ERR_NOMEM:h;', 'report_resolved_retry'),
+ ('hop report_replay_snapshot', W, 'int rc=stale_repull_replay(ds,only_ino,crecs,cseq,cn);', 'int rc=stale_repull_replay(ds,only_ino,crecs,cseq,cn);if(rc==-1000)rc=EFS_ERR_NOMEM;', 'report_resolved_retry'),
  ('hop send loop', W, '                    rc = replay_rc;\n                    break;', '                    rc = replay_rc == -1000 ? EFS_ERR_NOMEM : replay_rc;\n                    break;', 'k122_report_loop'),
  ('hop resolved replay', W, 'else rc=replay_rc;', 'else rc=replay_rc==-1000?EFS_ERR_NOMEM:replay_rc;', 'k122_report_loop'),
  ('hop resolved replay (block harness)', W, 'else rc=replay_rc;', 'else rc=replay_rc==-1000?EFS_ERR_NOMEM:replay_rc;', 'report_resolved_retry'),
