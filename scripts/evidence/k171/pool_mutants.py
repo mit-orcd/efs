@@ -23,6 +23,7 @@ LIMIT_S = 60
 WB, PUT = 'src/client/efs_fuse/writeback.c', 'src/client/write.c'
 WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_pool_budget'
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
+COMPACT = 'test_put_ticket_compact'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
@@ -99,6 +100,18 @@ MUTANTS = {
         'src/client/progress.c', 'if (v.end && !source->of_self)', 'if (v.end)', SHARD),
     'PUT: a queued job renews nobody': (
         PUT, 'efs_line_served(&g_put_sh[si].room);', '', SHARD),
+    'ledger: a retired slot is found': (
+        OWNER, 'g_ledger.e[at].ticket.id.seq == seq && !g_ledger.e[at].gone', 'g_ledger.e[at].ticket.id.seq == seq', COMPACT),
+    'ledger: a walk returns a retired slot': (
+        OWNER, 'while (at < g_ledger.end && g_ledger.e[at].gone) at++;', '', COMPACT),
+    'ledger: a walk repeats its ticket': (
+        OWNER, 'ledger_slot_of(seq + 1)', 'ledger_slot_of(seq)', COMPACT),
+    'ledger: a retired ticket stays indexed': (
+        OWNER, '*at = e->same_next;', '', COMPACT),
+    'ledger: compaction keeps retired slots': (
+        OWNER, 'if (!g_ledger.e[i].gone) g_ledger.e[out++]', 'g_ledger.e[out++]', COMPACT),
+    'ledger: compaction leaves the head behind': (
+        OWNER, 'g_ledger.head = 0;\n        g_ledger.end = out;', 'g_ledger.end = out;', COMPACT),
     'ledger: a settle wakes nobody': (
         OWNER, 'if (freed) efs_line_wake(&g_ledger.room);', '(void)freed;', TICKET),
     'ledger: a never-sent release wakes nobody': (
@@ -372,12 +385,14 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, SCRATCH, STAGE, RETRY, REPLY,
-             HELD, DRAIN, WIN, CALLERS, ENTRY):
+# Arguments, if any, select the mutants whose name holds one of them.
+chosen = {n: m for n, m in MUTANTS.items() if not sys.argv[1:] or any(a in n for a in sys.argv[1:])}
+assert chosen, 'no mutant matches'
+for test in sorted({m[-1] for m in chosen.values()}):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:
-    results = list(pool.map(judge, MUTANTS.items()))
+    results = list(pool.map(judge, chosen.items()))
 for killed, name, where, err in results:
     print(f'{"KILLED " if killed else "SURVIVED"} {name}: {where}')
     if not killed:

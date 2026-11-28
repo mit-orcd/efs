@@ -124,10 +124,10 @@ __attribute__((unused))
 static void line(uint64_t ms,unsigned stay){advance_line(&g_ledger.mu,&g_ledger.room.cv,ms,stay);}
 __attribute__((unused))
 static void stream(uint64_t ms,unsigned stay){advance_line(&g_ledger.mu,&g_ledger.retired,ms,stay);}
-/* Every ticket of the ledger leaves it, from the tail: from the head each of a
- * full stream's 4098 moves all the others, most of the case's time under TSan. */
+/* Every ticket of the ledger leaves it, oldest first, as settles retire them:
+ * a retirement moves no other ticket, so this is short under TSan too. */
 static void empty(void){
- while(g_ledger.n)forget(g_ledger.e[g_ledger.n-1].ticket);
+ while(g_ledger.n)forget(g_ledger.e[g_ledger.head].ticket);
  assert(!g_ledger.room.head && !g_ledger.refused);
 }
 static struct efs_put_ticket held[8];

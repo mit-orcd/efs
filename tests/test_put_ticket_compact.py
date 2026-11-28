@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""P3-C exact compaction oracle and optional bounded local microbenchmark.
+"""P3-C exact retirement oracle and optional bounded local microbenchmark.
 
 Includes the full production owner (no algorithm copy). Reuses the existing
 public-call RPC fixture; private ledger access is only for deterministic shapes,
-byte-for-byte survivor checks and mutex/copy instrumentation. --bench prints
+survivor checks and mutex instrumentation. --bench prints
 aggregate samples only, never tickets/payloads. EFS_PUT_OWNER_SOURCE can select
 an exact baseline source file; no runtime product switch is introduced.
 """
@@ -25,7 +25,7 @@ code = '#define main public_owner_regressions\n#define efs_client_stripe_closed 
 #undef efs_client_stripe_closed
 #include <stdatomic.h>
 #include <sched.h>
-static uint64_t closed_seq[32], moved, hold_ns, lock_start;
+static uint64_t closed_seq[32], hold_ns, lock_start;
 static uint32_t closed_n;
 static int observing, contend;
 static atomic_int acquired, attempted;
@@ -50,15 +50,11 @@ static int measured_unlock(pthread_mutex_t *m) {
  if(observing)hold_ns+=now_ns()-lock_start;
  return pthread_mutex_unlock(m);
 }
-static void *measured_move(void *d,const void *s,size_t n){if(observing)moved+=n;return memmove(d,s,n);}
 #define pthread_mutex_lock measured_lock
 #define pthread_mutex_unlock measured_unlock
-#undef memmove
-#define memmove measured_move
 ''' + '#include "' + str(owner) + '"\n' + r'''
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef memmove
 static void *waiter(void *unused) {
  (void)unused;
  while(!atomic_load(&acquired))sched_yield();
@@ -67,17 +63,67 @@ static void *waiter(void *unused) {
  pthread_mutex_unlock(&g_ledger.mu);return NULL;
 }
 static struct ledger_entry *saved;
+static void drop_ledger(void){
+ free(g_ledger.e);g_ledger.e=NULL;g_ledger.n=g_ledger.cap=g_ledger.head=g_ledger.end=0;
+ memset(g_by_object,0,sizeof(g_by_object));
+}
 static void seed(uint32_t n){
- free(g_ledger.e);g_ledger.e=calloc(LEDGER_MAX,sizeof(*g_ledger.e));assert(g_ledger.e);
- g_ledger.n=n;g_ledger.cap=LEDGER_MAX;
+ drop_ledger();g_ledger.e=calloc(LEDGER_MAX,sizeof(*g_ledger.e));assert(g_ledger.e);
+ g_ledger.n=g_ledger.end=n;g_ledger.cap=LEDGER_MAX;
  for(uint32_t i=0;i<n;i++){
   struct ledger_entry *e=&g_ledger.e[i];
   e->ticket.id.seq=2ull*i+1;e->ticket.object=100+i;e->ticket.ino=4097;
   e->ticket.ci=i;e->ticket.inode_gen=7;e->ticket.order=i*31ull;
   memset(e->ticket.checksums,(unsigned char)i,sizeof(e->ticket.checksums));
   e->putting=i%3==0;e->done=i%3==1;e->sent=i%2;
+  uint64_t *bucket=object_bucket(e->ticket.object);e->same_next=*bucket;*bucket=e->ticket.id.seq;
  }
  memcpy(saved,g_ledger.e,n*sizeof(*saved));
+}
+/* A survivor is the same ticket with the same flags, found by its sequence,
+ * in sequence order; where it sits and its index links are the ledger's. */
+static void survivor(const struct ledger_entry *was,uint64_t *last){
+ struct ledger_entry *e=ledger_after(*last);
+ assert(e && e==ledger_find(was->ticket.id.seq));
+ assert(!memcmp(&was->ticket,&e->ticket,sizeof(e->ticket)));
+ assert(e->putting==was->putting && e->done==was->done && e->sent==was->sent);
+ *last=e->ticket.id.seq;
+}
+/* Every live ticket is in the index by object, once. */
+static void indexed(void){
+ uint32_t seen=0;
+ for(uint32_t b=0;b<(1u<<OBJECT_BITS);b++)
+  for(uint64_t seq=g_by_object[b];seq;){
+   struct ledger_entry *e=ledger_find(seq);
+   assert(e && object_bucket(e->ticket.object)==&g_by_object[b]);
+   seq=e->same_next;seen++;
+  }
+ assert(seen==g_ledger.n);
+}
+/* Retired slots are reused only by compaction: tickets retired all over a full
+ * ledger, then as many admitted, in several shapes of what is left. */
+static void compaction(uint32_t every,uint32_t oldest){
+ drop_ledger();next_seq=1;
+ static struct efs_put_ticket all[2*LEDGER_MAX];uint32_t n=0,live=0;
+ static uint8_t out[2*LEDGER_MAX];memset(out,0,sizeof(out));
+ while(n<LEDGER_MAX)
+  assert(!ledger_add(4097,n,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&all[n])),n++;
+ for(uint32_t i=0;i<n;i++)if(i<oldest || i%every){settle_forget(&all[i],1,1,1);out[i]=1;}
+ while(efs_client_put_outstanding()<LEDGER_MAX && n<2*LEDGER_MAX)
+  assert(!ledger_add(4097,n,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&all[n])),n++;
+ assert(g_ledger.cap<=LEDGER_SLOTS && g_ledger.end<=g_ledger.cap);
+ uint64_t last=0;
+ for(uint32_t i=0;i<n;i++){
+  if(out[i]){assert(!ledger_find(all[i].id.seq));continue;}
+  struct ledger_entry *e=ledger_after(last);
+  assert(e && !memcmp(&e->ticket,&all[i],sizeof(all[i])));last=all[i].id.seq;live++;
+ }
+ assert(!ledger_after(last) && live==efs_client_put_outstanding());
+ indexed();
+ /* A completion finds its ticket by object, and only that one. */
+ efs_client_put_release(all[n-1].id.seq,1);
+ efs_client_put_done(all[n-1].ino,all[n-1].ci,all[n-1].object);
+ assert(ledger_find(all[n-1].id.seq)->done && !ledger_after(0)->done);
 }
 /* Reply order intentionally differs from global sequence order. One
  * acknowledged missing seq represents removal while an RPC was in flight. */
@@ -93,7 +139,7 @@ static void trial(uint32_t size,uint32_t batch,int shape,uint32_t mask,int leadi
    remove[pos]=1;expected[nc++]=t[j].id.seq;
   }
  }
- observing=1;contend=contention;closed_n=0;moved=hold_ns=0;
+ observing=1;contend=contention;closed_n=0;hold_ns=0;
  atomic_store(&acquired,0);atomic_store(&attempted,0);
  pthread_t th;if(contention)assert(!pthread_create(&th,NULL,waiter,NULL));
  settle_forget(t,batch,mask,leading);
@@ -101,11 +147,9 @@ static void trial(uint32_t size,uint32_t batch,int shape,uint32_t mask,int leadi
  observing=contend=0;
  assert(closed_n==nc && !memcmp(expected,closed_seq,nc*sizeof(*expected)));
  assert(g_ledger.n==size-nc);
- uint32_t out=0;
- for(uint32_t i=0;i<size;i++)if(!remove[i]){
-  assert(!memcmp(saved+i,g_ledger.e+out,sizeof(*saved)));
-  assert(ledger_find(saved[i].ticket.id.seq)==g_ledger.e+out);out++;
- }
+ uint64_t last=0;
+ for(uint32_t i=0;i<size;i++)if(!remove[i])survivor(saved+i,&last);
+ assert(!ledger_after(last));
  for(uint32_t i=0;i<nc;i++)assert(!ledger_find(expected[i]));
 }
 /* Duplicate identities exercise exact once-only retirement, including a
@@ -126,10 +170,9 @@ static void duplicate_trial(int leading, uint32_t mask){
  settle_forget(t,8,mask,leading);observing=0;
  assert(closed_n==count && !memcmp(closed_seq,expected,count*sizeof(*expected)));
  assert(g_ledger.n==32-count);
- uint32_t out=0;
- for(uint32_t i=0;i<32;i++)if(!remove[i]){
-  assert(!memcmp(saved+i,g_ledger.e+out,sizeof(*saved)));out++;
- }
+ uint64_t last=0;
+ for(uint32_t i=0;i<32;i++)if(!remove[i])survivor(saved+i,&last);
+ assert(!ledger_after(last));indexed();
  for(uint32_t i=0;i<count;i++)assert(!ledger_find(expected[i]));
 }
 static int cmp64(const void *a,const void *b){uint64_t x=*(const uint64_t*)a,y=*(const uint64_t*)b;return (x>y)-(x<y);}
@@ -157,27 +200,30 @@ int main(int argc,char **argv){
  assert(next_seq==before && g_ledger.n==LEDGER_MAX);
  settle_forget(&t,1,1,1);
  assert(!ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&new_ticket));
- assert(g_ledger.n==LEDGER_MAX && g_ledger.e[LEDGER_MAX-1].putting);
- assert(g_ledger.e[LEDGER_MAX-1].ticket.id.seq==before);
+ assert(g_ledger.n==LEDGER_MAX && ledger_find(before)->putting);
+ assert(!ledger_after(before));
  assert(ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&new_ticket)==EFS_ERR_BUSY);
+ const uint32_t shapes[]={2,3,7,1000,LEDGER_MAX};
+ for(unsigned i=0;i<5;i++){compaction(shapes[i],0);compaction(shapes[i],LEDGER_MAX/3);}
+ puts("retired slots: compaction, order, index by object, ten shapes PASS");
  puts("P3-C sparse/dense/zero masks, leading counts, reordered replies, missing ACKs, exact survivor bytes/order/flags, capacity PASS");
  if(argc>1){
   const uint32_t sizes[]={64,4096,65536}, batches[]={1,8,32};
   printf("entry_bytes=%zu reps=21 clock=monotonic optimization=O2\n",sizeof(*saved));
-  puts("occupancy,batch,shape,moved_bytes,hold_p50_ns,hold_p95_ns,wait_p50_ns,wait_p95_ns");
+  puts("occupancy,batch,shape,hold_p50_ns,hold_p95_ns,wait_p50_ns,wait_p95_ns");
   for(unsigned s=0;s<3;s++)for(unsigned b=0;b<3;b++)for(int shape=0;shape<3;shape++){
-   uint64_t h[21],w[21],bytes=0;
+   uint64_t h[21],w[21];
    for(unsigned r=0;r<21;r++){
     trial(sizes[s],batches[b],shape,0xffffffffu,0,0,1);
-    h[r]=hold_ns;w[r]=waiter_ns;bytes=moved;
+    h[r]=hold_ns;w[r]=waiter_ns;
    }
    qsort(h,21,sizeof(*h),cmp64);qsort(w,21,sizeof(*w),cmp64);
-   printf("%u,%u,%d,%llu,%llu,%llu,%llu,%llu\n",sizes[s],batches[b],shape,
-    (unsigned long long)bytes,(unsigned long long)h[10],(unsigned long long)h[19],
+   printf("%u,%u,%d,%llu,%llu,%llu,%llu\n",sizes[s],batches[b],shape,
+    (unsigned long long)h[10],(unsigned long long)h[19],
     (unsigned long long)w[10],(unsigned long long)w[19]);
   }
  }
- free(saved);free(g_ledger.e);g_ledger.e=NULL;g_ledger.n=g_ledger.cap=0;
+ free(saved);drop_ledger();
  return 0;
 }
 '''
