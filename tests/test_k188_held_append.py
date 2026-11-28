@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""K188 live: an O_APPEND write applied by a flush that was answered STALE and other clients' appends.
+"""K188/K194 live: an O_APPEND write applied by a flush that was answered STALE and other clients of the file.
 
-Two mounts of one healthy cluster. A write()s one chunk with O_APPEND and fsync()s while a member fault
+Mounts of one healthy cluster. A write()s one chunk with O_APPEND and fsync()s while a member fault
 (EFS_FAULT_REPORT_STALE_FILE) answers that file's first publication STALE, as a stale record of another file in the same
-flush would: every record applied, the append not completed, so B still stat()s size 0. By case (arguments, default
-"rewrite cut"):
+flush would: every record applied. In "rewrite" and "cut" the fault also skips the host's completion step ("skip" in the
+file), which leaves what a client that stops between apply and completion leaves: B still stat()s size 0. By case
+(arguments, default "rewrite cut"):
 
-  rewrite  A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count. Then B
-           cuts X to 0, A writes 4 KiB at 0 and fsyncs, and B must see 4 KiB: the completed append's end is not claimed.
-  cut      A close()s X and the host completes the append. B cuts X to 0 and writes 100 KiB; A then writes 4 KiB at 0 and
-           fsyncs, and X must stay 100 KiB: the end A was granted is gone with its last close.
-  open     A writes nothing more and keeps X open; B's open and write are timed and printed, not judged.
-  closed   as open, after A close()s X; B opens at once, and its own open keeps the host from completing the append.
-
-The test budgets have one row for "rewrite" and one for "cut". "open" and "closed" do not run by default: today B's write ends in EIO there after about 26 s (completing the append
-without a later flush of A needs the server).
+  rewrite    A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count. Then B
+             cuts X to 0, A writes 4 KiB at 0 and fsyncs, and B must see 4 KiB: the completed append's end is not claimed.
+  cut        A close()s X and the host completes the append. B cuts X to 0 and writes 100 KiB; A then writes 4 KiB at 0
+             and fsyncs, and X must stay 100 KiB: the end A was granted is gone with its last close.
+  open       A writes nothing more and keeps X open. Right after A's fsync() B must see the chunk, and B's O_APPEND
+             write must return its full count.
+  closed     as open, after A close()s X.
+  stale-cut  A keeps X open. B cuts X to 0; A writes 4 KiB at 0 and fsyncs; B must see 4 KiB: the host completed the
+             append, so the end A still owes is from before the cut and must not be taken.
+  lost       no fault. A appends one chunk, then 4 KiB, and is stopped (SIGSTOP) before it publishes the second. B
+             writes 4 KiB inside that second range and fsyncs: a third mount must not see the file as long as A's second
+             append. A resumes and fsyncs: A's bytes read back. B cuts X, A writes 4 KiB at 0: 4 KiB.
 
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
 /dev/fuse, fusermount3 or efs-fuse.
 """
-import errno, hashlib, os, re, shutil, sys, tempfile, time
+import errno, hashlib, os, re, shutil, signal, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,7 +38,7 @@ if not fuse_ok():
 
 CHUNK, SMALL, CUT, BOUND = 128 * 1024, 4 * 1024, 100 * 1024, 10.0
 cases = sys.argv[1:] or ['rewrite', 'cut']
-assert set(cases) <= {'rewrite', 'cut', 'open', 'closed'}, cases
+assert set(cases) <= {'rewrite', 'cut', 'open', 'closed', 'stale-cut', 'lost'}, cases
 work = Path(tempfile.mkdtemp(prefix='efs-k188h-', dir=os.environ.get('TMPDIR')))
 stale = work / 'stale'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
@@ -52,12 +56,14 @@ def stale_append(c, case):
     x = f'{case}-x'
     (A.path / x).touch()
     xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
-    stale.write_text(str(os.fstat(xfd).st_ino))
+    skip = ' skip' if case in ('rewrite', 'cut') else ''
+    stale.write_text(f'{os.fstat(xfd).st_ino}{skip}')
     assert os.write(xfd, content('a-x', CHUNK)) == CHUNK, 'short append'
     os.fsync(xfd)
     assert not stale.exists(), 'no member answered a publication of X STALE'
     A.wait_log(r'report-stale: chunks=1 runs=1 committed=1 replayed=0 retained=0')
-    assert (size := os.stat(B.path / x).st_size) == 0, f'the append is already complete: B sees size {size}'
+    if skip:
+        assert (size := os.stat(B.path / x).st_size) == 0, f'the append is already complete: B sees size {size}'
     return A, B, x, xfd
 
 
@@ -93,7 +99,69 @@ def cut_after_close(c, case, A, B, x, xfd):
     return None
 
 
+def small_at_zero_after_cut(case, A, B, C, x):
+    """B cuts X to 0, A writes 4 KiB at 0 and fsyncs: C must see 4 KiB. Returns the failure or None."""
+    t = time.monotonic()
+    try:
+        os.truncate(B.path / x, 0)
+    except OSError as e:
+        return f'{case}: B truncate failed {errno.errorcode.get(e.errno, e.errno)} after {time.monotonic() - t:.2f} s'
+    print(f'{case}: B truncate returned after {time.monotonic() - t:.2f} s', flush=True)
+    w = os.open(A.path / x, os.O_WRONLY)
+    assert os.pwrite(w, content('a-x3', SMALL), 0) == SMALL, 'A write of X after the cut'
+    os.fsync(w)
+    os.close(w)
+    end = time.monotonic() + BOUND
+    while (size := os.stat(C.path / x).st_size) != SMALL and time.monotonic() < end:
+        time.sleep(0.1)
+    print(f'{case}: after B cut X and A wrote {SMALL} bytes: stat size={size}', flush=True)
+    return None if size == SMALL else f'{case}: size {size} after the cut, want {SMALL}'
+
+
+def lost(c, case):
+    """B writes inside A's second append before A publishes it."""
+    try:
+        A = Mount(c, 1, f'a-{case}')
+        B = Mount(c, 2, f'b-{case}')
+        C = Mount(c, 3, f'c-{case}')
+        x = f'{case}-x'
+        (A.path / x).touch()
+        xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+        one_, two = content('a-w1', CHUNK), content('a-w2', SMALL)
+        assert os.write(xfd, one_) == CHUNK and os.write(xfd, two) == SMALL, 'short append'
+        os.kill(A.p.pid, signal.SIGSTOP)
+        try:
+            w = os.open(B.path / x, os.O_WRONLY)
+            assert os.pwrite(w, content('b-x', SMALL), CHUNK) == SMALL, 'B write'
+            os.fsync(w)
+            os.close(w)
+            seen = os.stat(C.path / x).st_size
+        finally:
+            os.kill(A.p.pid, signal.SIGCONT)
+    except Exception as e:
+        raise AssertionError(f'SETUP: {case}: {e!r}') from e
+    print(f'{case}: with A stopped, after B wrote inside A\'s second append: size={seen}', flush=True)
+    bad = []
+    if seen > CHUNK:
+        bad.append(f'{case}: size {seen}: A\'s append counted before A published it')
+    os.fsync(xfd)
+    size = os.stat(C.path / x).st_size
+    data = (C.path / x).read_bytes()
+    print(f'{case}: after A\'s fsync: size={size}', flush=True)
+    if size != CHUNK + SMALL or data != one_ + two:
+        bad.append(f'{case}: size {size} read {len(data)} after A\'s fsync, want A\'s {CHUNK + SMALL} bytes')
+    after = small_at_zero_after_cut(case, A, B, C, x)
+    if after:
+        bad.append(after)
+    os.close(xfd)
+    for m in (C, B, A):
+        m.close()
+    return '; '.join(bad) or None
+
+
 def one(c, case):
+    if case == 'lost':
+        return lost(c, case)
     try:
         A, B, x, xfd = stale_append(c, case)
     except Exception as e:
@@ -101,6 +169,15 @@ def one(c, case):
     if case == 'cut':
         return cut_after_close(c, case, A, B, x, xfd)
     want = CHUNK
+    if case != 'rewrite':
+        size = os.stat(B.path / x).st_size
+        print(f'{case}: right after A\'s fsync B sees size={size}', flush=True)
+    if case == 'stale-cut':
+        bad = small_at_zero_after_cut(case, A, B, B, x)
+        os.close(xfd)
+        B.close()
+        A.close()
+        return bad or (None if size == CHUNK else f'{case}: size {size} right after A\'s fsync, want {CHUNK}')
     if case == 'rewrite':
         w = os.open(A.path / x, os.O_WRONLY)
         assert os.pwrite(w, content('a-x2', SMALL), 0) == SMALL, 'A overwrite of X'
@@ -120,22 +197,16 @@ def one(c, case):
     size = os.stat(B.path / x).st_size
     print(f'{case}: B O_APPEND write() {how} after {waited:.2f} s; B stat size={size}', flush=True)
     bad = None
-    if case == 'rewrite' and not (got == SMALL and waited < BOUND and size == want + SMALL):
+    if not (got == SMALL and waited < BOUND and size == want + SMALL):
         bad = f'{case}: B append {how} after {waited:.2f} s, size={size}'
+    if case != 'rewrite' and not bad:
+        data = (B.path / x).read_bytes()
+        if data != content('a-x', CHUNK) + content('b-x', SMALL):
+            bad = f'{case}: read {len(data)} bytes that are not A\'s chunk then B\'s append'
     if case == 'rewrite' and not bad:
         os.close(bfd)
         bfd = -1
-        os.truncate(B.path / x, 0)
-        w = os.open(A.path / x, os.O_WRONLY)
-        assert os.pwrite(w, content('a-x3', SMALL), 0) == SMALL, 'A write of X after the cut'
-        os.fsync(w)
-        os.close(w)
-        end = time.monotonic() + BOUND
-        while (size := os.stat(B.path / x).st_size) != SMALL and time.monotonic() < end:
-            time.sleep(0.1)
-        print(f'{case}: after B cut X and A wrote {SMALL} bytes: B stat size={size}', flush=True)
-        if size != SMALL:
-            bad = f'{case}: size {size} after the cut, want {SMALL}'
+        bad = small_at_zero_after_cut(case, A, B, B, x)
     for fd in (bfd, xfd):
         if fd >= 0:
             try:
