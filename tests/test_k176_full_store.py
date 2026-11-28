@@ -15,12 +15,12 @@ mount with a small buffer budget, no spare member for any chunk.
 - On a further mount, with an empty cache, one small write is accepted and
   cannot be stored: fsync() on one file and close() on another answer ENOSPC.
 - The fault is lifted. A further mount overwrites 6 MiB it had stored before the
-  fill, and cannot store the new bytes; the members' count of fragment PUTs
-  stops moving once the refusal is final. `efs-fuse --stop` there is refused
+  fill, and cannot store the new bytes; its log gains no refused PUT once the
+  refusal is final. `efs-fuse --stop` there is refused
   after one drain pass.
 - The writers' mount logs each member's verdict once, nothing per refused
   write(), and a line when room is seen again.
-- The files are removed: the members' ledgers drop, no mount sends anything by
+- The files are removed: the members' ledgers drop, that mount sends nothing by
   itself, then fsync() and close() of the overwriting descriptor return 0 with
   the new bytes stored. New files are written, fsynced, closed and read back.
 Every call's result and the client's pressure lines are printed before the
@@ -91,27 +91,22 @@ def used(node):
     return int(m[1])
 
 
-def puts():
-    """(fragment PUTs, refused ones) the three members have counted."""
-    total = [0, 0]
-    for i in (1, 2, 3):
-        rc, text = mgmt(env, 'io-stats', c.ep(i))
-        m = re.search(r'\bput_chunk\s+ops=(\d+)\s+bytes=\d+\s+errors=(\d+)', text)
-        assert rc == 0 and m, text
-        total = [total[0] + int(m[1]), total[1] + int(m[2])]
-    return total
+def refusals(m):
+    """Refused PUTs the mount has logged. Its own log: a member's io-stats can
+    trail by up to 63 completions per worker until the worker exits."""
+    return m.text().count('put quota backpressure')
 
 
-def parked(before):
-    """The counts once they have moved past `before` and then stayed the same for
-    two seconds of polling; None if the mounts never stop sending."""
+def parked(m, before):
+    """The count once it has moved past `before` and then stayed the same for
+    two seconds of polling; None if the mount never stops sending."""
     end = time.monotonic() + 120   # only ends a hung run
     last, same = None, 0
     while time.monotonic() < end:
-        now = puts()
+        now = refusals(m)
         same = same + 1 if now == last else 0
         last = now
-        if same == 4 and now[1] > before[1]:
+        if same == 4 and now > before:
             return now
         time.sleep(0.5)
     return None
@@ -250,15 +245,15 @@ try:
     fault.unlink()
     # New bytes accepted for stored chunks: the flush thread sends them, is
     # refused, and has to park once the verdict is final.
-    before = puts()
+    before = refusals(p)
     held = subprocess.Popen([sys.executable, __file__, '--hold', str(p.path / 'held'), str(HELD)],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     n = held.stdout.readline().split()
     check(n == [str(REQ)] * HELD, 'writes the cache takes', n)
     t = time.monotonic()
-    quiet = parked(before)
-    print(f'held file: PUTs {before} -> {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
-    check(quiet, 'refused chunks are sent again for ever', before, puts())
+    quiet = parked(p, before)
+    print(f'held file: refused PUTs {before} -> {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
+    check(quiet, 'refused chunks are sent again for ever', before, refusals(p))
     # `efs-fuse --stop` with those bytes unsent: one drain pass, refused, the mount kept.
     ctl = [str(k33_daemons.root / 'tests/faults/fullwait-client')]
     t = time.monotonic()
@@ -271,9 +266,9 @@ try:
     r = subprocess.run(ctl + ['--resume', str(p.path)], env=mount_env, capture_output=True, text=True, timeout=HUNG_S)
     check(r.returncode == 0, '--resume', r.stderr)
     t = time.monotonic()
-    quiet = parked(quiet or before)
-    print(f'after --resume: PUTs {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
-    check(quiet, 'chunks are sent again for ever after the refused stop', puts())
+    quiet = parked(p, quiet or before)
+    print(f'after --resume: refused PUTs {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
+    check(quiet, 'chunks are sent again for ever after the refused stop', refusals(p))
 
     # Room again: removed files free the members, new writes succeed.
     full = [used(i) for i in (1, 2, 3)]
@@ -285,11 +280,12 @@ try:
         time.sleep(0.1)
     print(f'ledgers after unlink: {[used(i) for i in (1, 2, 3)]} of {full} after {time.monotonic() - t:.1f} s', flush=True)
     check(time.monotonic() < end, 'room never came back')
-    freed = puts()
-    check(freed == quiet, 'a parked mount sent a chunk when room returned', quiet, freed)
+    # A refused send logs a line; an accepted one clears the full verdict and logs that.
+    check(refusals(p) == quiet and not re.search(r'put-full-verdict node=\d+ full=0 ', p.text()),
+          'a parked mount sent a chunk when room returned', quiet, refusals(p))
     t = time.monotonic()
     got = held.communicate('go\n', timeout=HUNG_S)[0].split()
-    print(f'held file after room: fsync, close = {got} in {time.monotonic() - t:.1f} s, PUTs {puts()}', flush=True)
+    print(f'held file after room: fsync, close = {got} in {time.monotonic() - t:.1f} s', flush=True)
     check(got == ['OK', 'OK'], 'fsync of the held file once there is room', got)
     data, e = call((v.path / 'held').read_bytes)
     check(data == payload('held', REQ) * HELD, 'the held bytes are stored', name_of(e))

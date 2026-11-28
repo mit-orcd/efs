@@ -4286,7 +4286,7 @@
     "tests/test_k171_ticket_wait.py": "80ce16ae5797ab3bd89c03e464f37f45230aca7b1a6bd718319ae37459c8499f",
     "tests/test_k176_flush_park.py": "2791d2f490df501d4c098280db7cb845c8732188fb0cd79e4c4ae1b7dcb9ac25",
     "tests/test_k176_full_ask.py": "9cff5850cb8d7e54d607e2bc34a25815379b15c4d3dee11f79c4478499ff0374",
-    "tests/test_k176_full_store.py": "855bbf0a292157508828f51fc04c1224c10f95fe0e6941bff805efc3afdfd81c",
+    "tests/test_k176_full_store.py": "1bc28aeaab853b734d01d74f317555e7ffbdbe1b9ba550fcdaca80a74477e4bb",
     "tests/test_k176_full_verdict.c": "a040d7f3ad4cb81f9287161ae3ef1736a6431e214d3ac431dcf2ce23f1be8f69",
     "tests/test_k184_create_stale.py": "035f17d6bc78256ac27dcbb78ce4cecae9f81e92b0d8d32d1a41ec496cb2f8d6",
     "tests/test_k185_read.py": "2b2c3b15e49eeb60207605509333cceee7719536b281460ee8985c23d9c19b9f",
@@ -4839,10 +4839,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3760
+    "calls": 3759
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ab44e90653edf9be96a10b2bcbd75dcc22d49e5d"
+  "source_commit": "17f026ee16e43be8f229163571a0064cae7c2fd5"
 }

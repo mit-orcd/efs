@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `ab44e90653edf9be96a10b2bcbd75dcc22d49e5d`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 26,888 nodes, 109,780 directed typed edges, 1033 communities.
+Source base: `17f026ee16e43be8f229163571a0064cae7c2fd5`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 26,888 nodes, 109,779 directed typed edges, 1030 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,7 +20,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 35599
+- `calls`: 35598
 - `case_of`: 124
 - `contains`: 37753
 - `contract`: 50
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3760}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3759}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
