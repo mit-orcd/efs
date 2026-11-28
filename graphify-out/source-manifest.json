@@ -3641,7 +3641,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "64dea8a7f0febc5e757eaaeaafd1c65ced5e25ae94f2a85b1f48d5a9186f213e",
+    "src/server/raft_host.c": "8652b46452e154b7e1ca54a64d7b64332d2d22e947e0f31184cdf5196aa9f7f8",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "d3d8c3f9620ebf5ca665b12ce44807305748f613337902ab48f30dfd11e2f897",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -4838,5 +4838,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "8be3b62e95fde4e870f91a9654550019744fe806"
+  "source_commit": "f68bfa204bf9d361d1cc2a81aa3e23dd7df973f8"
 }
