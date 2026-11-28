@@ -38,8 +38,8 @@
 
 Pressure flush allocations return an allocation-local reason through
 `efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino`,
-`efs_client_report_pressure_ino` and `efs_append_flush_report_write` (the flush a
-`write()` runs itself) enable the local `EFS_ERR_DRAIN_BUDGET` status;
+`efs_client_report_pressure_ino` and `efs_append_flush_report` (the flush a
+`write()`, `fsync`, close, `fallocate` or `utimens` runs itself) enable the local `EFS_ERR_DRAIN_BUDGET` status;
 `put_pool_run` carries that scope to queued jobs and `put_pool_thread` restores it
 afterward, and `replay_fan_run` carries it, with the submitter's pressure waiter,
 to the STALE replay threads (so their own frees do not re-run the pass at once).
@@ -54,12 +54,15 @@ lets BUSY replace a cut. A replay's progress is not counted as published
 This status is internal, never a wire or stored value. Foreground callers retain
 NOMEM outside that pressure scope.
 
-A `write()` that must publish first (a unit past 64 chunks, the `O_APPEND`
-periodic and reservation publications, the `O_SYNC`/`O_DSYNC` flush) goes through
-`efs_append_flush_report_write`: a budget cut there waits on the buffer-pressure
-waiter, with no append stripe held, and publishes again until the write's
-deadline (`write-room-wait`). `fsync`, close, `fallocate` and `utimens` use
-`efs_append_flush_report` and still fail at once.
+A call that must publish first (a `write()`'s unit past 64 chunks, `O_APPEND`
+periodic and reservation publications and `O_SYNC`/`O_DSYNC` flush; `fsync`, close,
+`fallocate` and `utimens`) goes through `efs_append_flush_report`: a budget cut
+there waits on the buffer-pressure waiter, with no append stripe held, and
+publishes again until the call's deadline, 30 s from its start when it has none
+(`flush-room-wait caller=`, printed with `EFS_DCACHE_TRACE`). An `O_APPEND` write
+holds no unsent operation identity across that wait, its own or another
+appender's publication. `ftruncate` flushes through `efs_dcache_flush_ino`
+directly and still returns ENOMEM.
 
 ## Calls
 

@@ -35,8 +35,8 @@ static struct efs_open_ref *open_ref_find(efs_ino_t ino){for(struct efs_open_ref
 static pthread_mutex_t g_open_mu=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t clock_ms=100,delay;static unsigned flushes;static int result;
 static uint64_t stats_now_ms(void){return clock_ms;}
-static int efs_append_flush_report_write(efs_ino_t ino){
- assert(ino==42 && entry.append_publishing);flushes++;clock_ms+=delay;return result;}
+static int efs_append_flush_report(const char *c,efs_ino_t ino){
+ (void)c;assert(ino==42 && entry.append_publishing);flushes++;clock_ms+=delay;return result;}
 '''+body+r'''
 /* append_publish_burst, then the reserve that follows it in the write path (append_reserve_offset) */
 static int pb(efs_ino_t ino){int rc=append_publish_burst(ino);if(rc==EFS_OK)efs_open_append_burst_begin(ino,stats_now_ms());return rc;}
