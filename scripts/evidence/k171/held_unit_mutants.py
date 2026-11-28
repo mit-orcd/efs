@@ -34,15 +34,15 @@ MUTANTS = {
     'gate: a whole-mount or unscoped REPORT raises one': (
         'if (applied && only_ino && !gate.up)', 'if (!gate.up)'),
     'gate: never raised': (
-        '                unit_gate_raise(&gate, only_ino);', '                ;', GATE),
+        '                unit_gate_raise(&gate, only_ino);', '                (void)0;', GATE),
     'gate: left up after the loop': (
         '    unit_gate_drop(&gate);\n    if (applied)', '    if (applied)'),
     'gate: the retry shapes without it': (
         '            t_unit_gate = &gate;\n', '', GATE),
     'gate: lifted though a unit is held': (
-        '                gate_held = 1;', '                ;', GATE),
+        '                gate_held = 1;', '                (void)0;', GATE),
     'gate: never lifted by the shape': (
-        '        unit_gate_drop_locked(t_unit_gate); /* later', '        ; /* later', GATE),
+        '        unit_gate_drop_locked(t_unit_gate); /* later', '        (void)0; /* later', GATE),
     'gate: unit writes pass it': (
         '    if (unit_range(offset, len, &lo, &hi))\n        return 1;',
         '    if (unit_range(offset, len, &lo, &hi))\n        (void)hi;', GATE),
@@ -54,9 +54,9 @@ MUTANTS = {
     'gate: its drop wakes nobody': (
         '    g->up = 0;\n    unit_wake();', '    g->up = 0;', GATE),
     'gate: a refused write follows nobody': (
-        '                efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);', '                ;', GATE),
+        '                efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);', '                (void)0;', GATE),
     'wait: writers are not followed': (
-        '            efs_progress_merge(&writers, x->rec, &g_unit_cv);', '            ;', GATE),
+        '            efs_progress_merge(&writers, x->rec, &g_unit_cv);', '            (void)0;', GATE),
     'wait: later writers join the set': (
         'if (x->seq > last || (ino && x->ino != ino))', 'if ((ino && x->ino != ino) || !last)', GATE),
     'wait: a departure moves nothing': (
