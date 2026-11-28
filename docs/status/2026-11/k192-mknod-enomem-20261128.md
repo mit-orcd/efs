@@ -1,7 +1,8 @@
 # K192: `mknod()` answers `ENOMEM` in a burst of new files (Nov 28 2026)
 
 Verdict: **PASS on intel2 for the burst: with the fix every `mknod()` of the test succeeds; on devel `56c751ff9` about
-130 do and then `ENOMEM`. NOTRUN: full gate, TSan, ASan, RDMA, an NFS re-export.** Row K192 (opened on devel
+130 do and then `ENOMEM`. NOTRUN: full gate, TSan, ASan, RDMA, an NFS re-export. Review follow-up `e330a9641` (below): the same test and the
+client tests pass on intel2.** Row K192 (opened on devel
 `026632195`, which this branch does not contain yet), [K189](../k/K189.md) (found while measuring it). Branch
 `claude/k192-mknod-enomem`.
 
@@ -26,7 +27,8 @@ measured: full again within 30 s). `efs_fuse_create_at` is also `open(O_CREAT)`'
 ## Fix
 
 `efs_pending_create_settle` (`open.c`) clears `mknod()`'s token before the reply, on the call's own 30 s budget; the
-retry pass gets only what is still owed. A call that settles holds its slot only while it runs (32 FUSE threads by default).
+retry pass gets only what is still owed. A call that settles holds its slot only while it runs (32 FUSE threads by
+default).
 The drain and the new function share one step (`efs_pending_create_step`). No new sleep, no raised bound, same table
 size, no wire or server change.
 
@@ -45,6 +47,19 @@ After the review (`e330a9641`):
   lease calls inside the step retry `BUSY` themselves and return it only at the deadline, and the lease and session
   commands retry a lost reply and `NOT_PRIMARY` themselves while a deadline is set, so these come back to this loop
   rarely. No election during a burst was run.
+
+On intel2, tree `fix2` (`git archive e330a9641 -- Makefile include src tests scripts deps`, same commands): the burst
+test passes 3 of 3 (600 of 600 in 2.53 to 2.67 s on 1 thread, 2.35
+to 2.40 s on 8; the sibling calls unchanged); `refusal.py`, 1 run: no error in 600 calls, in 10 s of calls (2,298
+succeed) or after 30 s quiet, p50 4.12 and 31.37 ms for `mknod()` on 1 and 8 threads, 4.89 and 38.08 ms for `open`.
+On the same tree `test_pending_create_cleanup.py` (extended: a full table is waited for, woken by a free, answered
+`BUSY` at the deadline; `NET` and `NOT_PRIMARY` retried; a recorded answer asked once),
+`test_create_credentials.py`, `test_fuse_lease_retention.py`, `test_open_retry_fairness.py`,
+`test_k21_retry_fairness.py` pass, and the K184, K189 and K146 daemon tests pass (1 run each).
+`test_open_interface` failed to link on `e330a9641` (it lacked stubs for the two signature calls) and passes with the
+stubs of `10de7c1e4`. Binaries (SHA-256 prefixes): `efsd` (faults) `ede29bae7322087c`, `efs-fuse` `f5d51e7a85de0f62`.
+Captures: `rerun-e330a9641/` in the directory below, whose `SHA256SUMS` is now sha256
+`aeecba4e97512a4b49f555660f3ca9656505d4721069b883c63e4ff52b25ccd2`.
 
 ## Results
 
@@ -130,6 +145,6 @@ then on the host, for `T` in `base` and `fix`, one series at a time:
 `long`. Cleanup: no `efsd` or `efs-fuse` process or mount left, then remove `ROOT`.
 
 Captures (logs only, outside Git): `/Users/mike/efs-artifacts/k192-20261128/`, `SHA256SUMS` sha256
-`601a116d8d5f8862e5f742bd9c960acd165059f54d3f725c9d6e7781f8186a3f`. The first fix run of `refusal.py` was overwritten on the host and is not
+`601a116d8d5f8862e5f742bd9c960acd165059f54d3f725c9d6e7781f8186a3f` for the runs of this section. The first fix run of `refusal.py` was overwritten on the host and is not
 cited; the runs cited are `out/{base,fix}-refusal`, `out/base-refusal-1`, `out/fix-refusal-2`, `out/{base,fix}-final`
 and `out/{base,fix}-test`.
