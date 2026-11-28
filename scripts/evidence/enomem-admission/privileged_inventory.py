@@ -215,7 +215,7 @@ class Broker:
                         self.observe_producers(row,groups,clock)
                         clock()
                     scanned_at=time.monotonic()
-                self.scan_timings.append(dict(freeze_seconds=frozen_at-before_freeze,accounting_seconds=accounted_at-frozen_at,scan_seconds=scanned_at-accounted_at,thaw_seconds=time.monotonic()-scanned_at))
+                self.scan_timings.append(dict(reused_descriptor_tables=len(row.get('frozen_descriptor_tables',{})),freeze_seconds=frozen_at-before_freeze,accounting_seconds=accounted_at-frozen_at,scan_seconds=scanned_at-accounted_at,thaw_seconds=time.monotonic()-scanned_at))
                 if self.diagnostics:
                     self.sample_resources()
                     if profile:

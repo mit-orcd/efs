@@ -10,8 +10,9 @@ def main(root,source):
     check(os.geteuid()==0,'root control required')
     subprocess.run(['/usr/bin/gcc','-pthread','-O2',source,'-o',str(root/'fixture')],check=True,timeout=10)
     child=subprocess.Popen([str(root/'fixture'),str(root/'data')],stdout=subprocess.PIPE,text=True)
+    pid=child.pid;live=None
     try:
-        pid,shared,separate,error=map(int,child.stdout.readline().split())
+        pid,shared,separate,live,error=map(int,child.stdout.readline().split())
         check(pid==child.pid and error==0,'fixture threads/unshare')
         check(os.WIFSTOPPED(os.waitpid(pid,os.WUNTRACED)[1]),'fixture group stop')
         tids={pid,shared,separate}
@@ -23,6 +24,11 @@ def main(root,source):
                 row=inventory(root,expected_host=host,frozen_tasks=tasks)
                 if row['complete']:return row
             raise Refused(str(row['errors']))
+        blocked=scan(frozen)
+        check(not blocked['frozen_descriptor_tables'],'live outside table sharer allowed reuse')
+        os.kill(live,signal.SIGKILL);os.kill(pid,signal.SIGCONT)
+        check(os.WIFSTOPPED(os.waitpid(pid,os.WUNTRACED)[1]),'reaped outside sharer group stop')
+        live=None
         full=scan();reused=scan(frozen)
         check(reused['frozen_descriptor_tables'].get(shared)==pid and separate not in reused['frozen_descriptor_tables'],'actual frozen reuse denominator')
         normalize=lambda rows:sorted(json.dumps(r,sort_keys=True) for r in rows)
@@ -41,6 +47,9 @@ def main(root,source):
         result=dict(verdict='PASS',pid=pid,shared_tid=shared,separate_tid=separate,full_reference_count=len(full['references']),reused_tables=reused['frozen_descriptor_tables'],kernel=os.uname().release)
         (root/'result.json').write_text(json.dumps(result));print(json.dumps(result))
     finally:
+        if live is not None:
+            try:os.kill(live,signal.SIGKILL)
+            except ProcessLookupError:pass
         child.kill();child.wait(timeout=5)
         try:compare_files(pid,shared)
         except OSError:pass
