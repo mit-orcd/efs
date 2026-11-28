@@ -29,4 +29,21 @@ class BrokerTests(unittest.TestCase):
     with broker.frozen(123):raise RuntimeError('scan failed')
    self.assertEqual([c.args for c in write.call_args_list],[(8,b'1'),(8,b'0')])
 
+class SnapshotTests(unittest.TestCase):
+ def broker(self):
+  broker=Broker.__new__(Broker);broker.root='/owner';broker.host={};broker.scan_retries=[];return broker
+ def test_exit_between_inventory_and_cgroup_retries_whole_snapshot(self):
+  broker=self.broker();identity={'pid':42,'start_ticks':5}
+  rows=[{'complete':True,'processes':[identity]},{'complete':True,'processes':[]}]
+  with patch('privileged_inventory.inventory',side_effect=rows) as scan,patch('privileged_inventory.Path.read_text',side_effect=FileNotFoundError('exited')):
+   row,groups=broker.snapshot(lambda:0)
+  self.assertEqual(scan.call_count,2);self.assertEqual(groups,{});self.assertEqual(row['processes'],[])
+  self.assertEqual(broker.scan_retries[0][0]['phase'],'cgroup membership')
+ def test_repeated_exit_or_replacement_refuses(self):
+  for failure in (FileNotFoundError('exited'),None):
+   broker=self.broker();row={'complete':True,'processes':[{'pid':42,'start_ticks':5}]}
+   with patch('privileged_inventory.inventory',return_value=row) as scan,patch('privileged_inventory.Path.read_text',side_effect=failure,return_value='0::/unit'),patch('privileged_inventory.process_identity',return_value={'pid':42,'start_ticks':6}):
+    with self.assertRaisesRegex(Refused,'three attempts'):broker.snapshot(lambda:0)
+   self.assertEqual(scan.call_count,3);self.assertEqual(len(broker.scan_retries),3)
+
 if __name__=='__main__':unittest.main()

@@ -9,7 +9,7 @@ import contextlib,json,os,socket,stat,struct,time
 from pathlib import Path
 from containment import PinnedRoot
 from linux_backend import inventory,process_identity
-from readiness import check
+from readiness import check,Refused
 
 MAX_REPLY=8*1024*1024
 
@@ -89,6 +89,25 @@ class Broker:
                     except BaseException as error:errors.append(str(error))
                     finally:os.close(fd)
                 check(not errors,'fixture thaw failures: '+str(errors))
+    def snapshot(self,clock):
+        # Process and cgroup membership form one snapshot. A process can exit
+        # after inventory() finishes; retry the whole pair within the same bound.
+        for attempt in range(3):
+            row=inventory(self.root,expected_host=self.host,clock=clock)
+            if not row['complete']:
+                self.scan_retries.append(row['errors']);continue
+            groups={}
+            try:
+                for identity in row['processes']:
+                    clock()
+                    process=identity['pid']
+                    groups[str(process)]=Path('/proc',str(process),'cgroup').read_text().strip()
+                    check(identity==process_identity(Path('/proc'),process),'process changed during cgroup read')
+                return row,groups
+            except (FileNotFoundError,ProcessLookupError,Refused) as error:
+                self.scan_retries.append([dict(error=type(error).__name__,detail=str(error),phase='cgroup membership')])
+        check(False,'broker process/cgroup snapshot incomplete after three attempts')
+
     def serve(self):
         connection,_=self.socket.accept()
         with connection:
@@ -105,15 +124,7 @@ class Broker:
                     deadline=time.monotonic()+6
                     def clock():
                         check(time.monotonic()<deadline,'broker snapshot deadline');return time.monotonic()
-                    for attempt in range(3):
-                        row=inventory(self.root,expected_host=self.host,clock=clock)
-                        if row['complete']:break
-                        self.scan_retries.append(row['errors'])
-                    groups={}
-                    for identity in row['processes']:
-                        process=identity['pid']
-                        groups[str(process)]=Path('/proc',str(process),'cgroup').read_text().strip()
-                        check(identity==process_identity(Path('/proc'),process),'process changed during cgroup read')
+                    row,groups=self.snapshot(clock)
                 row['infrastructure_tasks']=[]
                 for identity in row['processes']:
                     group=groups[str(identity['pid'])].removeprefix('0::')
