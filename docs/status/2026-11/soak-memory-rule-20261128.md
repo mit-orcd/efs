@@ -133,9 +133,30 @@ files, `SHA256SUMS` sha256
 `6082f4084c87ad185775e17b904e950831539974f98998b1550ece78f08dc2e0`; the refused
 start and the host unit test logs in `memrule/`, `81d4b41e8cc99a8d9ff64d1a8ea963ea2c9dbe52993f4fc22a135de8bfaf9c2e`),
 copied to `/Users/mike/efs-artifacts/memory-rule-20261128/host/` and verified
-there. The directory's own `SHA256SUMS` (55 files) is
-`f24ab84f72a8297bc2868c781c83fec819a5cea339d3ca645853d06df3619e22`. The soak
-removed its work directory; `~/efs-s8` was removed afterwards.
+there. The soak removed its work directory; `~/efs-s8` was removed afterwards.
+
+### Rerun on the merged head
+
+Same host, recipe, ports and launcher, source
+`64869912eaeae906bbe9a2e8eef62c3bfe2e507f` (this rule with devel `595b1266d`,
+waves 147 and 148, protocol 7), Nov 28, 16:54:25Z to 17:12:50Z. Binaries:
+`efsd` `fe8e2198`, `efs-fuse` `2ed80c9e`, `efs-mgmt` `b281d496`,
+`tests/faults/efsd` `9fc36fc3`. On the host `test_memory_rule.py` (1.6 s, with
+the saved runs), `test_soak_driver.py`, `test_soak_transport.py` and
+`test_candidate_run.py` passed.
+
+**Result: exit code 0, soak PASS, memory NOTRUN on all 18 processes.** 9 events,
+5,236 `fsync` and 656 append-plus-`fsync` acknowledgements, 6 verifies; 5 mount
+caps of 817.5 MiB (static 49.5 MiB), largest mount `VmRSS` 194.9 MiB, region
+samples at most 60.0 s apart; the candidate runner's failure and NOTRUN line
+patterns match nothing. Evidence:
+`intel1:/home/maik/efs-artifacts/s8-20261127/memrule3/` (46 listed files,
+`SHA256SUMS` sha256
+`fb15e561c47763016414aa80afe5ab9433fde3b0c10dc78ae157a15aa0c75ecf`), copied to
+`host/memrule3/` of the Mac directory above and verified; that directory's
+`SHA256SUMS` now lists 101 files, sha256
+`b69178b95f2a86526a04f27a2d50147496d51a34e380b54c70282368e8b4958e`.
+`~/efs-s8` was removed again.
 
 ## Detection lengths
 
