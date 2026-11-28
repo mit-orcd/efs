@@ -1962,7 +1962,7 @@
     "tests/test_orcd_ior_exit.py": 1,
     "tests/test_orcd_ready.py": 2,
     "tests/test_orcd_verify_resume.py": 2,
-    "tests/test_own_run_ports.py": 5,
+    "tests/test_own_run_ports.py": 6,
     "tests/test_p3j_private.py": 26,
     "tests/test_pack_base_reads.py": 3,
     "tests/test_pack_budget.py": 1,
@@ -3308,7 +3308,7 @@
     "scripts/evidence/w166/w166_verify_retained.py": "ee7564175cb51282ce515a9db31597665852a1cba06af2f8705ea6b66cc9bfe6",
     "scripts/evidence/w172/counter_abort_baseline.c": "ce339c97c16b0f925d4a93558f3f4f1e2cc4204fe30d8fbb729b4b3b449c2215",
     "scripts/evidence/x6/own_runs.sh": "3686d0d3c01ad42e5ecbb04865f8c76c5eeb30489f2f4c8ec3fa6be9e963e3db",
-    "scripts/evidence/x6/run_cmds.sh": "d0400094a026fe0fa6b05a360db1bdba3f48d826b90eb170b5b7a3bedd13daac",
+    "scripts/evidence/x6/run_cmds.sh": "11d226a8c90ddbcd632af9f744139c6ffec30be05aba16649c3853b0f71be52f",
     "scripts/gen_diagnostics.py": "2eb88d3cfc5b63bfa6e17ee03665d200996438145a05b7070cf6aeb1031b8fb8",
     "scripts/gen_ledger.py": "59e12cc28ecb4a145a6c590eec7168e97fa6ced8fea9bd3bc844c93e19ccf3c9",
     "scripts/gen_settings.py": "fa6bc15427c87bbc76fe67e71610321e6602db8a0b65fe5f5929eb8a11a14232",
@@ -4382,7 +4382,7 @@
     "tests/test_orcd_ior_exit.py": "2f54ea5f960f2252909a486970a5b928b51c7cc1c654f6a8ddee15a7b0b336a4",
     "tests/test_orcd_ready.py": "7b02f8ba8922b5e33ab73897995ea7240dfda658910552b5c6d82dd82a1e45be",
     "tests/test_orcd_verify_resume.py": "b44802bc90941fa899a1c66d882a8e7c5e4c07cfd2209233cdc6884dda879f35",
-    "tests/test_own_run_ports.py": "51936a86154d0382595afabfbdaf81c9b4b5a7eb3086ec68f0255cc1b34e883e",
+    "tests/test_own_run_ports.py": "d013ac806bb6f98ef38e614df31949c93d7bfb2f18a4111f9b803badcc000a96",
     "tests/test_p3j_private.py": "8273fb431c3069e4646e3dc98802a9d2b7d0a130efc9f6cdd7833a068a987c89",
     "tests/test_pack_base_reads.py": "7c90ba6d6659ff4e2f9597346cc0d11d45cfacee24bbaeb770c0f9b6d0c69c7f",
     "tests/test_pack_budget.py": "5517db9b1b6a10f685c16f5c685ac782aa4a0dd194edef75009cd082230327eb",
@@ -4782,5 +4782,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "20f5b8cb1cb32081cdb4423373526bd52f3f6c86"
+  "source_commit": "2d7e4b3a0cb351550197f8e16158df3bd2293c42"
 }
