@@ -343,12 +343,13 @@ PLAIN_OK = {
     'host_read_inode_lanes_mask': (1, 'a scheduling hint; the inode is re-read transactionally and fenced after it'),
     'host_gc_trunc_pass': (1, 'collection of reaped inodes: absent means nothing to collect'),
     'server_raft_host_status': (1, 'the root row, never an intent'),
+    'host_still_local': (1, 'a miss reads again through host_get_dir_row, so a just-made directory is read as its intent (K189)'),
     'server_raft_host_inode_reaped': (1, 'NOT_FOUND is followed by the explicit intent probe (efs_txn_key_busy) in the next lines'),
     'host_lookup_plan_group': (1, 'a routing hint only; the lookup itself runs through the resolving reader'),
     'host_retained_create_proof': (1, 'reads the row of an already created receipt (receipt.ino); absence is a plain miss of the proof'),
     'host_dir_migrate_txn': (1, 'migration of an existing directory under the spread pass; the row exists before the pass names it'),
     'host_dir_migrate': (1, 'same: an existing directory; absence means the migration is moot'),
-    'host_dir_spread_pass': (1, 'same: scans existing SPLITTING directories; absence skips'),
+    'host_dir_spread_pass': (2, 'same: scans existing SPLITTING directories; absence skips, and after FINISH a failed read notes the directory again'),
     'host_expiry_update_txn': (1, 'the parent of an existing expiry record, which was born in a directory that was already resolved'),
     'server_raft_host_rmdir': (1, 'the parent of the removed name: a directory with a child is resolved (a create into an intent is BUSY), so NOT_FOUND is the true answer for a name that cannot exist yet'),
     'host_unlink_txn': (2, 'the parent of the removed name (as rmdir), and the expiry root of an existing record (NOT_FOUND maps to STALE)'),
@@ -368,7 +369,7 @@ HELPER_USERS = {
     'host_expiry_policy_txn': 1, 'host_utimens': 1, 'server_raft_host_setattr': 1,
     'server_raft_host_mkdir': 2, 'server_raft_host_link': 2, 'server_raft_host_rename_at': 1,
     'server_raft_host_readdir': 2, 'server_raft_host_flock': 1, 'server_raft_host_hold': 1,
-    'server_raft_host_submit': 2,
+    'server_raft_host_submit': 2, 'host_still_local': 1,
 }
 
 

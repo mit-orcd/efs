@@ -91,6 +91,7 @@ Found: 126 diagnostic keys in 310 (key, function) rows, 30 error codes; 408 `fpr
 | `fsync-split` | `src/client/efs_fuse/write.c` | `efs_fuse_fsync_ino` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
 | `host-fault` | `src/server/raft_host.c` | `apply_dir_cmd` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_dir_spread_pass` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_defer_run` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |

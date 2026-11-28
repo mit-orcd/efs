@@ -613,6 +613,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
+	python3 tests/test_k189_still_local.py
 	python3 tests/test_k161_fault_hooks.py
 	python3 tests/test_k164_rmdir_order.py
 	python3 tests/test_k166_rename_dseq.py
@@ -990,6 +991,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
+	python3 tests/test_k196_txid_unique.py
 	python3 tests/test_k148_peer_silent.py
 	python3 tests/test_fin_abort_handoff.py
 	python3 tests/test_append_single_host.py
@@ -1676,6 +1678,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k184_create_stale.py
 	python3 tests/test_k189_mkdir_exclusive.py
 	python3 tests/test_k189_name_matrix.py root nested --families-ab
+	python3 tests/test_k189_split_existing.py unlink:between rename:between link:prepared
+	python3 tests/test_k189_commit_aborted.py unlink
 	python3 tests/test_k192_mknod_burst.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py

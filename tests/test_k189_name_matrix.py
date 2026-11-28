@@ -94,12 +94,12 @@ def valid(first_call, second_call):
 
 
 class Cluster:
-    def __init__(self, shape):
+    def __init__(self, shape, hooks=()):
         self.shape, self.n, self.root_names, self.root_extra = shape, 0, set(), 2
         self.work = Path(tempfile.mkdtemp(prefix='efs-k189m-', dir=os.environ.get('TMPDIR')))
         env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
         env['EFS_TRANSPORT'] = 'tcp'
-        env.update({h: str(self.work / f'{h}.fifo') for h in HOOKS})
+        env.update({h: str(self.work / f'{h}.fifo') for h in (*HOOKS, *hooks)})
         if shape in SPREAD:
             serve = self.work / 'hold-migration'
             if shape != 'hashed':
@@ -406,16 +406,10 @@ def table(rows):
 
 def known_open(shape, first, kind, second):
     """the family of a cell that fails today, None for a cell that must pass
-    (docs/status/2026-11/k189-name-matrix-20261127.md). C: the directory starts to split during the delayed call, which
-    must fail. D: rename(file, name) while the name becomes a directory answers EINVAL, not EISDIR; nothing else may be
-    wrong. C?: C when the name's new key is in the other group than the root, which this shape leaves to placement."""
-    if shape == 'split-during':
-        return 'C' if first in ('link', 'rename') else None
-    if shape == 'root-during':
-        if first == 'mkdir' and kind == 'prepared' and second in ('creat', 'mknod', 'symlink'):
-            return 'C?'
-        return 'C' if first in ('link', 'rename') or first == 'mkdir' and (kind == 'txn' or second != 'mkdir') else None
-    return 'D' if (first, kind, second) in (('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
+    (docs/status/2026-11/k189-name-matrix-20261127.md). D (K193): rename(file, name) while the name becomes a directory
+    answers EINVAL, not EISDIR; nothing else may be wrong."""
+    cell = (first, kind, second)
+    return 'D' if cell in (('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
 
 
 # --families-ab (`make test-long`): the root and nested cells that failed before families A and B were built, less the
@@ -452,7 +446,7 @@ def matrix(args):
             traceback.print_exc()
             verdict, detail = 'ERROR', f'{type(e).__name__}: {e}'
         family = known_open(shape, first, kind, second)
-        expected = verdict == ('FAIL' if family else 'PASS') or (family == 'C?' and verdict == 'PASS')
+        expected = verdict == ('FAIL' if family else 'PASS')
         if family == 'D' and ('EINVAL' not in detail or 'st_nlink' in detail):
             expected = False
         rows.append((shape, first, kind, second, verdict))
