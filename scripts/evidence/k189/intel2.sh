@@ -82,8 +82,7 @@ elif m == 'version-guard':
          'rc = host_prep_async(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dent, kd,\n                    ({uint64_t v = 0; (void)efs_txn_ver_get(h->kv, k_dent, kd, &v); v;}),\n                    EFS_TXN_PUT, v_dent, sizeof(v_dent), &prefs[np], &hint);')
 else:
     edit('src/meta/meta_apply/create.c',
-         '    if (efs_kv_dentry_shard(parent, name, parent_row.layout) != dsh)\n        return EFS_ERR_STALE;\n    rc = efs_meta_apply_lookup',
-         '    rc = efs_meta_apply_lookup')
+         '    if (efs_kv_dentry_shard(parent, name, parent_row.layout) != dsh)\n        return EFS_ERR_STALE;\n', '')
 PY
         timeout 290 make -j8 $targets > "$out/$m-build.log" 2>&1 || { say "$m BUILD FAIL"; continue; }
         daemon mut "$m" tests/test_k189_mkdir_exclusive.py "$c"

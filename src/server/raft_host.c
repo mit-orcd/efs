@@ -25089,12 +25089,12 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     struct efs_txn_ino_delta pd, id;
     uint8_t k_dent[EFS_KV_KEY_MAX], k_ino[EFS_KV_KEY_MAX], k_par[EFS_KV_KEY_MAX];
     uint8_t k_dseq[EFS_KV_KEY_MAX];
-    uint8_t v_dent[EFS_META_DENT_BYTES];
+    uint8_t v_dent[EFS_META_DENT_BYTES], d_before[EFS_META_DENT_BYTES];
     uint8_t expiry_key[EFS_EXPIRY_KEY_BYTES], expiry_value[EFS_EXPIRY_RECORD_BYTES];
     uint32_t expiry_len=sizeof(expiry_value);
-    uint32_t kd = 0, ki = 0, kp = 0, ks = 0;
+    uint32_t kd = 0, ki = 0, kp = 0, ks = 0, d_before_bytes = 0;
     uint32_t dsh, ish, psh, coord;
-    uint64_t dver = 0, now;
+    uint64_t now;
     int hint = -1;
     int rc, i, touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
@@ -25239,7 +25239,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         host_fault_hold_file("EFS_FAULT_LINK_HOLD_TXN_FILE");
 #endif
     if (rc == EFS_OK)
-        rc = efs_txn_ver_get(h->kv, k_dent, kd, &dver);
+        rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
     if (rc == EFS_OK) {
         struct efs_expiry_record expiry;
         rc=efs_expiry_get(h->kv,src_ino,row.generation,&expiry);
@@ -25270,9 +25270,9 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if (sh == dsh) {
-                rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dent, kd,
-                               dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                               &hint);
+                rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd,
+                                            d_before, d_before_bytes, v_dent,
+                                            NULL, &hint);
                 if (rc == EFS_OK)
                     rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks,
                                              NULL, &hint);
