@@ -1,6 +1,6 @@
 # K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built; section 18 is devel merged into that branch; section 19 is the review of that head.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built; section 18 is devel merged into that branch; section 19 is the review of that head; section 20 is commit 3 as built.
 
 ## Verdict
 
@@ -9,6 +9,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **A fixed deadline cannot tell "slow" from "stuck".** On a healthy cluster with acknowledgements still arriving, the deadline expires, jobs that start after it get BUSY without a PUT, in-flight stripes whose third fragment is still owed are recorded degraded (`why=budget`), and close fails.
 - **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only; the user ruled "wait on progress", D64, Nov 27): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
+- **Change 1, commit 3 (section 20): PASS on `xorinox`** (unit parts, sanitizer entries, five mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts, RDMA and a mounted `O_APPEND`. K171/K172 stay open until commit 5.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -837,6 +838,8 @@ Proposed here, not in the rulings: each becomes FIFO (the last two sit in commit
 
 Two defects are next to it: new writers can keep a held unit busy, and new writers can keep joining a slot a REPORT waits for. Only deadlines end both today. The tables close both sets.
 
+**As built (section 20): the closer keeps the lock; the paragraph below was not built.**
+
 **Change.** The closer releases the lock while it waits for held units: each round is lock, flush, REPORT, unlock, wait for the **non-append** writers, lock. Each flush and its REPORT stay under one hold, which is what the concurrent-append defect needs (to be checked by that test). The gate stops new non-append writers of the held units and lifts when the next REPORT takes its snapshot. Append writers must not be gated: one holding the lock and waiting at the gate, with the closer waiting for the lock, would be a real cycle. They need no gate: a stream of them ends at the closer's place in the FIFO, each marks its unit only under the lock, so once the closer has the lock the units are idle, and its flush takes their bytes. A gated writer holds admission credits; the closer's flush uses drain headroom.
 
 **Where the release happens.** `unit_wait_idle` stays inside `report_dirty_ino_complete` (`write.c`), which gets a hook around it: release before, take the lock after, then flush. Only the closer passes the hook (`append.c:108`). The unit-cap publication of an append writer (`efs_fuse/write.c:240`) passes none; setattr and truncate (`ops.c:1560`, `:1686`) take no append lock and pass none. When the 16 rounds run out the closer returns what it returns today (the REPORT's `EAGAIN`, a failed `close`).
@@ -878,7 +881,7 @@ In commits 2 to 4 the scope's `absolute` is today's 30 s, so a row loses its own
 |---|---|
 | each table row | own or holder progress past the old total: success; only other files' progress: ends at B; none: ends at B |
 | the cycle: closer waiting on units, marked writer behind a slot-holding REPORT, admission writer trying to drain | all finish after the REPORT; mutant (drain blocks on the lock and the writer waits for it) is caught by the test timeout |
-| non-append writers keep overlapping a held unit | `close` finishes; an append writer takes the lock during the wait and finishes; mutant (gate it) deadlocks |
+| non-append writers keep overlapping a held unit | `close` finishes; an append writer takes the lock during the wait and finishes; mutant (gate it) deadlocks. As built the lock is kept, so this lock case does not exist (section 20) |
 | writers keep joining a slot | the REPORT gets it |
 | pool order | a later, smaller request does not overtake |
 | more than 512 windows on other inodes | inode A does not wait |
@@ -1095,7 +1098,7 @@ A `pthread_cancel` inside an entry would leave the scope installed on an exiting
 - *Slots.* "Slots full" is its own line (`pub_room`); a held inode is waited on `pub_cv`, so one does not block the other. A slot is waited for before the table lock. A scoped synchronous REPORT follows the holder; a slot shared by writers follows the first writer's record only. Drains are asked for by events (100 ms only after a failed publication).
 - *Buffer.* Order and the refusal of prefetch apply without a scope too; demand reads, drains and plain allocations are never refused for a queued writer; a request that can never fit is passed over as head. A drain's unknown outcome is still `EIO`; the `write-admission-stall` line waits for commit 5. Only `fuse_write_admit_run` reserves; the prefetch callers are `rdcache_put_inner` and `prefetch_ahead`; a refusal behind a queued writer still logs `failed=body`. The wait is no cancellation point: the case in `test_pressure_notifications.py` now expects the cancel after the wait. The cleanup handler of `bufpool.c` is gone; the one in `fuse_write_admit` stays, because the drains between registration and end contain cancellation points.
 - *PUT.* The only acknowledgement stamp is in `put_recv_reply`; a local wait is renewed when its attempt returns.
-- *REPORT.* Renewals are bounded by the chunk count. A replay's acknowledgements and another writer's changes renew nothing, nor do the rebuild loop's retirements. A resolved PARTIAL recovery whose replay finds records applied renews the shared wait (a departure); nothing reruns after expiry. The receipt lookup with its replay keeps 8 s inside the caller's deadline. With a scope and no deadline the held-unit wait ends at the REPORT's wait if the run began one; a run that holds back every record has not, and the caller gets BUSY at once (section 19, Q3). The 20 ms poll goes in commit 3.
+- *REPORT.* Renewals are bounded by the chunk count. A replay's acknowledgements and another writer's changes renew nothing, nor do the rebuild loop's retirements. A resolved PARTIAL recovery whose replay finds records applied renews the shared wait (a departure); nothing reruns after expiry. The receipt lookup with its replay keeps 8 s inside the caller's deadline. With a scope and no deadline the held-unit wait ends at the REPORT's wait if the run began one; a run that holds back every record has not, and the caller gets BUSY at once (section 19, Q3). The 20 ms poll goes in commit 3 (gone, section 20).
 - *Writeback.* `g_wb.mu` is a plain lock in the drains; the worker's overlap wait and `efs_wb_sync` are unchanged.
 - *PUT windows.* The condition is still "no window of the inode open", so a window opened later keeps the waiter but renews nothing. A close matches only its opener's record; a window opened without a scope renews only by closing. Opening can fail with `NOMEM`. At this head a reader without a deadline waited while the holders progressed; section 19 (F1) returns it to 8 s. A flush fails on any negative window result. The trace patches of earlier investigations (`scripts/evidence/k106/trace_extra.py`, `k128/stage_trace_patch.py`, `task-gg/trace_patch.py`) match former text and apply only to their own trees.
 - *Entry scope.* Under it a drain's BUSY no longer refuses a write, so `test_pressure_contention.py` restates that case.
@@ -1250,7 +1253,7 @@ Mutants: pool 152 of 152 killed; progress 135 of 135 on the Mac, 136 of 136 on L
 
 **M1 does not cover a drain that stays BUSY.** The fix gives one further pass, and only when scratch room exists, the pass published nothing and no other thread posted a buffer event. After a second BUSY in a row the writer waits for a buffer event. Releasing a publication slot posts none, so a lone writer whose drain stays BUSY for a reason that is not the buffer still sleeps to its entry's end (at most 30 s) and then returns `EAGAIN`, where devel returned `EAGAIN` at once. In a scope the pressure REPORT waits for a held publication slot by progress and does not answer BUSY for it, which narrows the cases (by reading). Not mounted.
 
-**M2, what remains** (by reading, not reproduced):
+**M2, what remains** (by reading, not reproduced; section 20 replaced this loop's BUSY handling):
 
 - `efs_client_append_stage_enter` also refuses for a cached chunk of the inode with typed writer state (no product caller), an unexpected length, or no base and a full range list. This loop does not clear them. A lasting one now returns `EAGAIN` at the deadline instead of after 800 ms, rescanning every 2 to 64 ms (the delay earlier refusals left); each round takes and releases a publication slot, which renews queued REPORTs. A dirty such chunk with a unit row takes the unit-row path instead.
 - The unit-row path (publish, ask again) still counts toward the 400. So does a refused stage without a thread deadline.
@@ -1273,17 +1276,19 @@ Left after this head:
 
 ### Q2. A failed REPORT can delay other background dispatches by up to 90 ms
 
-Not intended, and this branch's change. Devel dispatches a burst of the meta-flush queue 10 ms after its first kick; later kicks never move that time. The branch added a 100 ms retry (`report_drain_again`, only while an admission waits for record room after a failed publication) and kept the rule. So any kick that joins a burst opened by the retry, for any inode and including the 10 ms drain request, goes out up to 100 ms after the burst began instead of 10 ms. In the other order the 100 ms retry goes out with the open burst, within 10 ms. `fsync`, `close` and the pressure drains do not use the queue; a writer waiting for record room does wait behind it. Not changed: moving the dispatch to the earlier time and waking the dispatcher is more than a line. Proposed with commit 3.
+Not intended, and this branch's change. Devel dispatches a burst of the meta-flush queue 10 ms after its first kick; later kicks never move that time. The branch added a 100 ms retry (`report_drain_again`, only while an admission waits for record room after a failed publication) and kept the rule. So any kick that joins a burst opened by the retry, for any inode and including the 10 ms drain request, goes out up to 100 ms after the burst began instead of 10 ms. In the other order the 100 ms retry goes out with the open burst, within 10 ms. `fsync`, `close` and the pressure drains do not use the queue; a writer waiting for record room does wait behind it. Not changed: moving the dispatch to the earlier time and waking the dispatcher is more than a line. Proposed with commit 3. Fixed there (section 20).
 
 ### Q3. The two waits of a scoped thread with no thread deadline
 
 No mounted entry produces such a thread: each sets a deadline.
 
-**Held-unit 20 ms poll: it does not run without end; it gives up at once.** A REPORT run that holds back every record returns `EAGAIN` before it begins its wait (`write.c:2720`; begun at `:2748`). `report_dirty_ino_complete` then takes `efs_wait_until` of a wait never begun, which is 0 + B on the monotonic clock: past on any host up longer than 30 s (probe on the Mac: `until=30000 now=436301677`). The loop breaks and the caller gets BUSY. After a held flush, a following all-held run finds the last record time still in the wait (`efs_wait_end` does not clear it), so the round ends B after the last applied record. `test_k171_held_unit_deadline.py` passes because its stub begins the wait in every run. Commit 3's held-unit row replaces the poll with a wait on those writers, which has to begin there. Not changed here.
+**Held-unit 20 ms poll: it does not run without end; it gives up at once.** A REPORT run that holds back every record returns `EAGAIN` before it begins its wait (`write.c:2720`; begun at `:2748`). `report_dirty_ino_complete` then takes `efs_wait_until` of a wait never begun, which is 0 + B on the monotonic clock: past on any host up longer than 30 s (probe on the Mac: `until=30000 now=436301677`). The loop breaks and the caller gets BUSY. After a held flush, a following all-held run finds the last record time still in the wait (`efs_wait_end` does not clear it), so the round ends B after the last applied record. `test_k171_held_unit_deadline.py` passes because its stub begins the wait in every run. Commit 3's held-unit row replaces the poll with a wait on those writers, which has to begin there. Not changed here; replaced in commit 3 (section 20).
 
 **PUT pool jobs with deadline 0: no unbounded poll found.** By reading: a BUSY resend (50 ms) ends by the PUT's own wait, B after its last new acknowledgement; other resends end at 128 (quota) or 4 (hard) attempts; an attempt has its 30 s; the single ticket form 50 × 20 ms; session start 30 s; inode RPCs 16 attempts with at most 9.55 s of writer-retry pauses, because they choose the counted form on a zero deadline (`inode_rpc.c:1140`); a connection checkout 5 s; the read-buffer poll 30 s (`read.c:1129`); `read.c:1635` (merged head) is an untimed condition wait, not a poll ("write path's reads"). Ticket stream, ticket batch and the pool's queue place are progress waits. Not walked: buffer waits inside a job, and the degraded record. What such a job does get is those counts in place of progress: `efs_client_rpc_bounded()` has no caller until commit 4. If the review meant a particular loop, it needs naming.
 
 ### Owed to commit 3 (from the review; no code here)
+
+All of this list is answered in section 20.
 
 - **F3** (`bufpool.c:91-104`, `:404`): queued admission followers are renewed only by a reservation ahead, never by the head's progress, so a follower gives up B after its own last move while the head is renewed. The entry's end fires first today. When the clip is lifted: stamp `moved_ms` on those behind the head in `pressure_head_near_locked` when it sets a new low.
 - **F4** (`put_ticket_owner.c:389`): a scoped follower behind an unscoped sender has no record to follow, and returns BUSY at B with its ticket unsent while the batch RPC still runs.
@@ -1362,3 +1367,121 @@ bash scripts/evidence/k171/ticket_stream_loop.sh <log directory> <busy loops> <r
 ```
 
 Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/ticket-stream/` (`SHA256SUMS`, itself `1f50b8d21a6b87f352c659fdaf31219b3ed85d15850c61dc3d16a668f1cdb1b9`): the timed runs' output, the runner and the timing variant, the "after" series in `after.log`. The per-run seconds of the "before" series were not saved to a file. `~/efs-k171` on the host is deleted.
+
+## 20. Change 1, commit 3: the flush, append lock, unit and COMMIT waits (Nov 27)
+
+**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`.** K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
+
+Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also merges devel `56c751ff9` (K189, no conflict).
+
+| Commit | Content |
+|---|---|
+| `130119d7f` | Retiring a put ticket moves no other; a completion finds its ticket by object (below) |
+| `7da6acb86` | F3: a queued admission writer is renewed by the head's new low. F4: a sender without a scope takes a record for its batch, so a follower has one to follow. F5: the bound in `progress.h` reads seen + B + 2 d + 2 L |
+| `566dede00`, `0fc0123d0` | The append lock (64 stripes) and the writeback inode lock are `efs_qlock`: first come, first served; a queued caller ends B after the latest of its start, a release and the holder's progress, clipped by its deadline. The 1 ms trylock poll is gone. Lock stubs refuse a release without a hold |
+| `f5be3ffc2`, `6b3ba12ef`, `ad7b3d905` | The held-unit wait follows the writers registered when it starts, behind a unit gate (below). The 20 ms poll is gone (section 19, Q3) |
+| `786a442f2` | The append reservation waits on the running publication's record, and its stage queues for the publication slot as a REPORT does, so it overtakes no queued REPORT. A background flush kick with a shorter delay moves the coalescing boundary earlier (section 19, Q2) |
+| `a21a8ca3f` | The `fsync` proof also starts B after the last COMMIT answered OK (or after the start) |
+| `30c531c92`, `cbcf719c5` | F6 benchmark |
+| `106834d1a`, `67404b8c3`, `248f03715` | Tests only: a link stub, two mutant patterns, a stage-queue case ordered on the queue |
+
+### Departures from sections 14 and 19
+
+- **The append lock is kept across the held-unit wait** (section 14 released it). Appends register no writer and nothing between unit begin and end takes the lock, so the cycle section 14 guarded against does not form, and there is no release hook.
+- **Fixed set:** all writers of the inode registered when the wait starts, not only those of the held units.
+- **Gate:** while a one-file REPORT in a scope waits, a write of that file that could hold a unit again is refused (any multi-chunk write; a single-chunk write inside a unit). It gives back its report and buffer credits, waits following the REPORT, and starts again. The next snapshot lifts the gate when it holds back none of the file's units. No gate for a whole-mount REPORT or a caller without a scope. If a STALE re-shape finds held units after the gate lifted, the next round raises it again.
+- **A scoped caller without a thread deadline** (none in a mount) relies on the flush waits and, from commit 4, the RPC legs.
+- **The stage** queued for its slot keeps the append stripe: a pressure drain of another inode on that stripe gets `CONTENDED` while it is queued, at most to the wait's end. No slot holder takes an append stripe (by reading).
+- **A refused stage ends the write** (the slot wait already ran to its end). Section 19's M2 loop and its uncounted rounds are gone. Cached bytes or units in the way answer `AGAIN`: the loop waits for the writes in the file's units, publishes and enters again, each round counted in the 400.
+- **Still polled or counted:** the 100 ms handoff window after a publication is one exact sleep; the receipt window's 1 ms poll (`append_identity_begin`) is commit 4; the reserve's `BUSY`/`FOREIGN_OPEN` backoff and 400 attempts stay.
+- **Log lines:** `flush-prepare-fail stage=append-lock rc=` BUSY can now mean B without progress of the holder, not only the caller's end. `append-wait` and `append-wait-timeout` also come from the writeback inode lock.
+
+### The COMMIT wait
+
+The wait for the group ends when all COMMITs ended, B after the last that answered OK, or at the reserve before the end (a quarter of the time left, at most 5 s; an enclosing scope's earlier end counts). A refusal or failure renews nothing. So with one COMMIT silent the degraded marks can now be written about B after the last answer, where they waited to about 55 s. **The scope covers only the group wait:** the proof RPCs after it are unscoped and end at the 60 s or the caller's deadline, as before, and each COMMIT keeps its attempt.
+
+### The put-ticket ledger (settling from the head)
+
+`LEDGER_MAX` is 65,536 tickets, 248 bytes each. Every retirement was a `memmove` of all younger entries under `g_ledger.mu`, and `efs_client_put_done` scanned the ledger for each published chunk. Now a retired slot is marked, head and end pass the marked ones, the array is compacted when more than a quarter is retired or it reaches its largest size, and completions use a hash index by object. [`ledger_bench.py`](../../../scripts/evidence/k171/ledger_bench.py), no sanitizer, `xorinox`, microseconds, before (`3a929a7a2`) → after:
+
+| Tickets | Settle 32 at a time from the head: total | one batch, worst | One completion, mean | Settle pass total |
+|---|---|---|---|---|
+| 256 | 63 → 3 | 16.4 → 0.8 | 0.08 → 0.04 | 61 → 39 |
+| 4,096 | 18,313 → 58 | 665 → 1.3 | 1.63 → 0.09 | 13,181 → 637 |
+| 65,536 | 5,079,194 → 4,049 | 7,490 → 14.6 | 39.1 → 0.34 | 5,010,701 → 53,903 |
+
+Cost: the array can reach about 81,900 slots (about 20.3 MB, was about 15.7 MB) plus a 1 MB static index. **Typical fill in a mount** (a throwaway print in a copy of the tree, not committed; one host, small fixtures): `grow-b` 2,273 settle passes, mean 2, high water 28; `test_k33_bookkeeping` 73 passes, mean 10, high water 87. The fill of a large-I/O workload was not measured.
+
+The from-the-head case is back: `empty()` of `test_k171_ticket_wait.py` retires oldest first again (`13b495060` had changed it to the tail for TSan time); on `xorinox` that test takes 5 s under TSan and 11 s under ASan/UBSan, builds included. `test_put_ticket_compact.py` gains the retired-slot cases (compaction, order, index by object); its row stays 30 s plain and it is not in the sanitizer gate (run once on `xorinox` plain, TSan and ASan/UBSan during `130119d7f`). The checklist's parked per-batch compaction (P3-C, `a6457a8af`, not in the repository) is superseded by this; P3-C's own gates stay NOTRUN.
+
+### F6: what the wait bookkeeping costs a write
+
+[`write_cost_bench.py`](../../../scripts/evidence/k171/write_cost_bench.py) (`cbcf719c5`, `xorinox`, 3 s a row) repeats the `progress.c` calls one write makes, N threads on N files; only the global `state_mu` is shared. `mutex` is the lock a write took before. The call lists come from reading the code, not from a mount trace; the job row runs the job inline, so it lacks the cross-thread record traffic.
+
+| Calls | No other work: ops/s at 1 / 16 threads | CPU ns/op, 1 / 16 | 16 threads, 20 µs work between writes (~0.8 M/s): mean (p99) ns | 2 µs between: ops/s, mean (p99) ns |
+|---|---|---|---|---|
+| `mutex` | 220 M / 1,847 M | 5 / 9 | 25 (50) | 7.7 M, 25 (50) |
+| buffered write | 32 M / 11.8 M | 31 / 1,211 | 82 (125) | 7.4 M, 89 (125) |
+| `O_APPEND` write | 10.9 M / 5.1 M | 91 / 2,821 | 176 (425) | 5.3 M, 969 (6,425) |
+| writeback job | 6.6 M / 2.1 M | 151 / 6,848 | 590 (4,325) | 1.86 M, 6,530 (20,100) |
+
+48 waiters watching 48 records that are stamped each millisecond: 932 wakes/s and 0.152 cores, against 0.140 with no waiter. **No code change:** `state_mu` does limit these loops, at rates far above what a mount reached in any run on this page; no mount profile was taken.
+
+### Tests
+
+New: `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_k171_commit_wait.py` (5 s row), all three in the sanitizer gate; cases added to the ticket, append, lock, writeback, REPORT, flush-kick and COMMIT tests; `linehooks.py` adds `slept_until`. [`pool_mutants.py`](../../../scripts/evidence/k171/pool_mutants.py): 183 mutants.
+
+Edited outside this commit's own tests: `test_k170_drain_scratch.py`, the K170 probe `scripts/evidence/k170/open_flush_probe.py`, the K129 mutant script `scripts/evidence/task-gh/k129_mutants_r2.py`, and builds of old drivers that now link `progress.c` (`tests/measure/k55_qualify.py`, `scripts/evidence/an/an_qualify.py`, `scripts/evidence/p3d/run.py`, five files of `tests/review_graph_20261028/`). Already broken on devel and left so: `scripts/evidence/append-tail/repro.py`, `scripts/evidence/k170-append-tail-open.py`, `scripts/evidence/enomem-branches/run.py` (which now also has `efs_qlock` type errors), and the `index` case link of `tests/review_graph_20261028/run.py`.
+
+### Runs
+
+`xorinox` (Rocky 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, valgrind 3.26.0, 16 cores), buffered I/O, `git archive` tree under `$HOME`, each run under 300 s. The tree was `a92e6427a`; the three later commits' test and script files were copied in as they were made, and product source is the same in all four.
+
+| Part | Test files of | Result |
+|---|---|---|
+| `progress_linux.sh` `core` | `a92e6427a` | progress and queue tests plain, TSan, ASan/UBSan, memcheck: PASS, no TSan warning. Its build step **failed** (`test_open_interface` link), fixed in `106834d1a` |
+| `make -j16 all`; `test_open_interface`, `test_data_commit`, its index case | `106834d1a` | PASS; warnings only in files this commit does not change |
+| `tree` | `106834d1a` | 179 of 179 commands |
+| progress mutants | `106834d1a` | 136 of 136 |
+| pool mutants | `67404b8c3` | 182 of 183; the survivor (`stage: queued as a write`) killed with `248f03715`'s case (`stage:` 3 of 3) |
+| `rows` (with K170 and held-unit mutants), `rowloops` | `248f03715` | PASS, held-unit 24 of 24; 0 failures of 1400 |
+| `k153` | `248f03715` | PASS: the x86-redundant fence survives as the script expects |
+| [`append_linux.sh`](../../../scripts/evidence/k171/append_linux.sh) | `248f03715` | all rc=0, no TSan warning; `stage_busy_probe`: `rc=-EAGAIN attempts=1 reserve_rpcs=0 waited_ms=0` (its stub refuses at once) |
+| five new or changed wait tests, 200 loaded runs each, 32 at a time | `248f03715` | 0 failures of 1000 |
+| Sanitizer gate entries touched | `106834d1a` | TSan 28 of 28, ASan/UBSan 29 of 29 |
+| Mac (macOS 27.2): 90 client-source harnesses | `a92e6427a` | fail only `test_code_graph` (90 s timeout in this runner), `faults_env_ignored`, `k150_collector`, `put_drain` (the last three PASS on Linux in `rows`) |
+
+Mount tests (`mount_run.sh`; daemons and mounts on `127.0.0.1`, free ports, TCP; binaries built with `EFS_GIT_ID=a92e6427a`, SHA-256 prefixes `efs-fuse` `4e9f200c`, `efs-mgmt` `62b602ab`, `efsd` `239b3e36`, `tests/faults/efsd` `48e4f89f`; U1's fault tree from `248f03715`: `678ddf55`, `a22572b7`, `7aaedca7`):
+
+| Test | Result | Seconds |
+|---|---|---|
+| `test_k171_close_slow_put.py` | PASS; close's REPORT waited 10,036 ms | 24 |
+| `test_k33_bookkeeping.py`, `test_k33_interrupt.py` | PASS | 31, 34 |
+| `test_b_geometry.py` `grow-a`, `grow-b`, `full` | PASS; `dcache-flush-fail`/`flush-meta rc=-11` lines only in `full` (quota, expected) | 50, 75, 48 |
+| `test_u1_flush_direct_mounted.py` plain, `--zero`, `--restart` | PASS | 6, 5, 9 |
+
+No leftover process or mount; no `progress-contract broken` line in any kept log. None of these opens with `O_APPEND`, so the changed reservation is **unmounted**.
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/commit3/` (`SHA256SUMS`, itself `25bf255af6b28da27b1405b6ab20610fc1ab388242b2df6f5cd8562767577b83`); member Raft stores are removed (`PRUNED.txt`). `~/efs-k171` on the host is deleted.
+
+```bash
+bash scripts/evidence/k171/progress_linux.sh <logs> <commit> core    # Linux, from the source root; then tree, mutants, rows, k153, rowloops
+bash scripts/evidence/k171/append_linux.sh <logs>
+EFS_SAN_ONLY="<entries>" EFS_SAN_TIMEOUT=60 EFS_SAN_LOGDIR=<dir> bash tests/sanitizer_check.sh tsan   # then asan; entries: san-entries.txt
+python3 scripts/evidence/k171/ledger_bench.py          # run in the old tree and the new
+python3 scripts/evidence/k171/write_cost_bench.py 3
+make -j16 efs-fuse efs-mgmt efsd tests/faults/efsd EFS_GIT_ID=<commit>      # tree under ~/efs-k171
+bash mount_run.sh <name> <tree> env K171_KEEP=1 python3 tests/test_k171_close_slow_put.py
+bash mount_run.sh <name> <tree> env EFS_K33_KEEP=1 python3 tests/test_k33_bookkeeping.py    # and _interrupt
+bash mount_run.sh <name> <tree> env EFS_B_PHASES=<phase> EFS_B_ARTIFACTS=<new directory> python3 <path>/bgeo_keep.py
+make -j16 EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd EFS_GIT_ID=<commit>              # a further tree, for U1
+bash mount_run.sh <name> <tree> python3 tests/test_u1_flush_direct_mounted.py --work $HOME/efs-k171/tmp/efs-U1-<x> \
+    --out <new directory> --build-root <tree> --source-id <commit>    # and --zero, --restart
+```
+
+### What commits 4 and 5 still need
+
+By reading; no code for either.
+
+- **Commit 4** (RPC rows, deadline-0 branches, `efs_client_rpc_bounded()`; `inode_rpc.c`, `node_cache.c`, the receipt-window poll in `append.c`): no open design question. Section 13 leaves one trace to do inside it: the data-wait callers of the 8- and 16-attempt caps that stay.
+- **Commit 5** (entry totals, `EIO` for a blocking write, `SIGKILL`-only interrupts, step 1's `outer` tests): one point is not settled by any section: **what bounds the proof RPCs of `fsync` once the 60 s goes.** Proposed from section 13's clip rule: `fsync` and `close` enter a wait scope, each proof RPC runs under its own bound cut only by that scope, and the sweep needs no total because it tries each stripe once. Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
