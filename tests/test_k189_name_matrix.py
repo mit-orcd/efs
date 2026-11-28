@@ -25,13 +25,15 @@ transaction captures anything; captured = after the capture, before PREPARE; pre
 decision.
 
 usage: test_k189_name_matrix.py SHAPE... [--part I/N] [--first CALL] [--second CALL]
-       test_k189_name_matrix.py --load ROUNDS SHAPE:FIRST:SECOND...      (no holds; both calls start together)
+       test_k189_name_matrix.py --load ROUNDS SHAPE:FIRST:SECOND...      (no holds; both calls start together, or,
+           with K189M_JITTER=N, each after 0 to N-1 lookups of an absent name; K189M_LOAD_S caps each pair)
 Needs tests/faults/efsd and efs-fuse. Exit 0: every cell PASS.
 """
 import argparse
 import errno
 import os
 from pathlib import Path
+import random
 import shutil
 import stat
 import sys
@@ -453,6 +455,7 @@ def finish(cl):
 def load(rounds, pairs):
     """no holds: both calls start together; counts the rounds an application sees as wrong"""
     status, cl = 0, None
+    jitter = int(os.environ.get('K189M_JITTER', '1'))
     for pair in pairs:
         shape, first, second = pair.split(':')
         assert shape in SHAPES[:-1] and {first, second} <= set(CALLS), pair
@@ -467,14 +470,18 @@ def load(rounds, pairs):
             results = {}
             gate = threading.Barrier(3 if shape == 'split-during' else 2)
 
-            def start(t):
+            def start(t, mount=None):
+                before = random.randrange(jitter) if mount else 0
+
                 def run():
                     gate.wait()
+                    for _ in range(before):  # server round trips, so the two calls meet at every relative phase
+                        os.path.lexists(mount.path / cell.rel / 'nobody')
                     t.start()
                     t.join()
                 return threading.Thread(target=run, daemon=True)
 
-            ts = [start(cell.run_call('a', cl.a, results)), start(cell.run_call('b', cl.b, results))]
+            ts = [start(cell.run_call(x, m, results), m) for x, m in (('a', cl.a), ('b', cl.b))]
             if shape == 'split-during':
                 ts.append(start(split(cell, results)))
             for t in ts:
