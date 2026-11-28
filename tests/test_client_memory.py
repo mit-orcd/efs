@@ -144,11 +144,15 @@ static int fuse_pressure_flush(efs_ino_t ino) {
     return EFS_OK;
 }
 int efs_client_session_fenced(void){return 0;}
+static int cluster_full; /* K176 */
+int efs_client_put_cluster_full(void){return cluster_full;}
 '''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_admit')
 source += r'''
 static struct dcache_ent *entry(uint32_t ci) { return dcache_find_meta(dcache_slot(1,ci),1,ci); }
 int main(void) {
-    deadline=stats_now_ms();assert(fuse_write_admit(1)==-EAGAIN);deadline=0;
+    deadline=stats_now_ms();assert(fuse_write_admit(1)==-EAGAIN);
+    /* K176: no room because nothing can be stored is ENOSPC, not EAGAIN. */
+    cluster_full=1;assert(fuse_write_admit(1)==-ENOSPC);cluster_full=0;deadline=0;
     uint64_t limit=(uint64_t)UINT32_MAX*EFS_CHUNK_SIZE;
     assert(!fuse_validate_write_extent(0,1));
     assert(fuse_validate_write_extent(-1,1)==-EINVAL);

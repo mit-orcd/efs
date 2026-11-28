@@ -4,6 +4,7 @@
 #include "put_window.h"
 #include "put_phase.h"
 #include "progress.h"
+#include "put_full.h"
 #include "sparse_metadata.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -3389,14 +3390,83 @@ static int put_reply_fault(efs_node_id_t nid, efs_ino_t ino, uint32_t ci,
  * poll fd fired). 1: stored; 0: quota; -2: retryable pressure/leadership;
  * -3: terminal ticket refusal (not ADMITTED or session fenced); -1: the
  * conn was dropped. */
+/* K176: each member's latest refusal as full (put_full.h). */
+static struct put_full_member g_put_full[EFS_MAX_NODES + 1];
+static pthread_mutex_t g_put_full_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* How long a full member that may free room is waited on after its last rise. */
+static uint64_t put_full_wait_ms(void)
+{
+#if EFS_FAULTS /* tests/faults/fullwait-client */
+    const char *e = getenv("EFS_FAULT_FULL_WAIT_MS");
+    if (e)
+        return strtoull(e, NULL, 10);
+#endif
+    return EFS_WAIT_B_MS;
+}
+
+static void put_full_accepted(efs_node_id_t id)
+{
+    if (!id || id > EFS_MAX_NODES ||
+        !__atomic_load_n(&g_put_full[id].last_ms, __ATOMIC_RELAXED))
+        return;
+    pthread_mutex_lock(&g_put_full_mu);
+    __atomic_store_n(&g_put_full[id].last_ms, 0, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&g_put_full_mu);
+}
+
+static int put_full_refused(efs_node_id_t id, const struct efs_put_full *answer)
+{
+    if (!id || id > EFS_MAX_NODES)
+        return 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    int rose = put_full_note(&g_put_full[id], answer, report_clock_ms(), EFS_WAIT_B_MS);
+    pthread_mutex_unlock(&g_put_full_mu);
+    return rose;
+}
+
+/* One of the refusing slots has no room to wait for. */
+static int put_full_slots_final(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], uint32_t mask)
+{
+    uint64_t quiet = put_full_wait_ms();
+    int final = 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    uint64_t now = report_clock_ms();
+    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+        if ((mask & (1u << i)) && nodes[i] && nodes[i] <= EFS_MAX_NODES)
+            final |= put_full_final(&g_put_full[nodes[i]], now, EFS_WAIT_B_MS, quiet);
+    pthread_mutex_unlock(&g_put_full_mu);
+    return final;
+}
+
+int efs_client_put_cluster_full(void)
+{
+    uint32_t count = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    unsigned refusing = 0, open = 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    uint64_t now = report_clock_ms();
+    for (uint32_t n = 0; n < count && n < EFS_MAX_NODES; n++) {
+        efs_node_id_t id = g_client.nodes[n].id;
+        if (!id || id > EFS_MAX_NODES)
+            continue;
+        if (put_full_refusing(&g_put_full[id], now, EFS_WAIT_B_MS))
+            refusing++;
+        else if (!efs_client_node_is_down(id))
+            open++;
+    }
+    pthread_mutex_unlock(&g_put_full_mu);
+    return refusing && open < EFS_NUM_FRAGMENTS;
+}
+
 static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
                           efs_ino_t ino, uint32_t ci, uint8_t fi,
                           uint64_t *seq_out, uint64_t *epoch_out, uint64_t *ack_out)
 {
     uint8_t reply_type = 0, status = 0, path = 0xff;
     uint64_t epoch = 0, ack = 0;
+    struct efs_put_full full = {0};
     (void)ino; (void)ci; (void)fi;
-    if (efs_conn_recv_put_reply(conn, &reply_type, &status, &path, &epoch, &ack) != 0 ||
+    if (efs_conn_recv_put_reply(conn, &reply_type, &status, &path, &epoch, &ack, &full) != 0 ||
         reply_type != EFS_MSG_PUT_CHUNK_REPLY || !epoch) {
         efs_client_conn_drop(nid, conn);
         efs_client_node_note_fail(nid);
@@ -3418,6 +3488,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
 #endif
         efs_client_node_note_ok(nid);
         efs_client_conn_release(nid, conn);
+        put_full_accepted(nid);
         efs_wait_event(); /* a new acknowledgement: the operation advanced */
         if (seq_out)
             *seq_out = seq;
@@ -3429,6 +3500,8 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
     }
     if (status == EFS_PUT_CHUNK_QUOTA_EXCEEDED) {
         efs_client_conn_release(nid, conn);
+        if (put_full_refused(nid, &full))
+            efs_wait_event(); /* K176: room being reclaimed is progress */
         return 0;
     }
     if (status == EFS_PUT_CHUNK_BUSY) {
@@ -4076,7 +4149,10 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
      * poll(0)+drop used to close the third peer on almost every chunk;
      * 8-job 1M then spent its time in efs_connect_tcp. Cap the drain so a
      * truly stuck peer cannot sit on SO_RCVTIMEO. */
-    if (acks >= 2) {
+    /* K176: an attempt ended early by a refusal as full drains the same way:
+     * the owed reply is usually a refusal too, and dropping its connection
+     * would reconnect on every resend. */
+    if (acks >= 2 || (early && quota_errors)) {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         int64_t now_ms = (int64_t)ts.tv_sec * 1000 +
@@ -4474,8 +4550,10 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (missing & *quota_mask) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
-                if (efs_client_rpc_past_deadline() || EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
+                if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                    EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
                     return rc;
+                counted--; /* K176: these resends end on the verdict above */
                 continue;
             }
             /* K34: two acks with the third member alive but BUSY (its
@@ -4512,8 +4590,10 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    failed[mi]);
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
-            if (efs_client_rpc_past_deadline() || EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
+            if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
                 return rc;
+            counted--;
             continue;
         }
         if (rc == EFS_ERR_QUOTA || rc == EFS_ERR_STALE)
@@ -4713,6 +4793,10 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         memset(ticket, 0, sizeof(*ticket));
         rc = EFS_OK;
     }
+    /* K176: a PUT that ran out of time (or was never sent) while no stripe
+     * can be placed failed because the store is full: ENOSPC, not a retry. */
+    if (rc == EFS_ERR_BUSY && efs_client_put_cluster_full())
+        rc = EFS_ERR_QUOTA;
     if (rc != EFS_OK && getenv("EFS_PUT_TICKET_DBG"))
         fprintf(stderr, "put ino=%llu ci=%u seq=%llu rc=%d\n", (unsigned long long)ino,
                 chunk_index, (unsigned long long)ticket->id.seq, rc);

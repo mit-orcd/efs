@@ -29,7 +29,12 @@
  * the fragment was acknowledged: root in the top 8 bits, then a 56-bit
  * position (efs_put_pos: boot 16 bits, barrier sequence 40) that orders
  * epochs across restarts of one root; 0 means no position. */
-#define EFS_PUT_REPLY_LEN 18u
+#define EFS_PUT_REPLY_LEN 27u
+/* K176: what a QUOTA (full) reply adds; both zero in every other reply.
+ * wait is 1 while room may come back by itself; reclaimed grows with the
+ * bytes deletes give back to the limit that refused (only its rise means
+ * anything, per member incarnation). */
+struct efs_put_full { uint8_t wait; uint64_t reclaimed; };
 #define EFS_PUT_POS_MASK ((1ull << 56) - 1)
 static inline uint64_t efs_put_pos(uint32_t boot, uint64_t seq)
 { return boot >= (1u << 16) || seq >= (1ull << 40) ? 0 : ((uint64_t)boot << 40) | seq; }
@@ -660,6 +665,19 @@ static inline int efs_writer_view_reply_valid(
     }
     return reply->oldest_complete_epoch >= floor ? EFS_OK : EFS_ERR_PROTO;
 }
+/* The full-refusal fields of one PUT reply payload (EFS_PUT_REPLY_LEN bytes):
+ * wait is 0 or 1, and only a QUOTA reply (status byte 2) carries either. */
+static inline int efs_put_reply_full(const uint8_t *p, struct efs_put_full *full)
+{
+    uint64_t reclaimed = efs_put_epoch_read(p + 19);
+    if (p[18] > 1 || (p[0] != 2 && (p[18] || reclaimed)))
+        return -7; /* EFS_ERR_PROTO */
+    if (full) {
+        full->wait = p[18];
+        full->reclaimed = reclaimed;
+    }
+    return 0;
+}
 
 /* Exact FileID is mandatory: generation discovery belongs to cold bootstrap.
  * Geometry is echoed and validated, never inferred from absent chunk rows. */
@@ -902,7 +920,8 @@ struct efs_msg_bench_put {
     /* uint8_t data[data_len]; */
 };
 
-/* PUT reply: EFS_PUT_REPLY_LEN bytes, status + path + boot verifier + ack position. */
+/* PUT reply: EFS_PUT_REPLY_LEN bytes, status + path + boot verifier + ack
+ * position + the full-refusal fields (struct efs_put_full). */
 #define EFS_PUT_CHUNK_OK     0
 #define EFS_PUT_CHUNK_ERROR  1
 #define EFS_PUT_CHUNK_QUOTA_EXCEEDED 2
@@ -2089,7 +2108,7 @@ int efs_recv_msg_into(int fd, uint8_t *type, uint8_t *status,
  * On success sets *type and *status. Returns EFS_OK or an error. */
 int efs_recv_u8_reply(int fd, uint8_t *type, uint8_t *status);
 int efs_recv_put_reply(int fd, uint8_t *type, uint8_t *status, uint8_t *path, uint64_t *epoch,
-                       uint64_t *ack);
+                       uint64_t *ack, struct efs_put_full *full);
 
 /* ---- transport-dispatching variants (struct efs_conn, network.h) ----
  * Same semantics as the fd-based originals. With a live RDMA QP, all supported complete logical frames go over segmented RDMA. TCP is used
@@ -2109,9 +2128,11 @@ int efs_conn_recv_msg_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
                            void *hdr, uint32_t hdr_len,
                            void *body, uint32_t body_len);
 int efs_conn_recv_u8_reply(struct efs_conn *c, uint8_t *type, uint8_t *status);
-/* PUT reply: status, root index, mandatory big-endian boot verifier and ack position. */
+/* PUT reply: status, root index, mandatory big-endian boot verifier, ack
+ * position and full-refusal fields; a malformed one is EFS_ERR_PROTO. */
 int efs_conn_recv_put_reply(struct efs_conn *c, uint8_t *type, uint8_t *status,
-                            uint8_t *path, uint64_t *epoch, uint64_t *ack);
+                            uint8_t *path, uint64_t *epoch, uint64_t *ack,
+                            struct efs_put_full *full);
 
 /* GET_SEGMENT reply: 4-byte BE status, 4-byte BE bytes, 32-byte digest, then
  * the fragment (EFS_SEGMENT_GET_REPLY header). TCP receives a success body

@@ -888,6 +888,7 @@ int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
             struct efs_node *ln = server_local_node(s);
             if (ln)
                 ln->used = ln->used >= payload ? ln->used - payload : 0;
+            server_quota_freed(s, payload);
             pthread_mutex_unlock(&s->lock);
             server_usage_mark_dirty(s);
         }
@@ -1031,6 +1032,7 @@ static void gc_account_removed(struct efsd_server *s,uint64_t count,
     } else {
         struct efs_node *ln=server_local_node(s);
         if(ln)ln->used=ln->used>=payload?ln->used-payload:0;
+        server_quota_freed(s,payload);
     }
     pthread_mutex_unlock(&s->lock);
     server_usage_mark_dirty(s);
@@ -2427,7 +2429,9 @@ int server_recovery_drop(struct efsd_server *s, const char *path, uint64_t bytes
         return fragment_parent_sync(s, path);
     __atomic_fetch_add(&c->dropped, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&c->bytes_dropped, bytes, __ATOMIC_RELAXED);
+    server_disk_freed(s, bytes);
     if (charged) {
+        server_quota_freed(s, bytes);
         pthread_mutex_lock(&s->lock);
         struct efs_node *ln = server_local_node(s);
         if (ln)
@@ -3429,12 +3433,14 @@ static int server_write_fragment_to_path(struct efsd_server *s, struct efs_expor
         pthread_mutex_lock(&s->lock);
         struct efs_node *local = server_local_node(s);
         if (local) {
-            if (data_len > UINT64_MAX - local->used ||
-                (s->quota && (local->used > s->quota || data_len > s->quota - local->used)) ||
-                server_phys_admit_locked(s, arg.path, data_len)) {
+            int full = data_len > UINT64_MAX - local->used ||
+                (s->quota && (local->used > s->quota || data_len > s->quota - local->used))
+                    ? EFS_ERR_QUOTA
+                    : server_phys_admit_locked(s, arg.path, data_len) ? SERVER_ERR_DISK_FULL : 0;
+            if (full) {
                 pthread_mutex_unlock(&s->lock);
                 unlink(arg.path);
-                return EFS_ERR_QUOTA;
+                return full;
             }
             local->used += data_len;
             static uint64_t charged_since_save;
@@ -3461,11 +3467,13 @@ static int server_write_fragment_to_path(struct efsd_server *s, struct efs_expor
             pthread_mutex_unlock(&s->lock);
             return EFS_ERR_INVAL;
         }
-        if (data_len > UINT64_MAX - local->used ||
-                (s->quota && (local->used > s->quota || data_len > s->quota - local->used)) ||
-                server_phys_admit_locked(s, arg.path, data_len)) {
+        int full = data_len > UINT64_MAX - local->used ||
+                (s->quota && (local->used > s->quota || data_len > s->quota - local->used))
+                    ? EFS_ERR_QUOTA
+                    : server_phys_admit_locked(s, arg.path, data_len) ? SERVER_ERR_DISK_FULL : 0;
+        if (full) {
             pthread_mutex_unlock(&s->lock);
-            return EFS_ERR_QUOTA;
+            return full;
         }
         local->used += data_len;
         /* Persist at most every ~64 MiB charged (writer thread, not heartbeat). */

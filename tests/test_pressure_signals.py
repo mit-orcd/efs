@@ -92,7 +92,7 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
  return after<42?42:0;
 }
 static int pressure_flush_locked(efs_ino_t ino){(void)ino;return EFS_OK;}
-'''+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static int result;
 static uint64_t elapsed_ms;
 static void *admission(void *budget){

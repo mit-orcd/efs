@@ -5,6 +5,7 @@
 #include "open.h"
 #include "writeback.h"
 #include "append.h"
+#include "../put_full.h"
 
 /* Reserve worst-case chunk capacity before any append range is accepted.
  * Capacity pressure drains bounded PUT/REPORT cohorts, never future writes
@@ -221,6 +222,9 @@ static int fuse_write_admit(size_t size)
         efs_buf_unreserve();
         rc = -EAGAIN;
     }
+    /* K176: no room because nothing can be stored is ENOSPC. */
+    if (rc == -EAGAIN && efs_client_put_cluster_full())
+        rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;
 }
