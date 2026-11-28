@@ -22,6 +22,7 @@ static struct {uint64_t opid_next,opid_inflight[EFS_OPID_INFLIGHT],wait_inflight
  uint8_t opid_uuid[16];uint32_t opid_epoch;} g_client={.opid_next=1,.opid_epoch=1,.opid_uuid={1,[15]=77},.flock_token=42};
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
+static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
 int efs_client_rpc_past_deadline(void) {return 0;}
 uint64_t efs_client_rpc_deadline_ms(void) {return 0;}
 static void opid_seed_locked(void) {}

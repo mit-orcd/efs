@@ -236,6 +236,14 @@ MUTANTS = {
         TURN, ' && opid_room_locked()) {', ') {', IDENT),
     'identity: the reply window is ignored': (
         TURN, 'return room && (!low || g_client.opid_next - low < EFS_OPID_REPLY_CACHE);', 'return room;', IDENT),
+    'identity: an end wakes no turn sleeper': (
+        TURN, 'pthread_cond_broadcast(&opid_turn_cv);\n    /* The space', '/* The space', IDENT),
+    'identity: a notify wakes no turn sleeper': (
+        TURN, 'pthread_cond_broadcast(&opid_turn_cv);\n    pthread_mutex_unlock(&opid_mu);\n}',
+        'pthread_mutex_unlock(&opid_mu);\n}', IDENT),
+    'identity: turn sleepers on the realtime clock': (
+        TURN, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||\n        pthread_cond_init(&opid_turn_cv',
+        'pthread_cond_init(&opid_turn_cv', IDENT),
     'identity: a sleeper that gives up says nothing': (
         APPEND, 'if (turn.order) efs_client_opid_notify();', '(void)turn;', IDENT),
     'identity: a sleep costs an attempt': (

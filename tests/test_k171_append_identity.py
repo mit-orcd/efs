@@ -51,6 +51,10 @@ loop = (fn(fuse, 'append_lock') + fn(fuse, 'append_retry_wait') +
         fn(fuse, 'append_identity_take', True) + fn(fuse, 'append_holder_query') +
         fn(fuse, 'append_reserve_offset'))
 
+# the sleepers' condition and the constructor that gives it its clock
+turn_cv = rpc[rpc.index('static pthread_cond_t opid_turn_cv;'):]
+turn_cv = turn_cv[:turn_cv.index('\n}\n') + 3]
+
 code = r'''
 #include "efs/opid.h"
 #include <assert.h>
@@ -121,13 +125,18 @@ static int efs_qlock_lock(struct efs_qlock *l,uint64_t ino,const char *op) {
 ''' + turn + r'''
 static struct efs_append_turn *opid_turns;
 static uint64_t opid_turn_order,opid_turn_used;
-#ifdef __APPLE__ /* no wait on a chosen clock there: the monotonic deadline is made relative */
-static int pthread_cond_clockwait(pthread_cond_t *c,pthread_mutex_t *m,clockid_t clock,const struct timespec *until) {
- struct timespec now,left;clock_gettime(clock,&now);
+#ifdef __APPLE__ /* no condition clock there: the sleep's monotonic deadline is made relative */
+static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
+static int apple_timedwait(pthread_cond_t *c,pthread_mutex_t *m,const struct timespec *until) {
+ if(c!=&opid_turn_cv)return pthread_cond_timedwait(c,m,until);
+ struct timespec now,left;clock_gettime(CLOCK_MONOTONIC,&now);
  long long ns=(until->tv_sec-now.tv_sec)*1000000000ll+until->tv_nsec-now.tv_nsec;if(ns<0)ns=0;
  left.tv_sec=ns/1000000000;left.tv_nsec=ns%1000000000;
  return pthread_cond_timedwait_relative_np(c,m,&left);
 }
+#define pthread_cond_timedwait apple_timedwait
+#else
+''' + turn_cv + r'''
 #endif
 static void real_turn_wait(struct efs_append_turn *t,unsigned max_ms);
 static int (*on_sleep)(void); /* nonzero: this sleep ends at once */

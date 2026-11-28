@@ -356,6 +356,17 @@ int efs_client_put_id(struct efs_opid *out)
 static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
 static uint64_t opid_turn_order;
 static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
+/* Those sleepers' own condition, on CLOCK_MONOTONIC: gcc 11's libtsan does not see pthread_cond_clockwait and
+ * takes opid_mu for held through such a sleep. Woken with opid_cv. */
+static pthread_cond_t opid_turn_cv;
+__attribute__((constructor)) static void opid_turn_cv_init(void)
+{
+    pthread_condattr_t attr; /* on a realtime condition the deadline would read as past: fail closed */
+    if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
+        pthread_cond_init(&opid_turn_cv, &attr))
+        abort();
+    pthread_condattr_destroy(&attr);
+}
 
 /* opid_mu held. The two conditions of opid_take_locked, to decide only whether to leave the sleep. */
 static int opid_room_locked(void)
@@ -394,7 +405,7 @@ void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms)
             opid_turn_used = g_client.opid_changes;
             break;
         }
-        if (pthread_cond_clockwait(&opid_cv, &opid_mu, CLOCK_MONOTONIC, &until)) break;
+        if (pthread_cond_timedwait(&opid_turn_cv, &opid_mu, &until)) break;
     }
     for (at = &opid_turns; *at != me; at = &(*at)->next) {}
     *at = me->next;
@@ -556,6 +567,7 @@ static void opid_end(int slot)
     *cell = 0;
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
+    pthread_cond_broadcast(&opid_turn_cv);
     /* The space this identity belonged to is what the collector may sweep: a blocking lock wait that
      * holds a wait slot must not keep the op space's windows from being collected. */
     const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;
@@ -604,6 +616,7 @@ void efs_client_opid_notify(void)
     pthread_mutex_lock(&opid_mu);
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
+    pthread_cond_broadcast(&opid_turn_cv);
     pthread_mutex_unlock(&opid_mu);
 }
 
