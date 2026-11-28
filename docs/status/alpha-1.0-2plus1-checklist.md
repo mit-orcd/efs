@@ -300,7 +300,7 @@ Historical October 22 legend (retained):
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
 | K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | VERIFY | yes | [K175](k/K175.md) |
 | K176 | A write to a full store returns EAGAIN or a short count, not ENOSPC | client, write admission on a full cluster | OPEN | yes | [K176](k/K176.md) |
-| K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | OPEN | no | [K177](k/K177.md) |
+| K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | VERIFY | no | [K177](k/K177.md) |
 | K178 | The soak gate inside the RDMA qualify cells runs over TCP | live gate coverage (qualify matrix, RDMA cells) | OPEN | no | [K178](k/K178.md) |
 | K179 | Pack compaction starves behind 64 candidates it cannot move | server, pack compaction scheduling | VERIFY | no | [K179](k/K179.md) |
 | K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFY | no | [K180](k/K180.md) |
@@ -325,7 +325,7 @@ Historical October 22 legend (retained):
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 74 VERIFY / 4 CLOSED / 6 DECIDED / 16 OPEN (200 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 75 VERIFY / 4 CLOSED / 6 DECIDED / 15 OPEN (200 rows).
 <!-- K-REGISTER:END -->
 
 
