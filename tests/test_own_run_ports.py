@@ -45,9 +45,9 @@ class AssignedPorts(unittest.TestCase):
             root = Path(tmp)
             commands = root / 'ports.cmds'
             commands.write_text('ports\t1\tprintf "%s\\n" 19500 19520 19560 19580 19600 "$EFS_TEST_PORT_RANGE"\n')
-            env = dict(os.environ, TMPDIR=tmp, EFS_OWN_PORT_BASE='18600')
+            env = dict(os.environ, TMPDIR=tmp, EFS_OWN_PORT_BASE='18600', RDMA_DEV='rxe0', RDMA_IP='127.0.0.1')
             p = subprocess.run(['bash', str(ROOT / 'scripts/evidence/x6/run_cmds.sh'),
-                                str(ROOT), str(ROOT), str(root / 'out'), 'ports', 'tcp', str(commands)],
+                                str(ROOT), str(ROOT), str(root / 'out'), 'ports', 'rdma', str(commands)],
                                env=env, capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             log = (root / 'out/ports/ports-1.log').read_text()
@@ -56,7 +56,7 @@ class AssignedPorts(unittest.TestCase):
             # Mapping must be simultaneous even if the new block overlaps
             # the command files' old literals.
             p = subprocess.run(['bash', str(ROOT / 'scripts/evidence/x6/run_cmds.sh'),
-                                str(ROOT), str(ROOT), str(root / 'overlap'), 'ports', 'tcp', str(commands)],
+                                str(ROOT), str(ROOT), str(root / 'overlap'), 'ports', 'rdma', str(commands)],
                                env=dict(env, EFS_OWN_PORT_BASE='19520'), capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             log = (root / 'overlap/ports/ports-1.log').read_text()
@@ -64,10 +64,29 @@ class AssignedPorts(unittest.TestCase):
                              ['19520', '19540', '19580', '19600', '19520', '19520-19619'])
             for base in ('17000', '65500', 'garbage'):
                 p = subprocess.run(['bash', str(ROOT / 'scripts/evidence/x6/run_cmds.sh'),
-                                    str(ROOT), str(ROOT), str(root / 'invalid'), 'ports', 'tcp', str(commands)],
+                                    str(ROOT), str(ROOT), str(root / 'invalid'), 'ports', 'rdma', str(commands)],
                                    env=dict(env, EFS_OWN_PORT_BASE=base), capture_output=True, text=True)
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertFalse((root / 'invalid').exists())
+
+    def test_restricted_tcp_refused_before_any_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commands = root / 'tcp.cmds'
+            marker = root / 'started'
+            commands.write_text('k13-port\t1\ttouch ' + str(marker) + '; echo 19540\n')
+            clean = {k: v for k, v in os.environ.items()
+                     if k not in ('EFS_OWN_PORT_BASE', 'EFS_TEST_PORT_RANGE')}
+            for key, value in [('EFS_OWN_PORT_BASE', '18600'), ('EFS_TEST_PORT_RANGE', '18600-18699'),
+                               ('EFS_OWN_PORT_BASE', ''), ('EFS_TEST_PORT_RANGE', '')]:
+                with self.subTest(key=key, value=value):
+                    p = subprocess.run(['bash', str(ROOT / 'scripts/evidence/x6/run_cmds.sh'),
+                                        str(ROOT), str(ROOT), str(root / 'out'), 'ports', 'tcp', str(commands)],
+                                       env=dict(clean, TMPDIR=tmp, **{key: value}), capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn('TCP mapping is not supported', p.stderr)
+                    self.assertFalse(marker.exists())
+                    self.assertFalse((root / 'out').exists())
 
 
 if __name__ == '__main__':

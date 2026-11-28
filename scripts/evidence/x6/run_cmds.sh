@@ -9,10 +9,14 @@ set -u
 S=$1; F=$2; out=$3/$4; tr=$5; cmds=$6
 [ -d "$S" ] && [ -f "$cmds" ] || { echo "usage: $0 SRC FAULTS OUT NAME tcp|rdma CMDFILE" >&2; exit 2; }
 [ "$tr" = rdma ] && { : "${RDMA_DEV:?rdma needs RDMA_DEV}" "${RDMA_IP:?rdma needs RDMA_IP}"; }
-# A host may assign the batch one exclusive 100-port block. The fixed-port
+# The OR RDMA command set may use one exclusive 100-port block. The fixed-port
 # commands run serially; E2 uses base+99 for discovery. Dynamic fixtures use
 # the same block through k33_daemons, with no fallback outside it.
-if [ -n "${EFS_OWN_PORT_BASE:-}" ]; then
+if [ -n "${EFS_OWN_PORT_BASE+x}${EFS_TEST_PORT_RANGE+x}" ]; then
+  [ "$tr" = rdma ] && [ -n "${EFS_OWN_PORT_BASE:-}" ] || {
+    echo "restricted ports require RDMA with EFS_OWN_PORT_BASE; TCP mapping is not supported" >&2
+    exit 2
+  }
   case $EFS_OWN_PORT_BASE in *[!0-9]*|'') echo "invalid EFS_OWN_PORT_BASE" >&2; exit 2;; esac
   base=$((10#$EFS_OWN_PORT_BASE))
   [ "$base" -ge 1024 ] && [ "$base" -le 65436 ] &&
