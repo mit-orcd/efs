@@ -115,10 +115,22 @@ MUTANTS = {
         OWNER, 'if (!g_ledger.e[i].gone) g_ledger.e[out++]', 'g_ledger.e[out++]', COMPACT),
     'ledger: compaction leaves the head behind': (
         OWNER, 'g_ledger.head = 0;\n        g_ledger.end = out;', 'g_ledger.end = out;', COMPACT),
+    'ledger: retiring follows a broken link': (OWNER, 'if (!link) return 0;', '', COMPACT),
+    'ledger: a refused retirement closes its stripe': (
+        OWNER, 'if (!gone || !ledger_remove(gone)) continue;',
+        'if (!gone) continue;\n        ledger_remove(gone);', COMPACT),
+    'ledger: a completion follows a broken link': (
+        OWNER, 'ledger_linked(seq);\n        if (!e) break;', 'ledger_linked(seq);', COMPACT),
+    'ledger: a broken link reads as absent': (
+        OWNER, 'return EFS_ERR_PROTO; /* no verdict', 'return EFS_ERR_NOT_FOUND; /* no verdict', COMPACT),
+    'ledger: a broken link is said every time': (
+        OWNER, 'if (!__atomic_exchange_n(&said, 1, __ATOMIC_ACQ_REL))', 'if ((void)said, 1)', COMPACT),
+    'ledger: a fault build goes on past a broken link': (
+        OWNER, '#if EFS_FAULTS\n        abort();\n#endif\n', '', COMPACT),
     'ledger: a settle wakes nobody': (
         OWNER, 'if (freed) efs_line_wake(&g_ledger.room);', '(void)freed;', TICKET),
     'ledger: a never-sent release wakes nobody': (
-        OWNER, 'efs_line_wake(&g_ledger.room);\n    } else if (e) {', '} else if (e) {', TICKET),
+        OWNER, 'if (ledger_remove(e)) efs_line_wake(&g_ledger.room);', '(void)ledger_remove(e);', TICKET),
     'ledger: a finished PUT asks for no settle': (
         OWNER, 'if (kick) efs_client_put_settle_kick();\n}\n\nvoid efs_client_put_done', '(void)kick;\n}\n\nvoid efs_client_put_done', TICKET),
     'ledger: a taken slot renews nobody': (

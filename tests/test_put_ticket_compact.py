@@ -11,6 +11,7 @@ import ast
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -175,9 +176,35 @@ static void duplicate_trial(int leading, uint32_t mask){
  assert(!ledger_after(last));indexed();
  for(uint32_t i=0;i<count;i++)assert(!ledger_find(expected[i]));
 }
+/* K171: an index by object that does not lead to a ticket refuses and keeps
+ * every ticket (a fault build aborts at the first such link). The link names no
+ * ticket, or the chain ends early. */
+static void broken_index(void){
+ for(int ends=0;ends<2;ends++){
+  seed(4);
+  struct ledger_entry *e=&g_ledger.e[0];
+  e->putting=0;e->done=1;e->sent=1;
+  struct efs_put_ticket t=e->ticket;
+  *object_bucket(t.object)=ends?0:999;
+  observing=1;contend=0;closed_n=0;
+  assert(!settle_forget(&t,1,1,1));
+  observing=0;
+  e->putting=1;e->done=0;e->sent=0;
+  efs_client_put_release(t.id.seq,0);
+  assert(g_ledger.n==4 && !closed_n && ledger_find(t.id.seq)==e && e->putting);
+  if(ends)continue; /* an ended chain names no ticket to a walk by object */
+  efs_client_put_done(t.ino,t.ci,t.object);
+  assert(!e->done);
+  assert(efs_client_put_terminal(t.ino,t.inode_gen,t.ci,t.object)==EFS_ERR_PROTO);
+ }
+}
 static int cmp64(const void *a,const void *b){uint64_t x=*(const uint64_t*)a,y=*(const uint64_t*)b;return (x>y)-(x<y);}
 int main(int argc,char **argv){
- (void)argv;
+ if(argc>1 && !strcmp(argv[1],"broken")){
+  saved=calloc(LEDGER_MAX,sizeof(*saved));assert(saved);
+  broken_index();
+  free(saved);drop_ledger();return 0;
+ }
  public_owner_regressions();
  saved=calloc(LEDGER_MAX,sizeof(*saved));assert(saved);
  for(uint32_t size=32;size<=LEDGER_MAX;size*=2)
@@ -238,7 +265,16 @@ flags = ['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include')
 gc = '-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'
 with tempfile.TemporaryDirectory(prefix='efs-p3c-') as d:
     p=Path(d)/'test.c';p.write_text(code);exe=p.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+flags+[str(p)]+
-                   [str(root/f) for f in sources]+[gc,'-pthread','-lm','-o',str(exe)],check=True)
+    def build(out,*extra):
+        subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+flags+list(extra)+[str(p)]+
+                       [str(root/f) for f in sources]+[gc,'-pthread','-lm','-o',str(out)],check=True)
+    build(exe)
     print("P3C_COMPILED", flush=True)
     subprocess.run(wrap()+[str(exe)]+sys.argv[1:],check=True,timeout=120)
+    # A broken ledger index: refused and said once; a fault build aborts.
+    faults=Path(d)/'faults';build(faults,'-DEFS_FAULTS=1')
+    for binary,code_wanted in ((exe,0),(faults,-signal.SIGABRT)):
+        r=subprocess.run(wrap()+[str(binary),'broken'],timeout=60,stderr=subprocess.PIPE,text=True)
+        said=r.stderr.count('put-ticket ledger broken')
+        assert r.returncode==code_wanted and said==1,(r.returncode,said,r.stderr[-2000:])
+    print("broken index by object: refused and logged once, fault build aborts PASS")
