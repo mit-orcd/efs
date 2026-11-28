@@ -3710,7 +3710,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "63e863cfd250f3101171cffb6656b0d3612b9e29b42acafa030892fe7bd2cd8c",
+    "tests/budgets.tsv": "165cbfd589af01235003c918135d3dec265fe54ac4ac6d8e89227a31c46a4729",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4332,7 +4332,7 @@
     "tests/test_k189_name_matrix.py": "e60361e1199ba1632b0c7f81fcff3e64b79ac83beec86d1d73bef60edfd8283e",
     "tests/test_k189_split_existing.py": "02cef70f5f539683556380ce89bcc9f7c306589ac1bddb6ef84b8129dc96a708",
     "tests/test_k189_still_local.py": "a6ba8a31ecb8ececb865e38e7f4dc637867b4627b882b71cd72ff5b8211b2a05",
-    "tests/test_k191_late_reserve.py": "c28eba6472e3927237b0d02f2d8e3d74b7b62e3547e5d40107502f3eafa8152f",
+    "tests/test_k191_late_reserve.py": "048813e7e735882e933a7a9ba25fc973a9c10dbfe63b2140bcb6b196882438a1",
     "tests/test_k192_mknod_burst.py": "2e8f9f4b1be9dbebbe9fde2df9c4adebe933ea67db2f3dd7c1608aacb3d1b8cb",
     "tests/test_k194_report_resolve.py": "39408b3a6714090476523ba1b5cd1fd6949b1c320ace87f01562d0a2530d9810",
     "tests/test_k196_txid_unique.py": "02f5f8ebb6820dde8620e83561009bd4b541a85f561a5fb89d16ea56d631b141",
@@ -4880,5 +4880,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "eb0666a3c04bc5e035aaaaf55cc11ee861b1ccbe"
+  "source_commit": "a593cf81708509962d0979c4295cb2c7215f4879"
 }
