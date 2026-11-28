@@ -30,6 +30,7 @@ def main(root,uid,mode="normal",trace_config=None):
         from qualification_trace import config,service_argv,move_tracer
         trace=config(trace_config,root,helper)
     control=Path('/run')/('efs-enomem-'+nonce);control.mkdir(mode=0o711)
+    (control/'directory-identity.json').write_text(json.dumps(dict(path=str(control),device=control.stat().st_dev,inode=control.stat().st_ino,uid=control.stat().st_uid)))
     infrastructure=['/system.slice/systemd-udevd.service/udev','/system.slice/systemd-userdbd.service']
     def accounting():
         import store_inspection

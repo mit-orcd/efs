@@ -85,6 +85,32 @@ class KernelTraceTests(unittest.TestCase):
   reexec=dict(kind='EXEC',anchor=99,cgroup=99,pid=11,other=11,path='/executor',exe_key=executor,timestamp=25)
   with self.assertRaises(Refused):result([control,reexec,late])
   with self.assertRaises(Refused):assess(events+[control],bindings,manifest,100,[])
+ def test_generated_open_requires_creation_and_qualified_mount_path(self):
+  import copy
+  events=[]
+  for anchor,pid in [(99,11),(98,12)]:
+   events.extend([dict(kind='EXEC',anchor=anchor,cgroup=anchor,pid=pid,other=pid,path='/exe'),dict(kind='EXIT',anchor=anchor,cgroup=anchor,pid=pid,other=pid)])
+  bindings=[dict(inode=99,MainPID=11),dict(inode=98,MainPID=12)]
+  opened=dict(kind='FILE',anchor=99,cgroup=99,pid=11,tid=11,op='OPEN',key=(253,3,42,7),mntns=100,magic=0x58465342,nlink=1,mount_root_inode=128,mount_id=74,mode=1<<20,fs_path='/owner/new')
+  fs=dict(device=[253,3],inode=128,mount_id=74)
+  def assess_open(row,old=()):return assess(events+[row],bindings,{},100,['/owner'],preexisting_external=old,root_filesystem=fs)
+  self.assertFalse(assess_open(opened)['unresolved'])
+  for change in (dict(mode=0),dict(fs_path='/external/new')):
+   bad=copy.deepcopy(opened);bad.update(change);self.assertTrue(assess_open(bad)['unresolved'])
+  self.assertTrue(assess_open(opened,['253:3:42:7'])['unresolved'])
+  for change in (dict(mount_id=75),dict(mount_root_inode=999),dict(fs_path='-'),dict(nlink=0),dict(mntns=101)):
+   bad=copy.deepcopy(opened);bad.update(change)
+   with self.assertRaises(Refused):assess_open(bad)
+ def test_pidfs_is_reported_only_for_kernel_handle_open(self):
+  events=[]
+  for anchor,pid in [(99,11),(98,12)]:
+   events.extend([dict(kind='EXEC',anchor=anchor,cgroup=anchor,pid=pid,other=pid,path='/exe'),dict(kind='EXIT',anchor=anchor,cgroup=anchor,pid=pid,other=pid)])
+  bindings=[dict(inode=99,MainPID=11),dict(inode=98,MainPID=12)]
+  opened=dict(kind='FILE',anchor=99,cgroup=99,pid=11,tid=11,op='OPEN',key=(0,5,42,0),mntns=100,magic=0x50494446)
+  row=assess(events+[opened],bindings,{},100,[])
+  self.assertEqual(row['trusted_runtime'][0]['category'],'kernel-process-handle');self.assertFalse(row['unresolved'])
+  opened['op']='MMAP'
+  with self.assertRaises(Refused):assess(events+[opened],bindings,{},100,[])
  def test_program_nonce_injection_refused(self):
   with self.assertRaises(Refused):program('bad')
   text=program('a'*32);self.assertIn('security_file_permission',text);self.assertIn('efs-qual-parent-'+('a'*32)+'.service',text)

@@ -10,7 +10,9 @@ from readiness import check
 def program(nonce):
     check(re.fullmatch('[0-9a-f]{32}',nonce) is not None,'kernel trace nonce')
     scope='''
- $cg=curtask->cgroups->dfl_cgrp; $ours=0; $anchor=(uint64)0;
+ $anchor=@anchors[cgroup]; $ours=$anchor!=0;
+ if (!$ours) {
+ $cg=curtask->cgroups->dfl_cgrp;
  unroll(8) {
   if ($cg != 0) {
    $kn=$cg->kn;
@@ -19,12 +21,13 @@ def program(nonce):
    if ($cg->self.parent != 0) { $cg=$cg->self.parent->cgroup; } else { $cg=(struct cgroup*)0; }
   }
  }
- if ($ours) { @tracked[tid]=1; }
+ }
+ if ($ours) { @anchors[cgroup]=$anchor; @tracked[tid]=1; }
  else if (@tracked[tid]) { @events=count(); printf("ESCAPE\\t%d\\t%d\\n",pid,tid); }
 '''.replace('NONCE',nonce)
     regular='''
- $f=args.file; $exe=curtask->mm->exe_file;
- if ($ours && $f != 0 && ($f->f_inode->i_mode & 0xf000) == 0x8000 &&
+ $f=args.file;
+ if ($f != 0 && ($f->f_inode->i_mode & 0xf000) == 0x8000 &&
      $f->f_inode->i_sb->s_magic != 0x9fa0 && $f->f_inode->i_sb->s_magic != 0x62656572 && $f->f_inode->i_sb->s_magic != 0x63677270) {
 '''
     emit='''
@@ -38,8 +41,9 @@ def program(nonce):
         if hook=='security_file_permission':
             body=body.replace('PATH','%d\\t%s').replace('ARGS',',args.mask,path($f->f_path)')
         elif hook=='security_file_open':
-            body=body.replace('PATH','%llu\\t%s').replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$fs_path')
-            walk=''' $d=$f->f_path.dentry; $fs_path=""; $complete=0;
+            body=body.replace('PATH','%llu\\t%u\\t%u\\t%s').replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$mount->mnt_id,$f->f_mode,$fs_path')
+            walk=''' $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt));
+ $d=$f->f_path.dentry; $fs_path=""; $complete=0;
  unroll(32) {
   if (!$complete) {
    if ($d==$d->d_parent) { $complete=1; }
@@ -50,13 +54,13 @@ def program(nonce):
 '''
             body=walk+body
         else:body=body.replace('PATH','-').replace('ARGS','')
-        if hook=='security_file_open':body=' if (($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) {\n'+body+' }\n'
-        parts.append('fentry:'+hook+' {\n'+scope+regular+body+' }\n}\n')
+        if hook=='security_file_open':body=' if ((($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) || ($f->f_mode & 0x100000)) {\n'+body+' }\n'
+        parts.append('fentry:'+hook+' {\n'+regular+scope+' if ($ours) { $exe=curtask->mm->exe_file;\n'+body+' } }\n}\n')
     parts.append('rawtracepoint:sched_process_exec {\n'+scope+' if ($ours) { $ef=((struct linux_binprm*)arg2)->file; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\t%u\\t%u\\t%llu\\t%u\\n",$anchor,cgroup,nsecs,pid,tid,str(((struct linux_binprm*)arg2)->filename),$ef->f_inode->i_sb->s_dev >> 20,$ef->f_inode->i_sb->s_dev & 1048575,$ef->f_inode->i_ino,$ef->f_inode->i_generation); }\n}\n')
     parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @tracked[args.child_pid]=1; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,nsecs,args.parent_pid,args.child_pid); }\n}\n')
     parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,nsecs,pid,tid); delete(@tracked[tid]); }\n}\n')
     parts.append('tracepoint:syscalls:sys_enter_io_uring_setup {\n'+scope+' if ($ours) { @events=count(); printf("UNSUPPORTED_IO_URING\\n"); }\n}\n')
-    parts.append('END { printf("DONE\\n"); print(@events); clear(@events); clear(@tracked); }\n')
+    parts.append('END { printf("DONE\\n"); print(@events); clear(@events); clear(@tracked); clear(@anchors); }\n')
     return ''.join(parts)
 
 
@@ -65,7 +69,10 @@ def parse(text,stderr=''):
     check(len(text.encode())<=256*1024**2 and text.endswith('\n'),'kernel trace bound/truncation')
     lines=[line for line in text.splitlines() if line]
     check(lines and lines[0]=='READY' and lines.count('READY')==1 and lines.count('DONE')==1,'kernel trace boundary')
-    events=[];counts=[];done=False
+    events=[];counts=[];done=False;objects={}
+    def shared(value):
+        check(len(objects)<262144,'trace distinct-object bound')
+        return objects.setdefault(value,value)
     for line in lines[1:]:
         if line=='DONE':done=True;continue
         match=re.fullmatch(r'@events: (\d+)',line)
@@ -76,7 +83,7 @@ def parse(text,stderr=''):
         check(len(fields)>4 and fields[0]=='EVENT' and all(x.isdigit() for x in fields[1:4]),'kernel cgroup identity')
         anchor,cgroup,timestamp=map(int,fields[1:4]);fields=fields[4:];kind=fields[0]
         if kind=='FILE':
-            check(len(fields) in (16,17),'file event fields')
+            check(len(fields) in (16,17,19),'file event fields')
             _,pid,tid,op,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen,*rest=fields
             check(op in ('OPEN','MMAP','ACCESS') and all(v.isdigit() for v in [pid,tid,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen]),'file event identity')
             row=dict(kind=kind,pid=int(pid),tid=int(tid),op=op,key=(int(major),int(minor),int(inode),int(generation)),mntns=int(mntns),magic=int(magic),nlink=int(nlink),exe_key=tuple(map(int,(emajor,eminor,eino,egen))))
@@ -85,9 +92,9 @@ def parse(text,stderr=''):
                 mask,path=rest;check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
                 row.update(mask=int(mask),path=path)
             elif op=='OPEN':
-                check(len(rest)==2 and rest[0].isdigit(),'open mount/path fields')
-                row['mount_root_inode']=int(rest[0]);row['fs_path']=rest[1]
-                check(rest[1]=='-' or (rest[1].startswith('/') and len(rest[1].encode())<511),'unresolved/truncated filesystem path')
+                check(len(rest)==4 and all(x.isdigit() for x in rest[:3]),'open mount/path fields')
+                row['mount_root_inode']=int(rest[0]);row['mount_id']=int(rest[1]);row['mode']=int(rest[2]);row['fs_path']=rest[3]
+                check(rest[3]=='-' or (rest[3].startswith('/') and len(rest[3].encode())<511),'unresolved/truncated filesystem path')
             else:check(rest==['-'],'file-object event fields')
         elif kind in ('EXEC','FORK','EXIT'):
             check(len(fields)==(8 if kind=='EXEC' else 3) and fields[1].isdigit() and fields[2].isdigit(),'process event fields')
@@ -96,7 +103,9 @@ def parse(text,stderr=''):
                 check(fields[3].startswith('/') and len(fields[3].encode())<511,'exec path truncated/unresolved');row['path']=fields[3]
                 check(all(x.isdigit() for x in fields[4:]),'exec file identity');row['exe_key']=tuple(map(int,fields[4:]))
         else:raise ValueError('unknown kernel event')
-        row.update(anchor=anchor,cgroup=cgroup,timestamp=timestamp);events.append(row)
+        for field in ('key','exe_key','path','fs_path','op','pid','tid','other','mntns','magic','mount_root_inode','mount_id','mode'):
+            if field in row:row[field]=shared(row[field])
+        row.update(anchor=shared(anchor),cgroup=shared(cgroup),timestamp=timestamp);events.append(row)
     check(1<=len(counts)<=2 and counts[0]==len(events) and all(v==0 for v in counts[1:]),'kernel event loss/count mismatch')
     check(any(e['kind']=='EXEC' for e in events),'missing initial exec coverage')
     return events
@@ -140,6 +149,11 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
     check(set(children)<=ended,'unretired/missing descendant exit')
     known={(*row['device'],row['metadata'][1],row['generation']):path for path,row in manifest.items()}
     trusted=[];trusted_indexes=set()
+    for index,event in enumerate(events):
+        if event['kind']=='FILE' and event.get('magic')==0x50494446:
+            check(event['op']=='OPEN' and event['key'][0]==0 and event['key'][3]==0,'unsupported PIDFS operation/identity')
+            check(event['mntns']==mount_namespace,'unqualified kernel-handle namespace')
+            trusted_indexes.add(index);trusted.append(dict(category='kernel-process-handle',event=event))
     if runtime_policy is not None:
         check(runtime_policy.get('name')=='systemd-live-launch-control-v1','unknown runtime trust policy')
         executor=runtime_policy.get('executor')
@@ -168,7 +182,7 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
                   event.get('path')=='/memfd:sd-executor-state (deleted)'),'startup control operation/path')
             trusted_indexes.add(index)
             trusted.append(dict(category='trusted-systemd-live-launch-control',event=event))
-    paths={};owner_keys=set();needed=set()
+    paths={};owner_keys=set();created=set();needed=set()
     def owned(path):
         path=path.removesuffix(' (deleted)')
         return any(path==root or path.startswith(root+'/') for root in owned_roots)
@@ -176,10 +190,11 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
         if event['kind']!='FILE' or index in trusted_indexes:continue
         check(event['mntns']==mount_namespace,'unqualified file mount namespace')
         key=tuple(event['key'])
+        if event['op']=='OPEN' and event.get('mode',0)&(1<<20):created.add(key)
         if event['op'] in ('OPEN','MMAP') or event.get('mask',0)&4:needed.add(key)
         if event['op']=='OPEN' and root_filesystem is not None and list(key[:2])==root_filesystem['device']:
-            check(event['mount_root_inode']==root_filesystem['inode'],'unqualified open mount root')
-            path=event['fs_path'];check(path!='-','unresolved root-filesystem open path')
+            check(event['mount_root_inode']==root_filesystem['inode'] and event['mount_id']==root_filesystem['mount_id'],'unqualified open mount root/alias')
+            path=event['fs_path'];check(path!='-' and event['nlink']>0,'unresolved/deleted root-filesystem open path')
             if owned(path):owner_keys.add(key)
             else:paths.setdefault(key,set()).add(path)
         if event['op']=='ACCESS':
@@ -191,7 +206,7 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
     # An external read takes precedence over an owner path for the same inode.
     if accepted:check(preexisting_external is not None,'pre-execution inode census required')
     old={tuple(map(int,k.split(':'))) if isinstance(k,str) else tuple(k) for k in (preexisting_external or ())}
-    external=needed-(owner_keys-set(paths)-old)
+    external=needed-(owner_keys & created - set(paths) - old)
     unresolved=external-set(known)
     candidates=sorted({path for key in external for path in paths.get(key,())})
     if accepted:

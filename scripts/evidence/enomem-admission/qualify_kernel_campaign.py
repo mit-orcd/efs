@@ -16,6 +16,8 @@ def main(root,helper,trace,phase):
     check(os.geteuid()==0 and re.fullmatch('[0-9a-f]{32}',nonce),'root/nonce')
     check(str(root)=='/var/tmp/efs-enomem-'+nonce and str(helper)=='/var/tmp/efs-launcher-control-'+nonce and str(trace)=='/var/tmp/efs-input-trace-'+nonce,'isolated paths')
     check(phase in ('discovery','verify'),'phase')
+    generated_control=Path('/run')/('efs-enomem-'+nonce)
+    check(not generated_control.exists() and not generated_control.is_symlink(),'control output tree must be absent before launch')
     for p in (helper,trace):check(not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o022,'root-owned control directory')
     check(not (trace/'prelaunch.json').exists(),'fresh trace directory')
     own_group=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
@@ -46,11 +48,14 @@ def main(root,helper,trace,phase):
     paths.update(str(p) for p in (root/'source').rglob('*') if p.is_file())
     paths.update(['/usr/bin/python3',policy['executor']])
     inputs=freeze(paths)
-    config=dict(root=str(root),helper=str(helper),trace_directory=str(trace),phase=phase,backend='kernel',external_manifest=inputs,runtime_policy=policy)
+    config=dict(root=str(root),helper=str(helper),trace_directory=str(trace),phase=phase,backend='kernel',external_manifest=inputs,runtime_policy=policy,generated_control=dict(path=str(generated_control),fresh_before_launch=True,uid=0))
     (trace/'config.json').write_text(json.dumps(config));(trace/'config.json').chmod(0o600)
     # Keep the outer manifest separate from the config to avoid a self-hash.
     inputs.update(freeze([trace/'config.json',trace/'probe.bt',trace/'candidate-paths.json']))
-    pre=dict(policy=policy,manifest=inputs,root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
+    root_fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
+    try:root_mount=int(dict(line.split(':',1) for line in Path('/proc/self/fdinfo',str(root_fd)).read_text().splitlines())['mnt_id'])
+    finally:os.close(root_fd)
+    pre=dict(policy=policy,manifest=inputs,root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino,mount_id=root_mount),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
              source=receipt,observer=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1350,trace_bytes_max=256*1024**2),
              controller=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1500),
              trace_disk_enforcement='checkpoint/postrun refusal, not a continuous write cap',
@@ -84,7 +89,11 @@ def main(root,helper,trace,phase):
         check(sum(p.stat().st_blocks*512 for p in trace.rglob('*') if p.is_file())<=256*1024**2,'trace disk bound')
         events=parse(out.read_text(),err.read_text())
         bindings=json.loads((Path('/run')/('efs-enomem-'+nonce)/'kernel-bindings.json').read_text())
-        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy,root_filesystem=pre['root_filesystem']))
+        control_identity=json.loads((generated_control/'directory-identity.json').read_text())
+        control_stat=generated_control.lstat()
+        check(control_identity==dict(path=str(generated_control),device=control_stat.st_dev,inode=control_stat.st_ino,uid=0) and control_stat.st_uid==0,'generated control root identity')
+        (trace/'generated-control-identity.json').write_text(json.dumps(control_identity))
+        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root),str(generated_control)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy,root_filesystem=pre['root_filesystem']))
         # Add names for OPEN/MMAP-only objects by exact prelaunch inode identity.
         candidate=set(result['candidates'])
         for key in result['unresolved']:
