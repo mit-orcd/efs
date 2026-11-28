@@ -69,6 +69,10 @@ Other checks on the fix: `test_pending_create_cleanup.py` (extended: freed at on
 deadline bounds it; another error queued at once), `test_create_credentials.py` (`mknod` settles on the 30 s budget),
 `test_fuse_lease_retention.py`, `test_open_retry_fairness.py`, `test_k21_retry_fairness.py` and `test_open_interface`
 pass on intel2; K184 and K189 held cases pass (1 run each), `test_k146_flock_release_retry.py` 3 of 3.
+On the Mac the 79 `tests/test_*.py` files that name the client module or are catalogued for the two changed files were
+run: 73 pass; 6 fail there on devel too or cannot run (no built library or daemon, no FUSE, a Linux-only call). The
+four of them that need only Linux (`test_namespace_bounds`, `test_k150_collector`, `test_put_drain`,
+`test_faults_env_ignored`) pass on intel2 at `a8ad66a3c`.
 
 ## Limits
 
