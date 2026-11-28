@@ -1225,7 +1225,8 @@ load. No mount log names a failed call.
   writers at 08:38:26–08:38:33Z, load hour 10.15, with no member stopped. The
   `raft.log` rotation on members 2, 3 and 4 was seen between the samples of
   08:38:07 and 08:39:07; the two coincide, the cause is not shown. No other
-  wait passed 4.1 s, at stops or between them.
+  writer wait passed 4.1 s, at stops or between them. The rename/`unlink` lane
+  records no time per cycle.
 - 26 management commands returned 1, each at a stop of member 1 or 4: 8 `status`
   calls that reported that member unreachable, and 18 `sync-status` calls after
   a `SIGKILL` restart that reported recovery still running (`failures=0`,
@@ -1260,7 +1261,7 @@ after minus the 30 minutes before (5 left out on each side).
   Resident memory correlates with thread count only on member 5 (r +0.88, both
   drifting down).
 - **`raft.log` rotations, load hours:** member 1 at 7.23, members 2, 3 and 4 at
-  10.17; member 5 did not rotate. No fall of 5 MiB or more at a rotation.
+  10.16; member 5 did not rotate. No fall of 5 MiB or more at a rotation.
 - **Members 1 and 4 are not judged.** 20 and 19 processes; no sample of any of
   them passed 43.8 MiB (member 1) or 48.6 MiB (member 4). Their last processes
   peaked at 38.5 and 34.8.
@@ -1329,7 +1330,9 @@ python3 scripts/evidence/k183/events.py /Users/mike/efs-artifacts/k183-stop-2026
 > `42923e467`, each with rules fixed before it, judged `efsd` memory **bounded**
 > (every judged resident and heap series under 0.5 MiB/h): with no server
 > stopped, all five servers (amd); with members 1 and 4 stopped in turn, 37
-> stops, the never-stopped members 2, 3 and 5 (intel1). Not shown: a leadership
+> stops, the never-stopped members 2, 3 and 5 (intel1). Member 3's late-half
+> resident slope is above zero in both (lower bounds +0.02 and +0.05 MiB/h), so
+> 12.5 h does not show that it levels off. Not shown: a leadership
 > change (no election after warm-up in either run; the 4 hour runs stepped about
 > 8 MiB on one),
 > the stopped members over a long life, RDMA, more than one host. Mount memory is
