@@ -4463,7 +4463,7 @@
     "tests/test_put_window_interface.c": "7e35cac1a9e523543ddd6b08089a59d77b5b2b4a2b24fede16558e401653c3db",
     "tests/test_qualify_driver.py": "d08c585959dec0733a3740dc0ea65f8e12c1429540f2d037ddbd0873a4c0a425",
     "tests/test_qualify_rdma_live.py": "85f62ee2ecc363a2b377a9dd4b71e4fd7560af010d8f1b006443f0fde1f6c847",
-    "tests/test_qualify_standalone.py": "dceee01204d3b614709d554571dd836d6b666e7c8a9074170e4b4ccdc20723ad",
+    "tests/test_qualify_standalone.py": "bb28da252dc5d6e1b5866a6a600b206779cdf3197f1a1c7f736df62261bcb892",
     "tests/test_query_callback_affinity.py": "8b2bcd8c94152fb660d4ee73934e2fa8cb4759d75b15d09a046449031033cc7f",
     "tests/test_query_capacity_mount.py": "2a702b62daeff8340b39e84eaa5ced551e95ebb0fb3bd4ce29728e8dad136f81",
     "tests/test_query_capture_retry.py": "79742588165f373a03dd5806d9201551d6fa5135f104f548adb85dc87be1426e",
@@ -4780,5 +4780,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "56c751ff99f91c22cd50090c214b7b12043c5d7b"
+  "source_commit": "e3c01c4d2997f14dc295d626985ea706b741f114"
 }

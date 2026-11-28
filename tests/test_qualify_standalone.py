@@ -140,7 +140,8 @@ for transport, dev, ip in (('tcp', None, None), ('rdma', 'rxe0', '10.0.0.206'),
             continue
         assert result[0] == Q.PASS, result
         argv = shlex.split(next(command for label, command in calls if label == 'soak'))
-        assert argv[argv.index('--transport') + 1] == transport, argv
+        actual = argv[argv.index('--transport') + 1] if '--transport' in argv else 'tcp'
+        assert actual == transport, (transport, argv)
         if transport == 'rdma':
             assert argv[argv.index('--rdma-dev') + 1] == dev
             assert argv[argv.index('--rdma-ip') + 1] == ip
