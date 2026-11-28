@@ -17,23 +17,32 @@ MUT = {
                   'now > r->append_burst_ms &&\n           now - r->append_burst_ms >= 1000'),
     # claim (mark publishing) before the stripe is tried
     'mark-before-trylock': ('src/client/efs_fuse/append.c',
-                  '''        if (pthread_mutex_trylock(amu) != 0)
+                  '''        if (efs_qlock_trylock(amu, ino, "idle") != EFS_OK) {
+            efs_wait_scope_leave(&scope);
             continue;
-        if (!efs_open_append_idle_begin(ino, now)) {
-            pthread_mutex_unlock(amu);
+        }
+        struct efs_watch pub = {0};
+        if (!efs_open_append_idle_begin(ino, now, &pub)) {
+            efs_buf_pressure_unlock(amu);
+            efs_wait_scope_leave(&scope);
             continue;
         }''',
-                  '''        if (!efs_open_append_idle_begin(ino, now))
+                  '''        struct efs_watch pub = {0};
+        if (!efs_open_append_idle_begin(ino, now, &pub)) {
+            efs_wait_scope_leave(&scope);
             continue;
-        if (pthread_mutex_trylock(amu) != 0)
-            continue;'''),
+        }
+        if (efs_qlock_trylock(amu, ino, "idle") != EFS_OK) {
+            efs_wait_scope_leave(&scope);
+            continue;
+        }'''),
     # the burst is emptied at the end of the publication, not at the claim
     'burst-not-emptied-at-take': ('src/client/efs_fuse/open.c',
-                  '''        r->append_publishing = 1;
+                  '''        append_pub_start(r, pub);
         r->append_burst = 0;
         r->append_burst_ms = 0;
         ok = 1;''',
-                  '''        r->append_publishing = 1;
+                  '''        append_pub_start(r, pub);
         ok = 1;'''),
     # a write in flight does not keep its row from being idle
     'inflight-ignored': ('src/client/efs_fuse/open.c',

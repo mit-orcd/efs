@@ -4,7 +4,7 @@ from pathlib import Path
 import os,re,resource,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/write.c').read_text()
 def function(name):
- m=re.search(r'^(?:static )?(?:int|void) '+name+r'\([^;]+?\)\n\{',s,re.M)
+ m=re.search(r'^(?:static )?(?:int|void|uint64_t) '+name+r'\([^;]+?\)\n\{',s,re.M)
  assert m,name
  return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
@@ -25,7 +25,7 @@ static uint64_t efs_client_rpc_deadline_ms(void){return outer;}
 uint64_t efs_net_deadline_ms(void){return outer;} /* progress.c */
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){return keys&&mask==0&&keys[0]==ino;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;server_size=logical_size;}
-'''+s[s.index('#define PUB_SLOTS'):s.index('/* ---- end of the publication slots ---- */')]+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
+'''+s[s.index('#define PUB_SLOTS'):s.index('/* ---- end of the publication slots ---- */')]+'\n'+function('pub_wait_end_ms')+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
 static uint32_t data_chunk_size(void){return 131072;}
 static int efs_write_extent_valid(uint64_t off,uint32_t len,uint32_t cs){return cs&&len&&off<=UINT64_MAX-len?0:-1;}
 static void dcache_note_size(efs_ino_t ino,uint64_t end){assert(ino==42);if(end>logical_size)logical_size=end;}

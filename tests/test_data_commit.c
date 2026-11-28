@@ -47,6 +47,7 @@ static uint64_t mono_ms(void)
 }
 static __thread uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
 struct efs_conn *efs_client_conn_get(efs_node_id_t id) { assert(id && id < NN); return down[id] ? NULL : &conns[id]; }
 int efs_client_node_reprobe(efs_node_id_t id) { return !down[id]; }
@@ -391,8 +392,55 @@ static void test_history_table(void)
     }
 }
 
+#ifdef EFS_K171_SLOW_MEMBER
+/* K171: a member that is slow, not stuck. test_k171_commit_wait.py builds this
+ * with a small EFS_WAIT_B_MS, so "B passed" comes long before the proof's
+ * reserve. A third COMMIT that answers after B is waited for and nothing is
+ * marked, inside an enclosing wait scope too; one that ends unanswered is
+ * marked then; one still running at the reserve is marked there, in time. */
+static void test_slow_member(void)
+{
+    for (int scoped = 0; scoped < 2; scoped++) {
+        struct efs_wait_scope scope;
+        heal(); assert(!live());
+        if (scoped) efs_wait_scope_enter(&scope, 0);
+
+        assert(put(980, 0, 1, 2, 3, 7) == EFS_OK);
+        uint64_t answer = mono_ms() + 3 * EFS_WAIT_B_MS;
+        reply_at[3] = answer; reset();
+        assert(efs_client_data_commit(980) == EFS_OK);
+        assert(!marks && !live() && mono_ms() >= answer);
+        /* An enclosing operation heard the two answers that came. */
+        if (scoped) assert(__atomic_load_n(&efs_wait_record()->event_ms, __ATOMIC_ACQUIRE));
+        heal();
+
+        assert(put(981, 0, 1, 2, 3, 7) == EFS_OK);
+        uint64_t end = mono_ms() + 3 * EFS_WAIT_B_MS;
+        reply_at[3] = end; expire_commit[3] = 1; reset();
+        assert(efs_client_data_commit(981) == EFS_OK);
+        assert(marks == 1 && mark_fi == 2 && !live() && mark_at >= end);
+        heal();
+
+        if (!scoped) continue; /* without a scope slow-proof has the reserve */
+        assert(put(982, 0, 1, 2, 3, 7) == EFS_OK);
+        uint64_t parent = mono_ms() + 1000;
+        deadline = parent; reply_at[3] = parent + 2; expire_commit[3] = 1; reset();
+        assert(efs_client_data_commit(982) == EFS_OK);
+        assert(marks == 1 && !live() && mark_at >= parent - 250 && mark_at < parent);
+        deadline = 0; heal();
+        efs_wait_scope_leave(&scope);
+    }
+    puts("K171 slow member: a COMMIT answering after B is not marked; one that ended unanswered, or runs at the reserve, is PASS");
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef EFS_K171_SLOW_MEMBER
+    for (int i = 1; i < NN; i++) epochs[i] = 101;
+    test_slow_member();
+    return 0;
+#endif
     assert(argc == 1 || (argc == 2 &&
            (!strcmp(argv[1], "deadline") || !strcmp(argv[1], "retirement") || !strcmp(argv[1], "slow-proof"))));
     for (int i = 1; i < NN; i++) epochs[i] = 101;

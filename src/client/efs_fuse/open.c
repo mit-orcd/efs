@@ -10,6 +10,7 @@
 #include "append.h"
 #include "efs/lock.h"
 #include "../commands/source.h"
+#include "../progress.h"
 
 struct efs_open_wait {
     struct efs_client_wait_request request;
@@ -30,7 +31,7 @@ struct efs_open_ref {
     uint64_t append_last_ms; /* last counted append write */
     uint32_t append_inflight; /* O_APPEND writes between write_begin and write_end */
     uint64_t apass; /* last idle pass that took this row */
-    int append_publishing;
+    struct efs_watch *append_pub; /* the running publication's, on its stack; NULL none */
     int leased; /* first open took HOLD; last close must release it */
     int close_pending; /* retain ownership until release is confirmed */
     uint64_t lease_generation;
@@ -610,17 +611,13 @@ int efs_open_close_unadmitted(efs_ino_t ino)
     return waiting;
 }
 
-int wb_lock_budget_observed(pthread_mutex_t *mu, int *attempted)
+int wb_lock_budget(pthread_mutex_t *mu)
 {
-    if (attempted) *attempted = 0;
-    if (!efs_client_rpc_deadline_ms()) {
-        if (attempted) *attempted = 1;
+    if (!efs_client_rpc_deadline_ms())
         return pthread_mutex_lock(mu) == 0 ? EFS_OK : EFS_ERR_IO;
-    }
     for (;;) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
-        if (attempted) *attempted = 1;
         int rc = pthread_mutex_trylock(mu);
         if (!rc)
             return EFS_OK;
@@ -628,11 +625,6 @@ int wb_lock_budget_observed(pthread_mutex_t *mu, int *attempted)
             return EFS_ERR_IO;
         usleep(1000);
     }
-}
-
-int wb_lock_budget(pthread_mutex_t *mu)
-{
-    return wb_lock_budget_observed(mu, NULL);
 }
 
 /* K21: a row with a pending flock release goes first (the lock of a closed descriptor is held on the server until it is
@@ -1168,11 +1160,63 @@ uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing)
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
     if (r) {
-        *publishing = r->append_publishing;
+        *publishing = r->append_pub != NULL;
         until = r->append_handoff_ms;
     }
     pthread_mutex_unlock(&g_open_mu);
     return until;
+}
+
+static struct efs_cv g_append_pub_cv = EFS_CV_INIT; /* a publication ended; g_open_mu */
+
+/* K171: wait for the publication running on ino's row, following its record: B
+ * without progress of it ends the wait (a publisher without a scope: B from the
+ * start), and the thread deadline clips. */
+int efs_open_append_published_wait(efs_ino_t ino)
+{
+    struct efs_wait w;
+    struct efs_progress publisher;
+    int rc = EFS_OK;
+
+    pthread_mutex_lock(&g_open_mu);
+    efs_wait_begin(&w);
+    for (;;) {
+        efs_progress_set(&publisher, &g_append_pub_cv);
+        struct efs_open_ref *r = open_ref_find(ino);
+        if (!r || !r->append_pub)
+            break;
+        if (r->append_pub->rec)
+            efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);
+        rc = efs_wait_cond(&w, &g_append_pub_cv, &g_open_mu, &publisher, 0);
+        if (rc != EFS_OK)
+            break;
+    }
+    efs_wait_end(&w, &publisher);
+    pthread_mutex_unlock(&g_open_mu);
+    return rc;
+}
+
+/* g_open_mu held: r's publication starts; its waiters follow the caller. */
+static void append_pub_start(struct efs_open_ref *r, struct efs_watch *pub)
+{
+    struct efs_progress *rec = efs_wait_record();
+    r->append_pub = pub;
+    if (rec)
+        efs_watch_set(pub, rec, &g_append_pub_cv);
+}
+
+/* g_open_mu held: the publisher leaves, with its row or without it (a last
+ * close and a new open fit between an idle publication and its end). The row if
+ * it is still this publication's. */
+static struct efs_open_ref *append_pub_end(efs_ino_t ino, struct efs_watch *pub)
+{
+    efs_watch_drop(pub);
+    efs_cv_broadcast(&g_append_pub_cv);
+    struct efs_open_ref *r = open_ref_find(ino);
+    if (!r || r->append_pub != pub)
+        return NULL;
+    r->append_pub = NULL;
+    return r;
 }
 
 static void append_list_push(struct efs_open_ref *r)
@@ -1190,7 +1234,8 @@ static void append_list_push(struct efs_open_ref *r)
  * an opportunity to acquire the append cursor. Every write is counted and
  * stamped, also while a publication runs: whatever is written after one
  * began is a new burst for a later publication. */
-int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
+int efs_open_append_burst_note(efs_ino_t ino, uint64_t now,
+                               struct efs_watch *pub)
 {
     int publish = 0;
 
@@ -1200,12 +1245,12 @@ int efs_open_append_burst_note(efs_ino_t ino, uint64_t now)
         /* K143: the age clock starts at the first successful reserve of a
          * burst (efs_open_append_burst_begin), not here: a mount queued behind
          * others for the file would spend its second waiting. */
-        if (!r->append_publishing &&
+        if (!r->append_pub &&
             (r->append_burst >= 32 ||
              (r->append_burst_ms && now > r->append_burst_ms &&
               now - r->append_burst_ms >= 1000))) {
             publish = 1;
-            r->append_publishing = 1;
+            append_pub_start(r, pub);
             r->append_burst = 0;
             r->append_burst_ms = 0;
         }
@@ -1277,7 +1322,7 @@ int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino)
             append_list_unlink(r);
             continue;
         }
-        if (r->append_publishing || !append_row_idle(r, now))
+        if (r->append_pub || !append_row_idle(r, now))
             continue;
         r->apass = pass;
         *ino = r->ino;
@@ -1293,14 +1338,15 @@ int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino)
 /* With the stripe held: claim the row for publication if it is still idle
  * as of `now` (a write may have landed since the take). The burst is emptied
  * here, so a write after this point is a new burst. */
-int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now)
+int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now,
+                               struct efs_watch *pub)
 {
     int ok = 0;
 
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
-    if (r && !r->append_publishing && append_row_idle(r, now)) {
-        r->append_publishing = 1;
+    if (r && !r->append_pub && append_row_idle(r, now)) {
+        append_pub_start(r, pub);
         r->append_burst = 0;
         r->append_burst_ms = 0;
         ok = 1;
@@ -1314,12 +1360,12 @@ int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now)
  * stays armed and is looked at again one bound later. rc != EFS_OK: the bytes
  * stay unpublished, the next write publishes first and the idle pass tries
  * again one bound later. */
-void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms)
+void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms,
+                               struct efs_watch *pub)
 {
     pthread_mutex_lock(&g_open_mu);
-    struct efs_open_ref *r = open_ref_find(ino);
+    struct efs_open_ref *r = append_pub_end(ino, pub);
     if (r) {
-        r->append_publishing = 0;
         if (rc != EFS_OK || left) {
             if (rc != EFS_OK)
                 r->append_burst = 32;
@@ -1336,12 +1382,12 @@ void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms
     pthread_mutex_unlock(&g_open_mu);
 }
 
-void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms)
+void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms,
+                                     struct efs_watch *pub)
 {
     pthread_mutex_lock(&g_open_mu);
-    struct efs_open_ref *r = open_ref_find(ino);
+    struct efs_open_ref *r = append_pub_end(ino, pub);
     if (r) {
-        r->append_publishing = 0;
         /* BUSY backoff caps at 64 ms. Leave a 100 ms admission window
          * after durable publication so a competing client can retry. */
         if (rc == EFS_OK) {

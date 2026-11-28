@@ -188,13 +188,13 @@ Tests: `tests/test_report_pressure.py`
 
 ## REPORT admission and publication slots
 
-Does: Bounds the REPORT workload: a request reserves records/bytes (`efs_client_report_admit`, default 8192 records, 16 MiB, 8000 ms wait) and an inode takes one of 64 publication slots (`pub_take_locked`) before its marks are detached; `write_accept_begin/end` stop a write from installing a body while its inode is being published. All three waits are in order of arrival and end on events (K171): a held inode in `pub_get_locked`, a full slot table in `pub_room`, the record budget in `report_room`.
+Does: Bounds the REPORT workload: a request reserves records/bytes (`efs_client_report_admit`, default 8192 records, 16 MiB, 8000 ms wait) and an inode takes one of 64 publication slots (`pub_take_locked`) before its marks are detached; `write_accept_begin/end` stop a write from installing a body while its inode is being published. All three waits are in order of arrival and end on events (K171): a held inode in `pub_get_locked`, a full slot table in `pub_room`, the record budget in `report_room`. A caller that waits for a held inode marks its holders (`pub_want_locked`): a background REPORT sends one receive bound at a time and, when a reply is lost and its slot is marked, gives the slot up (`report-yield`), its records still marked.
 
 State: `pub_slots[]`, `pub_cv`, `pub_queue`, `pub_room`, `pub_held[]`, `pub_work[]`, `report_room`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local.
 
 Entry points: `efs_client_report_admit`, `efs_client_report_unreserve`, `efs_client_report_pressure_stats`. Also called from other files: `efs_client_report_admit` `efs_client_report_pressure_stats` `efs_client_report_unreserve` `report_landed_note`
 
-Functions: `pub_slot_holds` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note`
+Functions: `pub_slot_holds` `pub_want_locked` `pub_wanted` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `pub_wait_end_ms` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note`
 
 Logs: `report-pressure`, `report-admission timeout`, `report-landed`.
 
@@ -230,17 +230,17 @@ Tests: `tests/test_k38_stale_span_replay.py` `tests/test_stale_recovery.py` `tes
 
 ## Publication units
 
-Does: A unit is the closed interval of chunk indices one multi-chunk write touched, merged with older unpublished units it overlaps, so the whole write becomes visible in one REPORT. This concern also holds the per-chunk publication-cycle verdict (`dcache_cycle_verdict`: contention, stalled), identity abandon and committed-object bookkeeping.
+Does: A unit is the closed interval of chunk indices one multi-chunk write touched, merged with older unpublished units it overlaps, so the whole write becomes visible in one REPORT. This concern also holds the per-chunk publication-cycle verdict (`dcache_cycle_verdict`: contention, stalled), identity abandon and committed-object bookkeeping. A REPORT that held units back waits for the file's registered writers on their progress (`unit_wait_idle`); while a one-file REPORT in a wait scope waits, its unit gate refuses writes that could hold a unit again (`efs_client_unit_gate_wait`; K171).
 
-State: `g_units[]`, `g_unit_version` under `g_unit_mu` and `g_unit_cv`; `unit_sort_recs` is thread-local.
+State: `g_units[]`, `g_unit_version`, `g_unit_writers`, `g_unit_writer_seq`, `g_unit_gates`, `g_unit_sleepers` under `g_unit_mu` and `g_unit_cv`; `unit_sort_recs` is thread-local.
 
-Entry points: `efs_client_unit_begin`, `efs_client_unit_end`.
+Entry points: `efs_client_unit_begin`, `efs_client_unit_end`, `efs_client_unit_gate_wait`, `efs_client_unit_wait_writers`.
 
-Functions: `dcache_cycle_verdict` `dcache_object_of` `dcache_note_committed` `dcache_identity_abandon` `report_units_shape` `report_retry_without_identity` `dcache_pending_of` `dcache_base_gen_of` `dcache_object_seq_of` `unit_find` `unit_range` `efs_client_unit_begin` `efs_client_unit_end` `unit_wait_idle` `unit_chunk_state` `unit_ord_cmp` `unit_rec_find` `report_units_published` `report_units_remark` `dcache_cycle_sent`
+Functions: `dcache_cycle_verdict` `dcache_object_of` `dcache_note_committed` `dcache_identity_abandon` `report_units_shape` `report_retry_without_identity` `dcache_pending_of` `dcache_base_gen_of` `dcache_object_seq_of` `unit_find` `unit_range` `efs_client_unit_begin` `efs_client_unit_end` `unit_wait_idle` `unit_gated` `unit_wake` `unit_gate_raise` `unit_gate_drop_locked` `unit_gate_drop` `efs_client_unit_gate_wait` `efs_client_unit_wait_writers` `unit_chunk_state` `unit_ord_cmp` `unit_rec_find` `report_units_published` `report_units_remark` `dcache_cycle_sent`
 
 Logs: `publish-contention`, `publish-stalled` (records a write-back error).
 
-Tests: `tests/test_pub_units.py` `tests/test_k38_stale_span_replay.py` `tests/test_wb_runtime.py` `tests/test_stale_recovery.py` `tests/test_report_span_base.py`
+Tests: `tests/test_pub_units.py` `tests/test_k171_unit_gate.py` `tests/test_k38_stale_span_replay.py` `tests/test_wb_runtime.py` `tests/test_stale_recovery.py` `tests/test_report_span_base.py`
 
 ## Export chunks
 

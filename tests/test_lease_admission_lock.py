@@ -28,6 +28,7 @@ struct efs_client g_client;
 static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER,edge=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
+static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
 static _Thread_local uint64_t deadline;
 static uint64_t now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}

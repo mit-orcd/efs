@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
+Found: 129 diagnostic keys in 316 (key, function) rows, 32 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -41,7 +41,8 @@ Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fpr
 | -28 | `EFS_ERR_UNREGISTERED` | request has no valid or established session identity (uuid, epoch) |
 | -29 | `EFS_ERR_UNFORMED` | cluster formation membership not committed yet; no client metadata served |
 | -30 | `EFS_ERR_FOREIGN_OPEN` | append refused: another mount's reservation is still OPEN |
-| -31 | `EFS_ERR_TXN_FULL` | one transaction's records on one shard exceed what one apply takes |
+| -31 | `EFS_ERR_TXN_FULL` | an entry writes more than one apply takes |
+| -32 | `EFS_ERR_TXN_VALUE` | a transaction record value is over the record bound |
 
 ## Diagnostic keys
 
@@ -51,6 +52,7 @@ Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fpr
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
 | `append-foreign-open` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-idle-publish` | `src/client/efs_fuse/append.c` | `append_publish_idle` | `client/efs_fuse.append` |
+| `append-no-identity` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
 | `append-wait` | `src/client/progress.c` | `qlock_report` | `client/progress` |
@@ -132,6 +134,7 @@ Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fpr
 | `opid-lease` | `src/client/inode_rpc.c` | `lease_request_result` | `client/inode_rpc` |
 | `opid-mkdir` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_begin` | `client/inode_rpc` |
+| `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_try_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_create_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_lease_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_rpc_link` | `client/inode_rpc` |
@@ -151,6 +154,7 @@ Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fpr
 | `put-ticket` | `src/client/inode_rpc.c` | `rpc_put_ticket` | `client/inode_rpc` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `admit_batched` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `efs_client_put_admit` | `client/put_ticket_owner` |
+| `put-ticket` | `src/client/put_ticket_owner.c` | `ledger_linked` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `settle_stream` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `settle_streams` | `client/put_ticket_owner` |
 | `put-upload` | `src/server/put_upload.c` | `put_refuse_stopping` | `server/put_upload` |
@@ -213,7 +217,6 @@ Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_admit` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_auto_form` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `host_chain_shard_full` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_clear_incomplete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_coord_assert_no_view` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_create_ex` | `server/raft_host` |
@@ -331,6 +334,7 @@ Found: 127 diagnostic keys in 313 (key, function) rows, 31 error codes; 408 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
+| `report-yield` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `rpc-create` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_audit_node` | `server/segment_rebuild` |

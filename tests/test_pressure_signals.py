@@ -73,8 +73,8 @@ int efs_client_session_fenced(void){return __atomic_load_n(&fenced,__ATOMIC_ACQU
 int efs_client_rpc_past_deadline(void){return deadline&&ms()>=deadline;}
 static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(efs_ino_t ino){(void)ino;return &stripe;}
+static struct efs_qlock stripe;
+static struct efs_qlock *append_mu(efs_ino_t ino){(void)ino;return &stripe;}
 static int fuse_pressure_kick(void){return 1;}
 static unsigned trims,trim_calls,unpin_on_call;
 static int held_pins;
@@ -190,11 +190,12 @@ static void *fencer(void *unused){
 }
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","33554432",1));
+ assert(!efs_qlock_init(&stripe));
  void *body=efs_buf_alloc(32u<<20);assert(body);pthread_t t;unsigned before;
  /* (1) One progress event during pass 1 buys exactly one more pass (trims: the
   * entry's own, then one per pass); a pass without a new event blocks to the deadline. A writer that never clears
   * its latch would spin here, trimming thousands of times. */
- pthread_mutex_lock(&stripe);before=calls;inject_progress_at=1;
+ assert(!efs_qlock_lock(&stripe,42,"test"));before=calls;inject_progress_at=1;
  assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)80));assert(!pthread_join(t,NULL));
  assert(result==-EAGAIN&&trims==3&&calls==before+1&&elapsed_ms>=80);
  /* (2) A fence ends a blocked admission with EIO, long before its deadline. */
@@ -218,7 +219,7 @@ int main(void){
  assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)5000));assert(!pthread_join(t,NULL));
  assert(result==0&&elapsed_ms<1500&&!pinned_body&&!g_pressure_waiters);
  body=NULL;
- pthread_mutex_unlock(&stripe);if(body)efs_buf_free(body,32u<<20);
+ efs_qlock_unlock(&stripe);if(body)efs_buf_free(body,32u<<20);
   /* (5) A capacity release wakes only a waiter the room can satisfy; progress wakes all. */
  {
   void *a=efs_buf_alloc(20u<<20),*b=efs_buf_alloc(12u<<20);assert(a&&b);need_bytes=16u<<20;

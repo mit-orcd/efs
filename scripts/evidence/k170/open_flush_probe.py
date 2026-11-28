@@ -34,10 +34,26 @@ def struct(name):
     return w[a:w.index('\n};', a) + 3] + '\n'
 
 
-# the unit table's own globals, as declared
+# the unit table's own globals, as declared; K171 added its writers and gates
+gated = 'g_unit_gates' in w
 unit_globals = ''.join(re.search(pat, w, re.M).group(0) + '\n' for pat in (
-    r'^static struct unit_ino \*g_units\[.*$', r'^static pthread_mutex_t g_unit_mu.*$',
-    r'^static pthread_cond_t g_unit_cv.*$', r'^static uint64_t g_unit_version.*$'))
+    (r'^static struct unit_ino \*g_units\[.*$', r'^static pthread_mutex_t g_unit_mu.*$') +
+    ((r'^static struct efs_cv g_unit_cv.*$', r'^static unsigned g_unit_sleepers.*$',
+      r'^static struct efs_unit_writer \*g_unit_writers.*$', r'^static uint64_t g_unit_writer_seq.*$',
+      r'^static struct unit_gate \*g_unit_gates.*$') if gated else (r'^static pthread_cond_t g_unit_cv.*$',)) +
+    (r'^static uint64_t g_unit_version.*$',)))
+if gated:  # struct efs_unit_writer comes with client_internal.h
+    unit_globals = ('#define FUSE_UNIT_GATED (-2147483647-1)\n'
+                    'struct unit_gate{struct unit_gate *next;efs_ino_t ino;int up;struct efs_watch watch;};\n' + unit_globals)
+writer_arg = ',&unit' if gated else ''
+# the append lock: K171 made it a queue that follows its holder
+qlock = 'efs_qlock' in f
+lock = ('''static struct efs_qlock amu;
+static struct efs_qlock *append_mu(efs_ino_t i){(void)i;return &amu;}
+''' + fn(f, 'append_lock') if qlock else '''static pthread_mutex_t amu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t *append_mu(efs_ino_t i){(void)i;return &amu;}
+static int wb_lock_budget_observed(pthread_mutex_t *m,int *a){*a=1;pthread_mutex_lock(m);return EFS_OK;}
+''')
 # K171's wait scopes, where the tree has them: the real progress.c, so a wait would be a real wait
 waits = ('#include "src/client/progress.c"\nuint64_t efs_net_deadline_ms(void){return efs_client_rpc_deadline_ms();}\n'
          if (root / 'src/client/progress.c').exists() else '')
@@ -64,11 +80,8 @@ static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int virt_kind(efs_ino_t i){(void)i;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t i){(void)i;return 1;}
 static int efs_wb_sync_ino(efs_ino_t i){(void)i;return EFS_OK;}
-static pthread_mutex_t amu=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(efs_ino_t i){(void)i;return &amu;}
-static int wb_lock_budget_observed(pthread_mutex_t *m,int *a){*a=1;pthread_mutex_lock(m);return EFS_OK;}
-static int efs_open_append_burst_note(efs_ino_t i,uint64_t n){(void)i;(void)n;return 1;}
-static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n){(void)i;(void)r;(void)n;}
+static int efs_open_append_burst_note(efs_ino_t i,uint64_t n,...){(void)i;(void)n;return 1;}  /* K171 added the publication's watch */
+static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n,...){(void)i;(void)r;(void)n;}
 static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
 struct flush_pipe {int rc;};
 static void dcache_ensure(void){}
@@ -82,11 +95,12 @@ static int flush_pipe_drain(struct flush_pipe *p){return p->rc;}
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
  (void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
  *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
-''' + waits + fn(f, 'fuse_stat_errno') + re.search(r'^#define UNIT_BUCKETS.*$', w, re.M).group(0) + '\n' + struct('unit_span') + struct('unit_ino') + unit_globals + fn(w, 'unit_find') + r'''
+''' + waits + lock + fn(f, 'fuse_stat_errno') + re.search(r'^#define UNIT_BUCKETS.*$', w, re.M).group(0) + '\n' + struct('unit_span') + struct('unit_ino') + unit_globals + fn(w, 'unit_find') + r'''
 /* REPORT stub: it published the file, so its units retire. */
 int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}
 ''' + ''.join(
-    fn(w, n) for n in ( 'unit_range', 'efs_client_unit_begin', 'efs_client_unit_end',
+    fn(w, n) for n in ( 'unit_range', *(('unit_gated', 'unit_wake') if gated else ()),
+                       'efs_client_unit_begin', 'efs_client_unit_end',
                        'dcache_steal_dirty', 'dcache_flush_ino_pass', 'efs_dcache_flush_ino',
                        'efs_dcache_flush_pressure_ino')) + ''.join(
     fn(f, n) for n in ('efs_append_flush_report_run', 'efs_append_flush_report', 'append_publish_burst',
@@ -96,14 +110,16 @@ int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(
 static int unaligned_writes(efs_ino_t ino,int *at){
  for(int k=0;k<32;k++){
   uint64_t off=4096+(uint64_t)k*(1u<<20);
-  int rc=fuse_unit_begin(ino,off,1u<<20,0);
+  ''' + ('struct efs_unit_writer unit={0};' if gated else '') + r'''
+  int rc=fuse_unit_begin(ino,off,1u<<20,0''' + writer_arg + r''');
   if(rc){*at=k+1;return rc;}
-  efs_client_unit_end(ino,off,1u<<20);
+  efs_client_unit_end(ino,off,1u<<20''' + writer_arg + r''');
  }
  *at=0;return 0;
 }
 int main(void){
  static void *held[4096];int n=0,at=0;
+ ''' + ('assert(!efs_qlock_init(&amu));' if qlock else '') + r'''
  efs_buf_drain_enter();while((held[n]=efs_buf_alloc(EFS_CHUNK_SIZE))){n++;assert(n<4096);}efs_buf_drain_leave();
  assert(n>0&&efs_dcache_flush_pressure_ino(7)==EFS_ERR_DRAIN_BUDGET); /* control: a budget refusal, waited out */
  int unit=unaligned_writes(42,&at);

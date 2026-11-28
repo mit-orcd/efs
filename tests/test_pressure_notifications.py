@@ -51,7 +51,7 @@ uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static uint64_t ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
+static struct efs_qlock stripe;
 static void *body,*metadata;
 static int woke;
 static int action,compete,arrived,release_credit,winners;
@@ -61,7 +61,7 @@ static void *producer(void *unused){
  if(action==2)efs_buf_metadata_free(metadata,4096);
  if(action==3){assert(!efs_buf_reserve_request(4096,4096));efs_buf_unreserve();}
  if(action==4){assert(!efs_buf_reserve_request(4096,4096));} /* TLS destructor */
- if(action==5){pthread_mutex_lock(&stripe);efs_buf_pressure_unlock(&stripe);}
+ if(action==5){assert(!efs_qlock_lock(&stripe,42,"test"));efs_buf_pressure_unlock(&stripe);}
  if(action==6){put_win_open(42);put_win_close(42);}
  return NULL;
 }
@@ -90,7 +90,7 @@ int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline&&ms()>=deadline;}
 static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
-static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
+static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
 static int fuse_pressure_kick(void){return 1;}
 void efs_rdcache_trim(void){}
 void efs_dcache_trim_metadata(void){}
@@ -110,6 +110,7 @@ static void *admission(void *unused){
 }
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","33554432",1));
+ assert(!efs_qlock_init(&stripe));
  struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);
  /* Every notification before wait must be latched, including credit exit. */
  for(action=1;action<=6;action++){
@@ -121,14 +122,14 @@ int main(void){
  }
  /* Own scratch and successful stripe probes do not wake the drainer. */
  efs_buf_pressure_reset();body=efs_buf_alloc(32u<<20);assert(body);efs_buf_free(body,32u<<20);
- efs_buf_pressure_watch(&stripe,1);pthread_mutex_lock(&stripe);
+ efs_buf_pressure_watch(&stripe,1);assert(!efs_qlock_lock(&stripe,42,"test"));
  efs_buf_pressure_watch(&stripe,0);efs_buf_pressure_unlock(&stripe);assert(!w.changed);
  /* Own PUT completion DOES advance the bounded cohort walk. */
  put_win_open(42);put_win_close(42);assert(w.changed);
  efs_buf_pressure_reset();
  /* Interest precedes trylock: unlock even before trylock is not missed. */
  efs_buf_pressure_watch(&stripe,1);action=5;produce();
- assert(!pthread_mutex_trylock(&stripe));efs_buf_pressure_watch(&stripe,0);
+ assert(!efs_qlock_trylock(&stripe,42,"test"));efs_buf_pressure_watch(&stripe,0);
  efs_buf_pressure_unlock(&stripe);assert(efs_buf_pressure_wait(ms()+200)==EFS_OK);
  /* Permanent pressure: one wait to the bound, without timer retries. */
  efs_buf_pressure_reset();unsigned before=calls;uint64_t start=ms();
@@ -157,12 +158,12 @@ int main(void){
  assert(!g_live&&!g_reserved&&!g_metadata&&!g_meta_reserved);
  /* Integrated production admission: real contended stripe -> notification
   * -> drain -> reservation; then permanent pressure to its sole deadline. */
- body=efs_buf_alloc(32u<<20);assert(body);pthread_mutex_lock(&stripe);
+ body=efs_buf_alloc(32u<<20);assert(body);assert(!efs_qlock_lock(&stripe,42,"test"));
  before=calls;admission_budget=2000;
  assert(!pthread_create(&th[0],NULL,admission,NULL));await_calls(before+1);
  efs_buf_pressure_unlock(&stripe);assert(!pthread_join(th[0],NULL));
  assert(!admission_result&&!body&&!g_live&&!g_reserved&&!g_pressure_waiters);
- body=efs_buf_alloc(32u<<20);assert(body);pthread_mutex_lock(&stripe);
+ body=efs_buf_alloc(32u<<20);assert(body);assert(!efs_qlock_lock(&stripe,42,"test"));
  before=calls;admission_budget=60;
  assert(!pthread_create(&th[0],NULL,admission,NULL));assert(!pthread_join(th[0],NULL));
  assert(admission_result==-EAGAIN&&body&&calls==before+1&&!g_reserved&&!g_pressure_waiters);

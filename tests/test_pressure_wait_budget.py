@@ -28,7 +28,7 @@ uint64_t efs_dcache_puts_done(void){return 0;}
 #define HELD_BYTES (32u << 20)
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
+static struct efs_qlock stripe;
 static uint64_t now,deadline,ready_at;
 static unsigned waits,flushes,selected;
 static int locked,inflight,storage_rc,heal;
@@ -40,7 +40,7 @@ int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
-static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
+static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
 static int fuse_pressure_kick(void){return 1;}
 void efs_rdcache_trim(void){}
 void efs_dcache_trim_metadata(void){}
@@ -72,7 +72,7 @@ static void reset(uint64_t end,uint64_t ready,int pending){
  now=1;deadline=end;ready_at=ready;waits=flushes=selected=0;storage_rc=heal=0;
  inflight=pending;owned=efs_buf_alloc(HELD_BYTES);assert(owned);
  owned[0]=0xa5;owned[HELD_BYTES-1]=0x5a;
- if(!inflight){pthread_mutex_lock(&stripe);locked=1;}
+ if(!inflight){assert(!efs_qlock_lock(&stripe,42,"test"));locked=1;}
 }
 static void cleanup(int admitted){
  assert(!t_drain);
@@ -83,11 +83,12 @@ static void cleanup(int admitted){
   assert(!g_reserved && !g_meta_reserved);
   if(owned)release_body();
  }
- if(locked){pthread_mutex_unlock(&stripe);locked=0;}
+ if(locked){efs_qlock_unlock(&stripe);locked=0;}
  assert(!g_live && !g_reserved && !g_meta_reserved);
 }
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","33554432",1));
+ assert(!efs_qlock_init(&stripe));
  /* A transient stripe held beyond the former 800 ms cutoff is retried. */
  reset(30001,901,0);int rc=fuse_write_admit(262144);
  printf("late stripe: rc=%d waits=%u flushes=%u elapsed=%llu reserved=%llu\n",rc,waits,flushes,(unsigned long long)(now-1),(unsigned long long)g_reserved);fflush(stdout);
@@ -113,7 +114,7 @@ int main(void){
   * caller deadline there is no 800 ms bound. */
  for(int bounded=1;bounded>=0;bounded--){
   struct efs_wait_scope scope;
-  reset(bounded?30001:0,901,0);pthread_mutex_unlock(&stripe);locked=0;
+  reset(bounded?30001:0,901,0);efs_qlock_unlock(&stripe);locked=0;
   storage_rc=EFS_ERR_BUSY;heal=1;
   efs_wait_scope_enter(&scope,0);rc=fuse_write_admit(262144);efs_wait_scope_leave(&scope);
   assert(!rc && flushes==2 && waits==1 && now==901);cleanup(1);

@@ -34,7 +34,7 @@ code = r'''
 #define EFS_SESSION_CLEANUP_MAX 32
 #define EFS_CLOSE_STEP_VALUE 36
 #define EFS_META_GC_VAL 80
-#define EFS_TXN_RESOLVE_ITEMS 48
+#define EFS_TXN_RESOLVE_BLOCK 48
 #define EFS_TXN_DROP_ITEMS 32
 #define EFS_TXN_RECORD_MAX 1024
 struct efs_kv_item {int op;const uint8_t *key;uint32_t klen;const uint8_t *val;uint32_t vlen;};

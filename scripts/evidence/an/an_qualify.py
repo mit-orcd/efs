@@ -90,7 +90,8 @@ def main(a):
             binary=out/'commit-tsan'
             named('commit-tsan-build',[env.get('CC','gcc'),'-std=gnu11','-O1','-g',
                   '-Wall','-Wextra','-Werror','-pthread','-fsanitize=thread',
-                  '-Iinclude','-Isrc/client','-I.','tests/test_data_commit.c','-o',str(binary)])
+                  '-Iinclude','-Isrc/client','-I.','tests/test_data_commit.c',
+                  'src/client/progress.c','-o',str(binary)])
             env['TSAN_OPTIONS']='halt_on_error=1 exitcode=66'
             named('commit-tsan',[str(binary),'slow-commit'])
             env.pop('TSAN_OPTIONS',None)
