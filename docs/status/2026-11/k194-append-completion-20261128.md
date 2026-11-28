@@ -99,5 +99,8 @@ Four runs do not exclude a cost of a few percent. The added work: one inode-row 
 STALE flush one ticket read per record of a file with an open append. Measured before `d00d34541`, which made that row
 read a local one; not measured again.
 
-Raw logs and binary hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`). On a shared
+Binaries of the final runs (sha256 prefixes): fix, server sources of `d00d34541`: `efsd` `4c0cdc25`, `efs-fuse`
+`769135ec`, fault `efsd` `d81a942e`; devel `b3efcf2b8`: `efsd` `badb3667`, `efs-fuse` `b3bc0eac`, fault `efsd`
+`2e2dda06`. Raw logs and full hashes: `/Users/mike/efs-artifacts/k194-append-completion-20261128/` (`SHA256SUMS`,
+its own sha256 `309f689e6651c0f0`). On a shared
 host pin the ports first (`ports_patch.py` with the captures). Remove the run tree afterwards.
