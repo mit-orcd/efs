@@ -1955,7 +1955,7 @@
     "tests/test_not_running_reply.py": 7,
     "tests/test_nuc_block_analysis.py": 4,
     "tests/test_nuc_controller_timeout.py": 1,
-    "tests/test_open_interface.c": 90,
+    "tests/test_open_interface.c": 92,
     "tests/test_open_lease.py": 2,
     "tests/test_open_retry_fairness.py": 1,
     "tests/test_opendir_authority_errno.py": 2,
@@ -4377,7 +4377,7 @@
     "tests/test_not_running_reply.py": "52029a1aac40c00a4ddb498c4bcc47c406b57d503439baec9bb5df8c5ba13fda",
     "tests/test_nuc_block_analysis.py": "2eaa725cfaa60896885a8a8d2da27e1c259cf274d2292a067605fdf90d51f393",
     "tests/test_nuc_controller_timeout.py": "ad5bffaf59243d58e0edd05645d86ba65f5a2eb006fb1491cfce76a5d60f93c2",
-    "tests/test_open_interface.c": "036f5e55b25c91276eeeadd1482ac205b69ef11d0f97048e21fc5606d6612838",
+    "tests/test_open_interface.c": "9ab6a702fb65842627416b5f2e0b0a04f8113ea88c3557977b45b807d985a3c5",
     "tests/test_open_lease.py": "151bffcfc5c2a8b1a96268506831ede2ba4823ca7609cd6057987924e3e2e168",
     "tests/test_open_retry_fairness.py": "bbbc65c30f6d8dc215ae09f16e718bc2b21774132885cc7764371efa1fdbc0ff",
     "tests/test_opendir_authority_errno.py": "1e87ca8b2b5a56b6bf053482b70508c7a890f43c5309bd6b1d3e82b880507642",
@@ -4786,5 +4786,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "cd32cfe949930df8464c0729a8ef86593dbea04b"
+  "source_commit": "d541aee7f397753f2d108afdbf98c4b4a656871a"
 }
