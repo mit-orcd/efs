@@ -1,7 +1,7 @@
 #!/bin/bash
 # K189 runs on a private host. usage: intel2.sh ROOT SERIES   (ROOT holds src/{hooks,fix}: git archives of the
 # hooks-and-tests commit and of the fix; output in ROOT/out/SERIES). SERIES: build | unit | held | sliced | long |
-# mutants | load. Daemon ports 18800-18899; unit tests run in a private network namespace; every run is capped by
+# mutants | load | open (the two cases that fail today). Daemon ports 18800-18899; unit tests run in a private network namespace; every run is capped by
 # timeout. One series at a time.
 set -u
 root=$1 series=$2
@@ -10,8 +10,12 @@ export TMPDIR=$root/tmp EFS_PORT_BASE=18800
 run=$root/src/fix/scripts/evidence/k184/run.py
 targets='libefs.a efsd efs-fuse efs-mgmt tests/faults/efsd tests/test_meta_apply'
 say() { echo "$*" | tee -a "$out/summary.txt"; }
-keep_logs() {  # NAME: keep the daemon and mount logs of the work directories a run left, drop the stores
-    local d i=0
+keep_logs() {  # NAME: stop what a run left, keep the daemon and mount logs of its work directories, drop the stores
+    local d i=0 pid mnt
+    for pid in $(ps -u "$USER" -o pid=,args= | awk -v t="$TMPDIR/" '$2 ~ /\/(efsd|efs-fuse)$/ && index($0, t) {print $1}'); do
+        say "stopping leftover pid $pid"; kill -9 "$pid"
+    done
+    for mnt in $(awk -v t="$TMPDIR/" 'index($2, t) == 1 {print $2}' /proc/mounts); do fusermount3 -u -z "$mnt"; done
     for d in "$TMPDIR"/efs-k1[0-9][0-9]-*; do
         [ -d "$d" ] || continue
         i=$((i+1)); (cd "$d" && find . -name '*.log' -type f | tar -czf "$out/$1-$i-logs.tar.gz" -T -); rm -rf "$d"
@@ -20,10 +24,10 @@ keep_logs() {  # NAME: keep the daemon and mount logs of the work directories a 
 daemon() {  # TREE NAME TEST [ARGS...], from that tree's root
     local tree=$1 name=$2; shift 2
     cd "$root/src/$tree" || exit 2
-    timeout 280 python3 "$run" "$@" > "$out/$name.log" 2>&1
+    timeout 280 python3 "$run" "$@" > "$out/$tree-$name.log" 2>&1
     local rc=$?
-    say "$tree $name rc=$rc $(grep -E '^(K1[0-9][0-9][ -]|AssertionError|NOTRUN)|NOTRUN:' "$out/$name.log" | cut -c1-300 | tr '\n' ' ')"
-    keep_logs "$name"
+    say "$tree $name rc=$rc $(grep -E '^(K1[0-9][0-9][ -]|AssertionError|NOTRUN)|NOTRUN:' "$out/$tree-$name.log" | cut -c1-300 | tr '\n' ' ')"
+    keep_logs "$tree-$name"
 }
 case $series in
 build)
@@ -42,10 +46,6 @@ unit)
 held)
     for c in root file spread; do daemon hooks "k189-$c" tests/test_k189_mkdir_exclusive.py $c; done
     for i in 1 2 3; do daemon fix "k189-default-$i" tests/test_k189_mkdir_exclusive.py; done
-    for c in late intent; do
-        daemon hooks "k189-$c" tests/test_k189_mkdir_exclusive.py $c
-        daemon fix "k189-$c" tests/test_k189_mkdir_exclusive.py $c
-    done
     for i in 1 2 3; do daemon fix "k184-$i" tests/test_k184_create_stale.py; done ;;
 sliced)
     cd "$root/src/fix" || exit 2
@@ -93,6 +93,10 @@ PY
         fi
     done
     rm -rf "$root/src/mut" ;;
+open)
+    for c in late intent; do
+        for t in hooks fix; do daemon $t "k189-$c" tests/test_k189_mkdir_exclusive.py $c; done
+    done ;;
 load)
     race=$root/src/fix/scripts/evidence/k184/mkdir_race.py
     for pair in create:unique create:contended mkdir:unique mkdir:contended; do

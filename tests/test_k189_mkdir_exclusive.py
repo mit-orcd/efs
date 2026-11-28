@@ -87,7 +87,9 @@ def pick(d, case):
     parent = os.stat(d).st_ino
     for j in range(4096):
         name = f'{case}{j}'
-        if case in ('spread', 'late') and lane(name) % 2 != 1:  # after the split the entry's key is in the other group
+        if case == 'spread' and lane(name) % 2 != 1:  # after the split the entry's key is in the other group
+            continue
+        if case == 'late' and lane(name) == 0:  # lane 0 keeps the directory's own shard: the key must move
             continue
         if case == 'spread':
             return name
@@ -150,15 +152,12 @@ def run_case(case, c, a, b, gates):
     else:  # intent
         tb = call('b', lambda: os.symlink('elsewhere', b.path / name))
         gates.hold('local', tb)
-        os.mkfifo(gates.path('resolve'))  # `a` replies after its decision; the RESOLVE waits for this FIFO
+        gates.path('resolve').touch()  # `a` replies after its decision; its RESOLVE waits for this to go, 5 s at most
         ta.start()
         ta.join(timeout=4)
         assert not ta.is_alive(), 'intent: mkdir did not reply while its RESOLVE was held'
         gates.release(tb)
-        fd = os.open(gates.path('resolve'), os.O_WRONLY)
-        os.write(fd, b'1')
-        os.close(fd)
-        gates.path('resolve').unlink()
+        gates.path('resolve').unlink(missing_ok=True)
 
     won = sorted(w for w in results if results[w] == 'ok')
     fresh = k.Mount(c, 3, f'fresh-{case}')  # nothing about the name is cached here
