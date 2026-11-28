@@ -107,7 +107,9 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
  return EFS_ERR_STALE;
 }
 static uint64_t efs_client_rpc_last_sent(void){return 1;}
-static int report_retry_pause(unsigned us){(void)us;pauses++;now++;return EFS_OK;}
+static int report_retry_pause(unsigned us){(void)us;
+ assert(!background||deadline==caller_deadline); /* a send's end does not outlive it */
+ pauses++;now++;return EFS_OK;}
 static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_chunk_rec *r,uint64_t *s,uint32_t cn,struct efs_ino_size_rec *i,uint32_t in){
  (void)ino;(void)r;(void)s;(void)cn;(void)i;(void)in;replays++;now+=replay_ms;
  if(replay_ms)efs_wait_event();          /* its PUTs are acknowledged */

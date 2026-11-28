@@ -454,6 +454,20 @@ MUTANTS = {
         OWNER, 'efs_cv_broadcast(&g_admit.answered);\n        pthread_cond_broadcast', 'pthread_cond_broadcast', TICKET),
     'batch: the sender stays watched': (
         OWNER, 'efs_watch_drop(&g_admit.sender[g]); /* before', '/* before', TICKET),
+    'slots: a waiter leaves no mark': (PUT, 'if (slot == PUB_HELD)\n', 'if (0)\n', SLOTS),
+    'slots: every holder reads as waited for': (
+        PUT, 'if (pub_slot_holds(i, ino))\n            pub_slots[i].wanted = 1;',
+        'if (pub_slot_holds(i, ino) || 1)\n            pub_slots[i].wanted = 1;', SLOTS),
+    'REPORT: a background send has no receive bound': (
+        PUT, 'if (!sync && !outer)\n                efs_client_rpc_set_deadline_ms(report_clock_ms() +',
+        'if (0 && !outer)\n                efs_client_rpc_set_deadline_ms(report_clock_ms() +', LOOP),
+    'REPORT: a background pass keeps the send\'s deadline': (
+        PUT, 'if (!sync && !outer)\n                efs_client_rpc_set_deadline_ms(0);', '', LOOP),
+    'REPORT: a background pass never yields': (
+        PUT, 'if (!sync && pub_wanted(pub)) {', 'if (0 && pub_wanted(pub)) {', LOOP),
+    'REPORT: a sync pass yields': (PUT, 'if (!sync && pub_wanted(pub)) {', 'if (pub_wanted(pub)) {', LOOP),
+    'REPORT: a pass nobody waits for yields': (
+        PUT, 'if (!sync && pub_wanted(pub)) {', 'if (!sync && (pub_wanted(pub) || 1)) {', LOOP),
 }
 
 
