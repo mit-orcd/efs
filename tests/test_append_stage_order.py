@@ -16,7 +16,8 @@ c=c.replace('static int efs_client_append_stage_enter(struct efs_append_stage *p
 c=c.replace('static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}', 'static void efs_client_append_stage_leave(struct efs_append_stage *p){assert(p&&stage_active);stage_active=0;}')
 c=c.replace('static void usleep(unsigned micros) {','static void usleep(unsigned micros) {assert(!stage_active);')
 c=c.replace('(void)ino;assert(len==8', '(void)ino;assert(!stage_active);assert(len==8')
-c=c.replace('assert(open_ref.append_publishing);','assert(!stage_active);')
+# K170: no identity is held across the flush (it may wait for cache room).
+c=c.replace('assert(open_ref.append_publishing);','assert(!stage_active&&!inflight);')
 c+=r'''
 static void finish(struct efs_append_stage *stage){
  assert(stage_active);efs_client_append_stage_leave(stage);pthread_mutex_unlock(&stripe);free_stripe();
@@ -28,6 +29,7 @@ int main(void){
  finish(&stage);
  reset();stage_calls=0;accept_after=1;stage_drain=1;
  assert(!append_reserve_offset(1,8,&off,&stage)&&calls==1&&flush_calls==1&&stage_calls==2&&!cached_size);
+ assert(begins==2&&ends==2&&probes==1&&!inflight); /* a fresh identity, probed */
  finish(&stage);
  reset();stage_calls=0;accept_after=3;
  assert(!append_reserve_offset(1,8,&off,&stage)&&calls==3&&stage_calls==3&&sleeps==2&&!cached_size);

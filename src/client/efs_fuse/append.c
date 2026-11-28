@@ -550,6 +550,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                     /* No live unit or acceptor belongs to this request yet.
                      * Publish old units before retrying admission. */
                     efs_buf_pressure_unlock(append_mu(ino)); held = 0;
+                    /* K170: the flush may wait for cache room until the deadline, and an
+                     * identity held that long fills the admission window every mutation on
+                     * the mount shares. Nothing was sent under this one: end it. One that
+                     * a reserve was sent under stays, to be replayed. */
+                    if (!sent) { efs_client_append_end(slot); slot = -1; }
                     rc = efs_append_flush_report_write(ino);
                     if (rc != EFS_OK) break;
                     rc = wb_lock_budget(append_mu(ino));

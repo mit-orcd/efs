@@ -4,7 +4,8 @@
 Unit level, not a mounted run, on real threads. Real bufpool.c and progress.c; real unit table,
 efs_dcache_flush_ino, dcache_flush_ino_pass and dcache_steal_dirty (client/write.c); real
 fuse_unit_begin, fuse_append_prepared, append_publish_burst, append_reserve_offset,
-efs_fuse_sync_write_result, the fsync path and the flush wrappers (efs_fuse). The dirty copy is
+efs_fuse_sync_write_result, the fsync path, the append identity and retry waits and the flush
+wrappers (efs_fuse); real identity admission (client/inode_rpc.c). The dirty copy is
 modelled by its one allocation; PUT, REPORT, the dirty set, the append RPCs and slots are stubs.
 
 Paths (the four write() calls that publish first): unit (a unit past 64 chunks), burst (O_APPEND
@@ -16,6 +17,8 @@ Modes, with every drain copy slot held by "other drains":
   <path>:malloc    a real allocation failure is not waited for: ENOMEM (reserve, sync: EIO).
   noise            other threads free memory that fits no copy: the pass is not re-run for it.
   transient        a copy is refused twice while room exists and nobody frees: one retry, success.
+  admission        an O_APPEND write waiting for room before its reservation holds no identity:
+                   creates on other files are admitted by the real window (client/inode_rpc.c).
   late             the deadline passes inside a pass that follows a wait: EAGAIN, not EBUSY.
   fence            a fenced session ends the wait with EIO.
   fsync            fsync() is not a write(): it fails at once, as before.
@@ -32,6 +35,7 @@ from sanitize_env import cflags, wrap, timeout
 root = Path(__file__).resolve().parents[1]
 w = csrc.module('write')
 f = csrc.module('efs_fuse')
+r = (root / 'src/client/inode_rpc.c').read_text()
 
 
 def fn(src, name, optional=False):
@@ -51,7 +55,12 @@ unit_globals = ''.join(re.search(pat, w, re.M).group(0) + '\n' for pat in (
     r'^static struct unit_ino \*g_units\[.*$', r'^static pthread_mutex_t g_unit_mu.*$',
     r'^static pthread_cond_t g_unit_cv.*$', r'^static uint64_t g_unit_version.*$'))
 
+# the real identity window every mutation on the mount shares, and the append side of it
+admission = (''.join(fn(r, n) for n in ('opid_seed_locked', 'opid_take_locked', 'opid_begin', 'opid_end',
+                                        'efs_client_append_begin', 'efs_client_append_end')))
+
 product = (fn(f, 'fuse_stat_errno') +
+           ''.join(fn(f, n) for n in ('append_retry_wait', 'append_publication_wait', 'append_identity_begin')) +
            ''.join(fn(w, n) for n in ('unit_range', 'efs_client_unit_begin', 'efs_client_unit_end',
                                       'dcache_steal_dirty', 'dcache_flush_ino_pass',
                                       'efs_dcache_flush_ino')) +
@@ -167,20 +176,20 @@ void efs_client_append_stage_commit(struct efs_append_stage *p,uint64_t o,const 
 void efs_client_append_stage_free(struct efs_append_stage *p){free(p);}
 void efs_client_stage_unpin(efs_ino_t i){(void)i;}
 void efs_client_stage_pin(efs_ino_t i){(void)i;}
-static int append_identity_begin(efs_ino_t i,struct efs_opid_req *q,int *held){(void)i;memset(q,0,sizeof(*q));*held=1;return 0;}
-static int append_publication_wait(efs_ino_t i,int *held){(void)i;(void)held;return EFS_OK;}
-static int append_retry_wait(efs_ino_t i,unsigned us,int *held){(void)i;(void)us;(void)held;assert(!"reserve retried");return EFS_ERR_IO;}
+struct efs_client g_client;                          /* zeroed: chunk size defaults */
+static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
+static void collect_idle_edge(void){}
+static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=0;return 0;}
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;return 1;}
 static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
-void efs_client_append_end(int slot){(void)slot;}
-int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q){(void)e;(void)i;(void)l;(void)q;return EFS_OK;}
-int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start){(void)e;(void)i;(void)q;*start=0;*end=l;return EFS_OK;}
+static unsigned probes,reserves;
+int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q){(void)e;(void)i;(void)l;assert(efs_opid_req_valid(q));probes++;return EFS_OK;}
+int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start){(void)e;(void)i;assert(efs_opid_req_valid(q));reserves++;*start=0;*end=l;return EFS_OK;}
 int efs_dcache_trace_on(void){return 0;}
 static int efs_write_extent_valid(uint64_t o,uint64_t l,uint32_t c){(void)o;(void)l;(void)c;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}
 void efs_client_unlock_dir(efs_ino_t i){(void)i;}
-struct efs_client g_client;                          /* zeroed: chunk size defaults */
 static int efs_export_get_inode_stub(efs_ino_t i,struct efs_inode *r){(void)i;r->size=0;return 0;}
 #define efs_export_get_inode(e,i,r) efs_export_get_inode_stub(i,r)
 #define efs_export_set_size(e,i,s) ((void)(s))
@@ -196,7 +205,7 @@ static void efs_fuse_log_err(const char *op,int rc,fuse_ino_t i,uint64_t o,size_
 int efs_fuse_fsync_ino(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi);
 int append_publish_burst(efs_ino_t ino);
 ''' + ('static int fuse_fsync_run(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi,int in_write);\n'
-       'int efs_append_flush_report_write(efs_ino_t ino);\n' if 'fuse_fsync_run' in f else '') + product + r'''
+       'int efs_append_flush_report_write(efs_ino_t ino);\n' if 'fuse_fsync_run' in f else '') + admission + product + r'''
 /* Every copy slot a drain may take, held by "other drains". */
 static void *held[4096];static int nheld;
 static void hold_all(void){efs_buf_drain_enter();while((held[nheld]=efs_buf_alloc(EFS_CHUNK_SIZE)))assert(++nheld<4096);efs_buf_drain_leave();assert(nheld>0);}
@@ -239,6 +248,16 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
  return rc;
 }
 static void no_waiter_left(void){assert(!g_pressure_waiters&&!g_pressure_nwaiters);}
+static unsigned identities_live(void){unsigned n=0;pthread_mutex_lock(&opid_mu);for(int i=0;i<EFS_OPID_INFLIGHT;i++)n+=!!g_client.opid_inflight[i];pthread_mutex_unlock(&opid_mu);return n;}
+/* Creates on other files, as the mount issues them: each takes an identity and ends it. Twice the
+ * window, so one identity held throughout refuses before the end. */
+static unsigned creates_admitted(void){
+ unsigned n=0;
+ for(;n<2*EFS_OPID_REPLY_CACHE;n++){struct efs_opid_req q;deadline=stats_now_ms()+100;int slot=opid_begin(&q);if(slot<0)break;opid_end(slot);}
+ deadline=0;return n;
+}
+struct appender {const char *path;uint64_t budget,took;int rc;};
+static void *appending(void *p){struct appender *me=p;me->rc=do_write(me->path,3,me->budget,&me->took);return NULL;}
 
 #define RESERVE (64*EFS_CHUNK_SIZE)
 /* "ended by its deadline": loose, for a loaded or sanitized host */
@@ -307,6 +326,14 @@ int main(int argc,char **argv){
   int rc=do_write("unit",3,5000,&took);
   printf("fence rc=%d took_ms=%llu\n",rc,(unsigned long long)took);fflush(stdout);
   assert(rc==-EIO&&took<5000);assert(!pthread_join(t,NULL));
+ }else if(!strcmp(argv[1],"admission")){
+  /* An O_APPEND write waits for room before its reservation: the mount's other mutations go on. */
+  hold_all();struct appender a={"reserve",10000,0,1};pthread_t t;assert(!pthread_create(&t,NULL,appending,&a));
+  wait_for_waiter();
+  unsigned n=creates_admitted(),live=identities_live();
+  release_all();assert(!pthread_join(t,NULL));
+  printf("admission creates=%u live_during_wait=%u rc=%d probes=%u reserves=%u\n",n,live,a.rc,probes,reserves);fflush(stdout);
+  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&a.rc==0&&probes==1&&reserves==1);
  }else if(!strcmp(argv[1],"fsync")){
   hold_all();
   int rc=do_write("fsync",3,5000,&took);
@@ -331,13 +358,14 @@ int main(int argc,char **argv){
   release_all();
  }else assert(!"mode");
  no_waiter_left();
+ assert(!identities_live());
  return 0;
 }
 '''
 
 modes = os.environ.get('K170_MODES', ' '.join(
     '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync') for m in ('release', 'deadline', 'malloc')
-) + ' noise transient late fence fsync two two_release').split()
+) + ' noise transient late fence admission fsync two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))
 clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
@@ -347,7 +375,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
                          '-Wno-unused-function', '-Wno-unused-variable', '-Wno-misleading-indentation',
                          '-pthread'] + ([] if clang else ['-Wno-clobbered', '-Wno-tsan']) + cflags() +
                    ['-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
-                    str(p), '-o', str(p.with_suffix(''))], check=True)
+                    str(p), str(root / 'src/sim/opid.c'), '-o', str(p.with_suffix(''))], check=True)
     failed = []
     for mode in modes:
         try:
