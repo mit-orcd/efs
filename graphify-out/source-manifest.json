@@ -1146,7 +1146,7 @@
     "src/server/put_upload.c": 11,
     "src/server/query_export_lease.h": 2,
     "src/server/query_refresh.h": 11,
-    "src/server/raft_host.c": 723,
+    "src/server/raft_host.c": 724,
     "src/server/read_index_pair_remote.h": 4,
     "src/server/read_proof.c": 22,
     "src/server/read_proof.h": 0,
@@ -2341,7 +2341,7 @@
     "docs/how-it-works/put-lifecycle.md": "0027c2d6091c796e2a4dcb91a4278d875a633a33389a8b38256013084632ebc2",
     "docs/how-it-works/put-phase-diagnostic.md": "2491d98b6ea44554a2a9d2629fb79a1f4704b85dcd7c1c45cb8ed781064d243c",
     "docs/how-it-works/put-report-transfer.md": "abe100fd24f0fcc7f8f84f9a36dcd1cc9f54983797d3f45a6cf72811e4318339",
-    "docs/how-it-works/raft-host-map.md": "521d228132a4447f7722bfe8190fe6a22a7afdd77fcdcf773cc7e906d8601850",
+    "docs/how-it-works/raft-host-map.md": "d4957406ebcd1e35426a2c65553c7416ada2ff934b084297f668b5bb7bd18b03",
     "docs/how-it-works/read-proof-lifetime.md": "4df456cdfc112d7c86c3aa9e5173c198096ecd3939f4690db2d6930e83164e23",
     "docs/how-it-works/settings.md": "00c2a575c8f1fe42074d357493e143216701376351e327cd390037ef9993bed9",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
@@ -3522,7 +3522,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "152849910298c481f3ae7cd5a9a28748a343997d20c9b730272e17de99ce1c56",
+    "src/server/raft_host.c": "2d903c99f795e133942bc2c0d1c501116ff483109c6c58ee46f3ecbe3de85670",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "d3d8c3f9620ebf5ca665b12ce44807305748f613337902ab48f30dfd11e2f897",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -4702,5 +4702,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "934a9ab581ca69d3a1ef675f58c598eb0faa6885"
+  "source_commit": "aa898fa88c5306646bf81747654fd8cf226436f9"
 }
