@@ -246,4 +246,4 @@ if __name__ == '__main__':
     else:
         for check in (inputs, client_cap, short_runs, restarts_and_gaps, detection, candidate_reads, saved_runs):
             check()
-        print('memory rule: inputs, client cap, short runs NOTRUN, restarts and gaps, 1 MiB/h detection, saved runs PASS')
+        print('memory rule: inputs, client cap, short runs not judged, restarts and gaps, 1 MiB/h detection, saved runs PASS')
