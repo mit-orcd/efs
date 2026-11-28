@@ -76,6 +76,10 @@ static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *reso
 }
 /* W77: a held-back unit (AGAIN) is waited for; not exercised here. */
 static int unit_wait_idle(efs_ino_t ino) { (void)ino; return EFS_OK; }
+struct unit_gate{int up;};
+static __thread struct unit_gate *t_unit_gate;
+static void unit_gate_raise(struct unit_gate *g,uint64_t i){(void)i;g->up=1;}
+static void unit_gate_drop(struct unit_gate *g){g->up=0;(void)t_unit_gate;}
 int efs_dcache_flush_ino(efs_ino_t ino) { (void)ino; return EFS_OK; }
 int efs_dcache_flush_all(void) { return EFS_OK; }
 '''+(function('own_wait_expired')+'\n' if 'static int own_wait_expired(struct efs_wait *own)\n{' in w else '')+(function('report_dirty_ino_complete')+'\n' if 'static int report_dirty_ino_complete(' in w else '')+function('efs_client_report_dirty_ino')+r'''

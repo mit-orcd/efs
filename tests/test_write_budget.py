@@ -37,10 +37,10 @@ static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struc
 static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
 #define FUSE_PRESSURE_CONTENDED 1
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(uint64_t ino) {(void)ino;return &stripe;}
-static void efs_buf_pressure_watch(pthread_mutex_t *m,int on) {(void)m;(void)on;}
-static void efs_buf_pressure_unlock(pthread_mutex_t *m) {pthread_mutex_unlock(m);}
+static struct efs_qlock stripe;
+static struct efs_qlock *append_mu(uint64_t ino) {(void)ino;return &stripe;}
+static void efs_buf_pressure_watch(struct efs_qlock *m,int on) {(void)m;(void)on;}
+static void efs_buf_pressure_unlock(struct efs_qlock *m) {efs_qlock_unlock(m);}
 static int pressure_flush_locked(uint64_t ino) {(void)ino;assert(scoped());seen=deadline;return 7;}
 static int efs_append_flush_report_run(struct fuse_file_info *fi,uint64_t ino,uint64_t prev,uint64_t started) {
  (void)fi;(void)ino;(void)prev;(void)started;assert(scoped());seen=deadline;return 8;}
@@ -59,6 +59,7 @@ static void flushes(void) {
  deadline=0;
 }
 int main(void) {
+ assert(!efs_qlock_init(&stripe));
  flushes();
  assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&seen==31000&&!deadline);
  deadline=1100;assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO&&seen==1100&&deadline==1100);
@@ -106,9 +107,21 @@ static int fuse_stat_errno(int rc) {return rc;}
 static int fuse_write_admit(size_t n) {assert(n);return buffer_rc;}
 static void efs_client_report_unreserve(void) {report_released++;}
 static void efs_buf_unreserve(void) {buffer_released++;}
-static int efs_fuse_write_admitted(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;stored++;return (int)n;}
-static int efs_fuse_write_buf_admitted(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;stored++;return 4096;}
-'''+fn('fuse_write_admission_error')+fn('efs_fuse_write_run')+fn('efs_fuse_write_buf_run')+r'''
+/* A pass a unit gate refuses, `gated` times; the real wait struct, a stubbed wait. */
+#define FUSE_UNIT_GATED INT_MIN
+static int gated,gate_rc,gate_waits;
+static int efs_fuse_write_admitted(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;return FUSE_UNIT_GATED;}stored++;return (int)n;}
+static int efs_fuse_write_buf_admitted(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;return FUSE_UNIT_GATED;}stored++;return 4096;}
+static struct efs_wait *gate_wait;
+static int efs_client_unit_gate_wait(uint64_t i,uint64_t o,uint64_t n,struct efs_wait *w) {
+ assert(i==42&&!o&&n==4096);
+ /* Nothing is held across the wait. */
+ assert(report_released==buffer_released&&report_released==gate_waits+1);
+ assert(!gate_wait||gate_wait==w);gate_wait=w;
+ if(!w->since_ms)efs_wait_begin(w);
+ gate_waits++;return gate_rc;
+}
+'''+fn('fuse_write_admission_error')+fn('fuse_unit_gate_wait')+fn('efs_fuse_write_pass')+fn('efs_fuse_write_run')+fn('efs_fuse_write_buf_pass')+fn('efs_fuse_write_buf_run')+r'''
 int main(void) {
  struct fuse_file_info fi={.fh=42};struct fuse_bufvec buf={0};
  for(int mode=0;mode<2;mode++) {
@@ -121,6 +134,14 @@ int main(void) {
   buffer_rc=0;
   rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
   assert(rc==4096&&report_released==2&&buffer_released==1&&stored==1);
+  /* Refused twice at a unit gate: credits given back before each wait, one wait across the passes. */
+  report_released=buffer_released=stored=gate_waits=0;gate_wait=0;gated=2;gate_rc=EFS_OK;
+  rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
+  assert(rc==4096&&gate_waits==2&&report_released==3&&buffer_released==3&&stored==1);
+  /* The wait gives up: the write is refused, nothing accepted. */
+  report_released=buffer_released=stored=gate_waits=0;gate_wait=0;gated=1;gate_rc=EFS_ERR_BUSY;
+  rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
+  assert(rc==-EAGAIN&&gate_waits==1&&report_released==1&&buffer_released==1&&!stored);
  }
  return 0;
 }
@@ -129,7 +150,8 @@ with tempfile.TemporaryDirectory(prefix='efs-write-admission-') as d:
  p=Path(d)/'t.c';p.write_text(admit_code)
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable',str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
  result=subprocess.run([str(p.with_suffix(''))],check=True,capture_output=True,text=True)
- assert result.stderr.count('write-admission-fail ')==4
+ assert result.stderr.count('write-admission-fail ')==6
+ assert result.stderr.count('stage=unit-gate ino=42 size=4096')==2
  for entry in ('write','write_buf'):
   for stage in ('report','buffer'):
    assert f'entry={entry} stage={stage} ino=42 size=4096' in result.stderr

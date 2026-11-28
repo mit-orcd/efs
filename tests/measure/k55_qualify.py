@@ -86,7 +86,7 @@ def main():
              {'ASAN_OPTIONS':'detect_leaks=1:halt_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1'}),
             ('tsan',['-fsanitize=thread'],{'TSAN_OPTIONS':'halt_on_error=1:exitcode=66'})):
             binary=a.output/('unit-'+label)
-            run('build-'+label,cc+flags+[test,'-o',binary])
+            run('build-'+label,cc+flags+[test,a.source/'src/client/progress.c','-o',binary])
             run('unit-'+label,[binary],extra=e)
         original=test.read_text();anchor='#include "../src/client/data_commit.c"'
         assert original.count(anchor)==1

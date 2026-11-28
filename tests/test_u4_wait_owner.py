@@ -17,6 +17,7 @@ struct efs_client g_client;
 static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
+static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
 static int expired;
 #define WSLOT(s) g_client.wait_inflight[(s)-EFS_OPID_INFLIGHT]
 int efs_client_rpc_past_deadline(void){return expired;}

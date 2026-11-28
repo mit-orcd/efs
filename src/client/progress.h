@@ -29,13 +29,15 @@
  *
  * The longest wait on one source after its last event, or after the wait began
  * if later ("seen"), with L the longest step bound the source uses and d the
- * time the first look at or after seen + B takes to run:
+ * time one wake of the sleeper, with the relock of its mutex, takes to reach its
+ * look (the first one is due at seen + B):
  *   the first counted step is open at a look no later than that one, so it ends
  *   by seen + B + d + L;
  *   the further one began before that end, so it ends by seen + B + d + 2 L.
  * A source whose steps end within their bounds is given up on by
- * seen + B + d + 2 L; one that overran holds for B more: seen + 2 B + d + 2 L. A
- * source with no step ends the wait at seen + B + d. absolute and the thread
+ * seen + B + 2 d + 2 L: a sleeper kept past seen + B looks again after a step
+ * closes, a second d. One that overran holds for B more: seen + 2 B + 2 d + 2 L.
+ * A source with no step ends the wait at seen + B + d. absolute and the thread
  * deadline clip all of these. A step begun in those d may be counted: a record
  * shows only its latest-ending step, which may hide an older one, begun before
  * seen + B and still open, so refusing it would give up beside that work.
@@ -44,6 +46,12 @@
  * that advance the operation. A refusal (BUSY, STALE, NOT_FOUND, a quota), an
  * error or a timeout is none: leave its step with efs_step_end and stamp
  * nothing, or a retry loop renews itself and its waiters for ever.
+ * One exception (K176, ruled Nov 28): a PUT refused as over quota may stamp
+ * when the member's reclaimed count is higher than in its refusals before it,
+ * while it has been refusing: room being freed is progress toward the write.
+ * Its first refusal and an unchanged count stamp nothing. Deletes that go on
+ * while others refill the store keep such a wait alive; its caller needs an
+ * end of its own.
  *
  * When a waiter learns of progress. A record's changes are: its last event
  * rises; the end of its latest open step or the begin of its oldest one
@@ -317,8 +325,8 @@ void efs_line_busy(struct efs_line *l, unsigned worker,
                    struct efs_progress *rec);
 void efs_line_idle(struct efs_line *l, unsigned worker);
 
-/* The append lock: FIFO, and its waiters follow the holder's progress. A
- * release renews the waits queued at that moment and hands them the releaser's
+/* The append lock and the writeback inode lock: FIFO, and waiters follow the
+ * holder's progress (the holder's scope or joined scope). A release renews the waits queued at that moment and hands them the releaser's
  * last event. The thread that took it releases it. A wait that passes one
  * second prints "append-wait" once; giving up prints "append-wait-timeout". */
 struct efs_qlock {
