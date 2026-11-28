@@ -2,7 +2,7 @@
 
 ## Rework after the wave 147 gate (2026-11-28)
 
-Row K177. Verdict on nuc: the window is closed and the stop tests PASS; the loaded run in its required form (eight at once, every command under 300 s) FAIL, with no refusal in any attempt; with a 900 s command limit five of five loaded rounds PASS. The gcc 11.5 / Python 3.9 gate, TSan and ASan are NOTRUN on this head.
+Row K177. Verdict on nuc, head `71d361300`: the window is closed and every stop test run once PASSes; the loaded run, eight jobs with 300 s per command, FAIL (3 of 5 rounds 7 of 7; in 2 rounds K109 ran past 300 s) with no refusal in any round; the form with eight commands started all at once also FAILs under 300 s (on `4f876e11e`). The gcc 11.5 / Python 3.9 gate, TSan and ASan are NOTRUN.
 
 ### What failed
 
@@ -31,7 +31,7 @@ The second `/proc` walk is no longer part of this decision. The client is unchan
 
 ### Runs
 
-Tested commit `4f876e11e` (devel `e05447ac8` merged), built from `git archive` on nuc: Rocky Linux 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, 8 CPUs, 30 GiB, `/home` on NVMe, loopback TCP, default direct/buffered settings of each test. Each command had a 300 s limit.
+Two commits were tested, each built from `git archive` on nuc: `71d361300` (the head, devel `595b1266d` with wave 148 merged) and before it `4f876e11e` (devel `e05447ac8` merged). Between them `scripts/client.sh`, `scripts/client_processes.py`, `src/client/stop_control.h`, `src/client/efs_fuse/main.c` and the stop tests are identical; wave 148 changed client write code that also runs in teardown, hence the rerun. nuc: Rocky Linux 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, 8 CPUs, 30 GiB, `/home` on NVMe, loopback TCP, default direct/buffered settings of each test. Binary SHA256 prefixes (full lists with the raw logs), `efs-fuse` / `efsd`: `71d361300` `c3e6cb670de1` / `3a59699670c5`; `4f876e11e` `69ba2fd417f3` / `9a2e6e66bbff`; old-tool tree `fae63d7eb5c1` / `215cfbf13ae4`.
 
 ```
 bash scripts/evidence/k177/rework.sh single
@@ -50,19 +50,31 @@ bash scripts/evidence/k177/rework.sh beside python3 scripts/evidence/k177/stops.
 
 Prerequisites: Linux with FUSE, gcc, Python 3, `screen` for the long modes. `rework.sh` puts logs, `TMPDIR` and load files in the parent of the tree (`WORK` overrides); remove that directory when done. The load is `dd` writers on the file system that holds the test stores: `SYNC_WRITERS` (default 1) write 4 KiB `O_DSYNC` records, `BIG_WRITERS` (default 0) write 1 GiB `O_DIRECT` files with `fdatasync`, both until the round ends. `load` adds a second `test_stop_progress` as the eighth test. The `single` run and the first two `load` variants ran earlier forms of the script with the same commands and limits.
 
-The new test against the old tool (stop tool of `f295b423c`): first case PASS, second case FAIL with the gate's message, exit 1. On the head: three cases PASS.
+The new test against the old tool (stop tool of `f295b423c`): first case PASS, second case FAIL with the gate's message, exit 1. With the stop tool of the head: three cases PASS.
+
+Head `71d361300`:
+
+| Run (nuc) | Result |
+| --- | --- |
+| `rework.sh single` | 14 commands, all exit 0: `make -j8` 54 s, fault server 22 s; `test_stop_progress` 52 s, `test_k54_member2_unmount` 9 s, `test_bench_published` 6 s, `test_k157_stop_lock` 14 s, `test_k109_stalled_member_unmount` 124 s, `posix_expiry --private` 127 s, `test_pump_logging` 90 s; `test_client_processes` 14 s, `test_client_stop` 1 s, `test_k177_stop_window` 1 s; `make test-stop-control` (builds `tests/test_stop_control` as the Makefile does) 63 s; `detached.py` 162 s |
+| `detached.py` in that run | both stops exit 1 about 60 s after the lazy unmount, with PID, `detached`, phase `draining`; force says it cannot discard; client alive at 150 s, ended by its own SIGTERM (rc -15) |
+| `rework.sh gate 5`, one `O_DSYNC` writer, 300 s per command | rounds 1, 4 and 5: 7 of 7 PASS; rounds 2 and 3: K109 killed at 300 s, the other six PASS; 0 refusals; rounds took 363 to 540 s; disk 98 to 99 % busy, 4 to 7 MiB/s. K109 149 s to over 300 s, `test_stop_progress` 168 to 232 s, `posix_expiry` 141 to 217 s, `test_pump_logging` 88 to 97 s, the other three under 17 s |
+
+The refusal count of a `gate` round reads the logs of failed commands only; the `load` logs and the `stops.py` runs below count every stop they saw.
+
+Earlier runs:
 
 | Run (nuc) | Result |
 | --- | --- |
 | `rework.sh single` on `4f876e11e` | 14 commands, all exit 0: `make -j8` 51 s, fault server 21 s; `test_stop_progress` 55 s, `test_k54_member2_unmount` 11 s, `test_bench_published` 6 s, `test_k157_stop_lock` 13 s, `test_k109_stalled_member_unmount` 125 s, `posix_expiry --private` 125 s, `test_pump_logging` 91 s; `test_client_processes` 14 s, `test_client_stop` 1 s, `test_k177_stop_window` 1 s; `make test-stop-control` (builds `tests/test_stop_control` as the Makefile does) 71 s; `detached.py` 161 s |
 | `detached.py` in that run | both stops exit 1, PID and `detached`, phase `draining`; force says it cannot discard; client alive at 150 s, ended by its own SIGTERM |
 | `rework.sh single` on `53be683ac` (before devel was merged) | 14 commands, all exit 0 |
-| `LIMIT=900 rework.sh gate 5`, one `O_DSYNC` writer | 5 of 5 rounds 7 of 7 PASS, 0 refusals; rounds took 366 to 496 s; disk 98 % busy, 4 to 7 MiB/s. K109 147 to 305 s (over 300 s in rounds 3 and 4: 303.5 and 304.5), `posix_expiry` 137 to 217 s, `test_stop_progress` 167 to 210 s, `test_pump_logging` 86 to 99 s, `test_k157_stop_lock` 14 to 16 s, `test_k54_member2_unmount` 10 to 14 s, `test_bench_published` 9 to 10 s |
+| `LIMIT=900 rework.sh gate 5` on `4f876e11e`, one `O_DSYNC` writer (two K109 commands ran past the 300 s rule for nuc) | 5 of 5 rounds 7 of 7 PASS, 0 refusals; rounds took 366 to 496 s; disk 98 % busy, 4 to 7 MiB/s. K109 147 to 305 s (over 300 s in rounds 3 and 4: 303.5 and 304.5), `posix_expiry` 137 to 217 s, `test_stop_progress` 167 to 210 s, `test_pump_logging` 86 to 99 s, `test_k157_stop_lock` 14 to 16 s, `test_k54_member2_unmount` 10 to 14 s, `test_bench_published` 9 to 10 s |
 | first instrumented loop, old tool, quiet, 8 mounts | 1 refusal in 572 ordinary stops (record `done` rc 0, process gone, socket closed at the moment of the refusal); with 30 extra processes of 900 descriptors each, 0 in 316 |
 | `stops.py`, old tool, quiet | 40 refusals in 414 stops (the loop ends at 40) |
 | `stops.py`, old tool, beside one `O_DSYNC` writer | 40 refusals in 754 stops |
-| `stops.py`, head, quiet, 100 s | 0 refusals in 1337 stops; 1310 found the client already without `/dev/fuse` |
-| `stops.py`, head, beside one `O_DSYNC` writer, 150 s | 0 refusals in 1543 stops; 1540 found it so |
+| `stops.py`, `4f876e11e`, quiet, 100 s | 0 refusals in 1337 stops; 1310 found the client already without `/dev/fuse` |
+| `stops.py`, `4f876e11e`, beside one `O_DSYNC` writer, 150 s | 0 refusals in 1543 stops; 1540 found it so |
 
 The old-tool tree held binaries of `3f6fe1067` (client and server sources of the stop path identical) with the stop tool of `f295b423c`.
 
@@ -76,11 +88,11 @@ Loaded attempts that did not finish inside their limits, all on `4f876e11e`, **n
 | `gate` | one `O_DSYNC` writer | 300 s | 3 and part of a fourth | rounds 1 and 3 passed 7 of 7; round 2: K109 over (it took 149 s, over 300 s and 299 s in the three rounds) |
 | `gate` | one direct writer; 155 MiB/s | 300 s | 1 and part of a second | `test_stop_progress` and K109 over |
 
-So eight at once beside a disk load with every command under 300 s was not met on nuc: these tests do not share its synchronous write rate. The passing five rounds use the gate runner's own scheduling at 8 jobs (`scripts/make_test_summary.sh`: pool slots from `tests/budgets.tsv`, `test_stop_progress` and `test_bench_published` alone) and its 900 s command limit, inside `screen`. The same tests were not timed on devel under the same load.
+So eight at once beside a disk load with every command under 300 s was not met on nuc: these tests do not share its synchronous write rate. The `gate` rounds use the gate runner's own scheduling at 8 jobs (`scripts/make_test_summary.sh`: pool slots from `tests/budgets.tsv`, `test_stop_progress` and `test_bench_published` alone). K109 under this load took about 150 s in a first round and 285 to more than 300 s in later ones; it was not timed on devel under the same load, so whether this branch slows it is not measured (alone it took 124 to 125 s).
 
 Not run: `make test` as a whole, a gcc 11 / Python 3.9 host (changed and new Python parses with the 3.9 grammar), TSan, ASan. The full ASan K109 result below was not repeated.
 
-Raw logs: `/Users/mike/efs-artifacts/k177-rework-20261128/` with `SHA256SUMS` (manifest SHA256 `9d9f7664b49d116d387c266ae82cc405b1f4d14d8070dd81e0cc983cd9465ebb`).
+Raw logs: `/Users/mike/efs-artifacts/k177-rework-20261128/` with `SHA256SUMS` (manifest SHA256 `3b96bf5f014fcecb30dcdc49ee042d10e378989cbc16efaec60a9bb9ba4414d8`).
 
 ## Purpose and verdict
 
