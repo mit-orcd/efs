@@ -132,6 +132,9 @@ def small_at_zero_after_cut(case, A, B, C, x):
     while (size := os.stat(C.path / x).st_size) != SMALL and time.monotonic() < end:
         time.sleep(0.1)
     print(f'{case}: after B cut X and A wrote {SMALL} bytes: stat size={size}', flush=True)
+    if size > SMALL:
+        tail = (C.path / x).read_bytes()[SMALL:]
+        print(f'{case}: read() returns {len(tail)} more bytes past {SMALL}, all zero: {not any(tail)}', flush=True)
     return None if size == SMALL else f'{case}: size {size} after the cut, want {SMALL}'
 
 
