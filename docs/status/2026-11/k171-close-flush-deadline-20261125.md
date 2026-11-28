@@ -1805,6 +1805,12 @@ From the review of `ab612c48a` and the K176 review (coordinator, Nov 28):
 - **Commit 5:** quota resends of a PUT are no longer bounded by the 128 attempts (`counted--` in `write.c`); in a wait scope without a deadline a member that keeps reclaiming and never has room keeps the PUT resending.
 - **Commit 5, to check:** `fsync()`/`close()` return `EIO` when the call's 30 s end cuts a ticket exchange before the "full" verdict (K176). That case goes away with the cap.
 
+**Commit 4, after the wave 151 devel head (K176) is merged** (row K172; coordinator and the K176 session, by reading, not reproduced):
+
+- A blocking multi-chunk `write()` (or one into chunks another multi-chunk `write()` is still writing) held by `fuse_unit_gate_wait` while another thread's `fsync()`/`close()` holds new writes back returns `EAGAIN` (`stage=unit-gate`) at its own 30 s end with nothing stored, also on a store that refuses as full, where a local file system waits or returns `ENOSPC`; the gate wait is outside `fuse_write_admit*`, so K176's `ENOSPC` rule does not see it.
+- The same hold released late: `fuse_write_admit` takes K176's refusal mark anew on each pass, so refusals heard earlier no longer count and a pass out of time returns `EAGAIN` unless the "full" verdict is final.
+- Proposed: take the mark once per call in `efs_fuse_write_run` and `efs_fuse_write_buf_run`, hand it to the pass and to the gate wait's failure, and rename there under K176's condition (a quota refusal reached the mount after the call began and no whole chunk was stored after it; only for `EAGAIN` or an exchange the call's own deadline cut; a fenced session keeps its errno). The K176 session writes the two unit cases under "For K171 commit 4" in its hand-over note (not there yet).
+
 Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
 
 ## 21. Devel `b3efcf2b8` merged into commit 3 (Nov 28)
@@ -2086,6 +2092,8 @@ Tested source: tree `478df4e66140cc34084e54c1552d522cf214c20f` (`10056e673` with
 Binaries, SHA-256 prefixes. Suite build: `efsd 36dc027a`, `efs-fuse 41228cb1`, `efs-mgmt 4cb50b5c`, `tests/faults/efsd 1fcd06e6`. 0.8 s runs, with the change (same tree after the suites rebuilt parts of it): `efsd 36dc027a`, `efs-mgmt 85a7a31a`, `tests/faults/efsd 4134c563`, `symlink-replay-client 9631a2d0`. Unfixed: `efsd 8aedde7a`, `efs-mgmt 599e1b0f`, `tests/faults/efsd e2588024`, `symlink-replay-client 585eb58f`. K170 forced case, unfixed: `efs-fuse 8cc0986b`.
 
 Raw text logs, run drivers and the temporary trace patch: `/Users/mike/efs-artifacts/k171-change1-20261127/k191/` on the Mac (`k191-forced-and-red-green-logs.tar.gz` `0b738a7a`, `k191-suites-logs.tar.gz` `2e2dbd5d`, `SHA256SUMS`). Sanitizer build trees were not kept.
+
+**Merged head** `eb0666a3c` (this change on devel `af91becf4`, wave 149; the only source difference from devel is this change), same host and `head_linux.sh`: unit 24 of 24 steps rc=0 (mutants 136/136, 92/92, 130/130; ThreadSanitizer, AddressSanitizer, loops), mounted 38 of 38 rc=0 with the committed `k191_late_reserve` (39 s, `EAGAIN` after 29.70 s). Binaries: `efsd 0e91b431`, `efs-fuse a43d317b`, `efs-mgmt 0fdd886a`, `tests/faults/efsd 386c7b4f`, `symlink-replay-client 6dbed4b7`. `server_raft_host_append`, `abandon_inner` and `meta_apply/append.c` are unchanged from `10056e673`, so the server rules above stand. Logs: `k171m-merged-suites-logs.tar.gz` (`88121dfb`) in the same directory.
 
 Not run: `make test-all`, `node9900`, `fstor007`, RDMA, and the new test beside a loaded gate pool (its budget row is from solo runs).
 
