@@ -284,6 +284,8 @@ void efs_client_stage_pin(efs_ino_t ino);
 void efs_client_stage_unpin(efs_ino_t ino);
 /* K188 (write.c): the host granted this client the append [start, end) of ino. */
 void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end);
+/* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
+void efs_client_append_closed(efs_ino_t ino);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);

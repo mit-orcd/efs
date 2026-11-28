@@ -182,7 +182,8 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !calls && !ends);free_stripe();
  reset();accept_after=1;extent_failure=1;
- assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
+ granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
+ assert(!granted); /* K188: a refused extent is written by nobody, so nothing is owed for it */
  reset();accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && open_ref.append_burst_ms==1000);pthread_mutex_unlock(&stripe);
  /* a reserve that fails never starts the clock */

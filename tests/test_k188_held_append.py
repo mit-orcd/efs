@@ -4,12 +4,17 @@
 Two mounts of one healthy cluster. A write()s one chunk with O_APPEND and fsync()s while a member fault
 (EFS_FAULT_REPORT_STALE_FILE) answers that file's first publication STALE, as a stale record of another file in the same
 flush would: every record applied, the append not completed, so B still stat()s size 0. By case (arguments, default
-"rewrite"):
+"rewrite cut"):
 
   rewrite  A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count. Then B
            cuts X to 0, A writes 4 KiB at 0 and fsyncs, and B must see 4 KiB: the completed append's end is not claimed.
-  open     A writes nothing more and keeps X open; B's write is timed and printed, not judged.
-  closed   as open, after A close()s X.
+  cut      A close()s X and the host completes the append. B cuts X to 0 and writes 100 KiB; A then writes 4 KiB at 0 and
+           fsyncs, and X must stay 100 KiB: the end A was granted is gone with its last close.
+  open     A writes nothing more and keeps X open; B's open and write are timed and printed, not judged.
+  closed   as open, after A close()s X; B opens at once, and its own open keeps the host from completing the append.
+
+"open" and "closed" do not run by default: today B's write ends in EIO there after about 26 s (completing the append
+without a later flush of A needs the server).
 
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
 /dev/fuse, fusermount3 or efs-fuse.
@@ -27,9 +32,9 @@ if not fuse_ok():
     print('K188 held append: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
 
-CHUNK, SMALL, BOUND = 128 * 1024, 4 * 1024, 10.0
-cases = sys.argv[1:] or ['rewrite']
-assert set(cases) <= {'rewrite', 'open', 'closed'}, cases
+CHUNK, SMALL, CUT, BOUND = 128 * 1024, 4 * 1024, 100 * 1024, 10.0
+cases = sys.argv[1:] or ['rewrite', 'cut']
+assert set(cases) <= {'rewrite', 'cut', 'open', 'closed'}, cases
 work = Path(tempfile.mkdtemp(prefix='efs-k188h-', dir=os.environ.get('TMPDIR')))
 stale = work / 'stale'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
@@ -56,11 +61,45 @@ def stale_append(c, case):
     return A, B, x, xfd
 
 
+def cut_after_close(c, case, A, B, x, xfd):
+    """A closes X; the host completes the append; B cuts X and writes; A's later write must not lengthen it."""
+    os.close(xfd)
+    t = time.monotonic()
+    end = t + 30
+    while (size := os.stat(B.path / x).st_size) != CHUNK:
+        assert time.monotonic() < end, f'SETUP: {case}: B sees size {size} 30 s after A closed, not the append'
+        time.sleep(0.05)
+    print(f'{case}: B sees the append {time.monotonic() - t:.2f} s after A closed', flush=True)
+    t = time.monotonic()
+    os.truncate(B.path / x, 0)
+    w = os.open(B.path / x, os.O_WRONLY)
+    assert os.pwrite(w, content('b-x', CUT), 0) == CUT, 'B write after its cut'
+    os.fsync(w)
+    os.close(w)
+    print(f'{case}: B cut X and wrote {CUT} bytes in {time.monotonic() - t:.2f} s', flush=True)
+    w = os.open(A.path / x, os.O_WRONLY)
+    assert os.pwrite(w, content('a-x2', SMALL), 0) == SMALL, 'A write after the cut'
+    os.fsync(w)
+    size = os.stat(A.path / x).st_size
+    os.close(w)
+    other = os.stat(B.path / x).st_size
+    data = (B.path / x).read_bytes()
+    print(f'{case}: after A wrote {SMALL} bytes at 0 and fsynced: A stat size={size}, B stat size={other}', flush=True)
+    B.close()
+    A.close()
+    want = content('a-x2', SMALL) + content('b-x', CUT)[SMALL:]
+    if other != CUT or data != want:
+        return f'{case}: size {other} read {len(data)}, want {CUT} bytes: A\'s write over B\'s file'
+    return None
+
+
 def one(c, case):
     try:
         A, B, x, xfd = stale_append(c, case)
     except Exception as e:
         raise AssertionError(f'SETUP: {case}: {e!r}') from e
+    if case == 'cut':
+        return cut_after_close(c, case, A, B, x, xfd)
     want = CHUNK
     if case == 'rewrite':
         w = os.open(A.path / x, os.O_WRONLY)

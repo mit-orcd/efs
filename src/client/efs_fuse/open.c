@@ -496,6 +496,8 @@ int efs_close_note(efs_ino_t ino, int *leased)
         }
     }
     pthread_mutex_unlock(&g_open_mu);
+    if (last)
+        efs_client_append_closed(ino); /* K188: the caller still holds the inode's stripe */
     return last;
 }
 

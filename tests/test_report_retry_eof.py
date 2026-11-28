@@ -21,7 +21,7 @@ def fn(name):
 claim=''
 if 'struct size_owed {' in s:
     i=s.index('struct size_owed {');claim=s[i:s.index('static struct size_owed **report_owed_find',i)]
-    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_end','report_owed_under','report_written_end','report_claim_sizes'))
+    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_end','report_owed_under','report_written_end','report_hold_file','report_claim_sizes'))
     claim+='\nstatic __attribute__((unused)) size_t *owed_n(void){return &g_size_owed_n;}\n'
 code=r'''
 #include "efs/protocol.h"
@@ -30,6 +30,7 @@ code=r'''
 #include <stdio.h>
 #include <stdlib.h>
 struct {struct efs_export export;efs_export_id_t export_id;} g_client;
+struct unit_sent {efs_ino_t ino;}; struct report_held {efs_ino_t ino; uint32_t ci;};
 static int present,rpc_error;
 static uint64_t server_eof,own_end;
 static struct efs_inode staged;
@@ -42,18 +43,21 @@ static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){assert(ino==42&&ci==64);return own_end;}
 ''' + claim + r'''
 #define NONE UINT64_MAX
-/* The claimed size, or NONE when no size record ships. */
+/* The claimed size, or NONE when the file's records do not ship (no size record, or held back). */
 static uint64_t attempt(void) {
 struct efs_chunk_rec crecs[1]={{.ino=42,.chunk_index=64}};
 struct efs_ino_size_rec irecs[1]={{0}};
 uint64_t caps[1]={0},*icap=caps;(void)icap;
 efs_ino_t repair[1]={42};uint32_t n_repair=1,cn=1,in=0;
+uint64_t cseq[1]={0};struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;
 /* Ordinary retry snapshot runs before repair. */
 uint64_t keys[1]={42};struct {uint64_t ino_mask,*ino_keys;} ds={0,keys};efs_ino_t only_ino=42;
 '''+snapshot+r'''
 if(in)n_repair=0;
 '''+repair+r'''
-return in ? irecs[0].size : NONE;
+if(!cn)assert(nuheld==1&&uheld[0].ino==42&&uheld[0].ci==64&&in==1&&!irecs[0].size);
+free(uheld);
+return in && cn ? irecs[0].size : NONE;
 }
 int main(void){
  own_end=8388609;
@@ -62,14 +66,14 @@ int main(void){
  server_eof=8519680;assert(attempt()==8388609);assert(!present);
  /* Transient RPC failure ships no size. */
  rpc_error=EFS_ERR_BUSY;assert(attempt()==NONE);assert(!present);rpc_error=0;
- /* No written end known: no size record, so the server refuses the batch; never the server's EOF. */
+ /* No written end known: the file's records are held back; never the server's EOF. */
  own_end=0;assert(attempt()==NONE);assert(attempt()==NONE);assert(!present);
  /* Nor with a local row. */
  staged=(struct efs_inode){.ino=42,.size=16777216};present=1;assert(attempt()==NONE);own_end=8388609;
  /* A local row only caps the claim: larger cached (before another client's truncate) is not claimed. */
  assert(attempt()==8388609);
  staged.size=4096;assert(attempt()==4096);
- puts("REPORT EOF: written end claimed, stale server and cached sizes ignored, unknown end and RPC failure ship none PASS");
+ puts("REPORT EOF: written end claimed, stale server and cached sizes ignored, unknown end held, RPC failure ships none PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-retry-') as d:

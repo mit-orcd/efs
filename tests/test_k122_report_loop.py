@@ -36,9 +36,9 @@ claim = ''
 if 'report_claim_sizes(' in src:
     a = src.index('struct size_owed {')
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
-    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_entry', 'report_owed_unlink', 'report_owed_add',
-                                      'report_owed_end', 'report_owed_under', 'report_owed_published',
-                                      'report_owed_settle', 'report_written_end', 'report_claim_sizes')
+    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_unlink', 'report_owed_add', 'report_owed_end',
+                                      'report_owed_under', 'report_owed_published', 'report_written_end',
+                                      'report_hold_file', 'report_claim_sizes')
                       if n + '(' in src)
     if 'void efs_client_append_reserved(' in src:
         a = src.index('void efs_client_append_reserved(')
@@ -60,7 +60,7 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 ''' + helpers_k171 + r'''
-struct unit_sent {int unused;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+struct unit_sent {efs_ino_t ino;}; struct report_held {efs_ino_t ino; uint32_t ci;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
@@ -225,19 +225,13 @@ int main(void){
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */
  reset(6,2);send_ms=400;land=1;resolve_rc=EFS_ERR_STALE;assert(run_scoped(0)==EFS_ERR_STALE);
  assert(resolves==1 && replays==1 && own_wait.seen_ms==landed_at && landed_at);
-#if HAS_SETTLE
- /* K188, two files: file 9 has an owed end and no record left. The REPORT that applies drops it, so a later one
-  * cannot claim it; a unit of file 9 held back keeps it for the REPORT that will carry that unit. A failed REPORT
-  * drops it too and keeps file 7's, whose record it still holds. */
- reset(0,1);two=1;reply_at=1;report_owed_add(9,1u<<20);assert(run()==EFS_OK && !report_owed_end(9));
- reset(0,1);two=holds=1;reply_at=1;report_owed_add(9,1u<<20);
- asked=0;assert(run_loop()==EFS_ERR_AGAIN && report_owed_end(9)==1u<<20);drop_owed(9);
- reset(4,1);two=1;report_owed_add(9,1u<<20);report_owed_add(7,50);
- assert(run()==EFS_ERR_IO && !report_owed_end(9) && report_owed_end(7)==50);drop_owed(7);
- /* The OK answer whose claim reaches an open append's end retires it; one short of it keeps it. The second round's
-  * claim for one record is written(0) = 101. */
+#if HAS_APPEND
+ /* K188: the OK answer whose claim reaches an open append's end retires it; one short of it keeps it. The second
+  * round's claim for one record is written(0) = 101. A file with no record in the REPORT keeps its entry. */
  reset(0,1);efs_client_append_reserved(7,0,101);reply_at=2;assert(run()==EFS_OK && !g_size_owed_n);
  reset(0,1);efs_client_append_reserved(7,0,102);reply_at=2;assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(7);
+ reset(0,1);two=1;reply_at=1;efs_client_append_reserved(9,0,1u<<20);
+ assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(9);
 #endif
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
@@ -249,7 +243,7 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='efs-k122-loop-') as d:
     p = Path(d)/'test.c'
     code = code.replace('HAS_CLAIM', '1' if claim else '0')
-    code = code.replace('HAS_SETTLE', '1' if 'report_owed_add(' in claim else '0')
+    code = code.replace('HAS_APPEND', '1' if 'void efs_client_append_reserved(' in claim else '0')
     p.write_text(code)
     if os.environ.get('K122_HARNESS_DIR'):
         saved = Path(os.environ['K122_HARNESS_DIR'])

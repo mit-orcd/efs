@@ -605,12 +605,12 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 (unsigned long long)len);
     /* K143: the file is ours from here (the reservation is held, even if the extent is refused below). */
     efs_open_append_burst_begin(ino, stats_now_ms());
-    efs_client_append_reserved((efs_ino_t)ino, off, ns); /* K188: a REPORT must claim ns to complete it */
     uint32_t reserve_cs = g_client.export.chunk_size ? g_client.export.chunk_size : EFS_CHUNK_SIZE;
     if (efs_write_extent_valid(off, len, reserve_cs) != EFS_OK) {
         if (stage) efs_client_append_stage_leave(stage);
         efs_buf_pressure_unlock(append_mu(ino));return -EFBIG;
     }
+    efs_client_append_reserved((efs_ino_t)ino, off, ns); /* K188: a REPORT must claim ns to complete it */
     efs_client_stage_pin(ino);
     if (len > 0) {
         uint32_t cs = g_client.export.chunk_size ? g_client.export.chunk_size
