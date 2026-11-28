@@ -1,0 +1,90 @@
+# K177: detached client discovery and teardown control (T6, 2026-11-28)
+
+## Purpose and verdict
+
+K177 concerns stop-tool/process behaviour, not a POSIX syscall change. A successful `write()` does not establish durability; the reproduction's `close()` reports `ENOSPC`. A lazy unmount detaches the pathname but does not imply that its daemon has exited. The defect is `client.sh stop` reporting success while that daemon remains alive.
+
+Validation verdict: FAIL for the full TSan gate; K177 targeted regression, ordinary gate and full ASan/UBSan/LSan PASS. Acceptance remains blocked on a passing full TSan gate and coordinator review.
+
+## Source and environment
+
+Baseline: `56c751ff99f91c22cd50090c214b7b12043c5d7b`. Final product/tool source: `70b5dcfaaa8f2dc3d34b9f842a53e1a335f1e53b`; C teardown fix: `a7bc2aa7f8da5db4839e6969e2b783ade937913a` (earlier implementation commits `af6382e7d067c496c25515a7a2e978acc9a1a6d5` and `a8843d4a990ce89156027181f976a15997cbfefb`). Later commits contain evidence, graph and reproducer cleanup only.
+
+Host efs3, Fedora Linux 6.14.0-63.fc42.aarch64, gcc 15.0.1, Python 3.13, 2 GiB RAM. Initial `/data1` available 18 GiB. Three private loopback TCP members, one foreground FUSE mount, buffered writes, member 3 quota 4 MiB. `TMPDIR=/data1/tmp`. The fixture disables packer reclamation with the existing `EFS_FAULT_PACK_MIN_AGE_MS=600000` fixture setting. Build IDs: baseline archive build reported `unknown`; its exact executable SHA256s are retained. The first branch build embeds `a8843d4a990c`; the final client/control build embeds `a7bc2aa7f8da` (unchanged server objects retain the first branch identity); the uninterrupted final suite used `EFS_GIT_ID=70b5dcfaaa8f`. Full binary hashes and build logs accompany the evidence. This is not the gcc 11/Python 3.9 coordinator gate.
+
+## Reproduction and baseline
+
+Build prerequisites: Linux FUSE, gcc, gdb, Python, `make -j8 all`, `make -j8 tests/faults/efsd`. Run:
+
+```
+TMPDIR=/data1/tmp python3 scripts/evidence/k177/detached.py /absolute/evidence/path
+```
+
+The script allocates unused loopback ports, creates three private stores, fills member 3 with fsynced 1 MiB files, then writes a 300000-byte unit whose close returns ENOSPC. It lazily unmounts, terminates exactly its three member PIDs, captures every client thread's stack, invokes normal and forced stop, observes natural exit for 90 seconds, and retires its own client with SIGTERM if necessary. It preserves text logs and removes its stores and owned endpoint/stop record. No sleep orders these events.
+
+Baseline normal stop: rc 0 with client alive at 2.243 seconds after lazy detach. Forced stop: rc 0 with client alive at 2.425 seconds. Both printed `Not mounted`. The client still lived at 92.427 seconds and SIGTERM ended it with rc -15 in 0.014 seconds. This is an observation window, not proof that it can never exit naturally.
+
+The main-thread stack was `efs_fuse_destroy -> efs_dcache_drain_pending -> dcache_flush_ino_pass -> dcache_fetch_merge_base -> efs_client_pull_chunks_range_absent -> efs_client_rpc_getchunks_fileid -> rpc_writer_retry_pause`. A background settle thread was retrying PUT-ticket settlement. These held code paths were not changed. The 60-second outer drain check cannot interrupt the in-flight RPC chain at the captured point.
+
+SIGTERM at this stage has its default action: libfuse's signal handlers have already been removed. It terminates the process without completing flush/report/settle/revoke or writing a final verdict. Dirty data and unresolved publication state held only by that process are lost. The capture does not establish the exact final persisted contents of the refused unit; it does not demonstrate loss of a successfully fsynced file. The operator had already received ENOSPC.
+
+## Change
+
+The control server remains present through destroy. A synchronized detach transition waits for any outstanding control worker, while subsequent control requests receive BUSY without entering drain/resume/settings callbacks against freed state. Final socket removal occurs after session destroy. Once `/dev/fuse` closes, the retained endpoint is recognized only with a matching non-serving stop record and matching live process argv/starttime. The tool explicitly labels the process mounted or detached. No timeout, retry bound or sleep is added or increased.
+
+Discovery falls back to inspectable live `efs-fuse` processes whose argv names the requested mount, with lexical canonicalization and PID starttime. This is a conservative refusal proof, never authority to signal. A matching owned stop record also identifies a zombie main thread with live sibling threads, when cwd/cmdline has disappeared. Foreign processes are filtered by uid; ambiguity or inspection errors fail closed. The stop script prints the retained PID and stop phase, refuses forced discard when the controller is unavailable but a process remains, and checks again before reporting success.
+
+The deterministic Linux shell regression uses a pipe-held process with no endpoint: baseline exits 0 and fails the assertion; the branch must refuse both modes while that process remains. Existing ownership, zombie-thread, stop-record and shell-mock tests remain in the ordinary gate. The control C test checks socket retention and callback exclusion after detach, including FORCE and RESUME.
+
+The first branch live run refused both modes (normal stop at 60.357 seconds, forced stop at 60.451 seconds), but then rejected its retained controller because `/dev/fuse` had already closed. That failure is preserved and motivated the final matching-teardown-record check. This client remained alive at 150.457 seconds and SIGTERM took 0.006 seconds.
+
+Final live run on `a7bc2aa7f`: normal stop rc 1 with live PID at 60.361 seconds; forced stop rc 1 at 60.482 seconds. Both identify the client as detached in draining phase, step 1. It remained live at 150.486 seconds; SIGTERM rc -15 in 0.011 seconds. Whole reproduction: 166.51 seconds. Retaining the control endpoint fixes visibility and truthful refusal; it does not impose a new bound on held RPC/drain work.
+
+## Validation and limitations
+
+Targeted checks PASS: full build, final Linux process/ownership regression (14.534 s), shell stop mocks, direct control C test with `-Wall -Wextra -Werror`, and that C test under TSan and ASan/UBSan. Modified Python parses with Python 3.9 grammar; the actual Python 3.9/gcc 11 coordinator gate remains owed. Final `make test` PASS (510.057 s), recipe test PASS (0.502 s), candidate-driver tests PASS (52 cases, 8.359 s), settings check PASS (0.017 s). `make docs-check` PASS in the isolated Git clone; the VM archive attempt failed because `git ls-files` had no repository. Full ASan/UBSan/LSan PASS: 90 entries, zero failures, 1281.798 s including build (1070 s test phase). The corrected-runtime full TSan run also fails: K96 has one failed copy among 24 concurrent benchmark copies, with one worker returning `rc=-13`; its entry takes 115 s. This output contains no TSan race report. Full suite: 76 entries, one failure, 1292.118 s. An isolated repeat on the same binaries passes (136.154 s); the full-suite failure remains the gate verdict.
+
+Final graph rebuild and code-graph tests PASS. Coverage limits remain visible: parser warning in `include/efs/protocol.h`, 100 files with no extracted symbols, and 3654 unresolved calls. No inferred edge is offered as runtime proof.
+
+The original first live attempt could not start because the fault-enabled fixture daemon had not yet been built; its log is preserved. The first branch runner used an unavailable `/usr/bin/time` and did not run the commands; the measured Python runner supersedes it without treating that attempt as a pass. A Mac sandbox run of candidate tests failed with 32 `ps` PermissionErrors. An initial graph rebuild refused publication because comments changed during extraction; graph inputs are frozen for the final rebuild. The first broad gate was retired after its current nested target completed so that the zombie-leader correction could receive an uninterrupted final gate. No PASS is claimed for the superseded gate. All original failures are retained or described explicitly.
+
+## Required-check table
+
+| Command | Host | Exit | Seconds |
+| --- | --- | ---: | ---: |
+| `make -j8 all` | efs3 | 0 | 42.741 |
+| `make -j8 efsd` | efs3 | 0 | 0.033 |
+| `make test` | efs3 | 0 | 510.057 |
+| `python3 tests/test_make_test_recipe.py` | efs3 | 0 | 0.502 |
+| `python3 tests/test_candidate_run.py` | efs3 | 0 | 8.359 |
+| `python3 scripts/gen_settings.py --check` | efs3 | 0 | 0.017 |
+| `sh scripts/rebuild-code-graph.sh` | Mac clone | 0 | not timed |
+| `python3 tests/test_code_graph.py` | Mac clone | 0 | 109.313 |
+| `make docs-check` | Mac clone | 0 | see final hand-back timing |
+| `bash tests/sanitizer_check.sh tsan` (stock runtime) | efs3 | 1 | 697.692 |
+| `bash tests/sanitizer_check.sh tsan` (private runtime; same sanitized build) | efs3 | 1 | 1292.118 |
+| `bash tests/sanitizer_check.sh asan` | efs3 | 0 | 1281.798 |
+
+## Proposed coordinator changes
+
+Keep coordinator-owned files untouched. Proposed K177 fields and candidate plan line are in the hand-back. User review and the coordinator's gcc 11/Python 3.9 gate and merge remain outstanding.
+
+## Sanitizer runtime investigation
+
+The stock full TSan run failed: 76 entries, 45 failures, 697.692 s including build. A debugger captured SIGILL at libc `__sigsetjmp`'s BTI entry, reached through TSan's condition-wait interceptor. An independent, sleep-free condition-variable probe also exits 132 with stock libtsan. This matches [LLVM issue 238305](https://github.com/llvm/llvm-project/issues/238305).
+
+A private copy changes only the register fields of the four setjmp-family tail-jump sequences from x1/x2 to x16, as described in that issue. BTI properties and race instrumentation remain enabled; the system library is untouched. The same condition-variable probe exits 0 with this copy, and an intentional race exits 66 with a TSan data-race report. Original library SHA256: `491ca1dbc7ce008e34ffd7c4b30a2d766740192dbabf629d294fcead2ca03038`; private copy: `dc27c77ae3d3c2b5d0d8a9a557daebd0609420369221a43b92735aedc8e17cc1`. The guarded patch procedure, probe sources, instruction audit and reports are retained with the external evidence. A corrected runtime can be recreated from the upstream procedure; no private captured store is needed.
+
+The stock run's final blocked-stderr entry was interrupted with SIGINT only after the runtime defect was established; its cleanup error remains in the failed log. The complete suite is rerun using the same sanitized binaries, with `LD_LIBRARY_PATH=/data1/tmp/t6-tsan-runtime` and `EFS_SAN_BUILD=/data1/tmp/t6-tsan/build`. No test timeout is increased, no entry is filtered, and no race report is suppressed. This is a qualified runtime configuration, not a claim that stock efs3 TSan passed. The coordinator's normal gcc 11/Python 3.9 gate remains owed.
+
+## Remaining TSan failure
+
+The corrected-runtime K96 failure is a functional assertion: copy 11 exits 1 after 104.6 s; one worker reports 1572864 bytes and rc -13. The test uses three production daemons and 24 concurrent four-worker benchmark copies, with group leaders placed on separate nodes. It does not invoke FUSE or the stop tool. This separates the observed assertion from the changed stop/teardown path, but does not establish whether the cause is host pressure or an independent product defect. Its original log and daemon diagnostics are preserved. No timeout or fixture is changed. The isolated repeat passes: 24 copies, zero failed workers, 136.154 s. This does not erase the full-suite failure.
+
+## Cleanup
+
+All T6 live test processes and FUSE mounts were gone before cleanup. Removed `/home/admin/build/t6`, `/data1/tmp/t6-tsan`, `/data1/tmp/t6-asan`, `/data1/tmp/t6-tsan-runtime`, the enumerated new fixture directories/payloads and the verified dead baseline PID 5457 stop record. Preserved preexisting host files and `/home/admin/build/tmp`. The exclusive efs3 lock is released. Bulk build trees, runtime stores, generated payloads and private runtime binaries were pruned; text diagnostics, probes, patch procedure, hashes and result tables remain. `PRUNED.txt` and `linux/cleanup-final.log` record this.
+
+## External evidence
+
+`/Users/mike/efs-artifacts/agent-T6-20261128/` contains the original and final logs, thread dumps, build/source/runtime identities, command result tables and `SHA256SUMS`. Baseline live log SHA256: `ab18dc7c307fe19a2617313b419641aeb955d1c20b793017ee0bd9b1e275c1e6`; final live log: `1630b2e02086c6199b1255864bf335ecae6919819b290edfa6754973f34ed2b3`. The final manifest hash is in the hand-back.
