@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory(prefix='efs-client-stop-') as directory:
     task=Path(directory);(task/'scripts').mkdir();(task/'bin').mkdir()
     (task/'scripts/client.sh').write_text((root/'scripts/client.sh').read_text())
     # `has` prints the proven controller (PID STARTTIME); retire gets it back.
-    (task/'scripts/client_processes.py').write_text("import os,sys\nprint('PROCESS:'+' '.join(sys.argv[1:]),file=open(os.environ['STOP_LOG'],'a'))\nrc=int(os.environ.get('RETIRE_RC','0')) if sys.argv[1]=='retire' else int(os.environ.get('PROCESS_RC','1'))\nif sys.argv[1]=='has' and rc==0: print('4242 77')\nsys.exit(rc)\n")
+    (task/'scripts/client_processes.py').write_text("import os,sys\nprint('PROCESS:'+' '.join(sys.argv[1:]),file=open(os.environ['STOP_LOG'],'a'))\nrc=int(os.environ.get('RETIRE_RC','0')) if sys.argv[1]=='retire' else int(os.environ.get('PROCESS_RC','1'))\nretired=os.environ['STOP_LOG']+'.retired'\nif sys.argv[1]=='retire' and rc==0: open(retired,'w').close()\nif sys.argv[1]=='has' and os.path.exists(retired): rc=int(os.environ.get('REMAIN_RC','1'))\nif sys.argv[1]=='has' and rc==0: print('4242 77')\nsys.exit(rc)\n")
     scripts={
       'efs-fuse':'''#!/bin/bash
 echo "CONTROL:$*" >> "$STOP_LOG"
@@ -34,6 +34,7 @@ echo 0 > "$STOP_STATE"
         p=task/name if name=='efs-fuse' else task/'bin'/name
         p.write_text(text);p.chmod(0o755)
     def run(force=False,mount='/efs-test-mount',**settings):
+        (task/'log.retired').unlink(missing_ok=True)
         state=task/'state';log=task/'log';state.write_text(str(settings.pop('MOUNTED',1))+'\n');log.write_text('')
         env=dict(os.environ,PATH=str(task/'bin')+':'+os.environ['PATH'],STOP_STATE=str(state),STOP_LOG=str(log),**{k:str(v) for k,v in settings.items()})
         r=subprocess.run(['bash',str(task/'scripts/client.sh'),'stop']+(['--force-discard'] if force else [])+[mount],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
@@ -52,6 +53,10 @@ echo 0 > "$STOP_STATE"
     assert rc==0 and 'CONTROL:--stop' in log and 'PROCESS:retire /efs-test-mount 4242 77\n' in log
     rc,log,state=run(MOUNTED=0,PROCESS_RC=0,CONTROL_RC=1)
     assert rc!=0 and 'PROCESS:retire' not in log and 'UNMOUNT:' not in log
+    rc,log,state=run(True,MOUNTED=0,PROCESS_RC=0,CONTROL_RC=3)
+    assert rc!=0 and 'UNMOUNT:' not in log
+    rc,log,state=run(MOUNTED=0,PROCESS_RC=0,REMAIN_RC=0)
+    assert rc!=0 and 'PROCESS:retire' in log
     rc,log,state=run(PROCESS_RC=2)
     assert rc!=0 and 'CONTROL:--stop' not in log and 'UNMOUNT:' not in log
     rc,log,state=run(MOUNTED=0,PROCESS_RC=0,RETIRE_RC=2)

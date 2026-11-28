@@ -25,13 +25,14 @@ static struct {
     pthread_rwlock_t gate;
     pthread_t server, worker;
     int listener, started, worker_started, prepared;
-    int quit, quiesce, done, result;
+    int quit, quiesce, done, result, detached;
+    pthread_mutex_t control_mu;
     uint64_t deadline;
     int (*drain)(uint64_t, int);
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
     /* Stop record (A11 finding 1): the endpoint path with ".stop" for
-     * ".sock". It outlives the endpoint: the drain closes the socket
-     * before the unmount flushes, settles and revokes. efs_stop_exit()
+     * ".sock". It outlives the endpoint, which remains reachable until
+     * unmount flushes, settles and revokes have ended. efs_stop_exit()
      * removes it unless a stop tool sent DRAIN/FORCE and still awaits the
      * verdict (requested); that tool removes it after reading it (DI). */
     pthread_mutex_t status_mu;
@@ -40,7 +41,8 @@ static struct {
     char status_phase[24];
     uint64_t status_step, status_ms;
 } g_stop = {.gate=PTHREAD_RWLOCK_INITIALIZER, .listener=-1,
-            .status_mu=PTHREAD_MUTEX_INITIALIZER};
+            .status_mu=PTHREAD_MUTEX_INITIALIZER,
+            .control_mu=PTHREAD_MUTEX_INITIALIZER};
 
 /* S4/W122: set by efs-fuse; answers "SETTINGS" with the effective-settings
  * page (read-only, no quiesce). */
@@ -260,7 +262,12 @@ static void *efs_stop_server(void *unused)
                 break;
         }
         n=(ssize_t)used;
-        if(n>0 && strcmp(command,"RESUME\n")==0) {
+        pthread_mutex_lock(&g_stop.control_mu);
+        if(g_stop.detached) {
+            if(!strcmp(command,"DRAIN\n") || !strcmp(command,"FORCE\n"))
+                __atomic_store_n(&g_stop.requested,1,__ATOMIC_RELEASE);
+            efs_stop_reply(fd,"BUSY\n");
+        } else if(n>0 && strcmp(command,"RESUME\n")==0) {
             __atomic_store_n(&g_stop.requested,0,__ATOMIC_RELEASE);
             efs_stop_resume();efs_stop_reply(fd,"OK\n");
         } else if(n>0 && (strcmp(command,"DRAIN\n")==0 ||
@@ -274,6 +281,7 @@ static void *efs_stop_server(void *unused)
             efs_stop_reply(fd,page);
         } else
             efs_stop_reply(fd,"INVALID\n");
+        pthread_mutex_unlock(&g_stop.control_mu);
         close(fd);
     }
     if(g_stop.prepared) {
@@ -311,7 +319,7 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
     g_stop.status_phase[0]=0;
     pthread_mutex_unlock(&g_stop.status_mu);
     efs_stop_phase("serving",0,0);
-    g_stop.listener=fd;g_stop.drain=drain;
+    g_stop.listener=fd;g_stop.drain=drain;g_stop.detached=0;
     __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);
     __atomic_store_n(&g_stop.quit,0,__ATOMIC_RELEASE);
     __atomic_store_n(&g_stop.requested,0,__ATOMIC_RELEASE);
@@ -320,6 +328,20 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
     }
     g_stop.started=1;
     return 0;
+}
+/* Teardown owns client state now. Keep the server reachable, but never
+ * run a second drain or resume against state destroy is freeing. */
+static inline void efs_stop_detach(void)
+{
+    if(!g_stop.started)
+        return;
+    pthread_mutex_lock(&g_stop.control_mu);
+    g_stop.detached=1;
+    pthread_mutex_unlock(&g_stop.control_mu);
+    if(g_stop.worker_started) {
+        pthread_join(g_stop.worker,NULL);
+        g_stop.worker_started=0;
+    }
 }
 static void efs_stop_finish(void)
 {

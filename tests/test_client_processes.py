@@ -32,6 +32,29 @@ for value,want in (('/var/di-tmp//','/var/di-tmp/efs-control-'),('','/tmp/efs-co
     os.environ['TMPDIR']=value;assert m.endpoint('/mnt/efs').startswith(want),value
 if saved is None: os.environ.pop('TMPDIR')
 else: os.environ['TMPDIR']=saved
+# K177: a detached daemon with no socket waits on a pipe, not a timed sleep.
+# Exercise the actual shell tool: neither normal nor force may return success.
+if sys.platform.startswith('linux'):
+    with tempfile.TemporaryDirectory(prefix='efs-detached-stop-') as directory:
+        target = str(Path(directory)/'mount')
+        Path(target).mkdir()
+        child = subprocess.Popen([sys.executable, '-c',
+            'import ctypes,sys; ctypes.CDLL(None).prctl(15,b"efs-fuse",0,0,0); '
+            'print("READY",flush=True); sys.stdin.buffer.read()', target],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            assert child.stdout.readline().strip() == 'READY'
+            for flags in ([], ['--force-discard']):
+                result = subprocess.run(['bash', str(root/'scripts/client.sh'), 'stop', *flags, target],
+                                        capture_output=True, text=True, timeout=10)
+                assert result.returncode != 0, (flags, result.stdout, result.stderr)
+                assert child.poll() is None
+                assert str(child.pid) in result.stderr, result.stderr
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
+    print('client processes: detached stop shell refusal PASS')
+
 ME,OTHER=1000,2000
 with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
     proc=Path(directory)/'proc';tmp=str(Path(directory)/'tmp')
@@ -120,6 +143,11 @@ with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
     refused('cannot name',m.clients,proc,tmp,ME)
     unlisten(81)
     assert m.clients(proc,tmp,ME)==[(100,'/mnt/own','99')]
+    # K177: no endpoint and no mount entry does not mean no live client.
+    process(107,ME,['/dev/fuse'],b'./efs-fuse\x00seed:1\x00lost\x00-f\x00',cwd='/mnt')
+    assert run('/mnt/lost')==(107,'99')
+    (proc/'107/stat').write_text('107 (efs-fuse) '+' '.join(['Z']+['0']*18+['99']))
+    assert run('/mnt/lost') is None
     for g in guarded[:4]: g.stop()
     # Root inspects every uid; a detached client's endpoint names its owner.
     assert m.controller('/mnt/gone',proc,tmp,0)==(201,'99')
@@ -242,7 +270,7 @@ else: time.sleep(30)
                     assert process.wait(timeout=2)==0
                     assert not os.path.exists(record), 'retire removes the verdict it read (DI)'
                 elif case=='closing':
-                    assert m.controller(mount) is None
+                    assert m.controller(mount)==(process.pid,stamp)
                     m.retire(mount,process.pid,stamp)
                     assert process.wait(timeout=2)==0
                 elif case=='threads':
@@ -268,7 +296,7 @@ else: time.sleep(30)
                     refused('not finished after 2 s (phase draining',m.retire,mount,process.pid,stamp,stall_s=1,deadline_s=2)
                     assert process.poll() is None
                 else:
-                    if case=='other': assert m.controller(mount) is None
+                    if case=='other': assert m.controller(mount)==(process.pid,stamp)
                     else: refused('held by no process' if case=='denied' else 'without a FUSE connection',m.controller,mount)
                     try: m.retire(mount,process.pid,stamp)
                     except RuntimeError: pass

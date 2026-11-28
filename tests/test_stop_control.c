@@ -57,6 +57,13 @@ int main(void)
     assert(efs_stop_client(mount,"DRAIN\n")==1);
     efs_stop_mutation_leave();
     assert(!efs_stop_client(mount,"DRAIN\n"));
+    efs_stop_detach();
+    saved=__atomic_load_n(&calls,__ATOMIC_RELAXED);
+    assert(!access(g_stop.path,F_OK));
+    assert(efs_stop_client(mount,"DRAIN\n")==1);
+    assert(efs_stop_client(mount,"FORCE\n")==1);
+    assert(efs_stop_client(mount,"RESUME\n")==1);
+    assert(saved==__atomic_load_n(&calls,__ATOMIC_RELAXED));
     efs_stop_finish();
     assert(access(g_stop.path,F_OK)!=0);
     assert(efs_stop_client(mount,"DRAIN\n")==3);

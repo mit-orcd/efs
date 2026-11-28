@@ -272,6 +272,31 @@ def controllers(proc, uid, tmp):
     return result
 
 
+def detached_candidates(mount, proc, uid, tmp):
+    """Fail-closed process-table discovery after the endpoint has closed.
+    Never authorizes a signal: require the client name, live process
+    identity and an argv pathname matching the requested mount.
+    """
+    found = []
+    for pid in owned_processes(proc, uid):
+        try:
+            if (proc/str(pid)/'comm').read_text().strip() != 'efs-fuse':
+                continue
+            stamp = stat_fields(proc, pid)[19]
+            if not alive(pid, stamp, proc):
+                continue
+            args = (proc/str(pid)/'cmdline').read_bytes().split(b'\0')
+            cwd = os.readlink(proc/str(pid)/'cwd')
+            if any(a and not a.startswith(b'-') and canonical(os.fsdecode(a), cwd) == mount
+                   for a in args[1:]):
+                found.append((pid, stamp))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    if len(found) > 1:
+        raise RuntimeError(f'multiple detached clients for {mount}; ownership ambiguous')
+    return found[0] if found else None
+
+
 def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
     """(pid, stamp) controlling mount, None when no process controls it.
     Raises RuntimeError when ownership is foreign or ambiguous."""
@@ -288,7 +313,7 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
     path = endpoint(mount, tmp)
     inodes = listening(proc, path)
     if not inodes:
-        return None  # no control endpoint: stale mount or no client
+        return detached_candidates(mount, proc, uid, tmp)
     holder = socket_owner(path)
     if holder is not None and owner is not None and holder != owner:
         raise RuntimeError(f'control endpoint {path} for {mount} belongs to uid {holder}, '
@@ -306,7 +331,7 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
             continue  # never establishes ownership; refused below if nothing else does
     if not found:
         if not listening(proc, path) & inodes:
-            return None  # the controller closed its endpoint during the scan
+            return detached_candidates(mount, proc, uid, tmp)
         raise RuntimeError(f'control endpoint {path} for {mount} is held by no process '
                            f'uid {uid} can inspect; refusing')
     if len(found) > 1:
@@ -414,6 +439,12 @@ def main():
         if not found:
             return 1
         print(f'{found[0]} {found[1]}')
+    elif command == 'state' and len(sys.argv) == 3:
+        found = controller(sys.argv[2])
+        if found:
+            pid, stamp = found
+            record = stop_record(sys.argv[2], pid, euid(Path('/proc'), pid))
+            print(f'efs-fuse PID {pid} remains alive: {describe(record)}', file=sys.stderr)
     elif command == 'retire':
         args = sys.argv[2:]
         stall, deadline = seconds(args, '--stall'), seconds(args, '--deadline')
