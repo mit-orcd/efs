@@ -962,6 +962,64 @@ built at `295a61548` (same `src/`), the last two with every case in `tests/budge
 **Not checked:** whether the size covers the run when nothing is appended afterwards; which wait uses up the deadline; sync and unit
 files; any hold shorter than 30 s; K171's branch.
 
+## On K171 commit 3 (2026-11-28)
+
+Verdict: **PASS for the K170 tests, the append tests and the client unit tests (Mac and Linux). Mounted run of the merged
+tree: NOTRUN. Wave gate: NOTRUN.** Item: [K170](../k/K170.md). `claude/k170-flush-wait` at `5a50447b4`: `666849e8d` merged with K171
+commit 3 (`10056e673`, which contains devel `595b1266d`, protocol 7); `54b9bec4d` adds only the graph rebuild. K171 commit 3
+had not landed; a changed head needs this merge again. Not merged into devel.
+
+**What changed against the sections above.** K171 owns every wait in the append path and takes the operation identity just
+before the send, without waiting for it. The two K170 changes of [Review fixes](#review-fixes-identity-window-fsync-and-close-2026-11-27)
+item 1 (end the unsent identity before the room wait, `ebc4560f6`, and before another appender's publication, `5c23b1bc9`) are
+dropped. K170 keeps the room wait (`efs_append_flush_report`, one deadline per call, `flush-room-wait caller=`) and the errno
+of its callers. The wait for another appender's publication and for a unit's writers are K171's.
+
+| Check | After the merge |
+| --- | --- |
+| `tests/test_k170_open_flush.py` | runs the merged code: queue-lock stripe, identity take, unit writers; real identity window. `admission` and `handoff` still require that creates on other files are admitted during the wait and that no identity is live; a sleep for an identity fails the test |
+| `open_flush_mutants.py` | the two identity mutants now take the identity before the room wait or the publication wait again; 14 mutants, 0 not killed |
+| `drain_scratch_mutants.py`, `replay_delta_mutants.py` | 37 and 27 mutants, 0 not killed (one `replay_delta` pattern follows K171's `report_replay_snapshot`) |
+| `open_flush_probe.py` | removed (kept at `a19c30281`) |
+
+**Mac** (macOS 27.2 arm64, Apple clang, tree of `5a50447b4`): of the 183 test files that read the changed sources, 171 pass.
+The other 12 need Linux, `libefs.a`, `efsd` or a case argument: `test_create_retry_fault`, `test_create_retry_ack`,
+`test_create_retry_identity`, `test_faults_env_ignored`, `test_k114_read_sites`, `test_k150_collector`,
+`test_k171_close_slow_put`, `test_k188_held_append`, `test_k38_shared_chunk_pressure`, `test_namespace_bounds`,
+`test_node_waiter_cut`, `test_put_drain`. `test_k170_open_flush.py` also passes with `EFS_TEST_SANITIZE=1` and
+`EFS_TEST_TSAN=1`. `make docs-check` and `tests/test_code_graph.py` pass.
+
+**Linux** (intel1: 8 CPUs, 15 GiB, Rocky Linux 10.2, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, fuse3
+3.16.2). Source: `git archive 54b9bec4d`; `make -j8 test-bins` in 40 s (`efsd` sha256 `8e2d67b8adce`, `efs-fuse`
+`85088906da8a`); no compiler warning in `src/client`. From the `make -n test-all` commands, those whose `tests/budgets.tsv`
+component is `client/*` or that name one of the 183 files above, leaving out those whose test imports a daemon harness; run
+by the runner inside `scripts/make_test_summary.sh` at `EFS_TEST_JOBS=4`: **302 commands, FAIL 0, NOTRUN 0** (123 s).
+
+- The selection missed 7 commands that start daemons through a script under `scripts/evidence`
+  (`test_k122_same_chunk.py`, five modes; `test_k131_rename_open.py`; `test_k54_member2_unmount.py`). They ran, on
+  loopback ports from `bind(0)` and not the 18700-18799 range given for this host, and passed; nothing was left running.
+  `test_k131_rename_open.py` took 86.6 s against its 30 s budget (not investigated; other commands ran beside it).
+- Not run: the 59 selected commands that import a daemon harness, `test_code_graph.py` (passes on the Mac),
+  `test_k128_writer_stall.py` (a reproducer run by hand) and `test_k171_close_slow_put.py` (K171's mounted run by hand).
+
+| Run alone | 3 plain runs | `EFS_TEST_SANITIZE=1` | `EFS_TEST_TSAN=1` |
+| --- | --- | --- | --- |
+| `test_k170_open_flush.py` | pass, 4.0 s each | pass | pass, 0 warnings |
+| `test_k170_drain_scratch.py` | pass, 1.4 s each | pass | pass, 0 warnings |
+| `test_k170_replay_refusal.py` | pass, 0.4 s each | pass | does not build: gcc 14 `-Werror=tsan` on `atomic_thread_fence` in `bufpool.c`; with `CC="gcc -Wno-tsan"` pass, 0 warnings. The test is in neither list of `tests/sanitizer_check.sh` |
+| `test_k171_append_identity.py` | pass, 1.5 to 1.6 s | pass | pass, 0 warnings |
+
+The three K170 mutant scripts: 14, 37 and 27 mutants, 0 not killed. Reproduce on a Linux build host from the commit:
+`EFS_TEST_JOBS=4 bash scripts/make_test_summary.sh` (all of `test-all`, a superset, daemon tests included), then each test
+of the table with the variables named, then `python3 scripts/evidence/k170/open_flush_mutants.py`,
+`drain_scratch_mutants.py` and `replay_delta_mutants.py`. Raw logs, outside Git: `artifacts/k170-20261128-intel1/out/`
+(40 files, `SHA256SUMS` `0ed27cccd1b3c14a2c42377e00241da5e964f676cfbed195a61f775dd7195210`); the run tree on intel1 was
+removed.
+
+**Not run on the merged tree:** a mounted run (the read-back of the late reservation and the forced room wait are of
+`f53d0021c`), and a wave gate. K171's order does not by itself stop a reserve from being sent at the end of its deadline (from
+reading).
+
 ## Row text proposed (for the coordinator)
 
 [K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
@@ -987,7 +1045,7 @@ does not edit.
   `EIO` instead of `EAGAIN`; nothing is accepted. Seen once, same runs; the code is devel's."
 - `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: calls that publish first now
   wait for cache room inside their deadline; unit PASS (Mac, Linux), mounted with a forced refusal PASS for the append reservation
-  only. A late append reservation answers `EIO` and leaves a NUL run in the file, on devel too (forced, node9900)."
+  only, before the merge onto K171 commit 3. A late append reservation answers `EIO` and leaves a NUL run in the file, on devel too (forced, node9900)."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 - When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
