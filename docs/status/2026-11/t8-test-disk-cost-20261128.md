@@ -90,6 +90,10 @@ Query delta, loaded, median per phase:
 | 1,025 directories added, one build | 1.31 | 2,801 | 1.71 | 0.13 |
 | Three directory rounds | 4.04 | 8,381 | 5.33 | 0.51 |
 
+The 64-parent, four-lane run of the same binary
+(`EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1`, 5 s row) is devel's again as
+well: 11.3 s in one solo run on amd (head `ac87e1052`), over its row. It was not measured per phase or under load.
+
 ## Why the query test stays slow
 
 A catalog build writes one new view directory. For each catalog shard that changed (there are 4,096) it writes up
