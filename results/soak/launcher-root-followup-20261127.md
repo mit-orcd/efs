@@ -691,5 +691,23 @@ seconds inventory, 5.682 accounting, 12.198 freeze entry and 0.551 thaw/final
 receipt checks, with 33573 reused frozen thread tables. Parent sampled peak was
 53919744 bytes under 512 MiB; owner sampled peak was 504471552 bytes under 3 GiB.
 Canonical merge uses a checked base and fast-forward only; further devel changes
-must not be silently attributed to this tested candidate. Remaining finalization
-is task-owned disposable cleanup after merge; raw evidence and VM disks stay intact.
+must not be silently attributed to this tested candidate. Post-merge task-owned disposable cleanup is complete; raw evidence and VM disks remain intact.
+
+
+## Post-merge cleanup — 2026-11-27
+
+Qualification and integration merged into devel at
+`f4bfa71c4b22557fda78ea6321069fea1b4e445e`. Cleanup PASS: 50 exact
+receipt-matched build/store directories (26600 entries, approximately 1.74 GB
+logical) were removed after rechecking root/leaf device and inode identities,
+complete inventories, and absence of mounts and live process references. All
+50 paths were verified absent. Source, input manifests, evidence, logs, receipts,
+helper/trace trees and VM disks were retained. The external receipt is
+`/Users/mike/Documents/Codex/2026-11-23/efs-enomem-integration/work/qualification-cleanup-PRUNED.json`,
+SHA256 `235a492d769b5de9d8b1733c13f000841e9d4948cb36aabe24de53b1b72ebb68`;
+the adjacent `qualification-cleanup-plan.json` has SHA256
+`3b92d808f1bea235404a14c60c449e36674133236d08f1f0c536d37d604f6ae2`.
+`PRUNED.txt` beside these receipts records the deletion and retained artifacts.
+The parent stopped `efs-root-qual-20261127` and verified it stopped with
+`tart list`; efs1, efs2, efs3, efsgw and the older qualification VM also remain
+stopped. Activation and fresh per-execution admission remain separate gates.
