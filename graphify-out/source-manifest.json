@@ -1592,7 +1592,7 @@
     "tests/test_buf_memory_limit.c": 2,
     "tests/test_bufpool.c": 13,
     "tests/test_bufpool_cgroup.c": 3,
-    "tests/test_candidate_run.py": 115,
+    "tests/test_candidate_run.py": 118,
     "tests/test_cgroup_store_inspection.py": 25,
     "tests/test_checkpoint_worker.py": 1,
     "tests/test_child_vec_index.c": 8,
@@ -2357,7 +2357,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "8790e1bbd86fc1a40b77adeeaa87e1b394b8c252c52ae216c99374acadcca348",
+    "Makefile": "9ae725c5d7dbcc07a6550fe7f6e97ddaae94e5ce84e45600573d3feca89ba95d",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -4011,7 +4011,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "a421aa19d55601799bd4364caecbfd28db54eadbae7521e565ea52ec352c9edb",
     "tests/test_bufpool_cgroup.c": "2e5a093b982a8b4106015d99848e4a82a8156c72113c07049bbac19ba3ca76d6",
-    "tests/test_candidate_run.py": "0212611bb8da083d9d75972d485fffdfe7da682307430fdac679538780aa1523",
+    "tests/test_candidate_run.py": "c7a34eeb9bab5cc59b4cf667703b805b5610b3b2f08506519d98af500bbbea25",
     "tests/test_cgroup_store_inspection.py": "4f0f01b84d7fcaea41294cb109f75025f36133221447ef36c5819ecf08078fde",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
@@ -4780,5 +4780,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2a15f2c3d2f0330dc4502d2f1af4990c12ba7829"
+  "source_commit": "6299ce9e769b4e84b63bdeb42b215e86237749ec"
 }
