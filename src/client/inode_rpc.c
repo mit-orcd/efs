@@ -352,6 +352,67 @@ int efs_client_put_id(struct efs_opid *out)
     pthread_mutex_unlock(&opid_mu);return EFS_OK;
 }
 
+/* K171: appends asleep for an identity, ordered by when each first slept. */
+static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
+static uint64_t opid_turn_order;
+static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
+/* Those sleepers' own condition, on CLOCK_MONOTONIC. Not pthread_cond_clockwait: a ThreadSanitizer that does not
+ * intercept it takes opid_mu for held through the sleep (gcc 11's libtsan reported so). Woken with opid_cv. */
+static pthread_cond_t opid_turn_cv;
+__attribute__((constructor)) static void opid_turn_cv_init(void)
+{
+    pthread_condattr_t attr; /* on a realtime condition the deadline would read as past: fail closed */
+    if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
+        pthread_cond_init(&opid_turn_cv, &attr))
+        abort();
+    pthread_condattr_destroy(&attr);
+}
+
+/* opid_mu held. The two conditions of opid_take_locked, to decide only whether to leave the sleep. */
+static int opid_room_locked(void)
+{
+    uint64_t low = 0;
+    int room = 0;
+    for (unsigned i = 0; i < EFS_OPID_INFLIGHT; i++) {
+        uint64_t seq = g_client.opid_inflight[i];
+        if (!seq) room = 1;
+        else if (!low || seq < low) low = seq;
+    }
+    return room && (!low || g_client.opid_next - low < EFS_OPID_REPLY_CACHE);
+}
+
+/* Sleep until, after a change no other sleeper has left on, an identity can be taken and no append that first slept
+ * earlier is asleep for one; or for max_ms. So each change lets at most one go, the oldest, instead of all racing
+ * for each freed identity. It orders the sleepers only: opid_take_locked admits every caller as before, so one that
+ * is not asleep may take ahead of them, and one that has left and then blocks elsewhere holds nobody back. Who leaves
+ * calls efs_client_opid_notify once it has taken or given up: the next one looks then. */
+void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += max_ms / 1000;
+    until.tv_nsec += (long)(max_ms % 1000) * 1000000;
+    if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+    int cancel; /* *me is on this stack and linked: no cancellation inside the sleep */
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel);
+    pthread_mutex_lock(&opid_mu);
+    if (!me->order) me->order = ++opid_turn_order;
+    struct efs_append_turn **at = &opid_turns;
+    while (*at && (*at)->order < me->order) at = &(*at)->next;
+    me->next = *at; *at = me;
+    for (;;) {
+        if (opid_turns == me && g_client.opid_changes != opid_turn_used && opid_room_locked()) {
+            opid_turn_used = g_client.opid_changes;
+            break;
+        }
+        if (pthread_cond_timedwait(&opid_turn_cv, &opid_mu, &until)) break;
+    }
+    for (at = &opid_turns; *at != me; at = &(*at)->next) {}
+    *at = me->next;
+    pthread_mutex_unlock(&opid_mu);
+    pthread_setcancelstate(cancel, NULL);
+}
+
 /* opid_mu is held. Allocation and the receipt-window check are one action;
  * both waiting namespace admission and lock-owning lease admission use it.
  * `who` names the admitting call site for the diagnostics. */
@@ -506,6 +567,7 @@ static void opid_end(int slot)
     *cell = 0;
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
+    pthread_cond_broadcast(&opid_turn_cv);
     /* The space this identity belonged to is what the collector may sweep: a blocking lock wait that
      * holds a wait slot must not keep the op space's windows from being collected. */
     const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;
@@ -554,6 +616,7 @@ void efs_client_opid_notify(void)
     pthread_mutex_lock(&opid_mu);
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
+    pthread_cond_broadcast(&opid_turn_cv);
     pthread_mutex_unlock(&opid_mu);
 }
 
@@ -2606,6 +2669,24 @@ static int opid_try_begin(struct efs_opid_req *q)
     return slot;
 }
 
+/* The append take, made under the append stripe just before the send: it does
+ * not wait (K171). */
+int efs_client_append_try_begin(struct efs_opid_req *q)
+{
+    /* W143: read once, per-op path. Any thread may be first: the static is
+     * read and set atomically and the function uses its local copy (TSan). */
+    static int env_opid_verbose_s = -1;
+    int env_opid_verbose = __atomic_load_n(&env_opid_verbose_s, __ATOMIC_ACQUIRE);
+    if (env_opid_verbose < 0) {
+        env_opid_verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
+        __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
+    }
+    int slot = opid_try_begin(q);
+    if (slot >= 0 && env_opid_verbose)
+        fprintf(stderr,"opid-owner: seq=%llu kind=APPEND\n",(unsigned long long)q->id.seq);
+    return slot;
+}
+
 /* K21: set when an admission or a release in this thread's call was refused only because something has to end first
  * (a full identity window, a release still in flight): the caller may wait for a change and ask again. Any other BUSY
  * (a request of the same owner in flight) is an answer. */
@@ -3639,7 +3720,8 @@ static int append_reply_fault(const struct efs_opid_req *q, efs_ino_t ino)
 
 int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
-                                  uint64_t *new_size_out, uint64_t *start_out)
+                                  uint64_t *new_size_out, uint64_t *start_out,
+                                  uint64_t *epoch_out)
 {
     vic_mut(ino);
     /* W143: read once, per-op path. Any thread may be first: the static is
@@ -3691,6 +3773,8 @@ int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
         *new_size_out = r.inode.size;
     if (start_out)
         *start_out = r.inode.atime;
+    if (epoch_out)
+        *epoch_out = r.inode.content_epoch; /* K194: the grant's */
     return EFS_OK;
 }
 

@@ -87,8 +87,10 @@ static struct efs_buf_pressure_waiter *pressure_head_locked(void)
         w = w->next;
     return w;
 }
-/* A head less short of its request than ever renews its wait. The first look as
- * head sets the mark; only a new low after it counts, so the renewals end. */
+/* A head less short of its request than ever renews its wait and the waits of
+ * those queued behind it, whose turn that is progress toward. The first look as
+ * head sets the mark; only a new low after it counts, and only those ahead of a
+ * waiter renew it, so the renewals end. */
 static struct efs_buf_pressure_waiter *pressure_head_near_locked(void)
 {
     struct efs_buf_pressure_waiter *w = pressure_head_locked();
@@ -99,8 +101,11 @@ static struct efs_buf_pressure_waiter *pressure_head_near_locked(void)
     uint64_t shortfall = (used > room ? used - room : 0) +
                          (meta > meta_room ? meta - meta_room : 0);
     if (shortfall < w->best) {
-        if (w->best != UINT64_MAX)
-            w->moved_ms = efs_wait_now_ms();
+        if (w->best != UINT64_MAX) {
+            uint64_t now = efs_wait_now_ms();
+            for (struct efs_buf_pressure_waiter *q = w; q; q = q->next)
+                q->moved_ms = now;
+        }
         w->best = shortfall;
     }
     return w;
@@ -228,11 +233,11 @@ int efs_buf_pressure_alloc_scope(int active)
     t_pressure_alloc = active;
     return previous;
 }
-void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
+void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch)
 {
     pthread_mutex_lock(&g_bp_mu);
     if (t_pressure_waiter) {
-        pthread_mutex_t **slots = t_pressure_waiter->stripes;
+        struct efs_qlock **slots = t_pressure_waiter->stripes;
         int empty = -1, found = -1;
         for (int i = 0; i < 16; i++) {
             if (slots[i] == stripe) found = i;
@@ -246,9 +251,9 @@ void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
-void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
+void efs_buf_pressure_unlock(struct efs_qlock *stripe)
 {
-    pthread_mutex_unlock(stripe);
+    efs_qlock_unlock(stripe);
     if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     int wake = 0;

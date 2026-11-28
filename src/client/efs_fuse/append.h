@@ -8,7 +8,13 @@
  * Owns
  *   append_mu(ino)     APPEND_MU_N stripes serializing same-inode append
  *                      writes with close/fsync flush and the REPORT that
- *                      publishes it; private, initialized once.
+ *                      publishes it; private, initialized once. A FIFO
+ *                      efs_qlock (progress.h): a queued caller follows the
+ *                      holder's progress, so every holder runs in a wait
+ *                      scope and releases it there, on its own thread
+ *                      (efs_buf_pressure_unlock). append_lock takes it:
+ *                      EFS_ERR_BUSY past the thread deadline or after B
+ *                      without progress.
  *   reservation        append_reserve_offset asks the metadata owner for
  *                      the region (never a local end); the burst and
  *                      handoff state of an inode lives in its open row and
@@ -27,8 +33,11 @@
  *   append_reserve_offset: the caller holds the stripe; success keeps it,
  *   every failure releases it. EFS_ERR_BUSY when another client still has
  *   OPEN reservations on the inode or the deadline passed. -EAGAIN when
- *   no reservation slot is free, or no stage was free by the thread deadline
- *   (a refused stage counts toward the 400 attempts only without one).
+ *   nothing is reserved or sent: no append identity became free by the thread
+ *   deadline (within one second without one), or no stage was free by it
+ *   (a refused stage counts toward the 400 attempts only without one). The
+ *   identity is taken just before the send and the take does not wait; the
+ *   wait for one holds neither stripe nor stage and counts no attempt.
  *   efs_append_flush_report and fuse_pressure_flush run under one
  *   deadline that their worker RPCs inherit; they return the EFS_ERR_* of
  *   the first failed PUT or REPORT, EFS_ERR_BUSY on the deadline, and
@@ -38,7 +47,8 @@
  *   accepted and from fallocate() and utimens; EIO from fsync() and close(),
  *   for an O_SYNC flush and for a sent reservation. */
 
-pthread_mutex_t *append_mu(efs_ino_t ino);
+struct efs_qlock *append_mu(efs_ino_t ino);
+int append_lock(efs_ino_t ino, const char *op);
 /* caller: a string constant naming the entry in the room-wait trace line. */
 int efs_append_flush_report(const char *caller, efs_ino_t ino);
 /* Positive result: stripe busy, no PUT/REPORT attempted. Pressure callers

@@ -12,7 +12,7 @@
   | `dcache-inode-gone`, `force-discard` | Flush pipeline, Write-back error state |
   | `put_fragments ... only N/M peers live`, `... placing again`, `put quota backpressure` | Fragment PUT send, Node notes and rerouting |
   | `put_fragments ... degraded acknowledgement`, `put-reply fault` | PUT replies and degraded acknowledgements |
-  | `report-stuck`, `report-loop`, `report-sync-fail stage=`, `report-slot-timeout` | REPORT driver |
+  | `report-stuck`, `report-loop`, `report-sync-fail stage=`, `report-slot-timeout`, `report-yield` | REPORT driver |
   | `report-pressure`, `report-admission timeout` | REPORT admission and publication slots |
   | `report-stale`, `report-replay`, `report-span-lost` | Stale replay |
   | `publish-contention`, `publish-stalled` | Publication units |
@@ -60,9 +60,10 @@ periodic and reservation publications and `O_SYNC`/`O_DSYNC` flush; `fsync`, clo
 there waits on the buffer-pressure waiter, with no append stripe held, and
 publishes again until the call's deadline, 30 s from its start when it has none
 (`flush-room-wait caller=`, printed with `EFS_DCACHE_TRACE`). An `O_APPEND` write
-holds no unsent operation identity across that wait, its own or another
-appender's publication. `ftruncate` flushes through `efs_dcache_flush_ino`
-directly and still returns ENOMEM.
+waits there, and for another appender's publication, before it takes an operation
+identity (it takes one just before the send, K171); one a reserve was sent under
+stays across both waits, to be replayed. `ftruncate` flushes through
+`efs_dcache_flush_ino` directly and still returns ENOMEM.
 
 ## Calls
 
@@ -76,7 +77,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 85; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 88; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`

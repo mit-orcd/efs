@@ -23,7 +23,7 @@ zeros.
 **One case changes data on disk, with and without this fix** (found after the review, [below](#another-clients-truncate-under-an-unflushed-write-the-truncate-is-undone-on-disk)):
 B `write()`s 4 KiB into a 1 MiB file and does not `fsync`; A then `ftruncate(0)`s it, writes 100 KiB and closes. A local
 file system leaves A's 100 KiB. EFS ends with a 1 MiB file: B's 4 KiB over A's first 4 KiB, A's bytes to 100 KiB, zeros
-to 1 MiB, for every client, B's `fsync` reporting success.
+to 1 MiB, for every client, B's `fsync` reporting success. Live test: [K188](k188-live-test-20261127.md).
 
 Also different ([What is left](#what-is-left)): one `read()` the kernel splits (K186, parked), `EBUSY` after four rounds
 that each met a new truncate, or for a reused inode number while B still caches or holds open the old one.

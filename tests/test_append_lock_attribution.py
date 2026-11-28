@@ -17,7 +17,7 @@ a=s.index('#define APPEND_MU_N 64')
 b=s.index('/* Close:',a)
 code=r'''
 #include "client_internal.h"
-void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
+void efs_buf_pressure_unlock(struct efs_qlock *l){efs_qlock_unlock(l);}
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -25,6 +25,7 @@ void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #include <string.h>
 struct fuse_file_info {int unused;};
 static uint64_t now=100,deadline=110;
+struct efs_qlock *append_mu(efs_ino_t ino);
 static int spend_budget,expire_at_check;
 static unsigned deadline_checks;
 static unsigned waits,syncs,flushes,reports;
@@ -33,14 +34,16 @@ uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){if(expire_at_check && ++deadline_checks==2)now=deadline;return deadline && now>=deadline;}
-static int test_usleep(unsigned us){assert(us==1000);waits++;now++;return 0;}
-#define usleep test_usleep
+/* progress.c's clock and sleep: a wait for the held stripe moves the clock. */
+uint64_t efs_wait_now_ms(void){return now;}
+int efs_wait_sleep(pthread_cond_t *c,pthread_mutex_t *m,uint64_t until){(void)c;(void)m;assert(until>now);waits++;now=until;return ETIMEDOUT;}
 static int virt_kind(efs_ino_t ino){(void)ino;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t ino){(void)ino;return 1;}
 static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;syncs++;if(spend_budget)now=deadline;return EFS_OK;}
-int efs_dcache_flush_ino(efs_ino_t ino){(void)ino;flushes++;return EFS_OK;}
+int efs_dcache_flush_ino(efs_ino_t ino){flushes++;/* the entry's operation holds the stripe: waiters follow it */
+ assert(efs_wait_record() && append_mu(ino)->holder==efs_wait_record());return EFS_OK;}
 int efs_client_report_dirty_ino(efs_ino_t ino,int sync){(void)ino;assert(sync);reports++;return EFS_OK;}
-'''+s[a:b]+fn('int wb_lock_budget_observed(')+fn('int wb_lock_budget(')+fn('static int efs_append_flush_report_run(')+r'''
+'''+s[a:b]+fn('static int efs_append_flush_report_run(')+r'''
 void efs_buf_pressure_end(void *w){(void)w;}
 static int append_flush_room_run(const char *c,efs_ino_t ino,uint64_t prev,struct efs_buf_pressure_waiter *w) {(void)c;(void)w;return efs_append_flush_report_run(NULL,ino,prev,stats_now_ms());}
 '''+fn('int efs_append_flush_report(')+r'''
@@ -49,10 +52,10 @@ static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int held,release_owner;
 static void *holder(void *arg){
  efs_ino_t ino=*(efs_ino_t *)arg;
- pthread_mutex_lock(append_mu(ino));
+ assert(!efs_qlock_lock(append_mu(ino),ino,"holder"));
  pthread_mutex_lock(&gate);held=1;pthread_cond_signal(&cv);
  while(!release_owner)pthread_cond_wait(&cv,&gate);
- pthread_mutex_unlock(&gate);pthread_mutex_unlock(append_mu(ino));return NULL;
+ pthread_mutex_unlock(&gate);efs_qlock_unlock(append_mu(ino));return NULL;
 }
 int main(int argc,char **argv){
  assert(argc==2);efs_ino_t ino=41755,other=ino+1;
@@ -72,25 +75,31 @@ int main(int argc,char **argv){
  int rc=efs_append_flush_report(NULL,ino);
  assert(syncs==1 && deadline==(no_parent?0u:110u) && !efs_wait_current());
  if(disjoint){assert(rc==EFS_OK && !waits && flushes==1 && reports==1 && now==100);}
- else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==(no_parent?30100u:110u));assert(waits==(expired?0u:10u));}
- if(expired){assert(!pthread_mutex_trylock(append_mu(ino)));pthread_mutex_unlock(append_mu(ino));}
+ else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==(no_parent?30100u:110u));assert(waits==(expired?0u:1u));}
+ if(expired){assert(!efs_qlock_trylock(append_mu(ino),ino,"test"));efs_qlock_unlock(append_mu(ino));}
  else{
   pthread_mutex_lock(&gate);release_owner=1;pthread_cond_signal(&cv);pthread_mutex_unlock(&gate);
   assert(!pthread_join(owner,NULL));
  }
- assert(!pthread_mutex_trylock(append_mu(ino)));pthread_mutex_unlock(append_mu(ino));
+ assert(!efs_qlock_trylock(append_mu(ino),ino,"test"));efs_qlock_unlock(append_mu(ino));
  printf("%s ino=%llu stripe=%u other=%llu other_stripe=%u rc=%d waits=%u flushes=%u reports=%u deadline=%llu\n",argv[1],(unsigned long long)ino,efs_ino_lock_slot(ino,APPEND_MU_N),(unsigned long long)other,efs_ino_lock_slot(other,APPEND_MU_N),rc,waits,flushes,reports,(unsigned long long)deadline);
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-lock-attribution-') as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),str(p),'-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-DEFS_WAIT_HOOKS','-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),str(p),'-o',str(p.with_suffix(''))],check=True)
     env=dict(os.environ);env.pop('EFS_RPC_PROF',None)
-    runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=True,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint','expires-at-lock-check','no-parent')}
+    runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=False,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint','expires-at-lock-check','no-parent')}
+    for case,r in runs.items():assert r.returncode==0,(case,r.returncode,r.stderr)
     prefix='flush-prepare-fail ino=41755 stage=append-lock rc=-13 '
     for case in ('spent-before-lock','collision','expires-at-lock-check','no-parent'):
-        line=runs[case].stderr
+        lines=runs[case].stderr.splitlines(True)
+        # Only a wait that ran reports the holder it gave up behind.
+        if case=='collision':
+            gave_up=lines.pop(0)
+            assert gave_up.startswith('append-wait-timeout ino=41755 waited_ms=10 holder_ino=') and 'holder_op=holder' in gave_up,gave_up
+        line=''.join(lines)
         assert line.startswith(prefix) and line.count('\n')==1,line
         fields=dict(item.split('=') for item in line.strip().split()[1:])
         expected=dict(start_ms='100',wb_return_ms='100' if case in ('collision','expires-at-lock-check') else '30100' if case=='no-parent' else '110',lock_entry_ms='100' if case in ('collision','expires-at-lock-check') else '30100' if case=='no-parent' else '110',lock_return_ms='30100' if case=='no-parent' else '110',inherited_deadline_ms='0' if case=='no-parent' else '110',effective_deadline_ms='30100' if case=='no-parent' else '110',stripe='12',deadline_before_attempt='0' if case=='collision' else '1')

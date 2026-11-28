@@ -8,12 +8,13 @@
  * each write+close: without this, two flushes GET the same unpublished
  * base and the last PUT zeros the other's lines (concurrent_appends
  * 200 reserved bytes, 191 lines, NULs in the middle). */
-/* Same-file append writes and close/fsync share one mutex. A single
- * global mutex made every close in the process wait out every other
+/* Same-file append writes and close/fsync share one lock. A single
+ * global lock made every close in the process wait out every other
  * file's REPORT. 64 stripes: one inode always hits the same stripe;
- * unrelated files usually do not. */
+ * unrelated files usually do not. First come, first served, and a waiter
+ * follows the holder's progress (efs_qlock, progress.h; K171). */
 #define APPEND_MU_N 64
-static pthread_mutex_t g_append_mu[APPEND_MU_N];
+static struct efs_qlock g_append_mu[APPEND_MU_N];
 static pthread_once_t g_append_mu_once = PTHREAD_ONCE_INIT;
 
 static void append_mu_init(void)
@@ -21,13 +22,20 @@ static void append_mu_init(void)
     int i;
 
     for (i = 0; i < APPEND_MU_N; i++)
-        pthread_mutex_init(&g_append_mu[i], NULL);
+        if (efs_qlock_init(&g_append_mu[i]) != EFS_OK)
+            abort();
 }
 
-pthread_mutex_t *append_mu(efs_ino_t ino)
+struct efs_qlock *append_mu(efs_ino_t ino)
 {
     pthread_once(&g_append_mu_once, append_mu_init);
     return &g_append_mu[efs_ino_lock_slot(ino, APPEND_MU_N)];
+}
+
+int append_lock(efs_ino_t ino, const char *op)
+{
+    return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
+           efs_qlock_lock(append_mu(ino), ino, op);
 }
 
 /* Close: flush and the REPORT that publishes it are one critical
@@ -53,7 +61,7 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
     static int env_rpc_prof = -1; /* W143: read once, per-op path; any thread may be first */
     if (__atomic_load_n(&env_rpc_prof, __ATOMIC_ACQUIRE) < 0)
         __atomic_store_n(&env_rpc_prof, getenv("EFS_RPC_PROF") != NULL, __ATOMIC_RELEASE);
-    pthread_mutex_t *amu;
+    struct efs_qlock *amu;
     int rc;
     int profile = __atomic_load_n(&env_rpc_prof, __ATOMIC_RELAXED);
     uint64_t t0=profile?stats_now_ms():0,t1=0,t2=0,t3=0;
@@ -85,8 +93,8 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
     amu = append_mu(ino);
     uint64_t lock_entry = stats_now_ms();
     uint64_t effective = efs_client_rpc_deadline_ms();
-    int attempted = 0;
-    rc = wb_lock_budget_observed(amu, &attempted);
+    int expired = efs_client_rpc_past_deadline();
+    rc = expired ? EFS_ERR_BUSY : efs_qlock_lock(amu, ino, "flush");
     if (rc != EFS_OK) {
         uint64_t lock_return = stats_now_ms();
         fprintf(stderr, "flush-prepare-fail ino=%llu stage=append-lock rc=%d "
@@ -98,7 +106,7 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
                 (unsigned long long)lock_return, (unsigned long long)inherited,
                 (unsigned long long)effective,
                 efs_ino_lock_slot(ino, APPEND_MU_N),
-                rc == EFS_ERR_BUSY && !attempted);
+                expired);
         return rc;
     }
     if(profile)t2=stats_now_ms();
@@ -226,21 +234,20 @@ int fuse_pressure_flush(efs_ino_t ino)
     efs_client_rpc_set_deadline_ms(deadline);
     struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
     efs_wait_scope_enter(&scope, deadline);
-    pthread_mutex_t *amu = append_mu(ino);
+    struct efs_qlock *amu = append_mu(ino);
     /* Reclaim may choose another inode. Never spend the write's entire
      * budget waiting behind a close/append (or another pressure drainer).
      * A skipped stripe owns no new bytes and is not a successful flush. */
     int rc = EFS_ERR_BUSY;
     if (!efs_client_rpc_past_deadline()) {
         efs_buf_pressure_watch(amu, 1);
-        int locked = pthread_mutex_trylock(amu);
-        if (!locked) {
+        if (efs_qlock_trylock(amu, ino, "pressure") == EFS_OK) {
             efs_buf_pressure_watch(amu, 0);
             rc = efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
                  pressure_flush_locked(ino);
             efs_buf_pressure_unlock(amu);
         } else {
-            rc = locked == EBUSY ? FUSE_PRESSURE_CONTENDED : EFS_ERR_IO;
+            rc = FUSE_PRESSURE_CONTENDED; /* held, or others queued */
         }
     }
     efs_wait_scope_leave(&scope);
@@ -391,66 +398,64 @@ static int append_retry_wait(efs_ino_t ino,unsigned delay_us,int *held)
     if(deadline && deadline-now<(delay_us+999u)/1000u)
         delay_us=(unsigned)(deadline-now)*1000u;
     usleep(delay_us);
-    int rc=wb_lock_budget(append_mu(ino));
+    int rc=append_lock(ino,"append");
     if(rc==EFS_OK)*held=1;
     return rc;
 }
 
-static int append_identity_begin(efs_ino_t ino, struct efs_opid_req *q, int *held);
-
 /* All local writers honor a publication handoff. In-flight writers finish
  * before the publisher takes the append stripe; later reservations wait
- * without owning it, allowing queued PUT/REPORT work to drain.
- * K170: a running publication may wait for cache room until its deadline.
- * slot (NULL: a reserve was sent, the identity stays) is an unsent identity:
- * it ends before that wait, and a fresh one is taken once it is over. */
-static int append_publication_wait(efs_ino_t ino,int *held,int *slot,
-                                   struct efs_opid_req *q)
+ * without owning it, allowing queued PUT/REPORT work to drain. A running
+ * publication is waited for on its progress (K171); the window after it has a
+ * known end and is slept out. */
+static int append_publication_wait(efs_ino_t ino,int *held)
 {
-    int ended = 0;
     for (;;) {
         uint64_t now=stats_now_ms();int publishing=0;
         uint64_t until=efs_open_append_handoff(ino,&publishing);
-        if(!publishing && until<=now) {
-            if (!ended) return EFS_OK;
-            *slot = append_identity_begin(ino, q, held);
-            if (*slot < 0) return EFS_ERR_BUSY;
-            ended = 0;
-            continue; /* the stripe was dropped: look again */
-        }
-        if (publishing && slot && *slot >= 0) {
-            efs_client_append_end(*slot); *slot = -1; ended = 1;
-        }
-        unsigned delay=publishing?2000u:(unsigned)((until-now)*1000u);
-        int rc=append_retry_wait(ino,delay,held);
+        if(!publishing && until<=now)return EFS_OK;
+        int rc;
+        if(publishing){
+            efs_buf_pressure_unlock(append_mu(ino));*held=0;
+            rc=efs_open_append_published_wait(ino);
+            if(rc==EFS_OK && (rc=append_lock(ino,"append"))==EFS_OK)*held=1;
+        }else rc=append_retry_wait(ino,(unsigned)((until-now)*1000u),held);
         if(rc!=EFS_OK)return rc;
     }
 }
 
-/* Receipt admission can wait behind an older OPEN or reservation. Never
- * hold the append stripe while waiting: that older operation may need it
- * to finish and release the contiguous-ACK window. Saturation is local
- * backpressure, not a failed append; retry before allocating a reservation
- * within the caller's inherited budget. Success returns with the stripe. */
-static int append_identity_begin(efs_ino_t ino, struct efs_opid_req *q, int *held)
+/* A reservation takes its identity under the stripe, just before its send, and
+ * no unsent identity is slept on (K171): once EFS_OPID_REPLY_CACHE later ones
+ * were issued, the oldest unresolved one closes admission to every operation of
+ * the mount (opid_take_locked). So the take never waits. With none free, the
+ * stage and the stripe are given back first, the sleep is for an identity to
+ * end, and the caller starts its round again: that older operation may need
+ * the stripe to finish. The sleepers leave in the order they first slept
+ * (turn). Returns the slot; -1 with the stripe retaken, ask again; -2 without
+ * it, give up. */
+static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
+                                struct efs_append_stage *stage, uint64_t *until,
+                                struct efs_append_turn *turn, int *held)
 {
+    int slot = efs_client_append_try_begin(q);
+    if (slot >= 0) {
+        if (turn->order) { turn->order = 0; efs_client_opid_notify(); } /* the next sleeper looks */
+        return slot;
+    }
+    if (stage) efs_client_append_stage_leave(stage);
     efs_buf_pressure_unlock(append_mu(ino));
     *held = 0;
-    for (;;) {
-        if (efs_client_rpc_past_deadline()) return -1;
-        int slot = efs_client_append_begin(q);
-        if (slot >= 0) {
-            if (wb_lock_budget(append_mu(ino)) == EFS_OK) {
-                *held = 1;
-                return slot;
-            }
-            efs_client_append_end(slot);
-            return -1;
-        }
-        if (!efs_client_rpc_deadline_ms() || efs_client_rpc_past_deadline())
-            return -1;
-        usleep(1000);
+    if (slot == -2) return -2; /* the sequence space is used up */
+    uint64_t now = stats_now_ms(), end = efs_client_rpc_deadline_ms();
+    if (!end) { /* opid_begin's one second, over all rounds */
+        if (!*until) *until = now + 1000;
+        end = *until;
     }
+    if (now >= end) return -2;
+    efs_client_append_turn_wait(turn, (unsigned)(end - now));
+    if (append_lock(ino, "append") != EFS_OK) return -2;
+    *held = 1;
+    return -1;
 }
 
 /* K15/W64 client rule: a reserve whose outcome stayed unknown is either
@@ -517,37 +522,35 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
 int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                           struct efs_append_stage *stage)
 {
-    uint64_t ns = 0, start = 0, seq;
-    struct efs_opid_req q;
-    int slot;
-    int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0;
+    uint64_t ns = 0, start = 0, epoch = 0, id_until = 0;
+    struct efs_opid_req q = {0};
+    struct efs_append_turn turn = {0}; /* order set: it has slept for an identity and not taken one */
+    int slot = -1; /* held only from a send on: sent, then kept for replay */
+    int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0, must_probe = 0;
 
-    slot = append_identity_begin(ino, &q, &held);
-    if (slot < 0) return -EAGAIN;
-    seq = q.id.seq;
     /* Foreign uuid is BUSY until their close REPORT. 2 ms × 15000 was
      * 500 reserve RPCs/s that stalled the live appender (B's 45 s SSH
-     * timeout while A was still writing). Back off; cap ~20 s. */
+     * timeout while A was still writing). Back off; 400 attempts, about
+     * 26 s, then EIO. */
     {
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
             foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
-            rc=append_publication_wait(ino,&held,sent?NULL:&slot,&q);
+            rc=append_publication_wait(ino,&held);
             if(rc!=EFS_OK)break;
-            if (slot >= 0) seq = q.id.seq;
-            if (slot < 0) {
+            if (must_probe) {
                 /* K137: the previous identity was fenced and freed. Probe
                  * under a fresh one: a probe proposes nothing, so waiting
-                 * costs no Raft entry, and the slot is held for this one
+                 * costs no Raft entry, and the identity is held for this one
                  * request only. */
-                slot = append_identity_begin(ino, &q, &held);
+                slot = append_identity_take(ino, &q, NULL, &id_until, &turn, &held);
+                if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-                seq = q.id.seq;
                 int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
+                efs_client_append_end(slot); slot = -1;
                 if (pr == EFS_ERR_FOREIGN_OPEN) {
                     foreign = 1;
-                    efs_client_append_end(slot); slot = -1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
                     if (delay_us < 50000) delay_us *= 2;
@@ -557,38 +560,36 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * durable cleanup a reserve performs (a BUSY from it must
                  * not be waited out, only a reserve can finish it), and any
                  * error is the reserve's to report. */
+                must_probe = 0;
             }
             if (stage) {
                 rc = efs_client_append_stage_enter(stage);
                 if (rc == EFS_ERR_AGAIN) {
                     /* No live unit or acceptor belongs to this request yet.
-                     * Publish old units before retrying admission. */
+                     * Wait for the writes now in the file's units, then publish
+                     * before retrying admission. */
                     efs_buf_pressure_unlock(append_mu(ino)); held = 0;
-                    /* K170: the flush may wait for cache room until the deadline, and an
-                     * identity held that long fills the admission window every mutation on
-                     * the mount shares. Nothing was sent under this one: end it. One that
-                     * a reserve was sent under stays, to be replayed. */
-                    if (!sent) { efs_client_append_end(slot); slot = -1; }
-                    rc = efs_append_flush_report("reserve", ino);
+                    rc = efs_client_unit_wait_writers(ino);
+                    /* K170: the flush may wait for cache room until the deadline. */
+                    if (rc == EFS_OK) rc = efs_append_flush_report("reserve", ino);
                     if (rc != EFS_OK) break;
-                    rc = wb_lock_budget(append_mu(ino));
+                    rc = append_lock(ino, "append");
                     if (rc != EFS_OK) break;
                     held = 1;
                     continue;
                 }
-                if (rc != EFS_OK) {
-                    if (rc != EFS_ERR_BUSY) break;
-                    rc = append_retry_wait(ino, (unsigned)delay_us, &held);
-                    if (rc != EFS_OK) break;
-                    /* K171: nothing was asked of the owner. Under a deadline
-                     * this is not one of the attempts: the deadline ends it. */
-                    if (efs_client_rpc_deadline_ms()) attempt--;
-                    continue;
-                }
+                /* K171: BUSY ends the write: the wait for the file's
+                 * publication slot already ran to its end. */
+                if (rc != EFS_OK) break;
+            }
+            if (slot < 0) { /* else: the sent identity, replayed */
+                slot = append_identity_take(ino, &q, stage, &id_until, &turn, &held);
+                if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
-                                               &ns, &start);
+                                               &ns, &start, &epoch);
             if (rc == EFS_OK && ns >= len)
                 break;
             if (stage) efs_client_append_stage_leave(stage);
@@ -604,10 +605,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * replayed like a BUSY and learns that offset, no hole. */
                 if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
                 int fenced = append_abandon_identity(ino, len, &q, 1);
-                if (wb_lock_budget(append_mu(ino)) != EFS_OK) { rc = EFS_ERR_BUSY; break; }
+                if (append_lock(ino, "append") != EFS_OK) { rc = EFS_ERR_BUSY; break; }
                 held = 1;
                 if (fenced == 1) {
                     efs_client_append_end(slot); slot = -1; sent = 0;
+                    must_probe = 1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
                     if (delay_us < 50000) delay_us *= 2;
@@ -668,13 +670,19 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         fflush(stderr);
     }
     if (slot >= 0) efs_client_append_end(slot);
+    if (turn.order) efs_client_opid_notify(); /* gave up: the next sleeper looks */
+    if (slot == -2) {
+        fprintf(stderr, "append-no-identity ino=%llu len=%llu: gave up before a send (no identity free by the deadline, the sequence used up, or the stripe not retaken after the wait); nothing sent\n",
+                (unsigned long long)ino, (unsigned long long)len);
+        fflush(stderr);
+    }
     /* Never fall back to an unreserved local end: under 9-way that
      * overlapped another process's reservation and dropped ~40 lines.
      * Do not clamp to local_end either — that overwrites a peer's
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
         if(held)efs_buf_pressure_unlock(append_mu(ino));
-        if (stage && !sent && !foreign &&
+        if (!sent && !foreign &&
             (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN || rc == EFS_OK))
             return -EAGAIN; /* Local admission refused; no reservation exists. */
         return -EIO;
@@ -685,7 +693,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     uint64_t off = (start <= UINT64_MAX - len && start + len == ns) ? start : (ns - len);
     if (efs_dcache_trace_on())
         fprintf(stderr, "append-reserve ino=%llu seq=%llu start=%llu end=%llu len=%llu\n",
-                (unsigned long long)ino, (unsigned long long)seq,
+                (unsigned long long)ino, (unsigned long long)q.id.seq,
                 (unsigned long long)start, (unsigned long long)ns,
                 (unsigned long long)len);
     /* K143: the file is ours from here (the reservation is held, even if the extent is refused below). */
@@ -695,6 +703,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         if (stage) efs_client_append_stage_leave(stage);
         efs_buf_pressure_unlock(append_mu(ino));return -EFBIG;
     }
+    efs_client_append_reserved((efs_ino_t)ino, epoch); /* K188: a REPORT may have to claim this append's end */
     efs_client_stage_pin(ino);
     if (len > 0) {
         uint32_t cs = g_client.export.chunk_size ? g_client.export.chunk_size
@@ -732,10 +741,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
  * barrier as fsync. */
 int append_publish_burst(efs_ino_t ino)
 {
-    if (!efs_open_append_burst_note(ino, stats_now_ms()))
+    struct efs_watch pub = {0};
+    if (!efs_open_append_burst_note(ino, stats_now_ms(), &pub))
         return EFS_OK;
     int rc = efs_append_flush_report("burst", ino);
-    efs_open_append_burst_published(ino, rc, stats_now_ms());
+    efs_open_append_burst_published(ino, rc, stats_now_ms(), &pub);
     return rc;
 }
 
@@ -760,11 +770,18 @@ void append_publish_idle(void)
     efs_client_rpc_set_deadline_ms(now + 1000);
     while (!efs_client_rpc_past_deadline() &&
            efs_open_append_idle_take(now, pass, &ino)) {
-        pthread_mutex_t *amu = append_mu(ino);
-        if (pthread_mutex_trylock(amu) != 0)
+        struct efs_qlock *amu = append_mu(ino);
+        /* The lock's waiters follow its holder's scope (K171). */
+        struct efs_wait_scope scope;
+        efs_wait_scope_enter(&scope, now + 1000);
+        if (efs_qlock_trylock(amu, ino, "idle") != EFS_OK) {
+            efs_wait_scope_leave(&scope);
             continue;
-        if (!efs_open_append_idle_begin(ino, now)) {
+        }
+        struct efs_watch pub = {0};
+        if (!efs_open_append_idle_begin(ino, now, &pub)) {
             efs_buf_pressure_unlock(amu);
+            efs_wait_scope_leave(&scope);
             continue;
         }
         int rc = EFS_OK;
@@ -781,7 +798,8 @@ void append_publish_idle(void)
         else /* one line per idle publication: tests assert it never fires on a written file */
             fprintf(stderr, "append-idle-publish ino=%llu published left=%d\n",
                     (unsigned long long)ino, left);
-        efs_open_append_idle_done(ino, rc, left, stats_now_ms());
+        efs_open_append_idle_done(ino, rc, left, stats_now_ms(), &pub);
+        efs_wait_scope_leave(&scope);
     }
     efs_client_rpc_set_deadline_ms(previous);
 }

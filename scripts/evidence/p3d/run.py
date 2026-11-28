@@ -8,7 +8,7 @@ p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True);p.ad
 root=Path(__file__).resolve().parents[3];out=a.out.resolve()
 assert not out.is_relative_to(root)
 out.mkdir(parents=True,exist_ok=False)
-flags=['-O2','-g','-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-Iinclude','-Isrc/client','-include','scripts/evidence/p3d/mac-cond.h']
+flags=['-O2','-g','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-Iinclude','-Isrc/client','-include','scripts/evidence/p3d/mac-cond.h']
 if a.sanitize:flags+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 if a.tsan:flags+=['-fsanitize=thread','-fno-omit-frame-pointer']
 env=dict(os.environ)
@@ -23,7 +23,7 @@ def run(cmd,label,timeout=30):
  return r.stdout
 try:
  for name,src in [('probe','scripts/evidence/p3d/probe.c'),('unit','tests/test_data_commit.c'),('index','tests/test_data_commit_index.c')]:
-  run(shlex.split(os.environ.get('CC','cc'))+flags+[src,'-o',str(out/name)],'build-'+name,90)
+  run(shlex.split(os.environ.get('CC','cc'))+flags+[src,'src/client/progress.c','-o',str(out/name)],'build-'+name,90)
   results['hashes'][name]=hashlib.sha256((out/name).read_bytes()).hexdigest()
  for case in ['arrival','incarnation','deadlines','replies']:print(run([str(out/'probe'),case],case).strip())
  run([str(out/'unit')],'unit',30);run([str(out/'index')],'index',30)

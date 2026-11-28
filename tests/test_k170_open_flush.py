@@ -6,8 +6,10 @@ Unit level, not a mounted run, on real threads. Real bufpool.c and progress.c; r
 efs_dcache_flush_ino, dcache_flush_ino_pass and dcache_steal_dirty (client/write.c); real
 fuse_unit_begin, fuse_append_prepared, append_publish_burst, append_reserve_offset,
 efs_fuse_sync_write_result, the fsync and close paths, ll_fallocate_run, efs_utimens_flush_dirty,
-efs_rc_to_errno, the append identity and retry waits and the flush entry (efs_fuse); real identity admission (client/inode_rpc.c). The dirty copy is
-modelled by its one allocation; PUT, REPORT, the dirty set, the append RPCs and slots are stubs.
+efs_rc_to_errno, the append stripe, identity take and retry waits and the flush entry (efs_fuse); real
+identity admission (client/inode_rpc.c). The dirty copy is modelled by its one allocation; PUT, REPORT,
+the dirty set, the append RPCs and slots, the wait for another publication (open.c) and for a unit's
+writers are stubs.
 
 Paths: the four write() calls that publish first: unit (a unit past 64 chunks), burst (O_APPEND
 periodic publication), reserve (O_APPEND finding unpublished data), sync (O_SYNC and O_DSYNC); and
@@ -21,9 +23,10 @@ Modes, with every drain copy slot held by "other drains":
   noise            other threads free memory that fits no copy: the pass is not re-run for it.
   transient        a copy is refused twice while room exists and nobody frees: one retry, success.
   admission        an O_APPEND write waiting for room before its reservation holds no identity:
-                   creates on other files are admitted by the real window (client/inode_rpc.c).
-  handoff          so does one waiting for another appender's publication of the same file, with no
-                   probe; handoff_deadline: it ends EAGAIN with no identity left.
+                   creates on other files are admitted by the real window (client/inode_rpc.c), and it
+                   reserves once, after the wait.
+  handoff          one waiting for another appender's publication of the same file holds none either;
+                   handoff_deadline: it ends EAGAIN, nothing sent.
   late             the deadline passes inside a pass that follows a wait: EAGAIN, not EBUSY.
   fence            a fenced session ends the wait with EIO.
   two              two writers hold cache reservations that together leave no copy: both end by
@@ -43,7 +46,7 @@ r = (root / 'src/client/inode_rpc.c').read_text()
 
 
 def fn(src, name, optional=False):
-    m = re.search(r'^(?:static )?(?:int|void|struct unit_ino \*)\s*' + name + r'\([^;]+?\)\n\{', src, re.M)
+    m = re.search(r'^(?:static )?(?:int|void|struct unit_ino \*)\s*' + name + r'\([^;]*?\)\s*\{', src, re.M)
     if not m:
         assert optional, name  # optional: a base tree, run as the failing control
         return ''
@@ -55,17 +58,22 @@ def struct(name):
     return w[a:w.index('\n};', a) + 3] + '\n'
 
 
-unit_globals = ''.join(re.search(pat, w, re.M).group(0) + '\n' for pat in (
-    r'^static struct unit_ino \*g_units\[.*$', r'^static pthread_mutex_t g_unit_mu.*$',
-    r'^static pthread_cond_t g_unit_cv.*$', r'^static uint64_t g_unit_version.*$'))
+unit_globals = ''.join(re.search(r'^static [^;=(]*\b' + n + r'\b[^;(]*;.*$', w, re.M)[0] + '\n' for n in (
+    'g_units', 'g_unit_mu', 'g_unit_cv', 'g_unit_sleepers', 'g_unit_writers', 'g_unit_writer_seq',
+    'g_unit_gates', 'g_unit_version'))
+units = (re.search(r'^#define UNIT_BUCKETS.*$', w, re.M)[0] + '\n' + struct('unit_span') + struct('unit_ino') +
+         struct('unit_gate') + unit_globals +
+         ''.join(fn(w, n) for n in ('unit_find', 'unit_range', 'unit_gated', 'unit_wake')))
 
-# the real identity window every mutation on the mount shares, and the append side of it
-admission = (''.join(fn(r, n) for n in ('opid_seed_locked', 'opid_take_locked', 'opid_begin', 'opid_end',
-                                        'efs_client_append_begin', 'efs_client_append_end')))
+# the real identity window every mutation on the mount shares, and the append's take from it
+admission = ''.join(fn(r, n) for n in ('opid_seed_locked', 'opid_take_locked', 'opid_begin', 'opid_end',
+                                       'efs_client_opid_notify', 'efs_client_append_end', 'opid_try_begin',
+                                       'efs_client_append_try_begin'))
 
-product = (fn(f, 'fuse_stat_errno') +
-           ''.join(fn(f, n) for n in ('append_retry_wait', 'append_identity_begin', 'append_publication_wait')) +
-           ''.join(fn(w, n) for n in ('unit_range', 'efs_client_unit_begin', 'efs_client_unit_end',
+product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 'fuse_stat_errno') +
+           ''.join(fn(f, n) for n in ('append_lock', 'append_retry_wait', 'append_publication_wait',
+                                      'append_identity_take')) +
+           ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end',
                                       'dcache_steal_dirty', 'dcache_flush_ino_pass',
                                       'efs_dcache_flush_ino')) +
            fn(f, 'efs_append_flush_report_run') + fn(f, 'append_flush_room_run', True) +
@@ -138,11 +146,9 @@ static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int virt_kind(efs_ino_t i){(void)i;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t i){return dirty[i];}
 static int efs_wb_sync_ino(efs_ino_t i){(void)i;return EFS_OK;}
-static pthread_mutex_t stripes[NINO];
-static pthread_mutex_t *append_mu(efs_ino_t i){return &stripes[i];}
+static struct efs_qlock stripes[NINO];
+struct efs_qlock *append_mu(efs_ino_t i){return &stripes[i];}
 #define APPEND_MU_N 64
-static int wb_lock_budget_observed(pthread_mutex_t *m,int *a){*a=1;pthread_mutex_lock(m);return EFS_OK;}
-static int wb_lock_budget(pthread_mutex_t *m){pthread_mutex_lock(m);return EFS_OK;}
 struct flush_pipe {int rc;};
 static void dcache_ensure(void){}
 static int dcache_dirty_cis_of(efs_ino_t i,uint32_t **out){passes[i]++;if(!dirty[i])return 0;*out=calloc(1,sizeof(**out));return 1;}
@@ -165,14 +171,14 @@ static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uin
  if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}
  *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
 static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
-''' + re.search(r'^#define UNIT_BUCKETS.*$', w, re.M).group(0) + '\n' + struct('unit_span') + struct('unit_ino') + unit_globals + fn(w, 'unit_find') + r'''
+''' + units + r'''
 /* REPORT stub: it published the file, so its units retire. */
 int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}
 
 /* The O_APPEND surroundings. */
 static int burst_due;
-static int efs_open_append_burst_note(efs_ino_t i,uint64_t n){(void)i;(void)n;return burst_due;}
-static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n){(void)i;(void)r;(void)n;}
+static int efs_open_append_burst_note(efs_ino_t i,uint64_t n,struct efs_watch *pub){(void)i;(void)n;(void)pub;return burst_due;}
+static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n,struct efs_watch *pub){(void)i;(void)r;(void)n;(void)pub;}
 static void efs_open_append_burst_begin(efs_ino_t i,uint64_t n){(void)i;(void)n;}
 struct efs_append_stage {efs_ino_t ino;};
 static unsigned commits;
@@ -184,15 +190,25 @@ void efs_client_append_stage_free(struct efs_append_stage *p){free(p);}
 void efs_client_stage_unpin(efs_ino_t i){(void)i;}
 void efs_client_stage_pin(efs_ino_t i){(void)i;}
 struct efs_client g_client;                          /* zeroed: chunk size defaults */
-static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER,opid_turn_cv=PTHREAD_COND_INITIALIZER;
 static void collect_idle_edge(void){}
-static int publishing_now;static unsigned handoff_looks;
-static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);__atomic_add_fetch(&handoff_looks,1,__ATOMIC_SEQ_CST);return 0;}
+/* Identities are free in every mode here: an append that slept for one is a failure. */
+void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned ms){(void)t;(void)ms;assert(!"identity sleep");}
+/* Another appender's publication, as open.c: seen without waiting, then waited for to the deadline. */
+static int publishing_now;static unsigned handoff_waits;
+static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);return 0;}
+static int efs_open_append_published_wait(efs_ino_t i){(void)i;
+ __atomic_add_fetch(&handoff_waits,1,__ATOMIC_SEQ_CST);
+ while(__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)){if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;usleep(1000);}
+ return EFS_OK;}
+int efs_client_unit_wait_writers(efs_ino_t i){(void)i;return EFS_OK;} /* no other writer here */
+void efs_client_append_reserved(efs_ino_t i,uint64_t e){(void)i;(void)e;}
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;return 1;}
 static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
 static unsigned probes,reserves;
 int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q){(void)e;(void)i;(void)l;assert(efs_opid_req_valid(q));probes++;return EFS_OK;}
-int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start){(void)e;(void)i;assert(efs_opid_req_valid(q));reserves++;*start=0;*end=l;return EFS_OK;}
+int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch){(void)e;(void)i;assert(efs_opid_req_valid(q));reserves++;*start=0;*end=l;*epoch=1;return EFS_OK;}
 int efs_dcache_trace_on(void){return 1;}
 static int efs_write_extent_valid(uint64_t o,uint64_t l,uint32_t c){(void)o;(void)l;(void)c;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
@@ -243,14 +259,19 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
  uint64_t t0=stats_now_ms();int rc;
  if(!strcmp(path,"unit")){
   /* 63 dirty chunks in one unit already: the next overlapping write would pass 64. */
-  assert(!efs_client_unit_begin(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE));
-  efs_client_unit_end(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE);
+  struct efs_unit_writer first={0};
+  assert(!efs_client_unit_begin(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE,&first));
+  efs_client_unit_end(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE,&first);
  }
  dirty[ino]=strcmp(path,"clean")!=0; /* clean: an append with nothing to publish first */
  /* budget 0: as FUSE calls fsync, close, fallocate and utimens, with no deadline or scope of theirs. */
  deadline=budget_ms?t0+budget_ms:0;
  struct efs_wait_scope sc;if(budget_ms)efs_wait_scope_enter(&sc,deadline);
- if(!strcmp(path,"unit"))rc=fuse_unit_begin(ino,(uint64_t)(EFS_PUB_UNIT_MAX-1)*EFS_CHUNK_SIZE,2*EFS_CHUNK_SIZE,0);
+ if(!strcmp(path,"unit")){
+  struct efs_unit_writer wr={0};uint64_t off=(uint64_t)(EFS_PUB_UNIT_MAX-1)*EFS_CHUNK_SIZE;
+  rc=fuse_unit_begin(ino,off,2*EFS_CHUNK_SIZE,0,&wr);
+  if(!rc)efs_client_unit_end(ino,off,2*EFS_CHUNK_SIZE,&wr);
+ }
  else if(!strcmp(path,"burst")||!strcmp(path,"reserve")||!strcmp(path,"clean")){
   burst_due=!strcmp(path,"burst");
   rc=fuse_append_prepared(ino,"x",1);
@@ -267,7 +288,7 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
  if(budget_ms)efs_wait_scope_leave(&sc);else assert(!deadline);
  *took=stats_now_ms()-t0;
  assert(!efs_buf_pressure_alloc_active()&&!efs_wait_current());
- assert(!pthread_mutex_trylock(&stripes[ino]));pthread_mutex_unlock(&stripes[ino]);
+ assert(efs_qlock_trylock(&stripes[ino],ino,"test")==EFS_OK);efs_qlock_unlock(&stripes[ino]);
  return rc;
 }
 static void no_waiter_left(void){assert(!g_pressure_waiters&&!g_pressure_nwaiters);}
@@ -299,7 +320,7 @@ int main(int argc,char **argv){
  assert(argc==2);
  assert(!setenv("EFS_DCACHE_HARD_BYTES","67108864",1));
  assert(!setenv("EFS_DCACHE_DRAIN_BYTES","33554432",1));
- for(int i=0;i<NINO;i++)pthread_mutex_init(&stripes[i],NULL);
+ for(int i=0;i<NINO;i++)assert(efs_qlock_init(&stripes[i])==EFS_OK);
  pthread_mutex_init(&g_client.idx_mu,NULL);
  char path[16];const char *mode=strchr(argv[1],':');uint64_t took;
  if(mode){
@@ -362,13 +383,13 @@ int main(int argc,char **argv){
   unsigned n=creates_admitted(),live=identities_live();
   release_all();assert(!pthread_join(t,NULL));
   printf("admission creates=%u live_during_wait=%u rc=%d probes=%u reserves=%u\n",n,live,a.rc,probes,reserves);fflush(stdout);
-  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&a.rc==0&&probes==1&&reserves==1);
+  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&a.rc==0&&!probes&&reserves==1);
  }else if(!strcmp(argv[1],"handoff")||!strcmp(argv[1],"handoff_deadline")){
   /* Another appender's publication is running (it may be waiting for room): this one waits for it
-   * without an identity, and reserves under a fresh one afterwards. */
+   * without an identity, and takes one only to reserve. */
   int ends=!argv[1][7];
   publishing_now=1;struct appender a={"clean",ends?10000u:300u,0,1};pthread_t t;assert(!pthread_create(&t,NULL,appending,&a));
-  while(__atomic_load_n(&handoff_looks,__ATOMIC_SEQ_CST)<3)usleep(1000);
+  while(!__atomic_load_n(&handoff_waits,__ATOMIC_SEQ_CST))usleep(1000);
   unsigned n=creates_admitted(),live=identities_live();
   if(ends)__atomic_store_n(&publishing_now,0,__ATOMIC_SEQ_CST);
   assert(!pthread_join(t,NULL));

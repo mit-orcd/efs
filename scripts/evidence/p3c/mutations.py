@@ -20,7 +20,7 @@ p.add_argument('--owner', type=Path, default=root/'src/client/put_ticket_owner.c
 a = p.parse_args()
 a.out.mkdir(parents=True, exist_ok=False)
 source = a.owner.read_text()
-start = source.index('static void settle_forget(')
+start = source.index('static int settle_forget(')
 end = source.index('\n}', start) + 2
 body = source[start:end]
 controls = [

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""K194 unit: which files a REPORT resolves appends for, and what it answers.
+
+Runs the real host_report_file_held, host_report_resolve and host_size_claim of raft_host.c over scripted tickets,
+append cursors and completion verdicts. In a round answered STALE a file with an open append is resolved only when every
+record of it in the request is published (its ticket says so); a file whose appends only await barrier retirement is
+resolved without that read; any step that fails answers BUSY, so that STALE says the pass ran and the identical resend
+runs it again. In an OK round every file is resolved and a failure answers itself. A size record without a chunk record
+resolves nothing, and there is no limit on the number of files. The source mutants at the end must each fail.
+Usage: test_k194_report_resolve.py (a few seconds)."""
+import os, re, shlex, subprocess, tempfile
+from pathlib import Path
+import csrc
+
+root = Path(__file__).resolve().parents[1]
+source = csrc.module('raft_host')
+
+
+def cut(name):
+    m = re.search(r'^static [^\n;(]*\b' + name + r'\(', source, re.M)
+    assert m, name
+    return source[m.start():source.index('\n}', m.end()) + 2] + '\n'
+
+
+code = r'''
+#include "efs/protocol.h"
+#include "efs/meta_apply.h"
+#include "efs/put_ticket.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+struct efs_raft_host { struct efs_kv *kv; };
+static struct { const char *phase; } host_report_note;
+static const char *host_resolve_why;
+#define efs_telemetry_log(...) ((void)0)
+#define FILES 64
+/* per inode: the append cursor, one ticket state per chunk, and what completion answers */
+static struct file { int state_rc; uint64_t watermark; uint32_t open; int ticket_rc[4], published[4], done_rc, done; } f[FILES];
+static int held_reads;
+static int host_report_ticket(const struct efs_chunk_rec *r, const struct efs_opid *s, struct efs_meta_pub *t)
+{ assert(s && s->session_epoch == 3); memset(t, 0, sizeof(*t)); t->ino = r->ino; t->chunk_index = r->chunk_index; return f[r->ino].ticket_rc[r->chunk_index]; }
+int efs_put_ticket_from_pub(const struct efs_meta_pub *p, struct efs_put_ticket *t)
+{ memset(t, 0, sizeof(*t)); t->ino = p->ino; t->ci = p->chunk_index; return EFS_OK; }
+int efs_put_ticket_state(struct efs_kv *kv, const struct efs_put_ticket *t, uint32_t *state)
+{ (void)kv; held_reads++; *state = f[t->ino].published[t->ci] ? EFS_PUT_TICKET_PUBLISHED : EFS_PUT_TICKET_ADMITTED; return EFS_OK; }
+int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *wm, uint64_t *frontier, uint32_t *open)
+{ (void)kv; assert(ino < FILES && !frontier); *wm = f[ino].watermark; *open = f[ino].open; return f[ino].state_rc; }
+static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size, const struct efs_opid *s, int *hint)
+{ (void)h; (void)hint; assert(s && s->session_epoch == 3); f[size->ino].done++; return f[size->ino].done_rc; }
+''' + cut('host_size_claim') + cut('host_report_file_held') + cut('host_report_resolve') + r'''
+static struct efs_raft_host h;
+static struct efs_opid me = {.session_epoch = 3};
+static struct efs_chunk_rec recs[FILES];
+static struct efs_ino_size_rec irecs[FILES];
+static uint32_t nr, ni;
+static void reset(void) { memset(f, 0, sizeof(f)); nr = ni = 0; held_reads = 0; host_report_note.phase = "wait"; }
+static void file(efs_ino_t ino, uint32_t open) { f[ino].open = open; f[ino].watermark = 4096; irecs[ni++] = (struct efs_ino_size_rec){.ino = ino, .size = 8192}; }
+static void rec(efs_ino_t ino, uint32_t ci, int published)
+{ f[ino].published[ci] = published; recs[nr++] = (struct efs_chunk_rec){.ino = ino, .chunk_index = ci}; }
+static int run(int verdict) { int hint = -1; return host_report_resolve(&h, recs, nr, irecs, ni, &me, verdict, &hint); }
+int main(void)
+{
+    /* File 1 holds all it sent, file 2 lost one of two: 1 completes, 2 waits, the answer stays STALE. */
+    reset(); file(1, 1); file(2, 1); rec(1, 0, 1); rec(2, 0, 1); rec(2, 1, 0);
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && f[1].done == 1 && !f[2].done);
+    /* The loser's replay, alone, in a round some other file loses: its file completes now (catch-up takes every row
+     * of the writer under the claim, the earlier one too). */
+    reset(); file(2, 2); file(3, 1); rec(2, 1, 1); rec(3, 0, 0);
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && f[2].done == 1 && !f[3].done);
+    /* Records of one file need not be adjacent; one unpublished anywhere in the request holds the file back. */
+    reset(); file(1, 1); file(2, 1); rec(1, 0, 1); rec(2, 0, 1); rec(1, 1, 0);
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && !f[1].done && f[2].done == 1);
+    /* No ticket (never admitted) is not held; a ticket that cannot be read answers BUSY. */
+    reset(); file(1, 1); rec(1, 0, 1); f[1].ticket_rc[0] = EFS_ERR_NOT_FOUND;
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && !f[1].done);
+    reset(); file(1, 1); rec(1, 0, 1); f[1].ticket_rc[0] = EFS_ERR_IO;
+    assert(run(EFS_ERR_STALE) == EFS_ERR_BUSY && !f[1].done && !strcmp(host_report_note.phase, "append-complete"));
+    /* No open append, a barrier left to retire: resolved without reading tickets. */
+    reset(); file(1, 0); rec(1, 0, 0);
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && f[1].done == 1 && !held_reads);
+    /* No cursor, or no barrier: nothing to do, no read of tickets. */
+    reset(); file(1, 0); file(2, 0); f[1].watermark = 0; f[2].state_rc = EFS_ERR_NOT_FOUND; rec(1, 0, 1); rec(2, 0, 1);
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && !f[1].done && !f[2].done && !held_reads);
+    reset(); file(1, 1); rec(1, 0, 1); f[1].state_rc = EFS_ERR_IO;
+    assert(run(EFS_ERR_STALE) == EFS_ERR_BUSY && !f[1].done);
+    /* A completion that fails: BUSY in a STALE round (the resend runs the pass again), itself in an OK round. */
+    const int fails[] = {EFS_ERR_BUSY, EFS_ERR_IO, EFS_ERR_NOT_PRIMARY, EFS_ERR_FENCED};
+    for (unsigned i = 0; i < 4; i++) {
+        reset(); file(1, 1); rec(1, 0, 1); f[1].done_rc = fails[i];
+        assert(run(EFS_ERR_STALE) == EFS_ERR_BUSY && !strcmp(host_report_note.phase, "append-complete"));
+        reset(); file(1, 1); rec(1, 0, 1); f[1].done_rc = fails[i];
+        assert(run(EFS_OK) == fails[i] && !strcmp(host_report_note.phase, "wait"));
+    }
+    /* The resend of that request: its records are published already, and the pass completes. */
+    reset(); file(1, 1); rec(1, 0, 1);
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && f[1].done == 1);
+    /* An OK round resolves every file without reading tickets, past the 32nd; a size alone resolves nothing. */
+    reset();
+    for (efs_ino_t i = 1; i <= 40; i++) { file(i, 1); rec(i, 0, 0); }
+    file(41, 1);
+    assert(run(EFS_OK) == EFS_OK && !held_reads && !f[41].done);
+    for (efs_ino_t i = 1; i <= 40; i++) assert(f[i].done == 1);
+    reset();
+    for (efs_ino_t i = 1; i <= 40; i++) { file(i, 1); rec(i, 0, 1); }
+    assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && f[33].done == 1 && f[40].done == 1);
+    /* An owed end counts only at the epoch it was granted at, and never lowers the size. */
+    struct efs_ino_size_rec s = {.size = 100, .owed_end = 500, .owed_epoch = 7};
+    assert(host_size_claim(&s, 7) == 500 && host_size_claim(&s, 8) == 100 && host_size_claim(&s, 6) == 100);
+    s.owed_end = 50;
+    assert(host_size_claim(&s, 7) == 100);
+    puts("K194 report resolve: held files complete under STALE, failures answer BUSY, every file, owed end by epoch PASS");
+    return 0;
+}
+'''
+MUTANTS = {
+    'stale-ignores-held': ('if (held == 0)\n                    continue;', 'if (0)\n                    continue;'),
+    'held-first-record-only': ('if (state != EFS_PUT_TICKET_PUBLISHED)\n            return 0;\n    }',
+                               'return state == EFS_PUT_TICKET_PUBLISHED;\n    }'),
+    'missing-ticket-held': ('if (rc == EFS_ERR_NOT_FOUND)\n            return 0;', 'if (rc == EFS_ERR_NOT_FOUND)\n            continue;'),
+    'stale-keeps-failure': ('return EFS_ERR_BUSY;\n        }\n    }\n    return verdict;', 'return rc;\n        }\n    }\n    return verdict;'),
+    'stale-hides-failure': ('return EFS_ERR_BUSY;\n        }\n    }\n    return verdict;', 'continue;\n        }\n    }\n    return verdict;'),
+    'k165-rerun-phase': ('host_report_note.phase = "append-complete";', ';'),
+    'barrier-needs-held': ('if (rc == EFS_OK && open) {', 'if (rc == EFS_OK) {'),
+    'first-32-files': ('k < ino_count; k++) {\n        efs_ino_t', 'k < ino_count && k < 32; k++) {\n        efs_ino_t'),
+    'size-alone-resolves': ('if (i == count)\n            continue;', 'if (0)\n            continue;'),
+    'owed-any-epoch': ('s->owed_epoch == epoch && s->owed_end', 's->owed_end'),
+}
+cc = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include')]
+with tempfile.TemporaryDirectory(prefix='efs-k194-') as d:
+    def build(name, text):
+        c = Path(d) / (name + '.c')
+        c.write_text(text)
+        subprocess.run(cc + ([] if name == 'real' else ['-w']) + [str(c), '-o', str(Path(d) / name)], check=True)
+        return subprocess.run([str(Path(d) / name)], capture_output=True, text=True, timeout=30)
+    ok = build('real', code)
+    print(ok.stdout.strip() or ok.stderr.strip())
+    assert ok.returncode == 0, 'K194: the production functions fail their cases'
+    for name, (old, new) in MUTANTS.items():
+        assert code.count(old) == 1, ('mutant pattern', name, code.count(old))
+        assert build(name, code.replace(old, new)).returncode != 0, 'K194 mutant survived: ' + name
+    print('K194 report resolve mutants (%d) killed PASS' % len(MUTANTS))
+# The report loop runs the pass on a final verdict of OK or STALE only, and refuses an epoch that dates no end.
+once = source[source.index('\nstatic void host_report_once(const struct efs_chunk_rec *recs'):]
+once = once[:once.index('\n}\n')]
+call = once.index('rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);')
+assert 'if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))' in once[call - 160:call], 'resolve gate'
+assert once.index('host_report_stale_verdict(') < call, 'the pass must see the final verdict'
+assert re.search(r'if \(!irecs\[i\]\.owed_end && irecs\[i\]\.owed_epoch\)', once), 'malformed owed epoch must be refused'
+print('K194 report loop: resolve on a final OK or STALE verdict, owed epoch without an end refused PASS')

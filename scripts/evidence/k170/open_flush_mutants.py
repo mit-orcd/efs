@@ -24,8 +24,9 @@ M = [  # name, old, new, mode
  ('reserve errno', '(rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN || rc == EFS_OK)', '(rc == EFS_ERR_BUSY || rc == EFS_OK)', 'reserve:deadline'),
  ('fsync does not wait', 'rc = append_flush_room_run(caller, ino, previous, &waiter);', '(void)caller; rc = efs_append_flush_report_run(NULL, ino, previous, stats_now_ms());', 'fsync:release'),
  ('no deadline of its own', '    efs_client_rpc_set_deadline_ms(deadline);\n    struct efs_wait_scope scope; /* K171, as in efs_fuse_write */\n    efs_wait_scope_enter(&scope, deadline);\n    struct efs_buf', '    struct efs_wait_scope scope; /* K171, as in efs_fuse_write */\n    efs_wait_scope_enter(&scope, deadline);\n    struct efs_buf', 'fsync:release'),
- ('identity kept for the room wait', '                    if (!sent) { efs_client_append_end(slot); slot = -1; }\n', '', 'admission'),
- ('identity kept for a publication', 'if (publishing && slot && *slot >= 0) {', 'if (0) {', 'handoff'),
+ # K171's order takes the identity just before the send; each of these takes it before a wait again
+ ('identity before the room wait', '            if (stage) {\n                rc = efs_client_append_stage_enter', '            if (slot < 0) slot = efs_client_append_try_begin(&q);\n            if (stage) {\n                rc = efs_client_append_stage_enter', 'admission'),
+ ('identity before a publication wait', '            rc=append_publication_wait(ino,&held);\n', '            if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held);\n', 'handoff'),
  ('late deadline stays BUSY', '        if (rc == EFS_ERR_BUSY && efs_client_rpc_past_deadline())\n            rc = EFS_ERR_AGAIN;\n', '', 'late'),
  ('waiter never removed', 'pthread_cleanup_pop(1);\n    efs_wait_scope_leave(&scope);', 'pthread_cleanup_pop(0);\n    efs_wait_scope_leave(&scope);', 'unit:release'),
 ]

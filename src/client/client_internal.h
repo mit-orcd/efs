@@ -35,7 +35,7 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
  * progress); PUT-window completion includes it (another cohort may be due). */
 struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
-    pthread_mutex_t *stripes[16];
+    struct efs_qlock *stripes[16]; /* append locks it found taken */
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
     struct efs_wait wait;     /* one for the whole admission */
     uint64_t moved_ms;        /* head: a new low of `best`; else one ahead reserved */
@@ -61,8 +61,8 @@ void efs_buf_pressure_scratch(int published);
 void *efs_buf_alloc_result(uint32_t len, int *rc);
 int efs_buf_pressure_alloc_active(void);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
-void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
-void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
+void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
+void efs_buf_pressure_unlock(struct efs_qlock *stripe);
 void efs_buf_pressure_progress(void);
 /* Sleep until this waiter's notification. EFS_ERR_BUSY: at end_ms (0 none) or
  * the thread deadline, or, in a wait scope, B after the registration or the last
@@ -233,7 +233,8 @@ struct efs_client {
     pthread_cond_t meta_flush_cv;
     efs_ino_t meta_flush_q[EFS_META_FLUSH_QLEN];
     unsigned meta_flush_qh, meta_flush_qn;
-    struct timespec meta_flush_ready; /* first kick's fixed coalescing boundary */
+    struct timespec meta_flush_ready; /* the queued kicks' coalescing boundary */
+    unsigned meta_flush_delay_ms; /* of the kick that set it */
     int meta_flush_stop;
     int meta_flush_started;
     int last_err;          /* EFS_ERR_* from the last mutating client op */
@@ -255,6 +256,9 @@ void efs_client_report_pressure_stats(struct efs_report_pressure *out);
 void efs_client_mark_ino_dirty(efs_ino_t ino);
 int efs_client_ino_is_dirty(efs_ino_t ino);
 int efs_client_ino_has_unpublished_data(efs_ino_t ino);
+/* K188: largest end in (above, upto] of this client's own written bytes that no REPORT has applied; a result at
+ * or below above means none. */
+uint64_t efs_client_ino_written_end(efs_ino_t ino, uint64_t above, uint64_t upto);
 /* Explicit utimens: data-path mtime bumps and REPORT echoes must not
  * put "now" back over a user-set (possibly older) mtime. */
 void efs_client_mtime_pin(efs_ino_t ino);
@@ -280,6 +284,10 @@ void efs_client_stage_evict_kick(void);
  * Balanced pin/unpin around the op. Takes only its own leaf lock. */
 void efs_client_stage_pin(efs_ino_t ino);
 void efs_client_stage_unpin(efs_ino_t ino);
+/* K188 (write.c): the host granted this client an append of ino at that content epoch. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t content_epoch);
+/* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
+void efs_client_append_closed(efs_ino_t ino);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);
@@ -414,6 +422,9 @@ int efs_client_busy_retry_take(void);
 uint64_t efs_client_opid_sig(void);
 void efs_client_opid_notify(void);
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);
+/* K171: one append's place among those asleep for an identity; zero it before its first sleep. */
+struct efs_append_turn { struct efs_append_turn *next; uint64_t order; };
+void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms);
 int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
                              const char *,uint32_t,uid_t,gid_t);
 int efs_client_create_resume(struct efs_client_create_request *,int probe_only);
@@ -542,6 +553,7 @@ int efs_client_rpc_link(efs_export_id_t export_id, efs_ino_t src_ino,
 /* Cross-client O_APPEND reservation. end = reserved+len (reply size);
  * start is reply atime when the host stamped this reservation. */
 int efs_client_append_begin(struct efs_opid_req *);
+int efs_client_append_try_begin(struct efs_opid_req *);
 void efs_client_append_end(int slot);
 /* K15/W64: abandon identity q (same len) whose reserve outcome stayed
  * unknown. *retired = 1 when an OPEN reservation was retired as a hole. */
@@ -560,7 +572,8 @@ int efs_client_rpc_append_probe(efs_export_id_t export_id, efs_ino_t ino,
                                uint64_t len, const struct efs_opid_req *q);
 int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
-                                  uint64_t *new_size_out, uint64_t *start_out);
+                                  uint64_t *new_size_out, uint64_t *start_out,
+                                  uint64_t *epoch_out);
 int efs_client_rpc_hold(efs_export_id_t export_id, efs_ino_t ino, int open,
                         uint64_t owner);
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
@@ -611,8 +624,11 @@ uint64_t efs_client_rpc_resolve_budget_ms(void);
 uint64_t efs_client_rpc_last_sent(void);
 /* Prepared append owns enough bodies/metadata for every possible alignment.
  * Allocation and enter may refuse; commit after a granted reservation cannot.
- * enter is nonwaiting and returns AGAIN when existing units must be published.
- * Leave before any publication wait/retry. Only commit transfers bytes. */
+ * enter waits for the file's publication slot behind those queued for it
+ * (K171; EFS_ERR_BUSY: gave up) and returns AGAIN, holding nothing, when the
+ * file's units or cached bytes must be published first. The caller may hold an
+ * append stripe. Leave before any publication wait/retry. Only commit
+ * transfers bytes. */
 struct efs_append_stage;
 int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_stage **out);
 int efs_client_append_stage_enter(struct efs_append_stage *stage);
@@ -625,9 +641,35 @@ void efs_client_append_stage_free(struct efs_append_stage *stage);
  * unit they overlap and holds it open until end. A REPORT publishes a unit
  * whole, only when no write holds it and each chunk's newest image has
  * landed; a sync REPORT waits for that. EFS_ERR_AGAIN from begin: the
- * merged unit would exceed EFS_PUB_UNIT_MAX, so publish the file first. */
-int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len);
-void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len);
+ * merged unit would exceed EFS_PUB_UNIT_MAX, so publish the file first.
+ *
+ * EFS_ERR_BUSY from begin: a sync REPORT in a wait scope is waiting for this
+ * file's units, and this write would keep one from becoming whole. The caller
+ * gives back what it holds (buffer and report credits), calls
+ * efs_client_unit_gate_wait and starts again (K171).
+ *
+ * The writer node is the caller's: zeroed or ended before begin, and passed to
+ * end after an EFS_OK begin, on the same thread, inside the same wait scope. */
+struct efs_unit_writer {
+    struct efs_unit_writer *next;
+    efs_ino_t ino;
+    uint64_t seq; /* order of registration */
+    struct efs_progress *rec; /* NULL: the writer has no wait scope */
+    struct efs_watch watch;   /* set while a REPORT follows this writer */
+};
+int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
+                          struct efs_unit_writer *writer);
+void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len,
+                         struct efs_unit_writer *writer);
+/* Wait for the writes now registered on ino, following them (K171). A write
+ * begun later is not waited for. EFS_ERR_BUSY: gave up. */
+int efs_client_unit_wait_writers(efs_ino_t ino);
+/* Wait until begin would accept this write, following the REPORTs it waits
+ * for. w is zeroed before the first call; one write keeps it across its
+ * retries and ends it (efs_wait_end) if since_ms is set. EFS_ERR_BUSY: gave
+ * up. */
+int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
+                              struct efs_wait *w);
 /* Phase 2b: snapshot the dirty set and report it to the primary (the flush
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);

@@ -59,6 +59,8 @@ code = ''.join(define(n) for n in ('HOST_RETIRE_LEN', 'HOST_REC_AGE_NS', 'HOST_R
 ''' + static_assert + r'''
 struct efs_raft_host {
     struct efs_kv *kv;
+    uint32_t full_shard;
+    struct efs_txid full_txid;
     int gc_running, running;
     uint64_t dec_retired, dec_retire_fail, dec_swept, dec_sweep_fail;
     struct efs_txn_decision_scan dec_scan[EFS_KV_SHARD_MASK + 1];

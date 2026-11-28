@@ -13,7 +13,7 @@ int efs_meta_apply_create_refusal(struct efs_kv *kv,uint32_t shard,
 {
     if(!q || !efs_opid_req_valid(q) || !opid_hosted(&q->id) ||
        shard>EFS_KV_SHARD_MASK ||
-       (verdict!=EFS_ERR_EXIST && verdict!=EFS_ERR_STALE))return EFS_ERR_INVAL;
+       (verdict!=EFS_ERR_EXIST && verdict!=EFS_ERR_STALE && verdict!=EFS_ERR_OVERFLOW))return EFS_ERR_INVAL;
     struct efs_opid_reply reply;int rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&reply);
     if(rc<0)return rc;
     if(rc)return reply.rc;
@@ -61,6 +61,25 @@ static int expiry_local_default(struct efs_kv *kv, efs_ino_t parent,
         parent=row.parent;
     }
     return EFS_ERR_IO;
+}
+
+/* K189: a transaction's PREPARE of a name does not show in the lookup until its RESOLVE. BUSY while any key that lookup
+ * reads has a pending intent. Nothing is recorded: the resend applies after the transaction ended. Entry keys take only
+ * PUT or DEL intents (the plain REDUCE's one producer writes lane keys), so the intent get is the whole check: no
+ * reduce scan on the create path. */
+static int create_name_busy(struct efs_kv *kv, efs_ino_t parent, uint8_t layout, uint32_t shard, const char *name)
+{
+    uint8_t k[EFS_KV_KEY_MAX];
+    uint32_t n = 0, home = efs_kv_inode_shard(parent);
+    int rc = efs_kv_key_dentry(shard, parent, name, k, &n);
+    if (rc == EFS_OK)
+        rc = efs_txn_key_exclusive(kv, k, n);
+    if (rc == EFS_OK && layout == EFS_META_LAYOUT_SPLITTING && home != shard) {
+        rc = efs_kv_key_dentry(home, parent, name, k, &n);
+        if (rc == EFS_OK)
+            rc = efs_txn_key_exclusive(kv, k, n);
+    }
+    return rc;
 }
 
 static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
@@ -169,6 +188,9 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
      * Nothing is recorded: the resend meets the moved route. */
     if (efs_kv_dentry_shard(parent, name, parent_row.layout) != shard)
         return EFS_ERR_STALE;
+    rc = create_name_busy(kv, parent, parent_row.layout, shard, name);
+    if (rc != EFS_OK)
+        return rc;
 
     rc = capture ? dent_get(kv, shard, parent, name, &dent)
                  : efs_meta_apply_lookup(kv, parent, name, &dent);
@@ -589,6 +611,9 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
      * transaction on the new one. Nothing is recorded: the resend takes the new route. */
     if (efs_kv_dentry_shard(parent, name, parent_row.layout) != dsh)
         return EFS_ERR_STALE;
+    rc = create_name_busy(kv, parent, parent_row.layout, dsh, name);
+    if (rc != EFS_OK)
+        return rc;
     rc = efs_meta_apply_lookup(kv, parent, name, &dent);
     if (rc == EFS_OK)
         return EFS_ERR_EXIST;
