@@ -1160,7 +1160,7 @@ and 600 to 900 s per command run alone. Remove `$HOME/efs-k170` afterwards. At `
 `test_k131_rename_open` alone, and built the sanitizer list entry from a patched copy of the test.
 
 **Not run:** a mounted run that forces a refusal into `truncate`, `fsync`, close or the periodic publication; the late-reservation
-read-back on a merged tree; a wave gate.
+read-back on a merged tree; a gcc 11 build of the tests as changed here (gcc 14.3.1 and Apple clang only); a wave gate.
 
 ## Row text proposed (for the coordinator)
 
