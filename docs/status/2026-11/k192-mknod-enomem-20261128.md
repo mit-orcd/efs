@@ -3,7 +3,7 @@
 Verdict: **PASS on intel2 for the burst: with the fix every `mknod()` of the test succeeds; on devel `56c751ff9` about
 130 do and then `ENOMEM`. NOTRUN: full gate, TSan, ASan, RDMA, an NFS re-export. Review follow-up `e330a9641` (below): the same test and the
 client tests pass on intel2.** Row K192 (opened on devel
-`026632195`, which this branch does not contain yet), [K189](../k/K189.md) (found while measuring it). Branch
+`026632195`), [K189](../k/K189.md) (found while measuring it). Branch
 `claude/k192-mknod-enomem`.
 
 ## What an application sees on devel
@@ -60,6 +60,14 @@ On the same tree `test_pending_create_cleanup.py` (extended: a full table is wai
 stubs of `10de7c1e4`. Binaries (SHA-256 prefixes): `efsd` (faults) `ede29bae7322087c`, `efs-fuse` `f5d51e7a85de0f62`.
 Captures: `rerun-e330a9641/` in the directory below, whose `SHA256SUMS` is now sha256
 `aeecba4e97512a4b49f555660f3ca9656505d4721069b883c63e4ff52b25ccd2`.
+
+After the merge of devel `f4b28bb59` (head `226472b46`), same host and commands, `fix` = `git archive 226472b46 --
+Makefile include src tests scripts deps`: `intel2.sh` series `build`, `test` (3 of 3: 600 of 600 in 2.38 to 2.67 s),
+`unit` (the six tests above), `refusal` (no error; `mknod()` p50 4.05 and 30.71 ms on 1 and 8 threads, `open` 4.80 and
+39.09 ms) and `long` pass, and `test_k189_name_matrix.py root nested --families-ab` passes 36 of 36. Binaries (SHA-256
+prefixes): `efsd` (faults) `139d243706902162`, `efs-fuse` `a4cf4f4e083500e3`. Captures: `rerun-226472b46/`;
+`SHA256SUMS` is now sha256 `9261d4be373b43cf1a862efe78403547a8393c7743d6e792da3b41d33c315b6e`. The devel merge conflicted in `Makefile`, `tests/budgets.tsv` (both
+sides' new lines kept) and the generated diagnostics page (regenerated).
 
 ## Results
 
