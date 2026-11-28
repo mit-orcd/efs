@@ -836,6 +836,117 @@ the time in was not traced.
 `EIO` answers are unit-level only. RDMA, direct I/O, six or nine members, more writers than FUSE workers, a sanitizer on the mounted
 client, `fsync`, close, `fallocate` and `utimens` (unchanged, they still fail at once).
 
+## Review fixes: identity window, fsync and close (2026-11-27)
+
+Verdict: **PASS at unit level (Mac and node9900) for items 1 and 2; mounted: NOTRUN for them (no read-back run shows an `fsync`
+or close room wait). Item 3, [below](#late-append-reservation-what-the-file-holds-2026-11-28), is a FAIL.** Item: [K170](../k/K170.md). Branch `claude/k170-flush-wait` at `f53d0021c`, on devel `56c751ff9`;
+not merged. A static review of `ea50763dd` required fix 1; items 2 and 3 extend its scope. The two sections above describe
+`ea50763dd`, so their "`fsync`, close, `fallocate` and `utimens` still fail at once" is replaced by item 2; the function `efs_append_flush_report_write` and the line `write-room-wait` they name are now
+`efs_append_flush_report` and `flush-room-wait caller=<entry>`, printed only with `EFS_DCACHE_TRACE`.
+
+**1. Identity window.** An operation identity is one of 16 positions every mutation of the mount takes in order; none is issued
+while the oldest unresolved one is 16 behind. `append_reserve_offset` held its identity across the room wait, so `create`,
+`open`, `unlink`, `rename`, `link`, `setattr`, xattr, `flock` and other appends of the mount could wait until that `write()` ended.
+Two routes, both closed for an identity no reserve was sent under:
+
+- its own flush (`ebc4560f6`): ended before the wait; a fresh one is taken and probed afterwards.
+- another appender's periodic publication of the same file (`5c23b1bc9`): that publication can now wait for room, and the
+  appender waiting for it held an identity. It ends the identity before that wait and takes a fresh one, with no probe.
+  With this change absent the new test admits 15 other identities and refuses the 16th.
+
+An identity a reserve was sent under stays across both waits, to be replayed.
+
+**2. `fsync`, close, `fallocate`, `utimensat` (`27cf53d92`).** All four reached the same flush outside the pressure scope. With
+every drain copy slot held they returned, at once and with the data still dirty: `fsync` and `close` `EIO`, `fallocate` and
+`utimensat` `ENOMEM`. All now wait like the `write()` paths, inside one deadline for all passes (the caller's, else 30 s from
+the call, the bound the flush had).
+
+| Call, no drain copy fits | While room comes back before the deadline | At the deadline | Data |
+| --- | --- | --- | --- |
+| `fsync`, `close` | 0 | `EIO` | stays dirty in the client, published by a later flush; not durable when the call returns |
+| `fallocate` | continues | `EAGAIN` | size unchanged |
+| `utimensat` (mtime) | continues | `EAGAIN` | times unchanged |
+
+`ftruncate`/`truncate` flush through `efs_dcache_flush_ino` directly (`efs_fuse_truncate_run`) and still answer `ENOMEM`; read
+from the code, not tested, not changed.
+
+**Unit tests (Mac, macOS 27.2 arm64, tree `27cf53d92`).**
+
+| Command | Result |
+| --- | --- |
+| `python3 tests/test_k170_open_flush.py` (36 modes; real identity window from `client/inode_rpc.c`) | pass; also with `EFS_TEST_SANITIZE=1` and `EFS_TEST_TSAN=1` (0 ThreadSanitizer warnings, after one race in the test's own bookkeeping was fixed) |
+| the same on `66a9d3721` sources (base control, command above) | 27 modes fail |
+| `python3 scripts/evidence/k170/open_flush_mutants.py` | 14 mutants, 0 not killed |
+| `drain_scratch_mutants.py`, `replay_delta_mutants.py` | pass, 0 not killed |
+| the 136 `tests/*.py` that name `efs_fuse` or `inode_rpc` | 128 pass; 8 NOTRUN on the Mac (5 need a Linux `libefs.a`, 2 take a case argument, 1 is Linux-only) |
+
+## Late append reservation: what the file holds (2026-11-28)
+
+Verdict: **FAIL, stored data: an `O_APPEND` `write()` that fails because its reservation went out at the end of its deadline leaves
+NUL bytes in the file, on devel `56c751ff9` and on the fix `f53d0021c`.** Item: [K170](../k/K170.md); the fix is K171's (it owns the
+reservation's deadline handling). Forced condition only (fault hook); natural load NOTRUN.
+
+**What an application sees.** `write()` of 1,040,384 bytes on an `O_APPEND` descriptor returns -1 with `EIO` after 30.00 to 30.12 s,
+no byte reported accepted. The file nevertheless grows: a run of NUL bytes of exactly 1,040,384 bytes sits at the offset the call's
+data would have taken. One further 4 KiB append after the failure succeeds and lands after the run, so `st_size` is the accepted
+length plus 1,040,384. A fresh mount, after unmounting, reads the same. A `write()` that returns -1 should leave size and content as
+they were. In the stored file: a published hole; the failed call's bytes are not in it.
+
+| Run | Source | Failed `write()` calls (16 writers) | `append-abandon ... retired=1` | Of those files, with that NUL run |
+| --- | --- | --- | --- | --- |
+| fix 1 | `f53d0021c` | append `EAGAIN` 4; mixed `EIO` 3, `EAGAIN` 1; sync `EIO` 4; unit `EAGAIN` 4 | 3 (mixed files) | not read back (this driver read append files only: all 4 as accepted) |
+| fix 2 | `f53d0021c` | append `EIO` 3, `EAGAIN` 1; mixed `EIO` 1, `EAGAIN` 3; sync `EIO` 3, `EAGAIN` 1; unit `EAGAIN` 2 | 4 | 4 |
+| fix 3 | `f53d0021c` | append `EIO` 4; mixed `EIO` 1, `EAGAIN` 3; sync `EIO` 3, `EAGAIN` 1; unit `EAGAIN` 4 | 4 | 4 |
+| fix 4 | `f53d0021c` | append `EIO` 2, `EAGAIN` 2; mixed `EIO` 1, `EAGAIN` 3; sync `EIO` 4; unit `EAGAIN` 4 | 3 | 3 |
+| base 1 | `56c751ff9` | append `EIO` 3, `EAGAIN` 1; mixed `EIO` 1, `EAGAIN` 3; sync `EIO` 4; unit `EAGAIN` 2, `ENOMEM` 1 | 3 | 3 |
+| base 2 | `56c751ff9` | append `EIO` 2, `EAGAIN` 1, `EBUSY` 1; mixed `EIO` 1, `EAGAIN` 3; sync `EIO` 4; unit `EAGAIN` 1 | 1 | 1 |
+
+Read back in fix 2 to 4 and base 1 to 2: 15 of 15 abandoned reservations left the run, and no other append or mixed file differs from
+what its writer was told (size and SHA-256).
+
+**Timing.** All 18 abandoned reservations (6 runs) were stopped by the deadline 1 to 25 ms after they were sent
+(`inode-rpc: retry-stop type=71 ... reason=deadline ... elapsed_ms=`), and logged 34 to 205 ms after the hook released the buffers.
+None of those files has a `flush-room-wait` line, so the 30 s were **not** spent in this change's room wait. Which wait it was is not
+shown: the client logs nothing for such a file in that time (in fix 2 to 4, 9 of the 11 files last logged their idle publication
+about 29 s before). `retired=1` is the server saying it turned an applied reservation into a hole.
+
+**Other `EIO` in these runs.**
+
+- One in fix 3, no hole: write admission. Its own pressure flush sent a report with the deadline 17 ms away
+  (`retry-stop type=67 ... reason=deadline`), and admission answered `EIO` at the deadline (`write-admission-fail entry=write_buf
+  stage=buffer ... rc=-5`, `now_ms` equal to `deadline_ms`). `fuse_write_admit_run` turns every other flush result into `EIO`
+  (`src/client/efs_fuse/write.c:164-167`). Nothing was accepted and the file is as accepted. Expected `EAGAIN`. The admission code and
+  `fuse_pressure_flush` are unchanged from `56c751ff9`; not changed here.
+- Base, three append or mixed calls: `EIO` after 0.01 to 0.02 s, file as accepted. No append or mixed call of a fix run failed before
+  29.99 s.
+- Sync shape (fix 14, base 8): each run's count equals its `efs-fuse fsync:` failure lines (the flush after the data was accepted,
+  which answers `EIO`). These files were not read back.
+
+**Runs.** node9900 (192 CPUs, 376 GiB, `/tmp` on md RAID), gcc 11.5.0, Python 3.9.25, libfuse from `/data1/efs/deps/libfuse`; one
+client, three loopback members, TCP, `--quota 200G`; fault builds (`EFS_FAULTS=1`), trees and build commands as in
+[the open-path runs](#open-path-fix-linux-and-mounted-runs-2026-11-28). Binaries (sha256 prefix): fix `efsd` `eb2eeb52`, `efs-fuse`
+`a750c8ab`; base `efsd` `8304dee7`, `efs-fuse` `1463f9b7`. Warnings: 3 in each fault build. Driver
+`scripts/evidence/k170/open_flush_mounted.py`: fix 1 with its `e929a67d7` version (sha256 `3eb056c5`), the others with `726414887`
+(sha256 `59e11142`), copied into both trees. `--no-kick` leaves each hold of the drain buffers in place until a thread next allocates;
+logged holds reached 32 to 34 s. In each fault tree (`--arm base` for the base):
+
+```bash
+timeout -k 15 600 python3 scripts/evidence/k170/open_flush_mounted.py run --tree TREE --arm fix --attempt 2 --out OUT --work /tmp/DIR --port-base 19100 --hard-mib 128 --drain-mib 32 --per-shape 4 --pulse 2 3 --no-kick --trace --readback
+```
+
+Checks: no driver error, unmount 0, all three members exit 0, no leftover process or mount. Raw logs, results and scripts (not in
+Git): node9900 `~/efs-artifacts/k170-20261124/readback-20261128/`, 237 files, `SHA256SUMS` sha256
+`b1f853c8930345e393c95410614352398965690ea523213761f56502555af809`. The run tree was deleted.
+
+**Linux tests on `f53d0021c`** (node9900): 84 of 85 test files pass (`tests/test_k170*.py`, `test_k171*.py`, `test_*append*.py`,
+`test_*write*.py`, `test_*pressure*.py`, `test_*opid*.py` and the files named in the earlier lists), and `mounted_selftest`.
+`test_k170_open_flush.py` did not compile on Linux (`FALLOC_FL_KEEP_SIZE` defined twice), so its sanitizer runs and mutants failed
+with it. After the test-only fix (`5d06f5f83`) the test passes plain, with `EFS_TEST_SANITIZE=1` and with `EFS_TEST_TSAN=1` (0
+ThreadSanitizer warnings), and `open_flush_mutants.py` kills all 14.
+
+**Not checked:** whether the size covers the run when nothing is appended afterwards; which wait uses up the deadline; sync and unit
+files; any hold shorter than 30 s; K171's branch.
+
 ## Row text proposed (for the coordinator)
 
 [K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
@@ -848,28 +959,33 @@ does not edit.
 - `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, a flush inside `write()` still fails at once (ENOMEM in a unit probe); the 48-pair
   ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
   paths read from the code; K171 `176d6b2c7` does not close it."
-- `docs/status/known-errors.md`, K170 line, when `claude/k170-flush-wait` lands: "Why" cell: "The four `write()` paths that publish
-  first now wait for cache room inside their deadline. `fsync` and close still fail at once on the same refusal, and an `O_APPEND`
-  `write()` held for nearly its whole 30 s can still answer `EIO` from its append reservation (both builds, forced hold)." "What
-  decides" cell: "A mounted run that reaches the unit and periodic paths, and an owner for the late-reservation `EIO`."
-- Row text for that `EIO` (new row or a K170 line, for the coordinator): "An `O_APPEND` `write()` that reaches its append
-  reservation with a few milliseconds of its deadline left returns `EIO`, no byte accepted. Seen with every drain buffer held for 30 s
-  by the fault hook, base `56c751ff9` and fix `bc61629a9`."
-- `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: the four `write()` paths that
-  publish first now wait for cache room inside the write's deadline; unit PASS (Mac, Linux), mounted with a forced refusal PASS for
-  the append reservation only; a late append reservation can still answer EIO."
+- `docs/status/known-errors.md`, K170 line, when `claude/k170-flush-wait` lands: "Why" cell: "`write()`, `fsync()`, `close()`,
+  `fallocate()` and `utimensat()` that publish first now wait for cache room inside their deadline (`fsync` and close still answer
+  `EIO` when it ends with no room, the data kept dirty). `ftruncate` still answers `ENOMEM` at once. An `O_APPEND` `write()` whose
+  reservation goes out at the end of its deadline answers `EIO` and leaves NUL bytes of its length in the file (devel too)." "What
+  decides" cell: "A mounted run that reaches the unit, periodic, `fsync` and close waits, and the late-reservation fix (K171)."
+- Row text for the late reservation (stored data; whether it blocks alpha is the coordinator's call): "An `O_APPEND` `write()` that
+  sends its append reservation with milliseconds of its deadline left returns `EIO`, and the file keeps a run of NUL bytes of the
+  call's length at its offset (a later append lands after it). Shown on devel `56c751ff9` (4 of 4 late reservations read back) and on
+  `f53d0021c` (11 of 11), node9900, every drain buffer held 30 s by the fault hook."
+- Row text for the admission `EIO` (K171 or K176 line): "A `write()` whose admission flush is cut by the write's own deadline answers
+  `EIO` instead of `EAGAIN`; nothing is accepted. Seen once, same runs; the code is devel's."
+- `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: calls that publish first now
+  wait for cache room inside their deadline; unit PASS (Mac, Linux), mounted with a forced refusal PASS for the append reservation
+  only. A late append reservation answers `EIO` and leaves a NUL run in the file, on devel too (forced, node9900)."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 - When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
   (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Wait in the flush inside `write()` built (`tests/test_k170_open_flush.py`; mounted, forced: reservation shown, unit and
-  periodic paths not); late append reservation `EIO`; `fsync`, close, `fallocate` and `utimens` still fail at once"; the probe is
-  removed, kept at `a19c30281`.
+  periodic, `fsync` and close not); `ftruncate` still `ENOMEM`; late append reservation `EIO` with a NUL run in the file"; the probe
+  is removed, kept at `a19c30281`.
 
 ## Not checked
 
 - (Shown by test on Nov 27: [State on devel](#state-on-devel-0fc2c0748-2026-11-27).) `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
   would join too many publication units; that flush is the foreground one and can return the same drain NOMEM, which maps to
-  an errno at once. Not changed, listed as owed with close and fsync.
+  an errno at once. Not changed, listed as owed with close and fsync. (On `claude/k170-flush-wait` both wait:
+  [Review fixes](#review-fixes-identity-window-fsync-and-close-2026-11-27).)
 - Can a real malloc failure be told from scratch exhaustion? Yes, in the cases that matter. The counter counts only drain allocations (copies and parity,
   `t_drain` set) that the budget refused; a `malloc` returning NULL (slab or heap path) is not counted, and neither is a writer's, reader's or prefetch refusal
   by another thread. A persistent real allocation failure therefore still returns ENOMEM at once (modes `malloc`, `mask`: the malloc failure with another
@@ -879,8 +995,9 @@ does not edit.
 - The failing 16-task devel run was not traced; the cause is shown at 32 tasks (trace) and by the test, and the 16-task failure printed the same
   `write-admission-fail ... rc=-12` shape. Natural failure is intermittent: 16 tasks failed 1 of 8 on devel, 32 tasks 1 of 3 on node9900
   and 1 of 1 on fstor007; 5 fixed runs at 32 and 7 at 16 are too few to put a bound on the fixed rate, only to show no failure.
-- The same refusal can end a foreground `efs_dcache_flush_ino` (close, fsync: `dcache_flush_ino_pass(ino, 0)`), not changed: its cohort is
-  unbounded and its callers have their own deadlines. A follow-up if a close-time ENOMEM shows up.
+- The same refusal can end a foreground `efs_dcache_flush_ino` (`dcache_flush_ino_pass(ino, 0)`). On `claude/k170-flush-wait`
+  `fsync`, close, `fallocate` and `utimens` wait around it; `ftruncate` calls it directly and still answers `ENOMEM` (read, not
+  tested).
 - A wake for scratch is one broadcast per freed chunk to every waiter that asked; with many waiters that is more wakeups than a single
   event. Not measured separately: CPU per MiB under pressure was not re-measured against K153's figures (throughput is unchanged within
   noise; client CPU was not sampled).
