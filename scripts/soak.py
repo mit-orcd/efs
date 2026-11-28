@@ -400,7 +400,7 @@ class Soak:
                     if role.startswith('client') and len(mem['rss']) % 6 == 1:  # about once a minute
                         try:
                             smaps = Path(f'/proc/{p.pid}/smaps').read_text()
-                        except ProcessLookupError:
+                        except (FileNotFoundError, ProcessLookupError):
                             smaps = ''
                         if smaps:  # empty once the process has exited: a missed sample
                             got = MEMORY.regions(smaps)

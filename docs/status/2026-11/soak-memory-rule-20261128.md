@@ -3,12 +3,15 @@
 Items: [K183](../k/K183.md) (server memory), [K198](../k/K198.md) (mount memory);
 the endurance group of the candidate run. Session S8.
 
-**Verdict.** The rule is built and its unit tests pass. It fails no saved run.
-It does **not** pass the two 12.5 h runs as a whole: every judged `efsd` and one
-mount pass, the other mount reads NOTRUN. **Under the soak's own endurance
-schedule no memory trend can be judged at any length**, because the schedule
-restarts every member within 50 minutes and each mount every 2 hours; only the
-mount cap can then fail the run. Live check: pending.
+**Verdict.** **The candidate run will read K183 NOTRUN** (and the soak judges
+no K198 trend): its endurance group lasts 4 h and a trend needs 12 h. At the
+default schedule this does not improve with length: members 1 to 5 are restarted
+every 50 minutes and each mount every 2 hours. Only members 6 and 7, never
+stopped, could be judged in runs over about 13.3 and 14.3 h, and the run would
+still read NOTRUN for want of a judged mount. The mount cap can fail any run.
+The rule is built, its unit tests pass and it fails no saved run. It does
+**not** pass the two 12.5 h runs as a whole: every judged `efsd` and one mount
+pass, the other mount reads NOTRUN. Live check: pending.
 
 ## What the old rule could and could not detect
 
@@ -77,7 +80,9 @@ table filled).
 | mount +1 MiB/h outside, large mappings level | 1.0 | 12 h (98.5 %) | 12 h | NOTRUN |
 | mount +1 MiB/h outside, large mappings growing | any | never: NOTRUN | never | NOTRUN |
 
-A level series was never failed from 12 h on. Without the minimum, the slope
+A level series was never failed from 12 h on. The test allows a leak to pass
+in 1 of 200 series at the noisiest member level: its first version allowed none
+and saw one. Without the minimum, the slope
 test failed up to 6 % of level series at 4 h. The whole table:
 
 ```bash
@@ -101,6 +106,12 @@ mapping snapshot, so only the cap can be checked on their mounts.
 | 4 h, schedule scale 4, `0b2c6c583` | 4 h | NOTRUN, no FAIL | nothing judged | 192.3 |
 | 15 minutes | 0.25 h | NOTRUN, no FAIL | nothing judged | 147.0 |
 
+Member slopes here differ from the K183 tables for the same processes because
+K183's judge reads 60 s samples (`k183.jsonl`) and this replay the soak's 10 s
+samples, which smooth each 10 minute median (member 5 of the run without stops,
+whole window: -0.03 [-0.15, +0.09] there, +0.02 [+0.01, +0.04] here). The
+refactored `judge.py` reprints the committed K183 server tables of both runs.
+
 With 1 MiB/h added to every process of the 12.5 h runs (`--leak 1`): all 8
 judged members FAIL; one of the 4 mount series FAILs (`client-1`, stop run) and
 3 read NOTRUN because their large mappings were growing or undecided; no
@@ -119,6 +130,17 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/evidence/s8/memory_replay.py --leak 1 
 Output and the detection table: `/Users/mike/efs-artifacts/memory-rule-20261128/`
 (`SHA256SUMS` sha256
 `58924fbf3477eaf92137916ad30d09ac48ef449dc87de714c1aa8b086ed860b2`).
+
+## The change to the candidate runner
+
+The task named the soak and the judge, not the candidate runner. Without a change
+there, K183 would read PASS from a soak that exits 0 having judged no memory. So
+`scripts/candidate_plan.tsv` gives row K183 the gate `SK=memory`,
+`scripts/candidate_run.py` reads the memory verdict from the soak's
+`result.json` for such a row, and `tests/test_candidate_run.py` accepts and
+tests the name. The plan file's change moves the plan hash that `--combine`
+compares, together with the commit. To revert, restore the plan cell, those
+lines and the test.
 
 ## Checks of the code
 
@@ -140,5 +162,10 @@ PASS; `judge.py --self-test` PASS.
   growing before a rotation. In the 12.5 h replay no member did.
 - A member leading a Raft group is not treated differently; an 8 MiB step on
   gaining leadership inside a judged window can read as growth.
-- `scripts/evidence/ez/ez_soak.py` overrides the sampler; its runs would read
+- `scripts/evidence/ez/ez_soak.py` overrides the sampler, so its runs read
   memory NOTRUN.
+- The one-off scripts `scripts/evidence/s8/analyze.py`, `detail.py` and
+  `slopes.py` read the old report's `windows` and do not run on a new
+  `plateau.json`.
+- The replay of the saved runs is a script over evidence kept outside Git, not a
+  unit test.
