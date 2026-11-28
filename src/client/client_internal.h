@@ -254,6 +254,9 @@ void efs_client_report_pressure_stats(struct efs_report_pressure *out);
 void efs_client_mark_ino_dirty(efs_ino_t ino);
 int efs_client_ino_is_dirty(efs_ino_t ino);
 int efs_client_ino_has_unpublished_data(efs_ino_t ino);
+/* K188: largest end in (above, upto] of this client's own written bytes that no REPORT has applied; a result at
+ * or below above means none. */
+uint64_t efs_client_ino_written_end(efs_ino_t ino, uint64_t above, uint64_t upto);
 /* Explicit utimens: data-path mtime bumps and REPORT echoes must not
  * put "now" back over a user-set (possibly older) mtime. */
 void efs_client_mtime_pin(efs_ino_t ino);
@@ -279,6 +282,10 @@ void efs_client_stage_evict_kick(void);
  * Balanced pin/unpin around the op. Takes only its own leaf lock. */
 void efs_client_stage_pin(efs_ino_t ino);
 void efs_client_stage_unpin(efs_ino_t ino);
+/* K188 (write.c): the host granted this client the append [start, end) of ino. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end);
+/* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
+void efs_client_append_closed(efs_ino_t ino);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);

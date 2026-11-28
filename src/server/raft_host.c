@@ -27525,6 +27525,29 @@ static int host_report_stale_verdict(int rc, int had_stale)
     return had_stale && (rc == EFS_OK || rc == EFS_ERR_BUSY) ? EFS_ERR_STALE : rc;
 }
 
+#if EFS_FAULTS
+/* Test-only (K188): while EFS_FAULT_REPORT_STALE_FILE names an inode (decimal), the next clean REPORT with chunks of
+ * that file is answered STALE, as a stale record of another file in it would: every record applied, no OPEN append
+ * resolved. Removing the file makes it once. */
+static int host_fault_report_stale(const efs_ino_t *ino, uint32_t n)
+{
+    const char *gate=getenv("EFS_FAULT_REPORT_STALE_FILE");
+    unsigned long long want=0;
+    /* sync: test-only fault or debug hook */
+    FILE *f=gate?fopen(gate,"r"):NULL;
+    if(!f)return 0;
+    if(fscanf(f,"%llu",&want)!=1)want=0;
+    fclose(f);
+    for(uint32_t i=0;i<n;i++)
+        if(ino[i]==(efs_ino_t)want && unlink(gate)==0) {
+            /* sync: test-only fault or debug hook */
+            fprintf(stderr,"host-fault: report ino=%llu answered STALE\n",want);
+            return 1;
+        }
+    return 0;
+}
+#endif
+
 static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -28011,6 +28034,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * those). The resolve pass below stays gated on a fully clean
          * round, matching the old whole-batch STALE behavior. */
         rc = host_report_stale_verdict(rc, had_stale);
+#if EFS_FAULTS
+        if (rc == EFS_OK && host_fault_report_stale(uino, nu))
+            rc = EFS_ERR_STALE;
+#endif
         host_report_note.phase = fail_phase;
         /* G2: name the request, so a failed split joins its receipt. */
         if (count >= 256u || n_inval ||

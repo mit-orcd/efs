@@ -42,9 +42,11 @@ struct efs_pending_create {struct request request;};
 static int open_acquired,stage_rc,releases;
 static int check_dir_wx(const struct efs_inode *p){(void)p;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p){memset(p,0,sizeof(*p));p->ino=ino;p->mode=parent_mode;p->gid=3001;return EFS_OK;}
-static struct efs_pending_create *efs_pending_create_alloc(void){return calloc(1,sizeof(struct efs_pending_create));}
+static int slot_rc;static uint64_t slot_deadline;
+static int efs_pending_create_alloc(uint64_t d,struct efs_pending_create **p){slot_deadline=d;*p=slot_rc?NULL:calloc(1,sizeof(struct efs_pending_create));return slot_rc?slot_rc:*p?0:-1;}
 static void efs_pending_create_free(struct efs_pending_create *p){free(p);}
 static void efs_pending_create_queue(struct efs_pending_create *p){free(p);}
+static int settles;static uint64_t settle_deadline;static void efs_pending_create_settle(struct efs_pending_create *p,uint64_t d){settles++;settle_deadline=d;free(p);}
 static void capture(mode_t mode,uid_t uid,gid_t gid){captured_mode=mode;captured_uid=uid;captured_gid=gid;}
 static uint64_t deadline;static uint64_t stats_now_ms(void){return 0;}static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_fuse_create_begin_wait(struct request *r,efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid){(void)p;(void)name;assert(deadline==30000);capture(mode,uid,gid);open_acquired=0;r->complete=1;r->result=create_rc;r->generation=1;r->inode.ino=42;return create_rc;}
@@ -71,6 +73,8 @@ static void check_all(int setgid,int context){
  struct fuse_file_info fi={0};efs_ino_t ino=0;
  assert(!efs_fuse_create_at(1,"file",0640,&fi,&ino,NULL)&&!deadline); /* K184: one budget around both waits, restored */
  assert(captured_gid==expected_gid && captured_uid==expected_uid && captured_mode==(S_IFREG|0640));
+ assert(!settles||settle_deadline==30000);int before=settles;
+ assert(!efs_fuse_create_at(1,"node",0640,NULL,&ino,NULL)&&settles==before+1&&settle_deadline==30000); /* K192: mknod */
  assert(!efs_fuse_mkdir_at(1,"dir",0750,&ino,NULL));
  assert(captured_gid==expected_gid && captured_uid==expected_uid && captured_mode==(S_IFDIR|0750|(setgid?S_ISGID:0)));
  assert(!efs_fuse_symlink_at("file",1,"link",&ino));
@@ -79,6 +83,12 @@ static void check_all(int setgid,int context){
 int main(void){
  check_all(1,1);check_all(0,1);check_all(1,0);check_all(0,0);
  struct fuse_file_info fi={0};efs_ino_t ino=999;
+ /* K192: no slot by the caller's deadline is the create path's BUSY; the deadline is left as it was */
+ slot_rc=EFS_ERR_BUSY;deadline=10;
+ assert(efs_fuse_create_at(1,"full",0640,&fi,&ino,NULL)==-EBUSY&&slot_deadline==10&&deadline==10&&ino==999);
+ slot_rc=EFS_ERR_NOMEM;deadline=0;
+ assert(efs_fuse_create_at(1,"no-memory",0640,NULL,&ino,NULL)==-ENOMEM&&slot_deadline==30000&&!deadline&&ino==999);
+ slot_rc=0;
  stage_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"stage-refused",0640,&fi,&ino,NULL)==-EBUSY&&releases==1&&!open_acquired);stage_rc=0;
  int errors[]={EFS_ERR_QUOTA,EFS_ERR_NOMEM,EFS_ERR_BUSY,EFS_ERR_NET,EFS_ERR_IO};
  int expected[]={-ENOSPC,-ENOMEM,-EBUSY,-EIO,-EIO};
