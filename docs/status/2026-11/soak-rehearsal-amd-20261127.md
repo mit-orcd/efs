@@ -985,7 +985,8 @@ judged.
 119 GB, Linux 7.0.0-43, glibc 2.43, gcc 15.2.0, Python 3.14.4), TCP on loopback,
 O_DIRECT, quota 8G, fault daemon `tests/faults/efsd` `4d8a5e0c…`, `efs-fuse`
 `763f57fb…`, `efs-mgmt` `29cc7824…`, `heapstat.so` `ec3feea2…`, driver `run.py`
-`ccd6bd6b…` (the file committed in `10aa5357e`). Command as in the rule, 12.5 h.
+`ccd6bd6b…` (the file committed in `10aa5357e`; full values in
+`long-command.txt` of the evidence). Command as in the rule, 12.5 h.
 Load ran 20:09:37–08:39:37Z (Nov 27–28); the process ended at 08:41:42Z with
 rc 1.
 
@@ -1002,23 +1003,30 @@ print the same verdict tables, rotation times and verdict; the newer one adds
 thread columns to the descriptive table.
 
 MiB/h with 95 % interval, load hours 2–12.5. Resident levels are medians of the
-first and last load hour.
+first and last load hour; "across its rotation" is the median of the 30 minutes
+after minus the 30 minutes before (5 left out on each side).
 
-| server | resident: whole | resident: late half | heap: whole | heap: late half | resident MiB, first → last | drop at its rotation (resident), MiB | verdict |
+| server | resident: whole | resident: late half | heap: whole | heap: late half | resident MiB, first → last | resident across its rotation, MiB | verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | +0.09 [-0.01, +0.18] | -0.07 [-0.25, +0.12] | +0.04 [+0.00, +0.09] | -0.05 [-0.14, +0.04] | 42.7 → 45.0 | -1.4 | flat |
-| 2 | +0.30 [+0.17, +0.42] | +0.48 [+0.21, +0.75] | +0.08 [+0.02, +0.13] | +0.03 [-0.10, +0.17] | 49.0 → 55.1 | -2.2 | flat |
-| 3 | +0.21 [+0.02, +0.39] | +0.41 [+0.02, +0.81] | +0.06 [+0.01, +0.11] | +0.05 [-0.04, +0.14] | 51.8 → 57.7 | -2.8 | flat |
-| 4 | +0.06 [-0.03, +0.15] | -0.04 [-0.20, +0.11] | +0.01 [-0.09, +0.10] | -0.07 [-0.35, +0.21] | 33.2 → 35.2 | -0.4 | flat |
+| 1 | +0.09 [-0.01, +0.18] | -0.07 [-0.25, +0.12] | +0.04 [+0.00, +0.09] | -0.05 [-0.14, +0.04] | 42.7 → 45.0 | +1.4 | flat |
+| 2 | +0.30 [+0.17, +0.42] | +0.48 [+0.21, +0.75] | +0.08 [+0.02, +0.13] | +0.03 [-0.10, +0.17] | 49.0 → 55.1 | +2.2 | flat |
+| 3 | +0.21 [+0.02, +0.39] | +0.41 [+0.02, +0.81] | +0.06 [+0.01, +0.11] | +0.05 [-0.04, +0.14] | 51.8 → 57.7 | +2.8 | flat |
+| 4 | +0.06 [-0.03, +0.15] | -0.04 [-0.20, +0.11] | +0.01 [-0.09, +0.10] | -0.07 [-0.35, +0.21] | 33.2 → 35.2 | +0.4 | flat |
 | 5 (no Raft group) | -0.03 [-0.15, +0.09] | -0.14 [-0.40, +0.12] | -0.00 [-0.07, +0.06] | -0.07 [-0.24, +0.10] | 25.0 → 24.5 | - | flat |
 
-- **Closest to the limit:** member 2's resident memory. It is flat by the
-  whole-window bound (0.42 under 0.5, late half upper bound 0.75 under 1.0); its
-  late-half slope, +0.48, is just under 0.5. Its heap in use did not move
-  (+0.08 and +0.03), nor did its thread count rise.
+- **Closest to the limit: members 2 and 3**, two of the three the stop run
+  judges. Both are flat only by the second clause (whole-window upper bound 0.42
+  and 0.39 under 0.5; late-half upper bound 0.75 and 0.81 under 1.0), and both
+  late-half resident slopes are above zero (lower bounds +0.21 and +0.02). By 10
+  minute medians member 2 stayed at 51–54 MiB from hour 2 to 9.8 and 53–56 from
+  hour 10; member 3 at 53.5–57.6 and then 56.5–59.2. So each sits about 2 MiB
+  higher from around its own rotation (hour 10.17) on, in resident and anonymous
+  memory, with the heap in use slope about zero. Description only; the cause is
+  not identified, and the run is too short after it to show whether it stays.
 - **`raft.log` rotations, load hours:** member 1 at 7.28, members 2, 3 and 4 at
-  10.17; member 5 did not rotate. No server's resident memory fell by 5 MiB
-  or more at its rotation, so every series is judged by its slopes. The profile's
+  10.17; member 5 did not rotate. No server's resident memory fell across its
+  rotation (the rule looks for a fall of 5 MiB or more), so every series is
+  judged by its slopes. The profile's
   expectation held: server memory did not follow `raft.log`.
 - Server thread counts drifted down (0.13–0.54 an hour).
 
@@ -1038,6 +1046,10 @@ No call through either mount failed.
   not identified**, and it is not shown how large it can get; the earlier 280 MiB
   prediction assumed no new mapping and was wrong. No verify and no mount log
   line other than `fsync-split` timing falls near the release.
+- Mount 0 alone carries the added create/`rename`/`unlink` lane (and attaches
+  through member 1); mount 1 does not. After the release it rose again at a
+  similar rate (263 → 339 in 3.4 hours, about 23 an hour). That does not show the
+  lane causes it.
 - Mount 1's rise sits mostly outside `malloc` (+2.6 of +3.0 MiB/h).
 
 **What this does not show.** Growth slower than 0.5 MiB/h; behaviour with
