@@ -19802,8 +19802,8 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
             request->create.uid,request->create.gid,EFS_CREATE_F_PENDING,0,&request->q,
             request->shard,1,covered,&out->rpc,&settled);
         /* K199: too large to apply is final. Unrecorded, the client keeps the identity and resends it for ever. */
-        if(out->rpc.status==EFS_INODE_RPC_OVERFLOW)
-            (void)host_create_refuse(h,out->shard,&request->q,EFS_ERR_OVERFLOW,&hint);
+        if(out->rpc.status==EFS_INODE_RPC_OVERFLOW) /* final only once recorded: else answer why it is not */
+            set_inode_rc(&out->rpc,host_create_refuse(h,out->shard,&request->q,EFS_ERR_OVERFLOW,&hint),hint);
     }
     /* Ordinary failure is not terminal proof. Query the retained shard after
      * the mutation, including recorded negative verdicts and lost replies. */
@@ -19814,14 +19814,6 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
     covered=submitted.status==EFS_INODE_RPC_OK?settled:0;
     rc=host_retained_create_proof(h,request,out,&hint,&covered);
     if(!out->known && rc!=EFS_ERR_AGAIN)out->rpc=submitted;
-}
-
-/* K199: the per-shard limit of an ancestor chain (HOST_PVER_PER_SHARD, HOST_EXPIRY_PER_SHARD). */
-static int host_chain_shard_full(const char *phase, uint32_t shard, uint32_t limit)
-{
-    efs_telemetry_log(0, "raft-host: namespace-capacity phase=%s shard=%u limit=%u rc=%d: too many ancestors on "
-            "one shard for one transaction\n", phase, shard, limit, EFS_ERR_OVERFLOW);
-    return EFS_ERR_OVERFLOW;
 }
 
 static int host_namespace_capacity(const char *phase, uint32_t used)
@@ -19855,17 +19847,9 @@ struct host_pver_guard {
     uint64_t ver;
 };
 
-/* K199: one RESOLVE takes EFS_TXN_RESOLVE_ITEMS items of one transaction on one shard, and an operation that walks the
- * ancestor chain adds records to the ancestors' shards, which the user chooses by choosing directories. The limit is
- * what the operation's own records leave if they all share that shard; it is checked before the first PREPARE. */
-#define HOST_RENAME_DIR_ITEMS 40u       /* a directory rename's records other than the ancestor guards */
-#define HOST_PVER_PER_SHARD 8u          /* ancestors on one shard: one guard, one item each */
-_Static_assert(HOST_RENAME_DIR_ITEMS + HOST_PVER_PER_SHARD <= EFS_TXN_RESOLVE_ITEMS,
-               "a directory rename no longer fits one RESOLVE");
-
 /* Ancestry of dst_parent as shared pver GUARDs (not exclusive on the
- * inode row). src in the chain is INVAL. Too many distinct shards, or too many
- * of them on one shard, is OVERFLOW, distinct from contention. */
+ * inode row). src in the chain is INVAL. Too many distinct shards is
+ * OVERFLOW (EFS_TXN_NAMESPACE_MAX_PART), distinct from contention. */
 static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
                                  efs_ino_t src, struct efs_txn_parts *parts,
                                  struct host_pver_guard *g, int *ng, int *hint)
@@ -19890,11 +19874,6 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
             return EFS_ERR_INVAL;
         if (*ng >= EFS_TXN_NAMESPACE_MAX_PART)
             return host_namespace_capacity("ancestry", (uint32_t)*ng);
-        uint32_t same = 0;
-        for (int i = 0; i < *ng; i++)
-            same += g[i].shard == sh;
-        if (same >= HOST_PVER_PER_SHARD)
-            return host_chain_shard_full("ancestry-shard", sh, HOST_PVER_PER_SHARD);
         rc = efs_kv_key_pver(sh, cur, g[*ng].key, &g[*ng].klen);
         if (rc == EFS_OK)
             rc = efs_txn_ver_get(h->kv, g[*ng].key, g[*ng].klen, &g[*ng].ver);
@@ -19915,11 +19894,6 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
     return host_namespace_capacity("ancestry", (uint32_t)*ng);
 }
 
-#define HOST_EXPIRY_CREATE_ITEMS 33u    /* a create with an expiry birth, other than the ancestor records */
-#define HOST_EXPIRY_PER_SHARD 3u        /* ancestors on one shard: a guard and a policy image, four items each */
-_Static_assert(HOST_EXPIRY_CREATE_ITEMS + 4u * HOST_EXPIRY_PER_SHARD <= EFS_TXN_RESOLVE_ITEMS,
-               "a create with an expiry birth no longer fits one RESOLVE");
-
 static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
                                uint64_t now,struct host_expiry_birth *birth,int *hint)
 {
@@ -19930,10 +19904,6 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
         seen[birth->count]=parent;
         struct host_expiry_source *v=&birth->source[birth->count];
         v->shard=efs_kv_inode_shard(parent);
-        uint32_t same=0;
-        for(uint32_t i=0;i<birth->count;i++)same+=birth->source[i].shard==v->shard;
-        if(same>=HOST_EXPIRY_PER_SHARD)
-            return host_chain_shard_full("expiry-ancestry-shard",v->shard,HOST_EXPIRY_PER_SHARD);
         int rc=host_read_index(h,efs_raft_shard_group(v->shard),hint);
         if(rc==EFS_OK)rc=efs_kv_key_pver(v->shard,parent,v->pver_key,&v->pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&v->pver);

@@ -9,13 +9,18 @@ With --restart-with TREE (a built tree), the members are then stopped and starte
 TREE/tests/faults/efsd: it shows what a build that has the K199 halt answers over a log that another build committed
 and cannot apply. They are started a second time to show that the halt returns.
 
+With --recover-with TREE (a tree whose server applies what stalled this one), the members are started again under
+TREE's server and the call that never returned must have been applied: the entry is there, a mkdir at the root
+succeeds and the replicas are identical. K199_RESTART=1 does the same restart with this tree after a call that
+succeeded.
+
 With --expiry-create, the cluster expiry policy is switched on and the first directory of the chain gets a folder
 policy; the call under test is then mknod of a file in the deepest directory (an expiry birth reads all DEPTH
 directories), not a rename; K199_CALL=symlink makes it a symlink. K199_REPEAT=N repeats the call up to N times
 (stopping at EBUSY or no answer) and then makes two files at the mount root. K199_SPREAD=1 names the chain plainly,
 so its directories fall on many shards (the 144-ancestor limit rather than the per-shard one).
 
-usage: deep_rename.py DEPTH [--restart-with TREE | --expiry-create]
+usage: deep_rename.py DEPTH [--restart-with TREE | --recover-with TREE | --expiry-create]
 Needs Linux, FUSE, tests/faults/efsd (no fault armed) and efs-fuse in the tree the script lies in. Starts three
 members and one mount, prints the result lines, then stops every process it started by pid. K199_PORT_BASE=N takes
 the listen ports from N..N+99.
@@ -139,6 +144,27 @@ def restarted(cl, tree, tag, left):
             cl.c.stop(i)
 
 
+def replayed(cl, tree, made, tag):
+    """the same stores under TREE's server: it applies what is committed, the made entry is there, replicas agree"""
+    for mount in list(cl.mounts):
+        mount.close()
+        cl.mounts.remove(mount)
+    for i in (1, 2, 3):
+        cl.c.stop(i)
+    k.EFSD = Path(tree).resolve() / 'tests/faults/efsd'
+    for i in (1, 2, 3):
+        cl.c.restart(i)
+    cl.c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    view = cl.mount(3, 'replayed')
+    wait(cl.c, 'the entry is visible after the restart', lambda: os.path.lexists(view.path / made))
+    os.mkdir(view.path / 'after-restart')
+    view.close()
+    cl.mounts.remove(view)
+    k.assert_replicas_identical(cl.c)
+    print(f'{tag}: restart with {tree}: the entry is there, mkdir at the root succeeds, replicas identical, '
+          f'{cl.count(" INCOMPATIBLE entry ")} halt lines', flush=True)
+
+
 def main():
     depth = int(sys.argv[1])
     if os.environ.get('K199_PORT_BASE'):
@@ -198,9 +224,16 @@ def main():
             for line in k.mgmt(cl.c.env, 'raft-status', cl.c.ep(i))[1].splitlines():
                 if re.search(r'\bgroup[= ]0\b', line):
                     print(f'K199 depth={depth}: member {i}: {line.strip()}')
+        made = (deepest / ('born' if expiry else 'moved')).relative_to(cl.a.path)
         if len(sys.argv) > 2 and not expiry:
-            assert sys.argv[2] == '--restart-with' and all(p.poll() is not None for p in left), 'a call is still open'
-            restarted(cl, sys.argv[3], f'K199 depth={depth}', left)
+            assert sys.argv[2] in ('--restart-with', '--recover-with'), sys.argv[2]
+            assert all(p.poll() is not None for p in left), 'a call is still open'
+            if sys.argv[2] == '--restart-with':
+                restarted(cl, sys.argv[3], f'K199 depth={depth}', left)
+            else:
+                replayed(cl, sys.argv[3], made, f'K199 depth={depth}')
+        elif os.environ.get('K199_RESTART'):
+            replayed(cl, Path(__file__).resolve().parents[3], made, f'K199 depth={depth}')
     finally:
         stuck = [p for p in left if p.poll() is None]
         if stuck:
