@@ -2,7 +2,7 @@
 
 Verdict: **PASS on intel2: a directory rename and an expiry-policy create into a deep one-shard chain succeed, the
 group keeps applying, and a group that the old build stalled applies the entry after a restart. NOTRUN: full gate,
-gcc 11 frames, TSan, ASan, Python 3.9 execution, RDMA.** Row [K199](../k/K199.md). Branch
+gcc 11 frames, TSan, ASan, Python 3.9 execution (changed scripts only parsed under 3.9.6), RDMA.** Row [K199](../k/K199.md). Branch
 `claude/k199-resolve-paging`, on top of [step 1](k199-apply-halt-20261128.md) (`7336a2e07`); old build compared:
 devel `3fb2b260d`.
 
@@ -46,7 +46,8 @@ POSIX lists no `EOVERFLOW` for `rename()` or `mknod()`; the server already answe
 
 By search of `src` and `include`: the constant was used by the accumulator's three arrays, the two capacity tests in
 it, the halt line and one comment. A RESOLVE command carries no item count; a snapshot carries records, not batches;
-the accumulator stays on the heap (`tests/test_txn_stack_frames.py` refuses an on-stack one).
+the accumulator stays on the heap (`tests/test_txn_stack_frames.py` refuses an on-stack one). No reference to the removed
+names or halt wording is left outside `docs/archive` and the generated graph.
 
 ## The ceiling in operator terms
 
@@ -105,7 +106,9 @@ intel2, one host, 3 members and FUSE mounts over TCP loopback, ports 18800-18899
 - Unit tests, daemon tests, benchmark table, frames: `abb391fd7` (all 2,497 files under `src include tests scripts
   Makefile` compared by sha256). Between the two only the accumulator's member order and its free loop changed.
 - `f68bfa204` adds only the publication compile-time assert. Rebuilt (`efsd`, `libefs.a`) and re-run on it: the 13
-  unit binaries, the 235 `tests/test_*.py`, `mkdir_alloc_claim_gate.py` and the frame test; all pass.
+  unit binaries, the 235 `tests/test_*.py` that mention `csrc`, `mkdir_alloc_claim_gate.py` and the frame test; all
+  pass. On the same sources, a second build (`efsd` `81d24f1b...`): the 67 other tests that read the changed sources;
+  all pass.
 - sha256, this change: `efsd` `1b2a5e9c...`, `efs-fuse` `c3c800fb...`, `tests/faults/efsd` `75ce4036...`; devel:
   `db217857...`, `808c3ab2...`, `250aac3c...`.
 
@@ -144,9 +147,16 @@ Live apply times: on a copy of each tree run [`apply_time.py`](../../../scripts/
 rebuild `tests/faults/efsd`, then run `deep_rename.py` in the copy with `EFS_RAFT_OBS=1 K199_TIMES=1`. Benchmark: the
 build lines are at the top of [`resolve_bench.c`](../../../scripts/evidence/k199/resolve_bench.c).
 
-Units: make and run `tests/test_{txn,kv_lsm,kv_lsm_concurrent,snap_import_pump,snap_import_host,append_transaction,expiry,meta_apply,pub_stage,txn_retire,sim,session_fence_guard,txn_resolve_faults}`
-every `tests/test_*.py` that mentions `csrc`, and `tests/mkdir_alloc_claim_gate.py` and
-`tests/test_txn_stack_frames.py` (all after `make libefs.a`). Daemons: `tests/posix/posix_expiry.py --private`,
+Units: make and run `tests/test_{txn,kv_lsm,kv_lsm_concurrent,snap_import_pump,snap_import_host,append_transaction,expiry,meta_apply,pub_stage,txn_retire,sim,session_fence_guard,txn_resolve_faults}`;
+then every `tests/test_*.py` that mentions `csrc`, `tests/mkdir_alloc_claim_gate.py` and
+`tests/test_txn_stack_frames.py` (all after `make libefs.a`). The other tests that read the changed sources (67; after
+the `make` line above), `test_b6_unavailable.py` once with `EFS_B6_MODES=down` and once with `refuse`:
+
+```sh
+grep -lE 'raft_host\.c|meta/txn\.c|kv_lsm\.c|sim_txn\.c|common\.[ch]|efs/(txn|kv|kv_lsm|common)\.h' tests/*.py | xargs grep -L csrc
+```
+
+Daemons: `tests/posix/posix_expiry.py --private`,
 `tests/test_expiry_policy_live.py`, `tests/test_k184_create_stale.py`, `tests/test_k192_mknod_burst.py`,
 `tests/test_k189_mkdir_exclusive.py`, `tests/test_k154_prepared_retry.py unlink` and `rmdir`,
 `tests/test_k189_commit_aborted.py unlink`, `tests/test_k189_name_matrix.py root nested --families-ab`,
@@ -157,6 +167,7 @@ every `tests/test_*.py` that mentions `csrc`, and `tests/mkdir_alloc_claim_gate.
 | check | result |
 |---|---|
 | 13 unit binaries; 235 `csrc` tests; `mkdir_alloc_claim_gate.py` | pass |
+| 67 other tests reading the changed sources (A6, B6, K22, K163 and K168 among them) | pass |
 | the 9 daemon runs above, and the name matrix 36/36 | pass (expiry POSIX 120 s, K126 70 s, others 6-30 s) |
 | `test_k199_resolve_grows` | 300 exclusive records and 600 guards, COMMIT and ABORT: one batch each, versions bumped from current, no record left |
 | `test_k199_resolve_halt` | 600 records apply and stay over restarts; a batch of 32,968 records and a RESOLVE of 32,769 halt with the cause, nothing applied; 208 allocations of a 100-record apply each failed once (all that grow the batch among them): retried, nothing half-applied, 101 needed the store reopened (as on devel after a failed commit) |
@@ -182,5 +193,7 @@ Frames (gcc 14 `-fstack-usage`, changed `.c` files, devel to this change, bytes)
   over its 5 s budget row.
 
 Raw logs (not in Git): `/Users/mike/efs-artifacts/k199-step2-20261128/`, `SHA256SUMS` sha256
-`c715b3c390d0a6a1e2d2823c5c3b143d1e081d9ead827d3e9c087348e2917e3a`. `portrun.py`, `live.sh`, `d.sh` and `units.sh`
-there only confine ports and run the lists above.
+`023c52ece9a72f2fc7a0f93a6d80c6cfeeb9fa537f99386aca3d9cb043a8d702`. `portrun.py`, `live.sh`, `d.sh` and `units.sh`
+there, and `confine.py` and `rest.sh` under `logs/final-f68bfa204/`, only confine ports and run the lists above.
+`rest-run/rest/summary-fast` has one `rc=5` for `test_stage3_h_correlation` (the wrapper passed a relative path); it
+passes in `summary-live`.
