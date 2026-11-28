@@ -24,7 +24,12 @@ below are in place). Fault hooks:
     placed a fragment there). The batch is then packed: every new segment
     has three fragments on running members (none on 4 or 6), node 6 failed
     the packer's placement probe and was replaced by a spare, no segment was
-    written degraded, `Degraded segments: 0`.
+    written degraded, `Degraded segments: 0`. A segment's three members are a
+    pseudo-random pick keyed by its time-based id, so a few segments can all
+    miss node 6 (2.6 % of batches of four). Spare batches are therefore
+    written before the faults (a write with two members gone can return EIO)
+    and held open, which the packer skips: one at a time is closed, and
+    checked like the first, until placement has chosen node 6.
  2. Refusal at write time: node 6 resumes and refuses segment PUTs, node 4
     returns. Batches are packed until placement chose node 6 at least once
     (at most four): the packer cancels each admission whose fragment node 6
@@ -57,6 +62,8 @@ env.update(EFS_FAULT_PACK_MIN_AGE_MS='20000', EFS_FAULT_PACK_INTERVAL_MS='200',
            EFS_FAULT_PACK_PLACE_DOWN='6', EFS_FAULT_SEGMENT_PUT_REFUSE=str(flags))
 SIZES = (300, 4096, 9000, 12000, 16384)
 BATCH = 60  # about five segments of 128 KiB over the two groups
+SPARES, SPARE_FILES = 4, 24  # step 1: spare batches of 16 KiB files, each at least a segment per group
+held = []  # descriptors that keep the unused spare batches open
 files = {}
 t0 = time.time()
 
@@ -71,6 +78,16 @@ def batch(m, tag):
     for k, name in enumerate(names):
         write(m, name, SIZES[k % len(SIZES)])
     return names
+
+
+def held_batch(m, tag):
+    got = []
+    for k in range(SPARE_FILES):
+        name = f'{tag}-{k}'
+        write(m, name, SIZES[-1])
+        got.append((name, os.open(m.path / name, os.O_RDONLY)))
+        held.append(got[-1][1])
+    return got
 
 
 def status(c, i):
@@ -203,6 +220,7 @@ try:
 
     # 1. Node 4 down, node 6 added and silent, then the packer runs. The
     # counters are taken after the stop: they are per daemon since start.
+    spares = [held_batch(a, f'spare{n}') for n in range(SPARES)]
     before = segments(c)
     probes0 = count(c, r'fragment \d: node 6 failed the placement probe; placed on spare node')
     names2 = batch(a, 'down')
@@ -226,10 +244,21 @@ try:
                 time.sleep(0.2)
     print(f'1a. node 4 stopped and node 6 added then silent: nodes 1, 2, 3, 5 mark both down '
           f'({time.time() - t_stop:.1f} s after the stop) PASS')
-    wait_packed_logged(c, (1, 2, 3, 5), base, BATCH, 'node 4 down, node 6 silent')
+    released, packed = 0, BATCH
+    while True:
+        wait_packed_logged(c, (1, 2, 3, 5), base, packed, f'node 4 down, node 6 silent, {released} spare batches')
+        probes = count(c, r'fragment \d: node 6 failed the placement probe; placed on spare node') - probes0
+        if probes or released == SPARES:
+            break
+        for name, fd in spares[released]:
+            os.close(fd)
+            held.remove(fd)
+            names2.append(name)
+        released += 1
+        packed += SPARE_FILES
     new2 = check_new(c, before, (1, 2, 3, 5), 'node 4 down, node 6 silent')
-    probes = count(c, r'fragment \d: node 6 failed the placement probe; placed on spare node') - probes0
-    assert probes >= 1, logs(c, (1, 2, 3))[-4000:]
+    assert probes >= 1, f'placement never chose node 6 in {len(new2)} segments, {released} spare batches\n' \
+        + logs(c, (1, 2, 3))[-4000:]
     assert not degraded_lines(c), degraded_lines(c)
     assert not re.search(r'fragment \d+ for node [46] not acknowledged', logs(c, (1, 2, 3, 5)))
     (flags / 'refuse-6').write_text('')  # step 2: node 6 refuses from the moment it resumes
@@ -237,8 +266,9 @@ try:
     stopped = None
     s2 = packer_stats(c)
     assert s2['degraded'] == s1['degraded'] and degraded_status(c, 1) == 0, (s2, status(c, 1))
-    print(f'1b. packed with node 4 down and node 6 silent: {len(new2)} segments, three fragments on '
-          f'running members each, node 6 replaced after {probes} failed probes, nothing degraded PASS '
+    print(f'1b. packed with node 4 down and node 6 silent: {len(new2)} segments ({released} spare batches '
+          f'released), three fragments on running members each, node 6 replaced after {probes} failed probes, '
+          f'nothing degraded PASS '
           f'({time.time() - t0:.0f} s)')
 
     # 2. A destination refusing at write time; node 4 returns meanwhile.
@@ -288,6 +318,11 @@ try:
 finally:
     if stopped and stopped in c.procs:
         c.procs[stopped].send_signal(signal.SIGCONT)
+    for fd in held:
+        try:
+            os.close(fd)
+        except OSError:
+            pass  # the mount is closed next; the failure that got here is the one to report
     for m in mounts:
         m.close()
     c.stop_all()
