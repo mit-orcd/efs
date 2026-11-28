@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "5f348930ba6bf703ab0aaea5d4b34a1dab089e06"
+      "source_commit": "6ac95d0eaba2a02aa8df5e14ed2d62cf74290055"
     }
   },
   "links": [
@@ -1095981,7 +1095981,7 @@
       "relation": "contains",
       "source": "tests_test_query_delta",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L244",
+      "source_location": "L265",
       "target": "tests_test_query_delta_main",
       "weight": 1.0
     },
@@ -1096014,7 +1096014,7 @@
       "relation": "contains",
       "source": "tests_test_query_delta",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L242",
+      "source_location": "L259",
       "target": "tests_test_query_delta_worker_fixture",
       "weight": 1.0
     },
@@ -1096052,7 +1096052,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L124",
+      "source_location": "L135",
       "target": "include_efs_kv_efs_kv_del",
       "weight": 1.0
     },
@@ -1096065,7 +1096065,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L69",
+      "source_location": "L77",
       "target": "include_efs_kv_efs_kv_put",
       "weight": 1.0
     },
@@ -1096078,7 +1096078,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L68",
+      "source_location": "L63",
       "target": "include_efs_kv_key_efs_kv_inode_shard",
       "weight": 1.0
     },
@@ -1096091,7 +1096091,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L68",
+      "source_location": "L76",
       "target": "src_kv_kv_key_efs_kv_key_inode",
       "weight": 1.0
     },
@@ -1096104,7 +1096104,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L73",
+      "source_location": "L81",
       "target": "src_kv_kv_key_efs_kv_key_lane",
       "weight": 1.0
     },
@@ -1096117,7 +1096117,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L73",
+      "source_location": "L81",
       "target": "src_kv_kv_key_efs_kv_lane_shard",
       "weight": 1.0
     },
@@ -1096130,7 +1096130,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L201",
+      "source_location": "L66",
       "target": "src_kv_kv_key_efs_kv_mkdir_shard",
       "weight": 1.0
     },
@@ -1096169,7 +1096169,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L88",
+      "source_location": "L99",
       "target": "src_kv_kv_lsm_efs_kv_lsm_snapshot_pin",
       "weight": 1.0
     },
@@ -1096182,7 +1096182,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L90",
+      "source_location": "L101",
       "target": "src_kv_kv_lsm_efs_kv_lsm_snapshot_release",
       "weight": 1.0
     },
@@ -1096195,7 +1096195,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L64",
+      "source_location": "L72",
       "target": "src_meta_meta_apply_create_efs_meta_apply_create_file",
       "weight": 1.0
     },
@@ -1096221,7 +1096221,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L196",
+      "source_location": "L59",
       "target": "src_meta_meta_apply_init_efs_meta_apply_export_salt",
       "weight": 1.0
     },
@@ -1096247,7 +1096247,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L69",
+      "source_location": "L77",
       "target": "src_meta_meta_apply_init_efs_meta_pack_inode",
       "weight": 1.0
     },
@@ -1096260,7 +1096260,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L67",
+      "source_location": "L75",
       "target": "src_meta_meta_apply_lookup_efs_meta_apply_get_inode",
       "weight": 1.0
     },
@@ -1096273,7 +1096273,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L83",
+      "source_location": "L91",
       "target": "src_meta_meta_apply_namespace_efs_meta_apply_link",
       "weight": 1.0
     },
@@ -1096286,7 +1096286,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L147",
+      "source_location": "L158",
       "target": "src_meta_meta_apply_namespace_efs_meta_apply_unlink",
       "weight": 1.0
     },
@@ -1096299,7 +1096299,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L173",
+      "source_location": "L184",
       "target": "src_meta_meta_apply_readdir_efs_meta_apply_rmdir",
       "weight": 1.0
     },
@@ -1096312,7 +1096312,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L96",
+      "source_location": "L107",
       "target": "src_meta_query_catalog_efs_query_catalog_build",
       "weight": 1.0
     },
@@ -1096325,7 +1096325,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L89",
+      "source_location": "L100",
       "target": "src_meta_query_catalog_efs_query_catalog_build_disk",
       "weight": 1.0
     },
@@ -1096338,7 +1096338,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L98",
+      "source_location": "L109",
       "target": "src_meta_query_catalog_efs_query_catalog_build_times",
       "weight": 1.0
     },
@@ -1096351,7 +1096351,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L114",
+      "source_location": "L125",
       "target": "src_meta_query_catalog_efs_query_catalog_free",
       "weight": 1.0
     },
@@ -1096364,7 +1096364,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L103",
+      "source_location": "L114",
       "target": "src_meta_query_catalog_efs_query_catalog_inode",
       "weight": 1.0
     },
@@ -1096377,7 +1096377,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L99",
+      "source_location": "L110",
       "target": "src_meta_query_catalog_efs_query_catalog_rebuilt",
       "weight": 1.0
     },
@@ -1096390,7 +1096390,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L99",
+      "source_location": "L110",
       "target": "src_meta_query_catalog_efs_query_catalog_refolded",
       "weight": 1.0
     },
@@ -1096403,7 +1096403,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L108",
+      "source_location": "L119",
       "target": "src_meta_query_catalog_efs_query_catalog_stats",
       "weight": 1.0
     },
@@ -1096415,7 +1096415,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L93",
+      "source_location": "L96",
       "target": "tests_test_query_delta_update_rows",
       "weight": 1.0
     },
@@ -1096530,7 +1096530,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_worker_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L243",
+      "source_location": "L261",
       "target": "tests_test_query_delta_run_fixture",
       "weight": 1.0
     },
@@ -1495814,7 +1495814,7 @@
       "id": "tests_test_query_delta_main",
       "label": "main()",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L244"
+      "source_location": "L265"
     },
     {
       "_callable": true,
@@ -1495850,7 +1495850,7 @@
       "id": "tests_test_query_delta_worker_fixture",
       "label": "worker_fixture()",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L242"
+      "source_location": "L259"
     },
     {
       "_origin": "ast",
