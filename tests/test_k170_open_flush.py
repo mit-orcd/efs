@@ -19,6 +19,8 @@ Modes, with every drain copy slot held by "other drains":
   transient        a copy is refused twice while room exists and nobody frees: one retry, success.
   admission        an O_APPEND write waiting for room before its reservation holds no identity:
                    creates on other files are admitted by the real window (client/inode_rpc.c).
+  handoff          so does one waiting for another appender's publication of the same file, with no
+                   probe; handoff_deadline: it ends EAGAIN with no identity left.
   late             the deadline passes inside a pass that follows a wait: EAGAIN, not EBUSY.
   fence            a fenced session ends the wait with EIO.
   fsync            fsync() is not a write(): it fails at once, as before.
@@ -60,7 +62,7 @@ admission = (''.join(fn(r, n) for n in ('opid_seed_locked', 'opid_take_locked', 
                                         'efs_client_append_begin', 'efs_client_append_end')))
 
 product = (fn(f, 'fuse_stat_errno') +
-           ''.join(fn(f, n) for n in ('append_retry_wait', 'append_publication_wait', 'append_identity_begin')) +
+           ''.join(fn(f, n) for n in ('append_retry_wait', 'append_identity_begin', 'append_publication_wait')) +
            ''.join(fn(w, n) for n in ('unit_range', 'efs_client_unit_begin', 'efs_client_unit_end',
                                       'dcache_steal_dirty', 'dcache_flush_ino_pass',
                                       'efs_dcache_flush_ino')) +
@@ -179,7 +181,8 @@ void efs_client_stage_pin(efs_ino_t i){(void)i;}
 struct efs_client g_client;                          /* zeroed: chunk size defaults */
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static void collect_idle_edge(void){}
-static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=0;return 0;}
+static int publishing_now;static unsigned handoff_looks;
+static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);__atomic_add_fetch(&handoff_looks,1,__ATOMIC_SEQ_CST);return 0;}
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;return 1;}
 static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
 static unsigned probes,reserves;
@@ -227,11 +230,11 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
   assert(!efs_client_unit_begin(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE));
   efs_client_unit_end(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE);
  }
- dirty[ino]=1;
+ dirty[ino]=strcmp(path,"clean")!=0; /* clean: an append with nothing to publish first */
  deadline=t0+budget_ms;
  struct efs_wait_scope sc;efs_wait_scope_enter(&sc,deadline);
  if(!strcmp(path,"unit"))rc=fuse_unit_begin(ino,(uint64_t)(EFS_PUB_UNIT_MAX-1)*EFS_CHUNK_SIZE,2*EFS_CHUNK_SIZE,0);
- else if(!strcmp(path,"burst")||!strcmp(path,"reserve")){
+ else if(!strcmp(path,"burst")||!strcmp(path,"reserve")||!strcmp(path,"clean")){
   burst_due=!strcmp(path,"burst");
   rc=fuse_append_prepared(ino,"x",1);
   if(rc==1)rc=0;
@@ -334,6 +337,18 @@ int main(int argc,char **argv){
   release_all();assert(!pthread_join(t,NULL));
   printf("admission creates=%u live_during_wait=%u rc=%d probes=%u reserves=%u\n",n,live,a.rc,probes,reserves);fflush(stdout);
   assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&a.rc==0&&probes==1&&reserves==1);
+ }else if(!strcmp(argv[1],"handoff")||!strcmp(argv[1],"handoff_deadline")){
+  /* Another appender's publication is running (it may be waiting for room): this one waits for it
+   * without an identity, and reserves under a fresh one afterwards. */
+  int ends=!argv[1][7];
+  publishing_now=1;struct appender a={"clean",ends?10000u:300u,0,1};pthread_t t;assert(!pthread_create(&t,NULL,appending,&a));
+  while(__atomic_load_n(&handoff_looks,__ATOMIC_SEQ_CST)<3)usleep(1000);
+  unsigned n=creates_admitted(),live=identities_live();
+  if(ends)__atomic_store_n(&publishing_now,0,__ATOMIC_SEQ_CST);
+  assert(!pthread_join(t,NULL));
+  printf("%s creates=%u live_during_wait=%u rc=%d took_ms=%llu probes=%u reserves=%u\n",argv[1],n,live,a.rc,(unsigned long long)a.took,probes,reserves);fflush(stdout);
+  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&!probes);
+  if(ends)assert(a.rc==0&&reserves==1);else assert(a.rc==-EAGAIN&&a.took>=300&&a.took<300+LATE_MS&&!reserves);
  }else if(!strcmp(argv[1],"fsync")){
   hold_all();
   int rc=do_write("fsync",3,5000,&took);
@@ -365,7 +380,7 @@ int main(int argc,char **argv){
 
 modes = os.environ.get('K170_MODES', ' '.join(
     '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync') for m in ('release', 'deadline', 'malloc')
-) + ' noise transient late fence admission fsync two two_release').split()
+) + ' noise transient late fence admission handoff handoff_deadline fsync two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))
 clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:

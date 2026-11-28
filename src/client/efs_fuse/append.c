@@ -399,15 +399,31 @@ static int append_retry_wait(efs_ino_t ino,unsigned delay_us,int *held)
     return rc;
 }
 
+static int append_identity_begin(efs_ino_t ino, struct efs_opid_req *q, int *held);
+
 /* All local writers honor a publication handoff. In-flight writers finish
  * before the publisher takes the append stripe; later reservations wait
- * without owning it, allowing queued PUT/REPORT work to drain. */
-static int append_publication_wait(efs_ino_t ino,int *held)
+ * without owning it, allowing queued PUT/REPORT work to drain.
+ * K170: a running publication may wait for cache room until its deadline.
+ * slot (NULL: a reserve was sent, the identity stays) is an unsent identity:
+ * it ends before that wait, and a fresh one is taken once it is over. */
+static int append_publication_wait(efs_ino_t ino,int *held,int *slot,
+                                   struct efs_opid_req *q)
 {
+    int ended = 0;
     for (;;) {
         uint64_t now=stats_now_ms();int publishing=0;
         uint64_t until=efs_open_append_handoff(ino,&publishing);
-        if(!publishing && until<=now)return EFS_OK;
+        if(!publishing && until<=now) {
+            if (!ended) return EFS_OK;
+            *slot = append_identity_begin(ino, q, held);
+            if (*slot < 0) return EFS_ERR_BUSY;
+            ended = 0;
+            continue; /* the stripe was dropped: look again */
+        }
+        if (publishing && slot && *slot >= 0) {
+            efs_client_append_end(*slot); *slot = -1; ended = 1;
+        }
         unsigned delay=publishing?2000u:(unsigned)((until-now)*1000u);
         int rc=append_retry_wait(ino,delay,held);
         if(rc!=EFS_OK)return rc;
@@ -520,8 +536,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         for (int attempt = 0; attempt < 400; attempt++) {
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
             foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
-            rc=append_publication_wait(ino,&held);
+            rc=append_publication_wait(ino,&held,sent?NULL:&slot,&q);
             if(rc!=EFS_OK)break;
+            if (slot >= 0) seq = q.id.seq;
             if (slot < 0) {
                 /* K137: the previous identity was fenced and freed. Probe
                  * under a fresh one: a probe proposes nothing, so waiting
