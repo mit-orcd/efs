@@ -1164,13 +1164,13 @@ struct drop_acc {
     struct efs_kv_item it[EFS_TXN_DROP_ITEMS];
     uint8_t keys[EFS_TXN_DROP_ITEMS][KEY_MAX];
     uint32_t n;
-    int rc;
+    int more; /* the page is full: delete it and scan again */
 };
 
 static int drop_add(struct drop_acc *a, const uint8_t *key, uint32_t klen)
 {
     if (a->n >= EFS_TXN_DROP_ITEMS) {
-        a->rc = EFS_ERR_NOMEM;
+        a->more = 1;
         return 1;
     }
     memcpy(a->keys[a->n], key, klen);
@@ -1251,14 +1251,18 @@ int efs_txn_drop(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard)
     memset(&a, 0, sizeof(a));
     a.t = *t;
     a.shard = shard;
-    rc = txn_scan_kinds(kv, shard, drop_cb, &a);
-    if (a.rc != EFS_OK)
-        return a.rc;
-    if (rc != EFS_OK)
-        return rc;
-    if (a.n == 0)
-        return EFS_OK;
-    return efs_kv_batch(kv, a.it, a.n);
+    /* K199: a shard can hold more of one transaction's records than a page (a chunk stage each, up to
+     * EFS_PUB_STAGE_RESOLVE_MAX). Each page is deleted before the next scan; in an apply scope all pages commit
+     * with the entry. */
+    do {
+        a.n = 0;
+        a.more = 0;
+        rc = txn_scan_kinds(kv, shard, drop_cb, &a);
+        if (rc != EFS_OK && !a.more)
+            return rc;
+        rc = a.n ? efs_kv_batch(kv, a.it, a.n) : EFS_OK;
+    } while (rc == EFS_OK && a.more);
+    return rc;
 }
 
 uint64_t efs_txid_ns(const struct efs_txid *t)
@@ -2036,7 +2040,7 @@ struct res_acc {
 static int res_add_del(struct res_acc *a, const uint8_t *key, uint32_t klen)
 {
     if (a->n >= EFS_TXN_RESOLVE_ITEMS) {
-        a->rc = EFS_ERR_NOMEM;
+        a->rc = EFS_ERR_TXN_FULL;
         return 1;
     }
     memcpy(a->keys[a->n], key, klen);
@@ -2051,7 +2055,7 @@ static int res_add_put(struct res_acc *a, const uint8_t *key, uint32_t klen,
                        const uint8_t *val, uint32_t vlen)
 {
     if (a->n >= EFS_TXN_RESOLVE_ITEMS || vlen > VAL_MAX) {
-        a->rc = EFS_ERR_NOMEM;
+        a->rc = EFS_ERR_TXN_FULL;
         return 1;
     }
     memcpy(a->keys[a->n], key, klen);
