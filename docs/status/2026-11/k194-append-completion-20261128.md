@@ -130,7 +130,8 @@ for t in k38_protection_now k38_shared_chunk_pressure report_stepdown; do python
 for v in "" delta two-delta control two; do python3 tests/test_k122_late_report.py $v; done
 ```
 
-**Comparisons**, on a build of `0ba991d7e` unless the row names another:
+**Comparisons**, on a build of `0ba991d7e` unless the row names another. "Before `0ba991d7e`" means trees `d00d34541`
+and `7d5b30cc5`, the second with devel `e4553e67b`:
 
 | Check | Result |
 |-------|--------|
