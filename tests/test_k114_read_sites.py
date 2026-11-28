@@ -94,6 +94,7 @@ static int forgets;
 static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 3;}   /* two voters */
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;forgets++;}
 int efs_client_rpc_past_deadline(void){return ++past>2;}   /* two attempts, then the deadline ends the loop */
+uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 int efs_client_session_check(void){return EFS_OK;}
 uint32_t efs_client_degraded_flags(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;return 0;}
 void efs_client_degraded_drop(efs_ino_t i,uint32_t c,uint64_t g){(void)i;(void)c;(void)g;}
