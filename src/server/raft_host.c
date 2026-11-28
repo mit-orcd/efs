@@ -27227,6 +27227,10 @@ static int host_pub_batch_wait(struct efs_raft_host *h, struct host_pub_batch *b
  * them all). A set lost to a STALE member is republished unit by unit, so
  * only the losing unit is retried, as before K32. */
 #define HOST_PUB_SET_MAX 512u
+/* K199: a stage's commit writes more than the 4 keys host_txn_stage counts: at most 12 plus two per delta, over a
+ * full set and its pin. One apply has to take that. */
+_Static_assert((HOST_PUB_SET_MAX + 1u) * (12u + 2u * EFS_CHUNK_DELTA_MAX) <= EFS_KV_APPLY_KEYS,
+               "a publication set's commit fits one apply");
 struct host_pub_unit {
     struct host_pub_unit *next;
     efs_ino_t ino;
