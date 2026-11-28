@@ -45,6 +45,9 @@ mounted)
     done
     for c in rewrite cut; do mounted k188_held_append-$c python3 tests/test_k188_held_append.py $c; done
     for p in grow-a grow-b full; do mounted b_geometry-$p env EFS_B_PHASES=$p python3 tests/test_b_geometry.py; done
+    # U1 waits for a fault hook, so it runs last, on the tree rebuilt with -DEFS_FAULTS=1.
+    step u1-build make -B -j16 EFS_GIT_ID="$C" EXTRA_DEFS=-DEFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd
+    sha256sum efs-fuse efs-mgmt tests/faults/efsd >"$L/binaries-u1.sha256"
     i=0
     for flag in "" --zero --restart; do
         i=$((i + 1))

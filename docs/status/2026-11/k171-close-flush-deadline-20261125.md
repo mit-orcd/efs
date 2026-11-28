@@ -9,8 +9,9 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **A fixed deadline cannot tell "slow" from "stuck".** On a healthy cluster with acknowledgements still arriving, the deadline expires, jobs that start after it get BUSY without a PUT, in-flight stripes whose third fragment is still owed are recorded degraded (`why=budget`), and close fails.
 - **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only; the user ruled "wait on progress", D64, Nov 27): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
-- **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id). It needs its own blocking row.
-- **Change 1, commit 3 (section 20): PASS on `xorinox`** (unit parts, sanitizer entries, five mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts, RDMA and a mounted `O_APPEND`. K171/K172 stay open until commit 5.
+- **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id; [K196](../k/K196.md), blocking, owned by another session).
+- **Change 1, commit 3, with devel `b3efcf2b8` merged (section 21): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
+- **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -1714,9 +1715,41 @@ On `55a6483a0` every identity that ended woke every sleeping append and each ran
 - The sleep is on `CLOCK_MONOTONIC` (`pthread_cond_clockwait`). `opid_begin`'s slice, `efs_client_opid_wait` and the K21 wait, all older than this branch, still sleep on the wall clock.
 - Not changed: `opid_take_locked`, the slot count, `EFS_OPID_REPLY_CACHE`. This is not a queue in front of the take: an append that is not asleep may take first, and one that has left and then waits for its stripe or a publication holds nobody back (the next change lets the next go).
 
-Unit: `test_k171_append_identity.py` `order`, `room`, `parked`, `gaveup` (18 cases). `pool_mutants.py identity:` kills 19 of 19 (macOS), seven of them on this code (any sleeper leaves; no notify after a take; newest first; several per change; no room test; the window ignored; a sleeper that gives up says nothing; the last survived until `gaveup` was added). The mutant that read the change count after the refused try went with that code. Linux build, sanitizers and the mounted measurement: below.
+Unit: `test_k171_append_identity.py` `order`, `room`, `parked`, `gaveup` (18 cases). `pool_mutants.py identity:` kills 19 of 19 (macOS), seven of them on this code (any sleeper leaves; no notify after a take; newest first; several per change; no room test; the window ignored; a sleeper that gives up says nothing; the last survived until `gaveup` was added). The mutant that read the change count after the refused try went with that code. Linux (`xorinox`, build of `48750c78a` with this test at `a97a0f20f`): PASS: `progress_linux.sh tree` 180 of 180, `append_linux.sh` 23 of 23, sanitizer entries TSan 29 of 29 and ASan/UBSan 31 of 31, the identity test 400 plain, 80 TSan and 80 ASan/UBSan runs 16 at a time without a failure, `pool_mutants.py identity: append:` 24 of 24 killed, the six mounted `O_APPEND` tests. The measurement: [below](#the-arrival-order-measurement).
 
 **Criterion for the measurement, stated before it ran.** `6c8d2bce6`..`48750c78a` (`line`) against `6edb2848d` (`prev`), the one-mount stress above, 30 runs each, alternated. Over each source's passing runs: median and maximum of the calls over 2 s per run, and median and maximum of the longest call. `line` is "not worse" if none of the four is above `prev`'s. Runs that fail are counted per source and left out of these four.
+
+### The arrival-order measurement
+
+**Verdict: FAIL by the criterion above: one of its four figures is above the previous head's** (the most calls over 2 s in one run, 15 against 8). `xorinox`, Nov 28; `line` = `48750c78a` (before devel was merged), binaries SHA-256 prefixes `c73a47c3`, `73a39a8a`, `9848902d`, `0848bc70` (`efs-fuse`, `efs-mgmt`, `efsd`, `tests/faults/efsd`), built with `EFS_GIT_ID=48750c78a`.
+
+| Source | Runs | Stalls (round) | Passing runs | Records, median / max | Calls over 2 s, median / max | Longest call s, median / max |
+|---|---|---|---|---|---|---|
+| `line` | 30 | 2 (4, 27) | 28 | 5,543 / 5,759 | **0** / **15** | **1.7** / **3.0** |
+| previous head | 30 | 1 (30) | 29 | 4,541 / 4,640 | 1 / 8 | 2.1 / 3.3 |
+
+All three stalls are the server defect of the sections above (census: 20 records of two files under one id on shard 1). For comparison only, `55a6483a0` without the ordering, in the earlier series: calls over 2 s 12 / 41, longest call 3.6 / 5.9 s.
+
+**Both sources run in one of two modes**, which the number of records separates; the split was made after the runs and is no part of the criterion:
+
+| Source, mode | Passing runs | Records | Calls over 2 s per run: median (range), sum | Per 1,000 records | Longest call s |
+|---|---|---|---|---|---|
+| `line`, fast | 15 | 5,481 to 5,759 | 0 (0 to 0), 0 | 0.00 | 1.3 to 1.7 |
+| previous, fast | 19 | 4,485 to 4,640 | 0 (0 to 2), 7 | 0.08 | 1.6 to 3.1 |
+| `line`, slow | 13 | 3,610 to 3,747 | 10 (6 to 15), 132 | 2.76 | 2.3 to 3.0 |
+| previous, slow | 10 | 3,444 to 3,581 | 5 (1 to 8), 46 | 1.31 | 2.2 to 3.3 |
+
+- In the fast mode the ordered head has no call over 2 s and a shorter longest call.
+- In the slow mode it has about twice the previous head's calls over 2 s. Over all passing runs: 132 calls over 2 s against 53 (0.99 against 0.43 per 1,000 records).
+- What puts a run into the slow mode is **not shown**; it happens to both sources (13 of 28 and 10 of 29 passing runs). Why a slow run has more slow calls with the ordering is not shown either.
+
+```bash
+# in screen, trees ~/efs-k171/line and ~/efs-k171/prev built as above
+bash scripts/evidence/k171/stall_series.sh series2 0 line prev
+python3 scripts/evidence/k171/stall_table.py ~/efs-k171/logs/series2
+```
+
+Logs and the stores of the three stalled runs: `/Users/mike/efs-artifacts/k171-change1-20261127/line/` (`SHA256SUMS`, itself `39de1bb89348f25be88aee01dc852894756cebbc29d5b19ba2174cff2a9f0348`; `PRUNED.txt`).
 
 ### What commits 4 and 5 still need
 
@@ -1743,6 +1776,7 @@ By reading; no code for any of it. Items marked review come from the one static 
   3. no further proof RPCs to a member once the node verdict marks it down; with members down beyond the promise the call fails with `EIO` 30 s after the last answer.
 
   The 60 s job deadline of `stripe_prove` and its join before the second pass follow the same rule. To check there: over RDMA the COMMIT waiter runs no verdict (by reading), so rule 3 needs another source of "down".
+- **Proposed with the hand-over, not ruled** (by reading): (a) a sent identity that can no longer end in time holds the mount's identity window for at most the write's 30 s, one 1 s holder query on the foreign-hold path and the abandon's 10 s (about 41 s): handle it with K191 above; (b) move the older wall-clock sleeps of `inode_rpc.c` to the monotonic clock; (c) the degraded-mark question of the COMMIT wait above: mark a member's stripes only once its `COMMIT` has ended unanswered, as before.
 - **Errno mapping** (K170 session's run): one `write()` returned `EIO` instead of `EAGAIN` when the deadline cut write admission's own report, with nothing written (`efs_fuse/write.c:164`).
 - **The identity sleep** has no progress watch, and without a thread deadline it is one second over all rounds: once the 30 s goes, an append on a full window would end `EAGAIN` after one second. Give it the wait's own end.
 - **The append stripe** (review): per file, or released across the wait; measure first (above).
@@ -1766,6 +1800,32 @@ Two items are designed or noted but in no commit's row: the base-chunk fetch ("t
 `write.c`, `open.c`, `open.h`, `append.c` and `client_internal.h` merged without textual conflict. `test_k171_append_identity.py` needed a stub for `efs_client_append_reserved`.
 
 **Where the two changes meet** (by reading; no test forces it): K188's `report_claim_sizes` can hold a whole file's records after the shape step, so a synchronous REPORT answers `AGAIN` with no writer to wait for. Under a wait scope the loop of `report_dirty_ino_complete` then raises the unit gate, and the shape step of the next run lifts it again, in each of at most 16 rounds; a unit write of that file waits during a round's flush. The call ends `EBUSY` after the rounds, as on devel.
+
+### Runs on the merged head
+
+**Verdict: PASS on `xorinox`** for the steps below. Nov 28, Rocky 10, gcc 14.3, 16 cores; `git archive 6cae8a3f0` (product source as in `03894a982`); `EFS_GIT_ID=6cae8a3f0`; loopback TCP, buffered; each step under 300 s. SHA-256 prefixes: `efs-fuse` `4b93720c`, `efs-mgmt` `618d4662`, `efsd` `4ddfa7fb`, `tests/faults/efsd` `1fac55c7`. The build has 5 warnings, the same count as the earlier builds of the branch.
+
+| Part | Result |
+|---|---|
+| `progress_linux.sh` `core`, `tree` | 15 of 15 and 181 of 181 commands |
+| `progress_linux.sh` `rows` | 36 of 36 steps (K170 mutants 37 killed, held-unit 24 killed, no TSan warning) |
+| `progress_linux.sh` `k153` | 14 killed, 1 survivor marked expected on x86 (`drop waiter fence (begin)`) |
+| `progress_mutants.py`, `pool_mutants.py` | 136 of 136 and 208 of 208 killed |
+| `append_linux.sh` | 23 of 23 |
+| sanitizer gate entries touched | TSan 29 of 29, ASan/UBSan 31 of 31 |
+| `test_k171_append_identity.py`, 16 at a time | 0 failures in 400 plain, 80 TSan and 80 ASan/UBSan runs |
+| the six mounted `O_APPEND` tests | PASS: 14, 26, 25, 33, 15, 15 s |
+| `k188_flush_after_truncate`, `k192_mknod_burst`, `k188_held_append` `rewrite` and `cut` | PASS: 9, 25, 7, 8 s |
+| `k171_close_slow_put`, `k33_bookkeeping`, `k33_interrupt` | PASS: 26, 32, 36 s |
+| `b_geometry` `grow-a`, `grow-b`, `full` | PASS: 56, 73, 50 s |
+| `get_integrity`, `host_view_spin`, `stage_evict_lru`; `k106_halt_fsync_live`; `k120_flock_resend` `parked`, `granted`, `leader` | PASS |
+| U1 plain, `--zero`, `--restart`, client built with `-DEFS_FAULTS=1` | PASS: 7, 6, 10 s |
+
+U1 waits for a fault hook, so a client without it ends `event deadline expired`. The first run used the production build and failed 3 of 3 for that reason, as production builds of `48750c78a`, `6edb2848d` and devel `f4b28bb59` did. The passing three used a second tree of the same commit built `EXTRA_DEFS=-DEFS_FAULTS=1` (`efs-fuse` `2c14f008`, `efs-mgmt` `caddde48`, `tests/faults/efsd` `4eebca5d`). `head_linux.sh` now rebuilds the tree that way before U1; that step was checked once on this tree (`make -B`, then U1 plain PASS).
+
+NOTRUN: `make test-all` (the gate), gcc 11, across hosts, RDMA, and the one-mount stress series on this head.
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/merged/` (`SHA256SUMS`, itself `fab24df71c324bc6b9aa9bc4ce0611d6d90c6dfefaa45fc96843cb83675949f5`; `PRUNED.txt`).
 
 ### Reproduce the Linux runs
 
