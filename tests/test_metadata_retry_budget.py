@@ -73,7 +73,7 @@ static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost; /* W1
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 '''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
-static void reset(void){lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
+static void reset(void){fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
 static int run(int dual,struct efs_msg_inode_reply*r){return dual?rpc_send_recv_dual(EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),100):rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),0,NULL);}
 int main(void){
  struct efs_msg_inode_lookup lreq={.parent=7};strcpy(lreq.name,"child");
@@ -135,6 +135,9 @@ int main(void){
  reset();deadline=1010;expire_recv=1;memset(&r,0x5a,sizeof(r));struct efs_msg_inode_reply before=r;assert(run(d,&r)==EFS_ERR_BUSY&&freed==1&&!memcmp(&r,&before,sizeof(r)));
  reset();stale_hint=1;assert(!run(d,&r)&&calls==2&&freed==2);
  reset();reply_status=EFS_INODE_RPC_BUSY;assert(run(d,&r)==EFS_ERR_BUSY&&calls==16&&freed==16&&sleeps==15);
+ /* K171: in a wait scope with no thread deadline both ladders pass the 16
+  * attempts and end on lack of progress. */
+ reset();fake_scope=1;reply_status=EFS_INODE_RPC_BUSY;fake_stall=21;assert(run(d,&r)==EFS_ERR_BUSY&&calls==20);
  }
  /* A live publication owner stays selected across BUSY. Network loss
   * and explicit leader redirects still move it, using the original packet. */
@@ -236,6 +239,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-metadata-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client')]+shlex.split(os.environ.get('EFS_TEST_CFLAGS',''))+[str(p),str(root/'src/common/metrics.c'),'-pthread','-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client')]+shlex.split(os.environ.get('EFS_TEST_CFLAGS',''))+[str(p),str(root/'src/common/metrics.c'),'-pthread','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('metadata retries: shard/dual budgets, STALE/BUSY/hints, failed payload cleanup and late-output retention, lost hinted peer rerouting, same-identity MKDIR/RMDIR beyond 16 attempts with shorter deadline enforcement, and exact-packet bounded grant/unlock authority retries with immediate terminal conflicts/capacity PASS')

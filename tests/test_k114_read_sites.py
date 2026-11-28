@@ -62,7 +62,7 @@ CC=shlex.split(os.environ.get('CC','cc'))
 def build2(code):
  with tempfile.TemporaryDirectory(prefix='efs-k106-views-') as d:
   p=Path(d)/'t.c';p.write_text(code)
-  subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+  subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
   q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
 if case in('view','lane_view','publication'):
@@ -128,7 +128,7 @@ DUAL=case in('report','mkdir','bounded')
 def build(code):
  with tempfile.TemporaryDirectory(prefix='efs-k114-read-sites-') as d:
   p=Path(d)/'t.c';p.write_text(code)
-  subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+  subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
   q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
 if DUAL:
@@ -270,6 +270,6 @@ if case=='getchunks':
 if case=='query':code=code.replace('expect("shrdshrd");assert(nskip','expect("shrdshrd");assert(calls==2&&nskip')
 with tempfile.TemporaryDirectory(prefix='efs-k114-read-sites-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
  q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
  print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)

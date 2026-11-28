@@ -50,7 +50,7 @@ admission = (fn(rpc, 'opid_take_locked') + fn(rpc, 'opid_begin') + fn(rpc, 'opid
              fn(rpc, 'efs_client_opid_sig') + fn(rpc, 'efs_client_opid_notify') +
              fn(rpc, 'efs_client_opid_wait', True) + fn(rpc, 'efs_client_opid_wait_changed', True) +
              fn(rpc, 'opid_room_locked') + fn(rpc, 'efs_client_append_turn_wait').replace(
-                 'void efs_client_append_turn_wait(', 'static void real_turn_wait(') +
+                 'int efs_client_append_turn_wait(', 'static int real_turn_wait(') +
              fn(rpc, 'efs_client_append_begin') + fn(rpc, 'efs_client_append_end') +
              fn(rpc, 'opid_try_begin') + fn(rpc, 'efs_client_append_try_begin', True))
 def line(pattern):
@@ -168,17 +168,17 @@ static int counted_timedwait(pthread_cond_t *c,pthread_mutex_t *m,const struct t
  return pthread_cond_timedwait(c,m,until);
 }
 #define pthread_cond_timedwait counted_timedwait
-static void real_turn_wait(struct efs_append_turn *t,unsigned max_ms);
+static int real_turn_wait(struct efs_append_turn *t,unsigned max_ms);
 static int (*on_sleep)(void); /* nonzero: this sleep ends at once */
 static void (*on_stage_leave)(void);
-void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms);
+int efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms);
 ''' + admission + r'''
-void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms) {
+int efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms) {
  /* The sleep for an identity holds nothing. */
  assert(!me->stripe_held && !me->staged);me->slept=1;
  pthread_mutex_lock(&gate_mu);sleeps++;pthread_cond_broadcast(&gate_cv);pthread_mutex_unlock(&gate_mu);
- if(on_sleep && on_sleep())return;
- real_turn_wait(t,max_ms);
+ if(on_sleep && on_sleep())return 0;
+ return real_turn_wait(t,max_ms);
 }
 
 struct efs_append_stage {int unused;};
@@ -479,7 +479,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-identity-') as tmp:
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
                    shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
-                   ['-g', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
+                   ['-g', '-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
                     f'-I{root}/include', str(p), '-o', str(p.with_suffix(''))], check=True, timeout=60)
     failed = []
     for case in want:

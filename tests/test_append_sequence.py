@@ -58,6 +58,6 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-seq-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-O2','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-O2','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)
 print('append sequence: 800000 concurrent unique IDs, contiguous ACK, bounded in-flight admission and exhaustion PASS')

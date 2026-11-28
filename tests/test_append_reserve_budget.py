@@ -136,10 +136,11 @@ static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;w
 struct efs_append_turn {struct efs_append_turn *next;uint64_t order;};
 static unsigned passes; /* the next sleeper told to look */
 static void efs_client_opid_notify(void) {passes++;}
-static void efs_client_append_turn_wait(struct efs_append_turn *turn,unsigned max_ms) {
+static int efs_client_append_turn_wait(struct efs_append_turn *turn,unsigned max_ms) {
  assert(!inflight);turn->order=1;
  assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);
  id_waits++;last_wait=max_ms;now+=begin_release_after?600:max_ms;
+ return begin_release_after!=0; /* left because an identity ended */
 }
 static unsigned granted; /* K188: a grant, and only a grant, is handed to the REPORT side, with its content epoch (K194) */
 static void efs_client_append_reserved(efs_ino_t ino,uint64_t epoch) {(void)ino;assert(accept_after&&calls==(unsigned)accept_after&&epoch==9);granted++;}
@@ -213,7 +214,7 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
 static void reset(void) {
  now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
+ fake_scope=fake_stall=0;rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
  identity_lines=0;hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
  cached_size=flush_calls=flush_rc=clear_publish_on_wait=unit_rc=0;pub_waits=unit_waits=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe.m));
@@ -264,6 +265,12 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* Without a deadline: one second over all rounds. */
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && id_waits==1 && last_wait==1000 && !calls && !ends);free_stripe();
+ /* K171: in a wait scope without a deadline the sleep has B, not one second,
+  * and each turn (an identity ended) starts it again: 59 turns outlast B. */
+ reset();fake_scope=1;begin_failure=1;deadline=0;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && id_waits==1 && last_wait==EFS_WAIT_B_MS && !calls);free_stripe();
+ reset();fake_scope=1;begin_failure=1;deadline=0;begin_release_after=60;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && begins==60 && id_waits==59 && calls==1 && now>EFS_WAIT_B_MS+1000);pthread_mutex_unlock(&stripe.m);
  reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
  reset();accept_after=1;extent_failure=1;
  granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
@@ -409,9 +416,9 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-budget-') as d:
  p2=Path(d)/'t2.c';p2.write_text(code2)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p2),'-o',str(p2.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror',str(p2),'-o',str(p2.with_suffix(''))],check=True)
  subprocess.run([str(p2.with_suffix(''))],check=True,timeout=5)
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('append reservation: identity/deadline/stripe ownership, lower authoritative EOF, publication failure, bounded all-writer handoff and unknown-outcome abandon PASS')

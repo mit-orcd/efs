@@ -67,7 +67,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **p,uint32_t *n) {
  return fail_recv||(fail_once&&calls==1);
 }
 '''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('int efs_client_rpc_getchunks_fileid(')+fn('int efs_client_rpc_object_live(')+r'''
-static void reset(void) {calls=sleeps=freed=drops=releases=0;busy=fail_recv=bad_type=expire_recv=fail_once=fail_send=no_conn=not_primary=0;selections=last_skip=0;now=1000;deadline=0;request_max=2;object_view=reply_status=0;}
+static void reset(void) {calls=sleeps=freed=drops=releases=0;busy=fail_recv=bad_type=expire_recv=fail_once=fail_send=no_conn=not_primary=0;selections=last_skip=0;fake_scope=fake_stall=0;now=1000;deadline=0;request_max=2;object_view=reply_status=0;}
 static int run(uint32_t *count,uint64_t *gen) {struct efs_chunk_rec r[2];return efs_client_rpc_getchunks_fileid(1,123,456,0,r,count,gen);}
 int main(void) {
  uint32_t n=2;uint64_t gen=999;reset();assert(!run(&n,&gen)&&n==0&&gen==456&&calls==1&&freed==1);
@@ -83,6 +83,8 @@ int main(void) {
  reset();n=2;gen=999;bad_type=1;assert(run(&n,&gen)==EFS_ERR_PROTO&&freed==1);
  reset();deadline=1010;expire_recv=1;assert(run(&n,&gen)==EFS_ERR_BUSY&&freed==1&&n==2&&gen==999);
  reset();busy=1;assert(run(&n,&gen)==EFS_ERR_BUSY&&calls==16&&freed==16&&sleeps==15);
+ /* K171: a data wait asks past the 16 attempts and ends on lack of progress. */
+ reset();fake_scope=1;busy=1;fake_stall=21;assert(run(&n,&gen)==EFS_ERR_BUSY&&calls==20);
  /* The exact production retirement read uses a one-record FileID-bound
   * request. A live base/span prevents retirement; packing and irreversible
   * zero-length fence masks do not name the old physical object. */
@@ -111,6 +113,6 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-getchunks-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),str(root/'src/kv/kv_key.c'),'-o',str(p.with_suffix(''))],check=True,timeout=timeout(60))
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),str(root/'src/kv/kv_key.c'),'-o',str(p.with_suffix(''))],check=True,timeout=timeout(60))
  subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(30))
 print('GETCHUNKS RPC: bounded endpoint-loss/no-hint retries, exact FileID, whole deadline, output retention, payload cleanup and read-only retired-object base/span/packed/fence checks PASS')

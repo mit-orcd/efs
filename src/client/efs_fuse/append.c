@@ -390,12 +390,15 @@ static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
     *held = 0;
     if (slot == -2) return -2; /* the sequence space is used up */
     uint64_t now = stats_now_ms(), end = efs_client_rpc_deadline_ms();
-    if (!end) { /* opid_begin's one second, over all rounds */
-        if (!*until) *until = now + 1000;
+    int renewable = 0;
+    if (!end) { /* opid_begin's one second, over all rounds; in a wait scope B, from the latest turn */
+        renewable = efs_wait_current() != NULL;
+        if (!*until) *until = now + (renewable ? EFS_WAIT_B_MS : 1000);
         end = *until;
     }
     if (now >= end) return -2;
-    efs_client_append_turn_wait(turn, (unsigned)(end - now));
+    if (efs_client_append_turn_wait(turn, (unsigned)(end - now)) && renewable)
+        *until = 0;
     if (append_lock(ino, "append") != EFS_OK) return -2;
     *held = 1;
     return -1;

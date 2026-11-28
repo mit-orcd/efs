@@ -125,5 +125,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-retry-') as d:
     p=Path(d)/'test.c';p.write_text(code)
-    subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-libverbs','-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-libverbs','-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)

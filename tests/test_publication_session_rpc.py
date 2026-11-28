@@ -90,7 +90,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
  return 0;
 }
 ''' + 'static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaited++;}\n' + s[a:b] + r'''
-static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;
+static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;fake_scope=fake_stall=fake_events=0;
  g_client.session_started=1;g_client.session_fenced=0;}
 #define ACTIVE1 (1|((uint64_t)EFS_SESSION_ACTIVE<<32))
 static void *start_worker(void *arg){(void)arg;return (void *)(intptr_t)efs_client_session_check();}
@@ -148,6 +148,10 @@ int main(void)
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && stage==3 && drops==1);
  reset();busy=99;assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_BUSY && calls==8 && !stage);
  reset();malformed=1;assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_PROTO && calls==1);
+ /* K171: in a wait scope a session command has no eight-exchange cap; it ends
+  * on lack of progress, and a refusal is no event. */
+ reset();fake_scope=1;busy=99;fake_stall=12;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_BUSY && calls==11 && !fake_events);
  reset();expired=1;assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_BUSY && !calls);
  reset();assert(efs_client_rpc_publication_session(4096,&identity)==EFS_ERR_INVAL && !calls);
  identity.session_epoch=0;assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_INVAL && !calls);
@@ -156,5 +160,5 @@ int main(void)
 '''
 with tempfile.TemporaryDirectory(prefix='efs-session-rpc-') as d:
     path=Path(d);(path/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(path/'test.c'),str(root/'src/sim/opid.c'),'-o',str(path/'test')],check=True)
+    subprocess.run([os.environ.get('CC','cc'),'-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(path/'test.c'),str(root/'src/sim/opid.c'),'-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)

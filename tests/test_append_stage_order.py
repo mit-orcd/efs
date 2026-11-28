@@ -68,5 +68,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-stage-order-') as tmp:
     p=Path(tmp)/'t.c';p.write_text(c)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread',str(p),'-o',str(p.with_suffix(''))],check=True,timeout=30)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-pthread',str(p),'-o',str(p.with_suffix(''))],check=True,timeout=30)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)

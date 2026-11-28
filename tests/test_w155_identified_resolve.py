@@ -171,7 +171,7 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-ident-') as d:
     p.write_text(code)
     cc = shlex.split(os.environ.get('CC', 'cc'))
     extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_SANITIZE') == '1' else []
-    subprocess.run(cc + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    subprocess.run(cc + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                          '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), *extra,
                          str(p), str(root / 'src/sim/opid.c'), str(root / 'src/common/metrics.c'), '-pthread',
                          '-o', str(p.with_suffix(''))], check=True)

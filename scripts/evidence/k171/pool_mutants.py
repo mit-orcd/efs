@@ -161,8 +161,7 @@ MUTANTS = {
         BUFS, 'for (struct efs_buf_pressure_waiter *q = w; q; q = q->next)\n                q->moved_ms = now;',
         'w->moved_ms = now;', BUF),
     'batch: a sender without a scope is not followed': (
-        OWNER, 'const int unscoped = !efs_wait_current();\n        if (unscoped) efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());\n',
-        'const int unscoped = 0;\n        if (efs_wait_record())\n', TICKET),
+        OWNER, 'const int unscoped = !efs_wait_current();', 'const int unscoped = 0;', TICKET),
     'admission: a newcomer reserves past the head': (
         BUFS, '(!head || head == t_pressure_waiter) && ', '((void)head, 1) && ', BUF),
     'admission: a prefetch takes the head\'s room': (
@@ -278,7 +277,8 @@ MUTANTS = {
     'identity: exhaustion is slept on': (
         APPEND, 'if (slot == -2) return -2;', '', IDENT),
     'identity: the second without a deadline restarts': (
-        APPEND, 'if (!*until) *until = now + 1000;', '*until = now + 1000;', IDENT),
+        APPEND, 'if (!*until) *until = now + (renewable ? EFS_WAIT_B_MS : 1000);',
+        '*until = now + (renewable ? EFS_WAIT_B_MS : 1000);', IDENT),
     'append: an occupied stage does not wait for the writers': (
         APPEND, 'rc = efs_client_unit_wait_writers(ino);\n                    if (rc == EFS_OK) ', '', STAGE),
     'append: a round of old units is free': (
@@ -544,6 +544,63 @@ MUTANTS.update({
     'K191: a refusal keeps the stage': (
         APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                rc = EFS_ERR_BUSY;\n',
         '                rc = EFS_ERR_BUSY;\n', STAGE),
+})
+
+# K171: the RPC and identity loops of a wait scope. No attempt cap and no
+# thread deadline there; B and the scope end them.
+OPID, SESSION, MAPGET = 'test_opid_admission', 'test_publication_session_rpc', 'test_getchunks_budget'
+LADDER, PROGRESS = 'test_metadata_retry_budget', 'src/client/progress.c'
+BOUNDED = 'int bounded=efs_client_rpc_bounded();'
+CAPPED = 'int bounded=efs_client_rpc_deadline_ms()!=0;'
+
+
+def nth(path, old, new, after, test):
+    """The first `old` after the line `after`, as one unique block."""
+    source = (root / path).read_text()
+    start = source.index(after)
+    block = source[start:source.index(old, start) + len(old)]
+    return path, block, block[:-len(old)] + new, test
+
+
+for where, after, test in (
+        ('session command', 'static int session_command_reply(', SESSION),
+        ('put ticket', 'static int rpc_put_ticket(', RPC),
+        ('degraded mark', 'int efs_client_rpc_degraded_mark(', RPC)):
+    MUTANTS[f'scope-loop: {where} left on the thread deadline'] = nth(TURN, BOUNDED, CAPPED, after, test)
+for where, after in (('shard ladder', 'static int rpc_send_recv_shard_once('),
+                     ('dual ladder', 'static int rpc_send_recv_dual_once(')):
+    MUTANTS[f'scope-loop: {where} left on the thread deadline'] = nth(
+        TURN, 'int deadline_bounded = efs_client_rpc_bounded();',
+        'int deadline_bounded = efs_client_rpc_deadline_ms() != 0;', after, LADDER)
+MUTANTS.update({
+    'scope-loop: the dual ladder has no end': (
+        TURN, 'if (efs_wait_current() && efs_wait_over(&w))\n', 'if (0)\n', LADDER),
+    'scope-loop: the shard ladder ends by the thread deadline alone': nth(
+        TURN, 'if (efs_wait_over(&w))\n', 'if (efs_client_rpc_past_deadline())\n',
+        'static int rpc_send_recv_shard_once(', LADDER),
+    'scope-loop: the chunk map keeps 16 attempts': (
+        TURN, 'for (unsigned attempt = 0; scoped || attempt < 16; attempt++) {',
+        'for (unsigned attempt = 0; attempt < 16; attempt++) {', MAPGET),
+    'scope-loop: a refused session command is progress': (
+        TURN, 'if(reply.rc==EFS_OK) efs_wait_event();', 'efs_wait_event();', SESSION),
+    'scope-loop: a refused ticket is progress': nth(
+        TURN, 'if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;\n',
+        'if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;\n        efs_wait_event();\n',
+        'static int rpc_put_ticket(', RPC),
+    'scope-loop: the unscoped sender loses its caps': (
+        OWNER, 'own.follow_only = 1;', '', 'test_put_ticket_owner'),
+    'scope-loop: a follow-only scope ends loops': (
+        PROGRESS, 't_scope && !t_scope->follow_only ?', 't_scope ?', 'test_k171_progress'),
+    'scope-loop: a follow-only scope drops the caps': (
+        PROGRESS, '(t_scope && !t_scope->follow_only) || efs_net_deadline_ms() != 0',
+        't_scope || efs_net_deadline_ms() != 0', 'test_k171_progress'),
+    'identity: a turn does not renew the sleep': (APPEND, '        *until = 0;\n', '        ;\n', RESERVE),
+    'identity: a scoped sleep has one second': (
+        APPEND, 'renewable = efs_wait_current() != NULL;', '', RESERVE),
+    'identity: a scoped admission ignores the scope': (
+        TURN, 'if (scoped ? efs_wait_over(&w) :\n            now_ms', 'if (now_ms', OPID),
+    'identity: an ended identity renews nothing': (
+        TURN, 'efs_wait_moved(&w, now_ms);', '', OPID),
 })
 
 
