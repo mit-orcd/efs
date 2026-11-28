@@ -1582,7 +1582,7 @@
     "tests/test_ao_readdir_live.py": 1,
     "tests/test_append_burst_clock.py": 4,
     "tests/test_append_catchup_host.py": 2,
-    "tests/test_append_cleanup.c": 56,
+    "tests/test_append_cleanup.c": 57,
     "tests/test_append_cohort.py": 1,
     "tests/test_append_extent.py": 2,
     "tests/test_append_failover_accounting.py": 8,
@@ -4060,7 +4060,7 @@
     "tests/test_ao_readdir_live.py": "adf1a161d24de5d0dca8827b3985446963208114d13fc50f1b3d6fe8ee31de07",
     "tests/test_append_burst_clock.py": "cd6206c99a620d34d59b8661c72c3b03faed7993449a8663ad310445cce372ea",
     "tests/test_append_catchup_host.py": "0ae05f1ffb6cf210bd5cef6bea068fd6ae8e2d2ff30e2f7a8be042011ca6937b",
-    "tests/test_append_cleanup.c": "53d45d20e4e42ba8f453d6454c34352556e5fd1f01750231a214c4eb55b675f2",
+    "tests/test_append_cleanup.c": "0d2660d7bc25f3c6d7a8834780fcae91c3f6f6bb309d3eb8b2b4e50f57586980",
     "tests/test_append_cohort.py": "3545061a2cc1338c6fa3ab7b5fbbc87246ac10b52d53f9ae4548c8752d37796a",
     "tests/test_append_extent.py": "503fcaf326ca8e4d7a2d3f31a53e38e52bd2ad23558625de042728c36c098c7c",
     "tests/test_append_failover_accounting.py": "b284ea7e2b94ebde239c7c012c7e86de48d3c3e4b82473fad20c40c709aad59f",
@@ -4898,5 +4898,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "87d4188e76eb9d5a73a157ee3544325b1ba39ba5"
+  "source_commit": "3e3bb0f02f3a23ea64fcc0932679ae7b3d9750e1"
 }
