@@ -1670,6 +1670,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k154_prepared_retry.py unlink
 	python3 tests/test_k154_prepared_retry.py rmdir
 	python3 tests/test_k184_create_stale.py
+	python3 tests/test_k189_mkdir_exclusive.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py

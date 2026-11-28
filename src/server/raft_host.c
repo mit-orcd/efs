@@ -20531,6 +20531,10 @@ _Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
                9u + HOST_OPID_TRAILER <= HOST_CMD_COHORT_CMD_MAX,
                "MKDIR admission CREATE no longer fits a cohort slot");
 
+/* noinline, here and on host_prep_async, host_prep_raw and host_prep_value: each holds a PREPARE-sized buffer (8 KB
+ * or more), and a compiler that inlines one adds it to the caller's frame (gcc 11 grew mkdir and rmdir by 9 KB;
+ * tests/test_txn_stack_frames.py). */
+__attribute__((noinline))
 static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
                      const struct efs_txid *t, const struct efs_txn_parts *p,
                      const uint8_t *key, uint32_t klen, uint64_t expected,
@@ -20548,6 +20552,7 @@ static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
     return host_propose_wait(h, efs_raft_shard_group(shard), cmd, n, hint);
 }
 
+__attribute__((noinline))
 static int host_prep_async(struct efs_raft_host *h, uint32_t shard, int kind,
                            const struct efs_txid *t, const struct efs_txn_parts *p,
                            const uint8_t *key, uint32_t klen, uint64_t expected,
@@ -20608,6 +20613,7 @@ static int host_prep_raw_pack(uint8_t *cmd, uint32_t *n, int kind,
     return *n > EFS_TXN_PREPARE_MAX ? EFS_ERR_INVAL : EFS_OK;
 }
 
+__attribute__((noinline))
 static int host_prep_raw(struct efs_raft_host *h, uint32_t shard, int kind,
                          const struct efs_txid *t, const struct efs_txn_parts *p,
                          const uint8_t *key, uint32_t klen, const uint8_t *pay,
@@ -20627,6 +20633,7 @@ static int host_prep_raw(struct efs_raft_host *h, uint32_t shard, int kind,
 
 /* Namespace rows can change through unversioned log applies. Compare their
  * captured bytes, rather than a version sidecar that those applies do not bump. */
+__attribute__((noinline))
 static int host_prep_value(struct efs_raft_host *h, uint32_t shard,
                            const struct efs_txid *t, const struct efs_txn_parts *parts,
                            const uint8_t *key, uint32_t kl,
@@ -20675,6 +20682,23 @@ static int host_prep_alloc_value(struct efs_raft_host *h, uint32_t shard,
     int rc = efs_txn_encode_excl_value(payload, sizeof(payload), &bytes,
         expected_bytes == EFS_TXN_ABSENT ? NULL : expected, expected_bytes,
         EFS_TXN_PUT, value, EFS_META_ALLOC_BYTES);
+    if (rc != EFS_OK) return rc;
+    return host_prep_raw(h, shard, EFS_TXN_EXCL_VALUE, t, parts, key, length,
+                         payload, bytes, ref, hint);
+}
+
+static int host_prep_dentry_value(struct efs_raft_host *h, uint32_t shard,
+                                  const struct efs_txid *t, const struct efs_txn_parts *parts,
+                                  const uint8_t *key, uint32_t length,
+                                  const uint8_t *expected, uint32_t expected_bytes,
+                                  const uint8_t value[EFS_META_DENT_BYTES],
+                                  struct host_idx_ref *ref, int *hint)
+{
+    uint8_t payload[9 + 2 * EFS_META_DENT_BYTES];
+    uint32_t bytes = 0;
+    int rc = efs_txn_encode_excl_value(payload, sizeof(payload), &bytes,
+        expected_bytes == EFS_TXN_ABSENT ? NULL : expected, expected_bytes,
+        EFS_TXN_PUT, value, EFS_META_DENT_BYTES);
     if (rc != EFS_OK) return rc;
     return host_prep_raw(h, shard, EFS_TXN_EXCL_VALUE, t, parts, key, length,
                          payload, bytes, ref, hint);
@@ -22174,6 +22198,25 @@ static int host_expiry_policy_txn(struct efs_raft_host *h,const uint8_t *cmd,int
     return rc;
 }
 
+/* K184, K189: the bytes a creating transaction's PREPARE requires unchanged. The name must be absent or a tombstone:
+ * one created since the caller's lookup is STALE here, and the resend looks it up and answers EEXIST. */
+static int host_dentry_capture_free(struct efs_raft_host *h, const uint8_t *key, uint32_t klen,
+                                    uint8_t value[EFS_META_DENT_BYTES], uint32_t *bytes)
+{
+    struct efs_meta_dentry old;
+    *bytes = EFS_META_DENT_BYTES;
+    int rc = efs_kv_get(h->kv, key, klen, value, bytes);
+    if (rc == EFS_ERR_NOT_FOUND) {
+        *bytes = EFS_TXN_ABSENT;
+        return EFS_OK;
+    }
+    if (rc == EFS_OK)
+        rc = efs_kv_decode_result(h->kv, key, klen, efs_meta_unpack_dentry(value, *bytes, &old));
+    if (rc == EFS_OK && old.type != EFS_META_DENT_TOMBSTONE)
+        rc = EFS_ERR_STALE;
+    return rc;
+}
+
 static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   const char *name, uint32_t mode,
                                   const struct efs_meta_attrs *at,
@@ -22201,7 +22244,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint32_t kd = 0, kpi = 0, kci = 0, ka = 0, ks = 0;
     uint32_t psh, coord;
     uint8_t d_before[EFS_META_DENT_BYTES];
-    uint32_t d_before_bytes = sizeof(d_before);
+    uint32_t d_before_bytes = 0;
     uint8_t alloc_before[EFS_META_ALLOC_BYTES];
     uint32_t alloc_before_bytes = 0;
     uint64_t bit;
@@ -22286,21 +22329,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         rc = efs_kv_key_symlink(dsh,ino,crow.generation,k_target,&kt);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, parent, lane, k_dseq, &ks);
-    if (rc == EFS_OK) {
-        /* K184: absent or a tombstone, and the PREPARE requires these bytes unchanged. A name created since the
-         * caller's lookup is STALE here; the retry looks it up and answers EEXIST. */
-        rc = efs_kv_get(h->kv, k_dent, kd, d_before, &d_before_bytes);
-        if (rc == EFS_ERR_NOT_FOUND) {
-            d_before_bytes = EFS_TXN_ABSENT;
-            rc = EFS_OK;
-        } else if (rc == EFS_OK) {
-            struct efs_meta_dentry old;
-            rc = efs_kv_decode_result(h->kv, k_dent, kd,
-                                      efs_meta_unpack_dentry(d_before, d_before_bytes, &old));
-            if (rc == EFS_OK && old.type != EFS_META_DENT_TOMBSTONE)
-                rc = EFS_ERR_STALE;
-        }
-    }
+    if (rc == EFS_OK)
+        rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
     if (rc == EFS_OK && hold) {
         /* The CREATE-time lease is owned by the request's session (K5). */
         if (!q || !efs_opid_req_valid(q) || !q->id.session_epoch)
@@ -22470,9 +22500,11 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     uint8_t k_dseq[EFS_KV_KEY_MAX];
     uint8_t v_dent[EFS_META_DENT_BYTES];
     uint8_t v_cino[EFS_META_INO_BYTES];
+    uint8_t d_before[EFS_META_DENT_BYTES];
+    uint32_t d_before_bytes = 0;
     uint32_t kd = 0, kpi = 0, kci = 0, ks = 0;
     uint32_t psh, csh, dsh = 0, coord;
-    uint64_t dver = 0, salt = 0;
+    uint64_t salt = 0;
     uint64_t now;
     efs_ino_t next = 0, ino = 0;
     int alloc_reserved = 0;
@@ -22614,6 +22646,10 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         }
         if (rc == EFS_OK) {
             if(admission_deferred)mkcmd[1]|=HOST_CREATE_F_MKDIR_ADMIT;
+#if EFS_FAULTS
+            if(prow.layout==EFS_META_LAYOUT_LOCAL)
+                host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_LOG_FILE");
+#endif
             phase=prof?now_us_():0;
             rc = host_propose_wait(h, efs_raft_shard_group(psh), mkcmd, mklen,
                                    &hint);
@@ -22628,6 +22664,9 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         if (rc==EFS_OK) rc=host_parts_add(&parts,csh);
         if (rc==EFS_OK) rc=host_parts_add(&parts,dsh);
         if (rc==EFS_OK) {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_TXN_FILE");
+#endif
             fill_txid(h,&t);
             rc=host_mkdir_alloc_reserve(h,csh,&t,&parts,&ino,&hint);
             if (rc!=EFS_OK) (void)host_drop_parts(h,&t,&parts,&hint);
@@ -22684,8 +22723,13 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         rc = efs_kv_key_dseq(dsh, parent, p_lane, k_dseq, &ks);
     if (rc == EFS_OK) {
         stage = 8;
-        rc = efs_txn_ver_get(h->kv, k_dent, kd, &dver);
+        /* K189: not the version sidecar: it was read after the lookup, and a log create does not bump it. */
+        rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
     }
+#if EFS_FAULTS
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK) {
         stage = 9;
         struct host_command_cohort cohort;
@@ -22695,9 +22739,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if (sh == dsh) {
-                rc = host_prep_async(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dent,
-                                     kd, dver, EFS_TXN_PUT, v_dent,
-                                     sizeof(v_dent), &prefs[np], &hint);
+                rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd, d_before,
+                                            d_before_bytes, v_dent, &prefs[np], &hint);
                 if (rc == EFS_OK)
                     np++;
                 if (rc == EFS_OK)

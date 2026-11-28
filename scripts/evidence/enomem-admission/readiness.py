@@ -69,9 +69,14 @@ def validate_retirement(before,after,nonce):
     return True
 
 def readiness():
-    return {'state':'NOT_READY_LOCAL_ONLY','execution_enabled':False,'gaps':[
-        'launcher, Linux process/cgroup adapters and privileged cleanup excluded from this integration',
-        'actual Linux full-client build, kernel limits, identity and normal-unmount qualification NOTRUN',
-        'host-global inventory, alias-complete closure and root cleanup qualification NOTRUN',
-        'natural ENOMEM reproduction and EBUSY producer hookup OPEN']}
+    return {'state':'ADMISSION_REQUIRED','execution_enabled':False,
+        'qualified_evidence':{
+            'root_vm_workload_inventory_retirement_cleanup':{
+                'source':'ba8c1ce2bd66d9805c7e77b10e444996e39cbaef',
+                'report':'results/soak/scanner-root-vm-20261127.md','verdict':'PASS'}},
+        'gaps':[
+            'fresh exact source/input manifest, host/resource admission and write lease required for each execution',
+            'complete external build/runtime input identity requires independent qualification',
+            'evidence applies only to its recorded source, environment and tested controls'],
+        'separate_investigations':['original soak ENOMEM cause','EBUSY producer hookup']}
 if __name__=='__main__':print(json.dumps(readiness(),indent=2))

@@ -4,7 +4,8 @@ Run from the tree under test: run.py split_stress.py unique|contended. Env: K184
 unique: 8 writers (4 per mount) create FILES distinct names per directory. contended: the same names are offered to a
 writer on each mount with O_CREAT|O_EXCL, so each name must succeed exactly once. The load stops at the first create
 that fails with anything but EEXIST (on a blocked mount each further one takes 30 s). Prints one K184-RESULT line;
-exit 1 if a create failed that way, a name was won twice, or a directory check failed."""
+exit 1 if a create failed that way, a name was won twice, or a directory check failed.
+K184_OP=mkdir (K189): the same shape with mkdir() instead of O_CREAT|O_EXCL; the directory's st_nlink is checked."""
 import collections, errno, os, sys, tempfile, threading
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import k33_daemons as k
 mode = sys.argv[1]
 dirs = int(os.environ.get('K184_DIRS', 40))
 files = int(os.environ.get('K184_FILES', 160))
+mkdir = os.environ.get('K184_OP') == 'mkdir'
 fixture = Path(tempfile.mkdtemp(prefix='efs-k184-load-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='64', EFS_OPID_TRACE='1', EFS_TXN_TRACE_STALE='1')
@@ -42,7 +44,10 @@ try:
                 if stop.is_set():
                     return
                 try:
-                    os.close(os.open(base / f'f{n}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                    if mkdir:
+                        os.mkdir(base / f'f{n}')
+                    else:
+                        os.close(os.open(base / f'f{n}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
                     results[w].append((f'f{n}', 'ok'))
                 except OSError as e:
                     results[w].append((f'f{n}', errno.errorcode.get(e.errno, str(e.errno))))
@@ -64,6 +69,9 @@ try:
         inos = [os.stat(mounts[1].path / f'd{d}' / n).st_ino for n in listing]
         if twice:
             count['name_won_twice'] += len(twice)
+        nlink = os.stat(mounts[1].path / f'd{d}').st_nlink
+        if mkdir and nlink != 2 + len(set(listing)):
+            bad.append(f'd{d}: st_nlink {nlink} with {len(set(listing))} subdirectories')
         if len(listing) != len(set(listing)):
             bad.append(f'd{d}: a name is listed twice')
         if len(inos) != len(set(inos)):
@@ -83,6 +91,6 @@ finally:
     count['client_stale_submit'] = client.count('rc=-14 probe=0')
     count['server_route_sealed'] = logs.count('create-retained route moved')
     count['server_txn_stale_version'] = logs.count('txn-stale-version')
-    print('K184-RESULT', mode, 'dirs', dirs, 'files', files, dict(count), 'bad', bad[:5], 'fixture', fixture, flush=True)
+    print('K184-RESULT', mode, 'mkdir' if mkdir else 'create', 'dirs', dirs, 'files', files, dict(count), 'bad', bad[:5], 'fixture', fixture, flush=True)
 failed = set(count) & set(errno.errorcode.values()) - {'EEXIST'}
 sys.exit(1 if failed or bad or count['name_won_twice'] else 0)

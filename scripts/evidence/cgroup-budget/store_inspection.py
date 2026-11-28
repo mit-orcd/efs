@@ -132,7 +132,41 @@ def inspect_store(path, run=subprocess.run, clock=time.monotonic,
             break
     return {'ok': False, 'attempts': attempts}
 
+def inspect_stores(paths, run=subprocess.run, clock=time.monotonic,
+                   mount_reader=lambda: Path('/proc/self/mountinfo').read_text()):
+    """Run the same independent pinned walks in one bounded worker process."""
+    paths=list(map(str,paths))
+    if not 1<=len(paths)<=8 or len(set(paths))!=len(paths):raise ValueError('batch path bound')
+    deadline=clock()+4
+    mounts={path:mounted_children(path,mount_reader()) for path in paths}
+    remaining=deadline-clock()
+    if remaining<=0:raise TimeoutError('store inspection deadline')
+    p=run([sys.executable,str(Path(__file__).resolve()),'--walk-many',*paths],
+          capture_output=True,text=True,timeout=remaining,env={'LC_ALL':'C','PATH':'/usr/bin:/bin'})
+    if clock()>=deadline:raise TimeoutError('store inspection deadline')
+    attempts=[dict(rc=p.returncode,stdout=p.stdout,stderr=p.stderr,excluded_mounts=mounts)]
+    if p.returncode:return {'ok':False,'attempts':attempts}
+    try:counts=json.loads(p.stdout)
+    except ValueError:return {'ok':False,'attempts':attempts}
+    if type(counts) is not dict or set(counts)!=set(paths) or not all(type(n) is int and n>=0 for n in counts.values()):
+        return {'ok':False,'attempts':attempts}
+    return {'ok':True,'bytes':counts,'attempts':attempts}
+
+
+def walk_many(paths):
+    if not 1<=len(paths)<=8 or len(set(paths))!=len(paths):raise ValueError('batch path bound')
+    counts={};removed={}
+    for path in paths:
+        mounted_children(path,Path('/proc/self/mountinfo').read_text())
+        removals={'count':0,'examples':[]}
+        counts[path]=allocated_bytes(path,removals=removals)
+        if removals['count']:removed[path]=removals
+    if removed:print(json.dumps({'removed_before_stat_or_open':removed}),file=sys.stderr)
+    return counts
+
 if __name__ == '__main__':
+    if len(sys.argv)>=3 and sys.argv[1]=='--walk-many':
+        print(json.dumps(walk_many(sys.argv[2:])));raise SystemExit(0)
     assert len(sys.argv) >= 3 and sys.argv[1] == '--walk'
     try:
         removals = {'count': 0, 'examples': []}
