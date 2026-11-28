@@ -10,11 +10,13 @@ from readiness import check
 
 FIELDS=('st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns','st_nlink')
 
-def identity(path):
+def identity(path,clock=lambda:None):
+    clock()
     path=Path(path);check(path.is_absolute(),'absolute external input required')
     # Record the spelling as well as target: a changed symlink is a mutation.
     links=[]
     for part in reversed((path,*path.parents)):
+        clock()
         if part.is_symlink():
             st=part.lstat();links.append([str(part),os.readlink(part),*[getattr(st,k) for k in FIELDS]])
     resolved=path.resolve(strict=True)
@@ -22,7 +24,9 @@ def identity(path):
     try:
         before=os.fstat(fd);check(stat.S_ISREG(before.st_mode) and before.st_size<=1024**3,'external input type/size')
         digest=hashlib.sha256();total=0
-        for chunk in iter(lambda:os.read(fd,1024*1024),b''):
+        while True:
+            clock();chunk=os.read(fd,1024*1024);clock()
+            if not chunk:break
             total+=len(chunk);check(total<=1024**3,'external input grew');digest.update(chunk)
         after=os.fstat(fd)
         check(tuple(getattr(before,k) for k in FIELDS)==tuple(getattr(after,k) for k in FIELDS),'input changed while hashing')
@@ -33,6 +37,7 @@ def identity(path):
             generation=array.array('l',[0]);fcntl.ioctl(fd,0x80087601,generation,True)
             fields=dict(line.split(':',1) for line in Path('/proc/self/fdinfo',str(fd)).read_text().splitlines())
             extra=dict(generation=generation[0]&0xffffffff,mount_id=int(fields['mnt_id']),filesystem_id=os.fstatvfs(fd).f_fsid)
+        clock()
         return dict(**extra,device=[os.major(before.st_dev),os.minor(before.st_dev)],path=str(path),resolved=str(resolved),links=links,metadata=[getattr(before,k) for k in FIELDS],sha256=digest.hexdigest())
     finally:os.close(fd)
 

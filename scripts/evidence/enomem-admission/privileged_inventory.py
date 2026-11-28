@@ -5,13 +5,31 @@ The admitted root parent creates the socket, fixes the owner inode/nonce/UID and
 services requests. Clients authenticate root using Linux SO_PEERCRED. The parent
 must keep its executable and socket directory outside the fixture UID's control.
 """
-import contextlib,json,os,socket,stat,struct,time
+import contextlib,json,os,socket,stat,struct,time,signal
 from pathlib import Path
 from containment import PinnedRoot
 from linux_backend import inventory,process_identity
 from readiness import check,Refused
 
 MAX_REPLY=8*1024*1024
+
+@contextlib.contextmanager
+def capture_deadline(deadline):
+    # Root broker runs on its main thread. Interrupt a stalled local file read;
+    # chunk checks alone cannot bound a blocking read/open/stat operation.
+    check(signal.getitimer(signal.ITIMER_REAL)==(0.0,0.0),'capture timer already active')
+    remaining=deadline-time.monotonic()
+    check(remaining>0,'broker snapshot deadline')
+    def expired(signum,frame):raise Refused('broker snapshot deadline')
+    previous=signal.signal(signal.SIGALRM,expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL,remaining)
+        yield
+        check(time.monotonic()<deadline,'broker snapshot deadline')
+    finally:
+        signal.setitimer(signal.ITIMER_REAL,0)
+        signal.signal(signal.SIGALRM,previous)
+
 
 def receive(connection,limit):
     data=bytearray()
@@ -89,10 +107,11 @@ class Broker:
                     except BaseException as error:errors.append(str(error))
                     finally:os.close(fd)
                 check(not errors,'fixture thaw failures: '+str(errors))
-    def observe_producers(self,row,groups):
+    def observe_producers(self,row,groups,clock):
         from external_inputs import identity as file_identity
         prefix=f'/user.slice/user-{self.uid}.slice/user@{self.uid}.service/app.slice/efs-diag-{self.nonce}.service/'
         for process in row['processes']:
+            clock()
             group=groups[str(process['pid'])].removeprefix('0::')
             if not group.startswith(prefix):continue
             role=group[len(prefix):]
@@ -101,7 +120,7 @@ class Broker:
                 check(process==self.producer_observations[role]['process'],'producer process replaced');continue
             executable=self.root/'build'/('efsd' if role.startswith('node') else 'efs-fuse')
             if os.readlink('/proc/'+str(process['pid'])+'/exe')!=str(executable):continue
-            actual=file_identity(executable)
+            actual=file_identity(executable,clock=clock)
             build=json.loads((self.root/'evidence/build-identity.json').read_text())
             check(actual['sha256']==build['binaries'][executable.name],'producer build executable changed')
             check(process==process_identity(Path('/proc'),process['pid']),'producer changed during root capture')
@@ -147,7 +166,9 @@ class Broker:
                     def clock():
                         check(time.monotonic()<deadline,'broker snapshot deadline');return time.monotonic()
                     row,groups=self.snapshot(clock)
-                    self.observe_producers(row,groups)
+                    with capture_deadline(deadline):
+                        self.observe_producers(row,groups,clock)
+                        clock()
                     scanned_at=time.monotonic()
                 self.scan_timings.append(dict(freeze_seconds=frozen_at-before_freeze,accounting_seconds=accounted_at-frozen_at,scan_seconds=scanned_at-accounted_at,thaw_seconds=time.monotonic()-scanned_at))
                 row['infrastructure_tasks']=[]

@@ -1,6 +1,6 @@
 import os,tempfile,unittest
 from pathlib import Path
-from external_inputs import freeze,verify,parse_traces,interpreter,accept
+from external_inputs import identity,freeze,verify,parse_traces,interpreter,accept
 from readiness import Refused
 
 class ExternalInputTests(unittest.TestCase):
@@ -16,6 +16,18 @@ class ExternalInputTests(unittest.TestCase):
     if replace:p.unlink();p.write_text('same')
     else:link.unlink();link.symlink_to('./input')
     with self.assertRaises(Refused):verify(rows)
+ def test_hash_checks_clock_between_chunks(self):
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp)/'input';p.write_bytes(b'x'*(2*1024*1024))
+   reads=[];original=os.read
+   def read(fd,size):
+    result=original(fd,size);reads.append(len(result));return result
+   def clock():
+    if reads:raise Refused('test deadline')
+   with patch('external_inputs.os.read',side_effect=read):
+    with self.assertRaisesRegex(Refused,'test deadline'):identity(p,clock=clock)
+   self.assertEqual(reads,[1024*1024])
  def test_unchanged(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'input';p.write_text('same');verify(freeze([p]))
