@@ -2,7 +2,7 @@
 
 ## Rework after the wave 147 gate (2026-11-28)
 
-Row K177. Verdict on nuc, head `71d361300`: the window is closed and every stop test run once PASSes; the loaded run, eight jobs with 300 s per command, FAIL (3 of 5 rounds 7 of 7; in 2 rounds K109 ran past 300 s) with no refusal in any round; the form with eight commands started all at once also FAILs under 300 s (on `4f876e11e`). The gcc 11.5 / Python 3.9 gate, TSan and ASan are NOTRUN.
+Row K177. Verdict on nuc: the window is closed and every stop test run once PASSes on `d7b87d25a` (wave 149 merged). The loaded run, on `71d361300` and not repeated after wave 149, eight jobs with 300 s per command, FAIL (3 of 5 rounds 7 of 7; in 2 rounds K109 ran past 300 s) with no refusal in any round; the form with eight commands started all at once also FAILs under 300 s (on `4f876e11e`). The gcc 11.5 / Python 3.9 gate, TSan and ASan are NOTRUN.
 
 ### What failed
 
@@ -31,7 +31,7 @@ The second `/proc` walk is no longer part of this decision. The client is unchan
 
 ### Runs
 
-Two commits were tested, each built from `git archive` on nuc: `71d361300` (the head, devel `595b1266d` with wave 148 merged) and before it `4f876e11e` (devel `e05447ac8` merged). Between them `scripts/client.sh`, `scripts/client_processes.py`, `src/client/stop_control.h`, `src/client/efs_fuse/main.c` and the stop tests are identical; wave 148 changed client write code that also runs in teardown, hence the rerun. nuc: Rocky Linux 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, 8 CPUs, 30 GiB, `/home` on NVMe, loopback TCP, default direct/buffered settings of each test. Binary SHA256 prefixes (full lists with the raw logs), `efs-fuse` / `efsd`: `71d361300` `c3e6cb670de1` / `3a59699670c5`; `4f876e11e` `69ba2fd417f3` / `9a2e6e66bbff`; old-tool tree `fae63d7eb5c1` / `215cfbf13ae4`.
+Three commits were tested, each built from `git archive` on nuc: `d7b87d25a` (devel `af91becf4`, wave 149 merged; the single run only), before it `71d361300` (devel `595b1266d`, wave 148) and `4f876e11e` (devel `e05447ac8`). Across the three, `scripts/client.sh`, `scripts/client_processes.py`, `src/client/stop_control.h`, `src/client/efs_fuse/main.c` and the stop tests are identical; waves 148 and 149 changed client write, flush and wait code that also runs in teardown, hence the reruns. nuc: Rocky Linux 10, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, libfuse 3.16.2, 8 CPUs, 30 GiB, `/home` on NVMe, loopback TCP, default direct/buffered settings of each test. Binary SHA256 prefixes (full lists with the raw logs), `efs-fuse` / `efsd`: `d7b87d25a` `4bb75bb17df6` / `576611577168`; `71d361300` `c3e6cb670de1` / `3a59699670c5`; `4f876e11e` `69ba2fd417f3` / `9a2e6e66bbff`; old-tool tree `fae63d7eb5c1` / `215cfbf13ae4`.
 
 ```
 bash scripts/evidence/k177/rework.sh single
@@ -52,7 +52,14 @@ Prerequisites: Linux with FUSE, gcc, Python 3, `screen` for the long modes. `rew
 
 The new test against the old tool (stop tool of `f295b423c`): first case PASS, second case FAIL with the gate's message, exit 1. With the stop tool of the head: three cases PASS.
 
-Head `71d361300`:
+Commit `d7b87d25a`:
+
+| Run (nuc) | Result |
+| --- | --- |
+| `rework.sh single` | 14 commands, all exit 0: `make -j8` 50 s, fault server 20 s; `test_stop_progress` 52 s, `test_k54_member2_unmount` 10 s, `test_bench_published` 8 s, `test_k157_stop_lock` 14 s, `test_k109_stalled_member_unmount` 124 s, `posix_expiry --private` 124 s, `test_pump_logging` 89 s; `test_client_processes` 14 s, `test_client_stop` 1 s, `test_k177_stop_window` 1 s; `make test-stop-control` 77 s; `detached.py` 162 s |
+| `detached.py` in that run | both stops exit 1 about 60 s after the lazy unmount, with PID, `detached`, phase `draining`; force says it cannot discard; client alive at 150 s, ended by its own SIGTERM (rc -15) |
+
+Commit `71d361300`:
 
 | Run (nuc) | Result |
 | --- | --- |
@@ -92,7 +99,7 @@ So eight at once beside a disk load with every command under 300 s was not met o
 
 Not run: `make test` as a whole, a gcc 11 / Python 3.9 host (changed and new Python parses with the 3.9 grammar), TSan, ASan. The full ASan K109 result below was not repeated.
 
-Raw logs: `/Users/mike/efs-artifacts/k177-rework-20261128/` with `SHA256SUMS` (manifest SHA256 `3b96bf5f014fcecb30dcdc49ee042d10e378989cbc16efaec60a9bb9ba4414d8`).
+Raw logs: `/Users/mike/efs-artifacts/k177-rework-20261128/` with `SHA256SUMS` (manifest SHA256 `1a682e93cf22d2548215d735525d2260196910305b0ce67e03db1f6b94627f98`).
 
 ## Purpose and verdict
 
