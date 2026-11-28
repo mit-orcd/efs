@@ -36,7 +36,18 @@ static int efs_client_report_dirty_ino(efs_ino_t ino,int sync) {
 assert(!sync);pthread_mutex_lock(&check);reports++;reported=ino;
 pthread_cond_broadcast(&done);pthread_mutex_unlock(&check);return 0;
 }
-'''+s[a:b]+s[c:e]+r'''
+/* Counts the workers that reach their sleep to the boundary `watched`. The
+ * caller holds meta_flush_mu, so a reader of `sleepers` under it sees only
+ * workers already asleep. */
+static pthread_cond_t sleeping=PTHREAD_COND_INITIALIZER;
+static struct timespec watched;static int sleepers;
+static int flush_timedwait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *until) {
+static __thread int counted;
+if(!counted && until->tv_sec==watched.tv_sec && until->tv_nsec==watched.tv_nsec){counted=1;sleepers++;pthread_cond_signal(&sleeping);}
+return pthread_cond_timedwait(cv,mu,until);
+}
+#define pthread_cond_timedwait flush_timedwait
+'''+s[a:b]+'\n#undef pthread_cond_timedwait\n'+s[c:e]+r'''
 int main(void) {
 pthread_mutex_init(&g_client.dirty_mu,NULL);
 pthread_mutex_init(&g_client.meta_flush_mu,NULL);
@@ -60,9 +71,12 @@ pthread_mutex_lock(&check);while(!reports)pthread_cond_wait(&done,&check);
 assert(reports==1 && reported==42);pthread_mutex_unlock(&check);
 /* A kick with a shorter delay moves the boundary earlier and wakes the workers
  * asleep to the old one; a later or longer one leaves it. */
-meta_flush_enqueue_in(41,100);
-pthread_mutex_lock(&g_client.meta_flush_mu);g_client.meta_flush_ready.tv_sec+=30;deadline=g_client.meta_flush_ready;
-pthread_cond_broadcast(&g_client.meta_flush_cv);pthread_mutex_unlock(&g_client.meta_flush_mu);usleep(20000);
+pthread_mutex_lock(&g_client.meta_flush_mu);
+g_client.meta_flush_q[g_client.meta_flush_qh]=41;g_client.meta_flush_qn=1;g_client.meta_flush_delay_ms=100;
+assert(!clock_gettime(CLOCK_MONOTONIC,&watched));watched.tv_sec+=30;g_client.meta_flush_ready=deadline=watched;
+pthread_cond_broadcast(&g_client.meta_flush_cv);
+while(sleepers<4)pthread_cond_wait(&sleeping,&g_client.meta_flush_mu);
+pthread_mutex_unlock(&g_client.meta_flush_mu);
 meta_flush_enqueue_in(41,100);meta_flush_enqueue_in(41,900);
 pthread_mutex_lock(&g_client.meta_flush_mu);
 assert(g_client.meta_flush_ready.tv_sec==deadline.tv_sec && g_client.meta_flush_ready.tv_nsec==deadline.tv_nsec);
