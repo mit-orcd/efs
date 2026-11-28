@@ -41,7 +41,7 @@ static int efs_qlock_trylock(struct efs_qlock *l, uint64_t ino, const char *op) 
     l->held = 1; return EFS_OK;
 }
 static void efs_buf_pressure_unlock(struct efs_qlock *l) { assert(l->held && scopes == 1); l->held = 0; }
-static void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t end) { assert(end == 6000 && !scopes); s->end = end; scopes++; }
+static __attribute__((unused)) void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t end) { assert(end == 6000 && !scopes); s->end = end; scopes++; }
 static void efs_wait_scope_leave(struct efs_wait_scope *s) { assert(s->end == 6000 && scopes == 1 && stripe.held != 1); scopes--; }
 static uint64_t now = 5000, deadline = 77;
 static uint64_t stats_now_ms(void) { return now; }

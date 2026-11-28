@@ -37,9 +37,10 @@ struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
 static int stolen,drained,reports,fail_at,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
 /* The append lock as a mutex; its queue is test_k171_progress.py's. */
 struct efs_qlock {pthread_mutex_t m;};
-static int efs_qlock_trylock(struct efs_qlock *l,uint64_t ino,const char *op){(void)ino;(void)op;return pthread_mutex_trylock(&l->m)?EFS_ERR_BUSY:EFS_OK;}
+static int mine; /* held through these: only a holder lets go, and before its scope ends */
+static int efs_qlock_trylock(struct efs_qlock *l,uint64_t ino,const char *op){(void)ino;(void)op;if(pthread_mutex_trylock(&l->m))return EFS_ERR_BUSY;mine++;return EFS_OK;}
 static void efs_buf_pressure_watch(struct efs_qlock *m,int w){(void)m;(void)w;}
-static void efs_buf_pressure_unlock(struct efs_qlock *l){pthread_mutex_unlock(&l->m);}
+static void efs_buf_pressure_unlock(struct efs_qlock *l){assert(mine>0);mine--;int rc=pthread_mutex_unlock(&l->m);assert(!rc);}
 static struct efs_qlock mu={PTHREAD_MUTEX_INITIALIZER};
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return deadline==1;}
@@ -54,10 +55,10 @@ static int efs_dcache_flush_all(void){whole_flushes++;return EFS_ERR_BUSY;}
 struct efs_wait { uint64_t since_ms; };
 static int wait_ends;
 /* K171: the entry installs a wait scope; here only whether one is installed. */
-struct efs_wait_scope { struct efs_wait_scope *prev; };
+struct efs_wait_scope { struct efs_wait_scope *prev; int mine; };
 static struct efs_wait_scope *scope_now;
-static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;scope_now=s;}
-static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s);scope_now=s->prev;}
+static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;s->mine=mine;scope_now=s;}
+static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s&&mine==s->mine);scope_now=s->prev;}
 static void *efs_wait_current(void){return scope_now;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
 static void efs_wait_end(struct efs_wait *w,const void *s){assert(w&&!s);wait_ends++;}

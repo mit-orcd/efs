@@ -87,7 +87,8 @@ with tempfile.TemporaryDirectory(prefix='efs-append-lock-attribution-') as d:
     p=Path(d)/'t.c';p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-DEFS_WAIT_HOOKS','-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),str(p),'-o',str(p.with_suffix(''))],check=True)
     env=dict(os.environ);env.pop('EFS_RPC_PROF',None)
-    runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=True,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint','expires-at-lock-check','no-parent')}
+    runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=False,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint','expires-at-lock-check','no-parent')}
+    for case,r in runs.items():assert r.returncode==0,(case,r.returncode,r.stderr)
     prefix='flush-prepare-fail ino=41755 stage=append-lock rc=-13 '
     for case in ('spent-before-lock','collision','expires-at-lock-check','no-parent'):
         lines=runs[case].stderr.splitlines(True)

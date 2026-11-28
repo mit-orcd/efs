@@ -38,10 +38,13 @@ struct efs_inode {uint64_t size;};
 struct test_export {uint32_t chunk_size;};
 static struct {struct test_export export;uint32_t export_id;pthread_mutex_t idx_mu;} g_client={.idx_mu=PTHREAD_MUTEX_INITIALIZER};
 /* The append lock as a mutex: this harness checks who holds it, not its queue
- * (test_k171_progress.py). Unscoped, it is waited for to the thread deadline. */
+ * (test_k171_progress.py). Unscoped, it is waited for to the thread deadline.
+ * As the real one, only its holder lets go and takes it once. */
 struct efs_qlock {pthread_mutex_t m;};
-static struct efs_qlock stripe={PTHREAD_MUTEX_INITIALIZER};
-static void efs_buf_pressure_unlock(struct efs_qlock *l){pthread_mutex_unlock(&l->m);}
+static struct efs_qlock stripe;
+__attribute__((constructor)) static void stripe_init(void){
+ pthread_mutexattr_t a;pthread_mutexattr_init(&a);pthread_mutexattr_settype(&a,PTHREAD_MUTEX_ERRORCHECK);pthread_mutex_init(&stripe.m,&a);
+}
 static pthread_mutex_t g_open_mu=PTHREAD_MUTEX_INITIALIZER;
 struct efs_open_ref {efs_ino_t ino;uint32_t append_burst;uint64_t append_burst_ms,append_handoff_ms,append_last_ms;int append_publishing;int alisted;struct efs_open_ref *next;};
 static void append_list_push(struct efs_open_ref *r){r->alisted=1;}
@@ -55,6 +58,8 @@ static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_sleep;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
+/* other_held: the writer this harness plays holds it, so the code under test does not. */
+static void efs_buf_pressure_unlock(struct efs_qlock *l){int rc=other_held?EPERM:pthread_mutex_unlock(&l->m);assert(!rc);}
 static int rpc_fail,fenced,foreign_calls,abandon_ok=1,inflight,probe_foreign,probe_rc;static unsigned abandons,bounded_abandons,probes;static int last_foreign;
 static int efs_client_session_fenced(void) {return fenced;}
 /* K15/W64: abandon runs after a sent attempt failed, before the identity is
@@ -81,6 +86,7 @@ static int efs_qlock_lock(struct efs_qlock *l,uint64_t ino,const char *op) {
  assert(ino==1 && !strcmp(op,"append"));
  for(;;){
   if(!pthread_mutex_trylock(&l->m))return EFS_OK;
+  assert(other_held); /* else this thread takes it twice */
   if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
   usleep(1000);
  }
@@ -163,6 +169,8 @@ static void reset(void) {
 static void free_stripe(void) {assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
 int main(void) {
  off_t off=0;
+ /* Past the deadline even a free stripe is refused. */
+ reset();pthread_mutex_unlock(&stripe.m);deadline=now;assert(append_lock(1,"append")==EFS_ERR_BUSY);free_stripe();
  reset();deadline=1000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !begins && !ends && !abandons);free_stripe();
  reset();rpc_expires=1;

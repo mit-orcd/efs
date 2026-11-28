@@ -185,6 +185,16 @@ MUTANTS = {
         APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', '', STAGE),
     'append: a refused stage is exempt without a deadline': (
         APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', 'attempt--;', STAGE),
+    'lock: the idle publisher holds it outside a scope': (
+        APPEND, '        efs_wait_scope_enter(&scope, now + 1000);\n', '', 'test_append_idle_publish'),
+    'lock: an append takes it past the deadline': (
+        APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :\n           efs_qlock_lock',
+        'return efs_qlock_lock', 'test_append_reserve_budget'),
+    'lock: the flush takes it past the deadline': (
+        APPEND, 'rc = expired ? EFS_ERR_BUSY : efs_qlock_lock(amu, ino, "flush");',
+        'rc = efs_qlock_lock(amu, ino, "flush");', 'test_append_lock_attribution'),
+    'lock: a writeback worker keeps its inode lock': (
+        WB, '            efs_qlock_unlock(ilock);', '            ;', 'test_wb_worker_budget'),
     'admission: a scope keeps the 800 ms': (
         ADMIT, 'if (!wait_deadline && !efs_wait_current())', 'if (!wait_deadline)', ADMITW),
     'slots: a freed slot wakes nobody': (
