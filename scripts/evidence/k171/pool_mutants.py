@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""K171: each mutant of a client pool's use of progress.h (writeback queue, PUT
+shard, put tickets, publication slots, REPORT record budget, buffer admission,
+the PUT's retries and its stamps, the REPORT's wait, a drain of one inode's
+writeback jobs, the PUT windows, the ticket batch, the wait scope of the four
+data entries) must fail the test named with it.
+
+Each runs on a copy of src/, include/, deps/ and tests/, in its own process group under
+a time limit. A mutant is killed by an assertion, a contract abort, a crash or a hang; a
+build error counts as survived.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[3]
+LIMIT_S = 60
+WB, PUT = 'src/client/efs_fuse/writeback.c', 'src/client/write.c'
+WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_pool_budget'
+OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
+SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
+BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
+SCRATCH = 'test_k170_drain_scratch'
+APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
+RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
+HELD = 'test_k171_held_unit_deadline'
+DRAIN = 'test_wb_drain_budget'
+PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
+
+MUTANTS = {
+    'writeback: a popped job is not followed': (
+        WB, 'efs_line_busy(&g_wb.room, (unsigned)wid, job.rec);', '', WORKER),
+    'writeback: the worker does not join its job': (
+        WB, 'efs_wait_scope_join(&joined, job.rec, job.absolute_ms);',
+        'efs_wait_scope_join(&joined, NULL, 0);', WORKER),
+    'writeback: a pop wakes nobody': (
+        WB, 'job.rec);\n        efs_line_wake(&g_wb.room);', 'job.rec);', WORKER),
+    'writeback: a job carries no record': (
+        WB, 'g_wb.q[g_wb.tail].rec = efs_wait_record();', 'g_wb.q[g_wb.tail].rec = NULL;', QUEUE),
+    'writeback: a queued job renews nobody': (
+        WB, 'efs_line_served(&g_wb.room);', '', QUEUE),
+    'writeback: a stop wakes nobody': (
+        WB, 'efs_line_wake(&g_wb.room); /* each', '/* each', QUEUE),
+    'PUT: a popped job is not followed': (
+        PUT, 'efs_line_busy(&g_put_sh[si].room, 0, job->rec);', '', SHARD),
+    'PUT: the worker does not join its job': (
+        PUT, 'efs_wait_scope_join(&joined, job->rec, job->absolute_ms);',
+        'efs_wait_scope_join(&joined, NULL, 0);', SHARD),
+    'PUT: a pop wakes nobody': (
+        PUT, 'job->rec);\n        efs_line_wake(&g_put_sh[si].room);', 'job->rec);', SHARD),
+    'PUT: a job carries no record': (
+        PUT, 'jobs[i].rec = efs_wait_record();', 'jobs[i].rec = NULL;', SHARD),
+    'PUT: the worker drops the end of its job': (
+        PUT, 'job->rec, job->absolute_ms);', 'job->rec, 0);', SHARD),
+    'PUT: a job carries no end': (
+        PUT, 'jobs[i].absolute_ms = scope ? scope->absolute_ms : 0;', 'jobs[i].absolute_ms = 0;', SHARD),
+    'PUT: a batch in a scope still gets 30 s': (
+        PUT, 'previous || scope ? previous', 'previous ? previous', SHARD),
+    'PUT: in a scope a BUSY third member uses up the attempts': (
+        PUT, '                counted -= scoped;\n', '', RETRY),
+    'PUT: in a scope a BUSY reply uses up the attempts': (
+        PUT, '\n            counted -= scoped;', '', RETRY),
+    'PUT: without a scope a BUSY reply does not count': (
+        PUT, '\n            counted -= scoped;', '\n            counted--;', RETRY),
+    'PUT: a BUSY third member never ends it': (
+        PUT, ' || (scoped && own_wait_expired(own))', '', RETRY),
+    'PUT: a BUSY reply never ends it': (
+        PUT, '            if (scoped && own_wait_expired(own))\n                return rc;\n', '', RETRY),
+    'PUT: an acknowledgement renews nothing': (
+        PUT, 'efs_wait_moved(own, efs_wait_now_ms());', '(void)own;', RETRY),
+    'PUT: every attempt renews it': (
+        PUT, 'if (acked[0] + acked[1] + acked[2] > had)', 'if (had >= 0)', RETRY),
+    'PUT: the events of its operation renew it': (
+        PUT, 'efs_wait_until(own, NULL);', 'efs_wait_until(own, efs_wait_record());', RETRY),
+    'PUT: a scope still gets the 30 s default': (
+        PUT, 'if (!previous && !efs_wait_current())', 'if (!previous)', RETRY),
+    'PUT: no default without a scope': (
+        PUT, 'if (!previous && !efs_wait_current())', 'if (0)', RETRY),
+    'stamp: an acknowledgement stamps nothing': (
+        PUT, 'efs_wait_event(); /* a new acknowledgement', '/* a new acknowledgement', REPLY),
+    'stamp: a BUSY reply': (
+        PUT, 'if (status == EFS_PUT_CHUNK_BUSY) {\n',
+        'if (status == EFS_PUT_CHUNK_BUSY) {\n        efs_wait_event();\n', REPLY),
+    'stamp: a quota reply': (
+        PUT, 'if (status == EFS_PUT_CHUNK_QUOTA_EXCEEDED) {\n',
+        'if (status == EFS_PUT_CHUNK_QUOTA_EXCEEDED) {\n        efs_wait_event();\n', REPLY),
+    'stamp: a stale reply': (
+        PUT, 'if (status == EFS_PUT_CHUNK_STALE) {\n',
+        'if (status == EFS_PUT_CHUNK_STALE) {\n        efs_wait_event();\n', REPLY),
+    'stamp: a carried acknowledgement': (
+        PUT, 'if (acked_out && acked_out[i]) {\n            acks++;\n',
+        'if (acked_out && acked_out[i]) {\n            efs_wait_event();\n            acks++;\n', REPLY),
+    'a refused step of the caller\'s own job holds it': (
+        'src/client/progress.c', 'if (v.end && !source->of_self)', 'if (v.end)', SHARD),
+    'PUT: a queued job renews nobody': (
+        PUT, 'efs_line_served(&g_put_sh[si].room);', '', SHARD),
+    'ledger: a settle wakes nobody': (
+        OWNER, 'if (freed) efs_line_wake(&g_ledger.room);', '(void)freed;', TICKET),
+    'ledger: a never-sent release wakes nobody': (
+        OWNER, 'efs_line_wake(&g_ledger.room);\n    } else if (e) {', '} else if (e) {', TICKET),
+    'ledger: a finished PUT asks for no settle': (
+        OWNER, 'if (kick) efs_client_put_settle_kick();\n}\n\nvoid efs_client_put_done', '(void)kick;\n}\n\nvoid efs_client_put_done', TICKET),
+    'ledger: a taken slot renews nobody': (
+        OWNER, 'efs_line_served(&g_ledger.room);', '', TICKET),
+    'ledger: a newcomer takes a slot past the head': (
+        OWNER, 'if (g_ledger.n >= LEDGER_MAX || g_ledger.room.head) {', 'if (g_ledger.n >= LEDGER_MAX) {', TICKET),
+    'ledger: the second cuts a thread deadline': (
+        OWNER, 'efs_wait_current() || efs_client_rpc_deadline_ms()', 'efs_wait_current()', TICKET),
+    'stream: waits right after listing': (
+        OWNER, 'enlisted = 1;\n            efs_client_put_settle_kick();',
+        'enlisted = 1;\n            efs_client_put_settle_kick();\n            if (stream_wait(&full, &wait, wait_end) != EFS_OK) break;', TICKET),
+    'stream: any stream renews': (
+        OWNER, 'if (s->shard == ticket_shard(&t[j]) && t[j].id.seq < s->seq)', 'if (t[j].id.seq < s->seq)', TICKET),
+    'stream: a newer ticket renews': (
+        OWNER, ' && t[j].id.seq < s->seq)', ')', TICKET),
+    'stream: a retirement wakes nobody': (
+        OWNER, 'if (renewed) efs_cv_broadcast(&g_ledger.retired);', '(void)renewed;', TICKET),
+    'stream: a retirement does not renew': (
+        OWNER, 'efs_wait_moved(w, me->retired_ms);', '', TICKET),
+    'stream: every refusal pauses': (
+        OWNER, 'if (!efs_client_put_stream_full(out)) {', 'if (1) {', TICKET),
+    'RPC: a full stream is asked again here': (
+        'src/client/inode_rpc.c', 'if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))',
+        'if(0 && efs_client_put_stream_full(ticket))', RPC),
+    'admission: a newcomer reserves past the head': (
+        BUFS, '(!head || head == t_pressure_waiter) && ', '((void)head, 1) && ', BUF),
+    'admission: a prefetch takes the head\'s room': (
+        BUFS, '(speculative && pressure_head_locked())', '(speculative && 0 && pressure_head_locked())', BUF),
+    'admission: a request that never fits holds the line': (
+        BUFS, 'w->need_set && w->bytes <= g_hard && w->metadata <= (8ull << 20)', 'w->need_set', BUF),
+    'admission: the queue is a stack': (
+        BUFS, 'while (*last) last = &(*last)->next;\n    *last = w;',
+        'w->next = *last;\n    *last = w;', BUF),
+    'admission: a head that leaves wakes nobody': (
+        BUFS, 'if (was_head && head) {', 'if (0 && was_head && head) {', BUF),
+    'admission: a reservation renews nobody behind': (
+        BUFS, 'w->moved_ms = now;', '(void)now;', BUF),
+    'admission: a new low renews nothing': (
+        BUFS, 'w->moved_ms = efs_wait_now_ms();', '(void)0;', BUF),
+    'admission: any shortfall renews': (
+        BUFS, 'if (shortfall < w->best) {', 'if (shortfall <= w->best + (g_hard << 1)) {', BUF),
+    'admission: becoming head renews': (
+        BUFS, 'if (w->best != UINT64_MAX)', 'if (1)', BUF),
+    'admission: a wait takes no movement': (
+        BUFS, 'efs_wait_moved(&w->wait, w->moved_ms);', '(void)0;', BUF),
+    'admission: notifications carry a wait past its bound': (
+        BUFS, 'if (efs_wait_current()) {\n            uint64_t until', 'if (0 && efs_wait_current()) {\n            uint64_t until', BUF),
+    'admission: an expired wait ignores the room': (
+        BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc', 'rc', BUF),
+    'admission: a queued writer takes room at its expiry': (
+        BUFS, 'pressure_head_locked() != w || !room_for_locked', '!room_for_locked', BUF),
+    'admission: a notification alone carries a wait past its bound': (
+        BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc',
+        'if (!w->changed)\n                    rc', BUF),
+    'admission: a scoped drain BUSY fails the write': (
+        ADMIT, 'if (rc == EFS_ERR_BUSY && efs_wait_current())', 'if (0 && rc == EFS_ERR_BUSY && efs_wait_current())', ADMITW),
+    'admission: a scoped drain BUSY leaves the scratch wait armed': (
+        ADMIT, 'efs_wait_current()) {\n                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);',
+        'efs_wait_current()) {', SCRATCH),
+    'append: a refused stage counts against the attempts': (
+        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', '', STAGE),
+    'append: a refused stage is exempt without a deadline': (
+        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', 'attempt--;', STAGE),
+    'admission: a scope keeps the 800 ms': (
+        ADMIT, 'if (!wait_deadline && !efs_wait_current())', 'if (!wait_deadline)', ADMITW),
+    'slots: a freed slot wakes nobody': (
+        PUT, 'efs_line_wake(&pub_room);\n    efs_line_wake(&report_room);', 'efs_line_wake(&report_room);', SLOTS),
+    'slots: the line follows no holder': (
+        PUT, 'efs_line_busy(&pub_room, (unsigned)i, rec);', '', SLOTS),
+    'slots: an inode waiter follows no holder': (
+        PUT, 'efs_watch_set(&pub_held[i], rec, &pub_cv);', '', SLOTS),
+    'slots: a shared slot keeps the record of a writer that left': (
+        PUT, 'pub_unfollow_locked(slot);\n        pub_moved_locked(slot);', 'pub_moved_locked(slot);', SLOTS),
+    'slots: a leaving writer renews nobody': (
+        PUT, 'pub_unfollow_locked(slot);\n        pub_moved_locked(slot);', 'pub_unfollow_locked(slot);', SLOTS),
+    'slots: a wait takes no movement': (
+        PUT, 'efs_wait_moved(&w, me.moved_ms);', '', SLOTS),
+    'slots: a writer joins past a queued REPORT': (
+        PUT, 'if (!report && !pub_behind_locked(me, ino, 0))', 'if (!report)', SLOTS),
+    'slots: a REPORT passes a queued writer': (
+        PUT, '(report || q->report)', '(((void)report, q->report))', SLOTS),
+    'slots: a newcomer passes the line': (
+        PUT, 'if (!turn && pub_room.head)', 'if (!turn && !pub_room.head && 0)', SLOTS),
+    'slots: a refused caller renews those behind': (
+        PUT, 'got >= 0 && q; q = q->next)', 'q; q = q->next)', SLOTS),
+    'slots: a scope keeps the 30 s total': (
+        PUT, 'if (!efs_wait_current()) {\n        end = efs_wait_now_ms() + 30000;', 'if (1) {\n        end = efs_wait_now_ms() + 30000;', SLOTS),
+    'budget: a dropped record wakes nobody': (
+        PUT, 'efs_line_wake(&report_room); /* fewer records in use */', '', SLOTS),
+    'budget: a new low renews nobody': (
+        'src/client/progress.c', 'if (is < 0) /* nearer', 'if (0) /* nearer', SLOTS),
+    'budget: nearer is taken for room': (
+        'src/client/progress.c', 'if (is > 0)\n                break;', 'if (is)\n                break;', SLOTS),
+    'budget: any shortfall renews': (
+        PUT, 'if (used >= *need->best)\n        return 0;\n    int first', 'if (used >= *need->best)\n        return -1;\n    int first', SLOTS),
+    'budget: entering asks for no drain': (
+        PUT, 'meta_flush_enqueue(0);\n        pthread_mutex_lock', 'pthread_mutex_lock', SLOTS),
+    'budget: a scope keeps the 8 s total': (
+        PUT, 'efs_wait_current() ? 0\n                               : efs_wait_now_ms() + report_admit_ms', 'efs_wait_now_ms() + report_admit_ms', SLOTS),
+    'budget: a finished request asks for no drain': (
+        PUT, 'if (waits) /* its records', 'if (0 && waits) /* its records', SLOTS),
+    'budget: a landed record asks for no drain': (
+        PUT, 'if (waits) /* a record landed', 'if (0 && waits) /* a record landed', SLOTS),
+    'budget: a drain is asked with nobody waiting': (
+        PUT, 'if (waits)\n        meta_flush_enqueue_in(0, delay_ms);',
+        'if (waits || 1)\n        meta_flush_enqueue_in(0, delay_ms);', SLOTS),
+    'budget: a failed REPORT asks at once': (
+        PUT, 'report_drain_again(100);\n        return shape_rc;', 'report_drain_again(10);\n        return shape_rc;', SNAP),
+    'budget: an applied REPORT asks for no drain': (
+        PUT, 'if (rc == EFS_OK)\n            report_drain_again(10);', '(void)0;', LOOP),
+    'budget: a failed send asks at once': (
+        PUT, 'report_drain_again(100);\n    }\n    return rc;', 'report_drain_again(10);\n    }\n    return rc;', LOOP),
+    'slots: a queue behind a slot wait follows nobody': (
+        PUT, '(!held || pub_slot_holds(i, ino))', '(((void)held, pub_slot_holds(i, ino)))', SLOTS),
+    'slots: a snapshot takes a held inode': (
+        PUT, 'if (!pub_has_locked(r->ino))\n                (void)dirty_snap_take_record',
+        'if (1)\n                (void)dirty_snap_take_record', SLOTS),
+    'REPORT: a scope keeps the 8 s on the thread': (
+        PUT, 'if (sync && !applied) {', 'if (sync) {', HELD),
+    'REPORT: the loop narrows the deadline in a scope': (
+        PUT, 'if (!applied && (!outer || outer > budget0 + 8000ull))', 'if (!outer || outer > budget0 + 8000ull)', LOOP),
+    'REPORT: the loop ends at 8 s in a scope': (
+        PUT, '(applied ? own_wait_expired(applied)\n                         : now >= budget0 + 8000ull)',
+        '(now >= budget0 + 8000ull)', LOOP),
+    'REPORT: its wait is never begun': (PUT, 'efs_wait_begin(applied);', '(void)0;', LOOP),
+    'REPORT: a replay acknowledgement renews it': (
+        PUT, 'efs_wait_until(own, NULL);', 'efs_wait_until(own, efs_wait_record());', LOOP),
+    'REPORT: every replay renews it': (
+        PUT, 'if (report_snap_live(&ds) < live)\n                    report_applied(applied);',
+        '(void)live;\n                report_applied(applied);', LOOP),
+    'REPORT: a record found applied renews nothing': (
+        PUT, 'if (report_snap_live(&ds) < live)\n                    report_applied(applied);', '(void)live;', LOOP),
+    'REPORT: a resolved replay renews nothing': (
+        PUT, 'if (report_snap_live(&ds) < live)\n                report_applied(applied);', '(void)live;', LOOP),
+    'REPORT: retired records are counted': (PUT, 'n += ds->chunk_inos[i] != 0;', 'n += 1;', LOOP),
+    'REPORT: an applied publication is no progress': (
+        PUT, '        if (cn)\n            report_applied(applied);\n', '', LOOP),
+    'REPORT: inode records alone are progress': (
+        PUT, '        if (cn)\n            report_applied(applied);\n', '        report_applied(applied);\n', LOOP),
+    'REPORT: applied records stamp nothing': (PUT, '    efs_wait_event();\n    if (applied)', '    if (applied)', LOOP),
+    'REPORT: the resolve gets what is left': (
+        PUT, 'completion_deadline = outer && outer < end ? outer : end;', '(void)end;', LOOP),
+    'REPORT: the resolve passes the caller\'s end': (PUT, 'outer && outer < end ? outer : end', 'end', LOOP),
+    'REPORT: a new publication keeps the old wait': (
+        PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
+    'REPORT: the next run keeps the unit wait\'s deadline': (
+        PUT, '/* the next run begins its own */\n                efs_client_rpc_set_deadline_ms(outer);',
+        '/* the next run begins its own */', HELD),
+    'REPORT: a unit wait with no end': (
+        PUT, '        if (applied && !outer && !resolved_stale)\n            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));\n', '', HELD),
+    'REPORT: a recovery is sent after its wait is over': (
+        PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
+    'REPORT: an async publication gets a wait': (
+        PUT, 'sync && efs_wait_current() ? &own : NULL', 'efs_wait_current() ? &own : NULL', HELD),
+    'writeback: a queued job is not watched': (
+        WB, 'efs_watch_set(&g_wb.queued[g_wb.tail], g_wb.q[g_wb.tail].rec,\n                      &g_wb.left);', '(void)0;', QUEUE),
+    'writeback: a running job is not watched': (
+        WB, 'efs_watch_set(&g_wb.running[wid], job.rec, &g_wb.left);', '(void)0;', WORKER),
+    'writeback: a pop keeps the queued watch': (
+        WB, 'efs_watch_drop(&g_wb.queued[g_wb.head]);', '', WORKER),
+    'writeback: a finished job wakes no drain': (WB, '        efs_cv_broadcast(&g_wb.left);\n', '', WORKER),
+    'writeback: a drain waits for later jobs': (
+        WB, 'efs_wait_current() ? g_wb.seq : UINT64_MAX', 'UINT64_MAX', DRAIN),
+    'writeback: a job leaving renews no drain': (
+        WB, 'if (left < before) /* one of them left */\n            efs_wait_moved(&wait, efs_wait_now_ms());', '(void)before;', DRAIN),
+    'writeback: queued records renew no drain': (
+        WB, 'efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);', '(void)0;', DRAIN),
+    'writeback: running records renew no drain': (
+        WB, 'efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', '(void)0;', DRAIN),
+    'window: a window carries no record': (
+        PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', '(void)0;', WIN),
+    'window: any thread closes it': (
+        PW, 'if (w->ino != ino || w->watch.rec != rec)', 'if (w->ino != ino + 0u * !rec)', WIN),
+    'window: a close keeps the watch': (PW, '        efs_watch_drop(&w->watch); /* before', '        /* before', WIN),
+    'window: a close wakes nobody': (PW, '    efs_cv_broadcast(&put_win_cv);\n    pthread_mutex_unlock', '    pthread_mutex_unlock', WIN),
+    'window: a later window renews it': (PW, '        if (w->order > entry)\n            continue;\n', '        (void)entry;\n', WIN),
+    'window: done once the entry windows are': (PW, '    return open;\n', '    (void)open;\n    return *left != 0;\n', WIN),
+    'window: a close renews nothing': (
+        PW, 'if (left < before) /* one of them closed */\n            efs_wait_moved(&wait, efs_wait_now_ms());', '(void)before;', WIN),
+    'window: every look renews it': (PW, 'if (left < before) /* one', 'if (left < before + 4096u) /* one', WIN),
+    'window: the openers renew nobody': (
+        PW, 'efs_progress_merge(set, w->watch.rec, &put_win_cv);', '(void)set;', WIN),
+    'window: a scope keeps the old bound': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', 'efs_wait_now_ms() + max_ms', WIN),
+    'window: no bound without a scope': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', '0 * max_ms', WIN),
+    'window: the reader gets a scope of its own': (
+        PW, '    return put_win_wait(ino, 8000u);\n',
+        '    struct efs_wait_scope scope;\n    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());\n'
+        '    int rc = put_win_wait(ino, 8000u);\n    efs_wait_scope_leave(&scope);\n    return rc;\n', WIN),
+    'window: the reader waits longer than 8 s': (
+        PW, 'return put_win_wait(ino, 8000u);', 'return put_win_wait(ino, 80000u);', WIN),
+    'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino);', 'int window_rc = EFS_OK;', CALLERS),
+    'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
+    'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
+    'batch: the sender is not watched': (
+        OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', '(void)0;', TICKET),
+    'batch: the sender\'s progress renews nothing': (
+        OWNER, 'efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);', '(void)0;', TICKET),
+    'batch: a batch ahead renews nothing': (
+        OWNER, 'batches = g_admit.batches[g];\n                efs_wait_moved(&wait, efs_wait_now_ms());',
+        'batches = g_admit.batches[g];', TICKET),
+    'batch: a queued ticket outlives its wait': (OWNER, 'if (!me.taken) {', 'if (0) {', TICKET),
+    'batch: a taken ticket leaves': (OWNER, 'if (!me.taken) {', 'if (1) {', TICKET),
+    'batch: a ticket that left stays queued': (
+        OWNER, 'admit_unqueue(g, &me);', '(void)admit_unqueue;', TICKET),
+    'batch: an unsent ticket takes the single form': (
+        OWNER, 'rc = batched; /* 0 is EFS_OK: the single form */', '(void)batched;', TICKET),
+    'batch: a scoped ticket waits as without': (
+        OWNER, 'int follow = efs_wait_current() != NULL, ended', 'int follow = 0, ended', TICKET),
+    'batch: an answer wakes no scoped ticket': (
+        OWNER, 'efs_cv_broadcast(&g_admit.answered);\n        pthread_cond_broadcast', 'pthread_cond_broadcast', TICKET),
+    'batch: the sender stays watched': (
+        OWNER, 'efs_watch_drop(&g_admit.sender[g]); /* before', '/* before', TICKET),
+}
+
+
+# The four entries' scopes. 'no absolute end' dies only on the field assert: the
+# thread deadline clips the scope's waits too.
+ENTRY = 'test_write_budget'
+for path, function in (('src/client/efs_fuse/write.c', 'int efs_fuse_write'),
+                       ('src/client/efs_fuse/write.c', 'int efs_fuse_write_buf'),
+                       ('src/client/efs_fuse/append.c', 'int efs_append_flush_report'),
+                       ('src/client/efs_fuse/append.c', 'int fuse_pressure_flush')):
+    source = (root / path).read_text()
+    a = source.index('struct efs_wait_scope scope;', source.index(f'\n{function}(') + 1)
+    leave = 'efs_wait_scope_leave(&scope);'
+    enter = 'efs_wait_scope_enter(&scope, deadline);'
+    block = source[a:source.index(leave, a) + len(leave)]
+    name = function.split()[-1]
+    decl = block[:block.index('\n')]
+    for what, new in (('has no scope', block.replace(decl, '').replace(enter, '').replace(leave, '')),
+                      ('keeps its scope', block.replace(leave, '')),
+                      ('scope has no end', block.replace(enter, enter.replace('deadline', '0')))):
+        MUTANTS[f'entry: {name} {what}'] = (path, block, new, ENTRY)
+
+
+def run(test, path=None, text=None):
+    """(exit status or None for a hang, stderr)"""
+    with tempfile.TemporaryDirectory(prefix='efs-k171-pool-mut-') as d:
+        for tree in ('src', 'include', 'deps', 'tests'):
+            shutil.copytree(root / tree, Path(d) / tree,
+                            ignore=shutil.ignore_patterns('*.o', '__pycache__'))
+        if path:
+            (Path(d) / path).write_text(text)
+        child = subprocess.Popen(
+            [sys.executable, f'tests/{test}.py'], cwd=d, env={**os.environ, 'TMPDIR': d},
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors='replace',
+            start_new_session=True)
+        try:
+            _, err = child.communicate(timeout=LIMIT_S)
+            return child.returncode, err
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            _, err = child.communicate()
+            return None, err
+
+
+def judge(item):
+    name, (path, old, new, test) = item
+    source = (root / path).read_text()
+    assert source.count(old) == 1, f'{name}: pattern found {source.count(old)} times'
+    rc, err = run(test, path, source.replace(old, new))
+    # A build error would prove nothing.
+    killed = rc is None or (rc != 0 and 'error:' not in err and any(
+        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired', 'SIGSEGV')))
+    why = ('time limit' if rc is None else 'hang' if 'TimeoutExpired' in err else
+           'crash' if 'SIGSEGV' in err else 'assertion')
+    return killed, name, f'{test}: {why}', err
+
+
+for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, SCRATCH, STAGE, RETRY, REPLY,
+             HELD, DRAIN, WIN, CALLERS, ENTRY):
+    rc, err = run(test)
+    assert rc == 0, f'the unmutated {test} must pass:\n{err}'
+with ThreadPoolExecutor(4) as pool:
+    results = list(pool.map(judge, MUTANTS.items()))
+for killed, name, where, err in results:
+    print(f'{"KILLED " if killed else "SURVIVED"} {name}: {where}')
+    if not killed:
+        print(err[-1500:])
+survivors = sum(not r[0] for r in results)
+print(f'{len(results) - survivors} of {len(results)} killed')
+sys.exit(1 if survivors else 0)

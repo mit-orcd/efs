@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""K171: the waits for a publication slot and for the REPORT record budget end
+on a lack of progress, in order of arrival, and on events rather than polls.
+
+The real slots, acceptance gate and record budget of write.c, over the real
+progress.c with a stopped clock. No daemon or mount.
+"""
+from pathlib import Path
+import os,re,shlex,subprocess,tempfile
+from sanitize_env import cflags, wrap
+import linehooks
+root=Path(__file__).resolve().parents[1]
+w=Path(os.environ.get('EFS_REPORT_WAIT_SOURCE',root/'src/client/write.c')).read_text()
+def function(name):
+    m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',w,re.M)
+    assert m,name
+    return w[m.start():w.index('\n}',m.end())+2]+'\n'
+def structure(name):
+    a=w.index('struct '+name+' {'); return w[a:w.index('\n};',a)+3]+'\n'
+slots=w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
+budget=w[w.index('#define REPORT_PRESSURE_RECORD_BYTES'):w.index('\nint efs_client_ino_is_dirty(')]
+code=r'''
+#include "client_internal.h"
+#include "progress.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }
+'''+linehooks.C+r'''
+struct efs_client g_client;
+#define IDIRTY_BUCKETS 4096
+'''+structure('ino_dirty')+r'''
+static struct ino_dirty *g_idirty[IDIRTY_BUCKETS];
+static size_t g_idirty_n;
+static struct efs_line report_room;
+static __thread uint64_t deadline;
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
+int efs_client_rpc_past_deadline(void) { return deadline && efs_wait_now_ms()>=deadline; }
+void efs_client_ensure_dir_locks(void) {}
+static unsigned kicks, last_delay;
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
+    (void)ino; last_delay = delay_ms; __atomic_add_fetch(&kicks,1,__ATOMIC_ACQ_REL);
+}
+static void meta_flush_enqueue(efs_ino_t ino) { meta_flush_enqueue_in(ino, 10); }
+#define REPORT_LANDED_CHUNKS 8192u
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('write_accept_begin')+function('write_accept_end')+r'''
+#define B EFS_WAIT_B_MS
+enum { WRITER, REPORT, ADMIT };
+struct caller {
+    pthread_t th; int kind, scoped; efs_ino_t ino; uint64_t records, deadline;
+    int rc, done, go, event, events;
+};
+#define LOAD(x) __atomic_load_n(&(x),__ATOMIC_ACQUIRE)
+#define STORE(x,v) __atomic_store_n(&(x),v,__ATOMIC_RELEASE)
+/* Takes what it asks for, holds it until told to go; stamps its record when
+ * told to. */
+static void *call(void *arg) {
+    struct caller *c = arg;
+    struct efs_wait_scope scope;
+    deadline = c->deadline;
+    if (c->scoped) efs_wait_scope_enter(&scope, 0);
+    if (c->kind == WRITER) {
+        c->rc = write_accept_begin(c->ino);
+    } else if (c->kind == REPORT) {
+        pthread_mutex_lock(&g_client.dirty_mu);
+        c->rc = pub_get_locked(c->ino, 1, 0);
+        pthread_mutex_unlock(&g_client.dirty_mu);
+    } else
+        c->rc = efs_client_report_admit(c->records);
+    STORE(c->done, 1);
+    while (!LOAD(c->go)) {
+        if (LOAD(c->event) > c->events) { efs_wait_event(); STORE(c->events, c->events + 1); }
+        sched_yield();
+    }
+    if (c->kind == WRITER && c->rc >= 0) write_accept_end(c->rc);
+    if (c->kind == REPORT && c->rc >= 0) pub_release(c->rc);
+    if (c->kind == ADMIT) efs_client_report_unreserve();
+    if (c->scoped) efs_wait_scope_leave(&scope);
+    return NULL;
+}
+static void run(struct caller *c) { assert(!pthread_create(&c->th, NULL, call, c)); }
+/* Holds its room. */
+static void hold(struct caller *c) { run(c); UNTIL(LOAD(c->done)); assert(c->rc >= 0); }
+/* Asleep in a wait. */
+static void block(struct caller *c) { unsigned n = SLEPT(); run(c); UNTIL(SLEPT() > n); assert(!LOAD(c->done)); }
+static void end(struct caller *c) { UNTIL(LOAD(c->done)); STORE(c->go, 1); assert(!pthread_join(c->th, NULL)); }
+static void progress(struct caller *c) { int n = LOAD(c->events); STORE(c->event, n + 1); UNTIL(LOAD(c->events) > n); }
+#define DONE(c) LOAD((c).done)
+static void inode(uint64_t ms, unsigned stay) { advance_line(&g_client.dirty_mu, &pub_cv, ms, stay); }
+static void room(uint64_t ms, unsigned stay) { advance_line(&g_client.dirty_mu, &pub_room.cv, ms, stay); }
+static void records(uint64_t ms, unsigned stay) { advance_line(&g_client.dirty_mu, &report_room.cv, ms, stay); }
+static int slots_used(void) { int n = 0; for (int i = 0; i < PUB_SLOTS; i++) n += pub_slots[i].used; return n; }
+static void quiet(void) { assert(!slots_used() && !pub_queue && !pub_room.head && !report_room.head); }
+
+static int filler[PUB_SLOTS];
+static void fill(int n) {
+    pthread_mutex_lock(&g_client.dirty_mu);
+    for (int i = 0; i < n; i++) assert((filler[i] = pub_take_locked(1000 + i, NULL, 0)) >= 0);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+}
+static void unfill(int from, int to) { for (int i = from; i < to; i++) pub_release(filler[i]); }
+
+static void a_full_pool_without_a_scope_keeps_30_s(void) {
+    fill(PUB_SLOTS);
+    struct caller a = { .kind = WRITER, .ino = 42 };
+    block(&a);
+    room(29999, 1); assert(!DONE(a));
+    room(1, 0); end(&a); assert(a.rc == -EAGAIN);
+    unfill(0, PUB_SLOTS); quiet();
+}
+static void a_freed_slot_goes_to_the_head(void) {
+    fill(PUB_SLOTS);
+    struct caller a = { .kind = WRITER, .ino = 42, .scoped = 1 };
+    struct caller b = { .kind = WRITER, .ino = 43, .scoped = 1 };
+    block(&a); block(&b);
+    room(3 * B / 5, 2);
+    pub_release(filler[0]); UNTIL(DONE(a)); assert(a.rc >= 0 && !DONE(b));
+    room(3 * B / 5, 1); assert(!DONE(b)); /* past B: the one ahead was served */
+    room(2 * B / 5, 0); end(&b); assert(b.rc == -EAGAIN);
+    end(&a); unfill(1, PUB_SLOTS); quiet();
+}
+static void the_holders_progress_renews_the_line(void) {
+    fill(PUB_SLOTS - 1);
+    struct caller h = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    struct caller a = { .kind = WRITER, .ino = 43, .scoped = 1 };
+    hold(&h); block(&a);
+    /* Past the 30 s that ends a wait without a scope. */
+    for (unsigned i = 0; i < 30000 / (4 * B / 5) + 2; i++) { room(4 * B / 5, 1); progress(&h); }
+    room(4 * B / 5, 1); assert(!DONE(a));
+    room(B / 5, 0); end(&a); assert(a.rc == -EAGAIN);
+    end(&h); unfill(0, PUB_SLOTS - 1); quiet();
+}
+static void a_held_inode_waits_on_its_holder(void) {
+    struct caller h = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    struct caller a = { .kind = WRITER, .ino = 42, .scoped = 1 };
+    struct caller b = { .kind = WRITER, .ino = 42, .scoped = 1 };
+    hold(&h); block(&a); block(&b);
+    inode(4 * B / 5, 2); progress(&h);
+    inode(4 * B / 5, 2); assert(!DONE(a) && !DONE(b));
+    STORE(h.go, 1); assert(!pthread_join(h.th, NULL));
+    UNTIL(DONE(a) && DONE(b)); /* the writers share the slot */
+    assert(a.rc >= 0 && a.rc == b.rc && pub_slots[a.rc].acceptors == 2);
+    end(&a); end(&b); quiet();
+}
+static void nobody_joins_while_a_report_queues(void) {
+    struct caller a = { .kind = WRITER, .ino = 42 };
+    struct caller r = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    struct caller r2 = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    struct caller c = { .kind = WRITER, .ino = 42, .scoped = 1 };
+    hold(&a); block(&r); block(&c); block(&r2);
+    assert(!DONE(c) && pub_slots[a.rc].acceptors == 1);
+    end(&a); UNTIL(DONE(r)); assert(r.rc >= 0 && !DONE(c) && !DONE(r2));
+    end(&r); UNTIL(DONE(c)); assert(c.rc >= 0 && !DONE(r2)); /* in order */
+    end(&c); end(&r2); assert(r2.rc >= 0); quiet();
+}
+static void a_member_leaving_renews_the_queued_report(void) {
+    struct caller a = { .kind = WRITER, .ino = 42, .scoped = 1 };
+    struct caller b = { .kind = WRITER, .ino = 42 };
+    struct caller r = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    hold(&a); hold(&b); block(&r);
+    inode(4 * B / 5, 1);
+    /* The first writer's record goes with its scope; the slot stays shared. */
+    unsigned n = SLEPT(); end(&a); UNTIL(SLEPT() > n);
+    inode(4 * B / 5, 1); assert(!DONE(r));
+    inode(B / 5, 0); UNTIL(DONE(r)); assert(r.rc == PUB_REFUSED);
+    end(&r); end(&b); quiet();
+}
+static void a_refused_caller_renews_nobody_behind(void) {
+    struct caller h = { .kind = REPORT, .ino = 42 };
+    hold(&h);
+    struct caller a = { .kind = REPORT, .ino = 42, .deadline = fake_now + 4 * B / 5 };
+    struct caller b = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    block(&a); block(&b);
+    inode(4 * B / 5, 1); end(&a); assert(a.rc == PUB_REFUSED && !DONE(b));
+    inode(B / 5, 0); end(&b); assert(b.rc == PUB_REFUSED);
+    end(&h); quiet();
+}
+
+/* What a caller may take, by what is queued. */
+static void order_of_entry(void) {
+    struct pub_queued q = { NULL, 42, 0, 0 };
+    pthread_mutex_lock(&g_client.dirty_mu);
+    pub_queue = &q; /* a writer queued: a REPORT does not pass it */
+    assert(pub_enter_locked(42, 1, NULL, 0) == PUB_HELD);
+    int s = pub_enter_locked(42, 0, NULL, 0); assert(s >= 0);
+    q.report = 1;   /* a REPORT queued: no writer joins */
+    assert(pub_enter_locked(42, 0, NULL, 0) == PUB_HELD && pub_slots[s].acceptors == 1);
+    assert(pub_enter_locked(42, 0, &q, 0) == s); /* it passes itself */
+    pub_queue = NULL;
+    pub_room.head = (void *)&q; /* a line: only its head takes a free slot */
+    assert(pub_enter_locked(43, 0, NULL, 0) == PUB_FULL);
+    assert(pub_enter_locked(0, 1, NULL, 0) == PUB_FULL);
+    pub_room.head = NULL;
+    pub_slots[s] = (struct pub_slot){0};
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    quiet();
+}
+
+/* A whole-set snapshot leaves what another slot took in the meantime. */
+static void a_snapshot_leaves_a_held_inode(void) {
+    for (efs_ino_t ino = 1; ino <= 2; ino++) {
+        struct ino_dirty *r = calloc(1, sizeof(*r)); assert(r);
+        r->ino = ino; r->ino_marked = 1; r->next = g_idirty[ino]; g_idirty[ino] = r;
+        g_idirty_n++; g_client.dirty_ino_count++;
+    }
+    struct dirty_snap ds = {0};
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int whole = pub_enter_locked(0, 1, NULL, 0), one = pub_enter_locked(1, 1, NULL, 0);
+    assert(whole >= 0 && one >= 0);
+    dirty_snap_save_locked(&ds, 0);
+    assert(ds.ino_count == 1 && dirty_set_has(ds.ino_keys, ds.ino_mask, 2) &&
+           idirty_find(1) && !idirty_find(2));
+    idirty_free(idirty_find(1));
+    pub_slots[whole] = (struct pub_slot){0}; pub_slots[one] = (struct pub_slot){0};
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    free(ds.ino_keys);
+    quiet();
+}
+/* The one ahead waits for a free slot, so the inode has no holder yet: those
+ * queued behind it follow the holders of the slots. */
+static void a_queue_behind_a_slot_wait_follows_the_slots(void) {
+    fill(PUB_SLOTS - 1);
+    struct caller h = { .kind = REPORT, .ino = 41, .scoped = 1 };
+    struct caller a = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    struct caller b = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    hold(&h); block(&a); block(&b);
+    inode(4 * B / 5, 1); progress(&h);
+    inode(4 * B / 5, 1); assert(!DONE(b));
+    STORE(h.go, 1); assert(!pthread_join(h.th, NULL));
+    UNTIL(DONE(a)); assert(a.rc >= 0);
+    end(&a); end(&b); assert(b.rc >= 0);
+    unfill(0, PUB_SLOTS - 1); quiet();
+}
+
+static struct ino_dirty *marks[16];
+static void mark(unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        marks[i] = calloc(1, sizeof(*marks[i])); assert(marks[i]);
+        marks[i]->ino = 5000 + i; marks[i]->ino_marked = 1;
+        marks[i]->next = g_idirty[marks[i]->ino % IDIRTY_BUCKETS];
+        g_idirty[marks[i]->ino % IDIRTY_BUCKETS] = marks[i];
+        g_idirty_n++; g_client.dirty_ino_count++;
+    }
+}
+/* The production drop of a dirty record, which wakes the head. */
+static void drop(unsigned i) {
+    pthread_mutex_lock(&g_client.dirty_mu); idirty_free(marks[i]); pthread_mutex_unlock(&g_client.dirty_mu);
+}
+static void raise_marks(unsigned by) {
+    pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count += by;
+    efs_line_wake(&report_room); pthread_mutex_unlock(&g_client.dirty_mu);
+}
+static void admissions_in_order_on_each_release(void) {
+    mark(8); kicks = 0;
+    struct caller a = { .kind = ADMIT, .records = 2 };
+    struct caller b = { .kind = ADMIT, .records = 1 };
+    block(&a); block(&b); assert(LOAD(kicks) == 2);
+    drop(0); records(1, 2); assert(!DONE(a) && !DONE(b)); /* b would fit */
+    drop(1); UNTIL(DONE(a)); assert(a.rc == EFS_OK && !DONE(b));
+    end(&a); drop(2); end(&b); assert(b.rc == EFS_OK);
+    for (unsigned i = 3; i < 8; i++) drop(i);
+    assert(!report_reserved); quiet();
+}
+static void no_scope_keeps_the_admission_budget(void) {
+    mark(8);
+    struct caller a = { .kind = ADMIT, .records = 2 };
+    block(&a);
+    records(7999, 1); assert(!DONE(a));
+    records(1, 0); end(&a); assert(a.rc == EFS_ERR_BUSY && !report_reserved);
+    for (unsigned i = 0; i < 8; i++) drop(i);
+    quiet();
+}
+static void new_lows_carry_past_the_old_total(void) {
+    mark(16);
+    struct caller a = { .kind = ADMIT, .records = 4, .scoped = 1 };
+    block(&a);
+    unsigned i;
+    for (i = 0; i < 11; i++) { /* 15 down to 5 records, none of which fits */
+        records(9 * B / 10, 1);
+        unsigned n = SLEPT(); drop(i); UNTIL(SLEPT() > n);
+    }
+    assert(!DONE(a));
+    drop(i++); end(&a); assert(a.rc == EFS_OK);
+    for (; i < 16; i++) drop(i);
+    quiet();
+}
+/* While an admission waits, what leaves a drain something to do asks for one;
+ * with nobody waiting nothing does. */
+static void drains_are_asked_while_an_admission_waits(void) {
+    mark(8);
+    kicks = 0;
+    report_drain_again(100); report_landed_note(5000); assert(!LOAD(kicks));
+    pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count -= 8; pthread_mutex_unlock(&g_client.dirty_mu);
+    report_request_records = 0;
+    assert(efs_client_report_admit(1) == EFS_OK);
+    efs_client_report_unreserve(); assert(!LOAD(kicks));
+    pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count += 8; pthread_mutex_unlock(&g_client.dirty_mu);
+    struct caller a = { .kind = ADMIT, .records = 2 };
+    block(&a); assert(LOAD(kicks) == 1);
+    report_landed_note(5000); assert(LOAD(kicks) == 2 && last_delay == 10);
+    report_drain_again(100); assert(LOAD(kicks) == 3 && last_delay == 100);
+    /* a request admitted before the wait ends */
+    pthread_mutex_lock(&g_client.dirty_mu); report_reserved += 1; pthread_mutex_unlock(&g_client.dirty_mu);
+    report_request_records = 1; efs_client_report_unreserve();
+    assert(LOAD(kicks) == 4 && last_delay == 10 && !report_reserved);
+    drop(0); drop(1); end(&a); assert(a.rc == EFS_OK);
+    for (unsigned i = 2; i < 8; i++) drop(i);
+    quiet();
+}
+static void only_a_new_low_renews_an_admission(void) {
+    mark(8);
+    struct caller a = { .kind = ADMIT, .records = 4, .scoped = 1 };
+    block(&a);
+    records(4 * B / 5, 1);
+    unsigned n = SLEPT(); drop(0); UNTIL(SLEPT() > n); /* 7: nearer than ever */
+    records(4 * B / 5, 1); assert(!DONE(a));
+    raise_marks(1); records(0, 1);
+    pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count--; /* 7 again */
+    efs_line_wake(&report_room); pthread_mutex_unlock(&g_client.dirty_mu);
+    records(B / 5, 0); end(&a); assert(a.rc == EFS_ERR_BUSY);
+    for (unsigned i = 1; i < 8; i++) drop(i);
+    quiet();
+}
+
+int main(void) {
+    assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
+    report_limit_records = 8; report_limit_bytes = 16384;
+    g_client.meta_batch = 1;
+    fake_now = 1000;
+    a_full_pool_without_a_scope_keeps_30_s();
+    a_freed_slot_goes_to_the_head();
+    the_holders_progress_renews_the_line();
+    a_held_inode_waits_on_its_holder();
+    nobody_joins_while_a_report_queues();
+    a_member_leaving_renews_the_queued_report();
+    a_refused_caller_renews_nobody_behind();
+    order_of_entry();
+    a_snapshot_leaves_a_held_inode();
+    a_queue_behind_a_slot_wait_follows_the_slots();
+    puts("K171 publication slots: held inode and full pool in order of arrival; B after the holders' progress; no join past a queued REPORT PASS");
+    admissions_in_order_on_each_release();
+    no_scope_keeps_the_admission_budget();
+    only_a_new_low_renews_an_admission();
+    new_lows_carry_past_the_old_total();
+    drains_are_asked_while_an_admission_waits();
+    puts("K171 REPORT record budget: first come, first served on each release; 8 s without a scope; renewed by a new low only PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k171-report-') as d:
+    p=Path(d)/'test.c';p.write_text(code);exe=str(p.with_suffix(''))
+    cmd=shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror',
+        '-Wno-unused-function','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),
+        '-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',str(root/'src/client/progress.c')]
+    subprocess.run(cmd+[str(p),'-o',exe],check=True)
+    subprocess.run(wrap()+[exe],check=True,timeout=10)

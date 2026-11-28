@@ -38,6 +38,7 @@ static int counted_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct time
 #else
 #define pthread_cond_timedwait counted_wait
 #endif
+#include "src/client/progress.c"
 #include "src/client/bufpool.c"
 uint64_t efs_dcache_puts_done(void){return 0;}
 #undef pthread_cond_timedwait_relative_np
@@ -47,10 +48,12 @@ void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static __thread uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static uint64_t ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static void *body,*metadata;
+static int woke;
 static int action,compete,arrived,release_credit,winners;
 static void *producer(void *unused){
  (void)unused;
@@ -66,7 +69,9 @@ static void produce(void){pthread_t t;assert(!pthread_create(&t,NULL,producer,NU
 static void *waiter(void *unused){
  (void)unused;struct efs_buf_pressure_waiter w;efs_buf_pressure_begin(&w);
  pthread_cleanup_push(efs_buf_pressure_end,&w);
- int rc=efs_buf_pressure_wait(ms()+2000);assert(rc==EFS_OK);
+ uint64_t end=ms()+2000;int rc=efs_buf_pressure_wait(end);
+ assert(rc==EFS_OK&&ms()<end); /* woken: at its end a latched notification answers OK too */
+ woke=1;pthread_testcancel();
  if(compete){
   int admitted=efs_buf_reserve_request(g_hard,4096)==EFS_OK;
   pthread_mutex_lock(&test_mu);winners+=admitted;arrived++;
@@ -141,12 +146,14 @@ int main(void){
  pthread_mutex_unlock(&test_mu);
  for(int i=0;i<N;i++)assert(!pthread_join(th[i],NULL));
  assert(!g_pressure_waiters);
- /* Spurious wake re-enters the same deadline; cancellation removes stack
-  * registration AFTER releasing the condition mutex (no dangling pointer). */
- compete=0;before=calls;assert(!pthread_create(&th[0],NULL,waiter,NULL));await_calls(before+1);
- pthread_mutex_lock(&g_bp_mu);pthread_cond_broadcast(&g_pressure_cv);pthread_mutex_unlock(&g_bp_mu);
+ /* Spurious wake re-enters the same deadline. The wait is no cancellation
+  * point: a cancel takes effect only after the notification has ended it, and
+  * the caller's handler then removes the stack registration. */
+ compete=0;woke=0;before=calls;assert(!pthread_create(&th[0],NULL,waiter,NULL));await_calls(before+1);
+ efs_cv_broadcast(&g_pressure_cv);
  await_calls(before+2);assert(!pthread_cancel(th[0]));void *result;
- assert(!pthread_join(th[0],&result)&&result==PTHREAD_CANCELED);assert(!g_pressure_waiters);
+ efs_buf_pressure_progress();
+ assert(!pthread_join(th[0],&result)&&result==PTHREAD_CANCELED&&woke);assert(!g_pressure_waiters);
  assert(!g_live&&!g_reserved&&!g_metadata&&!g_meta_reserved);
  /* Integrated production admission: real contended stripe -> notification
   * -> drain -> reservation; then permanent pressure to its sole deadline. */
@@ -160,7 +167,7 @@ int main(void){
  assert(!pthread_create(&th[0],NULL,admission,NULL));assert(!pthread_join(th[0],NULL));
  assert(admission_result==-EAGAIN&&body&&calls==before+1&&!g_reserved&&!g_pressure_waiters);
  efs_buf_pressure_unlock(&stripe);efs_buf_free(body,32u<<20);
- printf("notifications PASS: six pre-wait owners, atomic sleep race, eight waiters, own-progress filtering, spurious wake, timeout, wait error, cancellation; timeout waits=1 duration>=60ms\n");
+ printf("notifications PASS: six pre-wait owners, atomic sleep race, eight waiters, own-progress filtering, spurious wake, timeout, wait error, cancellation after the wait; timeout waits=1 duration>=60ms\n");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-pressure-notify-') as d:

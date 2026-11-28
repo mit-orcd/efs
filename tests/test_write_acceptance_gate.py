@@ -7,7 +7,6 @@ def function(name):
  m=re.search(r'^(?:static )?(?:int|void) '+name+r'\([^;]+?\)\n\{',s,re.M)
  assert m,name
  return s[m.start():s.index('\n}',m.end())+2]
-a=s.index('#define PUB_SLOTS');b=s.index('/* Caller holds dirty_mu. */',a)
 code=r'''
 #include <assert.h>
 #include <errno.h>
@@ -17,17 +16,17 @@ code=r'''
 #include <pthread.h>
 #include <time.h>
 #include <unistd.h>
-typedef uint64_t efs_ino_t;
+#include "progress.h"
 struct {pthread_mutex_t dirty_mu;} g_client={PTHREAD_MUTEX_INITIALIZER};
 static uint64_t outer,logical_size,server_size;
 static int bodies,published,fail_second;
 static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static uint64_t efs_client_rpc_deadline_ms(void){return outer;}
+uint64_t efs_net_deadline_ms(void){return outer;} /* progress.c */
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){return keys&&mask==0&&keys[0]==ino;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;server_size=logical_size;}
-'''+s[a:b]+'\n'+function('pub_has_locked')+'\n'+function('pub_take_locked')+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
+'''+s[s.index('#define PUB_SLOTS'):s.index('/* ---- end of the publication slots ---- */')]+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
 static uint32_t data_chunk_size(void){return 131072;}
-#define EFS_OK 0
 static int efs_write_extent_valid(uint64_t off,uint32_t len,uint32_t cs){return cs&&len&&off<=UINT64_MAX-len?0:-1;}
 static void dcache_note_size(efs_ino_t ino,uint64_t end){assert(ino==42);if(end>logical_size)logical_size=end;}
 static int accept_body(efs_ino_t ino,uint32_t ci,uint32_t n){
@@ -69,9 +68,10 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-write-acceptance-') as d:
  p=Path(d)/'test.c';p.write_text(code)
- cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread',str(p),'-o',str(p.with_suffix(''))]
+ cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),
+     str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))]
  subprocess.run(cc,check=True);subprocess.run([str(p.with_suffix(''))],check=True,timeout=15)
- legacy=code.replace('if (!pub_slots[i].used)','if (!pub_slots[i].used || pub_slots[i].acceptors)')
+ legacy=code.replace('return pub_slots[i].used && (','return pub_slots[i].used && !pub_slots[i].acceptors && (')
  assert legacy!=code;p.write_text(legacy);subprocess.run(cc,check=True)
  resource.setrlimit(resource.RLIMIT_CORE,(0,0))
  rejected=subprocess.run([str(p.with_suffix(''))],capture_output=True,timeout=15)

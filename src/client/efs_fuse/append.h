@@ -27,7 +27,8 @@
  *   append_reserve_offset: the caller holds the stripe; success keeps it,
  *   every failure releases it. EFS_ERR_BUSY when another client still has
  *   OPEN reservations on the inode or the deadline passed. -EAGAIN when
- *   no reservation slot is free.
+ *   no reservation slot is free, or no stage was free by the thread deadline
+ *   (a refused stage counts toward the 400 attempts only without one).
  *   efs_append_flush_report and fuse_pressure_flush run under one
  *   deadline that their worker RPCs inherit; they return the EFS_ERR_* of
  *   the first failed PUT or REPORT, EFS_ERR_BUSY on the deadline, and

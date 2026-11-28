@@ -1,4 +1,4 @@
-/* Standalone: cc -Iinclude -Isrc/common -pthread tests/test_bufpool.c -o /tmp/test_bufpool */
+/* Standalone: make tests/test_bufpool (bufpool.c is included, progress.c linked). */
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -9,6 +9,8 @@ static void *test_calloc(size_t n, size_t size) { return fail_calloc ? NULL : ca
 static void *test_malloc(size_t n) { return fail_malloc ? NULL : malloc(n); }
 int efs_rdma_zc_region_add(void *p, size_t n);
 int efs_rdma_zc_region_add(void *p, size_t n) { (void)p; (void)n; return 0; }
+uint64_t efs_net_deadline_ms(void);
+uint64_t efs_net_deadline_ms(void) { return 0; } /* progress.c */
 #define malloc test_malloc
 #define calloc test_calloc
 #include "../src/client/bufpool.c"

@@ -39,6 +39,14 @@ int main(void){
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&calls==1&&probes>0&&!stage_active);free_stripe();
  reset();stage_busy=100000;
  assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&!calls&&!abandons&&!stage_active);free_stripe();stage_busy=0;
+ /* K171: a refused stage is not one of the 400 attempts: the deadline ends it. */
+ reset();stage_calls=0;deadline=now+30000;stage_busy=1000;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,&stage)&&calls==1&&stage_calls==1001&&sleeps==1000&&now==3000);
+ finish(&stage);
+ reset();stage_calls=0;deadline=now+30000;stage_busy=100000;
+ assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&now==deadline&&stage_calls==15000&&!calls&&!abandons&&!stage_active);free_stripe();
+ reset();stage_calls=0;deadline=0; /* no deadline: the attempt count still ends it */
+ assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&stage_calls==400&&!calls&&!abandons&&!stage_active);free_stripe();stage_busy=0;
  reset();rpc_fail=EFS_ERR_IO;
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&!stage_active&&abandons==1&&!cached_size);free_stripe();
  puts("prepared reserve: publication/capacity wait, old-unit drain, RPC retry and foreign-owner abandon release own acceptor; grant retains it without reflecting EOF PASS");

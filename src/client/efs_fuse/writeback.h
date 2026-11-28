@@ -10,8 +10,8 @@
  *   private to it; callers use only the operations below and never lock
  *   the pool or read its fields.
  * Lock: one private pool mutex; no operation below is called with it held
- *   and none returns with it held. Drains take it within the caller's RPC
- *   deadline (wb_lock_budget, open.h). Every read and write of the
+ *   and none returns with it held. Every wait under it releases it, so
+ *   it is taken without a budget. Every read and write of the
  *   started and stopping flags is under it; a stop, and a start whose
  *   worker failed to spawn, drop it only to join the workers (they need it
  *   to leave) and keep the pool marked stopping until the join is over.
@@ -41,9 +41,12 @@
  *       it, any inode) once and clear it.
  *   efs_wb_sync_ino(ino)  wait until no job of ino is pending, then
  *       return and clear the sticky error only if ino set it; a later
- *       write to another inode is never refused because of it.
- *       Both drains: EFS_ERR_BUSY when the lock or the idle wait runs past
- *       the caller's deadline, EFS_ERR_IO when a wait fails; on either the
+ *       write to another inode is never refused because of it. In a wait
+ *       scope it waits for the jobs of ino in the pool at entry only, and
+ *       gives up EFS_WAIT_B_MS after the later of its start, the last of
+ *       them to leave and their records' last progress.
+ *       Both drains: EFS_ERR_BUSY when the wait runs past the caller's
+ *       deadline (or that), EFS_ERR_IO when a wait fails; on either the
  *       pending work and the sticky error stay where they were, and
  *       efs_wb_pending tells what was left.
  *   efs_wb_stop           stop and join the workers after they finish

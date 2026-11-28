@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual REPORT guards: unrelated files progress, owned rows remain excluded."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os, re, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 s = Path(os.getenv('EFS_REPORT_SNAPSHOT_SOURCE', root/'src/client/write.c')).read_text()
 def function(name):
@@ -12,8 +12,14 @@ if 'static void report_snapshot_lock(' in s:
     run = s[s.index('static int report_dirty_ino_run('):s.index('\nint efs_client_report_dirty_ino(')]
     assert 'efs_client_table_lock();' not in run and 'efs_client_table_unlock();' not in run
     assert run.count('report_snapshot_lock(only_ino);') == 3
-    # Six exits plus the W77 unit-shaping refusal (NOMEM) under the lock.
-    assert run.count('report_snapshot_unlock(only_ino);') == 7
+    # Four exits plus the W77 unit-shaping refusal (NOMEM) under the lock; the
+    # publication slot is waited for before the lock is taken.
+    assert run.count('report_snapshot_unlock(only_ino);') == 5
+    # K171: a publication that kept its records asks for a drain after a pause,
+    # one that applied them at once, and each only after the slot is free.
+    assert run.count('report_drain_again(100);') == 3
+    assert len(re.findall(r'report_snapshot_unlock\(only_ino\);\n\s+report_drain_again\(100\);', run)) == 3
+    assert re.search(r'if \(rc == EFS_OK\)\n\s+report_drain_again\(10\);\n    \} else', run)
 else:
     # The old production caller used these whole-table guards for every inode.
     guards = 'static void report_snapshot_lock(efs_ino_t ino){(void)ino;efs_client_table_lock();}\nstatic void report_snapshot_unlock(efs_ino_t ino){(void)ino;efs_client_table_unlock();}'
