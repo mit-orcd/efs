@@ -343,6 +343,16 @@ static int parse_excl(const uint8_t *in, uint32_t n, struct efs_txid *t,
     return EFS_OK;
 }
 
+int efs_txn_intent_is_put(const uint8_t *val, uint32_t vlen)
+{
+    struct efs_txid t;
+    struct efs_txn_parts p;
+    int op = 0;
+    int rc = val ? parse_excl(val, vlen, &t, &p, &op, NULL, NULL) : EFS_ERR_PROTO;
+
+    return rc != EFS_OK ? rc : op == EFS_TXN_PUT;
+}
+
 static int parse_parts_txid(const uint8_t *in, uint32_t n, struct efs_txid *t,
                             struct efs_txn_parts *p, uint32_t *used)
 {
