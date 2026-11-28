@@ -241,6 +241,8 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
 static void no_waiter_left(void){assert(!g_pressure_waiters&&!g_pressure_nwaiters);}
 
 #define RESERVE (64*EFS_CHUNK_SIZE)
+/* "ended by its deadline": loose, for a loaded or sanitized host */
+#define LATE_MS 5000
 static pthread_mutex_t start_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t start_cv=PTHREAD_COND_INITIALIZER;static int reserved,go;
 struct writer {efs_ino_t ino;uint64_t budget,took;int rc;};
 static void *reserving_writer(void *p){
@@ -272,7 +274,7 @@ int main(int argc,char **argv){
    hold_all();
    int rc=do_write(path,3,200,&took);
    printf("%s rc=%d took_ms=%llu passes=%u cond_waits=%u\n",argv[1],rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
-   assert(rc==(sync?-EIO:-EAGAIN)&&took>=200&&dirty[3]);
+   assert(rc==(sync?-EIO:-EAGAIN)&&took>=200&&took<200+LATE_MS&&dirty[3]);
    assert(passes[3]==2&&cond_waits>=1&&cond_waits<=2); /* one armed retry, one wait: no poll */
    release_all();
   }else if(!strcmp(mode,"malloc")){
@@ -287,7 +289,7 @@ int main(int argc,char **argv){
   int rc=do_write("unit",3,200,&took);
   __atomic_store_n(&noise_stop,1,__ATOMIC_SEQ_CST);assert(!pthread_join(t,NULL));
   printf("noise rc=%d took_ms=%llu passes=%u frees=%u\n",rc,(unsigned long long)took,passes[3],noise_frees);fflush(stdout);
-  assert(rc==-EAGAIN&&took>=200&&noise_frees>10&&passes[3]<=3);
+  assert(rc==-EAGAIN&&took>=200&&took<200+LATE_MS&&noise_frees>10&&passes[3]<=3);
   release_all();
  }else if(!strcmp(argv[1],"transient")){
   efs_buf_free(efs_buf_alloc(EFS_CHUNK_SIZE),EFS_CHUNK_SIZE); /* the pool is up and empty */
@@ -299,7 +301,7 @@ int main(int argc,char **argv){
   refuse_next=1;late=1;
   int rc=do_write("unit",3,200,&took);
   printf("late rc=%d took_ms=%llu passes=%u\n",rc,(unsigned long long)took,passes[3]);fflush(stdout);
-  assert(rc==-EAGAIN&&took>=200&&passes[3]==2);
+  assert(rc==-EAGAIN&&took>=200&&took<200+LATE_MS&&passes[3]==2);
  }else if(!strcmp(argv[1],"fence")){
   hold_all();pthread_t t;assert(!pthread_create(&t,NULL,fencer,NULL));
   int rc=do_write("unit",3,5000,&took);
@@ -323,7 +325,8 @@ int main(int argc,char **argv){
   printf("%s a rc=%d took_ms=%llu passes=%u; b rc=%d took_ms=%llu passes=%u\n",argv[1],a.rc,(unsigned long long)a.took,passes[3],b.rc,(unsigned long long)b.took,passes[4]);fflush(stdout);
   assert(g_reserved==0);
   assert(passes[3]<=8&&passes[4]<=8);               /* no ping-pong: a loop would run hundreds in 300 ms */
-  if(staggered)assert(a.rc==-EAGAIN&&a.took>=300&&b.rc==0&&b.took>=250&&b.took<10000);
+  assert(a.took<a.budget+LATE_MS&&(staggered||b.took<b.budget+LATE_MS));
+  if(staggered)assert(a.rc==-EAGAIN&&a.took>=300&&b.rc==0&&b.took>=250&&b.took<b.budget);
   else {assert((a.rc==-EAGAIN||b.rc==-EAGAIN)&&(a.rc==0||a.rc==-EAGAIN)&&(b.rc==0||b.rc==-EAGAIN));}
   release_all();
  }else assert(!"mode");
