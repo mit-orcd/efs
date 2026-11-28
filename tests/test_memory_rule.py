@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """scripts/soak/memory_rule.py on synthetic sample series: what it detects, from
-which run length, and that a run too short to judge reads NOTRUN.
+which run length, and that a run too short to judge reads NOTRUN. And on five
+saved soak runs, reduced into memory_rule_saved.json.
 
     test_memory_rule.py            the checks
     test_memory_rule.py --table    detection by run length and noise (slower)"""
 import functools
 import importlib.util
+import json
 from pathlib import Path
 import random
 import sys
@@ -200,6 +202,21 @@ def candidate_reads():
     assert not cr.NOTRUN_LINE.search(text) and not cr.FAIL_LINE.search(text), text
 
 
+def saved_runs():
+    """Two 12.5 h runs, two 4 h and one 15 minute: the reduced samples give the
+    lines the full 10 s samples gave (evidence/s8/memory_replay.py --reduce)."""
+    got = []
+    for r in json.loads((ROOT / 'tests/memory_rule_saved.json').read_text()):
+        report = M.evaluate(r['procs'], 0, r['seconds'], need=1)
+        assert M.lines(report) == r['lines'] and report['verdict'] == 'NOTRUN', (r['name'], M.lines(report))
+        verdicts = [(p['role'].split('-')[0], p['verdict']) for p in report['judged']]
+        got.append((r['name'], verdicts.count(('node', 'PASS')), verdicts.count(('client', 'PASS')), sum(v == 'FAIL' for _, v in verdicts),
+                    sum('outside the bounded regions undecided' in line for line in r['lines'])))
+    # name, members PASS, mounts PASS, FAIL, mounts undecided
+    assert got == [('k183-12h-20261127/long', 5, 1, 0, 1), ('k183-stop-20261127/stops', 3, 1, 0, 1),
+                   ('run4h/out', 0, 0, 0, 0), ('run4hs4/out', 0, 0, 0, 0), ('run15/out', 0, 0, 0, 0)], got
+
+
 def table():
     """Share of 200 seeded series by run length (hours of load)."""
     print('| process | noise MiB | hours | 1 MiB/h leak: FAIL | PASS | level: PASS | FAIL |')
@@ -227,6 +244,6 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--table']:
         table()
     else:
-        for check in (inputs, client_cap, short_runs, restarts_and_gaps, detection, candidate_reads):
+        for check in (inputs, client_cap, short_runs, restarts_and_gaps, detection, candidate_reads, saved_runs):
             check()
-        print('memory rule: inputs, client cap, short runs NOTRUN, restarts and gaps, 1 MiB/h detection PASS')
+        print('memory rule: inputs, client cap, short runs NOTRUN, restarts and gaps, 1 MiB/h detection, saved runs PASS')

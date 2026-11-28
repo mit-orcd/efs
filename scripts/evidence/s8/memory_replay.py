@@ -2,6 +2,7 @@
 """Replay saved soak samples through scripts/soak/memory_rule.py.
 
     memory_replay.py [--leak MIB_PER_HOUR] OUT_DIR...      each a soak.py --out
+    memory_replay.py --reduce FILE OUT_DIR...              write the unit test's fixture
 
 Reads result.json (load length), plateau.json (PID roles), timeline.jsonl (VmRSS
 every 10 s) and, where the run kept them, OUT_DIR/smaps/<role>-<epoch>.gz
@@ -21,7 +22,8 @@ SETTINGS = ''.join(f'{n}\t{v}\n' for n, v in (
 STATIC_MIB = 48.5  # virtual size of efs-fuse's static variables in the 12.5 h runs' snapshots
 
 
-def replay(out, leak=0.0):
+def samples(out, leak=0.0):
+    """(procs, load, end) of one run, as memory_rule.evaluate() takes them."""
     roles = json.loads((out / 'plateau.json').read_text())['processes']
     seconds = json.loads((out / 'result.json').read_text())['config']['seconds']
     procs = {pid: dict(role=role, rss=[], regions=[]) for pid, role in roles.items()}
@@ -48,10 +50,39 @@ def replay(out, leak=0.0):
                 sizes[pid] = got['static_size']
                 p['regions'].append((t, got['rest'] + leak * max(0.0, t - load) / 3600, got['large']))
         p['cap'] = M.cap(SETTINGS, sizes.get(pid, STATIC_MIB))
-    return M.evaluate(procs, load, load + seconds, need=1)
+    return procs, load, load + seconds
+
+
+def replay(out, leak=0.0):
+    return M.evaluate(*samples(out, leak), need=1)  # one mapping snapshot per block
+
+
+def reduce(out):
+    """The few samples that give the same report, times from load start: of each
+    process its first, last, window-edge and peak samples; of a member alive long
+    enough for a trend, five copies of each block median; mapping samples as taken."""
+    procs, load, end = samples(out)
+    kept = {}
+    for pid, p in procs.items():
+        rss = p['rss']
+        seen = [x for x in rss if load <= x[0] < end]
+        keep = {rss[0], rss[-1], max(rss, key=lambda x: x[1]), *seen[:1], *seen[-1:]}
+        if p['role'].startswith('node-') and seen and seen[-1][0] - seen[0][0] >= M.MIN_LOAD - 2 * M.EDGE:
+            a = load if seen[0][0] - load <= M.EDGE else seen[0][0]
+            b = end if end - seen[-1][0] <= M.EDGE else seen[-1][0]
+            for mid, v in M.medians(rss, a + M.WARM, b):
+                keep |= {(a + M.WARM + mid - M.BLOCK / 2 + i, v) for i in range(1, 6)}
+        kept[pid] = dict(p, rss=[(round(t - load, 3), v) for t, v in sorted(keep)],
+                         regions=[(round(t - load, 3), r, big) for t, r, big in p['regions']])
+    return dict(name=f'{out.parent.name}/{out.name}', seconds=round(end - load, 3), procs=kept,
+                lines=M.lines(M.evaluate(procs, load, end, need=1)))
 
 
 def main(argv):
+    if argv[:1] == ['--reduce']:
+        runs = [json.dumps(reduce(Path(out)), separators=(',', ':')) for out in argv[2:]]
+        Path(argv[1]).write_text('[\n' + ',\n'.join(runs) + '\n]\n')
+        return
     leak = 0.0
     if argv[:1] == ['--leak']:
         leak, argv = float(argv[1]), argv[2:]

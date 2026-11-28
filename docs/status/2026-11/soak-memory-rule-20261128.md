@@ -66,7 +66,9 @@ region.
 ## Live check
 
 15 minute rehearsal soak, source `0d220a9b60bf15f61a7583037ffe98ac4b80d560` (the
-rule committed first in `b81ec9f86`; this commit adds the sampler race fix),
+rule committed first in `b81ec9f86`; `0d220a9b6` adds the sampler race fix and
+the ez soak's load window; run before devel's wave 147 was merged, and
+`scripts/soak.py` and `scripts/soak/` are unchanged since),
 intel1 (8 CPUs, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python
 3.12.15, stores on `/home`), TCP on loopback, O_DIRECT, quota 8G, fault
 daemon, product default settings, 256 files per mount, verify every 180 s, ports
@@ -83,8 +85,8 @@ samples came every 60 s (largest gap 60.1 s); outside the regions 5.2 to
 the soak's output. The old rule would have had no verdict on this run either (80
 of 80 windows too short) and its rehearsal profile accepted that, so exit code 0
 alone does not tell the rules apart: the run shows that the new sampling, the cap
-read from a live mount and the report work on a real cluster. On the host, `test_memory_rule.py` took 1.7 s (budget row
-5 s) and `test_soak_driver.py` passed.
+read from a live mount and the report work on a real cluster. On the host, `test_memory_rule.py`, then without the saved
+runs, took 1.7 s (budget row 5 s) and `test_soak_driver.py` passed.
 
 | Process | Verdict | Reason printed |
 | --- | --- | --- |
@@ -129,7 +131,7 @@ python3 ports.py --work $HOME/efs-s8/w --out $OUT --seconds 900 --profile rehear
 Evidence: `intel1:/home/maik/efs-artifacts/s8-20261127/memrule2/` (41 listed
 files, `SHA256SUMS` sha256
 `6082f4084c87ad185775e17b904e950831539974f98998b1550ece78f08dc2e0`; the refused
-start in `memrule/`, `81d4b41e8cc99a8d9ff64d1a8ea963ea2c9dbe52993f4fc22a135de8bfaf9c2e`),
+start and the host unit test logs in `memrule/`, `81d4b41e8cc99a8d9ff64d1a8ea963ea2c9dbe52993f4fc22a135de8bfaf9c2e`),
 copied to `/Users/mike/efs-artifacts/memory-rule-20261128/host/` and verified
 there. The directory's own `SHA256SUMS` (55 files) is
 `f24ab84f72a8297bc2868c781c83fec819a5cea339d3ca645853d06df3619e22`. The soak
@@ -203,6 +205,16 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/evidence/s8/memory_replay.py --leak 1 
 Output and the detection table: `replay.txt`, `replay-leak.txt` and
 `detection-table.txt` in `/Users/mike/efs-artifacts/memory-rule-20261128/`.
 
+`tests/test_memory_rule.py` replays the same five runs from
+`tests/memory_rule_saved.json` (95 KB): per process the first, last, window-edge
+and peak samples, five copies of each 10 minute median for a member judged on its
+trend, and the mapping snapshots. It requires all 131 printed lines, which were
+checked equal to `replay.txt`, and the PASS and FAIL counts. Regenerate with:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/evidence/s8/memory_replay.py --reduce tests/memory_rule_saved.json A/k183-12h-20261127/long A/k183-stop-20261127/stops A/s8-20261127/run4h/out A/s8-20261127/run4hs4/out A/s8-20261127/run15/out
+```
+
 ## The change to the candidate runner
 
 The task named the soak and the judge, not the candidate runner. Without a change
@@ -219,7 +231,8 @@ lines and the test.
 
 On the Mac, Python 3.9.6 and 3.15.2: `tests/test_memory_rule.py` (new, 2 to 4 s),
 `tests/test_soak_driver.py`, `tests/test_candidate_run.py` (54 tests, one new)
-PASS; `judge.py --self-test` PASS.
+PASS; `judge.py --self-test` PASS. Not run: `make test` or the full gate on the
+merged head on a Linux host.
 
 ## Proposed row text (for the coordinator; no row file was edited)
 
@@ -232,8 +245,8 @@ PASS; `judge.py --self-test` PASS.
 > will read it NOTRUN; at the default schedule members 1 to 5 are never judged at
 > any length. Replayed on the two 12.5 h runs, the new rule passes every judged
 > member. Owed: the coordinator's choice between accepting the 12.5 h K183 runs
-> as the row's evidence and a candidate-length run with members left unstopped.
-> Blocks alpha: yes until that choice.
+> as the row's evidence and a soak of at least 12 h (20 h for a noisy member) that
+> leaves members and a mount unstopped. Blocks alpha: yes until that choice.
 
 > **K198.** The soak now fails any mount sample over settings + static + 128 MiB
 > (817.5 MiB at defaults; peaks seen 485.8), at any run length, and judges the
@@ -265,5 +278,14 @@ PASS; `judge.py --self-test` PASS.
 - The one-off scripts `scripts/evidence/s8/analyze.py`, `detail.py` and
   `slopes.py` read the old report's `windows` and do not run on a new
   `plateau.json`.
-- The replay of the saved runs is a script over evidence kept outside Git, not a
-  unit test.
+- K183 and K198 read one run-level verdict: a mount over its cap fails K183, a
+  member leak fails K198, and K183 cannot pass without a mount that lives 12 h.
+  A verdict per process kind would separate them (not built).
+- `scripts/qualify.py`'s soak gate reads the exit code only, so it now passes an
+  endurance soak whose memory is NOTRUN; the old rule failed that. The verdict is
+  in the soak's `result.json`.
+- `make test-soak` (not part of `make test-all`) prints the `MEMORY ... NOTRUN`
+  lines, which `make_test_summary.sh` would list as NOTRUN if that target were run
+  through it.
+- `scripts/evidence/k183/run.py` subclasses the soak and now inherits the cap
+  read; not run since, and a mount under massif may be refused by it.

@@ -696,7 +696,7 @@
     "scripts/evidence/s6/rdma_proof_k33.py": 4,
     "scripts/evidence/s8/analyze.py": 7,
     "scripts/evidence/s8/detail.py": 1,
-    "scripts/evidence/s8/memory_replay.py": 3,
+    "scripts/evidence/s8/memory_replay.py": 7,
     "scripts/evidence/s8/rdma_tests.sh": 4,
     "scripts/evidence/s8/run.sh": 2,
     "scripts/evidence/s8/sample.sh": 1,
@@ -1943,7 +1943,7 @@
     "tests/test_member_limit.py": 1,
     "tests/test_member_view.c": 17,
     "tests/test_membership.c": 9,
-    "tests/test_memory_rule.py": 19,
+    "tests/test_memory_rule.py": 21,
     "tests/test_meta_apply.c": 207,
     "tests/test_meta_cmd_namespace.py": 2,
     "tests/test_meta_flush_batch.py": 1,
@@ -2508,7 +2508,7 @@
     "scripts/bench_profile.py": "73de02e1fed4f1d2d19a260d73299ea98370c9f0d18c22d33489ef8a1d38dab8",
     "scripts/build-code-graph.py": "e8ed7a13b335b7ff7ac9ab869e1c159e22e177ad2308f5abb4fb6ef73f2af917",
     "scripts/calibrate_test_budgets.sh": "26d0675574f0749aeb33127f7c390bdcbb7d2beee6b6adbb48dae840972bd51d",
-    "scripts/candidate_run.py": "18314b1523087b76b9b66ab36997e389fc2664d0b7372c722fb0a9605496af7c",
+    "scripts/candidate_run.py": "935eec200f66f63f936b0ccd09ed2a73072a5b1ddacb54b0dc214c53883e0102",
     "scripts/check_concern_map.py": "0c303c96ec868ddd6dd5cae9067041cc4c71dfa64c69831188ad5d3ba7ecf089",
     "scripts/check_doc_links.py": "3cc40133ba30aef5ac48df7e9adbdcb7c6a32d5c9385b24acbba0b3d5c18e37d",
     "scripts/check_failure_routes.py": "d5ec15d13174161747ca56a6e5ee433841cd0f36bbbc1823e13fb10198f7fa38",
@@ -3131,7 +3131,7 @@
     "scripts/evidence/s6/rdma_proof_k33.py": "51b848dcdf8b1c9e7e2314acf74b48142165865806a5e08c72c93edc72b25a35",
     "scripts/evidence/s8/analyze.py": "bca785e8686f1ec711fdb93b9d6b38f63f42978dc9495510edac104018ed4b18",
     "scripts/evidence/s8/detail.py": "e9e36dbb7a8314753f070830e1164b3760afdcd178b35f38f1c3e73541bb5707",
-    "scripts/evidence/s8/memory_replay.py": "b89cc41ab8e18e7e4cb078d1a60f6b843ad99c89527c997fc37577e92fba5886",
+    "scripts/evidence/s8/memory_replay.py": "81210f976fe6e9613d23744cc7fb9032072eec05740aded82e5769d3369f86d1",
     "scripts/evidence/s8/rdma_tests.sh": "0b706b851b359c523046e8a3eaa19e14249cb8daeb01f6915e70dfc875e89ab0",
     "scripts/evidence/s8/run.sh": "b0fc8ba5d7fbf01985eb75bc50ddbc482122a461cd1cf419bb7f09390791fd37",
     "scripts/evidence/s8/sample.sh": "8450dd6686127e40c92b34ec9ce951c5f112a277a198d51a5880183244924155",
@@ -4393,7 +4393,7 @@
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
     "tests/test_member_view.c": "363e175b2df1f897d697d9b563004aff3745c718ee0ebbc777670d0219184810",
     "tests/test_membership.c": "baa26ace0ff158bb2f6830c2b616a0cfa10e039344c9ab0695389e5a11f77966",
-    "tests/test_memory_rule.py": "03b029b14195b5c7bdceab0d34da2c8dbf47ff3682c6a81182a57647965af3d3",
+    "tests/test_memory_rule.py": "c782df154dec687254c2dcd3603aa679d97ebdec37136c518c525cbea0a1dedb",
     "tests/test_meta_apply.c": "f958b9f388f49afe9c43e74f3b6ed11f3fda6e31a8f428da2d2af0d30bdec711",
     "tests/test_meta_cmd_namespace.py": "4e17a77ac07601f72b8956b16d08b7b4a71e9fa003487e7c057df0467115b89c",
     "tests/test_meta_flush_batch.py": "657b880eee5b3bd9c181c3b713d1975469be427f6eb3ff0080a77187ca9a7b68",
@@ -4837,10 +4837,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3763
+    "calls": 3768
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "0d220a9b60bf15f61a7583037ffe98ac4b80d560"
+  "source_commit": "3db1cdf072f0e941270599f58dd58e7420fe853e"
 }
