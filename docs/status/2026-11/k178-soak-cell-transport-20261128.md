@@ -442,3 +442,58 @@ source entries from tested 78; only three T4 evidence helpers are added beneath
 coordinator full test-all and sanitizer gates on GCC 11.5/Python 3.9 remain pending;
 the initial fstor007 attempt was interrupted to avoid a concurrently started
 external campaign and is INCOMPLETE, not a passing or failed code gate.
+
+## Refreshed integration candidate — 2026-11-28
+
+While the coordinator gates were running, `devel` advanced from
+`b530741b8de0cc37efe1f81f790849d0ec4185dd` to
+`93be1366f18bd65ca4f4bff5fddf240981b4ecef` (wave 152, K170 flush pressure
+waiting). Those product changes and the expanded sanitizer lists are included
+in refreshed candidate `be1ee8d901b2e3d23a31f2e43c7614ef4704a8bb`.
+The earlier native and sanitizer results keep their original source identities;
+they are not attributed to this new candidate.
+
+The first refreshed local docs-check failed because the generated architecture
+pages retained the old RDMA status paragraph. Commit
+`3f5ba9508a06a50837d1caecd0f58ddd4f1dc09a` regenerates those two pages only;
+its runtime, harness and test trees are byte-for-byte identical to `be1ee8d9`.
+The corrected docs-check passes. The refreshed graph suite passes 13/13
+(105.090 seconds); focused fork ownership, standalone qualification, soak
+transport, FUSE options and address parsing checks also pass.
+
+The superseded `d66a846b` fstor007 attempt was stopped by the coordinator
+after the source refresh. Its checkpoint reported 150 completed commands;
+the final progress file reported 151 of 915, with zero reported failures or
+NOTRUNs. It remains INCOMPLETE: the runner had not emitted its final
+per-command timing table, so these are aggregate progress counts, not a full
+suite verdict. A new external campaign occupied fstor007 before the refreshed
+run could start. With the user's explicit host substitution authorization,
+fcstor003 and fcstor004 were selected after free-host and capacity checks.
+Both use GCC 11.5/Python 3.9 and a task-local, verified FUSE 3.16.2 library;
+fcstor003's system FUSE 3.10.2 was not used because this source requires 3.12.
+Refreshed full test-all and default sanitizer gates, and a separate native
+identity/soak rerun on amd, are pending at this checkpoint.
+
+The refreshed native rerun on exact `be1ee8d9` is now **PASS**, exit 0:
+`identity`, `soak`, `_identity-end` = 3 PASS/0 FAIL/0 NOTRUN. It uses the
+same reproduction command above with the full be1 commit substituted for
+`--candidate`, `EFS_GIT_ID` and `EFS_GIT_DESCRIBE`;
+`EFS_GIT_BRANCH=codex/t1-t4-final-integration`. All nine events complete,
+512 current files are verified, and the 13 member plus five client starts
+reconcile to RDMA logs; parent initial/resumed fixtures add ten proved starts.
+The declared load remains 900 seconds; child total is 1081.288 seconds,
+qualify total 1084.798, outer command 1090.140. Initial/final binary hashes
+and exact build keys agree. RSS remains NOTRUN; no full-cell or endurance
+verdict is inferred.
+
+Evidence: `/Users/mike/efs-artifacts/agent-T1-20261128-be1ee8d9/`;
+127-file `SHA256SUMS` SHA256
+`41fa0d9770c5e2f64b8e1371cfe853092cd8a36588c56564f2622a0a644cea26`.
+The parent independently hashed all entries and checked the raw run,
+initial/final identity snapshots, matching four binary hashes, and all nine
+events. Source tree: `64d4495b549b29b8416e1341a6e099711227d48c`.
+The source manifest verifies all 4578 tracked files/symlinks before and after
+the build/run. Retained `commands.jsonl`, identity files and binary-identities
+file carry complete argv/build identities. `PRUNED`, cleanup and lock-release
+receipts record removal of the owned amd tree after verified transfer and
+clean final mount/process checks. Prior source results remain unchanged.
