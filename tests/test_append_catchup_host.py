@@ -6,7 +6,7 @@ import csrc
 root = Path(__file__).resolve().parents[1]
 source = csrc.module('raft_host')
 def function(name):
-    begin = source.index('static int ' + name + '(')
+    begin = re.search(r'^static [^\n;(]*\b' + name + r'\(', source, re.M).start()
     return source[begin:source.index('\n}', begin) + 2]
 code = r'''
 #include <stdint.h>
@@ -39,6 +39,7 @@ code = r'''
 #define EFS_TXN_RECORD_MAX 1024
 struct efs_kv_item {int op;const uint8_t *key;uint32_t klen;const uint8_t *val;uint32_t vlen;};
 typedef uint64_t efs_ino_t;
+struct efs_ino_size_rec {efs_ino_t ino;uint64_t size,owed_end,owed_epoch;};
 struct efs_opid {uint8_t client_uuid[16];uint32_t session_epoch;};
 struct efs_meta_row {uint64_t generation,content_epoch;};
 struct efs_txid {int id;};
@@ -94,15 +95,16 @@ static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,uin
  (void)h;(void)ino;(void)sz;(void)row;(void)owner;(void)hint;*handled=0;return 0;
 }
 static __thread const char *host_resolve_why;
-''' + function('host_resolve_caught_up') + '\n' + function('apply_append_catchup_cmd') + r'''
+''' + function('host_size_claim') + '\n' + function('host_resolve_caught_up') + '\n' + function('apply_append_catchup_cmd') + r'''
 static void reset(void){
  watermark=80000;remaining=20000;completed=proposals=retirements=authorities=apply_calls=0;
  state_error=authority_error=inode_error=proposal_error=retirement_error=metadata_error=0;
 }
+static const struct efs_ino_size_rec *claim(uint64_t size){static struct efs_ino_size_rec s;s=(struct efs_ino_size_rec){.ino=11,.size=size};return &s;}
 int main(void){
  struct efs_raft_host h={0};int hint=-1;struct efs_opid id={.client_uuid={42},.session_epoch=3};
  for(unsigned owned=0;owned<2;owned++){
-  reset();assert(!host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint));
+  reset();assert(!host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint));
   assert(proposals==1&&completed==20000&&retirements==1&&authorities==1&&!watermark);
   assert(captured_length==(owned?58u:38u)&&captured[37]==owned);
   assert(!apply_append_catchup_cmd(&h,captured,captured_length,2)&&apply_calls==1);
@@ -110,20 +112,24 @@ int main(void){
   assert(apply_append_catchup_cmd(&h,captured,captured_length-1,2)==EFS_ERR_UNSUPPORTED&&apply_calls==1);
   captured[37]^=1;assert(apply_append_catchup_cmd(&h,captured,captured_length,2)==EFS_ERR_UNSUPPORTED&&apply_calls==1);captured[37]^=1;
   metadata_error=EFS_ERR_IO;assert(apply_append_catchup_cmd(&h,captured,captured_length,2)==EFS_ERR_IO&&apply_calls==2);
-  reset();assert(!host_resolve_caught_up(&h,11,40000,owned?&id:NULL,&hint));
+  reset();assert(!host_resolve_caught_up(&h,claim(40000),owned?&id:NULL,&hint));
   assert(proposals==1&&completed==10000&&remaining==10000&&!retirements);
-  reset();proposal_error=EFS_ERR_STALE;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!completed&&!retirements&&!strcmp(host_resolve_why,"catchup"));
-  reset();proposal_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_IO&&!completed&&!retirements);
-  reset();retirement_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_IO&&completed==20000&&proposals==1&&!strcmp(host_resolve_why,"retire"));
-  retirement_error=0;assert(!host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)&&proposals==1&&retirements==2);
+  /* K194: an owed end counts for a file at its epoch (the row's is 9), and not for one cut since. */
+  struct efs_ino_size_rec due={.ino=11,.size=40000,.owed_end=80000,.owed_epoch=8};
+  reset();assert(!host_resolve_caught_up(&h,&due,owned?&id:NULL,&hint)&&completed==10000&&!retirements);
+  due.owed_epoch=9;reset();assert(!host_resolve_caught_up(&h,&due,owned?&id:NULL,&hint)&&completed==20000&&retirements==1);
+  reset();proposal_error=EFS_ERR_STALE;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!completed&&!retirements&&!strcmp(host_resolve_why,"catchup"));
+  reset();proposal_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_IO&&!completed&&!retirements);
+  reset();retirement_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_IO&&completed==20000&&proposals==1&&!strcmp(host_resolve_why,"retire"));
+  retirement_error=0;assert(!host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)&&proposals==1&&retirements==2);
   /* K148: a BUSY retire retries once after a dead issuer's transaction was recovered, never otherwise */
-  reset();retirement_error=EFS_ERR_BUSY;dead_recovered=1;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&retirements==2&&!dead_recovered);
-  reset();retirement_error=EFS_ERR_STALE;dead_recovered=0;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&retirements==1);
+  reset();retirement_error=EFS_ERR_BUSY;dead_recovered=1;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_BUSY&&retirements==2&&!dead_recovered);
+  reset();retirement_error=EFS_ERR_STALE;dead_recovered=0;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_BUSY&&retirements==1);
   /* A11 finding 2: the refusing stage is named for the report resolve line. */
-  reset();authority_error=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"authority"));
-  reset();inode_error=EFS_ERR_NOT_FOUND;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"inode"));
-  reset();state_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)==EFS_ERR_IO&&!proposals);
-  reset();watermark=0;assert(!host_resolve_caught_up(&h,11,80000,owned?&id:NULL,&hint)&&!proposals&&!authorities);
+  reset();authority_error=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"authority"));
+  reset();inode_error=EFS_ERR_NOT_FOUND;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"inode"));
+  reset();state_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)==EFS_ERR_IO&&!proposals);
+  reset();watermark=0;assert(!host_resolve_caught_up(&h,claim(80000),owned?&id:NULL,&hint)&&!proposals&&!authorities);
  }
  puts("append catchup host: one completion proposal for 20k, strict route/wire, failed verdicts, partial REPORT and interrupted retirement retry PASS");
 }

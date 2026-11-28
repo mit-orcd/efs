@@ -32,12 +32,18 @@ static int host_append_session_admit_covered(struct efs_raft_host *h,efs_ino_t i
 int efs_meta_capture_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,efs_txn_coord_fn co,void *ctx,struct efs_meta_append_plan *out){(void)kv;(void)q;(void)co;(void)ctx;(void)out;assert(ino==7&&len==6);probes++;return probe_rc;}
 static int __attribute__((unused)) host_txn_coord(void *ctx,const struct efs_txid *id,uint32_t sh,int *d){(void)ctx;(void)id;(void)sh;(void)d;return EFS_OK;}
 int efs_meta_apply_getattr(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_stat *st){(void)kv;(void)ino;(void)co;(void)ctx;(void)st;collects++;return EFS_ERR_IO;}
+/* K194: the grant's content epoch comes from the intent-resolving reader, after the grant. */
+static int row_rc;
+static int host_get_dir_row(struct efs_raft_host *h,efs_ino_t ino,uint8_t *cov,struct efs_meta_row *row){(void)h;assert(ino==7&&!cov&&transactions);memset(row,0,sizeof(*row));row->content_epoch=9;return row_rc;}
 static void __attribute__((unused)) stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *ino){(void)st;(void)ino;assert(0);}
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){out->primary_id=hint<0?0:hint+1;out->status=rc==EFS_OK?EFS_INODE_RPC_OK:rc==EFS_ERR_UNREGISTERED?EFS_INODE_RPC_UNREGISTERED:rc==EFS_ERR_FOREIGN_OPEN?EFS_INODE_RPC_FOREIGN_OPEN:EFS_INODE_RPC_BUSY;}
 ''' + s[pa:pb] + s[ga:gb] + s[a:b] + r'''
 int main(void){struct efs_raft_host h={.running=1};uint8_t uuid[16]={1};uint64_t ack=0;struct efs_msg_inode_reply out={0};
  host_append_owner(&h,7,6,uuid,2,1,&ack,&out);
- assert(out.status==EFS_INODE_RPC_OK&&out.inode.ino==7&&out.inode.atime==123&&out.inode.size==129&&transactions==1&&!collects);
+ assert(out.status==EFS_INODE_RPC_OK&&out.inode.ino==7&&out.inode.atime==123&&out.inode.size==129&&out.inode.content_epoch==9&&transactions==1&&!collects);
+ /* A row that cannot be read: the grant still answers, with the oldest epoch. */
+ row_rc=EFS_ERR_IO;memset(&out,0,sizeof(out));host_append_owner(&h,7,6,uuid,2,1,&ack,&out);
+ assert(out.status==EFS_INODE_RPC_OK&&out.inode.atime==123&&!out.inode.content_epoch);row_rc=EFS_OK;
  /* A repeated identity returns its proved range, regardless of a later
   * file size or failed unrelated storage reads. */
  memset(&out,0,sizeof(out));host_append_owner(&h,7,6,uuid,2,1,&ack,&out);

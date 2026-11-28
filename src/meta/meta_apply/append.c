@@ -1227,6 +1227,7 @@ struct catchup_scan {
     uint32_t count, capacity, seen, open;
     uint64_t published, frontier, watermark, generation;
     efs_ino_t ino;
+    const struct efs_opid *owner;
     int rc;
 };
 static int catchup_row(void *user,const uint8_t *key,uint32_t kl,
@@ -1244,7 +1245,10 @@ static int catchup_row(void *user,const uint8_t *key,uint32_t kl,
     }
     if(r.state==APPEND_OPEN) {
         ++s->open;
-        if(r.off+r.len<=s->published) {
+        /* K194: only the reporting session's own rows: another's publication up to this EOF says nothing about
+         * whether the owner has published its range. */
+        if(r.off+r.len<=s->published && r.epoch==s->owner->session_epoch &&
+           !memcmp(r.uuid,s->owner->client_uuid,EFS_OPID_UUID_LEN)) {
             if(s->count==s->capacity) {s->rc=EFS_ERR_PROTO;return 1;}
             s->rc=meta_write_check(s->kv,key,kl);
             if(s->rc!=EFS_OK)return 1;
@@ -1266,7 +1270,7 @@ static int catchup_row(void *user,const uint8_t *key,uint32_t kl,
 int efs_meta_apply_append_catchup(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     uint64_t epoch,uint64_t published,uint32_t limit,const struct efs_opid *session)
 {
-    if(!kv || !ino || !gen || !limit || limit>EFS_META_APPEND_CATCHUP_MAX)return EFS_ERR_INVAL;
+    if(!kv || !ino || !gen || !limit || limit>EFS_META_APPEND_CATCHUP_MAX || !session)return EFS_ERR_INVAL;
     uint32_t shard=efs_kv_inode_shard(ino),ki=0,kc=0,pl=0,sl=0;
     uint8_t inode[EFS_KV_KEY_MAX],cursor[EFS_KV_KEY_MAX],prefix[EFS_KV_KEY_MAX],start[EFS_KV_KEY_MAX];
     uint8_t value[APPEND_CUR_VAL];struct efs_meta_row row;struct append_cur cur;
@@ -1274,12 +1278,10 @@ int efs_meta_apply_append_catchup(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     if(rc!=EFS_OK)return rc;
     if(row.generation!=gen || row.content_epoch!=epoch)return EFS_ERR_STALE;
     if(!S_ISREG(row.mode))return EFS_ERR_INVAL;
-    if(session) {
-        struct efs_opid_req q={.id=*session};q.id.seq=1;
-        if(!efs_opid_req_valid(&q) || !session->session_epoch)return EFS_ERR_INVAL;
-        rc=efs_session_accept(kv,shard,session->client_uuid,session->session_epoch);
-        if(rc!=EFS_OK)return rc;
-    }
+    struct efs_opid_req q={.id=*session};q.id.seq=1;
+    if(!efs_opid_req_valid(&q) || !session->session_epoch)return EFS_ERR_INVAL;
+    rc=efs_session_accept(kv,shard,session->client_uuid,session->session_epoch);
+    if(rc!=EFS_OK)return rc;
     rc=efs_kv_key_inode(shard,ino,inode,&ki);
     if(rc==EFS_OK)rc=meta_write_check(kv,inode,ki);
     if(rc==EFS_OK)rc=efs_kv_key_append_cur(shard,ino,gen,cursor,&kc);
@@ -1295,7 +1297,7 @@ int efs_meta_apply_append_catchup(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     if(!changes || !items){free(changes);free(items);return EFS_ERR_NOMEM;}
     struct catchup_scan scan={.kv=kv,.changes=changes,.capacity=cur.nopen,
         .published=published,.frontier=cur.frontier,.watermark=cur.watermark,
-        .generation=gen,.ino=ino};
+        .generation=gen,.ino=ino,.owner=session};
     rc=efs_kv_key_append_rsv_prefix(shard,ino,gen,prefix,&pl);
     if(rc==EFS_OK)rc=efs_kv_key_append_rsv(shard,ino,gen,cur.frontier,start,&sl);
     if(rc==EFS_OK)rc=efs_kv_scan_from(kv,prefix,pl,start,sl,catchup_row,&scan);

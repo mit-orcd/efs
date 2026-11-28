@@ -368,6 +368,7 @@ HELPER_USERS = {
     'server_raft_host_mkdir': 2, 'server_raft_host_link': 2, 'server_raft_host_rename_at': 1,
     'server_raft_host_readdir': 2, 'server_raft_host_flock': 1, 'server_raft_host_hold': 1,
     'server_raft_host_submit': 2,
+    'host_append_owner': 1,   # K194: the grant's content epoch of the file, which may still be a CREATE's intent
 }
 
 

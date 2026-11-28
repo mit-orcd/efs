@@ -24970,6 +24970,10 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
          * The client consumes only this identity's exact start and end. */
         out->inode.ino=ino;
         out->inode.size=reserved+len;out->inode.atime=reserved;
+        /* K194: the grant's content epoch, for the owed end of a later REPORT. Reading it after the grant is safe: an
+         * epoch from before a cut is only refused. A row that cannot be read leaves 0, the oldest. */
+        struct efs_meta_row row;
+        if(host_get_dir_row(h,ino,NULL,&row)==EFS_OK)out->inode.content_epoch=row.content_epoch;
     }
 }
 
@@ -26260,9 +26264,17 @@ static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
     return done;
 }
 
-static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
-                                  uint64_t sz, const struct efs_opid *session, int *hint)
+/* K194: what a size record claims for a file at content epoch: the REPORT's own written end, or the owed end of an
+ * append granted at that epoch. One of an older epoch is from before a cut. */
+static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch)
 {
+    return s->owed_epoch == epoch && s->owed_end > s->size ? s->owed_end : s->size;
+}
+
+static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
+                                  const struct efs_opid *session, int *hint)
+{
+    efs_ino_t ino=size->ino;
     uint64_t watermark=0;uint32_t open=0;
 #if EFS_FAULTS
     if(host_fault_append_hold(ino)){host_resolve_why="fault-hold";return EFS_ERR_BUSY;}
@@ -26278,6 +26290,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
     host_resolve_why="inode";
     rc=efs_meta_apply_get_inode(h->kv,ino,&row);
     if(rc!=EFS_OK)return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;
+    uint64_t sz=host_size_claim(size,row.content_epoch); /* the epoch the completion names */
     host_resolve_why="state";
     rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
     if(rc!=EFS_OK)return rc;
@@ -26390,7 +26403,7 @@ static void host_pub_stale_note(const char *why, const struct efs_chunk_rec *rec
  * REPORT batch path (ReadIndex already done per group). cached is the
  * inode row from the report's one get_inode; NULL falls back to a get. */
 static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
-                         uint64_t new_size, int *hint, int skip_ri,
+                         const struct efs_ino_size_rec *size, int *hint, int skip_ri,
                          struct efs_meta_row *cached, const struct efs_opid *session, int activate,
                          const struct efs_meta_pub *ticket,
                          uint8_t *cmd, uint32_t *clen, uint8_t *lg_out)
@@ -26629,7 +26642,7 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     memset(&p, 0, sizeof(p));
     p.ino = rec->ino;
     p.chunk_index = rec->chunk_index;
-    p.new_size = new_size;
+    p.new_size = size ? host_size_claim(size, publish_epoch) : 0;
     p.now = now_ns();
     p.expected_gen = (rec->base_gen == EFS_CHUNK_BASE_UNCOND || swept_base)
                          ? got.generation
@@ -26714,7 +26727,7 @@ static int host_report_ticket(const struct efs_chunk_rec *rec, const struct efs_
  * CAS keeps the ticket ADMITTED (the owner may retry the same object). A
  * deleted file packs a GONE record so the log settles the ticket (EFS_OK). */
 static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
-                         uint64_t new_size, int *hint, int skip_ri,
+                         const struct efs_ino_size_rec *size, int *hint, int skip_ri,
                          struct efs_meta_row *cached, const struct efs_opid *session, int activate,
                          uint8_t *cmd, uint32_t *clen, uint8_t *lg_out)
 {
@@ -26752,7 +26765,7 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
         host_pub_stale_note("ticket-settled", rec, state, 0);
         return EFS_ERR_STALE;
     }
-    rc = host_pub_pack_inner(h, rec, new_size, hint, skip_ri, cached, session, activate,
+    rc = host_pub_pack_inner(h, rec, size, hint, skip_ri, cached, session, activate,
                              &t, cmd, clen, lg_out);
     if (rc == EFS_OK && !*clen) {
         /* A mapping that already names this object while its ticket is
@@ -27391,26 +27404,104 @@ static int host_report_stale_verdict(int rc, int had_stale)
 
 #if EFS_FAULTS
 /* Test-only (K188): while EFS_FAULT_REPORT_STALE_FILE names an inode (decimal), the next clean REPORT with chunks of
- * that file is answered STALE, as a stale record of another file in it would: every record applied, no OPEN append
- * resolved. Removing the file makes it once. */
-static int host_fault_report_stale(const efs_ino_t *ino, uint32_t n)
+ * that file is answered STALE, as a stale record of another file in it would: every record applied. 1: the resolve pass
+ * of a STALE round runs. 2, "<ino> skip": it does not, which leaves a file as a client that never reports again would
+ * find it. Removing the file makes it once. */
+static int host_fault_report_stale(const struct efs_chunk_rec *recs, uint32_t n)
 {
     const char *gate=getenv("EFS_FAULT_REPORT_STALE_FILE");
     unsigned long long want=0;
+    char word[8]="";
     /* sync: test-only fault or debug hook */
     FILE *f=gate?fopen(gate,"r"):NULL;
     if(!f)return 0;
-    if(fscanf(f,"%llu",&want)!=1)want=0;
+    if(fscanf(f,"%llu %7s",&want,word)<1)want=0;
     fclose(f);
     for(uint32_t i=0;i<n;i++)
-        if(ino[i]==(efs_ino_t)want && unlink(gate)==0) {
+        if(recs[i].ino==(efs_ino_t)want && unlink(gate)==0) {
             /* sync: test-only fault or debug hook */
             fprintf(stderr,"host-fault: report ino=%llu answered STALE\n",want);
-            return 1;
+            return strcmp(word,"skip")?1:2;
         }
     return 0;
 }
 #endif
+
+/* K194: 1 when every record of ino in this REPORT is published, as its ticket says (the state host_pub_pack answers
+ * an exact no-op from); 0 when one is not; an error when that cannot be read. */
+static int host_report_file_held(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
+                                 efs_ino_t ino, const struct efs_opid *session)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        struct efs_meta_pub t;
+        struct efs_put_ticket ticket;
+        uint32_t state = 0;
+
+        if (recs[i].ino != ino)
+            continue;
+        int rc = host_report_ticket(&recs[i], session, &t);
+        if (rc == EFS_OK) rc = efs_put_ticket_from_pub(&t, &ticket);
+        if (rc == EFS_OK) rc = efs_put_ticket_state(h->kv, &ticket, &state);
+        if (rc == EFS_ERR_NOT_FOUND)
+            return 0;
+        if (rc != EFS_OK)
+            return rc;
+        if (state != EFS_PUT_TICKET_PUBLISHED)
+            return 0;
+    }
+    return 1;
+}
+
+/* The resolve pass of a REPORT: once for each file with a record in it (append_open is a KV scan, and a 2g file is 16k
+ * records, so never per record). verdict EFS_OK: every record applied. K194, EFS_ERR_STALE: some record of the REPORT
+ * lost. A file with an open append whose records here are all published is resolved all the same, as its writer sends
+ * nothing more for it. Returns the verdict. A step that fails in a STALE round answers BUSY instead, so that STALE says
+ * the pass ran and the client's identical resend runs it again. */
+static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
+                               const struct efs_ino_size_rec *irecs, uint32_t ino_count,
+                               const struct efs_opid *session, int verdict, int *hint)
+{
+    for (uint32_t k = 0; irecs && k < ino_count; k++) {
+        efs_ino_t ino = irecs[k].ino;
+        uint32_t i = 0;
+        int rc = EFS_OK;
+
+        while (i < count && recs[i].ino != ino)
+            i++;
+        if (i == count)
+            continue; /* a size alone resolves nothing */
+        if (verdict == EFS_ERR_STALE) {
+            uint64_t watermark = 0;
+            uint32_t open = 0;
+
+            host_resolve_why = "state";
+            rc = efs_meta_apply_append_state(h->kv, ino, &watermark, NULL, &open);
+            if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && !watermark))
+                continue;
+            if (rc == EFS_OK && open) {
+                host_resolve_why = "held";
+                int held = host_report_file_held(h, recs, count, ino, session);
+                if (held == 0)
+                    continue;
+                if (held < 0)
+                    rc = held;
+            }
+        }
+        if (rc == EFS_OK)
+            rc = host_resolve_caught_up(h, &irecs[k], session, hint);
+        if (rc != EFS_OK) {
+            efs_telemetry_log(0,
+                    "raft-host: report resolve ino=%llu rc=%d why=%s (retry)\n",
+                    (unsigned long long)ino, rc,
+                    host_resolve_why ? host_resolve_why : "-");
+            if (verdict != EFS_ERR_STALE)
+                return rc;
+            host_report_note.phase = "append-complete"; /* not "wait": no K165 rerun */
+            return EFS_ERR_BUSY;
+        }
+    }
+    return verdict;
+}
 
 static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
@@ -27420,7 +27511,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
 {
     struct efs_raft_host *h = g_host;
     uint32_t i, j;
-    uint64_t sz;
     int hint = -1;
     int rc = EFS_OK;
 
@@ -27450,6 +27540,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
+    for (i = 0; irecs && i < ino_count; i++)
+        if (!irecs[i].owed_end && irecs[i].owed_epoch) { /* an epoch that dates no end */
+            out->status = EFS_INODE_RPC_INVAL;
+            return;
+        }
     if (raft_dbg_on())
         efs_telemetry_log(0, "raft-host: report count=%u ino_count=%u\n",
                 count, ino_count);
@@ -27512,9 +27607,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
     else
         host_report_note.phase = "read-index/admit";
     {
-        efs_ino_t uino[32];
-        uint64_t usz[32];
-        uint32_t nu = 0, k;
+        uint32_t k;
         struct host_pub_batch bat[HOST_NGROUPS];
         uint8_t cmd[HOST_REPORT_REC_LEN];
         uint32_t clen;
@@ -27622,7 +27715,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             if (k < nic) continue;
             uint8_t pre_cmd[HOST_REPORT_REC_LEN], pre_group;
             uint32_t pre_len;
-            rc = host_pub_pack(h, &recs[i], 0, &hint, 1, NULL, session, 1,
+            rc = host_pub_pack(h, &recs[i], NULL, &hint, 1, NULL, session, 1,
                                pre_cmd, &pre_len, &pre_group);
             if (rc == EFS_ERR_STALE) { had_stale = 1; rc = EFS_OK; }
         }
@@ -27642,15 +27735,13 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         }
         for (i = 0; i < count && rc == EFS_OK; i++) {
             struct efs_meta_row *cached = NULL;
-            int have_size = 0;
+            const struct efs_ino_size_rec *size = NULL;
 
-            sz = 0;
             clen = 0;
             lg = 0;
             for (j = 0; j < ino_count && irecs; j++) {
                 if (irecs[j].ino == recs[i].ino) {
-                    sz = irecs[j].size;
-                    have_size = 1;
+                    size = &irecs[j];
                     break;
                 }
             }
@@ -27662,7 +27753,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
              * is malformed: reject the batch, the client retains the data
              * and retries with the size. A deleted inode is not malformed —
              * pack answers NOT_FOUND with a skip below. */
-            if (!have_size) {
+            if (!size) {
                 struct efs_meta_row srow;
                 int grc = efs_meta_apply_get_inode(h->kv, recs[i].ino, &srow);
 
@@ -27701,7 +27792,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 t0 = now_us_();
                 for (j = i; u && rc == EFS_OK && j <= e; j++) {
                     clen = 0;
-                    rc = host_pub_pack(h, &recs[j], sz, &hint, 1, cached, session, 0,
+                    rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
                                        u->cmd[u->n], &clen, &u->group[u->n]);
                     if (rc == EFS_OK && clen)
                         u->n++;
@@ -27746,30 +27837,18 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     }
                 }
                 free(u);
-                if (rc == EFS_OK && pending) {
-                    for (k = 0; k < nu; k++)
-                        if (uino[k] == recs[i].ino)
-                            break;
-                    if (k == nu && nu < 32) {
-                        uino[nu] = recs[i].ino;
-                        usz[nu] = sz;
-                        nu++;
-                    } else if (k < nu && sz > usz[k]) {
-                        usz[k] = sz;
-                    }
-                }
                 i = e;
                 continue;
             }
             t0 = now_us_();
-            rc = host_pub_pack(h, &recs[i], sz, &hint, 1, cached, session, 0, cmd, &clen,
+            rc = host_pub_pack(h, &recs[i], size, &hint, 1, cached, session, 0, cmd, &clen,
                                &lg);
             t_pack += now_us_() - t0;
             if (raft_dbg_on())
                 efs_telemetry_log(0,
                         "raft-host: report pub ino=%llu ci=%u sz=%llu rc=%d clen=%u\n",
                         (unsigned long long)recs[i].ino, recs[i].chunk_index,
-                        (unsigned long long)sz, rc, clen);
+                        (unsigned long long)(size ? size->size : 0), rc, clen);
             /* Whole-batch OK releases all client dirty bodies. A permanent
              * malformed record therefore cannot be silently skipped. */
             if (rc == EFS_ERR_INVAL) {
@@ -27817,18 +27896,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     t0 = now_us_();
                     rc = host_pub_batch_push(h, &bat[bi], lg, cmd, clen, &hint);
                     t_push += now_us_() - t0;
-                }
-            }
-            if (rc == EFS_OK) {
-                for (k = 0; k < nu; k++)
-                    if (uino[k] == recs[i].ino)
-                        break;
-                if (k == nu && nu < 32) {
-                    uino[nu] = recs[i].ino;
-                    usz[nu] = sz;
-                    nu++;
-                } else if (k < nu && sz > usz[k]) {
-                    usz[k] = sz;
                 }
             }
             if (rc != EFS_OK) {
@@ -27895,12 +27962,15 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         t_fin1 = now_us_();
         /* Committed everything committable; tell the client to retry the
          * skipped losers (its residual report re-pulls and replays just
-         * those). The resolve pass below stays gated on a fully clean
-         * round, matching the old whole-batch STALE behavior. */
+         * those). */
         rc = host_report_stale_verdict(rc, had_stale);
+        int no_resolve = 0;
 #if EFS_FAULTS
-        if (rc == EFS_OK && host_fault_report_stale(uino, nu))
+        int fault = rc == EFS_OK ? host_fault_report_stale(recs, count) : 0;
+        if (fault) {
             rc = EFS_ERR_STALE;
+            no_resolve = fault == 2;
+        }
 #endif
         host_report_note.phase = fail_phase;
         /* G2: name the request, so a failed split joins its receipt. */
@@ -27923,19 +27993,8 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * reached the client was the 9-client fsync EIO. */
         if (rc == EFS_ERR_NOT_FOUND)
             rc = EFS_ERR_BUSY;
-        /* Once per inode, not per chunk: append_open is a KV scan, and a 2g
-         * file is 16k recs. Doing it per rec times out the client as NET. */
-        for (k = 0; k < nu && rc == EFS_OK; k++) {
-            int rrc = host_resolve_caught_up(h, uino[k], usz[k], session, &hint);
-
-            if (rrc != EFS_OK) {
-                efs_telemetry_log(0,
-                        "raft-host: report resolve ino=%llu rc=%d why=%s (retry)\n",
-                        (unsigned long long)uino[k], rrc,
-                        host_resolve_why ? host_resolve_why : "-");
-                rc=rrc;
-            }
-        }
+        if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))
+            rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);
         /* Same bounded slow-call policy as report-split. Unlike that line,
          * these disjoint phases include ReadIndex/admission and append
          * completion; finish alone must not be mistaken for all REPORT work. */
