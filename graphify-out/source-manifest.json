@@ -1831,7 +1831,7 @@
     "tests/test_k185_read.py": 2,
     "tests/test_k185_read_truncate.py": 20,
     "tests/test_k188_flush_after_truncate.py": 6,
-    "tests/test_k188_held_append.py": 16,
+    "tests/test_k188_held_append.py": 18,
     "tests/test_k188_written_end.py": 2,
     "tests/test_k189_mkdir_exclusive.py": 20,
     "tests/test_k189_name_matrix.py": 40,
@@ -4269,7 +4269,7 @@
     "tests/test_k185_read.py": "2b2c3b15e49eeb60207605509333cceee7719536b281460ee8985c23d9c19b9f",
     "tests/test_k185_read_truncate.py": "68ffb9bfc0efee4645a97edc6479b1c29b8ee49622656350a5ba6549f0d4f351",
     "tests/test_k188_flush_after_truncate.py": "ef823b6acd8011dd9633279d0689c77172acb8b61b111f6a08fb82fd6e50d349",
-    "tests/test_k188_held_append.py": "bb05f9aa18ef31758acd5de1e712e74bfc018dad0e7ecdb09b6121edf218a772",
+    "tests/test_k188_held_append.py": "1e351a9a488b41f34e0b1a9432f6d0b343a5d56a959cb36ef399e73db2126a6e",
     "tests/test_k188_written_end.py": "55505680f2b589b613dfcb4dbba3020b41b365e96794e1df2e69fd35c899bdd1",
     "tests/test_k189_mkdir_exclusive.py": "4c33a398f52e2ef71e580d508ab8798e97bcd2fe6d0efc7d07bee4e5eebd8fd8",
     "tests/test_k189_name_matrix.py": "6995f6c62639cc1395a40d78cca418c75a291709d9878cfdaebecb39a8e6b695",
@@ -4813,10 +4813,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3740
+    "calls": 3744
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a2cbfe7957637f55aab3c0d0709bd91bfa4095fb"
+  "source_commit": "949154266f6a09ad3c4af0968642b0419b912cda"
 }
