@@ -4,6 +4,8 @@
 # BASE/out. Every bind() of every test process stays in 18700-18799 (port_confine.c). One runner for the
 # unit commands (4 at a time), one for the daemon commands (one at a time), then three tests alone,
 # three times on each tree, then the K170 tests alone and as sanitizer-list entries.
+# Narrower rerun: without BASE/devel there is no devel build and nothing runs alone three times;
+# K170_DAEMON=REGEX keeps only the daemon commands that match it.
 base=$1
 head=$base/head out=$base/out
 export TMPDIR=$base/t
@@ -26,7 +28,9 @@ else:
     raise SystemExit('17430 was not refused')
 EOF
 [ "$(wc -l < "$out/ports-selfcheck.log")" = 2 ] || { echo "DONE shim selfcheck did not log"; exit 1; }
-for t in head devel; do
+trees=head
+[ -d "$base/devel" ] && trees="head devel"
+for t in $trees; do
     s=$(date +%s)
     make -C "$base/$t" -j8 test-bins > "$out/build-$t.log" 2>&1 || { echo "DONE build-$t failed"; exit 1; }
     echo "build $t $(( $(date +%s) - s ))s"
@@ -39,6 +43,10 @@ echo "shim selfcheck and daemon smoke ok"
 make -n test-all 2> "$out/enum.log" | grep -v "^make\|^echo\|^#" > cmds.all
 python3 scripts/evidence/k170/intel1_subset.py "$base/related.txt" "$out"
 printf 'python3 tests/test_k171_close_slow_put.py\n' >> "$out/daemon.txt" # not in the gate yet
+if [ -n "${K170_DAEMON:-}" ]; then
+    grep -E "$K170_DAEMON" "$out/daemon.txt" > "$out/daemon.kept"; mv "$out/daemon.kept" "$out/daemon.txt"
+    echo "daemon commands kept by K170_DAEMON: $(wc -l < "$out/daemon.txt")"
+fi
 awk '/^python3 - <<"EOP"$/{p=1;next} /^EOP$/{p=0} p' scripts/make_test_summary.sh > "$base/runner.py"
 for pass in unit:4 daemon:1; do
     name=${pass%:*} jobs=${pass#*:}
@@ -52,7 +60,9 @@ for pass in unit:4 daemon:1; do
     cat "$out/$name-summary.txt"
 done
 echo "== alone, three times on each tree (rename-open, and the two others over budget at b8bf53488)"
-for test in k131_rename_open k102_removed_inode_flush stop_progress; do
+alone="k131_rename_open k102_removed_inode_flush stop_progress"
+[ -d "$base/devel" ] || alone=
+for test in $alone; do
     for n in 1 2 3; do
         for t in head devel; do
             load=$(cut -d' ' -f1-3 /proc/loadavg); s=$(date +%s.%N)
@@ -86,6 +96,6 @@ done
 echo "daemon programs that bound in the unit pass: $(awk '$2 ~ /^efs/' "$out/ports-unit.log" | wc -l)"
 echo "selected scripts that set LD_PRELOAD: $(grep -ho 'tests/[A-Za-z0-9_/]*\.py' "$out/unit.txt" "$out/daemon.txt" | sort -u | xargs grep -l LD_PRELOAD | paste -sd' ' -)"
 echo "left: $(pgrep -u "$(id -u)" -f "$base/(head|devel)/(tests/faults/)?(efsd|efs-fuse)" | wc -l) daemons, $(grep -c "$base" /proc/mounts) mounts"
-sha256sum "$base"/head/{efsd,efs-fuse,tests/faults/efsd} "$base"/devel/{efsd,efs-fuse,tests/faults/efsd} | sed "s|$base/||" > "$out/binaries.sha256"
+for t in $trees; do sha256sum "$base/$t"/{efsd,efs-fuse,tests/faults/efsd}; done | sed "s|$base/||" > "$out/binaries.sha256"
 cat "$out/binaries.sha256"
 echo DONE
