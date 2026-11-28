@@ -26501,7 +26501,6 @@ static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch
     return s->owed_epoch == epoch && s->owed_end > s->size ? s->owed_end : s->size;
 }
 
-__attribute__((noinline)) /* as at host_prep: gcc 15 inlines it into host_report_once (test_txn_stack_frames.py) */
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
                                   const struct efs_opid *session, int *hint)
 {
