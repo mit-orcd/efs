@@ -1,6 +1,6 @@
 # K171: the close flush deadline
 
-Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built; section 18 is devel merged into that branch; section 19 is the review of that head; section 20 is commit 3 as built.
+Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEED WITH CHANGES). Base: devel `6ede10a1e`; line numbers are of that commit. Section 7 covers K172, the same class of failure in `write()`; section 8 is step 1 as built; section 9 is the reopened K106 (design only); section 10 reads P1's RDMA runs of Nov 26; sections 11 and 12 are the criterion and results of the step 1 window on fstor007 (Nov 27); section 13 is the step 2 and K172 design under D64; section 14 revises it after review (design only); sections 15 to 17 are change 1's first two commits as built; section 18 is devel merged into that branch; section 19 is the review of that head; section 20 is commit 3 as built; section 21 is devel `b3efcf2b8` merged into it.
 
 ## Verdict
 
@@ -1749,3 +1749,29 @@ By reading; no code for any of it. Items marked review come from the one static 
 - **The queued append stage keeps its stripe** (review): pressure drains of other files on it get `CONTENDED` until the stage ends. **The case of a writer that holds an acceptor slot and waits for cache room only this file's flush can free: at this head it does not form** (by reading). Between `write_accept_begin` and `write_accept_end` a writer does not wait for cache room (`efs_buf_alloc` never waits; without a buffer the writer leaves the bracket). It waits only for the fetch of a base chunk (member replies, a connection, a retry pause) and, for a packed base, for a read buffer from the read headroom, which writes never spend. So it ends: the fetch ends at its own bound and the writer leaves; meanwhile the stage, which follows that writer's record (a fetch stamps nothing), ends `BUSY` B after the holder's last progress or at the appender's own end; the `write()` returns `EAGAIN` with nothing reserved and releases the stripe. **Walk it again on the tree merged with K170**, whose writer waits for cache room while it holds the stage or a publishing burst.
 
 Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
+
+## 21. Devel `b3efcf2b8` merged into commit 3 (Nov 28)
+
+### Conflicts
+
+`03894a982` merges devel `b3efcf2b8` (wave 143: [K188](../k/K188.md), [K192](../k/K192.md)) into `a97a0f20f`.
+
+| File | Resolution |
+|---|---|
+| `tests/test_append_reserve_budget.py` | both sides' stubs: the identity ones, and devel's `efs_client_append_reserved` |
+| `tests/test_pub_units.py`, `tests/unit_block.py` | the unit row structs, which devel moved above the gate in `write.c`, now come from the source with the gate's declarations |
+| `src/client/README.md`, `src/client/efs_fuse/README.md` | test counts recomputed: 87, and 18 for `.open` |
+| `docs/how-it-works/diagnostics.md` | regenerated |
+
+`write.c`, `open.c`, `open.h`, `append.c` and `client_internal.h` merged without textual conflict. `test_k171_append_identity.py` needed a stub for `efs_client_append_reserved`.
+
+**Where the two changes meet** (by reading; no test forces it): K188's `report_claim_sizes` can hold a whole file's records after the shape step, so a synchronous REPORT answers `AGAIN` with no writer to wait for. Under a wait scope the loop of `report_dirty_ino_complete` then raises the unit gate, and the shape step of the next run lifts it again, in each of at most 16 rounds; a unit write of that file waits during a round's flush. The call ends `EBUSY` after the rounds, as on devel.
+
+### Reproduce the Linux runs
+
+```bash
+# xorinox, tree ~/efs-k171/<tree> from `git archive <commit>`; in screen; each step under 300 s
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> unit
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> mounted
+```
+
