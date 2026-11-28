@@ -42,7 +42,7 @@ if sys.argv[1] == '--writers':   # the writers' process: one "time result" line 
                 if e.errno in (errno.ENOTCONN, errno.ECONNABORTED):
                     return   # the mount was killed: the measurement is over
                 got = errno.errorcode.get(e.errno, str(e.errno))
-            sys.stdout.write(f'{time.monotonic()} {got}\n')
+            os.write(1, f'{time.monotonic()} {got}\n'.encode())   # one call per line: threads share stdout
             if once and got not in ('full count', 'short'):
                 threading.Event().wait()   # refused: keep the descriptor, call nothing more
 
