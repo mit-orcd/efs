@@ -246,8 +246,12 @@ tried and dropped (gcc 15 frames fail on devel too and are not part of K199).
 `test_txn_apply_exact.py` now also drives the production `CREATE_REFUSAL` branch: with the DECIDE and `TXN_RETIRE`
 cases, 622 malformed entries halt the group with the store unchanged, and a valid refusal is recorded.
 `test_append_images_one_shard.py` failed on the code before the change (13 images refused) and passes with it. Reproduce
-with the commands under Reproduce plus `python3 tests/test_append_images_one_shard.py`. Not run on these commits: live
-deep rename and expiry create, recovery, benchmarks, full gate, gcc 11, TSan, ASan.
+with the commands under Reproduce plus `python3 tests/test_append_images_one_shard.py`; add `|append_plan\.c` to the
+`grep` pattern there to get the 68. By reading, the arrays of the production append operations count records over the
+whole transaction (none per shard) and refuse past their end, and no server path calls the multi-offset completion. After
+`b111563a3` only comments, this test's catalogue tag, this page and the graph changed. Not run on these commits: live
+deep rename and expiry create, recovery, benchmarks, full gate, gcc 11, TSan, ASan, RDMA. Under Python 3.9 the new test
+ran (Mac, 3.9.6); the other changed tests were only parsed.
 
 ## Limits
 
