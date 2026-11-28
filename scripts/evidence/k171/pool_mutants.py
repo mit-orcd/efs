@@ -33,6 +33,7 @@ RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 HELD = 'test_k171_held_unit_deadline'
 DRAIN = 'test_wb_drain_budget'
 OPEN, HANDOFF = 'src/client/efs_fuse/open.c', 'test_k171_append_handoff'
+TURN = 'src/client/inode_rpc.c'
 PREPARED, BATCH = 'test_append_prepared', 'test_meta_flush_batch'
 DC, PROOF, CUT = 'src/client/data_commit.c', 'test_k171_commit_wait', 'test_k106_commit_cut'
 PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
@@ -223,14 +224,20 @@ MUTANTS = {
     'identity: the stripe is kept through the sleep': (
         APPEND, '    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n    if (slot == -2)',
         '    if (slot == -2)', IDENT),
-    'identity: the change is read after the refused tries': (
-        APPEND, '''uint64_t sig = efs_client_opid_sig(); /* before the try that decides to sleep */
-    slot = efs_client_append_try_begin(q);
-    if (slot >= 0) return slot;
-    if (stage) efs_client_append_stage_leave(stage);''', '''slot = efs_client_append_try_begin(q);
-    if (slot >= 0) return slot;
-    if (stage) efs_client_append_stage_leave(stage);
-    uint64_t sig = efs_client_opid_sig();''', IDENT),
+    'identity: any sleeper leaves': (
+        TURN, 'if (opid_turns == me && ', 'if (', IDENT),
+    'identity: no notify after a take': (
+        APPEND, 'if (turn->order) { turn->order = 0; efs_client_opid_notify(); }', 'turn->order = 0;', IDENT),
+    'identity: the newest sleeper first': (
+        TURN, '(*at)->order < me->order', '(*at)->order > me->order', IDENT),
+    'identity: several leave on one change': (
+        TURN, 'g_client.opid_changes != opid_turn_used && ', '', IDENT),
+    'identity: leaves without room': (
+        TURN, ' && opid_room_locked()) {', ') {', IDENT),
+    'identity: the reply window is ignored': (
+        TURN, 'return room && (!low || g_client.opid_next - low < EFS_OPID_REPLY_CACHE);', 'return room;', IDENT),
+    'identity: a sleeper that gives up says nothing': (
+        APPEND, 'if (turn.order) efs_client_opid_notify();', '(void)turn;', IDENT),
     'identity: a sleep costs an attempt': (
         APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }

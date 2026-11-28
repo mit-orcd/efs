@@ -9,6 +9,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **A fixed deadline cannot tell "slow" from "stuck".** On a healthy cluster with acknowledgements still arriving, the deadline expires, jobs that start after it get BUSY without a PUT, in-flight stripes whose third fragment is still owed are recorded degraded (`why=budget`), and close fails.
 - **Recommendation: option (a), in two steps.** Step 1 (built, section 8): the held-unit data leg runs under the caller's deadline and each new REPORT gets its own 8 s. Step 2 (design only; the user ruled "wait on progress", D64, Nov 27): data flushes wait on progress instead of a total deadline. It removes close's 30 s total, which `4121128f0` (Oct 8) set on purpose. Never (b), never (c).
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
+- **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id). It needs its own blocking row.
 - **Change 1, commit 3 (section 20): PASS on `xorinox`** (unit parts, sanitizer entries, five mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts, RDMA and a mounted `O_APPEND`. K171/K172 stay open until commit 5.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -1671,6 +1672,40 @@ python3 scripts/evidence/k171/txid_census.py <member>/mdraft/log/raft.log [--sho
 cc -std=gnu11 -Iinclude -Isrc -ffunction-sections scripts/evidence/k171/resolve_overflow.c src/meta/txn.c src/kv/kv_mem.c src/kv/kv_key.c -Wl,-undefined,dynamic_lookup -o /tmp/k171-resolve && /tmp/k171-resolve
 ```
 
+### Three sources alternated: devel stalls too
+
+**Verdict: the stall is a server defect of devel; commit 3 is not needed to reach it.** Coordinator, Nov 28: the same one-mount stress alternated over head `55a6483a0` (product source `4739aeb0c`), the previous head `6edb2848d` and devel `f4b28bb59`, at least 30 rounds, a source dropped after two stalls. `xorinox`, Nov 28; binaries built there, SHA-256 prefixes in the order `efs-fuse`, `efs-mgmt`, `efsd`, `tests/faults/efsd`: head `c59f866c`, `057e388a`, `bed0f807`, `aa72642c`; previous `bfaf8ca3`, `67312a3f`, `58a3c34f`, `a615c251`; devel `f2e0931f`, `1cad6204`, `97aaecca`, `215707c7`.
+
+| Source | Runs | Stalls (round) | Passing runs: records, median | calls over 2 s, median / max | longest call s, median / max | Census: runs, with a shared id, shared ids |
+|---|---|---|---|---|---|---|
+| head | 29 | 2 (14, 29) | 5,736 | 12 / 41 | 3.6 / 5.9 | 26, 15, 27 |
+| previous head | 19 | 2 (10, 19) | 4,528 | 2 / 9 | 2.3 / 3.0 | 15, 7, 12 |
+| devel | 30 | 1 (24) | 3,955 | 6 / 17 | 2.7 / 4.0 | 27, 12, 23 |
+
+- The census line was added to the driver while the series ran, so rounds 1 to 3 (previous head: 1 to 4) have none. Its "shared" means one node-issued id with two participant sets or the append cursors of two files.
+- Shared ids occur on all three sources. A group stops only when one id puts more than 16 records on one shard; the stalled runs hold 20, no passing run more than 16.
+- The head writes more records per run, so it starts more cleanup pages. 2 stalls in 29 runs, 2 in 19 and 1 in 30 tell no source apart; no rate is claimed for any of them.
+
+**All five stalls of the series**, captured before anything was stopped (member stacks twice, mount stacks once, `raft status` four times, the last 200 log lines per process; the stalled member is paused only for the stack dump):
+
+| Run | `applied` on all three members | commit = last index, at the trigger and 10 s later | Files sharing the id (inodes) |
+|---|---|---|---|
+| previous, round 10 | 23,989 | 24,020, 24,041 | `20001`, `f001` |
+| head, round 14 | 26,704 | 26,737, 26,755 | `12001`, `f001` |
+| previous, round 19 | 6,887 | 6,905, 6,924 | `6001`, `7001` |
+| devel, round 24 | 26,102 | 26,133, 26,156 | `14001`, `9001` |
+| head, round 29 | 34,679 | 34,720, 34,739 | `16001`, `c001` |
+
+In each: term 1 and one leader, no election; the first unapplied entry is a `RESOLVE` (COMMIT) on shard 1 of an id with 20 `PREPARE`s, 10 per file. No member thread is in apply, in a KV scan or holding a view, and none waits for a mutex; leader threads wait for a read index or for apply to reach an index. So: apply is not blocked on a lock (it fails and, by reading, retries the same entry), the leader does commit, and the log grows. [K175](../k/K175.md) is not this.
+
+```bash
+# in screen; each tree built under ~/efs-k171/<tree> with EFS_GIT_ID set, carrying this commit's k137_shared.py and txid_census.py
+bash scripts/evidence/k171/stall_series.sh series 2 head prev devel
+python3 scripts/evidence/k171/stall_table.py ~/efs-k171/logs/series
+```
+
+The series itself ran under an earlier form of the script with the same commands and order (its client outputs are named `s-<source>-<round>.out`: pass `s` as the table's second argument). Logs and the stores of the five stalled runs: `/Users/mike/efs-artifacts/k171-change1-20261127/series/` (`SHA256SUMS`, itself `e225f19dbdd8cc3eec2992f25e4dee738ef636d3789bffa8d2df378574e1f869`), kept for the owner of the server fix; the passing runs' stores were deleted by `mount_run.sh`.
+
 ### The identity sleepers leave in arrival order
 
 On `55a6483a0` every identity that ended woke every sleeping append and each ran a round, so the one asleep longest could lose many times (above: up to 81 sleeps in one take). As built (`6c8d2bce6`, `48750c78a`; the coordinator allowed an ordering, not an admission change):
@@ -1679,7 +1714,7 @@ On `55a6483a0` every identity that ended woke every sleeping append and each ran
 - The sleep is on `CLOCK_MONOTONIC` (`pthread_cond_clockwait`). `opid_begin`'s slice, `efs_client_opid_wait` and the K21 wait, all older than this branch, still sleep on the wall clock.
 - Not changed: `opid_take_locked`, the slot count, `EFS_OPID_REPLY_CACHE`. This is not a queue in front of the take: an append that is not asleep may take first, and one that has left and then waits for its stripe or a publication holds nobody back (the next change lets the next go).
 
-Unit: `test_k171_append_identity.py` `order`, `room`, `parked` (17 cases, macOS); each of six source mutants fails one of them (any sleeper leaves; no notify after a take; newest first; several per change; no room test; the window ignored). Linux build, sanitizers and the mounted measurement: below.
+Unit: `test_k171_append_identity.py` `order`, `room`, `parked`, `gaveup` (18 cases). `pool_mutants.py identity:` kills 19 of 19 (macOS), seven of them on this code (any sleeper leaves; no notify after a take; newest first; several per change; no room test; the window ignored; a sleeper that gives up says nothing; the last survived until `gaveup` was added). The mutant that read the change count after the refused try went with that code. Linux build, sanitizers and the mounted measurement: below.
 
 **Criterion for the measurement, stated before it ran.** `6c8d2bce6`..`48750c78a` (`line`) against `6edb2848d` (`prev`), the one-mount stress above, 30 runs each, alternated. Over each source's passing runs: median and maximum of the calls over 2 s per run, and median and maximum of the longest call. `line` is "not worse" if none of the four is above `prev`'s. Runs that fail are counted per source and left out of these four.
 

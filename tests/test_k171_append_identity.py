@@ -8,8 +8,9 @@ append whose reservation was already sent keeps its identity for the replay.
 With no identity free at the take, the append sleeps for one holding neither its
 stripe nor its stage, and starts its round again. Those asleep take freed
 identities in the order they first slept (order), one release wakes as many as
-it made room for (room), and a woken one that parks elsewhere holds no other
-file's append back (parked).
+it made room for (room), a woken one that parks elsewhere holds no other
+file's append back (parked), and one that is let go and fails before it takes
+lets the next one go (gaveup).
 
 usage: test_k171_append_identity.py [case ...]
 """
@@ -24,7 +25,7 @@ rpc = (root / 'src/client/inode_rpc.c').read_text()
 CASES = ['stripe', 'writers', 'publication', 'slot',
          'sent-stripe', 'sent-writers', 'sent-publication', 'sent-slot',
          'noslot', 'lostwake', 'rounds', 'deadline', 'nodeadline', 'exhausted',
-         'order', 'room', 'parked']
+         'order', 'room', 'parked', 'gaveup']
 
 
 turn = re.search(r'^struct efs_append_turn \{.*$', (root / 'src/client/client_internal.h').read_text(), re.M)[0]
@@ -96,6 +97,7 @@ static pthread_mutex_t gate_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static int parked,released,sleeps,nsent;
 static efs_ino_t sent_order[64]; /* the files, in the order of their sends */
+static efs_ino_t fail_woken; /* this file's append fails its first stage after a sleep */
 static int armed(void) {return me && !me->waited && me->reserves>=after_send;}
 static void park(void) {
  me->waited=1;
@@ -143,6 +145,7 @@ void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms) {
 struct efs_append_stage {int unused;};
 static int efs_client_append_stage_enter(struct efs_append_stage *p) {
  (void)p;assert(me->stripe_held && !me->staged);me->stage_calls++;
+ if(me->ino==fail_woken && me->slept)return EFS_ERR_IO;
  if(wait_at==SLOT && armed())park();
  if((wait_at==STRIPE || wait_at==WRITERS) && armed()) {
   if(wait_at==STRIPE)me->publishing=0;
@@ -296,9 +299,10 @@ static void no_slot(const char *c) {
 /* Appends that each fell asleep before the next one started, so their places are in file order. */
 #define SLEEPERS 12
 static pthread_t sleeper_t[SLEEPERS];static struct appender sleeper_a[SLEEPERS];
+static uint64_t sleeper_ms=5000;
 static void start_sleeper(unsigned i,int park_woken,int hold_send) {
  pthread_mutex_lock(&gate_mu);int before=sleeps;pthread_mutex_unlock(&gate_mu);
- sleeper_a[i]=(struct appender){.ino=i+1,.deadline=stats_now_ms()+5000,.park_woken=park_woken,.hold_send=hold_send};
+ sleeper_a[i]=(struct appender){.ino=i+1,.deadline=stats_now_ms()+sleeper_ms,.park_woken=park_woken,.hold_send=hold_send};
  assert(!pthread_create(&sleeper_t[i],NULL,append,&sleeper_a[i]));
  pthread_mutex_lock(&gate_mu);while(sleeps==before)pthread_cond_wait(&gate_cv,&gate_mu);pthread_mutex_unlock(&gate_mu);
  /* It counts before it links: wait for the link. */
@@ -359,6 +363,16 @@ static void parked_head(void) {
  assert(!pthread_join(sleeper_t[0],NULL));assert(!sleeper_a[0].rc && nsent==3);
 }
 
+/* The first sleeper is let go by the one end and fails before it takes: it says so as it gives up, and the second
+ * takes the identity it left. Without that it sleeps to its deadline, past this case's limit. */
+static void gave_up(void) {
+ fill();sleeper_ms=60000;fail_woken=1;
+ start_sleeper(0,0,0);start_sleeper(1,0,0);
+ end_oldest();
+ assert(!pthread_join(sleeper_t[0],NULL));assert(sleeper_a[0].rc && !sleeper_a[0].reserves);
+ assert(!pthread_join(sleeper_t[1],NULL));assert(!sleeper_a[1].rc && sleeper_a[1].reserves==1);
+}
+
 int main(int argc,char **argv) {
  assert(argc==2);
  pthread_mutexattr_t at;pthread_mutexattr_init(&at);pthread_mutexattr_settype(&at,PTHREAD_MUTEX_ERRORCHECK);
@@ -371,6 +385,7 @@ int main(int argc,char **argv) {
  if(!strcmp(c,"order"))in_order();
  else if(!strcmp(c,"room"))room();
  else if(!strcmp(c,"parked"))parked_head();
+ else if(!strcmp(c,"gaveup"))gave_up();
  else if(wait_at!=NONE)held_wait(after_send?1:EFS_OPID_INFLIGHT);
  else no_slot(c);
  return 0;
