@@ -101,6 +101,24 @@ try:
         raise AssertionError('no metadata leader: ' + status)
     first, second = sorted(set((1, 2, 3)) - {survivor}, reverse=True)
     print('K110 roles: survivor=%d restarted=%d,%d' % (survivor, first, second), flush=True)
+    # Keep both metadata groups on the survivor before creating data. The
+    # history oracle needs two changed PUT verifiers, not a metadata election.
+    while time.monotonic() < end:
+        rc, status = mgmt(c.env, 'raft-status', c.ep(1))
+        assert rc == 0, status
+        g0 = re.search(r'group 0 hosted=1 role=\w+ leader=(-?\d+)', status)
+        assert g0, status
+        leader = int(g0.group(1))
+        if leader == survivor - 1:
+            break
+        if 0 <= leader < 3:
+            rc, reply = mgmt(c.env, 'raft-step-down', c.ep(leader + 1), '0', str(survivor))
+            # BUSY means the target is catching up; NOT_PRIMARY means that
+            # the local view has not yet observed the accepted transfer.
+            assert rc == 0 or re.search(r'\brc=-(13|15)\b', reply), reply
+        c.check_alive()
+    else:
+        raise AssertionError('group 0 did not move to survivor: ' + status)
     a = Mount(c, survivor, 'mnt-a')
     data = payload('W', SIZE)
     fw = open(a.path / 'W', 'wb+')
