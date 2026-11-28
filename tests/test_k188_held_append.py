@@ -69,16 +69,27 @@ def one(c, case):
     hold.write_text(str(ino))
     try:
         assert os.write(xfd, content('a-x', CHUNK)) == CHUNK, 'SETUP: A append to X'
-        A.wait_log(rf'append-idle-publish ino={ino} rc=-?\d+ retained')  # X's record is stored and still dirty
-        releases = 0
+        retained = rf'append-idle-publish ino={ino} rc=-?\d+ retained'
+        A.wait_log(retained)  # X's record is stored and still dirty
         want_line = r'report-stale: .*committed=[1-9]\d* replayed=[1-9].*'
-        while not re.search(want_line, A.text()[mark:]):  # the 4096th release since the mount started reports all
-            for _ in range(64):
+
+        def release(n):
+            for _ in range(n):
                 os.close(os.open(A.path / z, os.O_RDONLY))
-            releases += 64
-            seen = re.findall(r'report-stale: .*', A.text())
-            assert releases < 4096 + 512, f'SETUP: no stale report with X after {releases} releases: {seen[-6:]}\n' \
-                                          f'{A.text()[-3000:]}'
+
+        # The 4096th release or write since the mount started reports everything dirty, and X is in that report only
+        # while its own publication, about every other second, is not in flight: come close, then finish right after one.
+        releases = 3968
+        release(releases)
+        seen, end = len(re.findall(retained, A.text())), time.monotonic() + 30
+        while len(re.findall(retained, A.text())) <= seen:
+            assert time.monotonic() < end, f'SETUP: no further publication of X\n{A.text()[-3000:]}'
+            time.sleep(0.02)
+        while not re.search(want_line, A.text()[mark:]):
+            release(16)
+            releases += 16
+            assert releases < 4096 + 512, f'SETUP: no stale report with X after {releases} releases: ' \
+                f"{re.findall(r'report-stale: .*', A.text())[-6:]}\n{A.text()[-3000:]}"
     finally:
         hold.unlink()
     print(f'{case}: after {releases} releases: {re.search(want_line, A.text()[mark:])[0]}', flush=True)
