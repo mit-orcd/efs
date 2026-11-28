@@ -23,53 +23,13 @@ EFSD, MGMT, FUSE = root / 'tests/faults/efsd', root / 'efs-mgmt', root / 'efs-fu
 HOST = '127.0.0.1'
 
 
-def bounded_ports(n, host=HOST, udp=False):
-    """Pick distinct available ports inside an explicitly assigned test range.
-
-    Probe sockets stay held until the whole set is chosen. Exhaustion fails
-    closed instead of falling back to kernel-selected ports or retrying forever.
-    """
-    spec = os.environ['EFS_TEST_PORT_RANGE']
-    match = re.fullmatch(r'(\d+)-(\d+)', spec)
-    if not match:
-        raise ValueError('invalid EFS_TEST_PORT_RANGE: ' + spec)
-    low, high = map(int, match.groups())
-    if not (1024 <= low <= high <= 65535) or low <= 17999 and high >= 17000:
-        raise ValueError('unsafe EFS_TEST_PORT_RANGE: ' + spec)
-    if not 0 <= n <= high - low + 1:
-        raise ValueError('requested ports exceed EFS_TEST_PORT_RANGE')
-    held, ports = [], []
-    try:
-        for port in range(low, high + 1):
-            if len(ports) == n:
-                break
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
-            try:
-                sock.bind((host, port))
-            except OSError:
-                sock.close()
-                continue
-            held.append(sock)
-            ports.append(port)
-        if len(ports) != n:
-            raise RuntimeError('EFS_TEST_PORT_RANGE exhausted: ' + spec)
-        return ports
-    finally:
-        for sock in held:
-            sock.close()
-
-
 def free_port(host=HOST, udp=False):
-    if 'EFS_TEST_PORT_RANGE' in os.environ:
-        return bounded_ports(1, host, udp)[0]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
         s.bind((host, 0))
         return s.getsockname()[1]
 
 
 def free_ports(n):
-    if 'EFS_TEST_PORT_RANGE' in os.environ:
-        return bounded_ports(n)
     ports = set()
     while len(ports) < n:
         ports.add(free_port())

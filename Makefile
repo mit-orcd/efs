@@ -862,7 +862,6 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_live_fixture_names.py
 	python3 tests/test_qualify_driver.py
 	python3 tests/test_candidate_run.py
-	python3 tests/test_own_run_ports.py
 	python3 tests/test_soak_transport.py
 	python3 tests/test_qualify_standalone.py
 	python3 tests/test_qualify_rdma_live.py
