@@ -391,7 +391,7 @@ static inline int efs_stop_settings(const char *mount,char *out,size_t size)
     out[used]=0;
     return used>0 && out[0]=='#' ? 0 : 1;
 }
-/* Return 3 for unavailable old/dead clients; normal stop must fail closed. */
+/* Return 3 for an unavailable control endpoint; stop must fail closed. */
 static int efs_stop_client(const char *mount,const char *command)
 {
     struct sockaddr_un addr={.sun_family=AF_UNIX};

@@ -7,8 +7,10 @@ the target mount and its owning uid (`user_id=`), and the controller is
 the one process the caller can inspect that holds both a FUSE device
 descriptor and the mount's control endpoint (the listening socket that
 client.sh drains). Linux does not map a /dev/fuse descriptor to its
-connection, so the endpoint, which efs-fuse binds after mounting and closes
-before unmounting, is the binding between mount and process. Foreign
+connection, so the endpoint binds the mount to its serving controller.
+During teardown it stays reachable but refuses new drains. If it has gone,
+a live efs-fuse argv naming the mount is sufficient to refuse success;
+this conservative process-table check never authorizes signalling. Foreign
 processes are only filtered by their world-readable status and comm;
 their argv, cwd and descriptors are never read.
 """
