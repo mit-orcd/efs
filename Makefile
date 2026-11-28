@@ -1578,6 +1578,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k188_flush_after_truncate.py
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
+	python3 tests/test_k188_held_append.py open closed stale-cut lost
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
