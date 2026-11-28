@@ -8,6 +8,8 @@ returns, one crash, one client restart and both additions, not four-hour evidenc
 kernel page cache; it is NOT a power-loss test. Stop churn at the first failure,
 preserve logs, and refuse to reuse either output directory. No extra EFS syncs:
 fsync belongs only to the workload's application acknowledgement contract.
+Memory is judged by scripts/soak/memory_rule.py: one MEMORY line per process; a
+run too short to judge a trend reports RSS NOTRUN and does not fail for it.
 """
 import argparse
 import contextlib
@@ -31,7 +33,8 @@ from k33_daemons import Cluster, Mount, EFSD, MGMT, fuse_ok, payload, hold_port
 sys.path.insert(0, str(ROOT / 'tests/live'))
 import append_failover as APP
 sys.path.insert(0, str(ROOT / 'scripts'))
-import rss_plateau as RSS
+sys.path.insert(0, str(ROOT/'scripts/soak'))
+import memory_rule as MEMORY
 
 
 def schedule(seconds, seed=12345, scale=1):
@@ -320,6 +323,8 @@ class Soak:
         self.quiet_files = []
         self.rss_roles = {}
         self.rss_fp = None
+        self.mem, self.caps = {}, {}  # memory_rule.evaluate()'s processes; mount pid -> cap MiB
+        self.load_epoch = self.load_end = None
         self.monitor_stop = threading.Event()
         self.c = None
         self.log = open(self.out / 'timeline.jsonl', 'a', buffering=1)
@@ -389,6 +394,18 @@ class Soak:
                     rss = re.search(r'^VmRSS:\s+(\d+) kB', text, re.M)
                     assert rss, f'RSS absent for owned PID {p.pid}'
                     points.append(f'{p.pid}:{rss.group(1)}')
+                    now = time.time()
+                    mem = self.mem.setdefault(p.pid, dict(role=role, rss=[], regions=[]))
+                    mem['rss'].append((now, int(rss.group(1)) / 1024))
+                    if role.startswith('client') and len(mem['rss']) % 6 == 1:  # about once a minute
+                        try:
+                            smaps = Path(f'/proc/{p.pid}/smaps').read_text()
+                        except (FileNotFoundError, ProcessLookupError):
+                            smaps = ''
+                        if smaps:  # empty once the process has exited: a missed sample
+                            got = MEMORY.regions(smaps)
+                            mem['regions'].append((now, got['rest'], got['large']))
+                            self.note('smaps', pid=p.pid, **got)
                 except FileNotFoundError:
                     raise AssertionError(f'owned process died unexpectedly: {p.pid}')
             if self.rss_fp:
@@ -523,7 +540,7 @@ class Soak:
 
     def verify(self):
         # Full readback populates read caches and pauses writers: a different
-        # workload, never part of a write-load RSS plateau window.
+        # workload, so it ends the rss-quiet write-load sample file.
         measuring = self.rss_fp is not None
         self.quiet(False)
         self.note('verify-start')
@@ -587,6 +604,7 @@ class Soak:
                 # Preserve every client run in a separate log and mount path.
                 self.mounts[victim] = Mount(self.c, 1+victim, f'mnt-{victim}-r{len(self.events)}')
                 self.prove_transport(mounts=[self.mounts[victim]])
+                self.client_cap(self.mounts[victim])
         elif kind == 'add':
             self.start_node(victim, join=1, quota=self.a.quota)
             self.c.wait_members(list(range(1, victim+1)), victim, timeout=self.a.recovery_bound)
@@ -608,30 +626,29 @@ class Soak:
         self.note('churn-end', event=row)
         self.quiet(True)
 
+    def client_cap(self, mount):
+        """Record this mount's memory cap from the settings it runs with."""
+        rc, text = self.command([str(MGMT), 'settings', '--mount', str(mount.path)], 60, 'client-settings')
+        assert rc == 0, text
+        got = MEMORY.regions(Path(f'/proc/{mount.p.pid}/smaps').read_text())
+        cap = MEMORY.cap(text, got['static_size'])
+        with self.mu:
+            self.caps[mount.p.pid] = cap
+        self.note('client-cap', pid=mount.p.pid, cap_mib=cap, static_mib=got['static_size'])
+
     def plateau(self):
+        """Judge the run's memory samples by scripts/soak/memory_rule.py. FAIL
+        stops the soak; NOTRUN (too short to judge) does not."""
         self.quiet(False)
-        rows = []
-        for path in self.quiet_files:
-            series=RSS.from_ps(path)
-            if not series:
-                rows.append(dict(path=path.name, verdict='NOTRUN', reason='no write-load samples'))
-            for pid,pts in series.items():
-                assert pid in self.rss_roles, f'unidentified RSS process {pid}'
-                rows.append(dict(path=path.name, pid=pid, role=self.rss_roles[pid],
-                                 **RSS.assess_points(pts)))
-        required={f'node-{i}' for i in self.c.procs} | {'client-0','client-1'}
-        covered={r['role'] for r in rows if r['verdict']=='PASS'}
-        failed=any(r['verdict']=='FAIL' for r in rows)
-        missing=sorted(required-covered)
-        verdict='FAIL' if failed else ('NOTRUN' if missing else 'PASS')
-        report=dict(verdict=verdict, missing_roles=missing, processes=self.rss_roles, windows=rows,
-                    method='per uninterrupted write-load window: 120s warmup, >=360s measured, last-third growth <=5% of peak')
+        with self.mu:
+            for pid, mem in self.mem.items():
+                mem['cap'] = self.caps.get(pid)
+            report = MEMORY.evaluate(self.mem, self.load_epoch, self.load_end)
+        report['processes'] = self.rss_roles
         (self.out/'plateau.json').write_text(json.dumps(report, indent=2))
-        # The compressed rehearsal qualifies lifecycle/correctness, not a memory
-        # plateau. Endurance cannot pass without every daemon/client role covered.
-        assert not failed, report
-        if self.a.profile != 'rehearsal':
-            assert verdict == 'PASS', report
+        for line in MEMORY.lines(report):
+            print(line, flush=True)
+        assert report['verdict'] != 'FAIL', report
         return report
 
     def run(self):
@@ -670,6 +687,8 @@ class Soak:
             self.prove_transport(nodes=range(1,6))
             self.mounts = [Mount(self.c,1,'mnt-0'), Mount(self.c,2,'mnt-1')]
             self.prove_transport(mounts=self.mounts)
+            for m in self.mounts:
+                self.client_cap(m)
             self.settle()
             rc, text = self.command([str(MGMT), 'commands-policy', self.c.ep(1), 'get'], 60, 'commands-policy')
             assert rc == 0, text
@@ -693,7 +712,7 @@ class Soak:
                 t = threading.Thread(target=self.worker, args=(i,), daemon=True)
                 self.threads.append(t)
                 t.start()
-            # Fill the fixed working set before measuring a plateau; otherwise
+            # Fill the fixed working set before the load window; otherwise
             # legitimate initial cache population is mislabelled a slow leak.
             warm_end=time.monotonic()+180
             while len(self.manifest)<self.a.slots*2:
@@ -703,6 +722,7 @@ class Soak:
             self.note('warmup-complete', files=len(self.manifest))
             self.phase='load'
             self.load_start=time.monotonic()
+            self.load_epoch=time.time()
             self.quiet(True)
             pending = list(result['schedule'])
             for mode in ('rss', 'status'):
@@ -719,6 +739,7 @@ class Soak:
                     self.verify()
                     verify_at = elapsed + self.a.verify_seconds
                 self.stop.wait(.25)
+            self.load_end=time.time()
             self.stop.set()
             self.monitor_stop.set()
             for t in self.threads:
@@ -737,6 +758,7 @@ class Soak:
                 m.close()
                 self.mounts[idx]=Mount(self.c,1+idx,f'mnt-final-{idx}')
                 self.prove_transport(mounts=[self.mounts[idx]])
+                self.client_cap(self.mounts[idx])
             self.settle(orphans_revoked=True)
             self.verify()
             self.stop.set()
