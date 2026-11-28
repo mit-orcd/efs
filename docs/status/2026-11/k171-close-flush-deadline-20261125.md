@@ -1799,6 +1799,12 @@ By reading; no code for any of it. Items marked review come from the one static 
 - **The append stripe** (review): per file, or released across the wait; measure first (above).
 - **The queued append stage keeps its stripe** (review): pressure drains of other files on it get `CONTENDED` until the stage ends. **The case of a writer that holds an acceptor slot and waits for cache room only this file's flush can free: at this head it does not form** (by reading). Between `write_accept_begin` and `write_accept_end` a writer does not wait for cache room (`efs_buf_alloc` never waits; without a buffer the writer leaves the bracket). It waits only for the fetch of a base chunk (member replies, a connection, a retry pause) and, for a packed base, for a read buffer from the read headroom, which writes never spend. So it ends: the fetch ends at its own bound and the writer leaves; meanwhile the stage, which follows that writer's record (a fetch stamps nothing), ends `BUSY` B after the holder's last progress or at the appender's own end; the `write()` returns `EAGAIN` with nothing reserved and releases the stripe. **Walk it again on the tree merged with K170**, whose writer waits for cache room while it holds the stage or a publishing burst.
 
+From the review of `ab612c48a` and the K176 review (coordinator, Nov 28):
+
+- **Commit 4:** a background pass looks at the waiter's mark once, after a failed send and before the retry pause. A mark set during that pause costs the waiter one more receive bound (`pwrite()` `EAGAIN` at 30 s, `close()` `EIO`). Look again after the pause, just before the next send.
+- **Commit 5:** quota resends of a PUT are no longer bounded by the 128 attempts (`counted--` in `write.c`); in a wait scope without a deadline a member that keeps reclaiming and never has room keeps the PUT resending.
+- **Commit 5, to check:** `fsync()`/`close()` return `EIO` when the call's 30 s end cuts a ticket exchange before the "full" verdict (K176). That case goes away with the cap.
+
 Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
 
 ## 21. Devel `b3efcf2b8` merged into commit 3 (Nov 28)
@@ -1909,7 +1915,7 @@ Nothing was published while the leader was silent; the bytes stayed marked in th
 ### The change (`ab612c48a`)
 
 - A background send (`!sync`, no caller deadline) is bounded by one receive bound, 30 s plus 0.5 ms a record, and a resend keeps the publication id.
-- A caller that finds its file's slot held marks the holder (`pub_want_locked`). A background pass whose send got no answer then leaves (`report-yield`); its records stay marked. A `sync` REPORT never leaves for a waiter.
+- A caller that finds its file's slot held marks the holder (`pub_want_locked`). A background pass whose send got no answer then leaves (`report-yield`); its records stay marked. A `sync` REPORT never leaves for a waiter. The yield also fires on a fast refusal (`BUSY`, `NOT_PRIMARY`, `NO_QUORUM`, `NOT_FOUND`), not only on a silent leader; nothing is lost, the records are marked again before the slot is released and a new flush is queued (review of `ab612c48a`).
 - Test, same order of events and same checks: it counts matching lines instead of the joined regex, and fails if more than 3 copies are held.
 
 ### Runs
@@ -2039,7 +2045,17 @@ The forced case of K170 (all drain buffers held about 30 s) on unchanged `10056e
 
 ### What stays open
 
-The server turns an abandoned reservation that applied into a hole (`abandon_inner` → `ABORTED_HOLE` → `base_size = off+len`), and so do the close step and the session fence for an undelivered abandon. A reservation sent in time can still lose its answer. The server rules this needs, the client gate that must come with them (no later reservation of the file before the abandon is answered) and a client-side alternative for after commit 5 are written in the session's hand-over note `k191-server-needs-20261128.md`; no server code is changed here.
+The server turns an abandoned reservation that applied into a hole (`abandon_inner` → `ABORTED_HOLE` → `base_size = off+len`), and so do the close step (`efs_meta_finish_append_close`) and the session fence (`efs_meta_finish_append_fenced`) for an undelivered abandon. A reservation sent in time can still lose its answer. No server code is changed here. What the server must do (by reading at `10056e673`, nothing built or tried):
+
+1. Abandoning an open reservation by its owner **releases** it when it is the file's tail and nothing was published at or past its offset since the grant: row deleted, watermark back to the offset, `base_size` not raised for it, lane append bars moved with it in the same exact-image transaction; if it was the last open row, cursor deleted and bars cleared, keeping the `frontier == watermark` rule of barrier retirement.
+2. A row with anything published in its range is never rewound.
+3. Nothing is rewound twice: a replayed abandon stays a no-op, a late reserve copy still gets `STALE`, and no reader of a retired receipt's offset (session retirement, prune, catch-up) may take a later grant of that offset for the released row.
+4. The close step and the fence follow rules 1 and 2; several unpublished tail rows release from the highest offset down.
+5. No lane or catch-up state names a range past the new watermark (`catchup_row` refuses that as `PROTO`).
+
+Rule 1 alone does not cover a row that is no longer the tail: the client releases the file's append lock before it abandons, so a second `write()` of the same mount can reserve behind it. The client must then send no later reservation of that file before the abandon is answered (not built; alone it only adds waiting). A client-side alternative after commit 5: replay the identity until answered instead of abandoning; give-up cases still need the server rules. Longer text with what was not checked: `/Users/mike/Library/Application Support/Claude/side-session-notes/local_f78da5ba-b5e9-4c85-9bfa-66d14d829502/k191-server-needs-20261128.md`.
+
+**What the client gate does not judge.** `append_reserve_offset` is the only caller of `efs_client_rpc_append_reserve` (`efs_client_append_begin` has no caller). The gate judges each such call; a re-send the RPC layer makes inside one call (another leader or member, an identified replay, a new session registration) is not judged.
 
 ### Test
 
@@ -2048,11 +2064,11 @@ The server turns an abandoned reservation that applied into a hole (`abandon_inn
 | Source | Runs | `write()` | Another mount reads |
 |---|---|---|---|
 | `10056e673` | 4 of 4 FAIL | `EIO` after 29.74 to 29.77 s | 196,608 bytes, NUL run of 65,536 at 131,072 |
-| with the change | 3 of 3 PASS | `EAGAIN` after 29.70 s | 131,072 bytes, no NUL run |
+| with the change (3 solo runs and the mounted suite's) | 4 of 4 PASS | `EAGAIN` after 29.70 s | 131,072 bytes, no NUL run |
 | `10056e673`, hold removed 0.8 s early | 2 of 2 FAIL | `EIO` after 29.73 and 29.74 s | 196,608 bytes, same NUL run |
-| with the change, 0.8 s | 5 of 5 PASS (3, the suite's, 1 printing the log) | `EAGAIN` after 29.70 s where printed | 131,072 bytes, no NUL run |
+| with the change, 0.8 s (3 solo runs and one printing the log) | 4 of 4 PASS | `EAGAIN` after 29.70 s where printed | 131,072 bytes, no NUL run |
 
-The first two rows removed the hold 0.6 s early; the committed test uses 0.8 s (more room when a loaded host delays the retry), and a passing build that never reached the gate now reports `SETUP:`.
+The first two rows removed the hold 0.6 s early (so did the mounted suite below); the committed test uses 0.8 s (more room when a loaded host delays the retry), and a passing build that never reached the gate now reports `SETUP:`.
 
 Unit: `test_append_reserve_budget.py` runs the real gate on its stepped clock (floor, exact boundary, no deadline, re-send, after an identity sleep); `test_append_stage_order.py` checks the stage is let go; the identity harness's short-deadline case now sleeps 200 ms above the floor. `pool_mutants.py` has four K191 mutants.
 
@@ -2065,7 +2081,7 @@ Tested source: tree `478df4e66140cc34084e54c1552d522cf214c20f` (`10056e673` with
 | unit: build, core, tree, rows, K153, append and 10 more unit binaries | all rc=0 |
 | mutants: progress, pool part 1, pool part 2 (with the four K191 ones) | 136/136, 92/92, 130/130 killed |
 | progress test and loop test: plain, ThreadSanitizer, AddressSanitizer | rc=0 |
-| mounted: 38 steps, among them `k191_late_reserve` (38 s), K171, K188, K137, K129, K142, K122, K106, U1 | 38 of 38 rc=0 |
+| mounted: 38 steps, among them `k191_late_reserve` (38 s, the 0.6 s file), K171, K188, K137, K129, K142, K122, K106, U1 | 38 of 38 rc=0 |
 
 Binaries, SHA-256 prefixes. Suite build: `efsd 36dc027a`, `efs-fuse 41228cb1`, `efs-mgmt 4cb50b5c`, `tests/faults/efsd 1fcd06e6`. 0.8 s runs, with the change (same tree after the suites rebuilt parts of it): `efsd 36dc027a`, `efs-mgmt 85a7a31a`, `tests/faults/efsd 4134c563`, `symlink-replay-client 9631a2d0`. Unfixed: `efsd 8aedde7a`, `efs-mgmt 599e1b0f`, `tests/faults/efsd e2588024`, `symlink-replay-client 585eb58f`. K170 forced case, unfixed: `efs-fuse 8cc0986b`.
 
