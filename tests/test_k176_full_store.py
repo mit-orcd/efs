@@ -3,21 +3,26 @@
 
 Three private daemons, each at a 24 MiB quota (about 48 MiB of file data), one
 mount with a small buffer budget, no spare member for any chunk.
-- Four writers each write blocking 1 MiB requests toward 96 MiB, more than the
-  cluster holds. Every write() that accepts nothing must answer ENOSPC; a short
-  count is followed by ENOSPC; fsync() and close() answer ENOSPC, or 0 with
-  every accepted byte stored (read back through a second mount).
-- On the full store one small write is accepted into the cache and cannot be
-  stored: fsync() on one file and close() on another answer ENOSPC.
-- The files are removed, the members' ledgers drop, and new files are written,
-  fsynced, closed and read back.
+- A first mount fills the cluster through the real refusal path and gives its
+  refused chunks up.
+- Every member then answers a fragment PUT only after SLOW_MS (the
+  EFS_FAULT_DEST_FILE `slow:<ms> put` hook), so no call can collect 128
+  refusals inside its 30 s: the case that returned EAGAIN and EIO.
+- Four writers each write blocking 1 MiB requests. Every write() that accepts
+  nothing must answer ENOSPC; a short count is followed by ENOSPC; fsync() and
+  close() answer ENOSPC, or 0 with every accepted byte stored (read back
+  through a second mount).
+- On a further mount, with an empty cache, one small write is accepted and
+  cannot be stored: fsync() on one file and close() on another answer ENOSPC.
+- The fault is lifted and the files are removed: the members' ledgers drop and
+  new files are written, fsynced, closed and read back.
 Every call's result and the client's pressure lines are printed before the
-checks, so a failing run shows what an application got.
+checks, and every violation is collected, so one run shows all of them.
 Skipped (NOTRUN) without FUSE.
 """
 import collections, errno, os, re, tempfile, threading, time
 from pathlib import Path
-from k33_daemons import Cluster, Mount, fuse_ok, mgmt, payload
+from k33_daemons import Cluster, Mount, fuse_ok, give_up_held, mgmt, payload
 
 if not fuse_ok():
     print('K176 full store: NOTRUN (FUSE unavailable)')
@@ -26,12 +31,15 @@ QUOTA = 24 << 20
 REQ = 1 << 20
 WRITERS = 4
 PER_WRITER = 96 << 20   # twice what the cluster holds: no writer can finish
+SLOW_MS = 1000          # 128 refusals take at least 134 s; one call has 30 s
 HUNG_S = 300            # only ends a hung run
 LINES = ('put quota backpressure', 'dcache-pressure', 'write-pressure-exhausted',
          'write-admission-fail', 'background-pressure', 'dcache-flush-fail')
 work = Path(tempfile.mkdtemp(prefix='efs-k176-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-env.update(EFS_FAULT_PACK_MIN_AGE_MS='600000')  # the packer must not free room under the test
+fault = work / 'slow-put'
+env.update(EFS_FAULT_PACK_MIN_AGE_MS='600000',  # the packer must not free room under the test
+           EFS_FAULT_DEST_FILE=str(fault))
 mount_env = dict(env, EFS_DCACHE_HARD_BYTES=str(32 << 20),
                  EFS_DCACHE_DRAIN_BYTES=str(32 << 20), EFS_DCACHE_BYTES=str(4 << 20))
 c = Cluster(work, 'full', [1, 2, 3], env)
@@ -54,6 +62,19 @@ def call(fn, *args):
 
 def name_of(code):
     return errno.errorcode.get(code, str(code)) if code else 'OK'
+
+
+def fill(m):
+    """Write and fsync 1 MiB at a time until the cluster refuses one."""
+    fd = os.open(m.path / 'fill', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    data = payload('fill', REQ)
+    for _ in range(PER_WRITER // REQ):
+        e = call(os.write, fd, data)[1] or call(os.fsync, fd)[1]
+        if e:
+            break
+    call(os.close, fd)
+    left = [QUOTA - used(i) for i in (1, 2, 3)]
+    assert e and max(left) < REQ // 16, ('the fill did not fill the cluster', name_of(e), left)
 
 
 def writer(m, i, out):
@@ -94,7 +115,12 @@ try:
     c.start(1, quota=quota); c.start(2, join=1, quota=quota); c.start(3, join=1, quota=quota)
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
+    filler = Mount(c, 1, 'mnt-f', env=mount_env)
+    fill(filler)
+    print(f'filled: ledgers {[used(i) for i in (1, 2, 3)]}; the filler unmounted '
+          f'(exit, chunks given up) {give_up_held(filler)}', flush=True)
     m = Mount(c, 1, 'mnt-w', env=mount_env)
+    fault.write_text(f'slow:{SLOW_MS} put\n')
     outs = [{} for _ in range(WRITERS)]
     ts = [threading.Thread(target=writer, args=(m, i, outs[i]), daemon=True) for i in range(WRITERS)]
     t0 = time.monotonic()
@@ -104,8 +130,10 @@ try:
         t.join(max(0.0, t0 + HUNG_S - time.monotonic()))
     hung = [i for i, t in enumerate(ts) if t.is_alive()]
     wall = time.monotonic() - t0
-    by_fsync = small(m, 'late-fsync', 'fsync') if not hung else {}
-    by_close = small(m, 'late-close', 'close') if not hung else {}
+    # A mount with an empty cache, so the write is accepted and only the PUT is refused.
+    late = Mount(c, 1, 'mnt-l', env=mount_env)
+    by_fsync = small(late, 'late-fsync', 'fsync') if not hung else {}
+    by_close = small(late, 'late-close', 'close') if not hung else {}
 
     # What the application got, before any check.
     tally = collections.Counter()
@@ -119,34 +147,50 @@ try:
     print('client lines: ' + ', '.join(f'{k!r}={text.count(k)}' for k in LINES))
     print('ledgers: ' + str([used(i) for i in (1, 2, 3)]), flush=True)
 
-    assert not hung, f'writers {hung} still blocked after {HUNG_S} s'
+    # Every violation is collected, so one run shows all of them and still
+    # exercises the room-again half.
+    bad = []
+
+    def check(ok, *what):
+        if not ok:
+            bad.append(what)
+
+    check(not hung, f'writers {hung} still blocked after {HUNG_S} s')
+    assert not hung, bad   # nothing below can run with writers inside write()
     for o in outs:
         errors = [w for w in o['writes'] if w[2] != 'OK']
-        assert len(errors) == 2, ('writer was not refused', o)
-        assert all(w[2] == 'ENOSPC' for w in errors), ('write() on a full store', o)
-        assert o['fsync'] in ('OK', 'ENOSPC') and o['close'] in ('OK', 'ENOSPC'), o
-    assert by_fsync['fsync'] == 'ENOSPC', by_fsync
-    assert by_close['close'] == 'ENOSPC', by_close
+        check(len(errors) == 2, 'writer was not refused', o['name'], errors)
+        check(all(w[2] == 'ENOSPC' for w in errors), 'write() on a full store', o['name'], errors)
+        for how in ('fsync', 'close'):
+            check(o[how] in ('OK', 'ENOSPC'), how + '() on a full store', o['name'], o[how])
+    check(by_fsync['write'] == '300000' and by_fsync['fsync'] == 'ENOSPC', 'late fsync', by_fsync)
+    check(by_close['write'] == '300000' and by_close['close'] == 'ENOSPC', 'late close', by_close)
     v = Mount(c, 1, 'mnt-v')
     for o in outs:
         if o['fsync'] == 'OK' and o['close'] == 'OK':
             want = payload(o['name'], REQ) * (o['accepted'] // REQ + 1)
-            assert (v.path / o['name']).read_bytes() == want[:o['accepted']], o['name']
+            check((v.path / o['name']).read_bytes() == want[:o['accepted']], 'stored bytes', o['name'])
 
     # Room again: removed files free the members, new writes succeed.
+    fault.unlink()
     full = [used(i) for i in (1, 2, 3)]
-    for name in [o['name'] for o in outs] + ['late-fsync', 'late-close']:
-        os.unlink(m.path / name)
+    for name in [o['name'] for o in outs] + ['late-fsync', 'late-close', 'fill']:
+        check(not call(os.unlink, m.path / name)[1], 'unlink', name)
     end = time.monotonic() + 60   # only ends a hung run
-    while not all(used(i) < full[i - 1] // 2 for i in (1, 2, 3)):
-        assert time.monotonic() < end, f'room never came back: {[used(i) for i in (1, 2, 3)]} of {full}'
+    while not all(used(i) < full[i - 1] // 2 for i in (1, 2, 3)) and time.monotonic() < end:
         time.sleep(0.1)
+    print(f'ledgers after unlink: {[used(i) for i in (1, 2, 3)]} of {full}', flush=True)
+    check(time.monotonic() < end, 'room never came back')
     for name in ('again-0', 'again-1'):
         fd = os.open(m.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        assert os.write(fd, payload(name, REQ)) == REQ
-        os.fsync(fd)
-        os.close(fd)
-        assert (v.path / name).read_bytes() == payload(name, REQ), name
+        t = time.monotonic()
+        n, e = call(os.write, fd, payload(name, REQ))
+        got = [n if not e else name_of(e), name_of(call(os.fsync, fd)[1]), name_of(call(os.close, fd)[1])]
+        print(f'{name}: write, fsync, close = {got} in {time.monotonic() - t:.1f} s', flush=True)
+        check(got == [REQ, 'OK', 'OK'], 'write after room', name, got)
+        data, e = call((v.path / name).read_bytes)
+        check(data == payload(name, REQ), 'read back after room', name, name_of(e))
+    assert not bad, bad
     print('K176 full store: every refused write ENOSPC, fsync and close ENOSPC, '
           'writes succeed after the files are removed: PASS')
 finally:
