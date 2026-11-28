@@ -2046,11 +2046,11 @@ struct res_acc {
     int decision;
     struct efs_kv_item *it; /* first_it until the batch grows */
     uint32_t cap;
-    struct efs_kv_item first_it[EFS_TXN_RESOLVE_BLOCK];
-    struct res_slot first[EFS_TXN_RESOLVE_BLOCK];
-    struct res_slot *more[RES_BLOCKS - 1u];
     uint32_t n;
     int rc; /* sticky: NOMEM is retried; TXN_FULL and TXN_VALUE never apply */
+    struct res_slot *more[RES_BLOCKS - 1u]; /* filled in order */
+    struct efs_kv_item first_it[EFS_TXN_RESOLVE_BLOCK];
+    struct res_slot first[EFS_TXN_RESOLVE_BLOCK]; /* last: an ordinary RESOLVE touches the head of it only */
 };
 
 static struct res_slot *res_slot(struct res_acc *a, uint32_t i)
@@ -2390,7 +2390,7 @@ int efs_txn_resolve(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard,
     if (!a)
         return EFS_ERR_NOMEM;
     rc = txn_resolve_acc(a, kv, t, shard, decision);
-    for (uint32_t i = 0; i < RES_BLOCKS - 1u; i++)
+    for (uint32_t i = 0; i < RES_BLOCKS - 1u && a->more[i]; i++)
         free(a->more[i]);
     if (a->it != a->first_it)
         free(a->it);
