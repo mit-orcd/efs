@@ -659,7 +659,7 @@ MUTANTS.update({
     'scope-loop: a follow-only scope drops the caps': (
         PROGRESS, '(t_scope && !t_scope->follow_only) || efs_net_deadline_ms() != 0',
         't_scope || efs_net_deadline_ms() != 0', 'test_k171_progress'),
-    'identity: a turn does not renew the sleep': (APPEND, '        *until = 0;\n', '        ;\n', RESERVE),
+    'identity: a turn does not renew the sleep': (APPEND, '        *until = 0;\n', '        (void)0;\n', RESERVE),
     'identity: a scoped sleep has one second': (
         APPEND, 'renewable = efs_wait_current() != NULL;', '', RESERVE),
     'identity: a scoped admission ignores the scope': (
