@@ -1337,7 +1337,7 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/merge-e85ae6164/` (`SHA25
 
 ### Gate TSan on `e85ae6164`: the ticket stream binary timed out
 
-**Verdict: PASS on `xorinox` for the shortened case; gcc 11 and the gate host NOTRUN. The evidence says slow, not stuck.** The coordinator's TSan run on `node9900` (gcc 11) failed 1 of 76 entries, `k171_ticket_wait`: the `stream` binary passed its 10 s, after the `ledger` binary had passed. Their output shows nothing more, so a hang in that run cannot be excluded.
+**Verdict: PASS on `xorinox` for the shortened case; gcc 11 and the gate host NOTRUN. The evidence says slow, not stuck.** The coordinator's TSan run on `node9900` (gcc 11) failed 1 of 76 entries, `k171_ticket_wait`: the `stream` binary ran past its 10 s limit, after the `ledger` binary had succeeded. Their output shows nothing more, so a hang in that run cannot be excluded.
 
 Reproduced as time alone. Test source `66a9d3721` (before) and the next commit (after), same product source; TSan, gcc 14.3.1, 16 cores; "busy" is that many shell loops beside the run:
 
@@ -1352,6 +1352,10 @@ No run failed or was still running after 60 s: 53 before (these, 6 alone and 3 u
 **Where the time went** (timing prints around each case and around `refill()`'s two halves): the test's `empty()` retired a full stream of 4,098 tickets from the head, and each retirement moves every later ledger entry, memory that TSan checks byte range by byte range. Alone, the six emptyings took about 4.8 of 7.0 s (0.8 s each); under 16 loops about 10.6 of 13.8 s. The rest is filling the stream six times (0.18 s each alone) and about 1 s of the product's real 20 ms pauses in `another_cause_pauses_and_gives_up`.
 
 **Fix, in the test only:** `empty()` retires from the tail, which moves nothing. No case depends on that order; the head's removal is still exercised by the cases that retire `old[0]`. The 10 s limit, the cases and the product source are unchanged. With ASan/UBSan the binary went from 5.4 to 3.0 s (3 runs each). The `k171_ticket_wait` sanitizer entries pass (TSan 5 s, ASan/UBSan 11 s with their builds), and the pool mutants are 152 of 152 killed.
+
+**The test's other two binaries**, under TSan on `13b495060` (on the gate host `ledger` succeeded and `batch` never ran: the test stopped at `stream`): `batch` 0.06 s alone, at most 0.11 s beside 16 loops and 0.17 s beside 48 (20, 20, 12 runs); `ledger` 0.06, 0.06 and 0.17 s at most (20, 20, 12 runs). No run failed. Logs `/Users/mike/efs-artifacts/k171-change1-20261127/ticket-stream-others/` (`SHA256SUMS`, itself `5dd3be8d629c13eb50d807bb05449ca5be01df6f411ddddb0d8384a853ee2491`; runner `xtk.sh`, series in `others.log`).
+
+**In the product** (by reading, not measured): the removal is the product's, in `settle_forget` and `efs_client_put_release`, one `memmove` of every later entry per ticket under `g_ledger.mu`. Both are on devel `e567dd256` too. An entry is about 240 bytes and the ledger holds up to 65,536, so retiring the oldest of a full ledger moves about 16 MB. How many tickets a mount holds, and what this costs a write, are not measured.
 
 ```bash
 bash scripts/evidence/k171/ticket_stream_loop.sh <log directory> <busy loops> <runs>    # Linux, from the source root

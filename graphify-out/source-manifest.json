@@ -468,6 +468,7 @@
     "scripts/evidence/k171/progress_wake_bench.py": 1,
     "scripts/evidence/k171/sliced_run.py": 2,
     "scripts/evidence/k171/stage_busy_probe.py": 3,
+    "scripts/evidence/k171/ticket_stream_loop.sh": 1,
     "scripts/evidence/k171/window.sh": 4,
     "scripts/evidence/k173/compact_batches.py": 1,
     "scripts/evidence/k173/drain_replay.py": 0,
@@ -2854,6 +2855,7 @@
     "scripts/evidence/k171/progress_wake_bench.py": "a4dc76cc07c01283543f4251255ae0d71676bc662864d198a49cd859b6b79507",
     "scripts/evidence/k171/sliced_run.py": "3b490699e2240d2379d5da681a0326bcb9bd88842bd0752621a48aa8e4df4e75",
     "scripts/evidence/k171/stage_busy_probe.py": "6238e4a3b2b986be588b58d0b3ac9257098250172e09305656df0ecf63ae21c4",
+    "scripts/evidence/k171/ticket_stream_loop.sh": "d558dbd02b47208a6cf57cedcb7dbb50ea0d709aa8a8374c590384aa4234681a",
     "scripts/evidence/k171/window.sh": "311a7c1572346202691074c82c3b8d221ee846d85c3b0a46e3fb8bdc90a22118",
     "scripts/evidence/k173/compact_batches.py": "ec7e4be70ac64d55281f39c9340f0cc58e3762cac7f4893434a20690e40b07bc",
     "scripts/evidence/k173/drain_replay.py": "c8268cedc2a8c5ec38a0fcfba79d936aa457b71c06c7328fd1f5603c958f6760",
@@ -4744,5 +4746,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "66a9d3721a34280a89bed72f86e21bd06c3ebc6b"
+  "source_commit": "01b7e917d091461ddddc4064e88670bc6d91b4e1"
 }
