@@ -6,6 +6,9 @@ State on devel `0fc2c0748` (2026-11-27): **OPEN, FAIL: a flush that `write()` ru
 [Fix for the open paths](#fix-for-the-open-paths-2026-11-27), with its
 [Linux and mounted runs](#open-path-fix-linux-and-mounted-runs-2026-11-28).
 
+2026-11-28, the branch on devel `af91becf4` and after its static review:
+[On devel af91becf4](#on-devel-af91becf4-2026-11-28), [Review of b8bf53488](#review-of-b8bf53488-truncate-no-sleeps-sanitizer-lists-2026-11-28).
+
 2026-11-28, **FAIL, stored data, devel too**: an `O_APPEND` `write()` answered `EIO` by a late reservation leaves NUL bytes in the
 file: [Late append reservation](#late-append-reservation-what-the-file-holds-2026-11-28).
 
@@ -280,8 +283,9 @@ Review nits (same day, after the Opus review of `fbccb99f0`: merge with nits). S
 
 Limits: the chain is checked hop by hop, never as one run. Not exercised: the real STALE send, the real repull, `report_retry_pause`,
 and the replay PUT's parity allocation in `dcache_put_now_budgeted` (with what the replay bodies do with its result on the way back).
-How often a STALE replay meets a full headroom was not measured. The new test is not in the sanitizer lists and has not been compiled
-by gcc with `-Werror`. close/fsync keep NOMEM, unchanged.
+How often a STALE replay meets a full headroom was not measured. At that round the new test was in no sanitizer list and had not been
+compiled by gcc with `-Werror` (both done since). `fsync()` and `close()` never return `ENOMEM` now: a budget refusal waits there and at
+the deadline gives `EIO`, the data still dirty ([Review fixes](#review-fixes-identity-window-fsync-and-close-2026-11-27)).
 
 Owed, recorded and not changed (review finding, from reading, no test): `pressure_changed_locked` leaves the replay threads' owner out
 of `foreign` only, not of `changed`; `put_pool_thread` does not carry the owner; a replay PUT does not raise `g_puts_done`, so replay
@@ -871,8 +875,8 @@ the call, the bound the flush had).
 | `fallocate` | continues | `EAGAIN` | size unchanged |
 | `utimensat` (mtime) | continues | `EAGAIN` | times unchanged |
 
-`ftruncate`/`truncate` flush through `efs_dcache_flush_ino` directly (`efs_fuse_truncate_run`) and still answer `ENOMEM`; read
-from the code, not tested, not changed.
+At that tree `ftruncate`/`truncate` flushed through `efs_dcache_flush_ino` directly (`efs_fuse_truncate_run`) and answered `ENOMEM`;
+changed at `3ade5a654` ([Review of b8bf53488](#review-of-b8bf53488-truncate-no-sleeps-sanitizer-lists-2026-11-28)).
 
 **Unit tests (Mac, macOS 27.2 arm64, tree `27cf53d92`).**
 
@@ -1032,6 +1036,132 @@ of the table with the variables named, then `python3 scripts/evidence/k170/open_
 `f53d0021c`), and a wave gate. K171's order does not by itself stop a reserve from being sent at the end of its deadline (from
 reading).
 
+## On devel af91becf4 (2026-11-28)
+
+Verdict: **PASS for the client unit tests and every selected daemon test on intel1, ports confined. Wave gate: NOTRUN.** Item:
+[K170](../k/K170.md). `claude/k170-flush-wait` at `b8bf53488`: devel `af91becf4` (wave 149) merged at `c059c9e5c`, the one
+conflict the generated `diagnostics.md`; later commits add the graph and the runner. Not merged into devel.
+
+**Runner.** `scripts/evidence/k170/intel1_run.sh` replaces the selection of the section above, which ran seven daemon tests as unit
+tests on ports from `bind(0)`. `scripts/evidence/k170/port_confine.c` is preloaded into every test process: `bind()` of port 0 takes a free port of
+18700 to 18799, any other port outside that range is refused with `EACCES`, and each bind is logged. `scripts/evidence/k170/intel1_subset.py` takes the
+`make -n test-all` commands whose `tests/budgets.tsv` component is `client/*` or that name a listed test, and runs a command alone
+when its script, a module it imports or a script it names reaches the daemon harness. The port log covers the processes that loaded
+the library; a source port the kernel picks for a `connect()` is not confined. No selected script sets `LD_PRELOAD`.
+
+| Check on intel1 | Result |
+| --- | --- |
+| unit commands, 4 at a time | 278, FAIL 0, NOTRUN 0 (48 s) |
+| daemon commands and `test_k171_close_slow_put.py`, one at a time | 84, FAIL 0, NOTRUN 0 (1469 s); over budget: `test_k131_rename_open` 75.4 s of 30, `test_stop_progress` 38.2 of 20, `test_k102_removed_inode_flush` 25.2 of 25 |
+| binds, unit / daemon / the six runs below | 8 / 667 / 108, all in 18700 to 18799, none refused; no `efsd` or `efs-fuse` bound in the unit pass |
+| `test_k131_rename_open.py` alone, head, three runs | 75.5, 78.9, 79.1 s, all rc 0; 1-minute load before each 1.48, 6.71, 6.91 |
+| the same, devel `af91becf4`, alternating with head | 77.9, 74.4, 78.8 s, all rc 0; load 5.79, 6.20, 7.01 |
+| the four tests of the section above: 3 plain, ASan, TSan | pass, except `test_k170_replay_refusal.py` under TSan |
+| three mutant scripts | 14, 37 and 27 mutants, 0 not killed |
+| left behind | 0 daemons, 0 mounts |
+
+**The 86.6 s of `test_k131_rename_open` is the host, not this change.** Alone it takes 74 to 79 s on intel1 on both trees, the first
+head run at load 1.48; on the gate hosts it takes 20 to 32 s. Why intel1 is slower was not investigated. `test_stop_progress` and
+`test_k102_removed_inode_flush` were over budget here with no devel arm in this run; see the next section.
+
+**The TSan build failure.** gcc 14.3.1: `'atomic_thread_fence' is not supported with '-fsanitize=thread' [-Werror=tsan]`
+(`src/client/bufpool.c:47` and `:143`, K153's fences); the test compiles with `-Werror`. With `-Wno-tsan` it passed from a TSan list
+entry, and it passes the ASan entry as it is.
+
+Binaries (sha256 prefix): head `efsd` `e927951c8f88`, `efs-fuse` `3b71f5f4eb0f`, fault `efsd` `a66809522e71`; devel `a80c53988df5`,
+`b0b926c38f90`, `e53be8673f52`. `make -j8 test-bins`, 40 s each tree. Raw logs, outside Git, on the Mac:
+`/Users/mike/git/efs/artifacts/k170-20261128-intel1/run-b8bf53488/`, `SHA256SUMS` sha256
+`7d78c8a9ab2f8969050c375e6aa95b7a246006613e78c1ce388eef459739eb65`.
+
+## Review of b8bf53488: truncate, no sleeps, sanitizer lists (2026-11-28)
+
+Verdict: **PASS on intel1 and the Mac for the review fixes: client unit tests, selected daemon tests, the K170 tests under both
+sanitizers and from both lists. Mounted run with a forced refusal in `truncate`: NOTRUN. Wave gate: NOTRUN.** Item: [K170](../k/K170.md). `claude/k170-flush-wait` at `3ade5a654` (devel `af91becf4`). The static review of
+`b8bf53488` said merge with fixes; it found no wrong success, lost data or endless wait in the product code. Not merged into devel.
+
+**1. `ftruncate()`, `truncate()`, `open(O_TRUNC)`.** `efs_fuse_truncate_run` now enters `efs_append_flush_report("truncate")`, the
+entry of `fsync`, close, `fallocate` and `utimensat`, instead of calling `efs_dcache_flush_ino`.
+
+| `ftruncate()` while the file has unpublished data and no drain copy fits | `b8bf53488` | `3ade5a654` |
+| --- | --- | --- |
+| room comes back within the call's 8 s | -1 `ENOMEM` at once | 0 |
+| none by then | -1 `ENOMEM` at once | -1 `EAGAIN`, the file not cut, the data still dirty |
+| a real allocation failure | `ENOMEM` | `ENOMEM` |
+
+`EAGAIN` is no POSIX answer for `ftruncate()`; this path already gave it when its deadline had passed at entry. What else the shared
+entry changes for a truncate (from reading, no test):
+
+- It first waits for the inode's queued write-back jobs, and returns and clears their stored write error, if any; `fsync`, close and
+  `utimensat` do the same through the same call. The `write()` that queued such a job has already been answered with its result.
+- It takes the file's append stripe for the flush and REPORT, so it queues behind a publication on that stripe. If it does not get
+  the stripe or the write-back jobs inside its 8 s, before any refusal, the answer is `EBUSY`; it ran beside such a publication
+  before.
+- `efs_client_truncate` then REPORTs again, outside the pressure scope: if the file has unpublished data again by then, a refused
+  replay buffer there is still `ENOMEM`.
+
+**2. Tests.** `test_k170_open_flush.py` has no sleep: its stubs wait on a condition variable (to the deadline where the stub models a
+deadline wait), and its noise thread runs without one until stopped. New path `truncate` (release, deadline, malloc): on the
+`b8bf53488` source `release` and `deadline` fail with `rc=-12`. A new mutant puts the old flush call back and is killed.
+`test_truncate_admission.py` and `test_k167_truncate_estale.py` stub the new call. `test_k170_replay_refusal.py` builds with
+`-Wno-tsan` on gcc and is in both lists of `tests/sanitizer_check.sh`.
+
+**3. Known limit, not changed (K171 commit 4; from reading, not tested).** `src/client/efs_fuse/append.c:571-574`: a reservation that
+was already sent and is kept for replay after a `BUSY` answer stays held through the room wait when `stage_enter` returns `AGAIN`.
+Once 16 later identities are issued, identity admission closes for the whole mount, so creates, renames and other `O_APPEND` writes
+can stall for up to about 30 s. The `write()` itself ends with `EIO` as before.
+
+**Mac** (macOS 27.2 arm64, Apple clang, tree `3ade5a654`): of the 183 test files of the list below, 171 exit 0 (10 of them print
+`NOTRUN` or `SKIP`) and the same 12 as above need Linux. `test_k170_open_flush.py` and `test_k170_replay_refusal.py`: three plain
+runs each, `EFS_TEST_SANITIZE=1` and `EFS_TEST_TSAN=1` pass with no report; `open_flush_mutants.py` 15 mutants, 0 not killed.
+
+**Linux** (intel1: 8 CPUs, 15 GiB, Rocky Linux 10.2, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, fuse3 3.16.2;
+loopback TCP, three members per cluster, `tests/faults/efsd` where a test asks for it):
+
+| Check on intel1 at `3ade5a654` (runner as above, same script run) | Result |
+| --- | --- |
+| unit commands, 4 at a time | 278, FAIL 0, NOTRUN 0 (48 s) |
+| daemon commands and `test_k171_close_slow_put.py`, one at a time | 84, FAIL 0, NOTRUN 0 (1467 s); over budget: `test_k131_rename_open` 74.2 s of 30, `test_stop_progress` 30.0 of 20 |
+| the four K170 and K171 tests: 3 plain, ASan, TSan | all pass |
+| `test_k170_drain_scratch`, `test_k170_open_flush`, `test_k170_replay_refusal` from the lists (`EFS_SAN_ONLY`, each mode builds its tree) | TSan 3 run, 0 failed; ASan and UBSan 3 run, 0 failed |
+| mutant scripts: open flush, drain scratch, replay delta | 15, 37 and 27 mutants, 0 not killed |
+| binds, unit / daemon / alone | 8 / 665 / 221, all in 18700 to 18799, none refused |
+| left behind | 0 daemons, 0 mounts; the run tree was removed |
+
+Run alone, three times on each tree, head and devel `af91becf4` alternating (all rc 0):
+
+| Test (budget) | head, s | devel, s | 1-minute load before the runs |
+| --- | --- | --- | --- |
+| `test_k131_rename_open` (30) | 73.6, 75.8, 74.7 | 76.1, 77.9, 75.5 | 1.42 to 7.76 |
+| `test_k102_removed_inode_flush` (25) | 19.4, 19.8, 18.5 | 19.4, 19.2, 12.7 | 1.77 to 6.37 |
+| `test_stop_progress` (20) | 33.9, 34.2, 34.0 | 34.1, 33.7, 33.7 | 1.45 to 8.62 |
+
+`test_k131_rename_open` and `test_stop_progress` are over their budgets on intel1 on devel too, so the overruns are not this
+change's. `test_k102_removed_inode_flush` is under its budget alone on both trees.
+
+Binaries (sha256 prefix): head `efsd` `21cb680eb967`, `efs-fuse` `9aa702be362d`, fault `efsd` `5a1861ec1759`; devel as in the
+section above. No compiler warning in `src/client`. Raw logs, outside Git, on the Mac:
+`/Users/mike/git/efs/artifacts/k170-20261128-intel1/run-3ade5a654/`, `SHA256SUMS` sha256
+`990b2c625954bdcf95abe2edc06311dbfe5c681417e1be0b84b87936810b0ff2`.
+
+**Reproduce** (a Linux build host with FUSE; ports 18700 to 18799 free). From a checkout of the commit:
+
+```bash
+mkdir -p $HOME/efs-k170/head $HOME/efs-k170/devel && git archive 3ade5a654 | tar -x -C $HOME/efs-k170/head && git archive af91becf4 | tar -x -C $HOME/efs-k170/devel
+```
+```bash
+{ git grep -l "efs_fuse\|inode_rpc" -- 'tests/*.py'; (cd tests && ls test_k170*.py test_k171*.py test_*append*.py test_*write*.py test_*pressure*.py test_*opid*.py test_wb_*.py | sed 's|^|tests/|'); } | sed 's/\.py$//' | grep '/test_' | sort -u > $HOME/efs-k170/related.txt
+```
+```bash
+bash $HOME/efs-k170/head/scripts/evidence/k170/intel1_run.sh $HOME/efs-k170
+```
+
+Expected: both summaries `FAIL 0`, every logged bind in the range, `0 daemons, 0 mounts`. The script's deadlines are the runner's
+and 600 to 900 s per command run alone. Remove `$HOME/efs-k170` afterwards. At `b8bf53488` the script ran only
+`test_k131_rename_open` alone, and built the sanitizer list entry from a patched copy of the test.
+
+**Not run:** a mounted run that forces a refusal into `truncate`, `fsync`, close or the periodic publication; the late-reservation
+read-back on a merged tree; a wave gate.
+
 ## Row text proposed (for the coordinator)
 
 [K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
@@ -1045,8 +1175,8 @@ does not edit.
   ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
   paths read from the code; K171 `176d6b2c7` does not close it."
 - `docs/status/known-errors.md`, K170 line, when `claude/k170-flush-wait` lands: "Why" cell: "`write()`, `fsync()`, `close()`,
-  `fallocate()` and `utimensat()` that publish first now wait for cache room inside their deadline (`fsync` and close still answer
-  `EIO` when it ends with no room, the data kept dirty). `ftruncate` still answers `ENOMEM` at once. An `O_APPEND` `write()` whose
+  `fallocate()`, `utimensat()`, `ftruncate()` and `truncate()` that publish first now wait for cache room inside their deadline
+  (`fsync` and close still answer `EIO` when it ends with no room, the data kept dirty; truncate answers `EAGAIN`, uncut). An `O_APPEND` `write()` whose
   reservation goes out at the end of its deadline answers `EIO` and leaves NUL bytes of its length in the file (devel too)." "What
   decides" cell: "A mounted run that reaches the unit, periodic, `fsync` and close waits, and the late-reservation fix (K171)."
 - Row text for the late reservation (stored data; whether it blocks alpha is the coordinator's call): "An `O_APPEND` `write()` that
@@ -1056,21 +1186,25 @@ does not edit.
 - Row text for the admission `EIO` (K171 or K176 line): "A `write()` whose admission flush is cut by the write's own deadline answers
   `EIO` instead of `EAGAIN`; nothing is accepted. Seen once, same runs; the code is devel's."
 - `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: calls that publish first now
-  wait for cache room inside their deadline; unit PASS (Mac, Linux), mounted with a forced refusal PASS for the append reservation
-  only, before the merge onto K171 commit 3. A late append reservation answers `EIO` and leaves a NUL run in the file, on devel too (forced, node9900)."
+  wait for cache room inside their deadline (truncate included); unit PASS (Mac, Linux), mounted with a forced refusal PASS for the
+  append reservation only, before the merge onto K171 commit 3. A late append reservation answers `EIO` and leaves a NUL run in the file, on devel too (forced, node9900)."
+- Known limit for the K170 row or K171 commit 4 (from reading): a sent append reservation kept for replay is held through the room
+  wait, and 16 later identities close identity admission for the mount for up to about 30 s ([item 3](#review-of-b8bf53488-truncate-no-sleeps-sanitizer-lists-2026-11-28)).
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 - When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
   (`open_flush_probe.py` fails, also on K171 `176d6b2c7`)" with "Wait in the flush inside `write()` built (`tests/test_k170_open_flush.py`; mounted, forced: reservation shown, unit and
-  periodic, `fsync` and close not); `ftruncate` still `ENOMEM`; late append reservation `EIO` with a NUL run in the file"; the probe
+  periodic, `fsync`, close and truncate not); late append reservation `EIO` with a NUL run in the file"; the probe
   is removed, kept at `a19c30281`.
 
 ## Not checked
 
 - (Shown by test on Nov 27: [State on devel](#state-on-devel-0fc2c0748-2026-11-27).) `fuse_unit_begin` (`src/client/efs_fuse/write.c:228-243`) flushes with `efs_dcache_flush_ino` / `efs_append_flush_report` when a write
   would join too many publication units; that flush is the foreground one and can return the same drain NOMEM, which maps to
-  an errno at once. Not changed, listed as owed with close and fsync. (On `claude/k170-flush-wait` both wait:
-  [Review fixes](#review-fixes-identity-window-fsync-and-close-2026-11-27).)
+  an errno at once. Not changed, listed as owed with close and fsync. (On `claude/k170-flush-wait` it waits, as do close and
+  fsync: [Review fixes](#review-fixes-identity-window-fsync-and-close-2026-11-27). Its `append_held` branch,
+  `write.c:251-256` at `3ade5a654`, would still hand `ENOMEM` to a writer; it is unreachable, since both callers pass 0. K171's
+  function, not changed.)
 - Can a real malloc failure be told from scratch exhaustion? Yes, in the cases that matter. The counter counts only drain allocations (copies and parity,
   `t_drain` set) that the budget refused; a `malloc` returning NULL (slab or heap path) is not counted, and neither is a writer's, reader's or prefetch refusal
   by another thread. A persistent real allocation failure therefore still returns ENOMEM at once (modes `malloc`, `mask`: the malloc failure with another
@@ -1081,8 +1215,7 @@ does not edit.
   `write-admission-fail ... rc=-12` shape. Natural failure is intermittent: 16 tasks failed 1 of 8 on devel, 32 tasks 1 of 3 on node9900
   and 1 of 1 on fstor007; 5 fixed runs at 32 and 7 at 16 are too few to put a bound on the fixed rate, only to show no failure.
 - The same refusal can end a foreground `efs_dcache_flush_ino` (`dcache_flush_ino_pass(ino, 0)`). On `claude/k170-flush-wait`
-  `fsync`, close, `fallocate` and `utimens` wait around it; `ftruncate` calls it directly and still answers `ENOMEM` (read, not
-  tested).
+  `fsync`, close, `fallocate`, `utimens` and, since `3ade5a654`, truncate wait around it.
 - A wake for scratch is one broadcast per freed chunk to every waiter that asked; with many waiters that is more wakeups than a single
   event. Not measured separately: CPU per MiB under pressure was not re-measured against K153's figures (throughput is unchanged within
   noise; client CPU was not sampled).
