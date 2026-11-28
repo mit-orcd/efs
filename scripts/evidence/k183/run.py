@@ -4,6 +4,7 @@
     run.py long   TREE HELPERS WORK OUT SOURCE HOURS
     run.py stops  TREE HELPERS WORK OUT SOURCE HOURS
     run.py massif TREE HELPERS WORK OUT SOURCE SECONDS VG_EFSD
+    run.py mount  TREE HELPERS WORK OUT SOURCE HOURS
 
 TREE is the built source tree; HELPERS holds heapstat.so. Both modes drive the
 soak's two writers and verifies, plus one rename/delete lane the soak lacks,
@@ -16,6 +17,12 @@ the soak's 180 s churn deadline, and a failed cycle is recorded
 (rename-delete-error) without ending the run.
 `massif` is three members with member 1 (the build in VG_EFSD) under
 valgrind massif and the soak's 180 s churn deadlines.
+`mount` (K198) is the `long` run that watches mount 0, on port K183_PORT
+(default 18700) onwards: its memory maps every 60 s. With K198_VG_FUSE (a
+baseline-ISA efs-fuse) that mount runs under valgrind massif, with 180 s
+deadlines and a snapshot every 10 minutes. Otherwise it runs natively; with
+K198_META_MB its EFS_CLIENT_META_MB is lowered and EFS_STAGE_DBG set, and every
+10 minutes gdb records the staging table's counts in OUT/table.log.
 
 Added beside the soak's output: OUT/k183.jsonl (every 60 s each process's
 VmRSS, VmHWM, VmSwap, threads, anonymous memory; each member's raft.log size and inode;
@@ -55,7 +62,9 @@ if sys.argv[1] == 'cycle':
 
 mode, tree, helpers, work, out, source, length = sys.argv[1:8]
 tree, helpers, work, out = (Path(p).resolve() for p in (tree, helpers, work, out))
-PORT = 18700 if mode == 'stops' else 18600
+PORT = int(os.environ.get('K183_PORT', 18600 if mode in ('long', 'massif') else 18700))
+VG_FUSE = os.environ.get('K198_VG_FUSE') if mode == 'mount' else None
+META_MB = os.environ.get('K198_META_MB') if mode == 'mount' else None
 sys.path.insert(0, str(tree / 'scripts'))
 import soak
 import k33_daemons as K
@@ -70,6 +79,12 @@ def wrapper(name, real, massif=None):
         text += ('case "$*" in *"/cluster/n1 "*) exec valgrind --tool=massif --fair-sched=try --time-unit=ms '
                  '--detailed-freq=5 --max-snapshots=200 --threshold=0.1 --depth=24 '
                  f'--massif-out-file={out}/massif.out.final --log-file={out}/valgrind.log {massif} "$@" ;; esac\n')
+    if name == 'fuse' and VG_FUSE:
+        text += ('case "$*" in *"/mnt-0 -f") exec valgrind --tool=massif --fair-sched=try --time-unit=ms '
+                 '--detailed-freq=5 --max-snapshots=200 --threshold=0.1 --depth=24 '
+                 f'--massif-out-file={out}/massif.out.final --log-file={out}/valgrind.log {VG_FUSE} "$@" ;; esac\n')
+    if name == 'fuse' and META_MB:
+        text += f'case "$*" in *"/mnt-0 -f") export EFS_CLIENT_META_MB={int(META_MB)} EFS_STAGE_DBG=1 ;; esac\n'
     text += f'exec env LD_PRELOAD={helpers}/heapstat.so HEAPSTAT_DIR={out}/heap {real} "$@"\n'
     path.write_text(text)
     path.chmod(0o755)
@@ -85,6 +100,8 @@ class Run(soak.Soak):
         self.ticks = 0
         K.EFSD = wrapper('efsd', K.EFSD, massif=sys.argv[8] if mode == 'massif' else None)
         K.FUSE = wrapper('fuse', K.FUSE)
+        if VG_FUSE:
+            self.churning = True  # 180 s per operation: the profiled mount is many times slower
         self.ended = threading.Event()
         self.record = open(self.out / 'k183.jsonl', 'a', buffering=1)
         threading.Thread(target=self.observe, daemon=True).start()
@@ -107,9 +124,11 @@ class Run(soak.Soak):
         procs = [(f'node-{i}', p) for i, p in list(self.c.procs.items())]
         procs += [(f'client-{i}', m.p) for i, m in enumerate(list(self.mounts))]
         maps, self.ticks = self.ticks % 10 == 0, self.ticks + 1
+        if mode == 'mount' and maps and self.mounts:
+            self.sample_table(self.mounts[0].p.pid)
         for role, p in procs:
             try:
-                if maps:
+                if maps or (mode == 'mount' and role == 'client-0'):
                     (self.out / 'smaps' / f'{role}-{time.time():.0f}.gz').write_bytes(
                         gzip.compress(Path(f'/proc/{p.pid}/smaps').read_bytes()))
                 status = dict(re.findall(r'^(VmRSS|VmHWM|VmSwap|Threads):\s+(\d+)', Path(f'/proc/{p.pid}/status').read_text(), re.M))
@@ -130,6 +149,18 @@ class Run(soak.Soak):
                 self.put(kind='raft', node=i, rc=r.returncode, text=r.stdout + r.stderr)
             except subprocess.TimeoutExpired:
                 self.put(kind='raft', node=i, rc=None, text='no answer in 30 s')
+
+    def sample_table(self, pid):
+        """A massif snapshot, or the staging table's counts read by gdb."""
+        if VG_FUSE:
+            cmd = ['vgdb', f'--pid={pid}', 'detailed_snapshot', f'{self.out}/massif.vgdb.{self.ticks // 10:02}']
+        else:
+            cmd = ['gdb', '-q', '-batch', '-p', str(pid), '-x', str(Path(__file__).with_name('table.gdb'))]
+        began = time.time()
+        q = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        with open(self.out / 'table.log', 'a') as f:
+            f.write(json.dumps(dict(t=round(began, 1), seconds=round(time.time() - began, 2), rc=q.returncode,
+                                    text=(q.stdout + q.stderr)[-1500:])) + '\n')
 
     def churn_lane(self):
         """cycle() on 64 names, mount 0."""
@@ -250,7 +281,7 @@ def massif(r):
 if __name__ == '__main__':
     argv = ['--work', str(work), '--out', str(out), '--source', source]
     made = []
-    if mode in ('long', 'stops'):
+    if mode in ('long', 'stops', 'mount'):
         argv += ['--hours', length, '--profile', 'endurance', '--schedule-scale', '1000']
         if mode == 'stops':
             every = int(os.environ.get('K183_STOP_EVERY', '1200'))

@@ -17,7 +17,7 @@ import csrc
 
 root = Path(__file__).resolve().parents[1]
 source = csrc.module('raft_host')
-start = source.index('            sz = 0;', source.index('static void host_report_once('))
+start = source.index('            const struct efs_ino_size_rec *size = NULL;', source.index('static void host_report_once('))
 end = source.index('            /* Zero is an explicit', start)
 block = source[start:end]
 code = r'''
@@ -27,12 +27,11 @@ code = r'''
 #include <stdio.h>
 static uint64_t selected(uint32_t ci,const struct efs_ino_size_rec *irecs,uint32_t ino_count,int *have) {
     struct efs_chunk_rec recs[1]={{.ino=42,.chunk_index=ci}};
-    uint32_t i=0,j,clen=0;uint8_t lg=0;uint64_t sz=0;
-    int have_size=0;
+    uint32_t i=0,j,clen=0;uint8_t lg=0;
 ''' + block + r'''
     (void)clen;(void)lg;
-    *have=have_size;
-    return sz;
+    *have=size!=NULL;
+    return size?size->size:0;
 }
 int main(void) {
     int have;

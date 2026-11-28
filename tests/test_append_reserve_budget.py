@@ -132,16 +132,16 @@ static void efs_client_append_turn_wait(struct efs_append_turn *turn,unsigned ma
  assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);
  id_waits++;last_wait=max_ms;now+=begin_release_after?600:max_ms;
 }
-static unsigned granted; /* K188: the grant is handed to the REPORT side with its range, and only a grant is */
-static void efs_client_append_reserved(efs_ino_t ino,uint64_t start,uint64_t end) {(void)ino;assert(accept_after&&calls==(unsigned)accept_after&&start==100&&end==108);granted++;}
+static unsigned granted; /* K188: a grant, and only a grant, is handed to the REPORT side, with its content epoch (K194) */
+static void efs_client_append_reserved(efs_ino_t ino,uint64_t epoch) {(void)ino;assert(accept_after&&calls==(unsigned)accept_after&&epoch==9);granted++;}
 
-static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
+static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch) {
  (void)export;(void)ino;assert(q->id.seq==42 && inflight==1);calls++;wired=1;
  if(rpc_expires)now=deadline;
  last_foreign=0;
  if(foreign_calls&&calls<=(unsigned)foreign_calls){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  if(rpc_fail)return rpc_fail;
- if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;return EFS_OK;}
+ if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;*epoch=9;return EFS_OK;}
  return EFS_ERR_BUSY;
 }
 /* K137: a probe runs under a slot held for that one request, never writes

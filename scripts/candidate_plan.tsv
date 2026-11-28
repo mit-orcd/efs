@@ -149,3 +149,8 @@ K184	b	G	test_k184_create_stale	-	-	tcp	3	30
 K185	b	G	test_k185_read_truncate	-	-	tcp	3	30
 K188	b	G	test_k188_flush_after_truncate,test_k188_held_append,test_k188_written_end	-	-	tcp	3	30
 K192	b	G	test_k192_mknod_burst,test_pending_create_cleanup	-	-	tcp	3	30
+K189	b	G	test_k189_mkdir_exclusive,test_k189_name_matrix,test_k189_still_local,test_k189_split_existing,test_k189_commit_aborted	-	-	tcp	3	30
+K196	b	G	test_k196_txid_unique	-	-	tcp	3	30
+K183	a	SK	-	-	-	tcp	7	270
+K198	a	SK	-	-	-	tcp	7	270
+K194	b	G	test_k194_report_resolve,test_k188_held_append,test_append_catchup_host	-	-	tcp	3	30

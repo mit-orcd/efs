@@ -180,7 +180,7 @@ static int efs_open_append_published_wait(efs_ino_t ino) {
  (void)ino;assert(!me->stripe_held && !me->staged);park();return EFS_OK;
 }
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,
-                                         const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
+                                         const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch) {
  (void)export;assert(me->stripe_held && me->staged && q->id.seq);
  if(me->reserves++)assert(q->id.seq==me->seq); /* a sent identity is replayed */
  me->seq=q->id.seq;
@@ -189,7 +189,7 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
  sent_order[nsent++]=ino;pthread_cond_broadcast(&gate_cv);
  while(me->hold_send && !released)pthread_cond_wait(&gate_cv,&gate_mu);
  pthread_mutex_unlock(&gate_mu);
- *start=0;*end=len;return EFS_OK;
+ *start=0;*end=len;*epoch=1;return EFS_OK;
 }
 static int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q) {
  (void)e;(void)i;(void)l;(void)q;return EFS_OK;
@@ -206,7 +206,7 @@ static int efs_dcache_trace_on(void) {return 0;}
 static void efs_open_append_burst_begin(efs_ino_t i,uint64_t n) {(void)i;(void)n;}
 static int efs_write_extent_valid(uint64_t o,uint64_t l,uint32_t c) {(void)o;(void)l;(void)c;return 0;}
 static void efs_client_stage_pin(efs_ino_t i) {(void)i;}
-static void efs_client_append_reserved(efs_ino_t i,uint64_t s,uint64_t e) {(void)i;(void)s;(void)e;}
+static void efs_client_append_reserved(efs_ino_t i,uint64_t e) {(void)i;(void)e;}
 static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c) {(void)i;(void)c;}
 static void efs_client_lock_dir(efs_ino_t i) {(void)i;}
 static void efs_client_unlock_dir(efs_ino_t i) {(void)i;}

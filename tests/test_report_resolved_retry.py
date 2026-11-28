@@ -136,9 +136,9 @@ static uint64_t efs_wait_now_ms(void){return now;}
 static uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
 static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
 static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
-/* K188: a replay that finds a record applied keeps the sizes claimed. */
-static uint64_t owed;
-static __attribute__((unused)) void report_owed_add(efs_ino_t ino,uint64_t end){assert(ino==7);owed=end;}
+/* K188: a replay that finds a record applied keeps what was claimed. */
+static int owed;
+static __attribute__((unused)) void report_owed_keep(efs_ino_t ino){assert(ino==7);owed=1;}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
 static struct efs_chunk_rec expected_rec[2]={{19},{23}};
@@ -192,7 +192,7 @@ int main(void){
  struct efs_wait mine;scope_wait=&mine;resolved_rc=EFS_ERR_STALE;replay_rc=0;
  now=40000;run_outer=0;expect_deadline=48000;replayed=0;live_records=2;lands=1;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
- assert(owed==4096||!HAS_OWED);
+ assert(owed==1||!HAS_OWED);
  now=40000;run_outer=42000;expect_deadline=42000;live_records=2;lands=0;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
  now=40000;run_outer=90000;expect_deadline=48000;replayed=0;
@@ -200,7 +200,7 @@ int main(void){
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''
-code=code.replace('HAS_OWED', '1' if 'report_owed_add' in helper else '0')
+code=code.replace('HAS_OWED', '1' if 'report_owed_keep' in helper else '0')
 # The adapter verifies the local snapshot contents, not an invented new body.
 code=code.replace('assert(ds==&expected_ds&&ds->owned', 'assert(ds->owned')
 with tempfile.TemporaryDirectory(prefix='efs-late-replay-') as d:

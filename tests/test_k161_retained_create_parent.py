@@ -28,6 +28,10 @@ def cut(pattern, source):
     return source[m.start():source.index('\n}', m.end()) + 2]
 
 
+def define(name):
+    return re.search(r'^#define ' + name + r' .*\n', text, re.M).group(0)
+
+
 def struct(name, source):
     m = re.search(r'^struct ' + name + r' \{', source, re.M)
     return source[m.start():source.index('\n};', m.end()) + 4]
@@ -240,7 +244,7 @@ int efs_meta_apply_get_inode_tx(struct efs_kv *kv, efs_ino_t ino, efs_txn_coord_
 {
     (void)kv; (void)coord; (void)ctx;
     memset(out, 0, sizeof(*out)); out->mode = S_IFDIR | 0755; out->nlink = 2;
-    out->parent = ino == EFS_ROOT_INO ? 0 : EFS_ROOT_INO;
+    out->parent = ino == EFS_ROOT_INO ? 0 : ino > 4096 ? ino - 4096 : EFS_ROOT_INO;  /* i*4096+1: all on shard 1 */
     return EFS_OK;
 }
 static int host_txn_read_coord(void *u, const struct efs_txid *t, uint32_t s, int *d) { (void)u; (void)t; (void)s; (void)d; return EFS_OK; }
@@ -248,14 +252,15 @@ static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (voi
 static uint8_t efs_raft_shard_group(uint32_t s) { (void)s; return 0; }
 int efs_kv_key_pver(uint32_t shard, efs_ino_t ino, uint8_t *out, uint32_t *len) { (void)shard; out[0] = (uint8_t)ino; *len = 1; return EFS_OK; }
 int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *key, uint32_t klen, uint64_t *ver) { (void)kv; (void)key; (void)klen; *ver = 7; return EFS_OK; }
-void efs_expiry_policy_key(uint64_t root, uint64_t gen, uint8_t out[EFS_EXPIRY_KEY_BYTES]) { (void)gen; out[0] = (uint8_t)root; }
+static int host_chain_shard_full(const char *phase, uint32_t shard, uint32_t limit) { (void)phase; (void)shard; (void)limit; return EFS_ERR_OVERFLOW; }
+void efs_expiry_policy_key(uint64_t root, uint64_t gen, uint8_t out[EFS_EXPIRY_KEY_BYTES]) { (void)gen; out[0] = root == EFS_ROOT_INO; }  /* only the root has a policy */
 static int stub_kv_get(struct efs_kv *kv, const uint8_t *key, uint32_t klen, uint8_t *val, uint32_t *vlen)
-{ (void)kv; (void)klen; (void)val; if (key[0] != EFS_ROOT_INO) return EFS_ERR_NOT_FOUND; *vlen = 1; return EFS_OK; }
+{ (void)kv; (void)klen; (void)val; if (!key[0]) return EFS_ERR_NOT_FOUND; *vlen = 1; return EFS_OK; }
 #define efs_kv_get stub_kv_get
 int efs_expiry_policy_decode(const uint8_t *v, uint32_t n, struct efs_expiry_policy *p) { (void)v; (void)n; (void)p; return EFS_OK; }
 int efs_expiry_materialize(const struct efs_expiry_policy *p, uint64_t root, uint64_t gen, uint64_t now, struct efs_expiry_record *r)
 { (void)p; (void)root; (void)gen; (void)now; r->deadline_ns = 99; return EFS_OK; }
-''' + cut(r'^static int host_get_dir_row\(', text) + cut(r'^static int host_expiry_collect\(h|^static int host_expiry_collect\(struct efs_raft_host \*h', text) + r'''
+''' + define('HOST_EXPIRY_PER_SHARD') + cut(r'^static int host_get_dir_row\(', text) + cut(r'^static int host_expiry_collect\(h|^static int host_expiry_collect\(struct efs_raft_host \*h', text) + r'''
 int main(void)
 {
     struct efs_raft_host h = {0};
@@ -264,6 +269,14 @@ int main(void)
     int rc = host_expiry_collect(&h, 50, 1000, b, &hint);
     if (rc != EFS_OK || b->count != 2 || b->record.deadline_ns != 99) { printf("E1 FAIL: the expiry walk refused a directory that is only an intent (rc=%d)\n", rc); return 1; }
     puts("K161 expiry walk reads each ancestor through the intent-resolving reader: E1 PASS");
+    /* K199: three ancestors on one shard are admitted, the fourth is refused before any PREPARE. */
+    memset(b, 0, sizeof(*b));
+    rc = host_expiry_collect(&h, 2 * 4096 + 1, 1000, b, &hint);
+    if (rc != EFS_OK || b->count != 3) { printf("E2 FAIL: three ancestors on one shard (rc=%d count=%u)\n", rc, (unsigned)b->count); return 1; }
+    memset(b, 0, sizeof(*b));
+    rc = host_expiry_collect(&h, 3 * 4096 + 1, 1000, b, &hint);
+    if (rc != EFS_ERR_OVERFLOW) { printf("E3 FAIL: a fourth ancestor on one shard was not refused (rc=%d)\n", rc); return 1; }
+    puts("K199 expiry walk: 3 ancestors on one shard admitted, the 4th EFS_ERR_OVERFLOW: E2 E3 PASS");
     return 0;
 }
 '''
@@ -308,7 +321,8 @@ int efs_kv_key_pver(uint32_t shard, efs_ino_t ino, uint8_t *out, uint32_t *len) 
 int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *key, uint32_t klen, uint64_t *ver) { (void)kv; (void)key; (void)klen; *ver = 7; return EFS_OK; }
 static int host_parts_add(struct efs_txn_parts *p, uint32_t shard) { (void)p; (void)shard; return EFS_OK; }
 static int host_namespace_capacity(const char *phase, uint32_t used) { (void)phase; (void)used; return EFS_ERR_BUSY; }
-''' + cut(r'^static int host_get_dir_row\(', text) + cut(r'^static int host_pver_guard_chain\(', text) + r'''
+static int host_chain_shard_full(const char *phase, uint32_t shard, uint32_t limit) { (void)phase; (void)shard; (void)limit; return EFS_ERR_OVERFLOW; }
+''' + define('HOST_PVER_PER_SHARD') + cut(r'^static int host_get_dir_row\(', text) + cut(r'^static int host_pver_guard_chain\(', text) + r'''
 int main(void)
 {
     struct efs_raft_host h = {0};
@@ -343,12 +357,13 @@ PLAIN_OK = {
     'host_read_inode_lanes_mask': (1, 'a scheduling hint; the inode is re-read transactionally and fenced after it'),
     'host_gc_trunc_pass': (1, 'collection of reaped inodes: absent means nothing to collect'),
     'server_raft_host_status': (1, 'the root row, never an intent'),
+    'host_still_local': (1, 'a miss reads again through host_get_dir_row, so a just-made directory is read as its intent (K189)'),
     'server_raft_host_inode_reaped': (1, 'NOT_FOUND is followed by the explicit intent probe (efs_txn_key_busy) in the next lines'),
     'host_lookup_plan_group': (1, 'a routing hint only; the lookup itself runs through the resolving reader'),
     'host_retained_create_proof': (1, 'reads the row of an already created receipt (receipt.ino); absence is a plain miss of the proof'),
     'host_dir_migrate_txn': (1, 'migration of an existing directory under the spread pass; the row exists before the pass names it'),
     'host_dir_migrate': (1, 'same: an existing directory; absence means the migration is moot'),
-    'host_dir_spread_pass': (1, 'same: scans existing SPLITTING directories; absence skips'),
+    'host_dir_spread_pass': (2, 'same: scans existing SPLITTING directories; absence skips, and after FINISH a failed read notes the directory again'),
     'host_expiry_update_txn': (1, 'the parent of an existing expiry record, which was born in a directory that was already resolved'),
     'server_raft_host_rmdir': (1, 'the parent of the removed name: a directory with a child is resolved (a create into an intent is BUSY), so NOT_FOUND is the true answer for a name that cannot exist yet'),
     'host_unlink_txn': (2, 'the parent of the removed name (as rmdir), and the expiry root of an existing record (NOT_FOUND maps to STALE)'),
@@ -356,6 +371,7 @@ PLAIN_OK = {
     'server_raft_host_setattr': (1, 'after a known receipt: NOT_FOUND answers OK because the effect already happened'),
     'server_raft_host_rename_at': (2, 'the source parent (a resolved directory, it holds the source name) and the replaced victim (NOT_FOUND becomes STALE, the client re-runs)'),
     'host_resolve_caught_up': (1, 'NOT_FOUND maps to BUSY: the caller retries'),
+    'host_append_owner': (1, 'the content epoch for a granted reply, with no quorum read: a miss answers epoch 0, which only makes a later owed end refused'),
     'host_pub_pack_inner': (1, 'publication of a file that has a lane; directories are not published'),
     'host_pub_unit_commit': (1, 'publication of a file; directories are not published'),
     'host_report_once': (2, 'REPORT is for files (lanes and sizes); directories do not report (K165: the body of server_raft_host_report, which only reruns it at the wait phase)'),
@@ -367,7 +383,7 @@ HELPER_USERS = {
     'host_expiry_policy_txn': 1, 'host_utimens': 1, 'server_raft_host_setattr': 1,
     'server_raft_host_mkdir': 2, 'server_raft_host_link': 2, 'server_raft_host_rename_at': 1,
     'server_raft_host_readdir': 2, 'server_raft_host_flock': 1, 'server_raft_host_hold': 1,
-    'server_raft_host_submit': 2,
+    'server_raft_host_submit': 2, 'host_still_local': 1,
 }
 
 

@@ -9411,6 +9411,48 @@ static void test_k189_name_intent_busy(void)
           "and applies after");
     efs_kv_mem_free(kv);
 }
+
+/* K189: split FINISH waits for a pending PUT on an old key that the split moves: at RESOLVE it adds an entry where
+ * nothing looks any more. A pending DEL adds none and a lane-0 name keeps its key: neither holds the split. */
+static void test_k189_split_finish_waits(void)
+{
+    for (int kind = 0; kind < 4; kind++) { /* moved PUT undecided, moved PUT committed, moved DEL, lane-0 PUT */
+        struct efs_kv *kv = efs_kv_mem_create();
+        CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init k189 finish");
+        session_everywhere(kv, 191);
+        efs_ino_t dir = 0;
+        CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "p", &dir) == EFS_OK &&
+                  efs_meta_dir_begin_split(kv, dir) == EFS_OK, "a splitting directory");
+        uint32_t home = efs_kv_inode_shard(dir), klen = 0;
+        char name[32];
+        for (int i = 0;; i++) {
+            snprintf(name, sizeof(name), "n%d", i);
+            if ((efs_kv_dir_lane(name) == 0) == (kind == 3))
+                break;
+        }
+        uint8_t key[EFS_KV_KEY_MAX];
+        struct efs_txid t = {{(uint8_t)(40 + kind)}};
+        struct efs_txn_parts p = one_part(home);
+        struct efs_meta_row row;
+        if (kind == 2)
+            CHECK(efs_kv_key_dentry(home, dir, name, key, &klen) == EFS_OK &&
+                      efs_txn_prepare_excl(kv, &t, &p, key, klen, 0, EFS_TXN_DEL, NULL, 0) == EFS_OK, "DEL intent");
+        else
+            k189_intent(kv, &t, (uint8_t)(40 + kind), home, dir, name);
+        if (kind == 1)
+            CHECK(efs_txn_decide(kv, home, &t, EFS_TXN_COMMIT) == EFS_OK, "decided, unresolved");
+        if (kind < 2) {
+            uint64_t writes = efs_kv_mem_batches(kv);
+            CHECK(efs_meta_dir_finish_hashed(kv, dir) == EFS_ERR_BUSY && efs_kv_mem_batches(kv) == writes,
+                  "FINISH is BUSY and writes nothing");
+            CHECK(efs_txn_drop(kv, &t, home) == EFS_OK, "the transaction ends");
+        }
+        CHECK(efs_meta_dir_finish_hashed(kv, dir) == EFS_OK &&
+                  efs_meta_apply_get_inode(kv, dir, &row) == EFS_OK && row.layout == EFS_META_LAYOUT_HASHED,
+              "FINISH applies");
+        efs_kv_mem_free(kv);
+    }
+}
 /* K184: the refusal that seals a retained CREATE whose route moved. Same log as the CREATE: whichever applies first
  * decides, and the other changes nothing; a transaction's pending receipt is never overruled. */
 static void test_k184_create_refusal(void)
@@ -9447,6 +9489,11 @@ static void test_k184_create_refusal(void)
     CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_ERR_BUSY &&
           efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_EXIST)==EFS_ERR_BUSY &&
           efs_kv_mem_batches(kv)==writes,"a pending transaction is not overruled");
+    q.id.seq=4; /* K199: a create too large to apply is refused for good */
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_OVERFLOW)==EFS_ERR_OVERFLOW,"record the overflow");
+    CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"large",want,
+          EFS_META_LAYOUT_LOCAL,&q,q.id.client_uuid,1,&ino)==EFS_ERR_OVERFLOW &&
+          efs_meta_apply_lookup(kv,EFS_ROOT_INO,"large",&d)==EFS_ERR_NOT_FOUND,"the identity never creates");
     efs_kv_mem_free(kv);
 }
 
@@ -9540,6 +9587,7 @@ int main(int argc, char **argv)
     RUN(test_k184_create_refusal);
     RUN(test_k189_mkdir_moved_route);
     RUN(test_k189_name_intent_busy);
+    RUN(test_k189_split_finish_waits);
     RUN(test_xattr);
     RUN(test_xattr_replay);
     RUN(test_mkdir);

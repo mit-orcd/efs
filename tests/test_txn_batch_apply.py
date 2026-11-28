@@ -37,7 +37,7 @@ code = r'''
 #define APPLY_LOG(...) ((void)0)
 #define HOST_RETIRE_LEN 29u
 #define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)
-struct efs_raft_host {struct efs_kv *kv;};
+struct efs_raft_host {struct efs_kv *kv;uint32_t full_shard;struct efs_txid full_txid;};
 static unsigned marks;
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;marks++;}
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
@@ -93,7 +93,7 @@ static void batch_add(struct batch *b,const uint8_t *cmd,uint32_t len){
 }
 int main(void){
     struct efs_kv *one=efs_kv_mem_create(),*many=efs_kv_mem_create();assert(one&&many);
-    struct efs_raft_host h1={one},hb={many};
+    struct efs_raft_host h1={.kv=one},hb={.kv=many};
     /* Shards 1, 3, 5 are group 0; shard 2 is group 2. */
     struct efs_txn_parts parts={0};parts.n=3;parts.shard[0]=1;parts.shard[1]=3;parts.shard[2]=5;
     struct efs_txid t={{1}};uint8_t cmd[EFS_TXN_PREPARE_MAX];uint32_t len;struct batch b;
@@ -136,7 +136,7 @@ int main(void){
     assert(io.writes==1 && snapshot(many)==before);
     io_arm(many,-1);assert(apply_txn_batch_cmd(&hb,b.cmd,b.len,0)==EFS_OK);io_disarm(many);
     unsigned per_command=io.after/3;assert(per_command && io.after==3*per_command);
-    struct efs_kv *spare=efs_kv_mem_create();struct efs_raft_host hs={spare};assert(spare);
+    struct efs_kv *spare=efs_kv_mem_create();struct efs_raft_host hs={.kv=spare};assert(spare);
     io_arm(spare,(int)per_command);assert(apply_txn_batch_cmd(&hs,b.cmd,b.len,0)==EFS_ERR_IO);io_disarm(spare);
     assert(io.writes==per_command+1 && !io.after);
     efs_kv_mem_free(spare);

@@ -157,6 +157,9 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
  * reservation on the file. Nothing was allocated and no receipt exists; the
  * caller fences the identity and waits without holding it. */
 #define EFS_ERR_FOREIGN_OPEN -30 /* append refused: another mount's reservation is still OPEN */
+/* K199: a committed RESOLVE holds more of one transaction's records on one shard than one apply takes
+ * (EFS_TXN_RESOLVE_ITEMS). It can never apply: fatal for its Raft group, never a verdict and never retried as NOMEM. */
+#define EFS_ERR_TXN_FULL -31 /* one transaction's records on one shard exceed what one apply takes */
 
 typedef uint64_t efs_ino_t;
 
