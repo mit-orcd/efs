@@ -3,7 +3,7 @@
 attempt per call; Linux, cluster lifecycle from scripts/evidence/ior/ior_scaling.py's Cell.
 
   run       --tree T --arm NAME --attempt N --out DIR --work W --port-base P --hard-mib H --drain-mib D
-            --per-shape N [--pulse HOLD_S GAP_S]
+            --per-shape N [--pulse HOLD_S GAP_S] [--no-kick] [--trace] [--readback]
   summarize --out DIR
   selftest
 
@@ -16,15 +16,23 @@ first failing call:
   sync    unaligned pwrite()s on an O_SYNC (odd ranks) or O_DSYNC (even ranks) descriptor.
 Then fsync, close, read back and compare. --hard-mib and --drain-mib set the client's EFS_DCACHE_HARD_BYTES and
 _DRAIN_BYTES (32 MiB is the minimum of each). A run proves something only if the base build fails in it and the
-fixed build logs write-room-wait lines.
+fixed build logs flush-room-wait lines (--trace sets EFS_DCACHE_TRACE, which prints them and every append
+reservation; builds before that line was behind the switch printed write-room-wait).
 
 --pulse HOLD GAP forces the condition (client built with make EFS_FAULTS=1): while writers write, a marker
 file exists for HOLD seconds out of every HOLD+GAP; EFS_FAULT_DRAIN_FILE makes the client keep every free
 drain buffer for that time. The client notices the marker is gone only when a thread next allocates or
 reserves, and with every writer waiting none does: after each removal one new 4 KiB write() makes that call.
 result.json reports the longest hold the client logged; a hold near 30 s means the release was missed and the
-run shows deadline behaviour instead. fsync and close (not changed by this fix) run only after the last pulse. Keep --per-shape at 4 with --pulse: the client has 32
+run shows deadline behaviour instead. --no-kick leaves that write out, to get that deadline behaviour on
+purpose. fsync and close run only after the last pulse. Keep --per-shape at 4 with --pulse: the client has 32
 FUSE workers and some must stay free.
+
+--readback asks what a failed O_APPEND write() left in the file. The append writers' bytes are then never
+zero and name their writer, call and position; a writer whose call fails does one more 4 KiB append after the
+last pulse and closes. After all writers the client is unmounted and mounted again, and result.json lists, per
+append file, its size, the bytes write() accepted, every run of zero bytes, and the first byte differing from
+what was accepted. The client's append-abandon lines are listed beside them.
 Bound the whole attempt from outside: timeout -k 15 600 python3 open_flush_mounted.py run ...
 """
 import argparse, collections, errno, json, multiprocessing, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -46,8 +54,19 @@ def put(model, off, data):
     model[off:off + len(data)] = data
 
 
-def writer(shape, rank, path, gates, out, writes):
+def stamp(rank, call, size=CALL):
+    """size bytes with no zero in them: 16-byte records naming the writer, the call and the position."""
+    return ''.join('%02d:%05d:%06d\n' % (rank, call, k) for k in range(size // 16 + 1)).encode()[:size]
+
+
+def zero_runs(data):
+    """[(offset, length)] of every run of zero bytes."""
+    return [(m.start(), m.end() - m.start()) for m in re.finditer(rb'\x00+', data)]
+
+
+def writer(shape, rank, path, gates, out, writes, readback=False):
     ready, go, written, quiet = gates
+    readback = readback and shape == 'append'
     r = {'shape': shape, 'rank': rank, 'ino': None, 'calls': 0, 'error': None, 'short_writes': 0, 'max_call_s': 0,
          'mismatch_at': None, 'verified_bytes': None}
     model, fds, call = bytearray(), [], 'open'
@@ -59,7 +78,11 @@ def writer(shape, rank, path, gates, out, writes):
         while view:
             at = len(model) if off is None else off
             began = time.monotonic()
-            n = os.write(fd, view) if off is None else os.pwrite(fd, view, at)
+            try:
+                n = os.write(fd, view) if off is None else os.pwrite(fd, view, at)
+            except OSError:
+                r['failed_call'] = {'seconds': round(time.monotonic() - began, 3), 'offset': at, 'length': len(view)}
+                raise
             r['max_call_s'] = max(r['max_call_s'], round(time.monotonic() - began, 3))
             r['calls'] += 1
             r['short_writes'] += n < len(view)
@@ -85,7 +108,9 @@ def writer(shape, rank, path, gates, out, writes):
         t0 = time.monotonic()
         call = 'write'
         for i in range(writes):
-            if shape == 'append':
+            if readback:
+                write(fds[0], None, stamp(rank, i))
+            elif shape == 'append':
                 write(fds[0], None, os.urandom(CALL))
             elif shape == 'mixed':
                 write(fds[0], SKEW + i % (HEAD // CALL - 1) * CALL, os.urandom(CALL))
@@ -100,6 +125,8 @@ def writer(shape, rank, path, gates, out, writes):
         while fds:
             os.close(fds.pop())
         call = 'read'
+        if readback:  # compared through a fresh mount (run), not through this client's cache
+            return
         with open(path, 'rb') as f:
             got = f.read()
         r['verified_bytes'] = len(got)
@@ -108,6 +135,16 @@ def writer(shape, rank, path, gates, out, writes):
     except OSError as e:
         r['error'] = {'call': call, 'errno': errno.errorcode.get(e.errno, str(e.errno)), 'accepted_end': len(model),
                       'after_s': round(time.monotonic() - t0, 3)}
+        if readback and call == 'write' and fds:
+            written.set()
+            quiet.wait()
+            try:  # one more append, so a hole left by the failed call shows inside the file
+                write(fds[0], None, stamp(rank, 99999, 4096))
+                r['after_error'] = 'appended'
+                call = 'close'
+                os.close(fds.pop())
+            except OSError as again:
+                r['after_error'] = call + ' ' + errno.errorcode.get(again.errno, str(again.errno))
     finally:
         ready.set()
         written.set()
@@ -117,10 +154,34 @@ def writer(shape, rank, path, gates, out, writes):
             except OSError:
                 pass
         r['elapsed_s'] = round(time.monotonic() - t0, 3)
+        r['accepted'] = len(model)
         Path(out).write_text(json.dumps(r))
 
 
-def run_writers(d, out, per_shape, writes=WRITES, sync_writes=SYNC_WRITES, limit=WRITERS_S, pulse=None, marker=None):
+def expected(r):
+    """The file a --readback append writer's accepted write() calls describe."""
+    tail = stamp(r['rank'], 99999, 4096) if r.get('after_error') == 'appended' else b''
+    n = r['error']['accepted_end'] if r['error'] else r['accepted']
+    return b''.join(stamp(r['rank'], i, min(CALL, n - i * CALL)) for i in range((n + CALL - 1) // CALL)) + tail
+
+
+def read_back(d, ranks):
+    out = []
+    for r in ranks:
+        if r['shape'] != 'append':
+            continue
+        data, want = (d / f"append.{r['rank']}").read_bytes(), expected(r)
+        differs = next((o + next(i for i, (a, b) in enumerate(zip(data[o:o + MIB], want[o:o + MIB])) if a != b)
+                        for o in range(0, min(len(data), len(want)), MIB)
+                        if any(a != b for a, b in zip(data[o:o + MIB], want[o:o + MIB]))), None)
+        out.append({k: r.get(k) for k in ('rank', 'ino', 'error', 'failed_call', 'after_error')} |
+                   {'st_size': len(data), 'accepted': len(want), 'zero_runs': zero_runs(data),
+                    'first_difference': differs})
+    return out
+
+
+def run_writers(d, out, per_shape, writes=WRITES, sync_writes=SYNC_WRITES, limit=WRITERS_S, pulse=None, marker=None,
+                kicking=True, readback=False):
     ctx = multiprocessing.get_context('fork')
     go, quiet = ctx.Event(), ctx.Event()
     procs, ready, written = [], [], []
@@ -130,7 +191,7 @@ def run_writers(d, out, per_shape, writes=WRITES, sync_writes=SYNC_WRITES, limit
             written.append(ctx.Event())
             procs.append(ctx.Process(target=writer, args=(
                 s, i, str(d / f'{s}.{i}'), (ready[-1], go, written[-1], quiet), str(out / f'writer-{s}-{i}.json'),
-                sync_writes if s == 'sync' else writes)))
+                sync_writes if s == 'sync' else writes, readback)))
     res = {'writers': len(procs), 'timed_out': False, 'pulses': 0, 'kick_errors': []}
     kicks, kick_fds = [], []
 
@@ -163,8 +224,9 @@ def run_writers(d, out, per_shape, writes=WRITES, sync_writes=SYNC_WRITES, limit
                     time.sleep(hold)
                 finally:
                     marker.unlink()
-                kicks.append(threading.Thread(target=kick, args=(kick_fds[res['pulses'] % len(kick_fds)],), daemon=True))
-                kicks[-1].start()
+                if kicking:
+                    kicks.append(threading.Thread(target=kick, args=(kick_fds[res['pulses'] % len(kick_fds)],), daemon=True))
+                    kicks[-1].start()
             time.sleep(2)  # the last release is seen before any fsync
         else:
             all_written(limit)
@@ -207,6 +269,7 @@ def tally(w):
 def client_log(text, inos):
     """Counts from the client's log. inos: ino -> shape, to say which shapes waited."""
     waits, fails, holds, held_at = {}, collections.Counter(), [], None
+    abandons, stops, reserves = [], [], collections.defaultdict(list)
     for line in text.splitlines():
         if m := re.search(r'T(\d\d):(\d\d):([\d.]+)Z buf-fault drain (held|released)=', line):
             at = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
@@ -215,9 +278,15 @@ def client_log(text, inos):
             elif held_at is not None:
                 holds.append(round(at - held_at, 3))
                 held_at = None
-        if m := re.search(r'write-room-wait ino=(\d+) passes=(\d+) waited_ms=(\d+) rc=(-?\d+)', line):
-            ino, passes, ms, rc = map(int, m.groups())
-            w = waits.setdefault(f'{inos.get(ino, "?")} rc={rc}', {'lines': 0, 'max_passes': 0, 'max_waited_ms': 0})
+        if 'append-abandon ino=' in line:
+            abandons.append(line.strip())
+        if 'retry-stop type=71 ' in line:
+            stops.append(line.strip())
+        if m := re.search(r'append-reserve ino=(\d+) seq=\d+ start=\d+ end=\d+ len=\d+', line):
+            reserves[int(m[1])].append(line.strip())
+        if m := re.search(r'flush-room-wait caller=(\w+) ino=(\d+) passes=(\d+) waited_ms=(\d+) rc=(-?\d+)', line):
+            caller, (ino, passes, ms, rc) = m[1], map(int, m.groups()[1:])
+            w = waits.setdefault(f'{caller} {inos.get(ino, "?")} rc={rc}', {'lines': 0, 'max_passes': 0, 'max_waited_ms': 0})
             w['lines'] += 1
             w['max_passes'] = max(w['max_passes'], passes)
             w['max_waited_ms'] = max(w['max_waited_ms'], ms)
@@ -231,7 +300,10 @@ def client_log(text, inos):
             fails[m[0].strip()] += 1
         elif m := re.search(r'buf-fault drain (held|released)=(\d+)', line):
             fails['buf-fault ' + m[1]] += 1
-    return {'room_waits': waits, 'lines': dict(fails), 'holds': len(holds), 'max_hold_s': max(holds, default=None)}
+    failed = {int(m[1]) for a in abandons if (m := re.search(r'ino=(\d+)', a))}
+    return {'room_waits': waits, 'lines': dict(fails), 'holds': len(holds), 'max_hold_s': max(holds, default=None),
+            'abandons': abandons, 'append_retry_stops': stops,
+            'reserves_before_abandon': {i: reserves[i][-4:] for i in failed if i in reserves}}
 
 
 def run(a):
@@ -252,10 +324,12 @@ def run(a):
     cell = H.Cell(argparse.Namespace(
         tree=a.tree, work=a.work, mounts=1, port_base=a.port_base, quota='200G', rdma_dev=None, efsd_arg=None,
         start_deadline=60, set_env=[f'EFS_DCACHE_HARD_BYTES={a.hard_mib * MIB}', f'EFS_DCACHE_DRAIN_BYTES={a.drain_mib * MIB}',
-                                    'EFS_BUF_BUDGET_TRACE=1'] + ([f'EFS_FAULT_DRAIN_FILE={marker}'] if a.pulse else [])),
+                                    'EFS_BUF_BUDGET_TRACE=1'] + (['EFS_DCACHE_TRACE=1'] if a.trace else []) +
+                ([f'EFS_FAULT_DRAIN_FILE={marker}'] if a.pulse else [])),
         3, rundir)
     res = {'arm': a.arm, 'attempt': a.attempt, 'commit': (Path(a.tree) / '.commit').read_text().strip(),
-           'hard_mib': a.hard_mib, 'drain_mib': a.drain_mib, 'per_shape': a.per_shape, 'pulse': a.pulse, 'port_base': a.port_base, 'start': time.strftime('%Y-%m-%d %H:%M:%S %z'),
+           'hard_mib': a.hard_mib, 'drain_mib': a.drain_mib, 'per_shape': a.per_shape, 'pulse': a.pulse,
+           'kick': not a.no_kick, 'trace': a.trace, 'port_base': a.port_base, 'start': time.strftime('%Y-%m-%d %H:%M:%S %z'),
            'load_before': open('/proc/loadavg').read().strip(), 'errors': []}
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
@@ -264,8 +338,14 @@ def run(a):
         cell.mount()
         d = cell.mnts[0] / 'k170'
         d.mkdir()
-        res['writers'] = run_writers(d, rundir, a.per_shape, pulse=a.pulse, marker=marker)
+        res['writers'] = run_writers(d, rundir, a.per_shape, pulse=a.pulse, marker=marker, kicking=not a.no_kick,
+                                     readback=a.readback)
         res['tally'] = tally(res['writers'])
+        if a.readback:
+            if cell.unmount():
+                raise RuntimeError('unmount before the read-back failed')
+            cell.mount()  # a fresh client: only what the cluster holds
+            res['readback'] = read_back(d, res['writers']['ranks'])
         res['foreign_after'] = sorted(H.foreign_procs(a.work))
     except BaseException as e:
         res['errors'].append(f'{type(e).__name__}: {e}')
@@ -297,8 +377,8 @@ def run(a):
                 res['errors'].append(f'edelete rc={r.returncode}')
         res['end'] = time.strftime('%Y-%m-%d %H:%M:%S %z')
         (rundir / 'result.json').write_text(json.dumps(res, indent=1))
-    print(json.dumps({k: res.get(k) for k in ('arm', 'attempt', 'tally', 'client_log', 'unmount_rc', 'efsd_rc', 'errors',
-                                               'load_before', 'foreign_after')}
+    print(json.dumps({k: res.get(k) for k in ('arm', 'attempt', 'tally', 'client_log', 'readback', 'unmount_rc', 'efsd_rc',
+                                               'errors', 'load_before', 'foreign_after')}
                      | {k: res.get('writers', {}).get(k) for k in ('timed_out', 'wall_s', 'pulses', 'kick_errors', 'kicks_stuck')}))
 
 
@@ -326,10 +406,26 @@ def selftest():
             assert not w['kick_errors'] and not w['kicks_stuck'] and (d / 'kick.1').exists() == bool(pulse), w
             assert (d / 'unit.0').stat().st_size == SKEW + 3 * CALL and (d / 'append.1').stat().st_size == 3 * CALL
             assert (d / 'mixed.0').stat().st_size == HEAD + 3 * CALL and (d / 'sync.0').stat().st_size == SKEW + 2 * CALL
-    log = client_log('write-room-wait ino=7 passes=3 waited_ms=12 rc=0\nwrite-room-wait ino=7 passes=2 waited_ms=40 rc=0\n'
+    with tempfile.TemporaryDirectory() as d:  # read-back: what the writers were told is what the files hold
+        d = Path(d)
+        (d / 'out').mkdir()
+        w = run_writers(d, d / 'out', 1, writes=2, sync_writes=1, limit=60, readback=True)
+        back = read_back(d, w['ranks'])
+        assert len(back) == 1 and back[0]['st_size'] == back[0]['accepted'] == 2 * CALL, back
+        assert back[0]['first_difference'] is None and not back[0]['zero_runs'], back
+        failed = {'rank': 0, 'shape': 'append', 'error': {'accepted_end': CALL + 100}, 'after_error': 'appended'}
+        want = expected(failed)
+        assert len(want) == CALL + 100 + 4096 and want[CALL:CALL + 100] == stamp(0, 1, 100) and 0 not in want
+        (d / 'append.0').write_bytes(want[:CALL + 100] + bytes(5000) + want[CALL + 100:])
+        got = read_back(d, [failed])[0]
+        assert got['zero_runs'] == [(CALL + 100, 5000)] and got['first_difference'] == CALL + 100, got
+    log = client_log('flush-room-wait caller=unit ino=7 passes=3 waited_ms=12 rc=0\n'
+                     'flush-room-wait caller=unit ino=7 passes=2 waited_ms=40 rc=0\n'
+                     'append-reserve ino=7 seq=1 start=0 end=8 len=8\nappend-abandon ino=7 seq=2 len=8 rc=0 retired=1\n'
                      'write-admission-fail entry=write stage=buffer ino=7 size=1 offset=0 elapsed_ms=1 rc=-12\n'
                      'dcache-flush-fail ino=7 stage=put rc=-2\nefs-fuse fsync: x (efs_rc=-2) ino=7 off=0 len=0\n', {7: 'unit'})
-    assert log['room_waits'] == {'unit rc=0': {'lines': 2, 'max_passes': 3, 'max_waited_ms': 40}}, log
+    assert log['room_waits'] == {'unit unit rc=0': {'lines': 2, 'max_passes': 3, 'max_waited_ms': 40}}, log
+    assert len(log['abandons']) == 1 and log['reserves_before_abandon'] == {7: ['append-reserve ino=7 seq=1 start=0 end=8 len=8']}, log
     assert log['lines'] == {'write-admission-fail write buffer -12': 1, 'dcache-flush-fail put -2': 1,
                             'efs-fuse fsync rc=-2': 1}, log
     held = client_log('2026-11-28T03:00:59.500Z buf-fault drain held=1\n2026-11-28T03:01:01.000Z buf-fault drain released=1\n', {})
@@ -350,6 +446,8 @@ def main():
     r.add_argument('--drain-mib', type=int, required=True)
     r.add_argument('--per-shape', type=int, required=True)
     r.add_argument('--pulse', type=float, nargs=2, metavar=('HOLD_S', 'GAP_S'))
+    for k in ('no-kick', 'trace', 'readback'):
+        r.add_argument('--' + k, action='store_true')
     sp.add_parser('summarize').add_argument('--out', required=True)
     sp.add_parser('selftest')
     a = ap.parse_args()
