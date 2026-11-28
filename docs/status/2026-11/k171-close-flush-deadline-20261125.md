@@ -2114,3 +2114,43 @@ make -j16 efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client && timeo
 ```
 
 The forced case of K170 is its driver `scripts/evidence/k170/open_flush_mounted.py` of branch `claude/k170-flush-wait` (`666849e8d`, SHA-256 `59e11142`), on `make EFS_FAULTS=1 efsd efs-fuse efs-mgmt`: `timeout -s TERM -k 15 270 python3 open_flush_mounted.py run --tree TREE --arm head --attempt N --out OUT --work DIR --port-base 19100 --hard-mib 128 --drain-mib 32 --per-shape 4 --pulse 2 3 --no-kick --trace --readback`. Whether a run forces a late send is chance (K170: 4 of 4 on `node9900`; here 2 of 3).
+
+## 27. Commit 4, first items (Nov 28)
+
+K191 ([section 26](#26-k191-no-reservation-the-write-cannot-wait-for-nov-28)) is the first item. The others, all client only. Items of commit 4 not named here are not built.
+
+### A background REPORT and a waiter (`0533d4a42`)
+
+A caller that started to wait during a background REPORT's retry pause waited for one more send, up to its receive bound (`pwrite()` `EAGAIN` at 30 s, `close()` `EIO`). The pass now looks again after the pause and leaves before that send. Also removed: `fuse_unit_begin`'s `append_held` branch, the one place that could still return `ENOMEM` to a writer; `O_APPEND` never reaches that function.
+
+### No first REPORT with too little time left (`b2d39883a`)
+
+- **What an application saw** (forced K122 order): the first `close()` failed with `EIO` after sending a second copy of a REPORT with under 0.3 s left to hear the answer.
+- **Rule.** A REPORT that spent at least one answer time behind another publication of the file, and has less than that left, sends no first copy. One line, `report-late`; the records stay marked. Narrower than the reservation rule on purpose: judging every short deadline would stop the 1 s idle publication (`append_publish_idle`) from ever sending, and would fail an `fsync()`/`close()` that a healthy leader answers in time.
+- **Cost.** In that state `fsync()`/`close()` return `EIO` with nothing sent, and `truncate()`/`utimens()` can return `EBUSY` (they could already, by `report-slot-timeout`). The answer time is `EFS_RPC_ANSWER_MS` (1,000 ms), reused from the reservation rule; it is not measured for REPORT.
+- **`write()`.** `BUSY` from the publication before a unit or before an append reservation consumed nothing and came back as `EBUSY`; now `EAGAIN`.
+- **Not changed, waits for the wave 151 head:** the errno at `efs_fuse/write.c:164` (K176 rewrites those lines). The rule to apply: rename to `EAGAIN` only when the call's own deadline cut the report and nothing was consumed, keeping `ENOSPC`; a fenced session and members down keep `EIO`; `EIO` for a blocking write stays commit 5. The not-sent case already ends `EAGAIN` by the rule above.
+
+### A sent append identity and the two long waits (`b46d9deff`)
+
+- **What an application saw** (by reading, not reproduced): a `write()` on an `O_APPEND` file whose reservation answered `BUSY` kept the request identity through the wait for a running publication, and through the wait for the file's other writers and the publication after it. Once 16 later identities were issued, every create, rename and other append of the mount stopped, for up to about 30 s.
+- **Change.** Before those two waits the identity is fenced (the K137 form) and freed when no copy had applied; an applied copy or an undelivered fence keeps it. It also ends before the 1 s holder query. Cost: one Raft entry per such wait.
+- **Still held** (a `shortcut:` comment in `append.c`): across the retake of the append stripe, across the queue for the publication slot, and during the 10 s abandon of a failed write. A fence there would cost a Raft entry on every `BUSY` replay.
+- **Found in K191's change and fixed here:** a write that ended "no time left to send" after a foreign refusal whose fence was not delivered forgot the refusal (no `append-foreign-open` line).
+
+### The clock of the identity sleeps (`98a4262ab`)
+
+Three sleeps of `inode_rpc.c` waited on the wall clock: set back, each sleep stretched until some identity ended. They use the monotonic clock now. `test_k171_append_identity.py` no longer paces with timed sleeps; its old "parked" proof broadcast a condition nobody was on and so proved nothing.
+
+### Runs (`xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs; three members on one host, TCP on loopback)
+
+| Source | Run | Result |
+|---|---|---|
+| `b2d39883a` | mounted: `k191_late_reserve`, `k137_shared_append`, `k137_foreign_hold`, `k129_idle_appender`, `k129_dead_appender`, `k142_ordered_wait`, `k188_flush_after_truncate`, `k171_close_slow_put`, `k188_held_append-k194`, five `k122_late` modes | 14 of 14 rc=0 (9 to 49 s each) |
+| `b2d39883a` | forced K122 order: default, control, two-copy, and 16 more | every run whose order formed passed (20 of 25); 5 runs rc=3, order not formed; every run one failed close, one hold, no late hold, 45 to 48 s. One run logged `report-late ino=4097 recs=1 waited_ms=29999 left_ms=1`: the order that sent the second copy |
+| `98a4262ab` | build, and `test_` k171_append_identity, append_sequence, create_request, create_retry_ack, lease_admission_lock, lease_request, opid_admission, u4_wait_owner, append_reserve_budget, append_stage_order, append_prepared, k122_report_loop | all rc=0 |
+| `98a4262ab` | `pool_mutants.py identity: append: REPORT: errno: K191:` | 71 of 71 killed, among them the two realtime-clock mutants (they cannot die on macOS) |
+
+Binaries of the `b2d39883a` runs, SHA-256 prefixes: `efs-fuse 0b7e8217`, `efs-mgmt ab9f5d39`, `tests/faults/efsd 7a11de2c`, `symlink-replay-client e6471547`.
+
+Limits: one host, loopback TCP. `b46d9deff` has no run that forces its two waits on a mount; its evidence is the unit cases and mutants. Not run: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11.
