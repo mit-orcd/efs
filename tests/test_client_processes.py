@@ -283,7 +283,7 @@ else: time.sleep(30)
                     m.retire(mount,process.pid,stamp)
                     assert process.wait(timeout=2)==0
                 elif case=='threads':
-                    assert m.controller(mount) is None
+                    assert m.controller(mount)==(process.pid,stamp)
                     assert m.retire(mount,process.pid,stamp)['phase']=='done'
                     with open(record+'.lock','a') as lock:
                         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)  # raises BlockingIOError: retire returned with the lock held

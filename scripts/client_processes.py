@@ -287,6 +287,11 @@ def detached_candidates(mount, proc, uid, tmp):
             stamp = stat_fields(proc, pid)[19]
             if not alive(pid, stamp, proc):
                 continue
+            # A zombie leader can still have live threads, but no readable
+            # cwd/cmdline. Its mount-specific stop record survives that gap.
+            if stop_record(mount, pid, euid(proc, pid), tmp) is not None:
+                found.append((pid, stamp))
+                continue
             args = (proc/str(pid)/'cmdline').read_bytes().split(b'\0')
             cwd = os.readlink(proc/str(pid)/'cwd')
             if any(a and not a.startswith(b'-') and canonical(os.fsdecode(a), cwd) == mount
