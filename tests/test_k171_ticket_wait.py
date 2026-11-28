@@ -124,10 +124,10 @@ __attribute__((unused))
 static void line(uint64_t ms,unsigned stay){advance_line(&g_ledger.mu,&g_ledger.room.cv,ms,stay);}
 __attribute__((unused))
 static void stream(uint64_t ms,unsigned stay){advance_line(&g_ledger.mu,&g_ledger.retired,ms,stay);}
-/* Every ticket of the ledger leaves it, from the tail: from the head each of a
- * full stream's 4098 moves all the others, most of the case's time under TSan. */
+/* Every ticket of the ledger leaves it, oldest first, as settles retire them:
+ * a retirement moves no other ticket, so this is short under TSan too. */
 static void empty(void){
- while(g_ledger.n)forget(g_ledger.e[g_ledger.n-1].ticket);
+ while(g_ledger.n)forget(g_ledger.e[g_ledger.head].ticket);
  assert(!g_ledger.room.head && !g_ledger.refused);
 }
 static struct efs_put_ticket held[8];
@@ -234,6 +234,23 @@ static void a_queued_ticket_follows_its_sender(void){
  UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
  __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
  finish(&a);finish(&b);assert(a.rc==EFS_OK && b.rc==EFS_OK && g_ledger.n==5);
+ /* F4: a sender without a scope is followed all the same. */
+ batch_held=batch_release=0;
+ a=(struct caller){.cohort=&two};b=(struct caller){.scoped=1,.cohort=&two};
+ efs_client_put_cohort_enter(&two);
+ assert(!pthread_create(&a.th,NULL,call,&a));
+ UNTIL(queued()==1);
+ start(&b);
+ efs_client_put_cohort_leave();
+ UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
+ struct caller g={.scoped=1};start(&g);
+ answered(4*EFS_WAIT_B_MS/5,2);
+ __atomic_store_n(&batch_pulse,1,__ATOMIC_RELEASE);
+ UNTIL(!__atomic_load_n(&batch_pulse,__ATOMIC_ACQUIRE));
+ answered(4*EFS_WAIT_B_MS/5,2);assert(!DONE(g));
+ answered(EFS_WAIT_B_MS/5,0);finish(&g);assert(g.rc==EFS_ERR_BUSY && !queued());
+ __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
+ finish(&a);finish(&b);assert(a.rc==EFS_OK && b.rc==EFS_OK && g_ledger.n==7);
 }
 #else
 #define OLD 4097u /* one more than a full stream, so one can go and it stays full */

@@ -52,7 +52,7 @@ static int efs_open_release_pending(efs_ino_t ino){
  return EFS_ERR_BUSY;
 }
 '''
-for name in ('wb_lock_budget_observed', 'wb_lock_budget', 'efs_open_retry_order', 'open_wait_schedule') + (('open_release_owed', 'open_release_arm') if 'open_release_arm' in s else ()) + ('efs_open_flock_release_locked', 'open_retry_better', 'efs_open_drain_pending'):
+for name in ('wb_lock_budget', 'efs_open_retry_order', 'open_wait_schedule') + (('open_release_owed', 'open_release_arm') if 'open_release_arm' in s else ()) + ('efs_open_flock_release_locked', 'open_retry_better', 'efs_open_drain_pending'):
     src += '\n' + function(name)
 src += r'''
 int main(void){

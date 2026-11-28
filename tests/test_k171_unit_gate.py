@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""K171: a sync REPORT's wait for held publication units follows their writers,
+and its gate keeps later writes from holding them again.
+
+The real unit tracker, REPORT shaping and report_dirty_ino_complete of write.c
+over the real progress.c with a stopped clock; the REPORT run and the flush are
+stubs. K171_WRITE_SOURCE selects another write.c (mutants:
+scripts/evidence/k171/held_unit_mutants.py). No daemon or mount.
+"""
+from pathlib import Path
+import os, re, shlex, subprocess, tempfile
+from sanitize_env import cflags, timeout, wrap
+import linehooks
+import unit_block
+
+root = Path(__file__).resolve().parents[1]
+w = Path(os.environ.get('K171_WRITE_SOURCE', root / 'src/client/write.c')).read_text()
+
+
+def function(name):
+    m = re.search(r'^(?:static )?int ' + name + r'\([^;]+?\)\n\{', w, re.M)
+    assert m, name
+    return w[m.start():w.index('\n}', m.end()) + 2] + '\n'
+
+
+code = r'''
+#include "client_internal.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+''' + linehooks.C + r'''
+static __thread uint64_t deadline;
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
+int efs_client_rpc_past_deadline(void) { return deadline && efs_wait_now_ms() >= deadline; }
+uint64_t efs_client_rpc_resolve_budget_ms(void) { return 8000; }
+void efs_client_put_settle_kick(void) {}
+static uint64_t report_clock_ms(void) { return efs_wait_now_ms(); }
+void efs_buf_pressure_progress(void) {}
+#define CS 131072u
+static uint32_t data_chunk_size(void) { return CS; }
+/* Chunk state: every chunk has landed object ci+1; dirty[ci] unsettles it. */
+struct put_id { efs_ino_t ino; uint32_t ci; uint64_t gen; };
+struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen; int unpub; };
+static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER, g_dmu = PTHREAD_MUTEX_INITIALIZER;
+static struct put_id g_put[16];
+static struct dcache_ent g_ent[16];
+static struct put_id *putid_find(efs_ino_t ino, uint32_t ci)
+{ (void)ino; g_put[ci % 16].gen = ci + 1; return &g_put[ci % 16]; }
+static void dcache_ensure(void) {}
+static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; return ci; }
+static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &g_dmu; }
+static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci)
+{ (void)s; (void)ino; return &g_ent[ci % 16]; }
+static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
+void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; }
+void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
+static int unit_wait_idle(efs_ino_t ino);
+''' + unit_block.gate(w) + unit_block.block(w) + function('own_wait_expired') + r'''
+static void (*flush_hook)(int);
+static int runs, flushes;
+int efs_dcache_flush_ino(efs_ino_t ino) { (void)ino; flushes++; if (flush_hook) flush_hook(flushes); return EFS_OK; }
+int efs_dcache_flush_all(void) { return efs_dcache_flush_ino(0); }
+static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *resolved,
+                                struct efs_wait *applied)
+{
+    (void)ino; (void)sync; (void)end;
+    struct efs_chunk_rec r[2];
+    uint64_t seq[2] = {0};
+    struct unit_sent *sent = NULL;
+    struct report_held *held = NULL;
+    uint32_t n = 2, nsent = 0, nheld = 0;
+    if (applied && !applied->since_ms)
+        efs_wait_begin(applied);
+    runs++;
+    memset(r, 0, sizeof(r));
+    for (uint32_t ci = 0; ci < 2; ci++) {
+        r[ci].ino = 7; r[ci].chunk_index = ci; r[ci].chunk_generation = ci + 1;
+    }
+    assert(report_units_shape(r, seq, &n, &sent, &nsent, &held, &nheld) == EFS_OK);
+    *resolved = 0;
+    if (runs > 1) { /* the gate stays up while a unit is held, and no longer */
+        pthread_mutex_lock(&g_unit_mu);
+        assert(nheld ? g_unit_gates != NULL : !g_unit_gates);
+        pthread_mutex_unlock(&g_unit_mu);
+    }
+    if (!nheld)
+        report_units_published(sent, nsent);
+    free(sent);
+    free(held);
+    return nheld ? EFS_ERR_AGAIN : EFS_OK;
+}
+''' + function('report_dirty_ino_complete') + r'''
+#define B EFS_WAIT_B_MS
+#define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define STORE(x, v) __atomic_store_n(&(x), v, __ATOMIC_RELEASE)
+/* A condition another thread must bring about; a bug fails, it does not hang. */
+#define SOON(cond) do { time_t t0 = time(NULL); \
+    while (!(cond)) { assert(time(NULL) - t0 < 10); sched_yield(); } } while (0)
+enum { WRITER, CLOSER, GATE, GATED };
+enum { NONE, EVENT, END };
+struct actor {
+    pthread_t th; int kind, scoped; efs_ino_t ino; uint64_t off, len;
+    int started, done, rc, cmd; unsigned sleeps; struct efs_progress *rec;
+};
+static void *act(void *arg)
+{
+    struct actor *a = arg;
+    struct efs_wait_scope scope;
+    struct efs_unit_writer writer = {0};
+    struct unit_gate gate = {0};
+    slept_own = &a->sleeps;
+    if (a->scoped)
+        efs_wait_scope_enter(&scope, 0);
+    a->rec = efs_wait_record();
+    if (a->kind == WRITER)
+        a->rc = efs_client_unit_begin(a->ino, a->off, a->len, &writer);
+    if (a->kind == GATE)
+        unit_gate_raise(&gate, a->ino);
+    STORE(a->started, 1);
+    if (a->kind == CLOSER)
+        a->rc = unit_wait_idle(a->ino);
+    if (a->kind == GATED) {
+        struct efs_wait wait = {0};
+        a->rc = efs_client_unit_gate_wait(a->ino, a->off, a->len, &wait);
+        if (wait.since_ms)
+            efs_wait_end(&wait, NULL);
+    }
+    while (a->kind == WRITER || a->kind == GATE) {
+        int cmd = LOAD(a->cmd);
+        if (cmd == EVENT) { efs_wait_event(); STORE(a->cmd, NONE); }
+        if (cmd == END)
+            break;
+        sched_yield();
+    }
+    if (a->kind == WRITER && a->rc == EFS_OK)
+        efs_client_unit_end(a->ino, a->off, a->len, &writer);
+    if (a->kind == GATE)
+        unit_gate_drop(&gate);
+    if (a->scoped)
+        efs_wait_scope_leave(&scope); /* aborts if a watch of it is left */
+    STORE(a->done, 1);
+    return NULL;
+}
+static void start(struct actor *a)
+{
+    assert(!pthread_create(&a->th, NULL, act, a));
+    SOON(LOAD(a->started));
+}
+static void asleep(struct actor *a) { SOON(LOAD(a->sleeps) >= 1); }
+static void finish(struct actor *a)
+{
+    STORE(a->cmd, END);
+    SOON(LOAD(a->done));
+    pthread_join(a->th, NULL);
+}
+static void event(struct actor *a) { STORE(a->cmd, EVENT); SOON(LOAD(a->cmd) == NONE); }
+/* linehooks' advance_line, with a bound: move the stopped clock, have the
+ * waiters look, and expect `stay` of them to sleep again. */
+static void advance(uint64_t ms, unsigned stay)
+{
+    pthread_mutex_lock(&g_unit_mu);
+    __atomic_add_fetch(&fake_now, ms, __ATOMIC_ACQ_REL);
+    efs_cv_broadcast(&g_unit_cv);
+    unsigned before = SLEPT();
+    pthread_mutex_unlock(&g_unit_mu);
+    SOON(SLEPT() >= before + stay);
+}
+/* Two-chunk writes (units) at chunk c; ONE is a single-chunk write. */
+#define UNIT(name, c) struct actor name = {.kind = WRITER, .scoped = 1, .ino = 7, .off = (uint64_t)(c) * CS, .len = 2 * CS}
+
+static void follows_writers(void)
+{
+    UNIT(a, 0);
+    struct actor c = {.kind = CLOSER, .scoped = 1, .ino = 7};
+    start(&a); start(&c); asleep(&c);
+    uint64_t t0 = efs_wait_now_ms();
+    advance(B - 1, 1);
+    event(&a);
+    advance(2, 1); /* past the wait's own B: the writer's event holds it */
+    assert(!LOAD(c.done) && efs_wait_now_ms() == t0 + B + 1);
+    advance(B, 0);
+    SOON(LOAD(c.done));
+    assert(c.rc == EFS_ERR_BUSY);
+    finish(&c); finish(&a);
+    assert(!g_unit_writers);
+}
+
+static void departure_moves(void)
+{
+    UNIT(a, 0); UNIT(b, 4);
+    struct actor c = {.kind = CLOSER, .scoped = 1, .ino = 7};
+    start(&a); start(&b); start(&c); asleep(&c);
+    uint64_t t0 = efs_wait_now_ms();
+    advance(B - 1, 1);
+    unsigned before = LOAD(c.sleeps);
+    finish(&a);
+    SOON(LOAD(c.sleeps) > before);
+    /* The departure is progress of the closer's operation, for its followers. */
+    assert(__atomic_load_n(&c.rec->event_ms, __ATOMIC_ACQUIRE) == t0 + B - 1);
+    advance(2, 1);
+    assert(!LOAD(c.done));
+    advance(B, 0);
+    SOON(LOAD(c.done));
+    assert(c.rc == EFS_ERR_BUSY);
+    finish(&c); finish(&b);
+}
+
+static void fixed_set(void)
+{
+    UNIT(a, 0); UNIT(b, 4);
+    struct actor c = {.kind = CLOSER, .ino = 7}; /* no scope, no deadline */
+    a.scoped = b.scoped = 0;
+    start(&a); start(&c); asleep(&c);
+    start(&b);
+    advance(10 * B, 1);
+    assert(!LOAD(c.done));
+    finish(&a);
+    SOON(LOAD(c.done)); /* b came later: not waited for */
+    assert(c.rc == EFS_OK && g_unit_writers);
+    finish(&c); finish(&b);
+}
+
+static void gate_refuses_and_releases(void)
+{
+    UNIT(a, 0);
+    start(&a);
+    struct actor g = {.kind = GATE, .scoped = 1, .ino = 7};
+    start(&g);
+    struct efs_unit_writer u = {0};
+    /* A unit write of the file anywhere; a single chunk only inside a unit. */
+    assert(efs_client_unit_begin(7, 8 * CS, 2 * CS, &u) == EFS_ERR_BUSY);
+    assert(efs_client_unit_begin(7, 10, 20, &u) == EFS_ERR_BUSY);
+    assert(efs_client_unit_begin(7, CS + 10, 20, &u) == EFS_ERR_BUSY);
+    assert(efs_client_unit_begin(7, 8 * CS, 20, &u) == EFS_OK);
+    assert(g_unit_writers && !g_unit_writers->next); /* no refused node */
+    assert(efs_client_unit_begin(8, 0, 2 * CS, &u) == EFS_OK);
+    efs_client_unit_end(8, 0, 2 * CS, &u);
+    /* A refused write follows the REPORT behind the gate, and gives up B after
+     * its last progress. */
+    struct actor w1 = {.kind = GATED, .scoped = 1, .ino = 7, .off = 8 * CS, .len = 2 * CS};
+    start(&w1); asleep(&w1);
+    advance(B - 1, 1);
+    event(&g);
+    advance(2, 1);
+    assert(!LOAD(w1.done));
+    advance(B, 0);
+    SOON(LOAD(w1.done));
+    assert(w1.rc == EFS_ERR_BUSY);
+    pthread_join(w1.th, NULL);
+    struct actor w2 = {.kind = GATED, .scoped = 1, .ino = 7, .off = 8 * CS, .len = 2 * CS};
+    start(&w2); asleep(&w2);
+    finish(&g);
+    SOON(LOAD(w2.done));
+    assert(w2.rc == EFS_OK && !g_unit_gates);
+    pthread_join(w2.th, NULL);
+    assert(efs_client_unit_begin(7, 8 * CS, 2 * CS, &u) == EFS_OK);
+    efs_client_unit_end(7, 8 * CS, 2 * CS, &u);
+    finish(&a);
+}
+
+/* A stream of overlapping writes: the next begins as soon as the REPORT's
+ * thread has seen the last one end. */
+enum { ENDING, REGISTERED, AT_GATE };
+static int stream_state, stream_stop, stream_refused;
+static void *stream(void *arg)
+{
+    (void)arg;
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    while (!LOAD(stream_stop)) {
+        struct efs_unit_writer u = {0};
+        int rc = efs_client_unit_begin(7, CS - 10, 20, &u);
+        if (rc == EFS_ERR_BUSY) {
+            struct efs_wait wait = {0};
+            STORE(stream_refused, stream_refused + 1);
+            STORE(stream_state, AT_GATE);
+            assert(efs_client_unit_gate_wait(7, CS - 10, 20, &wait) == EFS_OK);
+            if (wait.since_ms)
+                efs_wait_end(&wait, NULL);
+            continue;
+        }
+        assert(rc == EFS_OK);
+        STORE(stream_state, REGISTERED);
+        for (;;) {
+            pthread_mutex_lock(&g_unit_mu);
+            unsigned waiting = g_unit_sleepers;
+            pthread_mutex_unlock(&g_unit_mu);
+            if (waiting || LOAD(stream_stop))
+                break;
+            sched_yield();
+        }
+        STORE(stream_state, ENDING);
+        efs_client_unit_end(7, CS - 10, 20, &u);
+    }
+    efs_wait_scope_leave(&scope);
+    return NULL;
+}
+static int dirty_once;
+static void flush_step(int n)
+{
+    SOON(LOAD(stream_state) != ENDING);
+    if (!dirty_once)
+        return;
+    /* A single-chunk write that passed before the gate lands after the first
+     * flush: the unit is held again, and the gate must still be up. */
+    if (n == 1) {
+        g_ent[0].dirty = 1;
+    } else {
+        pthread_mutex_lock(&g_unit_mu);
+        assert(g_unit_gates && LOAD(stream_state) == AT_GATE);
+        pthread_mutex_unlock(&g_unit_mu);
+        g_ent[0].dirty = 0;
+    }
+}
+static void close_finishes_under_a_stream(int dirty)
+{
+    pthread_t th;
+    struct efs_wait_scope scope;
+    runs = flushes = stream_stop = stream_refused = 0;
+    stream_state = ENDING;
+    dirty_once = dirty;
+    flush_hook = flush_step;
+    assert(!pthread_create(&th, NULL, stream, NULL));
+    SOON(LOAD(stream_state) == REGISTERED);
+    efs_wait_scope_enter(&scope, 0);
+    int rc = report_dirty_ino_complete(7, 1, 1);
+    assert(rc == EFS_OK && runs == 2 + dirty && LOAD(stream_refused) >= 1 && !g_unit_gates);
+    efs_wait_scope_leave(&scope);
+    STORE(stream_stop, 1);
+    pthread_join(th, NULL);
+    flush_hook = NULL;
+    assert(!g_unit_writers);
+}
+
+int main(void)
+{
+    fake_now = 1000000;
+    follows_writers();
+    departure_moves();
+    fixed_set();
+    gate_refuses_and_releases();
+    close_finishes_under_a_stream(0);
+    close_finishes_under_a_stream(1);
+    puts("K171 held units: the wait follows the writers it found, each departure moves it; the gate refuses "
+         "what could hold a unit again, lifts when the units are whole, and close finishes under a stream PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k171-gate-') as d:
+    p = Path(d) / 'test.c'
+    p.write_text(code)
+    cmd = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror',
+        '-Wno-unused-function', '-pthread', '-DEFS_WAIT_HOOKS', '-I' + str(root / 'include'),
+        '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'), '-o', str(p.with_suffix(''))]
+    cmd += cflags() + shlex.split(os.environ.get('EXTRA_CFLAGS', ''))
+    subprocess.run(cmd, check=True)
+    subprocess.run(wrap() + [str(p.with_suffix(''))], check=True, timeout=timeout(20))

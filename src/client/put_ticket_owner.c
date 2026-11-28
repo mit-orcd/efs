@@ -19,6 +19,9 @@
 #ifndef LEDGER_MAX /* a test compiles a small one */
 #define LEDGER_MAX 65536u
 #endif
+/* Slots for a full ledger with a quarter of them retired. */
+#define LEDGER_SLOTS (LEDGER_MAX + LEDGER_MAX / 4u + 1u)
+#define OBJECT_BITS 17u /* buckets of the index by object: about two a live ticket */
 /* With no wait scope and no thread deadline: how long an admission waits for a
  * settle to make room before it is refused. */
 #define ADMIT_WAIT_MS 1000u
@@ -27,9 +30,11 @@
 #endif
 struct ledger_entry {
     struct efs_put_ticket ticket;
+    uint64_t same_next; /* the next ticket (its seq) in this object bucket; 0: none */
     uint8_t putting; /* PUT or its table update in progress: never swept */
     uint8_t done;
     uint8_t sent; /* an ADMIT may have reached a server */
+    uint8_t gone; /* retired: the slot stays until the array is compacted */
 };
 /* On the stack of an admission refused while its lane-shard stream may be full. */
 struct stream_wait {
@@ -41,12 +46,15 @@ struct stream_wait {
 static struct {
     pthread_mutex_t mu, settle_mu;
     struct ledger_entry *e;
-    uint32_t n, cap;
+    uint32_t n, cap;    /* live tickets; slots allocated */
+    uint32_t head, end; /* e[head, end): sequence order, retired slots between */
     struct efs_line room;        /* admissions waiting for a ledger slot */
     struct stream_wait *refused; /* admissions waiting for their stream */
     struct efs_cv retired;       /* a settle retired a ticket one waits for */
-} g_ledger = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, NULL, 0, 0,
-              EFS_LINE_INIT(NULL, 0), NULL, EFS_CV_INIT};
+} g_ledger = {.mu = PTHREAD_MUTEX_INITIALIZER, .settle_mu = PTHREAD_MUTEX_INITIALIZER,
+              .room = EFS_LINE_INIT(NULL, 0), .retired = EFS_CV_INIT};
+/* Caller holds g_ledger.mu. */
+static uint64_t g_by_object[1u << OBJECT_BITS];
 
 static int ledger_has_room(const void *arg)
 {
@@ -126,16 +134,102 @@ static int file_generation(efs_ino_t ino, uint64_t *gen)
     return EFS_OK;
 }
 
-/* Caller holds g_ledger.mu. */
-static struct ledger_entry *ledger_find(uint64_t seq)
+/* Caller holds g_ledger.mu. The first slot of e[head, end) whose sequence is
+ * not below seq (a retired slot keeps its sequence); end if none. */
+static uint32_t ledger_slot_of(uint64_t seq)
 {
-    uint32_t lo = 0, hi = g_ledger.n;
+    uint32_t lo = g_ledger.head, hi = g_ledger.end;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
         if (g_ledger.e[mid].ticket.id.seq < seq) lo = mid + 1;
         else hi = mid;
     }
-    return lo < g_ledger.n && g_ledger.e[lo].ticket.id.seq == seq ? &g_ledger.e[lo] : NULL;
+    return lo;
+}
+
+/* Caller holds g_ledger.mu. */
+static struct ledger_entry *ledger_find(uint64_t seq)
+{
+    uint32_t at = ledger_slot_of(seq);
+    return at < g_ledger.end && g_ledger.e[at].ticket.id.seq == seq && !g_ledger.e[at].gone
+               ? &g_ledger.e[at] : NULL;
+}
+
+/* Caller holds g_ledger.mu. The oldest ticket younger than seq. A walk that
+ * lets the lock go goes on from a sequence, never from a slot. */
+static struct ledger_entry *ledger_after(uint64_t seq)
+{
+    uint32_t at = ledger_slot_of(seq + 1);
+    while (at < g_ledger.end && g_ledger.e[at].gone) at++;
+    return at < g_ledger.end ? &g_ledger.e[at] : NULL;
+}
+
+static uint64_t *object_bucket(uint64_t object)
+{
+    return &g_by_object[(object * 0x9E3779B97F4A7C15ull) >> (64u - OBJECT_BITS)];
+}
+
+/* Caller holds g_ledger.mu. The ticket a link of the index by object names.
+ * None means the index is broken, or a chain ends before the ticket looked
+ * for: a fault build stops here; a product build says so once and the caller
+ * refuses, so every ticket stays owned. */
+static struct ledger_entry *ledger_linked(uint64_t seq)
+{
+    struct ledger_entry *e = ledger_find(seq);
+    if (!e) {
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_ACQ_REL))
+            fprintf(stderr, "put-ticket ledger broken: the index by object leads to "
+                    "no live ticket (seq=%llu)\n", (unsigned long long)seq);
+#if EFS_FAULTS
+        abort();
+#endif
+    }
+    return e;
+}
+
+/* Caller holds g_ledger.mu. Retiring moves no other ticket: the slot is marked,
+ * and head and end pass the marked slots next to them. 0: refused, the index
+ * does not lead to e, which stays. */
+static int ledger_remove(struct ledger_entry *e)
+{
+    uint64_t *at = object_bucket(e->ticket.object);
+    while (*at != e->ticket.id.seq) {
+        struct ledger_entry *link = ledger_linked(*at);
+        if (!link) return 0;
+        at = &link->same_next;
+    }
+    *at = e->same_next;
+    e->gone = 1;
+    g_ledger.n--;
+    while (g_ledger.head < g_ledger.end && g_ledger.e[g_ledger.head].gone) g_ledger.head++;
+    while (g_ledger.end > g_ledger.head && g_ledger.e[g_ledger.end - 1].gone) g_ledger.end--;
+    if (g_ledger.head == g_ledger.end) g_ledger.head = g_ledger.end = 0;
+    return 1;
+}
+
+/* Caller holds g_ledger.mu, with fewer than LEDGER_MAX tickets. Makes e[end]
+ * usable: the array is compacted once more than a quarter of it is retired, or
+ * at its largest, so a ticket is moved a bounded number of times per one added;
+ * else it grows. */
+static int ledger_make_slot(void)
+{
+    if (g_ledger.end < g_ledger.cap) return EFS_OK;
+    if (g_ledger.cap - g_ledger.n > g_ledger.cap / 4 || g_ledger.cap == LEDGER_SLOTS) {
+        uint32_t out = 0;
+        for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+            if (!g_ledger.e[i].gone) g_ledger.e[out++] = g_ledger.e[i];
+        g_ledger.head = 0;
+        g_ledger.end = out;
+        return EFS_OK;
+    }
+    uint32_t cap = g_ledger.cap ? g_ledger.cap * 2 : 256;
+    if (cap > LEDGER_SLOTS) cap = LEDGER_SLOTS;
+    struct ledger_entry *grown = realloc(g_ledger.e, (size_t)cap * sizeof(*grown));
+    if (!grown) return EFS_ERR_NOMEM;
+    g_ledger.e = grown;
+    g_ledger.cap = cap;
+    return EFS_OK;
 }
 
 /* K122: the snapshot order of the bytes the next admission on this thread puts (0 = none: direct writes).
@@ -180,17 +274,8 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
             return waited;
         }
     }
-    if (g_ledger.n == g_ledger.cap) {
-        uint32_t cap = g_ledger.cap ? g_ledger.cap * 2 : 256;
-        struct ledger_entry *grown = realloc(g_ledger.e, (size_t)cap * sizeof(*grown));
-        if (!grown) {
-            pthread_mutex_unlock(&g_ledger.mu);
-            return EFS_ERR_NOMEM;
-        }
-        g_ledger.e = grown;
-        g_ledger.cap = cap;
-    }
-    int rc = efs_client_put_id(&p.put_id);
+    int rc = ledger_make_slot();
+    if (rc == EFS_OK) rc = efs_client_put_id(&p.put_id);
     if (rc == EFS_OK) {
         p.publication_id = p.put_id;
         p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, p.put_id.session_epoch,
@@ -206,10 +291,14 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
         pthread_mutex_unlock(&g_ledger.mu);
         return rc;
     }
-    struct ledger_entry *e = &g_ledger.e[g_ledger.n++];
+    struct ledger_entry *e = &g_ledger.e[g_ledger.end++];
+    g_ledger.n++;
     memset(e, 0, sizeof(*e));
     e->ticket = *out;
     e->putting = 1;
+    uint64_t *bucket = object_bucket(out->object);
+    e->same_next = *bucket;
+    *bucket = out->id.seq;
     efs_line_served(&g_ledger.room); /* only a slot taken renews those behind */
     pthread_mutex_unlock(&g_ledger.mu);
     return EFS_OK;
@@ -231,8 +320,9 @@ int efs_client_put_stream_full(const struct efs_put_ticket *t)
 {
     uint32_t shard = ticket_shard(t), others = 0;
     pthread_mutex_lock(&g_ledger.mu);
-    for (uint32_t i = 0; i < g_ledger.n; i++)
-        others += g_ledger.e[i].sent && g_ledger.e[i].ticket.id.seq != t->id.seq &&
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+        others += !g_ledger.e[i].gone && g_ledger.e[i].sent &&
+                  g_ledger.e[i].ticket.id.seq != t->id.seq &&
                   ticket_shard(&g_ledger.e[i].ticket) == shard;
     pthread_mutex_unlock(&g_ledger.mu);
     return others >= EFS_PUT_TICKET_MAX;
@@ -400,8 +490,12 @@ static int admit_batched(struct efs_put_ticket *t)
             continue;
         }
         g_admit.sending[g] = 1;
-        if (efs_wait_record())
-            efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
+        /* The queued follow the sender's record: a sender without a scope takes
+         * one for its batch, ending where its thread deadline does. */
+        struct efs_wait_scope own;
+        const int unscoped = !efs_wait_current();
+        if (unscoped) efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
+        efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
         struct timespec until;
         admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
         while (mine && mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
@@ -436,6 +530,7 @@ static int admit_batched(struct efs_put_ticket *t)
         g_admit.sending[g] = 0;
         g_admit.batches[g]++;
         efs_watch_drop(&g_admit.sender[g]); /* before the sender can leave */
+        if (unscoped) efs_wait_scope_leave(&own);
         efs_cv_broadcast(&g_admit.answered);
         pthread_cond_broadcast(&g_admit.cv);
     }
@@ -519,11 +614,9 @@ void efs_client_put_release(uint64_t seq, int landed)
     pthread_mutex_lock(&g_ledger.mu);
     struct ledger_entry *e = ledger_find(seq);
     if (e && !landed && !e->sent) {
-        /* Never offered to any server: nothing to settle. */
-        uint32_t at = (uint32_t)(e - g_ledger.e);
-        memmove(e, e + 1, (size_t)(g_ledger.n - at - 1) * sizeof(*e));
-        g_ledger.n--;
-        efs_line_wake(&g_ledger.room);
+        /* Never offered to any server: nothing to settle. One a broken index
+         * keeps stays `putting`, which no settle sweeps. */
+        if (ledger_remove(e)) efs_line_wake(&g_ledger.room);
     } else if (e) {
         e->putting = 0;
         if (!landed) e->done = 1;
@@ -538,13 +631,15 @@ void efs_client_put_done(efs_ino_t ino, uint32_t ci, uint64_t object)
     if (!object) return;
     int kick = 0;
     pthread_mutex_lock(&g_ledger.mu);
-    for (uint32_t i = 0; i < g_ledger.n; i++) {
-        struct ledger_entry *e = &g_ledger.e[i];
+    for (uint64_t seq = *object_bucket(object); seq; ) {
+        struct ledger_entry *e = ledger_linked(seq);
+        if (!e) break;
         if (e->ticket.object == object && e->ticket.ino == ino && e->ticket.ci == ci &&
             !e->putting) {
             kick |= !e->done && settle_wanted();
             e->done = 1;
         }
+        seq = e->same_next;
     }
     pthread_mutex_unlock(&g_ledger.mu);
     if (kick) efs_client_put_settle_kick();
@@ -609,18 +704,16 @@ static uint32_t settle_tickets(const uint64_t *seq, uint32_t n, struct efs_put_t
     return got;
 }
 
-static void settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t mask, int leading)
+/* 1: it retired a ticket. */
+static int settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t mask, int leading)
 {
     int freed = 0, renewed = 0;
     pthread_mutex_lock(&g_ledger.mu);
     for (uint32_t j = 0; j < n; j++) {
         if (leading ? j >= mask : !(mask >> j & 1u)) continue;
         struct ledger_entry *gone = ledger_find(t[j].id.seq);
-        if (!gone) continue;
+        if (!gone || !ledger_remove(gone)) continue;
         efs_client_stripe_closed(&t[j]);
-        uint32_t at = (uint32_t)(gone - g_ledger.e);
-        memmove(gone, gone + 1, (size_t)(g_ledger.n - at - 1) * sizeof(*gone));
-        g_ledger.n--;
         freed = 1;
         for (struct stream_wait *s = g_ledger.refused; s; s = s->next)
             if (s->shard == ticket_shard(&t[j]) && t[j].id.seq < s->seq) {
@@ -631,6 +724,7 @@ static void settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t m
     if (freed) efs_line_wake(&g_ledger.room);
     if (renewed) efs_cv_broadcast(&g_ledger.retired);
     pthread_mutex_unlock(&g_ledger.mu);
+    return freed;
 }
 
 /* Rare fsync path for an abandoned replay object. A local done flag is
@@ -642,8 +736,13 @@ int efs_client_put_terminal(efs_ino_t ino, uint64_t generation, uint32_t ci,
     struct efs_put_ticket ticket;
     int found = 0;
     pthread_mutex_lock(&g_ledger.mu);
-    for (uint32_t i = 0; i < g_ledger.n; i++) {
-        const struct ledger_entry *e = &g_ledger.e[i];
+    for (uint64_t seq = *object_bucket(object), next; seq; seq = next) {
+        const struct ledger_entry *e = ledger_linked(seq);
+        if (!e) {
+            pthread_mutex_unlock(&g_ledger.mu);
+            return EFS_ERR_PROTO; /* no verdict: never "absent" */
+        }
+        next = e->same_next;
         if (e->ticket.ino != ino || e->ticket.inode_gen != generation ||
             e->ticket.ci != ci || e->ticket.object != object) continue;
         if (!e->done || e->putting) {
@@ -691,10 +790,8 @@ static int settle_stream(const struct settle_batch *sb, int *progress)
     if (ticket_debug())
         fprintf(stderr, "put-ticket settle shard=%u n=%u first=%llu retired=%u rc=%d\n",
                 sb->shard, n, (unsigned long long)t[0].id.seq, retired, rc);
-    if (rc == EFS_OK && retired) {
-        settle_forget(t, n, retired, 1);
+    if (rc == EFS_OK && retired && settle_forget(t, n, retired, 1))
         *progress = 1;
-    }
     return rc;
 }
 
@@ -714,10 +811,8 @@ static int settle_streams(const uint32_t *k, uint32_t nk, int *progress)
     if (ticket_debug())
         fprintf(stderr, "put-ticket settle batch streams=%u n=%u mask=%#x rc=%d\n",
                 nk, n, mask, rc);
-    if (rc == EFS_OK && mask) {
-        settle_forget(t, n, mask, 0);
+    if (rc == EFS_OK && mask && settle_forget(t, n, mask, 0))
         *progress = 1;
-    }
     return rc;
 }
 
@@ -725,18 +820,20 @@ static int settle_pass(int *progress)
 {
     uint32_t nb = 0;
     *progress = 0;
-    for (uint32_t i = 0; ; i++) {
+    for (uint64_t last = 0; ; ) {
         struct efs_put_ticket t;
         int done, putting;
         pthread_mutex_lock(&g_ledger.mu);
-        if (i >= g_ledger.n) {
+        const struct ledger_entry *next = ledger_after(last);
+        if (!next) {
             pthread_mutex_unlock(&g_ledger.mu);
             break;
         }
-        t = g_ledger.e[i].ticket;
-        done = g_ledger.e[i].done;
-        putting = g_ledger.e[i].putting;
+        t = next->ticket;
+        done = next->done;
+        putting = next->putting;
         pthread_mutex_unlock(&g_ledger.mu);
+        last = t.id.seq;
         uint32_t shard = ticket_shard(&t), k;
         for (k = 0; k < nb && g_pass[k].shard != shard; k++) ;
         if (k == nb) {

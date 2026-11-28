@@ -128,15 +128,19 @@ static void a_head_that_leaves_wakes_the_next_and_renews_nobody(void) {
     advance(B / 5, 0); end(&b); assert(b.rc == EFS_ERR_BUSY); /* B after its start */
     quiet();
 }
+/* The head's room is there at its first look as head (the one ahead left), so
+ * no new low renews: only its reservation does. */
 static void a_reservation_renews_those_behind(void) {
-    hold_mb(31);
+    hold_mb(30);
+    struct writer x = { .bytes = 28 * MB, .end = fake_now + 4 * B / 5 };
     struct writer a = { .bytes = 2 * MB, .scoped = 1 };
     struct writer b = { .bytes = 31 * MB, .scoped = 1 };
-    block(&a); block(&b);
-    advance(4 * B / 5, 2);
-    drop(); UNTIL(DONE(a)); assert(a.rc == EFS_OK);
+    block(&x); block(&a); block(&b);
+    advance(4 * B / 5, 1);                   /* x ends, a reserves */
+    UNTIL(DONE(a)); assert(a.rc == EFS_OK);
     advance(4 * B / 5, 1); assert(!DONE(b)); /* past B from its start */
     advance(B / 5, 0); end(&b); assert(b.rc == EFS_ERR_BUSY);
+    end(&x); assert(x.rc == EFS_ERR_BUSY);
     end(&a); quiet();
 }
 static void only_a_new_low_renews_the_head(void) {
@@ -150,6 +154,21 @@ static void only_a_new_low_renews_the_head(void) {
     advance(9 * B / 10, 1); assert(!DONE(a));
     hold_mb(held + 1); drop(); advance(0, 1); /* up and down to the same low */
     advance(B / 10, 0); end(&a); assert(a.rc == EFS_ERR_BUSY);
+    quiet();
+}
+/* F3: what brings the head nearer is progress for those queued behind it. */
+static void the_heads_progress_renews_those_behind(void) {
+    hold_mb(30);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1 };
+    struct writer b = { .bytes = 20 * MB, .scoped = 1 };
+    block(&a); block(&b);
+    for (int i = 0; i < 4; i++) {            /* a short 18 .. 15 */
+        advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+        drop(); advance(0, 2);
+    }
+    advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+    advance(B / 10, 0); end(&a); end(&b);    /* B after the last new low */
+    assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
     quiet();
 }
 static void notifications_do_not_carry_past_the_bound(void) {
@@ -200,6 +219,7 @@ int main(void) {
     a_head_that_leaves_wakes_the_next_and_renews_nobody();
     a_reservation_renews_those_behind();
     only_a_new_low_renews_the_head();
+    the_heads_progress_renews_those_behind();
     notifications_do_not_carry_past_the_bound();
     at_the_expiry_the_heads_room_comes_first();
     puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead or the head's new low PASS");

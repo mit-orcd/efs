@@ -101,8 +101,8 @@ static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **c,uint32_t l)
 #define NINO 16
 #define PIPE 32
 #define CH EFS_CHUNK_SIZE
-static pthread_mutex_t stripes[NINO+1];
-static pthread_mutex_t *append_mu(efs_ino_t ino){return &stripes[ino];}
+static struct efs_qlock stripes[NINO+1];
+static struct efs_qlock *append_mu(efs_ino_t ino){return &stripes[ino];}
 static void *bodies[NINO+1][PIPE];
 static int ndirty[NINO+1], npend[NINO+1], nclean[NINO+1], nfreed[NINO+1];
 static unsigned reports,flushes,reports_at_second;
@@ -186,7 +186,7 @@ void efs_rdcache_trim(void){
 void efs_dcache_trim_metadata(void){}
 '''+pipe_struct+pipe_drain+fn('pressure_flush_locked')+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static void prefill(void){
- for(int i=0;i<=NINO;i++)pthread_mutex_init(&stripes[i],NULL);
+ for(int i=0;i<=NINO;i++)assert(!efs_qlock_init(&stripes[i]));
  for(int i=1;i<=NINO;i++)for(int k=0;k<PIPE;k++){bodies[i][k]=efs_buf_alloc(CH);assert(bodies[i][k]);}
  for(int i=1;i<=NINO;i++)ndirty[i]=PIPE;
  assert(g_live==(uint64_t)NINO*PIPE*CH);
@@ -237,8 +237,8 @@ static void *freer(void *p){efs_buf_free(p,CH);return NULL;}
 static void free_in_thread(void *p){pthread_t t;assert(!pthread_create(&t,NULL,freer,p));assert(!pthread_join(t,NULL));}
 static void *progresser(void *p){(void)p;efs_buf_pressure_progress();return NULL;}
 static void progress_in_thread(void){pthread_t t;assert(!pthread_create(&t,NULL,progresser,NULL));assert(!pthread_join(t,NULL));}
-static void *unlocker(void *p){pthread_mutex_lock(p);efs_buf_pressure_unlock(p);return NULL;}
-static void unlock_in_thread(pthread_mutex_t *m){pthread_t t;assert(!pthread_create(&t,NULL,unlocker,m));assert(!pthread_join(t,NULL));}
+static void *unlocker(void *p){assert(!efs_qlock_lock(p,1,"test"));efs_buf_pressure_unlock(p);return NULL;}
+static void unlock_in_thread(struct efs_qlock *m){pthread_t t;assert(!pthread_create(&t,NULL,unlocker,m));assert(!pthread_join(t,NULL));}
 static int waiter_changed(struct efs_buf_pressure_waiter *w){
  pthread_mutex_lock(&g_bp_mu);int c=w->changed;pthread_mutex_unlock(&g_bp_mu);return c;
 }
@@ -280,7 +280,7 @@ int main(int argc,char **argv){
   /* A foreign event of a pass that published nothing counts, and the next pass starts clean. */
   progress_in_thread();assert(waiter_changed(&asker));
   efs_buf_pressure_reset();efs_buf_pressure_scratch_arm();efs_buf_pressure_scratch(0);assert(!waiter_changed(&asker));
-  { pthread_mutex_t m=PTHREAD_MUTEX_INITIALIZER;     /* a stripe this waiter watches is unlocked by its holder */
+  { struct efs_qlock m;assert(!efs_qlock_init(&m)); /* a stripe this waiter watches is unlocked by its holder */
     efs_buf_pressure_watch(&m,1);unlock_in_thread(&m);assert(waiter_changed(&asker));
     efs_buf_pressure_scratch(0);assert(waiter_changed(&asker));
     efs_buf_pressure_reset(); efs_buf_pressure_scratch_arm(); }

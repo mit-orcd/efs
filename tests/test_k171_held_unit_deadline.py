@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""K171: the data a held unit still owes is flushed under the caller's deadline, not the REPORT's 8 s.
+"""K171: the data a held unit still owes is flushed under the caller's deadline, not the REPORT's 8 s; the
+unit gate is raised for a scoped REPORT of one file and gone after the loop.
 
 Runs the production report_dirty_ino_complete (src/client/write.c) against a fake clock: the REPORT run, the
 unit wait and the flush are stubs that advance time and obey the thread deadline. K171_WRITE_SOURCE selects
@@ -33,6 +34,12 @@ struct run { int rc, resolved; uint64_t takes; };
 static struct run plan[4];
 static uint64_t seen_deadline[4], seen_end[4], flush_deadline, flush_takes, wait_takes;
 static int runs, flushes;
+/* The unit gate as complete drives it (test_k171_unit_gate.py runs the real one). */
+struct unit_gate { int up; };
+static __thread struct unit_gate *t_unit_gate;
+static int raises, drops_up, shaping[4], gate_up[4];
+static __attribute__((unused)) void unit_gate_raise(struct unit_gate *g,uint64_t i){assert(i==7&&!g->up);g->up=1;raises++;}
+static __attribute__((unused)) void unit_gate_drop(struct unit_gate *g){drops_up+=g->up;g->up=0;}
 static uint64_t report_clock_ms(void){return now;}
 /* The REPORT's wait of a wait scope, as complete sees it: begun by the run,
  * over B after that. */
@@ -62,13 +69,14 @@ static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolve
  (void)ino;(void)sync;assert(runs<4);
  seen_deadline[runs]=deadline;seen_end[runs]=end;
  seen_wait[runs]=applied;seen_since[runs]=applied?applied->since_ms:0;
+ shaping[runs]=t_unit_gate!=0;gate_up[runs]=t_unit_gate&&t_unit_gate->up;
  if(applied && !applied->since_ms)applied->since_ms=now;
  now+=plan[runs].takes;*resolved=plan[runs].resolved;return plan[runs++].rc;
 }
 ''' + extract('report_dirty_ino_complete') + r'''
 static void reset(uint64_t outer){
  memset(plan,0,sizeof(plan));runs=flushes=0;now=1000;deadline=outer;
- flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;
+ flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;raises=drops_up=0;
 }
 #define HELD (struct run){EFS_ERR_AGAIN,0,20}
 #define DONE (struct run){EFS_OK,0,20}
@@ -111,12 +119,25 @@ int main(void){
  assert(seen_deadline[0]==31000 && seen_end[0]==31000 && seen_deadline[1]==31000 && seen_end[1]==31000);
  assert(seen_wait[0] && seen_wait[1]==seen_wait[0]);
  assert(!seen_since[0] && !seen_since[1] && ended==2);            /* the second begins its own */
- /* With no thread deadline the unit wait and flush end at the REPORT's wait ... */
- reset(0);scoped=1;plan[0]=HELD;flush_takes=40000;
- assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_BUSY && runs==1 && flush_deadline==31000 && now==31000 && !deadline);
- /* ... and the next publication does not keep that as its deadline. */
- reset(0);scoped=1;plan[0]=HELD;plan[1]=DONE;flush_takes=11000;
- assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==2 && flush_deadline==31000 && !seen_deadline[1] && !seen_since[1]);
+ /* With no thread deadline nothing here sets one: the unit wait follows the
+  * writers, and the flush has its own waits. */
+ reset(0);scoped=1;plan[0]=HELD;plan[1]=DONE;flush_takes=40000;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==2 && !flush_deadline && !seen_deadline[1] && !seen_since[1]);
+ /* The gate: raised before the held-unit wait, kept for the shape of the next
+  * run (which lifts it), and gone after the loop on every way out. The first
+  * run shapes without one. */
+ reset(31000);scoped=1;plan[0]=HELD;plan[1]=HELD;plan[2]=DONE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && raises==1 && !shaping[0] && gate_up[1] && gate_up[2] && drops_up==1 && !t_unit_gate);
+ reset(31000);scoped=1;plan[0]=HELD;flush_takes=40000;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_BUSY && raises==1 && drops_up==1);
+ /* None for a whole-mount REPORT, a caller without a wait scope or a receipt
+  * recovery. */
+ reset(31000);scoped=1;plan[0]=HELD;plan[1]=DONE;
+ assert(report_dirty_ino_complete(0,1,1)==EFS_OK && !raises && !gate_up[1]);
+ reset(31000);plan[0]=HELD;plan[1]=DONE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && !raises && !gate_up[1]);
+ reset(31000);scoped=1;plan[0]=PARTIAL(20);plan[1]=DONE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && !raises);
  /* A recovery shares the wait of the run whose receipt it resolved ... */
  reset(0);scoped=1;plan[0]=PARTIAL(9000);plan[1]=DONE;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==2 && seen_wait[1]==seen_wait[0] && seen_since[1]==1000);
