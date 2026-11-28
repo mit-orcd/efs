@@ -414,6 +414,9 @@ int efs_client_busy_retry_take(void);
 uint64_t efs_client_opid_sig(void);
 void efs_client_opid_notify(void);
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);
+/* K171: one append's place among those asleep for an identity; zero it before its first sleep. */
+struct efs_append_turn { struct efs_append_turn *next; uint64_t order; };
+void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms);
 int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
                              const char *,uint32_t,uid_t,gid_t);
 int efs_client_create_resume(struct efs_client_create_request *,int probe_only);

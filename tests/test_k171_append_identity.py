@@ -6,7 +6,10 @@ its callers, sixteen identities). Sixteen appends, one per file, are parked in
 one wait of the loop; a create on another file is admitted meanwhile. One parked
 append whose reservation was already sent keeps its identity for the replay.
 With no identity free at the take, the append sleeps for one holding neither its
-stripe nor its stage, and starts its round again.
+stripe nor its stage, and starts its round again. Those asleep take freed
+identities in the order they first slept (order), one release wakes as many as
+it made room for (room), and a woken one that parks elsewhere holds no other
+file's append back (parked).
 
 usage: test_k171_append_identity.py [case ...]
 """
@@ -20,7 +23,11 @@ fuse = csrc.module('efs_fuse')
 rpc = (root / 'src/client/inode_rpc.c').read_text()
 CASES = ['stripe', 'writers', 'publication', 'slot',
          'sent-stripe', 'sent-writers', 'sent-publication', 'sent-slot',
-         'noslot', 'lostwake', 'rounds', 'deadline', 'nodeadline', 'exhausted']
+         'noslot', 'lostwake', 'rounds', 'deadline', 'nodeadline', 'exhausted',
+         'order', 'room', 'parked']
+
+
+turn = re.search(r'^struct efs_append_turn \{.*$', (root / 'src/client/client_internal.h').read_text(), re.M)[0]
 
 
 def fn(src, name, optional=False):
@@ -33,8 +40,8 @@ def fn(src, name, optional=False):
 
 admission = (fn(rpc, 'opid_take_locked') + fn(rpc, 'opid_begin') + fn(rpc, 'opid_end') +
              fn(rpc, 'efs_client_opid_sig') + fn(rpc, 'efs_client_opid_notify') +
-             fn(rpc, 'efs_client_opid_wait_changed').replace(
-                 'void efs_client_opid_wait_changed(', 'static void real_wait_changed(') +
+             fn(rpc, 'opid_room_locked') + fn(rpc, 'efs_client_append_turn_wait').replace(
+                 'void efs_client_append_turn_wait(', 'static void real_turn_wait(') +
              fn(rpc, 'efs_client_append_begin') + fn(rpc, 'efs_client_append_end') +
              fn(rpc, 'opid_try_begin') + fn(rpc, 'efs_client_append_try_begin', True))
 # The two optional names let the same harness run an older source as a control.
@@ -79,6 +86,7 @@ static int efs_client_rpc_past_deadline(void) {return deadline && stats_now_ms()
 /* One appending thread: which file, what it holds, what it saw. */
 struct appender {
  efs_ino_t ino;int stripe_held,staged,waited,publishing,stage_calls,reserves,rc;
+ int slept,park_woken,hold_send; /* park_woken: parks in the publication wait once it has slept */
  uint64_t seq,deadline;
 };
 static __thread struct appender *me;
@@ -86,7 +94,8 @@ static enum {NONE,STRIPE,WRITERS,PUBLICATION,SLOT} wait_at;
 static int after_send; /* the wait comes after a reservation that answered BUSY */
 static pthread_mutex_t gate_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
-static int parked,released,sleeps;
+static int parked,released,sleeps,nsent;
+static efs_ino_t sent_order[64]; /* the files, in the order of their sends */
 static int armed(void) {return me && !me->waited && me->reserves>=after_send;}
 static void park(void) {
  me->waited=1;
@@ -107,17 +116,28 @@ static int efs_qlock_lock(struct efs_qlock *l,uint64_t ino,const char *op) {
  int rc=pthread_mutex_lock(&l->m);assert(!rc);me->stripe_held=1;return EFS_OK;
 }
 
-static void real_wait_changed(uint64_t sig,unsigned max_ms);
-static void (*on_sleep)(void);
+''' + turn + r'''
+static struct efs_append_turn *opid_turns;
+static uint64_t opid_turn_order,opid_turn_used;
+#ifdef __APPLE__ /* no wait on a chosen clock there: the monotonic deadline is made relative */
+static int pthread_cond_clockwait(pthread_cond_t *c,pthread_mutex_t *m,clockid_t clock,const struct timespec *until) {
+ struct timespec now,left;clock_gettime(clock,&now);
+ long long ns=(until->tv_sec-now.tv_sec)*1000000000ll+until->tv_nsec-now.tv_nsec;if(ns<0)ns=0;
+ left.tv_sec=ns/1000000000;left.tv_nsec=ns%1000000000;
+ return pthread_cond_timedwait_relative_np(c,m,&left);
+}
+#endif
+static void real_turn_wait(struct efs_append_turn *t,unsigned max_ms);
+static int (*on_sleep)(void); /* nonzero: this sleep ends at once */
 static void (*on_stage_leave)(void);
-void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);
+void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms);
 ''' + admission + r'''
-void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms) {
+void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms) {
  /* The sleep for an identity holds nothing. */
- assert(!me->stripe_held && !me->staged);
+ assert(!me->stripe_held && !me->staged);me->slept=1;
  pthread_mutex_lock(&gate_mu);sleeps++;pthread_cond_broadcast(&gate_cv);pthread_mutex_unlock(&gate_mu);
- if(on_sleep)on_sleep();
- real_wait_changed(sig,max_ms);
+ if(on_sleep && on_sleep())return;
+ real_turn_wait(t,max_ms);
 }
 
 struct efs_append_stage {int unused;};
@@ -142,17 +162,21 @@ static int efs_client_unit_wait_writers(efs_ino_t ino) {
 }
 static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;return EFS_OK;}
 static uint64_t efs_open_append_handoff(efs_ino_t ino,int *publishing) {
- (void)ino;*publishing=wait_at==PUBLICATION && armed();return 0;
+ (void)ino;*publishing=(wait_at==PUBLICATION && armed()) || (me->park_woken && me->slept && !me->waited);return 0;
 }
 static int efs_open_append_published_wait(efs_ino_t ino) {
  (void)ino;assert(!me->stripe_held && !me->staged);park();return EFS_OK;
 }
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,
                                          const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
- (void)export;(void)ino;assert(me->stripe_held && me->staged && q->id.seq);
+ (void)export;assert(me->stripe_held && me->staged && q->id.seq);
  if(me->reserves++)assert(q->id.seq==me->seq); /* a sent identity is replayed */
  me->seq=q->id.seq;
  if(after_send && me->reserves==1)return EFS_ERR_BUSY;
+ pthread_mutex_lock(&gate_mu);
+ sent_order[nsent++]=ino;pthread_cond_broadcast(&gate_cv);
+ while(me->hold_send && !released)pthread_cond_wait(&gate_cv,&gate_mu);
+ pthread_mutex_unlock(&gate_mu);
  *start=0;*end=len;return EFS_OK;
 }
 static int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q) {
@@ -230,10 +254,11 @@ static void fill(void) {
 }
 static void end_oldest(void) {opid_end(others[0]);}
 static unsigned round_wakes;
-static void wake_often(void) {
- if(++round_wakes<1000)efs_client_opid_notify(); /* something else ended */
- else end_oldest();
+static int wake_often(void) {
+ if(++round_wakes<1000)return 1; /* a round that finds no identity */
+ end_oldest();return 0;
 }
+static int wake_soon(void) {usleep(10000);return 1;}
 
 static void no_slot(const char *c) {
  static struct appender a={.ino=1};
@@ -242,7 +267,7 @@ static void no_slot(const char *c) {
  fill();
  if(!strcmp(c,"exhausted"))g_client.opid_next=UINT64_MAX;
  if(!strcmp(c,"deadline"))a.deadline=start+200;
- if(!strcmp(c,"nodeadline")) {a.deadline=0;on_sleep=efs_client_opid_notify;}
+ if(!strcmp(c,"nodeadline")) {a.deadline=0;on_sleep=wake_soon;}
  if(!strcmp(c,"rounds"))on_sleep=wake_often;
  if(!strcmp(c,"lostwake"))on_stage_leave=end_oldest; /* between the refused take and the sleep */
  if(!strcmp(c,"noslot")) {
@@ -268,6 +293,72 @@ static void no_slot(const char *c) {
  }
 }
 
+/* Appends that each fell asleep before the next one started, so their places are in file order. */
+#define SLEEPERS 12
+static pthread_t sleeper_t[SLEEPERS];static struct appender sleeper_a[SLEEPERS];
+static void start_sleeper(unsigned i,int park_woken,int hold_send) {
+ pthread_mutex_lock(&gate_mu);int before=sleeps;pthread_mutex_unlock(&gate_mu);
+ sleeper_a[i]=(struct appender){.ino=i+1,.deadline=stats_now_ms()+5000,.park_woken=park_woken,.hold_send=hold_send};
+ assert(!pthread_create(&sleeper_t[i],NULL,append,&sleeper_a[i]));
+ pthread_mutex_lock(&gate_mu);while(sleeps==before)pthread_cond_wait(&gate_cv,&gate_mu);pthread_mutex_unlock(&gate_mu);
+ /* It counts before it links: wait for the link. */
+ for(;;) {
+  unsigned n=0;pthread_mutex_lock(&opid_mu);for(struct efs_append_turn *t=opid_turns;t;t=t->next)n++;pthread_mutex_unlock(&opid_mu);
+  if(n==i+1)break;
+  usleep(1000);
+ }
+}
+static void sent_at_least(int n) {
+ pthread_mutex_lock(&gate_mu);while(nsent<n)pthread_cond_wait(&gate_cv,&gate_mu);pthread_mutex_unlock(&gate_mu);
+}
+static void join_sleepers(unsigned n) {
+ for(unsigned i=0;i<n;i++) {assert(!pthread_join(sleeper_t[i],NULL));assert(!sleeper_a[i].rc && sleeper_a[i].reserves==1);}
+}
+static void in_order(void) {
+ fill();
+ for(unsigned i=0;i<SLEEPERS;i++)start_sleeper(i,0,0);
+ /* Each end of the then oldest identity makes room for exactly one. */
+ for(unsigned i=0;i<SLEEPERS;i++) {
+  opid_end(others[i]);sent_at_least(i+1);
+  while(held()!=EFS_OPID_INFLIGHT-i-1)usleep(1000); /* that sender has ended its identity */
+ }
+ join_sleepers(SLEEPERS);
+ /* Nobody left a sleep to find no identity: not on a take, nor on an end under a shut window. */
+ if(sleeps!=SLEEPERS) {fprintf(stderr,"%d sleeps for %d appends\n",sleeps,SLEEPERS);exit(1);}
+ for(unsigned i=0;i<SLEEPERS;i++)
+  if(sent_order[i]!=i+1) {fprintf(stderr,"send %u was the append of file %llu\n",i,(unsigned long long)sent_order[i]);exit(1);}
+}
+/* The oldest identity holds the window shut over fifteen free slots: its one end lets every sleeper send. */
+static void room(void) {
+ fill();
+ for(unsigned i=1;i<EFS_OPID_INFLIGHT;i++)opid_end(others[i]);
+ for(unsigned i=0;i<SLEEPERS;i++)start_sleeper(i,0,1); /* they keep their identities: no later end */
+ end_oldest();
+ sent_at_least(SLEEPERS);
+ pthread_mutex_lock(&gate_mu);released=1;pthread_cond_broadcast(&gate_cv);pthread_mutex_unlock(&gate_mu);
+ join_sleepers(SLEEPERS);
+}
+/* The first sleeper leaves and parks: another file's append takes the free identity, and the next end lets the
+ * second sleeper go. */
+static void parked_head(void) {
+ static struct appender other={.ino=40};
+ fill();
+ start_sleeper(0,1,0);start_sleeper(1,0,0);
+ end_oldest();
+ pthread_mutex_lock(&gate_mu);while(!parked)pthread_cond_wait(&gate_cv,&gate_mu);pthread_mutex_unlock(&gate_mu);
+ /* One change lets one sleeper go: a wake without another change leaves the second asleep beside the free identity. */
+ pthread_mutex_lock(&opid_mu);pthread_cond_broadcast(&opid_cv);pthread_mutex_unlock(&opid_mu);usleep(50000);
+ assert(!nsent);
+ other.deadline=stats_now_ms()+5000;
+ struct appender *was=me;append(&other);me=was;
+ assert(!other.rc && other.reserves==1);
+ opid_end(others[1]);
+ assert(!pthread_join(sleeper_t[1],NULL));assert(!sleeper_a[1].rc && nsent==2);
+ opid_end(others[2]); /* room for the first again, whether it asks now or after a sleep */
+ pthread_mutex_lock(&gate_mu);released=1;pthread_cond_broadcast(&gate_cv);pthread_mutex_unlock(&gate_mu);
+ assert(!pthread_join(sleeper_t[0],NULL));assert(!sleeper_a[0].rc && nsent==3);
+}
+
 int main(int argc,char **argv) {
  assert(argc==2);
  pthread_mutexattr_t at;pthread_mutexattr_init(&at);pthread_mutexattr_settype(&at,PTHREAD_MUTEX_ERRORCHECK);
@@ -277,7 +368,10 @@ int main(int argc,char **argv) {
  const char *w=after_send?c+5:c;
  wait_at=!strcmp(w,"stripe")?STRIPE:!strcmp(w,"writers")?WRITERS:
          !strcmp(w,"publication")?PUBLICATION:!strcmp(w,"slot")?SLOT:NONE;
- if(wait_at!=NONE)held_wait(after_send?1:EFS_OPID_INFLIGHT);
+ if(!strcmp(c,"order"))in_order();
+ else if(!strcmp(c,"room"))room();
+ else if(!strcmp(c,"parked"))parked_head();
+ else if(wait_at!=NONE)held_wait(after_send?1:EFS_OPID_INFLIGHT);
  else no_slot(c);
  return 0;
 }
@@ -289,7 +383,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-identity-') as tmp:
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
                    shlex.split(os.environ.get('EXTRA_CFLAGS', '')) +
-                   ['-g', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
+                   ['-g', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
                     f'-I{root}/include', str(p), '-o', str(p.with_suffix(''))], check=True, timeout=60)
     failed = []
     for case in want:

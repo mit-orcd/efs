@@ -122,11 +122,13 @@ static int efs_client_append_try_begin(struct efs_opid_req *q) {
  inflight++;assert(inflight<=1);return 7;
 }
 static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;wired=0;}
-static uint64_t efs_client_opid_sig(void) {return id_waits;}
 /* The sleep for an identity: nothing held. It ends at the next change (600 ms
  * on, while one is scripted) or with its time. */
-static void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms) {
- assert(sig==id_waits && !inflight);
+struct efs_append_turn {struct efs_append_turn *next;uint64_t order;};
+static unsigned passes; /* the next sleeper told to look */
+static void efs_client_opid_notify(void) {passes++;}
+static void efs_client_append_turn_wait(struct efs_append_turn *turn,unsigned max_ms) {
+ assert(!inflight);turn->order=1;
  assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);
  id_waits++;last_wait=max_ms;now+=begin_release_after?600:max_ms;
 }
@@ -200,7 +202,7 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=0;
+ rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
  identity_lines=0;hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
  cached_size=flush_calls=flush_rc=clear_publish_on_wait=unit_rc=0;pub_waits=unit_waits=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe.m));
@@ -232,14 +234,14 @@ int main(void) {
  /* K143: the burst age clock starts at the successful reserve, after the wait (call 3 at now), not before the loop. */
  assert(open_ref.append_burst_ms==now && now>1000 && sleeps==2);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
- /* A full window: two tries, one sleep to the deadline with nothing held. */
- reset();begin_failure=1;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !ends && now==deadline && begins==2 && id_waits==1 && last_wait==100);free_stripe();
- reset();begin_failure=1;begin_release_after=3;deadline=3000;accept_after=1;
- assert(!append_reserve_offset(1,8,&off,NULL) && begins==3 && calls==1 && ends==1 && now==1600 && off==100 && id_waits==1);
+ /* A full window: one try, one sleep to the deadline with nothing held. */
+ reset();begin_failure=1;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !ends && now==deadline && begins==1 && id_waits==1 && last_wait==100 && passes==1);free_stripe();
+ reset();begin_failure=1;begin_release_after=2;deadline=3000;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && begins==2 && calls==1 && ends==1 && now==1600 && off==100 && id_waits==1 && passes==1);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* Without a deadline: one second over all rounds. */
- reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==4 && id_waits==1 && last_wait==1000 && !calls && !ends);free_stripe();
- reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
+ reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && id_waits==1 && last_wait==1000 && !calls && !ends);free_stripe();
+ reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
  reset();accept_after=1;extent_failure=1;
  assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
  reset();accept_after=1;
@@ -320,8 +322,8 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* A full window at the probe (the takes after the first reserve are refused): sleep, then probe. */
  /* 500 sleeps, more than the 400 attempts. */
- reset();deadline=1000000;foreign_calls=1;accept_after=2;full_from=2;full_to=1001;begin_release_after=1;
- assert(!append_reserve_offset(1,8,&off,NULL) && calls==2 && probes==1 && id_waits==500 && begins==1003 && ends==3 && !inflight);
+ reset();deadline=1000000;foreign_calls=1;accept_after=2;full_from=2;full_to=501;begin_release_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==2 && probes==1 && id_waits==500 && begins==503 && ends==3 && !inflight);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=1003;foreign_calls=1000;

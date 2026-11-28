@@ -352,6 +352,54 @@ int efs_client_put_id(struct efs_opid *out)
     pthread_mutex_unlock(&opid_mu);return EFS_OK;
 }
 
+/* K171: appends asleep for an identity, ordered by when each first slept. */
+static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
+static uint64_t opid_turn_order;
+static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
+
+/* opid_mu held. The two conditions of opid_take_locked, to decide only whether to leave the sleep. */
+static int opid_room_locked(void)
+{
+    uint64_t low = 0;
+    int room = 0;
+    for (unsigned i = 0; i < EFS_OPID_INFLIGHT; i++) {
+        uint64_t seq = g_client.opid_inflight[i];
+        if (!seq) room = 1;
+        else if (!low || seq < low) low = seq;
+    }
+    return room && (!low || g_client.opid_next - low < EFS_OPID_REPLY_CACHE);
+}
+
+/* Sleep until, after a change no other sleeper has left on, an identity can be taken and no append that first slept
+ * earlier is asleep for one; or for max_ms. So each change lets at most one go, the oldest, instead of all racing
+ * for each freed identity. It orders the sleepers only:
+ * opid_take_locked admits every caller as before, so one that is not asleep may take ahead of them, and one that has
+ * left and then blocks elsewhere holds nobody back. Who leaves calls efs_client_opid_notify once it has taken or
+ * given up: the next one looks then. */
+void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += max_ms / 1000;
+    until.tv_nsec += (long)(max_ms % 1000) * 1000000;
+    if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&opid_mu);
+    if (!me->order) me->order = ++opid_turn_order;
+    struct efs_append_turn **at = &opid_turns;
+    while (*at && (*at)->order < me->order) at = &(*at)->next;
+    me->next = *at; *at = me;
+    for (;;) {
+        if (opid_turns == me && g_client.opid_changes != opid_turn_used && opid_room_locked()) {
+            opid_turn_used = g_client.opid_changes;
+            break;
+        }
+        if (pthread_cond_clockwait(&opid_cv, &opid_mu, CLOCK_MONOTONIC, &until)) break;
+    }
+    for (at = &opid_turns; *at != me; at = &(*at)->next) {}
+    *at = me->next;
+    pthread_mutex_unlock(&opid_mu);
+}
+
 /* opid_mu is held. Allocation and the receipt-window check are one action;
  * both waiting namespace admission and lock-owning lease admission use it.
  * `who` names the admitting call site for the diagnostics. */

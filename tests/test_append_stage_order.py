@@ -53,7 +53,7 @@ int main(void){
  reset();rpc_fail=EFS_ERR_IO;
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&!stage_active&&abandons==1&&!cached_size);free_stripe();
  /* K171: a full window at the take: the stage is left for the sleep, then entered again. */
- reset();stage_calls=0;deadline=now+30000;begin_failure=1;begin_release_after=3;accept_after=1;
+ reset();stage_calls=0;deadline=now+30000;begin_failure=1;begin_release_after=2;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,&stage)&&id_waits==1&&stage_calls==2&&calls==1);
  finish(&stage);
  puts("prepared reserve: slot refusal ends it, counted old-unit drain after its writers, RPC retry and foreign-owner abandon release own acceptor; grant retains it without reflecting EOF PASS");

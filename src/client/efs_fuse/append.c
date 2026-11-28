@@ -368,16 +368,18 @@ static int append_publication_wait(efs_ino_t ino,int *held)
  * the mount (opid_take_locked). So the take never waits. With none free, the
  * stage and the stripe are given back first, the sleep is for an identity to
  * end, and the caller starts its round again: that older operation may need
- * the stripe to finish. Returns the slot; -1 with the stripe retaken, ask
- * again; -2 without it, give up. */
+ * the stripe to finish. The sleepers leave in the order they first slept
+ * (turn). Returns the slot; -1 with the stripe retaken, ask again; -2 without
+ * it, give up. */
 static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
-                                struct efs_append_stage *stage, uint64_t *until, int *held)
+                                struct efs_append_stage *stage, uint64_t *until,
+                                struct efs_append_turn *turn, int *held)
 {
     int slot = efs_client_append_try_begin(q);
-    if (slot >= 0) return slot;
-    uint64_t sig = efs_client_opid_sig(); /* before the try that decides to sleep */
-    slot = efs_client_append_try_begin(q);
-    if (slot >= 0) return slot;
+    if (slot >= 0) {
+        if (turn->order) { turn->order = 0; efs_client_opid_notify(); } /* the next sleeper looks */
+        return slot;
+    }
     if (stage) efs_client_append_stage_leave(stage);
     efs_buf_pressure_unlock(append_mu(ino));
     *held = 0;
@@ -388,7 +390,7 @@ static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
         end = *until;
     }
     if (now >= end) return -2;
-    efs_client_opid_wait_changed(sig, (unsigned)(end - now));
+    efs_client_append_turn_wait(turn, (unsigned)(end - now));
     if (append_lock(ino, "append") != EFS_OK) return -2;
     *held = 1;
     return -1;
@@ -460,6 +462,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
 {
     uint64_t ns = 0, start = 0, id_until = 0;
     struct efs_opid_req q = {0};
+    struct efs_append_turn turn = {0}; /* order set: it has slept for an identity and not taken one */
     int slot = -1; /* held only from a send on: sent, then kept for replay */
     int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0, must_probe = 0;
 
@@ -478,7 +481,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * under a fresh one: a probe proposes nothing, so waiting
                  * costs no Raft entry, and the identity is held for this one
                  * request only. */
-                slot = append_identity_take(ino, &q, NULL, &id_until, &held);
+                slot = append_identity_take(ino, &q, NULL, &id_until, &turn, &held);
                 if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
                 int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
@@ -516,7 +519,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 if (rc != EFS_OK) break;
             }
             if (slot < 0) { /* else: the sent identity, replayed */
-                slot = append_identity_take(ino, &q, stage, &id_until, &held);
+                slot = append_identity_take(ino, &q, stage, &id_until, &turn, &held);
                 if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
@@ -603,6 +606,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         fflush(stderr);
     }
     if (slot >= 0) efs_client_append_end(slot);
+    if (turn.order) efs_client_opid_notify(); /* gave up: the next sleeper looks */
     if (slot == -2) {
         fprintf(stderr, "append-no-identity ino=%llu len=%llu: gave up before a send (no identity free by the deadline, the sequence used up, or the stripe not retaken after the wait); nothing sent\n",
                 (unsigned long long)ino, (unsigned long long)len);
