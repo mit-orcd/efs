@@ -10,7 +10,7 @@ TREE/tests/faults/efsd: it shows what a build that has the K199 halt answers ove
 and cannot apply. They are started a second time to show that the halt returns.
 
 With --recover-with TREE (a tree whose server applies what stalled this one), the members are started again under
-TREE's server and the call that never returned must have been applied: the entry is there, a mkdir at the root
+TREE's server (efs-mgmt and efs-fuse are TREE's too from then on) and the call that never returned must have been applied: the entry is there, a mkdir at the root
 succeeds and the replicas are identical. K199_RESTART=1 does the same restart with this tree after a call that
 succeeded. K199_HALT_FIRST=TREE2 first starts the members under TREE2's server, which has to halt on the entry.
 
@@ -145,6 +145,12 @@ def restarted(cl, tree, tag, left):
             cl.c.stop(i)
 
 
+def use(tree):
+    """the server and tools of TREE from here on: another build may speak another protocol version"""
+    t = Path(tree).resolve()
+    k.EFSD, k.MGMT, k.FUSE = t / 'tests/faults/efsd', t / 'efs-mgmt', t / 'efs-fuse'
+
+
 def apply_times(cl, i):
     return [f'{a}:{b}' for a, b in re.findall(r'k199-apply len=(\d+) us=(\d+)', cl.c.log(i))]
 
@@ -157,16 +163,24 @@ def replayed(cl, tree, made, tag):
     for i in (1, 2, 3):
         cl.c.stop(i)
     if os.environ.get('K199_HALT_FIRST'):  # a tree that halts on the entry runs over the stores before TREE does
-        k.EFSD = Path(os.environ['K199_HALT_FIRST']).resolve() / 'tests/faults/efsd'
+        use(os.environ['K199_HALT_FIRST'])
         for i in (1, 2, 3):
             cl.c.restart(i)
-        wait(cl.c, 'every member halted', lambda: cl.count(' INCOMPATIBLE entry ') >= 3)
+        try:
+            wait(cl.c, 'every member halted', lambda: cl.count(' INCOMPATIBLE entry ') >= 3)
+        except AssertionError:
+            for i in (1, 2, 3):
+                status = k.mgmt(cl.c.env, 'raft-status', cl.c.ep(i))[1]
+                print(f'{tag}: halting build, member {i}: halt lines {cl.c.log(i).count(" INCOMPATIBLE entry ")}; ' +
+                      ' | '.join(x.strip() for x in status.splitlines() if re.search(r'\bgroup[= ]0\b', x)))
+                print('\n'.join(x[:240] for x in cl.c.last_run(i).splitlines()[-12:]), flush=True)
+            raise
         for i in (1, 2, 3):
             line = [x for x in cl.c.log(i).splitlines() if ' INCOMPATIBLE entry ' in x][-1]
             print(f'{tag}: halting build, member {i}: {line[line.index("raft-host:"):]}', flush=True)
             cl.c.stop(i)
     halts = cl.count(' INCOMPATIBLE entry ')
-    k.EFSD = Path(tree).resolve() / 'tests/faults/efsd'
+    use(tree)
     for i in (1, 2, 3):
         cl.c.restart(i)
     cl.c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})

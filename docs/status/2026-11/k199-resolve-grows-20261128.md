@@ -1,15 +1,16 @@
 # K199 step 2: a large commit applies instead of being refused (Nov 28 2026)
 
-Verdict: **PASS on amd at `9b8b7bae4` (devel `e05447ac8` merged) and earlier on intel2: a directory rename and an
+Verdict: **PASS on intel2 at `7368d3bde` (devel `595b1266d`, wave 148, merged): a directory rename and an
 expiry-policy create into a deep one-shard chain succeed, the group keeps applying, and a group that the old build
-stalled, or that step 1 halted, applies the entry after a restart. One failure: the stack frame test under gcc 15,
-which devel also fails there, with one frame larger here. NOTRUN: full gate, gcc 11 frames, TSan, ASan, Python 3.9 execution (changed scripts
-only parsed under 3.9.6), RDMA.** Row [K199](../k/K199.md). Branch `claude/k199-resolve-paging`, on top of
+stalled, or that step 1 halted, applies the entry after a restart. One failure elsewhere: on amd (gcc 15, before wave
+148 was merged) the stack frame test fails, as it does on devel there, with one frame larger here; it passes under gcc
+14. NOTRUN: full gate, gcc 11 frames, TSan, ASan, Python 3.9 execution (changed scripts only parsed under 3.9.6),
+RDMA.** Row [K199](../k/K199.md). Branch `claude/k199-resolve-paging`, on top of
 [step 1](k199-apply-halt-20261128.md) (`7336a2e07`, on devel as `e05447ac8`).
 
 ## What an application sees
 
-| call | before wave 147 (`3fb2b260d`) | step 1 (devel `e05447ac8`) | this change |
+| call | before wave 147 (`3fb2b260d`) | step 1 (devel `e05447ac8` to `595b1266d`) | this change |
 |---|---|---|---|
 | `rename()` of a directory, new parent 38 deep, all on one metadata shard | `EBUSY`; the group applies nothing more | `EOVERFLOW` above 8 ancestors on a shard | succeeds (measured up to 143 deep) |
 | the same, 144 deep | not run | `EOVERFLOW` | `EOVERFLOW` (more than 144 directories to guard) |
@@ -18,8 +19,9 @@ only parsed under 3.9.6), RDMA.** Row [K199](../k/K199.md). Branch `claude/k199-
 | a group already stalled by the 38-deep rename | stays stalled over restarts | halts with a log line | after a restart on this build, also after step 1 had halted it: the rename is there, `mkdir()` works, replicas identical |
 
 So step 1's statement that recovery needs a fresh format does not hold for this build: the same stores were stalled
-by `3fb2b260d`, started on `e05447ac8` (all three members logged the halt) and then on this change, which applied the
-entry (amd).
+by `3fb2b260d`, started on devel `595b1266d` (all three members logged the halt) and then on this change, which applied
+the entry. `595b1266d` and this change speak protocol 7 and `3fb2b260d` speaks 6, so `efs-mgmt` and the mounts are
+restarted from the new build together with the servers.
 
 POSIX lists no `EOVERFLOW` for `rename()` or `mknod()`; the server already answered it there on devel.
 
@@ -51,6 +53,13 @@ it, the halt line and one comment. A RESOLVE command carries no item count; a sn
 the accumulator stays on the heap (`tests/test_txn_stack_frames.py` refuses an on-stack one). No reference to the removed
 names or halt wording is left outside `docs/archive` and the generated graph.
 
+One more user came with step 1: a compile-time assert in `src/meta/append_plan.c` that an append completion's records
+on one shard (12 images and 2 owner records, 43 items) fit the 48. It is **removed, no longer needed**: there is no
+per-shard capacity left, and the whole completion is small by its own run-time checks: at most `EFS_META_LANES` + 4 +
+`EFS_META_APPEND_COMPLETE_MAX` captured records, one more when it closes the file (77 in all, `EFS_ERR_INVAL` above
+that), against 8,192 per transaction. The check of 12 images per shard stays. K194 (wave 148) adds no records to
+a transaction (its author, by reading).
+
 ## The ceiling in operator terms
 
 | | records of one transaction | keys in its commit |
@@ -70,67 +79,46 @@ Memory: the accumulator takes about 5 KB per item, so about 3 MB for 610 and 165
 
 ## Apply time
 
-The group's apply runs on the pump thread under the host lock, so a commit holds the group for this long.
+The group's apply runs on the pump thread under the host lock, so a commit holds the group for this long. intel2,
+devel `595b1266d` against `7368d3bde`.
 
-**The largest legitimate transaction, before and after** (unit level, `resolve_bench.c`: one committed RESOLVE on an
-LSM store without sync, 400 rounds, 5 runs, amd, a host shared with another session, load average 2.6 to 4.9; devel
-`e05447ac8` against `9b8b7bae4`; range of the run medians, and of the run p99s, µs):
-
-| RESOLVE | devel median (p99) | this change median (p99) |
-|---|---|---|
-| ordinary, 14 items | 18-26 (37-63) | 17-27 (34-65) |
-| 46 items | 125-181 (211-289) | 125-175 (214-441) |
-| rename, 144 guards, 168 items | refused | 964-996 (1,492-1,520) |
-| expiry create, 580 guards, 613 items | refused | 769-806 (2,496-2,713) |
-
-Each case runs on the same store after the ones before it and includes what earlier rounds left, so only the two
-columns of a row compare: the 613-item row is quicker than the 168-item row for that reason. About 1 ms at the median
-and under 3 ms at p99 for the largest.
-
-Earlier, on intel2, before the merge (same sources; devel then `3fb2b260d`). Live, time inside `host_apply` for the call's largest RESOLVE entry, TCP loopback, 3 runs of 3 members
-(median, range; ms):
+**In a cluster**: time inside `host_apply` for the call's largest RESOLVE entry, 3 runs of 3 members (median, range;
+ms):
 
 | call | devel | this change |
 |---|---|---|
-| rename, depth 1 | 0.39 (0.30-0.69) | 0.62 (0.52-0.80) |
-| rename, depth 37 | 0.49 (0.35-0.55) | 0.36 (0.28-0.55) |
-| rename, depth 143 (144 guards) | cannot apply | 0.76 (0.67-0.80) |
-| expiry create, depth 1 | 0.73 (0.36-0.83) | 0.80 (0.41-0.89) |
-| expiry create, depth 144 | cannot apply | 2.9 (2.4-3.2) |
+| rename, depth 1 | 0.60 (0.39-0.82) | 0.58 (0.33-0.72) |
+| rename, depth 8 | 0.47 (0.29-0.67) | 0.60 (0.44-0.69) |
+| rename, depth 143 (144 guards) | refused | 0.87 (0.72-0.94) |
+| expiry create, depth 1 | 0.71 (0.55-0.85) | 0.75 (0.58-0.83) |
+| expiry create, depth 3 | 0.65 (0.57-0.89) | 0.71 (0.55-0.94) |
+| expiry create, depth 144 | refused | 2.9 (2.5-3.2) |
 
-Each run has its own shard layout, so entries of the "same" call differ in size between builds; the live figures do
-not resolve a difference for ordinary calls. The benchmark on intel2 (4 runs; range of the run medians, µs):
+Each run has its own shard layout, so entries of the "same" call differ in size between builds; these figures do not
+resolve a difference for ordinary calls.
 
-| RESOLVE | devel | this change |
+**Unit level** (`resolve_bench.c`: one committed RESOLVE on an LSM store without sync, 400 rounds, 4 runs; range of
+the run medians, and of the run p99s, µs):
+
+| RESOLVE | devel median (p99) | this change median (p99) |
 |---|---|---|
-| 14 items | 25-35 | 31-36 |
-| 46 items | 156-172 | 158-170 |
-| 168 items (144 guards) | refused | 1,136-1,173 (p99 about 1,850) |
-| 613 items (591 records) | refused | 1,124-1,199 (p99 3,100-7,300) |
+| ordinary, 14 items | 35 (66-88) | 25-36 (61-74) |
+| 46 items | 153-170 (266-285) | 154-168 (275-303) |
+| rename, 144 guards, 168 items | refused | 1,161-1,173 (1,836-1,876) |
+| expiry create, 580 guards, 613 items | refused | 1,155-1,215 (3,550-7,219) |
 
-In a cluster the largest commits took 0.76 ms and 2.9 ms (live table).
+Each case runs on the same store after the ones before it and includes what earlier rounds left, so only the two
+columns of a row compare. The largest legitimate transaction could not be applied before; here it takes 2.9 ms in a
+cluster, and 1.2 ms at the median in the benchmark with a p99 up to 7.2 ms.
 
 ## Environment and build
 
-**Rerun on the merged tree:** amd-395, source by `git archive` of `9b8b7bae4` (devel `e05447ac8` merged), with
-`e05447ac8` and `3fb2b260d` trees for comparison and recovery (their `scripts/evidence/k199` from `9b8b7bae4`). One
-host, 3 members and FUSE mounts over TCP loopback, kernel-selected ports (the expiry POSIX fixture on 18660-18663),
-stores on NVMe, buffered I/O, 32 CPUs, 119 GiB, kernel `7.0.0-43-generic`, gcc 15.2.0, Python 3.14.4, shared with
-another session. sha256 of `efsd`: this change `535b17ac...`, step 1 `7a3b0325...`, `3fb2b260d` `822b9594...`
-(all binaries in `binaries.sha256`).
-
-**Earlier:** intel2, one host, 3 members and FUSE mounts over TCP loopback, ports 18800-18899, xfs on `/home`,
-buffered I/O, 8 CPUs, 15 GiB, kernel `6.12.0-211.67.1.el10_2`, gcc 14.3.1, Python 3.12.15.
-
-- Live runs and live apply times: sources of `01083973e`, scripts of `753f58f1c`.
-- Unit tests, daemon tests, benchmark table, frames: `abb391fd7` (all 2,497 files under `src include tests scripts
-  Makefile` compared by sha256). Between the two only the accumulator's member order and its free loop changed.
-- `f68bfa204` adds only the publication compile-time assert. Rebuilt (`efsd`, `libefs.a`) and re-run on it: the 13
-  unit binaries, the 235 `tests/test_*.py` that mention `csrc`, `mkdir_alloc_claim_gate.py` and the frame test; all
-  pass. On the same sources, a second build (`efsd` `81d24f1b...`): the 67 other tests that read the changed sources;
-  all pass.
-- sha256, this change: `efsd` `1b2a5e9c...`, `efs-fuse` `c3c800fb...`, `tests/faults/efsd` `75ce4036...`; devel:
-  `db217857...`, `808c3ab2...`, `250aac3c...`.
+intel2, one host, 3 members and FUSE mounts over TCP loopback, ports 18800-18899, xfs on `/home`, buffered I/O, 8
+CPUs, 15 GiB, kernel `6.12.0-211.67.1.el10_2`, gcc 14.3.1, Python 3.12.15, no other EFS process of the account at the
+start; default store quota of the test harness. Source by `git archive` of `7368d3bde`, with `595b1266d` (step 1 and
+K194) and `3fb2b260d` trees for comparison and recovery (their `scripts/evidence/k199` from `7368d3bde`). sha256 of
+`efsd`: this change `6c964d4b...`, devel `fdda19f3...`, `3fb2b260d` `e907e698...` (all binaries in
+`binaries.sha256`).
 
 ## Reproduce
 
@@ -163,7 +151,7 @@ Recovery: copy `scripts/evidence/k199` into a built devel tree and run it there.
 python3 scripts/evidence/k199/deep_rename.py 38 --recover-with ../head
 ```
 
-Recovery through step 1: the same in a `3fb2b260d` tree, with a built `e05447ac8` tree as `../step1`.
+Recovery through step 1: the same in a `3fb2b260d` tree, with a built `595b1266d` tree as `../step1`.
 
 ```sh
 K199_HALT_FIRST=../step1 python3 scripts/evidence/k199/deep_rename.py 38 --recover-with ../head
@@ -186,61 +174,63 @@ Daemons: `tests/posix/posix_expiry.py --private`,
 `tests/test_expiry_policy_live.py`, `tests/test_k184_create_stale.py`, `tests/test_k192_mknod_burst.py`,
 `tests/test_k189_mkdir_exclusive.py`, `tests/test_k154_prepared_retry.py unlink` and `rmdir`,
 `tests/test_k189_commit_aborted.py unlink`, `tests/test_k189_name_matrix.py root nested --families-ab`,
-`tests/test_k126_rename_guard.py`.
+`tests/test_k126_rename_guard.py`, and `tests/test_k188_held_append.py` three times, with the arguments `rewrite`,
+`cut` and `open closed stale-cut lost relen held`.
 
 ## Results
 
-On amd at `9b8b7bae4`:
+On intel2 at `7368d3bde`:
 
 | check | result |
 |---|---|
-| 13 unit binaries; 235 `csrc` tests; `mkdir_alloc_claim_gate.py` | pass |
-| the 67 other tests reading the changed sources | 66 pass; `test_txn_stack_frames.py` fails (below) |
-| the 9 daemon runs listed under Reproduce, and the name matrix 36/36 | pass |
+| 13 unit binaries; 236 `csrc` tests; `mkdir_alloc_claim_gate.py` | pass |
+| the 67 other tests reading the changed sources (B6, K22, K163, K168 and the frame test among them) | pass |
+| the 13 daemon runs listed under Reproduce (the name matrix 36/36; the three K188 held-append runs) | pass |
 | live: rename 38, 143 (restart) and 144; create 20, 143, 144 (restart), 145, 150 one shard and spread | as in the first table |
-| live: `3fb2b260d` 37 deep works, 38 deep stalls; restart on this change, directly and after step 1 halted it | applied, replicas identical |
-| live: step 1, rename 9 deep and create 4 deep | `EOVERFLOW` (its refusals, gone here) |
+| live: `3fb2b260d` 37 deep works, 38 deep stalls; restart on this change, directly (1 run) and after devel `595b1266d` halted on it (3 runs, all three members) | applied, replicas identical |
+| live: devel `595b1266d`, rename 9 deep and create 4 deep | `EOVERFLOW` (step 1's refusals, gone here) |
 
-**Frames under gcc 15.** The limits were measured with gcc 11. Under gcc 15 the test fails on devel `e05447ac8` and
-here: `host_put_orphan_pass` 8,208 and `server_raft_host_mkdir` 29,256 bytes on both; `host_report_once` 31,704 on
-devel and 38,360 here, over its 26,624. The difference is inlining: here gcc 15 puts `host_resolve_caught_up` (22,256 on
-devel) into `host_report_once` and keeps `host_pub_unit_commit` (11,696) out of line, on devel the other way round.
-gcc 14 passed on this source (intel2); gcc 11 is NOTRUN. Other devel-to-here changes under gcc 15: `host_apply` 352 to
-448, `host_prep_raw_pack` 64 to 128, `host_prep_async` 9,248 to 9,312, `res_add_put` 560 to 592, `res_cb` 11,120 on
-both.
+The unit tests of this change are in the first row:
 
-Earlier on intel2:
-
-| check | result |
+| test | what it asserts |
 |---|---|
-| 13 unit binaries; 235 `csrc` tests; `mkdir_alloc_claim_gate.py` | pass |
-| 67 other tests reading the changed sources (A6, B6, K22, K163 and K168 among them) | pass |
-| the 9 daemon runs above, and the name matrix 36/36 | pass (expiry POSIX 120 s, K126 70 s, others 6-30 s) |
-| `test_k199_resolve_grows` | 300 exclusive records and 600 guards, COMMIT and ABORT: one batch each, versions bumped from current, no record left |
-| `test_k199_resolve_halt` | 600 records apply and stay over restarts; a batch of 32,968 records and a RESOLVE of 32,769 halt with the cause, nothing applied; 208 allocations of a 100-record apply each failed once (all that grow the batch among them): retried, nothing half-applied, 101 needed the store reopened (as on devel after a failed commit) |
+| `test_k199_resolve_grows` (in `test_txn`) | 300 exclusive records and 600 guards, COMMIT and ABORT: one batch each, versions bumped from current, no record left |
+| `test_k199_resolve_halt` (in `test_snap_import_pump`) | 600 records apply and stay over restarts; a batch of 32,968 records and a RESOLVE of 32,769 halt with the cause, nothing applied; 208 allocations of a 100-record apply each failed once (all that grow the batch among them): retried, nothing half-applied, 101 needed the store reopened (as on devel after a failed commit) |
 | `test_namespace_bounds.py` | the 8,193rd PREPARE of a transaction is `EOVERFLOW`; interleaved transactions keep their counts |
 | `test_kv_lsm` | a batch past the key or byte ceiling is the never-appliable error and commits nothing |
 
-Two lines in the raw logs look like failures and are runner mistakes: `test_txn_batch_apply BUILD FAIL` in a unit
-summary (it is a Python test, which passes in the Python list), and `test_k189_name_matrix rc=2` (run without its
-shape arguments; the run listed above passes).
+**Frames, gcc 14** (`-fstack-usage`, bytes, devel `595b1266d` to this change): `res_cb` 10,736 to 11,056 (limit
+12,288), `host_apply` 352 to 416; `host_report_once` 24,568, `host_resolve_caught_up` 21,744 and
+`host_pub_unit_commit` 11,648 on both.
 
-Frames (gcc 14 `-fstack-usage`, changed `.c` files, devel to this change, bytes): `res_cb` 10736 to 11056,
-`efs_txn_drop` 11632 to 11648, `host_apply` 336 to 416, `host_prep_raw_pack` 64 to 112, `host_prep` 9264 to 9232,
-`host_prep_async` 9216 to 9232, `host_ug_pin` 12144 to 12128; `res_add_put` 560 with its helper inlined;
-`efs_txn_resolve` unchanged.
+**Frames, gcc 15** (amd, `9b8b7bae4` with devel `e05447ac8`, before wave 148). The limits were measured with gcc 11.
+Under gcc 15 the test fails on devel and here: `host_put_orphan_pass` 8,208 and `server_raft_host_mkdir` 29,256 bytes
+on both; `host_report_once` 31,704 on devel and 38,360 here, over its 26,624. The difference is inlining: here gcc 15
+puts `host_resolve_caught_up` (22,256 on devel) into `host_report_once` and keeps `host_pub_unit_commit` (11,696) out
+of line, on devel the other way round. gcc 15 has not seen the merged head, and gcc 11 is NOTRUN. The other checks of
+that run passed too (235 `csrc` tests, 66 of the 67 others, the daemon and recovery runs).
+
+Runner mistakes in the raw logs, not failures: `test_txn_batch_apply BUILD FAIL` in the unit summary (it is a Python
+test, which passes in the Python list); `## rest rc=1` in `all.out` (the runner's last command counts leftover mounts,
+none); `*.old-harness.log` in the recovery logs (the script then checked the new servers with the old tree's
+`efs-mgmt`, which speaks protocol 6; the script now switches tools with the server, and only the recovery cases were
+run again, with the script as committed after `7368d3bde`).
 
 ## Limits
 
 - The "value over the record bound" halt is **untested**: a PREPARE bounds a value to 4,095 bytes and the folds write
   bounded buffers, so no stored record reaches it.
 - A halt on the apply ceiling by an entry other than a RESOLVE was not run.
+- One run is unexplained. Of five runs of the recovery through step 1 on this head, one gave up after 30 s waiting for
+  all three members to log step 1's halt; this change's server had not been started yet, and the member logs of that run
+  were not kept. In the other four all three logged it (the last three with a script that prints each member's state on
+  that timeout). Cause unknown (`d38halted.timeout.log`).
 - Allocation failures were injected at `calloc` only, and not under ASan.
-- `test_snap_import_pump` takes 2.8 s on intel2 (devel 1.6 s; budget 5 s), 0.65 s on amd. `test_kv_lsm` takes 5.3 s
-  on intel2 on both builds, over its 5 s budget row, and 2.2 s on amd.
+- `test_snap_import_pump` takes 2.8 s on intel2 (1.6 s without this change, measured before wave 147; budget 5 s).
+  `test_kv_lsm` takes 5.4 s on intel2, over its 5 s budget row, as the build without this change did.
 
 Raw logs (not in Git): `/Users/mike/efs-artifacts/k199-step2-20261128/`, `SHA256SUMS` sha256
-`4c7956ba416388f95e19d43b64347bafdc1d70680d28812b13898a503b1eeeaf`. `portrun.py`, `live.sh`, `d.sh` and `units.sh`
-there, and `confine.py` and `rest.sh` under `logs/final-f68bfa204/`, only confine ports and run the lists above.
-`rest-run/rest/summary-fast` has one `rc=5` for `test_stage3_h_correlation` (the wrapper passed a relative path); it
-passes in `summary-live`. The amd run is under `logs/amd-9b8b7bae4/` with its `run.sh`.
+`2f815e5a1f2ddb0edc6d2ea9921371acbb8ec7c98817c8a14bec18eb445ec20e`. The run above is under `logs/intel2-7368d3bde/` with its
+runner scripts, which only confine ports and run the lists above (`run.sh` names the phases). The other folders
+under `logs/` are earlier runs of this change (amd, and intel2 before waves 147 and 148), superseded by this one except for the
+gcc 15 frames.
