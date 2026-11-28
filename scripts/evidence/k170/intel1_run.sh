@@ -2,8 +2,8 @@
 # K170 rerun on a shared host: bash intel1_run.sh BASE
 # BASE/head and BASE/devel are source trees (git archive), BASE/related.txt names tests. Results in
 # BASE/out. Every bind() of every test process stays in 18700-18799 (port_confine.c). One runner for the
-# unit commands (4 at a time), one for the daemon commands (one at a time), then
-# tests/test_k131_rename_open.py alone, three times on each tree, then the K170 tests alone.
+# unit commands (4 at a time), one for the daemon commands (one at a time), then three tests alone,
+# three times on each tree, then the K170 tests alone and as sanitizer-list entries.
 base=$1
 head=$base/head out=$base/out
 export TMPDIR=$base/t
@@ -51,12 +51,14 @@ for pass in unit:4 daemon:1; do
     for f in tmp/fail-*.log; do [ -e "$f" ] && cp "$f" "$out/$name-$(basename "$f")"; done
     cat "$out/$name-summary.txt"
 done
-echo "== rename-open alone"
-for n in 1 2 3; do
-    for t in head devel; do
-        load=$(cut -d' ' -f1-3 /proc/loadavg); s=$(date +%s.%N)
-        (cd "$base/$t" && confine k131 timeout 600 python3 tests/test_k131_rename_open.py) > "$out/k131-$t-$n.log" 2>&1; r=$?
-        printf '%s\t%s\trc=%s\t%.1f s\tload %s\n' "$t" "$n" "$r" "$(echo "$(date +%s.%N) - $s" | bc)" "$load" | tee -a "$out/k131.tsv"
+echo "== alone, three times on each tree (rename-open, and the two others over budget at b8bf53488)"
+for test in k131_rename_open k102_removed_inode_flush stop_progress; do
+    for n in 1 2 3; do
+        for t in head devel; do
+            load=$(cut -d' ' -f1-3 /proc/loadavg); s=$(date +%s.%N)
+            (cd "$base/$t" && confine alone timeout 600 python3 "tests/test_$test.py") > "$out/alone-$test-$t-$n.log" 2>&1; r=$?
+            printf '%s\t%s\t%s\trc=%s\t%.1f s\tload %s\n' "$test" "$t" "$n" "$r" "$(echo "$(date +%s.%N) - $s" | bc)" "$load" | tee -a "$out/alone.tsv"
+        done
     done
 done
 echo "== K170 tests alone"
@@ -71,24 +73,11 @@ for t in k170_open_flush k170_drain_scratch k170_replay_refusal k171_append_iden
     one "$t-tsan" EFS_TEST_TSAN=1 python3 "tests/test_$t.py"
 done
 for m in open_flush drain_scratch replay_delta; do one "$m-mutants" python3 "scripts/evidence/k170/${m}_mutants.py"; done
-echo "== replay-refusal as a sanitizer list entry (as is, then with -Wno-tsan under gcc in a copy)"
-echo 'k170_replay_refusal|tests/test_k170_replay_refusal.py' > "$base/san.list"
-for mode in tsan asan; do one "list-$mode-asis" EFS_SAN_LIST="$base/san.list" EFS_SAN_LOGDIR="$base/t/san-$mode-asis" bash tests/sanitizer_check.sh $mode; done
-if python3 - <<'EOF'
-from pathlib import Path
-p = Path('tests/test_k170_replay_refusal.py'); s = p.read_text()
-a = "else ['-Wno-clobbered']) +"
-assert s.count(a) == 1
-Path('tests/k170_replay_refusal_notsan.py').write_text(s.replace(a, "else ['-Wno-clobbered', '-Wno-tsan']) +"))
-EOF
-then
-    echo 'k170_replay_refusal|tests/k170_replay_refusal_notsan.py' > "$base/san.list"
-    one list-tsan-notsan EFS_SAN_LIST="$base/san.list" EFS_SAN_LOGDIR="$base/t/san-tsan-notsan" bash tests/sanitizer_check.sh tsan
-    rm -f tests/k170_replay_refusal_notsan.py
-else
-    echo "SKIPPED list-tsan-notsan: the patch of the test did not apply"
-fi
-grep -h "PASS\|FAIL\|NOTRUN\|VERDICT" "$out"/x-list-*.log
+echo "== the K170 entries from the sanitizer lists (each mode builds its own tree)"
+for mode in tsan asan; do
+    one "list-$mode" EFS_SAN_ONLY="k170_drain_scratch k170_open_flush k170_replay_refusal" EFS_SAN_LOGDIR="$base/t/san-$mode" bash tests/sanitizer_check.sh $mode
+done
+grep -h "^PASS\|^FAIL\|VERDICT\|^built" "$out"/x-list-*.log
 echo "== ports"
 for f in "$out"/ports-*.log; do
     awk -v f="$(basename "$f")" '$5==0 && $4>0 {n++; if (!lo || $4<lo) lo=$4; if ($4>hi) hi=$4} $5!=0 {e[$5]++}

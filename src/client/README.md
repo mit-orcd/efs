@@ -56,14 +56,14 @@ NOMEM outside that pressure scope.
 
 A call that must publish first (a `write()`'s unit past 64 chunks, `O_APPEND`
 periodic and reservation publications and `O_SYNC`/`O_DSYNC` flush; `fsync`, close,
-`fallocate` and `utimens`) goes through `efs_append_flush_report`: a budget cut
+`fallocate`, `utimens`, `ftruncate`/`truncate` and `open(O_TRUNC)`) goes through `efs_append_flush_report`: a budget cut
 there waits on the buffer-pressure waiter, with no append stripe held, and
 publishes again until the call's deadline, 30 s from its start when it has none
 (`flush-room-wait caller=`, printed with `EFS_DCACHE_TRACE`). An `O_APPEND` write
 waits there, and for another appender's publication, before it takes an operation
 identity (it takes one just before the send, K171); one a reserve was sent under
-stays across both waits, to be replayed. `ftruncate` flushes through
-`efs_dcache_flush_ino` directly and still returns ENOMEM.
+stays across both waits, to be replayed. A truncate's later REPORT (`efs_client_truncate`)
+runs outside the pressure scope: a refused replay buffer there is still ENOMEM.
 
 ## Calls
 

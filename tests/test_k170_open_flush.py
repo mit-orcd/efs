@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""K170: the flush write(), fsync(), close(), fallocate() and utimens() run waits for cache room;
+"""K170: the flush write(), fsync(), close(), fallocate(), utimens() and ftruncate() run waits for cache room;
 a refused copy is not answered with ENOMEM or EIO.
 
 Unit level, not a mounted run, on real threads. Real bufpool.c and progress.c; real unit table,
 efs_dcache_flush_ino, dcache_flush_ino_pass and dcache_steal_dirty (client/write.c); real
 fuse_unit_begin, fuse_append_prepared, append_publish_burst, append_reserve_offset,
 efs_fuse_sync_write_result, the fsync and close paths, ll_fallocate_run, efs_utimens_flush_dirty,
+efs_fuse_truncate_ino and efs_fuse_truncate_run,
 efs_rc_to_errno, the append stripe, identity take and retry waits and the flush entry (efs_fuse); real
 identity admission (client/inode_rpc.c). The dirty copy is modelled by its one allocation; PUT, REPORT,
 the dirty set, the append RPCs and slots, the wait for another publication (open.c) and for a unit's
@@ -13,7 +14,8 @@ writers are stubs.
 
 Paths: the four write() calls that publish first: unit (a unit past 64 chunks), burst (O_APPEND
 periodic publication), reserve (O_APPEND finding unpublished data), sync (O_SYNC and O_DSYNC); and
-fsync, close, fallocate, utimens, which get no deadline from their caller.
+fsync, close, fallocate, utimens, truncate, which get no deadline from their caller (30 s of their
+own; truncate 8 s).
 Modes, with every drain copy slot held by "other drains":
   <path>:release   a held copy comes back once the writer waits: the write succeeds.
   <path>:deadline  nothing comes back: EAGAIN at the deadline (EIO for sync, fsync and close, whose
@@ -82,7 +84,8 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(f, 'fuse_unit_begin') + fn(f, 'fuse_append_prepared') +
            fn(f, 'fuse_fsync_run', True) + fn(f, 'efs_fuse_fsync_ino') +
            fn(f, 'efs_fuse_sync_write_result') + fn(f, 'efs_fuse_flush_ino') +
-           fn(f, 'efs_rc_to_errno') + fn(f, 'll_fallocate_run'))
+           fn(f, 'efs_rc_to_errno') + fn(f, 'efs_fuse_truncate_run') + fn(f, 'efs_fuse_truncate_ino') +
+           fn(f, 'll_fallocate_run'))
 
 code = r'''
 #include "client_internal.h"
@@ -157,12 +160,19 @@ static int copied;
 static void flush_pipe_init(struct flush_pipe *p){p->rc=EFS_OK;}
 static int flush_pipe_add(struct flush_pipe *p,efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t o,uint32_t n,const struct efs_chunk_entry *obs){
  (void)p;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;copied=1;efs_buf_free(b,l);dirty[i]=0;__atomic_add_fetch(&puts_done,1,__ATOMIC_SEQ_CST);return EFS_OK;}
+static pthread_mutex_t stub_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t stub_cv=PTHREAD_COND_INITIALIZER;
+/* stub_mu held: sleeps until stub_cv is signalled or the caller's deadline; the caller re-tests. */
+static void stub_wait(void){
+ if(!deadline){pthread_cond_wait(&stub_cv,&stub_mu);return;}
+ uint64_t now=stats_now_ms(),ms=deadline>now?deadline-now:0;struct timespec t;clock_gettime(CLOCK_REALTIME,&t);
+ t.tv_sec+=(time_t)(ms/1000);t.tv_nsec+=(long)(ms%1000)*1000000L;if(t.tv_nsec>=1000000000L){t.tv_sec++;t.tv_nsec-=1000000000L;}
+ pthread_cond_timedwait(&stub_cv,&stub_mu,&t);}
 static unsigned refuse_next;
 static __thread uint64_t pass_dl[64];static __thread unsigned ndl; /* the deadline each pass ran under */
 static int late;
 static int flush_pipe_drain(struct flush_pipe *p){
  /* late: a pass that got its copy runs out the deadline, as a PUT or REPORT wait does */
- if(late&&copied){while(!efs_client_rpc_past_deadline())usleep(1000);p->rc=EFS_ERR_BUSY;}
+ if(late&&copied){pthread_mutex_lock(&stub_mu);while(!efs_client_rpc_past_deadline())stub_wait();pthread_mutex_unlock(&stub_mu);p->rc=EFS_ERR_BUSY;}
  return p->rc;}
 /* The product's copy allocation (dcache_steal_dirty_budgeted): refusal returns the allocator's result. */
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
@@ -199,9 +209,10 @@ void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned ms){(void)t;
 static int publishing_now;static unsigned handoff_waits;
 static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);return 0;}
 static int efs_open_append_published_wait(efs_ino_t i){(void)i;
- __atomic_add_fetch(&handoff_waits,1,__ATOMIC_SEQ_CST);
- while(__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)){if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;usleep(1000);}
- return EFS_OK;}
+ pthread_mutex_lock(&stub_mu);handoff_waits++;pthread_cond_broadcast(&stub_cv);
+ while(__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)&&!efs_client_rpc_past_deadline())stub_wait();
+ int rc=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)?EFS_ERR_BUSY:EFS_OK;
+ pthread_mutex_unlock(&stub_mu);return rc;}
 int efs_client_unit_wait_writers(efs_ino_t i){(void)i;return EFS_OK;} /* no other writer here */
 void efs_client_append_reserved(efs_ino_t i,uint64_t e){(void)i;(void)e;}
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;return 1;}
@@ -236,7 +247,13 @@ static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;replied=e;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *r){r->ino=i;r->mode=0100644;r->size=1u<<30;return EFS_OK;}
-static int efs_fuse_truncate_ino(fuse_ino_t i,off_t s,struct fuse_file_info *fi){(void)i;(void)s;(void)fi;assert(!"truncate");return -EIO;}
+int efs_fuse_truncate_ino(fuse_ino_t i,off_t s,struct fuse_file_info *fi);
+/* ftruncate(): a handle, no access check; the server's cut is counted. */
+struct fuse_ctx {unsigned uid,gid;};
+static const struct fuse_ctx *ll_ctx(void){return NULL;}
+static int check_access(const struct efs_inode *r,unsigned u,unsigned g,int m){(void)r;(void)u;(void)g;(void)m;return 0;}
+static unsigned truncates;
+int efs_client_truncate(efs_ino_t i,uint64_t s){(void)i;(void)s;truncates++;return EFS_OK;}
 int efs_fuse_fsync_ino(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi);
 int append_publish_burst(efs_ino_t ino);
 ''' + ('static int fuse_fsync_run(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi,const char *caller);\n'
@@ -249,7 +266,7 @@ static void wait_for_waiter(void){pthread_mutex_lock(&ent_mu);while(!cond_waits)
 static void *releaser(void *p){(void)p;wait_for_waiter();release_all();return NULL;}
 static int noise_stop;static unsigned noise_frees;
 /* Reads on a busy mount: buffers taken above the drain limit and given back; no copy slot opens. */
-static void *noise(void *p){(void)p;while(!__atomic_load_n(&noise_stop,__ATOMIC_SEQ_CST)){void *b=efs_buf_alloc_read(EFS_CHUNK_SIZE);assert(b);efs_buf_free(b,EFS_CHUNK_SIZE);noise_frees++;usleep(100);}return NULL;}
+static void *noise(void *p){(void)p;while(!__atomic_load_n(&noise_stop,__ATOMIC_SEQ_CST)){void *b=efs_buf_alloc_read(EFS_CHUNK_SIZE);assert(b);efs_buf_free(b,EFS_CHUNK_SIZE);noise_frees++;}return NULL;}
 static void *fencer(void *p){(void)p;wait_for_waiter();__atomic_store_n(&fenced,1,__ATOMIC_SEQ_CST);efs_buf_pressure_progress();return NULL;}
 
 /* One write() of the path, on file ino, as the FUSE entry runs it: a deadline and a wait scope.
@@ -282,6 +299,7 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
   if(rc==1)rc=0;
  }else if(!strcmp(path,"fsync"))rc=efs_fuse_fsync_ino(0,0,&fi);
  else if(!strcmp(path,"close"))rc=efs_fuse_flush_ino(0,&fi);
+ else if(!strcmp(path,"truncate"))rc=efs_fuse_truncate_ino(ino,0,&fi);
  else if(!strcmp(path,"utimens"))rc=efs_rc_to_errno(efs_utimens_flush_dirty(ino)); /* as namespace.c */
  else if(!strcmp(path,"fallocate")){ll_fallocate_run(NULL,ino,0,0,1,&fi);rc=-replied;}
  else assert(!"path");
@@ -327,7 +345,9 @@ int main(int argc,char **argv){
   snprintf(path,sizeof(path),"%.*s",(int)(mode-argv[1]),argv[1]);mode++;
   int sync=!strcmp(path,"sync")||!strcmp(path,"dsync");
   int eio=sync||!strcmp(path,"fsync")||!strcmp(path,"close"); /* accepted bytes: a failed sync */
-  int entry=!strcmp(path,"fsync")||!strcmp(path,"close")||!strcmp(path,"utimens")||!strcmp(path,"fallocate");
+  int entry=!strcmp(path,"fsync")||!strcmp(path,"close")||!strcmp(path,"utimens")||!strcmp(path,"fallocate")||!strcmp(path,"truncate");
+  /* the deadline the entry gives itself when its caller has none */
+  uint64_t own=!strcmp(path,"truncate")?8000:30000;
   if(!strcmp(mode,"release")){
    hold_all();pthread_t t;assert(!pthread_create(&t,NULL,releaser,NULL));
    /* a writer that never waits (the base) must not leave the releaser asleep */
@@ -337,7 +357,8 @@ int main(int argc,char **argv){
    assert(rc==0&&took<5000&&!dirty[3]);
    assert(!pthread_join(t,NULL));assert(passes[3]<=4);
    /* one deadline for all passes, 30 s from the call when the caller has none */
-   assert(ndl>=2&&pass_dl[0]>t0&&(!entry||(pass_dl[0]>=t0+30000&&pass_dl[0]<t0+30000+LATE_MS)));
+   assert(ndl>=2&&pass_dl[0]>t0&&(!entry||(pass_dl[0]>=t0+own&&pass_dl[0]<t0+own+LATE_MS)));
+   assert(truncates==!strcmp(path,"truncate"));
    for(unsigned i=1;i<ndl;i++)assert(pass_dl[i]==pass_dl[0]);
   }else if(!strcmp(mode,"deadline")){
    hold_all();
@@ -345,6 +366,7 @@ int main(int argc,char **argv){
    printf("%s rc=%d took_ms=%llu passes=%u cond_waits=%u\n",argv[1],rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
    assert(rc==(eio?-EIO:-EAGAIN)&&took>=200&&took<200+LATE_MS&&dirty[3]);
    assert(passes[3]==2&&cond_waits>=1&&cond_waits<=2); /* one armed retry, one wait: no poll */
+   assert(!truncates);                              /* the file is not cut */
    release_all();
   }else if(!strcmp(mode,"malloc")){
    fail_malloc=1;                                   /* the pool's first slab */
@@ -389,9 +411,9 @@ int main(int argc,char **argv){
    * without an identity, and takes one only to reserve. */
   int ends=!argv[1][7];
   publishing_now=1;struct appender a={"clean",ends?10000u:300u,0,1};pthread_t t;assert(!pthread_create(&t,NULL,appending,&a));
-  while(!__atomic_load_n(&handoff_waits,__ATOMIC_SEQ_CST))usleep(1000);
+  pthread_mutex_lock(&stub_mu);while(!handoff_waits)pthread_cond_wait(&stub_cv,&stub_mu);pthread_mutex_unlock(&stub_mu);
   unsigned n=creates_admitted(),live=identities_live();
-  if(ends)__atomic_store_n(&publishing_now,0,__ATOMIC_SEQ_CST);
+  if(ends){pthread_mutex_lock(&stub_mu);__atomic_store_n(&publishing_now,0,__ATOMIC_SEQ_CST);pthread_cond_broadcast(&stub_cv);pthread_mutex_unlock(&stub_mu);}
   assert(!pthread_join(t,NULL));
   printf("%s creates=%u live_during_wait=%u rc=%d took_ms=%llu probes=%u reserves=%u\n",argv[1],n,live,a.rc,(unsigned long long)a.took,probes,reserves);fflush(stdout);
   assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&!probes);
@@ -421,7 +443,7 @@ int main(int argc,char **argv){
 '''
 
 modes = os.environ.get('K170_MODES', ' '.join(
-    '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync', 'fsync', 'close', 'fallocate', 'utimens')
+    '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync', 'fsync', 'close', 'fallocate', 'utimens', 'truncate')
     for m in ('release', 'deadline', 'malloc')
 ) + ' noise transient late fence admission handoff handoff_deadline two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))

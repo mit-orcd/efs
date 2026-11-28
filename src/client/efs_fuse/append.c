@@ -179,8 +179,8 @@ out:
     return rc;
 }
 
-/* The flush a write(), fsync(), close(), fallocate() or utimens() runs before it
- * goes on; caller names it in the trace. One deadline begins before queued writes
+/* The flush a write(), fsync(), close(), fallocate(), utimens() or truncate runs
+ * before it goes on; caller names it in the trace. One deadline begins before queued writes
  * and append serialization and covers every pass; worker RPCs inherit it;
  * accepted jobs retain their completion ownership.
  * K170: a buffer the cache budget refuses the flush is room that other drains

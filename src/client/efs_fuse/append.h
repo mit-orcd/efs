@@ -44,8 +44,8 @@
  *   write.c maps that to the caller's errno.
  *   efs_append_flush_report also waits for cache room (K170); EFS_ERR_AGAIN
  *   when none came by the deadline: EAGAIN from write() where nothing was
- *   accepted and from fallocate() and utimens; EIO from fsync() and close(),
- *   for an O_SYNC flush and for a sent reservation. */
+ *   accepted and from fallocate(), utimens, truncate and open(O_TRUNC); EIO from
+ *   fsync() and close(), for an O_SYNC flush and for a sent reservation. */
 
 struct efs_qlock *append_mu(efs_ino_t ino);
 int append_lock(efs_ino_t ino, const char *op);

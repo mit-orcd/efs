@@ -28,6 +28,8 @@ M = [  # name, old, new, mode
  ('identity before the room wait', '            if (stage) {\n                rc = efs_client_append_stage_enter', '            if (slot < 0) slot = efs_client_append_try_begin(&q);\n            if (stage) {\n                rc = efs_client_append_stage_enter', 'admission'),
  ('identity before a publication wait', '            rc=append_publication_wait(ino,&held);\n', '            if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held);\n', 'handoff'),
  ('late deadline stays BUSY', '        if (rc == EFS_ERR_BUSY && efs_client_rpc_past_deadline())\n            rc = EFS_ERR_AGAIN;\n', '', 'late'),
+ ('truncate outside the room wait', 'rc = efs_append_flush_report("truncate", (efs_ino_t)ino);',
+  'rc = efs_dcache_flush_ino((efs_ino_t)ino);', 'truncate:release'),
  ('waiter never removed', 'pthread_cleanup_pop(1);\n    efs_wait_scope_leave(&scope);', 'pthread_cleanup_pop(0);\n    efs_wait_scope_leave(&scope);', 'unit:release'),
 ]
 bad = 0
