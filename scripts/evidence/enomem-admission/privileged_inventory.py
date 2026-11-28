@@ -107,6 +107,10 @@ class Broker:
                         finally:os.close(fd)
                         check(len(raw)<=1024*1024,'frozen thread bound')
                         for tid in map(int,raw.split()):tasks[tid]=Path('/proc',str(tid),'stat').read_text().rsplit(')',1)[1].split()[19]
+                        fd=os.open('cgroup.events',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=group.fd)
+                        try:events=dict(line.split() for line in os.read(fd,4096).decode().splitlines())
+                        finally:os.close(fd)
+                        check(events.get('frozen')=='1','pinned fixture group thawed during inventory')
                     return tasks
                 self.frozen_tasks=frozen_tasks()
                 yield

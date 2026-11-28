@@ -24,12 +24,22 @@ class BrokerTests(unittest.TestCase):
   broker=Broker.__new__(Broker);broker.uid=1000;broker.nonce='a'*32
   membership='0::/user.slice/user-1000.slice/user@1000.service/app.slice/efs-diag-'+broker.nonce+'.service/supervisor'
   group=Mock();group.fd=7;manager=Mock();manager.__enter__=Mock(return_value=group);manager.__exit__=Mock(return_value=False)
-  with patch('privileged_inventory.Path.read_text',return_value=membership),patch('privileged_inventory.PinnedRoot',return_value=manager),patch('privileged_inventory.os.listdir',return_value=[]),patch('privileged_inventory.os.fstat',return_value=Mock(st_uid=1000)),patch('privileged_inventory.os.open',return_value=8),patch('privileged_inventory.os.close'),patch('privileged_inventory.os.lseek'),patch('privileged_inventory.os.write',return_value=1) as write,patch('privileged_inventory.os.read',side_effect=[b'populated 1\nfrozen 1\n',b'']):
+  with patch('privileged_inventory.Path.read_text',return_value=membership),patch('privileged_inventory.PinnedRoot',return_value=manager),patch('privileged_inventory.os.listdir',return_value=[]),patch('privileged_inventory.os.fstat',return_value=Mock(st_uid=1000)),patch('privileged_inventory.os.open',return_value=8),patch('privileged_inventory.os.close'),patch('privileged_inventory.os.lseek'),patch('privileged_inventory.os.write',return_value=1) as write,patch('privileged_inventory.os.read',side_effect=[b'populated 1\nfrozen 1\n',b'',b'frozen 1\n']):
    with self.assertRaisesRegex(Refused,'broker snapshot deadline'):
     with broker.frozen(123):
      with capture_deadline(time.monotonic()+.02):
       signal.pause()  # A blocked operation must be interrupted, then thawed.
    self.assertEqual(signal.getitimer(signal.ITIMER_REAL),(0.0,0.0))
+   self.assertEqual([c.args for c in write.call_args_list],[(8,b'1'),(8,b'0')])
+
+ def test_unchanged_membership_but_thawed_group_refuses(self):
+  broker=Broker.__new__(Broker);broker.uid=1000;broker.nonce='a'*32
+  membership='0::/user.slice/user-1000.slice/user@1000.service/app.slice/efs-diag-'+broker.nonce+'.service/supervisor'
+  group=Mock();group.fd=7;manager=Mock();manager.__enter__=Mock(return_value=group);manager.__exit__=Mock(return_value=False)
+  reads=[b'frozen 1\n',b'',b'frozen 1\n',b'',b'frozen 0\n']
+  with patch('privileged_inventory.Path.read_text',return_value=membership),patch('privileged_inventory.PinnedRoot',return_value=manager),patch('privileged_inventory.os.listdir',return_value=[]),patch('privileged_inventory.os.fstat',return_value=Mock(st_uid=1000)),patch('privileged_inventory.os.open',return_value=8),patch('privileged_inventory.os.close'),patch('privileged_inventory.os.lseek'),patch('privileged_inventory.os.write',return_value=1) as write,patch('privileged_inventory.os.read',side_effect=reads):
+   with self.assertRaisesRegex(Refused,'thawed during inventory'):
+    with broker.frozen(123):pass
    self.assertEqual([c.args for c in write.call_args_list],[(8,b'1'),(8,b'0')])
 
 class SnapshotTests(unittest.TestCase):
