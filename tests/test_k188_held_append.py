@@ -5,7 +5,7 @@ Mounts of one healthy cluster. A write()s one chunk with O_APPEND and fsync()s w
 (EFS_FAULT_REPORT_STALE_FILE) answers that file's first publication STALE, as a stale record of another file in the same
 flush would: every record applied. In "rewrite" and "cut" the fault also skips the host's completion step ("skip" in the
 file), which leaves what a client that stops between apply and completion leaves: B still stat()s size 0. By case
-(arguments, default "rewrite cut"):
+(arguments; default all six, one cluster):
 
   rewrite    A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count. Then B
              cuts X to 0, A writes 4 KiB at 0 and fsyncs, and B must see 4 KiB: the completed append's end is not claimed.
@@ -37,8 +37,9 @@ if not fuse_ok():
     sys.exit(0)
 
 CHUNK, SMALL, CUT, BOUND = 128 * 1024, 4 * 1024, 100 * 1024, 10.0
-cases = sys.argv[1:] or ['rewrite', 'cut']
-assert set(cases) <= {'rewrite', 'cut', 'open', 'closed', 'stale-cut', 'lost'}, cases
+ALL = ['rewrite', 'cut', 'open', 'closed', 'stale-cut', 'lost']
+cases = sys.argv[1:] or ALL
+assert set(cases) <= set(ALL), cases
 work = Path(tempfile.mkdtemp(prefix='efs-k188h-', dir=os.environ.get('TMPDIR')))
 stale = work / 'stale'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
@@ -49,10 +50,21 @@ def content(seed, n):
     return hashlib.shake_256(seed.encode()).digest(n)
 
 
+mounts = {}
+
+
+def mount(c, name):
+    """Mount a, b or c (member 1, 2 or 3), made once and used by every case: each case has its own file."""
+    if name not in mounts:
+        mounts[name] = Mount(c, 'abc'.index(name) + 1, name, env=dict(env, EFS_REPORT_DBG='1') if name == 'a' else None)
+    return mounts[name]
+
+
 def stale_append(c, case):
     """Mounts A and B, and X with one append of A applied by a publication answered STALE."""
-    A = Mount(c, 1, f'a-{case}', env=dict(env, EFS_REPORT_DBG='1'))
-    B = Mount(c, 2, f'b-{case}')
+    A, B = mount(c, 'a'), mount(c, 'b')
+    told = r'report-stale: chunks=1 runs=1 committed=1 replayed=0 retained=0'
+    before = len(re.findall(told, A.text()))
     x = f'{case}-x'
     (A.path / x).touch()
     xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
@@ -61,7 +73,10 @@ def stale_append(c, case):
     assert os.write(xfd, content('a-x', CHUNK)) == CHUNK, 'short append'
     os.fsync(xfd)
     assert not stale.exists(), 'no member answered a publication of X STALE'
-    A.wait_log(r'report-stale: chunks=1 runs=1 committed=1 replayed=0 retained=0')
+    end = time.monotonic() + 30
+    while len(re.findall(told, A.text())) == before:
+        assert time.monotonic() < end, f'{case}: A logged no STALE round that committed its record'
+        time.sleep(0.05)
     if skip:
         assert (size := os.stat(B.path / x).st_size) == 0, f'the append is already complete: B sees size {size}'
     return A, B, x, xfd
@@ -91,8 +106,6 @@ def cut_after_close(c, case, A, B, x, xfd):
     other = os.stat(B.path / x).st_size
     data = (B.path / x).read_bytes()
     print(f'{case}: after A wrote {SMALL} bytes at 0 and fsynced: A stat size={size}, B stat size={other}', flush=True)
-    B.close()
-    A.close()
     want = content('a-x2', SMALL) + content('b-x', CUT)[SMALL:]
     if other != CUT or data != want:
         return f'{case}: size {other} read {len(data)}, want {CUT} bytes: A\'s write over B\'s file'
@@ -121,9 +134,7 @@ def small_at_zero_after_cut(case, A, B, C, x):
 def lost(c, case):
     """B writes inside A's second append before A publishes it."""
     try:
-        A = Mount(c, 1, f'a-{case}')
-        B = Mount(c, 2, f'b-{case}')
-        C = Mount(c, 3, f'c-{case}')
+        A, B, C = mount(c, 'a'), mount(c, 'b'), mount(c, 'c')
         x = f'{case}-x'
         (A.path / x).touch()
         xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
@@ -154,8 +165,6 @@ def lost(c, case):
     if after:
         bad.append(after)
     os.close(xfd)
-    for m in (C, B, A):
-        m.close()
     return '; '.join(bad) or None
 
 
@@ -175,8 +184,6 @@ def one(c, case):
     if case == 'stale-cut':
         bad = small_at_zero_after_cut(case, A, B, B, x)
         os.close(xfd)
-        B.close()
-        A.close()
         return bad or (None if size == CHUNK else f'{case}: size {size} right after A\'s fsync, want {CHUNK}')
     if case == 'rewrite':
         w = os.open(A.path / x, os.O_WRONLY)
@@ -213,8 +220,6 @@ def one(c, case):
                 os.close(fd)
             except OSError as e:
                 print(f'{case}: close: {e}', flush=True)
-    B.close()
-    A.close()
     return bad
 
 
@@ -230,6 +235,8 @@ try:
     except Exception as e:
         raise AssertionError(f'SETUP: cluster: {e!r}') from e
     bad = [b for b in (one(c, case) for case in cases) if b]
+    for m in reversed(list(mounts.values())):
+        m.close()
 finally:
     c.stop_all()
     shutil.rmtree(work, ignore_errors=True)

@@ -54,14 +54,18 @@ make -j8 efs-fuse efs-mgmt efsd tests/faults/efsd
 ```
 
 ```bash
-python3 tests/test_k188_held_append.py rewrite cut open closed stale-cut lost
+python3 tests/test_k188_held_append.py
 ```
+
+One budget row of 30 s replaces the two 15 s rows of `rewrite` and `cut`: three rows (the new cases separate) put the
+gate model over its 1750 s bound once merged with devel `e4553e67b`.
 
 | Check | Result |
 |-------|--------|
 | six cases, devel `b3efcf2b8` with the new test | `rewrite`, `cut` PASS; `open`, `closed`, `stale-cut`, `lost` FAIL as above |
 | six cases, fix | PASS, 11 s |
-| `open closed stale-cut lost`, five runs alone; five beside `scripts/evidence/k188/disk_load.sh` | PASS, 7.1 to 8.1 s; PASS, 19.7 to 23.3 s (budget row 30 s; modelled gate 1740 of 1750 s) |
+| all six, one cluster and shared mounts (the committed form): five runs alone; five beside `scripts/evidence/k188/disk_load.sh` | PASS, 6.2 to 7.3 s; PASS, 19.1 to 21.6 s |
+| devel `b3efcf2b8` with the committed test | the same four cases FAIL |
 | `test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_declaration_gate` (nuc) | PASS (RDMA frame path NOTRUN) |
 | live, fix: K110, K129 idle and dead, K137 shared and hold, K142, K114 `append`, K188 flush after truncate, K42 reap, append sequence, K106 `report` and `reportrewrite`, K38 two, REPORT step-down, K122 late report (first variant) | PASS, 16 of 16 commands |
 | the other four K122 variants, the rest of the gate | NOTRUN |
