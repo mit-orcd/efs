@@ -356,8 +356,8 @@ int efs_client_put_id(struct efs_opid *out)
 static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
 static uint64_t opid_turn_order;
 static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
-/* Those sleepers' own condition, on CLOCK_MONOTONIC: gcc 11's libtsan does not see pthread_cond_clockwait and
- * takes opid_mu for held through such a sleep. Woken with opid_cv. */
+/* Those sleepers' own condition, on CLOCK_MONOTONIC. Not pthread_cond_clockwait: a ThreadSanitizer that does not
+ * intercept it takes opid_mu for held through the sleep (gcc 11's libtsan reported so). Woken with opid_cv. */
 static pthread_cond_t opid_turn_cv;
 __attribute__((constructor)) static void opid_turn_cv_init(void)
 {

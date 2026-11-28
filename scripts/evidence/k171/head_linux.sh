@@ -49,6 +49,7 @@ mounted)
         mounted $t python3 tests/test_$t.py
     done
     for c in rewrite cut; do mounted k188_held_append-$c python3 tests/test_k188_held_append.py $c; done
+    mounted k188_held_append-k194 python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
     for m in same control two delta two-delta; do mounted k122_late-$m python3 tests/test_k122_late_report.py $m; done
     for m in whole 4k-same 4k-disjoint multi8 multi2; do
         a=$m; [ $m = whole ] && a=; mounted k122_chunk-$m python3 tests/test_k122_same_chunk.py $a

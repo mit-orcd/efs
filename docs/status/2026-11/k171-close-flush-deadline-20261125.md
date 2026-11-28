@@ -1977,11 +1977,41 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/k122/` (`SHA256SUMS`, its
 | with the shim | **fails (66) in `noslot`, `order`, `room`, `parked`, `gaveup`**; 5 double locks, 58 races | 18 cases pass, 0 reports |
 | the binary imports a `clockwait` symbol | yes | no |
 
-On node9900, `nm -D "$(gcc -print-file-name=libtsan.so)" | grep cond_clockwait` should print nothing (gcc 14's prints it); not run here.
+On node9900, `nm -D "$(gcc -print-file-name=libtsan.so)" | grep cond_clockwait` should print nothing (gcc 14's prints it); not run here. On the merged head of section 25 the shim also finds nothing: 18 cases pass, 0 reports, no `clockwait` symbol in the harness or in `efs-fuse`. Shim logs: `shim/` in the evidence directory of section 25. SHA-256 prefixes of the node9900 files: `k171_append_identity.out` `9334c8e8`, its five reports `f82919cc`, `20488a5f`, `53158df1`, `f09fa665`, `82d1f6f2`.
 
 ```bash
 # xorinox; trees ~/efs-k171/tsan-old and tsan-new from git archive; clockwait_shim.c copied to ~/efs-k171
 bash scripts/evidence/k171/shim_run.sh
 python3 scripts/evidence/k171/tsan_class.py <report files>
 ```
+
+## 25. Devel `595b1266d` merged into commit 3 (Nov 28)
+
+**Verdict: PASS on `xorinox`** (NOTRUN below).
+
+Merge `f996fa762` (waves 147 and 148: K199 on the server; K194, in `write.c`, `append.c`, `inode_rpc.c`, protocol 7). Conflicts: `append.c` `append_reserve_offset` (the reserve's content epoch beside the identity state); the stubs of `test_append_reserve_budget.py`; `test_k122_report_loop.py` (devel removed the K188 cases this branch's K171 cases followed); the generated diagnostics page. `test_k171_append_identity.py` takes K194's two signatures. `b6acbeea0` adds the K176 quota exception to the rule in `src/client/progress.h` (no code stamps it on this branch).
+
+`xorinox`, environment as section 23, tree `git archive b6acbeea0`; SHA-256 prefixes: `efs-fuse` `91334a5c`, `efs-mgmt` `91bf4097`, `efsd` `d3065512`, `tests/faults/efsd` `3cf2c008`; 5 build warnings.
+
+| Part | Result |
+|---|---|
+| `head_linux.sh` `unit` | every step rc=0: `tree` 181 of 181, `pool_mutants.py` 218 of 218 (with section 24's three), `progress_mutants.py` 136 of 136, TSan 29 of 29, ASan/UBSan 31 of 31, identity loops 400, 80, 80 without a failure |
+| `head_linux.sh` `mounted` | 35 of 35 rc=0, no leftover process or mount, no `progress-contract broken` line: the `O_APPEND` tests, `k188`, `k192`, `k171_close_slow_put`, `k33` twice, `k35_fsync_degraded`, `k110`, five `test_k122_late_report.py` modes (47 to 48 s), five `test_k122_same_chunk.py` modes, K106 `inflight` three (6.2 s) and halted `fsync` (3,632 operations, no error, longest 6.1 s), `b_geometry` three times, U1 three times (`-DEFS_FAULTS=1` binaries `9495b1da`, `10399b92`, `a264614e`) |
+| rebuilt in the same tree (`b0ca8685`, `5418ae5b`, `17cd1ba5`, `c6b0259a`): K194's mounted cases `test_k188_held_append.py` `open closed stale-cut`, `lost`, `relen held` | PASS, 5 to 6 s each (`head_linux.sh` runs them from here on) |
+| the same binaries: `test_k122_late_report.py`, order forced (`k122_forced.py`), 3 runs at a time | default 3 of 3 and `control` 2 of 2 in that order pass, 1 copy held, 0 late holds, 46 to 47 s; a third `control` run did not form the order and passed (48 s) |
+| the same binaries: natural loop, 8 at a time | 24 of 24 pass, 45 to 48 s, 1 copy held each, 0 late holds |
+| the same `unit` part before this merge (tree `0a4c2c9f4c` of section 24; `d01e8c44`, `2c1ee9f9`, `aaab9db9`, `8a35e098`) | all rc=0 but `tree`, 180 of 181: `test_node_probe_exchange.py` failed once among 16 commands at a time (line 214 of its harness, `DECLARES==1` right after a probe was started: by reading the probe thread may have declared already). 20 of 20 pass run one at a time on that tree and 20 of 20 on `d04670de22`; it passes in the merged head's run. Not changed here; this branch does not change the probe |
+
+After these runs one source comment was reworded (`inode_rpc.c`, above `opid_turn_cv`; no code). NOTRUN: the gate, gcc 11, fstor007, across hosts, RDMA, forced `delta` and `two` modes on this head.
+
+```bash
+# xorinox, fresh tree ~/efs-k171/<tree> from `git archive <commit>`; in screen
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> unit
+bash scripts/evidence/k171/head_linux.sh <tree> <commit> mounted
+# K122 slice: the tree also reachable as ~/efs-k171/k122-<name>; in screen, once per mode
+TREES=<name> CMD=<abs>/scripts/evidence/k171/k122_forced.py ARG=<mode> START_S=1 bash scripts/evidence/k171/k122_loop.sh <batch> 3
+TREES=<name> START_S=100 bash scripts/evidence/k171/k122_loop.sh <batch> 8
+```
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/tsan-cond/` (`SHA256SUMS`, itself `a56d471e4afbe287ae4560749bf466ecbde233b9b6a4af803f48b273f608ef06`; `PRUNED.txt`). The run stores and trees on `xorinox` are deleted.
 
