@@ -39,7 +39,7 @@ def program(nonce):
     for hook,op in [('security_file_open','OPEN'),('security_mmap_file','MMAP'),('security_file_permission','ACCESS')]:
         body=emit.replace('OP',op)
         if hook=='security_file_permission':
-            body=body.replace('PATH','%d\\t%s').replace('ARGS',',args.mask,path($f->f_path)')
+            body=body.replace('PATH','%d\\t%s\\t%u').replace('ARGS',',args.mask,path($f->f_path),$mount->mnt_id')
         elif hook=='security_file_open':
             body=body.replace('PATH','%llu\\t%u\\t%u\\t%u\\t%u').replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$mount->mnt_id,$f->f_mode,$stable,$depth').replace('cgroup,nsecs,pid,tid','cgroup,$stamp,pid,tid')
             walk=''' $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt));
@@ -55,9 +55,9 @@ def program(nonce):
                 walk+=f" $original=(struct dentry*)@walk_dentry[tid,{i}]; $seq=@walk_sequence[tid,{i}]; if (($seq&1) || $seq!=$original->d_seq.seqcount.sequence) {{ $stable=0; }} delete(@walk_dentry[tid,{i}]); delete(@walk_sequence[tid,{i}]);\n"
             walk+=' }\n'
             body=walk+body
-        else:body=body.replace('PATH','-').replace('ARGS','')
+        else:body=body.replace('PATH','%u').replace('ARGS',',$mount->mnt_id')
         if hook=='security_file_open':body=' if ((($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) || ($f->f_mode & 0x100000)) {\n'+body+' }\n'
-        parts.append('fentry:'+hook+' {\n'+regular+scope+' if ($ours) { $exe=curtask->mm->exe_file;\n'+body+' } }\n}\n')
+        parts.append('fentry:'+hook+' {\n'+regular+scope+' if ($ours) { $exe=curtask->mm->exe_file; $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt));\n'+body+' } }\n}\n')
     parts.append('rawtracepoint:sched_process_exec {\n'+scope+' if ($ours) { $ef=((struct linux_binprm*)arg2)->file; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXEC\\t%d\\t%d\\t%s\\t%u\\t%u\\t%llu\\t%u\\n",$anchor,cgroup,nsecs,pid,tid,str(((struct linux_binprm*)arg2)->filename),$ef->f_inode->i_sb->s_dev >> 20,$ef->f_inode->i_sb->s_dev & 1048575,$ef->f_inode->i_ino,$ef->f_inode->i_generation); }\n}\n')
     parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @tracked[args.child_pid]=1; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,nsecs,args.parent_pid,args.child_pid); }\n}\n')
     parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,nsecs,pid,tid); delete(@tracked[tid]); }\n}\n')
@@ -85,18 +85,19 @@ def parse(text,stderr=''):
         check(len(fields)>4 and fields[0]=='EVENT' and all(x.isdigit() for x in fields[1:4]),'kernel cgroup identity')
         anchor,cgroup,timestamp=map(int,fields[1:4]);fields=fields[4:];kind=fields[0]
         if kind=='FILE':
-            check(len(fields) in (16,17,20),'file event fields')
+            check(len(fields) in (16,18,20),'file event fields')
             _,pid,tid,op,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen,*rest=fields
             check(op in ('OPEN','MMAP','ACCESS') and all(v.isdigit() for v in [pid,tid,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen]),'file event identity')
             row=dict(kind=kind,pid=int(pid),tid=int(tid),op=op,key=(int(major),int(minor),int(inode),int(generation)),mntns=int(mntns),magic=int(magic),nlink=int(nlink),exe_key=tuple(map(int,(emajor,eminor,eino,egen))))
             if op=='ACCESS':
-                check(len(rest)==2 and rest[0].isdigit(),'permission event fields')
-                mask,path=rest;check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
+                check(len(rest)==3 and rest[0].isdigit() and rest[2].isdigit(),'permission event fields')
+                mask,path,mount=rest;row['mount_id']=int(mount);check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
                 row.update(mask=int(mask),path=path)
             elif op=='OPEN':
                 check(len(rest)==5 and all(x.isdigit() for x in rest),'open mount/path fields')
                 row.update(mount_root_inode=int(rest[0]),mount_id=int(rest[1]),mode=int(rest[2]),walk_stable=int(rest[3]),walk_depth=int(rest[4]))
-            else:check(rest==['-'],'file-object event fields')
+            else:
+                check(len(rest)==1 and rest[0].isdigit(),'mapping mount fields');row['mount_id']=int(rest[0])
         elif kind=='DENTRY':
             check(len(fields)==6 and all(x.isdigit() for x in fields[1:5]),'dentry fields')
             _,pid,tid,index,length,name=fields
@@ -128,7 +129,7 @@ def parse(text,stderr=''):
     return events
 
 
-def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None,runtime_policy=None,root_filesystem=None):
+def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None,runtime_policy=None,root_filesystem=None,peer_views=None):
     """Bind observed file objects to a PRE-execution manifest, or report gaps.
 
     Discovery never yields PASS. It returns candidate paths and unresolved keys;
@@ -224,12 +225,17 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
     if accepted:check(preexisting_external is not None,'pre-execution inode census required')
     old={tuple(map(int,k.split(':'))) if isinstance(k,str) else tuple(k) for k in (preexisting_external or ())}
     external=needed-(owner_keys & created - set(paths) - old)
+    cross=[]
+    if peer_views is not None:
+        from peer_view_inputs import dependencies
+        cross=dependencies(peer_views,events,owners,mount_namespace,external-set(known))
+        external-={tuple(row['consumer_key']) for row in cross}
     unresolved=external-set(known)
     candidates=sorted({path for key in external for path in paths.get(key,())})
     if accepted:
         check(not unresolved,'observed input absent from pre-execution manifest')
         verify(manifest)
     return dict(verdict='PASS' if accepted else 'DISCOVERY_ONLY',
-                scope='persistent observed file inputs plus explicitly trusted systemd launch control' if runtime_policy else 'observed regular-file read/exec/mapping inputs',trusted_runtime=trusted,
+                scope='persistent observed file inputs plus explicitly trusted systemd launch control' if runtime_policy else 'observed regular-file read/exec/mapping inputs',trusted_runtime=trusted,cross_view_dependencies=cross,
                 candidates=candidates,unresolved=[list(k) for k in sorted(unresolved)],
                 external_files=len(external),owner_files=len(needed-external))

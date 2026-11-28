@@ -15,7 +15,7 @@ def main(root,helper,trace,phase):
     root,helper,trace=map(Path,(root,helper,trace));nonce=root.name.removeprefix('efs-enomem-')
     check(os.geteuid()==0 and re.fullmatch('[0-9a-f]{32}',nonce),'root/nonce')
     check(str(root)=='/var/tmp/efs-enomem-'+nonce and str(helper)=='/var/tmp/efs-launcher-control-'+nonce and str(trace)=='/var/tmp/efs-input-trace-'+nonce,'isolated paths')
-    check(phase in ('discovery','verify'),'phase')
+    check(phase in ('discovery','verify','peer-fixture'),'phase')
     generated_control=Path('/run')/('efs-enomem-'+nonce)
     check(not generated_control.exists() and not generated_control.is_symlink(),'control output tree must be absent before launch')
     for p in (helper,trace):check(not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o022,'root-owned control directory')
@@ -48,14 +48,14 @@ def main(root,helper,trace,phase):
     paths.update(str(p) for p in (root/'source').rglob('*') if p.is_file())
     paths.update(['/usr/bin/python3',policy['executor']])
     inputs=freeze(paths)
-    config=dict(root=str(root),helper=str(helper),trace_directory=str(trace),phase=phase,backend='kernel',external_manifest=inputs,runtime_policy=policy,generated_control=dict(path=str(generated_control),fresh_before_launch=True,uid=0))
+    config=dict(root=str(root),helper=str(helper),trace_directory=str(trace),phase='verify' if phase=='verify' else 'discovery',campaign_mode='peer-fixture' if phase=='peer-fixture' else 'normal',backend='kernel',external_manifest=inputs,runtime_policy=policy,generated_control=dict(path=str(generated_control),fresh_before_launch=True,uid=0))
     (trace/'config.json').write_text(json.dumps(config));(trace/'config.json').chmod(0o600)
     # Keep the outer manifest separate from the config to avoid a self-hash.
     inputs.update(freeze([trace/'config.json',trace/'probe.bt',trace/'candidate-paths.json']))
     root_fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
     try:root_mount=int(dict(line.split(':',1) for line in Path('/proc/self/fdinfo',str(root_fd)).read_text().splitlines())['mnt_id'])
     finally:os.close(root_fd)
-    pre=dict(policy=policy,manifest=inputs,root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino,mount_id=root_mount),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
+    pre=dict(policy=policy,manifest=inputs,prelaunch_devices=sorted({line.split()[2] for line in Path('/proc/self/mountinfo').read_text().splitlines()}),root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino,mount_id=root_mount),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
              source=receipt,observer=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1350,trace_bytes_max=256*1024**2),
              controller=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1500),
              trace_disk_enforcement='checkpoint/postrun refusal, not a continuous write cap',
@@ -72,7 +72,7 @@ def main(root,helper,trace,phase):
         (trace/'observer-properties.txt').write_text(observer_properties)
         props=dict(line.split('=',1) for line in observer_properties.splitlines())
         check(props['MemoryMax']==str(1024**3) and props['MemorySwapMax']=='0' and props['CPUQuotaPerSecUSec']=='1s','observer limits')
-        command=['systemd-run','--wait','--pipe','--unit=efs-qual-parent-'+nonce,'-p','RuntimeMaxSec=1300','-p','MemoryMax=512M','-p','CPUQuota=100%','--setenv=PYTHONDONTWRITEBYTECODE=1','python3',str(helper/'qualify_campaign.py'),str(root),'1000','normal',str(trace/'config.json')]
+        command=['systemd-run','--wait','--pipe','--unit=efs-qual-parent-'+nonce,'-p','RuntimeMaxSec=1300','-p','MemoryMax=512M','-p','CPUQuota=100%','--setenv=PYTHONDONTWRITEBYTECODE=1','python3',str(helper/'qualify_campaign.py'),str(root),'1000',config['campaign_mode'],str(trace/'config.json')]
         (trace/'campaign-command.json').write_text(json.dumps(command))
         with (trace/'campaign.log').open('wb') as log:
             campaign_rc=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,timeout=1320).returncode
@@ -93,7 +93,12 @@ def main(root,helper,trace,phase):
         control_stat=generated_control.lstat()
         check(control_identity==dict(path=str(generated_control),device=control_stat.st_dev,inode=control_stat.st_ino,uid=0) and control_stat.st_uid==0,'generated control root identity')
         (trace/'generated-control-identity.json').write_text(json.dumps(control_identity))
-        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root),str(generated_control)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy,root_filesystem=pre['root_filesystem']))
+        launch_manifest=json.loads((root/'input/manifest.json').read_text())
+        from peer_view_inputs import CONTRACT
+        source_contract={name:inputs[str(root/'source'/name)]['sha256'] for name in CONTRACT}
+        peer_proof=dict(source_contract=source_contract,plan=launch_manifest['plan'],inputs=launch_manifest['inputs'],nonce=nonce,cluster=json.loads((root/'evidence/cluster-identity.json').read_text()),fresh_stores=json.loads((root/'evidence/fresh-stores.json').read_text()),views=[json.loads((root/'evidence'/(name+'-mounted.json')).read_text()) for name in ('client1','client2')],prelaunch_devices=pre['prelaunch_devices'],owner_anchor=next(b['inode'] for b in bindings if '/efs-diag-' in b['ControlGroup']))
+        (trace/'peer-proof.json').write_text(json.dumps(peer_proof))
+        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root),str(generated_control)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy,root_filesystem=pre['root_filesystem'],peer_views=peer_proof))
         # Add names for OPEN/MMAP-only objects by exact prelaunch inode identity.
         candidate=set(result['candidates'])
         for key in result['unresolved']:

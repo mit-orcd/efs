@@ -2,7 +2,7 @@ import unittest
 from kernel_input_trace import parse,program,assess
 from readiness import Refused
 class KernelTraceTests(unittest.TestCase):
- def sample(self):return 'READY\nEVENT\t99\t100\t10\tEXEC\t1\t1\t/usr/bin/python3\t253\t3\t8\t1\nEVENT\t99\t100\t11\tFILE\t1\t1\tACCESS\t253\t3\t42\t7\t100\t123\t1\t253\t3\t8\t1\t4\t/etc/input\nEVENT\t99\t100\t12\tEXIT\t1\t1\nDONE\n@events: 3\n@events: 0\n'
+ def sample(self):return 'READY\nEVENT\t99\t100\t10\tEXEC\t1\t1\t/usr/bin/python3\t253\t3\t8\t1\nEVENT\t99\t100\t11\tFILE\t1\t1\tACCESS\t253\t3\t42\t7\t100\t123\t1\t253\t3\t8\t1\t4\t/etc/input\t74\nEVENT\t99\t100\t12\tEXIT\t1\t1\nDONE\n@events: 3\n@events: 0\n'
  def test_records_bind_generation_and_namespace(self):
   r=parse(self.sample());self.assertEqual(r[1]['key'],(253,3,42,7));self.assertEqual(r[1]['mntns'],100)
  def test_loss_boundaries_and_truncation_refused(self):

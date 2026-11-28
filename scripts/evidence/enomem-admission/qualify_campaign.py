@@ -19,7 +19,7 @@ from pinned_cleanup import cleanup_stores
 
 
 def main(root,uid,mode="normal",trace_config=None):
-    check(mode in ("normal","interrupt-build","interrupt-client1","cleanup-control"),"qualification mode")
+    check(mode in ("normal","interrupt-build","interrupt-client1","cleanup-control","peer-fixture"),"qualification mode")
     root=Path(root);uid=int(uid);nonce=root.name.removeprefix('efs-enomem-')
     check(os.geteuid()==0 and uid>0 and root.name=='efs-enomem-'+nonce,'isolated root qualification parent')
     helper=Path(__file__).resolve().parent
@@ -51,6 +51,9 @@ def main(root,uid,mode="normal",trace_config=None):
     tools={k:str(Path('/usr/bin',v).resolve()) for k,v in toolnames.items()}
     tools['supervisor']=str(helper/'supervisor.py')
     plan=build_plan(str(root),[24681,24682,24683],tools)
+    if mode=='peer-fixture':
+        plan['qualification_kind']='peer-fixture'
+        plan['workload']=[tools['python'],str(helper/'qualify_peer_workload.py'),*plan['mounts'],str(root/'evidence/workload')]
     with PinnedRoot(root/'source') as pinned:source=pinned.inventory()
     external=set(tools.values())|{str(p) for p in helper.glob('*.py')}
     for name in ('sh','as','ld','ar','pkg-config','git','date','uname','head'):
@@ -156,8 +159,8 @@ def main(root,uid,mode="normal",trace_config=None):
                     final['payload_pruned']=final['cleanup']['payload_pruned']
                     if mode=='cleanup-control':final['cleanup_control']='PASS'
             except Exception as error:final['retirement_error']=str(error);final['verdict']='FAIL'
-        final['qualification_mode']=mode;final['scan_retries']=broker.scan_retries
-        if mode!='normal':
+        final['qualification_mode']=mode;final['scan_retries']=broker.scan_retries;final['scan_timings']=broker.scan_timings
+        if mode in ('interrupt-build','interrupt-client1','cleanup-control'):
             final['interruption_control']='PASS' if interrupted and final.get('closure') is True and final['verdict']=='FAIL' and 'supervisor interrupted' in str(inner['errors']) else 'FAIL'
         (control/'result.json').write_text(json.dumps(final,indent=2))
         os.kill(child.pid,signal.SIGCONT);cli_stopped=False;child.wait(timeout=10)

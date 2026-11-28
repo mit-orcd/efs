@@ -45,7 +45,7 @@ def request(endpoint,nonce,root_identity,host_identity):
 class Broker:
     def __init__(self,endpoint,root,nonce,uid,host_identity,infrastructure=(),allocated=None):
         check(os.geteuid()==0 and uid>0,'separate privileged observer required')
-        self.endpoint=Path(endpoint);self.root=Path(root);self.nonce=nonce;self.uid=uid;self.host=host_identity;self.infrastructure=tuple(infrastructure);self.scan_retries=[];self.allocated=allocated
+        self.endpoint=Path(endpoint);self.root=Path(root);self.nonce=nonce;self.uid=uid;self.host=host_identity;self.infrastructure=tuple(infrastructure);self.scan_retries=[];self.scan_timings=[];self.allocated=allocated
         parent=self.endpoint.parent.stat(follow_symlinks=False)
         check(parent.st_uid==0 and not parent.st_mode&0o022,'root-controlled socket directory required')
         with PinnedRoot(root) as pinned:self.identity=list(pinned.identity)
@@ -118,13 +118,18 @@ class Broker:
                 message=receive(connection,4096)
                 check(message=={'nonce':self.nonce,'root_identity':self.identity},'inventory request binding')
                 with PinnedRoot(self.root) as pinned:check(list(pinned.identity)==self.identity,'inventory root replaced')
+                before_freeze=time.monotonic()
                 with self.frozen(pid):
+                    frozen_at=time.monotonic()
                     check(self.allocated is not None,'allocation collector required')
                     allocation=self.allocated()
+                    accounted_at=time.monotonic()
                     deadline=time.monotonic()+6
                     def clock():
                         check(time.monotonic()<deadline,'broker snapshot deadline');return time.monotonic()
                     row,groups=self.snapshot(clock)
+                    scanned_at=time.monotonic()
+                self.scan_timings.append(dict(freeze_seconds=frozen_at-before_freeze,accounting_seconds=accounted_at-frozen_at,scan_seconds=scanned_at-accounted_at,thaw_seconds=time.monotonic()-scanned_at))
                 row['infrastructure_tasks']=[]
                 for identity in row['processes']:
                     group=groups[str(identity['pid'])].removeprefix('0::')
