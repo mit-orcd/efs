@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 143 merge](ledger/20261128-007-wave-143.md): **merged into devel Nov 28 (gate `f645a41c3`)**
 - [Wave 142 merge](ledger/20261128-006-wave-142.md): **merged into devel Nov 28 (gate `4f8a24ab5`)**
 - [Wave 141 merge](ledger/20261128-005-wave-141.md): **merged into devel Nov 28 (gate `7d7bc341b`)**
 - [Rows K191 and K192](ledger/20261128-004-rows.md)
