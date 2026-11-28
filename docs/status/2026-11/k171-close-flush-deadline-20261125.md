@@ -1548,6 +1548,8 @@ By reading; no code for any of it. Items marked review come from the one static 
 
 - **`write()` returns `EAGAIN` at the unit gate** (review; `fuse_unit_gate_wait`). While a scoped `fsync` or `close` of the same file waits for held units, multi-chunk writes of that file, and single-chunk writes inside a unit, now block where they never did. The wait ends B after the latest of its start and the REPORT's progress, or at the write's own end; until commit 5 the write's 30 s comes first. No byte is consumed. A blocking `write()` may not return `EAGAIN`.
 
+- **A reservation sent when the caller can no longer wait for it** (from the review of the K170 fix; `append_reserve_offset`). After a wait for cache room (K170's branch) or any other wait returns near the deadline, the reserve RPC is still sent, with milliseconds left, and times out. `append_abandon_identity` then runs on its own 10 s, not capped by the caller (`bounded` = 0), so `write()` returns `EIO` up to about 40 s after it started with no byte accepted; and if the reservation had applied, the server resolves it as a hole, a run of NUL bytes in an `O_APPEND` file (by reading; the K170 session reads a file back to see whether the hole appears). **Rule: do not send a reservation the caller can no longer wait for.**
+
 **Commit 5** (entry totals, `EIO` for a blocking write, `SIGKILL`-only interrupts, step 1's `outer` tests):
 
 - **What bounds `fsync`'s proof RPCs once the 60 s goes: ruled by the coordinator, Nov 27.** A bound per proof RPC with no total is not enough: a sweep over N stripes that each time out waits N bounds with no acknowledgement at all. Three things bound the sweep:
