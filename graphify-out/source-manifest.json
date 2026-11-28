@@ -3474,7 +3474,7 @@
     "src/client/stage_evict.c": "b2270935027abfc1dcd66de54aa0620e378ef1199d63b06d7e0fa6a0c036efe5",
     "src/client/stop_control.h": "fbf5a9f0fe722f193bc462740a6d87d4cabeb41f84810240fefb72965c605575",
     "src/client/stop_phase.c": "ff693f481ac8a0ca7c30c0d75cbf6c32508dc2aa6d1248f15172888173d6bed1",
-    "src/client/write.c": "66214f27166cc591cd5a7869ea7411ce938fb13aef70facdf90962b209be6eae",
+    "src/client/write.c": "1630caf1acfb8b9d7c924cf1a962b0b4de6625a55f80bd77ca482befc6a431bf",
     "src/client/writer_state.c": "ada9b17026996ddebd4179e71fb5d698920f6a57b998688c3cd6856f8d57df1e",
     "src/common/README.md": "4702151bcc1b67b74e9971a1a484b2747f9ddc4724fb0a360d921551aadc23fb",
     "src/common/batch_obs.c": "e72017dfec6c94e04e039bf95b4502104039c7285785b0b33bfe8c3756a195b3",
@@ -4808,5 +4808,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "b0134eaae06a8f090effa0c78c56baf2d70d21e7"
+  "source_commit": "4977e15abc42e9ea9045e2fb47d321f5e3733532"
 }
