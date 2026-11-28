@@ -789,6 +789,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_ticket_rpc.py
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
+	python3 tests/test_own_run_lanes.py
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_put_ticket_compact.py
