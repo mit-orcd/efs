@@ -15,6 +15,8 @@ FAKE fake_scope; /* a data scope is installed */
 FAKE fake_stall; /* in a scope: the look that finds B passed; 0 never */
 FAKE fake_events, fake_moves;
 static inline void fake_wait_done(struct efs_wait *w) { (void)w; }
+/* A function, not a macro: gcc refuses the address of an object as a condition. */
+static inline int *fake_current(void) { return fake_scope ? &fake_scope : (int *)0; }
 static inline int fake_stalled(void)
 {
     if (fake_stall > 1) { fake_stall--; return 0; }
@@ -22,7 +24,7 @@ static inline int fake_stalled(void)
 }
 #define efs_wait_done fake_wait_done
 #define efs_wait_begin(w) ((void)(w))
-#define efs_wait_current() (fake_scope ? &fake_scope : (int *)0)
+#define efs_wait_current() fake_current()
 #define efs_client_rpc_bounded() (fake_scope || efs_client_rpc_deadline_ms() != 0)
 #define efs_wait_over(w) ((void)(w), fake_scope ? fake_stalled() : efs_client_rpc_past_deadline())
 #define efs_wait_event() ((void)fake_events++)
