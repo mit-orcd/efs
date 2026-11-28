@@ -35,12 +35,11 @@ def main(root,uid,mode="normal",trace_config=None):
     def accounting():
         import store_inspection
         usage={}
-        for component in COMPONENTS:
-            path=root/component
-            if not path.exists():usage[component]=0;continue
-            row=store_inspection.inspect_store(path);check(row['ok'],'component allocation incomplete');usage[component]=row['bytes']
-        whole=store_inspection.inspect_store(root);check(whole['ok'] and whole['bytes']>=sum(usage.values()),'frozen allocation snapshot changed')
-        usage['evidence']+=whole['bytes']-sum(usage.values())
+        paths=[root/component for component in COMPONENTS if (root/component).exists()]
+        batch=store_inspection.inspect_stores([*paths,root]);check(batch['ok'],'frozen allocation incomplete')
+        usage={component:batch['bytes'].get(str(root/component),0) for component in COMPONENTS}
+        whole=batch['bytes'][str(root)];check(whole>=sum(usage.values()),'frozen allocation snapshot changed')
+        usage['evidence']+=whole-sum(usage.values())
         if trace:
             trace_bytes=sum(p.stat().st_blocks*512 for parent in (control,Path(trace['trace_directory'])) for p in parent.rglob('*') if p.is_file())
             check(trace_bytes<=256*1024**2,'qualification trace disk bound')

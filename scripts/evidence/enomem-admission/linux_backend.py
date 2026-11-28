@@ -102,7 +102,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
  """
  root=Path(root);rows=[];kernel_tasks=[];mounts=[];refs=[];errors=[];namespaces=set()
  deadline=clock()+5;descriptor_count=0;mount_bytes=0;map_bytes=0;mapping_count=0
- task_sets={};task_records=[];map_records=[];group_mapping_records={}
+ task_sets={};task_records=[];map_records=[];group_mapping_records={};parsed_maps={};parsed_map_bytes=0
  views={};mount_ids={};mount_devices={};pending_refs=[];namespace_fds=set();host_proved=False;location=None
  from namespace_proof import mounts as parse_mounts,owner_location,project_aliases,refers_to_owner
  def within_bound():check(clock()<deadline,'inventory deadline')
@@ -121,11 +121,13 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
   check(pid in found,'leader absent from task inventory')
   return sorted(found)
  def file_maps(base,count=False):
-  nonlocal map_bytes
+  nonlocal map_bytes,parsed_map_bytes
   with (base/'maps').open() as stream:text=stream.read(4*1024*1024+1)
   check(len(text)<=4*1024*1024,'task maps bound')
   if count:
    map_bytes+=len(text.encode());check(map_bytes<=64*1024*1024,'aggregate maps bound')
+  if text in parsed_maps:return parsed_maps[text]
+  parsed_map_bytes+=len(text.encode());check(parsed_map_bytes<=64*1024*1024,'parsed maps cache bound')
   records=[]
   for line in text.splitlines():
    within_bound();fields=line.split(maxsplit=5)
@@ -133,7 +135,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
    # Anonymous heap/stack VMAs hold no file. Reading /proc allocates memory
    # in this observer too; only file-backed VMA records must stay identical.
    if int(fields[4]):records.append(line)
-  return '\n'.join(records)
+  result='\n'.join(records);parsed_maps[text]=result;return result
  def reference_row(pid,tid,path):
   kind=path.parent.name if path.parent.name in ('fd','map_files') else path.name
   row={'pid':pid,'kind':kind,'descriptor':int(path.name) if kind=='fd' else None}
