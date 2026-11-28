@@ -289,7 +289,14 @@ def detached_candidates(mount, proc, uid, tmp):
                 continue
             # A zombie leader can still have live threads, but no readable
             # cwd/cmdline. Its mount-specific stop record survives that gap.
-            if stop_record(mount, pid, euid(proc, pid), tmp) is not None:
+            record = stop_record(mount, pid, euid(proc, pid), tmp)
+            record_matches = False
+            if record is not None and record['phase'] not in FINAL_PHASES:
+                boot = next(int(line.split()[1]) for line in (proc/'stat').read_text().splitlines()
+                            if line.startswith('btime '))
+                started = boot + int(stamp) / os.sysconf('SC_CLK_TCK')
+                record_matches = os.stat(stop_record_path(mount, tmp)).st_mtime >= started
+            if record_matches:
                 found.append((pid, stamp))
                 continue
             args = (proc/str(pid)/'cmdline').read_bytes().split(b'\0')
@@ -348,13 +355,13 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
     pid, fields, links = found[0]
     try:
         comm = (proc/str(pid)/'comm').read_text().strip()
+        retiring = False
+        if comm == 'efs-fuse' and '/dev/fuse' not in links:
+            record = stop_record(mount, pid, euid(proc, pid), tmp)
+            retiring = (record is not None and record['phase'] != 'serving' and
+                        detached_candidates(mount, proc, uid, tmp) == (pid, fields[19]))
     except (FileNotFoundError, ProcessLookupError):
         return None
-    retiring = False
-    if comm == 'efs-fuse' and '/dev/fuse' not in links:
-        record = stop_record(mount, pid, euid(proc, pid), tmp)
-        retiring = (record is not None and record['phase'] != 'serving' and
-                    detached_candidates(mount, proc, uid, tmp) == (pid, fields[19]))
     if comm != 'efs-fuse' or ('/dev/fuse' not in links and not retiring):
         raise RuntimeError(f'PID {pid} ({comm}) holds the control endpoint of {mount} '
                            f'without a FUSE connection; refusing')

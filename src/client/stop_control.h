@@ -264,8 +264,6 @@ static void *efs_stop_server(void *unused)
         n=(ssize_t)used;
         pthread_mutex_lock(&g_stop.control_mu);
         if(g_stop.detached) {
-            if(!strcmp(command,"DRAIN\n") || !strcmp(command,"FORCE\n"))
-                __atomic_store_n(&g_stop.requested,1,__ATOMIC_RELEASE);
             efs_stop_reply(fd,"BUSY\n");
         } else if(n>0 && strcmp(command,"RESUME\n")==0) {
             __atomic_store_n(&g_stop.requested,0,__ATOMIC_RELEASE);

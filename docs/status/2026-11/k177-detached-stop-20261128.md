@@ -88,3 +88,7 @@ All T6 live test processes and FUSE mounts were gone before cleanup. Removed `/h
 ## External evidence
 
 `/Users/mike/efs-artifacts/agent-T6-20261128/` contains the original and final logs, thread dumps, build/source/runtime identities, command result tables and `SHA256SUMS`. Baseline live log SHA256: `ab18dc7c307fe19a2617313b419641aeb955d1c20b793017ee0bd9b1e275c1e6`; final live log: `1630b2e02086c6199b1255864bf335ecae6919819b290edfa6754973f34ed2b3`. The final manifest hash is in the hand-back.
+
+## Review follow-up (in progress)
+
+The normal/forced stop timestamps 60.361/60.482 s are elapsed since lazy unmount, not individual command durations. Forced stop finished approximately 0.12 s after normal stop. Concurrent efs-fuse stop/resume helpers may match argv discovery and cause a conservative ambiguous refusal; no signal is sent. During teardown settings --mount reports no mounted client answers, and remounting the same path is refused while the old client remains in destroy.

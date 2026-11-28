@@ -77,6 +77,10 @@ int main(void)
     for(int rc=0;rc<2;rc++) {
         assert(!efs_stop_start(mount,drain));
         assert(!access(record,F_OK) && !access(g_stop.path,F_OK));
+        efs_stop_detach();
+        assert(efs_stop_client(mount,"DRAIN\n")==1);
+        assert(efs_stop_client(mount,"FORCE\n")==1);
+        assert(!__atomic_load_n(&g_stop.requested,__ATOMIC_ACQUIRE));
         efs_stop_finish();
         efs_stop_exit(rc,rc ? "unclean" : NULL);
         assert(access(record,F_OK)!=0 && access(g_stop.path,F_OK)!=0);

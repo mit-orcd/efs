@@ -316,9 +316,13 @@ PY
                 fi
                 echo "WARNING: clearing stale mount with no discovered client" >&2
             else
-                ./efs-fuse --resume "$mnt" || true
                 python3 ./scripts/client_processes.py state "$mnt" || true
-                echo "Stop refused; mount and daemon retained. Resolve pending writes or use --force-discard explicitly." >&2
+                if [ "$force" -eq 1 ]; then
+                    echo "Stop refused: force cannot discard a detached, draining client. SIGTERM to the reported PID abandons its unflushed state." >&2
+                else
+                    ./efs-fuse --resume "$mnt" || true
+                    echo "Stop refused; mount and daemon retained. Resolve pending writes or use --force-discard explicitly." >&2
+                fi
                 return 1
             fi
         fi

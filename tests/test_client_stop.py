@@ -38,6 +38,7 @@ echo 0 > "$STOP_STATE"
         state=task/'state';log=task/'log';state.write_text(str(settings.pop('MOUNTED',1))+'\n');log.write_text('')
         env=dict(os.environ,PATH=str(task/'bin')+':'+os.environ['PATH'],STOP_STATE=str(state),STOP_LOG=str(log),**{k:str(v) for k,v in settings.items()})
         r=subprocess.run(['bash',str(task/'scripts/client.sh'),'stop']+(['--force-discard'] if force else [])+[mount],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        run.output = r.stdout + r.stderr
         return r.returncode,log.read_text(),state.read_text().strip()
     rc,log,state=run();assert rc==0 and state=='0' and 'CONTROL:--stop /efs-test-mount\n' in log
     for failure in (1,3):
@@ -47,6 +48,10 @@ echo 0 > "$STOP_STATE"
     assert rc!=0 and state=='1' and '-uz' not in log and 'UMOUNT:-l' not in log and 'CONTROL:--resume' in log
     rc,log,state=run(True,CONTROL_RC=1)
     assert rc!=0 and state=='1' and 'UNMOUNT:' not in log
+    rc,log,state=run(True,MOUNTED=0,PROCESS_RC=0,CONTROL_RC=1)
+    assert rc==1 and 'CONTROL:--resume' not in log
+    assert 'force cannot discard' in run.output and 'SIGTERM' in run.output
+    assert 'use --force-discard explicitly' not in run.output
     rc,log,state=run(True,CONTROL_RC=3,FAIL_NORMAL=1)
     assert rc==0 and state=='0' and '--force-discard' in log and 'UNMOUNT:-uz' in log
     rc,log,state=run(MOUNTED=0,PROCESS_RC=0)

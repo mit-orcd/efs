@@ -59,6 +59,7 @@ ME,OTHER=1000,2000
 with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
     proc=Path(directory)/'proc';tmp=str(Path(directory)/'tmp')
     (proc/'self').mkdir(parents=True);(proc/'net').mkdir();os.mkdir(tmp)
+    (proc/'stat').write_text('btime 1\n')
     mountinfo=[];unix=[];owners={}
     def mount(path,uid,fstype='fuse.efs-fuse',device='0:52'):
         mountinfo.append(f'{len(mountinfo)+30} 1 {device} / {path.replace(" ",chr(92)+"040")} rw,nosuid - {fstype} efs rw,user_id={uid},group_id={uid}')
@@ -134,6 +135,18 @@ with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
         # The synthetic uid filter remains explicit; only record uid is real.
         with patch.object(m,'owned_processes',lambda *_:iter([104])):
             assert run('/mnt/nofuse')==(104,'99')
+    with patch.object(m,'euid',side_effect=FileNotFoundError), patch.object(m,'owned_processes',lambda *_:iter([104])):
+        assert run('/mnt/nofuse') is None
+    # A record alone cannot identify a reused PID or a completed client.
+    unlisten(61)
+    (proc/'104/cmdline').write_bytes(b'')
+    with patch.object(m,'euid',lambda *_:os.getuid()), patch.object(m,'owned_processes',lambda *_:iter([104])):
+        for phase in ('done','failed'):
+            record_path.write_text(f'pid=104 phase={phase} step=0 total=0 rc=0 reason=-\n')
+            assert m.detached_candidates('/mnt/nofuse',proc,ME,tmp) is None
+        record_path.write_text('pid=104 phase=detached step=0 total=0 rc=0 reason=-\n')
+        os.utime(record_path,(0,0))
+        assert m.detached_candidates('/mnt/nofuse',proc,ME,tmp) is None
     record_path.unlink()
     mount('/mnt/impostor',ME,device='0:56');listen('/mnt/impostor',71)
     process(105,ME,['socket:[71]','/dev/fuse'],comm='python3')
