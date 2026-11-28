@@ -4,6 +4,7 @@ Storage/RPC are modeled; no mounted or physical failure claim.
 """
 from pathlib import Path
 import ast, os, shlex, subprocess, tempfile, sys, resource, signal
+import unit_block
 root = Path(__file__).resolve().parents[1]
 fixture = root/'tests/test_client_memory.py'
 nodes=[]
@@ -37,10 +38,10 @@ int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *o
 int efs_export_set_size(struct efs_export *ex,efs_ino_t ino,uint64_t end){(void)ex;assert(ino==1);reflected=end;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 '''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
-for name in ('write_accept_begin','write_accept_end'):
+for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
-a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT',a)
-c+='\n'+w[a:b]
+a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT that held',a)
+c+='\n'+unit_block.gate(w)+w[a:b]
 c += r"""
 static int unit_chunk_state(efs_ino_t ino,uint32_t ci,uint64_t *object){
  struct dcache_ent *e=dcache_find_meta(dcache_slot(ino,ci),ino,ci);
@@ -56,16 +57,15 @@ c+='\n'+w[a:b]
 c+=r'''
 static unsigned fail_copy, reserve_calls, old_store_calls, old_unit_calls, pins;
 static uint64_t owner_end=100;
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
-
-static int wb_lock_budget(pthread_mutex_t *mu){pthread_mutex_lock(mu);return EFS_OK;}
+static struct efs_qlock stripe;
+static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
+static int append_lock(efs_ino_t ino,const char *op){return efs_qlock_lock(append_mu(ino),ino,op);}
 static int append_publish_burst(efs_ino_t ino){assert(ino==1);return EFS_OK;}
 static int fuse_stat_errno(int rc){return rc==EFS_ERR_NOMEM?-ENOMEM:-EIO;}
 void efs_client_stage_unpin(efs_ino_t ino){assert(ino==1&&pins);--pins;}
 static int append_reserve_offset(efs_ino_t ino,uint64_t len,off_t *off,struct efs_append_stage *p){
  assert(ino==1);int rc=efs_client_append_stage_enter(p);
- if(rc!=EFS_OK){pthread_mutex_unlock(&stripe);return -EAGAIN;}
+ if(rc!=EFS_OK){efs_qlock_unlock(&stripe);return -EAGAIN;}
  reserve_calls++;*off=owner_end;owner_end+=len;pins++;
  /* Fault every later allocation: commit must perform none. */
  efs_buf_fault_alloc_after(0);
@@ -85,7 +85,7 @@ static void bounce_release(char *p,size_t cap){(void)cap;free(p);}
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi,int ignored){(void)fi;(void)ignored;return 1;}
 static int virt_kind(efs_ino_t ino){(void)ino;return 0;}
 static int fuse_odirect_unaligned(struct fuse_file_info *fi,off_t off,size_t n){(void)fi;(void)off;(void)n;return 0;}
-static int fuse_unit_begin(efs_ino_t ino,uint64_t off,size_t n,int append){(void)ino;(void)off;(void)n;(void)append;old_unit_calls++;return -ENOMEM;}
+static int fuse_unit_begin(efs_ino_t ino,uint64_t off,size_t n,int append,struct efs_unit_writer *u){(void)ino;(void)off;(void)n;(void)append;(void)u;old_unit_calls++;return -ENOMEM;}
 static int efs_fuse_write_store(const char *path,const char *buf,size_t n,off_t off,efs_ino_t ino,int append){(void)path;(void)buf;(void)n;(void)off;(void)ino;(void)append;old_store_calls++;return -EIO;}
 static int efs_fuse_write_buf_store(struct fuse_bufvec *buf,size_t n,off_t off,efs_ino_t ino,int append){(void)buf;(void)n;(void)off;(void)ino;(void)append;old_store_calls++;return -EIO;}
 '''
@@ -107,9 +107,55 @@ static void clean(void){
  assert(!g_live&&!g_metadata&&!pins);
  for(int i=0;i<PUB_SLOTS;i++)assert(!pub_slots[i].used);
 }
+/* K171: the stage takes the file's slot in turn: behind a REPORT queued before
+ * it, and a write that comes later does not pass it. */
+static int order[3],norder,s_done;
+static int queued(void){
+ int n=0;pthread_mutex_lock(&g_client.dirty_mu);
+ for(struct pub_queued *q=pub_queue;q;q=q->next)n++;
+ pthread_mutex_unlock(&g_client.dirty_mu);return n;
+}
+static void took(int who){order[__atomic_fetch_add(&norder,1,__ATOMIC_ACQ_REL)]=who;}
+static void *a_report(void *arg){
+ (void)arg;pthread_mutex_lock(&g_client.dirty_mu);int s=pub_get_locked(1,1,0);pthread_mutex_unlock(&g_client.dirty_mu);
+ assert(s>=0);took(1);pub_release(s);return NULL;
+}
+static void *a_stage(void *arg){
+ struct efs_append_stage *p=arg;int rc=efs_client_append_stage_enter(p);
+ if(rc==EFS_OK){took(2);efs_client_append_stage_leave(p);}
+ __atomic_store_n(&s_done,1,__ATOMIC_RELEASE);assert(rc==EFS_OK);return NULL;
+}
+static void *a_write(void *arg){
+ (void)arg;int s=write_accept_begin(1);assert(s>=0);took(3);write_accept_end(s);return NULL;
+}
+static void stage_queues_in_order(void){
+ struct efs_append_stage *p=NULL;pthread_t th[3];
+ norder=s_done=0;assert(!efs_client_append_stage_alloc(1,8,&p));
+ int holder=write_accept_begin(1);assert(holder>=0);
+ assert(!pthread_create(&th[0],NULL,a_report,NULL));while(queued()<1)sched_yield();
+ assert(!pthread_create(&th[1],NULL,a_stage,p));
+ while(queued()<2&&!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE))sched_yield();
+ assert(!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE));
+ assert(!pthread_create(&th[2],NULL,a_write,NULL));while(queued()<3)sched_yield();
+ assert(!__atomic_load_n(&norder,__ATOMIC_ACQUIRE));
+ write_accept_end(holder);
+ for(int i=0;i<3;i++)assert(!pthread_join(th[i],NULL));
+ assert(norder==3&&order[0]==1&&order[1]==2&&order[2]==3&&!pub_queue);
+ /* Nor does it join a slot a writer holds, and a write behind it does not. */
+ norder=s_done=0;holder=write_accept_begin(1);assert(holder>=0);
+ assert(!pthread_create(&th[1],NULL,a_stage,p));while(!queued()&&!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE))sched_yield();
+ assert(!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE));
+ assert(!pthread_create(&th[2],NULL,a_write,NULL));while(queued()<2&&!__atomic_load_n(&norder,__ATOMIC_ACQUIRE))sched_yield();
+ assert(!__atomic_load_n(&norder,__ATOMIC_ACQUIRE));
+ write_accept_end(holder);
+ for(int i=1;i<3;i++)assert(!pthread_join(th[i],NULL));
+ assert(norder==2&&order[0]==2&&order[1]==3&&!pub_queue);
+ efs_client_append_stage_free(p);
+}
 int main(void){
  pthread_mutex_init(&g_client.dirty_mu,NULL);
  pthread_mutex_init(&g_client.idx_mu,NULL);
+ assert(!efs_qlock_init(&stripe));
  for(unsigned i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
  setenv("EFS_CLIENT_BUFFER_MB","128",1);setenv("EFS_CLIENT_METADATA_MB","8",1);
  struct fuse_file_info fi={O_APPEND};char data[8]="abcdefgh";
@@ -146,8 +192,9 @@ int main(void){
  assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0);
  efs_client_append_stage_free(p);clean();
  /* An idle unit without data must not force endless empty REPORTs. */
- assert(!efs_client_unit_begin(1,0,2*EFS_CHUNK_SIZE));
- efs_client_unit_end(1,0,2*EFS_CHUNK_SIZE);
+ struct efs_unit_writer unit={0};
+ assert(!efs_client_unit_begin(1,0,2*EFS_CHUNK_SIZE,&unit));
+ efs_client_unit_end(1,0,2*EFS_CHUNK_SIZE,&unit);
  assert(!efs_client_append_stage_alloc(1,8,&p));
  assert(!efs_client_append_stage_enter(p)&&!p->unit->n);
  efs_client_append_stage_free(p);clean();
@@ -159,12 +206,22 @@ int main(void){
  efs_client_append_stage_free(p);assert(unit_find(1,0)==other->unit);
  assert(!efs_client_append_stage_enter(other));
  efs_client_append_stage_free(other);assert(!unit_find(1,0));clean();
- /* An active publisher prevents admission before RPC. */
+ /* A partial body with no range left for another write: publish first. */
+ efs_buf_fault_alloc_after(-1);owner_end=100;assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);
+ efs_buf_fault_alloc_after(-1);e=entry(0);assert(e&&!e->have_base);e->nrange=DCACHE_NR;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ p->unit->n=0; /* its unit is published; the body is still partial */
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0&&!pub_queue);
+ efs_client_append_stage_free(p);clean();
+ stage_queues_in_order();clean();
+ /* An active publisher keeps the stage queued to the deadline, before any RPC. */
  int slot=pub_take_locked(1,NULL,0);assert(slot>=0);
  assert(!efs_client_append_stage_alloc(1,8,&p));
- assert(efs_client_append_stage_enter(p)==EFS_ERR_BUSY&&p->slot<0);
+ deadline=stats_now_ms()+20;
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_BUSY&&p->slot<0&&!pub_queue&&stats_now_ms()>=deadline);
+ deadline=0;
  pub_release(slot);assert(!efs_client_append_stage_enter(p));
- assert(efs_client_unit_begin(1,EFS_CHUNK_SIZE-1,2)==EFS_ERR_AGAIN);
+ assert(efs_client_unit_begin(1,EFS_CHUNK_SIZE-1,2,&unit)==EFS_ERR_AGAIN);
  deadline=stats_now_ms()+1;
  assert(write_accept_begin(1)==-EAGAIN);
  assert(efs_dcache_bind_writer(1,1,0,NULL)==EFS_ERR_BUSY);

@@ -9,7 +9,7 @@ root=Path(os.environ.get('EFS_GATE_SOURCE_ROOT',Path(__file__).resolve().parents
 client=(root/'src/client/write.c').read_text()
 fuse=(root/'src/client/efs_fuse/write.c').read_text()
 def fn(source,name):
-    m=re.search(r'^(?:static )?(?:int|void) '+name+r'\([^;]+?\)\n\{',source,re.M)
+    m=re.search(r'^(?:static )?(?:int|void|uint64_t) '+name+r'\([^;]+?\)\n\{',source,re.M)
     assert m,name
     i=source.index('{',m.start());depth=1;j=i+1
     while depth:depth+={'{':1,'}':-1}.get(source[j],0);j+=1
@@ -85,7 +85,7 @@ static int dcache_try_patch_run(efs_ino_t ino,uint64_t pos,uint32_t len,const ui
 static int dcache_try_patch_sparse_run(efs_ino_t i,uint64_t p,uint32_t n,const uint8_t *b){return dcache_try_patch_run(i,p,n,b);}
 '''
 code=pre+client[client.index('#define PUB_SLOTS'):client.index('/* ---- end of the publication slots ---- */')]
-for name in ('write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch','efs_dcache_try_patch_sparse'):
+for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch','efs_dcache_try_patch_sparse'):
     code+=fn(client,name)
 code+=fn(fuse,'efs_fuse_write_store')+fn(fuse,'efs_fuse_write_buf_store')
 code+=r'''

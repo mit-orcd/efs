@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production FUSE locks preserve same-inode exclusion without shard-wide locks."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os, shlex, subprocess, tempfile
 import csrc
 
 root = Path(__file__).resolve().parents[1]
@@ -18,10 +18,14 @@ for start, end in [('#define OPEN_EDGE_SHARDS', '/* Returns 1 when this is the f
 code = r'''
 #include "efs/common.h"
 #include "efs/kv_key.h"
+#include "progress.h"
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+static int efs_client_rpc_past_deadline(void){return 0;}
+uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 ''' + '\n'.join(sections) + r'''
 static pthread_mutex_t start_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t start_cv=PTHREAD_COND_INITIALIZER;
@@ -32,7 +36,7 @@ static void *worker(void *unused){
  while(!go)pthread_cond_wait(&start_cv,&start_mu);pthread_mutex_unlock(&start_mu);
  /* Race the first lookup/initialization, then contend on one real inode. */
  for(unsigned i=0;i<1000;i++){
-  pthread_mutex_t *m=efs_wb_ino_lock(shared);pthread_mutex_lock(m);counter++;pthread_mutex_unlock(m);
+  struct efs_qlock *m=efs_wb_ino_lock(shared);assert(!efs_qlock_lock(m,shared,"test"));counter++;efs_qlock_unlock(m);
  }
  return NULL;
 }
@@ -53,21 +57,29 @@ int main(void){
   }
   assert(count>=48);
  }
- pthread_mutex_t *(*tables[])(efs_ino_t)={open_edge_mu,efs_wb_ino_lock,append_mu};
+ struct efs_qlock *(*queues[])(efs_ino_t)={efs_wb_ino_lock,append_mu};
  for(unsigned table=0;table<3;table++)for(unsigned shard=0;shard<4096;shard+=17){
-  pthread_mutex_t *distinct[64];unsigned count=0;
+  void *distinct[64];unsigned count=0;
   for(unsigned i=1;i<=256;i++){
    efs_ino_t ino=((uint64_t)i<<EFS_KV_SHARD_BITS)|shard;
-   pthread_mutex_t *m=tables[table](ino);assert(m==tables[table](ino));
+   void *m=table?(void *)queues[table-1](ino):(void *)open_edge_mu(ino);
+   assert(m==(table?(void *)queues[table-1](ino):(void *)open_edge_mu(ino)));
    unsigned j;for(j=0;j<count && distinct[j]!=m;j++){}
    if(j==count){assert(count<64);distinct[count++]=m;}
   }
   /* Original low-bit modulo sent all 256 same-shard files to one mutex. */
   assert(count>=48);
-  assert(!pthread_mutex_lock(distinct[0]));
-  assert(pthread_mutex_trylock(distinct[0])==EBUSY);
-  assert(!pthread_mutex_trylock(distinct[1]));pthread_mutex_unlock(distinct[1]);
-  pthread_mutex_unlock(distinct[0]);
+  if(table){
+   assert(!efs_qlock_lock(distinct[0],1,"test"));
+   assert(efs_qlock_trylock(distinct[0],1,"test")==EFS_ERR_BUSY);
+   assert(!efs_qlock_trylock(distinct[1],1,"test"));efs_qlock_unlock(distinct[1]);
+   efs_qlock_unlock(distinct[0]);
+  }else{
+   assert(!pthread_mutex_lock(distinct[0]));
+   assert(pthread_mutex_trylock(distinct[0])==EBUSY);
+   assert(!pthread_mutex_trylock(distinct[1]));pthread_mutex_unlock(distinct[1]);
+   pthread_mutex_unlock(distinct[0]);
+  }
  }
  puts("inode locks: same-shard files spread across the directory and three FUSE production tables; stable same-file exclusion and concurrent initialization PASS");
 }
@@ -76,6 +88,8 @@ with tempfile.TemporaryDirectory(prefix='efs-inode-stripes-') as directory:
     path = Path(directory) / 'test.c'
     path.write_text(code)
     flags = ['-fsanitize=address,undefined'] if os.getenv('EFS_TEST_SANITIZE') == '1' else []
+    flags += shlex.split(os.environ.get('EXTRA_CFLAGS', ''))
+    flags += ['-I'+str(root/'src/client'), str(root/'src/client/progress.c')]
     subprocess.run(['cc', *flags, '-std=gnu11', '-Wall', '-Wextra', '-Werror',
                     '-Wno-misleading-indentation', '-pthread', '-I'+str(root/'include'),
                     str(path), '-o', str(path.with_suffix(''))], check=True)

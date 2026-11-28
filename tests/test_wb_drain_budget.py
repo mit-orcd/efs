@@ -39,7 +39,7 @@ int efs_client_rpc_past_deadline(void){return deadline&&stats_now_ms()>=deadline
 static int timed_wait(pthread_cond_t*c,pthread_mutex_t*m,const struct timespec*t){return fail_wait?EINVAL:pthread_cond_timedwait(c,m,t);}
 #define pthread_cond_timedwait timed_wait
 '''
-for p in ['int wb_wait_idle_budget(', 'int wb_lock_budget_observed(', 'int wb_lock_budget(', 'int efs_wb_sync(void)', 'unsigned wb_ino_jobs_locked(', 'int efs_wb_sync_ino(']:code+=fn(p)
+for p in ['int wb_wait_idle_budget(', 'int wb_lock_budget(', 'int efs_wb_sync(void)', 'unsigned wb_ino_jobs_locked(', 'int efs_wb_sync_ino(']:code+=fn(p)
 code+=r'''
 static int drain(int per){return per?efs_wb_sync_ino(42):efs_wb_sync();}
 /* The pool's side of a job, as writeback.c keeps it. */

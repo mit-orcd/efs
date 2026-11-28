@@ -84,7 +84,7 @@ def main():
             (d/'fixture.c').write_text(fixture)
             probe = (HERE/'stripe_before_publish.c').read_text().replace('"../test_data_commit.c"', json.dumps(str(d/'fixture.c')))
             (d/'stripe.c').write_text(probe); binary=d/'stripe'
-            run(CC+flags+['-I'+str(ROOT/'src/client'),d/'stripe.c','-o',binary]); run([binary]+(['fixed'] if fixed else []))
+            run(CC+flags+['-I'+str(ROOT/'src/client'),d/'stripe.c',ROOT/'src/client/progress.c','-o',binary]); run([binary]+(['fixed'] if fixed else []))
     print('\nCONFIRMED: 3 defect probes; all 3 temporary control variants reject the bad observations.', flush=True)
     print('Controls are discrimination experiments, not proposed complete product fixes or live qualification.', flush=True)
 
