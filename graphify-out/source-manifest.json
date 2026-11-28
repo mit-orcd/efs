@@ -2044,7 +2044,7 @@
     "tests/test_put_window_interface.c": 19,
     "tests/test_qualify_driver.py": 19,
     "tests/test_qualify_rdma_live.py": 5,
-    "tests/test_qualify_standalone.py": 7,
+    "tests/test_qualify_standalone.py": 8,
     "tests/test_query_callback_affinity.py": 1,
     "tests/test_query_capacity_mount.py": 2,
     "tests/test_query_capture_retry.py": 1,
@@ -2227,7 +2227,7 @@
     "tests/test_soak_start_continuous.py": 27,
     "tests/test_soak_store_usage.py": 6,
     "tests/test_soak_symlink_probe.py": 26,
-    "tests/test_soak_transport.py": 9,
+    "tests/test_soak_transport.py": 10,
     "tests/test_soak_workload_accounting.py": 17,
     "tests/test_soak_write_diagnostics.py": 9,
     "tests/test_span_selection.py": 1,
@@ -3320,7 +3320,7 @@
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
     "scripts/put_window_mutation.py": "0c31dbcccbb0cfe554e5db78a8ef57e2d6655d4f854ab499c5c0ded59c8f45d9",
     "scripts/qualification/lookup-parent-controls.py": "330f6534fb7e7b02baddcf2c8186afba0245e3563884bd5e0f420951db9b0fd0",
-    "scripts/qualify.py": "df99025d2ba7aed005b05a39102486bda4c80646903037699c77ed2280666fcb",
+    "scripts/qualify.py": "eeb7efff6ddb680e4e8b2e7af27ccabce95207f36a04ebace8e26ff5f8b2f009",
     "scripts/rebuild-code-graph.sh": "9fb94cc1b977a0315416fbb9d582ac52e43056bd90cdef7ad7ffd3280e4b8d1f",
     "scripts/refit_test_budgets.py": "372d45d49cf6d9284ecb021305ebd43e51683e210fa3d927838e085555865343",
     "scripts/reviews/d38_default_voters.c": "2672b9b913e449373f8297546a2d4506ecee6bb57869d3c59c70bd6c8d01addd",
@@ -3329,7 +3329,7 @@
     "scripts/rss_plateau.py": "4e4355ab2dc2677e804ed666e13adaf53d1a61fabde0015dd6f875cc78588c9e",
     "scripts/server.sh": "43afd49312e5d8a75d75fc5bcf4ea6a2c1b132a8df8d8817944dd8b63f5cf42f",
     "scripts/server_processes.py": "5055d053955bc70aa9cebec6d2de180e6e4068663e22e26933cd3232041263c0",
-    "scripts/soak.py": "b05ea24ffc3a17639bfed897ce6f8b0ab602fa9515ce4a9a913dc76a28a190c2",
+    "scripts/soak.py": "e2d13d0d3efde1fc772fe93c0024ff37c1e5c33da452f0759b8d497c5bd50214",
     "scripts/soak/close_continuous.py": "a1ea4016f56e48413927fe2fa5959d3a5b033c76567ca71f3648e8f7d4728083",
     "scripts/soak/closure_gate.py": "dc690e6c249861a16f0264642907c08f0e3e52e3caaa1dbe284710fff25118b3",
     "scripts/soak/collect_profile.py": "b464c19c3238d611ddfd85fb2611f3ec6501017148b8209810b14cda204f219c",
@@ -4463,7 +4463,7 @@
     "tests/test_put_window_interface.c": "7e35cac1a9e523543ddd6b08089a59d77b5b2b4a2b24fede16558e401653c3db",
     "tests/test_qualify_driver.py": "d08c585959dec0733a3740dc0ea65f8e12c1429540f2d037ddbd0873a4c0a425",
     "tests/test_qualify_rdma_live.py": "85f62ee2ecc363a2b377a9dd4b71e4fd7560af010d8f1b006443f0fde1f6c847",
-    "tests/test_qualify_standalone.py": "582ddbb6e703b5cf45bb55f468b2b60f83c6306f32c5213e6e73c0f7c86ef538",
+    "tests/test_qualify_standalone.py": "dceee01204d3b614709d554571dd836d6b666e7c8a9074170e4b4ccdc20723ad",
     "tests/test_query_callback_affinity.py": "8b2bcd8c94152fb660d4ee73934e2fa8cb4759d75b15d09a046449031033cc7f",
     "tests/test_query_capacity_mount.py": "2a702b62daeff8340b39e84eaa5ced551e95ebb0fb3bd4ce29728e8dad136f81",
     "tests/test_query_capture_retry.py": "79742588165f373a03dd5806d9201551d6fa5135f104f548adb85dc87be1426e",
@@ -4646,7 +4646,7 @@
     "tests/test_soak_start_continuous.py": "66f85c028ccd6c7c657e971d9f51b182c26811099b1a08cb028216c97b266aae",
     "tests/test_soak_store_usage.py": "dd2af4c334436148db6f4bce62c6e35b371727af0353dbe8972a2d2561ab8280",
     "tests/test_soak_symlink_probe.py": "2c3beadf7b12aa55a67065c3236037e31f6956c4dd33dc06bcf7a613b263aca3",
-    "tests/test_soak_transport.py": "08648f01019664fbf392db8983aee7fc0dbc37611099505633c8b9c0113d8a66",
+    "tests/test_soak_transport.py": "ae52bbdb548257afd54c19d2311311e10ae1aa6a1ccb0a02276159528867ac21",
     "tests/test_soak_workload_accounting.py": "92fab9f6d145dc449101578a70284335e698b75b0cc51a481deba8707a74a00e",
     "tests/test_soak_write_diagnostics.py": "fd64b61de069996b62f2ab002d9c53818b91052bb569a3faa953e00228e7baf4",
     "tests/test_span_selection.py": "bced037667e2d94aa6921ee6583efb27a4e299114e72241f962ae511e7df7bb1",
@@ -4775,10 +4775,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3652
+    "calls": 3653
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2a15f2c3d2f0330dc4502d2f1af4990c12ba7829"
+  "source_commit": "56c751ff99f91c22cd50090c214b7b12043c5d7b"
 }

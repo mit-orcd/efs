@@ -110,3 +110,49 @@ result, events, running, mounted = exercise(plan=True, ready=False)
 assert result == (Q.PASS, 'original verdict')
 assert events == ['plugin'] and running and mounted, events
 print('standalone --plan: command only, no stop/start/readiness or mount effects PASS')
+
+
+# K178: exercise the actual command formatter for TCP and RDMA cells.
+import shlex
+import tempfile
+for transport, dev, ip in (('tcp', None, None), ('rdma', 'rxe0', '10.0.0.206'),
+                            ('rdma', 'rxe0', None), ('rdma', None, '10.0.0.206'),
+                            ('rdma', 'dev {literal}', "ip 'literal'")):
+    cluster = dict(transport=transport, rdma_dev=dev, rdma_ip=ip)
+    plugin = Q.default_plugins(cluster, [])['soak']
+    with tempfile.TemporaryDirectory() as directory:
+        calls = []
+        def record(label, host, command, deadline):
+            calls.append((label, command))
+            return 0, ''
+        q = SimpleNamespace(cluster=cluster, source=lambda host: '/source',
+            out=Path(directory), mount=lambda i: None, fixture=dict(Q.DEFAULT_FIXTURE),
+            plan=True, control=SimpleNamespace(owned=True, has=lambda *a: True), allow={'restart'})
+        g = SimpleNamespace(dir=Path(directory), run=record, step=lambda *a: None,
+                            commands=[{}], fixture={})
+        result = Q.g_standalone_plugin('soak', plugin)(q, g)
+        if transport == 'rdma' and not (dev and ip):
+            assert result[0] == Q.NOTRUN, result
+            assert not calls, 'missing RDMA settings must not suspend or launch a fixture'
+            q.plan = False
+            assert Q.g_standalone_plugin('soak', plugin)(q, g)[0] == Q.NOTRUN
+            assert not calls
+            continue
+        assert result[0] == Q.PASS, result
+        argv = shlex.split(next(command for label, command in calls if label == 'soak'))
+        assert argv[argv.index('--transport') + 1] == transport, argv
+        if transport == 'rdma':
+            assert argv[argv.index('--rdma-dev') + 1] == dev
+            assert argv[argv.index('--rdma-ip') + 1] == ip
+        else:
+            assert '--rdma-dev' not in argv and '--rdma-ip' not in argv
+print('K178: cell transport/device/address reach soak; missing RDMA settings NOTRUN PASS')
+
+# The loopback CLI description and candidate cells preserve the address.
+args = SimpleNamespace(loopback=3, loopback_quota='1G', candidate='abc',
+    port_base=18640, plan=True, rdma_dev='rxe0', rdma_ip='10.0.0.206')
+loop = Q.Loopback(args, Path('/tmp/k178-plan'))
+assert loop.description(18600)['rdma_ip'] == '10.0.0.206'
+for line in (root / 'scripts/candidate_groups.tsv').read_text().splitlines():
+    if line.split('\t')[0] in ('Q3R', 'Q6R', 'Q9R'):
+        assert '--rdma-ip {RDMA_IP}' in line, line
