@@ -8,6 +8,9 @@ def fn(name):
  m=re.search(r'^(?:static )?(?:int |void |uint64_t |struct efs_open_ref \*)'+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
 BEGIN='    efs_open_append_burst_begin(ino, stats_now_ms());\n'
+def sent_decls():
+    # K171: what the publication wait needs to free a sent identity
+    return ''.join(m+'\n' for m in re.findall(r'^(?:struct append_sent \{.*|static void append_release_sent\([^{]*;)$',s,re.M))
 def too_late():
     # K191: the real send gate and its floor, on this harness's clock
     h=(root/'src/client/client_internal.h').read_text();r=(root/'src/client/inode_rpc.c').read_text()
@@ -206,7 +209,7 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
  NO_UNSENT_IDENTITY;
  (void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;return unit_rc;
 }
-'''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_take')+too_late()+reserve()+fn('append_publish_burst')+r'''
+'''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+sent_decls()+fn('append_publication_wait')+fn('append_identity_take')+too_late()+fn('append_release_sent')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
  now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
@@ -346,6 +349,10 @@ int main(void) {
  reset();deadline=1000000;foreign_calls=1;accept_after=2;full_from=2;full_to=501;begin_release_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && calls==2 && probes==1 && id_waits==500 && begins==503 && ends==3 && !inflight);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
+ /* K171: a foreign refusal, its fence not delivered, then ordinary BUSY until
+  * no time is left: only the last answer counts, so no holder is asked. */
+ reset();deadline=2050;foreign_calls=1;abandon_ok=0;accept_after=100000;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls>=2 && begins==ends && !inflight && holder_asks==0);free_stripe();
  /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=2003;foreign_calls=1000;
  /* K191: the last probe found the file free and the reserve after it was not sent: nothing exists, EAGAIN. */

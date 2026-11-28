@@ -341,12 +341,16 @@ static int append_retry_wait(efs_ino_t ino,unsigned delay_us,int *held)
     return rc;
 }
 
+/* The loop's reservation identity, for a wait that may free it. */
+struct append_sent { const struct efs_opid_req *q; uint64_t len; int *slot, *sent; };
+static void append_release_sent(efs_ino_t ino, const struct append_sent *id);
+
 /* All local writers honor a publication handoff. In-flight writers finish
  * before the publisher takes the append stripe; later reservations wait
  * without owning it, allowing queued PUT/REPORT work to drain. A running
  * publication is waited for on its progress (K171); the window after it has a
  * known end and is slept out. */
-static int append_publication_wait(efs_ino_t ino,int *held)
+static int append_publication_wait(efs_ino_t ino,int *held,const struct append_sent *id)
 {
     for (;;) {
         uint64_t now=stats_now_ms();int publishing=0;
@@ -355,6 +359,7 @@ static int append_publication_wait(efs_ino_t ino,int *held)
         int rc;
         if(publishing){
             efs_buf_pressure_unlock(append_mu(ino));*held=0;
+            append_release_sent(ino,id);
             rc=efs_open_append_published_wait(ino);
             if(rc==EFS_OK && (rc=append_lock(ino,"append"))==EFS_OK)*held=1;
         }else rc=append_retry_wait(ino,(unsigned)((until-now)*1000u),held);
@@ -449,6 +454,22 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
     return rc != EFS_OK ? 0 : (bounded && retired == 2) ? 2 : 1;
 }
 
+/* K171: before a wait of unknown length a sent identity is freed, if the fence
+ * proves that no copy of it applied: held, it closes admission to the whole
+ * mount once EFS_OPID_REPLY_CACHE - 1 later ones were issued. An applied copy
+ * (kept, to be replayed) or an undelivered fence keeps it. The caller holds no
+ * stripe.
+ * shortcut: the stripe retake and the queue for the publication slot still
+ * hold it; a fence there would cost a Raft entry on every BUSY replay. */
+static void append_release_sent(efs_ino_t ino, const struct append_sent *id)
+{
+    if (*id->slot < 0 || append_abandon_identity(ino, id->len, id->q, 1) != 1)
+        return;
+    efs_client_append_end(*id->slot);
+    *id->slot = -1;
+    *id->sent = 0;
+}
+
 /* Cross-client append: reserve the region at the metadata owner so two
  * clients never write at the same end offset. A second client's uuid is
  * BUSY while the first still has OPEN reservations (in-place fragments
@@ -465,6 +486,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     struct efs_append_turn turn = {0}; /* order set: it has slept for an identity and not taken one */
     int slot = -1; /* held only from a send on: sent, then kept for replay */
     int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0, must_probe = 0;
+    const struct append_sent id = { &q, len, &slot, &sent };
 
     /* Foreign uuid is BUSY until their close REPORT. 2 ms × 15000 was
      * 500 reserve RPCs/s that stalled the live appender (B's 45 s SSH
@@ -474,8 +496,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
             if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
-            foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
-            rc=append_publication_wait(ino,&held);
+            rc=append_publication_wait(ino,&held,&id);
             if(rc!=EFS_OK)break;
             if (must_probe) {
                 /* K137: the previous identity was fenced and freed. Probe
@@ -499,6 +520,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * not be waited out, only a reserve can finish it), and any
                  * error is the reserve's to report. */
                 must_probe = 0;
+                foreign = 0;
             }
             if (stage) {
                 rc = efs_client_append_stage_enter(stage);
@@ -507,6 +529,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                      * Wait for the writes now in the file's units, then publish
                      * before retrying admission. */
                     efs_buf_pressure_unlock(append_mu(ino)); held = 0;
+                    append_release_sent(ino, &id);
                     rc = efs_client_unit_wait_writers(ino);
                     if (rc == EFS_OK) rc = efs_append_flush_report(NULL, ino);
                     if (rc != EFS_OK) break;
@@ -537,6 +560,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
+            foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
                                                &ns, &start, &epoch);
@@ -587,6 +611,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
         append_abandon_identity(ino, len, &q, 0);
     }
+    if (slot >= 0) { efs_client_append_end(slot); slot = -1; } /* K171: before the holder query */
     if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {
         /* K129: the owner of the OPEN rows is another session; only its fence releases them. */
         /* K155: not under the stripe lock, and asked now (the holder at query time, which
@@ -619,7 +644,6 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 (unsigned long long)ino, (unsigned long long)len, rc, hex, epoch, shard, others, more, tail);
         fflush(stderr);
     }
-    if (slot >= 0) efs_client_append_end(slot);
     if (turn.order) efs_client_opid_notify(); /* gave up: the next sleeper looks */
     if (slot == -2) {
         fprintf(stderr, "append-no-identity ino=%llu len=%llu: gave up before a send (no identity free by the deadline, the sequence used up, or the stripe not retaken after the wait); nothing sent\n",

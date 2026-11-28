@@ -202,8 +202,21 @@ MUTANTS = {
         APPEND, 'if (rc != EFS_OK) break;\n            }\n            /* K191',
         'if (rc != EFS_OK) continue;\n            }\n            /* K191', STAGE),
     'identity: taken before the publication wait': (
-        APPEND, 'rc=append_publication_wait(ino,&held);',
-        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held);', IDENT),
+        APPEND, 'rc=append_publication_wait(ino,&held,&id);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held,&id);', IDENT),
+    'identity: a sent one kept through the publication wait': (APPEND, 'append_release_sent(ino,id);', '(void)id;', IDENT),
+    'identity: a sent one kept through the writers\' wait': (
+        APPEND, 'append_release_sent(ino, &id);\n                    rc', 'rc', IDENT),
+    'identity: an applied one is freed': (APPEND, 'id->q, 1) != 1)', 'id->q, 1) == 0)', IDENT),
+    'identity: freed by the plain abandon': (APPEND, 'id->q, 1) != 1)', 'id->q, 0) != 1)', IDENT),
+    'identity: a freed one still counts as sent': (APPEND, '    *id->sent = 0;\n', '', STAGE),
+    'identity: held through the holder query': (APPEND, 'if (slot >= 0) { efs_client_append_end(slot);', 'if (slot >= 0 && !foreign) { efs_client_append_end(slot);', IDENT),
+    'append: a late end forgets the foreign refusal': (
+        APPEND, 'rc=append_publication_wait(ino,&held,&id);', 'foreign = 0;\n            rc=append_publication_wait(ino,&held,&id);', IDENT),
+    'append: a foreign refusal outlives a later answer': (
+        APPEND, '            foreign = 0; /* K129: only', '            /* K129: only', RESERVE),
+    'append: a foreign refusal outlives a clear probe': (
+        APPEND, '                must_probe = 0;\n                foreign = 0;\n', '                must_probe = 0;\n', RESERVE),
     'identity: taken before the stage queue': (
         APPEND, 'rc = efs_client_append_stage_enter(stage);',
         'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                rc = efs_client_append_stage_enter(stage);', IDENT),
@@ -270,8 +283,8 @@ MUTANTS = {
     'append: a running publication is not waited for': (
         APPEND, 'rc=efs_open_append_published_wait(ino);', 'rc=EFS_OK;', 'test_append_reserve_budget'),
     'append: the publication wait keeps the stripe': (
-        APPEND, '            efs_buf_pressure_unlock(append_mu(ino));*held=0;\n            rc=efs_open_append_published_wait(ino);',
-        '            rc=efs_open_append_published_wait(ino);', 'test_append_reserve_budget'),
+        APPEND, '            efs_buf_pressure_unlock(append_mu(ino));*held=0;\n            append_release_sent(ino,id);\n',
+        '            append_release_sent(ino,id);\n', 'test_append_reserve_budget'),
     'handoff: the wait ignores the publisher': (
         OPEN, 'efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);', '(void)0;', HANDOFF),
     'handoff: an end wakes nobody': (

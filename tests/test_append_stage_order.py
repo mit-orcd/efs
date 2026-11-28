@@ -11,8 +11,8 @@ for node in ast.parse(fixture.read_text()).body:
 ns={'__file__':str(fixture)}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(fixture),'exec'),ns)
 c=ns['code'].split('int main(void)')[0]
-c=c.replace('struct efs_append_stage {int unused;};','struct efs_append_stage {int unused;};\nstatic int stage_active,stage_calls,stage_busy,stage_drain;')
-c=c.replace('static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return EFS_OK;}', 'static int efs_client_append_stage_enter(struct efs_append_stage *p){assert(p&&!stage_active);stage_calls++;NO_UNSENT_IDENTITY;if(stage_busy){stage_busy--;return EFS_ERR_BUSY;}if(stage_drain){stage_drain--;return -99;}stage_active=1;return EFS_OK;}')
+c=c.replace('struct efs_append_stage {int unused;};','struct efs_append_stage {int unused;};\nstatic int stage_active,stage_calls,stage_busy,stage_drain,stage_drain_from;')
+c=c.replace('static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return EFS_OK;}', 'static int efs_client_append_stage_enter(struct efs_append_stage *p){assert(p&&!stage_active);stage_calls++;NO_UNSENT_IDENTITY;if(stage_busy){stage_busy--;return EFS_ERR_BUSY;}if(stage_drain&&stage_calls>=stage_drain_from){stage_drain--;return -99;}stage_active=1;return EFS_OK;}')
 c=c.replace('static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}', 'static void efs_client_append_stage_leave(struct efs_append_stage *p){assert(p&&stage_active);stage_active=0;}')
 c=c.replace('static void usleep(unsigned micros) {','static void usleep(unsigned micros) {assert(!stage_active);')
 c=c.replace('(void)ino;assert(len==8', '(void)ino;assert(!stage_active);assert(len==8')
@@ -51,6 +51,10 @@ int main(void){
  /* A wait or a publication that gives up ends it, before any request. */
  reset();stage_calls=0;stage_drain=1;unit_rc=EFS_ERR_BUSY;
  assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&!flush_calls&&!calls&&!stage_active);free_stripe();
+ /* A BUSY reservation, then old units: the sent identity is fenced and freed
+  * before the wait; a publication that then gives up leaves nothing, EAGAIN. */
+ reset();stage_calls=0;deadline=now+30000;accept_after=2;stage_drain=1;stage_drain_from=2;flush_rc=EFS_ERR_BUSY;
+ assert(append_reserve_offset(1,8,&off,&stage)==-EAGAIN&&calls==1&&abandons==1&&bounded_abandons==1&&begins==ends&&!inflight&&!stage_active);free_stripe();stage_drain_from=0;
  reset();stage_calls=0;stage_drain=1;flush_rc=EFS_ERR_IO;
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&flush_calls==1&&!calls&&!stage_active);free_stripe();
  reset();rpc_fail=EFS_ERR_IO;

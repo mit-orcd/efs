@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""K171: an append identity that was not sent is held through no wait.
+"""K171: an append identity that was not sent is held through no wait, and a
+sent one is freed before the two long waits when a fence proves it unapplied.
 
 The real reservation loop over the real identity admission (opid_take_locked and
 its callers, sixteen identities). Sixteen appends, one per file, are parked in
-one wait of the loop; a create on another file is admitted meanwhile. One parked
-append whose reservation was already sent keeps its identity for the replay.
+one wait of the loop; a create on another file is admitted meanwhile. For one
+append whose reservation answered BUSY: before the wait for the file's writers
+and for a running publication it fences its identity, frees it and sends under a
+new one (sent-writers, sent-publication); it keeps it when a copy had applied
+(applied-*), when the fence was not delivered (lost-*), and in the stripe retake
+and the queue for the publication slot (sent-stripe, sent-slot). The holder query of a foreign refusal runs with no identity held
+(foreign-end).
 With no identity free at the take, the append sleeps for one holding neither its
 stripe nor its stage, and starts its round again. Those asleep take freed
 identities in the order they first slept (order), one release wakes as many as
@@ -24,6 +30,7 @@ fuse = csrc.module('efs_fuse')
 rpc = (root / 'src/client/inode_rpc.c').read_text()
 CASES = ['stripe', 'writers', 'publication', 'slot',
          'sent-stripe', 'sent-writers', 'sent-publication', 'sent-slot',
+         'applied-writers', 'applied-publication', 'lost-writers', 'lost-publication', 'foreign-end',
          'noslot', 'lostwake', 'rounds', 'deadline', 'nodeadline', 'exhausted',
          'order', 'room', 'parked', 'gaveup']
 
@@ -45,14 +52,19 @@ admission = (fn(rpc, 'opid_take_locked') + fn(rpc, 'opid_begin') + fn(rpc, 'opid
                  'void efs_client_append_turn_wait(', 'static void real_turn_wait(') +
              fn(rpc, 'efs_client_append_begin') + fn(rpc, 'efs_client_append_end') +
              fn(rpc, 'opid_try_begin') + fn(rpc, 'efs_client_append_try_begin', True))
-# The two optional names let the same harness run an older source as a control.
-loop = (fn(fuse, 'append_lock') + fn(fuse, 'append_retry_wait') +
+def line(pattern):
+    return ''.join(m + '\n' for m in re.findall(pattern, fuse, re.M))
+
+
+# The optional names let the same harness run an older source as a control.
+loop = (line(r'^struct append_sent \{.*$') + line(r'^static void append_release_sent\([^{]*;$') +
+        fn(fuse, 'append_lock') + fn(fuse, 'append_retry_wait') +
         fn(fuse, 'append_publication_wait') + fn(fuse, 'append_identity_begin', True) +
         fn(fuse, 'append_identity_take', True) + fn(fuse, 'append_holder_query') +
         # K191: the real send gate; empty on an older source
         (re.search(r'^#define EFS_RPC_ANSWER_MS .*$', (root / 'src/client/client_internal.h').read_text(), re.M) or [''])[0] +
         '\n#define efs_wait_now_ms() stats_now_ms()\n' + fn(rpc, 'efs_client_rpc_too_late', True) +
-        fn(fuse, 'append_reserve_offset'))
+        fn(fuse, 'append_release_sent', True) + fn(fuse, 'append_reserve_offset'))
 
 # the sleepers' condition and the constructor that gives it its clock
 turn_cv = rpc[rpc.index('static pthread_cond_t opid_turn_cv;'):]
@@ -100,6 +112,7 @@ struct appender {
 static __thread struct appender *me;
 static enum {NONE,STRIPE,WRITERS,PUBLICATION,SLOT} wait_at;
 static int after_send; /* the wait comes after a reservation that answered BUSY */
+static int fence_says=1,fences,freed,foreign_end,asked; /* fence_says: 1 unapplied, 2 applied, 0 not delivered */
 static pthread_mutex_t gate_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
 static int parked,released,sleeps,nsent;
@@ -185,8 +198,10 @@ static int efs_open_append_published_wait(efs_ino_t ino) {
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,
                                          const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch) {
  (void)export;assert(me->stripe_held && me->staged && q->id.seq);
- if(me->reserves++)assert(q->id.seq==me->seq); /* a sent identity is replayed */
+ /* A sent identity is replayed, unless it was freed. */
+ if(me->reserves++ && !foreign_end)assert(freed ? q->id.seq!=me->seq : q->id.seq==me->seq);
  me->seq=q->id.seq;
+ if(foreign_end)return EFS_ERR_FOREIGN_OPEN;
  if(after_send && me->reserves==1)return EFS_ERR_BUSY;
  pthread_mutex_lock(&gate_mu);
  sent_order[nsent++]=ino;pthread_cond_broadcast(&gate_cv);
@@ -198,11 +213,14 @@ static int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const s
  (void)e;(void)i;(void)l;(void)q;return EFS_OK;
 }
 static int append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int bounded) {
- (void)ino;(void)len;(void)q;(void)bounded;return 1;
+ (void)ino;(void)len;(void)q;
+ if(bounded){assert(!me->stripe_held && !me->staged);fences++;}
+ return fence_says;
 }
 struct efs_msg_append_holders_reply {uint32_t n,shard;uint8_t more;struct efs_append_holder h[4];};
+static unsigned held(void);
 static int efs_client_rpc_append_holders(uint32_t e,efs_ino_t i,struct efs_msg_append_holders_reply *o) {
- (void)e;(void)i;(void)o;return EFS_ERR_BUSY;
+ (void)e;(void)i;(void)o;if(foreign_end){assert(held()==0);asked++;}return EFS_ERR_BUSY;
 }
 static int efs_client_session_fenced(void) {return 0;}
 static int efs_dcache_trace_on(void) {return 0;}
@@ -240,6 +258,7 @@ static void create_other_file(void) {
  if(slot<0) {fprintf(stderr,"a create on another file was not admitted: %u identities held by parked appends\n",held());exit(1);}
  opid_end(slot);deadline=0;
 }
+static const char *waiting;
 static void held_wait(unsigned n) {
  pthread_t t[EFS_OPID_INFLIGHT];static struct appender a[EFS_OPID_INFLIGHT];
  for(unsigned i=0;i<n;i++) {
@@ -247,7 +266,7 @@ static void held_wait(unsigned n) {
   assert(!pthread_create(&t[i],NULL,append,&a[i]));
  }
  pthread_mutex_lock(&gate_mu);while(parked<(int)n)pthread_cond_wait(&gate_cv,&gate_mu);pthread_mutex_unlock(&gate_mu);
- if(after_send) {
+ if(after_send && !freed) {
   assert(n==1 && held()==1 && g_client.opid_inflight[0]==a[0].seq); /* kept for the replay */
  } else {
   /* More creates than the window: it moves while they are parked. */
@@ -260,6 +279,17 @@ static void held_wait(unsigned n) {
   assert(a[i].rc==0 && a[i].reserves==1+after_send);
  }
  assert(held()==0);
+ /* Fenced once before each of the two long waits, never in the others. */
+ if(after_send)assert(fences==(!strcmp(waiting,"writers") || !strcmp(waiting,"publication")));
+}
+
+/* A foreign refusal whose fence is not delivered ends the write with the identity held up to its abandon: the
+ * holder query that follows runs without it. */
+static void foreign_held(void) {
+ static struct appender a={.ino=1};
+ foreign_end=1;fence_says=0;a.deadline=stats_now_ms()+EFS_RPC_ANSWER_MS+200;
+ append(&a);
+ assert(a.rc==-EIO && a.reserves>=1 && fences>=1 && asked==1 && held()==0);
 }
 
 /* The window held by operations that have not ended. */
@@ -391,14 +421,19 @@ int main(int argc,char **argv) {
  pthread_mutexattr_t at;pthread_mutexattr_init(&at);pthread_mutexattr_settype(&at,PTHREAD_MUTEX_ERRORCHECK);
  for(unsigned i=0;i<64;i++)pthread_mutex_init(&stripes[i].m,&at);
  const char *c=argv[1];
- after_send=!strncmp(c,"sent-",5);
- const char *w=after_send?c+5:c;
+ const char *w=c;
+ if(!strncmp(c,"sent-",5)) {w=c+5;after_send=1;}
+ else if(!strncmp(c,"applied-",8)) {w=c+8;after_send=1;fence_says=2;}
+ else if(!strncmp(c,"lost-",5)) {w=c+5;after_send=1;fence_says=0;}
+ freed=after_send && fence_says==1 && (!strcmp(w,"writers") || !strcmp(w,"publication"));
+ waiting=w;
  wait_at=!strcmp(w,"stripe")?STRIPE:!strcmp(w,"writers")?WRITERS:
          !strcmp(w,"publication")?PUBLICATION:!strcmp(w,"slot")?SLOT:NONE;
  if(!strcmp(c,"order"))in_order();
  else if(!strcmp(c,"room"))room();
  else if(!strcmp(c,"parked"))parked_head();
  else if(!strcmp(c,"gaveup"))gave_up();
+ else if(!strcmp(c,"foreign-end"))foreign_held();
  else if(wait_at!=NONE)held_wait(after_send?1:EFS_OPID_INFLIGHT);
  else no_slot(c);
  return 0;
@@ -423,5 +458,5 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-identity-') as tmp:
             failed.append(f'{case} ({rc})')
 if failed:
     sys.exit('append identity FAIL in ' + ', '.join(failed))
-print(f'append identity: {len(want)} cases: no unsent identity through a wait, a sent one kept, '
+print(f'append identity: {len(want)} cases: no unsent identity through a wait, a sent one freed only when unapplied, '
       'a full window slept out with nothing held PASS')
