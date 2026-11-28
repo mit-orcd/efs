@@ -140,7 +140,7 @@ class Cell:
     def __init__(self, cl, first, second):
         cl.n += 1
         n = cl.n
-        self.cl, self.calls = cl, {'a': first, 'b': second}
+        self.cl, self.calls, self.fds = cl, {'a': first, 'b': second}, {}
         shape = cl.shape
         self.rel = Path() if shape in ('root', 'root-during') else Path(f'd{n}')
         base = cl.b.path
@@ -205,24 +205,37 @@ class Cell:
             try:
                 if call == 'creat':
                     fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, MODE[who])
-                    try:
-                        os.write(fd, f'creat-{who}'.encode())
-                    finally:
-                        os.close(fd)
+                    self.fds[who] = fd  # fds stay open: check() asks whether a replaced object lost its link
+                    os.write(fd, f'creat-{who}'.encode())
                 elif call == 'mknod':
                     os.mknod(p, stat.S_IFREG | MODE[who])
+                    self.hold_made(who, p, stat.S_ISREG)
                 elif call == 'mkdir':
                     os.mkdir(p, MODE[who])
                 elif call == 'symlink':
                     os.symlink(f'symlink-{who}', p)
+                    self.hold_made(who, p, stat.S_ISLNK)
                 elif call == 'link':
                     os.link(source, p)
                 else:
+                    self.fds[who] = os.open(source, os.O_RDONLY)
                     os.rename(source, p)
                 results[who] = 'ok'
             except OSError as e:
                 results[who] = errno.errorcode.get(e.errno, str(e.errno))
         return threading.Thread(target=op, daemon=True)
+
+    def hold_made(self, who, path, kind):
+        """keep a descriptor of what mknod/symlink just made, unless the name already holds something else"""
+        try:
+            fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+        except OSError:
+            return
+        st = os.fstat(fd)
+        if kind(st.st_mode) and st.st_ino not in self.src_ino.values():
+            self.fds[who] = fd
+        else:
+            os.close(fd)
 
     def identify(self, path):
         try:
@@ -270,6 +283,17 @@ class Cell:
         nlink = os.stat(d).st_nlink
         if nlink != 2 + dirs:
             wrong.append(f'parent st_nlink={nlink} subdirectories={dirs}')
+        for who, fd in self.fds.items():
+            call = self.calls[who]
+            if results.get(who) == 'ok' and entry != (call, who):  # replaced: POSIX takes its link away
+                try:
+                    links = os.fstat(fd).st_nlink
+                except OSError as e:
+                    links = 0 if e.errno in (errno.ENOENT, errno.ESTALE) else errno.errorcode.get(e.errno, e.errno)
+                if links != 0:
+                    wrong.append(f'replaced {call}-{who} still has st_nlink={links} and no name')
+            os.close(fd)
+        self.fds.clear()
         for who, call in self.calls.items():
             if call not in ('link', 'rename'):
                 continue
