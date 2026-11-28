@@ -2458,7 +2458,7 @@
     "include/efs/log_ts.h": "e53cc69934746af14ff77b11bd23dd7be08d89cc54d2b48a8dd185704a40be2d",
     "include/efs/member_view.h": "52f2f3f09c22eb750187a4cb09f4246e7ff59fbfbdc6d6626f986896ed19a4b5",
     "include/efs/membership.h": "5cf528af6130f54e2f43e5a369acd0c3f8d7e6ae1d3655977c7579adce36aab6",
-    "include/efs/meta_apply.h": "0e9293c326001ef9dc87bd97c280489f77ceb9039abe0444819f967e04775ebc",
+    "include/efs/meta_apply.h": "4617079f10b69d43dceb6dc54407b48c208ea80dff0594cf163eae75b6d5faf0",
     "include/efs/meta_cmd.h": "0e36e134d15b073fd2f73b6a689c2d9fdb23710c212bdc0e2d5ecbab230edc29",
     "include/efs/meta_setattr_command.h": "b6b0e2a365e66ba93a5b690f5002b50c001f85f6da85479bc9df26d7030aa691",
     "include/efs/metadata.h": "e0b03ac1396b769e56085693ee6ba18f100330ac5871c01360b59c7e968d4f9d",
@@ -3554,7 +3554,7 @@
     "src/kv/kv_snap.c": "3d847e2b6b3e6d5ddbba7b90d67c9dedca204d687ea47cb7cc76a098bacde6e4",
     "src/kv/kv_wal.c": "88fa7ba3538ccb2f80a878b2825c9244570d7080e27cc620f734c8d600c4d592",
     "src/meta/README.md": "21b6865fe61c0a0889d2556c222ec4b457136b20f819373bfad0e98ac436bafc",
-    "src/meta/append_plan.c": "645069067ebbfa53bcbc4c3e72741213ab06fdafdd0ea7052e5e407446aa1ff5",
+    "src/meta/append_plan.c": "372492d641c831b1ac813a831fa381bd48b6094a2b0e7e238c887335f801c2ba",
     "src/meta/dir_layout.c": "4746b2c9efebcad88748f07812c59de10c5342651cd979ed5d513831c5a87f98",
     "src/meta/dir_spread.c": "00d269227fc1245845be38762208b0fbb2c17ebd6a10a83939085ccc33b3cd9f",
     "src/meta/expiry.c": "cad7f4708247f4521cc2d0e15a4129260d2392acb38e50871dfa0806ec570941",
@@ -4844,5 +4844,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d6ed1315a3658b715fa0b350e67385fd36be766d"
+  "source_commit": "33c38240623d4a272870daf688fc85f01087d733"
 }
