@@ -264,6 +264,7 @@ test-report-pressure:
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_unit_gate.py
 	python3 tests/test_k171_append_handoff.py
+	python3 tests/test_k171_append_identity.py
 	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py

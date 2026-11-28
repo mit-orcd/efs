@@ -28,6 +28,7 @@ SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
 APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
+IDENT, RESERVE = 'test_k171_append_identity', 'test_append_reserve_budget'
 RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 HELD = 'test_k171_held_unit_deadline'
 DRAIN = 'test_wb_drain_budget'
@@ -197,8 +198,55 @@ MUTANTS = {
         ADMIT, 'efs_wait_current()) {\n                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);',
         'efs_wait_current()) {', SCRATCH),
     'append: a refused slot is retried': (
-        APPEND, 'if (rc != EFS_OK) break;\n            }\n            sent = 1;',
-        'if (rc != EFS_OK) continue;\n            }\n            sent = 1;', STAGE),
+        APPEND, 'if (rc != EFS_OK) break;\n            }\n            if (slot < 0) {',
+        'if (rc != EFS_OK) continue;\n            }\n            if (slot < 0) {', STAGE),
+    'identity: taken before the publication wait': (
+        APPEND, 'rc=append_publication_wait(ino,&held);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held);', IDENT),
+    'identity: taken before the stage queue': (
+        APPEND, 'rc = efs_client_append_stage_enter(stage);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                rc = efs_client_append_stage_enter(stage);', IDENT),
+    'identity: taken before the writers\' wait': (
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                    rc = efs_client_unit_wait_writers(ino);', IDENT),
+    'identity: taken before the stripe is retaken': (
+        APPEND, 'rc = append_lock(ino, "append");\n                    if (rc != EFS_OK) break;',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                    rc = append_lock(ino, "append");\n                    if (rc != EFS_OK) break;', IDENT),
+    'identity: a sent one is given up for a wait': (
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);',
+        'if (slot >= 0) { efs_client_append_end(slot); slot = -1; sent = 0; }\n                    rc = efs_client_unit_wait_writers(ino);', IDENT),
+    'identity: the probe keeps it': (
+        APPEND, 'efs_client_append_end(slot); slot = -1;\n                if (pr ==', 'if (pr ==', RESERVE),
+    'identity: the stage is kept through the sleep': (
+        APPEND, '    if (stage) efs_client_append_stage_leave(stage);\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n',
+        '    (void)stage;\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n', IDENT),
+    'identity: the stripe is kept through the sleep': (
+        APPEND, '    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n    if (slot == -2)',
+        '    if (slot == -2)', IDENT),
+    'identity: the change is read after the refused tries': (
+        APPEND, '''uint64_t sig = efs_client_opid_sig(); /* before the try that decides to sleep */
+    slot = efs_client_append_try_begin(q);
+    if (slot >= 0) return slot;
+    if (stage) efs_client_append_stage_leave(stage);''', '''slot = efs_client_append_try_begin(q);
+    if (slot >= 0) return slot;
+    if (stage) efs_client_append_stage_leave(stage);
+    uint64_t sig = efs_client_opid_sig();''', IDENT),
+    'identity: a sleep costs an attempt': (
+        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+            }''', '''if (slot == -1) continue;
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+            }''', IDENT),
+    'identity: a sleep before the probe costs an attempt': (
+        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                int pr''', '''if (slot == -1) continue;
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                int pr''', RESERVE),
+    'identity: exhaustion is slept on': (
+        APPEND, 'if (slot == -2) return -2;', '', IDENT),
+    'identity: the second without a deadline restarts': (
+        APPEND, 'if (!*until) *until = now + 1000;', '*until = now + 1000;', IDENT),
     'append: an occupied stage does not wait for the writers': (
         APPEND, 'rc = efs_client_unit_wait_writers(ino);\n                    if (rc == EFS_OK) ', '', STAGE),
     'append: a round of old units is free': (

@@ -2606,6 +2606,24 @@ static int opid_try_begin(struct efs_opid_req *q)
     return slot;
 }
 
+/* The append take, made under the append stripe just before the send: it does
+ * not wait (K171). */
+int efs_client_append_try_begin(struct efs_opid_req *q)
+{
+    /* W143: read once, per-op path. Any thread may be first: the static is
+     * read and set atomically and the function uses its local copy (TSan). */
+    static int env_opid_verbose_s = -1;
+    int env_opid_verbose = __atomic_load_n(&env_opid_verbose_s, __ATOMIC_ACQUIRE);
+    if (env_opid_verbose < 0) {
+        env_opid_verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
+        __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
+    }
+    int slot = opid_try_begin(q);
+    if (slot >= 0 && env_opid_verbose)
+        fprintf(stderr,"opid-owner: seq=%llu kind=APPEND\n",(unsigned long long)q->id.seq);
+    return slot;
+}
+
 /* K21: set when an admission or a release in this thread's call was refused only because something has to end first
  * (a full identity window, a release still in flight): the caller may wait for a change and ask again. Any other BUSY
  * (a request of the same owner in flight) is an answer. */

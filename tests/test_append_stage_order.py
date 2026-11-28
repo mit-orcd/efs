@@ -12,12 +12,14 @@ ns={'__file__':str(fixture)}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(fixture),'exec'),ns)
 c=ns['code'].split('int main(void)')[0]
 c=c.replace('struct efs_append_stage {int unused;};','struct efs_append_stage {int unused;};\nstatic int stage_active,stage_calls,stage_busy,stage_drain;')
-c=c.replace('static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return EFS_OK;}', 'static int efs_client_append_stage_enter(struct efs_append_stage *p){assert(p&&!stage_active);stage_calls++;if(stage_busy){stage_busy--;return EFS_ERR_BUSY;}if(stage_drain){stage_drain--;return -99;}stage_active=1;return EFS_OK;}')
+c=c.replace('static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return EFS_OK;}', 'static int efs_client_append_stage_enter(struct efs_append_stage *p){assert(p&&!stage_active);stage_calls++;NO_UNSENT_IDENTITY;if(stage_busy){stage_busy--;return EFS_ERR_BUSY;}if(stage_drain){stage_drain--;return -99;}stage_active=1;return EFS_OK;}')
 c=c.replace('static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}', 'static void efs_client_append_stage_leave(struct efs_append_stage *p){assert(p&&stage_active);stage_active=0;}')
 c=c.replace('static void usleep(unsigned micros) {','static void usleep(unsigned micros) {assert(!stage_active);')
 c=c.replace('(void)ino;assert(len==8', '(void)ino;assert(!stage_active);assert(len==8')
 c=c.replace('assert(open_ref.append_pub);','assert(!stage_active&&unit_waits==(unsigned)flush_calls);')
 c=c.replace('(void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;','(void)ino;assert(!stage_active&&unit_waits==(unsigned)flush_calls);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;')
+c=c.replace('id_waits++;last_wait','assert(!stage_active);id_waits++;last_wait')
+assert 'assert(!stage_active);id_waits++' in c
 c+=r'''
 static void finish(struct efs_append_stage *stage){
  assert(stage_active);efs_client_append_stage_leave(stage);pthread_mutex_unlock(&stripe.m);free_stripe();
@@ -50,6 +52,10 @@ int main(void){
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&flush_calls==1&&!calls&&!stage_active);free_stripe();
  reset();rpc_fail=EFS_ERR_IO;
  assert(append_reserve_offset(1,8,&off,&stage)==-EIO&&!stage_active&&abandons==1&&!cached_size);free_stripe();
+ /* K171: a full window at the take: the stage is left for the sleep, then entered again. */
+ reset();stage_calls=0;deadline=now+30000;begin_failure=1;begin_release_after=3;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,&stage)&&id_waits==1&&stage_calls==2&&calls==1);
+ finish(&stage);
  puts("prepared reserve: slot refusal ends it, counted old-unit drain after its writers, RPC retry and foreign-owner abandon release own acceptor; grant retains it without reflecting EOF PASS");
 }
 '''

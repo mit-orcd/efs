@@ -542,6 +542,7 @@ int efs_client_rpc_link(efs_export_id_t export_id, efs_ino_t src_ino,
 /* Cross-client O_APPEND reservation. end = reserved+len (reply size);
  * start is reply atime when the host stamped this reservation. */
 int efs_client_append_begin(struct efs_opid_req *);
+int efs_client_append_try_begin(struct efs_opid_req *);
 void efs_client_append_end(int slot);
 /* K15/W64: abandon identity q (same len) whose reserve outcome stayed
  * unknown. *retired = 1 when an OPEN reservation was retired as a hole. */

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 126 diagnostic keys in 307 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 126 diagnostic keys in 308 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -127,6 +127,7 @@ Found: 126 diagnostic keys in 307 (key, function) rows, 30 error codes; 406 `fpr
 | `opid-lease` | `src/client/inode_rpc.c` | `lease_request_result` | `client/inode_rpc` |
 | `opid-mkdir` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_begin` | `client/inode_rpc` |
+| `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_try_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_create_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_lease_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_rpc_link` | `client/inode_rpc` |
