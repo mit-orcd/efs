@@ -7,8 +7,11 @@ node 3. Node 3 holds requests with EFS_FAULT_HOLD_REQUEST_FILE (a fifo the test 
 file is read again for every request, so the test arms two holds one after the other):
   1. The first REPORT (chunk 0, object X1, ticket T1; a whole-chunk write, so the record is EFS_CHUNK_BASE_UNCOND and the
      chunk CAS does not compare the base) is held on node 3, and so is every repeat the client sends (each is re-armed
-     when the previous one is held), so the 8 s waits end and close() returns EIO. (A SIGSTOP of node 3 instead lets a new
-     leader take the repeat and publish X1: that does not give the order.)
+     when the previous one is held), so close() returns EIO. (A SIGSTOP of node 3 instead lets a new leader take the
+     repeat and publish X1: that does not give the order.) The first copy is the close's own, or that of the background
+     REPORT the end of the write asked for, when the chunk's PUT landed before the close reached its REPORT: the close
+     then waits for the file's publication slot, and the background REPORT leaves it once its reply is lost (it may be
+     followed by one copy of the close's).
   2. The client rewrites the chunk with other bytes (object X2, ticket T2) and closes: REPORT(X2) is published. T1 is now
      'done' on the client; its SETTLE (RAFT_MKFS, command byte SETTLE) is held on node 3 by the second hold, so T1 stays
      ADMITTED on the server. This replaces the 250 ms race window by an event, no sleep.
@@ -95,12 +98,14 @@ def main():
         t.start()
         while True:
             try:
-                c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([rpat] * (held + 1)), timeout=40)
+                c.wait_log(HOLD_NODE, rpat, timeout=40, count=held + 1)
             except AssertionError:
                 if not t.is_alive():
-                    break  # no further repeat came: the close has given up
+                    break  # no further repeat came: the close has given up and nothing else sends
                 raise
             held += 1
+            # a client that goes on sending after the close failed would keep this loop, and the file, for its attempts
+            assert held <= 3, f'{held} REPORT copies held; the close is {"running" if t.is_alive() else "over"}'
             hold.write_text(f"{L['report']} -1 0 {fifo_r}\n")  # the next repeat is held too
         t.join(timeout=90 * k.SLOW)
         assert not t.is_alive(), 'the first close did not return'
@@ -135,7 +140,7 @@ def main():
 
         def release_reports():
             os.close(reader)  # the held copies read EOF and run
-            c.wait_log(HOLD_NODE, '(?s)' + '.*'.join([r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report']] * held))
+            c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % L['report'], count=held)
         if control:
             release_settle()
             release_reports()

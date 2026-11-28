@@ -38,7 +38,7 @@ def main():
              '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'src/client')]
     if args.sanitize:
         flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
-    build = cc + flags + [str(fixture), '-o', str(out / 'sweep')]
+    build = cc + flags + [str(fixture), str(ROOT / 'src/client/progress.c'), '-o', str(out / 'sweep')]
     env = dict(os.environ)
     # Apple ASan does not implement LSan; no leak-check claim is made here.
     if platform.system() == 'Darwin':

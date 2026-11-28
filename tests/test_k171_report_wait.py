@@ -47,7 +47,7 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
 }
 static void meta_flush_enqueue(efs_ino_t ino) { meta_flush_enqueue_in(ino, 10); }
 #define REPORT_LANDED_CHUNKS 8192u
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('write_accept_begin')+function('write_accept_end')+r'''
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
 #define B EFS_WAIT_B_MS
 enum { WRITER, REPORT, ADMIT };
 struct caller {
@@ -178,6 +178,25 @@ static void a_refused_caller_renews_nobody_behind(void) {
     inode(4 * B / 5, 1); end(&a); assert(a.rc == PUB_REFUSED && !DONE(b));
     inode(B / 5, 0); end(&b); assert(b.rc == PUB_REFUSED);
     end(&h); quiet();
+}
+
+/* K171: a holder learns that a caller waited for its file, and keeps that when
+ * the caller has given up: a background REPORT leaves its slot for it. */
+static void a_holder_learns_it_was_waited_for(void) {
+    for (int kind = WRITER; kind <= REPORT; kind++) {
+        struct caller h = { .kind = REPORT, .ino = 42 };
+        struct caller other = { .kind = REPORT, .ino = 43 };
+        struct caller c = { .kind = kind, .ino = 42, .deadline = fake_now + B / 2 };
+        hold(&h); hold(&other);
+        assert(!pub_wanted(h.rc));
+        block(&c); assert(pub_wanted(h.rc) && !pub_wanted(other.rc));
+        inode(B / 2, 0); end(&c); assert(c.rc < 0);
+        assert(pub_wanted(h.rc) && !pub_wanted(other.rc));
+        int slot = h.rc; end(&h); end(&other);
+        struct caller next = { .kind = REPORT, .ino = 42 };
+        hold(&next); assert(next.rc == slot && !pub_wanted(next.rc)); /* a new holder starts unwaited */
+        end(&next); quiet();
+    }
 }
 
 /* What a caller may take, by what is queued. */
@@ -339,6 +358,7 @@ int main(void) {
     a_member_leaving_renews_the_queued_report();
     a_refused_caller_renews_nobody_behind();
     order_of_entry();
+    a_holder_learns_it_was_waited_for();
     a_snapshot_leaves_a_held_inode();
     a_queue_behind_a_slot_wait_follows_the_slots();
     puts("K171 publication slots: held inode and full pool in order of arrival; B after the holders' progress; no join past a queued REPORT PASS");

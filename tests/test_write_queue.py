@@ -47,7 +47,7 @@ uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 static int wb_start_locked(void) { g_wb.ready=1; return 0; }
 static void wb_job_release_buf(char *buf,char *base,size_t cap) {
-    (void)base; (void)cap; ++freed; free(buf);
+    (void)base; (void)cap; __atomic_add_fetch(&freed,1,__ATOMIC_RELAXED); free(buf);
 }
 '''+(function('wb_has_room') if 'wb_has_room(' in f else '')+function('efs_wb_enqueue_owned')+function('wb_join_locked')+r'''
 /* A slot was freed: the old producers' condition and the line's. */

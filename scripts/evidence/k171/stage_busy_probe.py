@@ -7,9 +7,11 @@ The reserve loop of efs_fuse/append.c, as tests/test_append_stage_order.py build
 it, with efs_client_append_stage_enter refusing BUSY every time, 30 s of budget
 and a stopped clock that usleep advances. Prints what the loop returns, after how
 many attempts and how much sleep.
-At 176d6b2c7: 400 attempts, 800 ms, 29200 ms of budget left. Since a refused
-stage stopped counting as an attempt: the whole budget
-(tests/test_append_stage_order.py holds that).
+At 176d6b2c7: 400 attempts, 800 ms, 29200 ms of budget left. Since the stage
+queues for the slot, a BUSY from it is the end of that wait and ends the write at
+the first attempt, with nothing slept in the loop
+(tests/test_append_stage_order.py holds that; the wait itself is
+tests/test_append_prepared.py's).
 """
 import ast, os, shlex, subprocess, sys, tempfile
 from pathlib import Path
