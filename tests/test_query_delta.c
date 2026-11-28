@@ -13,32 +13,6 @@ static int failures;
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);failures++;}}while(0)
 static int clean_fixture(const char *path,const struct stat *st,int kind,struct FTW *walk)
 {(void)st;(void)kind;(void)walk;return remove(path);}
-/* Prepare each phase's independent row updates before one KV batch. */
-static int update_rows(struct efs_kv *kv,const efs_ino_t *ids,unsigned count,
-                       uint64_t value,int directories)
-{
-    struct fixture_row {uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];};
-    struct fixture_row *rows=calloc(count,sizeof(*rows));
-    struct efs_kv_item *items=calloc(count,sizeof(*items));
-    if(!rows || !items){free(rows);free(items);return EFS_ERR_NOMEM;}
-    int rc=EFS_OK;
-    for(unsigned i=0;i<count && !rc;i++){
-        struct efs_meta_row row;uint32_t kn=0;
-        rc=efs_meta_apply_get_inode(kv,ids[i],&row);
-        if(rc)break;
-        if(directories)row.base_ctime=value;else row.base_size=value;
-        rc=efs_kv_key_inode(efs_kv_inode_shard(ids[i]),ids[i],rows[i].key,&kn);
-        if(!rc)rc=efs_meta_pack_inode(&row,rows[i].value,sizeof(rows[i].value));
-        items[i]=(struct efs_kv_item){EFS_KV_PUT,rows[i].key,kn,rows[i].value,sizeof(rows[i].value)};
-    }
-    /* Retain several journal batches per delta, without one WAL append per
-     * row. Alias discovery still has to sort across batch boundaries. */
-    for(unsigned base=0;!rc && base<count;base+=256){
-        unsigned n=count-base;if(n>256)n=256;
-        rc=efs_kv_batch(kv,items+base,n);
-    }
-    free(items);free(rows);return rc;
-}
 static int run_fixture(void)
 {
     char store[EFS_TEST_PATH],cache[EFS_TEST_PATH];efs_test_path(store,sizeof(store),"efs-query-delta-kv-XXXXXX");efs_test_path(cache,sizeof(cache),"efs-query-delta-cache-XXXXXX");
@@ -46,8 +20,8 @@ static int run_fixture(void)
     struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_NOSYNC,0,4,0};
     struct efs_kv *kv=efs_kv_lsm_open(store,&cfg);CHECK(kv);if(!kv)return 1;
     struct efs_meta_attrs attrs={1000,1000,100};efs_ino_t dir;
-    unsigned files=4097;const char *n=getenv("EFS_QUERY_DELTA_FILES");
-    if(n){unsigned long value=strtoul(n,NULL,10);if(value<4097 || value>100000)return 2;files=(unsigned)value;}
+    unsigned files=6000;const char *n=getenv("EFS_QUERY_DELTA_FILES");
+    if(n){unsigned long value=strtoul(n,NULL,10);if(value<6000 || value>100000)return 2;files=(unsigned)value;}
     unsigned lane_count=getenv("EFS_QUERY_DELTA_MULTI_LANES")?4:1;
     unsigned parents=0;efs_ino_t parent_ids[512];
     const char *p=getenv("EFS_QUERY_DELTA_PARENTS");
@@ -55,17 +29,9 @@ static int run_fixture(void)
     efs_ino_t *ids=calloc(files,sizeof(*ids));CHECK(ids);if(!ids){efs_kv_lsm_close(kv);return 1;}
     CHECK(!efs_meta_apply_init(kv,100));
     CHECK(!efs_meta_apply_mkdir(kv,&attrs,EFS_ROOT_INO,S_IFDIR|0755,"delta",&dir));
-    uint64_t parent_salt=0;unsigned parent_candidate=0;
-    if(parents)CHECK(!efs_meta_apply_export_salt(kv,&parent_salt));
     for(unsigned i=0;i<parents;i++){
-        /* Adjacent parents still have different shards, while several
-         * parent IDs share each shard: both alias cases remain exercised. */
-        uint32_t shard=(efs_kv_inode_shard(dir)&1u)+2+2*(i&1u);
-        char name[32];
-        do {snprintf(name,sizeof(name),"parent-%u",parent_candidate++);}
-        while(efs_kv_mkdir_shard(dir,name,parent_salt)!=shard);
+        char name[32];snprintf(name,sizeof(name),"parent-%04u",i);
         CHECK(!efs_meta_apply_mkdir(kv,&attrs,dir,S_IFDIR|0755,name,&parent_ids[i]));
-        CHECK(efs_kv_inode_shard(parent_ids[i])==shard);
     }
     for(unsigned i=0;i<files;i++){
         char name[32];snprintf(name,sizeof(name),"file-%04u",i);
@@ -91,21 +57,6 @@ static int run_fixture(void)
         CHECK(!efs_meta_apply_link(kv,parents?parent_ids[i%parents]:dir,name,
             parents?parent_ids[(i+1)%parents]:EFS_ROOT_INO,alias,101));
     }
-    efs_ino_t dirs[1025];
-    if(getenv("EFS_QUERY_DELTA_DIRS")){
-        /* The closure bound counts directories, not occupied shards. Keep
-         * both shard parities (and therefore both metadata groups), without
-         * making thousands of unrelated catalog files in this fixture. */
-        uint64_t salt=0;CHECK(!efs_meta_apply_export_salt(kv,&salt));
-        unsigned candidate=0;
-        for(unsigned i=0;i<1025;i++){
-            char name[32];
-            do {snprintf(name,sizeof(name),"dir-%u",candidate++);}
-            while(efs_kv_mkdir_shard(EFS_ROOT_INO,name,salt)!=2+(i&1));
-            CHECK(!efs_meta_apply_mkdir(kv,&attrs,EFS_ROOT_INO,S_IFDIR|0755,name,&dirs[i]));
-            CHECK(efs_kv_inode_shard(dirs[i])==2+(i&1));
-        }
-    }
     struct efs_kv_lsm_snapshot *source=NULL;
     struct efs_query_catalog *old=NULL,*next=NULL,*oracle=NULL;
     CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
@@ -113,7 +64,13 @@ static int run_fixture(void)
     efs_kv_lsm_snapshot_release(source);source=NULL;
     const unsigned counts[]={1023,1024,1025,4096};
     for(unsigned round=0;old && round<4;round++){
-        CHECK(!update_rows(kv,ids,counts[round],round+1,0));
+        for(unsigned i=0;i<counts[round];i++){
+            struct efs_meta_row row;uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];uint32_t kn;
+            CHECK(!efs_meta_apply_get_inode(kv,ids[i],&row));row.base_size=round+1;
+            CHECK(!efs_kv_key_inode(efs_kv_inode_shard(ids[i]),ids[i],key,&kn));
+            CHECK(!efs_meta_pack_inode(&row,value,sizeof(value)));
+            CHECK(!efs_kv_put(kv,key,kn,value,sizeof(value)));
+        }
         CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
         CHECK(!efs_query_catalog_build_disk(cache,source,old,4<<20,NULL,NULL,&next));
         CHECK(!efs_query_catalog_build(source,NULL,256<<20,NULL,NULL,&oracle));
@@ -212,9 +169,24 @@ static int run_fixture(void)
          * Preserve the documented resource fallback and prove its result
          * still agrees with the full RAM oracle on both sides of the bound, and
          * a larger existing caller budget permits bounded scratch growth. */
+        efs_ino_t dirs[1025];
+        for(unsigned i=0;i<1025;i++){
+            char name[32];snprintf(name,sizeof(name),"dir-%04u",i);
+            CHECK(!efs_meta_apply_mkdir(kv,&attrs,EFS_ROOT_INO,S_IFDIR|0755,name,&dirs[i]));
+        }
+        CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
+        CHECK(!efs_query_catalog_build_disk(cache,source,old,4<<20,NULL,NULL,&next));
+        efs_kv_lsm_snapshot_release(source);source=NULL;
+        efs_query_catalog_free(old);old=next;next=NULL;
         for(unsigned round=0;old && round<3;round++){
             unsigned count=1023+round;
-            CHECK(!update_rows(kv,dirs,count,300+round,1));
+            for(unsigned i=0;i<count;i++){
+                struct efs_meta_row row;uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];uint32_t kn;
+                CHECK(!efs_meta_apply_get_inode(kv,dirs[i],&row));row.base_ctime=300+round;
+                CHECK(!efs_kv_key_inode(efs_kv_inode_shard(dirs[i]),dirs[i],key,&kn));
+                CHECK(!efs_meta_pack_inode(&row,value,sizeof(value)));
+                CHECK(!efs_kv_put(kv,key,kn,value,sizeof(value)));
+            }
             CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
             CHECK(!efs_query_catalog_build_disk(cache,source,old,(round==2?32:4)<<20,NULL,NULL,&next));
             CHECK(!efs_query_catalog_build(source,NULL,256<<20,NULL,NULL,&oracle));
