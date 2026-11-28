@@ -418,8 +418,9 @@ static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
 #define EFS_APPEND_HOLDER_MS 1000u
 /* K191: the abandons not answered yet. Each holds its own unended identity, so
  * the identity window's size is enough. While a file has one, this mount sends
- * no later reservation and no lease CLOSE of it, so the abandoned range is still
- * the file's last when the server decides. Never ACKed meanwhile: after
+ * no later reservation and no lease CLOSE of it, so nothing sent from then on
+ * lands behind the abandoned range. A reservation sent while this one was still
+ * being retried, or before the entry was registered, can. Never ACKed meanwhile: after
  * EFS_OPID_REPLY_CACHE - 1 later identities the mount admits no new operation
  * until the answer. A mount that stops first leaves them to its session revoke. */
 #define EFS_APPEND_OWED_SAY_MS 30000u
@@ -814,8 +815,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     }
     if ((rc != EFS_OK || ns < len || too_big) && sent && rc != EFS_ERR_FENCED &&
         !efs_client_session_fenced()) {
-        /* K191: owed from here, before the stripe is given back. Never wait for
-         * the abandon while owning it. */
+        /* K191: owed from here; under the stripe when the loop still holds it.
+         * Never wait for the abandon while owning it. */
         struct append_owed *o = append_owe(ino, len, &q, slot);
         slot = -1;
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }

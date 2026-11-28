@@ -843,9 +843,10 @@ writes share an inode.
   ACKed, and a worker of its own sends it again. While a file has an owed
   abandon its mount sends no later reservation of it (`write()` waits, then
   `EAGAIN`) and no lease CLOSE of it (`open()` after the last close waits,
-  then `EBUSY`), and refuses a controlled stop, so the range is still the
-  file's last reservation when the abandon arrives and the close drain cannot
-  resolve it first. An owed identity holds one of the mount's identity
+  then `EBUSY`), and refuses a controlled stop, so no reservation sent from
+  then on lands behind the range and the close drain cannot resolve it first.
+  One sent earlier, while the owed reservation was still being retried, can,
+  and the range then stays a hole. An owed identity holds one of the mount's identity
   positions: after the window's worth of later ones, no operation is admitted
   until the answer. A mount that stops leaves it to its session revoke
   (fencing), the fail-closed backstop.

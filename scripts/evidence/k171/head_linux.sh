@@ -20,7 +20,8 @@ unit)
     for p in core tree rows k153; do step $p bash $K/progress_linux.sh "$L/$p" "$C" $p; done
     step progress_mutants python3 $K/progress_mutants.py
     step pool_mutants_1 python3 $K/pool_mutants.py writeback: PUT: stamp: "a refused step" ledger: stream: RPC: admission: batch: scope-loop: errno:
-    step pool_mutants_2 python3 $K/pool_mutants.py append: identity: K191:
+    step pool_mutants_2 python3 $K/pool_mutants.py append: identity:
+    step pool_mutants_4 python3 $K/pool_mutants.py K191:
     step pool_mutants_3 python3 $K/pool_mutants.py handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry:
     # Every harness commit 4 changed, the ones that do not build on macOS included. The two that take a case
     # argument (k114_read_sites, node_waiter_cut) run in the tree part, one command per case.

@@ -25,6 +25,9 @@
  *                      append_abandon_owed(ino) the mount sends no reservation
  *                      of that file (the write waits, then -EAGAIN) and open.c
  *                      sends no lease CLOSE and refuses a controlled stop.
+ *                      Not held back: a reservation sent while the owed one was
+ *                      still being retried, or between the write giving up and
+ *                      the registration (the loop may not hold the stripe then).
  *   append_publish_idle  K129: called by the lease retry worker each pass;
  *                      publishes the unpublished bytes of an O_APPEND owner
  *                      that stopped writing (rows whose last write is one second

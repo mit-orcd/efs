@@ -2234,7 +2234,8 @@ Nothing in this table shows "no NUL bytes" on a mount: that needs the server par
 
 ### The change
 
-- The identity is owed from the moment the write gives up, registered under the append stripe. It is not ended (never ACKed) until a verdict.
+- The identity is owed from the moment the write gives up and abandons. It is not ended (never ACKed) until a verdict. It is registered under the append stripe only where the reserve loop still holds it; the endings through the retry pause, the publication wait or a failed relock register without it (most `BUSY` endings; see "Reserved behind" below).
+- The abandon cannot be shut out by the window it pins. By reading: it is sent under its own sequence with ack = lowest pending - 1, and the session admission before it, and the resend on `UNREGISTERED` (`efs_client_session_admit`, `efs_client_rpc_publication_session`), send session commands that carry no operation sequence and take no identity position.
 - Verdicts: `EFS_OK`, `EFS_ERR_FENCED` or a fenced session, `EFS_ERR_INVAL`, `EFS_ERR_PROTO`, and `EFS_ERR_NOT_FOUND`. The last is not in the design note's list: by reading, the abandon answers it when the file's row is absent after the leader's read barrier (an unknown session is mapped to `UNREGISTERED`), so nothing can be published into it, and retrying it would hold the identity for the life of the mount. Not every row lookup under the abandon was read; another one answering it would leave the hole of before. Everything else is sent again.
 - Sender: the write itself for the first 10 s, as before; then one worker thread, each send under the same 10 s, with the write's own backoff (2 ms doubling to 100 ms) between rounds. Not the lease retry pass: its share would have cut each send to 250 ms. One line when it is answered, one every 30 s while it is not (`append-abandon-answered`, `append-abandon-owed`).
 - A reservation, a re-send included, is not sent while the file is owed. The waiting write holds no stripe, no stage and no unsent identity; a sent one is fenced first as before the other long waits. The wait is on the answer (no poll) and counts no attempt.
@@ -2246,8 +2247,11 @@ An owed identity is one of the mount's 16. Once 15 later ones were issued, no cr
 
 ### What remains
 
-- **Reserved behind before the abandon.** While write A is still retrying its reservation (the stripe is free between sends), write B of the same file can reserve behind A's applied copy. A's later abandon then finds a later reservation and the server writes a hole. C2 starts at the abandon; closing this needs the file held from A's first send, which serialises appends behind a slow reservation.
+- **Reserved behind before the hold.** While write A is still retrying its reservation (the stripe is free between sends), or after A gave up and before its entry is registered (where A does not hold the stripe), write B of the same file can reserve behind A's applied copy. A's later abandon then finds a later reservation and the server writes a hole. C2 starts at the abandon; closing this needs the file held from A's first send, which serialises appends behind a slow reservation.
 - Another mount is held off by the server (`OPEN` rows), not by this change.
+- **One worker, one send at a time.** Each owed abandon whose group does not answer takes its 10 s of the round, so a deliverable one behind it can wait 10 s per such entry. The unit case "holds back no other" uses refusals that answer at once.
+- `EFS_ERR_NOT_FOUND` as a verdict goes past the design note's C1. If another lookup under the abandon answers it for a file that exists, the outcome is the hole of before.
+- A controlled stop refused only for an owed abandon prints `retained-releases=0` with a busy `ownership-rc` (`release.c`, not changed): nothing in `stop-refused` names the abandon; the `append-abandon-owed` line does.
 - A worker thread that cannot be created leaves the file owed until another abandon goes unanswered and starts it.
 - **The lease CLOSE after a failed flush** (the design note's question). By reading: `efs_fuse_release_ino` sends the lease CLOSE without looking at any flush result, and the mount keeps the dirty bytes. No comment or page states this as intended. The server design keeps the hole for a live owner because of it. Not changed: holding the CLOSE while bytes are dirty would keep the lease, and with it the collection of an unlinked file, as long as publication fails. Whether late bytes are accepted into a range holed this way was not checked.
 
@@ -2255,8 +2259,8 @@ An owed identity is one of the mount's 16. Once 15 later ones were issued, no cr
 
 | Test | What it holds |
 |---|---|
-| `test_k191_owed_abandon.py` (new; the real table and worker over the real `progress.c`) | not ended before a verdict; every other answer re-sent under 10 s; one undeliverable abandon holds back no other; waiters woken by the answer, ending at deadline or B; fence; 16 at once; destroy joins the worker and ends nothing |
-| `test_append_reserve_budget.py`, `test_append_stage_order.py` | owed from under the stripe; the send gate, re-sends included; no stripe, stage or unsent identity through the wait; no attempt counted; the `EFBIG` abandon |
+| `test_k191_owed_abandon.py` (new; the real table and worker over the real `progress.c`) | not ended before a verdict; every other answer re-sent under 10 s; one abandon refused at once holds back no other; waiters woken by the answer, ending at deadline or B; fence; 16 at once; destroy joins the worker and ends nothing |
+| `test_append_reserve_budget.py`, `test_append_stage_order.py` | owed under the stripe where the loop holds it; the send gate, re-sends included; no stripe, stage or unsent identity through the wait; no attempt counted; the `EFBIG` abandon |
 | `test_fuse_lease_retention.py` | no CLOSE of an owed file, no turn in the retry pass, no wait for an identity position, `open()` waits, the pass answers busy |
 | `pool_mutants.py "K191:"` | the mutants of both, with section 26's |
 
