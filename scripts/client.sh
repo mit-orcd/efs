@@ -309,10 +309,20 @@ PY
         fi
         if [ "$control_rc" -ne 0 ]; then
             if [ "$force" -eq 1 ] && [ "$control_rc" -eq 3 ]; then
-                echo "WARNING: explicit discard of an old/dead client; per-record diagnostics unavailable" >&2
+                if [ "$process_rc" -eq 0 ]; then
+                    python3 ./scripts/client_processes.py state "$mnt" || true
+                    echo "ERROR: control unavailable; cannot confirm discard or client exit" >&2
+                    return 1
+                fi
+                echo "WARNING: clearing stale mount with no discovered client" >&2
             else
-                ./efs-fuse --resume "$mnt" || true
-                echo "Stop refused; mount and daemon retained. Resolve pending writes or use --force-discard explicitly." >&2
+                python3 ./scripts/client_processes.py state "$mnt" || true
+                if [ "$force" -eq 1 ]; then
+                    echo "Stop refused: force cannot discard a detached, draining client. SIGTERM to the reported PID abandons its unflushed state." >&2
+                else
+                    ./efs-fuse --resume "$mnt" || true
+                    echo "Stop refused; mount and daemon retained. Resolve pending writes or use --force-discard explicitly." >&2
+                fi
                 return 1
             fi
         fi
@@ -335,6 +345,13 @@ PY
     if [ "$process_rc" -eq 0 ]; then
         # Retire exactly the controller proven before the drain (PID STARTTIME).
         python3 ./scripts/client_processes.py retire "$mnt" $owner || return 1
+    fi
+    local remaining_rc=0
+    python3 ./scripts/client_processes.py has "$mnt" >/dev/null || remaining_rc=$?
+    if [ "$remaining_rc" -ne 1 ]; then
+        python3 ./scripts/client_processes.py state "$mnt" || true
+        echo "ERROR: client exit not confirmed; stop refused" >&2
+        return 1
     fi
     if [ "$listed" -eq 1 ]; then
         echo "Unmounted $mnt"
