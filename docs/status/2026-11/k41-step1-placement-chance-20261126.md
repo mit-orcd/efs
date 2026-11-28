@@ -24,7 +24,8 @@ foreground as the test does it, source `git archive 617d19104`, `make -j16 all t
 - 40 serial runs: **40 of 40 PASS**, each with eight member and mount lines `transport rdma: rdma on rxe0`. Run 2
   needed one spare batch (the old failure, met by chance). 37 runs took 49.8 to 52.4 s. Runs 23, 32 and 36 took
   70.7 to 71.4 s, over the 65 s line in `tests/budgets.tsv` (the runner lists such a run `OVERBUDGET`; its status
-  does not change): step 2, which this change does not touch, needed a second batch there.
+  does not change): step 2, which this change does not touch, needed a second batch there. The unchanged test showed
+  the same before: 71 s in repetitions 2 and 7 of the ten in the [T4 OR series](t4-or-rerun-20261128.md).
 - Forced miss (scratch copy of the test that treats the first two waits as a miss,
   `if (probes and released >= 2) or released == SPARES:`): PASS, 13 segments, 2 spare batches, 52.7 s.
 - Product mutation (scratch copy only): in `src/server/packer.c`, `while (!pk_probe(nodes, count, dest[i])) {`

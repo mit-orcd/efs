@@ -82,6 +82,12 @@ Barrier history, loaded, median seconds per phase and sync calls (this branch):
 
 Time inside sync calls is about 0.9 s in total, summed over processes; the rest is formation, recovery waits and the orderly teardown.
 
+Two costs are the same loaded and solo, so they are not disk time (one timed solo run on amd, head `8e940bcea`).
+Teardown: mount close 0.2 s, then the members are stopped one after another, 0.2, 0.6 and 1.0 s from `SIGTERM` to
+exit, the last with both peers gone. Leader transfer: `leader_placement()` waits for the placement that
+`efs-mgmt status` reports to be complete and polls every 0.5 s; two such polls make the 1.0 s, the transfer command
+itself takes milliseconds. Neither shared helper was changed.
+
 Query delta, loaded, median per phase:
 
 | Phase | s | `fsync` | s inside `fsync` (summed over threads) | s with syncs skipped |
