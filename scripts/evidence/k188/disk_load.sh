@@ -10,10 +10,10 @@ pids="$pids $!"
 for r in "$@"; do
     s=$(date +%s.%N)
     # --foreground: only the test is signalled, so its own cleanup stops the members
-    timeout --foreground -s INT 80 python3 tests/test_k188_held_append.py >"$TMPDIR/k188-load-$r.log" 2>&1
+    timeout --foreground -s INT 80 python3 tests/test_k188_held_append.py ${CASE:-} >"$TMPDIR/k188-load-$r.log" 2>&1
     rc=$?
     echo "load$r rc=$rc secs=$(echo "$(date +%s.%N) - $s" | bc)"
-    grep -E '^rewrite|PASS|SETUP|^AssertionError' "$TMPDIR/k188-load-$r.log" | cut -c1-220
+    grep -E '^(rewrite|cut)|PASS|SETUP|^AssertionError' "$TMPDIR/k188-load-$r.log" | cut -c1-220
 done
 kill $pids 2>/dev/null
 wait

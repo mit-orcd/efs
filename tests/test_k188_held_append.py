@@ -13,7 +13,7 @@ flush would: every record applied, the append not completed, so B still stat()s 
   open     A writes nothing more and keeps X open; B's open and write are timed and printed, not judged.
   closed   as open, after A close()s X; B opens at once, and its own open keeps the host from completing the append.
 
-"open" and "closed" do not run by default: today B's write ends in EIO there after about 26 s (completing the append
+The test budgets have one row for "rewrite" and one for "cut". "open" and "closed" do not run by default: today B's write ends in EIO there after about 26 s (completing the append
 without a later flush of A needs the server).
 
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
