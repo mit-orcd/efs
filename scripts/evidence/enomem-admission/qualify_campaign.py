@@ -45,7 +45,7 @@ def main(root,uid,mode="normal",trace_config=None):
             check(trace_bytes<=256*1024**2,'qualification trace disk bound')
             usage['evidence']+=trace_bytes
         return usage
-    endpoint=control/'inventory.sock';broker=Broker(endpoint,root,nonce,uid,host,infrastructure,accounting)
+    endpoint=control/'inventory.sock';broker=Broker(endpoint,root,nonce,uid,host,infrastructure,accounting,diagnostics=bool(trace))
     toolnames={'make':'make','cc':'gcc','python':'python3','fusermount':'fusermount3','systemctl':'systemctl','systemd_run':'systemd-run'}
     tools={k:str(Path('/usr/bin',v).resolve()) for k,v in toolnames.items()}
     tools['supervisor']=str(helper/'supervisor.py')
@@ -156,7 +156,7 @@ def main(root,uid,mode="normal",trace_config=None):
                     final['payload_pruned']=final['cleanup']['payload_pruned']
                     if mode=='cleanup-control':final['cleanup_control']='PASS'
             except Exception as error:final['retirement_error']=str(error);final['verdict']='FAIL'
-        final['qualification_mode']=mode;final['scan_retries']=broker.scan_retries;final['scan_timings']=broker.scan_timings
+        final['qualification_mode']=mode;final['scan_retries']=broker.scan_retries;final['scan_timings']=broker.scan_timings;final['resource_samples']=broker.resource_samples;final['scan_profile']=broker.scan_profile
         if mode in ('interrupt-build','interrupt-client1','cleanup-control'):
             final['interruption_control']='PASS' if interrupted and final.get('closure') is True and final['verdict']=='FAIL' and 'supervisor interrupted' in str(inner['errors']) else 'FAIL'
         (control/'result.json').write_text(json.dumps(final,indent=2))

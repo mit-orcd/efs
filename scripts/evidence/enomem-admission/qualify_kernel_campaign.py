@@ -47,6 +47,13 @@ def main(root,helper,trace,phase):
     paths.update(str(p) for p in helper.glob('*.py'))
     paths.update(str(p) for p in (root/'source').rglob('*') if p.is_file())
     paths.update(['/usr/bin/python3',policy['executor']])
+    # Profile modules are fixed persistent inputs, loaded before manifest freeze.
+    import cProfile,profile,_lsprof,importlib.util
+    for module in (cProfile,profile,_lsprof):
+        path=Path(module.__file__);paths.add(str(path))
+        if path.suffix=='.py':
+            cache=Path(importlib.util.cache_from_source(str(path)))
+            if cache.exists():paths.add(str(cache))
     inputs=freeze(paths)
     config=dict(root=str(root),helper=str(helper),trace_directory=str(trace),phase='verify' if phase=='verify' else 'discovery',campaign_mode='peer-fixture' if phase=='peer-fixture' else 'normal',backend='kernel',external_manifest=inputs,runtime_policy=policy,generated_control=dict(path=str(generated_control),fresh_before_launch=True,uid=0))
     (trace/'config.json').write_text(json.dumps(config));(trace/'config.json').chmod(0o600)
@@ -55,7 +62,7 @@ def main(root,helper,trace,phase):
     root_fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
     try:root_mount=int(dict(line.split(':',1) for line in Path('/proc/self/fdinfo',str(root_fd)).read_text().splitlines())['mnt_id'])
     finally:os.close(root_fd)
-    pre=dict(policy=policy,manifest=inputs,prelaunch_devices=sorted({line.split()[2] for line in Path('/proc/self/mountinfo').read_text().splitlines()}),root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino,mount_id=root_mount),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
+    pre=dict(cpu_count=os.cpu_count(),cpu_affinity=sorted(os.sched_getaffinity(0)),policy=policy,manifest=inputs,prelaunch_devices=sorted({line.split()[2] for line in Path('/proc/self/mountinfo').read_text().splitlines()}),root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino,mount_id=root_mount),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
              source=receipt,observer=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1350,trace_bytes_max=256*1024**2),
              controller=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1500),
              trace_disk_enforcement='checkpoint/postrun refusal, not a continuous write cap',

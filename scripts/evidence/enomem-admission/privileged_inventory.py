@@ -61,8 +61,9 @@ def request(endpoint,nonce,root_identity,host_identity):
 
 
 class Broker:
-    def __init__(self,endpoint,root,nonce,uid,host_identity,infrastructure=(),allocated=None):
+    def __init__(self,endpoint,root,nonce,uid,host_identity,infrastructure=(),allocated=None,diagnostics=False):
         check(os.geteuid()==0 and uid>0,'separate privileged observer required')
+        self.diagnostics=diagnostics;self.resource_samples=[];self.workload_samples=0;self.scan_profile=[]
         self.endpoint=Path(endpoint);self.root=Path(root);self.nonce=nonce;self.uid=uid;self.host=host_identity;self.infrastructure=tuple(infrastructure);self.scan_retries=[];self.scan_timings=[];self.producer_observations={};self.allocated=allocated
         parent=self.endpoint.parent.stat(follow_symlinks=False)
         check(parent.st_uid==0 and not parent.st_mode&0o022,'root-controlled socket directory required')
@@ -153,6 +154,21 @@ class Broker:
                 self.scan_retries.append([dict(error=type(error).__name__,detail=str(error),phase='cgroup membership')])
         check(False,'broker process/cgroup snapshot incomplete after three attempts')
 
+    def sample_resources(self):
+        owner=f'/user.slice/user-{self.uid}.slice/user@{self.uid}.service/app.slice/efs-diag-{self.nonce}.service'
+        paths={'owner':owner,'parent':'/system.slice/efs-qual-parent-'+self.nonce+'.service',
+               'observer':'/system.slice/efs-input-observer-'+self.nonce+'.service',
+               'controller':'/system.slice/efs-input-controller-'+self.nonce+'.service'}
+        sample=dict(monotonic=time.monotonic(),cgroups={})
+        for name,path in paths.items():
+            base=Path('/sys/fs/cgroup')/path.lstrip('/')
+            sample['cgroups'][name]={key:(base/key).read_text() for key in ('cpu.stat','cpu.max','memory.current','memory.peak')}
+        workload=Path('/sys/fs/cgroup')/owner.lstrip('/')/'workload/cgroup.procs'
+        sample['workload_populated']=workload.exists() and bool(workload.read_text().strip())
+        check(len(self.resource_samples)<2048,'resource sample bound')
+        self.resource_samples.append(sample)
+        return sample['workload_populated']
+
     def serve(self):
         connection,_=self.socket.accept()
         with connection:
@@ -163,6 +179,12 @@ class Broker:
                 message=receive(connection,4096)
                 check(message=={'nonce':self.nonce,'root_identity':self.identity},'inventory request binding')
                 with PinnedRoot(self.root) as pinned:check(list(pinned.identity)==self.identity,'inventory root replaced')
+                profile=None
+                if self.diagnostics:
+                    if self.sample_resources():self.workload_samples+=1
+                    if self.workload_samples==10 and not self.scan_profile:
+                        import cProfile
+                        profile=cProfile.Profile()
                 before_freeze=time.monotonic()
                 with self.frozen(pid):
                     frozen_at=time.monotonic()
@@ -172,12 +194,19 @@ class Broker:
                     deadline=time.monotonic()+6
                     def clock():
                         check(time.monotonic()<deadline,'broker snapshot deadline');return time.monotonic()
-                    row,groups=self.snapshot(clock)
+                    if profile:profile.enable()
+                    try:row,groups=self.snapshot(clock)
+                    finally:
+                        if profile:profile.disable()
                     with capture_deadline(deadline):
                         self.observe_producers(row,groups,clock)
                         clock()
                     scanned_at=time.monotonic()
                 self.scan_timings.append(dict(freeze_seconds=frozen_at-before_freeze,accounting_seconds=accounted_at-frozen_at,scan_seconds=scanned_at-accounted_at,thaw_seconds=time.monotonic()-scanned_at))
+                if self.diagnostics:
+                    self.sample_resources()
+                    if profile:
+                        self.scan_profile=[dict(code=e.code if isinstance(e.code,str) else str((e.code.co_filename,e.code.co_firstlineno,e.code.co_name)),calls=e.callcount,recursive=e.reccallcount,total=e.totaltime,inline=e.inlinetime) for e in profile.getstats()]
                 row['infrastructure_tasks']=[]
                 for identity in row['processes']:
                     group=groups[str(identity['pid'])].removeprefix('0::')
