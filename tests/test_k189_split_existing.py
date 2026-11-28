@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K189 family C: unlink and rename of a name that exists while its directory starts to split.
+"""K189 family C: unlink, rename and link of one name while its directory starts to split.
 
 `a` (mount on member 1) calls unlink(d/name) or rename(file, d/name) while d is LOCAL and is held at a server FIFO;
 d then starts to split. The name's dir lane is in the other Raft group, so the migration copies it to a second key in
@@ -10,9 +10,12 @@ one transaction and removes the old key in a second one. Cells (call by point):
   moved     the same, released after the split finished
   between   the same, released between the migration's two transactions: the old key still holds the bytes `a` read,
             so its PREPARE is accepted and only the directory-row check before COMMIT can stop it
+link:prepared is the same hold with a name that does not exist yet and every other entry movable: only the pending
+PUT stands between the migration and the finish, which must be refused (the `dir step` line with rc=-13).
 Asserted on a new mount on member 3: the call succeeded; unlink: the name is gone and the file's other name has
-st_nlink 1; rename: the name is the source file, the source name is gone, the replaced file has no link; the
-directory lists exactly its names, st_nlink 2; the split finished; the three replicas are identical.
+st_nlink 1; rename: the name is the source file, the source name is gone, the replaced file has no link; link: the
+name is the source file, st_nlink 2; the directory lists exactly its names, st_nlink 2; the split finished; the three
+replicas are identical.
 
 usage: test_k189_split_existing.py [CALL:POINT...]     one new cluster per cell. Needs tests/faults/efsd and efs-fuse.
 """
@@ -27,9 +30,10 @@ import test_k189_name_matrix as m
 
 CLEANUP = 'EFS_FAULT_DIR_CLEANUP_HOLD_FILE'
 CAPTURED = {'unlink': 'EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE', 'rename': 'EFS_FAULT_RENAME_HOLD_CAPTURED_FILE'}
-PREPARED = {'unlink': 'EFS_FAULT_REMOVE_HOLD_PREPARED_FILE', 'rename': m.PREPARED}
+PREPARED = {'unlink': 'EFS_FAULT_REMOVE_HOLD_PREPARED_FILE', 'rename': m.PREPARED, 'link': m.PREPARED}
 POINTS = ('prepared', 'held', 'moved', 'between')
 DIR_MIGRATE = 2
+CELLS = [(c, p) for c in CAPTURED for p in POINTS] + [('link', 'prepared')]
 
 
 class Gate:
@@ -71,7 +75,7 @@ def cell(cl, call, point):
         (base / x).mkdir()
     d, ino = base / 'd', os.stat(base / 'd').st_ino
     name = next(x for x in (f'n-{j}' for j in range(4096)) if lane(x) % 2 == 1)
-    seeds = {even(f'seed{j}') for j in range(3)}
+    seeds = {even(f'seed{j}') for j in range(4 if call == 'link' else 3)}  # with the split name: five entries
     for x in seeds:
         (d / x).write_bytes(b'')
     if call == 'unlink':
@@ -82,17 +86,20 @@ def cell(cl, call, point):
                 break
         os.link(other, d / name)
     else:
-        (d / name).write_bytes(b'old')
+        if call == 'rename':
+            (d / name).write_bytes(b'old')
         other = base / 's' / 'new'
         other.write_bytes(b'new')
     source, source_ino = cl.a.path / 's' / other.name, os.stat(other).st_ino
     target = cl.a.path / 'd' / name
     old = os.open(target, os.O_RDONLY) if call == 'rename' else None  # the file the rename replaces
-    result = []
+    result, wrong = [], []
+    calls = {'unlink': lambda: os.unlink(target), 'rename': lambda: os.rename(source, target),
+             'link': lambda: os.link(source, target)}
 
     def op():
         try:
-            os.unlink(target) if call == 'unlink' else os.rename(source, target)
+            calls[call]()
             result.append('ok')
         except OSError as e:
             result.append(errno.errorcode.get(e.errno, str(e.errno)))
@@ -115,6 +122,12 @@ def cell(cl, call, point):
             cleanup = Gate(cl, CLEANUP)
             migration.unlink()
             cleanup.reached()
+        elif call == 'link':
+            migration.unlink()
+            refused = f'dir step kind={m.DIR_FINISH} ino={ino} rc=-13'
+            wait(cl.c, 'the split finish was refused or done', lambda: cl.count(refused) or finished(cl, ino))
+            if finished(cl, ino):
+                wrong.append('the split finished past a pending PUT on the old key')
         else:
             canary = os.stat(base / 'canary').st_ino
             for j in range(5):
@@ -137,10 +150,9 @@ def cell(cl, call, point):
         gate.release()
         if cleanup:
             cleanup.release()
-    wrong = []
     view = cl.mount(3, 'v')
     try:
-        want = seeds | {split} | ({name} if call == 'rename' else set())
+        want = seeds | {split} | (set() if call == 'unlink' else {name})
         listing = os.listdir(view.path / 'd')
         if sorted(listing) != sorted(want):
             wrong.append(f'listing missing={sorted(want - set(listing))} extra={sorted(set(listing) - want)}'
@@ -151,11 +163,11 @@ def cell(cl, call, point):
             at = os.lstat(view.path / 'd' / name).st_ino
         except FileNotFoundError:
             at = None
-        if at != (source_ino if call == 'rename' else None):
+        if at != (None if call == 'unlink' else source_ino):
             wrong.append(f'the name is inode {at}')
         left = view.path / 's' / other.name
-        if call == 'unlink':
-            if not left.exists() or left.stat().st_nlink != 1:
+        if call != 'rename':
+            if not left.exists() or left.stat().st_nlink != (1 if call == 'unlink' else 2):
                 wrong.append(f'other name: {left.stat().st_nlink if left.exists() else "gone"}')
         else:
             if os.path.lexists(left):
@@ -181,8 +193,8 @@ def main():
         print('NOTRUN: K189 split with an existing name needs FUSE')
         return 0
     os.umask(0)
-    cells = [tuple(x.split(':')) for x in sys.argv[1:]] or [(c, p) for c in CAPTURED for p in POINTS]
-    assert all(c in CAPTURED and p in POINTS for c, p in cells), cells
+    cells = [tuple(x.split(':')) for x in sys.argv[1:]] or CELLS
+    assert all(x in CELLS for x in cells), cells
     failed = 0
     for call, point in cells:
         cl = m.Cluster('split-during', (*CAPTURED.values(), *PREPARED.values(), CLEANUP))
