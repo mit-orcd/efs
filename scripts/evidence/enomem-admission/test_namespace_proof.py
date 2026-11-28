@@ -10,6 +10,13 @@ class AliasTests(unittest.TestCase):
   self.assertIn('/elsewhere/efs/job',aliases);self.assertEqual(held,[4])
   self.assertTrue(refers_to_owner('/elsewhere/efs/job/file (deleted)',aliases))
   self.assertFalse(refers_to_owner('/elsewhere/efs/job-other/file',aliases))
+ def test_component_match_preserves_posix_path_semantics(self):
+  names=['','.', '..', '/', '//', '/a', '/a/', '/a/.', '/a//b', '/a/b', '/a/../b', '/ab', 'a/b', '/a/b (deleted)', '/a/b (deleted) (deleted)']
+  for alias in names:
+   for target in names:
+    path=PurePosixPath(target.removesuffix(' (deleted)'));parent=PurePosixPath(alias)
+    with self.subTest(alias=alias,target=target):
+     self.assertEqual(refers_to_owner(target,[alias]),path==parent or path.is_relative_to(parent))
  def test_fuse_mount_below_alias_is_retained(self):
   own=mounts('1 0 8:1 / / rw - ext4 /dev/vda rw\n');device,path=owner_location('/owner/job',own)
   view=mounts('2 0 8:1 / /other rw - ext4 /dev/vda rw\n3 2 0:9 / /other/owner/job/mount1 rw - fuse.efs efs rw\n')
