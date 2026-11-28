@@ -46,6 +46,12 @@
  * that advance the operation. A refusal (BUSY, STALE, NOT_FOUND, a quota), an
  * error or a timeout is none: leave its step with efs_step_end and stamp
  * nothing, or a retry loop renews itself and its waiters for ever.
+ * One exception (K176, ruled Nov 28): a PUT refused as over quota may stamp
+ * when the member's reclaimed count is higher than in its refusals before it,
+ * while it has been refusing: room being freed is progress toward the write.
+ * Its first refusal and an unchanged count stamp nothing. Deletes that go on
+ * while others refill the store keep such a wait alive; its caller needs an
+ * end of its own.
  *
  * When a waiter learns of progress. A record's changes are: its last event
  * rises; the end of its latest open step or the begin of its oldest one
