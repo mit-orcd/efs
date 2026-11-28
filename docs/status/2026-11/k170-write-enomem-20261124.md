@@ -713,8 +713,9 @@ storage, REPORT and append RPCs stubbed). For each of the four paths (and `O_DSY
 the deadline gives the errno above after two passes; a real allocation failure does not wait. Also a session fence (`EIO`), `fsync`
 unchanged, memory freed by other threads that fits no copy (`noise`: at most 3 passes), a copy refused twice with room and nobody
 freeing (`transient`: one retry), a deadline that passes inside a pass after a wait (`late`: `EAGAIN`), and the two-writer cases.
+A refused writer is also asserted to end within 5 s of its deadline.
 
-**Run (Mac).** Tested source: `a5d922c2b`. macOS 27.2.1 arm64, Apple clang 21.0.0, Python 3.15.2; the test compiles its binary from that
+**Run (Mac).** Tested source: `cb4979040` (`src` as in `a5d922c2b`; the later commit adds upper time bounds to the new test). macOS 27.2.1 arm64, Apple clang 21.0.0, Python 3.15.2; the test compiles its binary from that
 source. No cluster, no mount, no fault build. All commands from the tree root.
 
 | Command | Result |
@@ -723,7 +724,9 @@ source. No cluster, no mount, no fault build. All commands from the tree root.
 | the same with `EFS_TEST_SANITIZE=1`, then with `EFS_TEST_TSAN=1` | pass; 0 ThreadSanitizer warnings |
 | `python3 scripts/evidence/k170/open_flush_mutants.py` | 13 mutants, 0 not killed |
 | base control, below | 16 of 22 modes fail, 6 pass (`malloc` of the five paths, `fsync`) |
-| `tests/test_k170*.py`, `test_k171*.py`, `test_*append*.py`, `test_*write*.py`, `test_*pressure*.py` and `test_fallocate_errno`, `test_k122_flush_direct`, `test_k159_lookup_retry`, `test_k167_truncate_estale`, `test_report_resolved_retry`, `test_report_pressure`, `test_stop_dirty_drain`, `test_truncate_admission` | 73 pass; `test_k171_close_slow_put` and `test_k38_shared_chunk_pressure` NOTRUN (they need a Linux build) |
+| the 23 tests named under [State on devel](#state-on-devel-0fc2c0748-2026-11-27) | 23 of 23 pass |
+| `scripts/evidence/k170/drain_scratch_mutants.py`, `replay_delta_mutants.py` | 37 of 37 killed; 27 mutants, 0 not killed |
+| `tests/test_k170*.py`, `test_k171*.py`, `test_*append*.py`, `test_*write*.py`, `test_*pressure*.py` and `test_fallocate_errno`, `test_k122_flush_direct`, `test_k159_lookup_retry`, `test_k167_truncate_estale`, `test_report_resolved_retry`, `test_report_pressure`, `test_stop_dirty_drain`, `test_truncate_admission` (at `a5d922c2b`) | 73 pass; `test_k171_close_slow_put` and `test_k38_shared_chunk_pressure` NOTRUN (they need a Linux build) |
 
 On the base sources every release and deadline case of all four paths fails (`ENOMEM` or `EIO` at once), so the two paths that were only
 read from the code are now shown at unit level:
@@ -747,6 +750,8 @@ does not edit.
 - `docs/status/README.md`: "K170 on devel `0fc2c0748`: OPEN, a flush inside `write()` still fails at once (ENOMEM in a unit probe); the 48-pair
   ior run was not a reproducer (old build 2 of 48, devel 0 of 48). Probe on the Mac with storage and publishing stubbed, two of four
   paths read from the code; K171 `176d6b2c7` does not close it."
+- `docs/status/README.md`, when `claude/k170-flush-wait` lands (replaces the K170 line above): "K170: the four `write()` paths that
+  publish first now wait for cache room inside the write's deadline; PASS at unit level on the Mac, Linux and mounted runs NOTRUN."
 - A lone writer whose own REPORT is the only thing that can free memory waits to its deadline (replay progress is not counted as
   published); the wait is to be redesigned under D64 with K171.
 - When `claude/k170-flush-wait` lands, `docs/status/k/K170.md` "Owed": replace "Wait in the flush inside `write()`
