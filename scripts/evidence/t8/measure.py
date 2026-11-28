@@ -73,13 +73,14 @@ def main():
     so = out / 'fsynclog.so'
     subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-o', str(so),
                     str(ROOT / 'scripts/evidence/t8/fsynclog.c'), '-ldl'], check=True)
-    runs = []
+    runs, copies = [], []
     for spec in a.variants:
         label, kind, source, *skip = spec.split(':')
         text = instrument(kind, Path(source).read_text())
         if kind == 'k110':
             script = ROOT / 'tests' / f'_t8_{label}.py'
             script.write_text(text)
+            copies.append(script)
             argv, extra = [sys.executable, str(script)], {}
         else:   # build with the Makefile's own flags, then put the tree's source back
             src = ROOT / 'tests/test_query_delta.c'
@@ -147,6 +148,8 @@ def main():
                 m = [statistics.median(r[i] for r in rows) for i in range(4)]
                 print(f'   {name:16}{m[0]:8.2f}{max(r[0] for r in rows):8.2f}{m[1]:8.0f}{m[2]:10.0f}{m[3]:10.2f}')
     finally:
+        for script in copies:
+            script.unlink()
         if load:
             load.terminate()
             load.wait()

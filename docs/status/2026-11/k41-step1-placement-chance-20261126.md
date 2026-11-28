@@ -1,7 +1,47 @@
 # K41 test step 1: one batch can miss node 6 (Nov 26 2026)
 
-Verdict: **test defect in the step-1 assertion; not fixed.** A retry was tried, failed when forced and is backed out.
+Verdict: **test defect in the step-1 assertion; fixed Nov 28** (next section; 40 of 40 on amd over `rxe0`).
 The packer's ring keeps node 6, and placement is not skewed. K41's status is unchanged. Blocks alpha: no.
+
+## Fix: spare batches written before the faults (Nov 28 2026)
+
+Purpose: step 1 of the packer placement test must not fail only because no segment happened to be placed on the
+silent member. Test change only (`tests/test_k41_packer_placement.py`, commit `617d19104`); no product change.
+
+- Nothing more can be written once two members are gone (below), so four spare batches of 24 files (16 KiB) are
+  written before the faults and held open. The packer skips a file with an open handle.
+- Step 1 waits for its first batch. While placement has never chosen node 6 (no failed placement probe), it closes
+  one spare batch and waits for that one, at most four times. The bound is a count, not a time.
+- Every step-1 check (three fragments on running members, nothing degraded) covers the segments of the released
+  batches, and step 3 reads their files back.
+
+This is not strictly deterministic: segment ids are time-based. A miss now needs every segment of five batches to
+miss node 6; with 21 segments at a 0.4 miss chance each that is about 4 in 10^9.
+
+Proof, amd (Ubuntu 26.04, Linux 7.0.0-43, gcc 15.2.0, 32 CPUs, NVMe ext4), software RDMA `rxe0`, mount in the
+foreground as the test does it, source `git archive 617d19104`, `make -j16 all tests/faults/efsd`:
+
+- 40 serial runs: **40 of 40 PASS**, each with eight member and mount lines `transport rdma: rdma on rxe0`. Run 2
+  needed one spare batch (the old failure, met by chance). 37 runs took 49.8 to 52.4 s. Runs 23, 32 and 36 took
+  70.7 to 71.4 s, over the 65 s line in `tests/budgets.tsv` (the runner lists such a run `OVERBUDGET`; its status
+  does not change): step 2, which this change does not touch, needed a second batch there.
+- Forced miss (scratch copy of the test that treats the first two waits as a miss,
+  `if (probes and released >= 2) or released == SPARES:`): PASS, 13 segments, 2 spare batches, 52.7 s.
+- Product mutation (scratch copy only): in `src/server/packer.c`, `while (!pk_probe(nodes, count, dest[i])) {`
+  made `while (0 && !pk_probe(nodes, count, dest[i])) {`, so the packer no longer replaces a destination that fails
+  its placement probe. The test FAILS: `placement never chose node 6 in 21 segments, 4 spare batches`.
+- Binaries (SHA-256): `tests/faults/efsd` `775702998d28ca02210c00f2b3456e7b3fd902ea3a80272bd48315228cd31392`,
+  `efs-fuse` `b2b55342f960245399452d7481fa6ea0e6b3aac5e9bc0e7b1ed9b87ab59e721b`.
+- Logs: `/Users/mike/efs-artifacts/test-followups-20261128/k41-40/` and `mut-probe.log` beside it (`SHA256SUMS`
+  in that folder).
+
+Reproduce (ports are chosen by the kernel; remove OUT afterwards):
+
+```sh
+bash scripts/evidence/fb/k41_repeat.sh . OUT 40
+```
+
+## The failure and why placement was not the cause
 
 **Failure** (another session's RDMA dry run, fstor007, devel `6ede10a1e`, build `dade73e1d`, 10 reps): rep 2 failed
 `assert probes >= 1` in `tests/test_k41_packer_placement.py` after step 1a passed; reps 1 and 3 to 10 passed.
@@ -33,7 +73,7 @@ of a higher rate. The nine passing reps logged 25 failed probes over 44 segments
 
 **Retry tried, backed out.** Step 1 packing further batches until node 6 failed a probe, forced to write a second
 batch, failed 4 of 4 with EIO (chunk placed on nodes 6, 2, 4 with 4 stopped and 6 silent: no quorum). It is backed
-out; the test still fails on a rare miss, as before. The 4 unforced runs of the retry tree passed.
+out; the test went on failing on a rare miss until the Nov 28 fix above. The 4 unforced runs of the retry tree passed.
 
 Forced runs: fstor007, Nov 26, base `6ede10a1e` plus the diff to `a40ac6f97` (its test and `k41_forced_miss.py`),
 2 runs with `EFS_TRANSPORT` unset and 2 with `rdma` on `mlx5_0`; `python3 scripts/evidence/fb/k41_forced_miss.py . 10 4
