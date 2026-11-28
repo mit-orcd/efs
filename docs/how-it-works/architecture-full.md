@@ -1675,7 +1675,7 @@ Private qualification tools: [full input controller](../../scripts/evidence/enom
 
 [Soak memory rule replaced, Nov 28](../status/2026-11/soak-memory-rule-20261128.md): one slope rule for members and mounts plus a mount cap; fails no saved run, one mount of each 12.5 h run NOTRUN; under the endurance schedule no trend can be judged. 15 min live soak on intel1 rc 0, memory NOTRUN; K183 and K198 will read NOTRUN in the candidate run, accepted by the user Nov 28: the 12.5 h runs are their evidence, a 12 h soak is owed after alpha. Not a gate.
 
-[RDMA mount over soft RoCE, Nov 28](../status/2026-11/k178-rdma-mount-rxe-20261128.md): the default (background) `efs-fuse` mount over `rxe0` **FAIL**s on `906c1791d` and `ced200c52` (first send after the fork returns `EACCES`); `-f` mounts pass. Hardware RDMA not shown either way. Blocks the K178 live check on amd.
+[RDMA startup and soak integration](../status/2026-11/k178-soak-cell-transport-20261128.md): serving-process transport/bootstrap fix passes native daemonized/foreground controls on `78e027e9e`; selected identity/soak/end-identity rerun PASS with every startup on RDMA and stable binary hashes. Prior startup failures and soak-only identity NOTRUN are retained. Coordinator full test-all/sanitizer gates remain pending; no whole-cell, memory or alpha promotion. [Historical failure](../status/2026-11/k178-rdma-mount-rxe-20261128.md).
 
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 
