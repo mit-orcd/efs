@@ -405,3 +405,40 @@ archive hashes and empty mount/readable-process-reference checks. amd's final
 fresh preflight is clean; no /data1 or /data2 writes, 17xxx listeners, unrelated
 process stops or soak restarts were performed there. Coordinator-owned status,
 plan, README, ledger and checklist files are unchanged by T1.
+
+
+## Parent-reviewed identity rerun — 2026-11-28
+
+The missing initial identity capture is closed by a separate rerun on exact
+`78e027e9e99da5a99ca0852c394e4703b5738827`, selecting `--gates identity,soak`.
+The normal daemonized parent fixture is retained. The command exits 0 and its
+selected gates `identity`, `soak`, and `_identity-end` all PASS (3/0/0).
+This does not retroactively change the earlier soak-only invocation's NOTRUN.
+The unchanged 900-second rehearsal has nine completed events and 512 verified
+current files; child elapsed is 1083.892 seconds, qualify elapsed 1087.459,
+and outer command elapsed 1093.234. Thirteen member starts across seven IDs and
+five client starts all prove rxe0; the parent initial/resumed fixtures add ten
+RDMA starts. Initial and final identity snapshots cover three members, two
+clients and the harness, with identical SHA256 for all four product/fault
+binaries. RSS remains NOTRUN for this short rehearsal. No full cell,
+long-endurance, memory, hardware-performance or alpha verdict follows.
+
+The exact command is the completion command above with `--gates identity,soak`
+in place of `--gates soak`; all fixture sizes, profile, source, transport, ports
+and bounds remain unchanged. Complete argv is also retained in `amd/live-out/run.json`.
+Evidence: `/Users/mike/efs-artifacts/agent-T1-20261128-identity/`.
+Its 122-file `SHA256SUMS` has SHA256
+`9835633093378594d368a3b01279a13ae44d2145c8a6ccabbb46a2a34962f8d1`.
+The parent independently verified every manifest entry, the three gate verdicts,
+starting/ending source identities and binary-hash equality. Raw identity snapshots,
+transport logs and source maps remain external. `PRUNED.txt` and
+`mac/cleanup-receipt.json` record removal of the owned amd tree after verified
+capture; no mounts or readable process references remained and its lock was released.
+
+Parent static integration review found no new actionable issue. Combined candidate
+`d66a846b1e9039e85433ac08522a43e520217758` preserves all 2538 existing runtime
+source entries from tested 78; only three T4 evidence helpers are added beneath
+`scripts/evidence/t4/`. Its graph tests pass 13/13 and docs-check passes. The
+coordinator full test-all and sanitizer gates on GCC 11.5/Python 3.9 remain pending;
+the initial fstor007 attempt was interrupted to avoid a concurrently started
+external campaign and is INCOMPLETE, not a passing or failed code gate.
