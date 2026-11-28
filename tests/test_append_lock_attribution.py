@@ -43,7 +43,10 @@ static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;syncs++;if(spend_budget)now=
 int efs_dcache_flush_ino(efs_ino_t ino){flushes++;/* the entry's operation holds the stripe: waiters follow it */
  assert(efs_wait_record() && append_mu(ino)->holder==efs_wait_record());return EFS_OK;}
 int efs_client_report_dirty_ino(efs_ino_t ino,int sync){(void)ino;assert(sync);reports++;return EFS_OK;}
-'''+s[a:b]+fn('static int efs_append_flush_report_run(')+fn('int efs_append_flush_report(')+r'''
+'''+s[a:b]+fn('static int efs_append_flush_report_run(')+r'''
+void efs_buf_pressure_end(void *w){(void)w;}
+static int append_flush_room_run(const char *c,efs_ino_t ino,uint64_t prev,struct efs_buf_pressure_waiter *w) {(void)c;(void)w;return efs_append_flush_report_run(NULL,ino,prev,stats_now_ms());}
+'''+fn('int efs_append_flush_report(')+r'''
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int held,release_owner;

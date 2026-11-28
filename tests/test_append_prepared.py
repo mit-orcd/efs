@@ -95,7 +95,7 @@ for name in ('fuse_append_prepared','efs_fuse_write_admitted_run_inner','efs_fus
 # The production unit begin, under another name than the stub the entries use.
 c+=r'''
 #define FUSE_UNIT_GATED INT_MIN
-static int efs_append_flush_report(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;assert(ino==1);return flush_rc;}
+static int efs_append_flush_report(const char *c,efs_ino_t ino){(void)c;assert(ino==1);return flush_rc;}
 '''+fn(f,'fuse_unit_begin').replace('fuse_unit_begin(','real_unit_begin(')
 c+=r'''
 static void clean(void){

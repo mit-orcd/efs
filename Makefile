@@ -531,6 +531,7 @@ test-client-stop:
 	python3 tests/test_stop_dirty_drain.py
 	python3 tests/test_fixture_interrupt.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k177_stop_window.py
 
 all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 
@@ -753,6 +754,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_prepare_wait_progress.py
 	python3 tests/test_revoke_redirect.py
 	python3 tests/test_append_cohort.py
+	python3 tests/test_append_images_one_shard.py
 	python3 tests/test_cohort_oversize.py
 	python3 tests/test_txn_coord_read_index.py
 	python3 tests/test_not_running_answer.py
@@ -861,6 +863,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_signals.py
 	python3 tests/test_k170_drain_scratch.py
 	python3 tests/test_k170_replay_refusal.py
+	python3 tests/test_k170_open_flush.py
 	python3 tests/test_pressure_index.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py
@@ -876,6 +879,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_qualify_rdma_live.py
 	python3 tests/test_refit_test_budgets.py
 	python3 tests/test_soak_driver.py
+	python3 tests/test_memory_rule.py
 	$(MAKE) test-fence-read
 	$(MAKE) test-fence-view
 	$(MAKE) test-dirty-ranges
@@ -1696,6 +1700,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k177_stop_window.py
 	python3 tests/test_k157_stop_lock.py
 	python3 tests/test_shutdown_stuck_worker.py
 	python3 tests/test_read_proof_shutdown.py

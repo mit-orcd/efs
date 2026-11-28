@@ -224,7 +224,7 @@ static void efs_client_lock_dir(efs_ino_t ino) {(void)ino;}
 static void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;}
 static int efs_export_get_inode(struct test_export *e,efs_ino_t ino,struct efs_inode *row) {(void)e;(void)ino;row->size=cached_size;return 0;}
 static void efs_export_set_size(struct test_export *e,efs_ino_t ino,uint64_t size) {(void)e;(void)ino;cached_size=size;}
-static int efs_append_flush_report(void *fi,efs_ino_t ino) {NO_UNSENT_IDENTITY;(void)fi;(void)ino;flush_calls++;assert(open_ref.append_pub);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
+static int efs_append_flush_report(const char *c,efs_ino_t ino) {NO_UNSENT_IDENTITY;(void)c;(void)ino;flush_calls++;assert(open_ref.append_pub);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
 static __attribute__((unused)) int efs_open_append_published_wait(efs_ino_t ino) {
  NO_UNSENT_IDENTITY;
  (void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);pub_waits++;

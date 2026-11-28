@@ -9,71 +9,18 @@
     judge.py --power                simulated power of the rule (stop run's length)
 
 Each efsd is judged on two once-a-minute series, VmRSS and heap in use
-(mallinfo2 uordblks + hblkhd), both as medians of 10 minute blocks. Whole fit:
-load hour 2 to load end. Late fit: the second half of that window. Slopes in
-MiB/h with the 95 % interval of scripts/evidence/s8/slopes.py fit()."""
+(mallinfo2 uordblks + hblkhd), by judge() of scripts/soak/memory_rule.py: 10
+minute medians, whole fit from load hour 2, late fit over its second half."""
 import collections, json, random, re, statistics as st, sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 's8'))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from slopes import fit
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'soak'))
+from memory_rule import (BLOCK, DROP, GAP, LIMIT, MIN_LOAD, SPAN, WARM, fit, judge, medians, span)
 
-LIMIT = 0.5          # MiB/h
-WARM = 2 * 3600      # s of load before the judged window
-BLOCK = 600          # s per median
-DROP = 5.0           # MiB fall across a rotation: the series follows raft.log
-GAP, SPAN = 300, 1800  # s: before/after medians use [R-35,R-5] and [R+5,R+35] min
-MIN_LOAD = 12 * 3600
 MISSING = 0.10
 WATCHED = (2, 3)     # stop run: never stopped and in both Raft groups
 MIN_STOPS = 25       # stop run: completed stops after warm-up
 SWAP = 1024          # stop run: KiB of a judged server swapped out; VmRSS reads low
-
-
-def medians(points, start, end):
-    """[(seconds from start, median)] of blocks with at least half their samples."""
-    got = collections.defaultdict(list)
-    for t, v in points:
-        if start <= t < end:
-            got[int((t - start) // BLOCK)].append(v)
-    return [((k + .5) * BLOCK, st.median(v)) for k, v in sorted(got.items()) if len(v) >= 5]
-
-
-def span(points, a, b):
-    got = [v for t, v in points if a <= t <= b]
-    return st.median(got) if len(got) >= 15 else None
-
-
-def judge(points, load, end, rotation=None, warm=WARM):
-    """Verdict of one series [(epoch, MiB)]: dict(verdict flat|growing|undecided,
-    whole, late, drop, retained). `rotation` is the member's raft.log rotation."""
-    start = load + warm
-    whole = medians(points, start, end)
-    late = [p for p in whole if p[0] >= (end - start) / 2]
-    r = dict(whole=None, late=None, drop=None, retained=None, verdict='undecided')
-    if len(late) < 3:
-        return r
-    r['whole'], r['late'] = w, h = fit(whole), fit(late)
-    if rotation is not None and rotation + GAP + SPAN <= end:
-        before = span(points, rotation - GAP - SPAN, rotation - GAP)
-        after = span(points, rotation + GAP, rotation + GAP + SPAN)
-        base = span(points, start, start + 3600)
-        if before is not None and after is not None:
-            r['drop'] = before - after
-        if r['drop'] is not None and r['drop'] >= DROP:
-            # Follows raft.log: slopes span the fall. Compare what stays after it.
-            if base is not None:
-                hours = (rotation + GAP + SPAN / 2 - (start + 1800)) / 3600
-                r['retained'] = (after - base) / hours
-                r['verdict'] = ('flat' if r['retained'] <= LIMIT else
-                                'growing' if r['retained'] > 2 * LIMIT else 'undecided')
-            return r
-    if h[2] < LIMIT or (w[2] < LIMIT and h[2] < 2 * LIMIT):
-        r['verdict'] = 'flat'
-    elif h[1] > LIMIT or (w[1] > LIMIT and h[1] > 0):
-        r['verdict'] = 'growing'
-    return r
 
 
 def overall(invalid, verdicts):
@@ -212,7 +159,7 @@ def evaluate(rows, heap, load, end, warm=WARM, stopped=()):
         pair = [medians(series['rss'], start, end), medians(parts['threads'], start, end)]
         try:
             where[role]['r'] = st.correlation(*([v for _, v in m] for m in pair))
-        except st.StatisticsError:
+        except (AttributeError, st.StatisticsError):  # correlation: Python 3.10
             where[role]['r'] = None
     # A server that never rotated cannot be told from a raft.log follower if another one follows it.
     followers = {name for (role, name), v in verdicts.items() if v['drop'] is not None and v['drop'] >= DROP}

@@ -127,19 +127,81 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
     return rc;
 }
 
-/* One deadline begins before queued writes and append serialization.
- * Worker RPCs inherit it; accepted jobs retain their completion ownership. */
-int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
+static int append_flush_room_run(const char *caller, efs_ino_t ino,
+                                 uint64_t inherited,
+                                 struct efs_buf_pressure_waiter *w)
+{
+    int outer = efs_buf_pressure_alloc_scope(1);
+    uint64_t started = 0;
+    unsigned passes = 0;
+    int rc;
+    for (;;) {
+        /* Armed before the pass, as write admission: a release during it is kept. */
+        efs_buf_pressure_reset();
+        if (w->registered) {
+            /* A fenced session fails mutations with EIO; a fence wakes this wait. */
+            if (efs_client_session_fenced()) { rc = EFS_ERR_FENCED; break; }
+            efs_rdcache_trim();
+            efs_dcache_trim_metadata();
+            efs_buf_pressure_scratch_arm();
+        }
+        uint64_t done = efs_dcache_puts_done();
+        rc = efs_append_flush_report_run(NULL, ino, inherited, stats_now_ms());
+        passes++;
+        if (!w->registered) {
+            if (rc != EFS_ERR_DRAIN_BUDGET)
+                goto out; /* never waited */
+            started = stats_now_ms();
+            efs_buf_pressure_begin(w);
+            /* A request no budget can hold: never the head, so it queues nobody, and
+             * a release wakes it only when a drain copy fits (progress still does).
+             * Without it every free by any thread re-ran the pass. */
+            efs_buf_pressure_need(UINT64_MAX, 0);
+            continue;
+        }
+        if (rc == EFS_ERR_BUSY && efs_client_rpc_past_deadline())
+            rc = EFS_ERR_AGAIN;
+        if (rc != EFS_ERR_DRAIN_BUDGET)
+            break;
+        efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
+        int wait_rc = efs_buf_pressure_wait(efs_client_rpc_deadline_ms());
+        if (wait_rc != EFS_OK) {
+            rc = wait_rc == EFS_ERR_BUSY ? EFS_ERR_AGAIN : wait_rc;
+            break;
+        }
+    }
+    if (efs_dcache_trace_on())
+        fprintf(stderr, "flush-room-wait caller=%s ino=%llu passes=%u waited_ms=%llu rc=%d\n",
+                caller, (unsigned long long)ino, passes,
+                (unsigned long long)(stats_now_ms() - started), rc);
+out:
+    efs_buf_pressure_alloc_scope(outer);
+    return rc;
+}
+
+/* The flush a write(), fsync(), close(), fallocate(), utimens() or truncate runs
+ * before it goes on; caller names it in the trace. One deadline begins before queued writes
+ * and append serialization and covers every pass; worker RPCs inherit it;
+ * accepted jobs retain their completion ownership.
+ * K170: a buffer the cache budget refuses the flush is room that other drains
+ * still hold, not this call's verdict: wait for it, with no append stripe held
+ * and no drain copy of its own, and publish again. The caller keeps its
+ * reservations, so the wait ends at the deadline at the latest, as
+ * EFS_ERR_AGAIN. A real allocation failure stays EFS_ERR_NOMEM. */
+int efs_append_flush_report(const char *caller, efs_ino_t ino)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t started = stats_now_ms();
-    uint64_t deadline = started + 30000;
+    uint64_t deadline = stats_now_ms() + 30000;
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
     struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
     efs_wait_scope_enter(&scope, deadline);
-    int rc = efs_append_flush_report_run(fi, ino, previous, started);
+    struct efs_buf_pressure_waiter waiter = { 0 };
+    int rc;
+    pthread_cleanup_push(efs_buf_pressure_end, &waiter);
+    rc = append_flush_room_run(caller, ino, previous, &waiter);
+    pthread_cleanup_pop(1);
     efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -303,7 +365,7 @@ int efs_utimens_flush_dirty(efs_ino_t ino)
      * setattr). */
     if (!efs_ino_has_unpublished(ino))
         return EFS_OK;
-    return efs_append_flush_report(NULL, ino);
+    return efs_append_flush_report("utimens", ino);
 }
 
 /* O_APPEND writes: the kernel sets the offset from its i_size but does not
@@ -717,7 +779,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                     efs_buf_pressure_unlock(append_mu(ino)); held = 0;
                     append_release_sent(ino, &id);
                     rc = efs_client_unit_wait_writers(ino);
-                    if (rc == EFS_OK) rc = efs_append_flush_report(NULL, ino);
+                    /* K170: the flush may wait for cache room until the deadline. */
+                    if (rc == EFS_OK) rc = efs_append_flush_report("reserve", ino);
                     if (rc != EFS_OK) break;
                     rc = append_lock(ino, "append");
                     if (rc != EFS_OK) break;
@@ -867,7 +930,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
         if(held)efs_buf_pressure_unlock(append_mu(ino));
-        if (!sent && !foreign && (rc == EFS_ERR_BUSY || rc == EFS_OK))
+        if (!sent && !foreign &&
+            (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN || rc == EFS_OK))
             return -EAGAIN; /* Local admission refused; no reservation exists. */
         return -EIO;
     }
@@ -926,7 +990,7 @@ int append_publish_burst(efs_ino_t ino)
     struct efs_watch pub = {0};
     if (!efs_open_append_burst_note(ino, stats_now_ms(), &pub))
         return EFS_OK;
-    int rc = efs_append_flush_report(NULL, ino);
+    int rc = efs_append_flush_report("burst", ino);
     efs_open_append_burst_published(ino, rc, stats_now_ms(), &pub);
     return rc;
 }

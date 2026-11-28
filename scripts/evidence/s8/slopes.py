@@ -16,35 +16,19 @@ import calendar, collections, json, math, random, re, statistics as st, sys, tim
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'soak'))
+from memory_rule import fit
 from rss_plateau import from_ps
 
 SIGMA, RHO, K = 1.4, 0.4, 3          # window noise: members 1-4 medians
 LIMIT = 2.0                          # H threshold, MiB/h
 LONG = 11                            # complete 5 min blocks needed after age 60 min
-T95 = [12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20, 2.18, 2.16,
-       2.14, 2.13, 2.12, 2.11, 2.10, 2.09, 2.09, 2.08, 2.07, 2.07, 2.06, 2.06, 2.06,
-       2.05, 2.05, 2.05, 2.04]
 
 
 def per_thread(role):
     if role.startswith('client'):
         return 0.0
     return 0.23 if int(role[5:]) <= 4 else 0.17
-
-
-def fit(points):
-    """(slope per hour, low, high) of [(seconds, MiB)], at least three points."""
-    xs, ys = [t / 3600 for t, _ in points], [v for _, v in points]
-    line = st.linear_regression(xs, ys)
-    res = [y - (line.slope * x + line.intercept) for x, y in zip(xs, ys)]
-    square = sum(r * r for r in res)
-    sxx = sum((x - st.mean(xs)) ** 2 for x in xs)
-    rho = sum(a * b for a, b in zip(res, res[1:])) / square if square else 0
-    rho = min(0.9, max(0.0, rho))
-    df = len(points) - 2
-    half = ((T95[df - 1] if df <= len(T95) else 1.96) * math.sqrt(square / df / sxx)
-            * math.sqrt((1 + rho) / (1 - rho)))
-    return line.slope, line.slope - half, line.slope + half
 
 
 def blocks(series, born, start):

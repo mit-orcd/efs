@@ -279,7 +279,7 @@ MUTANTS = {
         APPEND, 'if (!*until) *until = now + (renewable ? EFS_WAIT_B_MS : 1000);',
         '*until = now + (renewable ? EFS_WAIT_B_MS : 1000);', IDENT),
     'append: an occupied stage does not wait for the writers': (
-        APPEND, 'rc = efs_client_unit_wait_writers(ino);\n                    if (rc == EFS_OK) ', '', STAGE),
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);\n                    /* K170: the flush may wait for cache room until the deadline. */\n                    if (rc == EFS_OK) ', '', STAGE),
     'append: a round of old units is free': (
         APPEND, 'held = 1;\n                    continue;\n                }\n                /* K171: BUSY ends',
         'held = 1;\n                    attempt--;\n                    continue;\n                }\n                /* K171: BUSY ends', STAGE),
@@ -498,11 +498,11 @@ MUTANTS = {
         PUT, 'not after it. */\n        if (report_yields', 'not after it. */\n        if (0 && report_yields', LOOP),
     'errno: a late burst publication is EBUSY': (
         'src/client/efs_fuse/write.c',
-        'efs_client_append_stage_free(stage);\n        return rc == EFS_ERR_BUSY ? -EAGAIN : fuse_stat_errno(rc);',
+        'efs_client_append_stage_free(stage);\n        return rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN ? -EAGAIN : fuse_stat_errno(rc);',
         'efs_client_append_stage_free(stage);\n        return fuse_stat_errno(rc);', 'test_append_prepared'),
     'errno: a late unit publication is EBUSY': (
         'src/client/efs_fuse/write.c',
-        'if (rc != EFS_OK)\n            return rc == EFS_ERR_BUSY ? -EAGAIN : fuse_stat_errno(rc);',
+        'if (rc != EFS_OK)\n            return rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN ? -EAGAIN : fuse_stat_errno(rc);',
         'if (rc != EFS_OK)\n            return fuse_stat_errno(rc);', 'test_append_prepared'),
     'REPORT: a late first send goes out': (
         PUT, '        if (!report_sent && slot_waited', '        if (0 && slot_waited', LOOP),

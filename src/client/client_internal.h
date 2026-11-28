@@ -54,8 +54,9 @@ struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_
 /* A drain pass was refused scratch by the budget: wake on scratch room too. */
 void efs_buf_pressure_scratch_arm(void);
 void efs_buf_pressure_scratch(int published);
-/* Local-only pressure-flush result, never a wire/storage status. Outside the
- * scope, even a budget refusal remains NOMEM for existing foreground callers. */
+/* Local-only result of a budget refusal inside the allocation scope (pressure
+ * flush and REPORT; the flush a write() runs itself), never a wire/storage
+ * status. Outside the scope a budget refusal remains NOMEM. */
 #define EFS_ERR_DRAIN_BUDGET (-1000)
 void *efs_buf_alloc_result(uint32_t len, int *rc);
 int efs_buf_pressure_alloc_active(void);
