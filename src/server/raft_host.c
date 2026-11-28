@@ -20538,6 +20538,10 @@ _Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
                9u + HOST_OPID_TRAILER <= HOST_CMD_COHORT_CMD_MAX,
                "MKDIR admission CREATE no longer fits a cohort slot");
 
+/* noinline, here and on host_prep_async, host_prep_raw and host_prep_value: each holds a PREPARE-sized buffer (8 KB
+ * or more), and a compiler that inlines one adds it to the caller's frame (gcc 11 grew mkdir and rmdir by 9 KB;
+ * tests/test_txn_stack_frames.py). */
+__attribute__((noinline))
 static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
                      const struct efs_txid *t, const struct efs_txn_parts *p,
                      const uint8_t *key, uint32_t klen, uint64_t expected,
@@ -20555,6 +20559,7 @@ static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
     return host_propose_wait(h, efs_raft_shard_group(shard), cmd, n, hint);
 }
 
+__attribute__((noinline))
 static int host_prep_async(struct efs_raft_host *h, uint32_t shard, int kind,
                            const struct efs_txid *t, const struct efs_txn_parts *p,
                            const uint8_t *key, uint32_t klen, uint64_t expected,
@@ -20615,6 +20620,7 @@ static int host_prep_raw_pack(uint8_t *cmd, uint32_t *n, int kind,
     return *n > EFS_TXN_PREPARE_MAX ? EFS_ERR_INVAL : EFS_OK;
 }
 
+__attribute__((noinline))
 static int host_prep_raw(struct efs_raft_host *h, uint32_t shard, int kind,
                          const struct efs_txid *t, const struct efs_txn_parts *p,
                          const uint8_t *key, uint32_t klen, const uint8_t *pay,
@@ -20634,6 +20640,7 @@ static int host_prep_raw(struct efs_raft_host *h, uint32_t shard, int kind,
 
 /* Namespace rows can change through unversioned log applies. Compare their
  * captured bytes, rather than a version sidecar that those applies do not bump. */
+__attribute__((noinline))
 static int host_prep_value(struct efs_raft_host *h, uint32_t shard,
                            const struct efs_txid *t, const struct efs_txn_parts *parts,
                            const uint8_t *key, uint32_t kl,
@@ -20682,6 +20689,23 @@ static int host_prep_alloc_value(struct efs_raft_host *h, uint32_t shard,
     int rc = efs_txn_encode_excl_value(payload, sizeof(payload), &bytes,
         expected_bytes == EFS_TXN_ABSENT ? NULL : expected, expected_bytes,
         EFS_TXN_PUT, value, EFS_META_ALLOC_BYTES);
+    if (rc != EFS_OK) return rc;
+    return host_prep_raw(h, shard, EFS_TXN_EXCL_VALUE, t, parts, key, length,
+                         payload, bytes, ref, hint);
+}
+
+static int host_prep_dentry_value(struct efs_raft_host *h, uint32_t shard,
+                                  const struct efs_txid *t, const struct efs_txn_parts *parts,
+                                  const uint8_t *key, uint32_t length,
+                                  const uint8_t *expected, uint32_t expected_bytes,
+                                  const uint8_t value[EFS_META_DENT_BYTES],
+                                  struct host_idx_ref *ref, int *hint)
+{
+    uint8_t payload[9 + 2 * EFS_META_DENT_BYTES];
+    uint32_t bytes = 0;
+    int rc = efs_txn_encode_excl_value(payload, sizeof(payload), &bytes,
+        expected_bytes == EFS_TXN_ABSENT ? NULL : expected, expected_bytes,
+        EFS_TXN_PUT, value, EFS_META_DENT_BYTES);
     if (rc != EFS_OK) return rc;
     return host_prep_raw(h, shard, EFS_TXN_EXCL_VALUE, t, parts, key, length,
                          payload, bytes, ref, hint);
@@ -22486,8 +22510,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     uint8_t k_dseq[EFS_KV_KEY_MAX];
     uint8_t v_dent[EFS_META_DENT_BYTES];
     uint8_t v_cino[EFS_META_INO_BYTES];
-    uint8_t d_before[EFS_META_DENT_BYTES], d_pay[9 + 2 * EFS_META_DENT_BYTES];
-    uint32_t d_before_bytes = 0, d_pay_n = 0;
+    uint8_t d_before[EFS_META_DENT_BYTES];
+    uint32_t d_before_bytes = 0;
     uint32_t kd = 0, kpi = 0, kci = 0, ks = 0;
     uint32_t psh, csh, dsh = 0, coord;
     uint64_t salt = 0;
@@ -22711,10 +22735,6 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         stage = 8;
         /* K189: not the version sidecar: it was read after the lookup, and a log create does not bump it. */
         rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
-        if (rc == EFS_OK)
-            rc = efs_txn_encode_excl_value(d_pay, sizeof(d_pay), &d_pay_n,
-                d_before_bytes == EFS_TXN_ABSENT ? NULL : d_before, d_before_bytes,
-                EFS_TXN_PUT, v_dent, sizeof(v_dent));
     }
 #if EFS_FAULTS
     if (rc == EFS_OK)
@@ -22729,8 +22749,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if (sh == dsh) {
-                rc = host_prep_raw(h, dsh, EFS_TXN_EXCL_VALUE, &t, &parts, k_dent,
-                                   kd, d_pay, d_pay_n, &prefs[np], &hint);
+                rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd, d_before,
+                                            d_before_bytes, v_dent, &prefs[np], &hint);
                 if (rc == EFS_OK)
                     np++;
                 if (rc == EFS_OK)
