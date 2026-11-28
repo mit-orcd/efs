@@ -30,7 +30,10 @@ if not fuse_ok():
     print('K191 late reserve: NOTRUN (needs /dev/fuse, fusermount3 and tests/faults/symlink-replay-client)')
     sys.exit(0)
 
-HEAD, BODY, WRITE_S, LEFT_S = 128 * 1024, 64 * 1024, 30.0, 0.8
+# The held publication is re-sent every 0.8 s (the RPC layer's longest BUSY pause) and the appender reaches its gate
+# 0.1 s after the answer (the publication handoff): removing the hold 1.05 s early leaves 0.15 to 0.95 s at the gate in
+# every phase of that schedule.
+HEAD, BODY, WRITE_S, LEFT_S = 128 * 1024, 64 * 1024, 30.0, 1.05
 work = Path(tempfile.mkdtemp(prefix='efs-k191-', dir=os.environ.get('TMPDIR')))
 hold = work / 'hold'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
@@ -69,6 +72,7 @@ def late_append(c):
     if got != 'EAGAIN':
         bad.append(f'write() answered {got} after {seconds:.2f} s, want EAGAIN')
     late = re.findall(r'append-late ino=\d+ len=\d+ left_ms=(\d+) sent=(\d)', A.text())
+    print(f'append-late (left_ms, sent): {late}', flush=True)
     try:
         os.close(a)
     except OSError as e:

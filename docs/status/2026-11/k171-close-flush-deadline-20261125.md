@@ -1809,6 +1809,7 @@ From the review of `ab612c48a` and the K176 review (coordinator, Nov 28):
 
 - A blocking multi-chunk `write()` (or one into chunks another multi-chunk `write()` is still writing) held by `fuse_unit_gate_wait` while another thread's `fsync()`/`close()` holds new writes back returns `EAGAIN` (`stage=unit-gate`) at its own 30 s end with nothing stored, also on a store that refuses as full, where a local file system waits or returns `ENOSPC`; the gate wait is outside `fuse_write_admit*`, so K176's `ENOSPC` rule does not see it.
 - The same hold released late: `fuse_write_admit` takes K176's refusal mark anew on each pass, so refusals heard earlier no longer count and a pass out of time returns `EAGAIN` unless the "full" verdict is final.
+- To check with it: K191's `append-late` `EAGAIN` also leaves outside `fuse_write_admit*` (a write that spent its time in admission is what reaches that gate); whether the rename sees it.
 - Proposed: take the mark once per call in `efs_fuse_write_run` and `efs_fuse_write_buf_run`, hand it to the pass and to the gate wait's failure, and rename there under K176's condition (a quota refusal reached the mount after the call began and no whole chunk was stored after it; only for `EAGAIN` or an exchange the call's own deadline cut; a fenced session keeps its errno). The K176 session writes the two unit cases under "For K171 commit 4" in its hand-over note (not there yet).
 
 Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
@@ -2065,7 +2066,7 @@ Rule 1 alone does not cover a row that is no longer the tail: the client release
 
 ### Test
 
-`tests/test_k191_late_reserve.py` (`test-long`): the member cannot complete the file's appends, so the second `write()` waits for the first one's publication; the hold is removed 0.8 s before that `write()`'s deadline, so the appender reaches the gate at its next publication retry with part of that left (301 ms in the run that printed it; every passing run answered at 29.70 s). The client with the RPC fault hooks (`tests/faults/symlink-replay-client`) drops the second reservation reply. Wanted: `EAGAIN`, nothing sent, another mount reads the first chunk only. The one clock wait is the forced condition.
+`tests/test_k191_late_reserve.py` (`test-long`): the member cannot complete the file's appends, so the second `write()` waits for the first one's publication; the hold is removed 1.05 s before that `write()`'s deadline. The held publication is re-sent every 0.8 s (`rpc_writer_retry_pause`'s longest pause; the probe's client log shows 41 attempts in 29.6 s) and the appender reaches the gate 0.1 s after the answer (the publication handoff), so every phase of that schedule leaves 0.15 to 0.95 s at the gate. The client with the RPC fault hooks (`tests/faults/symlink-replay-client`) drops the second reservation reply. Wanted: `EAGAIN`, nothing sent, another mount reads the first chunk only. The one clock wait is the forced condition.
 
 | Source | Runs | `write()` | Another mount reads |
 |---|---|---|---|
@@ -2074,13 +2075,16 @@ Rule 1 alone does not cover a row that is no longer the tail: the client release
 | `10056e673`, hold removed 0.8 s early | 2 of 2 FAIL | `EIO` after 29.73 and 29.74 s | 196,608 bytes, same NUL run |
 | with the change, 0.8 s (3 solo runs and one printing the log) | 4 of 4 PASS | `EAGAIN` after 29.70 s where printed | 131,072 bytes, no NUL run |
 
-The first two rows removed the hold 0.6 s early (so did the mounted suite below); the committed test uses 0.8 s (more room when a loaded host delays the retry), and a passing build that never reached the gate now reports `SETUP:`.
+| with the change (`a593cf817`), 1.05 s, beside load: four at once, an `O_DIRECT` disk writer, 8 busy loops | 12 of 12 PASS | `EAGAIN`, 313 to 339 ms left at the gate | 131,072 bytes, no NUL run |
+| `af91becf4` (no K191), 1.05 s | 2 of 2 FAIL | `EIO` after 29.74 s | 196,608 bytes, same NUL run |
+
+Earlier rows removed the hold 0.6 or 0.8 s early (the mounted suites below too). Those leads were shorter than the 0.8 s schedule plus the handoff: the runs passed because the phase was the same each time, and a drifting host could have missed the gate. The committed test uses 1.05 s, prints the gate's lines, and reports a passing build that never reached the gate as `SETUP:`. The load was light (load average 8.2 at most on 16 CPUs).
 
 Unit: `test_append_reserve_budget.py` runs the real gate on its stepped clock (floor, exact boundary, no deadline, re-send, after an identity sleep); `test_append_stage_order.py` checks the stage is let go; the identity harness's short-deadline case now sleeps 200 ms above the floor. `pool_mutants.py` has four K191 mutants.
 
 ### Runs (`xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs; three members and two mounts on one host, TCP on loopback)
 
-Tested source: tree `478df4e66140cc34084e54c1552d522cf214c20f` (`10056e673` with this change's `src`, `tests`, `Makefile` and mutant script; `head_linux.sh` copied after). The committed test differs from it in the hold lead and the `SETUP:` prefix only; the 0.8 s runs used the committed file.
+Tested source: tree `478df4e66140cc34084e54c1552d522cf214c20f` (`10056e673` with this change's `src`, `tests`, `Makefile` and mutant script; `head_linux.sh` copied after). The committed test differs from it in the hold lead, the `SETUP:` prefix and one printed line; the 1.05 s runs used the committed file.
 
 | Run | Result |
 |---|---|
@@ -2091,11 +2095,13 @@ Tested source: tree `478df4e66140cc34084e54c1552d522cf214c20f` (`10056e673` with
 
 Binaries, SHA-256 prefixes. Suite build: `efsd 36dc027a`, `efs-fuse 41228cb1`, `efs-mgmt 4cb50b5c`, `tests/faults/efsd 1fcd06e6`. 0.8 s runs, with the change (same tree after the suites rebuilt parts of it): `efsd 36dc027a`, `efs-mgmt 85a7a31a`, `tests/faults/efsd 4134c563`, `symlink-replay-client 9631a2d0`. Unfixed: `efsd 8aedde7a`, `efs-mgmt 599e1b0f`, `tests/faults/efsd e2588024`, `symlink-replay-client 585eb58f`. K170 forced case, unfixed: `efs-fuse 8cc0986b`.
 
-Raw text logs, run drivers and the temporary trace patch: `/Users/mike/efs-artifacts/k171-change1-20261127/k191/` on the Mac (`k191-forced-and-red-green-logs.tar.gz` `0b738a7a`, `k191-suites-logs.tar.gz` `2e2dbd5d`, `SHA256SUMS`). Sanitizer build trees were not kept.
+Raw text logs, run drivers and the temporary trace patch: `/Users/mike/efs-artifacts/k171-change1-20261127/k191/` on the Mac (`k191-forced-and-red-green-logs.tar.gz` `2789dde4`, with the load runs; `k191-suites-logs.tar.gz` `2e2dbd5d`, `SHA256SUMS`). Sanitizer build trees were not kept.
 
-**Merged head** `eb0666a3c` (this change on devel `af91becf4`, wave 149; the only source difference from devel is this change), same host and `head_linux.sh`: unit 24 of 24 steps rc=0 (mutants 136/136, 92/92, 130/130; ThreadSanitizer, AddressSanitizer, loops), mounted 38 of 38 rc=0 with the committed `k191_late_reserve` (39 s, `EAGAIN` after 29.70 s). Binaries: `efsd 0e91b431`, `efs-fuse a43d317b`, `efs-mgmt 0fdd886a`, `tests/faults/efsd 386c7b4f`, `symlink-replay-client 6dbed4b7`. `server_raft_host_append`, `abandon_inner` and `meta_apply/append.c` are unchanged from `10056e673`, so the server rules above stand. Logs: `k171m-merged-suites-logs.tar.gz` (`88121dfb`) in the same directory.
+**Merged head** `eb0666a3c` (this change on devel `af91becf4`, wave 149; the only source difference from devel is this change), same host and `head_linux.sh`: unit 24 of 24 steps rc=0 (mutants 136/136, 92/92, 130/130; ThreadSanitizer, AddressSanitizer, loops), mounted 38 of 38 rc=0 with the 0.8 s version of `k191_late_reserve` (39 s, `EAGAIN` after 29.70 s). Binaries: `efsd 0e91b431`, `efs-fuse a43d317b`, `efs-mgmt 0fdd886a`, `tests/faults/efsd 386c7b4f`, `symlink-replay-client 6dbed4b7`. `server_raft_host_append`, `abandon_inner` and `meta_apply/append.c` are unchanged from `10056e673`, so the server rules above stand. Logs: `k171m-merged-suites-logs.tar.gz` (`88121dfb`) in the same directory.
 
-Not run: `make test-all`, `node9900`, `fstor007`, RDMA, and the new test beside a loaded gate pool (its budget row is from solo runs).
+Load runs: `scripts/evidence/k171/k191_load.sh`. Binaries, with the change: `efs-mgmt 19d3b790`, `tests/faults/efsd 0d0562cb`, `symlink-replay-client e3e6e391`; `af91becf4`: `2a8c8eb3`, `7b12c95e`, `d93cf14d`.
+
+Not run: `make test-all`, `node9900`, `fstor007`, RDMA, and the new test inside a real gate pool.
 
 ### Reproduce
 
