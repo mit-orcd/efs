@@ -94,12 +94,12 @@ def valid(first_call, second_call):
 
 
 class Cluster:
-    def __init__(self, shape):
+    def __init__(self, shape, hooks=()):
         self.shape, self.n, self.root_names, self.root_extra = shape, 0, set(), 2
         self.work = Path(tempfile.mkdtemp(prefix='efs-k189m-', dir=os.environ.get('TMPDIR')))
         env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
         env['EFS_TRANSPORT'] = 'tcp'
-        env.update({h: str(self.work / f'{h}.fifo') for h in HOOKS})
+        env.update({h: str(self.work / f'{h}.fifo') for h in (*HOOKS, *hooks)})
         if shape in SPREAD:
             serve = self.work / 'hold-migration'
             if shape != 'hashed':
@@ -409,8 +409,7 @@ def known_open(shape, first, kind, second):
     (docs/status/2026-11/k189-name-matrix-20261127.md). D: rename(file, name) while the name becomes a directory
     answers EINVAL, not EISDIR; nothing else may be wrong."""
     cell = (first, kind, second)
-    return 'D' if shape not in ('split-during', 'root-during') and cell in (
-        ('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
+    return 'D' if cell in (('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
 
 
 # --families-ab (`make test-long`): the root and nested cells that failed before families A and B were built, less the

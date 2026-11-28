@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k189s-') as t:
     assert ok.returncode == 0, 'K189: host_still_local fails its cases'
     for tag, old, new in (('never-stale', 'rc = EFS_ERR_STALE;', 'rc = EFS_OK;'),
                           ('no-intent-read', 'rc = host_get_dir_row(h, dir, NULL, &row);', '(void)host_get_dir_row;'),
-                          ('always-read', 'return EFS_OK;', ';')):
+                          ('always-read', 'return EFS_OK;', '(void)0;')):
         body = functions(text)['host_still_local']
         assert old in body, f'K189 mutant {tag}: pattern missing'
         mutant = run_check(body.replace(old, new, 1), tag, t)

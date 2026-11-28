@@ -5,6 +5,9 @@
 #   build               libefs, daemons (release and fault build) and the unit tests
 #   unit                test_meta_apply, test_sim, test_txn, the sliced and frame tests, in a private network namespace
 #   matrix NAME ARGS... one run of tests/test_k189_name_matrix.py ARGS
+#   existing            tests/test_k189_split_existing.py (unlink and rename of an existing name against the split)
+#   rates RUNS          familyc_rates.py in turns on src/before (a build without the check) and src/head
+#   split-rate          the product-threshold forced split (split_rate.py)
 set -u
 root=$1 series=$2; shift 2
 out=$root/out/$series; mkdir -p "$out" "$root/tmp"
@@ -44,5 +47,25 @@ matrix)
     say "$name rc=$rc $(( $(date +%s) - from ))s"
     grep -E '^(K189M cells|K189M unexpected|AssertionError|NOTRUN)' "$out/$name.log" | cut -c1-300 | tee -a "$out/summary.txt"
     keep_logs "$name" ;;
+rates)
+    for i in $(seq 1 "$1"); do
+        for tree in before head; do
+            (cd "$root/src/$tree" && timeout 280 python3 scripts/evidence/k184/run.py \
+                "$root/src/head/scripts/evidence/k189/familyc_rates.py") > "$out/$tree-$i.log" 2>&1
+            say "$tree-$i rc=$?"
+            grep -E '^(K189R [a-z]+:|AssertionError)' "$out/$tree-$i.log" | cut -c1-200 | tee -a "$out/summary.txt"
+            keep_logs "$tree-$i"
+        done
+    done ;;
+existing)
+    timeout 200 python3 scripts/evidence/k184/run.py tests/test_k189_split_existing.py > "$out/existing.log" 2>&1
+    say "existing rc=$?"
+    grep -E '^(K189E|AssertionError|NOTRUN)' "$out/existing.log" | cut -c1-300 | tee -a "$out/summary.txt"
+    keep_logs existing ;;
+split-rate)
+    timeout 285 python3 scripts/evidence/k184/run.py scripts/evidence/k189/split_rate.py > "$out/split.log" 2>&1
+    say "split-rate rc=$?"
+    grep -E '^(K189|AssertionError|NOTRUN)' "$out/split.log" | cut -c1-300 | tail -30 | tee -a "$out/summary.txt"
+    keep_logs split ;;
 esac
 say "series $series done"

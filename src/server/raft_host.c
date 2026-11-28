@@ -21824,6 +21824,10 @@ static int host_dir_migrate_txn(struct efs_raft_host *h, efs_ino_t dir,
         rc = host_parts_add(&parts, hsh);
     if (rc != EFS_OK)
         return rc;
+#if EFS_FAULTS
+    if (cleanup) /* test hold (tests/test_k189_split_existing.py): the name is copied, the old key not yet removed */
+        host_fault_hold_file("EFS_FAULT_DIR_CLEANUP_HOLD_FILE");
+#endif
     fill_txid(h, &t);
     for (i = 0; i < parts.n && rc == EFS_OK; i++) {
         uint32_t sh = parts.shard[i];
