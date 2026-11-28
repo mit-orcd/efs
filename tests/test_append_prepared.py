@@ -145,6 +145,15 @@ static void stage_queues_in_order(void){
  write_accept_end(holder);
  for(int i=0;i<3;i++)assert(!pthread_join(th[i],NULL));
  assert(norder==3&&order[0]==1&&order[1]==2&&order[2]==3&&!pub_queue);
+ /* Nor does it join a slot a writer holds, and a write behind it does not. */
+ norder=s_done=0;holder=write_accept_begin(1);assert(holder>=0);
+ assert(!pthread_create(&th[1],NULL,a_stage,p));while(!queued()&&!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE))sched_yield();
+ assert(!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE));
+ assert(!pthread_create(&th[2],NULL,a_write,NULL));while(queued()<2&&!__atomic_load_n(&norder,__ATOMIC_ACQUIRE))sched_yield();
+ assert(!__atomic_load_n(&norder,__ATOMIC_ACQUIRE));
+ write_accept_end(holder);
+ for(int i=1;i<3;i++)assert(!pthread_join(th[i],NULL));
+ assert(norder==2&&order[0]==2&&order[1]==3&&!pub_queue);
  efs_client_append_stage_free(p);
 }
 int main(void){
