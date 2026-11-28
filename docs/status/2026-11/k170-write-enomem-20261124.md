@@ -1162,6 +1162,50 @@ and 600 to 900 s per command run alone. Remove `$HOME/efs-k170` afterwards. At `
 **Not run:** a mounted run that forces a refusal into `truncate`, `fsync`, close or the periodic publication; the late-reservation
 read-back on a merged tree; a gcc 11 build of the tests as changed here (gcc 14.3.1 and Apple clang only); a wave gate.
 
+## On devel b530741b8: narrow rerun (2026-11-28)
+
+**PASS** for what ran. Purpose: K170, rerun before the wave gate of only what the merge of devel `b530741b8` (wave 150) can touch.
+Tested source `a1df014a0`: merge `7131513ba` (no conflict), the runner change `64c1ac7f2` and a graph rebuild; later commits change
+this page and the graph only. intel1 and its configuration as in the section above.
+
+| Check on intel1 at `a1df014a0` | Result |
+| --- | --- |
+| build (`make -j8 test-bins`) | 40 s, no compiler warning in `src/client` |
+| unit commands (budget component `client/*`, the truncate tests, the K170 tests), 4 at a time | 250, FAIL 0, NOTRUN 0 (40 s) |
+| truncate daemon commands, one at a time: `k114_false_cut truncate`, `k121_late_truncate` (4 modes), `k185_read_truncate`, `k188_flush_after_truncate`, `renamed_truncate_live` | 8, FAIL 0, NOTRUN 0 (112 s), none over budget |
+| `test_k170_open_flush`, `test_k170_drain_scratch`, `test_k170_replay_refusal`, `test_k171_append_identity`: 3 plain, ASan, TSan | all pass |
+| the three K170 entries from the sanitizer lists | TSan 3 run, 0 failed; ASan and UBSan 3 run, 0 failed |
+| mutant scripts: open flush, drain scratch, replay delta | 15, 37 and 27 mutants, 0 not killed |
+| `test_client_stop`, `test_client_processes`, `test_k177_stop_window` (changed by wave 150, catalogued `harness`; separate build) | all rc 0 |
+| binds, unit / daemon (the three stop tests logged none) | 5 / 76, all in 18700 to 18799, none refused |
+| left behind | 0 daemons, 0 mounts; the run trees were removed |
+
+Binaries of the runner's build (sha256 prefix): `efsd` `1d831fa0573e`, `efs-fuse` `3bfa5abd81c1`, fault `efsd` `d12db8f08fb6`. Raw
+logs, outside Git, on the Mac: `/Users/mike/git/efs/artifacts/k170-20261128-intel1/run-a1df014a0/` (the stop tests under `stop/`),
+`SHA256SUMS` sha256 `74ee1a94395cff42e2b5af7c40f741319af5442e4a489ffdfc30fd36857534f7`.
+
+**Reproduce**, from a checkout of the commit on a host as above (without a `devel` tree the script builds the head only;
+`K170_DAEMON` keeps the daemon commands that match it):
+
+```bash
+mkdir -p $HOME/efs-k170/head && git archive a1df014a0 | tar -x -C $HOME/efs-k170/head
+```
+```bash
+(cd $HOME/efs-k170/head && ls tests/test_k170*.py tests/test_*trunc*.py | sed 's/\.py$//' | sort -u) > $HOME/efs-k170/related.txt
+```
+```bash
+K170_DAEMON=trunc bash $HOME/efs-k170/head/scripts/evidence/k170/intel1_run.sh $HOME/efs-k170
+```
+```bash
+(cd $HOME/efs-k170/head && for t in client_stop client_processes k177_stop_window; do timeout 600 python3 tests/test_$t.py || echo "FAIL $t"; done)
+```
+
+Expected: both summaries `FAIL 0`, no `FAIL` line, every logged bind in the range. The last command ran here under the same
+`port_confine.so` preload. Remove `$HOME/efs-k170` afterwards.
+
+**Not run on this tree:** the other daemon tests (`test_k171_close_slow_put`, `test_stop_progress` and `test_k131_rename_open` among
+them), the Mac run, a gcc 11 build, a mounted run that forces a refusal, the late-reservation read-back, and a wave gate.
+
 ## Row text proposed (for the coordinator)
 
 [K170.md](../k/K170.md) is edited on `claude/k170-ior`; State and "Blocks alpha" are unchanged. These lines are in files this session
