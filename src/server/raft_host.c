@@ -7377,11 +7377,17 @@ static void pack_drop(uint8_t *out, const struct efs_txid *t, uint32_t shard)
 _Static_assert(EFS_RAFT_MAX_PEERS <= 256, "the txid names its issuer in 8 bits");
 static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
 {
+    static uint32_t issued;
     uint64_t a = now_ns();
+    /* K196: two threads can read the same nanosecond, and one id for two
+     * transactions pools their intents: a RESOLVE over EFS_TXN_RESOLVE_ITEMS never
+     * applies, and one decision resolves both. The count tells them apart; it sits
+     * above bits 0..15, which callers vary to pick a coordinator. */
+    uint64_t seq = __atomic_add_fetch(&issued, 1, __ATOMIC_RELAXED);
     /* K148: bit 63 marks a node-issued txid, bits 48..55 name the issuing node
      * (publication txids are content hashes with bit 63 clear). */
     uint64_t b = HOST_TXID_NODE | ((uint64_t)(h->raft_id & 0xff) << 48) |
-                 ((h->boot_id ^ h->salt) & 0xffffffffffffull);
+                 ((h->boot_id ^ h->salt ^ (seq << 16)) & 0xffffffffffffull);
 
     memcpy(t->bytes, &a, 8);
     memcpy(t->bytes + 8, &b, 8);
