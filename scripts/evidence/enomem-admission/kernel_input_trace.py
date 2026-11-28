@@ -41,18 +41,19 @@ def program(nonce):
         if hook=='security_file_permission':
             body=body.replace('PATH','%d\\t%s').replace('ARGS',',args.mask,path($f->f_path)')
         elif hook=='security_file_open':
-            # Fixed-size component records avoid unsupported string concatenation.
-            # Recheck every dentry sequence after traversal, so names/parents have
-            # a common stable interval; incomplete or renamed walks are refused.
-            formats='/'.join(['%s']*16)
-            values=','.join('$p'+str(i) for i in reversed(range(16)))
-            body=body.replace('PATH','%llu\\t%u\\t%u\\t%u\\t%u\\t'+formats).replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$mount->mnt_id,$f->f_mode,$stable,$depth,'+values)
-            walk=' $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt)); $d=$f->f_path.dentry; $stable=1; $depth=0;\n'
+            body=body.replace('PATH','%llu\\t%u\\t%u\\t%u\\t%u').replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$mount->mnt_id,$f->f_mode,$stable,$depth').replace('cgroup,nsecs,pid,tid','cgroup,$stamp,pid,tid')
+            walk=''' $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt));
+ $stamp=nsecs; $stable=0; $depth=0;
+ if ($f->f_mode & 0x100000) {
+  $d=$f->f_path.dentry; $stable=1;
+'''
             for i in range(16):
-                walk+=f" $d{i}=$d; $s{i}=$d->d_seq.seqcount.sequence; $p{i}=\"\"; if ($d!=$d->d_parent) {{ $p{i}=str($d->d_name.name,128); if ($d->d_name.len>=128) {{ $stable=0; }} $depth++; $d=$d->d_parent; }}\n"
+                walk+=f" @walk_dentry[tid,{i}]=(uint64)$d; @walk_sequence[tid,{i}]=$d->d_seq.seqcount.sequence;\n"
+                walk+=f" if ($d!=$d->d_parent) {{ @events=count(); printf(\"EVENT\\t%llu\\t%llu\\t%llu\\tDENTRY\\t%d\\t%d\\t%d\\t%u\\t%s\\n\",$anchor,cgroup,$stamp,pid,tid,{i},$d->d_name.len,str($d->d_name.name,128)); if ($d->d_name.len>=128) {{ $stable=0; }} $depth++; $d=$d->d_parent; }}\n"
             walk+=' if ($d!=$d->d_parent || $d!=$f->f_inode->i_sb->s_root) { $stable=0; }\n'
             for i in range(16):
-                walk+=f" if (($s{i}&1) || $s{i}!=$d{i}->d_seq.seqcount.sequence) {{ $stable=0; }}\n"
+                walk+=f" $original=(struct dentry*)@walk_dentry[tid,{i}]; $seq=@walk_sequence[tid,{i}]; if (($seq&1) || $seq!=$original->d_seq.seqcount.sequence) {{ $stable=0; }} delete(@walk_dentry[tid,{i}]); delete(@walk_sequence[tid,{i}]);\n"
+            walk+=' }\n'
             body=walk+body
         else:body=body.replace('PATH','-').replace('ARGS','')
         if hook=='security_file_open':body=' if ((($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) || ($f->f_mode & 0x100000)) {\n'+body+' }\n'
@@ -61,7 +62,7 @@ def program(nonce):
     parts.append('tracepoint:sched:sched_process_fork {\n'+scope+' if ($ours) { @tracked[args.child_pid]=1; @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tFORK\\t%d\\t%d\\n",$anchor,cgroup,nsecs,args.parent_pid,args.child_pid); }\n}\n')
     parts.append('tracepoint:sched:sched_process_exit {\n'+scope+' if ($ours) { @events=count(); printf("EVENT\\t%llu\\t%llu\\t%llu\\tEXIT\\t%d\\t%d\\n",$anchor,cgroup,nsecs,pid,tid); delete(@tracked[tid]); }\n}\n')
     parts.append('tracepoint:syscalls:sys_enter_io_uring_setup {\n'+scope+' if ($ours) { @events=count(); printf("UNSUPPORTED_IO_URING\\n"); }\n}\n')
-    parts.append('END { printf("DONE\\n"); print(@events); clear(@events); clear(@tracked); clear(@anchors); }\n')
+    parts.append('END { printf("DONE\\n"); print(@events); clear(@events); clear(@tracked); clear(@anchors); clear(@walk_dentry); clear(@walk_sequence); }\n')
     return ''.join(parts)
 
 
@@ -84,7 +85,7 @@ def parse(text,stderr=''):
         check(len(fields)>4 and fields[0]=='EVENT' and all(x.isdigit() for x in fields[1:4]),'kernel cgroup identity')
         anchor,cgroup,timestamp=map(int,fields[1:4]);fields=fields[4:];kind=fields[0]
         if kind=='FILE':
-            check(len(fields) in (16,17,21),'file event fields')
+            check(len(fields) in (16,17,20),'file event fields')
             _,pid,tid,op,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen,*rest=fields
             check(op in ('OPEN','MMAP','ACCESS') and all(v.isdigit() for v in [pid,tid,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen]),'file event identity')
             row=dict(kind=kind,pid=int(pid),tid=int(tid),op=op,key=(int(major),int(minor),int(inode),int(generation)),mntns=int(mntns),magic=int(magic),nlink=int(nlink),exe_key=tuple(map(int,(emajor,eminor,eino,egen))))
@@ -93,12 +94,14 @@ def parse(text,stderr=''):
                 mask,path=rest;check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
                 row.update(mask=int(mask),path=path)
             elif op=='OPEN':
-                check(len(rest)==6 and all(x.isdigit() for x in rest[:5]),'open mount/path fields')
-                row['mount_root_inode']=int(rest[0]);row['mount_id']=int(rest[1]);row['mode']=int(rest[2])
-                components=[v for v in rest[5].split('/') if v]
-                check(all(len(v.encode())<127 and v not in ('.','..') for v in components),'truncated/ambiguous open component')
-                row['fs_path']='/'+'/'.join(components) if rest[3]=='1' and len(components)==int(rest[4]) else '-'
+                check(len(rest)==5 and all(x.isdigit() for x in rest),'open mount/path fields')
+                row.update(mount_root_inode=int(rest[0]),mount_id=int(rest[1]),mode=int(rest[2]),walk_stable=int(rest[3]),walk_depth=int(rest[4]))
             else:check(rest==['-'],'file-object event fields')
+        elif kind=='DENTRY':
+            check(len(fields)==6 and all(x.isdigit() for x in fields[1:5]),'dentry fields')
+            _,pid,tid,index,length,name=fields
+            check(0<int(length)<128 and len(name.encode())==int(length) and '/' not in name and name not in ('.','..'),'truncated/ambiguous component')
+            row=dict(kind=kind,pid=int(pid),tid=int(tid),index=int(index),name=name)
         elif kind in ('EXEC','FORK','EXIT'):
             check(len(fields)==(8 if kind=='EXEC' else 3) and fields[1].isdigit() and fields[2].isdigit(),'process event fields')
             row=dict(kind=kind,pid=int(fields[1]),other=int(fields[2]))
@@ -111,6 +114,17 @@ def parse(text,stderr=''):
         row.update(anchor=shared(anchor),cgroup=shared(cgroup),timestamp=timestamp);events.append(row)
     check(1<=len(counts)<=2 and counts[0]==len(events) and all(v==0 for v in counts[1:]),'kernel event loss/count mismatch')
     check(any(e['kind']=='EXEC' for e in events),'missing initial exec coverage')
+    components={};opened=set()
+    for event in events:
+        if event['kind']=='DENTRY':
+            key=(event['anchor'],event['tid'],event['timestamp']);parts=components.setdefault(key,{})
+            check(event['index'] not in parts,'duplicate dentry component');parts[event['index']]=event['name']
+    for event in events:
+        if event['kind']=='FILE' and event['op']=='OPEN':
+            key=(event['anchor'],event['tid'],event['timestamp']);opened.add(key);parts=components.get(key,{})
+            depth=event['walk_depth'];check(set(parts)==set(range(depth)),'missing dentry component')
+            event['fs_path']='/'+'/'.join(parts[i] for i in reversed(range(depth))) if event['walk_stable']==1 else '-'
+    check(set(components)<=opened,'orphan dentry traversal')
     return events
 
 
@@ -146,7 +160,7 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
         pending=remaining
     for event in events:
         check(owners.get(event['pid'])==event['anchor'],'process without bound-root ancestry')
-        if event['kind']=='FILE':check(owners.get(event['tid'])==event['anchor'],'thread without bound-root ancestry')
+        if event['kind'] in ('FILE','DENTRY'):check(owners.get(event['tid'])==event['anchor'],'thread without bound-root ancestry')
         if event['kind'] in ('EXEC','EXIT'):check(owners.get(event['other'])==event['anchor'],'unbound process/thread identity')
     ended={e['other'] for e in events if e['kind']=='EXIT'}
     check(set(children)<=ended,'unretired/missing descendant exit')
@@ -195,7 +209,7 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
         key=tuple(event['key'])
         if event['op']=='OPEN' and event.get('mode',0)&(1<<20):created.add(key)
         if event['op'] in ('OPEN','MMAP') or event.get('mask',0)&4:needed.add(key)
-        if event['op']=='OPEN' and root_filesystem is not None and list(key[:2])==root_filesystem['device']:
+        if event['op']=='OPEN' and event.get('mode',0)&(1<<20) and root_filesystem is not None and list(key[:2])==root_filesystem['device']:
             check(event['mount_root_inode']==root_filesystem['inode'] and event['mount_id']==root_filesystem['mount_id'],'unqualified open mount root/alias')
             path=event['fs_path'];check(path!='-' and event['nlink']>0,'unresolved/deleted root-filesystem open path')
             if owned(path):owner_keys.add(key)
