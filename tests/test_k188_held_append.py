@@ -5,7 +5,7 @@ Mounts of one healthy cluster. A write()s one chunk with O_APPEND and fsync()s w
 (EFS_FAULT_REPORT_STALE_FILE) answers that file's first publication STALE, as a stale record of another file in the same
 flush would: every record applied. In "rewrite" and "cut" the fault also skips the host's completion step ("skip" in the
 file), which leaves what a client that stops between apply and completion leaves: B still stat()s size 0. By case
-(arguments; default all but "held-kept", one cluster):
+(arguments; default all but "held-kept" and "lost-killed", one cluster):
 
   rewrite    A overwrites 4 KiB at offset 0 of X and fsyncs; B's O_APPEND write to X must return its full count. Then B
              cuts X to 0, A writes 4 KiB at 0 and fsyncs, and B must see 4 KiB: the completed append's end is not claimed.
@@ -23,11 +23,13 @@ file), which leaves what a client that stops between apply and completion leaves
   held       the member cannot complete the append (EFS_FAULT_APPEND_HOLD_FILE) in the STALE round: it answers BUSY, A's
              fsync() waits and resends; with the hold removed it returns 0 and B sees the append and appends at once.
   held-kept  (by name only) as held with the hold kept: prints what A's fsync() answers and after how long.
+  lost-killed (by name only) lost with A killed instead of resumed: prints what others see of B's fsynced bytes, for
+             35 s and then after the operator fences A's session. Judges nothing.
 
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
 /dev/fuse, fusermount3 or efs-fuse.
 """
-import errno, hashlib, os, re, shutil, signal, sys, tempfile, threading, time
+import errno, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -43,7 +45,7 @@ if not fuse_ok():
 CHUNK, SMALL, CUT, BOUND = 128 * 1024, 4 * 1024, 100 * 1024, 10.0
 ALL = ['rewrite', 'cut', 'open', 'closed', 'stale-cut', 'lost', 'relen', 'held']
 cases = sys.argv[1:] or ALL
-assert set(cases) <= set(ALL + ['held-kept']), cases
+assert set(cases) <= set(ALL + ['held-kept', 'lost-killed']), cases
 work = Path(tempfile.mkdtemp(prefix='efs-k188h-', dir=os.environ.get('TMPDIR')))
 stale, hold = work / 'stale', work / 'hold'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
@@ -246,7 +248,46 @@ def held(c, case):
     return bad
 
 
+def lost_killed(c, case):
+    A, B, C = mount(c, 'a'), mount(c, 'b'), mount(c, 'c')
+    x = f'{case}-x'
+    (A.path / x).touch()
+    xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+    assert os.write(xfd, content('a-w1', CHUNK)) == CHUNK and os.write(xfd, content('a-w2', SMALL)) == SMALL
+    ino = os.stat(B.path / x).st_ino
+    A.closing = True
+    A.p.kill()
+    A.p.wait()
+    w = os.open(B.path / x, os.O_WRONLY)
+    assert os.pwrite(w, content('b-x', SMALL), CHUNK) == SMALL, 'B write'
+    os.fsync(w)
+    os.close(w)
+
+    def look(when):
+        data = (C.path / x).read_bytes()
+        print(f'{case}: {when}: stat size B={os.stat(B.path / x).st_size} C={os.stat(C.path / x).st_size}, read '
+              f'{len(data)}, B\'s bytes there: {data[CHUNK:CHUNK + SMALL] == content("b-x", SMALL)}', flush=True)
+    look('after B fsync() returned 0, A killed')
+    time.sleep(35)  # the observation: does anything release a killed appender's reservation by itself?
+    look('35 s later')
+    mgmt = lambda *a: subprocess.run([str(MGMT), *a], env=env, capture_output=True, text=True, timeout=60)
+    q = mgmt('raft-append-holders', c.ep(1), str(ino))
+    print(f'{case}: raft-append-holders rc={q.returncode}: {q.stdout.strip()}', flush=True)
+    if h := re.search(r'holder uuid=([0-9a-f]{32})', q.stdout):
+        f = mgmt('raft-session', c.ep(1), 'fence', h.group(1))
+        print(f'{case}: operator fence rc={f.returncode}', flush=True)
+        look('after the fence')
+    try:
+        os.close(xfd)
+    except OSError:
+        pass
+    mounts.pop('a').close()
+    return None
+
+
 def one(c, case):
+    if case == 'lost-killed':
+        return lost_killed(c, case)
     if case == 'lost':
         return lost(c, case)
     if case in ('held', 'held-kept'):

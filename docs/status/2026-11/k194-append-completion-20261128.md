@@ -29,6 +29,11 @@ Two more cases of the same unfinished or wrongly finished append:
   A publishes. A local file system would report 135168 *with A's bytes there*; so here the fix differs from it too:
   B's `fsync()` returns 0 but its bytes inside A's open range raise no other client's size before A publishes. When A
   publishes, A's append replaces what B wrote there (publication order, also on devel).
+- **If A dies instead** (case `lost-killed`, same steps, A's client killed). Fix: B's `fsync()` returns 0, B and a third
+  client see size 0 and read nothing, still so 35 s later; nothing releases it by itself (K129: the operator fences the
+  dead session). After `efs-mgmt raft-session ... fence`: size 135168 and B's bytes read back. devel: 135168 with B's
+  bytes at once, because B's flush completed the dead client's reservations. So B's bytes are stored, not lost, but
+  stay unreadable until the fence. A local file system shows them at once.
 
 ## Cause
 
@@ -76,6 +81,7 @@ model over its 1750 s bound once merged with devel `e4553e67b`; the one row give
 | eight cases, devel `b3efcf2b8` with the committed test | `rewrite`, `cut` PASS; `open`, `closed`, `stale-cut`, `lost`, `relen`, `held` FAIL (`held`: A's `fsync()` returned 0, no completion tried, B saw size 0) |
 | eight cases, fix | PASS; `held`: A's `fsync()` waited while the completion failed and returned 0 after 0.08 s once it could succeed |
 | fix, `test_k188_held_append.py held-kept` (completion fails for good; not in the gate) | A's `fsync()` `EIO` after 30.00 s, B saw size 0 |
+| `test_k188_held_append.py lost-killed` (observation, not in the gate), devel and fix | as above: devel 135168 at once; fix 0 until the operator fence, then 135168 with B's bytes |
 | eight cases, five runs alone; five beside `scripts/evidence/k188/disk_load.sh` | PASS, 6.5 to 7.4 s; PASS, 23.5 to 25.8 s |
 | `test_append_transaction`, `test_append_cleanup`, `test_meta_apply`, `test_declaration_gate` (nuc) | PASS (RDMA frame path NOTRUN) |
 | live, fix: K110, K129 idle and dead, K137 shared and hold, K142, K114 `append`, K188 flush after truncate, K42 reap, append sequence, K106 `report` and `reportrewrite`, K38 two, REPORT step-down, K122 late report (all five variants) | PASS, 20 of 20 commands |
