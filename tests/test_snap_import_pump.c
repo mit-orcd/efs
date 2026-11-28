@@ -1186,10 +1186,12 @@ static uint32_t k199_batch(uint8_t *out, const uint8_t ids[2], const uint32_t sh
 /* host_apply with stderr captured into line */
 static int k199_apply(struct host_group *g, uint64_t index, const uint8_t *cmd, uint32_t clen, char *line, size_t cap)
 {
-    char path[] = "/tmp/efs-k199-XXXXXX";
-    int fd = mkstemp(path), saved, rc;
+    char path[EFS_TEST_PATH];
+    int fd, saved, rc;
     ssize_t n;
 
+    efs_test_path(path, sizeof(path), "k199-apply-log-XXXXXX");
+    fd = efs_test_mkstemp(path);
     CHECK(fd >= 0, "K199 capture file");
     fflush(stderr);
     saved = dup(2);

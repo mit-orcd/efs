@@ -3956,6 +3956,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
        (rc==EFS_ERR_STALE || rc==EFS_ERR_INVAL || rc==EFS_ERR_PROTO ||
         rc==EFS_ERR_EXIST || rc==EFS_ERR_ACCES || rc==EFS_ERR_NODATA || rc==EFS_ERR_NOT_FOUND || rc==EFS_ERR_BUSY))
         ret=EFS_OK;
+    if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL && rc==EFS_ERR_OVERFLOW)ret=EFS_OK; /* K199: the recorded verdict */
     /* REGISTER's missing-owner verdict must let the following CREATE apply.
      * Admission refusals remain in the ring; IO/NOMEM still retry this index.
      * FINISH/FENCE_LOC BUSY must let later ACK/RESOLVE drain ownership. It is
@@ -4757,10 +4758,11 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
         return EFS_ERR_UNSUPPORTED;
     if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {
-        if(clen!=6+HOST_OPID_TRAILER || cmd[5]>1 || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
+        if(clen!=6+HOST_OPID_TRAILER || cmd[5]>2 || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
            group!=efs_raft_shard_group(rd32be(cmd+1)))return EFS_ERR_PROTO;
         struct efs_opid_req q;unpack_opid_trailer(cmd+6,&q);
-        return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q,cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
+        return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q,
+              cmd[5]==2?EFS_ERR_OVERFLOW:cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
     }
     if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {
         if(clen!=45 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_PROTO;
@@ -19362,12 +19364,14 @@ static int host_test_dir_serve_read(struct efs_raft_host *h, efs_ino_t parent, u
 #if EFS_FAULTS
 static void host_fault_hold_file(const char *env);
 #endif
-/* A durable negative verdict for q on shard: EEXIST (the name is there), or STALE (K184: the request's pinned route
- * is gone and this identity must never create). A receipt already recorded wins and its verdict is returned. */
+/* A durable negative verdict for q on shard: EEXIST (the name is there), STALE (K184: the request's pinned route
+ * is gone and this identity must never create), or OVERFLOW (K199: the transaction would exceed what one shard can
+ * apply). A receipt already recorded wins and its verdict is returned. */
 static int host_create_refuse(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int verdict,int *hint)
 {
     uint8_t cmd[6+HOST_OPID_TRAILER]={EFS_MD_CMD_CREATE_REFUSAL};
-    wr32be(cmd+1,shard);cmd[5]=verdict==EFS_ERR_STALE;pack_opid_trailer(cmd+6,q);
+    wr32be(cmd+1,shard);cmd[5]=verdict==EFS_ERR_STALE?1:verdict==EFS_ERR_OVERFLOW?2:0;
+    pack_opid_trailer(cmd+6,q);
     return host_propose_wait(h,efs_raft_shard_group(shard),cmd,sizeof(cmd),hint);
 }
 static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
@@ -19793,10 +19797,14 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         efs_telemetry_log(0,"raft-host: create-retained route moved parent=%llu name=%s shard=%u: sealing the identity\n",
             (unsigned long long)request->create.parent,request->create.name,(unsigned)out->shard);
         set_inode_rc(&out->rpc,host_create_refuse(h,out->shard,&request->q,EFS_ERR_STALE,&hint),hint);
-    } else
+    } else {
         host_create(request->create.parent,request->create.name,request->create.mode,
             request->create.uid,request->create.gid,EFS_CREATE_F_PENDING,0,&request->q,
             request->shard,1,covered,&out->rpc,&settled);
+        /* K199: too large to apply is final. Unrecorded, the client keeps the identity and resends it for ever. */
+        if(out->rpc.status==EFS_INODE_RPC_OVERFLOW)
+            (void)host_create_refuse(h,out->shard,&request->q,EFS_ERR_OVERFLOW,&hint);
+    }
     /* Ordinary failure is not terminal proof. Query the retained shard after
      * the mutation, including recorded negative verdicts and lost replies. */
     struct efs_msg_inode_reply submitted=out->rpc;
