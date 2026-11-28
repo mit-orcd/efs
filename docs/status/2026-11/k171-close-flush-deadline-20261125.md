@@ -1977,7 +1977,7 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/k122/` (`SHA256SUMS`, its
 | with the shim | **fails (66) in `noslot`, `order`, `room`, `parked`, `gaveup`**; 5 double locks, 58 races | 18 cases pass, 0 reports |
 | the binary imports a `clockwait` symbol | yes | no |
 
-On node9900, `nm -D "$(gcc -print-file-name=libtsan.so)" | grep cond_clockwait` should print nothing (gcc 14's prints it); not run here. On the merged head of section 25 the shim also finds nothing: 18 cases pass, 0 reports, no `clockwait` symbol in the harness or in `efs-fuse`. Shim logs: `shim/` in the evidence directory of section 25. SHA-256 prefixes of the node9900 files: `k171_append_identity.out` `9334c8e8`, its five reports `f82919cc`, `20488a5f`, `53158df1`, `f09fa665`, `82d1f6f2`.
+On node9900, `nm -D /lib64/libtsan.so.0 | grep -E 'cond_(clockwait|timedwait)'` should list `pthread_cond_timedwait` and no `clockwait` (gcc 14's library has both); not run here. On the merged head of section 25 the shim also finds nothing: 18 cases pass, 0 reports, no `clockwait` symbol in the harness or in `efs-fuse`. Shim logs: `shim/` in the evidence directory of section 25. SHA-256 prefixes of the node9900 files: `k171_append_identity.out` `9334c8e8`, its five reports `f82919cc`, `20488a5f`, `53158df1`, `f09fa665`, `82d1f6f2`.
 
 ```bash
 # xorinox; trees ~/efs-k171/tsan-old and tsan-new from git archive; clockwait_shim.c copied to ~/efs-k171
