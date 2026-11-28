@@ -296,6 +296,11 @@ static int finish_batch(void *ctx,const struct efs_kv_item *items,uint32_t count
     }
     c->mutations+=count;return EFS_OK;
 }
+/* K199: images of one completion transaction on one shard; the owner variants add two (session row, receipt). Each is
+ * three RESOLVE items, the inode row's four when it reaches nlink 0. */
+#define APPEND_IMAGES_PER_SHARD 12u
+_Static_assert((APPEND_IMAGES_PER_SHARD + 2u) * 3u + 1u <= EFS_TXN_RESOLVE_ITEMS,
+               "an append completion no longer fits one RESOLVE");
 static int finish_execute(struct finish_capture *capture,const struct efs_txid *t,
                             const struct efs_meta_append_ops *ops,void *ctx)
 {
@@ -316,7 +321,7 @@ static int finish_execute(struct finish_capture *capture,const struct efs_txid *
         uint32_t shard=((uint32_t)im->key[0]<<8)|im->key[1],j,images=0;
         for(uint32_t k=0;k<c.count;++k)
             if(c.images[k].key[0]==im->key[0] && c.images[k].key[1]==im->key[1])++images;
-        if(images>12){rc=EFS_ERR_INVAL;goto out;}
+        if(images>APPEND_IMAGES_PER_SHARD){rc=EFS_ERR_INVAL;goto out;}
         for(j=0;j<parts.n;++j)if(parts.shard[j]==shard)break;
         if(j==parts.n) {
             if(parts.n==EFS_TXN_MAX_PART){rc=EFS_ERR_INVAL;goto out;}
