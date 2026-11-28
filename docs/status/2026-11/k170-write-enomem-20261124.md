@@ -753,7 +753,7 @@ accepted length was not checked. Fixed build: 2 of 16 writers (log lines `03:07:
 
 | Condition | Base on the mount (holds under 2 s) | Fix on the mount | Mounted verdict |
 | --- | --- | --- | --- |
-| `O_APPEND` finding pending units at reservation | `EIO` in all three pairs | waits `rc=0` in pairs 1 and 3, no failure | PASS |
+| `O_APPEND` finding pending units at reservation | `EIO` in all three pairs | no failure; append and mixed files waited `rc=0` in pairs 1 and 3 (the line does not name its caller) | PASS: base fails, fix does not |
 | `O_SYNC` / `O_DSYNC` | `EIO` in pair 3 only | no wait in the three pairs; one wait `rc=0` in the earlier 1 MiB pair | thin |
 | Unit past 64 chunks | never failed with `ENOMEM` | one wait `rc=0`, in the earlier 1 MiB pair | not shown: the base failure is unit-level only |
 | `O_APPEND` periodic publication | never failed with `ENOMEM` | `write-room-wait` does not name its caller, so an append file's line cannot be assigned to it | not shown |
