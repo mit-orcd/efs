@@ -1,9 +1,11 @@
 # Launcher root qualification follow-up — 2026-11-27
 
-**Ordinary workload, root retirement, store cleanup, SIGTERM and kernel-limit
-controls PASS on the source revisions below. Complete external-input identity
-remains OPEN. Tracing changes are private and do not authorize execution or a
-soak restart.** Earlier failed runs remain evidence, not superseded PASS claims.
+**Full workload, persistent observed-file input qualification, root retirement
+and synthetic-store cleanup PASS on `40df3588ff6da1713d8c5ff9cf822a999bd849fc`,
+within the explicitly approved systemd startup trust boundary.** Prior SIGTERM
+and kernel-limit controls remain source-bound below. This qualification does
+not authorize activation or a soak restart. Earlier failures remain failures;
+final parent integration review is pending.
 
 ## Hosts and bounds
 
@@ -162,13 +164,20 @@ before launch. The existing K9 tar and its SHA256 remain unchanged.
 
 ## Outstanding gate
 
-The existing complete-input contract does not permit silently excluding
-systemd's inherited startup memfd. The parent confirmed this. A proposed
-explicit trust boundary for live systemd control data is awaiting the user's
-decision; no approval is inferred. Even if approved, persistent-input discovery,
-pre-execution hashing of both roots, an accepted new run, post-execution
-metadata/hash checks and full-workload observer accounting remain necessary.
-The current kernel helper is a discovery prototype, not an admission authority.
+The user subsequently explicitly approved trusting systemd live launch-control
+data while hashing persistent program/configuration inputs. The reviewed
+`systemd-live-launch-control-v1` policy limits that trust to the exact deleted
+startup memfd, read by a bound root MainPID/TID in its original cgroup/namespace
+while the prehashed systemd executor runs, between its initial and next EXEC
+kernel timestamps. Every trusted event is retained in the result. This is not
+all-input hashing. Policy-free assessment still refuses that memfd.
+
+Persistent-input discovery, pre-execution hashing of both roots, a separate
+accepted run, post-execution metadata/hash checks and full-workload observer
+accounting remain required. The kernel helper is not an admission authority.
+The parent accepted the focused startup-policy fixture and ancestry correction;
+full tracing qualification and integration were still pending at that stage;
+the later exact-source PASS is recorded below.
 
 Local validation: all admission test scripts pass when run directly, both with
 normal Python and `python3 -O`. Aggregate unittest discovery failed because
@@ -179,3 +188,431 @@ reports a partial parse of `include/efs/protocol.h`, 97 files with no extracted
 symbols and 3500 unresolved calls; it is navigation evidence, not runtime proof.
 
 Final documentation checks PASS: 13 code-graph tests and `make docs-check`.
+
+## Captured-driver follow-up and focused implementation review
+
+The parent independently accepted the original documentation ledger; its K9
+stdin limitation remains historical fact. New runs execute a staged, captured
+controller file after guest SHA256 checks, retain a driver-start receipt, and
+compare the submitted bundle with returned bytes. No earlier archive is changed.
+All artifacts below use the same absolute `work/` root documented above.
+
+| Run | Source | Outcome | Runtime archive SHA256 |
+| --- | --- | --- | --- |
+| `a1bb8a88bc30e607a3f1c7bd054a4107` | `8c58e0ad25886cd1ffcb79b61c1c69aff8526e0a` | 581 events; driver bytes captured; deleted input REFUSED | `f291dd649c3291d1415345150eb52f340c464cca2ca485ceb31ac8cf94b96011` |
+| `e4198fbd549a9658263346d58f71aa63` | `8398147027f38bdc5979c142424e7b2fefda5090` | 727 events; complete receipt enforced, optimized-Python checks and child status fixed; deleted input REFUSED | `75bde1268b74f4dfc31cf4bd3f765777195ebf0c95a6b278a402d45e8392193e` |
+| `f9e63a70e2fcae5d55dc29bc4b54433e` | `b3b59057d15eb821498afd98190b5185468ab0ff` | 727 events; approved policy records four trusted startup reads; DISCOVERY_ONLY, persistent manifest incomplete | `3addff5755b929baf246146d78f2684bbf750e0d755b471fa1fa0ab7918c9dfb` |
+
+For each nonce, retain `kernel-fixture-NONCE.{prelaunch.tar,receipt.json,runner.py,command.txt,log,tar}`.
+The returned tar includes `qualify_kernel_input_fixture.py`,
+`source-receipt.json`, `driver-start-receipt.json`, frozen file identities,
+live cgroup bindings, trace, observer diagnostics and resource samples.
+For `e4198…`, driver SHA256 is
+`302d2f4941ed257befc640486f71330acbb4bd79d748d22f9c0201206ed93450`;
+prelaunch archive SHA256 is
+`7faf62fb75e6e006742bd9f217cd09e4f6924330776433d617af5831b24a7776`.
+Both roots completed; each frozen input inode has two parent reads
+(SCM_RIGHTS and dup), a mapping, a descendant read, and child exec/exit.
+Observer peak sample: 129482752 bytes, 1847867000 CPU nanoseconds.
+
+Parent review found a disconnected-fork-cycle bug in ancestry checking. Commit
+`7b6b6d2dd362e220d80d6725029d7e4236a56c7f` fixes it with per-anchor
+root-reachable ancestry, independent of cross-CPU record order. Disconnected
+cycles, unbound parents, reused/root child PIDs and cross-anchor transitions
+refuse. The parent independently passed nine tests in normal/optimized Python.
+The later startup policy has ten passing kernel tests in both modes, including
+wrong executable, cgroup, namespace, child, later executor re-exec, and later
+mapping refusals. Thirteen external-input tests also pass in both modes.
+
+To reproduce the captured fixture, create `source-receipt.json` before launch
+with `source_commit`, `nonce`, and a `files` mapping of SHA256 values for exactly
+`kernel_input_trace.py`, `external_inputs.py`, `readiness.py`, `fixture.py`,
+`qualify_kernel_input_fixture.py`, `probe.bt`, and `input`. Export immutable
+Git bytes; retain this bundle and the exact command outside the guest, check
+its hashes in the guest, then run the captured driver file. The source-bound
+controller now rejects omitted files, foreign nonces or changed bytes.
+
+Full workload input qualification uses the committed
+`qualify_kernel_campaign.py ROOT HELPER TRACE discovery|verify` controller.
+Stage ROOT and HELPER as described in the original VM method. TRACE is a fresh
+root-owned `/var/tmp/efs-input-trace-NONCE` directory with `source-receipt.json`
+(mapping all staged helper filenames to SHA256), plus `candidate-paths.json`
+(an array of persistent absolute paths). Retain controller/source bundles and
+hash-check them before execution. The controller records the approved policy
+in its prelaunch manifest/configuration and final result, inventories existing
+inodes, freezes source/helper/candidate inputs before both roots, and verifies
+them afterward. Discovery candidates must be frozen before a separate verify
+run; never upgrade a discovery result after seeing its inputs.
+
+## Full-discovery failures and corrective work
+
+The following full runs remain FAIL; neither is input acceptance. For each,
+`work/kernel-campaign-NONCE.{source.tar,driver-bundle.tar,control-bundle.tar,receipt.json,runner.py,command.txt,log,tar}`
+retains the source/controller export, exact command and raw evidence. Returned
+manifests, bindings, counters and cgroup metrics are in the extracted directory.
+
+| Nonce | Exact source | Outcome / successor | Trace archive SHA256 |
+| --- | --- | --- | --- |
+| `4bc041df18e8ce14433f2040f6cc3ea4` | `cde80b6de1fb590fc20df324fa762e8f35aa0f35` | FAIL: `/proc/37857/cgroup` disappeared after inventory; workload forced down, retirement complete. 608897 events, 107719379 trace bytes, 463 unresolved keys, 640 next-candidate paths. Successor `6c76ee8d498639ddc7a5b9d09dfb2eaf`. | `8d9c77fb5304096868b142817b35101698618a6054f668d9419352c3054fd8d4` |
+| `6c76ee8d498639ddc7a5b9d09dfb2eaf` | `6cb0a26bf23fe48fe6e090975b23be0dc89ad087` | FAIL: only 226 of 256 operations before the unchanged 240-second bound; 300 MiB truncate PASS, retirement complete. 600163 events, 33 unresolved keys. Follow-up classifier/overhead correction in progress. | `b4a959d2539ebeabb09edbd646f9ce8ff2db0697461e420bf5b2cad226525e7d` |
+
+The first run's controller was outside the declared cgroup budgets and its
+runtime policy was not bound into the inner grant/build identity. These review
+findings invalidate complete resource/grant qualification for that run. On the
+second run, policy/backend/phase/config SHA256 flow into grant inputs and build
+identity; the controller has a separate 1 GiB/100% CPU/swap-zero/1500-second
+scope. Total declared memory envelopes are **5.5 GiB** (3 GiB workload,
+512 MiB root parent, 1 GiB observer, 1 GiB controller). Preflight recorded
+7701164032 bytes available RAM, a 536870912-byte additional reserve and
+31900794880 bytes free disk. Controller peak was 1039781888 bytes with
+6670150 CPU microseconds at the saved pre-exit sample. That high parser peak
+motivated deduplicating repeated immutable object identities, not raising its
+memory limit. The 256 MiB trace-disk bound is a checkpoint/postrun refusal,
+not a continuously enforced write cap.
+
+Commit `6cb0a26bf23fe48fe6e090975b23be0dc89ad087` fixes the late procfs
+cgroup-read race by retrying process inventory and membership together, within
+the existing three attempts/six seconds. The parent independently accepted the
+five focused tests in both Python modes. Directory-census enumeration errors
+now refuse; the census records its root/device, excluded filesystems and
+completion. The parent also reviewed these controller/grant/census fixes.
+
+The 33 unresolved keys consisted of PIDFS process handles, short-lived XFS
+OPEN-only files, and exact nonce-owned `/run` control outputs. They were not
+silently dropped. New code records PIDFS OPENs explicitly as kernel handles;
+generated-file classification requires positive kernel `FMODE_CREATED` evidence
+from a rooted task, an admitted owner path and no prelaunch external-inode match.
+Created root-filesystem paths require the independently captured device, root
+inode, mount ID and mount namespace. Bounded dentry walks recheck sequence
+counters and refuse loss, truncation, disconnected/deleted paths, mount aliases
+and exhausted walks. Exact `/run/efs-enomem-NONCE` output roots require prelaunch
+absence and root-created directory identity; no broad `/run` exception exists.
+
+Short classifier iterations, with the same `kernel-fixture-NONCE` receipt/bundle
+layout as earlier fixtures:
+
+| Nonce | Source | Outcome | Runtime archive SHA256 |
+| --- | --- | --- | --- |
+| `cf8cb37484b27946a2785581a02ac6a3` | `4ac2d2b8c2935f9b107ee0255bc92fdcd4eda0be` | FAIL before fixture launch: bpftrace lacks `strcat`; next `9aeb41e39186c2d180c4fc729f95ea16`. | `0afd29403b6f8c264a9cbdf49bea2c9e64c0992922e1431d2a2fe78210e86319` |
+| `9aeb41e39186c2d180c4fc729f95ea16` | `ebfc2ccd2c2742f4d89ee6bf1fe50bb5bf2053a8` | FAIL before fixture launch: BPF stack limit; next `fa514605a27f38fa0e848845f9611879`. | `5d5024374b38bb435e3e6449af8374fdf1bc88807fcf5be28211fd37640ac341` |
+| `fa514605a27f38fa0e848845f9611879` | `fde330b14c9db4fae176801dc17b1f8fbbaf8d55` | DISCOVERY_ONLY: 751 counted events, no diagnostics, four positive created-file records with mount ID 74; four systemd startup reads explicitly trusted; 70 persistent keys still outside its minimal manifest. | `cd1da1343116f3c4d57bfd8258eb1bfee06701ce8c57fe4fe9216061b86b594d` |
+
+The observer now filters known kernel pseudo-files before cgroup traversal and
+caches positively identified cgroup ancestry. It retains the same file/provenance
+checks and rejects unexpected anchors. Workload/deadline limits are unchanged.
+
+
+## Peer mount input correspondence and frozen producer identity
+
+Full discovery `f3dce75866d4766a9f8e09b85d1f193f`, source
+`69924ccf5a8056bbded8fdc3a7b5f02a76799d02`, remains FAIL: 223/256
+operations before 240 seconds, 300 MiB truncate PASS, retirement complete.
+Its 791019 events (122986805 bytes) had 223 unresolved keys, all on the peer
+FUSE mount. Trace archive SHA256:
+`0b05297c0919ffa479123c88922374ec9b80c043a393d3725beb8e038efab04d`.
+Controller peak fell to 764.7 MiB after parser deduplication. No deadline or
+workload denominator was changed.
+
+The source-bound peer contract checks three fresh private stores, three node
+identities, matching export salt and Raft membership, two fresh mount devices,
+mount IDs/namespaces, and the five producer process/build identities. EFS
+exports authoritative inode numbers with kernel FUSE generation 1; that is
+not the metadata FileID generation. The pinned allocator source refuses inode
+reuse with durable transaction history. Every peer read still needs a unique
+positive creation event before consumption. Equal inode numbers alone do not
+admit an input. Root captures each producer's start identity and hashes its
+executable while frozen; the trace EXEC inode/generation must match that file.
+Pinned `/dev/fd/N` execution retains this exact-object requirement.
+
+Short fixtures use the same retained bundles and command receipt layout above,
+with controller phase `peer-fixture`. Its separate fixed plan writes/fsyncs and
+reads one file in each direction across the two mounts, checks bytes and inode
+correspondence, and retires the private cluster. This is not the full workload.
+
+| Nonce | Source | Verdict and successor | Trace archive SHA256 |
+| --- | --- | --- | --- |
+| `adb89a80214d6c88d1d039d7f090bccd` | `1b2d5fd35c14ad916b0dbe6b2598f9f4f409e1ab` | FAIL before build: supervisor refused changed fixed plan; corrected with explicit peer-fixture plan. | `7e2d5564f4d17e75283e2e4a9d00f5a032f6fb13051a891e89d21d5f36b11122` |
+| `059d3740848f0009a80470298676b008` | `ee27c5593e3c88719710f2c1dee37011c13448af` | Workload/retirement complete, input assessment REFUSED: EXEC pathname was pinned `/dev/fd/N`; object keys matched. Successor below. | `0e6b8a2f737dd874403c92665cbadd06ee5f6da6bd7368445b714137a74b86c5` |
+| `f6aa5a072960bce3d751660fbea64105` | `fe9afd7765d65df69045f59b7c02675a67f01cf9` | DISCOVERY_ONLY: workload/retirement complete, 274497 events, zero unresolved inputs, two explicit creation-before-peer-read dependencies. | `e1a794699cc1f5f0f408b41441a87980ad5d757dbc51c2b91f53022aff4f6a40` |
+
+The parent independently checked the last archive hash, both dependencies,
+empty observer diagnostics and all five root producer observations. Focused
+producer/pinned-descriptor checks were accepted, separately from full input
+qualification. Review then found that producer hashing was outside the shared
+six-second broker deadline. Commit `5307085ab` threads the clock through hash
+chunks and uses the remaining-time real timer to interrupt interruptible blocked capture;
+exception cleanup thaws the fixture and restores the timer handler. Its five
+broker and sixteen external-input tests pass normally and with `python -O`.
+The pre-fix fixtures retain that deadline limitation.
+
+Measured short-fixture scans (`059d...`, 61 requests): freeze 1.177 seconds
+total, accounting 7.856 seconds (median 0.129), inventory 20.782 seconds
+(median 0.293, maximum 0.524), thaw 0.011 seconds. These are diagnostic
+measurements, not permission to relax the full workload's 240-second limit.
+Full verify `6e636e8c901e261da4f3d83232bc3dec` on
+`58be9cfb7c1f46db1d38eb9a113331ebc3194463` finished FAIL: 230/256 operations, 300 MiB truncate PASS, retirement complete.
+Its persistent-input assessment has zero unresolved keys, 811332 events and
+978 external files. It retains the pre-fix producer deadline limitation.
+Trace archive SHA256 `e0e6f1f7fd26ddd0012eaf742a55816b391115af242a30bfafa2f0202a1224ee`;
+scanner evidence archive SHA256
+`31a23abf36231789a8edeeaffcb538edd9bb3cdcc58432d0710ba9a5946a4eb7`.
+Soak VMs remain stopped; only the temporary root qualification VM is used.
+
+The parent accepted the focused deadline correction after independently rerunning
+all 21 focused tests in both modes. Signals do not guarantee forcible termination
+of every kernel-blocked syscall. The broader local suite passes as 21 individual
+test scripts in both modes; unittest discovery is not supported by the existing
+argument-sensitive discriminator test. The captured controller bytes for both
+short peer runs have SHA256
+`f481d650403928b6ce6ceab7d7ce8f2b51c6b81bfebfe9a8f3a78333a2c031ee`;
+all helper module hashes are in each prelaunch receipt.
+
+
+Full-run timing identified inventory overhead: 133 requests consumed 9.312
+seconds freezing, 19.389 accounting, 106.745 scanning and 0.134 thawing.
+An idle root-VM cProfile run (captured `work/profile-root-inventory.py` and log)
+showed 7408 alias comparisons consuming 0.334 of 0.765 seconds. Commit
+`07fe2df128acba4f2d318daa0ca43d383600221f` compares normalized POSIX anchor
+and path components and caches at most 4096 immutable alias tuples. It retains
+all PID, descriptor, mapping, namespace and deadline checks. Its 225 path-pair
+controls match the prior PurePosixPath behavior, including relative/root paths,
+`//`, `..`, prefix collisions and deleted suffixes. The post-change diagnostic
+(`work/profile-root-inventory-after.py` and log) measured 0.489 seconds overall,
+0.060 seconds for 7396 alias comparisons. Process counts were 159 versus 156;
+this is hotspot evidence, not a controlled full-workload performance claim.
+Corrected-source full verify `e91655e844e020bf80a0b1e1f9823183` failed
+before workload: a `fusermount3` child inherited client1's cgroup and was
+incorrectly treated as a replaced producer. The trace records client PID 63615
+forking helper 63753 and its fusermount exec. Retirement completed; the partial
+mount startup refusal remains in the failure record. Trace archive SHA256
+`e20608423889344a8dd97102f601034893ae735797507147dddbbbf8ed6ceaf7`;
+scanner archive `a15ac009071f66e8b58574cdb7863a16f0daa2ae8dd752fd3fdbab24d8134b64`.
+Commit `af62b658b` checks the cached daemon PID/start/cgroup against the full
+process inventory once; same-cgroup helpers continue through every normal
+inventory and trace check. Tests refuse absent/reused/moved daemon identity
+while permitting a helper alongside the unchanged leader.
+
+
+Full verify `cd2b9dc8f47c6dddb85a2b59e27e4c62` on
+`af62b658b845da02e70fe9d18c848fb03dd766f8` remains FAIL: 220/256
+operations; input assessment has zero unresolved keys, 780015 events and
+978 external files. Retirement completed. Trace archive SHA256
+`560f43a4382afd40c33ed899274ff71f439204f4ce86788170eff55d4444f15e`;
+scanner archive `4747eadf9fa12279372739fc95c7347307ed05a9e2a9f28c10cf4c54ae23dc57`.
+Its 124 scans spent 79.030 seconds in inventory, 19.824 in accounting,
+11.782 freezing and 0.126 thawing. The alias optimization reduced scanner
+cost but did not establish a full-workload speedup or PASS.
+
+Commit `b26536649` reuses parsed mappings only for identical text within one
+inventory, with a 64 MiB raw-text key bound (parsed values and Python overhead are
+additional, within the unchanged 512 MiB root-parent cgroup). Every procfs read, aggregate size bound,
+thread/group mapping comparison and final stability check remains. Accounting
+now launches one four-second worker for the same seven independent pinned
+walks; no inode/mount traversal or per-component hardlink semantics changed.
+All 16 allocation tests pass normally and under `-O` as root in the VM,
+including actual kernel mount refusal and multi-path hardlink equivalence.
+Captured test archive `work/accounting-b26536649.tar` SHA256
+`13914cb7af30e31f9871a8d8d66bc70d828d258f7b134b3414a509b46cd01717`;
+exact command and output are adjacent `.command` and `.log` files.
+
+
+Full verify `804c1b4d4dbccdd2b2eae21e9ab103b7` on
+`b26536649b762d1398179ccb1878beaef3e05c14` remains FAIL226/256,
+300 MiB truncate PASS (31.9 seconds), retirement complete. Input assessment
+has zero unresolved keys and 654955 events. Trace archive SHA256
+`9cf58a86a0a54ef5fd4bababfc846f9a70528f3ec207dfcf1c8ca40c0c877318`;
+scanner archive `ddacc389859b79fb5d020ce883615cc4827dfdbb70b30c5b4c8856044d3259a5`.
+139 scans consumed 6.028 seconds accounting, 65.787 inventory, 13.928 freezing
+and 0.119 thawing. Parent CPU was 73.168 seconds, memory peak 87097344 bytes.
+These reductions did not close the workload gate.
+
+Host capacity is 8 CPUs/24 GiB; temporary VM remains 4 vCPU/8 GiB. Service
+CPU ceilings sum to 500%, but this does not establish concurrent contention.
+Commit `c6b68d5e8` adds before/after scan cpu.stat/cpu.max and memory samples
+for all four nonce-bound cgroups, with monotonic timestamps and workload
+population. One snapshot during the workload is profiled under the unchanged
+six-second deadline; profile modules and bytecode are frozen inputs. VM CPU
+count and affinity are recorded before launch. This is diagnostic evidence,
+not permission to raise budgets, skip tasks or lengthen the workload.
+
+
+Diagnostic verify `c549bea71804b82124cd7b151663f46d`, exact source
+`c6b68d5e81096f3ca9b5d5a402b8857bb545ec4a`, completed all 256 operations,
+300 MiB truncate (23.5 seconds), and retirement. Overall verdict remains
+REFUSED: the profiler loaded one unmanifested persistent inode, shared by
+`/usr/lib64/python3.13/importlib/__pycache__/__init__.cpython-313.pyc`
+and its `opt-1` hardlink. Offline discovery is retained separately as
+`diagnostic-assessment.json`; it does not upgrade this run. The successor
+`6547f444314f0b577c5446426a57cda9` uses identical code and freezes those paths
+before both roots. Trace archive SHA256
+`29ed301626310b7eedd415cc1f95fe34023c5f2573768c9c85651cbcdf630642`;
+scanner archive `03c0fc7085791e2e8ba044c9be1099e806376cb93c11f18d0e33adf733ee03c2`.
+
+Across 221.711 seconds of populated-workload samples, owner CPU usage was
+57.649 seconds with no throttling; root parent 50.878 seconds with 0.132 seconds
+throttled; observer 6.300 seconds with none; controller 0.164 seconds with none.
+These samples do not support CPU-capacity contention as the limiter. One
+profiled workload scan took 1.604 seconds: `observe` 0.712 seconds/28874 calls,
+`reference_identity` 0.185 seconds/10114 calls. Profile overhead is included.
+No kcmp descriptor-table reuse or VM capacity change was introduced.
+
+
+The parent accepted focused instrumentation review on `c6b68d5e8`; six broker
+tests pass independently normally and under `-O`. Profile module seeds do not
+claim exhaustive transitive import coverage: the c549 refusal is preserved.
+`freeze_seconds` measures entry into frozen state, not total workload pause;
+accounting and scan time are also spent frozen. This instrumentation is qualified
+only with the four kernel-tracing cgroups; ptrace configurations remain
+unqualified. The successful c549 workload also passed evidence-preserving
+cleanup: 1067 sealed synthetic store inodes pruned, evidence retained.
+
+
+Fresh verify `6547f444314f0b577c5446426a57cda9` on identical `c6b68d5e8`
+closed the manifest gap (zero unresolved inputs, 641380 events, 984 external
+files), but remains FAIL224/256; truncate PASS33.7s and retirement complete.
+Trace archive SHA256 `8fbd6c73cb068cbb94a6393153533e29de48f732b7b13d79c99e0ed8587698e1`;
+scanner archive `bf1dbe4a23c1bebcaa7e6c9d3933a75db59e1cca069e81f032dc517428d5db06`.
+The isolated earlier workload PASS does not erase this timing failure.
+
+## Frozen descriptor table prototype and exact-kernel controls
+
+The workload profile justified examining duplicated per-thread descriptor work.
+Prototype `e135fc4e1`, strengthened through
+`0448682a16e414ea30fd5c5f8dcd37d88f8e56ef`, reuses a descriptor table only
+inside the independently pinned/frozen fixture groups. Root records and checks
+the exact cgroup thread/start set and frozen=1 state before/after the scan.
+Same-thread-group leader/member identities must both be frozen; positive
+KCMP_FILES equality is required before and after. Every possible live outside
+sharer is compared to the leader; equality or uncertainty disables reuse.
+Live host/infrastructure/observer tasks always retain full scanning. Kernel
+comparison errors never constitute sharing proof. Leader descriptor names
+are rechecked, references are projected per task, and all per-task cwd/root/exe,
+mapping, namespace and start checks remain. Unsupported kernels use full scans.
+No host task is stopped to make this optimization possible.
+
+The committed `qualify_frozen_files.py ROOT tests/posix/frozen_tables_control.c`
+control compiles a small root fixture in fresh ROOT and runs within a
+45-second/512 MiB/100% CPU unit. Its pthreads include genuinely shared and
+unshared descriptor tables; a separate live CLONE_FILES process first prevents
+reuse. After that process is killed/reaped, exactly one frozen thread can reuse
+the leader table. Full and reused inventories return the same nine references.
+The control then changes a sharing relation, confirms refusal, kills its owned
+fixture and confirms exited-task comparisons fail. It retains its own result;
+all processes are confined to and retired with the control unit.
+
+| Root control nonce | Source | Result | Exact source archive SHA256 |
+| --- | --- | --- | --- |
+| `eb1d752a509166238d350c28f1bf9178` | `e135fc4e1` | PASS initial shared/unshared/change/exit/reference-equivalence control; lacked later real outside-sharer case. | `02cd74a5120c6ddbb2fd50cb04328b5127030533e14c1296fb150065af1b393f` |
+| `d187dee47985d13ce0176add79c66aeb` | `0448682a16e414ea30fd5c5f8dcd37d88f8e56ef` | PASS normal Python, including live outside sharer. | `95548472023f1024f062890dd1fd0935ad6cf55571e666feef831ae6feae6049` |
+| `113f344f084d445e3ab8b9691b7e772d` | same | PASS `python3 -O`, same controls. | same |
+
+`work/frozen-table-control-NONCE.{tar,receipt.json,runner.py,command,log}`
+retains exact prelaunch bytes/receipt/command and guest SHA256 checks for the
+strengthened controls. The parent independently accepted seven broker tests
+in both modes, including unchanged membership with thawed group refusal.
+Full-campaign qualification was pending at this stage; see the subsequent
+failures and final exact-source PASS below.
+
+
+Full verify `36fe5c171056293200c1f946f86d4797` on `0448682a1` remains
+FAIL/workload deadline: 224 operation logs and incomplete workload result,
+zero unresolved inputs, 650621 events, retirement complete. Trace archive
+SHA256 `dea254f3b94fb01627bff56362410ed8efd1efb6db53ebcf850b88524f6c7d80`;
+scanner archive `49cb5031581141e4c88f87fd0fc85907b3be2b0c020e670a0760197288ca724c`.
+146 scans reused 33470 thread tables (median 352.5, maximum 439 per scan),
+but inventory still consumed 66.098 seconds. Its workload profile identified
+remaining Python path projection and quadratic reference-list membership work.
+
+Commit `40df3588ff6da1713d8c5ff9cf822a999bd849fc` caches exact target/immutable
+alias projections within one inventory (8192 entries), replaces final reference
+membership search with a set keyed by every existing row field, and projects
+already-proved shared FD records without rebuilding Path objects. Initial
+reference duplicates remain unchanged; all kernel reads and refusal checks
+remain. The parent independently accepted 23 inventory, six backend and four
+namespace tests in both Python modes.
+
+Root controls `4387d0c099c2d2f5376ec3b3c9ba4d20` (normal) and
+`a3281154929543dbfe06f9d2be5760c0` (`-O`) both PASS on `40df3588f`,
+including live-outside-sharer refusal and nine-reference equivalence. Their
+exact source archives share SHA256
+`404164a95daae38be17313efd4ff5d27f2d6bf314766002d900df70921022b4b`.
+The subsequent full workload/input qualification of this revision passed as
+recorded below.
+
+
+## Final full input qualification — PASS
+
+Nonce `2847f9c9d6db2eaec521d55228760e6e`, exact tested source
+`40df3588ff6da1713d8c5ff9cf822a999bd849fc`, passed the unchanged complete
+campaign: **256/256 operations**, 300 MiB truncate PASS (22.8 seconds),
+input verification, root retirement, and evidence-preserving store cleanup.
+Root campaign elapsed 286.834 seconds including build/startup/retirement;
+workload-populated samples span 236.301 seconds, within the unchanged
+240-second workload gate. This is a configuration/source-bound pass, not a
+claim of ample timing margin or a universal performance guarantee.
+
+The loss-checked trace contains 696889 events, 991 external-file identities,
+zero unresolved keys and 256 explicit creation-before-peer-consumption
+records. It separately records four narrowly bound systemd startup reads and
+170 PIDFS process-handle events. Observer diagnostics are empty. The persistent
+manifest was frozen before both roots and verified afterward. No post-run
+input was added to this passing run's admission manifest.
+
+All 430 exported source files compare byte-for-byte with the tested commit;
+all 54 controller/helper files match the prelaunch receipt. The guest's
+startup receipt matches that retained receipt and exact driver SHA256:
+`6301a9f872add29b851209d79f50c0003781c18b30ac8388f5b6d33d537157f5`.
+Source archive SHA256:
+`8acd93eebfe081bb12b0caa249a7f24a42eaacc561b6b96ef556fbc1821872b1`.
+Trace archive SHA256:
+`b051e2cfa29c86d341ce9b40054c281e1f7722014f1145b1c7b71829092b319d`.
+Scanner/workload archive SHA256:
+`dfeb6af911efd3c8870d555a3b442b470959ea280131634654f6d06003db2a55`.
+Raw bundles/receipts/command/logs use the `work/kernel-campaign-NONCE` and
+`work/scanner-evidence-NONCE` layouts documented above, outside Git.
+
+153 scans reused 35943 proved frozen thread tables and spent 42.947 seconds
+in inventory, down from 66.098 in the preceding failed revision. Accounting
+consumed 5.728 seconds; entry into freeze 13.308 and thaw/final receipt checks
+0.633 seconds. Accounting and inventory time also pause the workload. The
+profiled and unprofiled scans retain the same deadlines.
+
+Controller peak was 726843392 bytes (<1 GiB); observer peak 217939968 bytes
+(<1 GiB). The captured root-parent unit log records 51.4 MiB peak and 52.443
+CPU seconds (<512 MiB envelope). Owner sampled peak was 500957184 bytes
+under its unchanged 3 GiB limit. Preflight recorded 7649533952 bytes available
+RAM against 5905580032 bytes of declared envelopes plus 536870912 reserve,
+and 29542256640 bytes free disk. No VM resize, service-budget increase or
+workload/deadline reduction was used.
+
+Retirement completed with no inner errors. Cleanup sealed/pruned 1078
+synthetic store inodes and retained evidence. Earlier failed payloads remain
+kept for this open investigation and comparison; their failures are not
+upgraded by this pass. The final authoritative Tart inventory confirms efs1,
+efs2, efs3, efsgw and the old qualifier stopped; only the temporary root VM
+remains running. No production activation or soak restart occurred.
+
+All 22 local admission test scripts pass normally and with `python3 -O`.
+Root allocation controls passed all 16 tests in both modes; root shared-table
+controls and parent-focused reviews are recorded above. Canonical graph rebuilt and all 13 graph tests passed; generated architecture
+pages and documentation gates passed after linking the new private tools.
+Graph coverage gaps remain explicit: one parser error region in
+`include/efs/protocol.h`, 97 files with no extracted symbols and 3520 unresolved
+call edges. Graph navigation is not runtime proof.
+
+
+The original trace tar does **not** contain the separately collected
+`kernel-bindings.json` and root `result.json`. They are retained explicitly in
+`work/kernel-campaign-2847f9c9d6db2eaec521d55228760e6e.control-evidence.tar`,
+SHA256 `51acc497195d639845ee9127d110ac86ae3006aeef381796b19515eecfbd7b31`.
+Member hashes are respectively
+`fe9bb72c4551ad33d6242c5a039f0eb479361427fcd387123c957b67a66e5bd0`
+and `f4a63f2ac8fb83d84778a6d720c9defea1af328816e89ce3c50dc5f36e7db100`.
+The parent independently matched trace/scanner/source hashes, all 430 source
+files and startup receipts, and replayed all 696889 events to the same zero-gap
+assessment. Runtime evidence was accepted for this exact observed workload;
+guest posthash checks follow the successful source-bound controller path.
+
+Final broad local test output is retained at
+`work/launcher-final-local-tests-40df3588f.log`, SHA256
+`3727a7bbd794d160167175766397f5996886d3ca79151922c94f91d350599706`.
