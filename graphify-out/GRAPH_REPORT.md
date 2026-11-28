@@ -1,6 +1,6 @@
 # EFS defect-navigation graph
 
-Source base: `248f037152c059443b7abd6df94a93780e1afc87`; exact inputs: `source-manifest.json`.
+Source base: `c9ae28ecc19374bd9706920e353160528297c133`; exact inputs: `source-manifest.json`.
 Graphify 0.9.97; 26,618 nodes, 108,786 directed typed edges, 1033 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
