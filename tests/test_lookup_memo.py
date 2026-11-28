@@ -97,8 +97,8 @@ static int efs_fuse_open_ino(fuse_ino_t ino,struct fuse_file_info *fi) {
     return failure ? -EIO : 0;
 }
 static int virt_kind(fuse_ino_t ino) { (void)ino;return vk; }
-static int efs_append_flush_report(struct fuse_file_info *fi,efs_ino_t ino) {
-    (void)fi;(void)ino;check_active();return failure ? EFS_ERR_IO : EFS_OK;
+static int efs_append_flush_report(const char *c,efs_ino_t ino) {
+    (void)c;(void)ino;check_active();return failure ? EFS_ERR_IO : EFS_OK;
 }
 static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *out) {
     (void)ino;*out=current;return stat_failure ? EFS_ERR_IO : EFS_OK;
