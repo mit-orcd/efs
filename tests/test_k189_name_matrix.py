@@ -91,7 +91,7 @@ def valid(first_call, second_call):
 
 class Cluster:
     def __init__(self, shape):
-        self.shape, self.n, self.root_names = shape, 0, set()
+        self.shape, self.n, self.root_names, self.root_extra = shape, 0, set(), 2
         self.work = Path(tempfile.mkdtemp(prefix='efs-k189m-', dir=os.environ.get('TMPDIR')))
         env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
         env['EFS_TRANSPORT'] = 'tcp'
@@ -281,8 +281,11 @@ class Cell:
             except OSError as e:
                 wrong.append(f'listed entry {x}: {errno.errorcode.get(e.errno, e.errno)}')
         nlink = os.stat(d).st_nlink
-        if nlink != 2 + dirs:
-            wrong.append(f'parent st_nlink={nlink} subdirectories={dirs}')
+        extra = 2 if self.rel.parts else self.cl.root_extra
+        if nlink - dirs != extra:
+            wrong.append(f'parent st_nlink={nlink} subdirectories={dirs}, want {dirs + extra}')
+        if not self.rel.parts:
+            self.cl.root_extra = nlink - dirs  # the root is shared: one cell's error is reported once
         for who, fd in self.fds.items():
             call = self.calls[who]
             if results.get(who) == 'ok' and entry != (call, who):  # replaced: POSIX takes its link away
@@ -342,6 +345,8 @@ def run_cell(cl, first, kind, second):
             return 'NOHOLD', f'a returned {results.get("a")} without reaching {env}'
         writer = os.open(gate, os.O_WRONLY)  # the held reader is now in read()
         gate.unlink()                        # every later arrival passes
+        # only these holds leave something in the store that another call can be refused for
+        blocks = kind == 'prepared' or (first, kind) == ('mkdir', 'captured')  # intents; the allocator reservation
         for what, t in (('split', ts), ('b', tb)):
             if what == 'split' and cl.shape not in ('split-during', 'root-during'):
                 continue
@@ -349,9 +354,9 @@ def run_cell(cl, first, kind, second):
             t.start()
             try:
                 wait(cl.c, f'{what} returned or was answered busy',
-                     lambda: not t.is_alive() or cl.count('host-fault: name busy') > busy, 20)
+                     lambda: not t.is_alive() or (blocks and cl.count('host-fault: name busy') > busy), 20)
             except AssertionError:
-                notes.append(f'{what} blocked without a busy answer')
+                notes.append(f'{what} did not return while a was held')
             if t.is_alive():
                 notes.append(f'{what} waited for a')
     finally:
