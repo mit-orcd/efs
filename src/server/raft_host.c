@@ -2969,6 +2969,9 @@ static int apply_dir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 #if EFS_FAULTS
     if (dmg_ && (rc == EFS_ERR_PROTO || rc == EFS_ERR_UNSUPPORTED))
         unlink(dmg_);   /* the step tripped on the damaged row: one-shot done */
+    if (getenv("EFS_FAULT_DIR_SERVE_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: dir step kind=%u ino=%llu rc=%d\n", (unsigned)cmd[1],
+                (unsigned long long)dir, rc);
 #endif
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_INVAL || rc == EFS_ERR_BUSY)
         rc = EFS_OK;
@@ -7721,6 +7724,10 @@ static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int leader_hin
     if (out->status == EFS_INODE_RPC_ERROR && rc != EFS_OK)
         host_error_note("inode-rpc-error", rc, leader_hint, __builtin_return_address(0));
     out->primary_id = host_reply_hint(rc, leader_hint);
+#if EFS_FAULTS
+    if (rc == EFS_ERR_BUSY && getenv("EFS_FAULT_NAME_HOLD_PREPARED_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: name busy\n");
+#endif
     /* A NOT_PRIMARY with no hint makes the client back off as if an
      * election were running (50 ms << n, 16 tries, EBUSY). On a cluster
      * with stable leaders (Sep 29) that still happened; say which handler
@@ -22421,6 +22428,9 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
              * the fenced path) retries as a birth. */
             else if(fence_anchor && rc==EFS_ERR_STALE && aborted==EFS_OK)rc=EFS_ERR_AGAIN;
         } else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, hint);
         }
@@ -22767,6 +22777,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             coord = efs_txn_coordinator(&t, &parts);
             phase=prof?now_us_():0;
 #if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
             g_fault_mkdir_defer = 1;
 #endif
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
@@ -25203,6 +25214,10 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         rc = efs_kv_key_inode(psh, new_parent, k_par, &kp);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, new_parent, d_lane, k_dseq, &ks);
+#if EFS_FAULTS
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_LINK_HOLD_TXN_FILE");
+#endif
     if (rc == EFS_OK)
         rc = efs_txn_ver_get(h->kv, k_dent, kd, &dver);
     if (rc == EFS_OK) {
@@ -25218,6 +25233,10 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
                 rc=EFS_ERR_INVAL;
         }
     }
+#if EFS_FAULTS
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_LINK_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK) {
         memset(&parts, 0, sizeof(parts));
         rc = host_parts_add(&parts, dsh);
@@ -25260,6 +25279,9 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
         }
@@ -26015,6 +26037,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             if (ug.on) {
                 uint8_t gd[9 + EFS_META_PIN_WIRE_MAX];
