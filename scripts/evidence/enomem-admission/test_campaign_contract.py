@@ -27,6 +27,12 @@ class ContractTests(unittest.TestCase):
         self.assertNotEqual(initial,build_identity(p,i))
         initial=build_identity(p,i);i['external_files']['/usr/bin/cc']='d'*64
         self.assertNotEqual(initial,build_identity(p,i))
+    def test_trace_policy_config_backend_and_phase_bind_build_identity(self):
+        p=self.plan();inputs=dict(source_digest='a'*64,external_files={'/usr/bin/cc':'b'*64},qualification_trace=dict(backend='kernel',phase='discovery',runtime_policy={'name':'systemd-live-launch-control-v1'},config_sha256='c'*64))
+        initial=build_identity(p,inputs)
+        for key,value in [('backend','ptrace'),('phase','verify'),('runtime_policy',None),('config_sha256','d'*64)]:
+            changed=copy.deepcopy(inputs);changed['qualification_trace'][key]=value
+            self.assertNotEqual(initial,build_identity(p,changed))
     def test_runtime_replacement_and_limit_drift_refused(self):
         n='a'*32;u='efs-diag-'+n+'.service'
         row=dict(nonce=n,unit=u,invocation='b'*32,main_pid=123,control_group='/owned/'+u,

@@ -48,13 +48,23 @@ def build_plan(root,ports,tools):
             'execution_enabled':False}
 
 
+def build_peer_plan(root,ports,tools):
+    """Fixed two-view diagnostic fixture; never the full qualification plan."""
+    plan=build_plan(root,ports,tools)
+    plan['qualification_kind']='peer-fixture'
+    plan['workload']=[tools['python'],str(PurePosixPath(tools['supervisor']).parent/'qualify_peer_workload.py'),*plan['mounts'],str(PurePosixPath(root)/'evidence/workload')]
+    return plan
+
+
 def build_identity(plan,inputs):
     """Noncircular digest of frozen inputs, command and build environment.
     Generated source and resulting ELF hashes are recorded separately afterward.
     """
-    return digest({'schema':1,'source_digest':inputs['source_digest'],
-                   'external_files':inputs['external_files'],'build_argv':plan['build'],
-                   'environment':plan['environment'],'tools':plan['tools']})
+    identity={'schema':1,'source_digest':inputs['source_digest'],
+              'external_files':inputs['external_files'],'build_argv':plan['build'],
+              'environment':plan['environment'],'tools':plan['tools']}
+    if 'qualification_trace' in inputs:identity['qualification_trace']=inputs['qualification_trace']
+    return digest(identity)
 
 
 def unit_argv(plan,nonce,manifest_path):

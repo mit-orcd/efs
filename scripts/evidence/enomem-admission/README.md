@@ -7,7 +7,7 @@ Review found omitted non-leader task and mapped-file references in that older
 scanner. The strengthened task/mapping scanner now has [root VM qualification PASS](../../../results/soak/scanner-root-vm-20261127.md) on merged devel plus corrections at `ba8c1ce2b`, including live private-thread and closed-fd mapping controls, the full workload, retirement and cleanup. The earlier heap-growth, address-padding and workload-timeout failures remain recorded. The current devel integration receives
 local compatibility checks separately;
 the older VM receipt does not qualify newer product bytes. The original soak
-remains stopped. `readiness.py` still returns `NOT_READY_LOCAL_ONLY` without
+remains stopped. `readiness.py` still returns `ADMISSION_REQUIRED` without
 an explicit, separately validated grant; there is no automatic activation.
 
 ## Review and tests
@@ -135,18 +135,20 @@ owner/evidence/source/build paths are not traversed for deletion. The empty stor
 directory is retained and evidence access restored after deletion. A failed proof
 leaves sealed data for parent review. Root/admin actors are trusted. The helper
 inherits the campaign deadline and adds no runtime allowance (maximum 30 seconds
-within remaining time). Historical root cleanup passed on its recorded source;
-root qualification with the strengthened inventory is NOTRUN and requires
-explicit parent admission. Preserved soak trees are ineligible.
+within remaining time). The strengthened inventory and root cleanup passed on the source recorded in
+[the root VM report](../../../results/soak/scanner-root-vm-20261127.md). Each new run still requires
+explicit host and resource admission. Preserved soak trees are ineligible.
 
 ## Remaining admission gates
 
-Actual Linux full-client build and capture; systemd delegation and kernel limits;
-complete external runtime/input identity; independently verified host-global
-inventory/aliases; interruption and normal unmount; outer retirement; and
-privilege-separated cleanup must be qualified on admitted resources. Parent owns
-that admission and deployment. No remote activation, resource change, push, soak
-restart or preserved-evidence pruning is authorized by local test success.
+The source-bound root VM report covers the full-client build/capture, task and
+mapping inventory, normal unmount, retirement and real store cleanup. Earlier
+reports record interruption and kernel-limit controls on their own sources;
+current-source reruns are recorded separately. Complete external runtime/input
+identity and admission of each new host remain separate requirements. A static
+readiness command reports evidence and prerequisites; it never issues a grant.
+No remote activation, resource change, push, soak restart or preserved-evidence
+pruning follows automatically from qualification success.
 
 ## Integrated contract reuse — 2026-11-25
 

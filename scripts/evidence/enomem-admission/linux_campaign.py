@@ -99,7 +99,11 @@ class LinuxCampaignDriver:
             lease_check(self.lease(),self.nonce,self.claimed_grant,time.time())
         row=self.artifacts.stage(continue_copy)
         for part in ('stores','logs','evidence'):(self.root/part).mkdir(mode=0o700,exist_ok=True)
-        for role in ('node1','node2','node3'):(self.root/'stores'/role).mkdir(mode=0o700,exist_ok=False)
+        self.fresh_stores={}
+        for role in ('node1','node2','node3'):
+            path=self.root/'stores'/role;path.mkdir(mode=0o700,exist_ok=False);st=path.stat()
+            self.fresh_stores[role]=dict(path=str(path),device=st.st_dev,inode=st.st_ino,fresh=True)
+        (self.root/'evidence/fresh-stores.json').write_text(json.dumps(self.fresh_stores))
         for name in ('mount1','mount2'):(self.root/name).mkdir(mode=0o700,exist_ok=False)
         (self.root/'evidence/build-input.json').write_text(json.dumps(row,sort_keys=True)+'\n')
     def verify_build(self):
@@ -111,7 +115,7 @@ class LinuxCampaignDriver:
         path=args[0]
         expected=self.artifacts.executable_digest(path) if role.startswith(('node','client')) else self.inputs['external_files'][path]
         check(file_hash(path)==expected,'executable changed')
-        full_env={'PATH':'/usr/bin:/bin','LC_ALL':'C',**env,'EFS_CAMPAIGN_NONCE':self.nonce,'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1'};pass_fds=()
+        full_env={'PATH':'/usr/bin:/bin','LC_ALL':'C',**env,'EFS_CAMPAIGN_NONCE':self.nonce,'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1'};pass_fds=();producer=secrets.token_hex(16)
         if role.startswith('client'):
             capture=CaptureFile(self.root/'evidence',role+'.jsonl');self.captures[role]=capture
             producer=secrets.token_hex(16)
@@ -121,7 +125,7 @@ class LinuxCampaignDriver:
         self.logs[role]=log
         child=OwnedChild(self.hierarchy,role,path,expected,args,full_env,self.pinned,log,pass_fds)
         self.children[role]=child
-        if role.startswith('client'):
+        if role.startswith(('node','client')):
             self.identities[role]={'nonce':self.nonce,'producer_instance':producer,'build_digest':self.inputs['build_digest'],
                 'source_digest':self.inputs['source_digest'],'process_start_digest':digest(child.identity),'pid':child.pid}
         return child
@@ -147,16 +151,24 @@ class LinuxCampaignDriver:
             except OSError:return None
         path=self.plan['mounts'][int(role[-1])-1];row=self.local_mounts().get(path)
         if row:
-            row['producer']=self.identities[role];self.mounts[role]=row
+            row['producer']=self.identities[role];row['mount_namespace']=os.stat('/proc/self/ns/mnt').st_ino;self.mounts[role]=row
             (self.root/'evidence'/(role+'-mounted.json')).write_text(json.dumps(row,sort_keys=True)+'\n')
         return row
     def verify_cluster(self):
         exe=str(self.root/'build/efs-mgmt');self.artifacts.executable_digest(exe)
-        for port in self.plan['ports']:
+        rows=[]
+        for index,port in enumerate(self.plan['ports'],1):
             text=self.command([exe,'raft-status','127.0.0.1:'+str(port)])
             groups={int(g):(int(hosted),int(voters,16),int(joint)) for g,hosted,voters,joint in
                     re.findall(r'group (\d+) hosted=(\d+) .*?voters=(0x[0-9a-f]+) joint=(\d+)',text)}
             if groups!={0:(1,7,0),2:(1,7,0)}:return False
+            header=re.search(r'node (\d+) root=(\d+) salt=(\d+) groups=(\d+)',text)
+            if not header or int(header[1])!=index or int(header[2])!=1 or int(header[3])==0:return False
+            role='node'+str(index);store=self.fresh_stores[role];st=Path(store['path']).stat()
+            check((st.st_dev,st.st_ino)==(store['device'],store['inode']),'fresh store directory replaced')
+            rows.append(dict(role=role,endpoint='127.0.0.1:'+str(port),export_salt=int(header[3]),producer=self.identities[role],store=store,raft_status=text))
+        if len({r['export_salt'] for r in rows})!=1:return False
+        (self.root/'evidence/cluster-identity.json').write_text(json.dumps(dict(nonce=self.nonce,build_digest=self.inputs['build_digest'],source_digest=self.inputs['source_digest'],nodes=rows)))
         return True
     def accounting(self):
         if self.inputs.get('inventory_socket'):

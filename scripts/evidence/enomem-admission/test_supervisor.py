@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from campaign_contract import build_plan
+from campaign_contract import build_plan,build_peer_plan
 from supervisor import review
 from readiness import Refused
 class SupervisorTests(unittest.TestCase):
@@ -10,6 +10,13 @@ class SupervisorTests(unittest.TestCase):
  def test_review_does_not_execute_anything(self):
   with patch('subprocess.run') as run,patch('subprocess.Popen') as popen:
    row=review(self.manifest());self.assertFalse(row['execution_enabled']);run.assert_not_called();popen.assert_not_called()
+ def test_peer_fixture_requires_explicit_mode_and_fixed_plan(self):
+  m=self.manifest();p=m['plan'];m['plan']=build_peer_plan(p['root'],p['ports'],p['tools'])
+  with self.assertRaises(Refused):review(m)
+  m['inputs']['qualification_trace']={'campaign_mode':'peer-fixture'}
+  self.assertFalse(review(m)['execution_enabled'])
+  m['plan']['workload'].append('--anything')
+  with self.assertRaises(Refused):review(m)
  def test_nonfixed_command_or_extra_manifest_field_refused(self):
   m=self.manifest();m['plan']['normal_unmount'][0].insert(1,'-z')
   with self.assertRaises(Refused):review(m)
