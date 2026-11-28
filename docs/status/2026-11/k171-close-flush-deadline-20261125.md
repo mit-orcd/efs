@@ -2228,7 +2228,7 @@ All on one file opened `O_APPEND`, after a `write()` that returned -1 `EIO` beca
 | `close()`, last descriptor | returns; the lease CLOSE goes out and the server resolves the range as a hole | returns as before; no lease CLOSE of the file is sent |
 | `open()` of that file after the last close | waits for the CLOSE | waits up to 30 s, then `EBUSY` |
 | controlled stop | passes | refused (`stop-refused`, `ownership-rc` busy) |
-| unmount | session revoke | the same: the revoke ends what is owed |
+| unmount | session revoke | the revoke ends what is owed; destroy first joins the worker, so it can wait out a send in flight (up to 10 s) |
 | other files | | unchanged until the window below fills |
 
 Nothing in this table shows "no NUL bytes" on a mount: that needs the server part.
@@ -2277,11 +2277,11 @@ An owed identity is one of the mount's 16. Once 15 later ones were issued, no cr
 | `782873537` | mounted | 37 test steps and the fault-hook build rc=0 |
 | `9900c9692` | unit | `progress_mutants.py` 137 of 137; `pool_mutants.py` 108, 28 (`K191:`) and 104 killed, 41 of 42 `identity:`/`append:` (the survivor is equivalent since K191 ends or owes the identity before the holder query; removed `a9db1a5fe`); all edited and listed unit tests, append step (probe included, no TSan warning) and loops rc=0. **core, TSan and ASan rc=1: `tests/test_open_interface` did not link** (two stubs missing; fixed `1c2f98765`) |
 | `a9db1a5fe` (`src/`, `include/` as `9900c9692`) | build, core, TSan, ASan/UBSan | rc=0; TSan 30 of 30, ASan/UBSan 32 of 32 |
-| `a9db1a5fe` | mounted | 37 test steps and the fault-hook build rc=0 (7 to 154 s each): append (K129, K137, K142, K114, K188, K191), close and fsync (K171, K35, K110, K106, U1), K122, K33, geometry. No kept log has `stop-refused`, `unmount-unclean` or `left to the stop` |
+| `a9db1a5fe` | mounted | 37 test steps and the fault-hook build rc=0 (7 to 154 s each): append (K129, K137, K142, K114, K188, K191), close and fsync (K171, K35, K110, K106, U1), K122, K33, geometry. No kept log has `stop-refused`, `unmount-unclean` or `left to the stop`; the append tests keep no mount log, so this says nothing about K191's paths |
 
 Binaries, SHA-256 prefixes: `98a4262ab` `efs-fuse d1461274`, `efs-mgmt 52758649`, `tests/faults/efsd dd43b54f`, `symlink-replay-client b9ff852f`; `782873537` `efs-fuse c8d034fb`, `efs-mgmt 4fe53f91`, `efsd ced407e0`; `9900c9692` `efs-fuse 81d21e5b`, `efs-mgmt 3a7e45b4`, `efsd 976a670b`; `a9db1a5fe` `efs-fuse 3c72bafa`, `efs-mgmt 04055e74`, `efsd dadeb6fe`, `tests/faults/efsd ba6bea1a` (the fault-hook rebuild of the U1 steps: `efs-fuse 8b7f07d8`, `efs-mgmt 06da7634`, `tests/faults/efsd 7e686481`).
 
-Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256):
+Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256; the trees and sanitizer builds of the last three heads were removed from the host, listed in `PRUNED.txt` there):
 
 - `xorinox-commit4-first-items-logs.tar.gz` `5bcc7880b34872e504f64200a707a8c85bffd483246623e336ef4e82eb887887` (`b2d39883a`, `98a4262ab`)
 - `xorinox-head8-logs.tar.gz` `671b5dcd2675805aa1591f489154cc640cfe57d6fa349191786b8400af53f989` (`782873537`)
