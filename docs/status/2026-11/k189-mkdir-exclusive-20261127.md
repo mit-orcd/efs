@@ -148,6 +148,42 @@ Captures: `/Users/mike/efs-artifacts/k189-20261128/` (series logs, daemon and mo
 `SHA256SUMS` sha256 `e7886557709dd86fa9e5c53a7e3600fb9001d15bbccd1abde478ce86d9074189`. intel2 was left with no process,
 mount, screen or listener of these runs, and the run directory removed.
 
+## Stack frames under gcc 11 (gate failure, then fix `aa898fa88`)
+
+The gate on devel `02af2b463` + `2974bd6fa` failed 1 of 896 commands on node9900 and fstor007 (gcc 11.5, reported by
+the gate's session): [`test_txn_stack_frames.py`](../../../tests/test_txn_stack_frames.py), `server_raft_host_mkdir`
+32,800 bytes (limit 25,600) and `server_raft_host_rmdir` 89,552 (limit 81,920), both about 9 KB over the devel values
+in the test's table. The branch's own buffers are 69 bytes. Inferred, not seen: gcc 11 inlined a helper that holds a
+PREPARE-sized buffer into both functions.
+
+Fix: `host_prep`, `host_prep_async`, `host_prep_raw` and `host_prep_value` are `noinline`, and the new name's PREPARE
+payload moved out of `mkdir` into `host_prep_dentry_value`. Same calls and bytes sent.
+
+| frame, bytes (gcc 14.3.1, intel2, `-fstack-usage`, Makefile flags) | devel `02af2b463` | `2974bd6fa` | `aa898fa88` |
+|---|---|---|---|
+| `server_raft_host_mkdir` | 23,816 | 23,912 | 23,816 |
+| `server_raft_host_rmdir` | 80,720 | 80,720 | 80,720 |
+| `host_hashed_create_txn` | 21,872 | 21,872 | 4,592 |
+| `server_raft_host_rename_at` | 122,584 | 122,584 | 107,096 |
+| `host_unlink_txn` | 23,000 | 23,000 | 6,808 |
+
+No frame over 4,096 bytes is larger than on devel. **gcc 11 NOTRUN here** (intel2 has gcc 14 and 15): the gate's session
+runs the test on node9900 first. On `aa898fa88` (intel2): the frame test, `test_meta_apply`, K189 held `root`, `file`,
+`spread`, K184 held cases, 269 daemon-less tests reading the touched files, `mkdir_alloc_claim_gate.py` and the 8 daemon
+tests of the long series above all rc 0. `test_b6_unavailable.py` was started with no mode, hit the 250 s cap and was not
+rerun (its gate commands run one mode each; it reads no server source). Load series and full gate NOTRUN.
+
+The `version-guard` mutant of the run script still named the replaced call; `85f7a52cc` repoints it, and on that commit
+all three mutants are killed again (`root`, `file`, `spread` each give two successes; the unit case fails without the
+apply check). Captures: `mutants/SHA256SUMS` in the directory below, sha256
+`f83d8fa82e4ac43dd2fe7f3251909a8a393ed8b489aec63618755d27d3e284b3`.
+
+Reproduce, from a built tree on Linux: `python3 tests/test_txn_stack_frames.py --print` in each commit's tree, then
+`bash scripts/evidence/k189/intel2.sh $R long` and `bash scripts/evidence/k184/sliced.sh $R/src/fix`. Captures:
+`/Users/mike/efs-artifacts/k189-frames-20261127/`, `SHA256SUMS` sha256
+`ceef2d4a690c7ad26da0963918bb0bbb1fc81093615562079c1ff60ab2c53ad3`. intel2 left with no process or mount of these runs,
+the run directory removed, 0 kernel I/O error lines.
+
 ## Limits
 
 - Full gate NOTRUN; TSan and ASan NOTRUN; `make test` not run as a whole.

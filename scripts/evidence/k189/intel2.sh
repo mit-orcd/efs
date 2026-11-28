@@ -78,7 +78,7 @@ if m == 'no-live-check':
     edit('src/server/raft_host.c', 'old.type != EFS_META_DENT_TOMBSTONE)\n        rc = EFS_ERR_STALE;', 'old.type != EFS_META_DENT_TOMBSTONE)\n        rc = EFS_OK;')
 elif m == 'version-guard':
     edit('src/server/raft_host.c',
-         'rc = host_prep_raw(h, dsh, EFS_TXN_EXCL_VALUE, &t, &parts, k_dent,\n                                   kd, d_pay, d_pay_n, &prefs[np], &hint);',
+         'rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd, d_before,\n                                            d_before_bytes, v_dent, &prefs[np], &hint);',
          'rc = host_prep_async(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dent, kd,\n                    ({uint64_t v = 0; (void)efs_txn_ver_get(h->kv, k_dent, kd, &v); v;}),\n                    EFS_TXN_PUT, v_dent, sizeof(v_dent), &prefs[np], &hint);')
 else:
     edit('src/meta/meta_apply/create.c',
