@@ -32,10 +32,15 @@
  *   efs_append_flush_report and fuse_pressure_flush run under one
  *   deadline that their worker RPCs inherit; they return the EFS_ERR_* of
  *   the first failed PUT or REPORT, EFS_ERR_BUSY on the deadline, and
- *   write.c maps that to the caller's errno. */
+ *   write.c maps that to the caller's errno.
+ *   efs_append_flush_report_write (a write() only) also waits for cache room;
+ *   EFS_ERR_AGAIN when none came by the deadline: EAGAIN from write() where
+ *   nothing was accepted, EIO for an O_SYNC flush and a sent reservation. */
 
 pthread_mutex_t *append_mu(efs_ino_t ino);
 int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino);
+/* The same for a write(): waits for cache room inside its deadline (K170). */
+int efs_append_flush_report_write(efs_ino_t ino);
 /* Positive result: stripe busy, no PUT/REPORT attempted. Pressure callers
  * may select another inode within their existing bounded walk. */
 enum { FUSE_PRESSURE_CONTENDED = 1 };

@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""K170: the flush a write() runs itself waits for cache room; it does not answer ENOMEM or EIO.
+
+Unit level, not a mounted run, on real threads. Real bufpool.c and progress.c; real unit table,
+efs_dcache_flush_ino, dcache_flush_ino_pass and dcache_steal_dirty (client/write.c); real
+fuse_unit_begin, fuse_append_prepared, append_publish_burst, append_reserve_offset,
+efs_fuse_sync_write_result, the fsync path and the flush wrappers (efs_fuse). The dirty copy is
+modelled by its one allocation; PUT, REPORT, the dirty set, the append RPCs and slots are stubs.
+
+Paths (the four write() calls that publish first): unit (a unit past 64 chunks), burst (O_APPEND
+periodic publication), reserve (O_APPEND finding unpublished data), sync (O_SYNC and O_DSYNC).
+Modes, with every drain copy slot held by "other drains":
+  <path>:release   a held copy comes back once the writer waits: the write succeeds.
+  <path>:deadline  nothing comes back: EAGAIN at the deadline (EIO for sync, whose bytes were
+                   accepted), after one armed retry and no poll.
+  <path>:malloc    a real allocation failure is not waited for: ENOMEM (reserve, sync: EIO).
+  noise            other threads free memory that fits no copy: the pass is not re-run for it.
+  transient        a copy is refused twice while room exists and nobody frees: one retry, success.
+  late             the deadline passes inside a pass that follows a wait: EAGAIN, not EBUSY.
+  fence            a fenced session ends the wait with EIO.
+  fsync            fsync() is not a write(): it fails at once, as before.
+  two              two writers hold cache reservations that together leave no copy: both end by
+                   their deadline and release.
+  two_release      the same, one deadline short: its release admits the other.
+Run: python3 tests/test_k170_open_flush.py        (K170_MODES selects)
+"""
+from pathlib import Path
+import os, re, shlex, subprocess, tempfile
+import csrc
+from sanitize_env import cflags, wrap, timeout
+
+root = Path(__file__).resolve().parents[1]
+w = csrc.module('write')
+f = csrc.module('efs_fuse')
+
+
+def fn(src, name, optional=False):
+    m = re.search(r'^(?:static )?(?:int|void|struct unit_ino \*)\s*' + name + r'\([^;]+?\)\n\{', src, re.M)
+    if not m:
+        assert optional, name  # optional: a base tree, run as the failing control
+        return ''
+    return src[m.start():src.index('\n}', m.end()) + 2] + '\n'
+
+
+def struct(name):
+    a = w.index('struct %s {' % name)
+    return w[a:w.index('\n};', a) + 3] + '\n'
+
+
+unit_globals = ''.join(re.search(pat, w, re.M).group(0) + '\n' for pat in (
+    r'^static struct unit_ino \*g_units\[.*$', r'^static pthread_mutex_t g_unit_mu.*$',
+    r'^static pthread_cond_t g_unit_cv.*$', r'^static uint64_t g_unit_version.*$'))
+
+product = (fn(f, 'fuse_stat_errno') +
+           ''.join(fn(w, n) for n in ('unit_range', 'efs_client_unit_begin', 'efs_client_unit_end',
+                                      'dcache_steal_dirty', 'dcache_flush_ino_pass',
+                                      'efs_dcache_flush_ino')) +
+           fn(f, 'efs_append_flush_report_run') + fn(f, 'efs_append_flush_report') +
+           fn(f, 'append_flush_room_run', True) + fn(f, 'efs_append_flush_report_write', True) +
+           fn(f, 'append_publish_burst') + fn(f, 'append_reserve_offset') +
+           fn(f, 'fuse_unit_begin') + fn(f, 'fuse_append_prepared') +
+           fn(f, 'fuse_fsync_run', True) + fn(f, 'efs_fuse_fsync_ino') +
+           fn(f, 'efs_fuse_sync_write_result'))
+
+code = r'''
+#include "client_internal.h"
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#undef EFS_METRIC_SCOPE
+#define EFS_METRIC_SCOPE(x)
+#ifndef O_DSYNC
+#define O_DSYNC O_SYNC
+#endif
+static int fail_malloc;
+static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
+static pthread_mutex_t ent_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t ent_cv=PTHREAD_COND_INITIALIZER;
+static unsigned cond_waits;
+static int counted_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *ts){
+ pthread_mutex_lock(&ent_mu);cond_waits++;pthread_cond_broadcast(&ent_cv);pthread_mutex_unlock(&ent_mu);
+#ifdef __APPLE__
+ return pthread_cond_timedwait_relative_np(cv,mu,ts);
+#else
+ return pthread_cond_timedwait(cv,mu,ts);
+#endif
+}
+#ifdef __APPLE__
+#define pthread_cond_timedwait_relative_np counted_wait
+#else
+#define pthread_cond_timedwait counted_wait
+#endif
+#define malloc test_malloc
+#include "src/client/progress.c"
+#include "src/client/bufpool.c"
+#undef malloc
+#undef pthread_cond_timedwait_relative_np
+#undef pthread_cond_timedwait
+void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
+int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
+static __thread uint64_t deadline;
+static uint64_t stats_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
+void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+int efs_client_rpc_past_deadline(void){return deadline&&stats_now_ms()>=deadline;}
+static int fenced;
+int efs_client_session_fenced(void){return __atomic_load_n(&fenced,__ATOMIC_SEQ_CST);}
+void efs_rdcache_trim(void){}
+void efs_dcache_trim_metadata(void){}
+
+/* The storage model: one dirty chunk per file until a pass publishes it. */
+#define NINO 64
+static int dirty[NINO];
+static uint64_t puts_done;
+static unsigned passes[NINO];
+uint64_t efs_dcache_puts_done(void){return __atomic_load_n(&puts_done,__ATOMIC_SEQ_CST);}
+static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
+static int virt_kind(efs_ino_t i){(void)i;return 0;}
+static int efs_ino_has_unpublished(efs_ino_t i){return dirty[i];}
+static int efs_wb_sync_ino(efs_ino_t i){(void)i;return EFS_OK;}
+static pthread_mutex_t stripes[NINO];
+static pthread_mutex_t *append_mu(efs_ino_t i){return &stripes[i];}
+#define APPEND_MU_N 64
+static int wb_lock_budget_observed(pthread_mutex_t *m,int *a){*a=1;pthread_mutex_lock(m);return EFS_OK;}
+static int wb_lock_budget(pthread_mutex_t *m){pthread_mutex_lock(m);return EFS_OK;}
+struct flush_pipe {int rc;};
+static void dcache_ensure(void){}
+static int dcache_dirty_cis_of(efs_ino_t i,uint32_t **out){passes[i]++;if(!dirty[i])return 0;*out=calloc(1,sizeof(**out));return 1;}
+static int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
+static int copied;
+static void flush_pipe_init(struct flush_pipe *p){p->rc=EFS_OK;}
+static int flush_pipe_add(struct flush_pipe *p,efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t o,uint32_t n,const struct efs_chunk_entry *obs){
+ (void)p;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;copied=1;efs_buf_free(b,l);dirty[i]=0;__atomic_add_fetch(&puts_done,1,__ATOMIC_SEQ_CST);return EFS_OK;}
+static unsigned refuse_next;
+static int late;
+static int flush_pipe_drain(struct flush_pipe *p){
+ /* late: a pass that got its copy runs out the deadline, as a PUT or REPORT wait does */
+ if(late&&copied){while(!efs_client_rpc_past_deadline())usleep(1000);p->rc=EFS_ERR_BUSY;}
+ return p->rc;}
+/* The product's copy allocation (dcache_steal_dirty_budgeted): refusal returns the allocator's result. */
+static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
+ (void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
+ if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}
+ *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
+static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
+''' + re.search(r'^#define UNIT_BUCKETS.*$', w, re.M).group(0) + '\n' + struct('unit_span') + struct('unit_ino') + unit_globals + fn(w, 'unit_find') + r'''
+/* REPORT stub: it published the file, so its units retire. */
+int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}
+
+/* The O_APPEND surroundings. */
+static int burst_due;
+static int efs_open_append_burst_note(efs_ino_t i,uint64_t n){(void)i;(void)n;return burst_due;}
+static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n){(void)i;(void)r;(void)n;}
+static void efs_open_append_burst_begin(efs_ino_t i,uint64_t n){(void)i;(void)n;}
+struct efs_append_stage {efs_ino_t ino;};
+static unsigned commits;
+int efs_client_append_stage_alloc(efs_ino_t ino,size_t size,struct efs_append_stage **out){(void)size;*out=calloc(1,sizeof(**out));(*out)->ino=ino;return EFS_OK;}
+int efs_client_append_stage_enter(struct efs_append_stage *p){return dirty[p->ino]?EFS_ERR_AGAIN:EFS_OK;}
+void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}
+void efs_client_append_stage_commit(struct efs_append_stage *p,uint64_t o,const void *b){(void)p;(void)o;(void)b;commits++;}
+void efs_client_append_stage_free(struct efs_append_stage *p){free(p);}
+void efs_client_stage_unpin(efs_ino_t i){(void)i;}
+void efs_client_stage_pin(efs_ino_t i){(void)i;}
+static int append_identity_begin(efs_ino_t i,struct efs_opid_req *q,int *held){(void)i;memset(q,0,sizeof(*q));*held=1;return 0;}
+static int append_publication_wait(efs_ino_t i,int *held){(void)i;(void)held;return EFS_OK;}
+static int append_retry_wait(efs_ino_t i,unsigned us,int *held){(void)i;(void)us;(void)held;assert(!"reserve retried");return EFS_ERR_IO;}
+static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;return 1;}
+static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
+void efs_client_append_end(int slot){(void)slot;}
+int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q){(void)e;(void)i;(void)l;(void)q;return EFS_OK;}
+int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start){(void)e;(void)i;(void)q;*start=0;*end=l;return EFS_OK;}
+int efs_dcache_trace_on(void){return 0;}
+static int efs_write_extent_valid(uint64_t o,uint64_t l,uint32_t c){(void)o;(void)l;(void)c;return EFS_OK;}
+void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+void efs_client_lock_dir(efs_ino_t i){(void)i;}
+void efs_client_unlock_dir(efs_ino_t i){(void)i;}
+struct efs_client g_client;                          /* zeroed: chunk size defaults */
+static int efs_export_get_inode_stub(efs_ino_t i,struct efs_inode *r){(void)i;r->size=0;return 0;}
+#define efs_export_get_inode(e,i,r) efs_export_get_inode_stub(i,r)
+#define efs_export_set_size(e,i,s) ((void)(s))
+
+/* The fsync path around the flush. */
+typedef uint64_t fuse_ino_t;
+struct fuse_file_info {int flags;uint64_t fh;};
+static efs_ino_t efs_file_ino(struct fuse_file_info *fi,efs_ino_t i){return fi?fi->fh:i;}
+int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
+static int efs_file_sync_error(struct fuse_file_info *fi,efs_ino_t i,int s,int rc){(void)fi;(void)i;(void)s;return rc;}
+int efs_client_data_commit(efs_ino_t i){(void)i;return EFS_OK;}
+static void efs_fuse_log_err(const char *op,int rc,fuse_ino_t i,uint64_t o,size_t n,const char *p){(void)op;(void)rc;(void)i;(void)o;(void)n;(void)p;}
+int efs_fuse_fsync_ino(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi);
+int append_publish_burst(efs_ino_t ino);
+''' + ('static int fuse_fsync_run(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi,int in_write);\n'
+       'int efs_append_flush_report_write(efs_ino_t ino);\n' if 'fuse_fsync_run' in f else '') + product + r'''
+/* Every copy slot a drain may take, held by "other drains". */
+static void *held[4096];static int nheld;
+static void hold_all(void){efs_buf_drain_enter();while((held[nheld]=efs_buf_alloc(EFS_CHUNK_SIZE)))assert(++nheld<4096);efs_buf_drain_leave();assert(nheld>0);}
+static void release_all(void){while(nheld)efs_buf_free(held[--nheld],EFS_CHUNK_SIZE);}
+static void wait_for_waiter(void){pthread_mutex_lock(&ent_mu);while(!cond_waits)pthread_cond_wait(&ent_cv,&ent_mu);pthread_mutex_unlock(&ent_mu);}
+static void *releaser(void *p){(void)p;wait_for_waiter();release_all();return NULL;}
+static int noise_stop;static unsigned noise_frees;
+/* Reads on a busy mount: buffers taken above the drain limit and given back; no copy slot opens. */
+static void *noise(void *p){(void)p;while(!__atomic_load_n(&noise_stop,__ATOMIC_SEQ_CST)){void *b=efs_buf_alloc_read(EFS_CHUNK_SIZE);assert(b);efs_buf_free(b,EFS_CHUNK_SIZE);noise_frees++;usleep(100);}return NULL;}
+static void *fencer(void *p){(void)p;wait_for_waiter();__atomic_store_n(&fenced,1,__ATOMIC_SEQ_CST);efs_buf_pressure_progress();return NULL;}
+
+/* One write() of the path, on file ino, as the FUSE entry runs it: a deadline and a wait scope.
+ * Returns 0 for success or the negative errno. */
+static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *took){
+ struct fuse_file_info fi={0,ino};
+ uint64_t t0=stats_now_ms();int rc;
+ if(!strcmp(path,"unit")){
+  /* 63 dirty chunks in one unit already: the next overlapping write would pass 64. */
+  assert(!efs_client_unit_begin(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE));
+  efs_client_unit_end(ino,0,(uint64_t)EFS_PUB_UNIT_MAX*EFS_CHUNK_SIZE);
+ }
+ dirty[ino]=1;
+ deadline=t0+budget_ms;
+ struct efs_wait_scope sc;efs_wait_scope_enter(&sc,deadline);
+ if(!strcmp(path,"unit"))rc=fuse_unit_begin(ino,(uint64_t)(EFS_PUB_UNIT_MAX-1)*EFS_CHUNK_SIZE,2*EFS_CHUNK_SIZE,0);
+ else if(!strcmp(path,"burst")||!strcmp(path,"reserve")){
+  burst_due=!strcmp(path,"burst");
+  rc=fuse_append_prepared(ino,"x",1);
+  if(rc==1)rc=0;
+ }else if(!strcmp(path,"sync")||!strcmp(path,"dsync")){
+  fi.flags=path[0]=='s'?O_SYNC:O_DSYNC;
+  rc=efs_fuse_sync_write_result(1,&fi);
+  if(rc==1)rc=0;
+ }else if(!strcmp(path,"fsync"))rc=efs_fuse_fsync_ino(0,0,&fi);
+ else assert(!"path");
+ efs_wait_scope_leave(&sc);
+ *took=stats_now_ms()-t0;
+ assert(!efs_buf_pressure_alloc_active()&&!efs_wait_current());
+ assert(!pthread_mutex_trylock(&stripes[ino]));pthread_mutex_unlock(&stripes[ino]);
+ return rc;
+}
+static void no_waiter_left(void){assert(!g_pressure_waiters&&!g_pressure_nwaiters);}
+
+#define RESERVE (64*EFS_CHUNK_SIZE)
+static pthread_mutex_t start_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t start_cv=PTHREAD_COND_INITIALIZER;static int reserved,go;
+struct writer {efs_ino_t ino;uint64_t budget,took;int rc;};
+static void *reserving_writer(void *p){
+ struct writer *me=p;
+ assert(!efs_buf_reserve(RESERVE));                 /* as fuse_write_admit */
+ pthread_mutex_lock(&start_mu);reserved++;pthread_cond_broadcast(&start_cv);while(!go)pthread_cond_wait(&start_cv,&start_mu);pthread_mutex_unlock(&start_mu);
+ me->rc=do_write("unit",me->ino,me->budget,&me->took);
+ efs_buf_unreserve();                               /* as efs_fuse_write_run, whatever the result */
+ return NULL;
+}
+int main(int argc,char **argv){
+ assert(argc==2);
+ assert(!setenv("EFS_DCACHE_HARD_BYTES","67108864",1));
+ assert(!setenv("EFS_DCACHE_DRAIN_BYTES","33554432",1));
+ for(int i=0;i<NINO;i++)pthread_mutex_init(&stripes[i],NULL);
+ pthread_mutex_init(&g_client.idx_mu,NULL);
+ char path[16];const char *mode=strchr(argv[1],':');uint64_t took;
+ if(mode){
+  snprintf(path,sizeof(path),"%.*s",(int)(mode-argv[1]),argv[1]);mode++;
+  int sync=!strcmp(path,"sync")||!strcmp(path,"dsync");
+  if(!strcmp(mode,"release")){
+   hold_all();pthread_t t;assert(!pthread_create(&t,NULL,releaser,NULL));
+   /* a writer that never waits (the base) must not leave the releaser asleep */
+   int rc=do_write(path,3,5000,&took);
+   printf("%s rc=%d took_ms=%llu passes=%u cond_waits=%u\n",argv[1],rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
+   assert(rc==0&&took<5000&&!dirty[3]);
+   assert(!pthread_join(t,NULL));assert(passes[3]<=4);
+  }else if(!strcmp(mode,"deadline")){
+   hold_all();
+   int rc=do_write(path,3,200,&took);
+   printf("%s rc=%d took_ms=%llu passes=%u cond_waits=%u\n",argv[1],rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
+   assert(rc==(sync?-EIO:-EAGAIN)&&took>=200&&dirty[3]);
+   assert(passes[3]==2&&cond_waits>=1&&cond_waits<=2); /* one armed retry, one wait: no poll */
+   release_all();
+  }else if(!strcmp(mode,"malloc")){
+   fail_malloc=1;                                   /* the pool's first slab */
+   int rc=do_write(path,3,5000,&took);
+   printf("%s rc=%d took_ms=%llu cond_waits=%u\n",argv[1],rc,(unsigned long long)took,cond_waits);fflush(stdout);
+   assert(rc==(sync||!strcmp(path,"reserve")?-EIO:-ENOMEM)&&!cond_waits);
+  }else assert(!"mode");
+ }else if(!strcmp(argv[1],"noise")){
+  /* Other threads free memory all through the wait, and none of it fits a copy: no re-run. */
+  hold_all();pthread_t t;assert(!pthread_create(&t,NULL,noise,NULL));
+  int rc=do_write("unit",3,200,&took);
+  __atomic_store_n(&noise_stop,1,__ATOMIC_SEQ_CST);assert(!pthread_join(t,NULL));
+  printf("noise rc=%d took_ms=%llu passes=%u frees=%u\n",rc,(unsigned long long)took,passes[3],noise_frees);fflush(stdout);
+  assert(rc==-EAGAIN&&took>=200&&noise_frees>10&&passes[3]<=3);
+  release_all();
+ }else if(!strcmp(argv[1],"transient")){
+  efs_buf_free(efs_buf_alloc(EFS_CHUNK_SIZE),EFS_CHUNK_SIZE); /* the pool is up and empty */
+  refuse_next=2;
+  int rc=do_write("unit",3,5000,&took);
+  printf("transient rc=%d took_ms=%llu passes=%u cond_waits=%u\n",rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
+  assert(rc==0&&took<5000&&passes[3]==3&&!cond_waits);
+ }else if(!strcmp(argv[1],"late")){
+  refuse_next=1;late=1;
+  int rc=do_write("unit",3,200,&took);
+  printf("late rc=%d took_ms=%llu passes=%u\n",rc,(unsigned long long)took,passes[3]);fflush(stdout);
+  assert(rc==-EAGAIN&&took>=200&&passes[3]==2);
+ }else if(!strcmp(argv[1],"fence")){
+  hold_all();pthread_t t;assert(!pthread_create(&t,NULL,fencer,NULL));
+  int rc=do_write("unit",3,5000,&took);
+  printf("fence rc=%d took_ms=%llu\n",rc,(unsigned long long)took);fflush(stdout);
+  assert(rc==-EIO&&took<5000);assert(!pthread_join(t,NULL));
+ }else if(!strcmp(argv[1],"fsync")){
+  hold_all();
+  int rc=do_write("fsync",3,5000,&took);
+  printf("fsync rc=%d cond_waits=%u passes=%u\n",rc,cond_waits,passes[3]);fflush(stdout);
+  assert(rc==-EIO&&!cond_waits&&passes[3]==1);
+ }else if(!strcmp(argv[1],"two")||!strcmp(argv[1],"two_release")){
+  int staggered=argv[1][3]=='_';
+  struct writer a={3,300,0,1},b={4,staggered?10000u:300u,0,1};
+  pthread_t ta,tb;
+  assert(!pthread_create(&ta,NULL,reserving_writer,&a));assert(!pthread_create(&tb,NULL,reserving_writer,&b));
+  pthread_mutex_lock(&start_mu);while(reserved<2)pthread_cond_wait(&start_cv,&start_mu);pthread_mutex_unlock(&start_mu);
+  /* Other drains take what is left: with both reservations standing no copy fits; without one, one does. */
+  hold_all();
+  pthread_mutex_lock(&start_mu);go=1;pthread_cond_broadcast(&start_cv);pthread_mutex_unlock(&start_mu);
+  assert(!pthread_join(ta,NULL));assert(!pthread_join(tb,NULL));
+  printf("%s a rc=%d took_ms=%llu passes=%u; b rc=%d took_ms=%llu passes=%u\n",argv[1],a.rc,(unsigned long long)a.took,passes[3],b.rc,(unsigned long long)b.took,passes[4]);fflush(stdout);
+  assert(g_reserved==0);
+  assert(passes[3]<=8&&passes[4]<=8);               /* no ping-pong: a loop would run hundreds in 300 ms */
+  if(staggered)assert(a.rc==-EAGAIN&&a.took>=300&&b.rc==0&&b.took>=250&&b.took<10000);
+  else {assert((a.rc==-EAGAIN||b.rc==-EAGAIN)&&(a.rc==0||a.rc==-EAGAIN)&&(b.rc==0||b.rc==-EAGAIN));}
+  release_all();
+ }else assert(!"mode");
+ no_waiter_left();
+ return 0;
+}
+'''
+
+modes = os.environ.get('K170_MODES', ' '.join(
+    '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync') for m in ('release', 'deadline', 'malloc')
+) + ' noise transient late fence fsync two two_release').split()
+cc = shlex.split(os.environ.get('CC', 'cc'))
+clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
+with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(code)
+    subprocess.run(cc + ['-std=gnu11', '-D_GNU_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
+                         '-Wno-unused-function', '-Wno-unused-variable', '-Wno-misleading-indentation',
+                         '-pthread'] + ([] if clang else ['-Wno-clobbered', '-Wno-tsan']) + cflags() +
+                   ['-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
+                    str(p), '-o', str(p.with_suffix(''))], check=True)
+    failed = []
+    for mode in modes:
+        try:
+            rc = subprocess.run(wrap() + [str(p.with_suffix('')), mode], timeout=timeout(30)).returncode
+        except subprocess.TimeoutExpired:
+            rc = 'timeout'
+        if rc:
+            failed.append('%s=%s' % (mode, rc))
+if failed:
+    raise SystemExit('K170 open flush FAIL: ' + ' '.join(failed))
+print('K170 open flush PASS: a write() that must publish first waits for cache room inside its deadline')

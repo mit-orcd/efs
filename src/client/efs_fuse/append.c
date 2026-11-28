@@ -137,6 +137,71 @@ int efs_append_flush_report(struct fuse_file_info *fi, efs_ino_t ino)
     return rc;
 }
 
+static int append_flush_room_run(efs_ino_t ino, struct efs_buf_pressure_waiter *w)
+{
+    int outer = efs_buf_pressure_alloc_scope(1);
+    uint64_t started = 0;
+    unsigned passes = 0;
+    int rc;
+    for (;;) {
+        /* Armed before the pass, as write admission: a release during it is kept. */
+        efs_buf_pressure_reset();
+        if (w->registered) {
+            /* A fenced session fails mutations with EIO; a fence wakes this wait. */
+            if (efs_client_session_fenced()) { rc = EFS_ERR_FENCED; break; }
+            efs_rdcache_trim();
+            efs_dcache_trim_metadata();
+            efs_buf_pressure_scratch_arm();
+        }
+        uint64_t done = efs_dcache_puts_done();
+        rc = efs_append_flush_report(NULL, ino);
+        passes++;
+        if (!w->registered) {
+            if (rc != EFS_ERR_DRAIN_BUDGET)
+                goto out; /* never waited */
+            started = stats_now_ms();
+            efs_buf_pressure_begin(w);
+            /* A request no budget can hold: never the head, so it queues nobody, and
+             * a release wakes it only when a drain copy fits (progress still does).
+             * Without it every free by any thread re-ran the pass. */
+            efs_buf_pressure_need(UINT64_MAX, 0);
+            continue;
+        }
+        if (rc == EFS_ERR_BUSY && efs_client_rpc_past_deadline())
+            rc = EFS_ERR_AGAIN;
+        if (rc != EFS_ERR_DRAIN_BUDGET)
+            break;
+        efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
+        int wait_rc = efs_buf_pressure_wait(efs_client_rpc_deadline_ms());
+        if (wait_rc != EFS_OK) {
+            rc = wait_rc == EFS_ERR_BUSY ? EFS_ERR_AGAIN : wait_rc;
+            break;
+        }
+    }
+    fprintf(stderr, "write-room-wait ino=%llu passes=%u waited_ms=%llu rc=%d\n",
+            (unsigned long long)ino, passes,
+            (unsigned long long)(stats_now_ms() - started), rc);
+out:
+    efs_buf_pressure_alloc_scope(outer);
+    return rc;
+}
+
+/* K170: the flush a write() must run before it can go on. A buffer the cache
+ * budget refuses it is room that other drains still hold, not this write's
+ * verdict: wait for it, with no append stripe held and no drain copy of its
+ * own, and publish again. The caller keeps its reservations, so the wait ends
+ * at the write's deadline at the latest, as EFS_ERR_AGAIN. A real allocation
+ * failure stays EFS_ERR_NOMEM. fsync and close do not come here. */
+int efs_append_flush_report_write(efs_ino_t ino)
+{
+    struct efs_buf_pressure_waiter waiter = { 0 };
+    int rc;
+    pthread_cleanup_push(efs_buf_pressure_end, &waiter);
+    rc = append_flush_room_run(ino, &waiter);
+    pthread_cleanup_pop(1);
+    return rc;
+}
+
 /* Background publication is not fsync: flush a fixed dirty cohort, then
  * publish completed PUTs. Do not wait for subsequently accepted WB jobs or all
  * of the inode's future PUT windows, and never consume a foreground WB error.
@@ -485,7 +550,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                     /* No live unit or acceptor belongs to this request yet.
                      * Publish old units before retrying admission. */
                     efs_buf_pressure_unlock(append_mu(ino)); held = 0;
-                    rc = efs_append_flush_report(NULL, ino);
+                    rc = efs_append_flush_report_write(ino);
                     if (rc != EFS_OK) break;
                     rc = wb_lock_budget(append_mu(ino));
                     if (rc != EFS_OK) break;
@@ -590,7 +655,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
         if(held)efs_buf_pressure_unlock(append_mu(ino));
-        if (stage && !sent && !foreign && (rc == EFS_ERR_BUSY || rc == EFS_OK))
+        if (stage && !sent && !foreign &&
+            (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN || rc == EFS_OK))
             return -EAGAIN; /* Local admission refused; no reservation exists. */
         return -EIO;
     }
@@ -649,7 +715,7 @@ int append_publish_burst(efs_ino_t ino)
 {
     if (!efs_open_append_burst_note(ino, stats_now_ms()))
         return EFS_OK;
-    int rc = efs_append_flush_report(NULL, ino);
+    int rc = efs_append_flush_report_write(ino);
     efs_open_append_burst_published(ino, rc, stats_now_ms());
     return rc;
 }

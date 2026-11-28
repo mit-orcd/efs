@@ -27,7 +27,7 @@ uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 static int scoped(void) {struct efs_wait_scope *s=efs_wait_current();return s&&s->absolute_ms==deadline;}
 static int efs_dcache_trace_on(void) {return 0;}
 static uint64_t efs_file_ino(struct fuse_file_info *fi,int unused) {(void)fi;(void)unused;return 42;}
-static int efs_fuse_fsync_ino(int ino,int data,struct fuse_file_info *fi) {(void)ino;(void)fi;assert(deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
+static int fuse_fsync_run(int ino,int data,struct fuse_file_info *fi,int in_write) {(void)ino;(void)fi;assert(in_write&&deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
 static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}

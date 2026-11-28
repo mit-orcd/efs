@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 126 diagnostic keys in 306 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
+Found: 127 diagnostic keys in 307 (key, function) rows, 30 error codes; 406 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -88,7 +88,7 @@ Found: 126 diagnostic keys in 306 (key, function) rows, 30 error codes; 406 `fpr
 | `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` | `client/efs_fuse.append` |
 | `force-discard` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
-| `fsync-split` | `src/client/efs_fuse/write.c` | `efs_fuse_fsync_ino` | `client/efs_fuse.write` |
+| `fsync-split` | `src/client/efs_fuse/write.c` | `fuse_fsync_run` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_defer_run` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
@@ -352,3 +352,4 @@ Found: 126 diagnostic keys in 306 (key, function) rows, 30 error codes; 406 `fpr
 | `write-admission-fail` | `src/client/efs_fuse/write.c` | `fuse_write_admission_error` | `client/efs_fuse.write` |
 | `write-pressure-exhausted` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |
 | `write-queue` | `src/client/efs_fuse/writeback.c` | `efs_wb_enqueue_owned` | `client/efs_fuse.writeback` |
+| `write-room-wait` | `src/client/efs_fuse/append.c` | `append_flush_room_run` | `client/efs_fuse.append` |

@@ -248,10 +248,10 @@ static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size, int appe
             if (rc == EFS_OK)
                 rc = efs_client_report_dirty_ino(ino, 1);
         } else {
-            rc = efs_append_flush_report(NULL, ino);
+            rc = efs_append_flush_report_write(ino);
         }
-        if (rc != EFS_OK)
-            return fuse_stat_errno(rc);
+        if (rc != EFS_OK) /* AGAIN: no cache room by the deadline (K170) */
+            return rc == EFS_ERR_AGAIN ? -EAGAIN : fuse_stat_errno(rc);
     }
 }
 
@@ -267,7 +267,7 @@ static int fuse_append_prepared(efs_ino_t ino, const void *bytes, size_t size)
     if (rc == EFS_OK) rc = wb_lock_budget(append_mu(ino));
     if (rc != EFS_OK) {
         efs_client_append_stage_free(stage);
-        return fuse_stat_errno(rc);
+        return rc == EFS_ERR_AGAIN ? -EAGAIN : fuse_stat_errno(rc);
     }
     off_t offset = 0;
     rc = append_reserve_offset(ino, size, &offset, stage);
@@ -419,8 +419,8 @@ static int efs_fuse_write_run(const char *path, const char *buf, size_t size,
     return rc;
 }
 
-int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
-                              struct fuse_file_info *fi);
+static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
+                          struct fuse_file_info *fi, int in_write);
 
 /* Kernel follow-up fsync behavior is not the write callback's contract.
  * Finish publication before acknowledging an explicitly synchronous write,
@@ -430,7 +430,7 @@ static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
     if (written <= 0 || !fi || !(fi->flags & (O_SYNC | O_DSYNC)))
         return written;
     int datasync = (fi->flags & O_SYNC) != O_SYNC;
-    int rc = efs_fuse_fsync_ino(0, datasync, fi);
+    int rc = fuse_fsync_run(0, datasync, fi, 1);
     if (efs_dcache_trace_on())
         fprintf(stderr, "sync-write ino=%llu bytes=%d datasync=%d rc=%d\n",
                 (unsigned long long)efs_file_ino(fi, 0), written, datasync, rc);
@@ -765,8 +765,10 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     return rc;
 }
 
-int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
-                              struct fuse_file_info *fi)
+/* in_write: the flush of an O_SYNC write() waits for cache room (K170);
+ * its failure is EIO like any failed sync, since the bytes were accepted. */
+static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
+                          struct fuse_file_info *fi, int in_write)
 {
     uint64_t t0, t1, t2, flush_ms, report_ms;
     int rc;
@@ -775,7 +777,8 @@ int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
     t0 = stats_now_ms();
     efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);
     int was_stalled = efs_wb_inode_stalled(file);
-    rc = efs_append_flush_report(fi, file);
+    rc = in_write ? efs_append_flush_report_write(file)
+                  : efs_append_flush_report(fi, file);
     rc = efs_file_sync_error(fi, file, was_stalled, rc);
     /* Published is not durable when servers acknowledge asynchronously.
      * K35 (D42): prove each stripe this client wrote to the file, COMMIT
@@ -811,6 +814,12 @@ int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
         return -EIO;
     }
     return 0;
+}
+
+int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
+                              struct fuse_file_info *fi)
+{
+    return fuse_fsync_run(ino, isdatasync, fi, 0);
 }
 
 int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)
