@@ -2117,7 +2117,7 @@ The forced case of K170 is its driver `scripts/evidence/k170/open_flush_mounted.
 
 ## 27. Commit 4, first items (Nov 28)
 
-K191 ([section 26](#26-k191-no-reservation-the-write-cannot-wait-for-nov-28)) is the first item. The others, all client only. Items of commit 4 not named here are not built.
+K191 ([section 26](#26-k191-no-reservation-the-write-cannot-wait-for-nov-28)) is the first item. The others, all client only. What is not built is [listed below](#commit-4-not-built).
 
 ### A background REPORT and a waiter (`0533d4a42`)
 
@@ -2141,6 +2141,63 @@ A caller that started to wait during a background REPORT's retry pause waited fo
 ### The clock of the identity sleeps (`98a4262ab`)
 
 Three sleeps of `inode_rpc.c` waited on the wall clock: set back, each sleep stretched until some identity ended. They use the monotonic clock now. `test_k171_append_identity.py` no longer paces with timed sleeps; its old "parked" proof broadcast a condition nobody was on and so proved nothing.
+
+### A wait scope ends the data RPC loops and the identity sleep (`9c53a24a8`)
+
+- **What changes for an application.** In a wait scope these loops no longer count attempts and no longer stop after a fixed time: they end B (30 s) after the later of their start and the operation's last progress, or at the scope's or the thread's deadline, whichever is first. Only an accepted answer is progress. In a mount every data call still has its 30 s or 60 s deadline (commit 5 lifts them), so the one mounted difference is under a deadline further than B (`fsync()`'s 60 s): a loop with no progress for B now ends there. No mounted run forces that case.
+- **Converted:** the two inode ladders, the session command, the PUT ticket, the degraded mark, the chunk map, and the admission sleep for a request identity (before: one second without a deadline). The append identity sleep gets B in a scope, started again each time an identity ends.
+- **Unchanged:** a caller without a scope keeps 8 or 16 attempts and the one second. The ticket admission sender takes a scope only so that queued callers can follow its record (`follow_only`); its batch keeps the 8 exchanges (the choice section 20 left open).
+- **Overshoot:** the pause between two attempts is clipped by the thread deadline only, so in a scope without one a loop can pass B by one pause (800 ms at most).
+
+The caps that stay, and who calls them for data (by reading):
+
+| RPC (attempts) | Data callers | What the cap's end gives |
+|---|---|---|
+| publication (8) | `publication_writeback.c`, which only tests call | none in the product |
+| lane writer view and bootstrap (8) | `efs_client_rpc_writer_admission_view`, which has no caller | none |
+| writer view (8) | the repull check in `write.c` | `BUSY`, an ordinary repull or replay; no error to the application |
+| chunk map (16) | ticket admission (`file_generation`), the map pull in `ops.c`, the `fsync` proof (`efs_client_rpc_object_live`), `open.c` | removed for a scoped thread, in the callee; `open()` is not a data wait |
+| query snapshot (16), session revoke (8) | not data | unchanged |
+
+### The head of the arrival order: measured, not built
+
+Question (section 20): is the slower stress mode's longer wait caused by the woken head keeping the order's turn while it waits for something else? Tree `98a4262ab` plus a probe patch that is not committed; 8 runs of `scripts/evidence/task-gh/k137_shared.py --mounts 1 --threads 32 --files 32 --seconds 45 --pause 0`, all PASS. A "take" is the head from leaving the sleep to holding an identity.
+
+| Run | Records | Calls over 2 s / longest | Takes | Take p99 / max (ms) | Head hold, sum (s) | of it: stripe retake / publication wait / stage (s) |
+|---|---|---|---|---|---|---|
+| 1 | 5711 | 0 / 1.3 s | 3900 | 229 / 375 | 41.6 | 41.3 / 0.001 / 0.044 |
+| 2 | 3634 | 8 / 2.4 s | 2340 | 384 / 734 | 33.0 | 32.9 / 0.001 / 0.012 |
+| 3 | 5504 | 0 / 1.7 s | 3625 | 220 / 632 | 34.5 | 34.3 / 0.003 / 0.031 |
+| 4 | 5812 | 0 / 1.6 s | 3999 | 223 / 382 | 41.8 | 41.6 / 0.001 / 0.042 |
+| 5 | 5738 | 0 / 1.4 s | 3874 | 227 / 422 | 36.9 | 36.7 / 0.001 / 0.039 |
+| 6 | 5646 | 0 / 1.6 s | 3811 | 227 / 430 | 38.5 | 38.3 / 0.000 / 0.051 |
+| 7 | 5699 | 0 / 1.5 s | 3883 | 196 / 455 | 37.2 | 36.9 / 0.001 / 0.056 |
+| 8 | 5435 | 0 / 1.6 s | 3654 | 252 / 680 | 37.2 | 37.0 / 0.002 / 0.042 |
+
+- The head's hold is the retake of the append stripe, nearly all of it. Publication and stage are not it.
+- The slow run has fewer and longer takes and no larger sum than the fast ones: consistent with the whole run being slower. Over 45 s the sum is under one of the 16 identity slots left idle.
+- **Verdict: the head-of-line wait is not shown to be the cause; nothing changed.** Giving the turn back before blocking (`efs_client_opid_notify()`) would need its own comparison. One slow run of eight; the cause of the slower mode stays unknown.
+- Binaries, SHA-256 prefixes: `efs-fuse 52251f1a`, `efs-mgmt 87d2b81a`, `tests/faults/efsd 4b425aac`.
+
+### Removed (`13ec0ec86`)
+
+`efs_client_append_begin` had no product caller. `test_append_sequence.py` now runs `efs_client_append_try_begin`.
+
+<a id="commit-4-not-built"></a>
+### Commit 4: not built
+
+| Item | Why not |
+|---|---|
+| Receipt lookup with its own bound B, and asking the next member after 2 s while still listening (sections 13 and 14) | It raises the 8 s `rpc_resolve_ms` to 30 s, against the standing rule never to raise a bound. **Needs a ruling**, together with the changes of the same kind built above (identity sleep 1 s to B, attempt caps removed in a scope). |
+| Member connection pool wait (`node_cache.c`, 5 s) in arrival order | not started |
+| Session start's wait (own 30 s end, 1 ms poll) | not started |
+| Untimed `writeback.c` waits without a deadline | left: each ends with the jobs it waits for |
+| The 400-attempt reservation loop of `O_APPEND` | unchanged |
+| Append stripe per file or released across the wait; the queued stage keeping its stripe, and the walk of that case on the K170 tree | not built, not walked again |
+| One predicate for `opid_room_locked` and `opid_take_locked` | a shared helper has to be added to every harness that slices `opid_take_locked` |
+| A refused `ledger_remove` leaving an unsent ticket `putting` | only under a corrupt ledger |
+| K172's end-of-call errno and the mapping at `efs_fuse/write.c:164`, with the unit gate's `EAGAIN` | waits for the devel head with K176 |
+| Base-chunk fetch; section 14's fence and unmount checks | in no commit's row |
 
 ### Runs (`xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs; three members on one host, TCP on loopback)
 
