@@ -23,13 +23,19 @@ LIMIT_S = 60
 WB, PUT = 'src/client/efs_fuse/writeback.c', 'src/client/write.c'
 WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_pool_budget'
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
+COMPACT = 'test_put_ticket_compact'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
 APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
+IDENT, RESERVE = 'test_k171_append_identity', 'test_append_reserve_budget'
 RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 HELD = 'test_k171_held_unit_deadline'
 DRAIN = 'test_wb_drain_budget'
+OPEN, HANDOFF = 'src/client/efs_fuse/open.c', 'test_k171_append_handoff'
+TURN = 'src/client/inode_rpc.c'
+PREPARED, BATCH = 'test_append_prepared', 'test_meta_flush_batch'
+DC, PROOF, CUT = 'src/client/data_commit.c', 'test_k171_commit_wait', 'test_k106_commit_cut'
 PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
 
 MUTANTS = {
@@ -99,10 +105,34 @@ MUTANTS = {
         'src/client/progress.c', 'if (v.end && !source->of_self)', 'if (v.end)', SHARD),
     'PUT: a queued job renews nobody': (
         PUT, 'efs_line_served(&g_put_sh[si].room);', '', SHARD),
+    'ledger: a retired slot is found': (
+        OWNER, 'g_ledger.e[at].ticket.id.seq == seq && !g_ledger.e[at].gone', 'g_ledger.e[at].ticket.id.seq == seq', COMPACT),
+    'ledger: a walk returns a retired slot': (
+        OWNER, 'while (at < g_ledger.end && g_ledger.e[at].gone) at++;', '', COMPACT),
+    'ledger: a walk repeats its ticket': (
+        OWNER, 'ledger_slot_of(seq + 1)', 'ledger_slot_of(seq)', COMPACT),
+    'ledger: a retired ticket stays indexed': (
+        OWNER, '*at = e->same_next;', '', COMPACT),
+    'ledger: compaction keeps retired slots': (
+        OWNER, 'if (!g_ledger.e[i].gone) g_ledger.e[out++]', 'g_ledger.e[out++]', COMPACT),
+    'ledger: compaction leaves the head behind': (
+        OWNER, 'g_ledger.head = 0;\n        g_ledger.end = out;', 'g_ledger.end = out;', COMPACT),
+    'ledger: retiring follows a broken link': (OWNER, 'if (!link) return 0;', '', COMPACT),
+    'ledger: a refused retirement closes its stripe': (
+        OWNER, 'if (!gone || !ledger_remove(gone)) continue;',
+        'if (!gone) continue;\n        ledger_remove(gone);', COMPACT),
+    'ledger: a completion follows a broken link': (
+        OWNER, 'ledger_linked(seq);\n        if (!e) break;', 'ledger_linked(seq);', COMPACT),
+    'ledger: a broken link reads as absent': (
+        OWNER, 'return EFS_ERR_PROTO; /* no verdict', 'return EFS_ERR_NOT_FOUND; /* no verdict', COMPACT),
+    'ledger: a broken link is said every time': (
+        OWNER, 'if (!__atomic_exchange_n(&said, 1, __ATOMIC_ACQ_REL))', 'if ((void)said, 1)', COMPACT),
+    'ledger: a fault build goes on past a broken link': (
+        OWNER, '#if EFS_FAULTS\n        abort();\n#endif\n', '', COMPACT),
     'ledger: a settle wakes nobody': (
         OWNER, 'if (freed) efs_line_wake(&g_ledger.room);', '(void)freed;', TICKET),
     'ledger: a never-sent release wakes nobody': (
-        OWNER, 'efs_line_wake(&g_ledger.room);\n    } else if (e) {', '} else if (e) {', TICKET),
+        OWNER, 'if (ledger_remove(e)) efs_line_wake(&g_ledger.room);', '(void)ledger_remove(e);', TICKET),
     'ledger: a finished PUT asks for no settle': (
         OWNER, 'if (kick) efs_client_put_settle_kick();\n}\n\nvoid efs_client_put_done', '(void)kick;\n}\n\nvoid efs_client_put_done', TICKET),
     'ledger: a taken slot renews nobody': (
@@ -127,6 +157,12 @@ MUTANTS = {
     'RPC: a full stream is asked again here': (
         'src/client/inode_rpc.c', 'if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))',
         'if(0 && efs_client_put_stream_full(ticket))', RPC),
+    'admission: a new low renews the head alone': (
+        BUFS, 'for (struct efs_buf_pressure_waiter *q = w; q; q = q->next)\n                q->moved_ms = now;',
+        'w->moved_ms = now;', BUF),
+    'batch: a sender without a scope is not followed': (
+        OWNER, 'const int unscoped = !efs_wait_current();\n        if (unscoped) efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());\n',
+        'const int unscoped = 0;\n        if (efs_wait_record())\n', TICKET),
     'admission: a newcomer reserves past the head': (
         BUFS, '(!head || head == t_pressure_waiter) && ', '((void)head, 1) && ', BUF),
     'admission: a prefetch takes the head\'s room': (
@@ -141,7 +177,7 @@ MUTANTS = {
     'admission: a reservation renews nobody behind': (
         BUFS, 'w->moved_ms = now;', '(void)now;', BUF),
     'admission: a new low renews nothing': (
-        BUFS, 'w->moved_ms = efs_wait_now_ms();', '(void)0;', BUF),
+        BUFS, 'q->moved_ms = now;\n        }\n        w->best', '(void)now;\n        }\n        w->best', BUF),
     'admission: any shortfall renews': (
         BUFS, 'if (shortfall < w->best) {', 'if (shortfall <= w->best + (g_hard << 1)) {', BUF),
     'admission: becoming head renews': (
@@ -162,10 +198,126 @@ MUTANTS = {
     'admission: a scoped drain BUSY leaves the scratch wait armed': (
         ADMIT, 'efs_wait_current()) {\n                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);',
         'efs_wait_current()) {', SCRATCH),
-    'append: a refused stage counts against the attempts': (
-        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', '', STAGE),
-    'append: a refused stage is exempt without a deadline': (
-        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', 'attempt--;', STAGE),
+    'append: a refused slot is retried': (
+        APPEND, 'if (rc != EFS_OK) break;\n            }\n            if (slot < 0) {',
+        'if (rc != EFS_OK) continue;\n            }\n            if (slot < 0) {', STAGE),
+    'identity: taken before the publication wait': (
+        APPEND, 'rc=append_publication_wait(ino,&held);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n            rc=append_publication_wait(ino,&held);', IDENT),
+    'identity: taken before the stage queue': (
+        APPEND, 'rc = efs_client_append_stage_enter(stage);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                rc = efs_client_append_stage_enter(stage);', IDENT),
+    'identity: taken before the writers\' wait': (
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                    rc = efs_client_unit_wait_writers(ino);', IDENT),
+    'identity: taken before the stripe is retaken': (
+        APPEND, 'rc = append_lock(ino, "append");\n                    if (rc != EFS_OK) break;',
+        'if (slot < 0) slot = efs_client_append_try_begin(&q);\n                    rc = append_lock(ino, "append");\n                    if (rc != EFS_OK) break;', IDENT),
+    'identity: a sent one is given up for a wait': (
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);',
+        'if (slot >= 0) { efs_client_append_end(slot); slot = -1; sent = 0; }\n                    rc = efs_client_unit_wait_writers(ino);', IDENT),
+    'identity: the probe keeps it': (
+        APPEND, 'efs_client_append_end(slot); slot = -1;\n                if (pr ==', 'if (pr ==', RESERVE),
+    'identity: the stage is kept through the sleep': (
+        APPEND, '    if (stage) efs_client_append_stage_leave(stage);\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n',
+        '    (void)stage;\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n', IDENT),
+    'identity: the stripe is kept through the sleep': (
+        APPEND, '    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n    if (slot == -2)',
+        '    if (slot == -2)', IDENT),
+    'identity: any sleeper leaves': (
+        TURN, 'if (opid_turns == me && ', 'if (', IDENT),
+    'identity: no notify after a take': (
+        APPEND, 'if (turn->order) { turn->order = 0; efs_client_opid_notify(); }', 'turn->order = 0;', IDENT),
+    'identity: the newest sleeper first': (
+        TURN, '(*at)->order < me->order', '(*at)->order > me->order', IDENT),
+    'identity: several leave on one change': (
+        TURN, 'g_client.opid_changes != opid_turn_used && ', '', IDENT),
+    'identity: leaves without room': (
+        TURN, ' && opid_room_locked()) {', ') {', IDENT),
+    'identity: the reply window is ignored': (
+        TURN, 'return room && (!low || g_client.opid_next - low < EFS_OPID_REPLY_CACHE);', 'return room;', IDENT),
+    'identity: an end wakes no turn sleeper': (
+        TURN, 'pthread_cond_broadcast(&opid_turn_cv);\n    /* The space', '/* The space', IDENT),
+    'identity: a notify wakes no turn sleeper': (
+        TURN, 'pthread_cond_broadcast(&opid_turn_cv);\n    pthread_mutex_unlock(&opid_mu);\n}',
+        'pthread_mutex_unlock(&opid_mu);\n}', IDENT),
+    'identity: turn sleepers on the realtime clock': (
+        TURN, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||\n        pthread_cond_init(&opid_turn_cv',
+        'pthread_cond_init(&opid_turn_cv', IDENT),
+    'identity: a sleeper that gives up says nothing': (
+        APPEND, 'if (turn.order) efs_client_opid_notify();', '(void)turn;', IDENT),
+    'identity: a sleep costs an attempt': (
+        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+            }''', '''if (slot == -1) continue;
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+            }''', IDENT),
+    'identity: a sleep before the probe costs an attempt': (
+        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                int pr''', '''if (slot == -1) continue;
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                int pr''', RESERVE),
+    'identity: exhaustion is slept on': (
+        APPEND, 'if (slot == -2) return -2;', '', IDENT),
+    'identity: the second without a deadline restarts': (
+        APPEND, 'if (!*until) *until = now + 1000;', '*until = now + 1000;', IDENT),
+    'append: an occupied stage does not wait for the writers': (
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);\n                    if (rc == EFS_OK) ', '', STAGE),
+    'append: a round of old units is free': (
+        APPEND, 'held = 1;\n                    continue;\n                }\n                /* K171: BUSY ends',
+        'held = 1;\n                    attempt--;\n                    continue;\n                }\n                /* K171: BUSY ends', STAGE),
+    'append: a running publication is not waited for': (
+        APPEND, 'rc=efs_open_append_published_wait(ino);', 'rc=EFS_OK;', 'test_append_reserve_budget'),
+    'append: the publication wait keeps the stripe': (
+        APPEND, '            efs_buf_pressure_unlock(append_mu(ino));*held=0;\n            rc=efs_open_append_published_wait(ino);',
+        '            rc=efs_open_append_published_wait(ino);', 'test_append_reserve_budget'),
+    'handoff: the wait ignores the publisher': (
+        OPEN, 'efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);', '(void)0;', HANDOFF),
+    'handoff: an end wakes nobody': (
+        OPEN, '    efs_watch_drop(pub);\n    efs_cv_broadcast(&g_append_pub_cv);\n', '    efs_watch_drop(pub);\n', HANDOFF),
+    'handoff: a row not its own is ended': (
+        OPEN, 'if (!r || r->append_pub != pub)', 'if (!r)', HANDOFF),
+    'handoff: a publication with no row stays watched': (
+        OPEN, '    efs_watch_drop(pub);\n    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n',
+        '    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n    efs_watch_drop(pub);\n', HANDOFF),
+    'commit: silence ends the wait inside a scope': (DC, 'efs_wait_moved(&w, now);', '(void)0;', PROOF),
+    'commit: the operation around hears nothing': (
+        DC, 'efs_wait_event(); /* progress of an operation around this one */', '(void)0;', PROOF),
+    'commit: an end of all wakes the proof only later': (DC, 'g->completed >= n || ', '(n == 0) || ', PROOF),
+    'commit: the proof keeps no reserve': (
+        DC, 'uint64_t proof_at = deadline - reserve;', 'uint64_t proof_at = deadline;', PROOF),
+    'commit: the reserve is not capped': (DC, 'if (reserve > 5000) reserve = 5000;', '', PROOF),
+    'commit: the sleep ignores the proof time': (
+        DC, 'efs_wait_cond(&w, &g->cv, &g->mu, NULL, proof_at)', 'efs_wait_cond(&w, &g->cv, &g->mu, NULL, 0)', PROOF),
+    'commit: the enclosing end is ignored': (DC, 'deadline = outer->absolute_ms;', '(void)0;', PROOF),
+    'commit: any end counts as an answer': (
+        DC, 'if (j->rc == EFS_OK) /* a refusal or a failure is no progress */\n', '', CUT),
+    'commit: an answer is not stamped': (
+        DC, 'j->group->answered_ms = efs_wait_now_ms();', '(void)0;', CUT),
+    'stage: takes a free slot past a queued REPORT': (
+        PUT, 'int slot = pub_get_locked(p->ino, 1, end);',
+        '(void)end;\n    int slot = pub_has_locked(p->ino) ? -1 : pub_take_locked(p->ino, NULL, 0);', PREPARED),
+    'stage: queued as a write, it joins the holder': (
+        PUT, 'int slot = pub_get_locked(p->ino, 1, end);', 'int slot = pub_get_locked(p->ino, 0, end);', PREPARED),
+    'stage: cached bytes in the way answer BUSY': (
+        PUT, 'efs_client_append_stage_leave(p);\n            return EFS_ERR_AGAIN;',
+        'efs_client_append_stage_leave(p);\n            return EFS_ERR_BUSY;', PREPARED),
+    'kick: an earlier boundary wakes nobody': (
+        PUT, '            /* Workers sleep to the old boundary. */\n            pthread_cond_broadcast(&g_client.meta_flush_cv);\n', '', BATCH),
+    'kick: a shorter delay leaves the boundary': (
+        PUT, 'if (!g_client.meta_flush_qn || delay_ms < g_client.meta_flush_delay_ms) {',
+        'if (!g_client.meta_flush_qn) {', BATCH),
+    'lock: the idle publisher holds it outside a scope': (
+        APPEND, '        efs_wait_scope_enter(&scope, now + 1000);\n', '', 'test_append_idle_publish'),
+    'lock: an append takes it past the deadline': (
+        APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :\n           efs_qlock_lock',
+        'return efs_qlock_lock', 'test_append_reserve_budget'),
+    'lock: the flush takes it past the deadline': (
+        APPEND, 'rc = expired ? EFS_ERR_BUSY : efs_qlock_lock(amu, ino, "flush");',
+        'rc = efs_qlock_lock(amu, ino, "flush");', 'test_append_lock_attribution'),
+    'lock: a writeback worker keeps its inode lock': (
+        WB, '            efs_qlock_unlock(ilock);', '            (void)0;', 'test_wb_worker_budget'),
     'admission: a scope keeps the 800 ms': (
         ADMIT, 'if (!wait_deadline && !efs_wait_current())', 'if (!wait_deadline)', ADMITW),
     'slots: a freed slot wakes nobody': (
@@ -189,7 +341,7 @@ MUTANTS = {
     'slots: a refused caller renews those behind': (
         PUT, 'got >= 0 && q; q = q->next)', 'q; q = q->next)', SLOTS),
     'slots: a scope keeps the 30 s total': (
-        PUT, 'if (!efs_wait_current()) {\n        end = efs_wait_now_ms() + 30000;', 'if (1) {\n        end = efs_wait_now_ms() + 30000;', SLOTS),
+        PUT, 'if (efs_wait_current())\n        return 0;\n    uint64_t end', 'uint64_t end', SLOTS),
     'budget: a dropped record wakes nobody': (
         PUT, 'efs_line_wake(&report_room); /* fewer records in use */', '', SLOTS),
     'budget: a new low renews nobody': (
@@ -245,14 +397,9 @@ MUTANTS = {
     'REPORT: applied records stamp nothing': (PUT, '    efs_wait_event();\n    if (applied)', '    if (applied)', LOOP),
     'REPORT: the resolve gets what is left': (
         PUT, 'completion_deadline = outer && outer < end ? outer : end;', '(void)end;', LOOP),
-    'REPORT: the resolve passes the caller\'s end': (PUT, 'outer && outer < end ? outer : end', 'end', LOOP),
+    'REPORT: the resolve passes the caller\'s end': (PUT, 'completion_deadline = outer && outer < end ? outer : end;', 'completion_deadline = end;', LOOP),
     'REPORT: a new publication keeps the old wait': (
         PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
-    'REPORT: the next run keeps the unit wait\'s deadline': (
-        PUT, '/* the next run begins its own */\n                efs_client_rpc_set_deadline_ms(outer);',
-        '/* the next run begins its own */', HELD),
-    'REPORT: a unit wait with no end': (
-        PUT, '        if (applied && !outer && !resolved_stale)\n            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));\n', '', HELD),
     'REPORT: a recovery is sent after its wait is over': (
         PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
     'REPORT: an async publication gets a wait': (
@@ -315,6 +462,20 @@ MUTANTS = {
         OWNER, 'efs_cv_broadcast(&g_admit.answered);\n        pthread_cond_broadcast', 'pthread_cond_broadcast', TICKET),
     'batch: the sender stays watched': (
         OWNER, 'efs_watch_drop(&g_admit.sender[g]); /* before', '/* before', TICKET),
+    'slots: a waiter leaves no mark': (PUT, 'if (slot == PUB_HELD)\n', 'if (0)\n', SLOTS),
+    'slots: every holder reads as waited for': (
+        PUT, 'if (pub_slot_holds(i, ino))\n            pub_slots[i].wanted = 1;',
+        'if (pub_slot_holds(i, ino) || 1)\n            pub_slots[i].wanted = 1;', SLOTS),
+    'REPORT: a background send has no receive bound': (
+        PUT, 'if (!sync && !outer)\n                efs_client_rpc_set_deadline_ms(report_clock_ms() +',
+        'if (0 && !outer)\n                efs_client_rpc_set_deadline_ms(report_clock_ms() +', LOOP),
+    'REPORT: a background pass keeps the send\'s deadline': (
+        PUT, 'if (!sync && !outer)\n                efs_client_rpc_set_deadline_ms(0);', '', LOOP),
+    'REPORT: a background pass never yields': (
+        PUT, 'if (!sync && pub_wanted(pub)) {', 'if (0 && pub_wanted(pub)) {', LOOP),
+    'REPORT: a sync pass yields': (PUT, 'if (!sync && pub_wanted(pub)) {', 'if (pub_wanted(pub)) {', LOOP),
+    'REPORT: a pass nobody waits for yields': (
+        PUT, 'if (!sync && pub_wanted(pub)) {', 'if (!sync && (pub_wanted(pub) || 1)) {', LOOP),
 }
 
 
@@ -372,12 +533,14 @@ def judge(item):
     return killed, name, f'{test}: {why}', err
 
 
-for test in (WORKER, QUEUE, SHARD, TICKET, RPC, SLOTS, SNAP, LOOP, BUF, ADMITW, SCRATCH, STAGE, RETRY, REPLY,
-             HELD, DRAIN, WIN, CALLERS, ENTRY):
+# Arguments, if any, select the mutants whose name holds one of them.
+chosen = {n: m for n, m in MUTANTS.items() if not sys.argv[1:] or any(a in n for a in sys.argv[1:])}
+assert chosen, 'no mutant matches'
+for test in sorted({m[-1] for m in chosen.values()}):
     rc, err = run(test)
     assert rc == 0, f'the unmutated {test} must pass:\n{err}'
 with ThreadPoolExecutor(4) as pool:
-    results = list(pool.map(judge, MUTANTS.items()))
+    results = list(pool.map(judge, chosen.items()))
 for killed, name, where, err in results:
     print(f'{"KILLED " if killed else "SURVIVED"} {name}: {where}')
     if not killed:

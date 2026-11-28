@@ -20,9 +20,13 @@
  * The one-byte wire count remains unchanged; older binaries must not
  * participate in transactions exceeding their 64-participant capacity. */
 #define EFS_TXN_MAX_PART 144
-/* Apply accumulator capacities, shared with admission accounting. */
-#define EFS_TXN_DROP_ITEMS 32u
-#define EFS_TXN_RESOLVE_ITEMS 48u
+#define EFS_TXN_DROP_ITEMS 32u /* one DROP batch; a longer DROP pages inside the same apply */
+/* RESOLVE builds one batch, grown EFS_TXN_RESOLVE_BLOCK items at a time. One record costs it at most
+ * EFS_TXN_RECORD_APPLY_KEYS keys (row, version, orphan, the record's delete). The coordinator refuses to stage more
+ * than EFS_TXN_APPLY_RECORDS records of one transaction, so no entry of it outgrows the apply scope. */
+#define EFS_TXN_RESOLVE_BLOCK 48u
+#define EFS_TXN_RECORD_APPLY_KEYS 4u
+#define EFS_TXN_APPLY_RECORDS (EFS_KV_APPLY_KEYS / EFS_TXN_RECORD_APPLY_KEYS)
 #define EFS_TXN_NAMESPACE_MAX_PART EFS_TXN_MAX_PART
 #define EFS_TXN_PARTS_BYTES (1u + 4u * EFS_TXN_MAX_PART)
 #define EFS_TXN_BASE_VALUE_MAX (16u + 24u * EFS_FENCE_HISTORY_MAX)

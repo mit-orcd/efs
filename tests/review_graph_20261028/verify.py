@@ -37,7 +37,7 @@ def main():
     if not args.sanitize:py+=['tests/test_report_frame_boundary.py','tests/test_txn_apply_retry.py','tests/test_make_test_recipe.py']
     for test in py:step(Path(test).stem,['python3',test])
     core=['src/raft/raft.c','src/raft/raft_mem.c','src/common/batch_obs.c']
-    suites=[('data_commit',['tests/test_data_commit.c']),('raft',['tests/test_raft.c']+core),
+    suites=[('data_commit',['tests/test_data_commit.c','src/client/progress.c']),('raft',['tests/test_raft.c']+core),
             ('raft_store',['tests/test_raft_store.c','src/raft/raft.c','src/raft/raft_disk.c','src/raft/raft_log.c','src/raft/raft_mem.c','src/common/checksum.c','src/common/batch_obs.c','deps/blake3/blake3.c','deps/blake3/blake3_dispatch.c','deps/blake3/blake3_portable.c'])]
     for name,files in suites:
         binary=out/(name+'.bin');extra=[]

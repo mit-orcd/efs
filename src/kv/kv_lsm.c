@@ -14,8 +14,6 @@
 #include <unistd.h>
 
 #define KV_LSM_MAGIC 0x4B564C31u /* KVL1 */
-#define KV_APPLY_KEYS 32768u
-#define KV_APPLY_BYTES (64ull << 20)
 /* Private to the apply thread, never exported as a snapshot/committed view. */
 struct apply_cleanup_key { uint32_t klen; uint8_t *key; };
 static __thread struct {
@@ -1240,8 +1238,8 @@ static int lsm_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
             if (found) bytes-=apply_scope.mt.e[at]->vlen;
             else bytes+=sizeof(struct kv_ent)+sizeof(struct kv_ent *)+sizeof(uint64_t)+it->klen;
             bytes+=it->op==EFS_KV_PUT?it->vlen:0;
-            if ((!found && apply_scope.mt.n==KV_APPLY_KEYS) || bytes>KV_APPLY_BYTES)
-                return apply_scope.failed=EFS_ERR_NOMEM;
+            if ((!found && apply_scope.mt.n==EFS_KV_APPLY_KEYS) || bytes>EFS_KV_APPLY_BYTES)
+                return apply_scope.failed=EFS_ERR_TXN_FULL;
             int rc=kv_mtab_set(&apply_scope.mt,it->op,it->key,it->klen,it->val,it->vlen);
             if (rc!=EFS_OK) return apply_scope.failed=rc;
             rc=apply_cleanup_note(it->key,it->klen,lsm_cleanup_depth &&

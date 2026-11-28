@@ -2226,12 +2226,12 @@ static void test_apply_scope(void)
  CHECK(efs_kv_lsm_apply_end(kv,&cursor)==EFS_ERR_IO,"commit failure audible");
  CHECK(get_is(kv,"cursor","1")==EFS_OK && get_is(kv,"a","new")==EFS_OK,"failed commit preserves cursor and effects");
  CHECK(efs_kv_lsm_apply_begin(kv)==EFS_OK,"begin bounded key refusal");
- for(unsigned i=0;i<32768;i++) {
+ for(unsigned i=0;i<EFS_KV_APPLY_KEYS;i++) {
   char key[32];snprintf(key,sizeof(key),"bound-%08u",i);
   CHECK(put_s(kv,key,"x")==EFS_OK,"key within stage bound");
  }
- CHECK(put_s(kv,"over-bound","x")==EFS_ERR_NOMEM,"key bound refuses excess");
- CHECK(efs_kv_lsm_apply_end(kv,&cursor)==EFS_ERR_NOMEM,"overflow cannot commit a partial entry/cursor");
+ CHECK(put_s(kv,"over-bound","x")==EFS_ERR_TXN_FULL,"key bound refuses excess as never appliable");
+ CHECK(efs_kv_lsm_apply_end(kv,&cursor)==EFS_ERR_TXN_FULL,"overflow cannot commit a partial entry/cursor");
  CHECK(get_is(kv,"bound-00000000","")==EFS_ERR_NOT_FOUND && get_is(kv,"cursor","1")==EFS_OK,"overflow leaves authoritative state unchanged");
  CHECK(efs_kv_lsm_apply_begin(kv)==EFS_OK,"begin bounded byte refusal");
  uint8_t *large=calloc(1,16u<<20);CHECK(large!=NULL,"allocate one shared limit probe");
@@ -2239,10 +2239,10 @@ static void test_apply_scope(void)
   for(unsigned i=0;i<4;i++) {
    char key[16];snprintf(key,sizeof(key),"large-%u",i);
    int rc=efs_kv_put(kv,(uint8_t *)key,strlen(key),large,16u<<20);
-   CHECK(rc==(i<3?EFS_OK:EFS_ERR_NOMEM),"payload bound includes metadata overhead");
+   CHECK(rc==(i<3?EFS_OK:EFS_ERR_TXN_FULL),"payload bound includes metadata overhead");
   }
   free(large);
-  CHECK(efs_kv_lsm_apply_end(kv,&cursor)==EFS_ERR_NOMEM,"byte overflow aborts whole entry");
+  CHECK(efs_kv_lsm_apply_end(kv,&cursor)==EFS_ERR_TXN_FULL,"byte overflow aborts whole entry");
  } else CHECK(efs_kv_lsm_apply_end(kv,NULL)==EFS_OK,"abort unavailable limit probe");
  CHECK(get_is(kv,"large-0","")==EFS_ERR_NOT_FOUND,"oversized entry leaves no bytes");
  efs_kv_lsm_close(kv);

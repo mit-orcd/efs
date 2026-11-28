@@ -8,6 +8,8 @@ C = r'''
 #include <sched.h>
 static uint64_t fake_now;            /* 0: the real clock */
 static unsigned slept;
+__attribute__((unused))
+static uint64_t slept_until;          /* the time the last sleep asked to end at */
 static __thread unsigned *slept_own; /* a thread's own count, if it set one */
 uint64_t efs_wait_now_ms(void) {
     uint64_t f=__atomic_load_n(&fake_now,__ATOMIC_ACQUIRE);
@@ -17,6 +19,7 @@ uint64_t efs_wait_now_ms(void) {
 }
 /* mu is progress.c's; it is held until the sleep begins. */
 int efs_wait_sleep(pthread_cond_t *cv,pthread_mutex_t *mu,uint64_t until) {
+    __atomic_store_n(&slept_until,until,__ATOMIC_RELEASE);
     __atomic_add_fetch(&slept,1,__ATOMIC_ACQ_REL);
     if (slept_own) __atomic_add_fetch(slept_own,1,__ATOMIC_ACQ_REL);
     if (!until || __atomic_load_n(&fake_now,__ATOMIC_ACQUIRE))
