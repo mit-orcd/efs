@@ -12,6 +12,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id; [K196](../k/K196.md), blocking, owned by another session).
 - **Change 1, commit 3, with devel `b3efcf2b8` merged and the COMMIT wait as on devel (sections 20 to 22): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
 - **Commit 3 did not land: a K122 run on fstor007 ran 15 minutes instead of 45 s (section 23).** A background REPORT without an answer kept the file from its writers, and the test's own wait stopped finishing. Both fixed; PASS on `xorinox`; NOTRUN on the gate, gcc 11, fstor007, across hosts and RDMA. In the order that triggered it the first `close()` still fails with `EIO`.
+- **Commit 4 and K191's client half (sections 26 to 28, Nov 28): PASS on `xorinox`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP, [runs](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered)); NOTRUN on the gate, gcc 11, across hosts, RDMA, and with the K191 server branch. The K172 end-of-call errno item is not built; three questions need a ruling.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -2264,3 +2265,27 @@ An owed identity is one of the mount's 16. Once 15 later ones were issued, no cr
 | `test_fuse_lease_retention.py` | no CLOSE of an owed file, no turn in the retry pass, no wait for an identity position, `open()` waits, the pass answers busy |
 | `pool_mutants.py "K191:"` | the mutants of both, with section 26's |
 
+
+### Runs of sections 27 and 28 (`xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs; three members on one host, TCP on loopback, buffered)
+
+[`head_linux.sh`](../../../scripts/evidence/k171/head_linux.sh) `<tree> <commit> unit`, then `mounted`, in a tree made with `git archive` under `~/efs-k171/` (each step under 290 s).
+
+| Source | Run | Result |
+|---|---|---|
+| `98a4262ab` | build; `k191_late_reserve`, `k137_shared_append`, `k137_foreign_hold`, `k129_idle_appender`, `k129_dead_appender`, `k142_ordered_wait`, `k188_flush_after_truncate`, `k171_close_slow_put`, `k188_held_append-k194`, five `k122_late` modes | 14 of 14 mounted rc=0 (9 to 49 s each) |
+| `782873537` (before the client half of K191) | unit | `progress_mutants.py` rc=1 (a mutant's pattern was stale; fixed `466a8f912`); one of 46 `identity:`/`append:`/`K191:` mutants did not compile with gcc (fixed `9916cda2f`); `stage_busy_probe.py` did not compile, hidden under the append step's rc=0 (fixed `9900c9692`); every other step rc=0: 108 and 104 of the other mutant sets killed, TSan 29 of 29, ASan/UBSan 31 of 31, identity loops 400 plain, 80 TSan, 80 ASan |
+| `782873537` | mounted | 37 test steps and the fault-hook build rc=0 |
+| `9900c9692` | unit | `progress_mutants.py` 137 of 137; `pool_mutants.py` 108, 28 (`K191:`) and 104 killed, 41 of 42 `identity:`/`append:` (the survivor is equivalent since K191 ends or owes the identity before the holder query; removed `a9db1a5fe`); all edited and listed unit tests, append step (probe included, no TSan warning) and loops rc=0. **core, TSan and ASan rc=1: `tests/test_open_interface` did not link** (two stubs missing; fixed `1c2f98765`) |
+| `a9db1a5fe` (`src/`, `include/` as `9900c9692`) | build, core, TSan, ASan/UBSan | rc=0; TSan 30 of 30, ASan/UBSan 32 of 32 |
+| `a9db1a5fe` | mounted | 37 test steps and the fault-hook build rc=0 (7 to 154 s each): append (K129, K137, K142, K114, K188, K191), close and fsync (K171, K35, K110, K106, U1), K122, K33, geometry. No kept log has `stop-refused`, `unmount-unclean` or `left to the stop` |
+
+Binaries, SHA-256 prefixes: `98a4262ab` `efs-fuse d1461274`, `efs-mgmt 52758649`, `tests/faults/efsd dd43b54f`, `symlink-replay-client b9ff852f`; `782873537` `efs-fuse c8d034fb`, `efs-mgmt 4fe53f91`, `efsd ced407e0`; `9900c9692` `efs-fuse 81d21e5b`, `efs-mgmt 3a7e45b4`, `efsd 976a670b`; `a9db1a5fe` `efs-fuse 3c72bafa`, `efs-mgmt 04055e74`, `efsd dadeb6fe`, `tests/faults/efsd ba6bea1a` (the fault-hook rebuild of the U1 steps: `efs-fuse 8b7f07d8`, `efs-mgmt 06da7634`, `tests/faults/efsd 7e686481`).
+
+Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256):
+
+- `xorinox-commit4-first-items-logs.tar.gz` `5bcc7880b34872e504f64200a707a8c85bffd483246623e336ef4e82eb887887` (`b2d39883a`, `98a4262ab`)
+- `xorinox-head8-logs.tar.gz` `671b5dcd2675805aa1591f489154cc640cfe57d6fa349191786b8400af53f989` (`782873537`)
+- `xorinox-head9-logs.tar.gz` `4015fb3bfb71cc4b41f43599df06b45bc5fbadad6fc71524aa922a9fcf7b4592` (`9900c9692`)
+- `xorinox-head10-logs.tar.gz` `84ab639c75971703ac482667a6adb45baabf5d32ac61b92d912046c960f77741` (`a9db1a5fe`)
+
+Limits: one host, loopback TCP. **No mounted run forces an owed abandon**, a refused CLOSE or a refused stop; K191's client half rests on the unit cases, the mutants and mounted runs of the append paths around it. "No NUL bytes" needs the server branch, never run together with this one. Not run: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11, valgrind on the K191 test.
