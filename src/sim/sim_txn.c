@@ -202,7 +202,7 @@ int sim_txn_apply(struct sim_server *s, uint8_t group, const uint8_t *cmd,
         shard = efs_load_be32(cmd + 17);
         dec = cmd[21];
         rc = efs_meta_apply_txn_resolve(s->disk, &t, shard, dec);
-        if (rc == EFS_ERR_TXN_FULL)
+        if (rc == EFS_ERR_TXN_FULL || rc == EFS_ERR_TXN_VALUE)
             return rc; /* as the server: the entry is never counted as applied */
         break;
     case CMD_DROP:

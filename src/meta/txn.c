@@ -16,6 +16,10 @@
 #define VAL_MAX EFS_TXN_RECORD_MAX
 #define KEY_MAX EFS_KV_KEY_MAX
 
+/* EFS_TXN_APPLY_RECORDS records of the largest size fit the apply scope's bytes too (64: per-key overhead). */
+_Static_assert((uint64_t)EFS_TXN_APPLY_RECORDS * (VAL_MAX + 16u + EFS_TXN_RECORD_APPLY_KEYS * (KEY_MAX + 64u)) <=
+               EFS_KV_APPLY_BYTES, "the record ceiling must fit the apply scope");
+
 
 static void be64(uint8_t *p, uint64_t v)
 {
@@ -2025,50 +2029,103 @@ int efs_txn_reduce_read_value_ex(struct efs_kv *kv, const uint8_t *lane_key,
     return rc;
 }
 
+/* K199: every item of one RESOLVE goes into one batch, however many records the transaction left on the shard. The
+ * first EFS_TXN_RESOLVE_BLOCK items live in the accumulator; further blocks come from the heap and never move, so
+ * the items' key and value pointers stay good. */
+struct res_slot {
+    uint8_t key[KEY_MAX];
+    uint8_t val[VAL_MAX];
+};
+
+#define RES_BLOCKS ((EFS_KV_APPLY_KEYS + EFS_TXN_RESOLVE_BLOCK - 1u) / EFS_TXN_RESOLVE_BLOCK)
+
 struct res_acc {
     struct efs_kv *kv;
     struct efs_txid t;
     uint32_t shard;
     int decision;
-    struct efs_kv_item it[EFS_TXN_RESOLVE_ITEMS];
-    uint8_t keys[EFS_TXN_RESOLVE_ITEMS][KEY_MAX];
-    uint8_t vals[EFS_TXN_RESOLVE_ITEMS][VAL_MAX];
+    struct efs_kv_item *it; /* first_it until the batch grows */
+    uint32_t cap;
+    struct efs_kv_item first_it[EFS_TXN_RESOLVE_BLOCK];
+    struct res_slot first[EFS_TXN_RESOLVE_BLOCK];
+    struct res_slot *more[RES_BLOCKS - 1u];
     uint32_t n;
-    int rc;
+    int rc; /* sticky: NOMEM is retried; TXN_FULL and TXN_VALUE never apply */
 };
+
+static struct res_slot *res_slot(struct res_acc *a, uint32_t i)
+{
+    return i < EFS_TXN_RESOLVE_BLOCK ? &a->first[i]
+        : &a->more[i / EFS_TXN_RESOLVE_BLOCK - 1u][i % EFS_TXN_RESOLVE_BLOCK];
+}
+
+/* The next item with its key copied in, or NULL with a->rc set. */
+static struct efs_kv_item *res_add(struct res_acc *a, int op, const uint8_t *key,
+                                   uint32_t klen)
+{
+    uint32_t n = a->n, block = n / EFS_TXN_RESOLVE_BLOCK;
+    struct res_slot *slot;
+
+    if (a->rc != EFS_OK)
+        return NULL;
+    if (n == EFS_KV_APPLY_KEYS) {
+        a->rc = EFS_ERR_TXN_FULL;
+        return NULL;
+    }
+    if (n == a->cap) {
+        struct efs_kv_item *it = calloc(2u * (size_t)n, sizeof(*it));
+
+        if (!it) {
+            a->rc = EFS_ERR_NOMEM;
+            return NULL;
+        }
+        memcpy(it, a->it, n * sizeof(*it));
+        if (a->it != a->first_it)
+            free(a->it);
+        a->it = it;
+        a->cap = 2u * n;
+    }
+    if (block && !a->more[block - 1u]) {
+        a->more[block - 1u] = calloc(EFS_TXN_RESOLVE_BLOCK, sizeof(*slot));
+        if (!a->more[block - 1u]) {
+            a->rc = EFS_ERR_NOMEM;
+            return NULL;
+        }
+    }
+    slot = res_slot(a, n);
+    memcpy(slot->key, key, klen);
+    a->it[n].op = op;
+    a->it[n].key = slot->key;
+    a->it[n].klen = klen;
+    a->n++;
+    return &a->it[n];
+}
 
 static int res_add_del(struct res_acc *a, const uint8_t *key, uint32_t klen)
 {
-    if (a->n >= EFS_TXN_RESOLVE_ITEMS) {
-        a->rc = EFS_ERR_TXN_FULL;
-        return 1;
-    }
-    memcpy(a->keys[a->n], key, klen);
-    a->it[a->n].op = EFS_KV_DEL;
-    a->it[a->n].key = a->keys[a->n];
-    a->it[a->n].klen = klen;
-    a->n++;
-    return 0;
+    return res_add(a, EFS_KV_DEL, key, klen) ? 0 : 1;
 }
 
 static int res_add_put(struct res_acc *a, const uint8_t *key, uint32_t klen,
                        const uint8_t *val, uint32_t vlen)
 {
-    if (a->n >= EFS_TXN_RESOLVE_ITEMS || vlen > VAL_MAX) {
-        a->rc = EFS_ERR_TXN_FULL;
+    struct efs_kv_item *it;
+    struct res_slot *slot;
+
+    if (vlen > VAL_MAX) {
+        a->rc = EFS_ERR_TXN_VALUE;
         return 1;
     }
-    memcpy(a->keys[a->n], key, klen);
-    memcpy(a->vals[a->n], val, vlen);
+    it = res_add(a, EFS_KV_PUT, key, klen);
+    if (!it)
+        return 1;
+    slot = res_slot(a, a->n - 1u);
+    memcpy(slot->val, val, vlen);
     if (klen >= 3 && key[2] == EFS_KV_KIND_INODE &&
         vlen >= EFS_META_INO_BYTES && val[56] == EFS_META_LAYOUT_SPLITTING)
         efs_dir_spread_note(rd64(val));
-    a->it[a->n].op = EFS_KV_PUT;
-    a->it[a->n].key = a->keys[a->n];
-    a->it[a->n].klen = klen;
-    a->it[a->n].val = a->vals[a->n];
-    a->it[a->n].vlen = vlen;
-    a->n++;
+    it->val = slot->val;
+    it->vlen = vlen;
     if (klen >= 3 && key[2] == EFS_KV_KIND_INODE) {
         struct efs_meta_row row;
         if (efs_meta_unpack_inode(val, vlen, &row) != EFS_OK) {
@@ -2290,6 +2347,8 @@ static int txn_resolve_acc(struct res_acc *pa, struct efs_kv *kv,
     pa->t = *t;
     pa->shard = shard;
     pa->decision = decision;
+    pa->it = pa->first_it;
+    pa->cap = EFS_TXN_RESOLVE_BLOCK;
     rc = txn_scan_kinds(kv, shard, res_cb, pa);
     if (pa->rc != EFS_OK)
         return pa->rc;
@@ -2301,16 +2360,18 @@ static int txn_resolve_acc(struct res_acc *pa, struct efs_kv *kv,
         uint32_t olen = 0;
         uint64_t ver = 0;
 
+        struct res_slot *slot = res_slot(pa, (uint32_t)i);
+
         if (pa->it[i].op != EFS_KV_PUT || pa->it[i].klen < 3)
             continue;
-        if (pa->keys[i][2] != EFS_KV_KIND_VER)
+        if (slot->key[2] != EFS_KV_KIND_VER)
             continue;
-        if (efs_kv_key_unwrap(pa->keys[i], pa->it[i].klen, orig, &olen) != EFS_OK)
+        if (efs_kv_key_unwrap(slot->key, pa->it[i].klen, orig, &olen) != EFS_OK)
             continue;
         rc = efs_txn_ver_get(kv, orig, olen, &ver);
         if (rc != EFS_OK)
             return rc; /* preserve intents/guards until an authoritative read */
-        be64(pa->vals[i], ver + 1);
+        be64(slot->val, ver + 1);
         pa->it[i].vlen = 8;
     }
     if (pa->n == 0)
@@ -2318,7 +2379,7 @@ static int txn_resolve_acc(struct res_acc *pa, struct efs_kv *kv,
     return efs_kv_batch(kv, pa->it, pa->n);
 }
 
-/* The accumulator holds EFS_TXN_RESOLVE_ITEMS record-sized values (hundreds
+/* The accumulator holds EFS_TXN_RESOLVE_BLOCK record-sized values (hundreds
  * of KB): keep it off the 1 MB efsd thread stack. */
 int efs_txn_resolve(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard,
                     int decision)
@@ -2329,6 +2390,10 @@ int efs_txn_resolve(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard,
     if (!a)
         return EFS_ERR_NOMEM;
     rc = txn_resolve_acc(a, kv, t, shard, decision);
+    for (uint32_t i = 0; i < RES_BLOCKS - 1u; i++)
+        free(a->more[i]);
+    if (a->it != a->first_it)
+        free(a->it);
     free(a);
     return rc;
 }

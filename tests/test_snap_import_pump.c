@@ -1228,6 +1228,17 @@ static void k199_make(struct fixture *f)
     }
 }
 
+static void k199_reopen(struct fixture *f)
+{
+    struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    char sub[EFS_TEST_PATH + 16];
+
+    efs_kv_lsm_close(f->h->kv);
+    snprintf(sub, sizeof(sub), "%s/host", f->dir);
+    f->h->kv = efs_kv_lsm_open(sub, &nosync);
+    CHECK(f->h->kv != NULL, "reopen");
+}
+
 static void test_k199_resolve_halt(void)
 {
     struct fixture f;
@@ -1236,37 +1247,48 @@ static void test_k199_resolve_halt(void)
     uint8_t cmd[64];
     char line[2048];
 
+    /* Several hundred records on one shard: one entry, applied whole, also across a restart before and after. */
     k199_make(&f);
     g = &f.h->g[0];
     t = k199_txid(1);
-    k199_guards(f.h, 1, 1, EFS_TXN_RESOLVE_ITEMS);
+    k199_guards(f.h, 1, 1, 600);
+    k199_reopen(&f);
     pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
     CHECK(k199_apply(g, 1, cmd, 22, line, sizeof(line)) == EFS_OK && !g->incompatible && k199_cursor(f.h, 1) &&
-          !k199_pending(f.h, 1, 1, EFS_TXN_RESOLVE_ITEMS), "48 records apply");
-    t = k199_txid(2);
-    k199_guards(f.h, 2, 1, EFS_TXN_RESOLVE_ITEMS + 1);
-    pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
-    CHECK(k199_apply(g, 2, cmd, 22, line, sizeof(line)) == EFS_ERR_TXN_FULL && g->incompatible, "49 records halt");
-    CHECK(strstr(line, "raft-host: group=0 INCOMPATIBLE entry index=2 term=1 "
-                       "txid=02000000000000000000000000000099 shard=1: transaction records on the shard exceed 48 items; "
-                       "apply halted, group not served\n") != NULL, "the line names the entry and the transaction");
-    CHECK(k199_cursor(f.h, 1) && !k199_cursor(f.h, 2) &&
-          k199_pending(f.h, 2, 1, EFS_TXN_RESOLVE_ITEMS + 1) == EFS_TXN_RESOLVE_ITEMS + 1, "nothing of it applied");
-    CHECK(k199_apply(g, 2, cmd, 22, line, sizeof(line)) == EFS_ERR_UNSUPPORTED && !line[0], "sticky, logged once");
+          !k199_pending(f.h, 1, 1, 600), "600 records apply");
+    k199_reopen(&f);
+    CHECK(k199_cursor(f.h, 1) && !k199_pending(f.h, 1, 1, 600), "and stay applied");
     fixture_free(&f);
 
-    /* In a batch: the command before it is dropped with the entry, and the line names the over-full one. */
+    /* One batch whose two RESOLVEs each fit but together write more than the apply scope takes: halt, nothing applied. */
     uint8_t ids[2] = {3, 4};
     uint32_t shards[2] = {1, 3}; /* odd shards are group 0 */
+    const uint32_t half = EFS_KV_APPLY_KEYS / 2u + 100u;
 
     k199_make(&f);
     g = &f.h->g[0];
-    k199_guards(f.h, 3, 1, 2);
-    k199_guards(f.h, 4, 3, EFS_TXN_RESOLVE_ITEMS + 1);
+    k199_guards(f.h, 3, 1, half);
+    k199_guards(f.h, 4, 3, half);
     CHECK(k199_apply(g, 1, cmd, k199_batch(cmd, ids, shards), line, sizeof(line)) == EFS_ERR_TXN_FULL &&
-          g->incompatible && !k199_cursor(f.h, 1), "a batch halts");
-    CHECK(k199_pending(f.h, 3, 1, 2) == 2, "the command before it is dropped with the entry");
-    CHECK(strstr(line, "txid=04000000000000000000000000000099 shard=3:") != NULL, "the batch's over-full command");
+          g->incompatible && !k199_cursor(f.h, 1), "a batch over the ceiling halts");
+    CHECK(strstr(line, "raft-host: group=0 INCOMPATIBLE entry index=1 term=1 tag=") != NULL &&
+          strstr(line, "txid=04000000000000000000000000000099 shard=3: the entry writes more than one apply takes "
+                       "(32768 keys, 67108864 bytes); apply halted, group not served\n") != NULL,
+          "the line names the entry, the transaction and the cause");
+    CHECK(k199_pending(f.h, 3, 1, half) == half && k199_pending(f.h, 4, 3, half) == half, "nothing of it applied");
+    CHECK(k199_apply(g, 1, cmd, k199_batch(cmd, ids, shards), line, sizeof(line)) == EFS_ERR_UNSUPPORTED && !line[0],
+          "sticky, logged once");
+    fixture_free(&f);
+
+    /* One RESOLVE of more items than the ceiling: the accumulator stops there. */
+    k199_make(&f);
+    g = &f.h->g[0];
+    t = k199_txid(2);
+    k199_guards(f.h, 2, 1, EFS_KV_APPLY_KEYS + 1u);
+    pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
+    CHECK(k199_apply(g, 1, cmd, 22, line, sizeof(line)) == EFS_ERR_TXN_FULL && g->incompatible &&
+          !k199_cursor(f.h, 1) && strstr(line, "shard=1: the entry writes more than one apply takes") != NULL &&
+          k199_pending(f.h, 2, 1, EFS_KV_APPLY_KEYS + 1u) == EFS_KV_APPLY_KEYS + 1u, "one RESOLVE over the ceiling");
     fixture_free(&f);
 
     /* DROP of three pages of records applies. */
@@ -1279,18 +1301,16 @@ static void test_k199_resolve_halt(void)
           !k199_pending(f.h, 5, 1, 70), "DROP takes 70 records");
     fixture_free(&f);
 
-    /* Each allocation of a RESOLVE apply fails once: never a halt, and the same index then applies. A failure after
-     * the commit's WAL append makes the store refuse writes (I/O error) until it is reopened, as a restart does. */
-    struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    /* Each allocation of a RESOLVE apply that grows its batch fails once: never a halt, nothing of it visible, and the
+     * same index then applies. A failure after the commit's WAL append makes the store refuse writes (I/O error) until
+     * it is reopened, as a restart does. */
     uint32_t refused = 0, reopened = 0, k;
 
-    for (k = 1; k < 64; k++) {
-        char sub[EFS_TEST_PATH + 16];
-
+    for (k = 1; k < 256; k++) {
         k199_make(&f);
         g = &f.h->g[0];
         t = k199_txid(6);
-        k199_guards(f.h, 6, 1, 10);
+        k199_guards(f.h, 6, 1, 200);
         pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
         calloc_failed = 0;
         calloc_countdown = k;
@@ -1302,22 +1322,20 @@ static void test_k199_resolve_halt(void)
             fixture_free(&f);
             break;
         }
-        CHECK(rc == EFS_ERR_NOMEM && !k199_cursor(f.h, 2), "refused, to be retried");
+        CHECK(rc == EFS_ERR_NOMEM && !k199_cursor(f.h, 2) && k199_pending(f.h, 6, 1, 200) == 200,
+              "refused, nothing applied, to be retried");
         rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
         if (rc == EFS_ERR_IO) {
             reopened++;
-            efs_kv_lsm_close(f.h->kv);
-            snprintf(sub, sizeof(sub), "%s/host", f.dir);
-            f.h->kv = efs_kv_lsm_open(sub, &nosync);
-            CHECK(f.h->kv != NULL, "reopen");
+            k199_reopen(&f);
             rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
         }
-        CHECK(rc == EFS_OK && !g->incompatible && k199_cursor(f.h, 2) && !k199_pending(f.h, 6, 1, 10),
+        CHECK(rc == EFS_OK && !g->incompatible && k199_cursor(f.h, 2) && !k199_pending(f.h, 6, 1, 200),
               "the retried entry applied");
         refused++;
         fixture_free(&f);
     }
-    CHECK(refused >= 2 && k < 64, "every allocation was tried");
+    CHECK(refused >= 8 && k < 256, "every allocation was tried, the batch growth ones among them");
     printf("K199 allocation failures tried: %u, of which %u needed the store reopened\n", refused, reopened);
 }
 

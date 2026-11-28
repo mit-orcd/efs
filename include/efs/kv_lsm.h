@@ -139,11 +139,15 @@ int efs_kv_lsm_sync_now(struct efs_kv *kv);
  * prefixes and sticky storage failures never produce covered=true. */
 int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered);
 
+#define EFS_KV_APPLY_KEYS 32768u
+#define EFS_KV_APPLY_BYTES (64ull << 20)
+
 /* One bounded Raft entry: reads/scans see this thread's staged changes;
  * other readers see the old committed table. Writers are excluded until end.
  * End commits all effects and the supplied cursor in one atomic WAL record,
  * under the existing sync hold. NULL cursor aborts; no staged effects escape.
- * At most 32,768 effect keys / 64 MiB plus one cursor, independent of filesystem size.
+ * At most EFS_KV_APPLY_KEYS effect keys / EFS_KV_APPLY_BYTES plus one cursor, independent of filesystem size. A
+ * batch past either is EFS_ERR_TXN_FULL, now and on every replay, and end returns it with nothing committed.
  * Non-LSM stores return INVAL; begin/end must run on the same thread. */
 int efs_kv_lsm_apply_begin(struct efs_kv *kv);
 int efs_kv_lsm_apply_end(struct efs_kv *kv, const struct efs_kv_item *cursor);
