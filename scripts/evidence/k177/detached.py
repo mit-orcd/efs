@@ -16,6 +16,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT/'tests'))
+sys.path.insert(0, str(ROOT/'scripts'))
+from client_processes import endpoint, stop_record_path
 from k33_daemons import Cluster, Mount, mgmt, payload
 
 out = Path(sys.argv[1]).resolve()
@@ -78,6 +80,9 @@ finally:
     if m:
         m.log.close()
         c.mounts.remove(m)
+        # The abrupt SIGTERM path cannot remove its stop record itself.
+        for path in (endpoint(str(m.path)), stop_record_path(str(m.path))):
+            Path(path).unlink(missing_ok=True)
     c.stop_all()
     for log in c.dir.glob('*.log'):
         shutil.copy2(log, out/log.name)
