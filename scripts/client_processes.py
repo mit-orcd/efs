@@ -345,7 +345,12 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
         comm = (proc/str(pid)/'comm').read_text().strip()
     except (FileNotFoundError, ProcessLookupError):
         return None
-    if comm != 'efs-fuse' or '/dev/fuse' not in links:
+    retiring = False
+    if comm == 'efs-fuse' and '/dev/fuse' not in links:
+        record = stop_record(mount, pid, euid(proc, pid), tmp)
+        retiring = (record is not None and record['phase'] != 'serving' and
+                    detached_candidates(mount, proc, uid, tmp) == (pid, fields[19]))
+    if comm != 'efs-fuse' or ('/dev/fuse' not in links and not retiring):
         raise RuntimeError(f'PID {pid} ({comm}) holds the control endpoint of {mount} '
                            f'without a FUSE connection; refusing')
     return pid, fields[19]
@@ -446,7 +451,8 @@ def main():
         if found:
             pid, stamp = found
             record = stop_record(sys.argv[2], pid, euid(Path('/proc'), pid))
-            print(f'efs-fuse PID {pid} remains alive: {describe(record)}', file=sys.stderr)
+            location = 'mounted' if any(row[0] == canonical(sys.argv[2]) for row in mounts()) else 'detached'
+            print(f'efs-fuse PID {pid} remains alive ({location}): {describe(record)}', file=sys.stderr)
     elif command == 'retire':
         args = sys.argv[2:]
         stall, deadline = seconds(args, '--stall'), seconds(args, '--deadline')

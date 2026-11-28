@@ -337,6 +337,7 @@ static inline void efs_stop_detach(void)
         return;
     pthread_mutex_lock(&g_stop.control_mu);
     g_stop.detached=1;
+    efs_stop_phase("detached",0,0);
     pthread_mutex_unlock(&g_stop.control_mu);
     if(g_stop.worker_started) {
         pthread_join(g_stop.worker,NULL);

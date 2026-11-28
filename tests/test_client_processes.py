@@ -126,6 +126,15 @@ with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
     mount('/mnt/nofuse',ME,device='0:55');listen('/mnt/nofuse',61)
     process(104,ME,['socket:[61]'])
     refused('without a FUSE connection',run,'/mnt/nofuse')
+    # Teardown closes /dev/fuse before destroy ends, retaining its endpoint.
+    (proc/'104/cmdline').write_bytes(b'./efs-fuse\x00seed:1\x00/mnt/nofuse\x00')
+    record_path = Path(m.stop_record_path('/mnt/nofuse',tmp))
+    record_path.write_text('pid=104 phase=detached step=0 total=0 rc=0 reason=-\n')
+    with patch.object(m,'euid',lambda *_:os.getuid()):
+        # The synthetic uid filter remains explicit; only record uid is real.
+        with patch.object(m,'owned_processes',lambda *_:iter([104])):
+            assert run('/mnt/nofuse')==(104,'99')
+    record_path.unlink()
     mount('/mnt/impostor',ME,device='0:56');listen('/mnt/impostor',71)
     process(105,ME,['socket:[71]','/dev/fuse'],comm='python3')
     refused('without a FUSE connection',run,'/mnt/impostor')
