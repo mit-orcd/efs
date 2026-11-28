@@ -2339,8 +2339,9 @@ static int report_hold_file(efs_ino_t ino, struct efs_chunk_rec *crecs, uint64_t
  * predate another client's truncate. cap is the cached size (UINT64_MAX without a row): it only lowers a claim, and
  * not below an owed end under an open append.
  * Called after every report_units_shape: a held record's end is not claimed, a released one's is. A file with
- * records but no end (another REPORT committed them, or their slot was reused, since the snapshot) has no size to
- * send them with, and a record without one has the server reject the whole batch: they are held back instead.
+ * records but no end has no size to send them with, and a record without one has the server reject the whole batch:
+ * they are held back instead. The end is read from the live cache after the snapshot; no path that leaves a record
+ * without one was established, and none was proved impossible.
  * A held file keeps its size record at 0, which the host reads only for a chunk record: a REPORT rebuilt after STALE
  * can send the file again. Without memory to hold them the size record goes, and the host rejects the batch, which
  * retains everything. Returns the count of size records left.
