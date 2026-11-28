@@ -140,3 +140,57 @@ Not run: live RDMA soak (blocked before launch), whole candidate cells/endurance
 coordinator's GCC 11.5/Python 3.9 review gate. TSan/ASan are not required for this
 harness-only task; no product code changed. Final review, K-state, plan and merge
 remain coordinator-owned.
+
+## Controlled startup comparison, 10:19Z
+
+After T4's explicit release, T1 reacquired amd and freshly checked no EFS workers,
+mounts or assigned-port listeners, unlimited memlock, unchanged `10.0.0.206`,
+and `rxe0` ACTIVE/LINK_UP. `ibv_devinfo` succeeded; active MTU was 1024 and the
+resource baseline was pd=1, cq=1, qp=1, mr=0, ctx=0. This did not reproduce
+T4's separate late-run device-initialization refusal; no host settings changed.
+
+The frozen code `b0117016` was rebuilt with the same verified full-commit inputs
+(exit 0, 15.892 s). An external diagnostic reused `Loopback.start`'s daemon
+launch/readiness sequence and teardown, with three nodes, 4G quotas, RDMA/rxe0,
+constant `127.0.0.1:18640–18642` endpoints and the same `mnt-a` path. Each arm got
+a fresh fixture. Both arms launched `scripts/client.sh`; only foreground arms
+added `-f`. The diagnostic omitted the second parent mount in both arms and
+checked mount-table presence plus `stat` (3 s bound). It used mount-change and
+pidfd kernel events, no added sleeps; the existing 120 s mount bound was retained.
+This isolated mount-start diagnostic does not run the qualification soak.
+
+| Arm | Startup result | Seconds including fixture startup | Launcher exit after stop |
+| --- | --- | ---: | ---: |
+| 1 daemonized | FAIL, no mount | 8.014 | 1 |
+| 2 foreground | PASS, mounted and stat exit 0 | 4.103 | 0 |
+| 3 daemonized | FAIL, no mount | 8.016 | 1 |
+| 4 foreground | PASS, mounted and stat exit 0 | 4.046 | 0 |
+
+Each arm logs RDMA for three daemons and one client. Each daemonized arm reports
+eight segmented type95 failures, zero sends posted/reaped and mount-session
+failure; foreground arms report no type95 failure. None reports an unusable
+RDMA device. The diagnostic exits 0 after recording all four arms (28.327 s);
+that is capture completion, not an all-arms PASS.
+
+Startup mode is now a controlled reproducing variable on this source and host.
+It does not prove the internal root cause, fix daemonized mounting, establish
+hardware-RDMA behavior, or satisfy the missing soak acceptance. No file I/O
+beyond mount metadata/stat was tested in this comparison. Read-only graph-first
+tracing points to `src/client/efs_fuse/main.c` startup/fork order and
+`src/common/rdma.c` device/connection setup: transport startup opens/caches a
+verbs device before fork, while session startup correctly follows fork. Lazy
+send-buffer MR registration can fail without recording errno. Those are
+investigation candidates, not attributed causes. The existing
+`test_rdma_fork_poller.py` is a source-order/ownership-guard check, not a live
+forked-mount regression. Product ownership and any fix remain with the coordinator;
+no held product files were edited.
+
+Separate append-only evidence root:
+`/Users/mike/efs-artifacts/agent-T1-20261128-startup-comparison/`.
+The original evidence and manifest remain unchanged. Forty-seven diagnostic
+files were copied and archive-verified against
+`7e7901d5b16f4393198bcaa2008361b557c0ffd78f9c8ef995618e1bd8c00eaa`.
+After fresh empty mount/process-reference checks, 240 owned fixture store files
+and build/source outputs were pruned; `~/efs-t1` was removed at 10:20:45Z.
+The final host preflight passed and the atomic lock was released. The hand-back
+addendum records the separate evidence manifest hash.
