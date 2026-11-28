@@ -1370,7 +1370,7 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/ticket-stream/` (`SHA256S
 
 ## 20. Change 1, commit 3: the flush, append lock, unit and COMMIT waits (Nov 27)
 
-**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`, and any mount in which a member is silent or restarted during the changed COMMIT wait (`test_k110_barrier_history.py`, which goes through `fsync`, was not run on this commit).** K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
+**Verdict: PASS on `xorinox` for product source `a92e6427a`: build, unit tests, mutants, the touched sanitizer entries, devel's append tests and five mount tests over loopback TCP on one host. NOTRUN: the gate, gcc 11, a cluster across hosts, RDMA, any mounted `O_APPEND`, and any mount in which a member is silent or restarted during the changed COMMIT wait (`test_k110_barrier_history.py`, which goes through `fsync`, was not run on this commit).** After the review's fixes (product source `c90309e92`, which differs by the ledger change only): PASS on `xorinox` for the parts in [Runs after the review](#runs-after-the-review); the other mount tests, `k153`, `rowloops`, `append_linux.sh` and the progress mutants were not rerun. K171/K172 stay open: the 30 s cap per call and `fsync`'s 60 s stay until commit 5.
 
 Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also merges devel `56c751ff9` (K189, no conflict).
 
@@ -1400,17 +1400,31 @@ Base: `3a929a7a2` (devel `02af2b463` merged into the branch). `a92e6427a` also m
 
 By reading. One hold now covers the data flush, the REPORT and then up to 16 rounds of held-unit wait, held flush and REPORT, all of one closer (the queued writeback jobs are waited for before the lock). The wait and the REPORTs end on lack of progress and at the closer's own end, 30 s until commit 5; after commit 5 there is no wall-clock bound while the holder advances.
 
+The stripe is not the file's: 64 stripes (`APPEND_MU_N`) are shared by unrelated files. A `close()` or `fsync` of another file on the same stripe waits for that hold and fails with `EIO` at its own 30 s end (`flush-prepare-fail stage=append-lock rc=` BUSY; its data stays dirty); an appender's `write()` returns `EBUSY`. With a uniform stripe hash (assumed, not measured), two given busy files share a stripe with probability 1/64 (1.6%); a given file shares one with at least one of the others with probability 10% among 8 busy files, 21% among 16 and 63% among 64; some pair among them shares one with probability 37%, 87% and over 99.9%. **Owed, commit 5 at the latest:** the lock per file, or released across the wait; measure before choosing.
+
 Section 12's signature (`stage=append-lock` after 30,000 ms: other flushes waiting on a stripe held through the held-unit leg) **can still occur until commit 5**: a waiter's own end is 30 s after its entry and the holder may use all of its own. The queue gives the lock in order of arrival but does not shorten a hold. After commit 5 a waiter ends only B without the holder's progress. Not reproduced.
 
 **M1** (section 19, a pressure drain that stays `BUSY`): no code here. By reading, the typed-writer refusals have no source in a mount: nothing in `src/` calls `efs_dcache_bind_writer`, or `efs_client_publication_admit_write`, the one caller of `efs_dcache_admit_lane_write`. Other lasting causes were not walked to the end; not mounted.
 
 ### The COMMIT wait
 
-The wait for the group ends when all COMMITs ended, B after the last that answered OK, or at the reserve before the end (a quarter of the time left, at most 5 s; an enclosing scope's earlier end counts). A refusal or failure renews nothing. So with one COMMIT silent the degraded marks can now be written about B after the last answer, where they waited to about 55 s. **The scope covers only the group wait:** the proof RPCs after it are unscoped and end at the 60 s or the caller's deadline, as before, and each COMMIT keeps its attempt.
+**`fsync` returns no earlier than before; only the degraded marks are written earlier.** The wait for the group only decides when the first proof pass starts. Before the second pass, and so before the call returns, `stripe_prove` joins every COMMIT thread. With one of three members frozen, `fsync` returns 0 with a degraded mark, but only when the frozen member's COMMIT has ended.
+
+The group wait ends when all COMMITs ended, B after the last that answered OK (or after the start), or at the reserve before the end (a quarter of the time left, at most 5 s; an enclosing scope's earlier end counts). A refusal or failure renews nothing. So with one COMMIT silent the marks can be written about B after the last answer, where they waited to about 55 s.
+
+**What ends the join** (by reading; no mount with a silent member ran): the COMMIT's job deadline, which is 60 s from the start of the proof, or the calling thread's deadline if that is earlier. `fsync(2)` and `fdatasync(2)` carry no thread deadline at this call (`efs_append_flush_report` restores the previous one before it), so 60 s. A `write()` on an `O_SYNC` or `O_DSYNC` file proves under the write's own deadline, 30 s from its entry until commit 5. A sweep of a full stripe table runs under the deadline of the PUT thread that found it full, if it has one. A COMMIT ends before that deadline only if its connection does. Over TCP the member verdict (K106) cuts the connections of a member that does not answer the probe, after about 6 s, and the second attempt gets none; a member that answers the probe while its COMMIT is stuck is waited for to the deadline. Over RDMA this waiter runs no verdict, and an attempt's receive ends at the deadline or the connection's 30 s, with at most two attempts.
+
+**A behaviour change for a slow member that is healthy** (by reading; ruling asked, no code changed): one whose COMMIT answers more than B after the last other answer, and before the reserve, was waited for and its fragments proven. Now the first pass marks those stripes degraded (two durable, one open) at B; `fsync` still waits for the answer, so it gains nothing there, and a fragment that is on its disk is marked for rebuild.
+
+**The scope covers only the group wait:** the proof RPCs after it get no scope from the sweep and end at the deadline above, as before, and each COMMIT keeps its attempts.
 
 ### The put-ticket ledger (settling from the head)
 
-`LEDGER_MAX` is 65,536 tickets, 248 bytes each. Every retirement was a `memmove` of all younger entries under `g_ledger.mu`, and `efs_client_put_done` scanned the ledger for each published chunk. Now a retired slot is marked, head and end pass the marked ones, the array is compacted when more than a quarter is retired or it reaches its largest size, and completions use a hash index by object. [`ledger_bench.py`](../../../scripts/evidence/k171/ledger_bench.py), no sanitizer, `xorinox`, microseconds, before (`3a929a7a2`) → after:
+`LEDGER_MAX` is 65,536 tickets, 248 bytes each. Every retirement was a `memmove` of all younger entries under `g_ledger.mu`, and `efs_client_put_done` scanned the ledger for each published chunk. Now a retired slot is marked, head and end pass the marked ones, the array is compacted when more than a quarter is retired or it reaches its largest size, and completions use a hash index by object, so a retirement is amortized O(log n): a binary search for each entry of the object's hash chain walked, plus compaction, which moves a ticket a bounded number of times per one added.
+
+**A broken index fails closed** (review of commit 3). If a chain of the index does not lead to a live ticket, the retirement, the completion or the terminal verdict is refused (`efs_client_put_terminal` returns `EFS_ERR_PROTO`, never "absent"), the tickets stay owned and `put-ticket ledger broken` is logged once; an `EFS_FAULTS=1` build aborts there. A refused ticket's stripe is not closed, and a settle pass that retires nothing reports no progress. This mount never retires a ticket behind the broken link.
+
+[`ledger_bench.py`](../../../scripts/evidence/k171/ledger_bench.py), no sanitizer, `xorinox`, microseconds, before (`3a929a7a2`) → after:
 
 | Tickets | Settle 32 at a time from the head: total | one batch, worst | One completion, mean | Settle pass total |
 |---|---|---|---|---|
@@ -1437,7 +1451,9 @@ The from-the-head case is back: `empty()` of `test_k171_ticket_wait.py` retires 
 
 ### Tests
 
-New: `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_k171_commit_wait.py` (5 s row), all three in the sanitizer gate; cases added to the ticket, append, lock, writeback, REPORT, flush-kick and COMMIT tests; `linehooks.py` adds `slept_until`. [`pool_mutants.py`](../../../scripts/evidence/k171/pool_mutants.py): 183 mutants.
+New: `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_k171_commit_wait.py` (5 s row), all three in the sanitizer gate; cases added to the ticket, append, lock, writeback, REPORT, flush-kick and COMMIT tests; `linehooks.py` adds `slept_until`. [`pool_mutants.py`](../../../scripts/evidence/k171/pool_mutants.py): 189 mutants (183 and six of the broken index).
+
+After the review: `test_write_queue.py` counts released buffers atomically (TSan reported two producers of its stop case, a race in the test since commit 2); `test_put_ticket_compact.py` gains the broken-index cases (a link naming no ticket, a chain that ends early; a second `-DEFS_FAULTS=1` build must abort). The earlier-boundary case of `test_meta_flush_batch.py` now starts only when all four workers are counted asleep to the old boundary, where it waited 20 ms.
 
 **K170's callers.** The refused drain copy and its callers belong to K170's branch. This commit changes three of the four callers, in their waits only: `fuse_unit_begin` registers the unit writer and returns the gated result; `append_publish_burst` carries the publication's watch; `append_reserve_offset` takes the queued lock, waits on the running publication, ends on a refused stage and waits for the unit writers before its unit-row flush. The flush call that receives the refused copy and its errno mapping are unchanged; `efs_fuse_sync_write_result` is untouched. K170's branch changes the same functions, so the two need a merge.
 
@@ -1489,9 +1505,46 @@ bash mount_run.sh <name> <tree> python3 tests/test_u1_flush_direct_mounted.py --
     --out <new directory> --build-root <tree> --source-id <commit>    # and --zero, --restart
 ```
 
+### Runs after the review
+
+Same host and tool versions, Nov 27 and 28, `git archive` of `c90309e92` under `$HOME`, each run under 300 s. `da6edd68f` changes one test file only, copied in.
+
+| Part | Test files of | Result |
+|---|---|---|
+| `progress_linux.sh` `core` | `c90309e92` | 14 of 15 steps PASS, build included; `test_write_queue` under TSan **failed** on the race in the test's release counter, fixed in `da6edd68f` |
+| `test_write_queue.py` under TSan, 200 runs, 16 at a time | `da6edd68f` | 0 failures, 0 warnings |
+| `tree` | `c90309e92` | 179 of 179 commands |
+| `rows` (with K170 and held-unit mutants) | `c90309e92` | every step rc=0, held-unit 24 of 24; the one TSan warning its summary counts is the `core` log above |
+| pool mutants | `c90309e92` | 189 of 189, 265 s |
+| `test_put_ticket_compact.py` plain, TSan, ASan/UBSan | `c90309e92` | PASS: 8, 30, 17 s (its 30 s row is the plain one; not in the sanitizer gate) |
+| `test_meta_flush_batch.py` plain, TSan; 800 runs, 32 at a time | `c90309e92` | PASS; 0 failures of 800 |
+| the two earlier-boundary mutants, 10 rounds | `c90309e92` | both killed in every round (the test's 10 s limit) |
+| sanitizer gate entries touched | `c90309e92` | TSan 28 of 28, ASan/UBSan 29 of 29 |
+| `test_k171_close_slow_put.py`, `test_k33_bookkeeping.py`, `test_k33_interrupt.py` (loopback TCP) | `c90309e92` | PASS: 26 (close's REPORT waited 10,045 ms), 28, 34 s; no leftover, no `progress-contract broken` and no `put-ticket ledger broken` line |
+
+Mount binaries (`EFS_GIT_ID=c90309e92`), SHA-256 prefixes: `efs-fuse` `070efc21`, `efs-mgmt` `10b4b691`, `efsd` `c7ef607d`, `tests/faults/efsd` `5c9122b3`. Commands as above; the queue loop is `test_write_queue.py` with a compiler wrapper on `PATH` that adds `-fsanitize=thread` (written by `core`), the sanitizer and loop runs pass `EFS_TEST_TSAN=1`, `EFS_TEST_SANITIZE=1` or `EXTRA_CFLAGS=-fsanitize=thread`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/review/` (`SHA256SUMS`, itself `1cec517ee01c0df24f8c442cc88f6ed982f063d37843bb4773ebbc58bf656c28`; `PRUNED.txt`). `~/efs-k171` on the host is deleted.
+
 ### What commits 4 and 5 still need
 
-By reading; no code for either.
+By reading; no code for any of it. Items marked review come from the one static review of commit 3.
 
-- **Commit 4** (RPC rows, deadline-0 branches, `efs_client_rpc_bounded()`; `inode_rpc.c`, `node_cache.c`, the receipt-window poll in `append.c`): no open design question. Section 13 leaves one trace to do inside it: the data-wait callers of the 8- and 16-attempt caps that stay.
-- **Commit 5** (entry totals, `EIO` for a blocking write, `SIGKILL`-only interrupts, step 1's `outer` tests): one point is not settled by any section: **what bounds the proof RPCs of `fsync` once the 60 s goes.** Proposed from section 13's clip rule: `fsync` and `close` enter a wait scope, each proof RPC runs under its own bound cut only by that scope, and the sweep needs no total because it tries each stripe once. Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
+**Commit 4** (RPC rows, deadline-0 branches, `efs_client_rpc_bounded()`; `inode_rpc.c`, `node_cache.c`, the receipt-window poll in `append.c`): no open design question. Section 13 leaves one trace to do inside it: the data-wait callers of the 8- and 16-attempt caps that stay. One thing to decide in it:
+
+- **The unscoped sender's batch** (review). Commit 3 does not change its RPC: a wait scope sets no thread deadline, the ticket RPC chooses its 8-exchange cap and its socket waits by the thread deadline, no code on that path waits on the scope, and neither caller of `admit_wait_end()` runs while the sender's scope is open. With deadline 0 it had, and keeps, 8 exchanges. What commit 3 adds is the record followers watch, which nothing stamps yet. Section 13 turns `deadline != 0` into `efs_client_rpc_bounded()` (a deadline **or a scope**; no caller in `src/` today), and the ticket RPC is one of those branches. Then, because of the scope commit 3 gives this sender, its batch would lose the 8-exchange cap and end B without progress. Commit 4 either keeps the cap for a sender that took the scope itself, or lists that change.
+
+**Commit 4 or 5, with the other admission stages:**
+
+- **`write()` returns `EAGAIN` at the unit gate** (review; `fuse_unit_gate_wait`). While a scoped `fsync` or `close` of the same file waits for held units, multi-chunk writes of that file, and single-chunk writes inside a unit, now block where they never did. The wait ends B after the latest of its start and the REPORT's progress, or at the write's own end; until commit 5 the write's 30 s comes first. No byte is consumed. A blocking `write()` may not return `EAGAIN`.
+
+**Commit 5** (entry totals, `EIO` for a blocking write, `SIGKILL`-only interrupts, step 1's `outer` tests):
+
+- **What bounds `fsync`'s proof RPCs once the 60 s goes: ruled by the coordinator, Nov 27.** A bound per proof RPC with no total is not enough: a sweep over N stripes that each time out waits N bounds with no acknowledgement at all. Three things bound the sweep:
+  1. one no-progress clock for the whole sweep: it ends 30 s after its last successful answer, and a timeout, refusal or failure never counts as progress;
+  2. a fixed set: the stripes are taken at entry; bytes written later are not this `fsync`'s to prove, so a file that keeps being written cannot extend it;
+  3. no further proof RPCs to a member once the node verdict marks it down; with members down beyond the promise the call fails with `EIO` 30 s after the last answer.
+
+  The 60 s job deadline of `stripe_prove` and its join before the second pass follow the same rule. To check there: over RDMA the COMMIT waiter runs no verdict (by reading), so rule 3 needs another source of "down".
+- **The append stripe** (review): per file, or released across the wait; measure first (above).
+- **The queued append stage keeps its stripe** (review): pressure drains of other files on it get `CONTENDED` until the stage ends. **The case of a writer that holds an acceptor slot and waits for cache room only this file's flush can free: at this head it does not form** (by reading). Between `write_accept_begin` and `write_accept_end` a writer does not wait for cache room (`efs_buf_alloc` never waits; without a buffer the writer leaves the bracket). It waits only for the fetch of a base chunk (member replies, a connection, a retry pause) and, for a packed base, for a read buffer from the read headroom, which writes never spend. So it ends: the fetch ends at its own bound and the writer leaves; meanwhile the stage, which follows that writer's record (a fetch stamps nothing), ends `BUSY` B after the holder's last progress or at the appender's own end; the `write()` returns `EAGAIN` with nothing reserved and releases the stripe. **Walk it again on the tree merged with K170**, whose writer waits for cache room while it holds the stage or a publishing burst.
+
+Two items are designed or noted but in no commit's row: the base-chunk fetch ("the write path's reads"; proposed for commit 4) and section 14's fence and unmount checks.
