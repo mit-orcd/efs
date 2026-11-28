@@ -115,7 +115,7 @@ class LinuxCampaignDriver:
         path=args[0]
         expected=self.artifacts.executable_digest(path) if role.startswith(('node','client')) else self.inputs['external_files'][path]
         check(file_hash(path)==expected,'executable changed')
-        full_env={'PATH':'/usr/bin:/bin','LC_ALL':'C',**env,'EFS_CAMPAIGN_NONCE':self.nonce,'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1'};pass_fds=()
+        full_env={'PATH':'/usr/bin:/bin','LC_ALL':'C',**env,'EFS_CAMPAIGN_NONCE':self.nonce,'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1'};pass_fds=();producer=secrets.token_hex(16)
         if role.startswith('client'):
             capture=CaptureFile(self.root/'evidence',role+'.jsonl');self.captures[role]=capture
             producer=secrets.token_hex(16)
@@ -125,7 +125,7 @@ class LinuxCampaignDriver:
         self.logs[role]=log
         child=OwnedChild(self.hierarchy,role,path,expected,args,full_env,self.pinned,log,pass_fds)
         self.children[role]=child
-        if role.startswith('client'):
+        if role.startswith(('node','client')):
             self.identities[role]={'nonce':self.nonce,'producer_instance':producer,'build_digest':self.inputs['build_digest'],
                 'source_digest':self.inputs['source_digest'],'process_start_digest':digest(child.identity),'pid':child.pid}
         return child

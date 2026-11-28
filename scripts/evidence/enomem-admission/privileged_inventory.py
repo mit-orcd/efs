@@ -45,7 +45,7 @@ def request(endpoint,nonce,root_identity,host_identity):
 class Broker:
     def __init__(self,endpoint,root,nonce,uid,host_identity,infrastructure=(),allocated=None):
         check(os.geteuid()==0 and uid>0,'separate privileged observer required')
-        self.endpoint=Path(endpoint);self.root=Path(root);self.nonce=nonce;self.uid=uid;self.host=host_identity;self.infrastructure=tuple(infrastructure);self.scan_retries=[];self.scan_timings=[];self.allocated=allocated
+        self.endpoint=Path(endpoint);self.root=Path(root);self.nonce=nonce;self.uid=uid;self.host=host_identity;self.infrastructure=tuple(infrastructure);self.scan_retries=[];self.scan_timings=[];self.producer_observations={};self.allocated=allocated
         parent=self.endpoint.parent.stat(follow_symlinks=False)
         check(parent.st_uid==0 and not parent.st_mode&0o022,'root-controlled socket directory required')
         with PinnedRoot(root) as pinned:self.identity=list(pinned.identity)
@@ -89,6 +89,25 @@ class Broker:
                     except BaseException as error:errors.append(str(error))
                     finally:os.close(fd)
                 check(not errors,'fixture thaw failures: '+str(errors))
+    def observe_producers(self,row,groups):
+        from external_inputs import identity as file_identity
+        prefix=f'/user.slice/user-{self.uid}.slice/user@{self.uid}.service/app.slice/efs-diag-{self.nonce}.service/'
+        for process in row['processes']:
+            group=groups[str(process['pid'])].removeprefix('0::')
+            if not group.startswith(prefix):continue
+            role=group[len(prefix):]
+            if role not in ('node1','node2','node3','client1','client2'):continue
+            if role in self.producer_observations:
+                check(process==self.producer_observations[role]['process'],'producer process replaced');continue
+            executable=self.root/'build'/('efsd' if role.startswith('node') else 'efs-fuse')
+            if os.readlink('/proc/'+str(process['pid'])+'/exe')!=str(executable):continue
+            actual=file_identity(executable)
+            build=json.loads((self.root/'evidence/build-identity.json').read_text())
+            check(actual['sha256']==build['binaries'][executable.name],'producer build executable changed')
+            check(process==process_identity(Path('/proc'),process['pid']),'producer changed during root capture')
+            self.producer_observations[role]=dict(process=process,executable=actual,build=build,cgroup=group)
+            (self.endpoint.parent/'producer-observations.json').write_text(json.dumps(self.producer_observations))
+
     def snapshot(self,clock):
         # Process and cgroup membership form one snapshot. A process can exit
         # after inventory() finishes; retry the whole pair within the same bound.
@@ -128,6 +147,7 @@ class Broker:
                     def clock():
                         check(time.monotonic()<deadline,'broker snapshot deadline');return time.monotonic()
                     row,groups=self.snapshot(clock)
+                    self.observe_producers(row,groups)
                     scanned_at=time.monotonic()
                 self.scan_timings.append(dict(freeze_seconds=frozen_at-before_freeze,accounting_seconds=accounted_at-frozen_at,scan_seconds=scanned_at-accounted_at,thaw_seconds=time.monotonic()-scanned_at))
                 row['infrastructure_tasks']=[]

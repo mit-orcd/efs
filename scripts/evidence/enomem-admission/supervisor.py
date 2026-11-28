@@ -8,7 +8,7 @@ Global inventory is fail-closed; historical qualification does not admit this ru
 import argparse,json,os,signal,sys
 from pathlib import Path
 from campaign import Campaign
-from campaign_contract import build_plan,unit_argv
+from campaign_contract import build_plan,build_peer_plan,unit_argv
 from linux_campaign import LinuxCampaignDriver,read_json
 from readiness import check,readiness
 
@@ -16,7 +16,8 @@ from readiness import check,readiness
 def review(manifest):
     check(type(manifest) is dict and set(manifest)=={'plan','grant','inputs'},'campaign manifest schema')
     p=manifest['plan']
-    check(p==build_plan(p['root'],p['ports'],p['tools']),'plan differs from fixed campaign')
+    factory=build_peer_plan if manifest['inputs'].get('qualification_trace',{}).get('campaign_mode')=='peer-fixture' else build_plan
+    check(p==factory(p['root'],p['ports'],p['tools']),'plan differs from fixed campaign')
     check(type(manifest['inputs']) is dict,'input manifest')
     return {'plan':p,'activation_command':unit_argv(p,manifest['grant']['nonce'],str(Path(p['root'])/'input/manifest.json')),
             'execution_enabled':False,'qualification':readiness()}

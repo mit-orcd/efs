@@ -8,7 +8,7 @@ The parent only provides a fixed-root cgroup-frozen inventory socket and lease.
 import hashlib,json,os,select,signal,socket,subprocess,sys,time
 from pathlib import Path
 from artifacts import file_hash
-from campaign_contract import build_plan,build_identity,unit_argv,digest,COMPONENTS
+from campaign_contract import build_plan,build_peer_plan,build_identity,unit_argv,digest,COMPONENTS
 from containment import PinnedRoot
 from linux_backend import inventory,process_identity
 from privileged_inventory import Broker
@@ -51,9 +51,7 @@ def main(root,uid,mode="normal",trace_config=None):
     tools={k:str(Path('/usr/bin',v).resolve()) for k,v in toolnames.items()}
     tools['supervisor']=str(helper/'supervisor.py')
     plan=build_plan(str(root),[24681,24682,24683],tools)
-    if mode=='peer-fixture':
-        plan['qualification_kind']='peer-fixture'
-        plan['workload']=[tools['python'],str(helper/'qualify_peer_workload.py'),*plan['mounts'],str(root/'evidence/workload')]
+    if mode=='peer-fixture':plan=build_peer_plan(str(root),[24681,24682,24683],tools)
     with PinnedRoot(root/'source') as pinned:source=pinned.inventory()
     external=set(tools.values())|{str(p) for p in helper.glob('*.py')}
     for name in ('sh','as','ld','ar','pkg-config','git','date','uname','head'):
@@ -68,7 +66,7 @@ def main(root,uid,mode="normal",trace_config=None):
             'external_files':{p:file_hash(p) for p in sorted(external)},'host_identity':host,
             'inventory_socket':str(endpoint),'host_processes':[],'host_infrastructure_cgroups':infrastructure}
     if trace:
-        inputs['qualification_trace']={key:trace.get(key) for key in ('backend','phase','runtime_policy','config_sha256')}
+        inputs['qualification_trace']={key:trace.get(key) for key in ('backend','phase','campaign_mode','runtime_policy','config_sha256')}
         inputs['external_files'].update({r['resolved']:r['sha256'] for r in trace['external_manifest'].values()})
     inputs['build_digest']=build_identity(plan,inputs)
     manifest=root/'input/manifest.json'

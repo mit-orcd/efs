@@ -8,6 +8,7 @@ must be proved before this correspondence is usable.
 """
 import re
 from readiness import check
+from campaign_contract import digest
 
 CONTRACT={'src/client/efs_fuse/lookup.c': 'b82fae886cd9b0e3cb10968b5b1a10ba2b6b6bd7d282986db3917e835f8eeb6d', 'src/client/efs_fuse/ll_run.c': '026a7cace8a89979d8cd4447048070820935efb01cc2bb14025af6fbc50404cd', 'src/client/efs_fuse/namespace.c': '72ef1f26b6e1b6d15e443f120f382455942dfcb79fe2c21a3775f6b7e6b7bab7', 'src/meta/meta_apply/init.c': 'b43c0b51cb589cd3273d8b7d0596f2376f4ca4ab09f1d37ee5a7e1f6ebd0da68'}
 
@@ -24,7 +25,14 @@ def validate(proof,events,owners,mount_namespace):
         pid=row['pid'];check(pid not in pids and row['producer_instance'] not in instances,'reused producer identity');pids.add(pid);instances.add(row['producer_instance'])
         check(owners.get(pid)==proof['owner_anchor'],'producer outside owner lineage')
         argv=plan['nodes'][role] if role.startswith('node') else plan['clients'][role]
-        check(any(e['kind']=='EXEC' and e['pid']==pid and e['path']==argv[0] for e in events),'producer executable not observed')
+        observation=proof['producer_observations'][role]
+        check(observation['process']['pid']==pid and digest(observation['process'])==row['process_start_digest'],'producer start identity mismatch')
+        check(observation['cgroup'].endswith('/efs-diag-'+nonce+'.service/'+role),'producer observed cgroup')
+        binary=observation['executable'];key=(*binary['device'],binary['metadata'][1],binary['generation'])
+        check(binary['resolved']==argv[0] and observation['build']['source_digest']==inputs['source_digest'] and observation['build']['build_digest']==inputs['build_digest'],'producer executable source/build')
+        check(binary['sha256']==observation['build']['binaries'][argv[0].rsplit('/',1)[1]],'producer executable hash mismatch')
+        starts=[e for e in events if e['kind']=='EXEC' and e['pid']==pid and e['path']==argv[0]]
+        check(len(starts)==1 and tuple(starts[0]['exe_key'])==key,'producer executable identity not observed')
     for i,node in enumerate(cluster['nodes'],1):
         role='node'+str(i);check(node['role']==role and node['endpoint']=='127.0.0.1:'+str(plan['ports'][i-1]),'private node endpoint')
         check('--discovery-port' in plan['nodes'][role] and plan['nodes'][role][-1]=='0','discovery must be disabled')
