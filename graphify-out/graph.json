@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "f719e7c31177765a466caa11c0c7dc42ba51a104"
+      "source_commit": "4dcdeb2c87e96ca70768716f7cc6e05d1894821c"
     }
   },
   "links": [
@@ -539117,7 +539117,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L843",
+      "source_location": "L849",
       "target": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "weight": 1.0
     },
@@ -539128,7 +539128,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L795",
+      "source_location": "L801",
       "target": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "weight": 1.0
     },
@@ -539139,7 +539139,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L455",
+      "source_location": "L461",
       "target": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "weight": 1.0
     },
@@ -539150,7 +539150,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L467",
+      "source_location": "L473",
       "target": "src_client_efs_fuse_write_efs_fuse_write",
       "weight": 1.0
     },
@@ -539161,7 +539161,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L416",
+      "source_location": "L422",
       "target": "src_client_efs_fuse_write_efs_fuse_write_admitted",
       "weight": 1.0
     },
@@ -539172,7 +539172,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L317",
+      "source_location": "L323",
       "target": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "weight": 1.0
     },
@@ -539183,7 +539183,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L330",
+      "source_location": "L336",
       "target": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "weight": 1.0
     },
@@ -539194,7 +539194,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L775",
+      "source_location": "L781",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "weight": 1.0
     },
@@ -539205,7 +539205,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L741",
+      "source_location": "L747",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted",
       "weight": 1.0
     },
@@ -539216,7 +539216,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L495",
+      "source_location": "L501",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "weight": 1.0
     },
@@ -539227,7 +539227,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L508",
+      "source_location": "L514",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "weight": 1.0
     },
@@ -539238,7 +539238,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L746",
+      "source_location": "L752",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "weight": 1.0
     },
@@ -539249,7 +539249,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L558",
+      "source_location": "L564",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
       "weight": 1.0
     },
@@ -539260,7 +539260,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L421",
+      "source_location": "L427",
       "target": "src_client_efs_fuse_write_efs_fuse_write_run",
       "weight": 1.0
     },
@@ -539271,7 +539271,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L364",
+      "source_location": "L370",
       "target": "src_client_efs_fuse_write_efs_fuse_write_store",
       "weight": 1.0
     },
@@ -539282,7 +539282,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L288",
+      "source_location": "L294",
       "target": "src_client_efs_fuse_write_fuse_append_prepared",
       "weight": 1.0
     },
@@ -539293,7 +539293,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L263",
+      "source_location": "L269",
       "target": "src_client_efs_fuse_write_fuse_unit_begin",
       "weight": 1.0
     },
@@ -539326,7 +539326,7 @@
       "relation": "contains",
       "source": "src_client_efs_fuse_write_c_src_client_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L230",
+      "source_location": "L233",
       "target": "src_client_efs_fuse_write_fuse_write_admit",
       "weight": 1.0
     },
@@ -539386,7 +539386,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L854",
+      "source_location": "L860",
       "target": "src_client_efs_fuse_append_efs_append_flush_report",
       "weight": 1.0
     },
@@ -539399,7 +539399,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L851",
+      "source_location": "L857",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -539412,7 +539412,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L856",
+      "source_location": "L862",
       "target": "src_client_efs_fuse_support_efs_file_sync_error",
       "weight": 1.0
     },
@@ -539425,7 +539425,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L852",
+      "source_location": "L858",
       "target": "src_client_efs_fuse_support_virt_kind",
       "weight": 1.0
     },
@@ -539437,7 +539437,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L843",
+      "source_location": "L849",
       "target": "src_client_efs_fuse_write_c_fuse_ino_t",
       "weight": 1.0
     },
@@ -539450,7 +539450,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L863",
+      "source_location": "L869",
       "target": "src_client_efs_fuse_writeback_efs_fuse_log_err",
       "weight": 1.0
     },
@@ -539463,7 +539463,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L853",
+      "source_location": "L859",
       "target": "src_client_write_efs_wb_inode_stalled",
       "weight": 1.0
     },
@@ -539476,7 +539476,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L812",
+      "source_location": "L818",
       "target": "src_client_data_commit_efs_client_data_commit",
       "weight": 1.0
     },
@@ -539489,7 +539489,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L805",
+      "source_location": "L811",
       "target": "src_client_efs_fuse_append_efs_append_flush_report",
       "weight": 1.0
     },
@@ -539502,7 +539502,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L803",
+      "source_location": "L809",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -539515,7 +539515,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L806",
+      "source_location": "L812",
       "target": "src_client_efs_fuse_support_efs_file_sync_error",
       "weight": 1.0
     },
@@ -539528,7 +539528,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L802",
+      "source_location": "L808",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -539540,7 +539540,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L795",
+      "source_location": "L801",
       "target": "src_client_efs_fuse_write_c_fuse_ino_t",
       "weight": 1.0
     },
@@ -539553,7 +539553,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L815",
+      "source_location": "L821",
       "target": "src_client_efs_fuse_writeback_efs_fuse_log_err",
       "weight": 1.0
     },
@@ -539566,7 +539566,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L804",
+      "source_location": "L810",
       "target": "src_client_write_efs_wb_inode_stalled",
       "weight": 1.0
     },
@@ -539579,7 +539579,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L463",
+      "source_location": "L469",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -539591,7 +539591,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L460",
+      "source_location": "L466",
       "target": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "weight": 1.0
     },
@@ -539604,7 +539604,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L461",
+      "source_location": "L467",
       "target": "src_client_write_efs_dcache_trace_on",
       "weight": 1.0
     },
@@ -539617,7 +539617,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L471",
+      "source_location": "L477",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -539629,7 +539629,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L467",
+      "source_location": "L473",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -539641,7 +539641,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L481",
+      "source_location": "L487",
       "target": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "weight": 1.0
     },
@@ -539653,7 +539653,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L480",
+      "source_location": "L486",
       "target": "src_client_efs_fuse_write_efs_fuse_write_run",
       "weight": 1.0
     },
@@ -539665,7 +539665,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L480",
+      "source_location": "L486",
       "target": "src_client_efs_fuse_write_fuse_write_admission_error",
       "weight": 1.0
     },
@@ -539678,7 +539678,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L470",
+      "source_location": "L476",
       "target": "src_client_inode_rpc_efs_client_rpc_deadline_ms",
       "weight": 1.0
     },
@@ -539691,7 +539691,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L479",
+      "source_location": "L485",
       "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
       "weight": 1.0
     },
@@ -539704,7 +539704,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L474",
+      "source_location": "L480",
       "target": "src_client_inode_rpc_efs_client_rpc_set_deadline_ms",
       "weight": 1.0
     },
@@ -539717,7 +539717,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L478",
+      "source_location": "L484",
       "target": "src_client_progress_efs_wait_scope_enter",
       "weight": 1.0
     },
@@ -539730,7 +539730,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L482",
+      "source_location": "L488",
       "target": "src_client_progress_efs_wait_scope_leave",
       "weight": 1.0
     },
@@ -539742,7 +539742,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L416",
+      "source_location": "L422",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -539754,7 +539754,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L418",
+      "source_location": "L424",
       "target": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "weight": 1.0
     },
@@ -539767,7 +539767,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L323",
+      "source_location": "L329",
       "target": "src_client_efs_fuse_open_efs_open_append_write_begin",
       "weight": 1.0
     },
@@ -539780,7 +539780,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L326",
+      "source_location": "L332",
       "target": "src_client_efs_fuse_open_efs_open_append_write_end",
       "weight": 1.0
     },
@@ -539793,7 +539793,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L320",
+      "source_location": "L326",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -539806,7 +539806,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L326",
+      "source_location": "L332",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -539818,7 +539818,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L317",
+      "source_location": "L323",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -539830,7 +539830,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L324",
+      "source_location": "L330",
       "target": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "weight": 1.0
     },
@@ -539843,7 +539843,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L353",
+      "source_location": "L359",
       "target": "src_client_bufpool_efs_buf_pressure_unlock",
       "weight": 1.0
     },
@@ -539856,7 +539856,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L353",
+      "source_location": "L359",
       "target": "src_client_efs_fuse_append_append_mu",
       "weight": 1.0
     },
@@ -539869,7 +539869,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L345",
+      "source_location": "L351",
       "target": "src_client_efs_fuse_open_fuse_odirect_unaligned",
       "weight": 1.0
     },
@@ -539882,7 +539882,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L334",
+      "source_location": "L340",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -539895,7 +539895,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L337",
+      "source_location": "L343",
       "target": "src_client_efs_fuse_support_virt_kind",
       "weight": 1.0
     },
@@ -539907,7 +539907,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L330",
+      "source_location": "L336",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -539919,7 +539919,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L357",
+      "source_location": "L363",
       "target": "src_client_efs_fuse_write_efs_fuse_write_store",
       "weight": 1.0
     },
@@ -539931,7 +539931,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L348",
+      "source_location": "L354",
       "target": "src_client_efs_fuse_write_fuse_append_prepared",
       "weight": 1.0
     },
@@ -539943,21 +539943,8 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L349",
+      "source_location": "L355",
       "target": "src_client_efs_fuse_write_fuse_unit_begin",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L352",
-      "target": "src_client_stage_evict_efs_client_stage_unpin",
       "weight": 1.0
     },
     {
@@ -539970,6 +539957,19 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L358",
+      "target": "src_client_stage_evict_efs_client_stage_unpin",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L364",
       "target": "src_client_write_efs_client_unit_end",
       "weight": 1.0
     },
@@ -539982,7 +539982,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L779",
+      "source_location": "L785",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -539994,7 +539994,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L775",
+      "source_location": "L781",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -540006,7 +540006,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L789",
+      "source_location": "L795",
       "target": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "weight": 1.0
     },
@@ -540018,7 +540018,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L788",
+      "source_location": "L794",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "weight": 1.0
     },
@@ -540030,7 +540030,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L788",
+      "source_location": "L794",
       "target": "src_client_efs_fuse_write_fuse_write_admission_error",
       "weight": 1.0
     },
@@ -540043,7 +540043,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L778",
+      "source_location": "L784",
       "target": "src_client_inode_rpc_efs_client_rpc_deadline_ms",
       "weight": 1.0
     },
@@ -540056,7 +540056,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L787",
+      "source_location": "L793",
       "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
       "weight": 1.0
     },
@@ -540069,7 +540069,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L782",
+      "source_location": "L788",
       "target": "src_client_inode_rpc_efs_client_rpc_set_deadline_ms",
       "weight": 1.0
     },
@@ -540082,7 +540082,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L786",
+      "source_location": "L792",
       "target": "src_client_progress_efs_wait_scope_enter",
       "weight": 1.0
     },
@@ -540095,7 +540095,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L790",
+      "source_location": "L796",
       "target": "src_client_progress_efs_wait_scope_leave",
       "weight": 1.0
     },
@@ -540107,7 +540107,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L741",
+      "source_location": "L747",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -540119,7 +540119,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L743",
+      "source_location": "L749",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "weight": 1.0
     },
@@ -540132,7 +540132,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L501",
+      "source_location": "L507",
       "target": "src_client_efs_fuse_open_efs_open_append_write_begin",
       "weight": 1.0
     },
@@ -540145,7 +540145,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L504",
+      "source_location": "L510",
       "target": "src_client_efs_fuse_open_efs_open_append_write_end",
       "weight": 1.0
     },
@@ -540158,7 +540158,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L498",
+      "source_location": "L504",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -540171,7 +540171,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L504",
+      "source_location": "L510",
       "target": "src_client_efs_fuse_support_stats_now_ms",
       "weight": 1.0
     },
@@ -540183,7 +540183,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L495",
+      "source_location": "L501",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -540195,7 +540195,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L502",
+      "source_location": "L508",
       "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "weight": 1.0
     },
@@ -540208,7 +540208,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L534",
+      "source_location": "L540",
       "target": "scripts_evidence_append_tail_copy_fault_fuse_buf_copy",
       "weight": 1.0
     },
@@ -540221,7 +540221,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L547",
+      "source_location": "L553",
       "target": "src_client_bufpool_efs_buf_pressure_unlock",
       "weight": 1.0
     },
@@ -540234,95 +540234,8 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L547",
+      "source_location": "L553",
       "target": "src_client_efs_fuse_append_append_mu",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L524",
-      "target": "src_client_efs_fuse_open_fuse_odirect_unaligned",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L512",
-      "target": "src_client_efs_fuse_support_efs_file_ino",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L515",
-      "target": "src_client_efs_fuse_support_virt_kind",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "parameter_type",
-      "evidence_method": "graphify-ast",
-      "relation": "references",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L508",
-      "target": "src_client_efs_fuse_write_c_off_t",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L551",
-      "target": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L539",
-      "target": "src_client_efs_fuse_write_fuse_append_prepared",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L543",
-      "target": "src_client_efs_fuse_write_fuse_unit_begin",
       "weight": 1.0
     },
     {
@@ -540335,7 +540248,81 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L530",
-      "target": "src_client_efs_fuse_writeback_bounce_alloc",
+      "target": "src_client_efs_fuse_open_fuse_odirect_unaligned",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L518",
+      "target": "src_client_efs_fuse_support_efs_file_ino",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L521",
+      "target": "src_client_efs_fuse_support_virt_kind",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "parameter_type",
+      "evidence_method": "graphify-ast",
+      "relation": "references",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L514",
+      "target": "src_client_efs_fuse_write_c_off_t",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L557",
+      "target": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L545",
+      "target": "src_client_efs_fuse_write_fuse_append_prepared",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L549",
+      "target": "src_client_efs_fuse_write_fuse_unit_begin",
       "weight": 1.0
     },
     {
@@ -540348,7 +540335,7 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L536",
-      "target": "src_client_efs_fuse_writeback_bounce_release",
+      "target": "src_client_efs_fuse_writeback_bounce_alloc",
       "weight": 1.0
     },
     {
@@ -540360,8 +540347,8 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L546",
-      "target": "src_client_stage_evict_efs_client_stage_unpin",
+      "source_location": "L542",
+      "target": "src_client_efs_fuse_writeback_bounce_release",
       "weight": 1.0
     },
     {
@@ -540374,6 +540361,19 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L552",
+      "target": "src_client_stage_evict_efs_client_stage_unpin",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L558",
       "target": "src_client_write_efs_client_unit_end",
       "weight": 1.0
     },
@@ -540386,7 +540386,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L770",
+      "source_location": "L776",
       "target": "src_client_bufpool_efs_buf_unreserve",
       "weight": 1.0
     },
@@ -540399,120 +540399,8 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L754",
+      "source_location": "L760",
       "target": "src_client_efs_fuse_open_fuse_odirect_unaligned",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L753",
-      "target": "src_client_efs_fuse_support_efs_file_ino",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L758",
-      "target": "src_client_efs_fuse_support_fuse_chunk_size",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L762",
-      "target": "src_client_efs_fuse_support_fuse_stat_errno",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L753",
-      "target": "src_client_efs_fuse_support_virt_kind",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "parameter_type",
-      "evidence_method": "graphify-ast",
-      "relation": "references",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L746",
-      "target": "src_client_efs_fuse_write_c_off_t",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L755",
-      "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L749",
-      "target": "src_client_efs_fuse_write_fuse_validate_write_extent",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L761",
-      "target": "src_client_efs_fuse_write_fuse_write_admission_error",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L763",
-      "target": "src_client_efs_fuse_write_fuse_write_admit",
       "weight": 1.0
     },
     {
@@ -540525,7 +540413,106 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L759",
-      "target": "src_client_write_efs_client_report_admit",
+      "target": "src_client_efs_fuse_support_efs_file_ino",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L764",
+      "target": "src_client_efs_fuse_support_fuse_chunk_size",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L768",
+      "target": "src_client_efs_fuse_support_fuse_stat_errno",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L759",
+      "target": "src_client_efs_fuse_support_virt_kind",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "parameter_type",
+      "evidence_method": "graphify-ast",
+      "relation": "references",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L752",
+      "target": "src_client_efs_fuse_write_c_off_t",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L761",
+      "target": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L755",
+      "target": "src_client_efs_fuse_write_fuse_validate_write_extent",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L767",
+      "target": "src_client_efs_fuse_write_fuse_write_admission_error",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L769",
+      "target": "src_client_efs_fuse_write_fuse_write_admit",
       "weight": 1.0
     },
     {
@@ -540538,6 +540525,19 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L765",
+      "target": "src_client_write_efs_client_report_admit",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L771",
       "target": "src_client_write_efs_client_report_unreserve",
       "weight": 1.0
     },
@@ -540550,188 +540550,8 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L756",
+      "source_location": "L762",
       "target": "src_client_write_efs_wb_inode_stalled",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L598",
-      "target": "scripts_evidence_append_tail_copy_fault_fuse_buf_copy",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L589",
-      "target": "src_client_bufpool_efs_buf_alloc",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L599",
-      "target": "src_client_bufpool_efs_buf_free",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L580",
-      "target": "src_client_bufpool_efs_buf_pressure_unlock",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L580",
-      "target": "src_client_efs_fuse_append_append_mu",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L573",
-      "target": "src_client_efs_fuse_support_fuse_chunk_size",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L667",
-      "target": "src_client_efs_fuse_support_fuse_stat_errno",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "parameter_type",
-      "evidence_method": "graphify-ast",
-      "relation": "references",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L558",
-      "target": "src_client_efs_fuse_write_c_efs_ino_t",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "parameter_type",
-      "evidence_method": "graphify-ast",
-      "relation": "references",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L558",
-      "target": "src_client_efs_fuse_write_c_off_t",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L633",
-      "target": "src_client_efs_fuse_writeback_bounce_alloc",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L643",
-      "target": "src_client_efs_fuse_writeback_bounce_release",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L660",
-      "target": "src_client_efs_fuse_writeback_efs_wb_enqueue_owned",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L719",
-      "target": "src_client_stage_evict_efs_client_stage_unpin",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L732",
-      "target": "src_client_write_efs_dcache_maybe_reclaim",
       "weight": 1.0
     },
     {
@@ -540744,6 +540564,186 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L604",
+      "target": "scripts_evidence_append_tail_copy_fault_fuse_buf_copy",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L595",
+      "target": "src_client_bufpool_efs_buf_alloc",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L605",
+      "target": "src_client_bufpool_efs_buf_free",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L586",
+      "target": "src_client_bufpool_efs_buf_pressure_unlock",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L586",
+      "target": "src_client_efs_fuse_append_append_mu",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L579",
+      "target": "src_client_efs_fuse_support_fuse_chunk_size",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L673",
+      "target": "src_client_efs_fuse_support_fuse_stat_errno",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "parameter_type",
+      "evidence_method": "graphify-ast",
+      "relation": "references",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L564",
+      "target": "src_client_efs_fuse_write_c_efs_ino_t",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "parameter_type",
+      "evidence_method": "graphify-ast",
+      "relation": "references",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L564",
+      "target": "src_client_efs_fuse_write_c_off_t",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L639",
+      "target": "src_client_efs_fuse_writeback_bounce_alloc",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L649",
+      "target": "src_client_efs_fuse_writeback_bounce_release",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L666",
+      "target": "src_client_efs_fuse_writeback_efs_wb_enqueue_owned",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L725",
+      "target": "src_client_stage_evict_efs_client_stage_unpin",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L738",
+      "target": "src_client_write_efs_dcache_maybe_reclaim",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L610",
       "target": "src_client_write_efs_dcache_store_full_owned",
       "weight": 1.0
     },
@@ -540756,7 +540756,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L444",
+      "source_location": "L450",
       "target": "src_client_bufpool_efs_buf_unreserve",
       "weight": 1.0
     },
@@ -540769,7 +540769,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L428",
+      "source_location": "L434",
       "target": "src_client_efs_fuse_open_fuse_odirect_unaligned",
       "weight": 1.0
     },
@@ -540782,7 +540782,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L427",
+      "source_location": "L433",
       "target": "src_client_efs_fuse_support_efs_file_ino",
       "weight": 1.0
     },
@@ -540795,7 +540795,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L432",
+      "source_location": "L438",
       "target": "src_client_efs_fuse_support_fuse_chunk_size",
       "weight": 1.0
     },
@@ -540808,81 +540808,8 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L436",
+      "source_location": "L442",
       "target": "src_client_efs_fuse_support_fuse_stat_errno",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L427",
-      "target": "src_client_efs_fuse_support_virt_kind",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "parameter_type",
-      "evidence_method": "graphify-ast",
-      "relation": "references",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L421",
-      "target": "src_client_efs_fuse_write_c_off_t",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L429",
-      "target": "src_client_efs_fuse_write_efs_fuse_write_admitted",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L424",
-      "target": "src_client_efs_fuse_write_fuse_validate_write_extent",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L435",
-      "target": "src_client_efs_fuse_write_fuse_write_admission_error",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L437",
-      "target": "src_client_efs_fuse_write_fuse_write_admit",
       "weight": 1.0
     },
     {
@@ -540895,7 +540822,67 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L433",
-      "target": "src_client_write_efs_client_report_admit",
+      "target": "src_client_efs_fuse_support_virt_kind",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "parameter_type",
+      "evidence_method": "graphify-ast",
+      "relation": "references",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L427",
+      "target": "src_client_efs_fuse_write_c_off_t",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L435",
+      "target": "src_client_efs_fuse_write_efs_fuse_write_admitted",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L430",
+      "target": "src_client_efs_fuse_write_fuse_validate_write_extent",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L441",
+      "target": "src_client_efs_fuse_write_fuse_write_admission_error",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L443",
+      "target": "src_client_efs_fuse_write_fuse_write_admit",
       "weight": 1.0
     },
     {
@@ -540908,6 +540895,19 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L439",
+      "target": "src_client_write_efs_client_report_admit",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_run",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L445",
       "target": "src_client_write_efs_client_report_unreserve",
       "weight": 1.0
     },
@@ -540920,7 +540920,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L430",
+      "source_location": "L436",
       "target": "src_client_write_efs_wb_inode_stalled",
       "weight": 1.0
     },
@@ -540933,7 +540933,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L381",
+      "source_location": "L387",
       "target": "src_client_bufpool_efs_buf_pressure_unlock",
       "weight": 1.0
     },
@@ -540946,7 +540946,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L381",
+      "source_location": "L387",
       "target": "src_client_efs_fuse_append_append_mu",
       "weight": 1.0
     },
@@ -540959,7 +540959,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L411",
+      "source_location": "L417",
       "target": "src_client_efs_fuse_support_fuse_stat_errno",
       "weight": 1.0
     },
@@ -540971,7 +540971,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L364",
+      "source_location": "L370",
       "target": "src_client_efs_fuse_write_c_efs_ino_t",
       "weight": 1.0
     },
@@ -540983,7 +540983,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L364",
+      "source_location": "L370",
       "target": "src_client_efs_fuse_write_c_off_t",
       "weight": 1.0
     },
@@ -540996,7 +540996,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L386",
+      "source_location": "L392",
       "target": "src_client_efs_fuse_writeback_bounce_alloc",
       "weight": 1.0
     },
@@ -541009,7 +541009,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L406",
+      "source_location": "L412",
       "target": "src_client_efs_fuse_writeback_efs_fuse_log_err",
       "weight": 1.0
     },
@@ -541022,7 +541022,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L395",
+      "source_location": "L401",
       "target": "src_client_efs_fuse_writeback_efs_wb_enqueue_owned",
       "weight": 1.0
     },
@@ -541035,8 +541035,21 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L399",
+      "source_location": "L405",
       "target": "src_client_efs_fuse_writeback_efs_wb_sync_ino",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_efs_fuse_write_efs_fuse_write_store",
+      "source_file": "src/client/efs_fuse/write.c",
+      "source_location": "L386",
+      "target": "src_client_stage_evict_efs_client_stage_unpin",
       "weight": 1.0
     },
     {
@@ -541049,19 +541062,6 @@
       "source": "src_client_efs_fuse_write_efs_fuse_write_store",
       "source_file": "src/client/efs_fuse/write.c",
       "source_location": "L380",
-      "target": "src_client_stage_evict_efs_client_stage_unpin",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_efs_fuse_write_efs_fuse_write_store",
-      "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L374",
       "target": "src_client_write_efs_dcache_maybe_reclaim",
       "weight": 1.0
     },
@@ -541074,7 +541074,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L304",
+      "source_location": "L310",
       "target": "src_client_bufpool_efs_buf_pressure_unlock",
       "weight": 1.0
     },
@@ -541087,7 +541087,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L294",
+      "source_location": "L300",
       "target": "src_client_efs_fuse_append_append_mu",
       "weight": 1.0
     },
@@ -541100,7 +541100,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L293",
+      "source_location": "L299",
       "target": "src_client_efs_fuse_append_append_publish_burst",
       "weight": 1.0
     },
@@ -541113,7 +541113,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L300",
+      "source_location": "L306",
       "target": "src_client_efs_fuse_append_append_reserve_offset",
       "weight": 1.0
     },
@@ -541126,7 +541126,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L294",
+      "source_location": "L300",
       "target": "src_client_efs_fuse_open_wb_lock_budget",
       "weight": 1.0
     },
@@ -541139,7 +541139,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L292",
+      "source_location": "L298",
       "target": "src_client_efs_fuse_support_fuse_stat_errno",
       "weight": 1.0
     },
@@ -541151,7 +541151,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L288",
+      "source_location": "L294",
       "target": "src_client_efs_fuse_write_c_efs_ino_t",
       "weight": 1.0
     },
@@ -541164,7 +541164,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L303",
+      "source_location": "L309",
       "target": "src_client_stage_evict_efs_client_stage_unpin",
       "weight": 1.0
     },
@@ -541177,7 +541177,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L291",
+      "source_location": "L297",
       "target": "src_client_write_efs_client_append_stage_alloc",
       "weight": 1.0
     },
@@ -541190,7 +541190,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L302",
+      "source_location": "L308",
       "target": "src_client_write_efs_client_append_stage_commit",
       "weight": 1.0
     },
@@ -541203,7 +541203,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_append_prepared",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L296",
+      "source_location": "L302",
       "target": "src_client_write_efs_client_append_stage_free",
       "weight": 1.0
     },
@@ -541216,7 +541216,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L278",
+      "source_location": "L284",
       "target": "src_client_efs_fuse_append_efs_append_flush_report",
       "weight": 1.0
     },
@@ -541229,7 +541229,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L268",
+      "source_location": "L274",
       "target": "src_client_efs_fuse_support_fuse_stat_errno",
       "weight": 1.0
     },
@@ -541241,7 +541241,7 @@
       "relation": "references",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L263",
+      "source_location": "L269",
       "target": "src_client_efs_fuse_write_c_efs_ino_t",
       "weight": 1.0
     },
@@ -541254,7 +541254,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L272",
+      "source_location": "L278",
       "target": "src_client_efs_fuse_writeback_efs_wb_sync_ino",
       "weight": 1.0
     },
@@ -541267,7 +541267,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L276",
+      "source_location": "L282",
       "target": "src_client_write_efs_client_report_dirty_ino",
       "weight": 1.0
     },
@@ -541280,7 +541280,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L266",
+      "source_location": "L272",
       "target": "src_client_write_efs_client_unit_begin",
       "weight": 1.0
     },
@@ -541293,7 +541293,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_unit_begin",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L274",
+      "source_location": "L280",
       "target": "src_client_write_efs_dcache_flush_ino",
       "weight": 1.0
     },
@@ -541408,7 +541408,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L239",
+      "source_location": "L242",
       "target": "src_client_bufpool_efs_buf_unreserve",
       "weight": 1.0
     },
@@ -541420,7 +541420,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L236",
+      "source_location": "L239",
       "target": "src_client_efs_fuse_write_fuse_write_admit_run",
       "weight": 1.0
     },
@@ -541433,7 +541433,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L238",
+      "source_location": "L241",
       "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
       "weight": 1.0
     },
@@ -541446,7 +541446,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L247",
+      "source_location": "L253",
       "target": "src_client_inode_rpc_efs_client_session_fenced",
       "weight": 1.0
     },
@@ -541459,7 +541459,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L248",
+      "source_location": "L254",
       "target": "src_client_write_efs_client_put_cluster_full",
       "weight": 1.0
     },
@@ -541472,7 +541472,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L237",
+      "source_location": "L240",
       "target": "src_client_write_efs_client_put_full_asked",
       "weight": 1.0
     },
@@ -541485,7 +541485,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L249",
+      "source_location": "L255",
       "target": "src_client_write_efs_client_put_full_since",
       "weight": 1.0
     },
@@ -541498,7 +541498,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L234",
+      "source_location": "L237",
       "target": "src_client_write_efs_client_put_refused",
       "weight": 1.0
     },
@@ -541628,7 +541628,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L207",
+      "source_location": "L210",
       "target": "src_client_bufpool_efs_buf_pressure_wait",
       "weight": 1.0
     },
@@ -541810,7 +541810,7 @@
       "relation": "calls",
       "source": "src_client_efs_fuse_write_fuse_write_admit_run",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L206",
+      "source_location": "L209",
       "target": "src_client_write_efs_client_put_full_asked",
       "weight": 1.0
     },
@@ -1367274,7 +1367274,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_flush_ino",
       "label": "efs_fuse_flush_ino()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L843"
+      "source_location": "L849"
     },
     {
       "_callable": true,
@@ -1367286,7 +1367286,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_fsync_ino",
       "label": "efs_fuse_fsync_ino()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L795"
+      "source_location": "L801"
     },
     {
       "_callable": true,
@@ -1367298,7 +1367298,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_sync_write_result",
       "label": "efs_fuse_sync_write_result()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L455"
+      "source_location": "L461"
     },
     {
       "_callable": true,
@@ -1367310,7 +1367310,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write",
       "label": "efs_fuse_write()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L467"
+      "source_location": "L473"
     },
     {
       "_callable": true,
@@ -1367322,7 +1367322,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_admitted",
       "label": "efs_fuse_write_admitted()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L416"
+      "source_location": "L422"
     },
     {
       "_callable": true,
@@ -1367334,7 +1367334,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_admitted_run",
       "label": "efs_fuse_write_admitted_run()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L317"
+      "source_location": "L323"
     },
     {
       "_callable": true,
@@ -1367346,7 +1367346,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_admitted_run_inner",
       "label": "efs_fuse_write_admitted_run_inner()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L330"
+      "source_location": "L336"
     },
     {
       "_callable": true,
@@ -1367358,7 +1367358,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_buf",
       "label": "efs_fuse_write_buf()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L775"
+      "source_location": "L781"
     },
     {
       "_callable": true,
@@ -1367370,7 +1367370,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted",
       "label": "efs_fuse_write_buf_admitted()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L741"
+      "source_location": "L747"
     },
     {
       "_callable": true,
@@ -1367382,7 +1367382,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run",
       "label": "efs_fuse_write_buf_admitted_run()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L495"
+      "source_location": "L501"
     },
     {
       "_callable": true,
@@ -1367394,7 +1367394,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_buf_admitted_run_inner",
       "label": "efs_fuse_write_buf_admitted_run_inner()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L508"
+      "source_location": "L514"
     },
     {
       "_callable": true,
@@ -1367406,7 +1367406,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_buf_run",
       "label": "efs_fuse_write_buf_run()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L746"
+      "source_location": "L752"
     },
     {
       "_callable": true,
@@ -1367418,7 +1367418,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_buf_store",
       "label": "efs_fuse_write_buf_store()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L558"
+      "source_location": "L564"
     },
     {
       "_callable": true,
@@ -1367430,7 +1367430,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_run",
       "label": "efs_fuse_write_run()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L421"
+      "source_location": "L427"
     },
     {
       "_callable": true,
@@ -1367442,7 +1367442,7 @@
       "id": "src_client_efs_fuse_write_efs_fuse_write_store",
       "label": "efs_fuse_write_store()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L364"
+      "source_location": "L370"
     },
     {
       "_callable": true,
@@ -1367454,7 +1367454,7 @@
       "id": "src_client_efs_fuse_write_fuse_append_prepared",
       "label": "fuse_append_prepared()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L288"
+      "source_location": "L294"
     },
     {
       "_callable": true,
@@ -1367466,7 +1367466,7 @@
       "id": "src_client_efs_fuse_write_fuse_unit_begin",
       "label": "fuse_unit_begin()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L263"
+      "source_location": "L269"
     },
     {
       "_callable": true,
@@ -1367502,7 +1367502,7 @@
       "id": "src_client_efs_fuse_write_fuse_write_admit",
       "label": "fuse_write_admit()",
       "source_file": "src/client/efs_fuse/write.c",
-      "source_location": "L230"
+      "source_location": "L233"
     },
     {
       "_callable": true,

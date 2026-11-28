@@ -179,7 +179,10 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
-                       rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
+                       rc == EFS_ERR_BUSY ? -EAGAIN :
+                       /* K176: NET once the time is out is an exchange this call's deadline cut.
+                        * -ETIMEDOUT tells fuse_write_admit so, and nobody else. */
+                       rc == EFS_ERR_NET && efs_client_rpc_past_deadline() ? -ETIMEDOUT : -EIO;
             drained++;
             first_held = 0; /* progress: a later return to it is not a full cycle */
             /* Releasing old work never authorizes a late acceptance. */
@@ -239,14 +242,17 @@ static int fuse_write_admit(size_t size)
         efs_buf_unreserve();
         rc = -EAGAIN;
     }
+    int cut = rc == -ETIMEDOUT;
+    if (cut)
+        rc = -EIO;
     /* K176: no room because nothing can be stored is ENOSPC. Under a final
-     * verdict that covers EAGAIN and the EIO of a request the call's own deadline
-     * cut off, a PUT admission among them. Short of one, only a call that ran
-     * out of time or room (EAGAIN) while the store refused during it. */
+     * verdict that covers EAGAIN and any EIO once the call's time is out. Short
+     * of one, only a call that ran out of time or room while the store refused
+     * during it: EAGAIN, or an exchange its own deadline cut. */
     if ((rc == -EAGAIN || (rc == -EIO && efs_client_rpc_past_deadline())) &&
         !efs_client_session_fenced() &&
         (efs_client_put_cluster_full() ||
-         (rc == -EAGAIN && efs_client_put_full_since(refused))))
+         ((rc == -EAGAIN || cut) && efs_client_put_full_since(refused))))
         rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;

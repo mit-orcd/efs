@@ -28,6 +28,7 @@ code = r'''
 #define EFS_ERR_IO -1
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5
+#define EFS_ERR_NET -6
 #define EFS_CHUNK_SIZE 131072
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 #define FUSE_PRESSURE_CONTENDED 1

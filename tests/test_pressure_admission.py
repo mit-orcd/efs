@@ -20,6 +20,7 @@ code=r'''
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5
+#define EFS_ERR_NET -6
 #define EFS_CHUNK_SIZE 131072
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 typedef uint64_t efs_ino_t;
@@ -70,6 +71,8 @@ static int efs_client_put_cluster_full(void){return full;}
 static int since;static uint64_t efs_client_put_refused(void){return 7;}
 static int efs_client_put_full_since(uint64_t mark){assert(mark==7);return since;}
 '''+s[c:d].replace('fuse_write_admit_run(','run_stub(').replace('fuse_write_admit(size_t size)','admit_caller(size_t size)')+r'''
+#define fuse_write_admit_real(s, w) fuse_write_admit(s)
+'''+s[c:d].replace('fuse_write_admit_run(size, &waiter)','fuse_write_admit_real(size, &waiter)').replace('fuse_write_admit(size_t size)','admit_real(size_t size)')+r'''
 int main(void){
 assert(!fuse_write_admit(1048576)&&credit&&kicks==1&&!drains&&!unreserves);
 efs_buf_unreserve();worker=0;
@@ -108,11 +111,12 @@ assert(!fuse_write_admit(1)&&credit&&claims==2&&waits==1&&releases==1);efs_buf_u
 full=1;expired=0;deadline=0;
 run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
 run_rc=-EIO;assert(admit_caller(1)==-EIO); /* an I/O error inside the call's time stays one */
-expired=1;assert(admit_caller(1)==-ENOSPC); /* a request cut off by the deadline */
+expired=1;assert(admit_caller(1)==-ENOSPC); /* final verdict: any EIO once the time is out */
 fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
 run_rc=-ENOMEM;assert(admit_caller(1)==-ENOMEM);
 full=0;run_rc=-EIO;assert(admit_caller(1)==-EIO);run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);
-/* refused during the call, no final verdict: only the call that ran out of time or room */
+/* refused during the call, no final verdict: only the call that ran out of time or room; an EIO that is
+ * not a cut exchange stays, also past the deadline */
 since=1;run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
 run_rc=-EIO;assert(admit_caller(1)==-EIO);expired=0;assert(admit_caller(1)==-EIO);
 fenced=1;run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);fenced=0;since=0;
@@ -120,6 +124,20 @@ fenced=1;run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);fenced=0;since=0;
 standing=0;starved=1;available=0;high=1;no_dirty=0;drain_rc=FUSE_PRESSURE_CONTENDED;expired=0;deadline=30000;now=1;
 before=drains;assert(fuse_write_admit(1)==-EAGAIN&&drains>before&&!credit&&now==deadline);
 run_rc=-EAGAIN;since=1;assert(admit_caller(1)==-ENOSPC);since=0;
+/* A cut exchange as the run marks it, under the real caller. */
+since=1;expired=1;run_rc=-ETIMEDOUT;assert(admit_caller(1)==-ENOSPC);
+fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
+since=0;assert(admit_caller(1)==-EIO); /* nothing refused: the mark never leaves */
+full=1;assert(admit_caller(1)==-ENOSPC);full=0;
+/* Run and caller together. Refused during the call, nothing stored, and the drain's exchange is cut by the
+ * call's deadline: ENOSPC. The same exchange lost 1 s before it, or another error as late: EIO. */
+since=1;expired=0;starved=0;high=1;no_dirty=0;
+#define CUT(drain, at_end, start) (drain_rc=(drain),expire_drain=(at_end),available=0,cohorts_to_free=1,deadline=30000,now=(start))
+CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-ENOSPC&&now==deadline&&!credit);
+CUT(EFS_ERR_NET,0,29000);assert(admit_real(1)==-EIO&&now<deadline);
+CUT(EFS_ERR_NET,0,29000);assert(fuse_write_admit(1)==-EIO); /* the run marks nothing inside the time */
+CUT(-99,1,1);assert(admit_real(1)==-EIO&&now==deadline);
+since=0;CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-EIO);
 puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline, full verdict from memory PASS");
 }
 '''
