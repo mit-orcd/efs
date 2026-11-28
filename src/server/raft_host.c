@@ -15559,6 +15559,21 @@ static int host_mkdir_admission_admit(struct efs_raft_host *h,
     return host_session_establish_admit(h,admission,sizeof(admission),group,hint);
 }
 
+/* The session owner group's view of uuid for one inode shard: salt = epoch | state<<32. */
+static int host_session_owner_view(struct efs_raft_host *h,const uint8_t *uuid,
+    uint32_t shard,int *hint,uint64_t *salt)
+{
+    uint8_t query[HOST_SESS_HDR_LEN+4]={EFS_MD_CMD_SESSION,HOST_SESS_GET};
+    memcpy(query+2,uuid,EFS_OPID_UUID_LEN);wr32be(query+18,shard);
+    uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(uuid));
+    if(host_hosts(h,owner))return host_session_get(h,query,sizeof(query),owner,hint,salt);
+    struct efs_msg_raft_mkfs_reply reply;
+    memset(&reply,0,sizeof(reply));
+    int rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);
+    if(rc==EFS_OK)*salt=reply.salt;
+    return rc;
+}
+
 /* Global authority is consulted before proposal, never during replicated
  * apply. A completed epoch barrier is monotonic; local apply still requires
  * its durable rejection floor. No missing owner/floor is interpreted as OK. */
@@ -15568,18 +15583,8 @@ static int host_session_cleanup_admit(struct efs_raft_host *h,
     if (clen<HOST_SESS_REG_LEN || !rd32be(cmd+18) ||
         rd32be(cmd+22)>=EFS_SESSION_BITS || group!=efs_raft_shard_group(rd32be(cmd+22)))
         return EFS_ERR_INVAL;
-    uint8_t query[HOST_SESS_HDR_LEN+4];
-    memcpy(query,cmd,HOST_SESS_HDR_LEN);query[1]=HOST_SESS_GET;
-    wr32be(query+18,rd32be(cmd+22));
-    uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(cmd+2));
-    uint64_t salt=0;int rc;
-    if (host_hosts(h,owner)) rc=host_session_get(h,query,sizeof(query),owner,hint,&salt);
-    else {
-        struct efs_msg_raft_mkfs_reply reply;
-        memset(&reply,0,sizeof(reply));
-        rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);
-        if (rc==EFS_OK) salt=reply.salt;
-    }
+    uint64_t salt=0;
+    int rc=host_session_owner_view(h,cmd+2,rd32be(cmd+22),hint,&salt);
     if (rc!=EFS_OK) return rc;
     return (uint8_t)(salt>>32)==EFS_SESSION_ACTIVE && (uint32_t)salt>rd32be(cmd+18) ?
         EFS_OK : EFS_ERR_BUSY;
@@ -21329,6 +21334,26 @@ static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     if(rc!=EFS_OK)return rc;
     struct efs_txid tx;fill_txid(h,&tx);
     if(n) {
+        /* K191: a revoked owner can never publish into its range, so it is released from the top as its session
+         * cleanup would. A live owner may still publish: its range completes as a hole. */
+        uint64_t generation,last,salt=0;struct efs_opid owner;unsigned found=0,wait;
+        rc=efs_meta_append_last_open(h->kv,ino,&generation,&last,&owner,&found);
+        if(rc==EFS_OK && found) {
+            rc=host_session_owner_view(h,owner.client_uuid,efs_kv_inode_shard(ino),&hint,&salt);
+            if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK; /* no session record: nothing proves it revoked */
+            else if(rc==EFS_OK) {
+                uint32_t epoch=(uint32_t)salt;
+                if((uint8_t)(salt>>32)!=EFS_SESSION_ACTIVE || epoch<owner.session_epoch)
+                    return EFS_ERR_BUSY; /* revoke in progress: a later pass */
+                if(epoch>owner.session_epoch) {
+                    struct host_resize_ctx fenced={h,&hint};
+                    rc=efs_meta_finish_append_fenced(h->kv,ino,generation,last,owner.client_uuid,
+                        owner.session_epoch,&tx,&host_append_ops,&fenced,&wait);
+                    return rc==EFS_OK?EFS_ERR_BUSY:rc;
+                }
+            }
+        }
+        if(rc!=EFS_OK)return rc;
         rc=host_append_close_batched(h,ino,offset,identity,&tx,&hint,NULL);
         return rc==EFS_OK?EFS_ERR_BUSY:rc; /* another pass checks completion */
     }
