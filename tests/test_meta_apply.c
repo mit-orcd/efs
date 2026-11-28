@@ -9489,6 +9489,11 @@ static void test_k184_create_refusal(void)
     CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_ERR_BUSY &&
           efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_EXIST)==EFS_ERR_BUSY &&
           efs_kv_mem_batches(kv)==writes,"a pending transaction is not overruled");
+    q.id.seq=4; /* K199: a create too large to apply is refused for good */
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_OVERFLOW)==EFS_ERR_OVERFLOW,"record the overflow");
+    CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"large",want,
+          EFS_META_LAYOUT_LOCAL,&q,q.id.client_uuid,1,&ino)==EFS_ERR_OVERFLOW &&
+          efs_meta_apply_lookup(kv,EFS_ROOT_INO,"large",&d)==EFS_ERR_NOT_FOUND,"the identity never creates");
     efs_kv_mem_free(kv);
 }
 
