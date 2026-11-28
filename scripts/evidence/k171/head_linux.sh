@@ -53,6 +53,10 @@ mounted)
     for m in whole 4k-same 4k-disjoint multi8 multi2; do
         a=$m; [ $m = whole ] && a=; mounted k122_chunk-$m python3 tests/test_k122_same_chunk.py $a
     done
+    for m in commit report reportrewrite; do
+        mounted k106_inflight-$m env K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py $m
+    done
+    mounted k106_halt_fsync python3 tests/test_k106_halt_fsync_live.py
     for p in grow-a grow-b full; do mounted b_geometry-$p env EFS_B_PHASES=$p python3 tests/test_b_geometry.py; done
     # U1 waits for a fault hook, so it runs last, on the tree rebuilt with -DEFS_FAULTS=1.
     step u1-build make -B -j16 EFS_GIT_ID="$C" EXTRA_DEFS=-DEFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd
