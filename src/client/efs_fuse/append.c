@@ -439,7 +439,7 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
 int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                           struct efs_append_stage *stage)
 {
-    uint64_t ns = 0, start = 0, seq;
+    uint64_t ns = 0, start = 0, epoch = 0, seq;
     struct efs_opid_req q;
     int slot;
     int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0;
@@ -449,7 +449,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     seq = q.id.seq;
     /* Foreign uuid is BUSY until their close REPORT. 2 ms × 15000 was
      * 500 reserve RPCs/s that stalled the live appender (B's 45 s SSH
-     * timeout while A was still writing). Back off; cap ~20 s. */
+     * timeout while A was still writing). Back off; 400 attempts, about
+     * 26 s, then EIO. */
     {
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
@@ -504,7 +505,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
             }
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
-                                               &ns, &start);
+                                               &ns, &start, &epoch);
             if (rc == EFS_OK && ns >= len)
                 break;
             if (stage) efs_client_append_stage_leave(stage);
@@ -610,7 +611,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         if (stage) efs_client_append_stage_leave(stage);
         efs_buf_pressure_unlock(append_mu(ino));return -EFBIG;
     }
-    efs_client_append_reserved((efs_ino_t)ino, off, ns); /* K188: a REPORT must claim ns to complete it */
+    efs_client_append_reserved((efs_ino_t)ino, epoch); /* K188: a REPORT may have to claim this append's end */
     efs_client_stage_pin(ino);
     if (len > 0) {
         uint32_t cs = g_client.export.chunk_size ? g_client.export.chunk_size

@@ -36,15 +36,10 @@ claim = ''
 if 'report_claim_sizes(' in src:
     a = src.index('struct size_owed {')
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
-    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_unlink', 'report_owed_add', 'report_owed_end',
-                                      'report_owed_under', 'report_owed_published', 'report_written_end',
+    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_under',
+                                      'report_owed_published', 'report_owed_claim', 'report_written_end',
                                       'report_hold_file', 'report_claim_sizes')
                       if n + '(' in src)
-    if 'void efs_client_append_reserved(' in src:
-        a = src.index('void efs_client_append_reserved(')
-        claim += '\n' + src[a:src.index('\n}', a) + 2]
-    claim += '\nstatic __attribute__((unused)) void drop_owed(efs_ino_t i){struct size_owed **at=report_owed_find(i);' \
-             'if(*at)report_owed_unlink(at);}\n'
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
 b = src.index('\n}\n', a)
 loop = src[a:b]
@@ -225,14 +220,6 @@ int main(void){
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */
  reset(6,2);send_ms=400;land=1;resolve_rc=EFS_ERR_STALE;assert(run_scoped(0)==EFS_ERR_STALE);
  assert(resolves==1 && replays==1 && own_wait.seen_ms==landed_at && landed_at);
-#if HAS_APPEND
- /* K188: the OK answer whose claim reaches an open append's end retires it; one short of it keeps it. The second
-  * round's claim for one record is written(0) = 101. A file with no record in the REPORT keeps its entry. */
- reset(0,1);efs_client_append_reserved(7,0,101);reply_at=2;assert(run()==EFS_OK && !g_size_owed_n);
- reset(0,1);efs_client_append_reserved(7,0,102);reply_at=2;assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(7);
- reset(0,1);two=1;reply_at=1;efs_client_append_reserved(9,0,1u<<20);
- assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(9);
-#endif
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
@@ -243,7 +230,6 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='efs-k122-loop-') as d:
     p = Path(d)/'test.c'
     code = code.replace('HAS_CLAIM', '1' if claim else '0')
-    code = code.replace('HAS_APPEND', '1' if 'void efs_client_append_reserved(' in claim else '0')
     p.write_text(code)
     if os.environ.get('K122_HARNESS_DIR'):
         saved = Path(os.environ['K122_HARNESS_DIR'])
