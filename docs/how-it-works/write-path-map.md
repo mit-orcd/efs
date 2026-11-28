@@ -118,7 +118,7 @@ Tests: `tests/test_put_retry_budget.py` `tests/test_get_integrity.py` `tests/tes
 
 ## PUT replies and degraded acknowledgements
 
-Does: Reads each member's PUT reply, maps the replies to one verdict (`put_drain_verdict`: STALE, QUOTA, ack count, BUSY past the deadline, NET, NO_QUORUM) and keeps the table of objects that two of three members acknowledged, so REPORT can mark the stripe degraded (`EFS_CHUNK_REC_F_MISSING`). Keeps what each member last said about being full (K176, `put_full.h`): a refusal as full is resent until that verdict is final or the call ends, and ends as QUOTA (`ENOSPC`). Once no stripe can be placed for good, one `write()` at a time and one per 50 ms drains and so asks; the others get `ENOSPC` from the remembered answers without sending.
+Does: Reads each member's PUT reply, maps the replies to one verdict (`put_drain_verdict`: STALE, QUOTA, ack count, BUSY past the deadline, NET, NO_QUORUM) and keeps the table of objects that two of three members acknowledged, so REPORT can mark the stripe degraded (`EFS_CHUNK_REC_F_MISSING`). Keeps what each member last said about being full (K176, `put_full.h`): a refusal as full is resent until that verdict is final or the call ends, and ends as QUOTA (`ENOSPC`). Once no stripe can be placed for good, one `write()` at a time and one per 50 ms drains and so asks; the others get `ENOSPC` from the remembered answers without sending (`EIO` on a fenced session).
 
 State: `g_dgobj`, `g_dgobj_mask`/`live`/`used` under `g_dgobj_mu`; a fault-build collision injector with its own static mutex; `g_put_full` (per member), `g_put_full_ask` under `g_put_full_mu`, `g_put_full_latest` (atomic).
 
