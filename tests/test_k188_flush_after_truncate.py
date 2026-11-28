@@ -9,7 +9,8 @@ to 0, writes 100 KiB and closes; B continues, stats, reads, fsyncs and closes, a
 100 KiB). B's own stat before its fsync must give the same size. The file reaches 1 MiB in three ways: written by
 A; written by A after an earlier truncate (a client sends such a file's content epoch with its flush); written
 and fsynced by B itself (B's cache has had every chunk applied). The first 4 KiB of the offset-0 case are A's
-(local file system) or B's (NFS); the run prints which, and what B read before its fsync.
+(local file system) or B's (NFS); the run prints which, and what B read before and after its fsync (printed only:
+B's read path is not part of K188).
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. EFS_K188_ROUNDS=6 files, one after the other.
 """
@@ -73,7 +74,8 @@ def one(A, B, name, history, at):
         os.ftruncate(w, 0)
         assert os.pwrite(w, new, 0) == NEW, f'SETUP {name}: A write'
         os.close(w)
-        closed = member_size(ino)
+        # A's stat, not mgmt: a fork now would close its copy of fd, a flush into the stopped mount
+        closed = os.stat(A.path / name).st_size
     finally:
         B.p.send_signal(signal.SIGCONT)
     want = max(NEW, at + MINE)
@@ -81,9 +83,12 @@ def one(A, B, name, history, at):
     got = os.pread(fd, OLD, 0)
     stale = sum(x == y for x, y in zip(got[NEW:FAR], old[NEW:FAR]))
     os.fsync(fd)
+    synced, later = os.fstat(fd).st_size, os.pread(fd, OLD, 0)
+    still = sum(x == y for x, y in zip(later[NEW:FAR], old[NEW:FAR]))
     os.close(fd)
-    print(f'{name}: history={history} at={at} member size after A close={closed} B stat before fsync={seen} '
-          f'B read={len(got)} bytes_100k_500k_equal_old={stale} member after B fsync={member_size(ino)}', flush=True)
+    print(f'{name}: history={history} at={at} A stat after close={closed} B stat before fsync={seen} '
+          f'B read={len(got)} old_bytes_100k_500k={stale} after fsync: B stat={synced} B read={len(later)} '
+          f'old_bytes_100k_500k={still} member={member_size(ino)}', flush=True)
     assert closed == NEW, f'SETUP {name}: B published before the truncate'
     return ino, new, mine, at, None if seen == want else f'{name}: B stat before fsync={seen}, want {want}'
 
