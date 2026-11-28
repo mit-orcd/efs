@@ -17,7 +17,7 @@ Shapes (where the name is):
   nested        a LOCAL directory below the root, never split
   splitting     a directory that is SPLITTING (its migration held), the name's dir lane in the other Raft group
   split-during  `a` held while the directory is LOCAL, the directory starts to split, then `b`
-  hashed        a directory whose split finished (first call: the create log entry carrying the captured parent)
+  hashed        a directory whose split finished (open, mknod, symlink: the log entry carrying the captured parent)
   root-during   as split-during, for the mount root; one new cluster per cell
 
 Hold points of `a`: log/propose = after the lookup, before the log entry; txn = after the lookup, before the
@@ -54,13 +54,13 @@ DIR_FINISH = 3
 
 def holds(shape, call):
     plain = call in ('creat', 'mknod', 'symlink')
-    if shape == 'hashed':
-        return ('propose',) if plain else ()
+    if shape == 'hashed' and plain:
+        return ('propose',)
     if call == 'link':
         return ('txn', 'captured', 'prepared')
     if call == 'rename':
         return ('captured', 'prepared')
-    if shape == 'splitting' or (call == 'mkdir' and shape in ('root', 'root-during')):
+    if shape in ('splitting', 'hashed') or (call == 'mkdir' and shape in ('root', 'root-during')):
         return ('txn', 'captured', 'prepared')
     return ('log',)
 
