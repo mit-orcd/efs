@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "4afbc31178c742c708632f5a9ecd4be7ab107cf3"
+      "source_commit": "e4553e67b2285f87bf3ab03e08a96e37df1e46fb"
     }
   },
   "links": [
@@ -383849,7 +383849,7 @@
       "source": "scripts_evidence_enomem_admission_test_workload",
       "source_file": "scripts/evidence/enomem-admission/test_workload.py",
       "source_location": "L3",
-      "target": "efs:import-boundary:ambiguous_python_import_072babe245aa",
+      "target": "efs:import-boundary:ambiguous_python_import_8aa735b678d8",
       "weight": 1.0
     },
     {
@@ -850780,7 +850780,7 @@
       "source": "tests_live_orcd_raft_kv_runner",
       "source_file": "tests/live/orcd_raft_kv/runner.py",
       "source_location": "L14",
-      "target": "efs:import-boundary:ambiguous_python_import_4c934a5af281",
+      "target": "efs:import-boundary:ambiguous_python_import_7eb43e337015",
       "weight": 1.0
     },
     {
@@ -1246567,22 +1246567,22 @@
       "source_file": ""
     },
     {
-      "community": 3,
+      "community": 361,
       "community_label_version": 1,
-      "community_name": "External \u00b7 Interfaces \u00b7 tempfile",
-      "id": "efs:import-boundary:ambiguous_python_import_072babe245aa",
+      "community_name": "Tests \u00b7 Runner",
+      "id": "efs:import-boundary:ambiguous_python_import_7eb43e337015",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_072babe245aa",
+      "label": "ambiguous_python_import_7eb43e337015",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
     {
-      "community": 361,
+      "community": 3,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Runner",
-      "id": "efs:import-boundary:ambiguous_python_import_4c934a5af281",
+      "community_name": "External \u00b7 Interfaces \u00b7 tempfile",
+      "id": "efs:import-boundary:ambiguous_python_import_8aa735b678d8",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_4c934a5af281",
+      "label": "ambiguous_python_import_8aa735b678d8",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },

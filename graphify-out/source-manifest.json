@@ -3669,7 +3669,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "eae6af077535f820377de9a6dc330bb0fb92f0dc82b19a7f9bebd6928fded387",
+    "tests/budgets.tsv": "49d6d79123b2618ac3986b26f1c1f5957d59bd7d8d04a0129817a027b8d73241",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4832,5 +4832,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "4afbc31178c742c708632f5a9ecd4be7ab107cf3"
+  "source_commit": "e4553e67b2285f87bf3ab03e08a96e37df1e46fb"
 }
