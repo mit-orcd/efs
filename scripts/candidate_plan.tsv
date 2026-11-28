@@ -1,5 +1,5 @@
 # One line per FIXED or VERIFY row of docs/status/k (candidate-run-plan-20261124.md "Rows by run"). Tab separated.
-# tier: a live command (the groups in candidate_groups.tsv), b recipe test only, c no command. tests: recipe tests (comma list) a row owes from the make test result. reps: the batch repetition labels a row is judged by, written like gates (`*` the whole batch, `-` no repetition answers the row). gates: the qualify gates a Q cell must show PASS for this row ("*" = every Q cell of the row; "CELL+CELL=gate+gate;..." otherwise).
+# tier: a live command (the groups in candidate_groups.tsv), b recipe test only, c no command. tests: recipe tests (comma list) a row owes from the make test result. reps: the batch repetition labels a row is judged by, written like gates (`*` the whole batch, `-` no repetition answers the row). gates: the qualify gates a Q cell must show PASS for this row ("*" = every Q cell of the row; "CELL+CELL=gate+gate;..." otherwise). SK=memory: the row also needs the memory verdict in that soak's result.json.
 # transport: tcp, rdma or either (both needed); members: largest of its groups; wall_min: longest of its groups.
 row	tier	groups	tests	gates	reps	transport	members	wall_min
 K001	a	OT	-	-	OT=k1-stuck-worker+k1-blocked-handler+k1-blocked-stderr	tcp	3	73
@@ -151,4 +151,4 @@ K188	b	G	test_k188_flush_after_truncate,test_k188_held_append,test_k188_written_
 K192	b	G	test_k192_mknod_burst,test_pending_create_cleanup	-	-	tcp	3	30
 K189	b	G	test_k189_mkdir_exclusive,test_k189_name_matrix,test_k189_still_local,test_k189_split_existing,test_k189_commit_aborted	-	-	tcp	3	30
 K196	b	G	test_k196_txid_unique	-	-	tcp	3	30
-K183	a	SK	-	-	-	tcp	7	270
+K183	a	SK	-	SK=memory	-	tcp	7	270

@@ -112,7 +112,9 @@ def plan_errors(root, plan, groups, gate_names=None):
                 errors += [f'{r["row"]}: repetition {x} is not in {g}' for x in named if x not in ('*', '-') and x not in have]
         if gate_names is not None and r['gates'] != '-':
             for item in r['gates'].split(';'):
-                errors += [f'{r["row"]}: gate {x} is not a qualify gate' for x in item.partition('=')[2].split('+') if x not in gate_names]
+                soak = item.partition('=')[0] in cr.SOAKS  # a soak group asserts one thing by name: its memory verdict
+                errors += [f'{r["row"]}: gate {x} is not a qualify gate' for x in item.partition('=')[2].split('+')
+                           if not (x == 'memory' if soak else x in gate_names)]
     for g in gr.values():
         if bool(g.get('copy')) != bool(g.get('copy_s')):
             errors.append(f'group {g["group"]}: copy and copy_s go together')
@@ -819,6 +821,22 @@ class Driver(unittest.TestCase):
         (o / 'result.json').unlink()
         self.assertIn('no result.json', judge()[1])
         self.assertEqual(cr.outcome('SK', dict(g, proof='-'), 0, 'done', '', self.d)[0], 'PASS')
+
+    def test_soak_memory_verdict_decides_its_row(self):
+        """K183 asks SK for its memory verdict: a soak that passed without judging memory leaves the row NOTRUN."""
+        plan = {r['row']: r for r in cr.table(ROOT / 'scripts/candidate_plan.tsv')}
+        a = argparse.Namespace(groups_all={g['group']: g for g in cr.table(ROOT / 'scripts/candidate_groups.tsv')},
+                               transport='tcp', skip='', rdma_dev=None, make_test=None)
+        (self.d / 'sk/o').mkdir(parents=True)
+        judged = lambda row, rc: cr.checks(plan[row], {'SK': dict(status='done', verdict=rc, note='rc', wall_s='1')}, None, self.d, a)
+        sk = lambda row, rc='PASS': next(v for k, v, *_ in judged(row, rc) if k == 'SK')
+        self.assertEqual(sk('K183'), 'NOTRUN')  # no result.json
+        for said, want in ((dict(verdict='NOTRUN'), 'NOTRUN'), ('text', 'NOTRUN'), (dict(verdict='FAIL'), 'FAIL'), (dict(verdict='PASS'), 'PASS')):
+            (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=said)))
+            self.assertEqual(sk('K183'), want, said)
+        self.assertEqual(sk('K183', 'FAIL'), 'FAIL')  # memory cannot rescue a failed soak
+        (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='NOTRUN'))))
+        self.assertEqual(sk('K015'), 'PASS')  # a row that does not ask is judged by the soak alone
 
     def batch(self, rows, command, timeout=30, proof='-', group='OT', transport='tcp'):
         """One own-run batch group and plan rows (row, reps) on it."""

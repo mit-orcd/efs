@@ -340,6 +340,11 @@ def checks(r, groups, mt, out, a):
                 for rv, rwhy in rep_checks(out, g, a.rdma_dev if gr['proof'] == '@members' else None).values():
                     if RANK[rv] > RANK[v]:
                         v, why = rv, f'{g} {rwhy}'
+            if g in SOAKS and 'memory' in gates_for(r['gates'], g):  # a soak that passed has not thereby judged memory
+                said = dig(read_json(out / g.lower() / 'o' / 'result.json'), 'rss', 'verdict')
+                mv = said if said in ('PASS', 'FAIL', 'NOTRUN') else 'NOTRUN'
+                if RANK[mv] > RANK[v]:
+                    v, why = mv, f'{g} memory {said or "verdict absent"} in o/result.json'
             res.append((g, v, why, sec))
     return res
 

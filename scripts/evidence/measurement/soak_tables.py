@@ -99,15 +99,20 @@ def main(out):
         plateau = dict(verdict='FAIL' if any(r['verdict'] == 'FAIL' for r in w) else 'NOTRUN',
                        missing_roles='role coverage unknown (no plateau.json: run stopped first; offline assessment)',
                        method='offline: 120s warmup, >=360s measured, last-third growth <=5% of peak', windows=w)
-    print(f"\nRSS {plateau['verdict']}, missing roles {plateau['missing_roles']}; {plateau['method']}\n")
-    w = plateau['windows']
-    print(table(('window', 'role', 'pid', 'verdict', 'measured s', 'first MiB', 'peak MiB', 'last MiB', 'last-third growth %'),
-                [(r['path'], r.get('role', '-'), r.get('pid', '-'), r['verdict'],
-                  f"{r['seconds']:.0f}" if 'seconds' in r else '-',
-                  *(f"{r[k]/1024:.1f}" if k in r else '-' for k in ('first', 'peak', 'last')),
-                  f"{r['growth_pct']:.2f}" if 'growth_pct' in r else '-')
-                 for r in w if r['verdict'] != 'NOTRUN']))
-    print(f"\n{sum(1 for r in w if r['verdict']=='NOTRUN')} short window/process rows NOTRUN (plateau.json or rss-quiet-*.txt keep them)")
+    if 'judged' in plateau:  # a soak judged by scripts/soak/memory_rule.py
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'soak'))
+        import memory_rule
+        print(f"\nRSS {plateau['verdict']}; {plateau['method']}\n", *memory_rule.lines(plateau), sep='\n')
+    else:
+        print(f"\nRSS {plateau['verdict']}, missing roles {plateau['missing_roles']}; {plateau['method']}\n")
+        w = plateau['windows']
+        print(table(('window', 'role', 'pid', 'verdict', 'measured s', 'first MiB', 'peak MiB', 'last MiB', 'last-third growth %'),
+                    [(r['path'], r.get('role', '-'), r.get('pid', '-'), r['verdict'],
+                      f"{r['seconds']:.0f}" if 'seconds' in r else '-',
+                      *(f"{r[k]/1024:.1f}" if k in r else '-' for k in ('first', 'peak', 'last')),
+                      f"{r['growth_pct']:.2f}" if 'growth_pct' in r else '-')
+                     for r in w if r['verdict'] != 'NOTRUN']))
+        print(f"\n{sum(1 for r in w if r['verdict']=='NOTRUN')} short window/process rows NOTRUN (plateau.json or rss-quiet-*.txt keep them)")
 
     print()
     prow = []

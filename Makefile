@@ -870,6 +870,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_qualify_rdma_live.py
 	python3 tests/test_refit_test_budgets.py
 	python3 tests/test_soak_driver.py
+	python3 tests/test_memory_rule.py
 	$(MAKE) test-fence-read
 	$(MAKE) test-fence-view
 	$(MAKE) test-dirty-ranges
