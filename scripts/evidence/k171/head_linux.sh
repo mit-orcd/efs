@@ -22,10 +22,11 @@ unit)
     step pool_mutants_1 python3 $K/pool_mutants.py writeback: PUT: stamp: "a refused step" ledger: stream: RPC: admission: batch: scope-loop: errno:
     step pool_mutants_2 python3 $K/pool_mutants.py append: identity: K191:
     step pool_mutants_3 python3 $K/pool_mutants.py handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry:
-    # Every harness commit 4 changed, the ones that do not build on macOS included.
+    # Every harness commit 4 changed, the ones that do not build on macOS included. The two that take a case
+    # argument (k114_read_sites, node_waiter_cut) run in the tree part, one command per case.
     for t in append_sequence create_request create_retry_ack create_retry_identity dual_ladder_not_primary \
-        getchunks_budget k114_read_sites k150_collector k32_entry_count lease_admission_lock lease_edge_rpc \
-        lease_request metadata_retry_budget node_waiter_cut opid_admission publication_session_rpc put_ticket_rpc \
+        getchunks_budget k150_collector k32_entry_count lease_admission_lock lease_edge_rpc \
+        lease_request metadata_retry_budget opid_admission publication_session_rpc put_ticket_rpc \
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
         u4_wait_owner k122_report_loop k171_progress; do
         step edited-$t python3 tests/test_$t.py
