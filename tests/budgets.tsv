@@ -733,7 +733,7 @@ python3 tests/test_command_policy_mount.py	30	1	fast suite, 30 s ceiling	test	cl
 python3 tests/test_query_rpc_retry.py	30	1	fast suite, 30 s ceiling	test	harness	Positive raw-page oracles retain one deadline and exact hard refusals
 python3 tests/test_query_target_route.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.query	Actual query redirect prefers a proven dual leader
 python3 tests/test_posix_query_budget.py	30	1	fast suite, 30 s ceiling	test	harness	A stale query polls within the configured case budget
-python3 tests/test_namespace_bounds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session,client/inode_rpc	Production ancestry walk: exact shared-shard guards, the per-shard limit (K199) and bounded rejection
+python3 tests/test_namespace_bounds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session,client/inode_rpc	Production ancestry walk: exact shared-shard guards and bounded rejection
 python3 tests/test_namespace_fixture.py	30	1	fast suite, 30 s ceiling	test	harness	Salted production placement must build the exact live namespace envelope
 python3 tests/test_namespace_envelope_fixture.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session,kv	Separate the actual namespace participant and ancestry fixture envelopes
 python3 tests/test_deepsteps_transparent.py	30	1	fast suite, 30 s ceiling	test	harness	Actual diagnostic wrappers preserve descriptor arguments/results/exceptions
