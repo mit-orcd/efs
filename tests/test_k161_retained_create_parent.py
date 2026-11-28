@@ -348,7 +348,7 @@ PLAIN_OK = {
     'host_retained_create_proof': (1, 'reads the row of an already created receipt (receipt.ino); absence is a plain miss of the proof'),
     'host_dir_migrate_txn': (1, 'migration of an existing directory under the spread pass; the row exists before the pass names it'),
     'host_dir_migrate': (1, 'same: an existing directory; absence means the migration is moot'),
-    'host_dir_spread_pass': (1, 'same: scans existing SPLITTING directories; absence skips'),
+    'host_dir_spread_pass': (2, 'same: scans existing SPLITTING directories; absence skips, and after FINISH a failed read notes the directory again'),
     'host_expiry_update_txn': (1, 'the parent of an existing expiry record, which was born in a directory that was already resolved'),
     'server_raft_host_rmdir': (1, 'the parent of the removed name: a directory with a child is resolved (a create into an intent is BUSY), so NOT_FOUND is the true answer for a name that cannot exist yet'),
     'host_unlink_txn': (2, 'the parent of the removed name (as rmdir), and the expiry root of an existing record (NOT_FOUND maps to STALE)'),
