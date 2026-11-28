@@ -39,14 +39,14 @@ static int update_rows(struct efs_kv *kv,const efs_ino_t *ids,unsigned count,
     }
     free(items);free(rows);return rc;
 }
-static int run_fixture(void)
+static int run_fixture(int directory_fixture)
 {
     char store[EFS_TEST_PATH],cache[EFS_TEST_PATH];efs_test_path(store,sizeof(store),"efs-query-delta-kv-XXXXXX");efs_test_path(cache,sizeof(cache),"efs-query-delta-cache-XXXXXX");
     CHECK(efs_test_mkdtemp(store));CHECK(efs_test_mkdtemp(cache));
     struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_NOSYNC,0,4,0};
     struct efs_kv *kv=efs_kv_lsm_open(store,&cfg);CHECK(kv);if(!kv)return 1;
     struct efs_meta_attrs attrs={1000,1000,100};efs_ino_t dir;
-    unsigned files=4097;const char *n=getenv("EFS_QUERY_DELTA_FILES");
+    unsigned files=directory_fixture?64:4097;const char *n=getenv("EFS_QUERY_DELTA_FILES");
     if(n){unsigned long value=strtoul(n,NULL,10);if(value<4097 || value>100000)return 2;files=(unsigned)value;}
     unsigned lane_count=getenv("EFS_QUERY_DELTA_MULTI_LANES")?4:1;
     unsigned parents=0;efs_ino_t parent_ids[512];
@@ -55,9 +55,17 @@ static int run_fixture(void)
     efs_ino_t *ids=calloc(files,sizeof(*ids));CHECK(ids);if(!ids){efs_kv_lsm_close(kv);return 1;}
     CHECK(!efs_meta_apply_init(kv,100));
     CHECK(!efs_meta_apply_mkdir(kv,&attrs,EFS_ROOT_INO,S_IFDIR|0755,"delta",&dir));
+    uint64_t parent_salt=0;unsigned parent_candidate=0;
+    if(parents)CHECK(!efs_meta_apply_export_salt(kv,&parent_salt));
     for(unsigned i=0;i<parents;i++){
-        char name[32];snprintf(name,sizeof(name),"parent-%04u",i);
+        /* Adjacent parents still have different shards, while several
+         * parent IDs share each shard: both alias cases remain exercised. */
+        uint32_t shard=(efs_kv_inode_shard(dir)&1u)+2+2*(i&1u);
+        char name[32];
+        do {snprintf(name,sizeof(name),"parent-%u",parent_candidate++);}
+        while(efs_kv_mkdir_shard(dir,name,parent_salt)!=shard);
         CHECK(!efs_meta_apply_mkdir(kv,&attrs,dir,S_IFDIR|0755,name,&parent_ids[i]));
+        CHECK(efs_kv_inode_shard(parent_ids[i])==shard);
     }
     for(unsigned i=0;i<files;i++){
         char name[32];snprintf(name,sizeof(name),"file-%04u",i);
@@ -83,13 +91,16 @@ static int run_fixture(void)
         CHECK(!efs_meta_apply_link(kv,parents?parent_ids[i%parents]:dir,name,
             parents?parent_ids[(i+1)%parents]:EFS_ROOT_INO,alias,101));
     }
+    /* The directory-closure oracle needs unrelated nonzero file stats, not
+     * another scan of the large-ID fixture on every directory-only round. */
+    if(directory_fixture)CHECK(!update_rows(kv,ids,32,4,0));
     struct efs_kv_lsm_snapshot *source=NULL;
     struct efs_query_catalog *old=NULL,*next=NULL,*oracle=NULL;
     CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
     CHECK(!efs_query_catalog_build_disk(cache,source,NULL,4<<20,NULL,NULL,&old));
     efs_kv_lsm_snapshot_release(source);source=NULL;
     const unsigned counts[]={1023,1024,1025,4096};
-    for(unsigned round=0;old && round<4;round++){
+    for(unsigned round=0;old && !directory_fixture && round<4;round++){
         CHECK(!update_rows(kv,ids,counts[round],round+1,0));
         CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
         CHECK(!efs_query_catalog_build_disk(cache,source,old,4<<20,NULL,NULL,&next));
@@ -114,7 +125,7 @@ static int run_fixture(void)
         efs_query_catalog_free(oracle);oracle=NULL;efs_query_catalog_free(old);old=next;next=NULL;
         efs_kv_lsm_snapshot_release(source);source=NULL;
     }
-    if(old && getenv("EFS_QUERY_DELTA_LANES")){
+    if(old && !directory_fixture && getenv("EFS_QUERY_DELTA_LANES")){
         for(unsigned phase=0;phase<2;phase++){
             efs_ino_t target=ids[files-1-phase];struct efs_meta_row row;
             uint8_t key[EFS_KV_KEY_MAX],lane[EFS_META_LANE_BYTES]={0};uint32_t kn;
@@ -139,7 +150,7 @@ static int run_fixture(void)
     }
     /* Deleted old IDs and inserted candidate IDs must invalidate parents
      * without assuming that the two sorted inode streams align by ordinal. */
-    for(unsigned phase=0;old && phase<2;phase++){
+    for(unsigned phase=0;old && !directory_fixture && phase<2;phase++){
         for(unsigned i=0;i<2048;i++){
             char name[32];
             if(!phase){efs_ino_t added;snprintf(name,sizeof(name),"added-%04u",i);
@@ -184,7 +195,7 @@ static int run_fixture(void)
         efs_query_catalog_free(oracle);oracle=NULL;efs_query_catalog_free(old);old=next;next=NULL;
         efs_kv_lsm_snapshot_release(source);source=NULL;
     }
-    if(old && getenv("EFS_QUERY_DELTA_DIRS")){
+    if(old && directory_fixture){
         /* Distinct changed directories need their common root as well.
          * Preserve the documented resource fallback and prove its result
          * still agrees with the full RAM oracle on both sides of the bound, and
@@ -214,11 +225,17 @@ static int run_fixture(void)
             CHECK(!efs_query_catalog_build(source,NULL,256<<20,NULL,NULL,&oracle));
             if(next && oracle){
                 unsigned refolded=efs_query_catalog_refolded(next);
-                CHECK(refolded==(round==1?files+parents+1027+32:count));
+                CHECK(refolded==(round==1?files+parents+1027:count));
                 for(unsigned i=0;i<1025;i++){
                     struct efs_meta_stat a,b;struct efs_query_rollup x,y;
                     CHECK(!efs_query_catalog_inode(next,dirs[i],NULL,&a));CHECK(!efs_query_catalog_inode(oracle,dirs[i],NULL,&b));CHECK(!memcmp(&a,&b,sizeof(a)));
                     CHECK(!efs_query_catalog_stats(next,dirs[i],&x));CHECK(!efs_query_catalog_stats(oracle,dirs[i],&y));CHECK(!memcmp(&x,&y,sizeof(x)));
+                }
+                for(unsigned i=0;i<files;i++){
+                    struct efs_meta_row a,b;struct efs_meta_stat x,y;
+                    CHECK(!efs_query_catalog_inode(next,ids[i],&a,&x));
+                    CHECK(!efs_query_catalog_inode(oracle,ids[i],&b,&y));
+                    CHECK(!memcmp(&a,&b,sizeof(a)) && !memcmp(&x,&y,sizeof(x)));
                 }
                 struct efs_query_rollup a,b;
                 CHECK(!efs_query_catalog_stats(next,EFS_ROOT_INO,&a));CHECK(!efs_query_catalog_stats(oracle,EFS_ROOT_INO,&b));CHECK(!memcmp(&a,&b,sizeof(a)));
@@ -233,14 +250,18 @@ static int run_fixture(void)
      * must not consume the seed's tmpfs indefinitely. These are our mkdtemp
      * roots; physical traversal never follows a symlink outside them. */
     if(!failures){CHECK(!nftw(cache,clean_fixture,16,FTW_DEPTH|FTW_PHYS));CHECK(!nftw(store,clean_fixture,16,FTW_DEPTH|FTW_PHYS));}
-    printf("query large delta: %s\n",failures?"FAIL":"PASS");return failures?1:0;
+    printf("query delta fixture=%s: %s\n",directory_fixture?"directories":"files",failures?"FAIL":"PASS");return failures?1:0;
 }
 
 /* Exercise the production worker stack, rather than the process main stack.
  * The incremental builder's admission-accounted scratch must fit independently
  * of that stack size, including when a restored generation is updated. */
 static void *worker_fixture(void *unused)
-{ (void)unused;return (void *)(uintptr_t)run_fixture(); }
+{
+    (void)unused;int rc=run_fixture(0);
+    if(!rc && getenv("EFS_QUERY_DELTA_DIRS"))rc=run_fixture(1);
+    return (void *)(uintptr_t)rc;
+}
 int main(void)
 {
     pthread_attr_t attr;pthread_t thread;void *result;
@@ -249,5 +270,7 @@ int main(void)
     if(!rc)rc=pthread_create(&thread,&attr,worker_fixture,NULL);
     pthread_attr_destroy(&attr);
     if(rc || pthread_join(thread,&result))return 1;
-    return (int)(uintptr_t)result;
+    rc=(int)(uintptr_t)result;
+    printf("query large delta: %s\n",rc?"FAIL":"PASS");
+    return rc;
 }
