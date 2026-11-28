@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """K184 follow-up: can two mkdir of one name both succeed? POSIX wants one success and one EEXIST.
 
-The two hold points are patched into a COPY of the tree (the branch's server code has none):
+For trees before K189 (devel 0fc2c0748, the K184 branch): `patch` adds the two hold points to a COPY of the tree.
+Later trees have them in the fault build and tests/test_k189_mkdir_exclusive.py holds them; only `load` and
+`load-root` here still run on those, unpatched:
   mkdir_race.py patch TREE [layout-check]   add them; layout-check also gives mkdir_batch the apply check that
                                             create_file_batch has (K184), to see whether that check is enough
 From a built copy (`make tests/faults/efsd efs-fuse efs-mgmt`), 3 members and 2 mounts:

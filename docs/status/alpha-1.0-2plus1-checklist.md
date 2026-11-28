@@ -311,11 +311,18 @@ Historical October 22 legend (retained):
 | K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | VERIFY | yes | [K185](k/K185.md) |
 | K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | OPEN | no | [K186](k/K186.md) |
 | K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | OPEN | no | [K187](k/K187.md) |
-| K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | OPEN | yes | [K188](k/K188.md) |
-| K189 | Two mkdir of one name both succeed when the first is delayed in the server | server, mkdir transaction (two clients, mount root or a spreading directory) | OPEN | yes | [K189](k/K189.md) |
+| K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFY | yes | [K188](k/K188.md) |
+| K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | OPEN | yes | [K189](k/K189.md) |
 | K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | no | [K190](k/K190.md) |
+| K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | OPEN | yes | [K191](k/K191.md) |
+| K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
+| K193 | rename() onto a name that becomes a directory returns EINVAL, not EISDIR | server and client, errno of rename against a concurrent mkdir of the target name | OPEN | no | [K193](k/K193.md) |
+| K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | OPEN | yes | [K194](k/K194.md) |
+| K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | OPEN | no | [K195](k/K195.md) |
+| K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | OPEN | yes | [K196](k/K196.md) |
+| K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | OPEN | no | [K197](k/K197.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 66 VERIFY / 4 CLOSED / 6 DECIDED / 14 OPEN (190 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 68 VERIFY / 4 CLOSED / 6 DECIDED / 19 OPEN (197 rows).
 <!-- K-REGISTER:END -->
 
 

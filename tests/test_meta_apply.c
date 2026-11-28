@@ -9276,6 +9276,141 @@ static int k136_copy_row(void *arg, const uint8_t *key, uint32_t kn,
     } else CHECK(efs_kv_put(c->dst,key,kn,val,vn)==EFS_OK,"snapshot own rows");
     return EFS_OK;
 }
+/* K189: a MKDIR log entry proposed in a LOCAL directory that applies after the split moved its name writes nothing
+ * and records nothing; the same identity resent on the new route succeeds. A name that did not move applies. */
+static void test_k189_mkdir_moved_route(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv,T0)==EFS_OK,"init k189");
+    session_everywhere(kv,189);
+    efs_ino_t dir=0, want=0, made=0;
+    uint64_t salt=0;
+    CHECK(efs_meta_apply_mkdir(kv,&g_at,EFS_ROOT_INO,S_IFDIR|0755,"p",&dir)==EFS_OK,"parent");
+    CHECK(efs_meta_dir_begin_split(kv,dir)==EFS_OK,"split begins");
+    CHECK(efs_meta_apply_export_salt(kv,&salt)==EFS_OK,"salt");
+    uint32_t home=efs_kv_inode_shard(dir);
+    char moved[16], stays[16];
+    for(int i=0;;i++) {
+        snprintf(moved,sizeof(moved),"m%d",i);
+        if(efs_kv_dentry_shard(dir,moved,EFS_META_LAYOUT_HASHED)!=home)break;
+    }
+    for(int i=0;;i++) {
+        snprintf(stays,sizeof(stays),"s%d",i);
+        if(efs_kv_dentry_shard(dir,stays,EFS_META_LAYOUT_HASHED)==home)break;
+    }
+    struct efs_opid_req q={.id={.client_uuid={[15]=189},.session_epoch=1,.seq=1}};
+    struct efs_meta_row before, after;
+    struct efs_meta_dentry d;
+    CHECK(efs_meta_apply_get_inode(kv,dir,&before)==EFS_OK,"parent before");
+    CHECK(efs_meta_apply_peek_alloc(kv,efs_kv_mkdir_shard(dir,moved,salt),&want)==EFS_OK && want,"peek moved");
+    uint64_t writes=efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_mkdir_log_op(kv,&g_at,dir,S_IFDIR|0755,moved,want,EFS_META_LAYOUT_LOCAL,&q,&made)==
+          EFS_ERR_STALE,"the old route is refused");
+    CHECK(efs_kv_mem_batches(kv)==writes && efs_meta_apply_lookup(kv,dir,moved,&d)==EFS_ERR_NOT_FOUND &&
+          efs_meta_apply_get_inode(kv,dir,&after)==EFS_OK && after.nlink==before.nlink,"and writes nothing");
+    CHECK(efs_meta_apply_mkdir_log_op(kv,&g_at,dir,S_IFDIR|0755,moved,want,EFS_META_LAYOUT_SPLITTING,&q,&made)==
+          EFS_OK && made==want,"the same identity succeeds on the new route");
+    q.id.seq=2;
+    CHECK(efs_meta_apply_peek_alloc(kv,efs_kv_mkdir_shard(dir,stays,salt),&want)==EFS_OK && want,"peek stays");
+    CHECK(efs_meta_apply_mkdir_log_op(kv,&g_at,dir,S_IFDIR|0755,stays,want,EFS_META_LAYOUT_LOCAL,&q,&made)==
+          EFS_OK,"a name whose key did not move applies");
+    efs_kv_mem_free(kv);
+}
+/* K189: a transaction's PREPARE of a name it creates; the entry rows do not show it before RESOLVE. */
+static void k189_intent(struct efs_kv *kv, struct efs_txid *t, uint8_t id, uint32_t sh, efs_ino_t dir,
+                        const char *name)
+{
+    uint8_t key[EFS_KV_KEY_MAX], img[EFS_META_DENT_BYTES];
+    uint32_t klen = 0;
+    struct efs_meta_dentry d = {.ino = (efs_ino_t)sh + (7u << EFS_KV_SHARD_BITS), .generation = 1, .type = S_IFLNK};
+    struct efs_txn_parts p = one_part(sh);
+    memset(t, 0, sizeof(*t));
+    t->bytes[0] = id;
+    CHECK(efs_kv_key_dentry(sh, dir, name, key, &klen) == EFS_OK &&
+              efs_meta_pack_dentry(&d, img, sizeof(img)) == EFS_OK &&
+              efs_txn_prepare_excl(kv, t, &p, key, klen, 0, EFS_TXN_PUT, img, sizeof(img)) == EFS_OK,
+          "name intent");
+}
+
+/* K189: every log entry that creates a name answers BUSY while a transaction holds an intent on that name: nothing is
+ * written or recorded, so the same identity applies after a DROP, and answers EEXIST after a RESOLVE. */
+static void test_k189_name_intent_busy(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init k189 intent");
+    session_everywhere(kv, 190);
+    uint32_t root = efs_kv_inode_shard(EFS_ROOT_INO);
+    struct efs_opid_req q = {.id = {.client_uuid = {[15] = 190}, .session_epoch = 1, .seq = 1}};
+    struct efs_meta_dentry d;
+    struct efs_txid t;
+    efs_ino_t ino = 0;
+    for (int kind = 0; kind < 3; kind++) { /* file, symlink, mkdir */
+        const char *name = kind == 0 ? "bf" : kind == 1 ? "bs" : "bd";
+        for (int commit = 0; commit < 2; commit++, q.id.seq++) {
+            char full[16];
+            snprintf(full, sizeof(full), "%s%d", name, commit);
+            k189_intent(kv, &t, (uint8_t)(1 + 2 * kind + commit), root, EFS_ROOT_INO, full);
+            if (commit)
+                CHECK(efs_txn_decide(kv, root, &t, EFS_TXN_COMMIT) == EFS_OK, "decided, unresolved");
+            for (int after = 0; after < 2; after++) {
+                uint64_t writes = efs_kv_mem_batches(kv);
+                int rc = kind == 0 ? efs_meta_apply_create_file_log_op(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, full,
+                                                                       0, -1, &q, &ino)
+                         : kind == 1 ? efs_meta_apply_create_symlink(kv, &g_at, EFS_ROOT_INO, full,
+                                           (const uint8_t *)"to", 2, &q, 0, -1, NULL, &ino)
+                                     : efs_meta_apply_mkdir_log_op(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, full, 0,
+                                                                   -1, &q, &ino);
+                if (!after) {
+                    CHECK(rc == EFS_ERR_BUSY, "a name with a pending intent is BUSY");
+                    CHECK(efs_kv_mem_batches(kv) == writes &&
+                              efs_meta_apply_lookup(kv, EFS_ROOT_INO, full, &d) == EFS_ERR_NOT_FOUND,
+                          "and writes nothing");
+                    CHECK((commit ? efs_txn_resolve(kv, &t, root, EFS_TXN_COMMIT)
+                                  : efs_txn_drop(kv, &t, root)) == EFS_OK, "the transaction ends");
+                } else
+                    CHECK(rc == (commit ? EFS_ERR_EXIST : EFS_OK), "the resend gets the final answer");
+            }
+        }
+    }
+    /* a create whose parent is in the other group: the entry key is the hashed one, in the applying group */
+    char name[32];
+    uint32_t sh = 0;
+    for (unsigned i = 0;; i++) {
+        snprintf(name, sizeof(name), "bc%u", i);
+        sh = efs_kv_dentry_shard(EFS_ROOT_INO, name, EFS_META_LAYOUT_HASHED);
+        if (efs_raft_shard_group(sh) != efs_raft_shard_group(root))
+            break;
+    }
+    struct efs_meta_create_parent capture = {.generation = 1, .mtime_gen = 7, .group = efs_raft_shard_group(sh)};
+    efs_ino_t want = (efs_ino_t)sh + (9u << EFS_KV_SHARD_BITS);
+    k189_intent(kv, &t, 21, sh, EFS_ROOT_INO, name);
+    CHECK(efs_meta_apply_create_file_captured(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, name, want, &capture, &q, NULL,
+                                              0, 0, &ino) == EFS_ERR_BUSY, "captured-parent create is BUSY");
+    CHECK(efs_txn_drop(kv, &t, sh) == EFS_OK, "drop");
+    CHECK(efs_meta_apply_create_file_captured(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, name, want, &capture, &q, NULL,
+                                              0, 0, &ino) == EFS_OK && ino == want, "and applies after");
+    q.id.seq++;
+    /* during a split the name has two keys: an intent on the parent's own key refuses too */
+    efs_ino_t dir = 0;
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "bsplit", &dir) == EFS_OK, "parent");
+    CHECK(efs_meta_dir_begin_split(kv, dir) == EFS_OK, "split begins");
+    uint32_t home = efs_kv_inode_shard(dir);
+    for (unsigned i = 0;; i++) {
+        snprintf(name, sizeof(name), "bm%u", i);
+        sh = efs_kv_dentry_shard(dir, name, EFS_META_LAYOUT_HASHED);
+        if (sh != home && efs_raft_shard_group(sh) == efs_raft_shard_group(home))
+            break;
+    }
+    k189_intent(kv, &t, 22, home, dir, name);
+    CHECK(efs_meta_apply_create_file_log_op(kv, &g_at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino) == EFS_ERR_BUSY,
+          "file create is BUSY under an old-key intent");
+    CHECK(efs_meta_apply_mkdir_log_op(kv, &g_at, dir, S_IFDIR | 0755, name, 0, -1, &q, &ino) == EFS_ERR_BUSY,
+          "mkdir is BUSY under an old-key intent");
+    CHECK(efs_txn_drop(kv, &t, home) == EFS_OK, "drop");
+    CHECK(efs_meta_apply_mkdir_log_op(kv, &g_at, dir, S_IFDIR | 0755, name, 0, -1, &q, &ino) == EFS_OK,
+          "and applies after");
+    efs_kv_mem_free(kv);
+}
 /* K184: the refusal that seals a retained CREATE whose route moved. Same log as the CREATE: whichever applies first
  * decides, and the other changes nothing; a transaction's pending receipt is never overruled. */
 static void test_k184_create_refusal(void)
@@ -9403,6 +9538,8 @@ int main(int argc, char **argv)
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_k184_create_refusal);
+    RUN(test_k189_mkdir_moved_route);
+    RUN(test_k189_name_intent_busy);
     RUN(test_xattr);
     RUN(test_xattr_replay);
     RUN(test_mkdir);

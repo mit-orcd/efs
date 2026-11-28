@@ -85,6 +85,8 @@ static int efs_client_append_begin(struct efs_opid_req *q) {
  inflight++;assert(inflight<=1);return 7;
 }
 static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;}
+static unsigned granted; /* K188: the grant is handed to the REPORT side with its range, and only a grant is */
+static void efs_client_append_reserved(efs_ino_t ino,uint64_t start,uint64_t end) {(void)ino;assert(accept_after&&calls==(unsigned)accept_after&&start==100&&end==108);granted++;}
 
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
  (void)export;(void)ino;assert(q->id.seq==42);calls++;
@@ -180,7 +182,8 @@ int main(void) {
  assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !calls && !ends);free_stripe();
  reset();accept_after=1;extent_failure=1;
- assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
+ granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
+ assert(!granted); /* K188: a refused extent is written by nobody, so nothing is owed for it */
  reset();accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && open_ref.append_burst_ms==1000);pthread_mutex_unlock(&stripe);
  /* a reserve that fails never starts the clock */
@@ -259,6 +262,7 @@ int main(void) {
  /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=1003;foreign_calls=1000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && begins==ends && !inflight);
+ assert(granted);
  return 0;
 }
 '''

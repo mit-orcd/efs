@@ -492,6 +492,7 @@ test-wb-runtime:
 	python3 tests/test_report_forward.py
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
+	python3 tests/test_k188_written_end.py
 	python3 tests/test_w155_receipt_table.py
 	python3 tests/test_receipt_pending_pressure.py
 	python3 tests/test_w155_report_resolve.py
@@ -543,6 +544,7 @@ FORCE:
 # both gates independently and fails if either does. It also runs
 # scripts/check_doc_links.py (relative Markdown links resolve).
 docs-check:
+	python3 tests/test_candidate_run.py --check-plan
 	python3 docs/check-architecture.py
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
@@ -1585,6 +1587,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
 	python3 tests/test_k185_read_truncate.py
+	python3 tests/test_k188_flush_after_truncate.py
+	python3 tests/test_k188_held_append.py rewrite
+	python3 tests/test_k188_held_append.py cut
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
@@ -1682,6 +1687,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k154_prepared_retry.py unlink
 	python3 tests/test_k154_prepared_retry.py rmdir
 	python3 tests/test_k184_create_stale.py
+	python3 tests/test_k189_mkdir_exclusive.py
+	python3 tests/test_k189_name_matrix.py root nested --families-ab
+	python3 tests/test_k192_mknod_burst.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py

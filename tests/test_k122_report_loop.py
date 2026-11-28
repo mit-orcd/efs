@@ -31,6 +31,20 @@ helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
 # Absent from the pinned baseline of scripts/evidence/k122/report_loop_mutants.py.
 helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied')
                          if n + '(' in src)
+# K188: the production claim, over a written end that moves with each replay.
+claim = ''
+if 'report_claim_sizes(' in src:
+    a = src.index('struct size_owed {')
+    claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
+    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_unlink', 'report_owed_add', 'report_owed_end',
+                                      'report_owed_under', 'report_owed_published', 'report_written_end',
+                                      'report_hold_file', 'report_claim_sizes')
+                      if n + '(' in src)
+    if 'void efs_client_append_reserved(' in src:
+        a = src.index('void efs_client_append_reserved(')
+        claim += '\n' + src[a:src.index('\n}', a) + 2]
+    claim += '\nstatic __attribute__((unused)) void drop_owed(efs_ino_t i){struct size_owed **at=report_owed_find(i);' \
+             'if(*at)report_owed_unlink(at);}\n'
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
 b = src.index('\n}\n', a)
 loop = src[a:b]
@@ -46,7 +60,9 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 ''' + helpers_k171 + r'''
-struct unit_sent {int unused;}; struct report_held {int unused;};
+struct unit_sent {efs_ino_t ino;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+/* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
+static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
@@ -68,8 +84,11 @@ static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
+static uint64_t written(uint32_t ci){return (uint64_t)ci*131072+100+(uint64_t)replays;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
- (void)p;assert(sync && in==1 && i[0].ino==7);
+ (void)p;assert(sync && in==(two?2u:1u) && i[0].ino==7);
+ /* K188: a rebuilt round claims the end of what it carries, as of that rebuild. */
+ if(HAS_CLAIM && replays && n)assert(i[0].size==written(r[n-1].chunk_index));
  if(!land)assert((int)n==(mode==5 && sends ? 0 : expected_cn));
  if(scoped)assert(deadline==caller_deadline);             /* nothing narrower */
  if(n)assert(r[0].ino==7);sends++;now+=send_ms;
@@ -102,6 +121,7 @@ static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint
  (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;return 1;
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
+static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
 static void dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
@@ -126,6 +146,7 @@ static void dirty_snap_remark_locked(struct dirty_snap *d){(void)d;assert(lock_d
  * records after a pause. */
 static unsigned asked;
 static void report_drain_again(unsigned ms){assert(!asked && !lock_depth && releases);asked=ms;}
+''' + claim + r'''
 static int run_loop(void);
 static int run(void){asked=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));return rc;}
 static int run_loop(void){
@@ -136,17 +157,19 @@ static int run_loop(void){
  assert(expected_cn<=8);
  struct dirty_snap ds={.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
  struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq));
- struct efs_ino_size_rec *irecs=calloc(1,sizeof(*irecs));uint32_t cn=expected_cn,in=1;
+ struct efs_ino_size_rec *irecs=calloc(2,sizeof(*irecs));uint32_t cn=expected_cn,in=two?2:1;
+ uint64_t cap[2]={UINT64_MAX,UINT64_MAX},*icap=cap;(void)icap;irecs[1].ino=9;
  for(uint32_t k=0;k<cn;k++){crecs[k].ino=7;crecs[k].chunk_index=k;crecs[k].chunk_generation=20;crecs[k].put_seq=30;
   crecs[k].base_gen=EFS_CHUNK_BASE_UNCOND;cseq[k]=30;}
  irecs[0].ino=7;
  struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;
+ if(holds){uheld=calloc(1,sizeof(*uheld));uheld->ino=9;nuheld=1;}
  struct efs_report_pubid pubid={0};uint64_t report_sent=0;int shape_rc;
 ''' + loop + r'''
 }
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
- scoped=replay_ms=land=resolve_rc=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ scoped=replay_ms=land=resolve_rc=two=holds=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -202,6 +225,14 @@ int main(void){
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */
  reset(6,2);send_ms=400;land=1;resolve_rc=EFS_ERR_STALE;assert(run_scoped(0)==EFS_ERR_STALE);
  assert(resolves==1 && replays==1 && own_wait.seen_ms==landed_at && landed_at);
+#if HAS_APPEND
+ /* K188: the OK answer whose claim reaches an open append's end retires it; one short of it keeps it. The second
+  * round's claim for one record is written(0) = 101. A file with no record in the REPORT keeps its entry. */
+ reset(0,1);efs_client_append_reserved(7,0,101);reply_at=2;assert(run()==EFS_OK && !g_size_owed_n);
+ reset(0,1);efs_client_append_reserved(7,0,102);reply_at=2;assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(7);
+ reset(0,1);two=1;reply_at=1;efs_client_append_reserved(9,0,1u<<20);
+ assert(run()==EFS_OK && g_size_owed_n==1);drop_owed(9);
+#endif
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
@@ -211,6 +242,8 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-k122-loop-') as d:
     p = Path(d)/'test.c'
+    code = code.replace('HAS_CLAIM', '1' if claim else '0')
+    code = code.replace('HAS_APPEND', '1' if 'void efs_client_append_reserved(' in claim else '0')
     p.write_text(code)
     if os.environ.get('K122_HARNESS_DIR'):
         saved = Path(os.environ['K122_HARNESS_DIR'])

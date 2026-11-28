@@ -25,6 +25,7 @@ static int checked_get(struct efs_kv *kv,const uint8_t *key,uint32_t n,uint8_t *
  own(key,n);return efs_kv_get(kv,key,n,v,vn);
 }
 #define efs_kv_get checked_get
+int efs_txn_key_exclusive(struct efs_kv *kv,const uint8_t *key,uint32_t n) {(void)kv;own(key,n);return EFS_OK;}  /* K189: no intents here; test_meta_apply covers BUSY */
 int meta_write_batch(struct efs_kv *kv,const struct efs_kv_item *it,uint32_t n) {
  for(uint32_t i=0;i<n;i++)own(it[i].key,it[i].klen);
  return efs_kv_batch(kv,it,n);
@@ -68,7 +69,7 @@ int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct e
  int rc=efs_kv_key_dentry(sh,p,name,key,&kn);if(!rc)rc=efs_kv_get(kv,key,kn,val,&vn);
  return rc?rc:unpack_dentry(val,vn,out);
 }
-'''+fn('static int create_file_batch(')+fn('int efs_meta_apply_create_file_captured(')+fn('static int mkdir_batch(')+r'''
+'''+fn('static int create_name_busy(')+fn('static int create_file_batch(')+fn('int efs_meta_apply_create_file_captured(')+fn('static int mkdir_batch(')+r'''
 int main(void) {
  struct efs_kv *kv=efs_kv_mem_create();char name[32];uint32_t sh;
  for(unsigned i=0;;i++) {snprintf(name,sizeof(name),"n%u",i);sh=efs_kv_dentry_shard(1,name,EFS_META_LAYOUT_HASHED);if(efs_raft_shard_group(sh)!=efs_raft_shard_group(1))break;}
