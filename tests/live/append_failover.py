@@ -21,25 +21,26 @@ acknowledged and its record must never become visible.
 reply of every Nth granted O_APPEND reservation on the writer mount, at most
 --lose-reserve-max times. The server has committed those reservations; the
 client gives up on the write and must abandon the identity under its live
-session (cleanup-append), so the reservation retires as one zero hole and
-the frontier advances. --peer-writers M runs M extra writers on the peer
+session (cleanup-append), so the reservation is released (the file does not
+grow) or, below another one, retires as one zero hole, and the frontier
+advances. --peer-writers M runs M extra writers on the peer
 mount (a second session) concurrently, which a stranded reservation would
 block. Combine with --failover to lose replies across leader changes.
 
 Accounting rule (K15/K29, account() below; tests/test_append_failover_accounting.py):
   * a write the client saw fail (errno) is ACCOUNTED, not a mismatch, when
     its record is absent and every zero hole is explained: an injected lost
-    reply leaves exactly one hole; a real failure whose abandon retired the
-    reservation (rc=0 retired=1) leaves exactly one; a real failure whose
-    abandon retired nothing or did not complete (BUSY) leaves at most one
-    (the reservation may never have applied, or session/last-close cleanup
-    resolved it); a failure with no abandon (refused before reserving)
+    reply, a real failure whose abandon retired the reservation (rc=0
+    retired=1: released at the end of the file, else a hole, K191) and one
+    whose abandon retired nothing or did not complete (BUSY: it may never
+    have applied, or session/last-close cleanup resolved it) each leave at
+    most one hole; a failure with no abandon (refused before reserving)
     leaves none. Accounted failures and holes are reported separately.
   * Availability is separate: every non-injected write/fsync/close error
     fails the overall gate, even if its absent record and hole are explained.
   * MISMATCH: an acknowledged record missing, duplicated, torn, corrupt or
     out of order; a failed write's record visible; an unknown block; more
-    holes than the abandons explain or fewer than the retirements require;
+    holes than the abandons explain;
     an injected loss without an rc=0 abandon of its identity; a size that is
     not 4 KiB x (acknowledged + holes).
 
@@ -174,13 +175,12 @@ def account(failed, lost, abandons):
     real = [x for k, xs in by_id.items() if k not in lost_ids for x in xs[-1:]]
     retired = [x for x in real if x['rc'] == 0 and x['retired']]
     unresolved = [x for x in real if not (x['rc'] == 0 and x['retired'])]
-    holes_min = len(lost_ids) + len(retired)
-    holes_max = holes_min + len(unresolved)
+    # K191: a retired reservation is released (no hole) when it is the unpublished tail, else it is one hole.
+    holes_min = 0
+    holes_max = len(lost_ids) + len(retired) + len(unresolved)
     if len(lost_ids) + len(real) > nfailed:
         mismatches.append(f'{len(lost_ids) + len(real)} abandoned identities but only {nfailed} failed writes')
     holes_max = min(holes_max, nfailed)
-    if holes_min > holes_max:
-        mismatches.append(f'retirements need {holes_min} holes, failed writes allow {holes_max}')
     return dict(injected_losses=len(lost_ids), failed_writes=nfailed,
                 accounted_failures=nfailed - len(lost_ids),
                 accounted_abandons=dict(retired=len(retired),
