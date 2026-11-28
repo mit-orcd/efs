@@ -8,7 +8,7 @@ The parent only provides a fixed-root cgroup-frozen inventory socket and lease.
 import hashlib,json,os,select,signal,socket,subprocess,sys,time
 from pathlib import Path
 from artifacts import file_hash
-from campaign_contract import build_plan,build_identity,unit_argv,digest,COMPONENTS
+from campaign_contract import build_plan,build_peer_plan,build_identity,unit_argv,digest,COMPONENTS
 from containment import PinnedRoot
 from linux_backend import inventory,process_identity
 from privileged_inventory import Broker
@@ -18,29 +18,39 @@ from retirement import finalize
 from pinned_cleanup import cleanup_stores
 
 
-def main(root,uid,mode="normal"):
-    check(mode in ("normal","interrupt-build","interrupt-client1","cleanup-control"),"qualification mode")
+def main(root,uid,mode="normal",trace_config=None):
+    check(mode in ("normal","interrupt-build","interrupt-client1","cleanup-control","peer-fixture"),"qualification mode")
     root=Path(root);uid=int(uid);nonce=root.name.removeprefix('efs-enomem-')
     check(os.geteuid()==0 and uid>0 and root.name=='efs-enomem-'+nonce,'isolated root qualification parent')
     helper=Path(__file__).resolve().parent
     check(helper.stat().st_uid==0 and not helper.stat().st_mode&0o022,'immutable root helpers required')
     host={'boot_id':Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'pid_namespace':os.readlink('/proc/1/ns/pid')}
+    trace=None
+    if trace_config:
+        from qualification_trace import config,service_argv,move_tracer
+        trace=config(trace_config,root,helper)
     control=Path('/run')/('efs-enomem-'+nonce);control.mkdir(mode=0o711)
+    (control/'directory-identity.json').write_text(json.dumps(dict(path=str(control),device=control.stat().st_dev,inode=control.stat().st_ino,uid=control.stat().st_uid)))
     infrastructure=['/system.slice/systemd-udevd.service/udev','/system.slice/systemd-userdbd.service']
     def accounting():
         import store_inspection
         usage={}
-        for component in COMPONENTS:
-            path=root/component
-            if not path.exists():usage[component]=0;continue
-            row=store_inspection.inspect_store(path);check(row['ok'],'component allocation incomplete');usage[component]=row['bytes']
-        whole=store_inspection.inspect_store(root);check(whole['ok'] and whole['bytes']>=sum(usage.values()),'frozen allocation snapshot changed')
-        usage['evidence']+=whole['bytes']-sum(usage.values());return usage
-    endpoint=control/'inventory.sock';broker=Broker(endpoint,root,nonce,uid,host,infrastructure,accounting)
+        paths=[root/component for component in COMPONENTS if (root/component).exists()]
+        batch=store_inspection.inspect_stores([*paths,root]);check(batch['ok'],'frozen allocation incomplete')
+        usage={component:batch['bytes'].get(str(root/component),0) for component in COMPONENTS}
+        whole=batch['bytes'][str(root)];check(whole>=sum(usage.values()),'frozen allocation snapshot changed')
+        usage['evidence']+=whole-sum(usage.values())
+        if trace:
+            trace_bytes=sum(p.stat().st_blocks*512 for parent in (control,Path(trace['trace_directory'])) for p in parent.rglob('*') if p.is_file())
+            check(trace_bytes<=256*1024**2,'qualification trace disk bound')
+            usage['evidence']+=trace_bytes
+        return usage
+    endpoint=control/'inventory.sock';broker=Broker(endpoint,root,nonce,uid,host,infrastructure,accounting,diagnostics=bool(trace))
     toolnames={'make':'make','cc':'gcc','python':'python3','fusermount':'fusermount3','systemctl':'systemctl','systemd_run':'systemd-run'}
     tools={k:str(Path('/usr/bin',v).resolve()) for k,v in toolnames.items()}
     tools['supervisor']=str(helper/'supervisor.py')
     plan=build_plan(str(root),[24681,24682,24683],tools)
+    if mode=='peer-fixture':plan=build_peer_plan(str(root),[24681,24682,24683],tools)
     with PinnedRoot(root/'source') as pinned:source=pinned.inventory()
     external=set(tools.values())|{str(p) for p in helper.glob('*.py')}
     for name in ('sh','as','ld','ar','pkg-config','git','date','uname','head'):
@@ -54,9 +64,13 @@ def main(root,uid,mode="normal"):
     inputs={'source_digest':source['digest'],'required_source_files':sorted(source['files']),
             'external_files':{p:file_hash(p) for p in sorted(external)},'host_identity':host,
             'inventory_socket':str(endpoint),'host_processes':[],'host_infrastructure_cgroups':infrastructure}
+    if trace:
+        inputs['qualification_trace']={key:trace.get(key) for key in ('backend','phase','campaign_mode','runtime_policy','config_sha256')}
+        inputs['external_files'].update({r['resolved']:r['sha256'] for r in trace['external_manifest'].values()})
     inputs['build_digest']=build_identity(plan,inputs)
     manifest=root/'input/manifest.json'
     args=unit_argv(plan,nonce,str(manifest));args[-3:]=[str(helper/'qualification_gate.py'),str(manifest)]
+    if trace and trace['backend']=='ptrace':args=service_argv(args,control,uid)
     env=dict(os.environ,XDG_RUNTIME_DIR='/run/user/'+str(uid),DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/'+str(uid)+'/bus',PYTHONDONTWRITEBYTECODE='1')
     output=control/'inner.jsonl';log=control/'unit.log'
     started=time.monotonic();child=None;pidfd=None;cli_stopped=False
@@ -72,6 +86,17 @@ def main(root,uid,mode="normal"):
                 if pid:break
                 check(time.monotonic()<end,'unit bootstrap timeout');time.sleep(.05)
             pidfd=os.pidfd_open(pid)
+            if trace and trace['backend']=='ptrace':
+                binding=move_tracer(pid,nonce)
+                (control/'tracer-binding.json').write_text(json.dumps(binding))
+            if trace and trace['backend']=='kernel':
+                own=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
+                unit_group=user_command([tools['systemctl'],'--user','show',unit,'-p','ControlGroup','--value']).stdout.strip()
+                bindings=[]
+                for group,main_pid in [(own,os.getpid()),(unit_group,pid)]:
+                    check(group.endswith('/efs-qual-parent-'+nonce+'.service') or group.endswith('/efs-diag-'+nonce+'.service'),'kernel scope cgroup')
+                    bindings.append(dict(ControlGroup=group,MainPID=main_pid,inode=(Path('/sys/fs/cgroup')/group.lstrip('/')).stat().st_ino))
+                (control/'kernel-bindings.json').write_text(json.dumps(bindings))
             # Hold systemd-run's bus reference until root has checked the dead
             # unit. Otherwise systemd may garbage-collect its InvocationID.
             os.kill(child.pid,signal.SIGSTOP);cli_stopped=True
@@ -131,8 +156,8 @@ def main(root,uid,mode="normal"):
                     final['payload_pruned']=final['cleanup']['payload_pruned']
                     if mode=='cleanup-control':final['cleanup_control']='PASS'
             except Exception as error:final['retirement_error']=str(error);final['verdict']='FAIL'
-        final['qualification_mode']=mode;final['scan_retries']=broker.scan_retries
-        if mode!='normal':
+        final['qualification_mode']=mode;final['scan_retries']=broker.scan_retries;final['scan_timings']=broker.scan_timings;final['resource_samples']=broker.resource_samples;final['scan_profile']=broker.scan_profile
+        if mode in ('interrupt-build','interrupt-client1','cleanup-control'):
             final['interruption_control']='PASS' if interrupted and final.get('closure') is True and final['verdict']=='FAIL' and 'supervisor interrupted' in str(inner['errors']) else 'FAIL'
         (control/'result.json').write_text(json.dumps(final,indent=2))
         os.kill(child.pid,signal.SIGCONT);cli_stopped=False;child.wait(timeout=10)

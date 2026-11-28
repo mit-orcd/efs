@@ -585,6 +585,10 @@ static int mkdir_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
             return rep.rc;
         }
     }
+    /* K189: as create_file_batch (K184): proposed before a split moved this name, so the old key would miss a create
+     * transaction on the new one. Nothing is recorded: the resend takes the new route. */
+    if (efs_kv_dentry_shard(parent, name, parent_row.layout) != dsh)
+        return EFS_ERR_STALE;
     rc = efs_meta_apply_lookup(kv, parent, name, &dent);
     if (rc == EFS_OK)
         return EFS_ERR_EXIST;

@@ -36,6 +36,7 @@ code=r'''
 #include <stdlib.h>
 #include <pthread.h>
 #include <errno.h>
+#include "src/client/progress.c"
 static int fail_calloc, fail_setspecific;
 static void *test_calloc(size_t n,size_t z){return fail_calloc?NULL:calloc(n,z);}
 static int test_setspecific(pthread_key_t k,const void *v){return fail_setspecific?ENOMEM:pthread_setspecific(k,v);}
@@ -57,6 +58,7 @@ static unsigned waits,flushes,selected,reports;
 static int locked,inflight,storage_rc,report_rc;
 static unsigned char *owned;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+uint64_t efs_net_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
