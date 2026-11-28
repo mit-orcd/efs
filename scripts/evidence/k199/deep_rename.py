@@ -9,13 +9,19 @@ With --restart-with TREE (a built tree), the members are then stopped and starte
 TREE/tests/faults/efsd: it shows what a build that has the K199 halt answers over a log that another build committed
 and cannot apply. They are started a second time to show that the halt returns.
 
+With --recover-with TREE (a tree whose server applies what stalled this one), the members are started again under
+TREE's server (efs-mgmt and efs-fuse are TREE's too from then on) and the call that never returned must have been applied: the entry is there, a mkdir at the root
+succeeds and the replicas are identical. K199_RESTART=1 does the same restart with this tree after a call that
+succeeded. K199_HALT_FIRST=TREE2 first starts the members under TREE2's server, which has to halt on the entry.
+
 With --expiry-create, the cluster expiry policy is switched on and the first directory of the chain gets a folder
 policy; the call under test is then mknod of a file in the deepest directory (an expiry birth reads all DEPTH
 directories), not a rename; K199_CALL=symlink makes it a symlink. K199_REPEAT=N repeats the call up to N times
 (stopping at EBUSY or no answer) and then makes two files at the mount root. K199_SPREAD=1 names the chain plainly,
-so its directories fall on many shards (the 144-ancestor limit rather than the per-shard one).
+so its directories fall on many shards. K199_TIMES=1 (with the servers built from a tree that apply_time.py patched)
+prints how long each member took to apply each RESOLVE entry that the call under test committed.
 
-usage: deep_rename.py DEPTH [--restart-with TREE | --expiry-create]
+usage: deep_rename.py DEPTH [--restart-with TREE | --recover-with TREE | --expiry-create]
 Needs Linux, FUSE, tests/faults/efsd (no fault armed) and efs-fuse in the tree the script lies in. Starts three
 members and one mount, prints the result lines, then stops every process it started by pid. K199_PORT_BASE=N takes
 the listen ports from N..N+99.
@@ -139,6 +145,55 @@ def restarted(cl, tree, tag, left):
             cl.c.stop(i)
 
 
+def use(tree):
+    """the server and tools of TREE from here on: another build may speak another protocol version"""
+    t = Path(tree).resolve()
+    k.EFSD, k.MGMT, k.FUSE = t / 'tests/faults/efsd', t / 'efs-mgmt', t / 'efs-fuse'
+
+
+def apply_times(cl, i):
+    return [f'{a}:{b}' for a, b in re.findall(r'k199-apply len=(\d+) us=(\d+)', cl.c.log(i))]
+
+
+def replayed(cl, tree, made, tag):
+    """the same stores under TREE's server: it applies what is committed, the made entry is there, replicas agree"""
+    for mount in list(cl.mounts):
+        mount.close()
+        cl.mounts.remove(mount)
+    for i in (1, 2, 3):
+        cl.c.stop(i)
+    if os.environ.get('K199_HALT_FIRST'):  # a tree that halts on the entry runs over the stores before TREE does
+        use(os.environ['K199_HALT_FIRST'])
+        for i in (1, 2, 3):
+            cl.c.restart(i)
+        try:
+            wait(cl.c, 'every member halted', lambda: cl.count(' INCOMPATIBLE entry ') >= 3)
+        except AssertionError:
+            for i in (1, 2, 3):
+                status = k.mgmt(cl.c.env, 'raft-status', cl.c.ep(i))[1]
+                print(f'{tag}: halting build, member {i}: halt lines {cl.c.log(i).count(" INCOMPATIBLE entry ")}; ' +
+                      ' | '.join(x.strip() for x in status.splitlines() if re.search(r'\bgroup[= ]0\b', x)))
+                print('\n'.join(x[:240] for x in cl.c.last_run(i).splitlines()[-12:]), flush=True)
+            raise
+        for i in (1, 2, 3):
+            line = [x for x in cl.c.log(i).splitlines() if ' INCOMPATIBLE entry ' in x][-1]
+            print(f'{tag}: halting build, member {i}: {line[line.index("raft-host:"):]}', flush=True)
+            cl.c.stop(i)
+    halts = cl.count(' INCOMPATIBLE entry ')
+    use(tree)
+    for i in (1, 2, 3):
+        cl.c.restart(i)
+    cl.c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    view = cl.mount(3, 'replayed')
+    wait(cl.c, 'the entry is visible after the restart', lambda: os.path.lexists(view.path / made))
+    os.mkdir(view.path / 'after-restart')
+    view.close()
+    cl.mounts.remove(view)
+    k.assert_replicas_identical(cl.c)
+    print(f'{tag}: restart with {tree}: the entry is there, mkdir at the root succeeds, replicas identical, '
+          f'{cl.count(" INCOMPATIBLE entry ") - halts} halt lines from it', flush=True)
+
+
 def main():
     depth = int(sys.argv[1])
     if os.environ.get('K199_PORT_BASE'):
@@ -170,11 +225,18 @@ def main():
             call = ('symlink', 'target', deepest / 'born')
         else:
             call = ('mknod', deepest / 'born')
+        seen = {i: len(apply_times(cl, i)) for i in (1, 2, 3)}
         answer, p = timed(40, *call)
         left.append(p)
         print(f'K199 depth={depth}: {call[0]} -> {answer}', flush=True)
+        if os.environ.get('K199_TIMES'):
+            os.mkdir(cl.a.path / 'settled')  # a later entry of the group: the call's RESOLVE is applied before it
+            for i in (1, 2, 3):
+                new = apply_times(cl, i)[seen[i]:]
+                print(f'K199 depth={depth}: member {i}: RESOLVE entries of the call, bytes:us = '
+                      f'{" ".join(new)}', flush=True)
         if os.environ.get('K199_REPEAT'):
-            # the same refused call again and again on one mount, then calls that nothing refuses
+            # the same call again and again on one mount, then calls that nothing refuses
             answers = {}
             for i in range(int(os.environ['K199_REPEAT'])):
                 a, p = timed(40, *call[:-1], deepest / f'again-{i}')
@@ -188,19 +250,24 @@ def main():
                 a, p = timed(45, 'mknod', cl.a.path / f'plain-{i}')
                 left.append(p)
                 print(f'K199 depth={depth}: mknod at the root -> {a} in {time.monotonic() - t0:.0f} s', flush=True)
-            print(f'K199 depth={depth}: server "ancestry-shard" lines now: {cl.count("ancestry-shard")}', flush=True)
         probe, p = timed(20, 'mkdir', cl.a.path / 'after')
         left.append(p)
         print(f'K199 depth={depth}: mkdir at the root afterwards -> {probe}', flush=True)
-        for text in ('ancestry-shard', 'INCOMPATIBLE'):
-            print(f'K199 depth={depth}: server log lines with "{text}": {cl.count(text)}')
+        print(f'K199 depth={depth}: server log lines with "INCOMPATIBLE": {cl.count("INCOMPATIBLE")}')
         for i in (1, 2, 3):
             for line in k.mgmt(cl.c.env, 'raft-status', cl.c.ep(i))[1].splitlines():
                 if re.search(r'\bgroup[= ]0\b', line):
                     print(f'K199 depth={depth}: member {i}: {line.strip()}')
+        made = (deepest / ('born' if expiry else 'moved')).relative_to(cl.a.path)
         if len(sys.argv) > 2 and not expiry:
-            assert sys.argv[2] == '--restart-with' and all(p.poll() is not None for p in left), 'a call is still open'
-            restarted(cl, sys.argv[3], f'K199 depth={depth}', left)
+            assert sys.argv[2] in ('--restart-with', '--recover-with'), sys.argv[2]
+            assert all(p.poll() is not None for p in left), 'a call is still open'
+            if sys.argv[2] == '--restart-with':
+                restarted(cl, sys.argv[3], f'K199 depth={depth}', left)
+            else:
+                replayed(cl, sys.argv[3], made, f'K199 depth={depth}')
+        elif os.environ.get('K199_RESTART'):
+            replayed(cl, Path(__file__).resolve().parents[3], made, f'K199 depth={depth}')
     finally:
         stuck = [p for p in left if p.poll() is None]
         if stuck:
