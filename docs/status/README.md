@@ -40,7 +40,7 @@ Private qualification tools: [full input controller](../../scripts/evidence/enom
 
 [K198: mount 0 memory, Nov 28](2026-11/k198-fuse-memory-20261128.md): staging-table array, buffer pool and `g_dcache`, each bounded; no unbounded growth found; the 12.5 h fall not reproduced. Not a gate.
 
-[Soak memory rule replaced, Nov 28](2026-11/soak-memory-rule-20261128.md): one slope rule for members and mounts plus a mount cap; fails no saved run, one mount of each 12.5 h run NOTRUN; under the endurance schedule no trend can be judged. Live check pending. Not a gate.
+[Soak memory rule replaced, Nov 28](2026-11/soak-memory-rule-20261128.md): one slope rule for members and mounts plus a mount cap; fails no saved run, one mount of each 12.5 h run NOTRUN; under the endurance schedule no trend can be judged. 15 min live soak on intel1 rc 0, memory NOTRUN; K183 and K198 will read NOTRUN in the candidate run. Not a gate.
 
 [RDMA mount over soft RoCE, Nov 28](2026-11/k178-rdma-mount-rxe-20261128.md): the default (background) `efs-fuse` mount over `rxe0` **FAIL**s on `906c1791d` and `ced200c52` (first send after the fork returns `EACCES`); `-f` mounts pass. Hardware RDMA not shown either way. Blocks the K178 live check on amd.
 

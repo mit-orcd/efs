@@ -3,15 +3,16 @@
 Items: [K183](../k/K183.md) (server memory), [K198](../k/K198.md) (mount memory);
 the endurance group of the candidate run. Session S8.
 
-**Verdict.** **The candidate run will read K183 NOTRUN** (and the soak judges
-no K198 trend): its endurance group lasts 4 h and a trend needs 12 h. At the
-default schedule this does not improve with length: members 1 to 5 are restarted
-every 50 minutes and each mount every 2 hours. Only members 6 and 7, never
-stopped, could be judged in runs over about 13.3 and 14.3 h, and the run would
-still read NOTRUN for want of a judged mount. The mount cap can fail any run.
-The rule is built, its unit tests pass and it fails no saved run. It does
-**not** pass the two 12.5 h runs as a whole: every judged `efsd` and one mount
-pass, the other mount reads NOTRUN. Live check: pending.
+**Verdict.** **The candidate run will read K183 and K198 NOTRUN**: its
+endurance group lasts 4 h and a memory trend needs 12 h. At the default schedule
+this does not improve with length: members 1 to 5 are restarted every 50 minutes
+and each mount every 2 hours. Only members 6 and 7, never stopped, could be
+judged in runs over about 13.3 and 14.3 h, and the run would still read NOTRUN
+for want of a judged mount. The mount cap can fail any run. The rule is built,
+its unit tests pass, it fails no saved run, and the 15 minute live soak ended
+with exit code 0 and memory NOTRUN on all 18 processes. It does **not** pass the
+two 12.5 h runs as a whole: every judged `efsd` and one mount pass, the other
+mount reads NOTRUN.
 
 ## What the old rule could and could not detect
 
@@ -46,7 +47,7 @@ used by [`soak.py`](../../../scripts/soak.py) and by the K183
 | Restarted mount | each process that lived 12 h is judged; a shorter one is held to the cap only |
 | Run | any process FAIL: FAIL. PASS only if every counted process passes, with at least one `efsd` and one mount among them. Else NOTRUN |
 | Soak exit | FAIL fails the soak; NOTRUN does not. One `MEMORY <role> pid=N <verdict>: <reason>` line per process; `plateau.json` and `result.json` keep the report |
-| Candidate run | row K183 now names `SK=memory`: it needs the memory verdict as well as the soak's. Other rows on `SK`/`SR` are unaffected |
+| Candidate run | rows K183 and K198 now name `SK=memory`: they need the memory verdict as well as the soak's. Other rows on `SK`/`SR` are unaffected |
 
 **The 128 MiB allowance** covers what no setting bounds: at most 49.4 MiB
 outside the regions in the saved 12.5 h runs (code, heap, arenas, stacks) plus
@@ -61,6 +62,78 @@ about 9 hours while its table filled. The rule therefore fails that growth only
 when the large mappings, where the chunk array grows with the same table, are
 level. `EFS_DCACHE_BYTES` is a reclaim target inside the pools, not a further
 region.
+
+## Live check
+
+15 minute rehearsal soak, source `0d220a9b60bf15f61a7583037ffe98ac4b80d560` (the
+rule committed first in `b81ec9f86`; this commit adds the sampler race fix),
+intel1 (8 CPUs, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python
+3.12.15, stores on `/home`), TCP on loopback, O_DIRECT, quota 8G, fault
+daemon, product default settings, 256 files per mount, verify every 180 s, ports
+18700 to 18706. Binaries (sha256 prefixes): `efsd` `72218a5d`, `efs-fuse`
+`e7073e28`, `efs-mgmt` `76522935`, `tests/faults/efsd` `5abc6c67`. Nov 28,
+15:57:31Z to 16:15:59Z.
+
+**Result: exit code 0, soak PASS, memory NOTRUN.** All 9 scheduled events ran;
+5,194 `fsync` and 650 append-plus-`fsync` acknowledgements; 6 read-back verifies
+passed. The settings of all 5 mount processes were read and each got a cap of
+817.5 MiB (static 49.5 MiB). Largest mount `VmRSS` 175.4 MiB. Mount region
+samples came every 60 s (largest gap 60.1 s); outside the regions 5.2 to
+18.3 MiB. `candidate_run.py`'s failure and NOTRUN line patterns match nothing in
+the soak's output. The old rule would have had no verdict on this run either (80
+of 80 windows too short) and its rehearsal profile accepted that, so exit code 0
+alone does not tell the rules apart: the run shows that the new sampling, the cap
+read from a live mount and the report work on a real cluster. On the host, `test_memory_rule.py` took 1.7 s (budget row
+5 s) and `test_soak_driver.py` passed.
+
+| Process | Verdict | Reason printed |
+| --- | --- | --- |
+| `client-0`, 3 processes | NOTRUN | peaks 175.4, 171.9, 152.7 MiB within cap 817.5; 0.19 h and 0.06 h in the window, under 12 h; the last has no sample in it |
+| `client-1`, 2 processes | NOTRUN | peaks 173.5, 148.8 MiB within cap; 0.25 h, under 12 h; no sample in the window |
+| members 1 to 4, 2 processes each; member 5, 3 | NOTRUN | restarted in the load window |
+| members 6 and 7 | NOTRUN | 0.03 h in the load window, under 12 h |
+
+The settings are read about 5 s after mount. A pool that the mount shrinks to fit
+a cgroup limit at its first buffer allocation may not show yet; shrinking only
+makes the cap looser. On this host the values equal the defaults.
+
+A first start at 15:56Z was refused before anything ran: `soak.py` accepts only
+ports 19000 to 19993, and this session was given 18700 to 18799. The run used a
+launcher outside the repository that sets the port after the check, as the K183
+driver does:
+
+```python
+import sys
+sys.path.insert(0, 'scripts')
+import soak
+init = soak.Soak.__init__
+def on_task_ports(self, a):
+    a.port_base = 18700
+    init(self, a)
+soak.Soak.__init__ = on_task_ports
+sys.exit(soak.main(sys.argv[1:]))
+```
+
+Reproduce on a Linux host with fuse3 and `~/bin/edelete`, from a tree of that
+commit (the work and output directories must not exist); on a host with free
+19xxx ports, `scripts/soak.py` replaces the launcher:
+
+```bash
+make -j8 EFS_GIT_ID=$SHA all tests/faults/efsd
+```
+
+```bash
+python3 ports.py --work $HOME/efs-s8/w --out $OUT --seconds 900 --profile rehearsal --verify-seconds 180 --source $SHA
+```
+
+Evidence: `intel1:/home/maik/efs-artifacts/s8-20261127/memrule2/` (41 listed
+files, `SHA256SUMS` sha256
+`6082f4084c87ad185775e17b904e950831539974f98998b1550ece78f08dc2e0`; the refused
+start in `memrule/`, `81d4b41e8cc99a8d9ff64d1a8ea963ea2c9dbe52993f4fc22a135de8bfaf9c2e`),
+copied to `/Users/mike/efs-artifacts/memory-rule-20261128/host/` and verified
+there. The directory's own `SHA256SUMS` (55 files) is
+`f24ab84f72a8297bc2868c781c83fec819a5cea339d3ca645853d06df3619e22`. The soak
+removed its work directory; `~/efs-s8` was removed afterwards.
 
 ## Detection lengths
 
@@ -127,19 +200,19 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/evidence/s8/memory_replay.py A/k183-12
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/evidence/s8/memory_replay.py --leak 1 A/k183-12h-20261127/long A/k183-stop-20261127/stops
 ```
 
-Output and the detection table: `/Users/mike/efs-artifacts/memory-rule-20261128/`
-(`SHA256SUMS` sha256
-`58924fbf3477eaf92137916ad30d09ac48ef449dc87de714c1aa8b086ed860b2`).
+Output and the detection table: `replay.txt`, `replay-leak.txt` and
+`detection-table.txt` in `/Users/mike/efs-artifacts/memory-rule-20261128/`.
 
 ## The change to the candidate runner
 
 The task named the soak and the judge, not the candidate runner. Without a change
-there, K183 would read PASS from a soak that exits 0 having judged no memory. So
-`scripts/candidate_plan.tsv` gives row K183 the gate `SK=memory`,
+there, K183 and K198 would read PASS from a soak that exits 0 having judged no
+memory. So `scripts/candidate_plan.tsv` gives both rows the gate `SK=memory`
+(K198's row arrived from devel in wave 147),
 `scripts/candidate_run.py` reads the memory verdict from the soak's
 `result.json` for such a row, and `tests/test_candidate_run.py` accepts and
 tests the name. The plan file's change moves the plan hash that `--combine`
-compares, together with the commit. To revert, restore the plan cell, those
+compares, together with the commit. To revert, restore the two plan cells, those
 lines and the test.
 
 ## Checks of the code
@@ -147,6 +220,31 @@ lines and the test.
 On the Mac, Python 3.9.6 and 3.15.2: `tests/test_memory_rule.py` (new, 2 to 4 s),
 `tests/test_soak_driver.py`, `tests/test_candidate_run.py` (54 tests, one new)
 PASS; `judge.py --self-test` PASS.
+
+## Proposed row text (for the coordinator; no row file was edited)
+
+> **K183.** Owners: `scripts/soak/memory_rule.py`, `scripts/soak.py`. The soak's
+> two-sample rule is replaced (Nov 28, S8;
+> [page](../2026-11/soak-memory-rule-20261128.md)): members are judged by the
+> K183 slope rule when they live 12 h without a restart, shorter reads NOTRUN and
+> no longer fails the soak. A 15 minute live soak ended rc 0, memory NOTRUN. The
+> candidate plan now asks the row for the soak's memory verdict, so the 4 h group
+> will read it NOTRUN; at the default schedule members 1 to 5 are never judged at
+> any length. Replayed on the two 12.5 h runs, the new rule passes every judged
+> member. Owed: the coordinator's choice between accepting the 12.5 h K183 runs
+> as the row's evidence and a candidate-length run with members left unstopped.
+> Blocks alpha: yes until that choice.
+
+> **K198.** The soak now fails any mount sample over settings + static + 128 MiB
+> (817.5 MiB at defaults; peaks seen 485.8), at any run length, and judges the
+> growth outside the bounded regions only for a mount process living 12 h
+> ([page](../2026-11/soak-memory-rule-20261128.md)). In the candidate's 4 h group
+> the cap is checked and the row still reads NOTRUN. Replayed on the 12.5 h runs:
+> the lighter mount passes, the heavier one is undecided while its table fills.
+> Owed: unlinked closed files stay in the staging table until the cap pushes them
+> out; no hard cap on resident memory; the 210 MiB fall is inferred; and the
+> coordinator's choice between accepting the 12.5 h runs plus the cap check as
+> the row's evidence and a 12 h mount run. Blocks alpha: yes until that choice.
 
 ## Limits
 

@@ -836,6 +836,7 @@ class Driver(unittest.TestCase):
             self.assertEqual(sk('K183'), want, said)
         self.assertEqual(sk('K183', 'FAIL'), 'FAIL')  # memory cannot rescue a failed soak
         (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='NOTRUN'))))
+        self.assertEqual(sk('K198'), 'NOTRUN')  # the mount memory row asks too
         self.assertEqual(sk('K015'), 'PASS')  # a row that does not ask is judged by the soak alone
 
     def batch(self, rows, command, timeout=30, proof='-', group='OT', transport='tcp'):

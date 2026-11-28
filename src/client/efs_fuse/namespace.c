@@ -41,6 +41,8 @@ static int fuse_create_errno(int create_rc, efs_ino_t parent, const char *name)
      * neither may replace a proven EXIST verdict with IO or BUSY. */
     if (create_rc == EFS_ERR_EXIST)
         return -EEXIST;
+    if (create_rc == EFS_ERR_OVERFLOW) /* K199: more directories above the file than one transaction can guard */
+        return -EOVERFLOW;
     return fuse_stat_errno(create_rc == EFS_OK ? EFS_ERR_IO : create_rc);
 }
 

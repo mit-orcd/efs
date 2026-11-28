@@ -152,3 +152,4 @@ K192	b	G	test_k192_mknod_burst,test_pending_create_cleanup	-	-	tcp	3	30
 K189	b	G	test_k189_mkdir_exclusive,test_k189_name_matrix,test_k189_still_local,test_k189_split_existing,test_k189_commit_aborted	-	-	tcp	3	30
 K196	b	G	test_k196_txid_unique	-	-	tcp	3	30
 K183	a	SK	-	SK=memory	-	tcp	7	270
+K198	a	SK	-	SK=memory	-	tcp	7	270
