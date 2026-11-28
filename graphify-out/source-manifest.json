@@ -4141,7 +4141,7 @@
     "tests/test_k106_halt_fsync_live.py": "5f4bf6ccf155d6343b1b4709bdf851f3f43bfd53f705af852173916c97794874",
     "tests/test_k106_inflight_live.py": "52361dccb8cbbb55e4fcf842cdd0399f4c519a68fef0c1b688ef96d2d9bec086",
     "tests/test_k109_stalled_member_unmount.py": "09328f00f41ae097d72046b82524efaf6541387811b81f767b2e523c57af9761",
-    "tests/test_k110_barrier_history.py": "31147dced3347159f31fb196716f7272274d7baf9ca453cef2c148faa9d49301",
+    "tests/test_k110_barrier_history.py": "d788a7c33de3cc5dd84a907510b0a094de1d8318f80b0688369dfa7defd14e73",
     "tests/test_k114_false_cut.py": "e7a7e5b70f4f7d074846f3dfa4781572ea79359c2c0f5f14a21bb77212808665",
     "tests/test_k114_read_sites.py": "1b838867e3e19244c847c2ef1d1ec0275ff2bc4f9755cf4486d76937bb7dc467",
     "tests/test_k114_read_sites_live.py": "3bd8be799bc2e2355722a11f9dff12cc8412292b3ed46b4e6632e78d304d7f60",
@@ -4468,7 +4468,7 @@
     "tests/test_query_capacity_mount.py": "2a702b62daeff8340b39e84eaa5ced551e95ebb0fb3bd4ce29728e8dad136f81",
     "tests/test_query_capture_retry.py": "79742588165f373a03dd5806d9201551d6fa5135f104f548adb85dc87be1426e",
     "tests/test_query_catalog.c": "39e6087aea0bb7c7322ddb34ef942565706c69b0b78eec3a9d226e8d6134acc1",
-    "tests/test_query_delta.c": "f2d4a4a94830dbc7a30cf59b480af3ab8c3c8cfc03ad1b6f58cc39d3c0f41196",
+    "tests/test_query_delta.c": "802a2c818f4da00925c8fe4705870bd687506adc5c077528b241f34a1e44dc57",
     "tests/test_query_disk.c": "557735cd29ae09cf68b42db7554b1fd478417f925d26a7bbd69a7ab1bc7740ac",
     "tests/test_query_disk_io.c": "6299e03268685825d27f9c96a3c2f2d543c34c21742bd0ce3f3f7dba763bfd4e",
     "tests/test_query_first_catalog.py": "8f2dff51aa3f5a5271f9f5342944cceedc61ef7c54e078fe231538d88387b068",
@@ -4780,5 +4780,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2a15f2c3d2f0330dc4502d2f1af4990c12ba7829"
+  "source_commit": "68a75540e55a38ab686bc045641c5e496ebb3a94"
 }
