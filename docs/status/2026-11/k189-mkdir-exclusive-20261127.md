@@ -16,6 +16,9 @@ Branch `claude/k189-mkdir-exclusive`, cut from devel `e567dd256`: hook points an
 `2eb559385`, run script `90efa6cc4`, test corrections `015d404fd`. Devel was at `3cd6414d6` (one line file,
 `scripts/candidate_plan.tsv`) when this was written; `git merge-tree` is clean; not merged here.
 
+Later: `intent` and `link()` are fixed on the branch `claude/k189-name-matrix` (`17ca11b3b`, run on intel2); see the
+[name matrix](k189-name-matrix-20261127.md#step-2-families-a-and-b-built). This page describes this branch.
+
 ## What an application sees
 
 Healthy three-member cluster. Every row needs one request delayed inside the server at a named point; a test hold does

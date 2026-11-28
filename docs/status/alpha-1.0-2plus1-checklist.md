@@ -314,8 +314,11 @@ Historical October 22 legend (retained):
 | K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | OPEN | yes | [K188](k/K188.md) |
 | K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | OPEN | yes | [K189](k/K189.md) |
 | K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | no | [K190](k/K190.md) |
+| K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | OPEN | yes | [K191](k/K191.md) |
+| K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | OPEN | yes | [K192](k/K192.md) |
+| K193 | rename() onto a name that becomes a directory returns EINVAL, not EISDIR | server and client, errno of rename against a concurrent mkdir of the target name | OPEN | no | [K193](k/K193.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 66 VERIFY / 4 CLOSED / 6 DECIDED / 14 OPEN (190 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 66 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (193 rows).
 <!-- K-REGISTER:END -->
 
 
