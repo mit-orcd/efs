@@ -147,7 +147,7 @@ for transport, dev, ip in (('tcp', None, None), ('rdma', 'rxe0', '10.0.0.206'),
             assert argv[argv.index('--rdma-ip') + 1] == ip
         else:
             assert '--rdma-dev' not in argv and '--rdma-ip' not in argv
-print('K178: cell transport/device/address reach soak; missing RDMA settings NOTRUN PASS')
+print('K178: cell transport/device/address reach soak; missing RDMA settings correctly refused PASS')
 
 # The loopback CLI description and candidate cells preserve the address.
 args = SimpleNamespace(loopback=3, loopback_quota='1G', candidate='abc',
