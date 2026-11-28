@@ -145,3 +145,5 @@ K175	b	G	test_reduce_scan_unlocked	-	-	tcp	3	30
 K179	b	G	test_pack_compact_progress	-	-	tcp	3	30
 K180	b	G	test_pack_compact_progress	-	-	tcp	3	30
 K181	b	G	test_pack_compact_progress	-	-	tcp	3	30
+K184	b	G	test_k184_create_stale	-	-	tcp	3	30
+K185	b	G	test_k185_read_truncate	-	-	tcp	3	30
