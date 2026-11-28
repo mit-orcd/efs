@@ -57,6 +57,9 @@ assert body.index('covered=submitted.status==EFS_INODE_RPC_OK?settled:0;')>body.
 assert body.count('host_retained_create_proof(h,request,out,&hint,&covered)')==2
 assert 'request->shard,1,covered,&out->rpc,&settled)' in body
 assert 'owner,q,0,0,0,out,NULL,0,' in s
+# K199: a recorded OVERFLOW counts as applied (else the refusal entry is retried for ever) and reaches the caller.
+assert 'if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL && rc==EFS_ERR_OVERFLOW)ret=EFS_OK;' in s
+assert 'if (create_rc == EFS_ERR_OVERFLOW)' in csrc.module('efs_fuse')
 a=s.index('static void host_create_ex(');b=s.index('\nstatic void host_create(',a);mutation=s[a:b]
 assert mutation.index('if(settled)*settled=0;')<mutation.index('host_fwd_create(')
 assert mutation.index('if(rc==EFS_OK && settled)*settled=(uint8_t)(1u<<dg);')>mutation.index('rc = host_wait_verdict(h, dg, idx, term, &hint);')
