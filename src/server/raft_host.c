@@ -2886,19 +2886,16 @@ static int apply_append_atomic_cmd(struct efs_raft_host *h,const uint8_t *cmd,
 static int apply_append_catchup_cmd(struct efs_raft_host *h,const uint8_t *cmd,
                                     uint32_t clen,uint8_t group)
 {
-    if(clen!=38 && clen!=58)return EFS_ERR_UNSUPPORTED;
-    if(cmd[37]>1 || (cmd[37] && clen!=58) || (!cmd[37] && clen!=38))return EFS_ERR_UNSUPPORTED;
+    if(clen!=58 || cmd[37]!=1)return EFS_ERR_UNSUPPORTED; /* K194: it always names the writer */
     uint32_t limit=rd32be(cmd+33);
     if(!limit || limit>EFS_META_APPEND_CATCHUP_MAX)return EFS_ERR_INVAL;
     efs_ino_t ino=rd64be(cmd+1);
     if(group!=efs_raft_shard_group(efs_kv_inode_shard(ino)))return EFS_ERR_INVAL;
     struct efs_opid session={0};
-    if(cmd[37]) {
-        memcpy(session.client_uuid,cmd+38,EFS_OPID_UUID_LEN);
-        session.session_epoch=rd32be(cmd+54);
-    }
+    memcpy(session.client_uuid,cmd+38,EFS_OPID_UUID_LEN);
+    session.session_epoch=rd32be(cmd+54);
     return efs_meta_apply_append_catchup(h->kv,ino,rd64be(cmd+9),
-        rd64be(cmd+17),rd64be(cmd+25),limit,cmd[37]?&session:NULL);
+        rd64be(cmd+17),rd64be(cmd+25),limit,&session);
 }
 
 /* Apply owns the KV writer scope. A planner's first leftover can have
@@ -24970,10 +24967,11 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
          * The client consumes only this identity's exact start and end. */
         out->inode.ino=ino;
         out->inode.size=reserved+len;out->inode.atime=reserved;
-        /* K194: the grant's content epoch, for the owed end of a later REPORT. Reading it after the grant is safe: an
-         * epoch from before a cut is only refused. A row that cannot be read leaves 0, the oldest. */
+        /* K194: the grant's content epoch, for the owed end of a later REPORT. A local read: an intent on the row is a
+         * new file's, at the first epoch, and a cut is refused while this append is open. An older epoch is only
+         * refused later, so a row that cannot be read leaves 0, the oldest. */
         struct efs_meta_row row;
-        if(host_get_dir_row(h,ino,NULL,&row)==EFS_OK)out->inode.content_epoch=row.content_epoch;
+        if(efs_meta_apply_get_inode(h->kv,ino,&row)==EFS_OK)out->inode.content_epoch=row.content_epoch;
     }
 }
 
@@ -26305,14 +26303,12 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
         uint8_t cmd[58]={EFS_MD_CMD_APPEND_CATCHUP};
         wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);
         wr64be(cmd+17,row.content_epoch);wr64be(cmd+25,sz);
-        wr32be(cmd+33,open);cmd[37]=session!=NULL;
-        if(session) {
-            memcpy(cmd+38,session->client_uuid,EFS_OPID_UUID_LEN);
-            wr32be(cmd+54,session->session_epoch);
-        }
+        wr32be(cmd+33,open);cmd[37]=1;
+        memcpy(cmd+38,session->client_uuid,EFS_OPID_UUID_LEN);
+        wr32be(cmd+54,session->session_epoch);
         host_resolve_why="catchup";
         rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),
-                             cmd,session?58:38,hint);
+                             cmd,sizeof(cmd),hint);
         if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
     }
     /* A partial REPORT leaves the remaining reservation barriers intact.
@@ -26323,7 +26319,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     if(open || !watermark)return EFS_OK;
     for(int again=0;;again++) {
         struct efs_txid tx;fill_txid(h,&tx);
-        struct host_append_reserve_ctx batch={.base={h,hint},.leading=session?2:1,.retire=1};
+        struct host_append_reserve_ctx batch={.base={h,hint},.leading=2,.retire=1};
         host_resolve_why="retire";
         rc=efs_meta_retire_append_barriers(h->kv,ino,session,&tx,&host_append_reserve_ops,&batch);
         /* K148: a BUSY from the intents of a transaction whose issuer is gone
