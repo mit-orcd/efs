@@ -313,10 +313,7 @@ static int finish_execute(struct finish_capture *capture,const struct efs_txid *
     for(uint32_t i=0;i<c.count;++i) {
         struct finish_image *im=&c.images[i];
         if(memcmp(im->key+3,c.images[0].key+3,8)){rc=EFS_ERR_INVAL;goto out;}
-        uint32_t shard=((uint32_t)im->key[0]<<8)|im->key[1],j,images=0;
-        for(uint32_t k=0;k<c.count;++k)
-            if(c.images[k].key[0]==im->key[0] && c.images[k].key[1]==im->key[1])++images;
-        if(images>12){rc=EFS_ERR_INVAL;goto out;}
+        uint32_t shard=((uint32_t)im->key[0]<<8)|im->key[1],j;
         for(j=0;j<parts.n;++j)if(parts.shard[j]==shard)break;
         if(j==parts.n) {
             if(parts.n==EFS_TXN_MAX_PART){rc=EFS_ERR_INVAL;goto out;}

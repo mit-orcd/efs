@@ -4767,8 +4767,9 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
         return EFS_ERR_UNSUPPORTED;
     if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {
+        /* UNSUPPORTED, not PROTO: host_apply records PROTO as applied, without a receipt. */
         if(clen!=6+HOST_OPID_TRAILER || cmd[5]>2 || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
-           group!=efs_raft_shard_group(rd32be(cmd+1)))return EFS_ERR_PROTO;
+           group!=efs_raft_shard_group(rd32be(cmd+1)))return EFS_ERR_UNSUPPORTED;
         struct efs_opid_req q;unpack_opid_trailer(cmd+6,&q);
         return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q,
               cmd[5]==2?EFS_ERR_OVERFLOW:cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
@@ -20598,7 +20599,12 @@ _Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
 
 /* K199: records this thread has staged, per transaction. Past EFS_TXN_APPLY_RECORDS one RESOLVE entry might not fit
  * an apply scope, so the PREPARE is refused (EOVERFLOW) before any decision. A few slots, so a transaction staged
- * inside another's staging keeps both counts. */
+ * inside another's staging keeps both counts.
+ * shortcut: the count is per thread and in four slots. A transaction staged from more than one thread, or with four
+ * others staged on the thread in between, escapes it; one staged again under the same txid keeps counting (only
+ * host_pub_unit_commit resets it). The outcome stays safe: every member stops at the same apply ceiling and the group
+ * halts with the log line. Count in the transaction's own state once an operation can come near
+ * EFS_TXN_APPLY_RECORDS. */
 #define HOST_STAGED_TXNS 4
 static __thread struct host_staged {
     struct efs_txid t;
@@ -26495,6 +26501,7 @@ static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch
     return s->owed_epoch == epoch && s->owed_end > s->size ? s->owed_end : s->size;
 }
 
+__attribute__((noinline)) /* as at host_prep: gcc 15 inlines it into host_report_once (test_txn_stack_frames.py) */
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
                                   const struct efs_opid *session, int *hint)
 {
