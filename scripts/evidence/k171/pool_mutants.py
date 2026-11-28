@@ -140,6 +140,12 @@ MUTANTS = {
     'RPC: a full stream is asked again here': (
         'src/client/inode_rpc.c', 'if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))',
         'if(0 && efs_client_put_stream_full(ticket))', RPC),
+    'admission: a new low renews the head alone': (
+        BUFS, 'for (struct efs_buf_pressure_waiter *q = w; q; q = q->next)\n                q->moved_ms = now;',
+        'w->moved_ms = now;', BUF),
+    'batch: a sender without a scope is not followed': (
+        OWNER, 'const int unscoped = !efs_wait_current();\n        if (unscoped) efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());\n',
+        'const int unscoped = 0;\n        if (efs_wait_record())\n', TICKET),
     'admission: a newcomer reserves past the head': (
         BUFS, '(!head || head == t_pressure_waiter) && ', '((void)head, 1) && ', BUF),
     'admission: a prefetch takes the head\'s room': (
@@ -154,7 +160,7 @@ MUTANTS = {
     'admission: a reservation renews nobody behind': (
         BUFS, 'w->moved_ms = now;', '(void)now;', BUF),
     'admission: a new low renews nothing': (
-        BUFS, 'w->moved_ms = efs_wait_now_ms();', '(void)0;', BUF),
+        BUFS, 'q->moved_ms = now;\n        }\n        w->best', '(void)now;\n        }\n        w->best', BUF),
     'admission: any shortfall renews': (
         BUFS, 'if (shortfall < w->best) {', 'if (shortfall <= w->best + (g_hard << 1)) {', BUF),
     'admission: becoming head renews': (

@@ -87,8 +87,10 @@ static struct efs_buf_pressure_waiter *pressure_head_locked(void)
         w = w->next;
     return w;
 }
-/* A head less short of its request than ever renews its wait. The first look as
- * head sets the mark; only a new low after it counts, so the renewals end. */
+/* A head less short of its request than ever renews its wait and the waits of
+ * those queued behind it, whose turn that is progress toward. The first look as
+ * head sets the mark; only a new low after it counts, and only those ahead of a
+ * waiter renew it, so the renewals end. */
 static struct efs_buf_pressure_waiter *pressure_head_near_locked(void)
 {
     struct efs_buf_pressure_waiter *w = pressure_head_locked();
@@ -99,8 +101,11 @@ static struct efs_buf_pressure_waiter *pressure_head_near_locked(void)
     uint64_t shortfall = (used > room ? used - room : 0) +
                          (meta > meta_room ? meta - meta_room : 0);
     if (shortfall < w->best) {
-        if (w->best != UINT64_MAX)
-            w->moved_ms = efs_wait_now_ms();
+        if (w->best != UINT64_MAX) {
+            uint64_t now = efs_wait_now_ms();
+            for (struct efs_buf_pressure_waiter *q = w; q; q = q->next)
+                q->moved_ms = now;
+        }
         w->best = shortfall;
     }
     return w;

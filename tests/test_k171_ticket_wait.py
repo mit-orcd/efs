@@ -234,6 +234,23 @@ static void a_queued_ticket_follows_its_sender(void){
  UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
  __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
  finish(&a);finish(&b);assert(a.rc==EFS_OK && b.rc==EFS_OK && g_ledger.n==5);
+ /* F4: a sender without a scope is followed all the same. */
+ batch_held=batch_release=0;
+ a=(struct caller){.cohort=&two};b=(struct caller){.scoped=1,.cohort=&two};
+ efs_client_put_cohort_enter(&two);
+ assert(!pthread_create(&a.th,NULL,call,&a));
+ UNTIL(queued()==1);
+ start(&b);
+ efs_client_put_cohort_leave();
+ UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
+ struct caller g={.scoped=1};start(&g);
+ answered(4*EFS_WAIT_B_MS/5,2);
+ __atomic_store_n(&batch_pulse,1,__ATOMIC_RELEASE);
+ UNTIL(!__atomic_load_n(&batch_pulse,__ATOMIC_ACQUIRE));
+ answered(4*EFS_WAIT_B_MS/5,2);assert(!DONE(g));
+ answered(EFS_WAIT_B_MS/5,0);finish(&g);assert(g.rc==EFS_ERR_BUSY && !queued());
+ __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
+ finish(&a);finish(&b);assert(a.rc==EFS_OK && b.rc==EFS_OK && g_ledger.n==7);
 }
 #else
 #define OLD 4097u /* one more than a full stream, so one can go and it stays full */

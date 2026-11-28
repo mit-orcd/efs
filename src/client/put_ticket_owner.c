@@ -465,8 +465,12 @@ static int admit_batched(struct efs_put_ticket *t)
             continue;
         }
         g_admit.sending[g] = 1;
-        if (efs_wait_record())
-            efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
+        /* The queued follow the sender's record: a sender without a scope takes
+         * one for its batch, ending where its thread deadline does. */
+        struct efs_wait_scope own;
+        const int unscoped = !efs_wait_current();
+        if (unscoped) efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
+        efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
         struct timespec until;
         admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
         while (mine && mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
@@ -501,6 +505,7 @@ static int admit_batched(struct efs_put_ticket *t)
         g_admit.sending[g] = 0;
         g_admit.batches[g]++;
         efs_watch_drop(&g_admit.sender[g]); /* before the sender can leave */
+        if (unscoped) efs_wait_scope_leave(&own);
         efs_cv_broadcast(&g_admit.answered);
         pthread_cond_broadcast(&g_admit.cv);
     }

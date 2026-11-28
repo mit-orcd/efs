@@ -29,13 +29,15 @@
  *
  * The longest wait on one source after its last event, or after the wait began
  * if later ("seen"), with L the longest step bound the source uses and d the
- * time the first look at or after seen + B takes to run:
+ * time one wake of the sleeper, with the relock of its mutex, takes to reach its
+ * look (the first one is due at seen + B):
  *   the first counted step is open at a look no later than that one, so it ends
  *   by seen + B + d + L;
  *   the further one began before that end, so it ends by seen + B + d + 2 L.
  * A source whose steps end within their bounds is given up on by
- * seen + B + d + 2 L; one that overran holds for B more: seen + 2 B + d + 2 L. A
- * source with no step ends the wait at seen + B + d. absolute and the thread
+ * seen + B + 2 d + 2 L: a sleeper kept past seen + B looks again after a step
+ * closes, a second d. One that overran holds for B more: seen + 2 B + 2 d + 2 L.
+ * A source with no step ends the wait at seen + B + d. absolute and the thread
  * deadline clip all of these. A step begun in those d may be counted: a record
  * shows only its latest-ending step, which may hide an older one, begun before
  * seen + B and still open, so refusing it would give up beside that work.
