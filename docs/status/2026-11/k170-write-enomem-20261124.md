@@ -1028,7 +1028,7 @@ The three K170 mutant scripts: 14, 37 and 27 mutants, 0 not killed. Reproduce on
 `EFS_TEST_JOBS=4 bash scripts/make_test_summary.sh` (all of `test-all`, a superset, daemon tests included), then each test
 of the table with the variables named, then `python3 scripts/evidence/k170/open_flush_mutants.py`,
 `drain_scratch_mutants.py` and `replay_delta_mutants.py`. Raw logs, outside Git, on the Mac under
-`/Users/mike/git/efs/artifacts/k170-20261128-intel1/`: `out/` (40 files, `SHA256SUMS`
+`/Users/mike/efs-artifacts/k170-20261128-intel1/`: `out/` (40 files, `SHA256SUMS`
 `0ed27cccd1b3c14a2c42377e00241da5e964f676cfbed195a61f775dd7195210`) and `live/out/` (the mounted run, 19 files,
 `SHA256SUMS` `2a9dd8091b914fb8e3ffd8d33c6a66bde2eb1048c5f7b2210120e1bd6d26e743`); the run trees on intel1 were removed.
 
@@ -1070,7 +1070,7 @@ entry, and it passes the ASan entry as it is.
 
 Binaries (sha256 prefix): head `efsd` `e927951c8f88`, `efs-fuse` `3b71f5f4eb0f`, fault `efsd` `a66809522e71`; devel `a80c53988df5`,
 `b0b926c38f90`, `e53be8673f52`. `make -j8 test-bins`, 40 s each tree. Raw logs, outside Git, on the Mac:
-`/Users/mike/git/efs/artifacts/k170-20261128-intel1/run-b8bf53488/`, `SHA256SUMS` sha256
+`/Users/mike/efs-artifacts/k170-20261128-intel1/run-b8bf53488/`, `SHA256SUMS` sha256
 `7d78c8a9ab2f8969050c375e6aa95b7a246006613e78c1ce388eef459739eb65`.
 
 ## Review of b8bf53488: truncate, no sleeps, sanitizer lists (2026-11-28)
@@ -1140,7 +1140,7 @@ change's. `test_k102_removed_inode_flush` is under its budget alone on both tree
 
 Binaries (sha256 prefix): head `efsd` `21cb680eb967`, `efs-fuse` `9aa702be362d`, fault `efsd` `5a1861ec1759`; devel as in the
 section above. No compiler warning in `src/client`. Raw logs, outside Git, on the Mac:
-`/Users/mike/git/efs/artifacts/k170-20261128-intel1/run-3ade5a654/`, `SHA256SUMS` sha256
+`/Users/mike/efs-artifacts/k170-20261128-intel1/run-3ade5a654/`, `SHA256SUMS` sha256
 `990b2c625954bdcf95abe2edc06311dbfe5c681417e1be0b84b87936810b0ff2`.
 
 **Reproduce** (a Linux build host with FUSE; ports 18700 to 18799 free). From a checkout of the commit:
@@ -1181,7 +1181,7 @@ this page and the graph only. intel1 and its configuration as in the section abo
 | left behind | 0 daemons, 0 mounts; the run trees were removed |
 
 Binaries of the runner's build (sha256 prefix): `efsd` `1d831fa0573e`, `efs-fuse` `3bfa5abd81c1`, fault `efsd` `d12db8f08fb6`. Raw
-logs, outside Git, on the Mac: `/Users/mike/git/efs/artifacts/k170-20261128-intel1/run-a1df014a0/` (the stop tests under `stop/`),
+logs, outside Git, on the Mac: `/Users/mike/efs-artifacts/k170-20261128-intel1/run-a1df014a0/` (the stop tests under `stop/`),
 `SHA256SUMS` sha256 `74ee1a94395cff42e2b5af7c40f741319af5442e4a489ffdfc30fd36857534f7`.
 
 **Reproduce**, from a checkout of the commit on a host as above (without a `devel` tree the script builds the head only;
