@@ -1,7 +1,7 @@
 #!/bin/bash
 # K189 runs on a private host. usage: intel2.sh ROOT SERIES   (ROOT holds src/{hooks,fix}: git archives of the
 # hooks-and-tests commit and of the fix; output in ROOT/out/SERIES). SERIES: build | unit | held | sliced | long |
-# mutants | load | open (the two cases that fail today). Daemon ports 18800-18899; unit tests run in a private network namespace; every run is capped by
+# mutants | load | open (the case that fails today). Later changes: step2.sh. Daemon ports 18800-18899; unit tests run in a private network namespace; every run is capped by
 # timeout. One series at a time.
 set -u
 root=$1 series=$2
@@ -93,9 +93,7 @@ PY
     done
     rm -rf "$root/src/mut" ;;
 open)
-    for c in late intent; do
-        for t in hooks fix; do daemon $t "k189-$c" tests/test_k189_mkdir_exclusive.py $c; done
-    done ;;
+    for t in hooks fix; do daemon $t k189-late tests/test_k189_mkdir_exclusive.py late; done ;;
 load)
     race=$root/src/fix/scripts/evidence/k184/mkdir_race.py
     for pair in create:unique create:contended mkdir:unique mkdir:contended; do
