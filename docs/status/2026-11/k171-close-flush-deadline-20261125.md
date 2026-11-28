@@ -1522,7 +1522,19 @@ Same host and tool versions, Nov 27 and 28, `git archive` of `c90309e92` under `
 | sanitizer gate entries touched | `c90309e92` | TSan 28 of 28, ASan/UBSan 29 of 29 |
 | `test_k171_close_slow_put.py`, `test_k33_bookkeeping.py`, `test_k33_interrupt.py` (loopback TCP) | `c90309e92` | PASS: 26 (close's REPORT waited 10,045 ms), 28, 34 s; no leftover, no `progress-contract broken` and no `put-ticket ledger broken` line |
 
-Mount binaries (`EFS_GIT_ID=c90309e92`), SHA-256 prefixes: `efs-fuse` `070efc21`, `efs-mgmt` `10b4b691`, `efsd` `c7ef607d`, `tests/faults/efsd` `5c9122b3`. Commands as above; the queue loop is `test_write_queue.py` with a compiler wrapper on `PATH` that adds `-fsanitize=thread` (written by `core`), the sanitizer and loop runs pass `EFS_TEST_TSAN=1`, `EFS_TEST_SANITIZE=1` or `EXTRA_CFLAGS=-fsanitize=thread`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/review/` (`SHA256SUMS`, itself `1cec517ee01c0df24f8c442cc88f6ed982f063d37843bb4773ebbc58bf656c28`; `PRUNED.txt`). `~/efs-k171` on the host is deleted.
+Mount binaries (`EFS_GIT_ID=c90309e92`), SHA-256 prefixes: `efs-fuse` `070efc21`, `efs-mgmt` `10b4b691`, `efsd` `c7ef607d`, `tests/faults/efsd` `5c9122b3`. The signature of `settle_forget` changed, so the anchor of `scripts/evidence/p3c/mutations.py` follows it (`6b4fbcea0`; Mac: control passes, 5 of 5 controls killed). The other commands are as above, plus (from the source root, after `core`, which writes `<logs>/cc-thread/cc`):
+
+```bash
+seq 1 200 | PATH=<logs>/cc-thread:$PATH TSAN_OPTIONS="halt_on_error=1 detect_deadlocks=0 exitcode=66" \
+    xargs -P 16 -I{} sh -c 'python3 tests/test_write_queue.py >/dev/null 2>&1 || echo FAILED {}'
+seq 1 800 | xargs -P 32 -I{} sh -c 'python3 tests/test_meta_flush_batch.py >/dev/null 2>&1 || echo FAILED {}'
+for i in $(seq 10); do python3 scripts/evidence/k171/pool_mutants.py 'kick:'; done
+python3 tests/test_put_ticket_compact.py; EFS_TEST_TSAN=1 python3 tests/test_put_ticket_compact.py; EFS_TEST_SANITIZE=1 python3 tests/test_put_ticket_compact.py
+EXTRA_CFLAGS=-fsanitize=thread python3 tests/test_meta_flush_batch.py
+python3 scripts/evidence/p3c/mutations.py --out <new directory>
+```
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/review/` (`SHA256SUMS`, itself `1cec517ee01c0df24f8c442cc88f6ed982f063d37843bb4773ebbc58bf656c28`; `PRUNED.txt`). `~/efs-k171` on the host is deleted.
 
 ### What commits 4 and 5 still need
 
