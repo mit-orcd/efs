@@ -2,7 +2,7 @@
 """K110 (D42 F23 as amended): the final fsync after sequential SIGKILLs.
 
 Three nodes, one mount. A file is written without fsync and every node's
-durability barrier covers it. Node 3 is SIGKILLed and restarted, then node 2
+durability barrier covers it. One member is SIGKILLed and restarted, then a second
 is: each came back with a new PUT verifier, so before K110 the client counted
 both nodes' fragments of the file lost (`LLD`) and the fsync failed with EIO.
 Each restarted node now reports its predecessor's last completed barrier in
@@ -10,8 +10,9 @@ its COMMIT reply, and the client counts the fragments that barrier covered
 durable. The fsync must succeed with no degraded mark, and the client must say
 how many fragments the barrier history proved.
 
-Before node 3 restarts, a second file is written while it is down (Task EY's DML stripes: one
-member's fragment missing, one covered by a barrier, one durable) and node 2
+Before the first member restarts, a second file is written while it is down
+(Task EY's DML stripes: one member's fragment missing, one covered by a
+barrier, one durable) and the second member
 is killed after the barrier: its fsync, and a later one, succeed too.
 A fragment acknowledged after the barrier stays lost; that rule is checked on
 the units (tests/test_data_commit.c, tests/test_store_durability.c) and with a
@@ -21,7 +22,7 @@ Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 import os, re, signal, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, mgmt, payload, place_leaders  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, mgmt, payload  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -65,6 +66,7 @@ def up(c, i, timeout=90):
 
 
 c = Cluster(work, 'k110', [1, 2, 3], env)
+fw = fx = None
 try:
     c.start(1)
     # Avoid spending the join retry interval racing the seed's first listen.
@@ -73,32 +75,47 @@ try:
     c.start(3, join=1)
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
-    # History recovery is independent of Raft leader failover. Keep metadata
-    # authority on the member this fixture leaves running.
-    place_leaders(c, 1)
-    a = Mount(c, 1, 'mnt-a')
+    # Keep the already elected metadata leader as the survivor. The history
+    # cases require two changed verifiers, not a leader transfer or heartbeat
+    # aggregation before setup. Raft IDs are node IDs minus one in this cluster.
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        rc, status = mgmt(c.env, 'raft-status', c.ep(1))
+        assert rc == 0, status
+        m = re.search(r'group 2 hosted=1 role=\w+ leader=(-?\d+)', status)
+        assert m, status
+        if 0 <= int(m.group(1)) < 3:
+            survivor = int(m.group(1)) + 1
+            break
+        c.check_alive()
+    else:
+        raise AssertionError('no metadata leader: ' + status)
+    first, second = sorted(set((1, 2, 3)) - {survivor}, reverse=True)
+    print('K110 roles: survivor=%d restarted=%d,%d' % (survivor, first, second), flush=True)
+    a = Mount(c, survivor, 'mnt-a')
     data = payload('W', SIZE)
-    with open(a.path / 'W', 'wb') as f:
-        f.write(data)
+    fw = open(a.path / 'W', 'wb+')
+    fw.write(data)
+    fw.flush()
     wait_barrier(c, (1, 2, 3))
     # Share the two restarts between W's LLD case and X's DML case.
     # W is covered on all three members before either restart. X is written
-    # with node 3 absent, then covered on node 2 before its restart.
-    c.stop(3, sig=signal.SIGKILL)
+    # with the first member absent, then covered on the second before restart.
+    c.stop(first, sig=signal.SIGKILL)
     data2 = payload('X', SIZE)
-    with open(a.path / 'X', 'wb') as f:
-        f.write(data2)
-    c.restart(3)
-    up(c, 3)
-    verified(c, 3)
-    wait_barrier(c, (1, 2))
-    c.stop(2, sig=signal.SIGKILL)
-    c.restart(2)
-    up(c, 2)
-    verified(c, 2)
+    fx = open(a.path / 'X', 'wb+')
+    fx.write(data2)
+    fx.flush()
+    c.restart(first)
+    up(c, first)
+    verified(c, first)
+    wait_barrier(c, (survivor, second))
+    c.stop(second, sig=signal.SIGKILL)
+    c.restart(second)
+    up(c, second)
+    verified(c, second)
     old = a.logp.read_text().count('\n')
-    with open(a.path / 'W', 'rb+') as f:
-        os.fsync(f.fileno())   # OSError (EIO) before K110: two nodes' fragments were lost
+    os.fsync(fw.fileno())   # OSError (EIO) before K110: two nodes' fragments were lost
     tail = ''.join(a.logp.read_text().splitlines(True)[old:])
     m = re.search(r'fsync: restarted members: (\d+) fragments proven by their barrier history, '
                   r'(\d+) lost', tail)
@@ -108,25 +125,34 @@ try:
     assert 'marked degraded' not in tail, ('a covered fragment was marked, not proven', tail[-2000:])
     assert (a.path / 'W').read_bytes() == data
     # X's missing fragment is covered by its publication's degraded mark;
-    # node 2's fragment is proven by history. Both fsyncs must succeed.
+    # the second member's fragment is proven by history. Both fsyncs succeed.
     old = a.logp.read_text().count('\n')
     for _ in range(2):   # the later fsync of the same stripes too, every member back
-        with open(a.path / 'X', 'rb+') as f:
-            os.fsync(f.fileno())
+        os.fsync(fx.fileno())
     tail = ''.join(a.logp.read_text().splitlines(True)[old:])
     m2 = re.search(r'fsync: restarted members: (\d+) fragments proven by their barrier history, '
                    r'(\d+) lost', tail)
     assert m2 and int(m2.group(1)) >= 1 and int(m2.group(2)) == 0, (m2, tail[-2000:])
     assert 'need 2' not in tail, tail[-2000:]
     assert (a.path / 'X').read_bytes() == data2
-    print(f'K110 barrier history: fsync after SIGKILL of node 3 then node 2 proves {proven} '
+    print(f'K110 barrier history: fsync after SIGKILL of node {first} then node {second} proves {proven} '
           f'fragments from the restarted members\' barriers (none lost, no degraded mark) '
           f'PASS ({time.time() - t0:.1f} s)')
 finally:
-    # All durability assertions are complete. Unmount while members serve,
-    # then retire these disposable stores without unrelated orderly flushes.
-    for mount in list(c.mounts):
-        mount.close()
-    for i in list(c.procs):
-        c.stop(i, sig=signal.SIGKILL)
-    c.stop_all()
+    try:
+        for f in (fw, fx):
+            if f is not None:
+                f.close()
+    finally:
+        # End the disposable fixture after the data assertions. Client/session
+        # drain and orderly store shutdown are separate tests; neither is
+        # needed to establish the history replies already checked above.
+        for mount in list(c.mounts):
+            mount.closing = True
+            if mount.p.poll() is None:
+                mount.p.kill()
+            mount.p.wait()
+            mount.close()
+        for i in list(c.procs):
+            c.stop(i, sig=signal.SIGKILL)
+        c.stop_all()
