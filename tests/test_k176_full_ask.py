@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """K176: the client's remembered full verdict, on a stepped clock. Real code of
-src/client/write.c (which members count, who may ask) and put_full.h."""
+src/client/write.c (which members count, who may ask), put_full.h and the errno
+wrapper fuse_write_admit of src/client/efs_fuse/write.c. The verdict lines are
+written without the verdict lock."""
 import os, shlex, subprocess, tempfile
 from pathlib import Path
 import csrc
@@ -8,11 +10,15 @@ import csrc
 s = csrc.module('write')
 a = s.index('static struct put_full_member g_put_full[')
 b = s.index('static int put_recv_reply(')
+f = csrc.module('efs_fuse')
+w = f.index('static int fuse_write_admit(size_t size)\n')
+wrapper = f[w:f.index('\n}\n', w) + 3]
 code = r'''
 #include "efs/protocol.h"
 #include "progress.h"
 #include "put_full.h"
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +27,27 @@ static uint64_t report_clock_ms(void) { return now; }
 static unsigned down;
 static int efs_client_node_is_down(efs_node_id_t id) { return !!(down & (1u << id)); }
 static struct { uint32_t node_count; struct { efs_node_id_t id; } nodes[EFS_MAX_NODES]; } g_client;
+/* every verdict line is written with the verdict lock free */
+static unsigned lines;
+static void unlocked(void);
+#define fprintf(...) (unlocked(), fprintf(__VA_ARGS__))
 ''' + s[a:b] + r'''
+#undef fprintf
+static void unlocked(void) { assert(!pthread_mutex_trylock(&g_put_full_mu)); pthread_mutex_unlock(&g_put_full_mu); lines++; }
+/* the admission wrapper over a run that ends as the case says */
+struct efs_buf_pressure_waiter { int unused; };
+static void efs_buf_pressure_end(void *p) { (void)p; }
+static void efs_buf_unreserve(void) {}
+static int past, run_rc;
+static int efs_client_rpc_past_deadline(void) { return past; }
+static int efs_client_session_fenced(void) { return 0; }
+static int fuse_write_admit_run(size_t n, struct efs_buf_pressure_waiter *p) { (void)n; (void)p; return run_rc; }
+''' + wrapper + r'''
+/* what write() returns when the run ends EAGAIN, and EIO past its deadline */
+static void returns(int again, int io) {
+    past = 0; run_rc = -EAGAIN; assert(fuse_write_admit(1) == again);
+    past = 1; run_rc = -EIO; assert(fuse_write_admit(1) == io);
+}
 static void members(unsigned n) { g_client.node_count = n; for (unsigned i = 0; i < n; i++) g_client.nodes[i].id = i + 1; }
 static void refuse(unsigned id, uint8_t wait, uint64_t reclaimed) {
     struct efs_put_full f = { wait, reclaimed };
@@ -38,14 +64,19 @@ int main(void) {
     assert(!efs_client_put_cluster_full() && !ask());
     /* before any verdict: full, but every write goes on as it did, nothing claimed */
     refuse_all(100);
-    assert(efs_client_put_cluster_full() && !ask() && !ask() && !g_put_full_asking);
+    assert(put_full_cluster(1) && !ask() && !ask() && !g_put_full_asking);
+    /* a recent refusal is no verdict on a failure with another cause: the call keeps its errno */
+    assert(!efs_client_put_cluster_full());
+    returns(-EAGAIN, -EIO);
     pass(EFS_WAIT_B_MS - 1, 100);
     assert(!ask() && !ask() && !g_put_full_asking);
     /* the verdict stands: a peek claims nothing, one caller asks, the others are answered from memory */
     pass(1, 100);
     efs_node_id_t slots[3] = { 1, 2, 3 };
     assert(put_full_slots_final(slots, 7));
-    assert(g_put_full[1].said && g_put_full[2].said && g_put_full[3].said);
+    assert(g_put_full[1].said && g_put_full[2].said && g_put_full[3].said && lines == 3);
+    assert(efs_client_put_cluster_full());
+    returns(-ENOSPC, -ENOSPC);
     assert(!efs_client_put_full_ask(0) && !g_put_full_asking);
     assert(!ask() && g_put_full_asking);
     assert(ask() == 1 && efs_client_put_full_ask(0) == 1);
@@ -79,18 +110,31 @@ int main(void) {
     assert(g_put_full[1].said);
     for (unsigned i = 1; i <= 3; i++) put_full_accepted(i);
     assert(!g_put_full[1].said && !g_put_full[3].said);
-    assert(!efs_client_put_cluster_full() && !ask() && !ask());
+    assert(!put_full_cluster(1) && !ask() && !ask());
+    returns(-EAGAIN, -EIO);
     /* answers older than the wait bound say nothing */
     now += 1000; refuse(1, 0, 0);
     assert(!ask() && ask() == 1);             /* wait = 0: final at the first answer */
     efs_client_put_full_asked();
     now += EFS_WAIT_B_MS;
     assert(!ask() && !ask());
-    /* a fourth member leaves a stripe to place on: no verdict stands; without it, it does */
+    /* a fourth member leaves a stripe to place on: no verdict stands. Down, it still does: two members
+     * that take the fragments acknowledge a chunk degraded when its third is that member */
     members(4); refuse(1, 0, 0);
-    assert(!ask() && !ask());
+    assert(!ask() && !ask() && !put_full_cluster(1));
     down = 1u << 4;
-    assert(!ask() && ask() == 1);
+    assert(!ask() && !ask() && !put_full_cluster(1));
+    /* one member that takes them and a down one: nothing can be stored */
+    refuse(2, 0, 0);
+    assert(efs_client_put_cluster_full() && !ask() && ask() == 1);
+    efs_client_put_full_asked();
+    /* a fifth: two up and one down again */
+    members(5); down = 1u << 5;
+    refuse(1, 0, 0); refuse(2, 0, 0);
+    assert(!efs_client_put_cluster_full());
+    /* three members, one full, one down: one up is not a quorum */
+    members(3); down = 1u << 3; now += EFS_WAIT_B_MS; refuse(1, 0, 0);
+    assert(efs_client_put_cluster_full());
     puts("K176 full ask: unchanged before the verdict, one asker per interval and at a time, "
          "memory for the rest, cleared by a rise or an accept, stale answers PASS");
     return 0;

@@ -55,9 +55,11 @@ static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)|
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
 static void node_note_full(efs_node_id_t n){assert(n==3);fulls++;}
 /* K176: the members' full verdict (put_full.h, tests/test_k176_full_verdict.c): final from attempt final_at on. */
-static unsigned final_at;static int cluster_full;
+static unsigned final_at;
+static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read */
+static int cluster_full,final_full; /* no stripe by the latest answers / by final verdicts */
+static int put_full_cluster(int refused){return final_full||(refused&&cluster_full);}
 static int put_full_slots_final(const efs_node_id_t *n,uint32_t mask){(void)n;assert(mask);return final_at&&calls>=final_at;}
-int efs_client_put_cluster_full(void){return cluster_full;}
 static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs++;}
 /* B5: a full member's slot moves to the spare (node 4) while one is left. */
 static unsigned aways,stripes,drops;static int stripe_rc=EFS_OK,degrade_hard;
@@ -86,7 +88,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
  /* full_slot: that member refuses as full after the other two ACK. */
- if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot)quota[i]=1;else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
+ if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot){quota[i]=1;g_put_refusals++;}else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  /* Acks from an earlier attempt of the same object still count. */
  if(rc==EFS_OK)for(unsigned i=0;i<3;i++)if(!degrade||i!=2||t->nodes[2]!=3){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}
  if(rc==EFS_OK && busy_third){busy_third--;failed[2]=3;if(!busy_third){acked[2]=1;seq[2]=calls*3+3;epoch[2]=9;}}
@@ -238,17 +240,28 @@ int main(void){
  /* K171. One pass: a 5 ms attempt and a 50 ms pause, so B is about 545 of them. */
 #define ENDS_B_AFTER(from) (stepped-(from)>=EFS_WAIT_B_MS && stepped-(from)<EFS_WAIT_B_MS+100)
  stepped=1000000;full_slot=-1;
- /* K176: BUSY stays BUSY unless no stripe can be placed; then ENOSPC, also for a PUT never sent. */
- terminal=EFS_ERR_BUSY;calls=0;deadline=stepped+100;
+ /* K176: another PUT's recent refusal says nothing about this one: BUSY and NET keep their name. */
+ cluster_full=1;terminal=EFS_ERR_BUSY;calls=0;deadline=stepped+100;
  assert(PUT(&t)==EFS_ERR_BUSY&&calls);
- cluster_full=1;calls=0;deadline=stepped+100;
+ calls=0;deadline=stepped;
+ assert(PUT(&t)==EFS_ERR_BUSY&&!calls);
+ terminal=EFS_ERR_NET;hard_fail=1;calls=0;deadline=stepped+10000;
+ assert(PUT(&t)==EFS_ERR_NET&&calls==4);
+ hard_fail=0;
+ /* its own refusal, then BUSY until the deadline: ENOSPC while no stripe can be placed, else BUSY */
+ terminal=EFS_ERR_BUSY;full_slot=2;quota_recover_after=1;spare_left=0;nodes[2]=3;calls=0;deadline=stepped+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&calls>1);
+ cluster_full=0;calls=0;deadline=stepped+500;
+ assert(PUT(&t)==EFS_ERR_BUSY&&calls>1);
+ full_slot=-1;quota_recover_after=0;
+ /* a final verdict: ENOSPC without a refusal of its own, also for a PUT never sent; STALE stays */
+ final_full=1;calls=0;deadline=stepped+100;
  assert(PUT(&t)==EFS_ERR_QUOTA&&calls);
  calls=0;deadline=stepped;
  assert(PUT(&t)==EFS_ERR_QUOTA&&!calls);
- /* other failures are not relabelled */
  terminal=EFS_ERR_STALE;deadline=stepped+100;
  assert(PUT(&t)==EFS_ERR_STALE);
- cluster_full=0;
+ final_full=0;
  /* Without a scope the 128 attempts stand, whatever the deadline. */
  terminal=EFS_ERR_BUSY;calls=0;deadline=stepped+10*EFS_WAIT_B_MS;
  assert(PUT(&t)==EFS_ERR_BUSY&&calls==128);

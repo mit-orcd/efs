@@ -35,7 +35,8 @@ static inline int put_full_note(struct put_full_member *m, const struct efs_put_
     if (fresh || rose || (a->wait && !m->wait))
         m->since_ms = now;
     m->wait = a->wait;
-    m->last_ms = now;
+    /* atomic: put_full_accepted() peeks at it without the lock */
+    __atomic_store_n(&m->last_ms, now, __ATOMIC_RELAXED);
     return rose;
 }
 
@@ -73,8 +74,9 @@ static inline int put_full_ask_begin(struct put_full_ask *a, uint64_t now,
     return 0;
 }
 
-/* write.c: some member's latest answer is "full" and fewer than a stripe's
- * worth of the other members are up: no chunk can be placed. */
+/* write.c: the verdict is final and no chunk can be placed: not on three
+ * members that take it, nor on two with the third down. An answer that is not
+ * final says nothing about a failure with another cause. */
 int efs_client_put_cluster_full(void);
 
 /* write.c: 1 when this write() is to be answered ENOSPC without sending: the

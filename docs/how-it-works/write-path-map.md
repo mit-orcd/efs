@@ -124,7 +124,7 @@ State: `g_dgobj`, `g_dgobj_mask`/`live`/`used` under `g_dgobj_mu`; a fault-build
 
 Entry points: `efs_client_degraded_flags`, `efs_client_degraded_drop`, `efs_client_degraded_pending`, `efs_client_put_cluster_full`.
 
-Functions: `put_full_wait_ms` `put_full_say` `put_full_accepted` `put_full_refused` `put_full_slots_final` `put_full_no_stripe` `efs_client_put_cluster_full` `efs_client_put_full_ask` `efs_client_put_full_asked` `put_reply_fault` `put_recv_reply` `dgobj_hash` `dgobj_find` `dgobj_rehash` `dgobj_note` `efs_client_degraded_flags` `efs_client_degraded_drop` `efs_client_degraded_pending` `degraded_ack_log` `put_drain_verdict` `put_reply_pollfds` `degraded_why` `degraded_record`
+Functions: `put_full_wait_ms` `put_full_mark` `put_full_say` `put_full_accepted` `put_full_refused` `put_full_slots_final` `put_full_no_stripe` `put_full_cluster` `efs_client_put_cluster_full` `efs_client_put_full_ask` `efs_client_put_full_asked` `put_reply_fault` `put_recv_reply` `dgobj_hash` `dgobj_find` `dgobj_rehash` `dgobj_note` `efs_client_degraded_flags` `efs_client_degraded_drop` `efs_client_degraded_pending` `degraded_ack_log` `put_drain_verdict` `put_reply_pollfds` `degraded_why` `degraded_record`
 
 Logs: `put-reply fault` (fault builds), `put_fragments ... degraded acknowledgement`, `put_fragments: N more degraded acknowledgements` (capped at 100/s).
 
