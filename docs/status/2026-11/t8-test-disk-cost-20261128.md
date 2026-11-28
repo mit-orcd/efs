@@ -2,7 +2,8 @@
 
 Purpose: two tests over their time limit on a slow disk (task T8, [K110](../k/K110.md)).
 Verdict: **barrier history: PASS** (under 10 s with margin on amd, 8 copies under a disk load, proof of the old test
-restored). **Query delta: NOT MET**; the test is correct and left as on devel, 5.8 s median against 5 s.
+restored). **Query delta: NOT MET and accepted** (coordinator, Nov 28): the test is correct and stays as on devel;
+it is slow on a loaded disk (5.8 s median against 5 s on amd, 11,255 `fsync()` calls per run).
 No product code, budget row, K row or candidate-plan line changed.
 
 The first T8 version (commit `0043ea3ed`) met both targets partly by proving less. This page replaces its claims;
@@ -109,9 +110,9 @@ The directory phases make 11,182 of the test's 11,255 calls, and the count follo
 must keep. Seeding the directories before the first catalog would save one build (2,801 calls, about 1.3 s) but
 drops the incremental build in which 1,025 directories appear, and would still leave no margin.
 
-Choices left to the coordinator: accept the time (a budget decision); let this test binary's `fsync` return without
-syncing (about 0.9 s loaded; the test asserts nothing about durability, but it would stop failing on a real `fsync`
-error); or make the product sync a view with fewer calls (product work).
+**Ruling (coordinator, Nov 28 2026):** the time is accepted. The test's `fsync` is not made to return without
+syncing (the skipped-sync row above is a cost split only: such a test would stop failing on a real `fsync` error).
+The cost of the catalog build is a product question, not a test fix.
 
 ## Limits
 
