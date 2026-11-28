@@ -2156,18 +2156,59 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
     return error;
 }
 
-/* K188: sizes a REPORT claimed and then saw partly applied. The applied records leave the snapshot, but the host
- * completes an append only from a REPORT it answers OK, so a later round or REPORT of the file claims them again. */
-struct size_owed { efs_ino_t ino; uint64_t end; struct size_owed *next; };
-static struct size_owed *g_size_owed; /* g_size_owed_mu */
+/* K188: what a later REPORT of a file may still have to claim. The host completes an O_APPEND reservation only from
+ * a REPORT it answers OK whose claimed size reaches the reservation's end. open: the highest end reserved to this
+ * client that no such REPORT has claimed. end: a claimed size not known to have been delivered, its records gone from
+ * the snapshot or its file past those the host resolves. Only end is ever claimed: open's bytes may not be written. */
+struct size_owed { efs_ino_t ino; uint64_t end, open; struct size_owed *next; };
+#define SIZE_OWED_BUCKETS 256u
+#define REPORT_RESOLVED_FILES 32u /* host_report_once resolves the first 32 files of a REPORT, in record order */
+static struct size_owed *g_size_owed[SIZE_OWED_BUCKETS]; /* g_size_owed_mu */
+static size_t g_size_owed_n;                             /* g_size_owed_mu */
 static pthread_mutex_t g_size_owed_mu = PTHREAD_MUTEX_INITIALIZER;
 
+/* shortcut: 256 chains, entries one per file with an append not yet shown complete; resize if a mount keeps many
+ * thousands of those. */
 static struct size_owed **report_owed_find(efs_ino_t ino)
 {
-    struct size_owed **at = &g_size_owed;
+    struct size_owed **at = &g_size_owed[ino % SIZE_OWED_BUCKETS];
     while (*at && (*at)->ino != ino)
         at = &(*at)->next;
     return at;
+}
+
+/* The entry of ino, made if absent; NULL without memory. */
+static struct size_owed *report_owed_entry(efs_ino_t ino)
+{
+    struct size_owed **at = report_owed_find(ino);
+    if (!*at && (*at = calloc(1, sizeof(**at))) != NULL) {
+        (*at)->ino = ino;
+        g_size_owed_n++;
+    }
+    if (!*at)
+        fprintf(stderr, "efs: report ino=%llu size not retained (no memory)\n", (unsigned long long)ino);
+    return *at;
+}
+
+static void report_owed_unlink(struct size_owed **at)
+{
+    struct size_owed *o = *at;
+    *at = o->next;
+    g_size_owed_n--;
+    free(o);
+}
+
+/* The host granted this client the append [start, end) of ino. An end owed from before cannot reach past start
+ * unless the file was cut since: drop that part. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = report_owed_entry(ino);
+    if (o && o->end > start)
+        o->end = start;
+    if (o && end > o->open)
+        o->open = end;
+    pthread_mutex_unlock(&g_size_owed_mu);
 }
 
 static void report_owed_add(efs_ino_t ino, uint64_t end)
@@ -2175,14 +2216,9 @@ static void report_owed_add(efs_ino_t ino, uint64_t end)
     if (!ino || !end)
         return;
     pthread_mutex_lock(&g_size_owed_mu);
-    struct size_owed **at = report_owed_find(ino);
-    if (!*at && (*at = calloc(1, sizeof(**at))) != NULL)
-        (*at)->ino = ino;
-    if (!*at)
-        fprintf(stderr, "efs: report ino=%llu size %llu not retained (no memory)\n",
-                (unsigned long long)ino, (unsigned long long)end);
-    else if (end > (*at)->end)
-        (*at)->end = end;
+    struct size_owed *o = report_owed_entry(ino);
+    if (o && end > o->end)
+        o->end = end;
     pthread_mutex_unlock(&g_size_owed_mu);
 }
 
@@ -2195,26 +2231,60 @@ static uint64_t report_owed_end(efs_ino_t ino)
     return end;
 }
 
-static void report_owed_clear(efs_ino_t ino)
+/* The part of the owed end under an open append. The host refuses a truncate while one is open, so a cached size
+ * below that part is stale (a getattr answers the unmoved size) and must not lower the claim. */
+static uint64_t report_owed_under(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_size_owed_mu);
-    struct size_owed **at = report_owed_find(ino), *o = *at;
-    if (o)
-        *at = o->next;
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t end = !o ? 0 : o->end < o->open ? o->end : o->open;
     pthread_mutex_unlock(&g_size_owed_mu);
-    free(o);
+    return end;
 }
 
-/* An end stays owed only while this publication still has a record of the file to send: ds, NULL once the REPORT
- * applied, or a held unit. With none left nothing carries it, and a later REPORT would claim it after another
- * client's truncate.
+/* A REPORT answered OK: the host resolved, up to the size claimed for it, the appends of each of the REPORT's first
+ * REPORT_RESOLVED_FILES files. A file it did not reach, or whose claim fell short of open, keeps the claim. */
+static void report_owed_published(const struct efs_chunk_rec *crecs, uint32_t cn,
+                                  const struct efs_ino_size_rec *irecs, uint32_t in)
+{
+    efs_ino_t first[REPORT_RESOLVED_FILES];
+    uint32_t nfirst = 0;
+    pthread_mutex_lock(&g_size_owed_mu);
+    for (uint32_t c = 0; g_size_owed_n && c < cn; c++) {
+        efs_ino_t ino = crecs[c].ino;
+        uint32_t r = 0;
+        while (r < nfirst && first[r] != ino)
+            r++;
+        if (r == nfirst && nfirst < REPORT_RESOLVED_FILES)
+            first[nfirst++] = ino;
+        if (c && crecs[c - 1].ino == ino)
+            continue;
+        struct size_owed **at = report_owed_find(ino);
+        if (!*at)
+            continue;
+        uint64_t size = 0;
+        for (uint32_t k = 0; k < in; k++)
+            if (irecs[k].ino == ino)
+                size = irecs[k].size;
+        if (!(*at)->open || (r < nfirst && size >= (*at)->open))
+            report_owed_unlink(at);
+        else if (size > (*at)->end)
+            (*at)->end = size;
+    }
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* Without an open append, an end stays owed only while this publication still has a record of the file to send: ds,
+ * NULL once the REPORT applied, or a held unit. With none left nothing carries it, and a later REPORT would claim it
+ * after another client's truncate. With one open the host refuses every truncate of the file, and the end is what a
+ * later REPORT completes it with.
  * shortcut: an append whose records all applied in a round answered STALE stays open until a later REPORT of the
- * file reaches its end; closing it needs the host to complete it in that round. */
+ * file carries a chunk record; completing it without one needs the host to do it in that round. */
 static void report_owed_settle(const struct efs_ino_size_rec *irecs, uint32_t in, const struct dirty_snap *ds,
                                const struct report_held *held, uint32_t nheld)
 {
     pthread_mutex_lock(&g_size_owed_mu);
-    int any = g_size_owed != NULL; /* the usual REPORT stops here */
+    int any = g_size_owed_n != 0; /* the usual REPORT stops here */
     pthread_mutex_unlock(&g_size_owed_mu);
     for (uint32_t k = 0; any && k < in; k++) {
         int left = 0;
@@ -2222,8 +2292,13 @@ static void report_owed_settle(const struct efs_ino_size_rec *irecs, uint32_t in
             left = held[i].ino == irecs[k].ino;
         for (uint64_t i = 0; !left && ds && i < ds->chunk_count; i++)
             left = ds->chunk_inos[i] == irecs[k].ino;
-        if (!left)
-            report_owed_clear(irecs[k].ino);
+        if (left)
+            continue;
+        pthread_mutex_lock(&g_size_owed_mu);
+        struct size_owed **at = report_owed_find(irecs[k].ino);
+        if (*at && !(*at)->open)
+            report_owed_unlink(at);
+        pthread_mutex_unlock(&g_size_owed_mu);
     }
 }
 
@@ -2244,7 +2319,8 @@ static uint64_t report_written_end(const struct efs_chunk_rec *crecs, uint32_t c
 }
 
 /* K188: the size a REPORT claims for a file is that end, never the cached or a server-learned size, which may
- * predate another client's truncate. cap is the cached size (UINT64_MAX without a row): it only lowers a claim.
+ * predate another client's truncate. cap is the cached size (UINT64_MAX without a row): it only lowers a claim, and
+ * not below an owed end under an open append.
  * Called after every report_units_shape: a held record's end is not claimed, a released one's is. A file with
  * records but no end gets no size record, so the server rejects the batch: returns the count that is left.
  * shortcut: files times records, as the host's own lookup; sort when a REPORT of thousands of files shows it. */
@@ -2272,7 +2348,8 @@ static uint32_t report_claim_sizes(const struct efs_chunk_rec *crecs, uint32_t c
         }
         irecs[out] = irecs[k];
         cap[out] = cap[k];
-        irecs[out].size = end < cap[out] ? end : cap[out];
+        uint64_t size = end < cap[out] ? end : cap[out], under = report_owed_under(irecs[out].ino);
+        irecs[out].size = size > under ? size : under;
         out++;
     }
     return out;
@@ -3129,8 +3206,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 crecs[k].chunk_generation, cseq[k]);
             putid_drop_snapshot(crecs[k].ino, crecs[k].chunk_index,
                                 crecs[k].chunk_generation, cseq[k]);
-            report_owed_clear(crecs[k].ino);
         }
+        report_owed_published(crecs, cn, irecs, in);
         report_units_published(usent, nusent);
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */

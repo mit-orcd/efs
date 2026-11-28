@@ -36,9 +36,12 @@ claim = ''
 if 'report_claim_sizes(' in src:
     a = src.index('struct size_owed {')
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
-    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_clear',
+    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_entry', 'report_owed_unlink', 'report_owed_add',
+                                      'report_owed_end', 'report_owed_under', 'report_owed_published',
                                       'report_owed_settle', 'report_written_end', 'report_claim_sizes')
                       if n + '(' in src)
+    claim += '\nstatic __attribute__((unused)) void drop_owed(efs_ino_t i){struct size_owed **at=report_owed_find(i);' \
+             'if(*at)report_owed_unlink(at);}\n'
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
 b = src.index('\n}\n', a)
 loop = src[a:b]
@@ -225,9 +228,9 @@ int main(void){
   * drops it too and keeps file 7's, whose record it still holds. */
  reset(0,1);two=1;reply_at=1;report_owed_add(9,1u<<20);assert(run()==EFS_OK && !report_owed_end(9));
  reset(0,1);two=holds=1;reply_at=1;report_owed_add(9,1u<<20);
- asked=0;assert(run_loop()==EFS_ERR_AGAIN && report_owed_end(9)==1u<<20);report_owed_clear(9);
+ asked=0;assert(run_loop()==EFS_ERR_AGAIN && report_owed_end(9)==1u<<20);drop_owed(9);
  reset(4,1);two=1;report_owed_add(9,1u<<20);report_owed_add(7,50);
- assert(run()==EFS_ERR_IO && !report_owed_end(9) && report_owed_end(7)==50);report_owed_clear(7);
+ assert(run()==EFS_ERR_IO && !report_owed_end(9) && report_owed_end(7)==50);drop_owed(7);
 #endif
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);

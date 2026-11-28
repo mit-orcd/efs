@@ -85,6 +85,8 @@ static int efs_client_append_begin(struct efs_opid_req *q) {
  inflight++;assert(inflight<=1);return 7;
 }
 static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;}
+static unsigned granted; /* K188: the grant is handed to the REPORT side with its range, and only a grant is */
+static void efs_client_append_reserved(efs_ino_t ino,uint64_t start,uint64_t end) {(void)ino;assert(accept_after&&calls==(unsigned)accept_after&&start==100&&end==108);granted++;}
 
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start) {
  (void)export;(void)ino;assert(q->id.seq==42);calls++;
@@ -259,6 +261,7 @@ int main(void) {
  /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=1003;foreign_calls=1000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && begins==ends && !inflight);
+ assert(granted);
  return 0;
 }
 '''

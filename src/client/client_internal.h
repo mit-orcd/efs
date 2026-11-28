@@ -282,6 +282,8 @@ void efs_client_stage_evict_kick(void);
  * Balanced pin/unpin around the op. Takes only its own leaf lock. */
 void efs_client_stage_pin(efs_ino_t ino);
 void efs_client_stage_unpin(efs_ino_t ino);
+/* K188 (write.c): the host granted this client the append [start, end) of ino. */
+void efs_client_append_reserved(efs_ino_t ino, uint64_t start, uint64_t end);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);
