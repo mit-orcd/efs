@@ -2871,7 +2871,7 @@
     "scripts/evidence/k170/drain_scratch_mutants.py": "c9e6f0c7b3108eda63c8dbfb89a909510cbeec969e63d64e7c1c13116c0e5ad3",
     "scripts/evidence/k170/ior_pairs.py": "1a966d0ece1b4bea8eddc47eeed33fdadc6c217d3984fb11f5acbdbc6afec9cf",
     "scripts/evidence/k170/mixed_origin_baseline.py": "cb8a9c7465c5b3f263a367a35803b5bfa180bdfa913ef22ef1c1d47d3f8c6ca2",
-    "scripts/evidence/k170/open_flush_mounted.py": "3eb056c50046996297b7596d06b2499945980fe7b4ecb1d447a1375ab85787fb",
+    "scripts/evidence/k170/open_flush_mounted.py": "59e11142ffd28418048de8844c33d9f0c151b54e05481c99f28ec449a25294f8",
     "scripts/evidence/k170/open_flush_mutants.py": "764564de1f7884e84ae25f3b36f9197fdc978be4df39855d921c8e0489bf18f2",
     "scripts/evidence/k170/pairs.sh": "7f6e5569b5ca86140835bff02c7d2a6c101fcf40644448ee26e3ee6fe304c631",
     "scripts/evidence/k170/replay_delta_mutants.py": "14516dfd9e4318b375b05f373db44886eee6e0d0eee84ce3f8dff0454cc121b8",
@@ -4229,7 +4229,7 @@
     "tests/test_k168_hint_unit.py": "3408da89d029c102098ac0d46d194051fed4ced53f0c924e946109a3088587c1",
     "tests/test_k168_hint_writers.py": "599aa08b807c18b124df3ed1a556ae53599a717ee991f48ee4b578339b93e653",
     "tests/test_k170_drain_scratch.py": "d4bd65a181597cc05862d43fb2dbd05cba395988d261f18134f4a11ccf933679",
-    "tests/test_k170_open_flush.py": "930168a387f42443e0d62c9601770d18264ee89deaf683c41626e765a3eb9bbe",
+    "tests/test_k170_open_flush.py": "9969d1d14988d1bb47a48ae3425d68420a70a1dc9b3cd235aff97adbe822c0bb",
     "tests/test_k170_replay_refusal.py": "66693d301fb638a22add7316d950dae16109d127f44ba67fed0e0db1221855c3",
     "tests/test_k171_buffer_admission.py": "dd595d4b60f46352d634a5befd6ab1e7d3a6a1a2c02175eae312a2c27b2cc337",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
@@ -4779,10 +4779,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3674
+    "calls": 3676
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e929a67d768e641f55f297e40ac8f5f931b421a2"
+  "source_commit": "ad6a95b76367172a6f1b6b75594cb583fddcf52e"
 }

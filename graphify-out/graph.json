@@ -10,12 +10,12 @@
       "graphify_version": "0.9.97",
       "input_tokens": 0,
       "omitted_unresolved_edges": {
-        "calls": 3674
+        "calls": 3676
       },
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "e929a67d768e641f55f297e40ac8f5f931b421a2"
+      "source_commit": "ad6a95b76367172a6f1b6b75594cb583fddcf52e"
     }
   },
   "links": [
@@ -81710,15 +81710,6 @@
       "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k170_open_flush_mounted_expected"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "contains",
-      "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L1",
       "target": "scripts_evidence_k170_open_flush_mounted_main"
     },
     {
@@ -81737,7 +81728,7 @@
       "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k170_open_flush_mounted_rationale_162"
+      "target": "scripts_evidence_k170_open_flush_mounted_rationale_167"
     },
     {
       "confidence": "EXTRACTED",
@@ -81755,7 +81746,7 @@
       "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k170_open_flush_mounted_rationale_270"
+      "target": "scripts_evidence_k170_open_flush_mounted_rationale_266"
     },
     {
       "confidence": "EXTRACTED",
@@ -81764,7 +81755,7 @@
       "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k170_open_flush_mounted_rationale_58"
+      "target": "scripts_evidence_k170_open_flush_mounted_rationale_59"
     },
     {
       "confidence": "EXTRACTED",
@@ -81773,7 +81764,7 @@
       "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k170_open_flush_mounted_rationale_63"
+      "target": "scripts_evidence_k170_open_flush_mounted_rationale_64"
     },
     {
       "confidence": "EXTRACTED",
@@ -81864,6 +81855,15 @@
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
       "source_location": "L1",
       "target": "scripts_evidence_k170_open_flush_mounted_writer"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "contains",
+      "source": "efs:file:scripts/evidence/k170/open_flush_mounted.py",
+      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
+      "source_location": "L1",
+      "target": "scripts_evidence_k170_open_flush_mounted_writer_body"
     },
     {
       "confidence": "EXTRACTED",
@@ -415781,7 +415781,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:argparse",
       "weight": 1.0
     },
@@ -415793,7 +415793,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:collections",
       "weight": 1.0
     },
@@ -415805,7 +415805,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:errno",
       "weight": 1.0
     },
@@ -415817,7 +415817,19 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
+      "target": "efs:import-boundary:hashlib",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "import",
+      "evidence_method": "graphify-ast",
+      "relation": "imports",
+      "source": "scripts_evidence_k170_open_flush_mounted",
+      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
+      "source_location": "L39",
       "target": "efs:import-boundary:json",
       "weight": 1.0
     },
@@ -415829,7 +415841,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:multiprocessing",
       "weight": 1.0
     },
@@ -415841,7 +415853,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -415853,7 +415865,7 @@
       "relation": "imports_from",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L39",
+      "source_location": "L40",
       "target": "efs:import-boundary:pathlib",
       "weight": 1.0
     },
@@ -415865,7 +415877,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:re",
       "weight": 1.0
     },
@@ -415877,7 +415889,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:shutil",
       "weight": 1.0
     },
@@ -415889,7 +415901,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:signal",
       "weight": 1.0
     },
@@ -415901,7 +415913,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:subprocess",
       "weight": 1.0
     },
@@ -415913,7 +415925,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:sys",
       "weight": 1.0
     },
@@ -415925,7 +415937,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:tempfile",
       "weight": 1.0
     },
@@ -415937,7 +415949,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:threading",
       "weight": 1.0
     },
@@ -415949,7 +415961,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "efs:import-boundary:time",
       "weight": 1.0
     },
@@ -415960,7 +415972,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L269",
+      "source_location": "L265",
       "target": "scripts_evidence_k170_open_flush_mounted_client_log",
       "weight": 1.0
     },
@@ -415971,18 +415983,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L161",
-      "target": "scripts_evidence_k170_open_flush_mounted_expected",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "evidence_method": "graphify-ast",
-      "relation": "contains",
-      "source": "scripts_evidence_k170_open_flush_mounted",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L437",
+      "source_location": "L433",
       "target": "scripts_evidence_k170_open_flush_mounted_main",
       "weight": 1.0
     },
@@ -415993,7 +415994,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L51",
+      "source_location": "L52",
       "target": "scripts_evidence_k170_open_flush_mounted_put",
       "weight": 1.0
     },
@@ -416004,7 +416005,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L168",
+      "source_location": "L166",
       "target": "scripts_evidence_k170_open_flush_mounted_read_back",
       "weight": 1.0
     },
@@ -416015,7 +416016,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L309",
+      "source_location": "L305",
       "target": "scripts_evidence_k170_open_flush_mounted_run",
       "weight": 1.0
     },
@@ -416026,7 +416027,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L183",
+      "source_location": "L179",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "weight": 1.0
     },
@@ -416037,7 +416038,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L397",
+      "source_location": "L393",
       "target": "scripts_evidence_k170_open_flush_mounted_selftest",
       "weight": 1.0
     },
@@ -416048,7 +416049,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L57",
+      "source_location": "L58",
       "target": "scripts_evidence_k170_open_flush_mounted_stamp",
       "weight": 1.0
     },
@@ -416059,7 +416060,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L385",
+      "source_location": "L381",
       "target": "scripts_evidence_k170_open_flush_mounted_summarize",
       "weight": 1.0
     },
@@ -416070,7 +416071,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L257",
+      "source_location": "L253",
       "target": "scripts_evidence_k170_open_flush_mounted_tally",
       "weight": 1.0
     },
@@ -416081,7 +416082,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L67",
+      "source_location": "L68",
       "target": "scripts_evidence_k170_open_flush_mounted_writer",
       "weight": 1.0
     },
@@ -416092,20 +416093,8 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L62",
+      "source_location": "L63",
       "target": "scripts_evidence_k170_open_flush_mounted_zero_runs",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_k170_open_flush_mounted_expected",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L163",
-      "target": "scripts_evidence_k170_open_flush_mounted_stamp",
       "weight": 1.0
     },
     {
@@ -416116,7 +416105,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_main",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L455",
+      "source_location": "L451",
       "target": "scripts_evidence_k170_open_flush_mounted_run",
       "weight": 1.0
     },
@@ -416128,7 +416117,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_main",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L456",
+      "source_location": "L452",
       "target": "scripts_evidence_k170_open_flush_mounted_selftest",
       "weight": 1.0
     },
@@ -416140,7 +416129,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_main",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L456",
+      "source_location": "L452",
       "target": "scripts_evidence_k170_open_flush_mounted_summarize",
       "weight": 1.0
     },
@@ -416149,10 +416138,10 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k170_open_flush_mounted_rationale_162",
+      "source": "scripts_evidence_k170_open_flush_mounted_rationale_167",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L162",
-      "target": "scripts_evidence_k170_open_flush_mounted_expected",
+      "source_location": "L167",
+      "target": "scripts_evidence_k170_open_flush_mounted_read_back",
       "weight": 1.0
     },
     {
@@ -416171,9 +416160,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k170_open_flush_mounted_rationale_270",
+      "source": "scripts_evidence_k170_open_flush_mounted_rationale_266",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L270",
+      "source_location": "L266",
       "target": "scripts_evidence_k170_open_flush_mounted_client_log",
       "weight": 1.0
     },
@@ -416182,9 +416171,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k170_open_flush_mounted_rationale_58",
+      "source": "scripts_evidence_k170_open_flush_mounted_rationale_59",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L58",
+      "source_location": "L59",
       "target": "scripts_evidence_k170_open_flush_mounted_stamp",
       "weight": 1.0
     },
@@ -416193,9 +416182,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k170_open_flush_mounted_rationale_63",
+      "source": "scripts_evidence_k170_open_flush_mounted_rationale_64",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L63",
+      "source_location": "L64",
       "target": "scripts_evidence_k170_open_flush_mounted_zero_runs",
       "weight": 1.0
     },
@@ -416207,19 +416196,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_read_back",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L173",
-      "target": "scripts_evidence_k170_open_flush_mounted_expected",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_k170_open_flush_mounted_read_back",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L178",
+      "source_location": "L175",
       "target": "scripts_evidence_k170_open_flush_mounted_zero_runs",
       "weight": 1.0
     },
@@ -416231,7 +416208,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_run",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L369",
+      "source_location": "L365",
       "target": "scripts_evidence_k170_open_flush_mounted_client_log",
       "weight": 1.0
     },
@@ -416243,7 +416220,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_run",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L348",
+      "source_location": "L344",
       "target": "scripts_evidence_k170_open_flush_mounted_read_back",
       "weight": 1.0
     },
@@ -416255,7 +416232,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_run",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L341",
+      "source_location": "L337",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "weight": 1.0
     },
@@ -416267,7 +416244,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_run",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L343",
+      "source_location": "L339",
       "target": "scripts_evidence_k170_open_flush_mounted_tally",
       "weight": 1.0
     },
@@ -416279,7 +416256,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L220",
+      "source_location": "L216",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers_all_written",
       "weight": 1.0
     },
@@ -416290,7 +416267,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L207",
+      "source_location": "L203",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers_all_written",
       "weight": 1.0
     },
@@ -416301,7 +416278,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L198",
+      "source_location": "L194",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers_kick",
       "weight": 1.0
     },
@@ -416314,7 +416291,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L228",
+      "source_location": "L224",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers_kick",
       "weight": 1.0
     },
@@ -416327,7 +416304,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L192",
+      "source_location": "L188",
       "target": "scripts_evidence_k170_open_flush_mounted_writer",
       "weight": 1.0
     },
@@ -416340,7 +416317,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k170_open_flush_mounted_run_writers_all_written",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L208",
+      "source_location": "L204",
       "target": "scripts_evidence_enomem_admission_test_kernel_input_trace_kerneltracetests_test_fork_graph_must_reach_same_anchor_root_end",
       "weight": 1.0
     },
@@ -416352,7 +416329,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_selftest",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L422",
+      "source_location": "L418",
       "target": "scripts_evidence_k170_open_flush_mounted_client_log",
       "weight": 1.0
     },
@@ -416364,19 +416341,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_selftest",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L417",
-      "target": "scripts_evidence_k170_open_flush_mounted_expected",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_k170_open_flush_mounted_selftest",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L413",
+      "source_location": "L409",
       "target": "scripts_evidence_k170_open_flush_mounted_read_back",
       "weight": 1.0
     },
@@ -416388,7 +416353,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_selftest",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L403",
+      "source_location": "L399",
       "target": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "weight": 1.0
     },
@@ -416400,19 +416365,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_selftest",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L418",
-      "target": "scripts_evidence_k170_open_flush_mounted_stamp",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "scripts_evidence_k170_open_flush_mounted_selftest",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L404",
+      "source_location": "L400",
       "target": "scripts_evidence_k170_open_flush_mounted_tally",
       "weight": 1.0
     },
@@ -416424,8 +416377,19 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_writer",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L112",
-      "target": "scripts_evidence_k170_open_flush_mounted_stamp",
+      "source_location": "L108",
+      "target": "scripts_evidence_k170_open_flush_mounted_writer_body",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "evidence_method": "graphify-ast",
+      "relation": "contains",
+      "source": "scripts_evidence_k170_open_flush_mounted_writer",
+      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
+      "source_location": "L76",
+      "target": "scripts_evidence_k170_open_flush_mounted_writer_body",
       "weight": 1.0
     },
     {
@@ -416436,7 +416400,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_writer",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L104",
+      "source_location": "L108",
       "target": "scripts_evidence_k170_open_flush_mounted_writer_write",
       "weight": 1.0
     },
@@ -416447,8 +416411,20 @@
       "relation": "contains",
       "source": "scripts_evidence_k170_open_flush_mounted_writer",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L75",
+      "source_location": "L79",
       "target": "scripts_evidence_k170_open_flush_mounted_writer_write",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "scripts_evidence_k170_open_flush_mounted_writer_body",
+      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
+      "source_location": "L77",
+      "target": "scripts_evidence_k170_open_flush_mounted_stamp",
       "weight": 1.0
     },
     {
@@ -416459,7 +416435,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k170_open_flush_mounted_writer_write",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L91",
+      "source_location": "L95",
       "target": "scripts_evidence_k170_open_flush_mounted_put",
       "weight": 1.0
     },
@@ -1302332,19 +1302308,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_client_log",
       "label": "client_log()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L269"
-    },
-    {
-      "_callable": true,
-      "_origin": "ast",
-      "community": 262,
-      "community_label_version": 1,
-      "community_name": "Tools \u00b7 Open flush mounted",
-      "file_type": "code",
-      "id": "scripts_evidence_k170_open_flush_mounted_expected",
-      "label": "expected()",
-      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L161"
+      "source_location": "L265"
     },
     {
       "_callable": true,
@@ -1302356,7 +1302320,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_main",
       "label": "main()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L437"
+      "source_location": "L433"
     },
     {
       "_callable": true,
@@ -1302368,7 +1302332,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_put",
       "label": "put()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L51"
+      "source_location": "L52"
     },
     {
       "_origin": "ast",
@@ -1302376,10 +1302340,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Open flush mounted",
       "file_type": "rationale",
-      "id": "scripts_evidence_k170_open_flush_mounted_rationale_162",
-      "label": "The file a --readback append writer's accepted write() calls describe.",
+      "id": "scripts_evidence_k170_open_flush_mounted_rationale_167",
+      "label": "Per file of a --readback writer: what a fresh read finds against what its\u2026",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L162"
+      "source_location": "L167"
     },
     {
       "_origin": "ast",
@@ -1302398,10 +1302362,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Open flush mounted",
       "file_type": "rationale",
-      "id": "scripts_evidence_k170_open_flush_mounted_rationale_270",
+      "id": "scripts_evidence_k170_open_flush_mounted_rationale_266",
       "label": "Counts from the client's log. inos: ino -> shape, to say which shapes waited.",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L270"
+      "source_location": "L266"
     },
     {
       "_origin": "ast",
@@ -1302409,10 +1302373,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Open flush mounted",
       "file_type": "rationale",
-      "id": "scripts_evidence_k170_open_flush_mounted_rationale_58",
+      "id": "scripts_evidence_k170_open_flush_mounted_rationale_59",
       "label": "size bytes with no zero in them: 16-byte records naming the writer, the call\u2026",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L58"
+      "source_location": "L59"
     },
     {
       "_origin": "ast",
@@ -1302420,10 +1302384,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Open flush mounted",
       "file_type": "rationale",
-      "id": "scripts_evidence_k170_open_flush_mounted_rationale_63",
+      "id": "scripts_evidence_k170_open_flush_mounted_rationale_64",
       "label": "[(offset, length)] of every run of zero bytes.",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L63"
+      "source_location": "L64"
     },
     {
       "_callable": true,
@@ -1302435,7 +1302399,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_read_back",
       "label": "read_back()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L168"
+      "source_location": "L166"
     },
     {
       "_callable": true,
@@ -1302447,7 +1302411,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_run",
       "label": "run()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L309"
+      "source_location": "L305"
     },
     {
       "_callable": true,
@@ -1302459,7 +1302423,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_run_writers",
       "label": "run_writers()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L183"
+      "source_location": "L179"
     },
     {
       "_callable": true,
@@ -1302471,7 +1302435,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_run_writers_all_written",
       "label": "all_written()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L207"
+      "source_location": "L203"
     },
     {
       "_callable": true,
@@ -1302483,7 +1302447,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_run_writers_kick",
       "label": "kick()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L198"
+      "source_location": "L194"
     },
     {
       "_callable": true,
@@ -1302495,7 +1302459,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_selftest",
       "label": "selftest()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L397"
+      "source_location": "L393"
     },
     {
       "_callable": true,
@@ -1302507,7 +1302471,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_stamp",
       "label": "stamp()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L57"
+      "source_location": "L58"
     },
     {
       "_callable": true,
@@ -1302519,7 +1302483,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_summarize",
       "label": "summarize()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L385"
+      "source_location": "L381"
     },
     {
       "_callable": true,
@@ -1302531,7 +1302495,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_tally",
       "label": "tally()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L257"
+      "source_location": "L253"
     },
     {
       "_callable": true,
@@ -1302543,7 +1302507,19 @@
       "id": "scripts_evidence_k170_open_flush_mounted_writer",
       "label": "writer()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L67"
+      "source_location": "L68"
+    },
+    {
+      "_callable": true,
+      "_origin": "ast",
+      "community": 262,
+      "community_label_version": 1,
+      "community_name": "Tools \u00b7 Open flush mounted",
+      "file_type": "code",
+      "id": "scripts_evidence_k170_open_flush_mounted_writer_body",
+      "label": "body()",
+      "source_file": "scripts/evidence/k170/open_flush_mounted.py",
+      "source_location": "L76"
     },
     {
       "_callable": true,
@@ -1302555,7 +1302531,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_writer_write",
       "label": "write()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L75"
+      "source_location": "L79"
     },
     {
       "_callable": true,
@@ -1302567,7 +1302543,7 @@
       "id": "scripts_evidence_k170_open_flush_mounted_zero_runs",
       "label": "zero_runs()",
       "source_file": "scripts/evidence/k170/open_flush_mounted.py",
-      "source_location": "L62"
+      "source_location": "L63"
     },
     {
       "_origin": "ast",
