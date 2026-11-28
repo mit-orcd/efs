@@ -21,11 +21,15 @@ The initial write in `server_raft_host_start` stays plain: no thread exists yet.
 
 ## Tested
 
-- Source: `b530741b8` plus `src/server/raft_host.c` (sha256 `c856b8ac9b8008b2…`), `tests/test_mkfs_salt_race.py`
-  (`67a9e8bb53cc018e…`) and `tests/sanitizer_check.sh` (`e06d1e62bfdcebdf…`), the blobs of `5cdc217c0`. "Before" is
-  the same tree with `raft_host.c` of `b530741b8`; its TSan `efsd` BuildId is `d79acf057538a40909e798fd17bee5b700b2b22d`.
-  Plain build of the fixed tree: `efsd` `65b7c13727facd98…`, `tests/faults/efsd` `2df7a56f14118c27…`, warnings
-  identical to `b530741b8` (5).
+The test is `tests/test_mkfs_salt_race.py`, written by the test follow-ups session: three members form, group
+leadership moves to node 1, and eight `efs-mgmt raft-mkfs` requests reach node 1 at once. All must answer 0. It
+proves the ordering only under ThreadSanitizer.
+
+- Source: `b530741b8` plus `src/server/raft_host.c` (sha256 `c856b8ac9b8008b2…`, unchanged since `5cdc217c0`),
+  `tests/test_mkfs_salt_race.py` (`23f88895d1d43fd4…`) and `tests/sanitizer_check.sh` (`e150acdb6d4814c8…`).
+  "Before" is the same tree with `raft_host.c` of `b530741b8` (`e5fdd59a7f6b3ff7…`); its TSan `efsd` BuildId is
+  `e534d18b0c04a1385156d3988cf7d3dd109969e1`. Plain build of the fixed tree: `efsd` `cff1dee793195258…`,
+  `tests/faults/efsd` `13d8ed1876cf6f15…`, 5 warnings (same set as `b530741b8`, compared in the first run).
 - Host: intel2, Linux 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15. Three members on loopback TCP, private
   stores of 1G quota, no mount, no RDMA.
 
@@ -39,20 +43,20 @@ the test's ports in 18800-18899. The test stops its daemons; its stores stay und
 
 | Run | Result |
 |---|---|
-| Before, TSan, 8 runs | 8 FAIL, 2 to 5 reports each, every run at least one naming a `salt` line |
-| After, TSan, 8 runs | 8 PASS, 0 reports |
-| After, plain, 8 runs | 8 PASS: seven in 3.3 to 4.5 s, one in 22.1 s |
-| After, plain, `test_w153_formation`, `test_k33_join_retry`, `test_k110_barrier_history` (devel's) | PASS, once each |
+| Before, TSan, 11 runs | 11 FAIL, 2 or 3 reports each: every run one or two on `salt` and one on `mb_g2_copied` |
+| After, TSan, 11 runs | 11 PASS, 0 reports |
+| After, plain, 8 runs | 8 PASS, 3.4 to 3.6 s |
+| After, plain, `test_w153_formation`, `test_k33_join_retry`, `test_k110_barrier_history` (devel's) | PASS, once each (first run) |
 | Source-slicing tests of the touched functions, Mac | PASS |
 
-Two earlier forms of the test (requests to all members, from the first listen or from the first automatic formation)
-also failed before (5 of 5, 4 of 4) and the second passed after (9 of 9).
+An earlier test of this branch (requests while the member formed by itself) also failed before and passed after, but
+one plain run in several took 22 s through the first item under "Seen, not changed"; it was replaced.
 
 ## Limits
 
-- The reported `salt` pairs are between two request threads. The finding's own pair (member thread writes, request
-  thread reads) did not appear on intel2, also with report suppression off; the member thread appeared only against a
-  request on `mb_g2_copied`. Both pairs use the same changed accesses.
+- The reported pairs are between request threads. The finding's own pair (member thread writes `salt`, request thread
+  reads) did not appear on intel2; the member thread appeared only against a request on `mb_g2_copied`, and only with
+  the earlier test. All use the same changed accesses.
 - The reproducer of the finding (`test_k110_barrier_history.py` at `6317f904b`) passed under TSan on intel2 before
   (2 runs) and after (3 runs). gcc 11 on node9900 NOTRUN.
 - Not run: `make test`, `make test-long`, the whole TSan and ASan lists.
@@ -64,5 +68,5 @@ also failed before (5 of 5, 4 of 4) and the second passed after (9 of 9).
 - A refused `raft-mkfs` reply carries the member's boot value as `salt`, not the committed one.
 - The start-up log line reads `formed` and `hosted` without ordering (not reported in these runs).
 
-Logs (outside Git): `~/efs-artifacts/mkfs-salt-race-20261128/salt-logs.tgz`, sha256
-`8e0b5236817f8797…`; full value in `SHA256SUMS` beside it. The host's run directory was removed.
+Logs (outside Git): `~/efs-artifacts/mkfs-salt-race-20261128/` (`SHA256SUMS`): `salt-logs.tgz` `8e0b5236817f8797…` (earlier
+test), `salt2-logs.tgz` `8a72ef69538e050a…` (this test). The host's run directories were removed.
