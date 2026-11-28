@@ -262,6 +262,10 @@ test-report-pressure:
 	python3 tests/test_k171_report_wait.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
+	python3 tests/test_k171_unit_gate.py
+	python3 tests/test_k171_append_handoff.py
+	python3 tests/test_k171_append_identity.py
+	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
@@ -491,6 +495,8 @@ test-wb-runtime:
 	python3 tests/test_report_forward.py
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
+	python3 tests/test_k188_written_end.py
+	python3 tests/test_k194_report_resolve.py
 	python3 tests/test_w155_receipt_table.py
 	python3 tests/test_receipt_pending_pressure.py
 	python3 tests/test_w155_report_resolve.py
@@ -524,6 +530,7 @@ test-client-stop:
 	python3 tests/test_stop_dirty_drain.py
 	python3 tests/test_fixture_interrupt.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k177_stop_window.py
 
 all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 
@@ -542,6 +549,7 @@ FORCE:
 # both gates independently and fails if either does. It also runs
 # scripts/check_doc_links.py (relative Markdown links resolve).
 docs-check:
+	python3 tests/test_candidate_run.py --check-plan
 	python3 docs/check-architecture.py
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
@@ -610,6 +618,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
+	python3 tests/test_k189_still_local.py
 	python3 tests/test_k161_fault_hooks.py
 	python3 tests/test_k164_rmdir_order.py
 	python3 tests/test_k166_rename_dseq.py
@@ -744,6 +753,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_prepare_wait_progress.py
 	python3 tests/test_revoke_redirect.py
 	python3 tests/test_append_cohort.py
+	python3 tests/test_append_images_one_shard.py
 	python3 tests/test_cohort_oversize.py
 	python3 tests/test_txn_coord_read_index.py
 	python3 tests/test_not_running_answer.py
@@ -867,6 +877,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_qualify_rdma_live.py
 	python3 tests/test_refit_test_budgets.py
 	python3 tests/test_soak_driver.py
+	python3 tests/test_memory_rule.py
 	$(MAKE) test-fence-read
 	$(MAKE) test-fence-view
 	$(MAKE) test-dirty-ranges
@@ -987,6 +998,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
+	python3 tests/test_k196_txid_unique.py
 	python3 tests/test_k148_peer_silent.py
 	python3 tests/test_fin_abort_handoff.py
 	python3 tests/test_append_single_host.py
@@ -1226,8 +1238,8 @@ tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback
 
 # Task EB: the real open-reference table through open.h; the test defines the
 # lease edge RPCs and the helpers open.c takes from other files, so no $(LIB).
-tests/test_open_interface: tests/test_open_interface.c src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/open.c $(LDFLAGS)
+tests/test_open_interface: tests/test_open_interface.c src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/open.c src/client/progress.c $(LDFLAGS)
 
 # Task EC: the real .find result cache through find_res.h; the test defines
 # the query RPC, the caller context and the virtual-inode helpers, so no $(LIB).
@@ -1414,8 +1426,8 @@ tests/test_put_upload_server: tests/test_put_upload_server.c src/server/put_uplo
 tests/test_put_orphan_server: tests/test_put_orphan_server.c src/server/put_orphan.c src/server/put_fence.c include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_data_commit tests/test_data_commit_index: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/client_internal.h include/efs/protocol.h
-	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< -lpthread
+tests/test_data_commit tests/test_data_commit_index: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
 src/server/raft_host.o tests/test_query_refresh: src/server/query_refresh.h src/server/query_export_lease.h
 src/server/read_proof.o: src/server/read_index_pair_remote.h
@@ -1572,6 +1584,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
 	python3 tests/test_k185_read_truncate.py
+	python3 tests/test_k188_flush_after_truncate.py
+	python3 tests/test_k188_held_append.py rewrite
+	python3 tests/test_k188_held_append.py cut
+	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
@@ -1670,6 +1686,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k154_prepared_retry.py rmdir
 	python3 tests/test_k184_create_stale.py
 	python3 tests/test_k189_mkdir_exclusive.py
+	python3 tests/test_k189_name_matrix.py root nested --families-ab
+	python3 tests/test_k189_split_existing.py unlink:between rename:between link:prepared
+	python3 tests/test_k189_commit_aborted.py unlink
+	python3 tests/test_k192_mknod_burst.py
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py
@@ -1677,6 +1697,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k177_stop_window.py
 	python3 tests/test_k157_stop_lock.py
 	python3 tests/test_shutdown_stuck_worker.py
 	python3 tests/test_read_proof_shutdown.py
@@ -1773,7 +1794,7 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock

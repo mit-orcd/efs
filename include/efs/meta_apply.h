@@ -163,14 +163,15 @@ struct efs_meta_append_ops {
     int (*decide)(void *, const struct efs_txid *, const struct efs_txn_parts *, int);
     int (*resolve)(void *, const struct efs_txid *, const struct efs_txn_parts *, int);
 };
-/* Bound collection. The caller retains the existing per-shard image limit
- * and shrinks a batch if its active-lane distribution needs more guards. */
+/* Offsets one completion transaction takes; it also bounds the captured images. */
 #define EFS_META_APPEND_COMPLETE_MAX 8u
-/* One completion entry, bounded allocation; existing per-shard transaction
- * image limits are unchanged. Oversized backlog refuses before mutation. */
+/* One completion entry, bounded allocation. Oversized backlog refuses before mutation. */
 /* Leave two keys for the cursor and Raft applied marker inside the existing
  * 32,768-key atomic apply scope; do not increase that engine limit. */
 #define EFS_META_APPEND_CATCHUP_MAX 32766u
+/* 1: *session holds an OPEN reservation of ino. 0: it holds none. Negative: not established. */
+int efs_meta_apply_append_owns(struct efs_kv *, efs_ino_t, const struct efs_opid *session);
+/* Completes the OPEN reservations of *session (required) that end at or below published_size. */
 int efs_meta_apply_append_catchup(struct efs_kv *, efs_ino_t, uint64_t generation,
     uint64_t content_epoch, uint64_t published_size, uint32_t limit, const struct efs_opid *session);
 int efs_meta_retire_append_barriers(struct efs_kv *, efs_ino_t,

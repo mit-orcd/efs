@@ -12,7 +12,7 @@
   | `dcache-inode-gone`, `force-discard` | Flush pipeline, Write-back error state |
   | `put_fragments ... only N/M peers live`, `... placing again`, `put quota backpressure` | Fragment PUT send, Node notes and rerouting |
   | `put_fragments ... degraded acknowledgement`, `put-reply fault` | PUT replies and degraded acknowledgements |
-  | `report-stuck`, `report-loop`, `report-sync-fail stage=`, `report-slot-timeout` | REPORT driver |
+  | `report-stuck`, `report-loop`, `report-sync-fail stage=`, `report-slot-timeout`, `report-yield` | REPORT driver |
   | `report-pressure`, `report-admission timeout` | REPORT admission and publication slots |
   | `report-stale`, `report-replay`, `report-span-lost` | Stale replay |
   | `publish-contention`, `publish-stalled` | Publication units |
@@ -65,7 +65,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 84; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 87; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`

@@ -1578,6 +1578,90 @@ static int run_unmatched(void)
     return bad;
 }
 
+/* K199: one RESOLVE puts every record of a transaction on a shard into one batch, however many there are. */
+static void test_k199_resolve_grows(void)
+{
+    enum { EXCL = 300, GUARDS = 600 };
+    static uint8_t key[GUARDS][EFS_KV_KEY_MAX];
+    uint32_t klen[GUARDS];
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t;
+    uint8_t val[8] = { 0 }, got[8];
+
+    CHECK(kv != NULL, "kv");
+    for (uint32_t i = 0; i < GUARDS; i++)
+        CHECK(efs_kv_key_pver(1, 900 + i, key[i], &klen[i]) == EFS_OK, "key");
+    /* Rows of 300 exclusive records (900 items): installed, then replaced, then an ABORT changes neither. */
+    for (int round = 1; round <= 3; round++) {
+        int decision = round == 3 ? EFS_TXN_ABORT : EFS_TXN_COMMIT;
+        uint32_t held = 0;
+
+        tid(&t, (uint8_t)(70 + round));
+        val[0] = (uint8_t)round;
+        for (uint32_t i = 0; i < EXCL; i++) {
+            uint64_t ver = 0;
+
+            CHECK(efs_txn_ver_get(kv, key[i], klen[i], &ver) == EFS_OK && ver == (uint64_t)(round - 1), "version");
+            CHECK(efs_txn_prepare_excl(kv, &t, &p, key[i], klen[i], ver, EFS_TXN_PUT, val, 8) == EFS_OK, "prepare");
+        }
+        uint64_t batches = efs_kv_mem_batches(kv);
+        CHECK(efs_txn_resolve(kv, &t, 1, decision) == EFS_OK, "resolve 300 exclusive records");
+        CHECK(efs_kv_mem_batches(kv) == batches + 1, "in one batch: a reader sees none or all");
+        for (uint32_t i = 0; i < EXCL; i++) {
+            uint32_t gl = sizeof(got);
+            uint64_t ver = 0, want = decision == EFS_TXN_COMMIT ? (uint64_t)round : 2u;
+
+            held += efs_txn_key_busy(kv, key[i], klen[i]) != EFS_OK;
+            CHECK(efs_kv_get(kv, key[i], klen[i], got, &gl) == EFS_OK && got[0] == (uint8_t)want, "row");
+            CHECK(efs_txn_ver_get(kv, key[i], klen[i], &ver) == EFS_OK && ver == want, "version bumped from current");
+        }
+        CHECK(held == 0, "no intent left");
+    }
+    for (int abort = 0; abort < 2; abort++) {
+        uint32_t held = 0;
+
+        tid(&t, (uint8_t)(76 + abort));
+        for (uint32_t i = 0; i < GUARDS; i++) {
+            uint64_t ver = 0;
+
+            CHECK(efs_txn_ver_get(kv, key[i], klen[i], &ver) == EFS_OK &&
+                      efs_txn_prepare_guard(kv, &t, &p, key[i], klen[i], ver) == EFS_OK, "guard");
+        }
+        uint64_t batches = efs_kv_mem_batches(kv);
+        CHECK(efs_txn_resolve(kv, &t, 1, abort ? EFS_TXN_ABORT : EFS_TXN_COMMIT) == EFS_OK &&
+                  efs_kv_mem_batches(kv) == batches + 1, "600 guards, one batch");
+        for (uint32_t i = 0; i < GUARDS; i++)
+            held += efs_txn_key_guarded(kv, key[i], klen[i]) != EFS_OK;
+        CHECK(held == 0, "no guard left");
+    }
+    efs_kv_mem_free(kv);
+}
+
+static void test_k199_drop_pages(void)
+{
+    /* DROP: 70 records is three pages. */
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t, other;
+    struct efs_txn_parts p = two(1, 2);
+    uint8_t key[70][EFS_KV_KEY_MAX], keep[EFS_KV_KEY_MAX];
+    uint32_t klen[70], kl = 0;
+
+    tid(&t, 73);
+    tid(&other, 74);
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_kv_key_inode(1, 5000, keep, &kl) == EFS_OK &&
+              efs_txn_prepare_guard(kv, &other, &p, keep, kl, 0) == EFS_OK, "another transaction's guard");
+    for (uint32_t i = 0; i < 70; i++)
+        CHECK(efs_kv_key_inode(1, 900 + i, key[i], &klen[i]) == EFS_OK &&
+                  efs_txn_prepare_guard(kv, &t, &p, key[i], klen[i], 0) == EFS_OK, "guard");
+    CHECK(efs_txn_drop(kv, &t, 1) == EFS_OK, "drop of 70 records");
+    for (uint32_t i = 0; i < 70; i++)
+        CHECK(efs_txn_key_guarded(kv, key[i], klen[i]) == EFS_OK, "every record dropped");
+    CHECK(efs_txn_key_guarded(kv, keep, kl) != EFS_OK, "the other transaction's guard stays");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -1609,6 +1693,8 @@ int main(int argc, char **argv)
     RUN(test_lane_fold_preserves_tail);
     RUN(test_apply_prepare_wire);
     RUN(test_ino_delta_absent_row_intent);
+    RUN(test_k199_resolve_grows);
+    RUN(test_k199_drop_pages);
     if (g_list)
         return 0;
     if (run_unmatched())

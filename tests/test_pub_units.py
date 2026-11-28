@@ -10,16 +10,15 @@ whole unit is held back for re-marking. Only the carried, unchanged unit
 retires after success."""
 from pathlib import Path
 import subprocess, tempfile
+import unit_block
 
 root = Path(__file__).resolve().parents[1]
 s = (root / 'src/client/write.c').read_text()
-a = s.index('/* ---- W77 · atomic publication units (client_internal.h)')
-b = s.index('/* Append admission has no fallible', a)
-block = s[a:b]
+block = unit_block.block(s)
 assert 'efs_client_unit_begin' in block and 'report_units_shape' in block
 
 code = r'''
-#include "efs/protocol.h"
+#include "client_internal.h"
 #include <assert.h>
 #include <pthread.h>
 static unsigned pressure_notifications;
@@ -30,8 +29,8 @@ void efs_buf_pressure_progress(void){pressure_notifications++;}
 #include <time.h>
 #define CS 131072u
 static uint32_t data_chunk_size(void) { return CS; }
-static int deadline_passed;
-int efs_client_rpc_past_deadline(void) { return deadline_passed; }
+static uint64_t deadline;
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 /* Mocked chunk state: newest landed object, settledness. */
 struct put_id { efs_ino_t ino; uint32_t ci; uint64_t gen; };
 struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen; int unpub; };
@@ -50,9 +49,10 @@ static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
 static unsigned marks;
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; marks++; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
-int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len);
-void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len);
-''' + block + r'''
+''' + unit_block.gate(s) + block + r'''
+static struct efs_unit_writer writers[8];
+#define BEGIN(n, off, len) efs_client_unit_begin(7, off, len, &writers[n])
+#define END(n, off, len) efs_client_unit_end(7, off, len, &writers[n])
 static struct efs_chunk_rec rec(efs_ino_t ino, uint32_t ci, uint64_t gen)
 { struct efs_chunk_rec r; memset(&r, 0, sizeof(r)); r.ino = ino; r.chunk_index = ci; r.chunk_generation = gen; return r; }
 static void landed(uint32_t ci, uint64_t gen) { g_put[ci].ino = 7; g_put[ci].ci = ci; g_put[ci].gen = gen; }
@@ -65,17 +65,17 @@ int main(void)
     struct unit_sent *sent = NULL; struct report_held *held = NULL; uint32_t ns = 0, nh = 0, n;
 
     /* A one-chunk write is no unit; a two-chunk write is one. */
-    assert(efs_client_unit_begin(7, 10, 100) == EFS_OK && !unit_find(7, 0));
-    assert(efs_client_unit_begin(7, CS - 10, 20) == EFS_OK);
+    assert(BEGIN(0, 10, 100) == EFS_OK && !unit_find(7, 0) && !g_unit_writers);
+    assert(BEGIN(0, CS - 10, 20) == EFS_OK);
     struct unit_ino *u = unit_find(7, 0);
     assert(u && u->n == 1 && u->span[0].lo == 0 && u->span[0].hi == 1 && u->span[0].writers == 1);
     /* A write sharing chunk 1 joins it; one sharing nothing is separate. */
-    assert(efs_client_unit_begin(7, CS + 5, CS) == EFS_OK);
+    assert(BEGIN(1, CS + 5, CS) == EFS_OK);
     assert(u->n == 1 && u->span[0].lo == 0 && u->span[0].hi == 2 && u->span[0].writers == 2);
-    assert(efs_client_unit_begin(7, 10 * (uint64_t)CS, 2 * CS) == EFS_OK && u->n == 2);
-    /* Past the cap: publish first. */
-    assert(efs_client_unit_begin(7, 2 * (uint64_t)CS, 70 * (uint64_t)CS) == EFS_OK && u->n == 2);
-    assert(efs_client_unit_begin(7, 2 * (uint64_t)CS + 1, 63 * (uint64_t)CS) == EFS_ERR_AGAIN);
+    assert(BEGIN(2, 10 * (uint64_t)CS, 2 * CS) == EFS_OK && u->n == 2);
+    /* Past the cap: publish first. A refused write is no writer. */
+    assert(BEGIN(3, 2 * (uint64_t)CS, 70 * (uint64_t)CS) == EFS_OK && u->n == 2 && g_unit_writers == &writers[2]);
+    assert(BEGIN(3, 2 * (uint64_t)CS + 1, 63 * (uint64_t)CS) == EFS_ERR_AGAIN && g_unit_writers == &writers[2]);
 
     /* Held: chunks 0..2 still have a writer. */
     landed(0, 0xA); landed(1, 0xB); landed(2, 0xC);
@@ -83,10 +83,11 @@ int main(void)
     n = shape(r, seq, 4, &sent, &ns, &held, &nh);
     assert(n == 1 && r[0].chunk_index == 5 && ns == 0 && nh == 3);
     report_units_remark(held, nh); assert(marks == 3); free(held); held = NULL; nh = 0;
-    deadline_passed = 1; assert(unit_wait_idle(7) == EFS_ERR_BUSY); deadline_passed = 0;
-    efs_client_unit_end(7, CS - 10, 20);assert(!pressure_notifications);
-    efs_client_unit_end(7, CS + 5, CS);assert(pressure_notifications==1);
-    assert(u->span[0].writers == 0);
+    deadline = 1; assert(unit_wait_idle(7) == EFS_ERR_BUSY); deadline = 0;
+    assert(unit_wait_idle(8) == EFS_OK);
+    END(0, CS - 10, 20);assert(!pressure_notifications);
+    END(1, CS + 5, CS);assert(pressure_notifications==1);
+    assert(u->span[0].writers == 0 && g_unit_writers == &writers[2] && !writers[2].next);
 
     /* Held: chunk 1 has a PUT in flight (the record names an older object). */
     g_has_ent[1] = 1; g_ent[1].snap_seq = 2; g_ent[1].object_seq = 1;
@@ -115,10 +116,10 @@ int main(void)
     assert(r[3].chunk_index == 2 && seq[3] == 22 && !(r[3].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT));
     /* A write merging after the shape keeps the unit after success. */
     struct unit_sent kept = sent[0];
-    assert(efs_client_unit_begin(7, 2 * (uint64_t)CS + 1, CS) == EFS_OK);
+    assert(BEGIN(4, 2 * (uint64_t)CS + 1, CS) == EFS_OK);
     report_units_published(&kept, 1);
     assert(u->n == 2);
-    efs_client_unit_end(7, 2 * (uint64_t)CS + 1, CS);
+    END(4, 2 * (uint64_t)CS + 1, CS);
     /* The carried, unchanged unit retires. */
     landed(3, 0xD);
     r[0] = rec(7, 0, 0xA); r[1] = rec(7, 1, 0xBB); r[2] = rec(7, 2, 0xC); r[3] = rec(7, 3, 0xD);
@@ -127,7 +128,8 @@ int main(void)
     report_units_published(sent, ns);
     assert(u->n == 1 && u->span[0].lo == 10);
     /* An idle unit with nothing left to publish retires at the next shape. */
-    efs_client_unit_end(7, 10 * (uint64_t)CS, 2 * CS);
+    END(2, 10 * (uint64_t)CS, 2 * CS);
+    assert(!g_unit_writers && unit_wait_idle(0) == EFS_OK);
     memset(g_put, 0, sizeof(g_put));
     r[0] = rec(7, 5, 0x5);
     n = shape(r, seq, 1, &sent, &ns, &held, &nh);
@@ -140,9 +142,9 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-                    '-pthread', '-I' + str(root / 'include'), str(p), '-o', str(p.with_suffix(''))],
-                   check=True)
+    subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                    '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p),
+                    str(root / 'src/client/progress.c'), '-o', str(p.with_suffix(''))], check=True)
     out = subprocess.run([str(p.with_suffix(''))], check=True, timeout=10,
                          capture_output=True, text=True).stdout
     print(out.strip())

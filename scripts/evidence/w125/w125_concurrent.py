@@ -117,6 +117,7 @@ ap.add_argument("--mismatch-dir", help="save each mismatching read (local, remot
                "+ DIR/N/meta.json (N counts saved reads) for w125_modify_inspect.py DIR/N NAME")
 ap.add_argument("--keep-dir", help="copy each mismatching file here (same mount) under the per-file lock")
 ap.add_argument("--writes-log", help="one line per modification, written when the workers have stopped")
+ap.add_argument("--no-final-reread", action="store_true", help="keep the writer barrier but omit the diagnostic final re-read")
 ap.add_argument("--writer-done", help="--remote: the writer's --writes-log, present once it exited; the final verification starts only then")
 ap.add_argument("--writer-gone-fd", type=int, help="--writer-done: reads EOF once the writer has exited and that file is in place")
 ap.add_argument("--save-cap", type=int, help="saved mismatching reads per source (default SAVE_CAP)")
@@ -611,7 +612,7 @@ def final_verify():
                 bad += 1; errs.append("final mismatch %s v%s: %d bytes" % (name, v if want is not None else "?", len(got)))
                 save_mismatch(name, got, v if want is not None else None, want, source="final", read_time=t,
                               locked=l is not None)
-                if a.remote and a.writer_done: reread(name, len(got), t)
+                if a.remote and a.writer_done and not a.no_final_reread: reread(name, len(got), t)
         except FileNotFoundError:
             missing.append(name)
         except OSError as e:

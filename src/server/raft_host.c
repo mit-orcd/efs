@@ -321,6 +321,9 @@ struct host_group {
     uint64_t incompat_index, incompat_term;
     uint32_t incompat_len;
     uint8_t incompat_tag, incompat_sub;
+    int halt_txn;                   /* K199: EFS_ERR_TXN_FULL / _VALUE; halt_txid and halt_shard name the RESOLVE */
+    uint32_t halt_shard;
+    struct efs_txid halt_txid;
     struct efs_raft *r;
     struct efs_raft_host *host; /* back-pointer, set in attach_group */
     /* Apply-result ring: (index, rc, extra) of the last HOST_APPLY_RC_RING
@@ -593,6 +596,8 @@ struct efs_raft_host {
     uint64_t obs_opid_replay;
     /* Set by apply_append_atomic_cmd; host_apply copies it into the ring. */
     uint64_t apply_extra;
+    uint32_t full_shard;            /* K199: the RESOLVE of this apply that can never apply */
+    struct efs_txid full_txid;
 };
 
 static struct efs_raft_host *g_host;
@@ -2886,19 +2891,16 @@ static int apply_append_atomic_cmd(struct efs_raft_host *h,const uint8_t *cmd,
 static int apply_append_catchup_cmd(struct efs_raft_host *h,const uint8_t *cmd,
                                     uint32_t clen,uint8_t group)
 {
-    if(clen!=38 && clen!=58)return EFS_ERR_UNSUPPORTED;
-    if(cmd[37]>1 || (cmd[37] && clen!=58) || (!cmd[37] && clen!=38))return EFS_ERR_UNSUPPORTED;
+    if(clen!=58 || cmd[37]!=1)return EFS_ERR_UNSUPPORTED; /* K194: it always names the writer */
     uint32_t limit=rd32be(cmd+33);
     if(!limit || limit>EFS_META_APPEND_CATCHUP_MAX)return EFS_ERR_INVAL;
     efs_ino_t ino=rd64be(cmd+1);
     if(group!=efs_raft_shard_group(efs_kv_inode_shard(ino)))return EFS_ERR_INVAL;
     struct efs_opid session={0};
-    if(cmd[37]) {
-        memcpy(session.client_uuid,cmd+38,EFS_OPID_UUID_LEN);
-        session.session_epoch=rd32be(cmd+54);
-    }
+    memcpy(session.client_uuid,cmd+38,EFS_OPID_UUID_LEN);
+    session.session_epoch=rd32be(cmd+54);
     return efs_meta_apply_append_catchup(h->kv,ino,rd64be(cmd+9),
-        rd64be(cmd+17),rd64be(cmd+25),limit,cmd[37]?&session:NULL);
+        rd64be(cmd+17),rd64be(cmd+25),limit,&session);
 }
 
 /* Apply owns the KV writer scope. A planner's first leftover can have
@@ -2969,6 +2971,9 @@ static int apply_dir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 #if EFS_FAULTS
     if (dmg_ && (rc == EFS_ERR_PROTO || rc == EFS_ERR_UNSUPPORTED))
         unlink(dmg_);   /* the step tripped on the damaged row: one-shot done */
+    if (getenv("EFS_FAULT_DIR_SERVE_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: dir step kind=%u ino=%llu rc=%d\n", (unsigned)cmd[1],
+                (unsigned long long)dir, rc);
 #endif
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_INVAL || rc == EFS_ERR_BUSY)
         rc = EFS_OK;
@@ -3624,6 +3629,10 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         shard = rd32be(cmd + 17);
         dec = cmd[21];
         rc = efs_meta_apply_txn_resolve(h->kv, &t, shard, dec);
+        if (rc == EFS_ERR_TXN_FULL || rc == EFS_ERR_TXN_VALUE) {
+            h->full_shard = shard;
+            h->full_txid = t;
+        }
         break;
     case EFS_MD_CMD_DROP:
         if (clen < 1 + 16 + 4)
@@ -3712,7 +3721,8 @@ static int apply_txn_batch_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         len = ((uint32_t)cmd[at] << 8) | cmd[at + 1];
         at += 2;
         rc = apply_txn_cmd(h, cmd + at, len);
-        if (rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM)
+        if (rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_TXN_FULL ||
+            rc == EFS_ERR_TXN_VALUE)
             return rc;
         if (rc != EFS_OK && verdict == EFS_OK)
             verdict = rc;
@@ -3769,6 +3779,21 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
                 g->group, ((unsigned)g->damaged_key[0] << 8) | g->damaged_key[1],
                 (unsigned)g->damaged_key[2], g->damaged_key_len,
                 (unsigned long long)index, (unsigned long long)term);
+    } else if (g->halt_txn) {
+        char why[96];
+
+        if (g->halt_txn == EFS_ERR_TXN_VALUE)
+            snprintf(why, sizeof(why), "a transaction record value is over %u bytes", (unsigned)EFS_TXN_RECORD_MAX);
+        else
+            snprintf(why, sizeof(why), "the entry writes more than one apply takes (%u keys, %llu bytes)",
+                     EFS_KV_APPLY_KEYS, EFS_KV_APPLY_BYTES);
+        /* txid and shard: the RESOLVE that answered it; zero for another kind of entry. */
+        efs_telemetry_log(0,
+                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u txid=%016llx%016llx shard=%u: "
+                "%s; apply halted, group not served\n",
+                g->group, (unsigned long long)index, (unsigned long long)term, (unsigned)g->incompat_tag,
+                (unsigned long long)rd64be(g->halt_txid.bytes), (unsigned long long)rd64be(g->halt_txid.bytes + 8),
+                g->halt_shard, why);
     } else efs_telemetry_log(0,
             "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u len=%u: "
             "unsupported or malformed encoding; apply halted, group not served\n",
@@ -3865,6 +3890,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     if (raft_obs_on())
         a0 = now_us_();
     h->apply_extra = 0;
+    h->full_shard = 0;
+    memset(&h->full_txid, 0, sizeof(h->full_txid));
     /* Batches are staged in this scope, committed at efs_kv_lsm_apply_end,
      * and counter notes are visible before that commit; see
      * docs/how-it-works/apply-visibility.md. */
@@ -3937,6 +3964,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
        (rc==EFS_ERR_STALE || rc==EFS_ERR_INVAL || rc==EFS_ERR_PROTO ||
         rc==EFS_ERR_EXIST || rc==EFS_ERR_ACCES || rc==EFS_ERR_NODATA || rc==EFS_ERR_NOT_FOUND || rc==EFS_ERR_BUSY))
         ret=EFS_OK;
+    if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL && rc==EFS_ERR_OVERFLOW)ret=EFS_OK; /* K199: the recorded verdict */
     /* REGISTER's missing-owner verdict must let the following CREATE apply.
      * Admission refusals remain in the ring; IO/NOMEM still retry this index.
      * FINISH/FENCE_LOC BUSY must let later ACK/RESOLVE drain ownership. It is
@@ -3952,7 +3980,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * applies to every command, including failures of reads before any KV
      * write can poison the apply scope. One rule avoids a second command
      * list drifting from the normalization list above. */
-    if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_UNSUPPORTED)
+    if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_TXN_FULL ||
+        rc == EFS_ERR_TXN_VALUE)
         ret = rc;
     /* Finish the atomic apply scope before publishing its verdict. */
     if (scope_rc!=EFS_OK) ret=rc=scope_rc;
@@ -3985,7 +4014,12 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         apply_us = wprof_now();
         wprof_add(WP_APPLY, apply_us - wp0);
     }
-    if (ret == EFS_ERR_UNSUPPORTED) {
+    if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
+        g->halt_txn = ret;
+        g->halt_shard = h->full_shard;
+        g->halt_txid = h->full_txid;
+    }
+    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
         /* The scope was aborted and the cursor not written: nothing of this
          * entry reached the committed KV table. Counter notes are separate
          * process state (see apply-visibility.md). Applied does not move (the core retries and
@@ -4385,6 +4419,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
+            g->halt_txn = 0;
             efs_telemetry_log(0,
                     "raft-host: group=%u snapshot import incl=%llu covers the "
                     "halted entry %llu: halt cleared, group served again\n",
@@ -4732,13 +4767,16 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
         return EFS_ERR_UNSUPPORTED;
     if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {
-        if(clen!=6+HOST_OPID_TRAILER || cmd[5]>1 || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
-           group!=efs_raft_shard_group(rd32be(cmd+1)))return EFS_ERR_PROTO;
+        /* UNSUPPORTED, not PROTO: host_apply records PROTO as applied, without a receipt. */
+        if(clen!=6+HOST_OPID_TRAILER || cmd[5]>2 || rd32be(cmd+1)>EFS_KV_SHARD_MASK ||
+           group!=efs_raft_shard_group(rd32be(cmd+1)))return EFS_ERR_UNSUPPORTED;
         struct efs_opid_req q;unpack_opid_trailer(cmd+6,&q);
-        return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q,cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
+        return efs_meta_apply_create_refusal(h->kv,rd32be(cmd+1),&q,
+              cmd[5]==2?EFS_ERR_OVERFLOW:cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
     }
     if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {
-        if(clen!=45 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_PROTO;
+        /* UNSUPPORTED, as above. */
+        if(clen!=45 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_UNSUPPORTED;
         return efs_meta_apply_expiry_renew(h->kv,rd64be(cmd+1),rd64be(cmd+9),
               rd32be(cmd+17),rd64be(cmd+21),rd64be(cmd+29),rd64be(cmd+37));
     }
@@ -7374,11 +7412,16 @@ static void pack_drop(uint8_t *out, const struct efs_txid *t, uint32_t shard)
 _Static_assert(EFS_RAFT_MAX_PEERS <= 256, "the txid names its issuer in 8 bits");
 static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
 {
+    static uint32_t issued;
     uint64_t a = now_ns();
+    /* K196: two threads can read the same nanosecond, and one id for two
+     * transactions pools their intents, and one decision resolves both. The count tells them apart; it sits
+     * above bits 0..15, which callers vary to pick a coordinator. */
+    uint64_t seq = __atomic_add_fetch(&issued, 1, __ATOMIC_RELAXED);
     /* K148: bit 63 marks a node-issued txid, bits 48..55 name the issuing node
      * (publication txids are content hashes with bit 63 clear). */
     uint64_t b = HOST_TXID_NODE | ((uint64_t)(h->raft_id & 0xff) << 48) |
-                 ((h->boot_id ^ h->salt) & 0xffffffffffffull);
+                 ((h->boot_id ^ h->salt ^ (seq << 16)) & 0xffffffffffffull);
 
     memcpy(t->bytes, &a, 8);
     memcpy(t->bytes + 8, &b, 8);
@@ -7721,6 +7764,10 @@ static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int leader_hin
     if (out->status == EFS_INODE_RPC_ERROR && rc != EFS_OK)
         host_error_note("inode-rpc-error", rc, leader_hint, __builtin_return_address(0));
     out->primary_id = host_reply_hint(rc, leader_hint);
+#if EFS_FAULTS
+    if (rc == EFS_ERR_BUSY && getenv("EFS_FAULT_NAME_HOLD_PREPARED_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: name busy\n");
+#endif
     /* A NOT_PRIMARY with no hint makes the client back off as if an
      * election were running (50 ms << n, 16 tries, EBUSY). On a cluster
      * with stable leaders (Sep 29) that still happened; say which handler
@@ -17067,7 +17114,7 @@ int server_raft_host_recovery_prove(uint8_t group, char *why, size_t n)
     if (!host_hosts(h, group))
         return EFS_ERR_NOT_FOUND;
     if (host_group_incompatible(h, group)) {
-        snprintf(why, n, "group %u halted at an entry this build cannot apply", group);
+        snprintf(why, n, "group %u halted at an entry it cannot apply (see the server log)", group);
         return EFS_ERR_UNSUPPORTED;
     }
     pthread_mutex_lock(&h->mu);
@@ -19327,12 +19374,14 @@ static int host_test_dir_serve_read(struct efs_raft_host *h, efs_ino_t parent, u
 #if EFS_FAULTS
 static void host_fault_hold_file(const char *env);
 #endif
-/* A durable negative verdict for q on shard: EEXIST (the name is there), or STALE (K184: the request's pinned route
- * is gone and this identity must never create). A receipt already recorded wins and its verdict is returned. */
+/* A durable negative verdict for q on shard: EEXIST (the name is there), STALE (K184: the request's pinned route
+ * is gone and this identity must never create), or OVERFLOW (K199: the transaction would exceed what one shard can
+ * apply). A receipt already recorded wins and its verdict is returned. */
 static int host_create_refuse(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int verdict,int *hint)
 {
     uint8_t cmd[6+HOST_OPID_TRAILER]={EFS_MD_CMD_CREATE_REFUSAL};
-    wr32be(cmd+1,shard);cmd[5]=verdict==EFS_ERR_STALE;pack_opid_trailer(cmd+6,q);
+    wr32be(cmd+1,shard);cmd[5]=verdict==EFS_ERR_STALE?1:verdict==EFS_ERR_OVERFLOW?2:0;
+    pack_opid_trailer(cmd+6,q);
     return host_propose_wait(h,efs_raft_shard_group(shard),cmd,sizeof(cmd),hint);
 }
 static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
@@ -19758,10 +19807,14 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         efs_telemetry_log(0,"raft-host: create-retained route moved parent=%llu name=%s shard=%u: sealing the identity\n",
             (unsigned long long)request->create.parent,request->create.name,(unsigned)out->shard);
         set_inode_rc(&out->rpc,host_create_refuse(h,out->shard,&request->q,EFS_ERR_STALE,&hint),hint);
-    } else
+    } else {
         host_create(request->create.parent,request->create.name,request->create.mode,
             request->create.uid,request->create.gid,EFS_CREATE_F_PENDING,0,&request->q,
             request->shard,1,covered,&out->rpc,&settled);
+        /* K199: too large to apply is final. Unrecorded, the client keeps the identity and resends it for ever. */
+        if(out->rpc.status==EFS_INODE_RPC_OVERFLOW) /* final only once recorded: else answer why it is not */
+            set_inode_rc(&out->rpc,host_create_refuse(h,out->shard,&request->q,EFS_ERR_OVERFLOW,&hint),hint);
+    }
     /* Ordinary failure is not terminal proof. Query the retained shard after
      * the mutation, including recorded negative verdicts and lost replies. */
     struct efs_msg_inode_reply submitted=out->rpc;
@@ -20518,6 +20571,20 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
 }
 
+/* K189: a namespace COMMIT answered PROTO with ABORT recorded: recovery (a transaction HOST_REC_AGE_NS old) or the
+ * finisher decided first. Nothing of it applied and nothing will, so answer BUSY, which the client resends. The DECIDE
+ * answered after applying here, so the record is local; any other PROTO, or no record here, stays PROTO. */
+__attribute__((noinline))
+static int host_aborted_busy(struct efs_raft_host *h, const struct efs_txid *t, uint32_t coord, int rc)
+{
+    int decision = EFS_TXN_UNDECIDED;
+
+    if (rc == EFS_ERR_PROTO && efs_txn_decision_get(h->kv, coord, t, &decision) == EFS_OK &&
+        decision == EFS_TXN_ABORT)
+        rc = EFS_ERR_BUSY;
+    return rc;
+}
+
 /* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
  * values are not symlink targets (EFS_TXN_BASE_VALUE_MAX, the value bound before
  * EFS_TXN_VALUE_MAX admitted them) and the
@@ -20530,6 +20597,48 @@ _Static_assert(18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + 13u +
 _Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
                9u + HOST_OPID_TRAILER <= HOST_CMD_COHORT_CMD_MAX,
                "MKDIR admission CREATE no longer fits a cohort slot");
+
+/* K199: records this thread has staged, per transaction. Past EFS_TXN_APPLY_RECORDS one RESOLVE entry might not fit
+ * an apply scope, so the PREPARE is refused (EOVERFLOW) before any decision. A few slots, so a transaction staged
+ * inside another's staging keeps both counts.
+ * shortcut: the count is per thread and in four slots. A transaction staged from more than one thread, or with four
+ * others staged on the thread in between, escapes it; one staged again under the same txid keeps counting (only
+ * host_pub_unit_commit resets it). The outcome stays safe: every member stops at the same apply ceiling and the group
+ * halts with the log line. Count in the transaction's own state once an operation can come near
+ * EFS_TXN_APPLY_RECORDS. */
+#define HOST_STAGED_TXNS 4
+static __thread struct host_staged {
+    struct efs_txid t;
+    uint32_t records;
+} host_staged[HOST_STAGED_TXNS];
+
+/* Move t's slot to the front (a new t takes the oldest) and return it. */
+static struct host_staged *host_staged_slot(const struct efs_txid *t)
+{
+    struct host_staged s;
+    unsigned i = 0;
+
+    while (i < HOST_STAGED_TXNS - 1 && memcmp(host_staged[i].t.bytes, t->bytes, 16))
+        i++;
+    s = host_staged[i];
+    if (memcmp(s.t.bytes, t->bytes, 16)) {
+        s.t = *t;
+        s.records = 0;
+    }
+    memmove(host_staged + 1, host_staged, i * sizeof(s));
+    host_staged[0] = s;
+    return host_staged;
+}
+
+static int host_txn_stage(const struct efs_txid *t)
+{
+    struct host_staged *s = host_staged_slot(t);
+
+    if (s->records >= EFS_TXN_APPLY_RECORDS)
+        return EFS_ERR_OVERFLOW;
+    s->records++;
+    return EFS_OK;
+}
 
 /* noinline, here and on host_prep_async, host_prep_raw and host_prep_value: each holds a PREPARE-sized buffer (8 KB
  * or more), and a compiler that inlines one adds it to the caller's frame (gcc 11 grew mkdir and rmdir by 9 KB;
@@ -20546,6 +20655,8 @@ static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
     if (!p || !p->n || p->n > EFS_TXN_MAX_PART ||
         klen > EFS_KV_KEY_MAX || vlen > EFS_TXN_VALUE_MAX)
         return EFS_ERR_INVAL;
+    if (host_txn_stage(t) != EFS_OK)
+        return EFS_ERR_OVERFLOW;
     n = pack_prep(cmd, kind, t, p, key, klen, expected, op, val, vlen);
     if (n > sizeof(cmd))
         return EFS_ERR_INVAL;
@@ -20565,6 +20676,8 @@ static int host_prep_async(struct efs_raft_host *h, uint32_t shard, int kind,
     if (!p || !p->n || p->n > EFS_TXN_MAX_PART ||
         klen > EFS_KV_KEY_MAX || vlen > EFS_TXN_VALUE_MAX)
         return EFS_ERR_INVAL;
+    if (host_txn_stage(t) != EFS_OK)
+        return EFS_ERR_OVERFLOW;
     n = pack_prep(cmd, kind, t, p, key, klen, expected, op, val, vlen);
     if (n > sizeof(cmd))
         return EFS_ERR_INVAL;
@@ -20609,6 +20722,8 @@ static int host_prep_raw_pack(uint8_t *cmd, uint32_t *n, int kind,
     if (!p || !p->n || p->n > EFS_TXN_MAX_PART ||
         klen > EFS_KV_KEY_MAX || plen > 9u + 2u * EFS_TXN_VALUE_MAX)
         return EFS_ERR_INVAL;
+    if (host_txn_stage(t) != EFS_OK)
+        return EFS_ERR_OVERFLOW;
     *n = pack_prep_raw(cmd, kind, t, p, key, klen, pay, plen);
     return *n > EFS_TXN_PREPARE_MAX ? EFS_ERR_INVAL : EFS_OK;
 }
@@ -21817,6 +21932,10 @@ static int host_dir_migrate_txn(struct efs_raft_host *h, efs_ino_t dir,
         rc = host_parts_add(&parts, hsh);
     if (rc != EFS_OK)
         return rc;
+#if EFS_FAULTS
+    if (cleanup) /* test hold (tests/test_k189_split_existing.py): the name is copied, the old key not yet removed */
+        host_fault_hold_file("EFS_FAULT_DIR_CLEANUP_HOLD_FILE");
+#endif
     fill_txid(h, &t);
     for (i = 0; i < parts.n && rc == EFS_OK; i++) {
         uint32_t sh = parts.shard[i];
@@ -21982,6 +22101,10 @@ static void host_dir_spread_pass(struct efs_raft_host *h)
             }
 #endif
             rc = host_dir_migrate(h, dir, cmd, HOST_DIR_LEN, &hint);
+#if EFS_FAULTS
+            if (serve_fault && rc == EFS_ERR_BUSY) /* sync: test-only fault or debug hook */
+                fprintf(stderr, "host-fault: dir migrate busy ino=%llu\n", (unsigned long long)dir);
+#endif
         } else {
             efs_dir_spread_note(dir);
             return;
@@ -21989,8 +22112,14 @@ static void host_dir_spread_pass(struct efs_raft_host *h)
         if (rc == EFS_ERR_NOT_FOUND) {
             cmd[1] = EFS_MD_DIR_FINISH;
             rc = host_propose_wait(h, pg, cmd, HOST_DIR_LEN, &hint);
-            if (rc != EFS_OK)
+            /* K189: a FINISH refused for a pending PUT applies as done: the row says whether to try again, on a
+             * later pass so that one pass does not propose it repeatedly. */
+            struct efs_meta_row done;
+            if (rc != EFS_OK || efs_meta_apply_get_inode(h->kv, dir, &done) != EFS_OK ||
+                done.layout == EFS_META_LAYOUT_SPLITTING) {
                 efs_dir_spread_note(dir);
+                return;
+            }
             continue;
         }
         efs_dir_spread_note(dir);
@@ -22217,6 +22346,65 @@ static int host_dentry_capture_free(struct efs_raft_host *h, const uint8_t *key,
     return rc;
 }
 
+/* K189: while a directory splits, a name whose key moves may still have a PREPARE on its old key, sent before the
+ * split started, that a read of the entry rows does not show. A creating transaction requires the old key absent or a
+ * tombstone and holds a version guard on it until its decision: *guard is then 1 and the parent's home shard is a
+ * participant. The version is read first, so that a change in between is STALE at PREPARE. */
+__attribute__((noinline))
+static int host_old_key_capture(struct efs_raft_host *h, efs_ino_t parent, uint8_t layout, const char *name,
+                                uint32_t dsh, int *guard, uint64_t *ver)
+{
+    uint8_t key[EFS_KV_KEY_MAX], value[EFS_META_DENT_BYTES];
+    uint32_t klen = 0, bytes = 0, home = efs_kv_inode_shard(parent);
+
+    *guard = 0;
+    if (layout != EFS_META_LAYOUT_SPLITTING || dsh == home)
+        return EFS_OK;
+    int rc = efs_kv_key_dentry(home, parent, name, key, &klen);
+    if (rc == EFS_OK)
+        rc = efs_txn_ver_get(h->kv, key, klen, ver);
+    if (rc == EFS_OK)
+        rc = host_dentry_capture_free(h, key, klen, value, &bytes);
+    *guard = rc == EFS_OK;
+    return rc;
+}
+
+/* `ref` as in host_prep_raw. */
+__attribute__((noinline))
+static int host_old_key_prep(struct efs_raft_host *h, efs_ino_t parent, const char *name,
+                             const struct efs_txid *t, const struct efs_txn_parts *p, uint64_t ver,
+                             struct host_idx_ref *ref, int *hint)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t klen = 0, home = efs_kv_inode_shard(parent);
+    int rc = efs_kv_key_dentry(home, parent, name, key, &klen);
+
+    if (rc != EFS_OK)
+        return rc;
+    if (ref)
+        return host_prep_async(h, home, EFS_TXN_GUARD, t, p, key, klen, ver, 0, NULL, 0, ref, hint);
+    return host_prep(h, home, EFS_TXN_GUARD, t, p, key, klen, ver, 0, NULL, 0, hint);
+}
+
+/* K189 family C. Called when the transaction's PREPAREs have applied here, before its COMMIT, with the layout the
+ * names were routed by. The key of a LOCAL-routed name and the directory row share one log: a row still LOCAL means a
+ * split starts after the PREPARE, and its migration waits for that intent; a row no longer LOCAL is STALE, and the
+ * caller drops the transaction. Only host_txn_commit_ex proposes COMMIT; the finisher and recovery decide ABORT. */
+__attribute__((noinline))
+static int host_still_local(struct efs_raft_host *h, efs_ino_t dir, uint8_t routed)
+{
+    struct efs_meta_row row;
+
+    if (routed != EFS_META_LAYOUT_LOCAL)
+        return EFS_OK;
+    int rc = efs_meta_apply_get_inode(h->kv, dir, &row);
+    if (rc == EFS_ERR_NOT_FOUND) /* K161: a directory just made is an intent here until its RESOLVE applies */
+        rc = host_get_dir_row(h, dir, NULL, &row);
+    if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL)
+        rc = EFS_ERR_STALE;
+    return rc;
+}
+
 static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   const char *name, uint32_t mode,
                                   const struct efs_meta_attrs *at,
@@ -22255,6 +22443,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint32_t expiry_anchor=0,fence_anchor=0;
     uint8_t fence_key[EFS_EXPIRY_FOLDERS_KEY_BYTES];
     uint64_t fence_ver=0;
+    uint64_t old_ver=0;
+    int old_guard=0;
 
     if ((target && (mode!=(S_IFLNK|0777) || !target_len ||
          target_len>EFS_META_SYMLINK_MAX || memchr(target,0,target_len) ||
@@ -22331,6 +22521,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         rc = efs_kv_key_dseq(dsh, parent, lane, k_dseq, &ks);
     if (rc == EFS_OK)
         rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
+    if (rc == EFS_OK)
+        rc = host_old_key_capture(h, parent, prow->layout, name, dsh, &old_guard, &old_ver);
     if (rc == EFS_OK && hold) {
         /* The CREATE-time lease is owned by the request's session (K5). */
         if (!q || !efs_opid_req_valid(q) || !q->id.session_epoch)
@@ -22395,6 +22587,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
             if (rc==EFS_OK && sh == psh)
                 rc = host_prep_ino_delta(h, psh, &t, &parts, k_pino, kpi, &pd,
                                          NULL, hint);
+            if (rc == EFS_OK && sh == psh && old_guard)
+                rc = host_old_key_prep(h, parent, name, &t, &parts, old_ver, NULL, hint);
             if (rc == EFS_OK && sh == dsh) {
                 /* Value-guarded ownership blocks FENCE_LOC until decision
                  * resolution; a fence winning first rejects this snapshot. */
@@ -22435,6 +22629,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                         hint);
             }
         }
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow->layout);
         if (rc != EFS_OK) {
             int aborted=host_drop_parts(h,&t,&parts,hint);
             /* Allocation/policy/dentry image contention is a retryable birth
@@ -22445,8 +22641,12 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
              * the fenced path) retries as a birth. */
             else if(fence_anchor && rc==EFS_ERR_STALE && aborted==EFS_OK)rc=EFS_ERR_AGAIN;
         } else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
     return rc;
@@ -22502,6 +22702,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     uint8_t v_cino[EFS_META_INO_BYTES];
     uint8_t d_before[EFS_META_DENT_BYTES];
     uint32_t d_before_bytes = 0;
+    uint64_t old_ver = 0;
+    int old_guard = 0;
     uint32_t kd = 0, kpi = 0, kci = 0, ks = 0;
     uint32_t psh, csh, dsh = 0, coord;
     uint64_t salt = 0;
@@ -22726,6 +22928,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         /* K189: not the version sidecar: it was read after the lookup, and a log create does not bump it. */
         rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
     }
+    if (rc == EFS_OK)
+        rc = host_old_key_capture(h, parent, prow.layout, name, dsh, &old_guard, &old_ver);
 #if EFS_FAULTS
     if (rc == EFS_OK)
         host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_CAPTURED_FILE");
@@ -22764,6 +22968,10 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
                                          &prefs[np], &hint);
                 if (rc == EFS_OK)
                     np++;
+                if (rc == EFS_OK && old_guard)
+                    rc = host_old_key_prep(h, parent, name, &t, &parts, old_ver, &prefs[np], &hint);
+                if (rc == EFS_OK && old_guard)
+                    np++;
             }
             if (rc == EFS_OK && sh == csh) {
                 rc = host_prep_async(h, csh, EFS_TXN_EXCL, &t, &parts, k_cino,
@@ -22778,6 +22986,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         if (rc == EFS_OK)
             rc = host_wait_refs(h, prefs, np, &hint);
         if(prof)wait_us=now_us_()-phase;
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK) {
             (void)host_drop_parts(h, &t, &parts, &hint);
             alloc_reserved=0;
@@ -22787,9 +22997,11 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             coord = efs_txn_coordinator(&t, &parts);
             phase=prof?now_us_():0;
 #if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
             g_fault_mkdir_defer = 1;
 #endif
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
 #if EFS_FAULTS
             g_fault_mkdir_defer = 0;
 #endif
@@ -23509,6 +23721,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc=host_command_cohort_end(&cohort,rc,&hint);
         if (rc == EFS_OK)
             rc = host_wait_refs(h, prefs, npref, &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -23517,6 +23731,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 rmdir_done:
@@ -23817,6 +24032,8 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                            &hint);
         if (rc == EFS_OK && ug.on && ug.plan->npins)
             rc = host_ug_pin(h, &ug, &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -23838,6 +24055,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 unlink_done:
@@ -24959,6 +25177,11 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
          * The client consumes only this identity's exact start and end. */
         out->inode.ino=ino;
         out->inode.size=reserved+len;out->inode.atime=reserved;
+        /* K194: the grant's content epoch, for the owed end of a later REPORT. A local read: an intent on the row is a
+         * new file's, at the first epoch, and a cut is refused while this append is open. An older epoch is only
+         * refused later, so a row that cannot be read leaves 0, the oldest. */
+        struct efs_meta_row row;
+        if(efs_meta_apply_get_inode(h->kv,ino,&row)==EFS_OK)out->inode.content_epoch=row.content_epoch;
     }
 }
 
@@ -25078,15 +25301,17 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     struct efs_txn_ino_delta pd, id;
     uint8_t k_dent[EFS_KV_KEY_MAX], k_ino[EFS_KV_KEY_MAX], k_par[EFS_KV_KEY_MAX];
     uint8_t k_dseq[EFS_KV_KEY_MAX];
-    uint8_t v_dent[EFS_META_DENT_BYTES];
+    uint8_t v_dent[EFS_META_DENT_BYTES], d_before[EFS_META_DENT_BYTES];
     uint8_t expiry_key[EFS_EXPIRY_KEY_BYTES], expiry_value[EFS_EXPIRY_RECORD_BYTES];
     uint32_t expiry_len=sizeof(expiry_value);
-    uint32_t kd = 0, ki = 0, kp = 0, ks = 0;
+    uint32_t kd = 0, ki = 0, kp = 0, ks = 0, d_before_bytes = 0;
     uint32_t dsh, ish, psh, coord;
-    uint64_t dver = 0, now;
+    uint64_t now;
     int hint = -1;
     int rc, i, touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
+    uint64_t old_ver = 0;
+    int old_guard = 0;
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
@@ -25223,8 +25448,14 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         rc = efs_kv_key_inode(psh, new_parent, k_par, &kp);
     if (rc == EFS_OK)
         rc = efs_kv_key_dseq(dsh, new_parent, d_lane, k_dseq, &ks);
+#if EFS_FAULTS
     if (rc == EFS_OK)
-        rc = efs_txn_ver_get(h->kv, k_dent, kd, &dver);
+        host_fault_hold_file("EFS_FAULT_LINK_HOLD_TXN_FILE");
+#endif
+    if (rc == EFS_OK)
+        rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
+    if (rc == EFS_OK)
+        rc = host_old_key_capture(h, new_parent, dprow.layout, new_name, dsh, &old_guard, &old_ver);
     if (rc == EFS_OK) {
         struct efs_expiry_record expiry;
         rc=efs_expiry_get(h->kv,src_ino,row.generation,&expiry);
@@ -25238,12 +25469,16 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
                 rc=EFS_ERR_INVAL;
         }
     }
+#if EFS_FAULTS
+    if (rc == EFS_OK)
+        host_fault_hold_file("EFS_FAULT_LINK_HOLD_CAPTURED_FILE");
+#endif
     if (rc == EFS_OK) {
         memset(&parts, 0, sizeof(parts));
         rc = host_parts_add(&parts, dsh);
         if (rc == EFS_OK)
             rc = host_parts_add(&parts, ish);
-        if (rc == EFS_OK && touch_parent)
+        if (rc == EFS_OK && (touch_parent || old_guard))
             rc = host_parts_add(&parts, psh);
         if (rc != EFS_OK)
             goto link_done;
@@ -25251,9 +25486,9 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             if (sh == dsh) {
-                rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_dent, kd,
-                               dver, EFS_TXN_PUT, v_dent, sizeof(v_dent),
-                               &hint);
+                rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd,
+                                            d_before, d_before_bytes, v_dent,
+                                            NULL, &hint);
                 if (rc == EFS_OK)
                     rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks,
                                              NULL, &hint);
@@ -25267,6 +25502,8 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
             if (rc == EFS_OK && touch_parent && sh == psh)
                 rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
                                          NULL, &hint);
+            if (rc == EFS_OK && old_guard && sh == psh)
+                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
             if (rc == EFS_OK && sh == ish)
                 rc=host_prep_value(h,ish,&t,&parts,expiry_key,sizeof(expiry_key),
                      expiry_len==EFS_TXN_ABSENT?NULL:expiry_value,expiry_len,
@@ -25277,11 +25514,17 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
                 rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki, &id,
                                          NULL, &hint);
         }
+        if (rc == EFS_OK)
+            rc = host_still_local(h, new_parent, dprow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 link_done:
@@ -25353,6 +25596,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     uint8_t k_dloc[EFS_KV_KEY_MAX];
     uint32_t kdl = 0;
     int dest_del_loc = 0;
+    int old_guard = 0; /* K189: nothing to delete on the destination's old key, but a PREPARE may be on it */
+    uint64_t old_ver = 0;
     efs_ino_t vic_ino = 0;
     uint64_t vic_gen = 0;
     struct host_ug ug;
@@ -25497,7 +25742,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         rc = efs_kv_key_dentry(dpsh, new_parent, new_name, k_dloc, &kdl);
         if (rc == EFS_OK && !(kdl == kd && memcmp(k_dloc, k_dst, kdl) == 0)) {
             dest_del_loc = 1;
-            rc = efs_txn_read(h->kv, k_dloc, kdl, host_txn_coord, h, dloc_before, &dloc_bytes);
+            rc = efs_txn_ver_get(h->kv, k_dloc, kdl, &old_ver);
+            if (rc == EFS_OK)
+                rc = efs_txn_read(h->kv, k_dloc, kdl, host_txn_coord, h, dloc_before, &dloc_bytes);
             if (rc == EFS_ERR_NOT_FOUND) { dloc_bytes = EFS_TXN_ABSENT; rc = EFS_OK; }
         }
     }
@@ -25899,15 +26146,18 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
     }
 #endif
-    /* Nothing logical and nothing local to delete: the captured absent images are still compared by the PUT, no DEL part. */
-    if (!xist && dloc_bytes == EFS_TXN_ABSENT)
+    /* Nothing logical and nothing local to delete: no DEL part. The absent old key gets a version guard instead
+     * (K189): the PUT compares only the new key. */
+    if (!xist && dloc_bytes == EFS_TXN_ABSENT) {
+        old_guard = dest_del_loc;
         dest_del_loc = 0;
+    }
     if (rc == EFS_OK) {
         if (rc == EFS_OK && drop.del_loc)
             rc = host_parts_add(&parts, drop.psh);
         if (rc == EFS_OK && (drop.put_tomb || drop.del_hash))
             rc = host_parts_add(&parts, drop.hsh);
-        if (rc == EFS_OK && dest_del_loc)
+        if (rc == EFS_OK && (dest_del_loc || old_guard))
             rc = host_parts_add(&parts, dpsh);
         if (rc == EFS_OK && ug.on) {
             rc = host_ug_txid(h, &ug, &parts);
@@ -25948,6 +26198,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             if (rc == EFS_OK && dest_del_loc && sh == dpsh)
                 rc = host_prep_value(h, dpsh, &t, &parts, k_dloc, kdl,
                                      dloc_before, dloc_bytes, EFS_TXN_DEL, NULL, 0, &hint);
+            if (rc == EFS_OK && old_guard && sh == dpsh)
+                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
             if (rc == EFS_OK && sh == ssh) {
                 if (dsh == ssh)
                     rc = host_prep_value(h, ssh, &t, &parts, k_dst, kd,
@@ -26032,9 +26284,16 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
                            xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
                            &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, old_parent, prow.layout);
+        if (rc == EFS_OK && !same)
+            rc = host_still_local(h, new_parent, dprow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
+#if EFS_FAULTS
+            host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
+#endif
             coord = efs_txn_coordinator(&t, &parts);
             if (ug.on) {
                 uint8_t gd[9 + EFS_META_PIN_WIRE_MAX];
@@ -26047,6 +26306,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 rename_done:
@@ -26235,9 +26495,17 @@ static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
     return done;
 }
 
-static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
-                                  uint64_t sz, const struct efs_opid *session, int *hint)
+/* K194: what a size record claims for a file at content epoch: the REPORT's own written end, or the owed end of an
+ * append granted at that epoch. One of an older epoch is from before a cut. */
+static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch)
 {
+    return s->owed_epoch == epoch && s->owed_end > s->size ? s->owed_end : s->size;
+}
+
+static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
+                                  const struct efs_opid *session, int *hint)
+{
+    efs_ino_t ino=size->ino;
     uint64_t watermark=0;uint32_t open=0;
 #if EFS_FAULTS
     if(host_fault_append_hold(ino)){host_resolve_why="fault-hold";return EFS_ERR_BUSY;}
@@ -26253,6 +26521,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
     host_resolve_why="inode";
     rc=efs_meta_apply_get_inode(h->kv,ino,&row);
     if(rc!=EFS_OK)return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;
+    uint64_t sz=host_size_claim(size,row.content_epoch); /* the epoch the completion names */
     host_resolve_why="state";
     rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
     if(rc!=EFS_OK)return rc;
@@ -26264,18 +26533,21 @@ static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
             if(rc || handled)return rc;
         }
         if(open>EFS_META_APPEND_CATCHUP_MAX)return EFS_ERR_OVERFLOW;
-        uint8_t cmd[58]={EFS_MD_CMD_APPEND_CATCHUP};
-        wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);
-        wr64be(cmd+17,row.content_epoch);wr64be(cmd+25,sz);
-        wr32be(cmd+33,open);cmd[37]=session!=NULL;
-        if(session) {
+        /* K194: a catch-up completes the requester's rows only, so for a requester with none it is an entry that
+         * changes nothing and can still answer BUSY. The read follows host_append_authority's read index, which
+         * covers every grant this requester was answered. It skips on a definite "none" only. */
+        if(efs_meta_apply_append_owns(h->kv,ino,session)!=0) {
+            uint8_t cmd[58]={EFS_MD_CMD_APPEND_CATCHUP};
+            wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);
+            wr64be(cmd+17,row.content_epoch);wr64be(cmd+25,sz);
+            wr32be(cmd+33,open);cmd[37]=1;
             memcpy(cmd+38,session->client_uuid,EFS_OPID_UUID_LEN);
             wr32be(cmd+54,session->session_epoch);
+            host_resolve_why="catchup";
+            rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),
+                                 cmd,sizeof(cmd),hint);
+            if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
         }
-        host_resolve_why="catchup";
-        rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),
-                             cmd,session?58:38,hint);
-        if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
     }
     /* A partial REPORT leaves the remaining reservation barriers intact.
      * A crash/lost reply after completion retries only barrier retirement. */
@@ -26285,7 +26557,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, efs_ino_t ino,
     if(open || !watermark)return EFS_OK;
     for(int again=0;;again++) {
         struct efs_txid tx;fill_txid(h,&tx);
-        struct host_append_reserve_ctx batch={.base={h,hint},.leading=session?2:1,.retire=1};
+        struct host_append_reserve_ctx batch={.base={h,hint},.leading=2,.retire=1};
         host_resolve_why="retire";
         rc=efs_meta_retire_append_barriers(h->kv,ino,session,&tx,&host_append_reserve_ops,&batch);
         /* K148: a BUSY from the intents of a transaction whose issuer is gone
@@ -26365,7 +26637,7 @@ static void host_pub_stale_note(const char *why, const struct efs_chunk_rec *rec
  * REPORT batch path (ReadIndex already done per group). cached is the
  * inode row from the report's one get_inode; NULL falls back to a get. */
 static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
-                         uint64_t new_size, int *hint, int skip_ri,
+                         const struct efs_ino_size_rec *size, int *hint, int skip_ri,
                          struct efs_meta_row *cached, const struct efs_opid *session, int activate,
                          const struct efs_meta_pub *ticket,
                          uint8_t *cmd, uint32_t *clen, uint8_t *lg_out)
@@ -26604,7 +26876,7 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     memset(&p, 0, sizeof(p));
     p.ino = rec->ino;
     p.chunk_index = rec->chunk_index;
-    p.new_size = new_size;
+    p.new_size = size ? host_size_claim(size, publish_epoch) : 0;
     p.now = now_ns();
     p.expected_gen = (rec->base_gen == EFS_CHUNK_BASE_UNCOND || swept_base)
                          ? got.generation
@@ -26689,7 +26961,7 @@ static int host_report_ticket(const struct efs_chunk_rec *rec, const struct efs_
  * CAS keeps the ticket ADMITTED (the owner may retry the same object). A
  * deleted file packs a GONE record so the log settles the ticket (EFS_OK). */
 static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
-                         uint64_t new_size, int *hint, int skip_ri,
+                         const struct efs_ino_size_rec *size, int *hint, int skip_ri,
                          struct efs_meta_row *cached, const struct efs_opid *session, int activate,
                          uint8_t *cmd, uint32_t *clen, uint8_t *lg_out)
 {
@@ -26727,7 +26999,7 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
         host_pub_stale_note("ticket-settled", rec, state, 0);
         return EFS_ERR_STALE;
     }
-    rc = host_pub_pack_inner(h, rec, new_size, hint, skip_ri, cached, session, activate,
+    rc = host_pub_pack_inner(h, rec, size, hint, skip_ri, cached, session, activate,
                              &t, cmd, clen, lg_out);
     if (rc == EFS_OK && !*clen) {
         /* A mapping that already names this object while its ticket is
@@ -26976,6 +27248,10 @@ static int host_pub_batch_wait(struct efs_raft_host *h, struct host_pub_batch *b
  * them all). A set lost to a STALE member is republished unit by unit, so
  * only the losing unit is retried, as before K32. */
 #define HOST_PUB_SET_MAX 512u
+/* K199: a stage's commit writes more than the 4 keys host_txn_stage counts: at most 12 plus two per delta, over a
+ * full set and its pin. One apply has to take that. */
+_Static_assert((HOST_PUB_SET_MAX + 1u) * (12u + 2u * EFS_CHUNK_DELTA_MAX) <= EFS_KV_APPLY_KEYS,
+               "a publication set's commit fits one apply");
 struct host_pub_unit {
     struct host_pub_unit *next;
     efs_ino_t ino;
@@ -27191,6 +27467,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     rc = host_pub_unit_txn(u, nunits, session, pubid, &t, &parts);
     if (rc != EFS_OK)
         return rc;
+    host_staged_slot(&t)->records = 0; /* K199: a resend repeats the txid and counts from zero */
 #if EFS_FAULTS
     /* Test hook (K43 gate): while the marker file exists, the next unit on
      * this host aborts its transaction and is refused NOT_PRIMARY before
@@ -27364,6 +27641,107 @@ static int host_report_stale_verdict(int rc, int had_stale)
     return had_stale && (rc == EFS_OK || rc == EFS_ERR_BUSY) ? EFS_ERR_STALE : rc;
 }
 
+#if EFS_FAULTS
+/* Test-only (K188): while EFS_FAULT_REPORT_STALE_FILE names an inode (decimal), the next clean REPORT with chunks of
+ * that file is answered STALE, as a stale record of another file in it would: every record applied. 1: the resolve pass
+ * of a STALE round runs. 2, "<ino> skip": it does not, which leaves a file as a client that never reports again would
+ * find it. Removing the file makes it once. */
+static int host_fault_report_stale(const struct efs_chunk_rec *recs, uint32_t n)
+{
+    const char *gate=getenv("EFS_FAULT_REPORT_STALE_FILE");
+    unsigned long long want=0;
+    char word[8]="";
+    /* sync: test-only fault or debug hook */
+    FILE *f=gate?fopen(gate,"r"):NULL;
+    if(!f)return 0;
+    if(fscanf(f,"%llu %7s",&want,word)<1)want=0;
+    fclose(f);
+    for(uint32_t i=0;i<n;i++)
+        if(recs[i].ino==(efs_ino_t)want && unlink(gate)==0) {
+            /* sync: test-only fault or debug hook */
+            fprintf(stderr,"host-fault: report ino=%llu answered STALE\n",want);
+            return strcmp(word,"skip")?1:2;
+        }
+    return 0;
+}
+#endif
+
+/* K194: 1 when every record of ino in this REPORT is published, as its ticket says (the state host_pub_pack answers
+ * an exact no-op from); 0 when one is not; an error when that cannot be read. */
+static int host_report_file_held(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
+                                 efs_ino_t ino, const struct efs_opid *session)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        struct efs_meta_pub t;
+        struct efs_put_ticket ticket;
+        uint32_t state = 0;
+
+        if (recs[i].ino != ino)
+            continue;
+        int rc = host_report_ticket(&recs[i], session, &t);
+        if (rc == EFS_OK) rc = efs_put_ticket_from_pub(&t, &ticket);
+        if (rc == EFS_OK) rc = efs_put_ticket_state(h->kv, &ticket, &state);
+        if (rc == EFS_ERR_NOT_FOUND)
+            return 0;
+        if (rc != EFS_OK)
+            return rc;
+        if (state != EFS_PUT_TICKET_PUBLISHED)
+            return 0;
+    }
+    return 1;
+}
+
+/* The resolve pass of a REPORT: once for each file with a record in it (append_open is a KV scan, and a 2g file is 16k
+ * records, so never per record). verdict EFS_OK: every record applied. K194, EFS_ERR_STALE: some record of the REPORT
+ * lost. A file with an open append whose records here are all published is resolved all the same, as its writer sends
+ * nothing more for it. Returns the verdict. A step that fails in a STALE round answers BUSY instead, so that STALE says
+ * the pass ran and the client's identical resend runs it again. */
+static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
+                               const struct efs_ino_size_rec *irecs, uint32_t ino_count,
+                               const struct efs_opid *session, int verdict, int *hint)
+{
+    for (uint32_t k = 0; irecs && k < ino_count; k++) {
+        efs_ino_t ino = irecs[k].ino;
+        uint32_t i = 0;
+        int rc = EFS_OK;
+
+        while (i < count && recs[i].ino != ino)
+            i++;
+        if (i == count)
+            continue; /* a size alone resolves nothing */
+        if (verdict == EFS_ERR_STALE) {
+            uint64_t watermark = 0;
+            uint32_t open = 0;
+
+            host_resolve_why = "state";
+            rc = efs_meta_apply_append_state(h->kv, ino, &watermark, NULL, &open);
+            if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && !watermark))
+                continue;
+            if (rc == EFS_OK && open) {
+                host_resolve_why = "held";
+                int held = host_report_file_held(h, recs, count, ino, session);
+                if (held == 0)
+                    continue;
+                if (held < 0)
+                    rc = held;
+            }
+        }
+        if (rc == EFS_OK)
+            rc = host_resolve_caught_up(h, &irecs[k], session, hint);
+        if (rc != EFS_OK) {
+            efs_telemetry_log(0,
+                    "raft-host: report resolve ino=%llu rc=%d why=%s (retry)\n",
+                    (unsigned long long)ino, rc,
+                    host_resolve_why ? host_resolve_why : "-");
+            if (verdict != EFS_ERR_STALE)
+                return rc;
+            host_report_note.phase = "append-complete"; /* not "wait": no K165 rerun */
+            return EFS_ERR_BUSY;
+        }
+    }
+    return verdict;
+}
+
 static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -27372,7 +27750,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
 {
     struct efs_raft_host *h = g_host;
     uint32_t i, j;
-    uint64_t sz;
     int hint = -1;
     int rc = EFS_OK;
 
@@ -27402,6 +27779,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         out->status = EFS_INODE_RPC_INVAL;
         return;
     }
+    for (i = 0; irecs && i < ino_count; i++)
+        if (!irecs[i].owed_end && irecs[i].owed_epoch) { /* an epoch that dates no end */
+            out->status = EFS_INODE_RPC_INVAL;
+            return;
+        }
     if (raft_dbg_on())
         efs_telemetry_log(0, "raft-host: report count=%u ino_count=%u\n",
                 count, ino_count);
@@ -27464,9 +27846,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
     else
         host_report_note.phase = "read-index/admit";
     {
-        efs_ino_t uino[32];
-        uint64_t usz[32];
-        uint32_t nu = 0, k;
+        uint32_t k;
         struct host_pub_batch bat[HOST_NGROUPS];
         uint8_t cmd[HOST_REPORT_REC_LEN];
         uint32_t clen;
@@ -27574,7 +27954,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             if (k < nic) continue;
             uint8_t pre_cmd[HOST_REPORT_REC_LEN], pre_group;
             uint32_t pre_len;
-            rc = host_pub_pack(h, &recs[i], 0, &hint, 1, NULL, session, 1,
+            rc = host_pub_pack(h, &recs[i], NULL, &hint, 1, NULL, session, 1,
                                pre_cmd, &pre_len, &pre_group);
             if (rc == EFS_ERR_STALE) { had_stale = 1; rc = EFS_OK; }
         }
@@ -27594,15 +27974,13 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         }
         for (i = 0; i < count && rc == EFS_OK; i++) {
             struct efs_meta_row *cached = NULL;
-            int have_size = 0;
+            const struct efs_ino_size_rec *size = NULL;
 
-            sz = 0;
             clen = 0;
             lg = 0;
             for (j = 0; j < ino_count && irecs; j++) {
                 if (irecs[j].ino == recs[i].ino) {
-                    sz = irecs[j].size;
-                    have_size = 1;
+                    size = &irecs[j];
                     break;
                 }
             }
@@ -27614,7 +27992,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
              * is malformed: reject the batch, the client retains the data
              * and retries with the size. A deleted inode is not malformed —
              * pack answers NOT_FOUND with a skip below. */
-            if (!have_size) {
+            if (!size) {
                 struct efs_meta_row srow;
                 int grc = efs_meta_apply_get_inode(h->kv, recs[i].ino, &srow);
 
@@ -27644,7 +28022,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                  * two or more mapping changes publish after the batch as one
                  * transaction, a single one rides the batch below. */
                 struct host_pub_unit *u = calloc(1, sizeof(*u));
-                uint32_t e = i, pending = 0;
+                uint32_t e = i;
 
                 while (recs[e].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT)
                     e++;
@@ -27653,7 +28031,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 t0 = now_us_();
                 for (j = i; u && rc == EFS_OK && j <= e; j++) {
                     clen = 0;
-                    rc = host_pub_pack(h, &recs[j], sz, &hint, 1, cached, session, 0,
+                    rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
                                        u->cmd[u->n], &clen, &u->group[u->n]);
                     if (rc == EFS_OK && clen)
                         u->n++;
@@ -27681,7 +28059,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 } else if (u->n >= 2) {
                     *units_tail = u;
                     units_tail = &u->next;
-                    pending = u->n;
                     u = NULL;
                 }
                 if (rc == EFS_OK && u && u->n == 1) {
@@ -27691,37 +28068,24 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     rc = bi == HOST_NGROUPS ? EFS_ERR_INVAL :
                          host_pub_batch_push(h, &bat[bi], u->group[0], u->cmd[0],
                                              HOST_REPORT_REC_LEN, &hint);
-                    pending = 1;
                     if (rc != EFS_OK) {
                         fail_phase = "unit-push";
                         fail_rc = rc;
                     }
                 }
                 free(u);
-                if (rc == EFS_OK && pending) {
-                    for (k = 0; k < nu; k++)
-                        if (uino[k] == recs[i].ino)
-                            break;
-                    if (k == nu && nu < 32) {
-                        uino[nu] = recs[i].ino;
-                        usz[nu] = sz;
-                        nu++;
-                    } else if (k < nu && sz > usz[k]) {
-                        usz[k] = sz;
-                    }
-                }
                 i = e;
                 continue;
             }
             t0 = now_us_();
-            rc = host_pub_pack(h, &recs[i], sz, &hint, 1, cached, session, 0, cmd, &clen,
+            rc = host_pub_pack(h, &recs[i], size, &hint, 1, cached, session, 0, cmd, &clen,
                                &lg);
             t_pack += now_us_() - t0;
             if (raft_dbg_on())
                 efs_telemetry_log(0,
                         "raft-host: report pub ino=%llu ci=%u sz=%llu rc=%d clen=%u\n",
                         (unsigned long long)recs[i].ino, recs[i].chunk_index,
-                        (unsigned long long)sz, rc, clen);
+                        (unsigned long long)(size ? size->size : 0), rc, clen);
             /* Whole-batch OK releases all client dirty bodies. A permanent
              * malformed record therefore cannot be silently skipped. */
             if (rc == EFS_ERR_INVAL) {
@@ -27769,18 +28133,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     t0 = now_us_();
                     rc = host_pub_batch_push(h, &bat[bi], lg, cmd, clen, &hint);
                     t_push += now_us_() - t0;
-                }
-            }
-            if (rc == EFS_OK) {
-                for (k = 0; k < nu; k++)
-                    if (uino[k] == recs[i].ino)
-                        break;
-                if (k == nu && nu < 32) {
-                    uino[nu] = recs[i].ino;
-                    usz[nu] = sz;
-                    nu++;
-                } else if (k < nu && sz > usz[k]) {
-                    usz[k] = sz;
                 }
             }
             if (rc != EFS_OK) {
@@ -27847,9 +28199,16 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         t_fin1 = now_us_();
         /* Committed everything committable; tell the client to retry the
          * skipped losers (its residual report re-pulls and replays just
-         * those). The resolve pass below stays gated on a fully clean
-         * round, matching the old whole-batch STALE behavior. */
+         * those). */
         rc = host_report_stale_verdict(rc, had_stale);
+        int no_resolve = 0;
+#if EFS_FAULTS
+        int fault = rc == EFS_OK ? host_fault_report_stale(recs, count) : 0;
+        if (fault) {
+            rc = EFS_ERR_STALE;
+            no_resolve = fault == 2;
+        }
+#endif
         host_report_note.phase = fail_phase;
         /* G2: name the request, so a failed split joins its receipt. */
         if (count >= 256u || n_inval ||
@@ -27871,19 +28230,8 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * reached the client was the 9-client fsync EIO. */
         if (rc == EFS_ERR_NOT_FOUND)
             rc = EFS_ERR_BUSY;
-        /* Once per inode, not per chunk: append_open is a KV scan, and a 2g
-         * file is 16k recs. Doing it per rec times out the client as NET. */
-        for (k = 0; k < nu && rc == EFS_OK; k++) {
-            int rrc = host_resolve_caught_up(h, uino[k], usz[k], session, &hint);
-
-            if (rrc != EFS_OK) {
-                efs_telemetry_log(0,
-                        "raft-host: report resolve ino=%llu rc=%d why=%s (retry)\n",
-                        (unsigned long long)uino[k], rrc,
-                        host_resolve_why ? host_resolve_why : "-");
-                rc=rrc;
-            }
-        }
+        if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))
+            rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);
         /* Same bounded slow-call policy as report-split. Unlike that line,
          * these disjoint phases include ReadIndex/admission and append
          * completion; finish alone must not be mistaken for all REPORT work. */

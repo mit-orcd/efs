@@ -12,6 +12,11 @@ Checked, through host_apply:
   * a valid DECIDE with the opposite verdict is a transaction conflict
     (PROTO): the log advances, the first verdict stands, the group stays
     compatible: distinct from a malformed encoding;
+  * a CREATE_REFUSAL (the production branch of host_apply_dispatch) with a
+    verdict byte above 2, a wrong length or a foreign shard halts the group
+    the same way; a valid one applies;
+  * so does an EXPIRY_RENEW with a wrong length or for another group's inode
+    (its production branch); a well-formed one for a missing inode is a verdict;
   * every truncated length of both commands, appended bytes (one byte, a
     whole extra shard, a full extra word), decision values other than
     COMMIT/ABORT, participant counts 0 and EFS_TXN_MAX_PART+1, an
@@ -37,8 +42,17 @@ def function(head):
 def define(name):
     return re.search(r'^#define %s\b.*$' % name, s, re.M).group(0) + '\n'
 
+def between(text, head, end):
+    a = text.index(head)
+    return text[a:text.index(end, a)]
+
+refusal = between(s, '    if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {', '    if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {')
+renew = between(s, '    if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {', '    if(cmd[0]==EFS_MD_CMD_APPEND_CATCHUP)')
+shard_group = between((root / 'include/efs/raft.h').read_text(),
+                      'static inline uint8_t efs_raft_shard_group(', '\n}') + '\n}\n'
+
 code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_RC_MASK 15\n' + \
-    ''.join(define(n) for n in ('HOST_LOCK_LEN', 'HOST_RETIRE_LEN')) + r'''
+    ''.join(define(n) for n in ('HOST_LOCK_LEN', 'HOST_RETIRE_LEN', 'HOST_OPID_TRAILER')) + r'''
 #include "efs/metrics.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
@@ -46,6 +60,7 @@ code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_
 #include "efs/meta_cmd.h"
 #include "efs/txn.h"
 #include "efs/meta_apply.h" /* W77: RESOLVE/RETIRE apply through the publication stages */
+#include "efs/session.h"
 #include "../src/server/apply_ring.h"
 #include <assert.h>
 #include <pthread.h>
@@ -60,15 +75,18 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define EFS_RAFT_LEADER 1
 #define APPLY_LOG(...) ((void)0)
 #define WP_APPLY 0
+#define EFS_RAFT_GROUP_SHARD 0
+#define EFS_RAFT_GROUP_SHARD2 2
 struct efs_raft {int role,campaign,stepped;};
 struct efs_raft_host;
 struct host_group {
     uint8_t group;int import_block,import_dirty,kv_incomplete,incompatible;
     int damaged_row;uint32_t damaged_key_len;uint8_t damaged_key[EFS_KV_KEY_MAX];
     uint64_t incompat_index,incompat_term;uint32_t incompat_len;uint8_t incompat_tag,incompat_sub;
+    int halt_txn;uint32_t halt_shard;struct efs_txid halt_txid;
     struct efs_raft *r;struct efs_raft_host *host;struct efs_arc_slot arc[HOST_APPLY_RC_RING];
 };
-struct efs_raft_host {struct efs_kv *kv;int snap_batch;uint64_t apply_extra,obs_apply_cnt,obs_apply_cycle_us,apply_progress;};
+struct efs_raft_host {struct efs_kv *kv;int snap_batch;uint64_t apply_extra,obs_apply_cnt,obs_apply_cycle_us,apply_progress;uint32_t full_shard;struct efs_txid full_txid;};
 static int write_prof_on(void){return 0;}
 static uint64_t wprof_now(void){return 0;}
 static void wprof_add(int k,uint64_t v){(void)k;(void)v;}
@@ -80,10 +98,11 @@ static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
 ''' + function('static void wr64be(') + function('static uint64_t rd64be(') + \
     function('static void wr32be(') + function('static uint32_t rd32be(') + \
-    function('static int apply_txn_cmd(') + r'''
+    function('static int apply_txn_cmd(') + function('static void unpack_opid_trailer(') + '\n' + shard_group + r'''
 static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t term,uint8_t group,
                                const uint8_t *cmd,uint32_t clen){
-    (void)index;(void)term;(void)group;
+    (void)index;(void)term;
+''' + refusal + renew + r'''
     assert(cmd[0]==EFS_MD_CMD_DECIDE || cmd[0]==EFS_MD_CMD_TXN_RETIRE);
     return apply_txn_cmd(h,cmd,clen);
 }
@@ -214,10 +233,42 @@ int main(int argc,char **argv){
     assert(efs_txn_decision_count(H.kv,bc,&live,&retired)==EFS_OK);
     /* A RETIRE of an unknown txn is a verdict (NOT_FOUND), not malformed. */
     { struct efs_txid z;mint(&z,t0+7200*SEC,9);n=retire(cmd,&z,5,t0+7200*SEC);ok(cmd,n); }
+    /* CREATE_REFUSAL: a valid one records its verdict; a frame no build sends halts the group. */
+    {
+        uint8_t r[6+HOST_OPID_TRAILER+1]={EFS_MD_CMD_CREATE_REFUSAL},uuid[EFS_OPID_UUID_LEN]={9};
+        const uint32_t sh=2,len=6+HOST_OPID_TRAILER;
+        assert(efs_raft_shard_group(sh)==2);
+        assert(efs_session_create(H.kv,uuid,1)==EFS_OK && efs_session_register(H.kv,uuid,1,sh)==EFS_OK &&
+               efs_session_establish(H.kv,sh,uuid,1)==EFS_OK);
+        wr32be(r+1,sh);r[5]=2;memcpy(r+6,uuid,EFS_OPID_UUID_LEN);
+        wr32be(r+6+EFS_OPID_UUID_LEN,1);wr64be(r+6+EFS_OPID_UUID_LEN+4,5);
+        for(uint32_t l=1;l<len;l++)bad(r,l,"refusal truncated");
+        bad(r,len+1,"refusal +1 byte");
+        for(unsigned v=3;v<256;v++){memcpy(m,r,len);m[5]=(uint8_t)v;bad(m,len,"refusal verdict");}
+        memcpy(m,r,len);wr32be(m+1,sh+1);bad(m,len,"refusal shard of the other group");
+        wr32be(m+1,EFS_KV_SHARD_MASK+1);bad(m,len,"refusal shard out of range");
+        ok(r,len);
+        struct efs_opid id={.session_epoch=1,.seq=5};memcpy(id.client_uuid,uuid,EFS_OPID_UUID_LEN);
+        struct efs_opid_reply reply;
+        assert(efs_meta_apply_opid_probe(H.kv,sh,&id,&reply)==1 && reply.rc==EFS_ERR_OVERFLOW);
+    }
+    /* EXPIRY_RENEW: a frame no build sends halts; a well-formed one (here of a missing inode) is a verdict. */
+    {
+        uint8_t w[46]={EFS_MD_CMD_EXPIRY_RENEW};
+        efs_ino_t ino=2,other=2;
+        while(efs_raft_shard_group(efs_kv_inode_shard(ino))!=2)ino++;
+        while(efs_raft_shard_group(efs_kv_inode_shard(other))==2)other++;
+        wr64be(w+1,ino);wr64be(w+9,1);
+        for(uint32_t l=1;l<45;l++)bad(w,l,"renew truncated");
+        bad(w,46,"renew +1 byte");
+        memcpy(m,w,45);wr64be(m+1,other);bad(m,45,"renew inode of the other group");
+        ok(w,45);
+    }
     efs_kv_lsm_close(H.kv);
     free(keep.b);free(reopened.b);
-    printf("txn apply exact: %u malformed DECIDE/TXN_RETIRE entries halted the group with the store unchanged "
-           "(also after restart); valid entries, a conflicting verdict and an unknown RETIRE advance PASS\n",refused);
+    printf("txn apply exact: %u malformed DECIDE/TXN_RETIRE/CREATE_REFUSAL/EXPIRY_RENEW entries halted the group with the store "
+           "unchanged (DECIDE and RETIRE also after restart); valid entries, a conflicting verdict and an unknown "
+           "RETIRE advance PASS\n",refused);
     return 0;
 }
 '''

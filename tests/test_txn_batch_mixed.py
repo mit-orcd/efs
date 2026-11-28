@@ -43,7 +43,7 @@ code = r'''
 #define APPLY_LOG(...) ((void)0)
 #define HOST_RETIRE_LEN 29u
 #define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)
-struct efs_raft_host {struct efs_kv *kv;};
+struct efs_raft_host {struct efs_kv *kv;uint32_t full_shard;struct efs_txid full_txid;};
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}

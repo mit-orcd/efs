@@ -20,9 +20,13 @@
  * The one-byte wire count remains unchanged; older binaries must not
  * participate in transactions exceeding their 64-participant capacity. */
 #define EFS_TXN_MAX_PART 144
-/* Apply accumulator capacities, shared with admission accounting. */
-#define EFS_TXN_DROP_ITEMS 32u
-#define EFS_TXN_RESOLVE_ITEMS 48u
+#define EFS_TXN_DROP_ITEMS 32u /* one DROP batch; a longer DROP pages inside the same apply */
+/* RESOLVE builds one batch, grown EFS_TXN_RESOLVE_BLOCK items at a time. One record costs it at most
+ * EFS_TXN_RECORD_APPLY_KEYS keys (row, version, orphan, the record's delete). The coordinator refuses to stage more
+ * than EFS_TXN_APPLY_RECORDS records of one transaction, so no entry of it outgrows the apply scope. */
+#define EFS_TXN_RESOLVE_BLOCK 48u
+#define EFS_TXN_RECORD_APPLY_KEYS 4u
+#define EFS_TXN_APPLY_RECORDS (EFS_KV_APPLY_KEYS / EFS_TXN_RECORD_APPLY_KEYS)
 #define EFS_TXN_NAMESPACE_MAX_PART EFS_TXN_MAX_PART
 #define EFS_TXN_PARTS_BYTES (1u + 4u * EFS_TXN_MAX_PART)
 #define EFS_TXN_BASE_VALUE_MAX (16u + 24u * EFS_FENCE_HISTORY_MAX)
@@ -229,6 +233,8 @@ int efs_txn_key_guarded(struct efs_kv *,const uint8_t *,uint32_t);
 int efs_txn_key_exclusive(struct efs_kv *kv, const uint8_t *key, uint32_t klen);
 
 int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *key, uint32_t klen);
+/* A stored exclusive intent's operation: 1 PUT, 0 DEL, EFS_ERR_PROTO when it does not decode. */
+int efs_txn_intent_is_put(const uint8_t *val, uint32_t vlen);
 /* Receipt-window probe: an EXCL intent, this sequence's pending verdict,
  * or a pending ACK covering it is BUSY. Other sequences commute and cannot
  * answer or reclaim this identity. Malformed/overfull scans fail closed. */

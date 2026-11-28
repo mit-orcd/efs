@@ -1107,6 +1107,245 @@ static void test_queued_import_dropped(uint64_t applied, int role, int expect_dr
     fixture_free(&f);
 }
 
+/* K199: one entry takes any number of a transaction's records up to the apply ceiling; past it the group halts with one
+ * line naming the entry, the transaction and the cause, and nothing of the entry reaches the store. A failed allocation
+ * is still retried, and DROP takes any number of records. */
+static __thread unsigned calloc_countdown; /* this thread's n-th calloc from now fails */
+static __thread int calloc_failed;
+static __thread unsigned grow_blocks_failed, grow_items_failed; /* failed allocations that grow a RESOLVE batch */
+void *__real_calloc(size_t, size_t);
+void *__wrap_calloc(size_t n, size_t sz)
+{
+    if (calloc_countdown && !--calloc_countdown) {
+        calloc_failed = 1;
+        grow_blocks_failed += n == EFS_TXN_RESOLVE_BLOCK && sz > EFS_TXN_RECORD_MAX;
+        grow_items_failed += (n == 2u * EFS_TXN_RESOLVE_BLOCK || n == 4u * EFS_TXN_RESOLVE_BLOCK) &&
+                             sz == sizeof(struct efs_kv_item);
+        return NULL;
+    }
+    return __real_calloc(n, sz);
+}
+
+static struct efs_txid k199_txid(uint8_t id)
+{
+    struct efs_txid t = {{0}};
+    t.bytes[0] = id;
+    t.bytes[15] = 0x99;
+    return t;
+}
+
+static void k199_guards(struct efs_raft_host *h, uint8_t id, uint32_t shard, uint32_t n)
+{
+    struct efs_txid t = k199_txid(id);
+    struct efs_txn_parts p = {0};
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+
+    p.n = 1;
+    p.shard[0] = shard;
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(efs_kv_key_inode(shard, 100000u * id + i, key, &kl) == EFS_OK &&
+                  efs_txn_prepare_guard(h->kv, &t, &p, key, kl, 0) == EFS_OK, "K199 prepare a guard");
+}
+
+static uint32_t k199_pending(struct efs_raft_host *h, uint8_t id, uint32_t shard, uint32_t n)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0, left = 0;
+
+    for (uint32_t i = 0; i < n; i++) {
+        CHECK(efs_kv_key_inode(shard, 100000u * id + i, key, &kl) == EFS_OK, "K199 key");
+        left += efs_txn_key_guarded(h->kv, key, kl) != EFS_OK;
+    }
+    return left;
+}
+
+static int k199_cursor(struct efs_raft_host *h, uint64_t index)
+{
+    uint8_t key[7], want[16], got[16];
+    uint32_t n = sizeof(got);
+
+    host_kv_cursor(0, index, key, want);
+    return efs_kv_get(h->kv, key, sizeof(key), got, &n) == EFS_OK && n == 16 && !memcmp(got, want, 16);
+}
+
+static uint32_t k199_batch(uint8_t *out, const uint8_t ids[2], const uint32_t shards[2])
+{
+    uint32_t at = 4;
+
+    out[0] = EFS_MD_CMD_TXN_BATCH;
+    out[1] = EFS_MD_CMD_RESOLVE;
+    out[2] = 0;
+    out[3] = 2;
+    for (int i = 0; i < 2; i++) {
+        struct efs_txid t = k199_txid(ids[i]);
+        out[at++] = 0;
+        out[at++] = 22;
+        pack_resolve(out + at, &t, shards[i], EFS_TXN_COMMIT);
+        at += 22;
+    }
+    return at;
+}
+
+/* host_apply with stderr captured into line */
+static int k199_apply(struct host_group *g, uint64_t index, const uint8_t *cmd, uint32_t clen, char *line, size_t cap)
+{
+    char path[EFS_TEST_PATH];
+    int fd, saved, rc;
+    ssize_t n;
+
+    efs_test_path(path, sizeof(path), "k199-apply-log-XXXXXX");
+    fd = efs_test_mkstemp(path);
+    CHECK(fd >= 0, "K199 capture file");
+    fflush(stderr);
+    saved = dup(2);
+    dup2(fd, 2);
+    rc = host_apply(g, index, 1, cmd, clen);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    n = pread(fd, line, cap - 1, 0);
+    close(fd);
+    unlink(path);
+    line[n < 0 ? 0 : n] = 0;
+    return rc;
+}
+
+/* A host with an empty store: the snapshot fixture's image and seeded rows are not needed here. */
+static void k199_make(struct fixture *f)
+{
+    struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    char sub[EFS_TEST_PATH + 16];
+
+    memset(f, 0, sizeof(*f));
+    efs_test_path(f->dir, sizeof(f->dir), "efs-k199-XXXXXX");
+    CHECK(efs_test_mkdtemp(f->dir) != NULL, "tmpdir");
+    f->h = calloc(1, sizeof(*f->h));
+    CHECK(f->h != NULL, "host");
+    snprintf(sub, sizeof(sub), "%s/host", f->dir);
+    f->h->kv = efs_kv_lsm_open(sub, &nosync);
+    CHECK(f->h->kv != NULL && pthread_mutex_init(&f->h->mu, NULL) == 0, "open host kv");
+    for (int i = 0; i < HOST_NGROUPS; i++) {
+        f->h->g[i].host = f->h;
+        f->h->g[i].group = (uint8_t)i;
+        f->h->g[i].part_fd = -1;
+    }
+}
+
+static void k199_reopen(struct fixture *f)
+{
+    struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    char sub[EFS_TEST_PATH + 16];
+
+    efs_kv_lsm_close(f->h->kv);
+    snprintf(sub, sizeof(sub), "%s/host", f->dir);
+    f->h->kv = efs_kv_lsm_open(sub, &nosync);
+    CHECK(f->h->kv != NULL, "reopen");
+}
+
+static void test_k199_resolve_halt(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    struct efs_txid t;
+    uint8_t cmd[64];
+    char line[2048];
+
+    /* Several hundred records on one shard: one entry, applied whole, also across a restart before and after. */
+    k199_make(&f);
+    g = &f.h->g[0];
+    t = k199_txid(1);
+    k199_guards(f.h, 1, 1, 600);
+    k199_reopen(&f);
+    pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
+    CHECK(k199_apply(g, 1, cmd, 22, line, sizeof(line)) == EFS_OK && !g->incompatible && k199_cursor(f.h, 1) &&
+          !k199_pending(f.h, 1, 1, 600), "600 records apply");
+    k199_reopen(&f);
+    CHECK(k199_cursor(f.h, 1) && !k199_pending(f.h, 1, 1, 600), "and stay applied");
+    fixture_free(&f);
+
+    /* One batch whose two RESOLVEs each fit but together write more than the apply scope takes: halt, nothing applied. */
+    uint8_t ids[2] = {3, 4};
+    uint32_t shards[2] = {1, 3}; /* odd shards are group 0 */
+    const uint32_t half = EFS_KV_APPLY_KEYS / 2u + 100u;
+
+    k199_make(&f);
+    g = &f.h->g[0];
+    k199_guards(f.h, 3, 1, half);
+    k199_guards(f.h, 4, 3, half);
+    CHECK(k199_apply(g, 1, cmd, k199_batch(cmd, ids, shards), line, sizeof(line)) == EFS_ERR_TXN_FULL &&
+          g->incompatible && !k199_cursor(f.h, 1), "a batch over the ceiling halts");
+    CHECK(strstr(line, "raft-host: group=0 INCOMPATIBLE entry index=1 term=1 tag=") != NULL &&
+          strstr(line, "txid=04000000000000000000000000000099 shard=3: the entry writes more than one apply takes "
+                       "(32768 keys, 67108864 bytes); apply halted, group not served\n") != NULL,
+          "the line names the entry, the transaction and the cause");
+    CHECK(k199_pending(f.h, 3, 1, half) == half && k199_pending(f.h, 4, 3, half) == half, "nothing of it applied");
+    CHECK(k199_apply(g, 1, cmd, k199_batch(cmd, ids, shards), line, sizeof(line)) == EFS_ERR_UNSUPPORTED && !line[0],
+          "sticky, logged once");
+    fixture_free(&f);
+
+    /* One RESOLVE of more items than the ceiling: the accumulator stops there. */
+    k199_make(&f);
+    g = &f.h->g[0];
+    t = k199_txid(2);
+    k199_guards(f.h, 2, 1, EFS_KV_APPLY_KEYS + 1u);
+    pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
+    CHECK(k199_apply(g, 1, cmd, 22, line, sizeof(line)) == EFS_ERR_TXN_FULL && g->incompatible &&
+          !k199_cursor(f.h, 1) && strstr(line, "shard=1: the entry writes more than one apply takes") != NULL &&
+          k199_pending(f.h, 2, 1, EFS_KV_APPLY_KEYS + 1u) == EFS_KV_APPLY_KEYS + 1u, "one RESOLVE over the ceiling");
+    fixture_free(&f);
+
+    /* DROP of three pages of records applies. */
+    k199_make(&f);
+    g = &f.h->g[0];
+    t = k199_txid(5);
+    k199_guards(f.h, 5, 1, 70);
+    pack_drop(cmd, &t, 1);
+    CHECK(k199_apply(g, 1, cmd, 21, line, sizeof(line)) == EFS_OK && !g->incompatible && k199_cursor(f.h, 1) &&
+          !k199_pending(f.h, 5, 1, 70), "DROP takes 70 records");
+    fixture_free(&f);
+
+    /* Each allocation of a RESOLVE apply that grows its batch fails once: never a halt, nothing of it visible, and the
+     * same index then applies. A failure after the commit's WAL append makes the store refuse writes (I/O error) until
+     * it is reopened, as a restart does. */
+    uint32_t refused = 0, reopened = 0, k;
+
+    grow_blocks_failed = grow_items_failed = 0;
+    for (k = 1; k < 512; k++) {
+        k199_make(&f);
+        g = &f.h->g[0];
+        t = k199_txid(6);
+        k199_guards(f.h, 6, 1, 100);
+        pack_resolve(cmd, &t, 1, EFS_TXN_COMMIT);
+        calloc_failed = 0;
+        calloc_countdown = k;
+        int rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
+        calloc_countdown = 0;
+        CHECK(!g->incompatible, "a failed allocation does not halt");
+        if (!calloc_failed) {
+            CHECK(rc == EFS_OK, "no allocation left to fail");
+            fixture_free(&f);
+            break;
+        }
+        CHECK(rc == EFS_ERR_NOMEM && !k199_cursor(f.h, 2) && k199_pending(f.h, 6, 1, 100) == 100,
+              "refused, nothing applied, to be retried");
+        rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
+        if (rc == EFS_ERR_IO) {
+            reopened++;
+            k199_reopen(&f);
+            rc = k199_apply(g, 2, cmd, 22, line, sizeof(line));
+        }
+        CHECK(rc == EFS_OK && !g->incompatible && k199_cursor(f.h, 2) && !k199_pending(f.h, 6, 1, 100),
+              "the retried entry applied");
+        refused++;
+        fixture_free(&f);
+    }
+    printf("K199 allocation failures tried: %u (%u value blocks, %u item arrays), %u needed the store reopened\n",
+           refused, grow_blocks_failed, grow_items_failed, reopened);
+    /* 100 records: value blocks 2 and 3, one doubled item array past 48 and one past 96 */
+    CHECK(k < 512 && grow_blocks_failed == 2 && grow_items_failed == 2, "every allocation was tried, each growth one");
+}
+
 int main(void)
 {
     CHECK(snap_import_host_main() == 0, "tests/test_snap_import_host.c checks");
@@ -1147,6 +1386,8 @@ int main(void)
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 0);
     stub_resync_pending = 1;
     test_queued_import_dropped(INCL, EFS_RAFT_LEADER, 1);
+    test_k199_resolve_halt();
+    printf("PASS K199: an over-full RESOLVE halts the group with the line; DROP pages; a failed allocation is retried\n");
     printf("PASS K113: newer snapshot chunk keeps the import, the pump steps and installs it without a leader retry\n");
     return 0;
 }

@@ -112,7 +112,9 @@ def plan_errors(root, plan, groups, gate_names=None):
                 errors += [f'{r["row"]}: repetition {x} is not in {g}' for x in named if x not in ('*', '-') and x not in have]
         if gate_names is not None and r['gates'] != '-':
             for item in r['gates'].split(';'):
-                errors += [f'{r["row"]}: gate {x} is not a qualify gate' for x in item.partition('=')[2].split('+') if x not in gate_names]
+                soak = item.partition('=')[0] in cr.SOAKS  # a soak group asserts one thing by name: its memory verdict
+                errors += [f'{r["row"]}: gate {x} is not a qualify gate' for x in item.partition('=')[2].split('+')
+                           if not (x == 'memory' if soak else x in gate_names)]
     for g in gr.values():
         if bool(g.get('copy')) != bool(g.get('copy_s')):
             errors.append(f'group {g["group"]}: copy and copy_s go together')
@@ -137,7 +139,36 @@ def batch_labels(root, command):
     return [l.split('\t')[0] for f in files for l in f.read_text().splitlines() if l.strip() and not l.startswith('#')]
 
 
+def check_plan():
+    """Read-only docs gate; share the candidate test's validator without running workloads."""
+    errors = plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv',
+                         ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT))
+    for error in errors:
+        print('FAIL candidate plan: ' + error)
+    if not errors:
+        print('PASS candidate plan')
+    return bool(errors)
+
+
 class Plan(unittest.TestCase):
+    def test_docs_check_plan(self):
+        recipe = subprocess.run(['make', '-n', 'docs-check'], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(recipe.returncode, 0, recipe.stderr)
+        self.assertIn('python3 tests/test_candidate_run.py --check-plan', recipe.stdout.splitlines())
+        with tempfile.TemporaryDirectory(prefix='efs-docs-plan-') as d:
+            plan = Path(d) / 'scripts'
+            plan.mkdir()
+            lines = (ROOT / 'scripts/candidate_plan.tsv').read_text().splitlines(True)
+            for row in ('K088', 'K105'):  # FIXED and VERIFY must both be diagnosed.
+                (plan / 'candidate_plan.tsv').write_text(''.join(l for l in lines if not l.startswith(row + '\t')))
+                # Use the real tree for existence checks while replacing only the plan input.
+                real = plan_errors
+                with mock.patch.dict(check_plan.__globals__, {
+                        'plan_errors': lambda root, p, g, gates: real(root, plan / p.name, g, gates)}), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertTrue(check_plan())
+                self.assertIn(row + ': no plan line', out.getvalue())
+
     def test_tree(self):
         self.assertEqual(plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv', ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT)), [])
         unanswered = [(r['row'], g) for r in cr.table(ROOT / 'scripts/candidate_plan.tsv') for g in r['groups'].split(',')
@@ -322,14 +353,39 @@ class Plan(unittest.TestCase):
                                    capture_output=True, text=True, env=dict(os.environ, LOGS=json.dumps(logs), ERRORS=errors))
                 self.assertEqual(r.returncode, rc, f'{name}: {r.stdout}{r.stderr}')
                 self.assertIn(why, r.stdout, name)
-            for n, flag in enumerate(((), ('--no-reread',))):  # B is told where the stopped writer's log will be, or nothing
+            # Force A's last write to begin only after B reaches its final pass.
+            # FIFO hand-off orders events without a timer or a scheduling assumption.
+            worker = w125 / 'w125_concurrent.py'
+            original = worker.read_text()
+            worker.write_text("import os, sys\n"
+                              "if os.environ.get('LATE_WRITER'):\n"
+                              "    fifo = os.environ['LATE_WRITER']\n"
+                              "    if '--remote' in sys.argv:\n"
+                              "        with open(fifo, 'w') as f: f.write('finish')\n"
+                              "        assert '--writer-gone-fd' in sys.argv, 'final pass lacks writer barrier'\n"
+                              "        fd = int(sys.argv[sys.argv.index('--writer-gone-fd') + 1])\n"
+                              "        assert os.read(fd, 1) == b''\n"
+                              "        assert open(fifo + '.last').read() == 'last write returned'\n"
+                              "    else:\n"
+                              "        with open(fifo) as f: assert f.read() == 'finish'\n"
+                              "        with open(fifo + '.last', 'w') as f: f.write('last write returned')\n"
+                              + original)
+            fifo = Path(d) / 'late-writer'
+            os.mkfifo(fifo)
+            r = subprocess.run([sys.executable, str(harness), '--work', f'{d}/late', '--seconds', '0',
+                                '--b-delay', '0', '--no-reread'], capture_output=True, text=True,
+                               env=dict(os.environ, LOGS='{}', ERRORS='0', LATE_WRITER=str(fifo)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            worker.write_text(original)
+            for n, flag in enumerate(((), ('--no-reread',))):  # Both modes wait for the stopped writer; re-reading is independent
                 w = Path(d) / f'r{n}'
                 r = subprocess.run([sys.executable, str(harness), '--work', str(w), '--seconds', '0', '--b-delay', '0', *flag],
                                    capture_output=True, text=True, env=dict(os.environ, LOGS='{}', ERRORS='0'))
                 a, b = (w / 'out/a.txt').read_text(), (w / 'out/b.txt').read_text()
                 self.assertIn(f'--writes-log {w}/out/a.writes --mismatch-dir {w}/out/mismatch-a', a)
-                self.assertEqual(f'--writer-done {w}/out/a.stopped --writer-gone-fd ' in b, not flag, b)
-                self.assertEqual('writer gone, log in place' in b, not flag, b)
+                self.assertEqual(f'--writer-done {w}/out/a.stopped --writer-gone-fd ' in b, True, b)
+                self.assertEqual('writer gone, log in place' in b, True, b)
+                self.assertEqual('--no-final-reread' in b, bool(flag), b)
                 self.assertTrue((w / 'out/a.stopped').is_file())
                 self.assertIn(f'B final re-read {"off" if flag else "on"}', r.stdout)
                 self.assertIn('--save-cap 10000', a)
@@ -765,6 +821,23 @@ class Driver(unittest.TestCase):
         (o / 'result.json').unlink()
         self.assertIn('no result.json', judge()[1])
         self.assertEqual(cr.outcome('SK', dict(g, proof='-'), 0, 'done', '', self.d)[0], 'PASS')
+
+    def test_soak_memory_verdict_decides_its_row(self):
+        """K183 asks SK for its memory verdict: a soak that passed without judging memory leaves the row NOTRUN."""
+        plan = {r['row']: r for r in cr.table(ROOT / 'scripts/candidate_plan.tsv')}
+        a = argparse.Namespace(groups_all={g['group']: g for g in cr.table(ROOT / 'scripts/candidate_groups.tsv')},
+                               transport='tcp', skip='', rdma_dev=None, make_test=None)
+        (self.d / 'sk/o').mkdir(parents=True)
+        judged = lambda row, rc: cr.checks(plan[row], {'SK': dict(status='done', verdict=rc, note='rc', wall_s='1')}, None, self.d, a)
+        sk = lambda row, rc='PASS': next(v for k, v, *_ in judged(row, rc) if k == 'SK')
+        self.assertEqual(sk('K183'), 'NOTRUN')  # no result.json
+        for said, want in ((dict(verdict='NOTRUN'), 'NOTRUN'), ('text', 'NOTRUN'), (dict(verdict='FAIL'), 'FAIL'), (dict(verdict='PASS'), 'PASS')):
+            (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=said)))
+            self.assertEqual(sk('K183'), want, said)
+        self.assertEqual(sk('K183', 'FAIL'), 'FAIL')  # memory cannot rescue a failed soak
+        (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='NOTRUN'))))
+        self.assertEqual(sk('K198'), 'NOTRUN')  # the mount memory row asks too
+        self.assertEqual(sk('K015'), 'PASS')  # a row that does not ask is judged by the soak alone
 
     def batch(self, rows, command, timeout=30, proof='-', group='OT', transport='tcp'):
         """One own-run batch group and plan rows (row, reps) on it."""
@@ -1242,4 +1315,6 @@ class Driver(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--check-plan']:
+        raise SystemExit(check_plan())
     unittest.main()

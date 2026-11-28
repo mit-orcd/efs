@@ -28,9 +28,11 @@
  *   CLOSE within its deadline and fails with the edge's error otherwise,
  *   then opens afresh). A retained row counts as open: the
  *   inode stays pinned in the cache evictor and GETATTR keeps its open-fd
- *   path until the CLOSE is proven. An abandoned CREATE whose cleanup is
- *   still owed is a struct efs_pending_create, queued by namespace.c and
- *   drained by the retry pass oldest first.
+ *   path until the CLOSE is proven. A CREATE no descriptor owns holds a
+ *   struct efs_pending_create (128 per client) until its cleanup is proven:
+ *   mknod's settles it before replying (efs_pending_create_settle); an
+ *   abandoned CREATE, or one still owed then, is queued and drained by the
+ *   retry pass oldest first, one per pass.
  *
  * Operations and their answers
  *   efs_open_acquire_fileid(ino, gen)   take this descriptor's open: the
@@ -59,6 +61,14 @@
  *       deadline. EFS_OK when nothing is retained or pending, EFS_ERR_BUSY
  *       when something is (also when the deadline is already past), any
  *       other EFS_ERR_* from the last edge proven.
+ *   efs_pending_create_alloc(deadline, &entry)   take one of the 128
+ *       slots, waiting for a free one until deadline (ms, monotonic).
+ *       EFS_ERR_BUSY when none was freed in time, EFS_ERR_NOMEM.
+ *   efs_pending_create_settle(entry, deadline)   clear a finished CREATE's
+ *       pending token on the caller's budget (the earlier of deadline and
+ *       the caller's RPC deadline), retrying EFS_ERR_BUSY, EFS_ERR_NET and
+ *       EFS_ERR_NOT_PRIMARY. Takes the entry: it is freed when nothing is
+ *       owed, queued otherwise.
  *   efs_client_ino_is_open(ino)   1 while a row exists for ino, retained
  *       rows included (client_internal.h; the evictor's pin test).
  *   efs_open_retained()   rows waiting for a confirmed last close (count
@@ -67,7 +77,15 @@
  *   efs_open_append_handoff(ino, *publishing)   append.c's publication
  *       gate: the row's handoff time (0 when none or no row) and whether
  *       a publication is running.
- *   efs_open_append_burst_note(ino, now)   count one append write on
+ *   efs_open_append_published_wait(ino)   K171: wait while a publication
+ *       runs on the row, ending B after its record's last progress or at the
+ *       thread deadline (EFS_ERR_BUSY).
+ *   pub, below: a zeroed struct efs_watch on the publisher's stack, naming
+ *       one publication from the call that starts it to the call that ends
+ *       it, which the publisher makes inside the same wait scope, always
+ *       (also when the row is gone; a row that is no longer this
+ *       publication's is left alone).
+ *   efs_open_append_burst_note(ino, now, pub)   count one append write on
  *       the row: 1 when this write must publish first (32 writes or one
  *       second since efs_open_append_burst_begin; the row is marked
  *       publishing and its burst emptied), 0 otherwise, also when a
@@ -75,7 +93,7 @@
  *   efs_open_append_burst_begin(ino, now)   K143: the first successful
  *       reserve of a burst starts its age clock, so time spent queued for
  *       the file is not charged to the turn.
- *   efs_open_append_burst_published(ino, rc, done_ms)   end that
+ *   efs_open_append_burst_published(ino, rc, done_ms, pub)   end that
  *       publication: on EFS_OK the age clock is cleared (the next reserve
  *       starts it) and a
  *       100 ms handoff window opens for a competing client; on failure
@@ -89,11 +107,11 @@
  *       idle) with unpublished writes, not being published and not yet
  *       taken in `pass`; the row is rotated behind the others, not marked.
  *       Visits only the append-active list, never the table.
- *   efs_open_append_idle_begin(ino, now)   with the stripe held: 1 when the
+ *   efs_open_append_idle_begin(ino, now, pub)   with the stripe held: 1 when the
  *       row is still idle as of `now`; it is then marked publishing and its
  *       burst emptied (later writes, also during the publication, are a new
  *       burst).
- *   efs_open_append_idle_done(ino, rc, left, done_ms)   end that
+ *   efs_open_append_idle_done(ino, rc, left, done_ms, pub)   end that
  *       publication: EFS_OK opens the handoff window; left (bytes still
  *       unpublished) or rc != EFS_OK re-arms the row for one bound later
  *       (a failure also makes the next write publish first).
@@ -116,16 +134,20 @@ int efs_open_release_pending(efs_ino_t ino);
 int efs_open_close_unadmitted(efs_ino_t ino);
 unsigned efs_open_retained(void);
 uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing);
-int efs_open_append_burst_note(efs_ino_t ino, uint64_t now);
+int efs_open_append_published_wait(efs_ino_t ino);
+struct efs_watch;
+int efs_open_append_burst_note(efs_ino_t ino, uint64_t now,
+                               struct efs_watch *pub);
 void efs_open_append_burst_begin(efs_ino_t ino, uint64_t now);
-void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms);
+void efs_open_append_burst_published(efs_ino_t ino, int rc, uint64_t done_ms,
+                                     struct efs_watch *pub);
 void efs_open_append_write_begin(efs_ino_t ino);
 void efs_open_append_write_end(efs_ino_t ino, uint64_t now);
 int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino);
-int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now);
-void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms);
-/* Same lock/deadline algorithm; attempted records whether a mutex call ran. */
-int wb_lock_budget_observed(pthread_mutex_t *mu, int *attempted);
+int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now,
+                               struct efs_watch *pub);
+void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms,
+                               struct efs_watch *pub);
 int wb_lock_budget(pthread_mutex_t *mu);
 /* WAIT registration and completion are edge-serialized with close. Unknown
  * requests remain row-owned for the existing bounded retry/drain path. */
@@ -141,9 +163,10 @@ int efs_open_flock_call(efs_ino_t,uint32_t,uint64_t,struct efs_file_handle *);
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation);
 int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
                                     uint64_t token, int *handed_off);
-struct efs_pending_create *efs_pending_create_alloc(void);
+int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out);
 void efs_pending_create_free(struct efs_pending_create *entry);
 void efs_pending_create_queue(struct efs_pending_create *entry);
+void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline);
 int efs_open_retry_pass(uint64_t deadline);
 void efs_open_retry_start(void);
 void efs_open_retry_stop(void);

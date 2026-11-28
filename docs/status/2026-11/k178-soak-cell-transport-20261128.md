@@ -194,3 +194,20 @@ After fresh empty mount/process-reference checks, 240 owned fixture store files
 and build/source outputs were pruned; `~/efs-t1` was removed at 10:20:45Z.
 The final host preflight passed and the atomic lock was released. The hand-back
 addendum records the separate evidence manifest hash.
+
+## Completion work: K197 prerequisite
+
+The native reproducer is [`startup_modes.py`](../../../scripts/evidence/k197/startup_modes.py).
+It runs four fresh daemonized/foreground/daemonized/foreground fixtures on one
+reserved Linux RDMA host, with create, write 4 MiB, fsync, exact readback and
+unlink. Every member and client must prove its RDMA startup, and cleanup must
+leave no mounts or readable process references. See its `--help` for the exact
+command; source and binary identities must be retained with its raw results.
+This is a startup regression, not soak acceptance.
+
+The current-devel baseline `b530741b8de0cc37efe1f81f790849d0ec4185dd` on amd/rxe0
+reproduces FAIL/PASS/FAIL/PASS. Each daemonized arm has eight type95 zero-send
+failures; foreground arms complete the file checks. Neither arm has an unusable
+device initialization refusal. A first wrapper-output capture omitted daemon
+transport lines; its result is preserved separately from the corrected explicit
+client-log capture. Fix and live-soak acceptance are pending validation.

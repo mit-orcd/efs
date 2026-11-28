@@ -52,8 +52,9 @@ packs = fn('static uint32_t pack_prep_raw(') + '#define HOST_DECIDE_MAX (23u + 4
     fn('static uint32_t pack_decide(') + fn('static void pack_resolve(')
 cohort = s[s.index('#define HOST_CMD_COHORT_MAX'):s.index('/* DECIDE COMMIT at the coordinator')]
 batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(')
-rawpack = fn('static int host_prep_raw_pack(')
-w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('static void host_report_once(')]
+rawpack = s[s.index('#define HOST_STAGED_TXNS'):s.index('/* noinline, here and on host_prep_async')] + fn('static int host_prep_raw_pack(')
+# ends where the REPORT's resolve pass begins (K194), which has its own test
+w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('/* K194: 1 when every record of ino')]
 assert 'host_pub_units_publish' in w77 and 'host_pub_set_len' in w77
 before = w77
 for old, new in [('uint32_t nset = host_pub_set_len(u), m;', 'uint32_t nset = 1, m;'),

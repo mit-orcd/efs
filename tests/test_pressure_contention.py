@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Production admission and pressure lock: skip a held stripe, preserve errors.
 
-The mutex and wb_lock_budget are real production code. A deterministic clock
-makes the baseline consume its inherited deadline while the first stripe is
-held; the second inode has reclaimable bytes. Storage/credit are adapters,
-not a claim of reproducing the live soak's natural cause.
-PRESSURE_CONTENTION_SOURCE selects concatenated baseline FUSE source.
+fuse_pressure_flush and admission are real production code on a deterministic
+clock; the first stripe is held and the second inode has reclaimable bytes. The
+lock, storage and credit are adapters, not a claim of reproducing the live
+soak's natural cause. PRESSURE_CONTENTION_SOURCE selects other concatenated
+FUSE source.
 """
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
@@ -35,20 +35,24 @@ typedef uint64_t efs_ino_t;
 struct efs_buf_pressure_waiter;
 #define waiter ((struct efs_buf_pressure_waiter *)0)
 static void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w){(void)w;}
+static int mine; /* held through these: only a holder lets go, and before its scope ends */
 /* K171: the entry installs a wait scope; here only whether one is installed. */
-struct efs_wait_scope { struct efs_wait_scope *prev; };
+struct efs_wait_scope { struct efs_wait_scope *prev; int mine; };
 static struct efs_wait_scope *scope_now;
-static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;scope_now=s;}
-static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s);scope_now=s->prev;}
+static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;s->mine=mine;scope_now=s;}
+static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s&&mine==s->mine);scope_now=s->prev;}
 static void *efs_wait_current(void){return scope_now;}
 static void efs_buf_pressure_need(uint64_t b,uint64_t m){(void)b;(void)m;}
 static void efs_buf_pressure_scratch(int published){(void)published;}
 static void efs_buf_pressure_scratch_arm(void){}
 static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
-static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
-static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
-static pthread_mutex_t first=PTHREAD_MUTEX_INITIALIZER, second=PTHREAD_MUTEX_INITIALIZER;
+/* The append lock as a mutex; its queue is test_k171_progress.py's. */
+struct efs_qlock {pthread_mutex_t m;};
+static int efs_qlock_trylock(struct efs_qlock *l,uint64_t ino,const char *op){(void)ino;(void)op;if(pthread_mutex_trylock(&l->m))return EFS_ERR_BUSY;mine++;return EFS_OK;}
+static void efs_buf_pressure_watch(struct efs_qlock *m,int w){(void)m;(void)w;}
+static void efs_buf_pressure_unlock(struct efs_qlock *l){assert(mine>0);mine--;int rc=pthread_mutex_unlock(&l->m);assert(!rc);}
+static struct efs_qlock first={PTHREAD_MUTEX_INITIALIZER}, second={PTHREAD_MUTEX_INITIALIZER};
 static uint64_t now, deadline;
 static int hint, kick_rc=1, cand_calls, one_cand, chain, credit, available, flushes, selected, waits, depth, result, owned;
 static uint64_t stats_now_ms(void){return now;}
@@ -57,8 +61,7 @@ static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_session_fenced(void){return 0;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int efs_buf_pressure_wait(uint64_t d){now=d;waits++;return EFS_ERR_BUSY;}
-static int usleep(unsigned us){now+=(us+999)/1000;waits++;return 0;}
-static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42||ino==43);return ino==42?&first:&second;}
+static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42||ino==43);return ino==42?&first:&second;}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;}
@@ -73,11 +76,11 @@ static void efs_buf_drain_enter(void){assert(!depth);depth++;}
 static void efs_buf_drain_leave(void){assert(depth==1);depth--;}
 static int pressure_flush_locked(efs_ino_t ino){
  assert((ino==43||(chain&&ino==42)) && depth==1);flushes++;
- if(chain&&ino==43){pthread_mutex_unlock(&first);return 0;} /* 42's holder lets go; no room yet */
+ if(chain&&ino==43){pthread_mutex_unlock(&first.m);return 0;} /* 42's holder lets go; no room yet */
  if(chain&&ino==42){available=1;return 0;}
  if(!result){available=1;owned=0;}return result;
 }
-''' + fn('wb_lock_budget_observed')+fn('wb_lock_budget').replace('int wb_lock_budget(', 'int __attribute__((unused)) wb_lock_budget(') + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
+''' + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
 /* As efs_fuse_write: admission runs in the entry's scope. */
 static int write_admit(size_t size){
  struct efs_wait_scope s;efs_wait_scope_enter(&s,deadline);
@@ -85,7 +88,7 @@ static int write_admit(size_t size){
 }
 static void reset(void){now=1;deadline=40;hint=one_cand=cand_calls=0;kick_rc=1;chain=credit=available=flushes=selected=waits=depth=result=0;owned=1;}
 int main(void){
- pthread_mutex_lock(&first);
+ pthread_mutex_lock(&first.m);
  reset();int rc=write_admit(262144);
  printf("held-first available-second: rc=%d flushes=%d waits=%d now=%llu credit=%d\n",rc,flushes,waits,(unsigned long long)now,credit);fflush(stdout);
  assert(!rc && credit && flushes==1 && !waits && now==1 && deadline==40 && !owned && !depth);
@@ -94,7 +97,7 @@ int main(void){
   * the pass returns to 42 and must flush it, not stop as if every candidate were still held. */
  reset();chain=1;assert(!write_admit(4));
  assert(flushes==2 && credit && !waits && !depth);
- efs_buf_unreserve();chain=0;pthread_mutex_lock(&first);
+ efs_buf_unreserve();chain=0;pthread_mutex_lock(&first.m);
  /* Early drain: room exists at entry, a candidate exists at the check, another thread drains it, and
   * the pass finds none. The skipped reserve must be made, armed, before sleeping (not wait to the deadline). */
  reset();available=1;hint=1;kick_rc=0;one_cand=1;
@@ -111,10 +114,10 @@ int main(void){
   * only when its wait ends. */
  reset();result=EFS_ERR_BUSY;assert(write_admit(4)==-EAGAIN);
  assert(flushes==1 && waits==1 && now==deadline && owned && !credit && !depth && deadline==40);
- pthread_mutex_lock(&second);
+ pthread_mutex_lock(&second.m);
  reset();assert(write_admit(4)==-EAGAIN);
  assert(!flushes && !credit && owned && !depth && now==deadline && selected<=24);
- pthread_mutex_unlock(&second);pthread_mutex_unlock(&first);
+ pthread_mutex_unlock(&second.m);pthread_mutex_unlock(&first.m);
  reset();now=deadline;assert(write_admit(4)==-EAGAIN && !selected && !credit);
  puts("pressure contention: alternative reclaim, all-held bounded refusal, expired deadline, real errors and credit ownership PASS");
 }

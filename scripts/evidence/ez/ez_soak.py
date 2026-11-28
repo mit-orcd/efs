@@ -190,6 +190,7 @@ class EZSoak(S.Soak):
             self.note('warmup-complete', files=len(self.manifest))
             self.phase = 'load'
             self.load_start = time.monotonic()
+            self.load_epoch = time.time()  # the memory rule's window; this sampler feeds it nothing: NOTRUN
             result['load_start_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
             self.quiet(True)
             pending = list(result['schedule'])
@@ -207,6 +208,7 @@ class EZSoak(S.Soak):
                     self.verify()
                     verify_at = elapsed + a.verify_seconds
                 self.stop.wait(.25)
+            self.load_end = time.time()
             self.stop.set()
             self.monitor_stop.set()
             for t in self.threads:

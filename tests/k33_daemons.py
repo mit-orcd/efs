@@ -171,14 +171,20 @@ class Cluster:
     def last_run(self, i):
         return self.log(i).rsplit('==== start', 1)[-1]
 
-    def wait_log(self, i, pattern, timeout=30, run=True):
+    def wait_log(self, i, pattern, timeout=30, run=True, count=1):
+        """Wait until node i's log has pattern count times. (Count here: a pattern that chains count copies with
+        '.*' takes time that doubles with each copy.)"""
+        def seen(text):
+            if count == 1:
+                return re.search(pattern, text)
+            return sum(1 for _ in re.finditer(pattern, text)) >= count
         end = time.time() + timeout * SLOW
         while time.time() < end:
-            if re.search(pattern, self.last_run(i) if run else self.log(i)):
+            if seen(self.last_run(i) if run else self.log(i)):
                 return
             self.check_alive()
             if i in self.procs and self.procs[i].poll() is not None and run:
-                if re.search(pattern, self.last_run(i)):
+                if seen(self.last_run(i)):
                     return
                 break
             time.sleep(0.05)

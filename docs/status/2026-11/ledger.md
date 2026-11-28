@@ -4,6 +4,16 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 150 merge](ledger/20261128-013-wave-150.md): **merged into devel Nov 28 (gate `e0c2257d2`)**
+- [Wave 149 merge](ledger/20261128-012-wave-149.md): **merged into devel Nov 28 (gate `2d52733cd`)**
+- [Wave 148 merge](ledger/20261128-011-wave-148.md): **merged into devel Nov 28 (gate `407cb0568`)**
+- [Wave 147 merge](ledger/20261128-010-wave-147.md): **merged into devel Nov 28 (gate `7d3a675ec`)**
+- [Test time limits lowered](ledger/20261128-009-budgets.md)
+- [Wave 144 merge](ledger/20261128-008-wave-144.md): **merged into devel Nov 28 (gate `e51810ef3`)**
+- [Wave 143 merge](ledger/20261128-007-wave-143.md): **merged into devel Nov 28 (gate `f645a41c3`)**
+- [Wave 142 merge](ledger/20261128-006-wave-142.md): **merged into devel Nov 28 (gate `4f8a24ab5`)**
+- [Wave 141 merge](ledger/20261128-005-wave-141.md): **merged into devel Nov 28 (gate `7d7bc341b`)**
+- [Rows K191 and K192](ledger/20261128-004-rows.md)
 - [Wave 139 merge](ledger/20261128-003-wave-139.md): **merged into devel Nov 28 (gate `e57625c18`)**
 - [Host evidence deleted](ledger/20261128-002-host-evidence.md)
 - [Wave 138 merge](ledger/20261128-001-wave-138.md): **merged into devel Nov 28 (gate `45cb9c74b`)**

@@ -973,6 +973,99 @@ at least 95 % of 200 trials (`judge.py --self-test`). Longer-lived servers of th
 second 4 hour run had 0.4–2.8 MiB of such noise, so a noisy series can come out
 undecided.
 
+## K183 long run: result
+
+**Verdict: BOUNDED** by the rule above, for **steady load with no server
+stopped only**. All ten server series (resident memory and heap in use, five
+servers) are flat. Alone this does not settle K183; see also the
+[run with stops](#k183-stop-run-result).
+
+**Run.** Source `42923e467ed25c8eb2013381cd20a3aa6501381e`, amd (32 CPUs,
+119 GB, Linux 7.0.0-43, glibc 2.43, gcc 15.2.0, Python 3.14.4), TCP on loopback,
+O_DIRECT, quota 8G, fault daemon `tests/faults/efsd` `4d8a5e0c…`, `efs-fuse`
+`763f57fb…`, `efs-mgmt` `29cc7824…`, `heapstat.so` `ec3feea2…`, driver `run.py`
+`ccd6bd6b…` (the file committed in `10aa5357e`; full values in
+`long-command.txt` of the evidence). Command as in the rule, 12.5 h.
+Load ran 20:09:37–08:39:37Z (Nov 27–28); the process ended at 08:41:42Z with
+rc 1.
+
+**What the calls did.** 358,019 `fsync` and 44,753 append-plus-`fsync`
+acknowledgements; 178,734 cycles of create, write, `fsync`, `rename`, read back
+and `unlink`, none failed; all 51 full read-back verifies passed, the last after
+both mounts were remounted. The rc 1 is the soak's old RSS rule, its last step:
+8 of 350 windows above 5 % (5.1–7.5 %; member 5 three, member 4 two, members 1
+and 3 and mount 0 one each). It does not enter the verdict.
+
+**Judged** with [`judge.py`](../../../scripts/evidence/k183/judge.py) at
+`76ea0a8a2` and with the copy committed before the launch (`10aa5357e`). Both
+print the same verdict tables, rotation times and verdict; the newer one adds
+thread columns to the descriptive table.
+
+MiB/h with 95 % interval, load hours 2–12.5. Resident levels are medians of the
+first and last load hour; "across its rotation" is the median of the 30 minutes
+after minus the 30 minutes before (5 left out on each side).
+
+| server | resident: whole | resident: late half | heap: whole | heap: late half | resident MiB, first → last | resident across its rotation, MiB | verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | +0.09 [-0.01, +0.18] | -0.07 [-0.25, +0.12] | +0.04 [+0.00, +0.09] | -0.05 [-0.14, +0.04] | 42.7 → 45.0 | +1.4 | flat |
+| 2 | +0.30 [+0.17, +0.42] | +0.48 [+0.21, +0.75] | +0.08 [+0.02, +0.13] | +0.03 [-0.10, +0.17] | 49.0 → 55.1 | +2.2 | flat |
+| 3 | +0.21 [+0.02, +0.39] | +0.41 [+0.02, +0.81] | +0.06 [+0.01, +0.11] | +0.05 [-0.04, +0.14] | 51.8 → 57.7 | +2.8 | flat |
+| 4 | +0.06 [-0.03, +0.15] | -0.04 [-0.20, +0.11] | +0.01 [-0.09, +0.10] | -0.07 [-0.35, +0.21] | 33.2 → 35.2 | +0.4 | flat |
+| 5 (no Raft group) | -0.03 [-0.15, +0.09] | -0.14 [-0.40, +0.12] | -0.00 [-0.07, +0.06] | -0.07 [-0.24, +0.10] | 25.0 → 24.5 | - | flat |
+
+- **Closest to the limit: members 2 and 3**, two of the three the stop run
+  judges. Both are flat only by the second clause (whole-window upper bound 0.42
+  and 0.39 under 0.5; late-half upper bound 0.75 and 0.81 under 1.0), and both
+  late-half resident slopes are above zero (lower bounds +0.21 and +0.02). By 10
+  minute medians member 2 stayed at 51–54 MiB from hour 2 to 9.8 and 53–56 from
+  hour 10; member 3 at 53.5–57.6 and then 56.5–59.2. So each sits about 2 MiB
+  higher from around its own rotation (hour 10.17) on, in resident and anonymous
+  memory, with the heap in use slope about zero. Description only; the cause is
+  not identified, and the run is too short after it to show whether it stays.
+- **`raft.log` rotations, load hours:** member 1 at 7.28, members 2, 3 and 4 at
+  10.17; member 5 did not rotate. No server's resident memory fell across its
+  rotation (the rule looks for a fall of 5 MiB or more), so every series is
+  judged by its slopes. The profile's
+  expectation held: server memory did not follow `raft.log`.
+- Server thread counts drifted down (0.13–0.54 an hour).
+
+**Mounts (decide nothing). Neither stayed at the level predicted after step 1.**
+No call through either mount failed.
+
+| mount | predicted | resident anonymous MiB | judge, resident / heap in use |
+| --- | --- | --- | --- |
+| 0 | about 280 | hour 0 median 228, up about 26 an hour from hour 2 to 8 to a peak of 474 at hour 9.1, down to 263 within a minute, 339 at the end | undecided / undecided |
+| 1 | 167 | 165 → 199, rising to the end | growing (+3.0 MiB/h) / flat (+0.46) |
+
+- Mount 0's fall: heap in use went from 435 to 192 MiB (`mmap`ped part 398 → 183,
+  in-use arena space 37 → 9). In the 10 minute memory maps one anonymous mapping of 188 MiB
+  (179 resident at hour 8.7) had gone by hour 9.3, and another (94 MiB, 70
+  resident) existed at hour 12.5. So much of the rise sat in a large allocation
+  that grew and was later released whole. **Its owner and what releases it are
+  not identified**, and it is not shown how large it can get; the earlier 280 MiB
+  prediction assumed no new mapping and was wrong. No verify and no mount log
+  line other than `fsync-split` timing falls near the release.
+- Mount 0 alone carries the added create/`rename`/`unlink` lane (and attaches
+  through member 1); mount 1 does not. After the release it rose again at a
+  similar rate (263 → 339 in 3.4 hours, about 23 an hour). That does not show the
+  lane causes it.
+- Mount 1's rise sits mostly outside `malloc` (+2.6 of +3.0 MiB/h).
+
+**What this does not show.** Growth slower than 0.5 MiB/h; behaviour with
+servers stopping (the earlier 4 hour runs grew with stops); RDMA; more than one
+host; more files than this load makes.
+
+Evidence: `amd:/home/maik/efs-artifacts/k183-12h-20261127/` and, on the Mac,
+`/Users/mike/efs-artifacts/k183-12h-20261127/`; `SHA256SUMS.long` (644 files:
+`long/`, the six minute `smoke/`, console, command and exit files), verified on
+the Mac, its own sha256
+`b8814396af2c5222f1f245b244c6c624c400aef871441942234a366279b0a0a8`. Member
+stores and the build tree are not kept.
+
+```bash
+python3 scripts/evidence/k183/judge.py /Users/mike/efs-artifacts/k183-12h-20261127/long
+```
+
 ## K183 stop run: decision rule, fixed before the start
 
 Written and committed before this run was launched. The question: does `efsd`
@@ -1107,6 +1200,184 @@ or more while members 1 and 4 were stopped and restarted every 20 minutes. It
 says nothing about members that were stopped, about stops of other members, or
 about a slower leak.
 
+## K183 stop run: result
+
+**Verdict: BOUNDED** by the rule above, for members 2, 3 and 5 while members 1
+and 4 were stopped and restarted. All six judged series are flat and no run
+condition failed. **Every stop took away a follower:** member 2 led group 0 and
+member 3 led group 2 at term 1 for the whole load, so no election happened.
+
+**Run.** As the rule states, on intel1. Binaries as listed there; the driver on
+the host was `run.py` `773e643f…`. Load ran 22:29:14–10:59:14Z (Nov 27–28); the
+process ended at 11:01:30Z with rc 1. Judged with
+[`judge.py`](../../../scripts/evidence/k183/judge.py), unchanged since the
+commit of the rule (`76ea0a8a2`).
+
+**What the calls did.** 37 of 37 stops completed (19 `SIGTERM`, 18 `SIGKILL`),
+32 of them after the warm-up, each rejoined 5.4–11.1 s after it began (median
+7.4). 359,552 `fsync` and 44,945 append-plus-`fsync` acknowledgements; 178,664
+cycles of create, write, `fsync`, `rename`, read back and `unlink`, no
+`rename-delete-error`; all 51 full read-back verifies passed, the last after the
+load. No mount log names a failed call.
+
+- Longest wait of a writer between two acknowledgements, outside the verifies
+  (which pause the writers for 52–66 s): 7.6 s and 6.6 s for the two append
+  writers at 08:38:26–08:38:33Z, load hour 10.15, with no member stopped. The
+  `raft.log` rotation on members 2, 3 and 4 was seen between the samples of
+  08:38:07 and 08:39:07; the two coincide, the cause is not shown. No other
+  writer wait passed 4.1 s, at stops or between them. The rename/`unlink` lane
+  records no time per cycle.
+- 26 management commands returned 1, each at a stop of member 1 or 4: 8 `status`
+  calls that reported that member unreachable, and 18 `sync-status` calls after
+  a `SIGKILL` restart that reported recovery still running (`failures=0`,
+  `missing=0`, `unrecoverable=0`).
+- The rc 1 is the soak's old RSS rule, its last step: 7 windows above 5 %
+  (5.1–12.2 %; member 2 three, member 5 two, members 1 and 3 one each), 343
+  passed, 217 had too little uninterrupted load to run. The rule text above
+  expected it to find no long enough window at all; it found 350.
+
+MiB/h with 95 % interval, load hours 2–12.5. Resident levels are medians of load
+hours 2–3 and 11.5–12.5; "across its rotation" is the median of the 30 minutes
+after minus the 30 minutes before (5 left out on each side).
+
+| server | resident: whole | resident: late half | heap: whole | heap: late half | resident MiB, first → last | resident across its rotation, MiB | verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | +0.10 [+0.01, +0.18] | +0.13 [-0.07, +0.33] | -0.02 [-0.06, +0.02] | -0.01 [-0.15, +0.13] | 59.8 → 60.8 | +0.8 | flat |
+| 3 | +0.17 [+0.09, +0.25] | +0.30 [+0.05, +0.56] | +0.03 [-0.00, +0.06] | +0.03 [-0.07, +0.13] | 52.7 → 54.6 | -0.1 | flat |
+| 5 (no Raft group) | -0.12 [-0.18, -0.07] | -0.12 [-0.27, +0.03] | -0.03 [-0.09, +0.03] | +0.07 [-0.09, +0.22] | 23.6 → 22.4 | - | flat |
+
+- **Closest to the limit: member 3**, flat only by the second clause (late-half
+  upper bound 0.56; whole-window upper bound 0.25 under 0.5), with both resident
+  lower bounds above zero. Its 10 minute medians stayed at 52.0–54.3 MiB from
+  hour 3 to 11.8, then read 55.0, 54.9, 55.3 and 56.8 in the last 40 minutes.
+  Heap in use stayed at 37–38 MiB there; the allocator's arenas were 1–3 MiB
+  larger than just before (about 27, then 28–30). The cause is not identified and
+  the run ends too soon to show whether it stays.
+- Highest single resident sample in the load: 81.8 MiB (member 2), 69.4 (member
+  3), 24.5 (member 5). No judged server had anything swapped out (the host has
+  no swap).
+- **Threads:** highest counts 91, 97 and 66 on members 2, 3 and 5, against the
+  derived bound of about 272 connections; slopes -0.91, -1.12 and -0.82 an hour.
+  Resident memory correlates with thread count only on member 5 (r +0.88, both
+  drifting down).
+- **`raft.log` rotations, load hours:** member 1 at 7.23, members 2, 3 and 4 at
+  10.16; member 5 did not rotate. No fall of 5 MiB or more at a rotation.
+- **Members 1 and 4 are not judged.** 20 and 19 processes; no sample of any of
+  them passed 43.8 MiB (member 1) or 48.6 MiB (member 4). Their last processes
+  peaked at 38.5 and 34.8.
+- Post hoc, deciding nothing
+  ([`events.py`](../../../scripts/evidence/k183/events.py)): with windows from
+  10 s before each stop to 120 s after it ends, one window of one server rose
+  5 MiB or more (member 2, +5.7, threads 81 → 77). All windows together grew
+  +15.6 MiB (+2.8 MiB/h) and the time between them -8.3; with the windows moved
+  into quiet time the same split gives -20.2 and +27.5. No growth tied to the
+  stops shows above that noise.
+
+**Mounts (decide nothing).**
+
+| mount | resident MiB | judge, resident / heap in use |
+| --- | --- | --- |
+| 0 | hour 2–3 median 295, up about 29 an hour to a peak of 478 at hour 9.1, down to 265 within a minute, 342 at the end | undecided / undecided |
+| 1 | 197 → 203, one smooth rise | growing (+0.61 MiB/h) / flat (+0.24) |
+
+- At mount 0's fall, heap in use went from 433 to 190 MiB (`mmap`ped part
+  398 → 183). The no-stop run's mount 0 fell at the same load hour, from 474 to
+  263, with the same `mmap`ped sizes. An observation only: the owner of the
+  allocation and what releases it are still not identified.
+- Mount memory is not shown bounded.
+
+**What this does not show.** A leadership change or a stop of a leader (the
+earlier 4 hour runs grew by about 8 MiB on a member that gained leadership, and
+neither 12.5 h run had an election after its
+warm-up); the stopped members over a long life; stops
+of members 2, 3 or 5; growth slower than 0.5 MiB/h, or about a sixth of a MiB
+per stop; RDMA; more than one host; power loss. Differences from the no-stop run
+are not effects of the stops: host, compiler and C library differ too.
+
+**Seen, not examined:** `telemetry: overflow` is printed over and over (609,620
+lines on member 2, whose counter reached 13); members 2 and 3 logged about 90
+`segment-rebuild: … audit probe failed` lines each; member 3 logged two rebuild
+`PUT failed` lines for member 4, at the instants of two of its stops.
+
+Evidence: `intel1:/home/maik/efs-artifacts/k183-stop-20261127/` and, on the Mac,
+`/Users/mike/efs-artifacts/k183-stop-20261127/`; `SHA256SUMS.stops` (759 files:
+`stops/`, the `smoke/` run, build log, console, command and exit files),
+verified on the Mac, its own sha256
+`307774247963f1f079160cbb0341e5031a982032a37f4f87ccd4676417d95df4`. Member
+stores and the build tree are not kept.
+
+```bash
+python3 scripts/evidence/k183/judge.py --stops 1,4 /Users/mike/efs-artifacts/k183-stop-20261127/stops
+```
+
+```bash
+python3 scripts/evidence/k183/events.py /Users/mike/efs-artifacts/k183-stop-20261127/stops
+```
+
+## Replacing the soak's memory rule (note for the soak's owner)
+
+Done on Nov 28, with differences from this note:
+[the rule as built](soak-memory-rule-20261128.md).
+
+Coordinator's decision (Nov 28): the two-sample rule gives way to the judge's
+rule inside the soak. No soak file was edited. This supersedes the earlier
+[proposed criterion](#proposed-criterion-for-the-soaks-owner-no-soak-file-was-edited).
+
+**Change.** In `scripts/soak.py`, `Soak.plateau()` stops calling
+`rss_plateau.assess_points()` on each `rss-quiet-*.txt` window (120 s warm-up,
+at least 360 s, last-third growth at most 5 % of peak) and judges instead each
+process instance with `judge()` and `overall()` of
+[`judge.py`](../../../scripts/evidence/k183/judge.py), on the 10 s `VmRSS`
+samples the soak already records.
+
+| Item | Value (`judge.py`) |
+| --- | --- |
+| Series | `VmRSS` of one `efsd` process, never across a restart; medians of 10 minutes (`BLOCK` 600 s) |
+| Warm-up | 2 h of load (`WARM`) |
+| Fits | all blocks after warm-up, and their second half; 95 % intervals from `scripts/evidence/s8/slopes.py` `fit()` |
+| Flat | late-half upper bound under 0.5 MiB/h (`LIMIT`), or whole upper under 0.5 and late upper under 1.0 |
+| Growing | late-half lower bound above 0.5, or whole lower above 0.5 and late lower above 0 |
+| Verdict | any process growing: FAIL; every required process flat: PASS; anything else: NOTRUN for memory |
+| Inputs that void a process | over 10 % of samples missing; 1 MiB or more swapped out (the soak must start recording `VmSwap`) |
+
+Not carried over: the heap in use series (needs the preloaded `heapstat.so`) and
+the `raft.log` rotation test (needs the log's inode sampled; without it, a
+server whose memory fell by 5 MiB or more at a rotation could be judged wrongly).
+Leadership stability was a condition of the evidence runs, not part of the
+rule. Mounts are not judged (own row).
+
+**What it can decide in a 4 hour run: little.** Simulated, 1000 trials, one
+process that lives the whole 4 h, 10 minute noise 0.7 / 1.1 / 2.8 MiB:
+
+| Warm-up | A flat series is called flat | 1 MiB/h is called growing | 3 MiB/h is called growing | A flat series is called growing |
+| --- | --- | --- | --- | --- |
+| 2 h | 17 / 12 / 9 % | 18 / 12 / 8 % | 75 / 48 / 18 % | 4 / 5 / 6 % |
+| 1 h | 38 / 23 / 14 % | 37 / 23 / 13 % | 97 / 81 / 32 % | 3 / 5 / 8 % |
+
+The table, from the repository root (the 12.5 h shares below come from
+`python3 scripts/evidence/k183/judge.py --power`). Each line prints warm-up,
+noise, then the four columns:
+
+```bash
+python3 - <<'PY'
+import sys; sys.path.insert(0, 'scripts/evidence/k183')
+import judge as J
+for warm in (2, 1):
+    for sd in (.7, 1.1, 2.8):
+        got = lambda k, want: sum(J.judge(J.series(lambda t: k * t, sd, s, 4), 0, 4 * 3600, None, warm * 3600)['verdict'] == want for s in range(1000)) / 1000
+        print(warm, sd, got(0, 'flat'), got(1, 'growing'), got(3, 'growing'), got(0, 'growing'))
+PY
+```
+
+For 12.5 h and 2 h warm-up the first column is 100 / 99 / 48 %. So in the 4 hour
+endurance run it would answer NOTRUN for memory most of the time, and the
+members that are stopped (instances of 51–182 minutes in the earlier runs) are
+shorter still. It also calls about one flat series in twenty growing, and a run
+judges several. **A leader stop therefore cannot be judged for memory by this
+rule in a 4 hour run**: the soak can exercise it, but the verdict needs a longer
+run or another criterion. The earlier runs showed a step of about 8 MiB on a
+member that gained leadership; inside a short window such a step reads as growth.
+
 ## Proposed row text (for the coordinator; no row file was edited)
 
 > **The 4 hour endurance soak fails its memory plateau rule (18 of 97
@@ -1118,9 +1389,22 @@ about a slower leak.
 > 2 MiB/h (+1.0), members 1–4 and both mounts are unresolved (longest instances
 > +2.6 to +7.6 MiB/h), none meets the leak definition. Members 3 and 4 step by
 > about 8 MiB on gaining leadership; mount growth is mostly one step inside a
-> 96 MiB mapping. Owed: a run that holds instances long enough with stable
-> leadership (past the first `raft.log` rotation, 8–12.5 h), and the owner's
-> decision on the rule. Blocks alpha: yes.
+> 96 MiB mapping. A 65 minute
+> heap profile showed no server growth. Two 12.5 h runs on
+> `42923e467`, each with rules fixed before it, judged `efsd` memory **bounded**
+> (every judged resident and heap series under 0.5 MiB/h): with no server
+> stopped, all five servers (amd); with members 1 and 4 stopped in turn, 37
+> stops, the never-stopped members 2, 3 and 5 (intel1). Member 3's late-half
+> resident slope is above zero in both (lower bounds +0.02 and +0.05 MiB/h), so
+> 12.5 h does not show that it levels off. Not shown: a leadership
+> change (no election after warm-up in either run; the 4 hour runs stepped about
+> 8 MiB on one),
+> the stopped members over a long life, RDMA, more than one host. Mount memory is
+> not shown bounded: in both runs mount 0 rose to about 475 MiB and fell to about
+> 265 at load hour 9.1; mount 1 rose throughout (+3.0 and +0.61 MiB/h). Owed: the
+> mounts' growth, a run or an accepted gap for leadership changes, and the owner's
+> decision on the soak rule. Blocks alpha: yes, until the owner decides those
+> three.
 
 ## Not run, limitations
 
@@ -1128,8 +1412,8 @@ about a slower leak.
   source, not the gate schedule.
 - One physical host: no real network, no power loss (SIGKILL only).
 - No full gate suite and no `qualify.py` gates.
-- No heap profile: the second run's mapping samples place the growth in
-  anonymous memory and do not name an allocation. No run longer than 4 hours.
+- In the 4 hour runs no heap profile was taken and no allocation named; the
+  later K183 profile and 12.5 h runs are in their own sections.
 - Python 3.14's forkserver default caused no failure in these runs.
 
 ## Evidence

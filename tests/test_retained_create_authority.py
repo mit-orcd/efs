@@ -57,6 +57,9 @@ assert body.index('covered=submitted.status==EFS_INODE_RPC_OK?settled:0;')>body.
 assert body.count('host_retained_create_proof(h,request,out,&hint,&covered)')==2
 assert 'request->shard,1,covered,&out->rpc,&settled)' in body
 assert 'owner,q,0,0,0,out,NULL,0,' in s
+# K199: a recorded OVERFLOW counts as applied (else the refusal entry is retried for ever) and reaches the caller.
+assert 'if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL && rc==EFS_ERR_OVERFLOW)ret=EFS_OK;' in s
+assert 'if (create_rc == EFS_ERR_OVERFLOW)' in csrc.module('efs_fuse')
 a=s.index('static void host_create_ex(');b=s.index('\nstatic void host_create(',a);mutation=s[a:b]
 assert mutation.index('if(settled)*settled=0;')<mutation.index('host_fwd_create(')
 assert mutation.index('if(rc==EFS_OK && settled)*settled=(uint8_t)(1u<<dg);')>mutation.index('rc = host_wait_verdict(h, dg, idx, term, &hint);')
@@ -99,13 +102,15 @@ static void host_retained_create_forward(struct efs_raft_host*h,const struct efs
 #define efs_telemetry_log(...) ((void)0)
 static int seals;
 static int host_create_refuse(struct efs_raft_host*h,uint32_t shard,const struct efs_opid_req*q,int verdict,int*hint){
- (void)h;(void)hint;assert(shard==3&&q->id.seq==9&&verdict==EFS_ERR_STALE);seals++;
- hit=1;receipt.rc=EFS_ERR_STALE;receipt.ino=0;return EFS_ERR_STALE;
+ (void)h;(void)hint;assert(q->id.seq==9&&(verdict==EFS_ERR_STALE?shard==3:verdict==EFS_ERR_OVERFLOW&&shard==1));seals++;
+ if(settled_mode==4)return EFS_ERR_BUSY; /* the record could not be proposed */
+ hit=1;receipt.rc=verdict;receipt.ino=0;if(verdict==EFS_ERR_OVERFLOW)reply_status=EFS_INODE_RPC_OVERFLOW;return verdict;
 }
 static void host_create(efs_ino_t parent,const char*name,uint32_t mode,uint32_t uid,uint32_t gid,uint32_t flags,uint64_t owner,const struct efs_opid_req*q,uint32_t shard,int pinned,uint8_t covered,struct efs_msg_inode_reply*out,uint8_t*settled){
  assert(parent==4097&&!strcmp(name,"f")&&S_ISREG(mode)&&!uid&&!gid&&flags==EFS_CREATE_F_PENDING&&!owner&&q->id.seq==9&&shard==1&&pinned&&covered==(1u<<efs_raft_shard_group(1)));
  submits++;*settled=settled_mode?covered:0;
  if(settled_mode==2){out->status=EFS_INODE_RPC_BUSY;return;}
+ if(settled_mode>=3){out->status=EFS_INODE_RPC_OVERFLOW;return;}
  hit=1;receipt.rc=0;receipt.ino=8193;out->status=EFS_INODE_RPC_OK;
 }
 ''' + handler + r'''
@@ -119,6 +124,14 @@ int main(void){struct efs_raft_host h={.running=1};g_host=&h;
   if(mode==2)assert(!out.known&&out.rpc.status==EFS_INODE_RPC_BUSY);
   else assert(out.known&&out.rpc.inode.ino==8193&&out.generation==7);
  }
+ /* K199: an unrecorded OVERFLOW from the create is recorded against the identity and answered as final. */
+ hit=submits=0;settled_mode=3;
+ server_raft_host_create_retained(&r,&out);
+ assert(seals==1&&submits==1&&out.known&&out.rpc.status==EFS_INODE_RPC_OVERFLOW);
+ seals=hit=submits=0;reply_status=EFS_INODE_RPC_OK;receipt.rc=0;receipt.ino=8193;settled_mode=4;
+ server_raft_host_create_retained(&r,&out);
+ assert(seals==1&&submits==1&&!out.known&&out.rpc.status==EFS_INODE_RPC_BUSY); /* unrecorded is not final */
+ seals=0;settled_mode=0;
  hosted=0;reads=submits=hit=0;
  server_raft_host_create_retained(&r,&out);
  assert(forwards==1&&!reads&&!submits&&!out.known);

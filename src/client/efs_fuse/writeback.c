@@ -69,16 +69,18 @@ struct efs_wb_state {
 /* Per-ino write serialization. WB workers run jobs concurrently, but two jobs
  * touching the same inode (overlapping partial chunks) must not RMW the same
  * chunk concurrently or they lose updates. Striped locks keep parallelism
- * across inodes while serializing within one. */
+ * across inodes while serializing within one. A queued worker follows the
+ * progress of the holding job's record (efs_qlock, progress.h). */
 #define EFS_WB_INO_STRIPES 64
-static pthread_mutex_t g_wb_ino_mu[EFS_WB_INO_STRIPES];
+static struct efs_qlock g_wb_ino_mu[EFS_WB_INO_STRIPES];
 static pthread_once_t g_wb_ino_once = PTHREAD_ONCE_INIT;
 static void wb_ino_init(void)
 {
     for (int i = 0; i < EFS_WB_INO_STRIPES; i++)
-        pthread_mutex_init(&g_wb_ino_mu[i], NULL);
+        if (efs_qlock_init(&g_wb_ino_mu[i]) != EFS_OK)
+            abort();
 }
-static pthread_mutex_t *efs_wb_ino_lock(efs_ino_t ino)
+static struct efs_qlock *efs_wb_ino_lock(efs_ino_t ino)
 {
     pthread_once(&g_wb_ino_once, wb_ino_init);
     return &g_wb_ino_mu[efs_ino_lock_slot(ino, EFS_WB_INO_STRIPES)];
@@ -330,10 +332,11 @@ static void *efs_wb_thread(void *arg)
         uint32_t cs = fuse_chunk_size();
         int aligned = cs && job.size >= cs &&
                       (job.offset % cs) == 0 && (job.size % cs) == 0;
-        pthread_mutex_t *ilock = NULL;
+        struct efs_qlock *ilock = NULL;
         if (rc == EFS_OK && !aligned) {
             ilock = efs_wb_ino_lock(job.ino);
-            rc = wb_lock_budget(ilock);
+            rc = efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
+                 efs_qlock_lock(ilock, job.ino, "writeback");
             if (rc != EFS_OK)
                 ilock = NULL;
         }
@@ -344,7 +347,7 @@ static void *efs_wb_thread(void *arg)
             lookup_memo_mutation_end();
         }
         if (ilock)
-            pthread_mutex_unlock(ilock);
+            efs_qlock_unlock(ilock);
         wb_job_release_buf(job.buf, job.free_base, job.buf_cap);
         efs_client_rpc_set_deadline_ms(previous);
         efs_wait_scope_leave(&joined);
