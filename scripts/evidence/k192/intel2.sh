@@ -40,6 +40,7 @@ unit)  # the C unit tests that slice or link the changed client files, in a priv
     timeout 290 unshare -rn sh -c 'ip link set lo up; for t in tests/test_pending_create_cleanup.py tests/test_create_credentials.py tests/test_fuse_lease_retention.py tests/test_open_retry_fairness.py tests/test_k21_retry_fairness.py; do python3 $t; echo "$t rc=$?"; done; make -j8 tests/test_open_interface && ./tests/test_open_interface; echo "test_open_interface rc=$?"' > "$out/unit.log" 2>&1
     say "unit rc=$?"; grep -E 'rc=|PASS|FAIL|rror' "$out/unit.log" | cut -c1-200 | tee -a "$out/summary.txt" ;;
 long)
+    timeout 150 make -j8 tests/faults/flock-client > "$out/build.log" 2>&1 || { say BUILD FAIL; exit 1; }
     for t in test_k184_create_stale.py test_k189_mkdir_exclusive.py test_k146_flock_release_retry.py; do
         daemon "${t%.py}" tests/"$t"
     done ;;
