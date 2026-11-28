@@ -8,6 +8,7 @@ Asserted per cell on a new mount on member 3: the call succeeded and the directo
 with the right st_nlink; at the end the three replicas are identical.
 
 usage: test_k189_commit_aborted.py [CALL...]     Needs tests/faults/efsd and efs-fuse.
+`make test-long` runs unlink; no argument runs all five.
 """
 import errno
 import os

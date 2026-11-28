@@ -19,6 +19,8 @@ name is the source file, st_nlink 2; the directory lists exactly its names, st_n
 replicas are identical.
 
 usage: test_k189_split_existing.py [CALL:POINT...]     one new cluster per cell. Needs tests/faults/efsd and efs-fuse.
+`make test-long` runs unlink:between rename:between link:prepared (the cells that fail without the fix); no argument
+runs all nine.
 """
 import errno
 import os
