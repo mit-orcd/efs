@@ -1,11 +1,13 @@
 # Launcher root qualification follow-up — 2026-11-27
 
 **Full workload, persistent observed-file input qualification, root retirement
-and synthetic-store cleanup PASS on `40df3588ff6da1713d8c5ff9cf822a999bd849fc`,
+and synthetic-store cleanup PASS on combined devel candidate
+`18fd1b417dccec94054606bb65e0c3c7a9b608e2` (with predecessor
+`40df3588ff6da1713d8c5ff9cf822a999bd849fc` retained separately),
 within the explicitly approved systemd startup trust boundary.** Prior SIGTERM
 and kernel-limit controls remain source-bound below. This qualification does
 not authorize activation or a soak restart. Earlier failures remain failures;
-final parent integration review is pending.
+the combined devel integration qualification is recorded at the end of this page.
 
 ## Hosts and bounds
 
@@ -616,3 +618,78 @@ guest posthash checks follow the successful source-bound controller path.
 Final broad local test output is retained at
 `work/launcher-final-local-tests-40df3588f.log`, SHA256
 `3727a7bbd794d160167175766397f5996886d3ca79151922c94f91d350599706`.
+
+
+## Combined devel integration qualification — PASS
+
+The parent integrated the reviewed checkpoint `a5201518b2a2809e88b442f6ec9289e30d64a154`
+against devel `02af2b4635324642c57a97633d769dd74a44484b` in an isolated checkout.
+The immutable combined candidate is `18fd1b417dccec94054606bb65e0c3c7a9b608e2`.
+No product source, include, or dependency files changed relative to that devel
+base. The newer devel CREATE STALE retry logic preserves committed inode identity;
+the reviewed `namespace.c` contract hash was updated accordingly. The other three
+pinned EFS identity-contract files were unchanged.
+
+Combined local validation initially failed in the native discriminator harness:
+new devel wait APIs were not linked. The harness now includes the real
+`src/client/progress.c` and supplies the deterministic network-deadline adapter,
+as the current pressure-wait test does. No product behavior was patched for this
+failure. All 22 admission scripts and the allocation test script then passed in
+normal and optimized Python; six Linux-only allocation cases were skipped on the
+Mac, with the preceding exact Linux results retained above. The original failure
+and corrected output remain under
+`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/`
+as `launcher-integration-tests.log`, `launcher-integration-discriminator-rerun.log`
+and `launcher-integration-tests-corrected.log`. Graph rebuilt; all 13 graph tests
+and architecture/documentation checks passed. Combined graph coverage gaps are
+one partial parser region, 100 files without extracted symbols and 3646 unresolved
+call edges. These are recorded limitations, not runtime proof.
+
+A fresh root verification used nonce `3141ea6610f7baeb475592ec32a6c7f8`
+and exact candidate `18fd1b417dccec94054606bb65e0c3c7a9b608e2`, with freshly
+frozen inputs and the same VM, budgets, workload and approved runtime policy.
+It passed all 256 operations, the 300 MiB truncate case, input verification,
+retirement and evidence-preserving cleanup. Overall parent elapsed 273.162 seconds
+includes build/startup/retirement; populated-workload samples span 227.306 seconds.
+The unchanged 240-second workload gate passed. Earlier failed runs and the
+predecessor `40df3588f` PASS retain their original source attribution.
+
+The parent independently verified all 432 source archive members against Git,
+matched startup/prelaunch receipts, reparsed 682782 trace events, and reproduced
+zero unresolved identities, 993 external-file identities and 256 explicit peer
+creation dependencies. Trusted runtime records comprise four systemd startup
+reads and 156 kernel process-handle events. This qualifies the observed workload
+under the approved trust boundary, not universal input hashing or untraced speed.
+
+Source archive SHA256:
+`65501502f13d06ad096c670c225001f1b18cda148a4d4d734e25d52cc58a82e5`.
+Trace archive SHA256:
+`25a250316f035a89642234873f3984ecb2904ec53ca5ca26a93b5c8607a60957`.
+Scanner/workload archive SHA256:
+`002cfadbb56ab01912d2fda6ec7163cee58ac34c76c6fa09e4be8d712c089b38`.
+The source chat's existing `work/kernel-campaign-NONCE` and
+`work/scanner-evidence-NONCE` paths retain the source, driver, commands, manifests,
+raw events and outcomes. Controller peak was 711782400 bytes and observer peak
+213909504 bytes, both below their unchanged 1 GiB envelopes. Retirement completed;
+1085 sealed synthetic store inodes were pruned and evidence was retained.
+
+The parent runtime review accepts this exact combined candidate. Activation,
+a fresh per-execution admission and any soak restart remain separate gates.
+The existing dirty graph-cache and personal files in canonical devel are outside
+this integration. Disposable review extracts were removed; evidence logs remain.
+
+
+The combined run's separately collected root bindings/result are retained in
+`work/kernel-campaign-3141ea6610f7baeb475592ec32a6c7f8.control-evidence.tar`,
+SHA256 `51fd7a2776a5828698c84bf4291390b7525990de128ef74003186b19b45b9179`.
+The `kernel-bindings.json` member has SHA256
+`9886a5809492e6bf6c77ed4349ebb4bf5e4ae720772ff1f3923f898c2b55498f`;
+`result.json` has SHA256
+`2685be3ed62a111c0c20983c5fcdce98fc10e0f2c4339fb8b6aaa2f169119d4b`.
+The 300 MiB truncate completed in 18.6 seconds. The 139 scans consumed 37.721
+seconds inventory, 5.682 accounting, 12.198 freeze entry and 0.551 thaw/final
+receipt checks, with 33573 reused frozen thread tables. Parent sampled peak was
+53919744 bytes under 512 MiB; owner sampled peak was 504471552 bytes under 3 GiB.
+Canonical merge uses a checked base and fast-forward only; further devel changes
+must not be silently attributed to this tested candidate. Remaining finalization
+is task-owned disposable cleanup after merge; raw evidence and VM disks stay intact.
