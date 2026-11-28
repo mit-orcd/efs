@@ -94,7 +94,7 @@ def reference_identity(path,mount_devices=None):
  finally:os.close(fd)
 
 
-def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,reference_reader=reference_identity):
+def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,reference_reader=reference_identity,frozen_tasks=None):
  """No permission failure or disappearing process is interpreted as absence.
  Mountinfo is read for every mount namespace; refs for every PID/user. Stable
  before/after PID identities are required. A quiet host may still refuse.
@@ -102,7 +102,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
  """
  root=Path(root);rows=[];kernel_tasks=[];mounts=[];refs=[];errors=[];namespaces=set()
  deadline=clock()+5;descriptor_count=0;mount_bytes=0;map_bytes=0;mapping_count=0
- task_sets={};task_records=[];map_records=[];group_mapping_records={};parsed_maps={};parsed_map_bytes=0
+ table_reuse={};task_sets={};task_records=[];map_records=[];group_mapping_records={};parsed_maps={};parsed_map_bytes=0
  views={};mount_ids={};mount_devices={};pending_refs=[];namespace_fds=set();host_proved=False;location=None
  from namespace_proof import mounts as parse_mounts,owner_location,project_aliases,refers_to_owner
  def within_bound():check(clock()<deadline,'inventory deadline')
@@ -166,6 +166,15 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
    task_sets[pid]=tids(pid)
    work.extend((pid,tid,proc/str(pid)/'task'/str(tid)) for tid in task_sets[pid])
    check(len(work)<=262144,'aggregate task inventory bound')
+  from frozen_files import FrozenTables,compare_files
+  frozen_tasks=frozen_tasks or {}
+  for tid,start in frozen_tasks.items():
+   check((proc/str(tid)/'stat').read_text().rsplit(')',1)[1].split()[19]==start,'frozen task start changed')
+  check(set(frozen_tasks)<={tid for _,tid,_ in work},'frozen task absent from inventory')
+  def compare(left,right):within_bound();return compare_files(left,right)
+  tables=FrozenTables({tid:pid for pid,tid,base in work},frozen_tasks,compare) if frozen_tasks else None
+  table_reuse=tables.reuse.copy() if tables else {}
+  descriptor_tables={};descriptor_names={}
   for pid,tid,base in work:
    try:
     within_bound()
@@ -207,26 +216,39 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
       # root catches bind aliases; mountpoint catches private and FUSE mounts.
       if inside(unescape(fields[3])) or inside(unescape(fields[4])):mounts.append({'namespace':ns,'mount_id':fields[0],'device':fields[2],'path':unescape(fields[4])})
      if not host_proved:visible_proc(mount_text)
-    def observe(path):
+    def observe(path,cached=None):
      try:
-      target=os.readlink(path)
+      target=os.readlink(path) if cached is None else cached[0]
       if re.fullmatch(r'mnt:\[\d+\]',target):namespace_fds.add(target)
       if host_proved and target.startswith('/'):
        # Pin the reference while collecting both its mount and device identity.
        # Resolve inherited mounts after every namespace has been enumerated.
-       pending_refs.append((pid,tid,path,reference_reader(path,mount_devices) if reference_reader is reference_identity else reference_reader(path)))
+       reference=(reference_reader(path,mount_devices) if reference_reader is reference_identity else reference_reader(path)) if cached is None else cached[1]
+       pending_refs.append((pid,tid,path,reference))
       if refers_to_owner(target,views[ns][2]):refs.append(reference_row(pid,tid,path))
+      return target,reference if host_proved and target.startswith('/') else None
      except FileNotFoundError:
       if path.name not in ('exe','cwd') or not kernel_task or not (base/'stat').exists():raise
     for name in ('cwd','exe','root'):observe(base/name)
     per_process=0
     # Hold scandir open while observing entries. Closing an os.listdir-created
     # /proc/self/fd enumerator first would manufacture an ENOENT on its own fd.
-    with os.scandir(base/'fd') as descriptors:
-     for entry in descriptors:
+    leader=tables.reuse.get(tid) if tables else None
+    if leader is not None:
+     check(leader in descriptor_tables,'shared table leader not observed')
+     for name,cached in descriptor_tables[leader]:
       within_bound();descriptor_count+=1;per_process+=1
       check(per_process<=4096 and descriptor_count<=262144,'descriptor inventory bound')
-      observe(Path(entry.path))
+      observe(base/'fd'/name,cached)
+    else:
+     captured=[]
+     with os.scandir(base/'fd') as descriptors:
+      for entry in descriptors:
+       within_bound();descriptor_count+=1;per_process+=1
+       check(per_process<=4096 and descriptor_count<=262144,'descriptor inventory bound')
+       captured.append((entry.name,observe(Path(entry.path))))
+     if tables and tid in tables.reuse.values():
+      descriptor_tables[tid]=captured;descriptor_names[tid]={name for name,_ in captured}
     # A file-backed mapping keeps an inode alive after close(fd). Require a
     # complete matching map_files view, and use the same mount/alias proof as
     # for descriptors. Permission failures or racing VMAs refuse the scan.
@@ -273,6 +295,10 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
     if refers_to_owner(reference['target'],aliases):
      row=reference_row(pid,tid,path)
      if row not in refs:refs.append(row)
+  if tables:
+   tables.verify()
+   for tid,names in descriptor_names.items():
+    check({p.name for p in (proc/str(tid)/'fd').iterdir()}==names,'frozen descriptor set changed')
   check(before==pids(),'process set changed')
   for pid,expected in task_sets.items():check(tids(pid)==expected,'task set changed')
   for base,start,pid_ns,mnt_ns in task_records:
@@ -293,7 +319,7 @@ def inventory(root,proc=Path('/proc'),clock=time.monotonic,expected_host=None,re
   for identity in rows:
    within_bound();check(identity==process_identity(proc,identity['pid']),'final process identity changed')
  except (OSError,ValueError,IndexError,KeyError) as error:errors.append({'error':type(error).__name__,'detail':str(error)})
- return {'complete':not errors,'closure_proved':host_proved and not errors,'limitations':['host PID namespace/boot identity must be independently admitted','snapshot proof never authorizes deletion; external hardlinks forbidden by source/owner inventory'],'processes':rows,'kernel_tasks':kernel_tasks,'namespace_count':len(namespaces),'mounts':mounts,'references':refs,'errors':errors,'digest':digest(rows)}
+ return {'complete':not errors,'closure_proved':host_proved and not errors,'limitations':['host PID namespace/boot identity must be independently admitted','snapshot proof never authorizes deletion; external hardlinks forbidden by source/owner inventory'],'processes':rows,'frozen_descriptor_tables':table_reuse,'kernel_tasks':kernel_tasks,'namespace_count':len(namespaces),'mounts':mounts,'references':refs,'errors':errors,'digest':digest(rows)}
 
 class OwnedChild:
  """Stopped-child attachment before exec; signals address only a pinned pidfd.

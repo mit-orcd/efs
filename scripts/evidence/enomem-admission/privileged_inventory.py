@@ -79,7 +79,7 @@ class Broker:
             check(os.fstat(parent.fd).st_uid==self.uid,'fixture cgroup owner mismatch')
             roles=set(os.listdir(parent.fd)) & {'supervisor','build','workload','client1','client2','node1','node2','node3'}
             phases=[['build','workload'],['client1','client2'],['node1','node2','node3'],['supervisor']] if roles else [[None]]
-            frozen=[];deadline=time.monotonic()+8
+            frozen=[];frozen_groups=[];deadline=time.monotonic()+8
             try:
                 # Let the servers complete calls from each layer before freezing
                 # that layer. Freezing FUSE callers and servers simultaneously
@@ -91,7 +91,7 @@ class Broker:
                         group=parent if role is None else stack.enter_context(PinnedRoot(Path('/sys/fs/cgroup')/prefix.lstrip('/')/role))
                         check(os.fstat(group.fd).st_uid==self.uid,'fixture role owner mismatch')
                         fd=os.open('cgroup.freeze',os.O_WRONLY|os.O_NOFOLLOW,dir_fd=group.fd)
-                        frozen.append(fd);check(os.write(fd,b'1')==1,'cgroup freeze write');current.append(group)
+                        frozen.append(fd);frozen_groups.append(group);check(os.write(fd,b'1')==1,'cgroup freeze write');current.append(group)
                     for group in current:
                         while True:
                             events=os.open('cgroup.events',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=group.fd)
@@ -99,8 +99,21 @@ class Broker:
                             finally:os.close(events)
                             if values.get('frozen')=='1':break
                             check(time.monotonic()<deadline,'fixture freeze timeout');time.sleep(.01)
+                def frozen_tasks():
+                    tasks={}
+                    for group in frozen_groups:
+                        fd=os.open('cgroup.threads',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=group.fd)
+                        try:raw=os.read(fd,1024*1024+1)
+                        finally:os.close(fd)
+                        check(len(raw)<=1024*1024,'frozen thread bound')
+                        for tid in map(int,raw.split()):tasks[tid]=Path('/proc',str(tid),'stat').read_text().rsplit(')',1)[1].split()[19]
+                    return tasks
+                self.frozen_tasks=frozen_tasks()
                 yield
+                check(self.frozen_tasks==frozen_tasks(),'frozen task membership changed')
             finally:
+                self.frozen_tasks={}
+
                 errors=[]
                 for fd in reversed(frozen):
                     try:
@@ -139,7 +152,7 @@ class Broker:
         # Process and cgroup membership form one snapshot. A process can exit
         # after inventory() finishes; retry the whole pair within the same bound.
         for attempt in range(3):
-            row=inventory(self.root,expected_host=self.host,clock=clock)
+            row=inventory(self.root,expected_host=self.host,clock=clock,frozen_tasks=getattr(self,'frozen_tasks',None))
             if not row['complete']:
                 self.scan_retries.append(row['errors']);continue
             groups={}

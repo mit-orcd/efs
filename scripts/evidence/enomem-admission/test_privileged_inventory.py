@@ -24,7 +24,7 @@ class BrokerTests(unittest.TestCase):
   broker=Broker.__new__(Broker);broker.uid=1000;broker.nonce='a'*32
   membership='0::/user.slice/user-1000.slice/user@1000.service/app.slice/efs-diag-'+broker.nonce+'.service/supervisor'
   group=Mock();group.fd=7;manager=Mock();manager.__enter__=Mock(return_value=group);manager.__exit__=Mock(return_value=False)
-  with patch('privileged_inventory.Path.read_text',return_value=membership),patch('privileged_inventory.PinnedRoot',return_value=manager),patch('privileged_inventory.os.listdir',return_value=[]),patch('privileged_inventory.os.fstat',return_value=Mock(st_uid=1000)),patch('privileged_inventory.os.open',return_value=8),patch('privileged_inventory.os.close'),patch('privileged_inventory.os.lseek'),patch('privileged_inventory.os.write',return_value=1) as write,patch('privileged_inventory.os.read',return_value=b'populated 1\nfrozen 1\n'):
+  with patch('privileged_inventory.Path.read_text',return_value=membership),patch('privileged_inventory.PinnedRoot',return_value=manager),patch('privileged_inventory.os.listdir',return_value=[]),patch('privileged_inventory.os.fstat',return_value=Mock(st_uid=1000)),patch('privileged_inventory.os.open',return_value=8),patch('privileged_inventory.os.close'),patch('privileged_inventory.os.lseek'),patch('privileged_inventory.os.write',return_value=1) as write,patch('privileged_inventory.os.read',side_effect=[b'populated 1\nfrozen 1\n',b'']):
    with self.assertRaisesRegex(Refused,'broker snapshot deadline'):
     with broker.frozen(123):
      with capture_deadline(time.monotonic()+.02):
