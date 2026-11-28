@@ -5,6 +5,7 @@ import os,shlex,subprocess,tempfile
 import csrc
 s=csrc.module('efs_fuse','PRESSURE_ADMISSION_SOURCE')
 a=s.index('static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)');b=s.index('\n}',a)+2
+c=s.index('static int fuse_write_admit(size_t size)\n');d=s.index('\n}',c)+2
 code=r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -12,6 +13,7 @@ code=r'''
 #include <stdio.h>
 #include <assert.h>
 #include <unistd.h>
+#include <pthread.h>
 #define EFS_ERR_DRAIN_BUDGET -1000
 #define EFS_OK 0
 #define FUSE_PRESSURE_CONTENDED 1
@@ -27,7 +29,8 @@ static uint64_t now=1,deadline;static int no_dirty,expire_drain,waits;
 static int standing,due,claims,releases;
 static int efs_client_put_full_ask(int claim){if(!standing)return 0;if(!due)return 1;if(claim){due=0;claims++;}return 0;}
 static void efs_client_put_full_asked(void){releases++;}
-static int efs_client_session_fenced(void){return 0;}
+static int fenced;
+static int efs_client_session_fenced(void){return fenced;}
 static int efs_client_rpc_past_deadline(void){return expired||(deadline&&now>=deadline);}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
@@ -57,6 +60,14 @@ static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(void*f,efs_ino_t ino){(void)f;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
 static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
 '''+s[a:b].replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)')+r'''
+/* The caller of that run, over a stubbed one: how a refusal on a full cluster is told. */
+#undef waiter
+struct efs_buf_pressure_waiter { int unused; };
+static void efs_buf_pressure_end(void *w){(void)w;}
+static int run_rc,full;
+static int run_stub(size_t size,struct efs_buf_pressure_waiter *w){(void)size;(void)w;return run_rc;}
+static int efs_client_put_cluster_full(void){return full;}
+'''+s[c:d].replace('fuse_write_admit_run(','run_stub(').replace('fuse_write_admit(size_t size)','admit_caller(size_t size)')+r'''
 int main(void){
 assert(!fuse_write_admit(1048576)&&credit&&kicks==1&&!drains&&!unreserves);
 efs_buf_unreserve();worker=0;
@@ -92,6 +103,13 @@ assert(!fuse_write_admit(1048576)&&credit&&drains==before+2&&claims==1);efs_buf_
 /* the asker gives the ask up before it waits */
 standing=1;due=1;available=0;high=1;no_dirty=1;releases=0;waits=0;deadline=1000;now=1;
 assert(!fuse_write_admit(1)&&credit&&claims==2&&waits==1&&releases==1);efs_buf_unreserve();
+full=1;expired=0;deadline=0;
+run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
+run_rc=-EIO;assert(admit_caller(1)==-EIO); /* an I/O error inside the call's time stays one */
+expired=1;assert(admit_caller(1)==-ENOSPC); /* a request cut off by the deadline */
+fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
+run_rc=-ENOMEM;assert(admit_caller(1)==-ENOMEM);
+full=0;run_rc=-EIO;assert(admit_caller(1)==-EIO);run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);
 puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline, full verdict from memory PASS");
 }
 '''

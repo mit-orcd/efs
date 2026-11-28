@@ -238,8 +238,11 @@ static int fuse_write_admit(size_t size)
         efs_buf_unreserve();
         rc = -EAGAIN;
     }
-    /* K176: no room because nothing can be stored is ENOSPC. */
-    if (rc == -EAGAIN && efs_client_put_cluster_full())
+    /* K176: no room because nothing can be stored is ENOSPC. So is the EIO of a
+     * request the call's own deadline cut off, a PUT admission among them. */
+    if ((rc == -EAGAIN || (rc == -EIO && efs_client_rpc_past_deadline() &&
+                           !efs_client_session_fenced())) &&
+        efs_client_put_cluster_full())
         rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;
