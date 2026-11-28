@@ -266,7 +266,7 @@ MUTANTS = {
     'slots: a refused caller renews those behind': (
         PUT, 'got >= 0 && q; q = q->next)', 'q; q = q->next)', SLOTS),
     'slots: a scope keeps the 30 s total': (
-        PUT, 'if (!efs_wait_current()) {\n        end = efs_wait_now_ms() + 30000;', 'if (1) {\n        end = efs_wait_now_ms() + 30000;', SLOTS),
+        PUT, 'if (efs_wait_current())\n        return 0;\n    uint64_t end', 'uint64_t end', SLOTS),
     'budget: a dropped record wakes nobody': (
         PUT, 'efs_line_wake(&report_room); /* fewer records in use */', '', SLOTS),
     'budget: a new low renews nobody': (
@@ -322,7 +322,7 @@ MUTANTS = {
     'REPORT: applied records stamp nothing': (PUT, '    efs_wait_event();\n    if (applied)', '    if (applied)', LOOP),
     'REPORT: the resolve gets what is left': (
         PUT, 'completion_deadline = outer && outer < end ? outer : end;', '(void)end;', LOOP),
-    'REPORT: the resolve passes the caller\'s end': (PUT, 'outer && outer < end ? outer : end', 'end', LOOP),
+    'REPORT: the resolve passes the caller\'s end': (PUT, 'completion_deadline = outer && outer < end ? outer : end;', 'completion_deadline = end;', LOOP),
     'REPORT: a new publication keeps the old wait': (
         PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
     'REPORT: a recovery is sent after its wait is over': (
