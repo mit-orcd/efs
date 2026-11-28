@@ -2212,3 +2212,51 @@ Question (section 20): is the slower stress mode's longer wait caused by the wok
 Binaries of the `b2d39883a` runs, SHA-256 prefixes: `efs-fuse 0b7e8217`, `efs-mgmt ab9f5d39`, `tests/faults/efsd 7a11de2c`, `symlink-replay-client e6471547`.
 
 Limits: one host, loopback TCP. `b46d9deff` has no run that forces its two waits on a mount; its evidence is the unit cases and mutants. Not run: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11.
+
+## 28. K191, the client half of the release (Nov 28)
+
+The server part (K191, branch `claude/k191-append-release`, not on this branch) releases an abandoned append reservation, so that the failed `write()` does not lengthen the file, only when the abandon arrives while the range is still the file's last reservation and before the last close resolves it. Its design asks four things of the client (C1 to C4). Built here, client only, no wire change (`d805100f8`).
+
+### What an application sees
+
+All on one file opened `O_APPEND`, after a `write()` that returned -1 `EIO` because its reservation got no answer and the abandon was not answered within its 10 s.
+
+| Call, while the abandon is owed | Before | Now |
+|---|---|---|
+| `write()` of that file, any thread of the mount | reserves behind the abandoned range, which then reads as NUL bytes | waits to the call's deadline, then `EAGAIN` with nothing sent (`EIO` if it had already sent a reservation) |
+| `close()`, last descriptor | returns; the lease CLOSE goes out and the server resolves the range as a hole | returns as before; no lease CLOSE of the file is sent |
+| `open()` of that file after the last close | waits for the CLOSE | waits up to 30 s, then `EBUSY` |
+| controlled stop | passes | refused (`stop-refused`, `ownership-rc` busy) |
+| unmount | session revoke | the same: the revoke ends what is owed |
+| other files | | unchanged until the window below fills |
+
+Nothing in this table shows "no NUL bytes" on a mount: that needs the server part.
+
+### The change
+
+- The identity is owed from the moment the write gives up, registered under the append stripe. It is not ended (never ACKed) until a verdict.
+- Verdicts: `EFS_OK`, `EFS_ERR_FENCED` or a fenced session, `EFS_ERR_INVAL`, `EFS_ERR_PROTO`, and `EFS_ERR_NOT_FOUND`. The last is not in the design note's list: by reading, the abandon answers it when the file's row is absent after the leader's read barrier (an unknown session is mapped to `UNREGISTERED`), so nothing can be published into it, and retrying it would hold the identity for the life of the mount. Not every row lookup under the abandon was read; another one answering it would leave the hole of before. Everything else is sent again.
+- Sender: the write itself for the first 10 s, as before; then one worker thread, each send under the same 10 s, with the write's own backoff (2 ms doubling to 100 ms) between rounds. Not the lease retry pass: its share would have cut each send to 250 ms. One line when it is answered, one every 30 s while it is not (`append-abandon-answered`, `append-abandon-owed`).
+- A reservation, a re-send included, is not sent while the file is owed. The waiting write holds no stripe, no stage and no unsent identity; a sent one is fenced first as before the other long waits. The wait is on the answer (no poll) and counts no attempt.
+- A reservation granted past the largest chunk index (`EFBIG`) is abandoned too (the design note's last line).
+
+### The cost: one identity position of the mount
+
+An owed identity is one of the mount's 16. Once 15 later ones were issued, no create, rename, append or lease change of the whole mount is admitted until the abandon is answered. Before this change the identity was ended after 10 s. A retained lease CLOSE or an unproved CREATE already holds a position the same way. With one metadata group unreachable this stops operations on the other group too (it matters from 6 members on). The design's C4 forces it without a wire change: an ACKed identity cannot be abandoned. A way out needs the server to accept an abandon for an acknowledged identity, or a window per group: **needs a ruling**, nothing built.
+
+### What remains
+
+- **Reserved behind before the abandon.** While write A is still retrying its reservation (the stripe is free between sends), write B of the same file can reserve behind A's applied copy. A's later abandon then finds a later reservation and the server writes a hole. C2 starts at the abandon; closing this needs the file held from A's first send, which serialises appends behind a slow reservation.
+- Another mount is held off by the server (`OPEN` rows), not by this change.
+- A worker thread that cannot be created leaves the file owed until another abandon goes unanswered and starts it.
+- **The lease CLOSE after a failed flush** (the design note's question). By reading: `efs_fuse_release_ino` sends the lease CLOSE without looking at any flush result, and the mount keeps the dirty bytes. No comment or page states this as intended. The server design keeps the hole for a live owner because of it. Not changed: holding the CLOSE while bytes are dirty would keep the lease, and with it the collection of an unlinked file, as long as publication fails. Whether late bytes are accepted into a range holed this way was not checked.
+
+### Tests
+
+| Test | What it holds |
+|---|---|
+| `test_k191_owed_abandon.py` (new; the real table and worker over the real `progress.c`) | not ended before a verdict; every other answer re-sent under 10 s; one undeliverable abandon holds back no other; waiters woken by the answer, ending at deadline or B; fence; 16 at once; destroy joins the worker and ends nothing |
+| `test_append_reserve_budget.py`, `test_append_stage_order.py` | owed from under the stripe; the send gate, re-sends included; no stripe, stage or unsent identity through the wait; no attempt counted; the `EFBIG` abandon |
+| `test_fuse_lease_retention.py` | no CLOSE of an owed file, no turn in the retry pass, no wait for an identity position, `open()` waits, the pass answers busy |
+| `pool_mutants.py "K191:"` | the mutants of both, with section 26's |
+

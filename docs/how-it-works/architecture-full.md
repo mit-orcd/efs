@@ -11021,10 +11021,18 @@ writes share an inode.
   that identity is refused STALE and can never allocate or learn the
   offset. A reserve that never applied is therefore never applied later.
   On the wire, the abandon is the ordinary APPEND request with
-  `EFS_APPEND_ABANDON` set in `len`. If the abandon cannot be delivered,
-  the client still releases the identity, and its later ACK forbids any
-  new allocation under it. The stranded row then waits for session fencing
-  or the last-close drain, which is the fail-closed backstop.
+  `EFS_APPEND_ABANDON` set in `len`. The client sends it until it is answered
+  (K191): applied or nothing to do, fenced, a defect verdict, or no such file.
+  The write waits for the first 10 s; after that the identity stays owed, not
+  ACKed, and a worker of its own sends it again. While a file has an owed
+  abandon its mount sends no later reservation of it (`write()` waits, then
+  `EAGAIN`) and no lease CLOSE of it (`open()` after the last close waits,
+  then `EBUSY`), and refuses a controlled stop, so the range is still the
+  file's last reservation when the abandon arrives and the close drain cannot
+  resolve it first. An owed identity holds one of the mount's identity
+  positions: after the window's worth of later ones, no operation is admitted
+  until the answer. A mount that stops leaves it to its session revoke
+  (fencing), the fail-closed backstop.
 
   The client is *required* to resolve a reservation it cannot complete;
   session fencing is the backstop for a client that stops participating
