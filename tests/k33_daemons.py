@@ -419,9 +419,10 @@ class Mount:
             end = time.time() + 30 * SLOW
             while time.time() < end and not os.path.ismount(self.path):
                 if self.p.poll() is not None:
-                    raise AssertionError(self.logp.read_text()[-2000:])
+                    break
                 time.sleep(0.1)
-            assert os.path.ismount(self.path), self.logp.read_text()[-2000:]
+            assert os.path.ismount(self.path), \
+                f'{self.path}: EFS mount did not come up (efs-fuse exit {self.p.poll()})\n' + self.logp.read_text()[-2000:]
         except BaseException:
             # A failed constructor never reaches its caller's mount list.
             # Keep its log/fixture, but do not orphan a live FUSE process.
