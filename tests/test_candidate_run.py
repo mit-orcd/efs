@@ -322,14 +322,39 @@ class Plan(unittest.TestCase):
                                    capture_output=True, text=True, env=dict(os.environ, LOGS=json.dumps(logs), ERRORS=errors))
                 self.assertEqual(r.returncode, rc, f'{name}: {r.stdout}{r.stderr}')
                 self.assertIn(why, r.stdout, name)
-            for n, flag in enumerate(((), ('--no-reread',))):  # B is told where the stopped writer's log will be, or nothing
+            # Force A's last write to begin only after B reaches its final pass.
+            # FIFO hand-off orders events without a timer or a scheduling assumption.
+            worker = w125 / 'w125_concurrent.py'
+            original = worker.read_text()
+            worker.write_text("import os, sys\n"
+                              "if os.environ.get('LATE_WRITER'):\n"
+                              "    fifo = os.environ['LATE_WRITER']\n"
+                              "    if '--remote' in sys.argv:\n"
+                              "        with open(fifo, 'w') as f: f.write('finish')\n"
+                              "        assert '--writer-gone-fd' in sys.argv, 'final pass lacks writer barrier'\n"
+                              "        fd = int(sys.argv[sys.argv.index('--writer-gone-fd') + 1])\n"
+                              "        assert os.read(fd, 1) == b''\n"
+                              "        assert open(fifo + '.last').read() == 'last write returned'\n"
+                              "    else:\n"
+                              "        with open(fifo) as f: assert f.read() == 'finish'\n"
+                              "        with open(fifo + '.last', 'w') as f: f.write('last write returned')\n"
+                              + original)
+            fifo = Path(d) / 'late-writer'
+            os.mkfifo(fifo)
+            r = subprocess.run([sys.executable, str(harness), '--work', f'{d}/late', '--seconds', '0',
+                                '--b-delay', '0', '--no-reread'], capture_output=True, text=True,
+                               env=dict(os.environ, LOGS='{}', ERRORS='0', LATE_WRITER=str(fifo)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            worker.write_text(original)
+            for n, flag in enumerate(((), ('--no-reread',))):  # Both modes wait for the stopped writer; re-reading is independent
                 w = Path(d) / f'r{n}'
                 r = subprocess.run([sys.executable, str(harness), '--work', str(w), '--seconds', '0', '--b-delay', '0', *flag],
                                    capture_output=True, text=True, env=dict(os.environ, LOGS='{}', ERRORS='0'))
                 a, b = (w / 'out/a.txt').read_text(), (w / 'out/b.txt').read_text()
                 self.assertIn(f'--writes-log {w}/out/a.writes --mismatch-dir {w}/out/mismatch-a', a)
-                self.assertEqual(f'--writer-done {w}/out/a.stopped --writer-gone-fd ' in b, not flag, b)
-                self.assertEqual('writer gone, log in place' in b, not flag, b)
+                self.assertEqual(f'--writer-done {w}/out/a.stopped --writer-gone-fd ' in b, True, b)
+                self.assertEqual('writer gone, log in place' in b, True, b)
+                self.assertEqual('--no-final-reread' in b, bool(flag), b)
                 self.assertTrue((w / 'out/a.stopped').is_file())
                 self.assertIn(f'B final re-read {"off" if flag else "on"}', r.stdout)
                 self.assertIn('--save-cap 10000', a)
