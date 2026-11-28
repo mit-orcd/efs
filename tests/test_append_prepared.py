@@ -60,7 +60,8 @@ static uint64_t owner_end=100;
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
 static int append_lock(efs_ino_t ino,const char *op){return efs_qlock_lock(append_mu(ino),ino,op);}
-static int append_publish_burst(efs_ino_t ino){assert(ino==1);return EFS_OK;}
+static int burst_rc, flush_rc;
+static int append_publish_burst(efs_ino_t ino){assert(ino==1);return burst_rc;}
 static int fuse_stat_errno(int rc){return rc==EFS_ERR_NOMEM?-ENOMEM:-EIO;}
 void efs_client_stage_unpin(efs_ino_t ino){assert(ino==1&&pins);--pins;}
 static int append_reserve_offset(efs_ino_t ino,uint64_t len,off_t *off,struct efs_append_stage *p){
@@ -91,6 +92,11 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf,size_t n,off_t off,e
 '''
 for name in ('fuse_append_prepared','efs_fuse_write_admitted_run_inner','efs_fuse_write_buf_admitted_run_inner'):
     c+='\n'+fn(f,name)
+# The production unit begin, under another name than the stub the entries use.
+c+=r'''
+#define FUSE_UNIT_GATED INT_MIN
+static int efs_append_flush_report(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;assert(ino==1);return flush_rc;}
+'''+fn(f,'fuse_unit_begin').replace('fuse_unit_begin(','real_unit_begin(')
 c+=r'''
 static void clean(void){
  efs_buf_fault_alloc_after(-1);
@@ -222,6 +228,11 @@ int main(void){
  deadline=0;
  pub_release(slot);assert(!efs_client_append_stage_enter(p));
  assert(efs_client_unit_begin(1,EFS_CHUNK_SIZE-1,2,&unit)==EFS_ERR_AGAIN);
+ /* K171: BUSY from the publication a write waits for consumed nothing. */
+ flush_rc=EFS_ERR_BUSY;assert(real_unit_begin(1,EFS_CHUNK_SIZE-1,2,&unit)==-EAGAIN);
+ flush_rc=EFS_ERR_IO;assert(real_unit_begin(1,EFS_CHUNK_SIZE-1,2,&unit)==-EIO);
+ burst_rc=EFS_ERR_BUSY;assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==-EAGAIN&&!reserve_calls);
+ burst_rc=EFS_OK;
  deadline=stats_now_ms()+1;
  assert(write_accept_begin(1)==-EAGAIN);
  assert(efs_dcache_bind_writer(1,1,0,NULL)==EFS_ERR_BUSY);

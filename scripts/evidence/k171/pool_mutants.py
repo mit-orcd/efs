@@ -480,6 +480,20 @@ MUTANTS = {
         PUT, '            break;\n        if (attempt >= 7)', '            ;\n        if (attempt >= 7)', LOOP),
     'REPORT: a mark set during the pause is missed': (
         PUT, 'not after it. */\n        if (report_yields', 'not after it. */\n        if (0 && report_yields', LOOP),
+    'errno: a late burst publication is EBUSY': (
+        'src/client/efs_fuse/write.c',
+        'efs_client_append_stage_free(stage);\n        return rc == EFS_ERR_BUSY ? -EAGAIN : fuse_stat_errno(rc);',
+        'efs_client_append_stage_free(stage);\n        return fuse_stat_errno(rc);', 'test_append_prepared'),
+    'errno: a late unit publication is EBUSY': (
+        'src/client/efs_fuse/write.c',
+        'if (rc != EFS_OK)\n            return rc == EFS_ERR_BUSY ? -EAGAIN : fuse_stat_errno(rc);',
+        'if (rc != EFS_OK)\n            return fuse_stat_errno(rc);', 'test_append_prepared'),
+    'REPORT: a late first send goes out': (
+        PUT, '        if (!report_sent && slot_waited', '        if (0 && slot_waited', LOOP),
+    'REPORT: re-sends are judged too': (
+        PUT, '        if (!report_sent && slot_waited', '        if (slot_waited', LOOP),
+    'REPORT: a pass that did not wait is judged': (
+        PUT, 'slot_waited >= EFS_RPC_ANSWER_MS &&', '', LOOP),
 }
 
 

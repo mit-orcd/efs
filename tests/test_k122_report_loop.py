@@ -23,6 +23,15 @@ def fn(name):
     m = re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{', src, re.M)
     assert m, name
     return src[m.start():src.index('\n}', m.end())+2]
+def too_late():
+    """K171: the real send floor (inode_rpc.c); absent from the mutant script's pinned baseline."""
+    if 'efs_client_rpc_too_late(' not in src:
+        return ''
+    h = (root/'src/client/client_internal.h').read_text()
+    rpc = (root/'src/client/inode_rpc.c').read_text()
+    m = re.search(r'^int efs_client_rpc_too_late\(.*?^\}\n', rpc, re.M | re.S)
+    assert m
+    return re.search(r'^#define EFS_RPC_ANSWER_MS .*$', h, re.M).group(0) + '\n' + m.group(0)
 a = src.index('struct report_streak {')
 helpers = src[a:src.index('\n};', a)+3] + '\n'
 helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
@@ -70,6 +79,7 @@ static int scoped, send_ms, replay_ms, land, resolve_rc;
 static int background, wanted_from;
 /* The pause (counted from 1) during which a caller starts to wait; 0: none. */
 static int wanted_in_pause, marked;
+static uint64_t waited_ms; /* behind another REPORT before the loop */
 static uint64_t caller_deadline, resolve_deadline, resolve_at, began, landed_at;
 static struct efs_wait own_wait;
 uint64_t efs_wait_now_ms(void){return now;}
@@ -84,6 +94,7 @@ static uint64_t report_mono_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
+''' + too_late() + r'''
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
 static uint64_t written(uint32_t ci){return (uint64_t)ci*131072+100+(uint64_t)replays;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
@@ -172,12 +183,12 @@ static int run_loop(void){
  irecs[0].ino=7;
  struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;
  if(holds){uheld=calloc(1,sizeof(*uheld));uheld->ino=9;nuheld=1;}
- struct efs_report_pubid pubid={0};uint64_t report_sent=0;int shape_rc;
+ struct efs_report_pubid pubid={0};uint64_t report_sent=0;int shape_rc;uint64_t slot_waited=waited_ms;(void)slot_waited;
 ''' + loop + r'''
 }
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
- scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -225,6 +236,19 @@ int main(void){
  assert(landed_at && now>=landed_at+1000 && now<landed_at+1500 && sends==5 && remarks==1);
  /* The caller's deadline still clips it. */
  reset(1,6);replay_ms=800;land=31;assert(run_scoped(2500)==EFS_ERR_STALE && sends==2 && now<3500);
+ /* After 1 s behind another REPORT and with less than 1 s left no new
+  * publication is sent, a first or a rebuilt one; the records stay marked. */
+ reset(1,6);replay_ms=800;land=31;waited_ms=1000;assert(run_scoped(4500)==EFS_ERR_BUSY && sends==4 && now<4500);
+ reset(1,6);replay_ms=800;land=31;waited_ms=1000;assert(run_scoped(2500)==EFS_ERR_BUSY && sends==1);
+ assert(remarks==1 && releases==1 && !resolves && !commits);
+ reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(1999)==EFS_ERR_BUSY && !sends && !resolves && remarks==1 && releases==1);
+ reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(2000)==EFS_OK && sends==1 && commits==1);
+ /* One that did not wait that long sends: its short deadline is its own. */
+ reset(1,1);reply_at=1;waited_ms=999;assert(run_scoped(1999)==EFS_OK && sends==1);
+ /* A publication already sent is re-sent with less than that: its outcome is
+  * learned that way. Sends at 1000, 1401, 1802 and 2203 of an end at 2500. */
+ reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;waited_ms=1000;deadline=caller_deadline=2500;
+ assert(run()==EFS_ERR_IO && sends==4 && resolves==1);
  /* A resolve after a long loop has 8 s from where it starts ... */
  reset(3,1);send_ms=400;assert(run_scoped(0)==EFS_OK && sends==3 && resolves==1);
  assert(resolve_deadline==resolve_at+8000);

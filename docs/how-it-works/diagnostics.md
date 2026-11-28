@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 129 diagnostic keys in 316 (key, function) rows, 32 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
+Found: 130 diagnostic keys in 317 (key, function) rows, 32 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -319,6 +319,7 @@ Found: 129 diagnostic keys in 316 (key, function) rows, 32 error codes; 408 `fpr
 | `report-admission` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
 | `report-irec` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-landed` | `src/client/write.c` | `report_landed_note` | `client/write` |
+| `report-late` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-loop` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-no-progress` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-phases` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |

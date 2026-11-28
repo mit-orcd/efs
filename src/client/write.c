@@ -2726,6 +2726,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 (unsigned long long)(report_clock_ms()-slot_begin));
         return EFS_ERR_BUSY;
     }
+    uint64_t slot_waited = report_clock_ms() - slot_begin; /* behind another REPORT */
     report_snapshot_lock(only_ino);
     pthread_mutex_lock(&g_client.dirty_mu);
     dirty_snap_save_locked(&ds, only_ino);
@@ -2984,6 +2985,21 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 hit_budget = 1;
                 break;
             }
+        }
+        /* K171: after at least one answer time behind another REPORT, with
+         * less than that left, no first copy is sent; the records stay
+         * marked. Not every short deadline: the 1 s idle publication always
+         * has less than one answer time. A sent one is re-sent as before:
+         * that is how its outcome is learned. */
+        uint64_t left;
+        if (!report_sent && slot_waited >= EFS_RPC_ANSWER_MS &&
+            efs_client_rpc_too_late(&left)) {
+            fprintf(stderr, "report-late ino=%llu recs=%u waited_ms=%llu "
+                    "left_ms=%llu: not sent, too little time left to wait for "
+                    "its answer\n", (unsigned long long)only_ino, cn,
+                    (unsigned long long)slot_waited, (unsigned long long)left);
+            rc = EFS_ERR_BUSY;
+            break;
         }
         rounds++;
         {

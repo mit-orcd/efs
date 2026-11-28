@@ -249,8 +249,9 @@ static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size,
         if (round == 8)
             return -EBUSY;
         rc = efs_append_flush_report(NULL, ino);
+        /* BUSY (out of time, or still refused) consumed nothing: EAGAIN. */
         if (rc != EFS_OK)
-            return fuse_stat_errno(rc);
+            return rc == EFS_ERR_BUSY ? -EAGAIN : fuse_stat_errno(rc);
     }
 }
 
@@ -266,7 +267,7 @@ static int fuse_append_prepared(efs_ino_t ino, const void *bytes, size_t size)
     if (rc == EFS_OK) rc = append_lock(ino, "append");
     if (rc != EFS_OK) {
         efs_client_append_stage_free(stage);
-        return fuse_stat_errno(rc);
+        return rc == EFS_ERR_BUSY ? -EAGAIN : fuse_stat_errno(rc);
     }
     off_t offset = 0;
     rc = append_reserve_offset(ino, size, &offset, stage);
