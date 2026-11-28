@@ -41,9 +41,9 @@ All keep the behaviour of devel.
 3. The writer died with part of the range published: the stored bytes, NUL for the rest.
 4. A publication reaching past the offset is being applied at the moment of the release: hole. One staged while the
    release is being prepared makes that abandon answer `BUSY`; the next attempt writes the hole.
-5. Not changed and not measured: a reservation does not look at publications still being applied, so another mount's
-   `pwrite()` at or past end of file may be written over by an append granted meanwhile. A released offset is open to
-   the same race.
+5. Not changed; read from the code, not run: a reservation does not look at publications still being applied, so
+   another mount's `pwrite()` at or past end of file may be written over by an append granted meanwhile. A released
+   offset is open to the same race.
 
 1 and 2 need the client to retry an abandon until it is answered and to send no later reservation and no lease CLOSE
 of that file before that. No client file is changed here.
@@ -73,8 +73,13 @@ harness. Build of `87d4188e7`: `make -j8`, 5 warnings, the same lines as devel `
 | `tests/live/gc_reclamation.py --session-append` | **FAIL**, see below |
 
 The live case aborts in `tests/live/session_append.c:35` at the call on line 72: a session `FINISH` that the helper
-expects to be refused `BUSY` is answered `OK`. Devel `b530741b8` fails at the same line with the same replies. It
+expects to be refused `BUSY` is answered `OK`. Devel `b530741b8` prints the same six replies (command, subcommand,
+result) and aborts the same way. It
 stops before the file's size is read, so this branch's change to that case's expected size is **not verified**.
+
+After that run one unit case was tightened (`staged_publication_keeps_range` admits its ticket first, so the late
+`BUSY` is the stage `PREPARE`'s own); the file passes on the Mac and was not rerun on Linux. The new and changed
+Python tests compile under Python 3.9.6 on the Mac; intel2 ran them on 3.12.15 only.
 
 On the Mac the 11 other catalogued append tests (`scripts/tests_for.py` for the changed parts) exit 0. Removing the
 second staged-publication check makes `staged_publication_keeps_range` fail.
@@ -127,5 +132,7 @@ python3 tests/live/gc_reclamation.py --session-append --port 18860 --root "$PWD/
 ## Limits and gates not run
 
 NOTRUN: full gate, TSan, ASan, gcc 11 frames, RDMA, 6 and 9 member clusters, `tests/stress/raft_host_smoke.sh`
-(its expected size after a fence changed), the live append failover run (its accounting no longer demands a hole),
+(its expected size after a fence changed), `gc_reclamation.py --deferred-close` (the live last close of a live owner
+over 64 open reservations; the close-step test here covers only its routing), a run under Python 3.9, the live append
+failover run (its accounting no longer demands a hole),
 devel with protocol 8.
