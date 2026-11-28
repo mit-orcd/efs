@@ -172,7 +172,7 @@ static int efs_client_unit_wait_writers(efs_ino_t ino) {
  else if(wait_at==STRIPE)me->publishing=1; /* only to leave the park to the relock */
  return EFS_OK;
 }
-static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;return EFS_OK;}
+static int efs_append_flush_report(const char *c,efs_ino_t ino) {(void)c;(void)ino;return EFS_OK;}
 static uint64_t efs_open_append_handoff(efs_ino_t ino,int *publishing) {
  (void)ino;*publishing=(wait_at==PUBLICATION && armed()) || (me->park_woken && me->slept && !me->waited);return 0;
 }
