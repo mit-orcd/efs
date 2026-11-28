@@ -91,6 +91,7 @@ code=r'''
 #define EFS_OK 0
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_AGAIN -18
+#define EFS_ERR_QUOTA -11
 struct efs_report_pressure {uint64_t pending_records,inflight_records,reserved_records;};
 static int efs_wb_pending(uint64_t ino) {(void)ino;return 0;}
 static unsigned efs_open_retained(void) {return 0;}
@@ -126,6 +127,10 @@ int main(void) {
  lease_pending=0;create_pending=1;rounds=0;now=0;
  assert(efs_control_drain(25,0)==-1&&rounds==3&&deadline==777);
  create_pending=0;rounds=0;now=0;assert(!efs_control_drain(25,0) && rounds==1);
+ /* K176: a full store is a verdict: one pass, refused at once, no sleep. */
+ drain_rc=EFS_ERR_QUOTA;rounds=0;now=0;
+ assert(efs_control_drain(25,0)==-1&&rounds==1&&now==0&&deadline==777);
+ drain_rc=0;
  rounds=0;assert(!efs_control_drain(25,1) && !rounds && deadline==777);
  /* K102: a refusal names the return codes and counters that caused it. */
  fprintf(stderr,"REFUSAL-A\n");

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 126 diagnostic keys in 309 (key, function) rows, 30 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
+Found: 127 diagnostic keys in 310 (key, function) rows, 30 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -143,6 +143,7 @@ Found: 126 diagnostic keys in 309 (key, function) rows, 30 error codes; 408 `fpr
 | `publish-stalled` | `src/client/write.c` | `dcache_cycle_verdict` | `client/write` |
 | `put-attempt` | `src/client/write.c` | `put_fragments_parallel_once` | `client/write` |
 | `put-early-exit` | `src/client/write.c` | `put_early_exit_note` | `client/write` |
+| `put-full-verdict` | `src/client/write.c` | `put_full_say` | `client/write` |
 | `put-orphan` | `src/server/put_orphan.c` | `put_orphan_delete_one` | `server/put_orphan` |
 | `put-reply` | `src/client/write.c` | `put_reply_fault` | `client/write` |
 | `put-ticket` | `src/client/inode_rpc.c` | `rpc_put_ticket` | `client/inode_rpc` |

@@ -96,6 +96,9 @@ int efs_control_drain(uint64_t deadline, int force)
             result = 0;
             break;
         }
+        /* K176: QUOTA is a verdict, as at unmount (K90): no later pass differs. */
+        if (data_rc == EFS_ERR_QUOTA)
+            break;
         usleep(10000);
     }
     if (result)

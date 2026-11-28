@@ -11,6 +11,7 @@ struct put_full_member {
     uint64_t since_ms; /* the first refusal, or the last rise of `high` */
     uint64_t high;     /* the most the member has reported as reclaimed */
     uint8_t wait;      /* its latest `wait` */
+    uint8_t said;      /* the mount logged it full and has seen no room since */
 };
 
 /* The latest answer is "full". One older than `recent` says nothing now. */

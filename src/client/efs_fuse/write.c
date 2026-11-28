@@ -29,13 +29,15 @@ static int fuse_write_admission_error(const char *entry, const char *stage,
                                      int rc, size_t size, off_t offset,
                                      struct fuse_file_info *fi)
 {
-    fprintf(stderr, "write-admission-fail entry=%s stage=%s ino=%llu "
-            "size=%llu offset=%lld flags=%u rc=%d now_ms=%llu deadline_ms=%llu\n",
-            entry, stage, (unsigned long long)efs_file_ino(fi, 0),
-            (unsigned long long)size, (long long)offset,
-            fi ? (unsigned)fi->flags : 0, rc,
-            (unsigned long long)stats_now_ms(),
-            (unsigned long long)efs_client_rpc_deadline_ms());
+    /* K176: a full store fails every write(); its verdict has its own lines. */
+    if (rc != -ENOSPC)
+        fprintf(stderr, "write-admission-fail entry=%s stage=%s ino=%llu "
+                "size=%llu offset=%lld flags=%u rc=%d now_ms=%llu deadline_ms=%llu\n",
+                entry, stage, (unsigned long long)efs_file_ino(fi, 0),
+                (unsigned long long)size, (long long)offset,
+                fi ? (unsigned)fi->flags : 0, rc,
+                (unsigned long long)stats_now_ms(),
+                (unsigned long long)efs_client_rpc_deadline_ms());
     return rc;
 }
 
@@ -68,8 +70,13 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (admission != EFS_ERR_BUSY)
         return -ENOMEM;
     uint64_t live, reserved, backing, limit, meta, meta_reserved, meta_limit;
-    /* K176: nothing is logged for a write about to be answered from memory. */
-    if (!efs_client_put_full_ask(0)) {
+    /* K176: the store is full for good and another write() asks it. One that has
+     * no buffer room is answered here, before any log or cache work; one whose
+     * reservation succeeded goes on and is not logged. */
+    int remembered = efs_client_put_full_ask(0);
+    if (remembered && !early_drain)
+        return -ENOSPC;
+    if (!remembered) {
         efs_buf_budget_stats(&live, &reserved, &backing, &limit);
         efs_buf_metadata_stats(&meta, &meta_reserved, &meta_limit);
         fprintf(stderr, "dcache-pressure live=%llu reserved=%llu backing=%llu "

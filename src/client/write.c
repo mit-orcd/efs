@@ -3617,6 +3617,20 @@ static uint64_t put_full_wait_ms(void)
     return EFS_WAIT_B_MS;
 }
 
+/* g_put_full_mu held. One line when a member's verdict is first final and one
+ * when room is seen there again, so an operator sees when the store became full
+ * and when it stopped being so. Both are written when a PUT reply shows it. */
+static void put_full_say(efs_node_id_t id, int full, const char *cause)
+{
+    if (full)
+        cause = g_put_full[id].wait ? "nothing-reclaimed" : "nothing-pending";
+    if (g_put_full[id].said == full)
+        return;
+    g_put_full[id].said = (uint8_t)full;
+    fprintf(stderr, "put-full-verdict node=%u full=%d cause=%s reclaimed=%llu\n",
+            (unsigned)id, full, cause, (unsigned long long)g_put_full[id].high);
+}
+
 static void put_full_accepted(efs_node_id_t id)
 {
     if (!id || id > EFS_MAX_NODES ||
@@ -3624,6 +3638,7 @@ static void put_full_accepted(efs_node_id_t id)
         return;
     pthread_mutex_lock(&g_put_full_mu);
     __atomic_store_n(&g_put_full[id].last_ms, 0, __ATOMIC_RELAXED);
+    put_full_say(id, 0, "accepted");
     pthread_mutex_unlock(&g_put_full_mu);
 }
 
@@ -3631,9 +3646,14 @@ static int put_full_refused(efs_node_id_t id, const struct efs_put_full *answer)
 {
     if (!id || id > EFS_MAX_NODES)
         return 0;
+    uint64_t quiet = put_full_wait_ms();
     pthread_mutex_lock(&g_put_full_mu);
     uint64_t now = report_clock_ms();
     int rose = put_full_note(&g_put_full[id], answer, now, EFS_WAIT_B_MS);
+    if (put_full_final(&g_put_full[id], now, EFS_WAIT_B_MS, quiet))
+        put_full_say(id, 1, NULL);
+    else if (rose)
+        put_full_say(id, 0, "reclaimed");
     __atomic_store_n(&g_put_full_latest, now, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&g_put_full_mu);
     return rose;
@@ -3647,8 +3667,11 @@ static int put_full_slots_final(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], ui
     pthread_mutex_lock(&g_put_full_mu);
     uint64_t now = report_clock_ms();
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-        if ((mask & (1u << i)) && nodes[i] && nodes[i] <= EFS_MAX_NODES)
-            final |= put_full_final(&g_put_full[nodes[i]], now, EFS_WAIT_B_MS, quiet);
+        if ((mask & (1u << i)) && nodes[i] && nodes[i] <= EFS_MAX_NODES &&
+            put_full_final(&g_put_full[nodes[i]], now, EFS_WAIT_B_MS, quiet)) {
+            put_full_say(nodes[i], 1, NULL);
+            final = 1;
+        }
     pthread_mutex_unlock(&g_put_full_mu);
     return final;
 }
@@ -7943,7 +7966,8 @@ static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
 
 /* K102: a flush of (ino, ci) failed with rc. NOT_FOUND (the chunk's merge-base
  * fetch) and STALE (the PUT ticket of a removed FileID is not admitted) are
- * the two answers a removed inode gives. When a fresh getattr confirms the
+ * the two answers a removed inode gives; a full member refuses its PUT with
+ * QUOTA before it can say so (K176). When a fresh getattr confirms the
  * inode itself is gone (the same rc from a session or ticket lookup is not
  * that), the chunk can never be published: retire its cache entry instead of
  * re-dirtying it for every later pass, and report the loss once through the
@@ -7954,7 +7978,7 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
 {
     struct efs_inode ri;
 
-    if ((rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE) ||
+    if ((rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE && rc != EFS_ERR_QUOTA) ||
         efs_client_rpc_getattr(g_client.export_id, ino, &ri) != EFS_ERR_NOT_FOUND)
         return 0;
     dcache_drop_locked(ino, ci, -1);

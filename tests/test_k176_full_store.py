@@ -16,7 +16,10 @@ mount with a small buffer budget, no spare member for any chunk.
   cannot be stored: fsync() on one file and close() on another answer ENOSPC.
 - The fault is lifted. A further mount overwrites 6 MiB it had stored before the
   fill, and cannot store the new bytes; the members' count of fragment PUTs
-  stops moving once the refusal is final.
+  stops moving once the refusal is final. `efs-fuse --stop` there is refused
+  after one drain pass.
+- The writers' mount logs each member's verdict once, nothing per refused
+  write(), and a line when room is seen again.
 - The files are removed: the members' ledgers drop, no mount sends anything by
   itself, then fsync() and close() of the overwriting descriptor return 0 with
   the new bytes stored. New files are written, fsynced, closed and read back.
@@ -234,6 +237,10 @@ try:
             check(o[how] in ('OK', 'ENOSPC'), how + '() on a full store', o['name'], o[how])
     check(by_fsync['write'] == '300000' and by_fsync['fsync'] == 'ENOSPC', 'late fsync', by_fsync)
     check(by_close['write'] == '300000' and by_close['close'] == 'ENOSPC', 'late close', by_close)
+    # The log says once that each member is full; a refused write() says nothing.
+    said = re.findall(r'put-full-verdict node=(\d+) full=(\d)', text)
+    check({n for n, full in said if full == '1'} == {'1', '2', '3'} and len(said) <= 12, 'verdict lines', said)
+    check(not re.search(r'write-admission-fail.* rc=-28 ', text), 'a log line per refused write()')
     v = Mount(c, 1, 'mnt-v')
     for o in outs:
         if o['fsync'] == 'OK' and o['close'] == 'OK':
@@ -252,6 +259,19 @@ try:
     quiet = parked(before)
     print(f'held file: PUTs {before} -> {quiet} (parked after {time.monotonic() - t:.1f} s)', flush=True)
     check(quiet, 'refused chunks are sent again for ever', before, puts())
+    # `efs-fuse --stop` with those bytes unsent: one drain pass, refused, the mount kept.
+    ctl = [str(k33_daemons.root / 'tests/faults/fullwait-client')]
+    t = time.monotonic()
+    r = subprocess.run(ctl + ['--stop', str(p.path)], env=mount_env, capture_output=True, text=True, timeout=HUNG_S)
+    refusal = re.findall(r'stop-refused: .*', p.text())
+    print(f'stop on the full store: exit {r.returncode} in {time.monotonic() - t:.1f} s: '
+          f'{r.stderr.strip()!r}; {refusal}', flush=True)
+    check(r.returncode == 1 and len(refusal) == 1 and ' passes=1 ' in refusal[0]
+          and ' data-rc=-11 ' in refusal[0], '--stop on a full store', r.returncode, refusal)
+    r = subprocess.run(ctl + ['--resume', str(p.path)], env=mount_env, capture_output=True, text=True, timeout=HUNG_S)
+    check(r.returncode == 0, '--resume', r.stderr)
+    quiet = parked(quiet or before)
+    check(quiet, 'chunks are sent again for ever after the refused stop', puts())
 
     # Room again: removed files free the members, new writes succeed.
     full = [used(i) for i in (1, 2, 3)]
@@ -278,6 +298,7 @@ try:
         check(got == [REQ, 'OK', 'OK'], 'write after room', name, got)
         data, e = call((v.path / name).read_bytes)
         check(data == payload(name, REQ), 'read back after room', name, name_of(e))
+    check(re.search(r'put-full-verdict node=\d+ full=0 ', m.text()), 'no line for room coming back')
     assert not bad, bad
     print('K176 full store: every refused write ENOSPC, fsync and close ENOSPC, '
           'writes succeed after the files are removed: PASS')

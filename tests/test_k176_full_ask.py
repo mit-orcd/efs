@@ -45,6 +45,7 @@ int main(void) {
     pass(1, 100);
     efs_node_id_t slots[3] = { 1, 2, 3 };
     assert(put_full_slots_final(slots, 7));
+    assert(g_put_full[1].said && g_put_full[2].said && g_put_full[3].said);
     assert(!efs_client_put_full_ask(0) && !g_put_full_asking);
     assert(!ask() && g_put_full_asking);
     assert(ask() == 1 && efs_client_put_full_ask(0) == 1);
@@ -70,11 +71,14 @@ int main(void) {
     assert(ask() == 1);
     refuse_all(101);
     assert(!ask() && !ask() && !g_put_full_asking);
+    assert(!g_put_full[1].said && !g_put_full[3].said);   /* a rise: room seen again */
     /* the same for accepted fragments */
     pass(EFS_WAIT_B_MS, 101);
     assert(!ask() && ask() == 1);
     efs_client_put_full_asked();
+    assert(g_put_full[1].said);
     for (unsigned i = 1; i <= 3; i++) put_full_accepted(i);
+    assert(!g_put_full[1].said && !g_put_full[3].said);
     assert(!efs_client_put_cluster_full() && !ask() && !ask());
     /* answers older than the wait bound say nothing */
     now += 1000; refuse(1, 0, 0);

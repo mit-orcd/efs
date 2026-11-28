@@ -48,7 +48,8 @@ static int efs_buf_should_drain(void){return high;}
 static int fuse_pressure_kick(void){kicks++;return worker;}
 static void efs_buf_budget_stats(uint64_t*a,uint64_t*b,uint64_t*c,uint64_t*d){*a=*b=*c=*d=0;}
 static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;}
-static void efs_rdcache_trim(void){}
+static int trims;
+static void efs_rdcache_trim(void){trims++;}
 static void efs_dcache_trim_metadata(void){}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after?0:42;}
 static void efs_buf_drain_enter(void){}
@@ -77,13 +78,14 @@ assert(!fuse_write_admit(1)&&credit&&waits==1&&now<deadline);efs_buf_unreserve()
 /* K176, full for good: a write the buffer takes is accepted as before and asks nothing. */
 standing=1;available=1;high=1;worker=1;deadline=0;now=1;no_dirty=0;drain_rc=EFS_ERR_QUOTA;before=drains;waits=0;
 assert(!fuse_write_admit(1048576)&&credit&&!claims&&drains==before);efs_buf_unreserve();
-/* verdict standing, no interval elapsed: ENOSPC, nothing sent, nothing waited for */
-available=0;due=0;
-assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==before&&!claims&&!waits);
+/* verdict standing, no interval elapsed: ENOSPC before any cache work, nothing sent or waited for */
+available=0;due=0;trims=0;
+assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==before&&!claims&&!waits&&!trims);
 /* interval elapsed: one write drains (asks), the next is answered from memory */
 due=1;
 assert(fuse_write_admit(1048576)==-ENOSPC&&drains==before+1&&claims==1);
-assert(fuse_write_admit(1048576)==-ENOSPC&&drains==before+1&&claims==1&&!waits);
+trims=0;
+assert(fuse_write_admit(1048576)==-ENOSPC&&drains==before+1&&claims==1&&!waits&&!trims);
 /* room returned (the verdict is cleared): writes drain and proceed again */
 standing=0;drain_rc=0;cohorts_to_free=1;
 assert(!fuse_write_admit(1048576)&&credit&&drains==before+2&&claims==1);efs_buf_unreserve();
