@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `c9ae28ecc19374bd9706920e353160528297c133`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 26,618 nodes, 108,786 directed typed edges, 1033 communities.
+Source base: `e294f7fb9c755a5a9d103d487946a6c8e37eb194`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 26,620 nodes, 108,795 directed typed edges, 975 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,21 +20,21 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 35380
+- `calls`: 35382
 - `case_of`: 124
-- `contains`: 37386
+- `contains`: 37390
 - `contract`: 50
 - `defines`: 2261
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 13031
+- `imports`: 13032
 - `imports_from`: 1900
-- `indirect_call`: 1309
+- `indirect_call`: 1310
 - `inherits`: 35
 - `invokes`: 1
-- `mentions_symbol`: 6687
+- `mentions_symbol`: 6688
 - `method`: 1697
 - `rationale_for`: 2390
 - `references`: 2459
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3652}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3654}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
