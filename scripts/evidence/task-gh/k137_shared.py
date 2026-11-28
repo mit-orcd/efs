@@ -5,11 +5,13 @@ Run from the root of a built tree (needs efs-fuse, efsd, tests/faults/efsd and /
   python3 scripts/evidence/task-gh/k137_shared.py [--mounts 2] [--threads 12] [--files 12] [--seconds 22]
          [--pause 0.05] [--dump-at S] [--out DIR]
 Thread i of a mount appends 4 KiB records to file i % F, one write() per record, pause between writes.
-Prints one VERDICT line: PASS, or FAIL with the failing calls (errno, seconds since start).
+Prints one VERDICT line: PASS, or FAIL with the failing calls (errno, seconds since start); a failed
+close() is one of them. K137_KEEP=<existing dir> keeps the member and mount logs, and after a failure
+the run directory with the members' stores (<dir>/work).
 --dump-at S: S seconds after the start, gdb writes every thread's stack of every mount into --out
 (needs gdb and ptrace permission).
 """
-import argparse, os, re, signal, subprocess, sys, tempfile, threading, time
+import argparse, collections, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
@@ -63,7 +65,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     c = Cluster(work, 'c', [1, 2, 3], env)
-    mounts = []
+    mounts, passed = [], False
     try:
         c.start(1); c.start(2, join=1); c.start(3, join=1)
         for i in (1, 2, 3): c.wait_log(i, r'raft-host: formed: 3 members')
@@ -88,7 +90,8 @@ def main():
                 if d > longest[0]: longest[0] = d
                 if d > 2: slow.append((tag, i, n, round(t - t0, 1), round(d, 1)))
                 n += 1; done[tag, i] = n; time.sleep(a.pause)
-            os.close(fd)
+            try: os.close(fd)
+            except OSError as x: fails.append((tag, i, f'close after {n}', x.errno, round(time.time() - t0, 1), 0))
         ts = [threading.Thread(target=run, args=(m, k, i)) for i in range(a.threads) for k, m in enumerate(mounts)]
         for t in ts: t.start()
         if a.dump_at and a.out:
@@ -103,10 +106,17 @@ def main():
         pr = sum(m.text().count('opid-append-flag: probe') for m in mounts)
         print(f'k137: Raft entries +{c1 - c0} ({(c1 - c0) / max(total, 1):.1f} per record); abandons {ab} ({ab / max(total, 1):.2f} per record); probes {pr}', flush=True)
         print(f'k137: records {total}; per thread min/max {min(done.values(), default=0)}/{max(done.values(), default=0)}; slow calls (>2 s) {len(slow)} longest call {longest[0]:.1f} s first {slow[:4]}', flush=True)
+        text = ''.join(m.text() for m in mounts)
+        stats = re.findall(r'opid-stats: (taken=\d+ refused_window=\d+ refused_slot=\d+)', text)  # EFS_OPID_STATS=1
+        print(f'k137: append-no-identity lines {text.count("append-no-identity")}; opid-admission lines '
+              f'{text.count("opid-admission")}; last opid-stats {stats[-1] if stats else "none"}', flush=True)
         bad = [] if fails else check(mounts, done, a.files)
-        print('k137: data check (every record exactly once in every file, read from every mount):', 'OK' if not bad else bad[:6], flush=True)
-        print('k137: failed calls (mount, thread, records before, errno, at s, call s):', fails[:12], flush=True)
-        print('k137: VERDICT', 'FAIL %d of %d threads' % (len(fails), a.threads * a.mounts) if fails
+        print('k137: data check (every record exactly once in every file, read from every mount):', 'not run, a call failed' if fails else 'OK' if not bad else bad[:6], flush=True)
+        tally = collections.Counter(('close' if str(f[2]).startswith('close') else 'write', f[3]) for f in fails)
+        print('k137: failed calls (mount, thread, records before, errno, at s, call s):', fails[:12],
+              'all of them by (call, errno):', dict(tally), flush=True)
+        passed = not fails and not bad
+        print('k137: VERDICT', 'FAIL %d failed calls, %d threads' % (len(fails), a.threads * a.mounts) if fails
               else 'FAIL data' if bad else 'PASS', flush=True)
     finally:
         for m in mounts:
@@ -115,15 +125,16 @@ def main():
         keep = Path(os.environ.get('K137_KEEP', '/nonexistent'))
         if keep.is_dir():
             for i in (1, 2, 3):
-                try: (keep / f'n{i}.log').write_text(c.log(i)[-400000:])
+                try: (keep / f'n{i}.log').write_text(c.log(i))
                 except Exception as x: print('keep', x)
             for m in mounts:
-                try: (keep / f'{m.path.name}.log').write_text(m.text()[-300000:])
+                try: (keep / f'{m.path.name}.log').write_text(m.text())
                 except Exception as x: print('keep', x)
         for m in mounts: m.close()
         c.stop_all()
         import shutil
-        shutil.rmtree(work, ignore_errors=True)
+        if keep.is_dir() and not passed: shutil.move(str(work), str(keep / 'work'))
+        else: shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == '__main__':
