@@ -3639,7 +3639,8 @@ static int append_reply_fault(const struct efs_opid_req *q, efs_ino_t ino)
 
 int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
                                   uint64_t len, const struct efs_opid_req *q,
-                                  uint64_t *new_size_out, uint64_t *start_out)
+                                  uint64_t *new_size_out, uint64_t *start_out,
+                                  uint64_t *epoch_out)
 {
     vic_mut(ino);
     /* W143: read once, per-op path. Any thread may be first: the static is
@@ -3691,6 +3692,8 @@ int efs_client_rpc_append_reserve(efs_export_id_t export_id, efs_ino_t ino,
         *new_size_out = r.inode.size;
     if (start_out)
         *start_out = r.inode.atime;
+    if (epoch_out)
+        *epoch_out = r.inode.content_epoch; /* K194: the grant's */
     return EFS_OK;
 }
 

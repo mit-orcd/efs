@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""K188 unit: a REPORT claims this client's own written end; a granted append's end is owed until completed or closed.
+"""K188/K194 unit: a REPORT claims this client's own written end; an applied claim of an append is owed with its epoch.
 
 Executes the production claim, replay wrapper and written-end functions over a stub cache and a stub STALE
 repull. A failed REPORT leaves the cache's ends alone, so the next claim is the same. Without a granted append nothing
 is owed: an end whose record a STALE round applied is not claimed again, so it cannot undo another client's truncate.
-A granted append's end stays claimed after its record applies, because the host completes the reservation only from a
-REPORT it answers OK that claims offset+length; this client's last release drops it. A file with records and no known
-end has its records held back, and the rest of the REPORT goes. The reset of an applied end is checked in test_client_memory.py.
+With a granted append, what was claimed travels beside the size, uncapped, with the grant's content epoch; the host
+takes it only for a file still at that epoch. A grant of a newer epoch starts the entry over, and this client's last
+release drops it. A file with records and no known end has its records held back, and the rest of the REPORT goes. The
+reset of an applied end is checked in test_client_memory.py.
 """
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
@@ -26,9 +27,8 @@ def fn(name):
 a = src.index('struct size_owed {')
 owed = src[a:src.index('static struct size_owed **report_owed_find', a)]
 owed += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved',
-                                  'efs_client_append_closed', 'report_owed_add', 'report_owed_end', 'report_owed_under',
-                                  'report_owed_published', 'report_written_end', 'report_hold_file',
-                                  'report_claim_sizes'))
+                                  'efs_client_append_closed', 'report_owed_keep', 'report_owed_claim',
+                                  'report_written_end', 'report_hold_file', 'report_claim_sizes'))
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -73,56 +73,46 @@ int main(void){
  claim(r,3,ir,cap,3);land=2;replay_rc=EFS_ERR_BUSY;
  assert(report_replay_snapshot(&ds,0,r,seq,3,ir,3)==EFS_ERR_BUSY&&!g_size_owed_n);
  ends[0][1]=0;claim(r,2,ir,cap,3);assert(ir[0].size==100);ends[0][1]=high;
- /* The same split with both chunks granted as one append: the higher end stays claimed with the lower record, in
-  * this REPORT and in the next one, and the cached size caps it only above the open append. */
- efs_client_append_reserved(7,0,high);inos[2]=7;claim(r,3,ir,cap,3);land=2;
- assert(report_replay_snapshot(&ds,0,r,seq,3,ir,3)==EFS_ERR_BUSY&&report_owed_end(7)==high);
+ /* The same split with both chunks granted as one append: the higher end is owed beside the lower record's own, in
+  * this REPORT and in the next one, with the grant's epoch, and the cached size caps only the written end. */
+ efs_client_append_reserved(7,3);inos[2]=7;claim(r,3,ir,cap,3);assert(!ir[0].owed_end&&!ir[0].owed_epoch);land=2;
+ assert(report_replay_snapshot(&ds,0,r,seq,3,ir,3)==EFS_ERR_BUSY&&g_size_owed_n==1);
  ends[0][1]=0;
- for(int again=0;again<2;again++){claim(r,2,ir,cap,3);assert(ir[0].size==high&&ir[1].size==7);}
- cap[0]=200;claim(r,2,ir,cap,3);assert(ir[0].size==high);cap[0]=1u<<20;
- /* The last release drops it: the host completes the append from then on and another client may cut the file, so a
-  * later flush claims its own bytes, and a STALE round claiming them records nothing. Another file's close, or a
-  * second one, changes nothing. */
+ for(int again=0;again<2;again++){claim(r,2,ir,cap,3);
+  assert(ir[0].size==100&&ir[0].owed_end==high&&ir[0].owed_epoch==3&&ir[1].size==7&&!ir[1].owed_end);}
+ cap[0]=50;claim(r,2,ir,cap,3);assert(ir[0].size==50&&ir[0].owed_end==high);cap[0]=1u<<20;
+ /* Another file's close changes nothing. */
  efs_client_append_closed(9);assert(g_size_owed_n==1);
+ /* The last release drops it: the host completes the append from then on, so a later flush claims its own bytes, and
+  * a STALE round claiming them records nothing. A second close changes nothing. */
  efs_client_append_closed(7);efs_client_append_closed(7);assert(!g_size_owed_n);
- cap[0]=4096;claim(r,2,ir,cap,3);assert(ir[0].size==100);cap[0]=1u<<20;
+ claim(r,2,ir,cap,3);assert(ir[0].size==100&&!ir[0].owed_end);
  inos[0]=7;inos[1]=9;inos[2]=7;land=2;
  assert(report_replay_snapshot(&ds,0,r,seq,3,ir,3)==EFS_ERR_BUSY&&!g_size_owed_n);
- /* An O_APPEND of file 7 granted [0, 128 KiB): its record applies in a round answered STALE. The end stays owed with
-  * no record left, and a later flush claims it although the cached size has since answered the unmoved 4 KiB. The OK
-  * answer to that claim completes the append, and the end is gone. */
+ /* An O_APPEND of file 7: its record applies in a round answered STALE. The end stays owed with that record gone,
+  * and a later flush of other bytes sends it, although the cached size has since answered the unmoved 4 KiB. */
  ends[0][0]=cs;ends[1][0]=7;
  efs_ino_t two[2]={7,9};struct dirty_snap both={2,two};struct efs_chunk_rec q[2]={{.ino=7},{.ino=9}};
- efs_client_append_reserved(7,0,cs);
+ efs_client_append_reserved(7,3);
  ir[0]=(struct efs_ino_size_rec){.ino=7};ir[1]=(struct efs_ino_size_rec){.ino=9};
- cap[0]=cap[1]=1u<<20;assert(claim(q,2,ir,cap,2)==2&&ir[0].size==cs);
- land=0;assert(report_replay_snapshot(&both,0,q,seq,2,ir,2)==EFS_ERR_BUSY&&report_owed_end(7)==cs);
+ cap[0]=cap[1]=1u<<20;assert(claim(q,2,ir,cap,2)==2&&ir[0].size==cs&&!ir[0].owed_end);
+ land=0;assert(report_replay_snapshot(&both,0,q,seq,2,ir,2)==EFS_ERR_BUSY);
  ends[0][0]=4096;struct efs_ino_size_rec later={.ino=7};uint64_t lcap=4096;
- assert(claim(q,1,&later,&lcap,1)==1&&later.size==cs);
- /* An answer for another file's records completes nothing of file 7. */
- report_owed_published(&q[1],1,&later,1);assert(report_owed_end(7)==cs);
- report_owed_published(q,1,&later,1);assert(!g_size_owed_n);
- lcap=4096;assert(claim(q,1,&later,&lcap,1)==1&&later.size==4096);
- /* Two appends: an OK claim short of the second keeps the entry; the claim that reaches it removes it. */
- efs_client_append_reserved(7,0,cs);efs_client_append_reserved(7,cs,2*cs);
- later.size=cs;report_owed_published(q,1,&later,1);assert(g_size_owed_n==1&&report_owed_end(7)==cs);
- later.size=2*cs;report_owed_published(q,1,&later,1);assert(!g_size_owed_n);
- /* The host resolves only the first 32 files of a REPORT: the 33rd keeps its claim. */
- {struct efs_chunk_rec many[34]={{0}};struct efs_ino_size_rec mi[34]={{0}};
-  for(int k=0;k<34;k++){efs_ino_t ino=100+(k?k-1:0);many[k].ino=ino;mi[k].ino=ino;mi[k].size=cs;
-   efs_client_append_reserved(ino,0,cs);} /* record 0 and 1 are one file: 33 files */
-  report_owed_published(many,34,mi,34);
-  assert(g_size_owed_n==1&&report_owed_end(132)==cs&&!report_owed_end(100));
-  report_owed_published(&many[33],1,&mi[33],1);assert(!g_size_owed_n);}
- /* A size is never recorded for a file without a grant. */
- report_owed_add(7,cs);assert(!g_size_owed_n);
- /* Under an open append the cached size cannot lower an owed end, above it the cache still does. */
- efs_client_append_reserved(7,0,cs);report_owed_add(7,1u<<20);lcap=4096;
- assert(claim(q,1,&later,&lcap,1)==1&&later.size==cs);
- lcap=2*cs;assert(claim(q,1,&later,&lcap,1)==1&&later.size==2*cs);
- /* An end owed from before a cut does not survive the next grant above the new end. */
- efs_client_append_reserved(7,0,4096);assert(!report_owed_end(7));
+ assert(claim(q,1,&later,&lcap,1)==1&&later.size==4096&&later.owed_end==cs&&later.owed_epoch==3);
+ /* Another grant at the same epoch keeps it. A grant after a cut (newer epoch) drops it, and an answer still to come
+  * for the round claimed before that grant raises nothing. A late reply of an older grant changes nothing. */
+ efs_client_append_reserved(7,3);assert(claim(q,1,&later,&lcap,1)==1&&later.owed_end==cs);
+ efs_client_append_reserved(7,4);
+ land=0;both.chunk_inos[0]=7;assert(report_replay_snapshot(&both,0,q,seq,2,ir,2)==EFS_ERR_BUSY);
+ efs_client_append_reserved(7,3);
+ assert(claim(q,1,&later,&lcap,1)==1&&later.size==4096&&!later.owed_end&&!later.owed_epoch);
+ land=0;both.chunk_inos[0]=7;assert(report_replay_snapshot(&both,0,q,seq,2,&later,1)==EFS_ERR_BUSY);
+ assert(claim(q,1,&later,&lcap,1)==1&&later.owed_end==4096&&later.owed_epoch==4);
+ /* An owed end alone is enough to send a file whose cache has no end for its record. */
+ ends[0][0]=0;assert(claim(q,1,&later,&lcap,1)==1&&!later.size&&later.owed_end==4096);
  efs_client_append_closed(7);assert(!g_size_owed_n);
+ /* A size is never recorded for a file without a grant. */
+ uint64_t ep;assert(!report_owed_claim(7,cs,&ep)&&!ep);report_owed_keep(7);assert(!g_size_owed_n);
  /* Records and no end (committed or their slot reused since the snapshot): that file's records are held and its units
   * stay pending; the other files' records, units and sizes go. Its size record stays at 0 for a rebuilt REPORT. */
  ends[0][0]=ends[0][1]=0;ends[1][0]=4096;
@@ -136,7 +126,7 @@ int main(void){
   assert(three[0].ino==7&&!three[0].size&&three[1].size==20&&c3[1]==20&&three[2].ino==11&&!three[2].size&&three[2].mtime==5);
   /* The rebuilt REPORT carries the file again with an end: claimed. */
   ends[0][0]=100;c3[0]=1u<<20;assert(claim(q,1,three,c3,1)==1&&three[0].size==100);free(held);}
- puts("K188 written end: own end claimed, a granted append's owed until completed or closed, no-end records held PASS");
+ puts("K188 written end: own end claimed, an applied append claim owed with its epoch, no-end records held PASS");
  return 0;
 }
 '''

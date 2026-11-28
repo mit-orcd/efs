@@ -21,7 +21,7 @@ def fn(name):
 claim=''
 if 'struct size_owed {' in s:
     i=s.index('struct size_owed {');claim=s[i:s.index('static struct size_owed **report_owed_find',i)]
-    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_end','report_owed_under','report_written_end','report_hold_file','report_claim_sizes'))
+    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','report_hold_file','report_claim_sizes'))
     claim+='\nstatic __attribute__((unused)) size_t *owed_n(void){return &g_size_owed_n;}\n'
 code=r'''
 #include "efs/protocol.h"
