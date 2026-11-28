@@ -666,6 +666,7 @@ python3 tests/test_mtime_prepare_batch.py	30	1	fast suite, 30 s ceiling	test	ser
 python3 tests/test_meta_cmd_namespace.py	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	Reject ambiguous command tags before independent branch protocols are merged
 python3 tests/test_submit_unknown_tag.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W140: a proposal whose tag this build cannot apply is refused before the log
 python3 tests/test_append_catchup_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Actual host functions: one completion proposal, applied verdict before reply
+python3 tests/test_k196_txid_unique.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K196: a member never issues one transaction id twice, with the clock held still (production fill_txid, eight threads)
 python3 tests/test_fin_abort_handoff.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W64: a coordinator whose DECIDE ABORT fails across a leader change hands the transaction to the finisher,
 python3 tests/test_append_single_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Production single-reservation selector: coverage, identity and exact verdict
 ./tests/test_retained_namespace_audit	30	1	fast suite, 30 s ceiling	test	meta/txn	Isolated real-LSM audit fixtures

@@ -989,6 +989,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_meta_cmd_namespace.py
 	python3 tests/test_submit_unknown_tag.py
 	python3 tests/test_append_catchup_host.py
+	python3 tests/test_k196_txid_unique.py
 	python3 tests/test_k148_peer_silent.py
 	python3 tests/test_fin_abort_handoff.py
 	python3 tests/test_append_single_host.py
