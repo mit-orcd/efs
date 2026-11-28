@@ -18,6 +18,7 @@ code=r'''
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <pthread.h>
 #include "progress.h"
 struct fuse_file_info {int flags;};struct fuse_bufvec {int unused;};
@@ -27,7 +28,7 @@ uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 static int scoped(void) {struct efs_wait_scope *s=efs_wait_current();return s&&s->absolute_ms==deadline;}
 static int efs_dcache_trace_on(void) {return 0;}
 static uint64_t efs_file_ino(struct fuse_file_info *fi,int unused) {(void)fi;(void)unused;return 42;}
-static int efs_fuse_fsync_ino(int ino,int data,struct fuse_file_info *fi) {(void)ino;(void)fi;assert(deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
+static int fuse_fsync_run(int ino,int data,struct fuse_file_info *fi,const char *caller) {(void)ino;(void)fi;assert(!strcmp(caller,"o_sync")&&deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
 static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
@@ -44,6 +45,9 @@ static void efs_buf_pressure_unlock(struct efs_qlock *m) {efs_qlock_unlock(m);}
 static int pressure_flush_locked(uint64_t ino) {(void)ino;assert(scoped());seen=deadline;return 7;}
 static int efs_append_flush_report_run(struct fuse_file_info *fi,uint64_t ino,uint64_t prev,uint64_t started) {
  (void)fi;(void)ino;(void)prev;(void)started;assert(scoped());seen=deadline;return 8;}
+struct efs_buf_pressure_waiter {int registered;};
+static void efs_buf_pressure_end(void *w) {(void)w;}
+static int append_flush_room_run(const char *c,uint64_t ino,uint64_t prev,struct efs_buf_pressure_waiter *w) {(void)c;(void)w;return efs_append_flush_report_run(NULL,ino,prev,stats_now_ms());}
 '''+fn('efs_append_flush_report')+fn('fuse_pressure_flush')+r'''
 static int flush_report(void) {return efs_append_flush_report(NULL,42);}
 static int pressure(void) {return fuse_pressure_flush(42);}

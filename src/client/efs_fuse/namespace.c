@@ -653,7 +653,8 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
         if (ctx && check_access(&row, ctx->uid, ctx->gid, W_OK) != 0)
             return -EACCES;
     }
-    int rc = efs_dcache_flush_ino((efs_ino_t)ino);
+    /* K170: publish what is buffered first, waiting for cache room; at the deadline EAGAIN, uncut. */
+    int rc = efs_append_flush_report("truncate", (efs_ino_t)ino);
     if (rc == EFS_OK)
         rc = efs_client_truncate((efs_ino_t)ino, (uint64_t)size);
     if (rc == EFS_ERR_NOT_FOUND && by_path)
