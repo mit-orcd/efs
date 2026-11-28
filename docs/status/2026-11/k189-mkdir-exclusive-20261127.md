@@ -173,6 +173,11 @@ runs the test on node9900 first. On `aa898fa88` (intel2): the frame test, `test_
 tests of the long series above all rc 0. `test_b6_unavailable.py` was started with no mode, hit the 250 s cap and was not
 rerun (its gate commands run one mode each; it reads no server source). Load series and full gate NOTRUN.
 
+The `version-guard` mutant of the run script still named the replaced call; `85f7a52cc` repoints it, and on that commit
+all three mutants are killed again (`root`, `file`, `spread` each give two successes; the unit case fails without the
+apply check). Captures: `mutants/SHA256SUMS` in the directory below, sha256
+`f83d8fa82e4ac43dd2fe7f3251909a8a393ed8b489aec63618755d27d3e284b3`.
+
 Reproduce, from a built tree on Linux: `python3 tests/test_txn_stack_frames.py --print` in each commit's tree, then
 `bash scripts/evidence/k189/intel2.sh $R long` and `bash scripts/evidence/k184/sliced.sh $R/src/fix`. Captures:
 `/Users/mike/efs-artifacts/k189-frames-20261127/`, `SHA256SUMS` sha256
