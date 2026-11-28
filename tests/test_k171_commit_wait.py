@@ -78,6 +78,26 @@ static void all_ended(void) {
     commit_ends(1, 1); commit_ends(0, 1); assert(!LOAD(w.done));
     commit_ends(1, 0); ended(&w);
 }
+/* The clock moves on; the waiter looks and still waits. */
+static void stays(struct waiter *w, uint64_t ms) {
+    unsigned n = SLEPT();
+    clock_by(ms, 0); UNTIL(SLEPT() > n || LOAD(w->done)); assert(!LOAD(w->done));
+}
+/* A plain fsync, 60 s: two COMMITs answer at once, B is 30 s there. A third
+ * that answers at 40 s is waited for, so the proof starts with all ended; one
+ * that never answers leaves the proof its reserve, at 55 s. */
+static void plain_fsync(int outer, int third_answers) {
+    fresh();
+    uint64_t from = fake_now;
+    struct waiter w = { .end = from + 60000, .outer = outer }; start(&w);
+    commit_ends(1, 1); commit_ends(1, 1);
+    stays(&w, 40000);
+    if (third_answers) commit_ends(1, 0);
+    else { stays(&w, 14999); clock_by(1, 0); }
+    ended(&w);
+    assert(fake_now - from == (third_answers ? 40000 : 55000));
+    assert(g.completed == (third_answers ? 3u : 2u));
+}
 /* No COMMIT ends, or one does and then nothing: B passes several times and the
  * wait stays, to the reserve. Inside an enclosing scope too, where progress.c
  * would end a wait for lack of progress. */
@@ -86,10 +106,7 @@ static void silence_ends_nothing(int outer, int some_answer) {
     struct waiter w = { .end = fake_now + 10 * B, .outer = outer };
     uint64_t at = w.end - 5 * B / 2; start(&w); /* the reserve: a quarter, under 5 s */
     if (some_answer) { commit_ends(1, 1); commit_ends(0, 1); }
-    for (int i = 0; i < 6; i++) {
-        unsigned n = SLEPT();
-        clock_by(B, 0); UNTIL(SLEPT() > n || LOAD(w.done)); assert(!LOAD(w.done));
-    }
+    for (int i = 0; i < 6; i++) stays(&w, B);
     clock_by(at - fake_now - 1, 1); assert(!LOAD(w.done));
     clock_by(1, 0); ended(&w);
 }
@@ -132,6 +149,9 @@ int main(void) {
     for (int outer = 0; outer < 2; outer++)
         for (int some = 0; some < 2; some++)
             silence_ends_nothing(outer, some);
+    for (int outer = 0; outer < 2; outer++)
+        for (int third = 0; third < 2; third++)
+            plain_fsync(outer, third);
     reserve(800, 200);
     reserve(40 * B, 5000);
     enclosing_end_clips();
