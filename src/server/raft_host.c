@@ -22270,6 +22270,25 @@ static int host_old_key_prep(struct efs_raft_host *h, efs_ino_t parent, const ch
     return host_prep(h, home, EFS_TXN_GUARD, t, p, key, klen, ver, 0, NULL, 0, hint);
 }
 
+/* K189 family C. Called when the transaction's PREPAREs have applied here, before its COMMIT, with the layout the
+ * names were routed by. The key of a LOCAL-routed name and the directory row share one log: a row still LOCAL means a
+ * split starts after the PREPARE, and its migration waits for that intent; a row no longer LOCAL is STALE, and the
+ * caller drops the transaction. Only host_txn_commit_ex proposes COMMIT; the finisher and recovery decide ABORT. */
+__attribute__((noinline))
+static int host_still_local(struct efs_raft_host *h, efs_ino_t dir, uint8_t routed)
+{
+    struct efs_meta_row row;
+
+    if (routed != EFS_META_LAYOUT_LOCAL)
+        return EFS_OK;
+    int rc = efs_meta_apply_get_inode(h->kv, dir, &row);
+    if (rc == EFS_ERR_NOT_FOUND) /* K161: a directory just made is an intent here until its RESOLVE applies */
+        rc = host_get_dir_row(h, dir, NULL, &row);
+    if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL)
+        rc = EFS_ERR_STALE;
+    return rc;
+}
+
 static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   const char *name, uint32_t mode,
                                   const struct efs_meta_attrs *at,
@@ -22494,6 +22513,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                         hint);
             }
         }
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow->layout);
         if (rc != EFS_OK) {
             int aborted=host_drop_parts(h,&t,&parts,hint);
             /* Allocation/policy/dentry image contention is a retryable birth
@@ -22848,6 +22869,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         if (rc == EFS_OK)
             rc = host_wait_refs(h, prefs, np, &hint);
         if(prof)wait_us=now_us_()-phase;
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK) {
             (void)host_drop_parts(h, &t, &parts, &hint);
             alloc_reserved=0;
@@ -23580,6 +23603,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc=host_command_cohort_end(&cohort,rc,&hint);
         if (rc == EFS_OK)
             rc = host_wait_refs(h, prefs, npref, &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -23888,6 +23913,8 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                            &hint);
         if (rc == EFS_OK && ug.on && ug.plan->npins)
             rc = host_ug_pin(h, &ug, &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -25362,6 +25389,8 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
                 rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki, &id,
                                          NULL, &hint);
         }
+        if (rc == EFS_OK)
+            rc = host_still_local(h, new_parent, dprow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -26129,6 +26158,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
                            xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
                            &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, old_parent, prow.layout);
+        if (rc == EFS_OK && !same)
+            rc = host_still_local(h, new_parent, dprow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {

@@ -34,7 +34,7 @@ unit)
         timeout 200 unshare -rn sh -c "ip link set lo up; ./tests/$t" > "$out/$t.log" 2>&1
         say "$t rc=$? $(tail -1 "$out/$t.log" | cut -c1-200)"
     done
-    timeout 280 unshare -rn sh -c "ip link set lo up; bash scripts/evidence/k184/sliced.sh $PWD tests/test_txn_stack_frames.py tests/test_apply_unsupported.py tests/mkdir_alloc_claim_gate.py tests/test_k126_rename_split_absent.py tests/test_k161_retained_create_parent.py" > "$out/sliced.log" 2>&1
+    timeout 280 unshare -rn sh -c "ip link set lo up; bash scripts/evidence/k184/sliced.sh $PWD tests/test_txn_stack_frames.py tests/test_apply_unsupported.py tests/mkdir_alloc_claim_gate.py tests/test_k126_rename_split_absent.py tests/test_k161_retained_create_parent.py tests/test_k189_still_local.py" > "$out/sliced.log" 2>&1
     say "sliced rc=$?"; cut -c1-200 "$out/sliced.log" | tail -20 | tee -a "$out/summary.txt" ;;
 matrix)
     name=$1; shift

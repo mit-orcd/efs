@@ -610,6 +610,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
+	python3 tests/test_k189_still_local.py
 	python3 tests/test_k161_fault_hooks.py
 	python3 tests/test_k164_rmdir_order.py
 	python3 tests/test_k166_rename_dseq.py
