@@ -527,6 +527,7 @@
     "scripts/evidence/k186/patch.py": 2,
     "scripts/evidence/k186/read_split.py": 12,
     "scripts/evidence/k188/getattr_cost.py": 6,
+    "scripts/evidence/k188/owed_mutants.py": 1,
     "scripts/evidence/k189/intel2.sh": 6,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
@@ -2935,6 +2936,7 @@
     "scripts/evidence/k186/patch.py": "613d9b904e76b0221a3815537fa49ed8ea41b088a6c4711ca4b937f8f2baf49b",
     "scripts/evidence/k186/read_split.py": "ab3544d0c7eeb7a894f87d8563183b1d1969216992748db78052cb220a5b48c7",
     "scripts/evidence/k188/getattr_cost.py": "bdb8a1132346e3046a90587f3d0f24379d70b776fb30db06c4d5d2d56a912dfc",
+    "scripts/evidence/k188/owed_mutants.py": "262763535a4ad80f01027db6c5eed4f90b274aa50017b51533e7861f041b18b6",
     "scripts/evidence/k189/intel2.sh": "01251bbd99b0da331f2db600cc70ce0593aa27461f0ecca230aafbde93cb6204",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
@@ -4242,7 +4244,7 @@
     "tests/test_k185_read.py": "2b2c3b15e49eeb60207605509333cceee7719536b281460ee8985c23d9c19b9f",
     "tests/test_k185_read_truncate.py": "68ffb9bfc0efee4645a97edc6479b1c29b8ee49622656350a5ba6549f0d4f351",
     "tests/test_k188_flush_after_truncate.py": "ef823b6acd8011dd9633279d0689c77172acb8b61b111f6a08fb82fd6e50d349",
-    "tests/test_k188_held_append.py": "aefff0f18b4dc588e0a21e2fbd86e83d07016791561286d23c00d8fbd79dd346",
+    "tests/test_k188_held_append.py": "4bf0d0abb8d1418adc27874f7e97963945175b375e850623be7584f673cbddde",
     "tests/test_k188_written_end.py": "82f96e89d36babc58b76a9814d91cd562ca2e3f274510dd0cb98ca63318ffcf3",
     "tests/test_k189_mkdir_exclusive.py": "eb020c6e37e983e81dbe4a0bd486a0d300f6466ee495be20ecfbd8d4a39dad44",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
@@ -4788,5 +4790,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "fe1eebca41ad3bc60769766b5fcfd071f85f68c7"
+  "source_commit": "d6c25842a98642892b41181b336f49f0ad233a49"
 }

@@ -79,7 +79,7 @@ def one(c, case):
 
         # The 4096th release or write since the mount started reports everything dirty, and X is in that report only
         # while its own publication, about every other second, is not in flight: come close, then finish right after one.
-        releases = 3968
+        releases = 4048
         release(releases)
         seen, end = len(re.findall(retained, A.text())), time.monotonic() + 30
         while len(re.findall(retained, A.text())) <= seen:
