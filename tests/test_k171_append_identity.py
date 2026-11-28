@@ -197,6 +197,7 @@ static int efs_dcache_trace_on(void) {return 0;}
 static void efs_open_append_burst_begin(efs_ino_t i,uint64_t n) {(void)i;(void)n;}
 static int efs_write_extent_valid(uint64_t o,uint64_t l,uint32_t c) {(void)o;(void)l;(void)c;return 0;}
 static void efs_client_stage_pin(efs_ino_t i) {(void)i;}
+static void efs_client_append_reserved(efs_ino_t i,uint64_t s,uint64_t e) {(void)i;(void)s;(void)e;}
 static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c) {(void)i;(void)c;}
 static void efs_client_lock_dir(efs_ino_t i) {(void)i;}
 static void efs_client_unlock_dir(efs_ino_t i) {(void)i;}

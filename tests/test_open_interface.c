@@ -72,6 +72,13 @@ void efs_client_opid_wait(unsigned max_ms)
     }
     usleep(max_ms * 1000u);
 }
+/* K192: mknod's settle waits the same way, from a signature read before its attempt. */
+uint64_t efs_client_opid_sig(void) { return 0; }
+void efs_client_opid_wait_changed(uint64_t sig, unsigned max_ms)
+{
+    (void)sig;
+    efs_client_opid_wait(max_ms);
+}
 
 /* These lease-interface cases create no advisory-lock owner. Keep the new
  * owner dependency explicit and fail if a lease test unexpectedly invokes it;
@@ -194,6 +201,7 @@ void efs_client_receipt_collector_start(void) {}
 void efs_client_receipt_collector_stop(void) {}
 void lookup_pin_expire(void) {}
 void efs_client_stage_pin(efs_ino_t ino) { (void)ino; }
+void efs_client_append_closed(efs_ino_t ino) { (void)ino; } /* K188: asserted in test_fuse_lease_retention.py */
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out) { (void)ino; (void)out; return EFS_OK; }
 struct efs_client g_client;

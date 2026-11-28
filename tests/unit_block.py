@@ -7,7 +7,9 @@ def block(s):
 
 
 def gate(s):
-    """The gate's declarations, which precede the REPORT code."""
+    """The declarations that precede the REPORT code: the carried and held unit rows, then the gate."""
+    r = s.index('/* A unit the REPORT carries whole. */')
+    rows = s[r:s.index('static int report_units_shape(', r)]
     a = s.index('/* While up, unit_begin refuses')
     end = 'static __thread struct unit_gate *t_unit_gate;\n'
-    return s[a:s.index(end, a) + len(end)]
+    return rows + s[a:s.index(end, a) + len(end)]

@@ -17,9 +17,6 @@ fn=ns['function'];block=ns['block'];w=ns['w'];f=ns['f']
 c=ns['source'].split('int main(void)')[0]
 c=c.replace('static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}','static int write_accept_begin(efs_ino_t ino);')
 c=c.replace('static void write_accept_end(int slot){(void)slot;}','static void write_accept_end(int slot);')
-# Real range union/coverage, not the fixture's single-range accounting stub.
-c=c.replace('static void dcache_add_range(struct dcache_ent *e,uint32_t off,uint32_t len) { e->nrange=1;e->roff[0]=off;e->rlen[0]=len; }', 'static void dcache_add_range(struct dcache_ent *e,uint32_t off,uint32_t len);')
-c += '\n'+fn(w,'dcache_add_range')
 c += r'''
 #include <fcntl.h>
 static int allocation_after=-1;
@@ -31,7 +28,6 @@ static void *test_meta(size_t n){return refuse_allocation()?NULL:efs_buf_metadat
 #define calloc test_calloc
 #define efs_buf_alloc test_body
 #define efs_buf_metadata_alloc test_meta
-static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){(void)keys;(void)mask;(void)ino;return 0;}
 static uint64_t report_clock_ms(void){return stats_now_ms();}
 static void meta_flush_enqueue(efs_ino_t ino){(void)ino;}

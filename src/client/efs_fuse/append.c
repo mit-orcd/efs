@@ -638,6 +638,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         if (stage) efs_client_append_stage_leave(stage);
         efs_buf_pressure_unlock(append_mu(ino));return -EFBIG;
     }
+    efs_client_append_reserved((efs_ino_t)ino, off, ns); /* K188: a REPORT must claim ns to complete it */
     efs_client_stage_pin(ino);
     if (len > 0) {
         uint32_t cs = g_client.export.chunk_size ? g_client.export.chunk_size
