@@ -14,6 +14,13 @@ with exit code 0 and memory NOTRUN on all 18 processes. It does **not** pass the
 two 12.5 h runs as a whole: every judged `efsd` and one mount pass, the other
 mount reads NOTRUN.
 
+**Decided Nov 28 by the user** (relayed by the coordinator): the two existing
+12.5 h runs are the evidence for K183 and K198, and no new 12 h soak is required
+for alpha. The rule and both rows' `SK=memory` stay: a 4 h candidate soak that
+reads them NOTRUN for the trend is accepted, and the cap check still fails a run.
+Owed after alpha: a soak of at least 12 h that leaves members and one mount
+unstopped. The decision does not change what this rule reads on those runs.
+
 ## What the old rule could and could not detect
 
 `rss_plateau.assess_points()` on each uninterrupted write-load window: 120 s
@@ -265,9 +272,9 @@ merged head on a Linux host.
 > candidate plan now asks the row for the soak's memory verdict, so the 4 h group
 > will read it NOTRUN; at the default schedule members 1 to 5 are never judged at
 > any length. Replayed on the two 12.5 h runs, the new rule passes every judged
-> member. Owed: the coordinator's choice between accepting the 12.5 h K183 runs
-> as the row's evidence and a soak of at least 12 h (20 h for a noisy member) that
-> leaves members and a mount unstopped. Blocks alpha: yes until that choice.
+> member. Decided Nov 28 by the user: the 12.5 h runs are the row's evidence. Owed
+> after alpha: a soak of at least 12 h (20 h for a noisy member) that leaves
+> members and one mount unstopped. Blocks alpha: no.
 
 > **K198.** The soak now fails any mount sample over settings + static + 128 MiB
 > (817.5 MiB at defaults; peaks seen 485.8), at any run length, and judges the
@@ -275,10 +282,11 @@ merged head on a Linux host.
 > ([page](../2026-11/soak-memory-rule-20261128.md)). In the candidate's 4 h group
 > the cap is checked and the row still reads NOTRUN. Replayed on the 12.5 h runs:
 > the lighter mount passes, the heavier one is undecided while its table fills.
-> Owed: unlinked closed files stay in the staging table until the cap pushes them
-> out; no hard cap on resident memory; the 210 MiB fall is inferred; and the
-> coordinator's choice between accepting the 12.5 h runs plus the cap check as
-> the row's evidence and a 12 h mount run. Blocks alpha: yes until that choice.
+> Decided Nov 28 by the user: the 12.5 h runs are the row's evidence. Owed after
+> alpha: a soak of at least 12 h that leaves members and one mount unstopped. Also
+> owed: unlinked closed files stay in the staging table until the cap pushes them
+> out; no hard cap on resident memory; the 210 MiB fall is inferred. Blocks alpha:
+> no.
 
 ## Limits
 
