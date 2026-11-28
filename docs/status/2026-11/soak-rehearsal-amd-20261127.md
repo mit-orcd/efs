@@ -1314,6 +1314,67 @@ python3 scripts/evidence/k183/judge.py --stops 1,4 /Users/mike/efs-artifacts/k18
 python3 scripts/evidence/k183/events.py /Users/mike/efs-artifacts/k183-stop-20261127/stops
 ```
 
+## Replacing the soak's memory rule (note for the soak's owner)
+
+Coordinator's decision (Nov 28): the two-sample rule gives way to the judge's
+rule inside the soak. No soak file was edited. This supersedes the earlier
+[proposed criterion](#proposed-criterion-for-the-soaks-owner-no-soak-file-was-edited).
+
+**Change.** In `scripts/soak.py`, `Soak.plateau()` stops calling
+`rss_plateau.assess_points()` on each `rss-quiet-*.txt` window (120 s warm-up,
+at least 360 s, last-third growth at most 5 % of peak) and judges instead each
+process instance with `judge()` and `overall()` of
+[`judge.py`](../../../scripts/evidence/k183/judge.py), on the 10 s `VmRSS`
+samples the soak already records.
+
+| Item | Value (`judge.py`) |
+| --- | --- |
+| Series | `VmRSS` of one `efsd` process, never across a restart; medians of 10 minutes (`BLOCK` 600 s) |
+| Warm-up | 2 h of load (`WARM`) |
+| Fits | all blocks after warm-up, and their second half; 95 % intervals from `scripts/evidence/s8/slopes.py` `fit()` |
+| Flat | late-half upper bound under 0.5 MiB/h (`LIMIT`), or whole upper under 0.5 and late upper under 1.0 |
+| Growing | late-half lower bound above 0.5, or whole lower above 0.5 and late lower above 0 |
+| Verdict | any process growing: FAIL; every required process flat: PASS; anything else: NOTRUN for memory |
+| Inputs that void a process | over 10 % of samples missing; 1 MiB or more swapped out (the soak must start recording `VmSwap`) |
+
+Not carried over: the heap in use series (needs the preloaded `heapstat.so`) and
+the `raft.log` rotation test (needs the log's inode sampled; without it, a
+server whose memory fell by 5 MiB or more at a rotation could be judged wrongly).
+Leadership stability was a condition of the evidence runs, not part of the
+rule. Mounts are not judged (own row).
+
+**What it can decide in a 4 hour run: little.** Simulated, 1000 trials, one
+process that lives the whole 4 h, 10 minute noise 0.7 / 1.1 / 2.8 MiB:
+
+| Warm-up | A flat series is called flat | 1 MiB/h is called growing | 3 MiB/h is called growing | A flat series is called growing |
+| --- | --- | --- | --- | --- |
+| 2 h | 17 / 12 / 9 % | 18 / 12 / 8 % | 75 / 48 / 18 % | 4 / 5 / 6 % |
+| 1 h | 38 / 23 / 14 % | 37 / 23 / 13 % | 97 / 81 / 32 % | 3 / 5 / 8 % |
+
+The table, from the repository root (the 12.5 h shares below come from
+`python3 scripts/evidence/k183/judge.py --power`). Each line prints warm-up,
+noise, then the four columns:
+
+```bash
+python3 - <<'PY'
+import sys; sys.path.insert(0, 'scripts/evidence/k183')
+import judge as J
+for warm in (2, 1):
+    for sd in (.7, 1.1, 2.8):
+        got = lambda k, want: sum(J.judge(J.series(lambda t: k * t, sd, s, 4), 0, 4 * 3600, None, warm * 3600)['verdict'] == want for s in range(1000)) / 1000
+        print(warm, sd, got(0, 'flat'), got(1, 'growing'), got(3, 'growing'), got(0, 'growing'))
+PY
+```
+
+For 12.5 h and 2 h warm-up the first column is 100 / 99 / 48 %. So in the 4 hour
+endurance run it would answer NOTRUN for memory most of the time, and the
+members that are stopped (instances of 51–182 minutes in the earlier runs) are
+shorter still. It also calls about one flat series in twenty growing, and a run
+judges several. **A leader stop therefore cannot be judged for memory by this
+rule in a 4 hour run**: the soak can exercise it, but the verdict needs a longer
+run or another criterion. The earlier runs showed a step of about 8 MiB on a
+member that gained leadership; inside a short window such a step reads as growth.
+
 ## Proposed row text (for the coordinator; no row file was edited)
 
 > **The 4 hour endurance soak fails its memory plateau rule (18 of 97
