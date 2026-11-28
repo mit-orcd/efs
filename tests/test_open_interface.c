@@ -71,6 +71,13 @@ void efs_client_opid_wait(unsigned max_ms)
     }
     usleep(max_ms * 1000u);
 }
+/* K192: mknod's settle waits the same way, from a signature read before its attempt. */
+uint64_t efs_client_opid_sig(void) { return 0; }
+void efs_client_opid_wait_changed(uint64_t sig, unsigned max_ms)
+{
+    (void)sig;
+    efs_client_opid_wait(max_ms);
+}
 
 /* These lease-interface cases create no advisory-lock owner. Keep the new
  * owner dependency explicit and fail if a lease test unexpectedly invokes it;
