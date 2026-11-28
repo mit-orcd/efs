@@ -40,7 +40,8 @@ mounted)
         mounted $t python3 tests/test_$t.py
     done
     mounted k114_false_cut python3 tests/test_k114_false_cut.py append
-    for t in k188_flush_after_truncate k192_mknod_burst k171_close_slow_put k33_bookkeeping k33_interrupt; do
+    for t in k188_flush_after_truncate k192_mknod_burst k171_close_slow_put k33_bookkeeping k33_interrupt \
+        k35_fsync_degraded k110_barrier_history; do
         mounted $t python3 tests/test_$t.py
     done
     for c in rewrite cut; do mounted k188_held_append-$c python3 tests/test_k188_held_append.py $c; done
