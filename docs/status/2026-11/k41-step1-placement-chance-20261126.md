@@ -1,7 +1,8 @@
 # K41 test step 1: one batch can miss node 6 (Nov 26 2026)
 
 Verdict: **test defect in the step-1 assertion; fixed Nov 28** (next section; 40 of 40 on amd over `rxe0`). The slower
-step-2 runs seen there are fixed too (the section after it; 20 of 20, none over the time limit).
+step-2 runs seen there are fixed too (the section after it): a forced miss proves the new path; 20 further runs show
+no regression but none of them took it.
 The packer's ring keeps node 6, and placement is not skewed. K41's status is unchanged. Blocks alpha: no.
 
 ## Fix: spare batches written before the faults (Nov 28 2026)
