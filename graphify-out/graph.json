@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "6ac95d0eaba2a02aa8df5e14ed2d62cf74290055"
+      "source_commit": "664500cc47bcc0a24d0b7544d076af4c25f2b19b"
     }
   },
   "links": [
@@ -1095981,7 +1095981,7 @@
       "relation": "contains",
       "source": "tests_test_query_delta",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L265",
+      "source_location": "L250",
       "target": "tests_test_query_delta_main",
       "weight": 1.0
     },
@@ -1096014,7 +1096014,7 @@
       "relation": "contains",
       "source": "tests_test_query_delta",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L259",
+      "source_location": "L248",
       "target": "tests_test_query_delta_worker_fixture",
       "weight": 1.0
     },
@@ -1096052,7 +1096052,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L135",
+      "source_location": "L147",
       "target": "include_efs_kv_efs_kv_del",
       "weight": 1.0
     },
@@ -1096169,7 +1096169,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L99",
+      "source_location": "L111",
       "target": "src_kv_kv_lsm_efs_kv_lsm_snapshot_pin",
       "weight": 1.0
     },
@@ -1096182,7 +1096182,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L101",
+      "source_location": "L113",
       "target": "src_kv_kv_lsm_efs_kv_lsm_snapshot_release",
       "weight": 1.0
     },
@@ -1096286,7 +1096286,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L158",
+      "source_location": "L170",
       "target": "src_meta_meta_apply_namespace_efs_meta_apply_unlink",
       "weight": 1.0
     },
@@ -1096299,7 +1096299,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L184",
+      "source_location": "L196",
       "target": "src_meta_meta_apply_readdir_efs_meta_apply_rmdir",
       "weight": 1.0
     },
@@ -1096312,7 +1096312,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L107",
+      "source_location": "L119",
       "target": "src_meta_query_catalog_efs_query_catalog_build",
       "weight": 1.0
     },
@@ -1096325,7 +1096325,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L100",
+      "source_location": "L112",
       "target": "src_meta_query_catalog_efs_query_catalog_build_disk",
       "weight": 1.0
     },
@@ -1096338,7 +1096338,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L109",
+      "source_location": "L121",
       "target": "src_meta_query_catalog_efs_query_catalog_build_times",
       "weight": 1.0
     },
@@ -1096351,7 +1096351,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L125",
+      "source_location": "L137",
       "target": "src_meta_query_catalog_efs_query_catalog_free",
       "weight": 1.0
     },
@@ -1096364,7 +1096364,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L114",
+      "source_location": "L126",
       "target": "src_meta_query_catalog_efs_query_catalog_inode",
       "weight": 1.0
     },
@@ -1096377,7 +1096377,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L110",
+      "source_location": "L122",
       "target": "src_meta_query_catalog_efs_query_catalog_rebuilt",
       "weight": 1.0
     },
@@ -1096390,7 +1096390,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L110",
+      "source_location": "L122",
       "target": "src_meta_query_catalog_efs_query_catalog_refolded",
       "weight": 1.0
     },
@@ -1096403,7 +1096403,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L119",
+      "source_location": "L131",
       "target": "src_meta_query_catalog_efs_query_catalog_stats",
       "weight": 1.0
     },
@@ -1096415,7 +1096415,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_run_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L96",
+      "source_location": "L116",
       "target": "tests_test_query_delta_update_rows",
       "weight": 1.0
     },
@@ -1096530,7 +1096530,7 @@
       "relation": "calls",
       "source": "tests_test_query_delta_worker_fixture",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L261",
+      "source_location": "L249",
       "target": "tests_test_query_delta_run_fixture",
       "weight": 1.0
     },
@@ -1495814,7 +1495814,7 @@
       "id": "tests_test_query_delta_main",
       "label": "main()",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L265"
+      "source_location": "L250"
     },
     {
       "_callable": true,
@@ -1495850,7 +1495850,7 @@
       "id": "tests_test_query_delta_worker_fixture",
       "label": "worker_fixture()",
       "source_file": "tests/test_query_delta.c",
-      "source_location": "L259"
+      "source_location": "L248"
     },
     {
       "_origin": "ast",

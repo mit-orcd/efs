@@ -4470,7 +4470,7 @@
     "tests/test_query_capacity_mount.py": "2a702b62daeff8340b39e84eaa5ced551e95ebb0fb3bd4ce29728e8dad136f81",
     "tests/test_query_capture_retry.py": "79742588165f373a03dd5806d9201551d6fa5135f104f548adb85dc87be1426e",
     "tests/test_query_catalog.c": "39e6087aea0bb7c7322ddb34ef942565706c69b0b78eec3a9d226e8d6134acc1",
-    "tests/test_query_delta.c": "817c1feafbc601f4bb046c65cc3beab6fa9afbb514639ff044813ddae931e7f3",
+    "tests/test_query_delta.c": "e2203ad3637c93c8a1761a2f3adbe63cdf552ce56a7c440cf291a3b1dd82afda",
     "tests/test_query_disk.c": "557735cd29ae09cf68b42db7554b1fd478417f925d26a7bbd69a7ab1bc7740ac",
     "tests/test_query_disk_io.c": "6299e03268685825d27f9c96a3c2f2d543c34c21742bd0ce3f3f7dba763bfd4e",
     "tests/test_query_first_catalog.py": "8f2dff51aa3f5a5271f9f5342944cceedc61ef7c54e078fe231538d88387b068",
@@ -4782,5 +4782,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "6ac95d0eaba2a02aa8df5e14ed2d62cf74290055"
+  "source_commit": "664500cc47bcc0a24d0b7544d076af4c25f2b19b"
 }
