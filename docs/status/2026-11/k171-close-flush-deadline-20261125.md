@@ -1229,7 +1229,7 @@ bash mount_run.sh <name> <tree> python3 tests/test_u1_flush_direct_mounted.py --
 
 ## 19. Review of `9945efa89`: fixes, answers and what is owed (Nov 27)
 
-**Verdict: PASS on `xorinox` for the merged head with the three gate fixes: unit parts, devel's append tests, the touched sanitizer entries and the five mount tests over loopback TCP on one host. NOTRUN: the gate on the final head, gcc 11, the coordinator's whole-tree TSan run (no result received), a cluster across hosts, RDMA.** K171/K172 stay open (Q1).
+**Verdict: PASS on `xorinox` for the merged head with the three gate fixes: unit parts, devel's append tests, the touched sanitizer entries and the five mount tests over loopback TCP on one host. NOTRUN: the gate on the final head, gcc 11, TSan of the whole gate on the final head (on `e85ae6164` one entry timed out, below), a cluster across hosts, RDMA.** K171/K172 stay open (Q1).
 
 The reviewer reports (by reading): no watch leak, no lost wake-up and no use after free; nothing of devel's append fix lost in the merge; no `budgets.tsv` number moved; `close()` and `fsync()` cannot return success for data the members have not acknowledged. The review came in two halves; both ended "merge with fixes", with no further round before landing.
 
@@ -1333,4 +1333,28 @@ Mount tests on `e85ae6164` (`mount_run.sh`; daemons and mounts on `127.0.0.1`, f
 
 No leftover process or mount, no `progress-contract broken` line. As in section 18, none of these opens with `O_APPEND` and no run shows the drain-BUSY wait: both stay unmounted.
 
-Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/merge-e85ae6164/` (`SHA256SUMS`, itself `4202e8d7e3e3e5061bce8b1b47b6eff1c88dd07d04d8a1998deffa3608447c29`; runner scripts, build hashes in `logs/mount-builds.txt` and `logs/leak-builds.txt`). `~/efs-k171` on the host is deleted. Reproduce with section 18's commands; `progress_linux.sh` now takes `mutants` and `tsanloop` as their own parts, and `test_k32_entry_count.py` needs no wrapper.
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/merge-e85ae6164/` (`SHA256SUMS`, itself `4202e8d7e3e3e5061bce8b1b47b6eff1c88dd07d04d8a1998deffa3608447c29`; runner scripts, build hashes in `logs/mount-builds.txt` and `logs/leak-builds.txt`). That copy omits the sanitizer build trees and the mount fixtures' Raft logs (`PRUNED.txt`). `~/efs-k171` on the host is deleted. Reproduce with section 18's commands; `progress_linux.sh` now takes `mutants` and `tsanloop` as their own parts, and `test_k32_entry_count.py` needs no wrapper.
+
+### Gate TSan on `e85ae6164`: the ticket stream binary timed out
+
+**Verdict: PASS on `xorinox` for the shortened case; gcc 11 and the gate host NOTRUN. The evidence says slow, not stuck.** The coordinator's TSan run on `node9900` (gcc 11) failed 1 of 76 entries, `k171_ticket_wait`: the `stream` binary passed its 10 s, after the `ledger` binary had passed. Their output shows nothing more, so a hang in that run cannot be excluded.
+
+Reproduced as time alone. Test source `66a9d3721` (before) and the next commit (after), same product source; TSan, gcc 14.3.1, 16 cores; "busy" is that many shell loops beside the run:
+
+| Busy loops | Before: runs, seconds (median, range) | After: runs, seconds (median, range) |
+|---|---|---|
+| 0 | 25: 6.98, 6.92 to 7.03 | 60: 2.17, 2.16 to 2.22 |
+| 16 | 12: 14.1, 13.4 to 14.7 | 40: 3.32, 3.16 to 3.82 |
+| 48 | 7: 29.5, 28.8 to 32.6 | 20: 6.59, 5.54 to 7.45 |
+
+No run failed or was still running after 60 s: 53 before (these, 6 alone and 3 under 16 loops with timing prints) and 120 after, plus 10 under 16 loops with the committed script.
+
+**Where the time went** (timing prints around each case and around `refill()`'s two halves): the test's `empty()` retired a full stream of 4,098 tickets from the head, and each retirement moves every later ledger entry, memory that TSan checks byte range by byte range. Alone, the six emptyings took about 4.8 of 7.0 s (0.8 s each); under 16 loops about 10.6 of 13.8 s. The rest is filling the stream six times (0.18 s each alone) and about 1 s of the product's real 20 ms pauses in `another_cause_pauses_and_gives_up`.
+
+**Fix, in the test only:** `empty()` retires from the tail, which moves nothing. No case depends on that order; the head's removal is still exercised by the cases that retire `old[0]`. The 10 s limit, the cases and the product source are unchanged. With ASan/UBSan the binary went from 5.4 to 3.0 s (3 runs each). The `k171_ticket_wait` sanitizer entries pass (TSan 5 s, ASan/UBSan 11 s with their builds), and the pool mutants are 152 of 152 killed.
+
+```bash
+bash scripts/evidence/k171/ticket_stream_loop.sh <log directory> <busy loops> <runs>    # Linux, from the source root
+```
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/ticket-stream/` (`SHA256SUMS`, itself `1f50b8d21a6b87f352c659fdaf31219b3ed85d15850c61dc3d16a668f1cdb1b9`): the timed runs' output, the runner and the timing variant, the "after" series in `after.log`. The per-run seconds of the "before" series were not saved to a file. `~/efs-k171` on the host is deleted.
