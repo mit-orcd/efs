@@ -263,6 +263,7 @@ test-report-pressure:
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_unit_gate.py
+	python3 tests/test_k171_append_handoff.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
@@ -1227,8 +1228,8 @@ tests/test_wb_interface: tests/test_wb_interface.c src/client/efs_fuse/writeback
 
 # Task EB: the real open-reference table through open.h; the test defines the
 # lease edge RPCs and the helpers open.c takes from other files, so no $(LIB).
-tests/test_open_interface: tests/test_open_interface.c src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/open.c $(LDFLAGS)
+tests/test_open_interface: tests/test_open_interface.c src/client/efs_fuse/open.c $(wildcard src/client/efs_fuse/*.h) src/client/client_internal.h src/client/progress.c src/client/progress.h
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client -o $@ $< src/client/efs_fuse/open.c src/client/progress.c $(LDFLAGS)
 
 # Task EC: the real .find result cache through find_res.h; the test defines
 # the query RPC, the caller context and the virtual-inode helpers, so no $(LIB).

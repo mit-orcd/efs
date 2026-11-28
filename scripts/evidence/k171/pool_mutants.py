@@ -31,6 +31,8 @@ APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
 RETRY, REPLY = 'test_put_retry_budget', 'test_put_reply_deadline'
 HELD = 'test_k171_held_unit_deadline'
 DRAIN = 'test_wb_drain_budget'
+OPEN, HANDOFF = 'src/client/efs_fuse/open.c', 'test_k171_append_handoff'
+PREPARED, BATCH = 'test_append_prepared', 'test_meta_flush_batch'
 PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
 
 MUTANTS = {
@@ -181,10 +183,41 @@ MUTANTS = {
     'admission: a scoped drain BUSY leaves the scratch wait armed': (
         ADMIT, 'efs_wait_current()) {\n                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);',
         'efs_wait_current()) {', SCRATCH),
-    'append: a refused stage counts against the attempts': (
-        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', '', STAGE),
-    'append: a refused stage is exempt without a deadline': (
-        APPEND, 'if (efs_client_rpc_deadline_ms()) attempt--;', 'attempt--;', STAGE),
+    'append: a refused slot is retried': (
+        APPEND, 'if (rc != EFS_OK) break;\n            }\n            sent = 1;',
+        'if (rc != EFS_OK) continue;\n            }\n            sent = 1;', STAGE),
+    'append: an occupied stage does not wait for the writers': (
+        APPEND, 'rc = efs_client_unit_wait_writers(ino);\n                    if (rc == EFS_OK) ', '', STAGE),
+    'append: a round of old units is free': (
+        APPEND, 'held = 1;\n                    continue;\n                }\n                /* K171: BUSY ends',
+        'held = 1;\n                    attempt--;\n                    continue;\n                }\n                /* K171: BUSY ends', STAGE),
+    'append: a running publication is not waited for': (
+        APPEND, 'rc=efs_open_append_published_wait(ino);', 'rc=EFS_OK;', 'test_append_reserve_budget'),
+    'append: the publication wait keeps the stripe': (
+        APPEND, '            efs_buf_pressure_unlock(append_mu(ino));*held=0;\n            rc=efs_open_append_published_wait(ino);',
+        '            rc=efs_open_append_published_wait(ino);', 'test_append_reserve_budget'),
+    'handoff: the wait ignores the publisher': (
+        OPEN, 'efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);', '(void)0;', HANDOFF),
+    'handoff: an end wakes nobody': (
+        OPEN, '    efs_watch_drop(pub);\n    efs_cv_broadcast(&g_append_pub_cv);\n', '    efs_watch_drop(pub);\n', HANDOFF),
+    'handoff: a row not its own is ended': (
+        OPEN, 'if (!r || r->append_pub != pub)', 'if (!r)', HANDOFF),
+    'handoff: a publication with no row stays watched': (
+        OPEN, '    efs_watch_drop(pub);\n    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n',
+        '    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n    efs_watch_drop(pub);\n', HANDOFF),
+    'stage: takes a free slot past a queued REPORT': (
+        PUT, 'int slot = pub_get_locked(p->ino, 1, end);',
+        '(void)end;\n    int slot = pub_has_locked(p->ino) ? -1 : pub_take_locked(p->ino, NULL, 0);', PREPARED),
+    'stage: queued as a write, it joins the holder': (
+        PUT, 'int slot = pub_get_locked(p->ino, 1, end);', 'int slot = pub_get_locked(p->ino, 0, end);', PREPARED),
+    'stage: cached bytes in the way answer BUSY': (
+        PUT, 'efs_client_append_stage_leave(p);\n            return EFS_ERR_AGAIN;',
+        'efs_client_append_stage_leave(p);\n            return EFS_ERR_BUSY;', PREPARED),
+    'kick: an earlier boundary wakes nobody': (
+        PUT, '            /* Workers sleep to the old boundary. */\n            pthread_cond_broadcast(&g_client.meta_flush_cv);\n', '', BATCH),
+    'kick: a shorter delay leaves the boundary': (
+        PUT, 'if (!g_client.meta_flush_qn || delay_ms < g_client.meta_flush_delay_ms) {',
+        'if (!g_client.meta_flush_qn) {', BATCH),
     'lock: the idle publisher holds it outside a scope': (
         APPEND, '        efs_wait_scope_enter(&scope, now + 1000);\n', '', 'test_append_idle_publish'),
     'lock: an append takes it past the deadline': (

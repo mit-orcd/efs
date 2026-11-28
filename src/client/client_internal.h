@@ -232,7 +232,8 @@ struct efs_client {
     pthread_cond_t meta_flush_cv;
     efs_ino_t meta_flush_q[EFS_META_FLUSH_QLEN];
     unsigned meta_flush_qh, meta_flush_qn;
-    struct timespec meta_flush_ready; /* first kick's fixed coalescing boundary */
+    struct timespec meta_flush_ready; /* the queued kicks' coalescing boundary */
+    unsigned meta_flush_delay_ms; /* of the kick that set it */
     int meta_flush_stop;
     int meta_flush_started;
     int last_err;          /* EFS_ERR_* from the last mutating client op */
@@ -610,8 +611,11 @@ uint64_t efs_client_rpc_resolve_budget_ms(void);
 uint64_t efs_client_rpc_last_sent(void);
 /* Prepared append owns enough bodies/metadata for every possible alignment.
  * Allocation and enter may refuse; commit after a granted reservation cannot.
- * enter is nonwaiting and returns AGAIN when existing units must be published.
- * Leave before any publication wait/retry. Only commit transfers bytes. */
+ * enter waits for the file's publication slot behind those queued for it
+ * (K171; EFS_ERR_BUSY: gave up) and returns AGAIN, holding nothing, when the
+ * file's units or cached bytes must be published first. The caller may hold an
+ * append stripe. Leave before any publication wait/retry. Only commit
+ * transfers bytes. */
 struct efs_append_stage;
 int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_stage **out);
 int efs_client_append_stage_enter(struct efs_append_stage *stage);
@@ -644,6 +648,9 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
                           struct efs_unit_writer *writer);
 void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len,
                          struct efs_unit_writer *writer);
+/* Wait for the writes now registered on ino, following them (K171). A write
+ * begun later is not waited for. EFS_ERR_BUSY: gave up. */
+int efs_client_unit_wait_writers(efs_ino_t ino);
 /* Wait until begin would accept this write, following the REPORTs it waits
  * for. w is zeroed before the first call; one write keeps it across its
  * retries and ends it (efs_wait_end) if since_ms is set. EFS_ERR_BUSY: gave

@@ -25,7 +25,7 @@ struct { int meta_flush_started,meta_dirty,meta_flush_stop,meta_flush_force,meta
 uint32_t meta_dirty_ops,meta_batch_ops;
 pthread_mutex_t dirty_mu,meta_flush_mu;pthread_cond_t meta_flush_cv;
 efs_ino_t meta_flush_q[EFS_META_FLUSH_QLEN];unsigned meta_flush_qn,meta_flush_qh;
-struct timespec meta_flush_ready; } g_client;
+struct timespec meta_flush_ready; unsigned meta_flush_delay_ms; } g_client;
 static pthread_mutex_t check=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t done=PTHREAD_COND_INITIALIZER;
 static int reports;static efs_ino_t reported;
@@ -58,6 +58,18 @@ g_client.meta_flush_ready=(struct timespec){0};pthread_cond_broadcast(&g_client.
 pthread_mutex_unlock(&g_client.meta_flush_mu);
 pthread_mutex_lock(&check);while(!reports)pthread_cond_wait(&done,&check);
 assert(reports==1 && reported==42);pthread_mutex_unlock(&check);
+/* A kick with a shorter delay moves the boundary earlier and wakes the workers
+ * asleep to the old one; a later or longer one leaves it. */
+meta_flush_enqueue_in(41,100);
+pthread_mutex_lock(&g_client.meta_flush_mu);g_client.meta_flush_ready.tv_sec+=30;deadline=g_client.meta_flush_ready;
+pthread_cond_broadcast(&g_client.meta_flush_cv);pthread_mutex_unlock(&g_client.meta_flush_mu);usleep(20000);
+meta_flush_enqueue_in(41,100);meta_flush_enqueue_in(41,900);
+pthread_mutex_lock(&g_client.meta_flush_mu);
+assert(g_client.meta_flush_ready.tv_sec==deadline.tv_sec && g_client.meta_flush_ready.tv_nsec==deadline.tv_nsec);
+pthread_mutex_unlock(&g_client.meta_flush_mu);
+meta_flush_enqueue_in(41,0); /* already queued: the boundary moves all the same */
+pthread_mutex_lock(&check);while(reports<2)pthread_cond_wait(&done,&check);
+assert(reports==2 && reported==41);pthread_mutex_unlock(&check);
 /* New kicks get a new deadline; full queue collapses safely to all-inodes. */
 meta_flush_enqueue(43);pthread_mutex_lock(&g_client.meta_flush_mu);
 g_client.meta_flush_ready.tv_sec+=30;pthread_mutex_unlock(&g_client.meta_flush_mu);
@@ -67,7 +79,7 @@ assert(g_client.meta_flush_q[g_client.meta_flush_qh]==0);
 g_client.meta_flush_stop=1;pthread_cond_broadcast(&g_client.meta_flush_cv);pthread_mutex_unlock(&g_client.meta_flush_mu);
 for(int i=0;i<4;i++)assert(!pthread_join(workers[i],NULL));
 /* Shutdown returns promptly, without waiting the artificial deadline. */
-assert(reports==1);
+assert(reports==2);
 /* Foreground forced publication bypasses the stopped/delayed background queue.
  * Non-forced publication uses only the snapshot-owned operation threshold. */
 g_client.meta_batch=1;g_client.meta_batch_ops=4;g_client.meta_flush_started=0;

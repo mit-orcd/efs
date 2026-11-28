@@ -42,7 +42,7 @@ int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *o
 int efs_export_set_size(struct efs_export *ex,efs_ino_t ino,uint64_t end){(void)ex;assert(ino==1);reflected=end;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 '''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
-for name in ('write_accept_begin','write_accept_end'):
+for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
 a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT that held',a)
 c+='\n'+unit_block.gate(w)+w[a:b]
@@ -111,6 +111,42 @@ static void clean(void){
  assert(!g_live&&!g_metadata&&!pins);
  for(int i=0;i<PUB_SLOTS;i++)assert(!pub_slots[i].used);
 }
+/* K171: the stage takes the file's slot in turn: behind a REPORT queued before
+ * it, and a write that comes later does not pass it. */
+static int order[3],norder,s_done;
+static int queued(void){
+ int n=0;pthread_mutex_lock(&g_client.dirty_mu);
+ for(struct pub_queued *q=pub_queue;q;q=q->next)n++;
+ pthread_mutex_unlock(&g_client.dirty_mu);return n;
+}
+static void took(int who){order[__atomic_fetch_add(&norder,1,__ATOMIC_ACQ_REL)]=who;}
+static void *a_report(void *arg){
+ (void)arg;pthread_mutex_lock(&g_client.dirty_mu);int s=pub_get_locked(1,1,0);pthread_mutex_unlock(&g_client.dirty_mu);
+ assert(s>=0);took(1);pub_release(s);return NULL;
+}
+static void *a_stage(void *arg){
+ struct efs_append_stage *p=arg;int rc=efs_client_append_stage_enter(p);
+ if(rc==EFS_OK){took(2);efs_client_append_stage_leave(p);}
+ __atomic_store_n(&s_done,1,__ATOMIC_RELEASE);assert(rc==EFS_OK);return NULL;
+}
+static void *a_write(void *arg){
+ (void)arg;int s=write_accept_begin(1);assert(s>=0);took(3);write_accept_end(s);return NULL;
+}
+static void stage_queues_in_order(void){
+ struct efs_append_stage *p=NULL;pthread_t th[3];
+ norder=s_done=0;assert(!efs_client_append_stage_alloc(1,8,&p));
+ int holder=write_accept_begin(1);assert(holder>=0);
+ assert(!pthread_create(&th[0],NULL,a_report,NULL));while(queued()<1)sched_yield();
+ assert(!pthread_create(&th[1],NULL,a_stage,p));
+ while(queued()<2&&!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE))sched_yield();
+ assert(!__atomic_load_n(&s_done,__ATOMIC_ACQUIRE));
+ assert(!pthread_create(&th[2],NULL,a_write,NULL));while(queued()<3)sched_yield();
+ assert(!__atomic_load_n(&norder,__ATOMIC_ACQUIRE));
+ write_accept_end(holder);
+ for(int i=0;i<3;i++)assert(!pthread_join(th[i],NULL));
+ assert(norder==3&&order[0]==1&&order[1]==2&&order[2]==3&&!pub_queue);
+ efs_client_append_stage_free(p);
+}
 int main(void){
  pthread_mutex_init(&g_client.dirty_mu,NULL);
  pthread_mutex_init(&g_client.idx_mu,NULL);
@@ -165,10 +201,20 @@ int main(void){
  efs_client_append_stage_free(p);assert(unit_find(1,0)==other->unit);
  assert(!efs_client_append_stage_enter(other));
  efs_client_append_stage_free(other);assert(!unit_find(1,0));clean();
- /* An active publisher prevents admission before RPC. */
+ /* A partial body with no range left for another write: publish first. */
+ efs_buf_fault_alloc_after(-1);owner_end=100;assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);
+ efs_buf_fault_alloc_after(-1);e=entry(0);assert(e&&!e->have_base);e->nrange=DCACHE_NR;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ p->unit->n=0; /* its unit is published; the body is still partial */
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0&&!pub_queue);
+ efs_client_append_stage_free(p);clean();
+ stage_queues_in_order();clean();
+ /* An active publisher keeps the stage queued to the deadline, before any RPC. */
  int slot=pub_take_locked(1,NULL,0);assert(slot>=0);
  assert(!efs_client_append_stage_alloc(1,8,&p));
- assert(efs_client_append_stage_enter(p)==EFS_ERR_BUSY&&p->slot<0);
+ deadline=stats_now_ms()+20;
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_BUSY&&p->slot<0&&!pub_queue&&stats_now_ms()>=deadline);
+ deadline=0;
  pub_release(slot);assert(!efs_client_append_stage_enter(p));
  assert(efs_client_unit_begin(1,EFS_CHUNK_SIZE-1,2,&unit)==EFS_ERR_AGAIN);
  deadline=stats_now_ms()+1;

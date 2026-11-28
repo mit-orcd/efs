@@ -343,15 +343,21 @@ static int append_retry_wait(efs_ino_t ino,unsigned delay_us,int *held)
 
 /* All local writers honor a publication handoff. In-flight writers finish
  * before the publisher takes the append stripe; later reservations wait
- * without owning it, allowing queued PUT/REPORT work to drain. */
+ * without owning it, allowing queued PUT/REPORT work to drain. A running
+ * publication is waited for on its progress (K171); the window after it has a
+ * known end and is slept out. */
 static int append_publication_wait(efs_ino_t ino,int *held)
 {
     for (;;) {
         uint64_t now=stats_now_ms();int publishing=0;
         uint64_t until=efs_open_append_handoff(ino,&publishing);
         if(!publishing && until<=now)return EFS_OK;
-        unsigned delay=publishing?2000u:(unsigned)((until-now)*1000u);
-        int rc=append_retry_wait(ino,delay,held);
+        int rc;
+        if(publishing){
+            efs_buf_pressure_unlock(append_mu(ino));*held=0;
+            rc=efs_open_append_published_wait(ino);
+            if(rc==EFS_OK && (rc=append_lock(ino,"append"))==EFS_OK)*held=1;
+        }else rc=append_retry_wait(ino,(unsigned)((until-now)*1000u),held);
         if(rc!=EFS_OK)return rc;
     }
 }
@@ -490,24 +496,20 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 rc = efs_client_append_stage_enter(stage);
                 if (rc == EFS_ERR_AGAIN) {
                     /* No live unit or acceptor belongs to this request yet.
-                     * Publish old units before retrying admission. */
+                     * Wait for the writes now in the file's units, then publish
+                     * before retrying admission. */
                     efs_buf_pressure_unlock(append_mu(ino)); held = 0;
-                    rc = efs_append_flush_report(NULL, ino);
+                    rc = efs_client_unit_wait_writers(ino);
+                    if (rc == EFS_OK) rc = efs_append_flush_report(NULL, ino);
                     if (rc != EFS_OK) break;
                     rc = append_lock(ino, "append");
                     if (rc != EFS_OK) break;
                     held = 1;
                     continue;
                 }
-                if (rc != EFS_OK) {
-                    if (rc != EFS_ERR_BUSY) break;
-                    rc = append_retry_wait(ino, (unsigned)delay_us, &held);
-                    if (rc != EFS_OK) break;
-                    /* K171: nothing was asked of the owner. Under a deadline
-                     * this is not one of the attempts: the deadline ends it. */
-                    if (efs_client_rpc_deadline_ms()) attempt--;
-                    continue;
-                }
+                /* K171: BUSY ends the write: the wait for the file's
+                 * publication slot already ran to its end. */
+                if (rc != EFS_OK) break;
             }
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
@@ -654,10 +656,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
  * barrier as fsync. */
 int append_publish_burst(efs_ino_t ino)
 {
-    if (!efs_open_append_burst_note(ino, stats_now_ms()))
+    struct efs_watch pub = {0};
+    if (!efs_open_append_burst_note(ino, stats_now_ms(), &pub))
         return EFS_OK;
     int rc = efs_append_flush_report(NULL, ino);
-    efs_open_append_burst_published(ino, rc, stats_now_ms());
+    efs_open_append_burst_published(ino, rc, stats_now_ms(), &pub);
     return rc;
 }
 
@@ -690,7 +693,8 @@ void append_publish_idle(void)
             efs_wait_scope_leave(&scope);
             continue;
         }
-        if (!efs_open_append_idle_begin(ino, now)) {
+        struct efs_watch pub = {0};
+        if (!efs_open_append_idle_begin(ino, now, &pub)) {
             efs_buf_pressure_unlock(amu);
             efs_wait_scope_leave(&scope);
             continue;
@@ -709,7 +713,7 @@ void append_publish_idle(void)
         else /* one line per idle publication: tests assert it never fires on a written file */
             fprintf(stderr, "append-idle-publish ino=%llu published left=%d\n",
                     (unsigned long long)ino, left);
-        efs_open_append_idle_done(ino, rc, left, stats_now_ms());
+        efs_open_append_idle_done(ino, rc, left, stats_now_ms(), &pub);
         efs_wait_scope_leave(&scope);
     }
     efs_client_rpc_set_deadline_ms(previous);

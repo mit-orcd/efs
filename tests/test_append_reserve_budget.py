@@ -5,7 +5,7 @@ import os,re,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('efs_fuse')
 def fn(name):
- m=re.search(r'^(?:static )?(?:int|void|uint64_t) '+name+r'\([^;]+?\)\n\{',s,re.M)
+ m=re.search(r'^(?:static )?(?:int |void |uint64_t |struct efs_open_ref \*)'+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
 BEGIN='    efs_open_append_burst_begin(ino, stats_now_ms());\n'
 def reserve():
@@ -46,7 +46,18 @@ __attribute__((constructor)) static void stripe_init(void){
  pthread_mutexattr_t a;pthread_mutexattr_init(&a);pthread_mutexattr_settype(&a,PTHREAD_MUTEX_ERRORCHECK);pthread_mutex_init(&stripe.m,&a);
 }
 static pthread_mutex_t g_open_mu=PTHREAD_MUTEX_INITIALIZER;
-struct efs_open_ref {efs_ino_t ino;uint32_t append_burst;uint64_t append_burst_ms,append_handoff_ms,append_last_ms;int append_publishing;int alisted;struct efs_open_ref *next;};
+/* The publication's wait record and watch, which progress.c owns (open.c's wait:
+ * test_k171_append_handoff.py). */
+struct efs_progress {int unused;};
+struct efs_watch {struct efs_progress *rec;};
+struct efs_cv {int unused;};
+static struct efs_cv g_append_pub_cv;
+static struct efs_progress *efs_wait_record(void){return NULL;}
+static void efs_watch_set(struct efs_watch *w,struct efs_progress *r,struct efs_cv *c){(void)c;w->rec=r;}
+static void efs_watch_drop(struct efs_watch *w){w->rec=NULL;}
+static void efs_cv_broadcast(struct efs_cv *c){(void)c;}
+static __attribute__((unused)) struct efs_watch other_pub; /* some other thread's publication */
+struct efs_open_ref {efs_ino_t ino;uint32_t append_burst;uint64_t append_burst_ms,append_handoff_ms,append_last_ms;struct efs_watch *append_pub;int alisted;struct efs_open_ref *next;};
 static void append_list_push(struct efs_open_ref *r){r->alisted=1;}
 static struct efs_open_ref open_ref={.ino=1},*g_open_refs=&open_ref;
 static struct efs_open_ref *open_ref_find(efs_ino_t ino){for(struct efs_open_ref *r=g_open_refs;r;r=r->next)if(r->ino==ino)return r;return NULL;}
@@ -55,7 +66,7 @@ static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;ret
 static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}
 #define EFS_ERR_AGAIN -99
 static uint64_t cached_size;
-static int flush_calls,flush_rc,clear_publish_on_sleep;
+static int flush_calls,flush_rc,clear_publish_on_wait,unit_rc;static unsigned pub_waits,unit_waits;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
 /* other_held: the writer this harness plays holds it, so the code under test does not. */
@@ -79,7 +90,6 @@ static void usleep(unsigned micros) {
  else {assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
  if(last_foreign&&abandon_ok==1)assert(!inflight);
  sleeps++;last_sleep=micros;now+=(micros+999)/1000;
- if(clear_publish_on_sleep){open_ref.append_publishing=0;clear_publish_on_sleep=0;}
  if(contend) {assert(!pthread_mutex_lock(&stripe.m));contend=0;other_held=1;}
 }
 static int efs_qlock_lock(struct efs_qlock *l,uint64_t ino,const char *op) {
@@ -156,14 +166,22 @@ static void efs_client_lock_dir(efs_ino_t ino) {(void)ino;}
 static void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;}
 static int efs_export_get_inode(struct test_export *e,efs_ino_t ino,struct efs_inode *row) {(void)e;(void)ino;row->size=cached_size;return 0;}
 static void efs_export_set_size(struct test_export *e,efs_ino_t ino,uint64_t size) {(void)e;(void)ino;cached_size=size;}
-static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;flush_calls++;assert(open_ref.append_publishing);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
-'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
+static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;flush_calls++;assert(open_ref.append_pub);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
+static __attribute__((unused)) int efs_open_append_published_wait(efs_ino_t ino) {
+ (void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);pub_waits++;
+ if(clear_publish_on_wait){open_ref.append_pub=NULL;clear_publish_on_wait=0;return EFS_OK;}
+ now=deadline;return EFS_ERR_BUSY; /* it ran to the thread deadline */
+}
+static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
+ (void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;return unit_rc;
+}
+'''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=0;
  hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
- cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
+ cached_size=flush_calls=flush_rc=clear_publish_on_wait=unit_rc=0;pub_waits=unit_waits=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe.m));
 }
 static void free_stripe(void) {assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
@@ -209,14 +227,15 @@ int main(void) {
  assert(!append_reserve_offset(1,8,&off,NULL) && cached_size==108);pthread_mutex_unlock(&stripe.m);
  reset();open_ref.append_handoff_ms=1003;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && now==1003);pthread_mutex_unlock(&stripe.m);
- reset();open_ref.append_publishing=1;deadline=1005;
- assert(append_reserve_offset(1,8,&off,NULL)==-EIO && !calls && ends==1 && now==1005 && open_ref.append_publishing && !abandons);free_stripe();
- reset();open_ref.append_publishing=1;clear_publish_on_sleep=1;accept_after=1;
- assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && sleeps==1 && !open_ref.append_publishing);pthread_mutex_unlock(&stripe.m);
+ /* A running publication is waited for, once, without the stripe; no poll. */
+ reset();open_ref.append_pub=&other_pub;deadline=1005;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && !calls && ends==1 && now==1005 && pub_waits==1 && !sleeps && open_ref.append_pub && !abandons);free_stripe();
+ reset();open_ref.append_pub=&other_pub;clear_publish_on_wait=1;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && pub_waits==1 && !sleeps && !open_ref.append_pub);pthread_mutex_unlock(&stripe.m);
  reset();pthread_mutex_unlock(&stripe.m);open_ref.append_burst=32;
- assert(append_publish_burst(1)==EFS_OK && flush_calls==1 && !open_ref.append_publishing && open_ref.append_handoff_ms==1100);free_stripe();
+ assert(append_publish_burst(1)==EFS_OK && flush_calls==1 && !open_ref.append_pub && open_ref.append_handoff_ms==1100);free_stripe();
  reset();pthread_mutex_unlock(&stripe.m);open_ref.append_burst=32;flush_rc=EFS_ERR_IO;
- assert(append_publish_burst(1)==EFS_ERR_IO && flush_calls==1 && !open_ref.append_publishing && !open_ref.append_handoff_ms);free_stripe();
+ assert(append_publish_burst(1)==EFS_ERR_IO && flush_calls==1 && !open_ref.append_pub && !open_ref.append_handoff_ms);free_stripe();
  /* K137: the distinct foreign-OPEN status fences the identity once, frees the
   * slot for the wait and probes under a fresh one; each refusal of a real
   * reserve (the other mount reopened) is fenced again. */

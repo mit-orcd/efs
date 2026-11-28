@@ -47,7 +47,7 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
 }
 static void meta_flush_enqueue(efs_ino_t ino) { meta_flush_enqueue_in(ino, 10); }
 #define REPORT_LANDED_CHUNKS 8192u
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('write_accept_begin')+function('write_accept_end')+r'''
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
 #define B EFS_WAIT_B_MS
 enum { WRITER, REPORT, ADMIT };
 struct caller {

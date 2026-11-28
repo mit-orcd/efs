@@ -80,8 +80,8 @@ static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int virt_kind(efs_ino_t i){(void)i;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t i){(void)i;return 1;}
 static int efs_wb_sync_ino(efs_ino_t i){(void)i;return EFS_OK;}
-static int efs_open_append_burst_note(efs_ino_t i,uint64_t n){(void)i;(void)n;return 1;}
-static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n){(void)i;(void)r;(void)n;}
+static int efs_open_append_burst_note(efs_ino_t i,uint64_t n,...){(void)i;(void)n;return 1;}  /* K171 added the publication's watch */
+static void efs_open_append_burst_published(efs_ino_t i,int r,uint64_t n,...){(void)i;(void)r;(void)n;}
 static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
 struct flush_pipe {int rc;};
 static void dcache_ensure(void){}

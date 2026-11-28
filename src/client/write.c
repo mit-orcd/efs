@@ -1146,18 +1146,21 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
  * no cache/table mutex is held while waiting or doing data I/O. */
 static uint64_t report_clock_ms(void);
 static void meta_flush_enqueue(efs_ino_t ino);
+/* The end a publication slot wait is given. In a wait scope it is a lack of
+ * progress (0 here); the thread deadline clips either way. */
+static uint64_t pub_wait_end_ms(void)
+{
+    if (efs_wait_current())
+        return 0;
+    uint64_t end = efs_wait_now_ms() + 30000;
+    uint64_t outer = efs_client_rpc_deadline_ms();
+    return outer && outer < end ? outer : end;
+}
+
 /* Slot index on success; -EAGAIN means no body was accepted by this gate. */
 static int write_accept_begin(efs_ino_t ino)
 {
-    /* In a wait scope the end is a lack of progress; the thread deadline clips
-     * either way. */
-    uint64_t end = 0;
-    if (!efs_wait_current()) {
-        end = efs_wait_now_ms() + 30000;
-        uint64_t outer = efs_client_rpc_deadline_ms();
-        if (outer && outer < end)
-            end = outer;
-    }
+    uint64_t end = pub_wait_end_ms();
     pthread_mutex_lock(&g_client.dirty_mu);
     int slot = pub_get_locked(ino, 0, end);
     pthread_mutex_unlock(&g_client.dirty_mu);
@@ -3210,14 +3213,27 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
         return;
     }
     pthread_mutex_lock(&g_client.meta_flush_mu);
-    if (!g_client.meta_flush_qn) {
-        /* Background-only coalescing. Later kicks never move this boundary.
-         * Explicit fsync/close and pressure drains bypass this queue. */
-        clock_gettime(CLOCK_MONOTONIC, &g_client.meta_flush_ready);
-        g_client.meta_flush_ready.tv_nsec += (long)delay_ms * 1000000L;
-        if (g_client.meta_flush_ready.tv_nsec >= 1000000000) {
-            g_client.meta_flush_ready.tv_nsec -= 1000000000;
-            g_client.meta_flush_ready.tv_sec++;
+    /* Background-only coalescing. A later kick never moves this boundary
+     * later; one with a shorter delay may move it earlier. Explicit
+     * fsync/close and pressure drains bypass this queue. */
+    if (!g_client.meta_flush_qn || delay_ms < g_client.meta_flush_delay_ms) {
+        struct timespec due;
+        clock_gettime(CLOCK_MONOTONIC, &due);
+        due.tv_nsec += (long)delay_ms * 1000000L;
+        if (due.tv_nsec >= 1000000000) {
+            due.tv_nsec -= 1000000000;
+            due.tv_sec++;
+        }
+        struct timespec *ready = &g_client.meta_flush_ready;
+        if (!g_client.meta_flush_qn) {
+            *ready = due;
+            g_client.meta_flush_delay_ms = delay_ms;
+        } else if (due.tv_sec < ready->tv_sec ||
+                   (due.tv_sec == ready->tv_sec && due.tv_nsec < ready->tv_nsec)) {
+            *ready = due;
+            g_client.meta_flush_delay_ms = delay_ms;
+            /* Workers sleep to the old boundary. */
+            pthread_cond_broadcast(&g_client.meta_flush_cv);
         }
     }
     for (i = 0; i < g_client.meta_flush_qn; i++) {
@@ -8652,6 +8668,11 @@ static int unit_wait_idle(efs_ino_t ino)
     return rc;
 }
 
+int efs_client_unit_wait_writers(efs_ino_t ino)
+{
+    return unit_wait_idle(ino);
+}
+
 /* 1 when (ino, ci) has nothing in motion: no unflushed bytes and no PUT in
  * flight. *object names the newest landed object no REPORT published yet
  * (0: nothing to publish), in report_fill_owned's order. */
@@ -8972,16 +8993,18 @@ nomem:
 int efs_client_append_stage_enter(struct efs_append_stage *p)
 {
     if (!p || p->slot >= 0) return EFS_ERR_INVAL;
+    uint64_t end = pub_wait_end_ms();
     pthread_mutex_lock(&g_client.dirty_mu);
-    if (!pub_has_locked(p->ino)) {
-        p->slot = pub_take_locked(p->ino, NULL, 0);
-        if (p->slot >= 0) {
-            pub_slots[p->slot].acceptors = 1;
-            pub_slots[p->slot].exclusive = 1;
-        }
+    /* K171: queued for the file as a REPORT is: it passes nobody, and no later
+     * write passes it. No holder of a slot takes an append stripe. */
+    int slot = pub_get_locked(p->ino, 1, end);
+    if (slot >= 0) {
+        p->slot = slot;
+        pub_slots[slot].acceptors = 1;
+        pub_slots[slot].exclusive = 1;
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
-    if (p->slot < 0) return EFS_ERR_BUSY;
+    if (slot < 0) return EFS_ERR_BUSY;
     pthread_mutex_lock(&g_unit_mu);
     /* A refused earlier write may have left an idle unit with no bytes.
      * REPORT has no chunk records with which to visit it. Retire only units
@@ -9028,9 +9051,9 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
             }
         }
         pthread_mutex_unlock(&g_dcache.shard[sh]);
-        if (conflict) {
+        if (conflict) { /* a publication of the file resolves it */
             efs_client_append_stage_leave(p);
-            return EFS_ERR_BUSY;
+            return EFS_ERR_AGAIN;
         }
     }
     return EFS_OK;

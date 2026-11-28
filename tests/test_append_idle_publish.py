@@ -32,6 +32,8 @@ typedef uint64_t efs_ino_t;
  * and let go inside the pass's own scope, so queued writers follow it. */
 struct efs_qlock { int held; };
 struct efs_wait_scope { uint64_t end; };
+struct efs_watch { int x; };
+static struct efs_watch *claimed; /* the watch that names the publication */
 static struct efs_qlock stripe;
 static unsigned scopes;
 static struct efs_qlock *append_mu(efs_ino_t ino) { (void)ino; return &stripe; }
@@ -57,11 +59,13 @@ static int efs_open_append_idle_take(uint64_t t, uint64_t pass, efs_ino_t *ino) 
     if (!due) return 0;
     due--; takes++; *ino = 40 + takes; now += tick_ms; return 1;
 }
-static int efs_open_append_idle_begin(efs_ino_t ino, uint64_t t) {
+static int efs_open_append_idle_begin(efs_ino_t ino, uint64_t t, struct efs_watch *pub) {
     assert(t == 5000 && stripe.held == 1); /* the stripe is held first */
+    assert(scopes == 1 && pub && !pub->x); claimed = pub;
     (void)ino; begins++; return (int)begin_ok;
 }
-static void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t ms) {
+static void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t ms, struct efs_watch *pub) {
+    assert(scopes == 1 && pub == claimed); /* ended inside its wait scope */
     dones++; last_done = ino; done_rc = (unsigned)rc; done_left = (unsigned)left; (void)ms;
 }
 static unsigned wb_queued;
