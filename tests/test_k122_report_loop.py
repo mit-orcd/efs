@@ -31,6 +31,13 @@ helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
 # Absent from the pinned baseline of scripts/evidence/k122/report_loop_mutants.py.
 helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied')
                          if n + '(' in src)
+# K188: the production claim, over a written end that moves with each replay.
+claim = ''
+if 'report_claim_sizes(' in src:
+    a = src.index('struct size_owed {')
+    claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
+    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_end', 'report_owed_clear', 'report_written_end',
+                                      'report_claim_sizes'))
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
 b = src.index('\n}\n', a)
 loop = src[a:b]
@@ -68,8 +75,11 @@ static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
+static uint64_t written(uint32_t ci){return (uint64_t)ci*131072+100+(uint64_t)replays;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
  (void)p;assert(sync && in==1 && i[0].ino==7);
+ /* K188: a rebuilt round claims the end of what it carries, as of that rebuild. */
+ if(HAS_CLAIM && replays && n)assert(i[0].size==written(r[n-1].chunk_index));
  if(!land)assert((int)n==(mode==5 && sends ? 0 : expected_cn));
  if(scoped)assert(deadline==caller_deadline);             /* nothing narrower */
  if(n)assert(r[0].ino==7);sends++;now+=send_ms;
@@ -102,6 +112,7 @@ static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint
  (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;return 1;
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
+static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
 static void dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
@@ -126,6 +137,7 @@ static void dirty_snap_remark_locked(struct dirty_snap *d){(void)d;assert(lock_d
  * records after a pause. */
 static unsigned asked;
 static void report_drain_again(unsigned ms){assert(!asked && !lock_depth && releases);asked=ms;}
+''' + claim + r'''
 static int run_loop(void);
 static int run(void){asked=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));return rc;}
 static int run_loop(void){
@@ -137,6 +149,7 @@ static int run_loop(void){
  struct dirty_snap ds={.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
  struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq));
  struct efs_ino_size_rec *irecs=calloc(1,sizeof(*irecs));uint32_t cn=expected_cn,in=1;
+ uint64_t cap=UINT64_MAX,*icap=&cap;(void)icap;
  for(uint32_t k=0;k<cn;k++){crecs[k].ino=7;crecs[k].chunk_index=k;crecs[k].chunk_generation=20;crecs[k].put_seq=30;
   crecs[k].base_gen=EFS_CHUNK_BASE_UNCOND;cseq[k]=30;}
  irecs[0].ino=7;
@@ -211,6 +224,7 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-k122-loop-') as d:
     p = Path(d)/'test.c'
+    code = code.replace('HAS_CLAIM', '1' if claim else '0')
     p.write_text(code)
     if os.environ.get('K122_HARNESS_DIR'):
         saved = Path(os.environ['K122_HARNESS_DIR'])

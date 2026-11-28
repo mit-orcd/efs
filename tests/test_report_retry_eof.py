@@ -1,60 +1,74 @@
 #!/usr/bin/env python3
-"""Two REPORT/fsync attempts must not adopt an unvalidated committed EOF.
+"""Two REPORT/fsync attempts claim this client's written end, never a committed EOF.
 
-Executes production repair and subsequent snapshot blocks. RPC/adoption and
-local lookup are adapters; this does not simulate the server's publication.
-Set W100_SOURCE_REF=c3d8ee560 for the original-code negative control.
+Executes the production snapshot, repair and claim blocks. RPC, local lookup
+and the cache's written end are adapters; this does not simulate the server's
+publication. W100: a missing staged row never turns a server EOF into a claim.
+K188: nor does a larger one. Set W100_SOURCE_REF=c3d8ee560 for the
+original-code negative control.
 """
 from pathlib import Path
-import os,shlex,subprocess,tempfile
+import os,re,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 ref=os.environ.get('W100_SOURCE_REF')
 source_file=os.environ.get('W100_SOURCE_FILE')
 s=Path(source_file).read_text() if source_file else (subprocess.check_output(['git','show',ref+':src/client/write.c'],text=True,cwd=root) if ref else (root/'src/client/write.c').read_text())
 a=s.index('    for (uint32_t r = 0; r < n_repair; r++)');b=s.index('    /* A flush of a clean fd',a);repair=s[a:b]
 a=s.index('    for (uint64_t i = 0; i <= ds.ino_mask; i++)',s.index('static int report_dirty_ino_run('));b=s.index('    /* Every chunk rec travels',a);snapshot=s[a:b]
+def fn(name):
+    m=re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{',s,re.M)
+    return s[m.start():s.index('\n}',m.end())+2] if m else ''
+claim=''
+if 'struct size_owed {' in s:
+    i=s.index('struct size_owed {');claim=s[i:s.index('static struct size_owed **report_owed_find',i)]
+    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_end','report_written_end','report_claim_sizes'))
 code=r'''
 #include "efs/protocol.h"
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 struct {struct efs_export export;efs_export_id_t export_id;} g_client;
 static int present,rpc_error;
-static uint64_t server_eof;
+static uint64_t server_eof,own_end;
 static struct efs_inode staged;
 int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *out){(void)ex;(void)ino;if(!present)return -1;*out=staged;return 0;}
 int efs_client_rpc_getattr(efs_export_id_t ex,efs_ino_t ino,struct efs_inode *out){(void)ex;if(rpc_error)return rpc_error;*out=(struct efs_inode){.ino=ino,.size=server_eof};return EFS_OK;}
 /* Match stat_ino's real adopt-on-miss side effect. */
 static int __attribute__((unused)) efs_client_stat_ino(efs_ino_t ino,struct efs_inode *out){int rc=efs_client_rpc_getattr(0,ino,out);if(!rc){staged=*out;present=1;}return rc;}
 static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return 0;}
-static unsigned data_chunk_size(void){return 131072;}
-static unsigned attempt(uint64_t expected) {
+static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
+static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){assert(ino==42&&ci==64);return own_end;}
+''' + claim + r'''
+/* The claimed size, or 0 when no size record ships. */
+static uint64_t attempt(void) {
 struct efs_chunk_rec crecs[1]={{.ino=42,.chunk_index=64}};
 struct efs_ino_size_rec irecs[1]={{0}};
+uint64_t caps[1]={0},*icap=caps;(void)icap;
 efs_ino_t repair[1]={42};uint32_t n_repair=1,cn=1,in=0;
 /* Ordinary retry snapshot runs before repair. */
 uint64_t keys[1]={42};struct {uint64_t ino_mask,*ino_keys;} ds={0,keys};efs_ino_t only_ino=42;
 '''+snapshot+r'''
-if(!in) {
+if(in)n_repair=0;
 '''+repair+r'''
-}
-if(in)assert(irecs[0].size==expected);
-return in;
+return in ? irecs[0].size : 0;
 }
 int main(void){
-/* First fsync refusal must not poison the second snapshot with server EOF0. */
-server_eof=0;assert(!attempt(8388609));assert(!attempt(8388609));assert(!present);
-server_eof=1048577;assert(!attempt(8388609));assert(!attempt(8388609));assert(!present);
-/* Transient RPC failure also leaves ownership/EOF unresolved. */
-rpc_error=EFS_ERR_BUSY;assert(!attempt(8388609));assert(!present);rpc_error=0;
-/* A trustworthy local row restored by accepted-write ownership can retry
- * with its exact partial-chunk EOF, rather than a rounded coverage bound. */
-staged=(struct efs_inode){.ino=42,.size=8388609};present=1;assert(attempt(8388609)==1);
-/* Safe server coverage may be attached without changing local staging. */
-present=0;server_eof=8519680;assert(attempt(8519680)==1);assert(!present);
-puts("two-fsync EOF: stale0/low rows never adopted, repeat refusal, RPC failure, exact local recovery and covering remote row PASS");
+ own_end=8388609;
+ /* A missing row: the claim is the written end whatever the server's EOF, and nothing is adopted. */
+ server_eof=0;assert(attempt()==8388609);assert(attempt()==8388609);assert(!present);
+ server_eof=8519680;assert(attempt()==8388609);assert(!present);
+ /* Transient RPC failure ships no size. */
+ rpc_error=EFS_ERR_BUSY;assert(!attempt());assert(!present);rpc_error=0;
+ /* No written end known: no size record, so the server refuses the batch; never the server's EOF. */
+ own_end=0;assert(!attempt());assert(!attempt());assert(!present);own_end=8388609;
+ /* A local row only caps the claim: larger cached (before another client's truncate) is not claimed. */
+ staged=(struct efs_inode){.ino=42,.size=16777216};present=1;assert(attempt()==8388609);
+ staged.size=4096;assert(attempt()==4096);
+ puts("REPORT EOF: written end claimed, stale server and cached sizes ignored, unknown end and RPC failure ship none PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-retry-') as d:
  p=Path(d)/'test.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)

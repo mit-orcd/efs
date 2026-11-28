@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """K188 gate: one client's late flush does not put back a length another client truncated away.
 
-Three members on loopback (tests/k33_daemons.py), mounts A (node 1) and B (node 2). B holds a 1 MiB file open and
-writes 4 KiB at offset 0 without fsync; A truncates the file to 0, writes 100 KiB and closes; B fsyncs and closes and
-unmounts. A fresh mount C (node 3) must then see 100 KiB. A local file system leaves exactly that, and so does NFS here
-(B's write ends inside A's 100 KiB). Every other file was truncated and written again before B opens it: a client
-sends such a file's content epoch with its flush, and a never-truncated file's flush carries none. Bytes 4 KiB to 100 KiB are A's. The first 4 KiB are A's (local file system: the
-truncate cuts B's earlier write) or B's (NFS: B's late flush lands over them); the run prints which.
+Three members on loopback (tests/k33_daemons.py), mounts A (node 1) and B (node 2). B holds a 1 MiB file open,
+writes 4 KiB without fsync and is stopped (SIGSTOP), so that nothing of it can publish yet; A truncates the file
+to 0, writes 100 KiB and closes; B continues, stats, reads, fsyncs and closes, and unmounts. A fresh mount C
+(node 3) then reads the file. B writes at offset 0 (a local file system and NFS both leave 100 KiB) or at 500 KiB
+(NFS and efs keep B's bytes at their offset: 504 KiB, zeros from 100 KiB to 500 KiB; a local file system leaves
+100 KiB). B's own stat before its fsync must give the same size. The file reaches 1 MiB in three ways: written by
+A; written by A after an earlier truncate (a client sends such a file's content epoch with its flush); written
+and fsynced by B itself (B's cache has had every chunk applied). The first 4 KiB of the offset-0 case are A's
+(local file system) or B's (NFS); the run prints which, and what B read before its fsync.
 
-Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. EFS_K188_ROUNDS=4 files, one after the other.
+Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. EFS_K188_ROUNDS=6 files, one after the other.
 """
-import hashlib, os, shutil, sys, tempfile, time
+import hashlib, os, shutil, signal, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, EFSD, MGMT, fuse_ok, mgmt  # noqa: E402
@@ -23,8 +26,9 @@ if not fuse_ok():
     sys.exit(0)
 
 K = 1024
-OLD, NEW, MINE = 1024 * K, 100 * K, 4 * K
-ROUNDS = int(os.environ.get('EFS_K188_ROUNDS') or 4)
+OLD, NEW, MINE, FAR = 1024 * K, 100 * K, 4 * K, 500 * K
+CASES = [(history, at) for at in (0, FAR) for history in ('A', 'A-truncated', 'B')]
+ROUNDS = int(os.environ.get('EFS_K188_ROUNDS') or len(CASES))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = 'tcp'
 
@@ -49,26 +53,39 @@ def awaited(ino, size):
         time.sleep(0.02)
 
 
-def one(A, B, name, truncated_before):
+def one(A, B, name, history, at):
     old, new, mine = content(name + 'old', OLD), content(name + 'new', NEW), content(name + 'mine', MINE)
-    for data in ((b'x', old) if truncated_before else (old,)):  # the second open truncates
+    chunks = [b''] if history == 'B' else [b'x', old] if history == 'A-truncated' else [old]
+    for data in chunks:  # the second open truncates
         with open(A.path / name, 'wb') as f:
             f.write(data)
     ino = os.stat(A.path / name).st_ino
-    awaited(ino, OLD)
     fd = os.open(B.path / name, os.O_RDWR)
+    if history == 'B':
+        assert os.pwrite(fd, old, 0) == OLD, f'SETUP {name}: B write of the whole file'
+        os.fsync(fd)
+    awaited(ino, OLD)
     assert os.pread(fd, OLD, 0) == old, f'SETUP {name}: B read'
     w = os.open(A.path / name, os.O_WRONLY)
-    assert os.pwrite(fd, mine, 0) == MINE, f'SETUP {name}: B write'
-    os.ftruncate(w, 0)  # nothing between B's write and this: B must not have flushed yet
-    assert os.pwrite(w, new, 0) == NEW, f'SETUP {name}: A write'
-    os.close(w)
-    closed = member_size(ino)
+    assert os.pwrite(fd, mine, at) == MINE, f'SETUP {name}: B write'
+    B.p.send_signal(signal.SIGSTOP)  # B's flush cannot be applied before the truncate
+    try:
+        os.ftruncate(w, 0)
+        assert os.pwrite(w, new, 0) == NEW, f'SETUP {name}: A write'
+        os.close(w)
+        closed = member_size(ino)
+    finally:
+        B.p.send_signal(signal.SIGCONT)
+    want = max(NEW, at + MINE)
+    seen = os.fstat(fd).st_size
+    got = os.pread(fd, OLD, 0)
+    stale = sum(x == y for x, y in zip(got[NEW:FAR], old[NEW:FAR]))
     os.fsync(fd)
     os.close(fd)
-    print(f'{name}: truncated_before={truncated_before} member size after A close={closed} '
-          f'after B fsync={member_size(ino)}', flush=True)
-    return ino, new, mine
+    print(f'{name}: history={history} at={at} member size after A close={closed} B stat before fsync={seen} '
+          f'B read={len(got)} bytes_100k_500k_equal_old={stale} member after B fsync={member_size(ino)}', flush=True)
+    assert closed == NEW, f'SETUP {name}: B published before the truncate'
+    return ino, new, mine, at, None if seen == want else f'{name}: B stat before fsync={seen}, want {want}'
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-k188-', dir=os.environ.get('TMPDIR')))
@@ -82,25 +99,30 @@ try:
         c.wait_log(i, r'raft-host: formed: 3 members')
     A = Mount(c, 1, 'a')
     B = Mount(c, 2, 'b')
-    files = {f'f{n}': one(A, B, f'f{n}', n % 2 == 1) for n in range(ROUNDS)}
+    files = {f'f{n}': one(A, B, f'f{n}', *CASES[n % len(CASES)]) for n in range(ROUNDS)}
+    bad += [f[4] for f in files.values() if f[4]]
     B.close()  # nothing of B's is left to publish
     C = Mount(c, 3, 'c')
-    for name, (ino, new, mine) in files.items():
+    for name, (ino, new, mine, at, _) in files.items():
+        want = max(NEW, at + MINE)
         size = os.stat(C.path / name).st_size
         with open(C.path / name, 'rb') as f:
             data = f.read()
-        head = 'A' if data[:MINE] == new[:MINE] else 'B' if data[:MINE] == mine else 'neither'
-        body = data[MINE:NEW] == new[MINE:]
-        tail = data[NEW:]
-        line = (f'{name}: C size={size} read={len(data)} member={member_size(ino)} first4k={head} 4k-100k_is_A={body} '
-                f'past_100k={len(tail)} zeros_there={tail.count(0)}')
+        if at:
+            ok = data == new + bytes(at - NEW) + mine
+            how = f'nonzero_100k_500k={at - NEW - data[NEW:at].count(0)} tail_is_B={data[at:] == mine}'
+        else:
+            head = 'A' if data[:MINE] == new[:MINE] else 'B' if data[:MINE] == mine else 'neither'
+            ok = head != 'neither' and data[MINE:] == new[MINE:]
+            how = f'first4k={head} 4k-100k_is_A={data[MINE:NEW] == new[MINE:]}'
+        line = f'{name}: C size={size} want={want} read={len(data)} member={member_size(ino)} {how}'
         print(line, flush=True)
-        if not (size == len(data) == NEW and body and head != 'neither'):
+        if not (ok and size == want):
             bad.append(line)
     C.close()
     A.close()
 finally:
     c.stop_all()
     shutil.rmtree(work, ignore_errors=True)
-assert not bad, f'K188 FAIL in {len(bad)} of {ROUNDS} files, want size {NEW}:\n' + '\n'.join(bad)
+assert not bad, f'K188 FAIL, {len(bad)} checks over {ROUNDS} files:\n' + '\n'.join(bad)
 print(f'K188 flush after truncate: PASS ({ROUNDS} files)')

@@ -120,7 +120,7 @@ code=r'''
 #include <stdio.h>
 struct dirty_snap {int owned;};
 struct efs_chunk_rec {uint64_t generation;};
-struct efs_ino_size_rec {efs_ino_t ino;};
+struct efs_ino_size_rec {efs_ino_t ino;uint64_t size;};
 struct client {int export_id;} g_client;
 static uint64_t deadline,now;
 static uint64_t run_outer=9000,expect_deadline=17000;
@@ -132,6 +132,9 @@ static uint64_t efs_wait_now_ms(void){return now;}
 static uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
 static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
 static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
+/* K188: a replay that finds a record applied keeps the sizes claimed. */
+static uint64_t owed;
+static __attribute__((unused)) void report_owed_add(efs_ino_t ino,uint64_t end){assert(ino==7);owed=end;}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
 static struct efs_chunk_rec expected_rec[2]={{19},{23}};
@@ -158,7 +161,7 @@ static int run(int *resolved_stale){
  uint32_t cn=2,in=1;efs_ino_t only_ino=7;int pubid=0;
  struct dirty_snap ds=expected_ds;
  struct efs_chunk_rec *crecs=expected_rec;uint64_t *cseq=expected_seq;
- struct efs_ino_size_rec rows[1]={{7}},*irecs=rows;
+ struct efs_ino_size_rec rows[1]={{7,4096}},*irecs=rows;
  /* ds is a local snapshot in production: point the stub's expected address
   * at that local copy through a macro for the extracted block. */
  (void)ds;(void)cseq;(void)t_replay_ms;
@@ -178,13 +181,14 @@ int main(void){
  /* K170: a budget cut from that replay (EFS_ERR_DRAIN_BUDGET) leaves unchanged. */
  now=12000;replay_rc=-1000;resolved=1;
  assert(run(&resolved)==-1000&&!resolved&&replayed==1&&expected_ds.owned);
- assert(!renewed);
+ assert(!renewed && !owed);
  /* K171, wait scope: the resolve and its replay have 8 s from here, not what
   * is left of the first completion allowance, inside the caller's end; a
   * replay that finds records applied renews the REPORT's wait. */
  struct efs_wait mine;scope_wait=&mine;resolved_rc=EFS_ERR_STALE;replay_rc=0;
  now=40000;run_outer=0;expect_deadline=48000;replayed=0;live_records=2;lands=1;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
+ assert(owed==4096||!HAS_OWED);
  now=40000;run_outer=42000;expect_deadline=42000;live_records=2;lands=0;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
  now=40000;run_outer=90000;expect_deadline=48000;replayed=0;
@@ -192,6 +196,7 @@ int main(void){
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''
+code=code.replace('HAS_OWED', '1' if 'report_owed_add' in helper else '0')
 # The adapter verifies the local snapshot contents, not an invented new body.
 code=code.replace('assert(ds==&expected_ds&&ds->owned', 'assert(ds->owned')
 with tempfile.TemporaryDirectory(prefix='efs-late-replay-') as d:

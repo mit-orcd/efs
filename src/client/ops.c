@@ -1233,7 +1233,15 @@ static void overlay_local_size(struct efs_inode *child, int more)
         /* Pending writes own these data attributes, not an entire inode.
          * Replacing the row also restored stale DAC, name/parent and epoch
          * fields over a successful authority read. */
-        child->size = local.size;
+        /* K188: past the authority's size only this client's own unpublished
+         * bytes count; the cached size may predate another client's truncate. */
+        if (local.size > child->size) {
+            uint64_t end = efs_client_ino_written_end(child->ino);
+            if (end > local.size)
+                end = local.size;
+            if (end > child->size)
+                child->size = end;
+        }
         child->mtime = local.mtime;
         child->mtime_nsec = local.mtime_nsec;
     }

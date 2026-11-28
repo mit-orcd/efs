@@ -31,6 +31,7 @@ static void efs_client_unlock_dir(efs_ino_t ino){(void)ino;}
 int efs_export_get_inode(struct efs_export *e,efs_ino_t ino,struct efs_inode *out){(void)e;(void)ino;if(!present){if(race_after_miss){race_after_miss=0;present=1;}return EFS_ERR_NOT_FOUND;}*out=staged;return 0;}
 int efs_export_upsert_inode(struct efs_export *e,const struct efs_inode *in){(void)e;staged=*in;present=1;return 0;}
 static int efs_client_ino_has_unpublished_data(efs_ino_t ino){(void)ino;return dirty;}
+static uint64_t efs_client_ino_written_end(efs_ino_t ino){(void)ino;return UINT64_MAX;} /* K188: all cached bytes are own */
 static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return pinned;}
 static void pull_file_layout(const struct efs_inode *in){(void)in;pulls++;}
 static void invalidate_file_layout(const struct efs_inode *in,int drop){(void)in;drops+=drop;}

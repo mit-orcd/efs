@@ -77,7 +77,6 @@ static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static uint64_t dcache_seq_now(void) { return 1; }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static void dcache_account_extra(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci; }
-static void dcache_add_range(struct dcache_ent *e,uint32_t off,uint32_t len) { e->nrange=1;e->roff[0]=off;e->rlen[0]=len; }
 void efs_export_present_add(struct efs_export *ex,efs_ino_t ino,int which,int delta) { (void)ex;(void)ino;(void)which;(void)delta; }
 '''
 source += '\n'+(function(w,'dcache_index_set') if 'static void dcache_index_set(' in w else 'static void dcache_index_set(uint64_t a[64][16],uint32_t s){(void)a;(void)s;}')
@@ -89,7 +88,7 @@ for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_
     source += '\n'+function(w,name)
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
-for name in ['dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
+for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
 source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''
@@ -196,14 +195,17 @@ int main(void) {
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));
     struct dcache_ent *e=entry(0); e->dirty=0;e->pin_held=0;e->on_dirty=0;
     e->object_gen=9;e->object_seq=6;e->object_delta_len=1;
+    assert(e->wend==1); /* K188: the own written end of the one-byte range */
+    dcache_add_range(e,100,10);dcache_add_range(e,4,2);assert(e->wend==110);
+    e->nrange=1;
     assert(!dcache_note_committed(1,0,0,9,5));
-    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e));
+    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e) && e->wend==110);
     dcache_drop_locked(1,0,1);
     assert(e->data==p);
     /* A concurrent patch stays owned even after its preceding PUT commits. */
     e->dirty=1;
     assert(dcache_note_committed(1,0,0,9,6));
-    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e));
+    assert(e->data==p && e->nrange==1 && dcache_keep_on_drop(e) && e->wend==110);
     e->dirty=0;
     /* New snapshot clears dirty before its PUT completes: object_seq
      * still names the preceding span. Its ACK must not free the newer
@@ -214,13 +216,16 @@ int main(void) {
     dcache_drop_locked(1,0,1);assert(e->data==p);
     e->object_gen=10;e->object_seq=7;
     assert(!dcache_note_committed(1,0,0,9,6) && e->data==p);
+    assert(e->wend==110);
     assert(dcache_note_committed(1,0,0,10,7));
     assert(!e->data && !e->nrange && !dcache_keep_on_drop(e) && !g_live);
+    assert(!e->wend); /* K188: applied, and the slot holds nothing newer */
     /* Full-image bytes survive a successful PUT until exact REPORT ACK. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);p[0]=77;
     struct dcache_init full={.full=1};
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
     e=entry(0);e->dirty=0;e->on_dirty=0;e->object_gen=12;e->object_seq=20;
+    assert(e->wend==EFS_CHUNK_SIZE);
     dcache_flush_keep(1,0,p,EFS_CHUNK_SIZE,1,20);
     assert(e->data==p&&e->data[0]==77&&e->pin_held&&dcache_keep_on_drop(e));
     e->stalled=1;
@@ -234,7 +239,7 @@ int main(void) {
     e->writer->ranges.bytes.count=0;
     assert(efs_writer_state_free(e->writer)==EFS_OK);e->writer=NULL;
     assert(dcache_note_committed(1,0,12,12,20));
-    assert(!e->data&&!g_live);
+    assert(!e->data&&!g_live&&!e->wend);
     /* Failed PUT re-dirties the retained body; caller frees its snapshot. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE); assert(p); p[0]=44;
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));
