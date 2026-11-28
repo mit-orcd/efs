@@ -273,7 +273,7 @@ MUTANTS = {
     'handoff: a publication with no row stays watched': (
         OPEN, '    efs_watch_drop(pub);\n    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n',
         '    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n    efs_watch_drop(pub);\n', HANDOFF),
-    'commit: an answer renews nothing': (DC, 'efs_wait_moved(&w, answered);', '(void)0;', PROOF),
+    'commit: silence ends the wait inside a scope': (DC, 'efs_wait_moved(&w, now);', '(void)0;', PROOF),
     'commit: the operation around hears nothing': (
         DC, 'efs_wait_event(); /* progress of an operation around this one */', '(void)0;', PROOF),
     'commit: an end of all wakes the proof only later': (DC, 'g->completed >= n || ', '(n == 0) || ', PROOF),

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""K171: the metadata proof of an fsync starts when every COMMIT has ended, B
-after the last one answered (a refusal or a failure renews nothing), or at the
-proof reserve before the real end, whichever comes first.
+"""K171: the metadata proof of an fsync starts when every COMMIT has ended or at
+the proof reserve before the real end, never for lack of progress: a COMMIT
+still running when the proof starts gets its fragments marked degraded.
 
 commit_group_wait of src/client/data_commit.c over the real progress.c with a
-stopped clock. No daemon or mount.
+stopped clock; then the whole proof (test_data_commit.c's slow-member case)
+against stub members with a small B. No daemon or mount.
 """
 from pathlib import Path
 import os,shlex,subprocess,tempfile
@@ -77,25 +78,20 @@ static void all_ended(void) {
     commit_ends(1, 1); commit_ends(0, 1); assert(!LOAD(w.done));
     commit_ends(1, 0); ended(&w);
 }
-static void b_without_an_answer(void) {
+/* No COMMIT ends, or one does and then nothing: B passes several times and the
+ * wait stays, to the reserve. Inside an enclosing scope too, where progress.c
+ * would end a wait for lack of progress. */
+static void silence_ends_nothing(int outer, int some_answer) {
     fresh();
-    struct waiter w = { .end = FAR }; start(&w);
-    clock_by(B - 1, 1); assert(!LOAD(w.done));
+    struct waiter w = { .end = fake_now + 10 * B, .outer = outer };
+    uint64_t at = w.end - 5 * B / 2; start(&w); /* the reserve: a quarter, under 5 s */
+    if (some_answer) { commit_ends(1, 1); commit_ends(0, 1); }
+    for (int i = 0; i < 6; i++) {
+        unsigned n = SLEPT();
+        clock_by(B, 0); UNTIL(SLEPT() > n || LOAD(w.done)); assert(!LOAD(w.done));
+    }
+    clock_by(at - fake_now - 1, 1); assert(!LOAD(w.done));
     clock_by(1, 0); ended(&w);
-}
-static void an_answer_renews(void) {
-    fresh();
-    struct waiter w = { .end = FAR }; start(&w);
-    clock_by(4 * B / 5, 1); commit_ends(1, 1);
-    clock_by(4 * B / 5, 1); commit_ends(1, 1); /* past B in all */
-    clock_by(B - 1, 1); assert(!LOAD(w.done));
-    clock_by(1, 0); ended(&w); /* B after the last answer; one still runs */
-}
-static void a_failure_renews_nothing(void) {
-    fresh();
-    struct waiter w = { .end = FAR }; start(&w);
-    clock_by(4 * B / 5, 1); commit_ends(0, 1);
-    clock_by(B / 5, 0); ended(&w);
 }
 /* Answers keep coming: the proof starts the reserve (a quarter of what was
  * left, at most 5 s) before the end all the same. */
@@ -133,15 +129,15 @@ static void already_over(void) {
 int main(void) {
     fake_now = 1000000;
     all_ended();
-    b_without_an_answer();
-    an_answer_renews();
-    a_failure_renews_nothing();
+    for (int outer = 0; outer < 2; outer++)
+        for (int some = 0; some < 2; some++)
+            silence_ends_nothing(outer, some);
     reserve(800, 200);
     reserve(40 * B, 5000);
     enclosing_end_clips();
     enclosing_operation_hears_the_answers();
     already_over();
-    puts("K171 COMMIT proof wait: all ended, B after the last answer, a failure renews nothing, the reserve before the real end PASS");
+    puts("K171 COMMIT proof wait: all ended or the reserve before the real end; silence ends nothing earlier PASS");
     return 0;
 }
 '''
@@ -152,3 +148,15 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-commit-') as d:
         '-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',str(root/'src/client/progress.c')]
     subprocess.run(cmd+[str(p),'-o',exe],check=True,timeout=60)
     subprocess.run(wrap()+[exe],check=True,timeout=10)
+    # The whole proof: the same data_commit.c, stub members, a 50 ms B.
+    proof=root/'tests/test_data_commit.c'
+    if 'EFS_COMMIT_WAIT_SOURCE' in os.environ:
+        proof=Path(d)/'proof.c'
+        proof.write_text((root/'tests/test_data_commit.c').read_text().replace(
+            '#include "../src/client/data_commit.c"','#include "'+os.environ['EFS_COMMIT_WAIT_SOURCE']+'"'))
+    slow=str(Path(d)/'slow')
+    cmd=shlex.split(os.environ.get('CC','cc'))+cflags()+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-D_GNU_SOURCE','-pthread',
+        '-I'+str(root/'include'),'-I'+str(root/'src/client'),'-I'+str(root/'tests'),
+        '-DEFS_WAIT_B_MS=50u','-DEFS_K171_SLOW_MEMBER',str(proof),str(root/'src/client/progress.c')]
+    subprocess.run(cmd+['-o',slow],check=True,timeout=60)
+    subprocess.run(wrap()+[slow],check=True,timeout=10)

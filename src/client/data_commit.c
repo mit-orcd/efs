@@ -373,10 +373,11 @@ static void *commit_one(void *arg)
 }
 
 /* K171: wait for the COMMITs, then let the metadata proof start: when all
- * have ended, B after the last one answered (or after the start), or at the
- * proof reserve before the end (`deadline`, or an enclosing scope's earlier
- * one), whichever is first. A COMMIT still running keeps its own attempt; two
- * durable fragments can take their degraded mark before it ends. */
+ * have ended, or at the proof reserve before the end (`deadline`, or an
+ * enclosing scope's earlier one). Never earlier: the proof marks a fragment
+ * whose COMMIT still runs as degraded, and a slow member answers. At the
+ * reserve it must: two durable fragments take their mark while there is time.
+ * Answers are progress of an operation around this one. */
 static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadline)
 {
     const struct efs_wait_scope *outer = efs_wait_current();
@@ -386,24 +387,24 @@ static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadl
     uint64_t reserve = deadline > now ? (deadline - now) / 4 : 0;
     if (reserve > 5000) reserve = 5000;
     uint64_t proof_at = deadline - reserve;
-    struct efs_wait_scope scope;
     struct efs_wait w;
-    efs_wait_scope_enter(&scope, deadline);
     efs_wait_begin(&w);
     pthread_mutex_lock(&g->mu);
     for (;;) {
         if (g->answered_ms != answered) {
             answered = g->answered_ms;
-            efs_wait_moved(&w, answered);
             efs_wait_event(); /* progress of an operation around this one */
         }
-        if (g->completed >= n || efs_wait_now_ms() >= proof_at ||
-            efs_wait_cond(&w, &g->cv, &g->mu, NULL, proof_at) != EFS_OK)
+        now = efs_wait_now_ms();
+        if (g->completed >= n || now >= proof_at)
+            break;
+        /* Inside a scope a wait also ends for lack of progress: not this one. */
+        efs_wait_moved(&w, now);
+        if (efs_wait_cond(&w, &g->cv, &g->mu, NULL, proof_at) != EFS_OK)
             break;
     }
     pthread_mutex_unlock(&g->mu);
     efs_wait_end(&w, NULL);
-    efs_wait_scope_leave(&scope);
 }
 
 static char frag_letter(uint8_t st)
