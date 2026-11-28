@@ -319,8 +319,8 @@ void efs_line_busy(struct efs_line *l, unsigned worker,
                    struct efs_progress *rec);
 void efs_line_idle(struct efs_line *l, unsigned worker);
 
-/* The append lock: FIFO, and its waiters follow the holder's progress. A
- * release renews the waits queued at that moment and hands them the releaser's
+/* The append lock and the writeback inode lock: FIFO, and waiters follow the
+ * holder's progress (the holder's scope or joined scope). A release renews the waits queued at that moment and hands them the releaser's
  * last event. The thread that took it releases it. A wait that passes one
  * second prints "append-wait" once; giving up prints "append-wait-timeout". */
 struct efs_qlock {

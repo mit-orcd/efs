@@ -60,16 +60,15 @@ c+='\n'+w[a:b]
 c+=r'''
 static unsigned fail_copy, reserve_calls, old_store_calls, old_unit_calls, pins;
 static uint64_t owner_end=100;
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
-
-static int wb_lock_budget(pthread_mutex_t *mu){pthread_mutex_lock(mu);return EFS_OK;}
+static struct efs_qlock stripe;
+static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
+static int append_lock(efs_ino_t ino,const char *op){return efs_qlock_lock(append_mu(ino),ino,op);}
 static int append_publish_burst(efs_ino_t ino){assert(ino==1);return EFS_OK;}
 static int fuse_stat_errno(int rc){return rc==EFS_ERR_NOMEM?-ENOMEM:-EIO;}
 void efs_client_stage_unpin(efs_ino_t ino){assert(ino==1&&pins);--pins;}
 static int append_reserve_offset(efs_ino_t ino,uint64_t len,off_t *off,struct efs_append_stage *p){
  assert(ino==1);int rc=efs_client_append_stage_enter(p);
- if(rc!=EFS_OK){pthread_mutex_unlock(&stripe);return -EAGAIN;}
+ if(rc!=EFS_OK){efs_qlock_unlock(&stripe);return -EAGAIN;}
  reserve_calls++;*off=owner_end;owner_end+=len;pins++;
  /* Fault every later allocation: commit must perform none. */
  efs_buf_fault_alloc_after(0);
@@ -114,6 +113,7 @@ static void clean(void){
 int main(void){
  pthread_mutex_init(&g_client.dirty_mu,NULL);
  pthread_mutex_init(&g_client.idx_mu,NULL);
+ assert(!efs_qlock_init(&stripe));
  for(unsigned i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
  setenv("EFS_CLIENT_BUFFER_MB","128",1);setenv("EFS_CLIENT_METADATA_MB","8",1);
  struct fuse_file_info fi={O_APPEND};char data[8]="abcdefgh";

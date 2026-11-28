@@ -23,13 +23,26 @@ code = r'''
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <pthread.h>
-void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
+#include <string.h>
 #define EFS_OK 0
+#define EFS_ERR_BUSY -1
 #define EFS_ERR_IO -2
 typedef uint64_t efs_ino_t;
-static pthread_mutex_t stripe = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(efs_ino_t ino) { (void)ino; return &stripe; }
+/* The append lock and the wait scope, which progress.c owns: the lock is taken
+ * and let go inside the pass's own scope, so queued writers follow it. */
+struct efs_qlock { int held; };
+struct efs_wait_scope { uint64_t end; };
+static struct efs_qlock stripe;
+static unsigned scopes;
+static struct efs_qlock *append_mu(efs_ino_t ino) { (void)ino; return &stripe; }
+static int efs_qlock_trylock(struct efs_qlock *l, uint64_t ino, const char *op) {
+    assert(scopes == 1 && ino && !strcmp(op, "idle"));
+    if (l->held) return EFS_ERR_BUSY;
+    l->held = 1; return EFS_OK;
+}
+static void efs_buf_pressure_unlock(struct efs_qlock *l) { assert(l->held && scopes == 1); l->held = 0; }
+static void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t end) { assert(end == 6000 && !scopes); s->end = end; scopes++; }
+static void efs_wait_scope_leave(struct efs_wait_scope *s) { assert(s->end == 6000 && scopes == 1 && stripe.held != 1); scopes--; }
 static uint64_t now = 5000, deadline = 77;
 static uint64_t stats_now_ms(void) { return now; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
@@ -45,7 +58,7 @@ static int efs_open_append_idle_take(uint64_t t, uint64_t pass, efs_ino_t *ino) 
     due--; takes++; *ino = 40 + takes; now += tick_ms; return 1;
 }
 static int efs_open_append_idle_begin(efs_ino_t ino, uint64_t t) {
-    assert(t == 5000 && pthread_mutex_trylock(&stripe) == EBUSY); /* the stripe is held first */
+    assert(t == 5000 && stripe.held == 1); /* the stripe is held first */
     (void)ino; begins++; return (int)begin_ok;
 }
 static void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t ms) {
@@ -55,12 +68,12 @@ static unsigned wb_queued;
 static int efs_wb_pending(efs_ino_t ino) { (void)ino; return wb_queued; }
 static int efs_ino_has_unpublished(efs_ino_t ino) { (void)ino; return unpublished; }
 static int pressure_flush_locked(efs_ino_t ino) {
-    assert(pthread_mutex_trylock(&stripe) == EBUSY); /* : the pass holds the stripe */
+    assert(stripe.held == 1); /* : the pass holds the stripe */
     flushes++; last_flushed = ino; return (int)flush_rc;
 }
 '''
 code += fn('append_publish_idle') + r'''
-static void reset(void) { due = takes = begins = flushes = dones = unpublished = flush_rc = done_left = done_rc = tick_ms = wb_queued = 0; begin_ok = 1; now = 5000; deadline = 77; }
+static void reset(void) { assert(!scopes && !stripe.held); due = takes = begins = flushes = dones = unpublished = flush_rc = done_left = done_rc = tick_ms = wb_queued = 0; begin_ok = 1; now = 5000; deadline = 77; }
 int main(void) {
     reset(); append_publish_idle();
     assert(!takes && !flushes && !dones && deadline == 77);            /* nothing due */
@@ -68,7 +81,7 @@ int main(void) {
     assert(begins == 1 && flushes == 1 && last_flushed == 41 && dones == 1 && last_done == 41 && !done_rc && deadline == 77);
     reset(); due = 1; unpublished = 0; append_publish_idle();
     assert(begins == 1 && !flushes && dones == 1 && !done_rc && !done_left); /* nothing unpublished: no flush */
-    reset(); due = 1; unpublished = 1; assert(!pthread_mutex_lock(&stripe)); append_publish_idle(); pthread_mutex_unlock(&stripe);
+    reset(); due = 1; unpublished = 1; stripe.held = 2; append_publish_idle(); stripe.held = 0; /* 2: a writer's */
     assert(!begins && !flushes && !dones);                             /* a write holds the stripe: row not claimed */
     reset(); due = 1; unpublished = 1; begin_ok = 0; append_publish_idle();
     assert(begins == 1 && !flushes && !dones);                         /* a write landed since the take */
@@ -84,6 +97,7 @@ int main(void) {
     assert(flushes == 100 && takes == 100);                            /* no row cap below the deadline: 100 rows in 1 s */
     reset(); due = 200; tick_ms = 11; unpublished = 1; append_publish_idle();
     assert(flushes == 91 && due == 109);                               /* the one-second deadline ends the pass */
+    assert(!scopes && !stripe.held);
     return 0;
 }
 '''

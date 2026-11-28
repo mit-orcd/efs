@@ -37,10 +37,10 @@ static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struc
 static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
 #define FUSE_PRESSURE_CONTENDED 1
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(uint64_t ino) {(void)ino;return &stripe;}
-static void efs_buf_pressure_watch(pthread_mutex_t *m,int on) {(void)m;(void)on;}
-static void efs_buf_pressure_unlock(pthread_mutex_t *m) {pthread_mutex_unlock(m);}
+static struct efs_qlock stripe;
+static struct efs_qlock *append_mu(uint64_t ino) {(void)ino;return &stripe;}
+static void efs_buf_pressure_watch(struct efs_qlock *m,int on) {(void)m;(void)on;}
+static void efs_buf_pressure_unlock(struct efs_qlock *m) {efs_qlock_unlock(m);}
 static int pressure_flush_locked(uint64_t ino) {(void)ino;assert(scoped());seen=deadline;return 7;}
 static int efs_append_flush_report_run(struct fuse_file_info *fi,uint64_t ino,uint64_t prev,uint64_t started) {
  (void)fi;(void)ino;(void)prev;(void)started;assert(scoped());seen=deadline;return 8;}
@@ -59,6 +59,7 @@ static void flushes(void) {
  deadline=0;
 }
 int main(void) {
+ assert(!efs_qlock_init(&stripe));
  flushes();
  assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&seen==31000&&!deadline);
  deadline=1100;assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO&&seen==1100&&deadline==1100);

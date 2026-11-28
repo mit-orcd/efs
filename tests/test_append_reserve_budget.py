@@ -23,7 +23,6 @@ code=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <pthread.h>
-static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #include <sys/types.h>
 #define EFS_OK 0
 #define EFS_ERR_BUSY -1
@@ -38,7 +37,11 @@ struct efs_opid_req {struct {uint64_t seq;uint8_t client_uuid[EFS_OPID_UUID_LEN]
 struct efs_inode {uint64_t size;};
 struct test_export {uint32_t chunk_size;};
 static struct {struct test_export export;uint32_t export_id;pthread_mutex_t idx_mu;} g_client={.idx_mu=PTHREAD_MUTEX_INITIALIZER};
-static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
+/* The append lock as a mutex: this harness checks who holds it, not its queue
+ * (test_k171_progress.py). Unscoped, it is waited for to the thread deadline. */
+struct efs_qlock {pthread_mutex_t m;};
+static struct efs_qlock stripe={PTHREAD_MUTEX_INITIALIZER};
+static void efs_buf_pressure_unlock(struct efs_qlock *l){pthread_mutex_unlock(&l->m);}
 static pthread_mutex_t g_open_mu=PTHREAD_MUTEX_INITIALIZER;
 struct efs_open_ref {efs_ino_t ino;uint32_t append_burst;uint64_t append_burst_ms,append_handoff_ms,append_last_ms;int append_publishing;int alisted;struct efs_open_ref *next;};
 static void append_list_push(struct efs_open_ref *r){r->alisted=1;}
@@ -58,24 +61,32 @@ static int efs_client_session_fenced(void) {return fenced;}
  * released, never while this thread owns the append stripe. */
 static int append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int bounded) {
  (void)ino;assert(len==8 && q->id.seq==42 && begins==ends+1);
- if(!other_held){assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
+ if(!other_held){assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
  abandons++;if(bounded)bounded_abandons++;
  return abandon_ok;
 }
-static pthread_mutex_t *append_mu(efs_ino_t ino) {(void)ino;return &stripe;}
+static struct efs_qlock *append_mu(efs_ino_t ino) {(void)ino;return &stripe;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;}
 static void usleep(unsigned micros) {
- if(other_held)assert(pthread_mutex_trylock(&stripe)==EBUSY);
- else {assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
+ if(other_held)assert(pthread_mutex_trylock(&stripe.m)==EBUSY);
+ else {assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
  if(last_foreign&&abandon_ok==1)assert(!inflight);
  sleeps++;last_sleep=micros;now+=(micros+999)/1000;
  if(clear_publish_on_sleep){open_ref.append_publishing=0;clear_publish_on_sleep=0;}
- if(contend) {assert(!pthread_mutex_lock(&stripe));contend=0;other_held=1;}
+ if(contend) {assert(!pthread_mutex_lock(&stripe.m));contend=0;other_held=1;}
+}
+static int efs_qlock_lock(struct efs_qlock *l,uint64_t ino,const char *op) {
+ assert(ino==1 && !strcmp(op,"append"));
+ for(;;){
+  if(!pthread_mutex_trylock(&l->m))return EFS_OK;
+  if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
+  usleep(1000);
+ }
 }
 static int efs_client_append_begin(struct efs_opid_req *q) {
- assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);
+ assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);
  begins++;q->id.seq=42;
  if(begin_failure){
   if(begin_release_after && begins>=(unsigned)begin_release_after)begin_failure=0;
@@ -115,7 +126,7 @@ struct efs_append_holder {uint8_t uuid[16];uint32_t epoch;};
 struct efs_msg_append_holders_reply {uint32_t n,shard;uint8_t more;struct efs_append_holder h[4];};
 static int efs_client_rpc_append_holders(uint32_t export,efs_ino_t ino,struct efs_msg_append_holders_reply *out) {
  (void)export;(void)ino;holder_asks++;
- stripe_free_at_query=!pthread_mutex_trylock(&stripe);if(stripe_free_at_query)pthread_mutex_unlock(&stripe);
+ stripe_free_at_query=!pthread_mutex_trylock(&stripe.m);if(stripe_free_at_query)pthread_mutex_unlock(&stripe.m);
  deadline_at_query=deadline;
  if(hold_rc)return hold_rc;
  out->n=hold_n;out->shard=9;out->more=hold_more;
@@ -139,17 +150,17 @@ static void efs_client_lock_dir(efs_ino_t ino) {(void)ino;}
 static void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;}
 static int efs_export_get_inode(struct test_export *e,efs_ino_t ino,struct efs_inode *row) {(void)e;(void)ino;row->size=cached_size;return 0;}
 static void efs_export_set_size(struct test_export *e,efs_ino_t ino,uint64_t size) {(void)e;(void)ino;cached_size=size;}
-static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;flush_calls++;assert(open_ref.append_publishing);assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);return flush_rc;}
-'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('wb_lock_budget_observed')+fn('wb_lock_budget')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
+static int efs_append_flush_report(void *fi,efs_ino_t ino) {(void)fi;(void)ino;flush_calls++;assert(open_ref.append_publishing);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
+'''+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_begin')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
  now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=0;
  hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
  cached_size=flush_calls=flush_rc=clear_publish_on_sleep=0;open_ref=(struct efs_open_ref){.ino=1};
- assert(!pthread_mutex_lock(&stripe));
+ assert(!pthread_mutex_lock(&stripe.m));
 }
-static void free_stripe(void) {assert(!pthread_mutex_trylock(&stripe));pthread_mutex_unlock(&stripe);}
+static void free_stripe(void) {assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
 int main(void) {
  off_t off=0;
  reset();deadline=1000;
@@ -168,47 +179,47 @@ int main(void) {
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && sleeps==1 && last_sleep==1000 && now==1001);free_stripe();
  reset();deadline=1005;contend=1;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && now==1005 && ends==1);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  reset();accept_after=3;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==3 && begins==1 && ends==1 && !abandons);
  /* K143: the burst age clock starts at the successful reserve, after the wait (call 3 at now), not before the loop. */
  assert(open_ref.append_burst_ms==now && now>1000 && sleeps==2);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  reset();begin_failure=1;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !ends && now==deadline && begins==100);free_stripe();
  reset();begin_failure=1;begin_release_after=3;deadline=3000;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && begins==3 && calls==1 && ends==1 && now==2202 && off==100);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !calls && !ends);free_stripe();
  reset();accept_after=1;extent_failure=1;
  assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
  reset();accept_after=1;
- assert(!append_reserve_offset(1,8,&off,NULL) && open_ref.append_burst_ms==1000);pthread_mutex_unlock(&stripe);
+ assert(!append_reserve_offset(1,8,&off,NULL) && open_ref.append_burst_ms==1000);pthread_mutex_unlock(&stripe.m);
  /* a reserve that fails never starts the clock */
  reset();rpc_fail=EFS_ERR_IO;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && !open_ref.append_burst_ms);free_stripe();
  reset();accept_after=1;cached_size=1000;
- assert(!append_reserve_offset(1,8,&off,NULL) && cached_size==108);pthread_mutex_unlock(&stripe);
+ assert(!append_reserve_offset(1,8,&off,NULL) && cached_size==108);pthread_mutex_unlock(&stripe.m);
  reset();open_ref.append_handoff_ms=1003;accept_after=1;
- assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && now==1003);pthread_mutex_unlock(&stripe);
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && now==1003);pthread_mutex_unlock(&stripe.m);
  reset();open_ref.append_publishing=1;deadline=1005;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && !calls && ends==1 && now==1005 && open_ref.append_publishing && !abandons);free_stripe();
  reset();open_ref.append_publishing=1;clear_publish_on_sleep=1;accept_after=1;
- assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && sleeps==1 && !open_ref.append_publishing);pthread_mutex_unlock(&stripe);
- reset();pthread_mutex_unlock(&stripe);open_ref.append_burst=32;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==1 && sleeps==1 && !open_ref.append_publishing);pthread_mutex_unlock(&stripe.m);
+ reset();pthread_mutex_unlock(&stripe.m);open_ref.append_burst=32;
  assert(append_publish_burst(1)==EFS_OK && flush_calls==1 && !open_ref.append_publishing && open_ref.append_handoff_ms==1100);free_stripe();
- reset();pthread_mutex_unlock(&stripe);open_ref.append_burst=32;flush_rc=EFS_ERR_IO;
+ reset();pthread_mutex_unlock(&stripe.m);open_ref.append_burst=32;flush_rc=EFS_ERR_IO;
  assert(append_publish_burst(1)==EFS_ERR_IO && flush_calls==1 && !open_ref.append_publishing && !open_ref.append_handoff_ms);free_stripe();
  /* K137: the distinct foreign-OPEN status fences the identity once, frees the
   * slot for the wait and probes under a fresh one; each refusal of a real
   * reserve (the other mount reopened) is fenced again. */
  reset();deadline=100000;foreign_calls=3;accept_after=4;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==4 && begins==4 && ends==4 && abandons==3 && bounded_abandons==3 && probes==3 && !inflight);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* A waiter under a foreign hold: one reserve, one abandon, then probes only
   * (each takes and returns its own slot); the clear probe leads to the reserve. */
  reset();deadline=100000;foreign_calls=1;probe_foreign=7;accept_after=2;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==2 && abandons==1 && probes==8 && begins==9 && ends==9 && !inflight);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* The hold never ends: still one abandon, every poll a probe, no slot left. */
  /* K155: the attempt cap ends the wait while the caller owns the stripe (held at the print): the query runs with it released. */
  reset();deadline=0;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=1;hold_uuid[0][0]=1;
@@ -243,19 +254,19 @@ int main(void) {
  assert(strstr(cause_line,"holder=unknown ") && strstr(cause_line,"holders=0 more=0") && strstr(cause_line,"query failed") && deadline==1050);free_stripe();
  reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;accept_after=2;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==2 && abandons==1 && probes==1 && begins==2 && ends==2 && !inflight);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_IO;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls>=2 && abandons>=2 && probes==1);free_stripe();
  /* The fence is not delivered: keep the identity (no new begin, no probe). */
  reset();deadline=100000;foreign_calls=2;abandon_ok=0;accept_after=3;
  assert(!append_reserve_offset(1,8,&off,NULL) && calls==3 && begins==1 && ends==1 && abandons==2 && !probes);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* N2: the fence found a copy already applied and kept it (answer 2): the
   * identity is kept and replayed (no new begin, no probe, no second abandon),
   * and the write lands at that copy's offset, as on devel. */
  reset();deadline=100000;foreign_calls=1;abandon_ok=2;accept_after=2;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==2 && begins==1 && ends==1 && abandons==1 && !probes);
- assert(pthread_mutex_trylock(&stripe)==EBUSY);pthread_mutex_unlock(&stripe);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* Budget expiry while refused over and over: nothing leaks. */
  reset();deadline=1003;foreign_calls=1000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && begins==ends && !inflight);

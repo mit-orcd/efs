@@ -124,8 +124,6 @@ void efs_open_append_write_end(efs_ino_t ino, uint64_t now);
 int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino);
 int efs_open_append_idle_begin(efs_ino_t ino, uint64_t now);
 void efs_open_append_idle_done(efs_ino_t ino, int rc, int left, uint64_t done_ms);
-/* Same lock/deadline algorithm; attempted records whether a mutex call ran. */
-int wb_lock_budget_observed(pthread_mutex_t *mu, int *attempted);
 int wb_lock_budget(pthread_mutex_t *mu);
 /* WAIT registration and completion are edge-serialized with close. Unknown
  * requests remain row-owned for the existing bounded retry/drain path. */

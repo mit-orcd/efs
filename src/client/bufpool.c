@@ -233,11 +233,11 @@ int efs_buf_pressure_alloc_scope(int active)
     t_pressure_alloc = active;
     return previous;
 }
-void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
+void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch)
 {
     pthread_mutex_lock(&g_bp_mu);
     if (t_pressure_waiter) {
-        pthread_mutex_t **slots = t_pressure_waiter->stripes;
+        struct efs_qlock **slots = t_pressure_waiter->stripes;
         int empty = -1, found = -1;
         for (int i = 0; i < 16; i++) {
             if (slots[i] == stripe) found = i;
@@ -251,9 +251,9 @@ void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch)
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
-void efs_buf_pressure_unlock(pthread_mutex_t *stripe)
+void efs_buf_pressure_unlock(struct efs_qlock *stripe)
 {
-    pthread_mutex_unlock(stripe);
+    efs_qlock_unlock(stripe);
     if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     int wake = 0;

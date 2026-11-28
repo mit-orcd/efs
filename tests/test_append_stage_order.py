@@ -19,7 +19,7 @@ c=c.replace('(void)ino;assert(len==8', '(void)ino;assert(!stage_active);assert(l
 c=c.replace('assert(open_ref.append_publishing);','assert(!stage_active);')
 c+=r'''
 static void finish(struct efs_append_stage *stage){
- assert(stage_active);efs_client_append_stage_leave(stage);pthread_mutex_unlock(&stripe);free_stripe();
+ assert(stage_active);efs_client_append_stage_leave(stage);pthread_mutex_unlock(&stripe.m);free_stripe();
 }
 int main(void){
  struct efs_append_stage stage={0};off_t off;

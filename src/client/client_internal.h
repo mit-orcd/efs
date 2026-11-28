@@ -35,7 +35,7 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
  * progress); PUT-window completion includes it (another cohort may be due). */
 struct efs_buf_pressure_waiter {
     struct efs_buf_pressure_waiter *next;
-    pthread_mutex_t *stripes[16];
+    struct efs_qlock *stripes[16]; /* append locks it found taken */
     uint64_t bytes, metadata; /* the request, once efs_buf_pressure_need ran */
     struct efs_wait wait;     /* one for the whole admission */
     uint64_t moved_ms;        /* head: a new low of `best`; else one ahead reserved */
@@ -60,8 +60,8 @@ void efs_buf_pressure_scratch(int published);
 void *efs_buf_alloc_result(uint32_t len, int *rc);
 int efs_buf_pressure_alloc_active(void);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
-void efs_buf_pressure_watch(pthread_mutex_t *stripe, int watch);
-void efs_buf_pressure_unlock(pthread_mutex_t *stripe);
+void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
+void efs_buf_pressure_unlock(struct efs_qlock *stripe);
 void efs_buf_pressure_progress(void);
 /* Sleep until this waiter's notification. EFS_ERR_BUSY: at end_ms (0 none) or
  * the thread deadline, or, in a wait scope, B after the registration or the last

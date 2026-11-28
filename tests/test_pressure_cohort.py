@@ -35,9 +35,12 @@ static int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
 struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
 static int stolen,drained,reports,fail_at,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
-static void efs_buf_pressure_watch(pthread_mutex_t *m,int w){(void)m;(void)w;}
-static void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
-static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+/* The append lock as a mutex; its queue is test_k171_progress.py's. */
+struct efs_qlock {pthread_mutex_t m;};
+static int efs_qlock_trylock(struct efs_qlock *l,uint64_t ino,const char *op){(void)ino;(void)op;return pthread_mutex_trylock(&l->m)?EFS_ERR_BUSY:EFS_OK;}
+static void efs_buf_pressure_watch(struct efs_qlock *m,int w){(void)m;(void)w;}
+static void efs_buf_pressure_unlock(struct efs_qlock *l){pthread_mutex_unlock(&l->m);}
+static struct efs_qlock mu={PTHREAD_MUTEX_INITIALIZER};
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return deadline==1;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -75,7 +78,7 @@ stolen++;if(fail_at==stolen)return EFS_ERR_IO;*b=malloc(1);assert(*b);return 1;}
 static int flush_pipe_add(struct flush_pipe*p,efs_ino_t ino,uint32_t ci,uint8_t*b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t off,uint32_t len,const struct efs_chunk_entry*obs){
 (void)p;(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;free(b);return 0;}
 static int flush_pipe_drain(struct flush_pipe*p){drained++;return p->rc;}
-static pthread_mutex_t *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
+static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
 
 '''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
 static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreground=wait_ends=0;held=1;whole_fail=1;deadline=200;}
@@ -84,8 +87,8 @@ reset();assert(!fuse_pressure_flush(42));assert(stolen==32&&drained==1&&reports=
 assert(!scope_now&&wait_ends==1); /* its REPORT ran in the scope, which is left */
 reset();assert(!dcache_flush_ino_pass(42,0)&&stolen==100&&drained==1);
 reset();fail_at=7;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&stolen==7&&drained==1&&!reports&&deadline==200);
-assert(!pthread_mutex_trylock(&mu));pthread_mutex_unlock(&mu);
-reset();pthread_mutex_lock(&mu);assert(fuse_pressure_flush(42)==FUSE_PRESSURE_CONTENDED&&!stolen&&!reports&&deadline==200);pthread_mutex_unlock(&mu);
+assert(!pthread_mutex_trylock(&mu.m));pthread_mutex_unlock(&mu.m);
+reset();pthread_mutex_lock(&mu.m);assert(fuse_pressure_flush(42)==FUSE_PRESSURE_CONTENDED&&!stolen&&!reports&&deadline==200);pthread_mutex_unlock(&mu.m);
 reset();deadline=1;assert(fuse_pressure_flush(42)==EFS_ERR_BUSY&&!stolen&&!reports&&deadline==1);
 /* A real fsync still waits and flushes held units before success. */
 reset();foreground=1;whole_fail=0;assert(efs_client_report_dirty_ino(42,1)==EFS_OK);

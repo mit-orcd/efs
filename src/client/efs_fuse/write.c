@@ -264,7 +264,7 @@ static int fuse_append_prepared(efs_ino_t ino, const void *bytes, size_t size)
     int rc = efs_client_append_stage_alloc(ino, size, &stage);
     if (rc != EFS_OK) return fuse_stat_errno(rc);
     rc = append_publish_burst(ino);
-    if (rc == EFS_OK) rc = wb_lock_budget(append_mu(ino));
+    if (rc == EFS_OK) rc = append_lock(ino, "append");
     if (rc != EFS_OK) {
         efs_client_append_stage_free(stage);
         return fuse_stat_errno(rc);
