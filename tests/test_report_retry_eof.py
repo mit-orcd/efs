@@ -40,7 +40,8 @@ static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return 0;}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){assert(ino==42&&ci==64);return own_end;}
 ''' + claim + r'''
-/* The claimed size, or 0 when no size record ships. */
+#define NONE UINT64_MAX
+/* The claimed size, or NONE when no size record ships. */
 static uint64_t attempt(void) {
 struct efs_chunk_rec crecs[1]={{.ino=42,.chunk_index=64}};
 struct efs_ino_size_rec irecs[1]={{0}};
@@ -51,7 +52,7 @@ uint64_t keys[1]={42};struct {uint64_t ino_mask,*ino_keys;} ds={0,keys};efs_ino_
 '''+snapshot+r'''
 if(in)n_repair=0;
 '''+repair+r'''
-return in ? irecs[0].size : 0;
+return in ? irecs[0].size : NONE;
 }
 int main(void){
  own_end=8388609;
@@ -59,11 +60,13 @@ int main(void){
  server_eof=0;assert(attempt()==8388609);assert(attempt()==8388609);assert(!present);
  server_eof=8519680;assert(attempt()==8388609);assert(!present);
  /* Transient RPC failure ships no size. */
- rpc_error=EFS_ERR_BUSY;assert(!attempt());assert(!present);rpc_error=0;
+ rpc_error=EFS_ERR_BUSY;assert(attempt()==NONE);assert(!present);rpc_error=0;
  /* No written end known: no size record, so the server refuses the batch; never the server's EOF. */
- own_end=0;assert(!attempt());assert(!attempt());assert(!present);own_end=8388609;
+ own_end=0;assert(attempt()==NONE);assert(attempt()==NONE);assert(!present);
+ /* Nor with a local row. */
+ staged=(struct efs_inode){.ino=42,.size=16777216};present=1;assert(attempt()==NONE);own_end=8388609;
  /* A local row only caps the claim: larger cached (before another client's truncate) is not claimed. */
- staged=(struct efs_inode){.ino=42,.size=16777216};present=1;assert(attempt()==8388609);
+ assert(attempt()==8388609);
  staged.size=4096;assert(attempt()==4096);
  puts("REPORT EOF: written end claimed, stale server and cached sizes ignored, unknown end and RPC failure ship none PASS");
 }

@@ -89,7 +89,7 @@ def one(A, B, name, history, at):
     print(f'{name}: history={history} at={at} A stat after close={closed} B stat before fsync={seen} '
           f'B read={len(got)} old_bytes_100k_500k={stale} after fsync: B stat={synced} B read={len(later)} '
           f'old_bytes_100k_500k={still} member={member_size(ino)}', flush=True)
-    assert closed == NEW, f'SETUP {name}: B published before the truncate'
+    assert closed == NEW, f'SETUP {name}: A stat after close={closed}, want {NEW}'
     return ino, new, mine, at, None if seen == want else f'{name}: B stat before fsync={seen}, want {want}'
 
 

@@ -135,6 +135,8 @@ static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
 /* K188: a replay that finds a record applied keeps the sizes claimed. */
 static uint64_t owed;
 static __attribute__((unused)) void report_owed_add(efs_ino_t ino,uint64_t end){assert(ino==7);owed=end;}
+static __attribute__((unused)) void report_owed_settle(const struct efs_ino_size_rec *i,uint32_t in,
+ const struct dirty_snap *d,const void *h,uint32_t n){(void)i;(void)d;assert(in==1&&!h&&!n);}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
 static struct efs_chunk_rec expected_rec[2]={{19},{23}};

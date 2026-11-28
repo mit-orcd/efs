@@ -36,8 +36,9 @@ claim = ''
 if 'report_claim_sizes(' in src:
     a = src.index('struct size_owed {')
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
-    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_end', 'report_owed_clear', 'report_written_end',
-                                      'report_claim_sizes'))
+    claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_clear',
+                                      'report_owed_settle', 'report_written_end', 'report_claim_sizes')
+                      if n + '(' in src)
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
 b = src.index('\n}\n', a)
 loop = src[a:b]
@@ -53,7 +54,9 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 ''' + helpers_k171 + r'''
-struct unit_sent {int unused;}; struct report_held {int unused;};
+struct unit_sent {int unused;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+/* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
+static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
@@ -77,7 +80,7 @@ static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
 static uint64_t written(uint32_t ci){return (uint64_t)ci*131072+100+(uint64_t)replays;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
- (void)p;assert(sync && in==1 && i[0].ino==7);
+ (void)p;assert(sync && in==(two?2u:1u) && i[0].ino==7);
  /* K188: a rebuilt round claims the end of what it carries, as of that rebuild. */
  if(HAS_CLAIM && replays && n)assert(i[0].size==written(r[n-1].chunk_index));
  if(!land)assert((int)n==(mode==5 && sends ? 0 : expected_cn));
@@ -148,18 +151,19 @@ static int run_loop(void){
  assert(expected_cn<=8);
  struct dirty_snap ds={.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
  struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq));
- struct efs_ino_size_rec *irecs=calloc(1,sizeof(*irecs));uint32_t cn=expected_cn,in=1;
- uint64_t cap=UINT64_MAX,*icap=&cap;(void)icap;
+ struct efs_ino_size_rec *irecs=calloc(2,sizeof(*irecs));uint32_t cn=expected_cn,in=two?2:1;
+ uint64_t cap[2]={UINT64_MAX,UINT64_MAX},*icap=cap;(void)icap;irecs[1].ino=9;
  for(uint32_t k=0;k<cn;k++){crecs[k].ino=7;crecs[k].chunk_index=k;crecs[k].chunk_generation=20;crecs[k].put_seq=30;
   crecs[k].base_gen=EFS_CHUNK_BASE_UNCOND;cseq[k]=30;}
  irecs[0].ino=7;
  struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;
+ if(holds){uheld=calloc(1,sizeof(*uheld));uheld->ino=9;nuheld=1;}
  struct efs_report_pubid pubid={0};uint64_t report_sent=0;int shape_rc;
 ''' + loop + r'''
 }
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
- scoped=replay_ms=land=resolve_rc=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ scoped=replay_ms=land=resolve_rc=two=holds=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -215,6 +219,16 @@ int main(void){
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */
  reset(6,2);send_ms=400;land=1;resolve_rc=EFS_ERR_STALE;assert(run_scoped(0)==EFS_ERR_STALE);
  assert(resolves==1 && replays==1 && own_wait.seen_ms==landed_at && landed_at);
+#if HAS_SETTLE
+ /* K188, two files: file 9 has an owed end and no record left. The REPORT that applies drops it, so a later one
+  * cannot claim it; a unit of file 9 held back keeps it for the REPORT that will carry that unit. A failed REPORT
+  * drops it too and keeps file 7's, whose record it still holds. */
+ reset(0,1);two=1;reply_at=1;report_owed_add(9,1u<<20);assert(run()==EFS_OK && !report_owed_end(9));
+ reset(0,1);two=holds=1;reply_at=1;report_owed_add(9,1u<<20);
+ asked=0;assert(run_loop()==EFS_ERR_AGAIN && report_owed_end(9)==1u<<20);report_owed_clear(9);
+ reset(4,1);two=1;report_owed_add(9,1u<<20);report_owed_add(7,50);
+ assert(run()==EFS_ERR_IO && !report_owed_end(9) && report_owed_end(7)==50);report_owed_clear(7);
+#endif
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
@@ -225,6 +239,7 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='efs-k122-loop-') as d:
     p = Path(d)/'test.c'
     code = code.replace('HAS_CLAIM', '1' if claim else '0')
+    code = code.replace('HAS_SETTLE', '1' if 'report_owed_add(' in claim else '0')
     p.write_text(code)
     if os.environ.get('K122_HARNESS_DIR'):
         saved = Path(os.environ['K122_HARNESS_DIR'])
