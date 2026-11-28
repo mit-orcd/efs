@@ -51,9 +51,9 @@ static void done(struct fixture *f)
  * joins that exact batch. This does NOT implement publication validation,
  * remote authority acquisition, Raft admission or production collection API. */
 struct captured {
-    struct efs_kv_item items[EFS_TXN_RESOLVE_ITEMS + 1];
-    uint8_t keys[EFS_TXN_RESOLVE_ITEMS][EFS_KV_KEY_MAX];
-    uint8_t values[EFS_TXN_RESOLVE_ITEMS][EFS_TXN_VALUE_MAX];
+    struct efs_kv_item items[EFS_TXN_RESOLVE_BLOCK + 1];
+    uint8_t keys[EFS_TXN_RESOLVE_BLOCK][EFS_KV_KEY_MAX];
+    uint8_t values[EFS_TXN_RESOLVE_BLOCK][EFS_TXN_VALUE_MAX];
     uint32_t n;
 };
 static struct captured *capture;
@@ -61,7 +61,7 @@ static int fail_join;
 static int retain_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
 {
     (void)ctx;
-    assert(capture && !capture->n && n <= EFS_TXN_RESOLVE_ITEMS);
+    assert(capture && !capture->n && n <= EFS_TXN_RESOLVE_BLOCK);
     for (uint32_t i = 0; i < n; ++i) {
         assert(items[i].klen <= EFS_KV_KEY_MAX && items[i].vlen <= EFS_TXN_VALUE_MAX);
         capture->items[i] = items[i];

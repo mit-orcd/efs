@@ -321,7 +321,7 @@ struct host_group {
     uint64_t incompat_index, incompat_term;
     uint32_t incompat_len;
     uint8_t incompat_tag, incompat_sub;
-    int halt_txn_full;              /* K199: the halt is an over-full RESOLVE of halt_txid on halt_shard */
+    int halt_txn;                   /* K199: EFS_ERR_TXN_FULL / _VALUE; halt_txid and halt_shard name the RESOLVE */
     uint32_t halt_shard;
     struct efs_txid halt_txid;
     struct efs_raft *r;
@@ -596,7 +596,7 @@ struct efs_raft_host {
     uint64_t obs_opid_replay;
     /* Set by apply_append_atomic_cmd; host_apply copies it into the ring. */
     uint64_t apply_extra;
-    uint32_t full_shard;            /* K199: the RESOLVE that answered TXN_FULL in this apply */
+    uint32_t full_shard;            /* K199: the RESOLVE of this apply that can never apply */
     struct efs_txid full_txid;
 };
 
@@ -3629,7 +3629,7 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         shard = rd32be(cmd + 17);
         dec = cmd[21];
         rc = efs_meta_apply_txn_resolve(h->kv, &t, shard, dec);
-        if (rc == EFS_ERR_TXN_FULL) {
+        if (rc == EFS_ERR_TXN_FULL || rc == EFS_ERR_TXN_VALUE) {
             h->full_shard = shard;
             h->full_txid = t;
         }
@@ -3721,7 +3721,8 @@ static int apply_txn_batch_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         len = ((uint32_t)cmd[at] << 8) | cmd[at + 1];
         at += 2;
         rc = apply_txn_cmd(h, cmd + at, len);
-        if (rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_TXN_FULL)
+        if (rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_TXN_FULL ||
+            rc == EFS_ERR_TXN_VALUE)
             return rc;
         if (rc != EFS_OK && verdict == EFS_OK)
             verdict = rc;
@@ -3778,13 +3779,21 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
                 g->group, ((unsigned)g->damaged_key[0] << 8) | g->damaged_key[1],
                 (unsigned)g->damaged_key[2], g->damaged_key_len,
                 (unsigned long long)index, (unsigned long long)term);
-    } else if (g->halt_txn_full) {
+    } else if (g->halt_txn) {
+        char why[96];
+
+        if (g->halt_txn == EFS_ERR_TXN_VALUE)
+            snprintf(why, sizeof(why), "a transaction record value is over %u bytes", (unsigned)EFS_TXN_RECORD_MAX);
+        else
+            snprintf(why, sizeof(why), "the entry writes more than one apply takes (%u keys, %llu bytes)",
+                     EFS_KV_APPLY_KEYS, EFS_KV_APPLY_BYTES);
+        /* txid and shard: the RESOLVE that answered it; zero for another kind of entry. */
         efs_telemetry_log(0,
-                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu txid=%016llx%016llx shard=%u: "
-                "transaction records on the shard exceed %u items; apply halted, group not served\n",
-                g->group, (unsigned long long)index, (unsigned long long)term,
+                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u txid=%016llx%016llx shard=%u: "
+                "%s; apply halted, group not served\n",
+                g->group, (unsigned long long)index, (unsigned long long)term, (unsigned)g->incompat_tag,
                 (unsigned long long)rd64be(g->halt_txid.bytes), (unsigned long long)rd64be(g->halt_txid.bytes + 8),
-                g->halt_shard, EFS_TXN_RESOLVE_ITEMS);
+                g->halt_shard, why);
     } else efs_telemetry_log(0,
             "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u len=%u: "
             "unsupported or malformed encoding; apply halted, group not served\n",
@@ -3881,6 +3890,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     if (raft_obs_on())
         a0 = now_us_();
     h->apply_extra = 0;
+    h->full_shard = 0;
+    memset(&h->full_txid, 0, sizeof(h->full_txid));
     /* Batches are staged in this scope, committed at efs_kv_lsm_apply_end,
      * and counter notes are visible before that commit; see
      * docs/how-it-works/apply-visibility.md. */
@@ -3969,7 +3980,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * applies to every command, including failures of reads before any KV
      * write can poison the apply scope. One rule avoids a second command
      * list drifting from the normalization list above. */
-    if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_TXN_FULL)
+    if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_TXN_FULL ||
+        rc == EFS_ERR_TXN_VALUE)
         ret = rc;
     /* Finish the atomic apply scope before publishing its verdict. */
     if (scope_rc!=EFS_OK) ret=rc=scope_rc;
@@ -4002,12 +4014,12 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         apply_us = wprof_now();
         wprof_add(WP_APPLY, apply_us - wp0);
     }
-    if (ret == EFS_ERR_TXN_FULL) {
-        g->halt_txn_full = 1;
+    if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
+        g->halt_txn = ret;
         g->halt_shard = h->full_shard;
         g->halt_txid = h->full_txid;
     }
-    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL) {
+    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
         /* The scope was aborted and the cursor not written: nothing of this
          * entry reached the committed KV table. Counter notes are separate
          * process state (see apply-visibility.md). Applied does not move (the core retries and
@@ -4407,7 +4419,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
-            g->halt_txn_full = 0;
+            g->halt_txn = 0;
             efs_telemetry_log(0,
                     "raft-host: group=%u snapshot import incl=%llu covers the "
                     "halted entry %llu: halt cleared, group served again\n",
@@ -7401,8 +7413,7 @@ static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
     static uint32_t issued;
     uint64_t a = now_ns();
     /* K196: two threads can read the same nanosecond, and one id for two
-     * transactions pools their intents: a RESOLVE over EFS_TXN_RESOLVE_ITEMS never
-     * applies, and one decision resolves both. The count tells them apart; it sits
+     * transactions pools their intents, and one decision resolves both. The count tells them apart; it sits
      * above bits 0..15, which callers vary to pick a coordinator. */
     uint64_t seq = __atomic_add_fetch(&issued, 1, __ATOMIC_RELAXED);
     /* K148: bit 63 marks a node-issued txid, bits 48..55 name the issuing node
@@ -19799,8 +19810,8 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
             request->create.uid,request->create.gid,EFS_CREATE_F_PENDING,0,&request->q,
             request->shard,1,covered,&out->rpc,&settled);
         /* K199: too large to apply is final. Unrecorded, the client keeps the identity and resends it for ever. */
-        if(out->rpc.status==EFS_INODE_RPC_OVERFLOW)
-            (void)host_create_refuse(h,out->shard,&request->q,EFS_ERR_OVERFLOW,&hint);
+        if(out->rpc.status==EFS_INODE_RPC_OVERFLOW) /* final only once recorded: else answer why it is not */
+            set_inode_rc(&out->rpc,host_create_refuse(h,out->shard,&request->q,EFS_ERR_OVERFLOW,&hint),hint);
     }
     /* Ordinary failure is not terminal proof. Query the retained shard after
      * the mutation, including recorded negative verdicts and lost replies. */
@@ -19811,14 +19822,6 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
     covered=submitted.status==EFS_INODE_RPC_OK?settled:0;
     rc=host_retained_create_proof(h,request,out,&hint,&covered);
     if(!out->known && rc!=EFS_ERR_AGAIN)out->rpc=submitted;
-}
-
-/* K199: the per-shard limit of an ancestor chain (HOST_PVER_PER_SHARD, HOST_EXPIRY_PER_SHARD). */
-static int host_chain_shard_full(const char *phase, uint32_t shard, uint32_t limit)
-{
-    efs_telemetry_log(0, "raft-host: namespace-capacity phase=%s shard=%u limit=%u rc=%d: too many ancestors on "
-            "one shard for one transaction\n", phase, shard, limit, EFS_ERR_OVERFLOW);
-    return EFS_ERR_OVERFLOW;
 }
 
 static int host_namespace_capacity(const char *phase, uint32_t used)
@@ -19852,17 +19855,9 @@ struct host_pver_guard {
     uint64_t ver;
 };
 
-/* K199: one RESOLVE takes EFS_TXN_RESOLVE_ITEMS items of one transaction on one shard, and an operation that walks the
- * ancestor chain adds records to the ancestors' shards, which the user chooses by choosing directories. The limit is
- * what the operation's own records leave if they all share that shard; it is checked before the first PREPARE. */
-#define HOST_RENAME_DIR_ITEMS 40u       /* a directory rename's records other than the ancestor guards */
-#define HOST_PVER_PER_SHARD 8u          /* ancestors on one shard: one guard, one item each */
-_Static_assert(HOST_RENAME_DIR_ITEMS + HOST_PVER_PER_SHARD <= EFS_TXN_RESOLVE_ITEMS,
-               "a directory rename no longer fits one RESOLVE");
-
 /* Ancestry of dst_parent as shared pver GUARDs (not exclusive on the
- * inode row). src in the chain is INVAL. Too many distinct shards, or too many
- * of them on one shard, is OVERFLOW, distinct from contention. */
+ * inode row). src in the chain is INVAL. Too many distinct shards is
+ * OVERFLOW (EFS_TXN_NAMESPACE_MAX_PART), distinct from contention. */
 static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
                                  efs_ino_t src, struct efs_txn_parts *parts,
                                  struct host_pver_guard *g, int *ng, int *hint)
@@ -19887,11 +19882,6 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
             return EFS_ERR_INVAL;
         if (*ng >= EFS_TXN_NAMESPACE_MAX_PART)
             return host_namespace_capacity("ancestry", (uint32_t)*ng);
-        uint32_t same = 0;
-        for (int i = 0; i < *ng; i++)
-            same += g[i].shard == sh;
-        if (same >= HOST_PVER_PER_SHARD)
-            return host_chain_shard_full("ancestry-shard", sh, HOST_PVER_PER_SHARD);
         rc = efs_kv_key_pver(sh, cur, g[*ng].key, &g[*ng].klen);
         if (rc == EFS_OK)
             rc = efs_txn_ver_get(h->kv, g[*ng].key, g[*ng].klen, &g[*ng].ver);
@@ -19912,11 +19902,6 @@ static int host_pver_guard_chain(struct efs_raft_host *h, efs_ino_t dst_parent,
     return host_namespace_capacity("ancestry", (uint32_t)*ng);
 }
 
-#define HOST_EXPIRY_CREATE_ITEMS 33u    /* a create with an expiry birth, other than the ancestor records */
-#define HOST_EXPIRY_PER_SHARD 3u        /* ancestors on one shard: a guard and a policy image, four items each */
-_Static_assert(HOST_EXPIRY_CREATE_ITEMS + 4u * HOST_EXPIRY_PER_SHARD <= EFS_TXN_RESOLVE_ITEMS,
-               "a create with an expiry birth no longer fits one RESOLVE");
-
 static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
                                uint64_t now,struct host_expiry_birth *birth,int *hint)
 {
@@ -19927,10 +19912,6 @@ static int host_expiry_collect(struct efs_raft_host *h,efs_ino_t parent,
         seen[birth->count]=parent;
         struct host_expiry_source *v=&birth->source[birth->count];
         v->shard=efs_kv_inode_shard(parent);
-        uint32_t same=0;
-        for(uint32_t i=0;i<birth->count;i++)same+=birth->source[i].shard==v->shard;
-        if(same>=HOST_EXPIRY_PER_SHARD)
-            return host_chain_shard_full("expiry-ancestry-shard",v->shard,HOST_EXPIRY_PER_SHARD);
         int rc=host_read_index(h,efs_raft_shard_group(v->shard),hint);
         if(rc==EFS_OK)rc=efs_kv_key_pver(v->shard,parent,v->pver_key,&v->pver_len);
         if(rc==EFS_OK)rc=efs_txn_ver_get(h->kv,v->pver_key,v->pver_len,&v->pver);
@@ -20615,6 +20596,43 @@ _Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
                9u + HOST_OPID_TRAILER <= HOST_CMD_COHORT_CMD_MAX,
                "MKDIR admission CREATE no longer fits a cohort slot");
 
+/* K199: records this thread has staged, per transaction. Past EFS_TXN_APPLY_RECORDS one RESOLVE entry might not fit
+ * an apply scope, so the PREPARE is refused (EOVERFLOW) before any decision. A few slots, so a transaction staged
+ * inside another's staging keeps both counts. */
+#define HOST_STAGED_TXNS 4
+static __thread struct host_staged {
+    struct efs_txid t;
+    uint32_t records;
+} host_staged[HOST_STAGED_TXNS];
+
+/* Move t's slot to the front (a new t takes the oldest) and return it. */
+static struct host_staged *host_staged_slot(const struct efs_txid *t)
+{
+    struct host_staged s;
+    unsigned i = 0;
+
+    while (i < HOST_STAGED_TXNS - 1 && memcmp(host_staged[i].t.bytes, t->bytes, 16))
+        i++;
+    s = host_staged[i];
+    if (memcmp(s.t.bytes, t->bytes, 16)) {
+        s.t = *t;
+        s.records = 0;
+    }
+    memmove(host_staged + 1, host_staged, i * sizeof(s));
+    host_staged[0] = s;
+    return host_staged;
+}
+
+static int host_txn_stage(const struct efs_txid *t)
+{
+    struct host_staged *s = host_staged_slot(t);
+
+    if (s->records >= EFS_TXN_APPLY_RECORDS)
+        return EFS_ERR_OVERFLOW;
+    s->records++;
+    return EFS_OK;
+}
+
 /* noinline, here and on host_prep_async, host_prep_raw and host_prep_value: each holds a PREPARE-sized buffer (8 KB
  * or more), and a compiler that inlines one adds it to the caller's frame (gcc 11 grew mkdir and rmdir by 9 KB;
  * tests/test_txn_stack_frames.py). */
@@ -20630,6 +20648,8 @@ static int host_prep(struct efs_raft_host *h, uint32_t shard, int kind,
     if (!p || !p->n || p->n > EFS_TXN_MAX_PART ||
         klen > EFS_KV_KEY_MAX || vlen > EFS_TXN_VALUE_MAX)
         return EFS_ERR_INVAL;
+    if (host_txn_stage(t) != EFS_OK)
+        return EFS_ERR_OVERFLOW;
     n = pack_prep(cmd, kind, t, p, key, klen, expected, op, val, vlen);
     if (n > sizeof(cmd))
         return EFS_ERR_INVAL;
@@ -20649,6 +20669,8 @@ static int host_prep_async(struct efs_raft_host *h, uint32_t shard, int kind,
     if (!p || !p->n || p->n > EFS_TXN_MAX_PART ||
         klen > EFS_KV_KEY_MAX || vlen > EFS_TXN_VALUE_MAX)
         return EFS_ERR_INVAL;
+    if (host_txn_stage(t) != EFS_OK)
+        return EFS_ERR_OVERFLOW;
     n = pack_prep(cmd, kind, t, p, key, klen, expected, op, val, vlen);
     if (n > sizeof(cmd))
         return EFS_ERR_INVAL;
@@ -20693,6 +20715,8 @@ static int host_prep_raw_pack(uint8_t *cmd, uint32_t *n, int kind,
     if (!p || !p->n || p->n > EFS_TXN_MAX_PART ||
         klen > EFS_KV_KEY_MAX || plen > 9u + 2u * EFS_TXN_VALUE_MAX)
         return EFS_ERR_INVAL;
+    if (host_txn_stage(t) != EFS_OK)
+        return EFS_ERR_OVERFLOW;
     *n = pack_prep_raw(cmd, kind, t, p, key, klen, pay, plen);
     return *n > EFS_TXN_PREPARE_MAX ? EFS_ERR_INVAL : EFS_OK;
 }
@@ -27217,6 +27241,10 @@ static int host_pub_batch_wait(struct efs_raft_host *h, struct host_pub_batch *b
  * them all). A set lost to a STALE member is republished unit by unit, so
  * only the losing unit is retried, as before K32. */
 #define HOST_PUB_SET_MAX 512u
+/* K199: a stage's commit writes more than the 4 keys host_txn_stage counts: at most 12 plus two per delta, over a
+ * full set and its pin. One apply has to take that. */
+_Static_assert((HOST_PUB_SET_MAX + 1u) * (12u + 2u * EFS_CHUNK_DELTA_MAX) <= EFS_KV_APPLY_KEYS,
+               "a publication set's commit fits one apply");
 struct host_pub_unit {
     struct host_pub_unit *next;
     efs_ino_t ino;
@@ -27432,6 +27460,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     rc = host_pub_unit_txn(u, nunits, session, pubid, &t, &parts);
     if (rc != EFS_OK)
         return rc;
+    host_staged_slot(&t)->records = 0; /* K199: a resend repeats the txid and counts from zero */
 #if EFS_FAULTS
     /* Test hook (K43 gate): while the marker file exists, the next unit on
      * this host aborts its transaction and is refused NOT_PRIMARY before
