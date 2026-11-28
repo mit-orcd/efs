@@ -11,7 +11,7 @@ held at a server FIFO; `b` creates the same name; both are released. The state i
   spread   `a` is held in a LOCAL directory before its log entry; the directory starts to split; `b`'s mkdir is held
            after it found the name absent; `a`, then `b`, run on.
 
-Not in the default set, because they fail today (open, not closed by K189; docs/status/2026-11/k189-mkdir-exclusive):
+Not in the default set, because they fail today (open, not closed by K189; docs/status/2026-11/k189-mkdir-exclusive-20261127.md):
 
   late     mount root: `a`'s transaction is held with the LOCAL layout it read; the root starts to split; `b` mkdirs
            the same name, which now has another key.

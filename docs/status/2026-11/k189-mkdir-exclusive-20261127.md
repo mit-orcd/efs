@@ -77,7 +77,7 @@ operations that needs its own review.
 
 | operation | lookup-then-reserve gap |
 |---|---|
-| `rmdir` | none: the entry images it removes are captured against the looked-up inode and compared at PREPARE (`efs_meta_capture_dentry_drop`) |
+| `rmdir` | none: the entry images it removes are captured against the looked-up inode and compared at PREPARE (`efs_meta_capture_dentry_drop`, `host_dent_drop_prep`) |
 | `rename` onto a directory | none: the destination bytes are captured before the lookup and compared at PREPARE |
 | `symlink` | none: the log apply decides existence itself and the transaction uses the K184 byte capture. It does have the `intent` path above |
 | `link` | **has it**: looks the name up, then reads its version and requires only that (`server_raft_host_link`). Not run, not changed |
@@ -88,7 +88,7 @@ that request arriving after the name is removed could create the directory.
 ## Evidence
 
 Host intel2: 8 cores, 15 GB, Linux 6.12.0-211.67.1.el10_2.x86_64, gcc 14.3.1, Python 3.12.15, local home volume. Three
-members and the mounts on loopback, buffered, ports 18800 to 18899 (18800 to 18817 seen where sampled), quota 1 GiB per member (split load 4 GiB). Fault
+members and the mounts on loopback TCP (`EFS_TRANSPORT=tcp` in the held cases and the loads), buffered, ports 18800 to 18899 (18800 to 18817 seen where sampled), quota 1 GiB per member (split load 4 GiB). Fault
 builds (`tests/faults/efsd`), spread threshold 4 in the held cases and 64 in the split load. Trees: `git archive` of
 `5472c9761` (unfixed, "before") and of `90efa6cc4` / `015d404fd` (same product code). Binaries (sha256 prefixes
 `tests/faults/efsd` / `efs-fuse`): before `224a480cb2de57a1` / `c0dd126b28816da6`, fixed `a212f03593bdcc0d` /
@@ -151,5 +151,7 @@ mount, screen or listener of these runs, and the run directory removed.
 ## Limits
 
 - Full gate NOTRUN; TSan and ASan NOTRUN; `make test` not run as a whole.
+- On the Mac `libefs.a` does not build (`log_ts.c` uses `fopencookie`), so `test_meta_apply` and the tests that link it
+  ran on intel2 only.
 - `late`, `intent`, `link()` and the missing `EEXIST` receipt are open.
 - Not tried: failover or restart during a held `mkdir`; RDMA; the product spread threshold under a spreading load.
