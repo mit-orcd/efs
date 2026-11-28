@@ -265,13 +265,13 @@ class Cluster:
         raise AssertionError(out)
 
     def wait_voters(self, ids, want, timeout=60):
-        for i in ids:   # its own readiness line: asked before that, a member can refuse the connection
-            self.wait_log(i, r'node \d+ listening on ', timeout)
         end, got = time.time() + timeout * SLOW, {}
         while time.time() < end:
-            got = {i: self.status(i) for i in ids}
-            if all(want(i, got[i]) for i in ids):
-                return got
+            # Ask only after each member's own readiness line: before that it can refuse the connection.
+            if all(re.search(r'node \d+ listening on ', self.last_run(i)) for i in ids):
+                got = {i: self.status(i) for i in ids}
+                if all(want(i, got[i]) for i in ids):
+                    return got
             self.check_alive()
             time.sleep(0.3)
         raise AssertionError(f'voters never settled: {got}\n' +
