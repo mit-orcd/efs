@@ -13,6 +13,27 @@ static int failures;
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);failures++;}}while(0)
 static int clean_fixture(const char *path,const struct stat *st,int kind,struct FTW *walk)
 {(void)st;(void)kind;(void)walk;return remove(path);}
+/* Prepare each phase's independent row updates before one KV batch. */
+static int update_rows(struct efs_kv *kv,const efs_ino_t *ids,unsigned count,
+                       uint64_t value,int directories)
+{
+    struct fixture_row {uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];};
+    struct fixture_row *rows=calloc(count,sizeof(*rows));
+    struct efs_kv_item *items=calloc(count,sizeof(*items));
+    if(!rows || !items){free(rows);free(items);return EFS_ERR_NOMEM;}
+    int rc=EFS_OK;
+    for(unsigned i=0;i<count && !rc;i++){
+        struct efs_meta_row row;uint32_t kn=0;
+        rc=efs_meta_apply_get_inode(kv,ids[i],&row);
+        if(rc)break;
+        if(directories)row.base_ctime=value;else row.base_size=value;
+        rc=efs_kv_key_inode(efs_kv_inode_shard(ids[i]),ids[i],rows[i].key,&kn);
+        if(!rc)rc=efs_meta_pack_inode(&row,rows[i].value,sizeof(rows[i].value));
+        items[i]=(struct efs_kv_item){EFS_KV_PUT,rows[i].key,kn,rows[i].value,sizeof(rows[i].value)};
+    }
+    if(!rc)rc=efs_kv_batch(kv,items,count);
+    free(items);free(rows);return rc;
+}
 static int run_fixture(void)
 {
     char store[EFS_TEST_PATH],cache[EFS_TEST_PATH];efs_test_path(store,sizeof(store),"efs-query-delta-kv-XXXXXX");efs_test_path(cache,sizeof(cache),"efs-query-delta-cache-XXXXXX");
@@ -64,13 +85,7 @@ static int run_fixture(void)
     efs_kv_lsm_snapshot_release(source);source=NULL;
     const unsigned counts[]={1023,1024,1025,4096};
     for(unsigned round=0;old && round<4;round++){
-        for(unsigned i=0;i<counts[round];i++){
-            struct efs_meta_row row;uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];uint32_t kn;
-            CHECK(!efs_meta_apply_get_inode(kv,ids[i],&row));row.base_size=round+1;
-            CHECK(!efs_kv_key_inode(efs_kv_inode_shard(ids[i]),ids[i],key,&kn));
-            CHECK(!efs_meta_pack_inode(&row,value,sizeof(value)));
-            CHECK(!efs_kv_put(kv,key,kn,value,sizeof(value)));
-        }
+        CHECK(!update_rows(kv,ids,counts[round],round+1,0));
         CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
         CHECK(!efs_query_catalog_build_disk(cache,source,old,4<<20,NULL,NULL,&next));
         CHECK(!efs_query_catalog_build(source,NULL,256<<20,NULL,NULL,&oracle));
@@ -188,13 +203,7 @@ static int run_fixture(void)
         efs_query_catalog_free(old);old=next;next=NULL;
         for(unsigned round=0;old && round<3;round++){
             unsigned count=1023+round;
-            for(unsigned i=0;i<count;i++){
-                struct efs_meta_row row;uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];uint32_t kn;
-                CHECK(!efs_meta_apply_get_inode(kv,dirs[i],&row));row.base_ctime=300+round;
-                CHECK(!efs_kv_key_inode(efs_kv_inode_shard(dirs[i]),dirs[i],key,&kn));
-                CHECK(!efs_meta_pack_inode(&row,value,sizeof(value)));
-                CHECK(!efs_kv_put(kv,key,kn,value,sizeof(value)));
-            }
+            CHECK(!update_rows(kv,dirs,count,300+round,1));
             CHECK(!efs_kv_lsm_snapshot_pin(kv,16<<20,&source));
             CHECK(!efs_query_catalog_build_disk(cache,source,old,(round==2?32:4)<<20,NULL,NULL,&next));
             CHECK(!efs_query_catalog_build(source,NULL,256<<20,NULL,NULL,&oracle));

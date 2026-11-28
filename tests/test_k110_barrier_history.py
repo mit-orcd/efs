@@ -73,6 +73,15 @@ try:
     c.wait_log(1, r'node 1 listening on ')
     c.start(2, join=1)
     c.start(3, join=1)
+    # The topology is fixed. Once both joiners registered, request the normal
+    # operator form-now path rather than waiting the seed's quiet second.
+    for i in (2, 3):
+        c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
+    rc, reply = mgmt(c.env, 'raft-mkfs', c.ep(1))
+    print(reply, flush=True)
+    # NOT_PRIMARY is expected before the first election; the formed logs
+    # below are the hand-off. Every other command failure is an error.
+    assert rc == 0 or re.search(r'raft-mkfs rc=-15\b', reply), reply
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     # Keep the already elected metadata leader as the survivor. The history
