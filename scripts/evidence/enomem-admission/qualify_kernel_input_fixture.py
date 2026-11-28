@@ -19,7 +19,7 @@ for name,digest in source_receipt['files'].items():
 if Path(__file__).resolve()!=root/'qualify_kernel_input_fixture.py':raise RuntimeError('execute captured driver file')
 (root/'driver-start-receipt.json').write_text(json.dumps(dict(pid=os.getpid(),driver_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),source=source_receipt)))
 scratch=root/'scratch';scratch.mkdir(mode=0o700);os.chown(scratch,1000,1000)
-(root/'environment.json').write_text(json.dumps(dict(kernel=os.uname().release,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,observer_memory_max=1024**3,observer_cpu_percent=100)))
+(root/'environment.json').write_text(json.dumps(dict(kernel=os.uname().release,root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,observer_memory_max=1024**3,observer_cpu_percent=100)))
 sys.path.insert(0,str(root));from external_inputs import freeze,verify
 before=freeze([root/'input','/usr/bin/python3','/usr/bin/true','/usr/lib/systemd/systemd-executor',*[root/name for name in source_receipt['files']]]);(root/'before.json').write_text(json.dumps(before))
 obs='efs-input-observer-'+nonce;out=root/'events.log';err=root/'observer.log';units=[]

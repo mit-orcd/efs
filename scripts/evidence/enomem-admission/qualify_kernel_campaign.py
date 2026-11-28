@@ -50,7 +50,7 @@ def main(root,helper,trace,phase):
     (trace/'config.json').write_text(json.dumps(config));(trace/'config.json').chmod(0o600)
     # Keep the outer manifest separate from the config to avoid a self-hash.
     inputs.update(freeze([trace/'config.json',trace/'probe.bt',trace/'candidate-paths.json']))
-    pre=dict(policy=policy,manifest=inputs,mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
+    pre=dict(policy=policy,manifest=inputs,root_filesystem=dict(device=[os.major(os.stat('/').st_dev),os.minor(os.stat('/').st_dev)],inode=os.stat('/').st_ino),mount_namespace=os.stat('/proc/self/ns/mnt').st_ino,
              source=receipt,observer=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1350,trace_bytes_max=256*1024**2),
              controller=dict(memory_max=1024**3,cpu_percent=100,runtime_seconds=1500),
              trace_disk_enforcement='checkpoint/postrun refusal, not a continuous write cap',
@@ -84,7 +84,7 @@ def main(root,helper,trace,phase):
         check(sum(p.stat().st_blocks*512 for p in trace.rglob('*') if p.is_file())<=256*1024**2,'trace disk bound')
         events=parse(out.read_text(),err.read_text())
         bindings=json.loads((Path('/run')/('efs-enomem-'+nonce)/'kernel-bindings.json').read_text())
-        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy))
+        result.update(assess(events,bindings,inputs,pre['mount_namespace'],[str(root)],accepted=phase=='verify',preexisting_external=catalog['files'],runtime_policy=policy,root_filesystem=pre['root_filesystem']))
         # Add names for OPEN/MMAP-only objects by exact prelaunch inode identity.
         candidate=set(result['candidates'])
         for key in result['unresolved']:

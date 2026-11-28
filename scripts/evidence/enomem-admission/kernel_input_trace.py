@@ -37,6 +37,18 @@ def program(nonce):
         body=emit.replace('OP',op)
         if hook=='security_file_permission':
             body=body.replace('PATH','%d\\t%s').replace('ARGS',',args.mask,path($f->f_path)')
+        elif hook=='security_file_open':
+            body=body.replace('PATH','%llu\\t%s').replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$fs_path')
+            walk=''' $d=$f->f_path.dentry; $fs_path=""; $complete=0;
+ unroll(32) {
+  if (!$complete) {
+   if ($d==$d->d_parent) { $complete=1; }
+   else { $fs_path=strcat(strcat("/",str($d->d_name.name)),$fs_path); $d=$d->d_parent; }
+  }
+ }
+ if (!$complete || $d!=$f->f_inode->i_sb->s_root) { $fs_path="-"; }
+'''
+            body=walk+body
         else:body=body.replace('PATH','-').replace('ARGS','')
         if hook=='security_file_open':body=' if (($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) {\n'+body+' }\n'
         parts.append('fentry:'+hook+' {\n'+scope+regular+body+' }\n}\n')
@@ -72,6 +84,10 @@ def parse(text,stderr=''):
                 check(len(rest)==2 and rest[0].isdigit(),'permission event fields')
                 mask,path=rest;check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
                 row.update(mask=int(mask),path=path)
+            elif op=='OPEN':
+                check(len(rest)==2 and rest[0].isdigit(),'open mount/path fields')
+                row['mount_root_inode']=int(rest[0]);row['fs_path']=rest[1]
+                check(rest[1]=='-' or (rest[1].startswith('/') and len(rest[1].encode())<511),'unresolved/truncated filesystem path')
             else:check(rest==['-'],'file-object event fields')
         elif kind in ('EXEC','FORK','EXIT'):
             check(len(fields)==(8 if kind=='EXEC' else 3) and fields[1].isdigit() and fields[2].isdigit(),'process event fields')
@@ -86,7 +102,7 @@ def parse(text,stderr=''):
     return events
 
 
-def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None,runtime_policy=None):
+def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,preexisting_external=None,runtime_policy=None,root_filesystem=None):
     """Bind observed file objects to a PRE-execution manifest, or report gaps.
 
     Discovery never yields PASS. It returns candidate paths and unresolved keys;
@@ -161,6 +177,11 @@ def assess(events,bindings,manifest,mount_namespace,owned_roots,accepted=False,p
         check(event['mntns']==mount_namespace,'unqualified file mount namespace')
         key=tuple(event['key'])
         if event['op'] in ('OPEN','MMAP') or event.get('mask',0)&4:needed.add(key)
+        if event['op']=='OPEN' and root_filesystem is not None and list(key[:2])==root_filesystem['device']:
+            check(event['mount_root_inode']==root_filesystem['inode'],'unqualified open mount root')
+            path=event['fs_path'];check(path!='-','unresolved root-filesystem open path')
+            if owned(path):owner_keys.add(key)
+            else:paths.setdefault(key,set()).add(path)
         if event['op']=='ACCESS':
             path=event['path']
             if owned(path):owner_keys.add(key)
