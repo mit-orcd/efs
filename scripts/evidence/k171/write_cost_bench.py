@@ -10,6 +10,9 @@ progress.c calls one write makes. Only progress.c's one lock is shared.
   append  an O_APPEND write: scope, append lock, event, unlock, leave
   job     a writeback pool job (submit, pop, join, inode lock, event, done), as
           writeback.c calls it, run inline
+Part 1b: the same with some microseconds of the thread's own work between the
+writes; mean and 99th percentile of the time inside the calls (two clock reads
+included, as in the mutex rows).
 Part 2: M waiters on one condition watch a set of K records (a drain's), each
 rebuilding its set after a wake; K threads stamp their record once a
 millisecond. Wakes per second and process CPU.
@@ -41,6 +44,8 @@ static uint64_t ns(clockid_t id)
 
 static int stop;
 static const char *mode;
+static uint64_t think; /* ns of the thread's own work between writes; 0 none */
+#define BUCKETS 4096 /* of 25 ns; the last takes the rest */
 
 struct file {
     pthread_mutex_t plain;
@@ -48,7 +53,8 @@ struct file {
     struct efs_watch busy[1], queued, running;
     struct efs_line room;
     struct efs_cv left;
-    uint64_t ops;
+    uint64_t ops, in_ns;
+    uint32_t hist[BUCKETS];
 } __attribute__((aligned(128)));
 
 static void *writer(void *p)
@@ -56,10 +62,17 @@ static void *writer(void *p)
     struct file *f = p;
     uint64_t n = 0;
     for (; !__atomic_load_n(&stop, __ATOMIC_RELAXED); n++) {
+        uint64_t t0 = 0;
+        if (think) {
+            for (uint64_t end = ns(CLOCK_MONOTONIC) + think;
+                 ns(CLOCK_MONOTONIC) < end;)
+                ;
+            t0 = ns(CLOCK_MONOTONIC);
+        }
         if (mode[0] == 'm') {
             pthread_mutex_lock(&f->plain);
             pthread_mutex_unlock(&f->plain);
-            continue;
+            goto timed;
         }
         struct efs_wait_scope s;
         efs_wait_scope_enter(&s, 0);
@@ -90,6 +103,12 @@ static void *writer(void *p)
             efs_cv_broadcast(&f->left);
         }
         efs_wait_scope_leave(&s);
+    timed:
+        if (think) {
+            uint64_t d = ns(CLOCK_MONOTONIC) - t0;
+            f->in_ns += d;
+            f->hist[d / 25 < BUCKETS ? d / 25 : BUCKETS - 1]++;
+        }
     }
     f->ops = n;
     return NULL;
@@ -153,6 +172,7 @@ int main(int argc, char **argv)
     if (argv[1][0] != 's') {
         mode = argv[1];
         int n = atoi(argv[3]);
+        think = argc > 4 ? strtoull(argv[4], NULL, 10) : 0;
         struct file *f = calloc((size_t)n, sizeof(*f));
         for (int i = 0; i < n; i++) {
             pthread_mutex_init(&f[i].plain, NULL);
@@ -167,15 +187,28 @@ int main(int argc, char **argv)
                 abort();
         sleep((unsigned)secs);
         __atomic_store_n(&stop, 1, __ATOMIC_RELAXED);
-        uint64_t total = 0;
+        uint64_t total = 0, in_ns = 0, hist[BUCKETS] = { 0 };
         for (int i = 0; i < n; i++) {
             pthread_join(t[i], NULL);
             total += f[i].ops;
+            in_ns += f[i].in_ns;
+            for (int b = 0; b < BUCKETS; b++)
+                hist[b] += f[i].hist[b];
         }
         double wall = (double)(ns(CLOCK_MONOTONIC) - start) / 1e9;
         double used = (double)(ns(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9;
-        printf("%-7s %7d %12.0f %12.0f %10.2f\n", mode, n, (double)total / wall,
-               used * 1e9 / (double)total, used / wall);
+        if (!think) {
+            printf("%-7s %7d %12.0f %12.0f %10.2f\n", mode, n,
+                   (double)total / wall, used * 1e9 / (double)total, used / wall);
+            return 0;
+        }
+        int p99 = 0;
+        for (uint64_t seen = 0; p99 < BUCKETS - 1; p99++)
+            if ((seen += hist[p99]) * 100 >= total * 99)
+                break;
+        printf("%-7s %7d %8llu %12.0f %12.0f %12d\n", mode, n,
+               (unsigned long long)think / 1000, (double)total / wall,
+               (double)in_ns / (double)total, (p99 + 1) * 25);
         return 0;
     }
     int m = atoi(argv[3]);
@@ -222,6 +255,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-cost-') as d:
     for mode in ('mutex', 'write', 'append', 'job'):
         for n in (1, 8, 16, 48):
             row(mode, seconds, n)
+    print(f'{"mode":<7} {"threads":>7} {"think us":>8} {"ops/s":>12} {"mean ns":>12} {"p99 ns":>12}')
+    for think in (2000, 20000):
+        for mode in ('mutex', 'write', 'append', 'job'):
+            for n in (1, 16):
+                row(mode, seconds, n, think)
     print(f'{"waiters":>7} {"records":>7} {"wakes/s":>12} {"cores":>8}')
     for m, k in ((0, 48), (1, 8), (1, 48), (8, 48), (48, 48)):
         row('set', seconds, m, k)
