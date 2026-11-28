@@ -21,6 +21,7 @@ static void efs_client_rpc_set_deadline_ms(uint64_t v){budget=v;}
 #define OPEN_DRAIN_PER_PASS 4096u
 static int efs_client_rpc_past_deadline(void){return budget && now>=budget;}
 static int efs_open_drain_pending(void){leases++;if(unadmitted)return EFS_ERR_AGAIN;if(consume){now=budget;return EFS_ERR_BUSY;}if(backlog){backlog--;return EFS_ERR_BUSY;}return EFS_OK;}
+static int append_abandon_owed(unsigned long long ino){(void)ino;return 0;}
 static int efs_pending_create_drain(void){creates++;assert(now<budget);return create_rc;}
 '''+s[a:b]+r'''
 int main(void) {

@@ -27,6 +27,7 @@ static void open_ref_unlink(struct efs_open_ref*r){assert(row==r);row=NULL;}
 static pthread_mutex_t*open_edge_mu(efs_ino_t ino){assert(ino==42);return &edge;}
 static int wb_lock_budget(pthread_mutex_t*m){return pthread_mutex_lock(m)?EFS_ERR_IO:EFS_OK;}
 static int lease_begins,raw_calls,raw_unlocks;
+static int append_abandon_owed(efs_ino_t ino){(void)ino;return 0;} /* K191: test_fuse_lease_retention.py */
 int efs_client_lease_begin(struct efs_client_lease_request*r,efs_ino_t ino,uint64_t gen,unsigned flags,uint64_t token){assert(row&&!row->wait_count&&ino==42&&gen==9&&flags==EFS_LEASE_EDGE_CLOSE&&!token);lease_begins++;*r=(struct efs_client_lease_request){.active=1,.flags=flags};return EFS_OK;}
 int efs_client_lease_resume(struct efs_client_lease_request*r,int probe){assert(!probe&&row&&!row->wait_count);r->complete=1;return EFS_OK;}
 int efs_client_lease_reset(struct efs_client_lease_request*r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}

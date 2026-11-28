@@ -28,7 +28,8 @@ unit)
         getchunks_budget k150_collector k32_entry_count lease_admission_lock lease_edge_rpc \
         lease_request metadata_retry_budget opid_admission publication_session_rpc put_ticket_rpc \
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
-        u4_wait_owner k122_report_loop k171_progress; do
+        u4_wait_owner k122_report_loop k171_progress k191_owed_abandon fuse_lease_retention open_lease \
+        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity; do
         step edited-$t python3 tests/test_$t.py
     done
     step append bash $K/append_linux.sh "$L/append"
@@ -37,7 +38,7 @@ unit)
         step unit-$t python3 tests/test_$t.py
     done
     common="wb_interface open_interface put_window_interface u1_owned_write k170_drain_scratch write_gate_refusal \
-k171_progress k171_ticket_wait k171_report_wait k171_unit_gate k171_append_handoff k171_append_identity \
+k171_progress k171_ticket_wait k171_report_wait k171_unit_gate k171_append_handoff k171_append_identity k191_owed_abandon \
 k171_commit_wait k171_buffer_admission u1_refusal_error put_window_callers_ok put_window_callers_fail \
 put_window_callers_retired put_window_callers_drain put_window_callers_nomem put_window_callers_fetch \
 put_window_callers_fetch_retired data_commit put_ticket_batch read_sites_report k122_flush_direct k122_report_loop"

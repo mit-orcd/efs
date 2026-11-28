@@ -546,6 +546,69 @@ MUTANTS.update({
         '                rc = EFS_ERR_BUSY;\n', STAGE),
 })
 
+# K191: an unanswered abandon stays owed; no later reservation and no lease CLOSE
+# of the file before the verdict.
+OWED, LEASE = 'test_k191_owed_abandon', 'test_fuse_lease_retention'
+OGATE = '            if (append_abandon_owed(ino)) {'
+MUTANTS.update({
+    'K191: owed: an unanswered send ends the identity': (APPEND, '    if (!answered) return;\n', '', OWED),
+    'K191: owed: no worker is started': (
+        APPEND, 'g_owed.started = pthread_create(', 'g_owed.started = 0 && pthread_create(', OWED),
+    'K191: owed: a send has no bound of its own': (
+        APPEND, '        efs_client_rpc_set_deadline_ms(stats_now_ms() + EFS_APPEND_ABANDON_MS);\n        int rc =',
+        '        int rc =', OWED),
+    'K191: owed: BUSY is a verdict': (
+        APPEND, 'return rc == EFS_OK || rc == EFS_ERR_FENCED ||', 'return rc == EFS_OK || rc == EFS_ERR_BUSY || rc == EFS_ERR_FENCED ||', OWED),
+    'K191: owed: a gone file is sent for ever': (
+        APPEND, 'rc == EFS_ERR_PROTO || rc == EFS_ERR_NOT_FOUND ||', 'rc == EFS_ERR_PROTO ||', OWED),
+    'K191: owed: a fenced session keeps sending': (
+        APPEND, '           efs_client_session_fenced();\n}\n\nstatic void *append_owed_main',
+        '           (0 && efs_client_session_fenced());\n}\n\nstatic void *append_owed_main', RESERVE),
+    'K191: owed: the answer wakes nobody': (APPEND, '    efs_cv_broadcast(&g_owed.cv);\n', '', OWED),
+    'K191: owed: every file is held by any': (
+        APPEND, '(!ino || g_owed.e[i].ino == ino)', '(1 || !ino || g_owed.e[i].ino == ino)', OWED),
+    'K191: owed: a waiter does not wait': (
+        APPEND, 'while (rc == EFS_OK && append_owed_locked(ino))',
+        'while (0 && rc == EFS_OK && append_owed_locked(ino))', OWED),
+    'K191: owed: the worker sends one being sent': (
+        APPEND, 'int take = o->used && !o->busy && !g_owed.stop;', 'int take = o->used && !g_owed.stop;', OWED),
+    'K191: owed: destroy does not stop the worker': (APPEND, '    g_owed.stop = 1;\n', '', OWED),
+    'K191: owed: a stopped mount starts a worker': (
+        APPEND, 'if (!g_owed.started && !g_owed.stop)', 'if (!g_owed.started)', OWED),
+    'K191: the send gate is open': (APPEND, OGATE, '            if (0 && append_abandon_owed(ino)) {', RESERVE),
+    'K191: the gate keeps an unsent identity': (
+        APPEND, '                if (!sent) { efs_client_append_end(slot); slot = -1; }\n', '', RESERVE),
+    'K191: the gate keeps a sent identity unfenced': (
+        APPEND, '                append_release_sent(ino, &id);\n                rc = append_abandon_owed_wait(ino);',
+        '                rc = append_abandon_owed_wait(ino);', RESERVE),
+    'K191: the gate counts an attempt': (
+        APPEND, '                held = 1;\n                attempt--;\n                continue;\n            }\n            foreign = 0;',
+        '                held = 1;\n                continue;\n            }\n            foreign = 0;', RESERVE),
+    'K191: the gate keeps the stage': (
+        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                if (!sent)',
+        '                if (!sent)', STAGE),
+    'K191: owed only after the stripe is given back': (
+        APPEND, '''        struct append_owed *o = append_owe(ino, len, &q, slot);
+        slot = -1;
+        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
+''', '''        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
+        struct append_owed *o = append_owe(ino, len, &q, slot);
+        slot = -1;
+''', RESERVE),
+    'K191: an unanswered final abandon ends its identity': (
+        APPEND, 'append_owed_settle(o, append_abandon_identity(ino, len, &q, 0));',
+        '(void)append_abandon_identity(ino, len, &q, 0); append_owed_settle(o, 1);', RESERVE),
+    'K191: a refused extent is not abandoned': (APPEND, '|| too_big) && sent', ') && sent', RESERVE),
+    'K191: a CLOSE is sent while owed': (
+        OPEN, '    if (owner->leased && append_abandon_owed(ino))\n        return EFS_ERR_BUSY;\n', '', LEASE),
+    'K191: an owed CLOSE waits for a position': (
+        OPEN, 'return waiting && !append_abandon_owed(ino);', 'return waiting;', LEASE),
+    'K191: an owed CLOSE takes a turn': (
+        OPEN, '(r->close_pending && !(owed && append_abandon_owed(r->ino)))', '(r->close_pending || (owed & 0))', LEASE),
+    'K191: a stop passes while owed': (
+        OPEN, 'lease_rc = EFS_ERR_BUSY; /* K191: a controlled stop is refused */', '(void)0;', LEASE),
+})
+
 # K171: the RPC and identity loops of a wait scope. No attempt cap and no
 # thread deadline there; B and the scope end them.
 OPID, SESSION, MAPGET = 'test_opid_admission', 'test_publication_session_rpc', 'test_getchunks_budget'

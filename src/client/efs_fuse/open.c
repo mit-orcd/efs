@@ -564,6 +564,10 @@ static int efs_open_release_pending_run(efs_ino_t ino)
             owner->leased = 0;
         }
     }
+    /* K191: the close step must not run before the file's owed abandon is
+     * answered; the row keeps its lease until then. */
+    if (owner->leased && append_abandon_owed(ino))
+        return EFS_ERR_BUSY;
     if (!request->active && owner->leased && owner->lease_generation) {
         rc = efs_client_lease_begin(request, ino, owner->lease_generation,
                                      EFS_LEASE_EDGE_CLOSE, 0);
@@ -608,7 +612,7 @@ int efs_open_close_unadmitted(efs_ino_t ino)
     struct efs_open_ref *r = open_ref_find(ino);
     int waiting = r && !r->n && r->close_pending && r->leased && !r->edge.active;
     pthread_mutex_unlock(&g_open_mu);
-    return waiting;
+    return waiting && !append_abandon_owed(ino); /* K191: that wait is not for a position */
 }
 
 int wb_lock_budget(pthread_mutex_t *mu)
@@ -645,9 +649,12 @@ static int efs_open_drain_pending(void)
     static uint64_t counter; /* protected by g_open_mu */
     efs_ino_t ino = 0;
     struct efs_open_ref *selected = NULL;
+    int owed = append_abandon_owed(0);
     pthread_mutex_lock(&g_open_mu);
     for (struct efs_open_ref *r = g_open_refs; r; r = r->next)
-        if ((r->close_pending || r->wait_pending) && open_retry_better(r, selected))
+        if ((r->wait_pending ||
+             (r->close_pending && !(owed && append_abandon_owed(r->ino)))) &&
+            open_retry_better(r, selected)) /* K191: an owed CLOSE has no turn */
             selected = r;
     if (selected) ino = selected->ino;
     if (selected) {
@@ -1072,6 +1079,8 @@ int efs_open_retry_pass(uint64_t deadline)
     efs_client_rpc_set_deadline_ms(deadline);
     int create_rc = efs_pending_create_drain();
     efs_client_rpc_set_deadline_ms(previous);
+    if (lease_rc == EFS_OK && append_abandon_owed(0))
+        lease_rc = EFS_ERR_BUSY; /* K191: a controlled stop is refused */
     return lease_rc != EFS_OK ? lease_rc : create_rc;
 }
 
@@ -1116,6 +1125,7 @@ int efs_open_retry_running(void)
 void efs_open_retry_stop(void)
 {
     __atomic_store_n(&g_open_retry_running,0,__ATOMIC_RELEASE);
+    append_abandon_stop();
     efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}
     if(getenv("EFS_OPEN_RETRY_STATS"))

@@ -20,6 +20,10 @@ c=c.replace('assert(open_ref.append_pub);','assert(!stage_active&&unit_waits==(u
 c=c.replace('(void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;','(void)ino;assert(!stage_active&&unit_waits==(unsigned)flush_calls);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;')
 c=c.replace('id_waits++;last_wait','assert(!stage_active);id_waits++;last_wait')
 assert 'assert(!stage_active);id_waits++' in c
+# K191: no stage through the wait for an owed abandon, nor into the final one
+for old in ('assert(ino==1 && owed_now);','assert(ino==1 && len==8 && q->id.seq==42'):
+    assert old in c
+    c=c.replace(old,'assert(!stage_active);'+old)
 c+=r'''
 static void finish(struct efs_append_stage *stage){
  assert(stage_active);efs_client_append_stage_leave(stage);pthread_mutex_unlock(&stripe.m);free_stripe();
@@ -62,6 +66,10 @@ int main(void){
  /* K171: a full window at the take: the stage is left for the sleep, then entered again. */
  reset();stage_calls=0;deadline=now+30000;begin_failure=1;begin_release_after=2;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,&stage)&&id_waits==1&&stage_calls==2&&calls==1);
+ finish(&stage);
+ /* K191: an owed file lets the stage go for the wait and enters again after it. */
+ reset();stage_calls=0;deadline=now+30000;owed_now=1;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,&stage)&&owed_waits==1&&stage_calls==2&&calls==1);
  finish(&stage);
  puts("prepared reserve: slot refusal ends it, counted old-unit drain after its writers, RPC retry and foreign-owner abandon release own acceptor; grant retains it without reflecting EOF PASS");
 }

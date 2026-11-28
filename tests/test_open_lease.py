@@ -35,6 +35,7 @@ int efs_client_rpc_past_deadline(void){return mock_deadline && stats_now_ms()>=m
 void efs_client_opid_wait(unsigned max_ms){usleep(max_ms*1000u);}
 void efs_client_opid_notify(void){}
 void efs_client_busy_retry_note(void){}
+static int append_abandon_owed(efs_ino_t ino){(void)ino;return 0;} /* K191: test_fuse_lease_retention.py */
 struct efs_client g_client;
 struct fuse_file_info { uint64_t fh, lock_owner;unsigned flock_release; };
 struct efs_file_handle {uint64_t flock_owner;int flock_owner_known;};

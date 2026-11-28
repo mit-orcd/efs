@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""K191: an abandon that is not answered stays owed until it is.
+
+append.c's real owed table and its worker over the real progress.c: the identity
+is not ended before a verdict, every other answer is sent again under the same
+bound per send, an abandon that cannot be delivered holds back no other, a waiter
+is woken by the answer and gives up at its deadline or B, and destroy joins the
+worker without ending what is owed. The send gate is test_append_reserve_budget.py,
+the CLOSE gate test_fuse_lease_retention.py. EFS_APPEND_SOURCE selects another
+append.c (mutants: scripts/evidence/k171/pool_mutants.py "owed:"). No daemon."""
+from pathlib import Path
+import os, re, shlex, subprocess, tempfile
+from sanitize_env import cflags, timeout, wrap
+root = Path(__file__).resolve().parents[1]
+s = Path(os.environ.get('EFS_APPEND_SOURCE') or root / 'src/client/efs_fuse/append.c').read_text()
+table = s[s.index('/* K191: the abandons not answered yet'):s.index('static int append_holder_query(')]
+bound = re.search(r'^#define EFS_APPEND_ABANDON_MS .*$', s, re.M)[0]
+code = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+#include <unistd.h>
+#include "client_internal.h"
+#include "progress.h"
+struct efs_client g_client;
+static __thread uint64_t deadline;
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
+static uint64_t stats_now_ms(void) { return efs_wait_now_ms(); }
+static int fenced;
+int efs_client_session_fenced(void) { return __atomic_load_n(&fenced, __ATOMIC_ACQUIRE); }
+/* Identities: a slot is ended once. */
+static int ended[64];
+static int ends(int slot) { return __atomic_load_n(&ended[slot], __ATOMIC_ACQUIRE); }
+void efs_client_append_end(int slot) { assert(!__atomic_fetch_add(&ended[slot], 1, __ATOMIC_ACQ_REL)); }
+/* The owner, per file: `refusals` answers of script[] in turn, then `verdict`. */
+#define FILES 64
+static pthread_mutex_t rpc_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct file { const int *script; int refusals, verdict, calls; } files[FILES];
+static int calls(efs_ino_t ino) { pthread_mutex_lock(&rpc_mu); int n = files[ino].calls; pthread_mutex_unlock(&rpc_mu); return n; }
+static void answer(efs_ino_t ino, int verdict) {
+    pthread_mutex_lock(&rpc_mu); files[ino] = (struct file){ .verdict = verdict }; pthread_mutex_unlock(&rpc_mu);
+}
+int efs_client_rpc_append_abandon(efs_export_id_t ex, efs_ino_t ino, uint64_t len,
+                                  const struct efs_opid_req *q, int *retired) {
+    (void)ex;
+    /* the same identity and length, each send under its own bound */
+    assert(len == 100 + ino && q->id.seq == 1000 + ino);
+    uint64_t now = stats_now_ms();
+    assert(deadline > now + 9000 && deadline <= now + 10000);
+    pthread_mutex_lock(&rpc_mu);
+    struct file *f = &files[ino];
+    int rc = f->calls < f->refusals ? f->script[f->calls] : f->verdict;
+    f->calls++;
+    pthread_mutex_unlock(&rpc_mu);
+    *retired = 0;
+    return rc;
+}
+''' + bound + '\n' + table + r'''
+static struct append_owed *owe(efs_ino_t ino, int slot) {
+    struct efs_opid_req q = { .id = { .seq = 1000 + ino } };
+    return append_owe(ino, 100 + ino, &q, slot);
+}
+static int wait_ms(efs_ino_t ino, unsigned ms) {
+    deadline = stats_now_ms() + ms;
+    int rc = append_abandon_owed_wait(ino);
+    deadline = 0;
+    return rc;
+}
+static void reaches(efs_ino_t ino, int n) {
+    uint64_t end = stats_now_ms() + 5000;
+    while (calls(ino) < n) { assert(stats_now_ms() < end); usleep(1000); }
+}
+int main(void) {
+    /* Owed from the registration; answered by the caller's own send: ended once, no worker. */
+    struct append_owed *o = owe(1, 1);
+    assert(append_abandon_owed(1) && append_abandon_owed(0) && !append_abandon_owed(2) && !ends(1));
+    append_owed_settle(o, 1);
+    assert(!append_abandon_owed(0) && ends(1) == 1 && !g_owed.started);
+
+    /* Unanswered: sent again whatever else comes back, until a verdict. */
+    static const int again[] = { EFS_ERR_BUSY, EFS_ERR_NOT_PRIMARY, EFS_ERR_UNREGISTERED, EFS_ERR_NET };
+    files[2] = (struct file){ .script = again, .refusals = 4, .verdict = EFS_OK };
+    append_owed_settle(owe(2, 2), 0);
+    assert(g_owed.started);
+    uint64_t t0 = stats_now_ms(); /* the answer wakes the waiter: not its deadline */
+    assert(wait_ms(2, 5000) == EFS_OK && stats_now_ms() - t0 < 4000);
+    assert(calls(2) == 5 && ends(2) == 1);
+
+    /* Each verdict ends it at once. */
+    static const int verdicts[] = { EFS_OK, EFS_ERR_FENCED, EFS_ERR_INVAL, EFS_ERR_PROTO, EFS_ERR_NOT_FOUND };
+    for (int i = 0; i < 5; i++) {
+        efs_ino_t ino = 3 + i;
+        answer(ino, verdicts[i]);
+        append_owed_settle(owe(ino, ino), 0);
+        assert(wait_ms(ino, 5000) == EFS_OK && calls(ino) == 1 && ends(ino) == 1);
+    }
+
+    /* One that cannot be delivered holds back no other; its waiter gives up at
+     * the deadline and nothing is ended. */
+    answer(10, EFS_ERR_BUSY); answer(11, EFS_OK);
+    append_owed_settle(owe(10, 10), 0);
+    append_owed_settle(owe(11, 11), 0);
+    assert(wait_ms(11, 5000) == EFS_OK && ends(11) == 1);
+    t0 = stats_now_ms();
+    assert(wait_ms(10, 200) == EFS_ERR_BUSY && stats_now_ms() - t0 >= 200);
+    assert(append_abandon_owed(10) && !ends(10) && calls(10) > 1);
+    /* In a wait scope without a deadline: B after the wait began. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    t0 = stats_now_ms();
+    assert(append_abandon_owed_wait(10) == EFS_ERR_BUSY && stats_now_ms() - t0 >= EFS_WAIT_B_MS);
+    efs_wait_scope_leave(&scope);
+
+    /* One its writer is still sending is left to it. */
+    answer(12, EFS_OK);
+    o = owe(12, 12);
+    int before = calls(10);
+    reaches(10, before + 2); /* two more rounds of the worker */
+    assert(!calls(12) && !ends(12) && append_abandon_owed(12));
+    append_owed_settle(o, 1);
+    assert(ends(12) == 1);
+
+    /* A fenced session owes nothing more, and nothing is sent for it. */
+    answer(10, EFS_ERR_BUSY);
+    __atomic_store_n(&fenced, 1, __ATOMIC_RELEASE);
+    assert(wait_ms(10, 5000) == EFS_OK && ends(10) == 1 && calls(10) <= 1);
+    __atomic_store_n(&fenced, 0, __ATOMIC_RELEASE);
+
+    /* As many as the identity window holds. */
+    for (int i = 0; i < EFS_OPID_REPLY_CACHE; i++) {
+        answer(20 + i, EFS_ERR_BUSY);
+        append_owed_settle(owe(20 + i, 20 + i), 0);
+    }
+    for (int i = 0; i < EFS_OPID_REPLY_CACHE; i++) reaches(20 + i, 1);
+    for (int i = 0; i < EFS_OPID_REPLY_CACHE; i++) answer(20 + i, EFS_OK);
+    for (int i = 0; i < EFS_OPID_REPLY_CACHE; i++)
+        assert(wait_ms(20 + i, 5000) == EFS_OK && ends(20 + i) == 1);
+
+    /* Destroy: the worker is joined; what is owed is not ended (never ACKed)
+     * and none starts again. */
+    answer(40, EFS_ERR_BUSY);
+    append_owed_settle(owe(40, 40), 0);
+    reaches(40, 1);
+    append_abandon_stop();
+    before = calls(40);
+    usleep(150000);
+    assert(calls(40) == before && !ends(40) && append_abandon_owed(40) && !g_owed.started);
+    answer(41, EFS_OK);
+    append_owed_settle(owe(41, 41), 0);
+    assert(!g_owed.started && append_abandon_owed(41) && !ends(41));
+    puts("owed abandon: identity held to a verdict, resent otherwise, no starvation, waiters, fence, full window, stop PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k191-owed-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(code)
+    cmd = shlex.split(os.environ.get('CC', 'cc')) + [
+        '-std=gnu11', '-D_GNU_SOURCE', '-DEFS_WAIT_B_MS=300', '-Wall', '-Wextra', '-Werror', '-pthread',
+        '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p),
+        str(root / 'src/client/progress.c'), '-o', str(p.with_suffix(''))]
+    cmd += cflags() + shlex.split(os.environ.get('EXTRA_CFLAGS', ''))
+    subprocess.run(cmd, check=True)
+    subprocess.run(wrap() + [str(p.with_suffix(''))], check=True, timeout=timeout(60))
