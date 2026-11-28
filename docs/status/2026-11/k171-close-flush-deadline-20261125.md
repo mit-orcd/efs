@@ -1718,7 +1718,7 @@ The series itself ran under an earlier form of the script with the same commands
 On `55a6483a0` every identity that ended woke every sleeping append and each ran a round, so the one asleep longest could lose many times (above: up to 81 sleeps in one take). As built (`6c8d2bce6`, `48750c78a`; the coordinator allowed an ordering, not an admission change):
 
 - A sleeper's place is set by its first sleep. After a change (an identity ended, or one that left said so), at most one sleeper leaves: the first in order, when `opid_take_locked`'s two conditions would admit it. One that leaves notifies once it has taken or given up.
-- The sleep is on `CLOCK_MONOTONIC` (`pthread_cond_clockwait`). `opid_begin`'s slice, `efs_client_opid_wait` and the K21 wait, all older than this branch, still sleep on the wall clock.
+- The sleep is on `CLOCK_MONOTONIC` (`pthread_cond_clockwait`; since [section 24](#24-tsan-with-gcc-11-the-identity-sleep-nov-28) `pthread_cond_timedwait` on a monotonic condition). `opid_begin`'s slice, `efs_client_opid_wait` and the K21 wait, all older than this branch, still sleep on the wall clock.
 - Not changed: `opid_take_locked`, the slot count, `EFS_OPID_REPLY_CACHE`. This is not a queue in front of the take: an append that is not asleep may take first, and one that has left and then waits for its stripe or a publication holds nobody back (the next change lets the next go).
 
 Unit: `test_k171_append_identity.py` `order`, `room`, `parked`, `gaveup` (18 cases). `pool_mutants.py identity:` kills 19 of 19 (macOS), seven of them on this code (any sleeper leaves; no notify after a take; newest first; several per change; no room test; the window ignored; a sleeper that gives up says nothing; the last survived until `gaveup` was added). The mutant that read the change count after the refused try went with that code. Linux (`xorinox`, build of `48750c78a` with this test at `a97a0f20f`): PASS: `progress_linux.sh tree` 180 of 180, `append_linux.sh` 23 of 23, sanitizer entries TSan 29 of 29 and ASan/UBSan 31 of 31, the identity test 400 plain, 80 TSan and 80 ASan/UBSan runs 16 at a time without a failure, `pool_mutants.py identity: append:` 24 of 24 killed, the six mounted `O_APPEND` tests. The measurement: [below](#the-arrival-order-measurement).
@@ -1883,7 +1883,7 @@ Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/mark/` (`SHA256SUMS`, its
 
 ## 23. The 15-minute K122 run: cause, fix, runs (Nov 28)
 
-**Verdict: PASS on `xorinox`** for the fix (limits and NOTRUN below). The failure: gate of devel `3fb2b260d` plus `2edbaa798` (tree `394e1927b`) on fstor007, `python3 tests/test_k122_late_report.py`, started 14:11:08Z, ended by SIGINT after 900 s; the same test passed on node9900. Captures: `/Users/mike/efs-artifacts/merge-wave146-20261128/fstor007-k122-hang/` (all 16 entries of `SHA256SUMS` verify; the file itself hashes `38fead03d5823787…`, not the `911ea2ee…` first quoted).
+**Verdict: PASS on `xorinox`** for the fix (limits and NOTRUN below). The failure: gate of devel `3fb2b260d` plus `2edbaa798` (tree `394e1927b`) on fstor007, `python3 tests/test_k122_late_report.py`, started 14:11:08Z, cut by the gate's own limit (`TIMEOUT after 900s`, exit 124); the same test passed on node9900. The gate kept the test's output (`fail-765.log`, SHA-256 prefix `0e94731c`): `close()` returned `EIO` with 26 copies held, and the second write and `close()` passed before the late copy. The client log has the send answered at 14:24:23.138Z (`slow-ok type=67 attempts=6 status=0`): the 27th copy ran unheld and the resends stopped. At the capture (`ps.txt`: 13:51 elapsed, the test runnable) node 3's log had no `dispatched` line, so the held copies were not yet released; the test printed its step-2 line, and nothing after step 3's waits, before the limit cut it. Captures: `/Users/mike/efs-artifacts/merge-wave146-20261128/fstor007-k122-hang/` (all 16 entries of `SHA256SUMS` verify; the file itself hashes `38fead03d5823787…`, not the `911ea2ee…` first quoted).
 
 ### What an application saw
 
@@ -1948,3 +1948,39 @@ python3 scripts/evidence/k171/k122_order_probe.py --probe   # from a tree root; 
 devel "new test": a copy of the devel tree with the fixed `tests/test_k122_late_report.py` and `tests/k33_daemons.py`. A run that `timeout` kills can leave its `efs-fuse`; one did (stopped by pid).
 
 Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/k122/` (`SHA256SUMS`, itself `0daffec2d9494bdfea8fbf0b8b7bbb868002b0515ff68ea852833b71269e70ec`; `PRUNED.txt`).
+
+## 24. TSan with gcc 11: the identity sleep (Nov 28)
+
+**Verdict: PASS on `xorinox` (gcc 14, with gcc 11's blindness imitated); NOTRUN with gcc 11.** A test-gate failure, no effect on a file system call. The gate of tree `394e1927b` on node9900 (gcc 11.5 and its libtsan) failed `k171_append_identity`: 46 reports in `noslot`, `order`, `room`, `parked` and `gaveup`, the five cases that sleep in the real identity wait. Reports: `/Users/mike/efs-artifacts/merge-wave146-20261128/node9900-tsan/`.
+
+**Cause.** `efs_client_append_turn_wait` slept with `pthread_cond_clockwait`, the only such call in `src`. Inferred (the reports and the imitation below; the library's symbols were not read): that libtsan does not intercept it, so it saw neither the unlock nor the relock inside the sleep. `scripts/evidence/k171/tsan_class.py` over the five report files:
+
+| Reports | node9900 | `xorinox`, old code with the shim |
+|---|---|---|
+| double lock of `opid_mu` | 5 | 5 |
+| data race, both accesses holding `opid_mu`, a side or its history inside the turn wait | 36 | 44 |
+| data race, both accesses holding `opid_mu`, no turn-wait frame shown | 4 | 13 |
+| other data race | 1 | 1 |
+| total | 46 | 63 |
+
+- Two accesses that hold the same mutex cannot race, and a real double lock of this mutex would hang the case; every case ran to its end.
+- The one other report, in `noslot`, is the same line pair on both hosts: the main thread reads the sleeper's `reserves` counter, then frees an identity (`opid_end`, under `opid_mu`); the sleeper writes the counter only after it takes that identity under `opid_mu`. The order is real and passes through the relock that the tool did not see.
+
+**Change (`cf8a3fdd1`).** These sleepers have their own condition, `opid_turn_cv`, set to `CLOCK_MONOTONIC` at load (the process aborts if that fails), woken by the two places that broadcast `opid_cv`, and they wait with `pthread_cond_timedwait`. No suppression. Same deadline, same clock. The identity harness slices the new condition; seven other harnesses that slice `inode_rpc.c` declare it. Three mutants added: an end wakes no turn sleeper, a notify wakes none, the condition left on the wall clock.
+
+**The imitation.** `scripts/evidence/k171/clockwait_shim.c`, preloaded into the harness binary alone, forwards `pthread_cond_clockwait` to libc and so past gcc 14's interceptor. Trees: old = `git merge-tree` of `e05447ac8` and `ae7642633` (`d04670de22`), new = of `e05447ac8` and `cf8a3fdd1` (`0a4c2c9f4c`).
+
+| Identity test under TSan | Old code | New code |
+|---|---|---|
+| plain | 18 cases pass | 18 cases pass |
+| with the shim | **fails (66) in `noslot`, `order`, `room`, `parked`, `gaveup`**; 5 double locks, 58 races | 18 cases pass, 0 reports |
+| the binary imports a `clockwait` symbol | yes | no |
+
+On node9900, `nm -D "$(gcc -print-file-name=libtsan.so)" | grep cond_clockwait` should print nothing (gcc 14's prints it); not run here.
+
+```bash
+# xorinox; trees ~/efs-k171/tsan-old and tsan-new from git archive; clockwait_shim.c copied to ~/efs-k171
+bash scripts/evidence/k171/shim_run.sh
+python3 scripts/evidence/k171/tsan_class.py <report files>
+```
+
