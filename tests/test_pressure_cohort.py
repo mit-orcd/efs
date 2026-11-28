@@ -50,6 +50,10 @@ static uint64_t report_clock_ms(void){return stats_now_ms();}
 static uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
 static void efs_client_put_settle_kick(void){}
 static int unit_wait_idle(efs_ino_t ino){assert(ino==42);waits++;return EFS_OK;}
+struct unit_gate{int up;};
+static __thread struct unit_gate *t_unit_gate;
+static void unit_gate_raise(struct unit_gate *g,uint64_t i){(void)i;g->up=1;}
+static void unit_gate_drop(struct unit_gate *g){g->up=0;(void)t_unit_gate;}
 static int efs_dcache_flush_ino(efs_ino_t ino){assert(ino==42);whole_flushes++;return whole_fail?EFS_ERR_BUSY:EFS_OK;}
 static int efs_dcache_flush_all(void){whole_flushes++;return EFS_ERR_BUSY;}
 struct efs_wait { uint64_t since_ms; };

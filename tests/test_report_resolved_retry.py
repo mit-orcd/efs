@@ -48,6 +48,10 @@ void efs_client_put_settle_kick(void){}
 static int alloc_scope;
 static __attribute__((unused)) int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=v;return prev;}
 static int unit_wait_idle(efs_ino_t i){(void)i;return EFS_OK;}
+struct unit_gate{int up;};
+static __thread struct unit_gate *t_unit_gate;
+static void unit_gate_raise(struct unit_gate *g,uint64_t i){(void)i;g->up=1;}
+static void unit_gate_drop(struct unit_gate *g){g->up=0;(void)t_unit_gate;}
 int efs_dcache_flush_ino(efs_ino_t i){(void)i;flushes++;return EFS_OK;}
 int efs_dcache_flush_all(void){flushes++;return EFS_OK;}
 static int report_dirty_ino_run(efs_ino_t ino,int sync, REPAIR_SCOPE_ARGS){

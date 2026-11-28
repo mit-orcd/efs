@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""K171 step 1: every mutant of report_dirty_ino_complete's held-unit deadlines must fail the unit test."""
+"""K171: every mutant of report_dirty_ino_complete's held-unit deadlines, of the wait for a unit's writers
+and of the unit gate must fail the test named with it."""
 from pathlib import Path
 import os
 import subprocess
@@ -8,7 +9,8 @@ import tempfile
 
 root = Path(__file__).resolve().parents[3]
 source = (root / 'src/client/write.c').read_text()
-test = root / 'tests/test_k171_held_unit_deadline.py'
+DEADLINE = root / 'tests/test_k171_held_unit_deadline.py'
+GATE = root / 'tests/test_k171_unit_gate.py'
 
 MUTANTS = {
     'held leg stays under the REPORT 8 s': (
@@ -29,10 +31,46 @@ MUTANTS = {
         '            efs_client_rpc_set_deadline_ms(outer);\n        else if (outer)'),
     'a caller without a deadline is unbounded': (
         '        else if (outer)\n', '        else\n'),
+    'gate: a whole-mount or unscoped REPORT raises one': (
+        'if (applied && only_ino && !gate.up)', 'if (!gate.up)'),
+    'gate: never raised': (
+        '                unit_gate_raise(&gate, only_ino);', '                ;', GATE),
+    'gate: left up after the loop': (
+        '    unit_gate_drop(&gate);\n    if (applied)', '    if (applied)'),
+    'gate: the retry shapes without it': (
+        '            t_unit_gate = &gate;\n', '', GATE),
+    'gate: lifted though a unit is held': (
+        '                gate_held = 1;', '                ;', GATE),
+    'gate: never lifted by the shape': (
+        '        unit_gate_drop_locked(t_unit_gate); /* later', '        ; /* later', GATE),
+    'gate: unit writes pass it': (
+        '    if (unit_range(offset, len, &lo, &hi))\n        return 1;',
+        '    if (unit_range(offset, len, &lo, &hi))\n        (void)hi;', GATE),
+    'gate: a single chunk inside a unit passes it': (
+        '            u->span[k].hi >= offset / cs)\n            return 1;',
+        '            u->span[k].hi >= offset / cs)\n            return 0;', GATE),
+    'gate: single-chunk writes are not asked': (
+        'if (!unit && !__atomic_load_n(&g_unit_gates, __ATOMIC_ACQUIRE))', 'if (!unit)', GATE),
+    'gate: its drop wakes nobody': (
+        '    g->up = 0;\n    unit_wake();', '    g->up = 0;', GATE),
+    'gate: a refused write follows nobody': (
+        '                efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);', '                ;', GATE),
+    'wait: writers are not followed': (
+        '            efs_progress_merge(&writers, x->rec, &g_unit_cv);', '            ;', GATE),
+    'wait: later writers join the set': (
+        'if (x->seq > last || (ino && x->ino != ino))', 'if ((ino && x->ino != ino) || !last)', GATE),
+    'wait: a departure moves nothing': (
+        '            efs_wait_moved(&w, efs_wait_now_ms());\n', '', GATE),
+    'wait: a departure is no progress': (
+        '            efs_wait_event();\n        }\n        had = left;', '        }\n        had = left;', GATE),
+    'wait: a departure wakes nobody': (
+        '        efs_watch_drop(&writer->watch);\n        unit_wake();', '        efs_watch_drop(&writer->watch);', GATE),
+    'wait: the watch outlives the writer': (
+        '        efs_watch_drop(&writer->watch);\n', '', GATE),
 }
 
 
-def run(text):
+def run(text, test):
     with tempfile.TemporaryDirectory(prefix='efs-k171-mut-') as d:
         p = Path(d) / 'write.c'
         p.write_text(text)
@@ -40,13 +78,15 @@ def run(text):
                               capture_output=True, text=True)
 
 
-assert run(source).returncode == 0, 'the unmutated source must pass'
+for test in (DEADLINE, GATE):
+    assert run(source, test).returncode == 0, f'the unmutated source must pass {test.name}'
 survivors = 0
-for name, (old, new) in MUTANTS.items():
+for name, (old, new, *test) in MUTANTS.items():
     assert source.count(old) == 1, f'{name}: pattern found {source.count(old)} times'
-    r = run(source.replace(old, new))
-    # Only a failed assertion counts: a build error would prove nothing.
-    killed = r.returncode != 0 and 'ssert' in r.stderr and 'error:' not in r.stderr
+    r = run(source.replace(old, new), test[0] if test else DEADLINE)
+    # Only a failed assertion or a contract abort counts: a build error would prove nothing.
+    killed = (r.returncode != 0 and 'error:' not in r.stderr and
+              any(s in r.stderr for s in ('ssert', 'progress-contract')))
     survivors += not killed
     print(f'{"KILLED " if killed else "SURVIVED"} {name}')
 sys.exit(1 if survivors else 0)

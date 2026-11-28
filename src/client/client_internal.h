@@ -624,9 +624,32 @@ void efs_client_append_stage_free(struct efs_append_stage *stage);
  * unit they overlap and holds it open until end. A REPORT publishes a unit
  * whole, only when no write holds it and each chunk's newest image has
  * landed; a sync REPORT waits for that. EFS_ERR_AGAIN from begin: the
- * merged unit would exceed EFS_PUB_UNIT_MAX, so publish the file first. */
-int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len);
-void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len);
+ * merged unit would exceed EFS_PUB_UNIT_MAX, so publish the file first.
+ *
+ * EFS_ERR_BUSY from begin: a sync REPORT in a wait scope is waiting for this
+ * file's units, and this write would keep one from becoming whole. The caller
+ * gives back what it holds (buffer and report credits), calls
+ * efs_client_unit_gate_wait and starts again (K171).
+ *
+ * The writer node is the caller's: zeroed or ended before begin, and passed to
+ * end after an EFS_OK begin, on the same thread, inside the same wait scope. */
+struct efs_unit_writer {
+    struct efs_unit_writer *next;
+    efs_ino_t ino;
+    uint64_t seq; /* order of registration */
+    struct efs_progress *rec; /* NULL: the writer has no wait scope */
+    struct efs_watch watch;   /* set while a REPORT follows this writer */
+};
+int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
+                          struct efs_unit_writer *writer);
+void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len,
+                         struct efs_unit_writer *writer);
+/* Wait until begin would accept this write, following the REPORTs it waits
+ * for. w is zeroed before the first call; one write keeps it across its
+ * retries and ends it (efs_wait_end) if since_ms is set. EFS_ERR_BUSY: gave
+ * up. */
+int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
+                              struct efs_wait *w);
 /* Phase 2b: snapshot the dirty set and report it to the primary (the flush
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);

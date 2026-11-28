@@ -301,6 +301,19 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
 static void report_units_published(const struct unit_sent *sent, uint32_t nsent);
 static void report_units_remark(const struct report_held *held, uint32_t nheld);
 static int unit_wait_idle(efs_ino_t ino);
+/* While up, unit_begin refuses the writes that could keep a unit of ino from
+ * becoming whole. On the stack of the REPORT's thread, whose record rec is. */
+struct unit_gate {
+    struct unit_gate *next;
+    efs_ino_t ino;
+    int up;
+    struct efs_watch watch;
+};
+static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino);
+static void unit_gate_drop(struct unit_gate *g);
+/* The gate of the REPORT this thread is shaping: shape lifts it as soon as it
+ * finds every unit of that file whole. */
+static __thread struct unit_gate *t_unit_gate;
 
 /* A pulled span-only row has no local PUT identity. Retain its report mark
  * only when local cache ownership proves there are bytes still to publish. */
@@ -3075,6 +3088,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             efs_client_rpc_set_deadline_ms(deadline);
     }
     int resolved_stale = 0;
+    struct unit_gate gate = {0};
     int rc = report_dirty_ino_run(only_ino, sync,
                                   completion_deadline, &resolved_stale, applied);
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
@@ -3095,15 +3109,19 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             efs_client_rpc_set_deadline_ms(completion_deadline);
         else if (outer)
             efs_client_rpc_set_deadline_ms(outer);
-        /* The 20 ms unit poll below has no end of its own until it follows
-         * the writers: without a thread deadline, the REPORT's wait. */
-        if (applied && !outer && !resolved_stale)
-            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));
         if (efs_client_rpc_past_deadline() ||
             (applied && resolved_stale && own_wait_expired(applied)))
             break;
         if (rc == EFS_ERR_AGAIN) {
             stage = "held-unit-wait";
+            /* New writes of the file wait until its units are whole, or a
+             * stream of them keeps this REPORT for ever. A caller without a
+             * wait scope gives them nothing to follow.
+             * shortcut: no gate for a whole-mount REPORT (it would stop every
+             * writer); its writers are a fixed set, but later ones can still
+             * use up its rounds. */
+            if (applied && only_ino && !gate.up)
+                unit_gate_raise(&gate, only_ino);
             uint64_t before = report_clock_ms();
             rc = unit_wait_idle(only_ino);
             wait_ms += report_clock_ms() - before;
@@ -3129,10 +3147,13 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         }
         if (rc == EFS_OK) {
             stage = "report-retry";
+            t_unit_gate = &gate;
             rc = report_dirty_ino_run(only_ino, sync,
                                       completion_deadline, &resolved_stale, applied);
+            t_unit_gate = NULL;
         }
     }
+    unit_gate_drop(&gate);
     if (applied)
         efs_wait_end(applied, NULL);
     if (rc == EFS_ERR_AGAIN)
@@ -8359,7 +8380,13 @@ struct unit_ino {
 };
 static struct unit_ino *g_units[UNIT_BUCKETS];
 static pthread_mutex_t g_unit_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_unit_cv = PTHREAD_COND_INITIALIZER;
+/* K171: the REPORTs waiting for writers and the writers waiting at a gate,
+ * all under g_unit_mu. */
+static struct efs_cv g_unit_cv = EFS_CV_INIT;
+static unsigned g_unit_sleepers;
+static struct efs_unit_writer *g_unit_writers;
+static uint64_t g_unit_writer_seq;
+static struct unit_gate *g_unit_gates;
 static uint64_t g_unit_version;
 
 /* Caller holds g_unit_mu. */
@@ -8394,15 +8421,110 @@ static int unit_range(uint64_t offset, uint64_t len, uint32_t *lo, uint32_t *hi)
     return *hi > *lo && *hi - *lo + 1 <= EFS_PUB_UNIT_MAX;
 }
 
-int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len)
+/* Caller holds g_unit_mu. A unit write of a gated file could merge with a
+ * held unit; any other write only if it touches one. */
+static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
+{
+    struct unit_gate *g = g_unit_gates;
+
+    while (g && g->ino != ino)
+        g = g->next;
+    if (!g)
+        return 0;
+    uint32_t lo, hi, cs = data_chunk_size();
+    if (unit_range(offset, len, &lo, &hi))
+        return 1;
+    struct unit_ino *u = unit_find(ino, 0);
+    for (uint32_t k = 0; u && cs && len && k < u->n; k++)
+        if (u->span[k].lo <= (offset + len - 1) / cs &&
+            u->span[k].hi >= offset / cs)
+            return 1;
+    return 0;
+}
+
+static void unit_wake(void)
+{
+    if (g_unit_sleepers)
+        efs_cv_broadcast(&g_unit_cv);
+}
+
+static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_unit_mu);
+    g->ino = ino;
+    efs_watch_set(&g->watch, efs_wait_record(), &g_unit_cv);
+    g->next = g_unit_gates;
+    __atomic_store_n(&g_unit_gates, g, __ATOMIC_RELEASE);
+    g->up = 1;
+    pthread_mutex_unlock(&g_unit_mu);
+}
+
+/* Caller holds g_unit_mu. */
+static void unit_gate_drop_locked(struct unit_gate *g)
+{
+    struct unit_gate **at = &g_unit_gates;
+
+    if (!g->up)
+        return;
+    while (*at != g)
+        at = &(*at)->next;
+    __atomic_store_n(at, g->next, __ATOMIC_RELEASE);
+    efs_watch_drop(&g->watch);
+    g->up = 0;
+    unit_wake();
+}
+
+static void unit_gate_drop(struct unit_gate *g)
+{
+    pthread_mutex_lock(&g_unit_mu);
+    unit_gate_drop_locked(g);
+    pthread_mutex_unlock(&g_unit_mu);
+}
+
+int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
+                              struct efs_wait *w)
+{
+    int rc = EFS_OK;
+
+    pthread_mutex_lock(&g_unit_mu);
+    while (rc == EFS_OK && unit_gated(ino, offset, len)) {
+        struct efs_progress reports;
+        efs_progress_set(&reports, &g_unit_cv);
+        for (struct unit_gate *g = g_unit_gates; g; g = g->next)
+            if (g->ino == ino && g->watch.rec)
+                efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);
+        if (!w->since_ms)
+            efs_wait_begin(w);
+        g_unit_sleepers++;
+        rc = efs_wait_cond(w, &g_unit_cv, &g_unit_mu, &reports, 0);
+        g_unit_sleepers--;
+    }
+    pthread_mutex_unlock(&g_unit_mu);
+    return rc;
+}
+
+int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
+                          struct efs_unit_writer *writer)
 {
     uint32_t lo, hi, writers = 1, k;
     struct unit_ino *u;
     int grew = 1;
+    int unit = unit_range(offset, len, &lo, &hi);
 
-    if (!unit_range(offset, len, &lo, &hi))
+    /* A single-chunk write takes the lock only while some file is gated. One
+     * that misses a gate just raised is held by the next shape, and that gate
+     * stays up. */
+    if (!unit && !__atomic_load_n(&g_unit_gates, __ATOMIC_ACQUIRE))
         return EFS_OK;
     pthread_mutex_lock(&g_unit_mu);
+    if (unit_gated(ino, offset, len)) {
+        pthread_mutex_unlock(&g_unit_mu);
+        return EFS_ERR_BUSY;
+    }
+    if (!unit) {
+        pthread_mutex_unlock(&g_unit_mu);
+        return EFS_OK;
+    }
     u = unit_find(ino, 1);
     if (!u) {
         pthread_mutex_unlock(&g_unit_mu);
@@ -8445,11 +8567,17 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len)
         u->cap = nc;
     }
     u->span[u->n++] = (struct unit_span){lo, hi, writers, ++g_unit_version};
+    writer->ino = ino;
+    writer->seq = ++g_unit_writer_seq;
+    writer->rec = efs_wait_record();
+    writer->next = g_unit_writers;
+    g_unit_writers = writer;
     pthread_mutex_unlock(&g_unit_mu);
     return EFS_OK;
 }
 
-void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len)
+void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len,
+                         struct efs_unit_writer *writer)
 {
     uint32_t lo, hi, k;
     struct unit_ino *u;
@@ -8464,36 +8592,63 @@ void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len)
                 efs_buf_pressure_progress();
             break;
         }
-    pthread_cond_broadcast(&g_unit_cv);
+    struct efs_unit_writer **at = &g_unit_writers;
+    while (*at && *at != writer)
+        at = &(*at)->next;
+    if (*at) {
+        *at = writer->next;
+        efs_watch_drop(&writer->watch);
+        unit_wake();
+    }
     pthread_mutex_unlock(&g_unit_mu);
 }
 
-/* A sync REPORT that held a unit back waits for that unit's writers. */
+/* A sync REPORT that held a unit back waits for the writers its file (0: any
+ * file) has now: a fixed set, so later ones cannot keep it. It follows their
+ * records; each one that leaves moves it, and is progress of this operation,
+ * which the writes at its gate follow. Without a wait scope it ends at the
+ * thread's deadline, and never without one. */
 static int unit_wait_idle(efs_ino_t ino)
 {
+    struct efs_wait w = {0};
+    uint32_t had = UINT32_MAX;
     int rc = EFS_OK;
 
     pthread_mutex_lock(&g_unit_mu);
+    uint64_t last = g_unit_writer_seq;
     for (;;) {
-        int busy = 0;
-        for (uint32_t b = 0; b < UNIT_BUCKETS && !busy; b++)
-            for (struct unit_ino *u = g_units[b]; u && !busy; u = u->next)
-                if (!ino || u->ino == ino)
-                    for (uint32_t k = 0; k < u->n && !busy; k++)
-                        busy = u->span[k].writers != 0;
-        if (!busy)
-            break;
-        if (efs_client_rpc_past_deadline()) {
-            rc = EFS_ERR_BUSY;
-            break;
+        struct efs_progress writers;
+        uint32_t left = 0;
+        efs_progress_set(&writers, &g_unit_cv);
+        for (struct efs_unit_writer *x = g_unit_writers; x; x = x->next) {
+            if (x->seq > last || (ino && x->ino != ino))
+                continue;
+            left++;
+            if (!x->rec)
+                continue;
+            if (!x->watch.rec)
+                efs_watch_set(&x->watch, x->rec, &g_unit_cv);
+            efs_progress_merge(&writers, x->rec, &g_unit_cv);
         }
-        struct timespec until;
-        clock_gettime(CLOCK_REALTIME, &until);
-        until.tv_nsec += 20 * 1000000L;
-        until.tv_sec += until.tv_nsec / 1000000000L;
-        until.tv_nsec %= 1000000000L;
-        pthread_cond_timedwait(&g_unit_cv, &g_unit_mu, &until);
+        if (!left)
+            break;
+        if (!w.since_ms) {
+            efs_wait_begin(&w);
+        } else if (left < had) {
+            efs_wait_moved(&w, efs_wait_now_ms());
+            efs_wait_event();
+        }
+        had = left;
+        g_unit_sleepers++;
+        rc = efs_wait_cond(&w, &g_unit_cv, &g_unit_mu, &writers, 0);
+        g_unit_sleepers--;
+        if (rc != EFS_OK)
+            break;
     }
+    if (w.since_ms)
+        efs_wait_end(&w, NULL);
+    if (had != UINT32_MAX && rc == EFS_OK)
+        efs_wait_event(); /* the last of the set left */
     pthread_mutex_unlock(&g_unit_mu);
     return rc;
 }
@@ -8601,6 +8756,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
     unit_sort_recs = crecs;
     qsort(ord, cn, sizeof(*ord), unit_ord_cmp);
     pthread_mutex_lock(&g_unit_mu);
+    int gate_held = 0; /* a unit of the gated file is held back */
     for (uint32_t a = 0, b; a < cn && rc == EFS_OK; a = b) {
         efs_ino_t ino = crecs[ord[a]].ino;
         struct unit_ino *u = unit_find(ino, 0);
@@ -8626,6 +8782,8 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
                 k++;
                 continue;
             }
+            if (!whole && t_unit_gate && ino == t_unit_gate->ino)
+                gate_held = 1;
             if (whole) {
                 struct unit_sent *ns = realloc(*sent, (*nsent + 1) * sizeof(*ns));
                 if (!ns) {
@@ -8644,6 +8802,8 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
             k++;
         }
     }
+    if (t_unit_gate && !gate_held && rc == EFS_OK)
+        unit_gate_drop_locked(t_unit_gate); /* later writes: the next REPORT */
     pthread_mutex_unlock(&g_unit_mu);
     if (rc == EFS_OK) {
         rec_out = malloc((size_t)cn * sizeof(*rec_out));
@@ -8710,7 +8870,6 @@ static void report_units_published(const struct unit_sent *sent, uint32_t nsent)
                 break;
             }
     }
-    pthread_cond_broadcast(&g_unit_cv);
     pthread_mutex_unlock(&g_unit_mu);
 }
 
@@ -8743,7 +8902,6 @@ void efs_client_append_stage_leave(struct efs_append_stage *p)
     if (!p || p->slot < 0) return;
     pthread_mutex_lock(&g_unit_mu);
     p->unit->append_prepared = 0;
-    pthread_cond_broadcast(&g_unit_cv);
     pthread_mutex_unlock(&g_unit_mu);
     pub_release(p->slot);
     p->slot = -1;

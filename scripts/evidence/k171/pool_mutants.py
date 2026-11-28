@@ -280,8 +280,6 @@ MUTANTS = {
     'REPORT: the next run keeps the unit wait\'s deadline': (
         PUT, '/* the next run begins its own */\n                efs_client_rpc_set_deadline_ms(outer);',
         '/* the next run begins its own */', HELD),
-    'REPORT: a unit wait with no end': (
-        PUT, '        if (applied && !outer && !resolved_stale)\n            efs_client_rpc_set_deadline_ms(efs_wait_until(applied, NULL));\n', '', HELD),
     'REPORT: a recovery is sent after its wait is over': (
         PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
     'REPORT: an async publication gets a wait': (
