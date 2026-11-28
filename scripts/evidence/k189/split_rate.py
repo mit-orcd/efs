@@ -2,8 +2,8 @@
 """K189 family C at the product spread threshold: how many names are made twice when a directory starts to split.
 No faults and no holds. Run from the tree under test: run.py scripts/evidence/k189/split_rate.py. Each directory is
 filled to SEED entries; then PAIRS pairs of threads (one per mount) make ROUNDS shared names each, one at a time: even
-pairs link() against link(), odd pairs link() against mknod(). The entry that passes 65,536 starts the split among
-those calls. A name both calls made is wrong. Directories are crossed one after another until BUDGET seconds.
+pairs link() against link(), odd pairs link() against symlink(). The entry that passes 65,536 starts the split among
+those calls. The fill uses symlink(): mknod() runs out of client slots (mknod_enomem.py). A name both calls made is wrong. Directories are crossed one after another until BUDGET seconds.
 Prints one K189R line per directory and a total; exit 0 whatever the count, 1 if a call failed in another way."""
 import collections, errno, itertools, os, sys, tempfile, threading, time
 from pathlib import Path
@@ -58,7 +58,9 @@ def main():
 
             def seed(w):
                 for n in range(w, SEED, SEEDERS):
-                    os.mknod(mounts[w % 2].path / f'd{d}' / f'seed{n}')
+                    os.symlink('x', mounts[w % 2].path / f'd{d}' / f'seed{n}')
+                    if w == 0 and n % (SEEDERS * 256) == 0:
+                        print(f'K189R d{d} seed {n} at {time.monotonic() - begun:.1f}s', flush=True)
 
             together([threading.Thread(target=seed, args=(w,), daemon=True) for w in range(SEEDERS)])
             filled = time.monotonic() - begun
@@ -72,13 +74,13 @@ def main():
                         name = mounts[s].path / f'd{d}' / f'r{p}-{n}'
                         source = mounts[s].path / f's{d}' / f'src{2 * p + s}'
                         gate.wait()
-                        op = (lambda: os.mknod(name)) if s and p % 2 else (lambda: os.link(source, name))
+                        op = (lambda: os.symlink('y', name)) if s and p % 2 else (lambda: os.link(source, name))
                         results[p, n, s] = attempt(op)
 
                 return [threading.Thread(target=side, args=(s,), daemon=True) for s in (0, 1)]
 
             together([t for p in range(PAIRS) for t in pair(p)])
-            twice = collections.Counter('link+mknod' if p % 2 else 'link+link' for p in range(PAIRS)
+            twice = collections.Counter('link+symlink' if p % 2 else 'link+link' for p in range(PAIRS)
                                         for n in range(ROUNDS) if results[p, n, 0] == results[p, n, 1] == 'ok')
             other.update(v for v in results.values() if v not in ('ok', 'EEXIST'))
             none = sum('ok' not in (results[p, n, 0], results[p, n, 1]) for p in range(PAIRS) for n in range(ROUNDS))

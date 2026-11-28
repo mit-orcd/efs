@@ -1,7 +1,7 @@
 #!/bin/bash
 # K189 step 2 on a private Linux host with FUSE and unprivileged user namespaces.
 # usage: step2.sh ROOT SERIES...   ROOT/src/{base,fix,dev}: git archives of the tests-only commit, of the fix and of
-# devel (dev: frames only). Output in ROOT/out. SERIES: build unit before held matrix load mutants frames eio rate.
+# devel (dev: frames only). Output in ROOT/out. SERIES: build unit before held matrix load mutants frames eio rate mknod.
 # Every daemon run is capped at 285 s; daemon ports 18800-18899; leftovers are stopped by exact pid.
 set -u
 root=$1; shift
@@ -124,6 +124,7 @@ PY
     say "eio probe lines $(wc -l < "$out/eio-probe.txt") $(head -3 "$out/eio-probe.txt" | cut -c1-200 | tr '\n' ' ')"
     rm -rf "$root/src/mut" ;;
 rate) run fix split-rate scripts/evidence/k189/split_rate.py; grep '^K189R' "$out/split-rate.log" | cut -c1-250 >> "$out/summary.txt" ;;
+mknod) run fix mknod-enomem scripts/evidence/k189/mknod_enomem.py; grep '^K189P mknod' "$out/mknod-enomem.log" >> "$out/summary.txt" ;;
 *) say "unknown series $series"; exit 2 ;;
 esac
 say "series $series done"
