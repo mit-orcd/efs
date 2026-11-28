@@ -84,12 +84,37 @@ the opener.
 - **Host:** `rxe0` carried data between the members and for the `-f` mounts.
 - **Hardware RDMA: not shown either way.** A hardware provider that posts sends
   through mapped memory would not make this `write()`; that is an inference, and
-  no hardware mount was traced or its start mode checked.
+  no hardware mount was traced. In its favour, the
+  [K31 record](../../../tests/test_rdma_fork_poller.py) (orcd-mini, Oct 23) has
+  a forked daemon whose requests went out and whose replies arrived; that is
+  older source. Today's K176 mount logs from fstor007 (`mlx5_0`, `e6efdec8c`)
+  have no `efs-fuse daemon pid=` line, so those mounts ran in the foreground and
+  do not decide it. **The deciding check:** a background mount on `mlx5_0` at
+  current source.
+
+Expected: the mount command returns 0 with the mount serving. Seen: exit 1,
+nothing mounted. On-disk effect: none (inferred: the members received no data on
+those connections).
 
 **Possible fix (not made or tested):** open the device only in the serving
 process, for example by closing the startup check's device and clearing its cache
 before the fork. **Possible T1 workaround:** a foreground parent mount (case 7),
 which needs the fixture to keep that process running and stop it itself.
+
+Only the fixture's parent mount is affected; the soak's own mounts run with
+`-f`. A hardware host is a third route if the check above passes there.
+
+## Proposed row text (for the coordinator; no row file was edited)
+
+> **K178, added line:** the live check on amd is blocked by a separate product
+> defect (background `efs-fuse` mount over `rxe0`, `069f07ba9`), not by the
+> T1 change or the host.
+
+> **New row: the background `efs-fuse` mount fails over soft RoCE.** The
+> launcher opens the verbs device before `fork()`; the child's first
+> `ibv_post_send` fails (`write()` returns `EACCES`), the mount command exits 1
+> and nothing is mounted. `-f` mounts work. Blocks alpha: proposed **no** if a
+> background mount on `mlx5_0` passes at current source, **yes** if it fails.
 
 ## Reproduce and evidence
 
@@ -104,7 +129,8 @@ only its own processes; remove `WORK` afterwards.
 
 Evidence (Mac): `/Users/mike/efs-artifacts/k178-rdma-mount-20261128/` (build and
 console logs, binary hashes, per-case and member logs, the trace, kernel lines,
-host facts, the script as run), `SHA256SUMS` of 30 files, verified on the Mac,
+host facts, the script as run, which differs from the committed one only in the
+name in its usage line), `SHA256SUMS` of 30 files, verified on the Mac,
 its own sha256
 `5086d4dab427d072cee525f0ef05638e53ba00da74cab948e31dc19efebc605d`. The trees
 and stores were removed from amd.
