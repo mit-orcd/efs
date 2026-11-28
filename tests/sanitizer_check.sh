@@ -193,6 +193,8 @@ waiter_cut_ticket_src|tests/test_node_waiter_cut.py ticket_src
 k36_recovery|tests/test_k36_recovery.py
 k36_segment_recovery|tests/test_k36_segment_recovery.py
 k110_barrier_history|tests/test_k110_barrier_history.py
+# raft-mkfs requests against automatic formation: what the member and request threads share.
+mkfs_salt_race|tests/test_mkfs_salt_race.py
 k37_segment_rebuild|tests/test_k37_segment_rebuild.py
 d4_progress|EFS_D4_LOAD_S=60 EFS_D4_THREADS=4 tests/test_d4_progress.py
 k38_swept_hint_live|tests/test_k38_swept_hint_live.py
