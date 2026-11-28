@@ -57,8 +57,8 @@ One more user came with step 1: a compile-time assert in `src/meta/append_plan.c
 on one shard (12 images and 2 owner records, 43 items) fit the 48. It is **removed, no longer needed**: there is no
 per-shard capacity left, and the whole completion is small by its own run-time checks: at most `EFS_META_LANES` + 4 +
 `EFS_META_APPEND_COMPLETE_MAX` captured records, one more when it closes the file (77 in all, `EFS_ERR_INVAL` above
-that), against 8,192 per transaction. The check of 12 images per shard stays. K194 (wave 148) adds no records to
-a transaction (its author, by reading).
+that), plus at most two owner records added once per transaction: under 80, against 8,192. The check of 12 images per
+shard stays. K194 (wave 148) adds no records to a transaction (its author, by reading).
 
 ## The ceiling in operator terms
 
@@ -145,7 +145,8 @@ K199_REPEAT=20 python3 scripts/evidence/k199/deep_rename.py 150 --expiry-create
 K199_SPREAD=1 K199_REPEAT=20 python3 scripts/evidence/k199/deep_rename.py 150 --expiry-create
 ```
 
-Recovery: copy `scripts/evidence/k199` into a built devel tree and run it there.
+Recovery: copy `scripts/evidence/k199` into a built `3fb2b260d` tree and run it there, with a built tree of this change
+as `../head`.
 
 ```sh
 python3 scripts/evidence/k199/deep_rename.py 38 --recover-with ../head
@@ -213,8 +214,9 @@ that run passed too (235 `csrc` tests, 66 of the 67 others, the daemon and recov
 Runner mistakes in the raw logs, not failures: `test_txn_batch_apply BUILD FAIL` in the unit summary (it is a Python
 test, which passes in the Python list); `## rest rc=1` in `all.out` (the runner's last command counts leftover mounts,
 none); `*.old-harness.log` in the recovery logs (the script then checked the new servers with the old tree's
-`efs-mgmt`, which speaks protocol 6; the script now switches tools with the server, and only the recovery cases were
-run again, with the script as committed after `7368d3bde`).
+`efs-mgmt`, which speaks protocol 6; the script now switches tools with the server, as committed after `7368d3bde`,
+and only the recovery cases were run again; the three through step 1 also had the timeout diagnostics of the committed
+script).
 
 ## Limits
 
@@ -223,8 +225,9 @@ run again, with the script as committed after `7368d3bde`).
 - A halt on the apply ceiling by an entry other than a RESOLVE was not run.
 - One run is unexplained. Of five runs of the recovery through step 1 on this head, one gave up after 30 s waiting for
   all three members to log step 1's halt; this change's server had not been started yet, and the member logs of that run
-  were not kept. In the other four all three logged it (the last three with a script that prints each member's state on
-  that timeout). Cause unknown (`d38halted.timeout.log`).
+  were not kept, and no recovery was attempted in it. In the other four all three logged it (the last three with a
+  script that prints each member's state on that timeout), and those three recovered. The wait is on devel's build.
+  Cause unknown (`d38halted.timeout.log`).
 - Allocation failures were injected at `calloc` only, and not under ASan.
 - `test_snap_import_pump` takes 2.8 s on intel2 (1.6 s without this change, measured before wave 147; budget 5 s).
   `test_kv_lsm` takes 5.4 s on intel2, over its 5 s budget row, as the build without this change did.
