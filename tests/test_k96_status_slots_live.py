@@ -2,7 +2,7 @@
 """K96 (Task DQ) on real daemons: forwarded ticket STATUS never holds the proof slots.
 
 Three private production efsd (TCP, free loopback ports). One round of 24
-concurrent `efs-bench --size 8M --io-size 64K --workers 4`. Every fragment PUT
+concurrent `efs-bench --size 1M --io-size 64K --workers 4`. Every fragment PUT
 asks the ticket's lane leader for STATUS; the leader serving it needs a session
 ReadIndex from the other group's leader. Before Task DQ the STATUS forward and
 that ReadIndex shared the two peer proof slots, so with g0 and g2 led by
@@ -11,6 +11,12 @@ the cluster answered BUSY after 400 ms, and the writers' BUSY retries kept the
 cycle closed until their 30 s budget failed every copy with `rc=-13`. The
 test moves g0's leader to node 1 and g2's to node 2 first: with both on one
 node there is no remote session proof and no cycle.
+
+Each worker writes sixteen fragments. The slot cycle is exercised by the
+concurrent STATUS/ReadIndex requests, not by retaining eight MiB per worker.
+One MiB retains 24 copies x 4 workers and repeated fragment requests while
+bounding the TSan-tracked payload to 96 MiB (formerly 768 MiB). The larger
+fixture exhausts a 2 GiB gate VM under TSan before it can judge the invariant.
 
 Pass: every copy exits 0 and no worker reports `rc=-13`.
 K96_ROUNDS sets the rounds (default 1; Task EA: a round is the replica bytes over
@@ -36,7 +42,7 @@ t0 = time.time()
 
 def one(r, i):
     t = time.monotonic()
-    p = subprocess.run([str(ROOT / 'efs-bench'), c.ep(1 + i % 3), '--size', '8M', '--io-size', '64K',
+    p = subprocess.run([str(ROOT / 'efs-bench'), c.ep(1 + i % 3), '--size', '1M', '--io-size', '64K',
                         '--workers', '4', '--id', str(200000 + r * 1000 + i)],
                        env=env, text=True, capture_output=True, timeout=120 * k.SLOW)
     return i, p.returncode, len(re.findall(r'^bench worker=\d+ .*rc=-13$', p.stderr, re.M)), \
