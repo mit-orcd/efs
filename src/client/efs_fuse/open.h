@@ -61,10 +61,14 @@
  *       deadline. EFS_OK when nothing is retained or pending, EFS_ERR_BUSY
  *       when something is (also when the deadline is already past), any
  *       other EFS_ERR_* from the last edge proven.
+ *   efs_pending_create_alloc(deadline, &entry)   take one of the 128
+ *       slots, waiting for a free one until deadline (ms, monotonic).
+ *       EFS_ERR_BUSY when none was freed in time, EFS_ERR_NOMEM.
  *   efs_pending_create_settle(entry, deadline)   clear a finished CREATE's
  *       pending token on the caller's budget (the earlier of deadline and
- *       the caller's RPC deadline), retrying only EFS_ERR_BUSY. Takes the
- *       entry: it is freed when nothing is owed, queued otherwise.
+ *       the caller's RPC deadline), retrying EFS_ERR_BUSY, EFS_ERR_NET and
+ *       EFS_ERR_NOT_PRIMARY. Takes the entry: it is freed when nothing is
+ *       owed, queued otherwise.
  *   efs_client_ino_is_open(ino)   1 while a row exists for ino, retained
  *       rows included (client_internal.h; the evictor's pin test).
  *   efs_open_retained()   rows waiting for a confirmed last close (count
@@ -147,7 +151,7 @@ int efs_open_flock_call(efs_ino_t,uint32_t,uint64_t,struct efs_file_handle *);
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation);
 int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
                                     uint64_t token, int *handed_off);
-struct efs_pending_create *efs_pending_create_alloc(void);
+int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out);
 void efs_pending_create_free(struct efs_pending_create *entry);
 void efs_pending_create_queue(struct efs_pending_create *entry);
 void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline);

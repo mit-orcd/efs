@@ -13,19 +13,36 @@ code=r'''
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
+#include <unistd.h>
 static pthread_mutex_t stripe=PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t *open_edge_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
 static int lock_rc;
 static int wb_lock_budget(pthread_mutex_t *mu){if(lock_rc)return lock_rc;return pthread_mutex_lock(mu);}
 static int release_rc,create_known,create_rc,lease_rc,begins,submits,cancels;
 static int efs_open_release_pending(efs_ino_t ino){assert(ino==42);return release_rc;}
-static uint64_t now_ms,rpc_deadline;static unsigned waits,busy_left;
+static int recorded;static uint64_t now_ms,rpc_deadline;static unsigned waits,busy_left,net_left;static int net_rc;
+/* The slot wait runs on the real monotonic clock; each wait announces itself on a pipe while it holds the mutex. */
+static int waiting[2];static unsigned slot_waits;
+uint64_t stats_now_ms(void);
+uint64_t stats_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;}
+static void announce(void){slot_waits++;assert(write(waiting[1],"w",1)==1);}
+#ifdef __APPLE__
+static int test_wait(pthread_cond_t *c,pthread_mutex_t *m,const struct timespec *t){announce();return pthread_cond_timedwait_relative_np(c,m,t);}
+#define pthread_cond_timedwait_relative_np test_wait
+#else
+static int test_wait(pthread_cond_t *c,pthread_mutex_t *m,const struct timespec *t){announce();return pthread_cond_timedwait(c,m,t);}
+#define pthread_cond_timedwait test_wait
+#endif
 uint64_t efs_client_rpc_deadline_ms(void);void efs_client_rpc_set_deadline_ms(uint64_t);
-int efs_client_rpc_past_deadline(void);void efs_client_opid_wait(unsigned);
+int efs_client_rpc_past_deadline(void);
 uint64_t efs_client_rpc_deadline_ms(void){return rpc_deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){rpc_deadline=d;}
 int efs_client_rpc_past_deadline(void){return rpc_deadline&&now_ms>=rpc_deadline;}
-void efs_client_opid_wait(unsigned ms){assert(ms==1);waits++;now_ms+=ms;}
+static uint64_t changes; /* identities ended; each attempt below ends one */
+uint64_t efs_client_opid_sig(void){return changes;}
+/* read before the attempt: one that ended during it is not slept through */
+void efs_client_opid_wait_changed(uint64_t sig,unsigned ms){assert(ms==1&&sig+1==changes);waits++;now_ms+=ms;}
 '''
 # Forward declarations from the production header suffice for mock RPCs below.
 code+=structs+s[a:b]+r'''
@@ -43,21 +60,42 @@ int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,uint
  begins++;*r=(struct efs_client_lease_request){.ino=ino,.generation=gen,.flags=flags,.pending_token=token,.active=1};r->q.id.seq=88;return EFS_OK;
 }
 int efs_client_lease_resume(struct efs_client_lease_request *r,int probe) {
- assert(!probe&&r->active&&r->q.id.seq==88&&r->pending_token==3);submits++;
+ assert(!probe&&r->active&&r->q.id.seq==88&&r->pending_token==3);submits++;changes++;
  assert(!pthread_mutex_trylock(&g_pending_create_mu));pthread_mutex_unlock(&g_pending_create_mu);
  if(busy_left){busy_left--;return EFS_ERR_BUSY;}
- if(!lease_rc){r->complete=1;r->result=0;}return lease_rc;
+ if(net_left){net_left--;return net_rc;}
+ if(!lease_rc||recorded){r->complete=1;r->result=lease_rc;}return lease_rc;
 }
 int efs_client_lease_reset(struct efs_client_lease_request *r){assert(!r->active || r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
+static struct efs_pending_create *take(void) { /* no budget: a full table answers at once */
+ struct efs_pending_create *entry=NULL;int rc=efs_pending_create_alloc(stats_now_ms(),&entry);
+ assert(rc==EFS_OK?entry!=NULL:rc==EFS_ERR_BUSY&&!entry);return entry;
+}
+struct waiter {uint64_t deadline;struct efs_pending_create *entry;int rc;};
+static void *wait_for_slot(void *arg){struct waiter *w=arg;w->rc=efs_pending_create_alloc(w->deadline,&w->entry);
+ assert(write(waiting[1],"d",1)==1);return NULL;} /* done: an alloc that never waited must not hang the reader */
 static struct efs_pending_create *unknown(void) {
- struct efs_pending_create *entry=efs_pending_create_alloc();assert(entry);
+ struct efs_pending_create *entry=take();assert(entry);
  entry->request.active=1;entry->request.attempted=1;entry->request.wire.q.id.seq=3;
  efs_pending_create_queue(entry);return entry;
 }
 int main(void) {
  struct efs_pending_create *all[EFS_PENDING_CREATES_MAX];
- for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++){all[i]=efs_pending_create_alloc();assert(all[i]);}
- assert(!efs_pending_create_alloc()&&g_pending_create_count==EFS_PENDING_CREATES_MAX);
+ assert(!pipe(waiting));
+ for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++){all[i]=take();assert(all[i]);}
+ assert(!take()&&!slot_waits&&g_pending_create_count==EFS_PENDING_CREATES_MAX);
+ /* K192: a full table makes the caller wait; the free that follows wakes it long before its deadline */
+ struct waiter w={.deadline=stats_now_ms()+10000};pthread_t thread;char byte;
+ assert(!pthread_create(&thread,NULL,wait_for_slot,&w));
+ assert(read(waiting[0],&byte,1)==1&&byte=='w');
+ efs_pending_create_free(all[0]);
+ assert(!pthread_join(thread,NULL));
+ assert(w.rc==EFS_OK&&w.entry&&stats_now_ms()<w.deadline-5000&&g_pending_create_count==EFS_PENDING_CREATES_MAX);
+ all[0]=w.entry;
+ /* and answers BUSY at its deadline, holding nothing */
+ struct waiter late={.deadline=stats_now_ms()+20};
+ wait_for_slot(&late);
+ assert(late.rc==EFS_ERR_BUSY&&!late.entry&&stats_now_ms()>=late.deadline&&g_pending_create_count==EFS_PENDING_CREATES_MAX);
  assert(efs_pending_create_drain()==EFS_ERR_BUSY); /* local callers still own reserved entries */
  for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++)efs_pending_create_queue(all[i]);
  for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++)assert(efs_pending_create_drain()==EFS_ERR_BUSY);
@@ -78,7 +116,7 @@ int main(void) {
  assert(!efs_pending_create_drain());
  /* K192: mknod settles its own entry; a settled entry holds no slot and nothing is queued */
  create_known=0;create_rc=0;
- #define OWNED() ({struct efs_pending_create *e=efs_pending_create_alloc();assert(e);e->request=(struct efs_client_create_request){.active=1,.attempted=1,.complete=1,.generation=99};e->request.inode.ino=42;e->request.wire.q.id.seq=3;e;})
+ #define OWNED() ({struct efs_pending_create *e=take();assert(e);e->request=(struct efs_client_create_request){.active=1,.attempted=1,.complete=1,.generation=99};e->request.inode.ino=42;e->request.wire.q.id.seq=3;e;})
  begins=submits=0;efs_pending_create_settle(OWNED(),1000);
  assert(begins==1&&submits==1&&!waits&&!g_pending_create_count&&!g_pending_creates&&!rpc_deadline);
  busy_left=3;begins=submits=0;efs_pending_create_settle(OWNED(),1000); /* BUSY: the same edge again, on the caller's budget */
@@ -87,7 +125,17 @@ int main(void) {
  entry=OWNED();efs_pending_create_settle(entry,now_ms+1000); /* the caller's earlier deadline bounds it */
  assert(waits==5&&rpc_deadline==now_ms&&begins==1&&g_pending_creates==entry&&g_pending_create_count==1&&entry->cleanup.active);
  lease_rc=0;rpc_deadline=0;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&begins==1&&!g_pending_create_count);
- lease_rc=EFS_ERR_NET;waits=0;entry=OWNED();efs_pending_create_settle(entry,now_ms+1000); /* not BUSY: queued at once */
+ for(int i=0;i<2;i++) { /* a lost exchange or an election: the same edge again, on the same budget */
+  net_rc=i?EFS_ERR_NOT_PRIMARY:EFS_ERR_NET;net_left=3;waits=0;begins=submits=0;efs_pending_create_settle(OWNED(),now_ms+1000);
+  assert(begins==1&&submits==4&&waits==3&&!g_pending_create_count&&!g_pending_creates);
+  lease_rc=net_rc;rpc_deadline=0;waits=0;entry=OWNED();efs_pending_create_settle(entry,now_ms+5); /* until it ends */
+  assert(waits==5&&g_pending_creates==entry);
+  lease_rc=0;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&!g_pending_create_count);
+ }
+ recorded=1;lease_rc=EFS_ERR_BUSY;waits=0;submits=0;entry=OWNED();efs_pending_create_settle(entry,now_ms+1000); /* recorded: asked once */
+ assert(!waits&&submits==1&&g_pending_creates==entry&&entry->cleanup.complete);
+ g_pending_creates=NULL;efs_pending_create_free(entry);recorded=0;
+ lease_rc=EFS_ERR_STALE;waits=0;entry=OWNED();efs_pending_create_settle(entry,now_ms+1000); /* any other answer: queued at once */
  assert(!waits&&g_pending_creates==entry);
  lease_rc=0;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&!g_pending_create_count);
  entry=OWNED();begins=0;efs_pending_create_settle(entry,now_ms); /* no budget left: owed to the retry pass */

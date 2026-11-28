@@ -24,6 +24,7 @@ import time
 import k33_daemons as k
 
 MKNODS, OTHERS = 600, 200  # both past the client's 128 pending-create slots
+BURST_S = 25  # under the test's 30 s budget row; a hung burst ends the run
 
 
 def burst(calls, threads, call):
@@ -44,9 +45,9 @@ def burst(calls, threads, call):
     workers = [threading.Thread(target=run, args=(i,), daemon=True) for i in range(threads)]
     for w in workers:
         w.start()
-    for w in workers:
-        w.join(60)
-    assert not any(w.is_alive() for w in workers), 'a call did not return within 60 s'
+    for w in workers:  # one deadline for all of them
+        w.join(max(0, begun + BURST_S - time.monotonic()))
+    assert not any(w.is_alive() for w in workers), f'the burst did not end within {BURST_S} s'
     return done, failed, time.monotonic() - begun
 
 
@@ -97,8 +98,10 @@ def main(argv):
         k.place_leaders(c, 1, groups=(0, 2), timeout=15)
         for case in cases:
             m = k.Mount(c, 1, case)
-            run_case(case, m, problems)
-            m.close()
+            try:
+                run_case(case, m, problems)
+            finally:
+                m.close()
         c.check_alive()
     except BaseException:
         print(f'K192 work {work}', flush=True)

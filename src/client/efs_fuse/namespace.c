@@ -109,12 +109,16 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     gid_t gid;
     efs_create_credentials(&parent, &create_mode, &uid, &gid);
     efs_ino_t ino = 0;
-    struct efs_pending_create *pending_create=efs_pending_create_alloc();
-    if(!pending_create)return -ENOMEM;
-    int create_rc;
-    /* One budget for both identities and both waits: mknod arrives with no inherited deadline. */
+    /* One budget for the slot, both identities and both waits: mknod arrives with no inherited deadline. */
     uint64_t previous=efs_client_rpc_deadline_ms(),end=stats_now_ms()+30000;
-    efs_client_rpc_set_deadline_ms(previous && previous<end?previous:end);
+    if(previous && previous<end)end=previous;
+    struct efs_pending_create *pending_create;
+    int create_rc=efs_pending_create_alloc(end,&pending_create);
+    if(create_rc!=EFS_OK) {
+        fprintf(stderr,"create %s failed (no pending-create slot efs_rc=%d)\n",name,create_rc);
+        return fuse_create_errno(create_rc,parent.ino,name);
+    }
+    efs_client_rpc_set_deadline_ms(end);
     for(int renewed=0;;renewed=1) {
         create_rc=efs_fuse_create_begin_wait(&pending_create->request,parent.ino,
             name,create_mode,uid,gid);

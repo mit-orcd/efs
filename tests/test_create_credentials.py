@@ -42,7 +42,8 @@ struct efs_pending_create {struct request request;};
 static int open_acquired,stage_rc,releases;
 static int check_dir_wx(const struct efs_inode *p){(void)p;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p){memset(p,0,sizeof(*p));p->ino=ino;p->mode=parent_mode;p->gid=3001;return EFS_OK;}
-static struct efs_pending_create *efs_pending_create_alloc(void){return calloc(1,sizeof(struct efs_pending_create));}
+static int slot_rc;static uint64_t slot_deadline;
+static int efs_pending_create_alloc(uint64_t d,struct efs_pending_create **p){slot_deadline=d;*p=slot_rc?NULL:calloc(1,sizeof(struct efs_pending_create));return slot_rc?slot_rc:*p?0:-1;}
 static void efs_pending_create_free(struct efs_pending_create *p){free(p);}
 static void efs_pending_create_queue(struct efs_pending_create *p){free(p);}
 static int settles;static uint64_t settle_deadline;static void efs_pending_create_settle(struct efs_pending_create *p,uint64_t d){settles++;settle_deadline=d;free(p);}
@@ -82,6 +83,12 @@ static void check_all(int setgid,int context){
 int main(void){
  check_all(1,1);check_all(0,1);check_all(1,0);check_all(0,0);
  struct fuse_file_info fi={0};efs_ino_t ino=999;
+ /* K192: no slot by the caller's deadline is the create path's BUSY; the deadline is left as it was */
+ slot_rc=EFS_ERR_BUSY;deadline=10;
+ assert(efs_fuse_create_at(1,"full",0640,&fi,&ino,NULL)==-EBUSY&&slot_deadline==10&&deadline==10&&ino==999);
+ slot_rc=EFS_ERR_NOMEM;deadline=0;
+ assert(efs_fuse_create_at(1,"no-memory",0640,NULL,&ino,NULL)==-ENOMEM&&slot_deadline==30000&&!deadline&&ino==999);
+ slot_rc=0;
  stage_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"stage-refused",0640,&fi,&ino,NULL)==-EBUSY&&releases==1&&!open_acquired);stage_rc=0;
  int errors[]={EFS_ERR_QUOTA,EFS_ERR_NOMEM,EFS_ERR_BUSY,EFS_ERR_NET,EFS_ERR_IO};
  int expected[]={-ENOSPC,-ENOMEM,-EBUSY,-EIO,-EIO};
