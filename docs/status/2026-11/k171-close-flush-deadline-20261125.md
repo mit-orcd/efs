@@ -1633,13 +1633,43 @@ With a 50 ms pause (one run each): 5,620 against 4,631 records, no call over 2 s
 | `why-head-c` | members 1 and 2 report `applied=14146` from 06:37:44.9 on; commit 14,286 at shutdown, 06:38:32 | no identity taken from 06:37:44 to 06:38:23 (the oldest then 39 s old); 11 `append-no-identity`; 7 `close()` returned `EIO`. My wrapper ended the driver at 66 s, so the `write()` errnos are unknown |
 | `rate-src-1` | all three members report `applied=10589` from 06:44:49.3 to the end, 69.6 s; 13 s after the group got its leader | 56 failed calls; the first 12, the only ones printed, are `write()`: 1 `EBUSY` after 18.0 s, 6 `EAGAIN` and 5 `EIO` after 30 s; 9 `append-no-identity`. No data check (the driver then printed `OK` for the skipped check; fixed) |
 
-2 of 12 against 0 of 12 does not tell the heads apart (two-sided Fisher p about 0.5). The diff between the heads touches no server source; what stops apply is not found, and whether the client change makes it reachable is not shown. Nearest row: [K175](../k/K175.md) (VERIFY: apply stalls in chained 400 ms windows behind a KV scan that waits for a read-index; its fix, `04793a68d`, is in both heads). The failed runs' logs hold no `reduce-collect-over` line (K175's known limit) and no thread stack was taken: whether this is a remaining case of K175 is not shown. The failed runs' stores and Raft logs are kept.
+2 of 12 against 0 of 12 does not tell the heads apart (two-sided Fisher p about 0.5). The cause was found later the same day and is in the server: next section. The failed runs' stores and Raft logs are kept.
 
 **The slow calls** (a throwaway probe, one line per identity take, not committed; two runs of the new head, both in the faster mode of about 6,000 records): 5,306 of 5,942 takes and 5,300 of 5,981 slept; one take slept at most 81 times; 52 and 47 takes waited more than 1 s and 3 and 2 more than 2 s (longest 3.1 and 2.5 s), in runs with 7 and 5 calls over 2 s. So the identity wait explains part of the tail there. The runs of about 4,000 records, with 31 to 42 slow calls, were not probed: **their cause is not shown.** By reading, a woken append retakes the lock and queues its stage before it tries again, so a new arrival can take the freed identity first. Seen on the members, not shown to be a cause: the three runs of the new head with about 4,000 records logged about 18,000 `apply-sleep` waits (over 20 ms) each, those with about 6,000 records 4,400 to 5,400, the base runs 1,400 to 1,900, and the slowest base run (3,592 records) 10,263 (the alternated runs, whole logs).
 
 The driver now counts a failed `close()` as a failed call (before, it printed a traceback and could still say `PASS`; of the earlier runs only `why-head-c` has a traceback), prints the log-line counts over the whole logs, keeps whole logs, and keeps the run directory of a failed run.
 
 Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/stall/` (`SHA256SUMS`, itself `6288802a6bdbc47bc5c4011da24a575958b8aee727efb0114efd0453ca315ce6`; `PRUNED.txt`). **Kept for the open investigation:** `stall-head-c-work.tar.gz` and `rate.tar.gz` (stores of both failed runs). `~/efs-k171` on the host is deleted.
+
+### The stall's cause: two transactions under one id
+
+**Verdict: FAIL, a server defect that this branch does not fix.** `fill_txid`, `src/meta/txn.c` and `src/meta/append_plan.c` are byte-identical in `55a6483a0`, `6edb2848d` and devel `f4b28bb59`. In POSIX terms: metadata operations of one Raft group stop completing; `write()` returns `EAGAIN` or `EIO` after 30 s and `close()` returns `EIO`; no member applies another entry of that group, and by reading a restart replays the same entry.
+
+**Observed in a third stall** (head, `K137_CAPTURE_AT=90`, captured with every process running; the watchdog pauses processes, so it is not a table run). All three members: `applied=18220` in every status from 90.3 to 101.2 s; commit and last index equal and growing, 18,496 to 18,525 in the first 10 s; term 1, one leader. So the log grows and commits. Thread stacks of the three members, twice, and of the mount, once: no member thread is in apply or in a KV scan and none waits for a mutex; leader threads wait in `host_wait_applied` for later indexes. These stacks come from this run only; the two failures above have none.
+
+**From the three stalled runs' Raft logs.** The first entry group 0 did not apply is a `RESOLVE` (COMMIT) on shard 1 in all three (index 14,147, 10,590 and 18,221). Its transaction id carries 20 `PREPARE`s on that shard: the append cleanup pages of **two files**, 10 records each (inode, cursor, 8 reservations). No earlier resolve of those logs carries more than 10.
+
+| Step | How known |
+|---|---|
+| A node-issued id is the `CLOCK_REALTIME` nanosecond plus per-node constants (node, `boot_id ^ salt`), with no counter: equal ids mean two calls read the same value | `fill_txid`, `src/server/raft_host.c` |
+| Handler threads read it close together: 10 to 13 pairs of distinct ids under 100 ns apart in each stalled run (1,407 to 2,665 ids) | `txid_census.py` |
+| RESOLVE builds at most 48 batch items (`EFS_TXN_RESOLVE_ITEMS`) and each committed record costs up to three: 20 records need 60. `append_plan.c` sizes a page for one per id (`APPEND_PRUNE_PAGE`, "fit the resolver's fixed 48-item per-participant atomic batch") | by reading |
+| 10 keys under one id resolve; 20 answer `EFS_ERR_NOMEM`, again on a repeat, and all 20 intents stay | `resolve_overflow.c` (memory KV, macOS) |
+| `host_apply` passes `NOMEM` up without a log line; `apply_committed` leaves the applied index and tries the same entry again | by reading |
+
+**Shared ids without a stall.** The first failed run holds a second one (`286c533d…`): two transactions with participant sets (1, 868) and (1, 868, 1735), append cursors of two files, 8 records on shard 1. It applied. By reading, a decision then resolves both transactions' records on a shared shard, so one can be committed or aborted by the other's decision, or resolved half prepared. No wrong data was observed.
+
+**What the client has to do to reach it:** appends to different files whose cleanup the leader starts in the same nanosecond. No request that is new in this change is needed. [K175](../k/K175.md) is not this: no reader holds the KV view while apply waits, and apply is not waiting.
+
+**For the owner of the fix (not built, not tested):** make an id unique per node (for example the larger of the clock and the last issued value plus one, which keeps the first word a birth time), and make a resolve that cannot be built stop the member with a line instead of retrying in silence.
+
+```bash
+python3 scripts/evidence/k171/txid_census.py <member>/mdraft/log/raft.log [--show <id prefix>]
+```
+
+```bash
+cc -std=gnu11 -Iinclude -Isrc -ffunction-sections scripts/evidence/k171/resolve_overflow.c src/meta/txn.c src/kv/kv_mem.c src/kv/kv_key.c -Wl,-undefined,dynamic_lookup -o /tmp/k171-resolve && /tmp/k171-resolve
+```
 
 ### What commits 4 and 5 still need
 
