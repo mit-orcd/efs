@@ -41,17 +41,18 @@ def program(nonce):
         if hook=='security_file_permission':
             body=body.replace('PATH','%d\\t%s').replace('ARGS',',args.mask,path($f->f_path)')
         elif hook=='security_file_open':
-            body=body.replace('PATH','%llu\\t%u\\t%u\\t%s').replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$mount->mnt_id,$f->f_mode,$fs_path')
-            walk=''' $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt));
- $d=$f->f_path.dentry; $fs_path=""; $complete=0;
- unroll(32) {
-  if (!$complete) {
-   if ($d==$d->d_parent) { $complete=1; }
-   else { $fs_path=strcat(strcat("/",str($d->d_name.name)),$fs_path); $d=$d->d_parent; }
-  }
- }
- if (!$complete || $d!=$f->f_inode->i_sb->s_root) { $fs_path="-"; }
-'''
+            # Fixed-size component records avoid unsupported string concatenation.
+            # Recheck every dentry sequence after traversal, so names/parents have
+            # a common stable interval; incomplete or renamed walks are refused.
+            formats='/'.join(['%s']*16)
+            values=','.join('$p'+str(i) for i in reversed(range(16)))
+            body=body.replace('PATH','%llu\\t%u\\t%u\\t%u\\t%u\\t'+formats).replace('ARGS',',$f->f_path.mnt->mnt_root->d_inode->i_ino,$mount->mnt_id,$f->f_mode,$stable,$depth,'+values)
+            walk=' $mount=(struct mount*)((uint64)$f->f_path.mnt - offsetof(struct mount,mnt)); $d=$f->f_path.dentry; $stable=1; $depth=0;\n'
+            for i in range(16):
+                walk+=f" $d{i}=$d; $s{i}=$d->d_seq.seqcount.sequence; $p{i}=\"\"; if ($d!=$d->d_parent) {{ $p{i}=str($d->d_name.name,128); if ($d->d_name.len>=128) {{ $stable=0; }} $depth++; $d=$d->d_parent; }}\n"
+            walk+=' if ($d!=$d->d_parent || $d!=$f->f_inode->i_sb->s_root) { $stable=0; }\n'
+            for i in range(16):
+                walk+=f" if (($s{i}&1) || $s{i}!=$d{i}->d_seq.seqcount.sequence) {{ $stable=0; }}\n"
             body=walk+body
         else:body=body.replace('PATH','-').replace('ARGS','')
         if hook=='security_file_open':body=' if ((($f->f_flags & 3) != 1 && ($f->f_flags & 0x200000) == 0) || ($f->f_mode & 0x100000)) {\n'+body+' }\n'
@@ -83,7 +84,7 @@ def parse(text,stderr=''):
         check(len(fields)>4 and fields[0]=='EVENT' and all(x.isdigit() for x in fields[1:4]),'kernel cgroup identity')
         anchor,cgroup,timestamp=map(int,fields[1:4]);fields=fields[4:];kind=fields[0]
         if kind=='FILE':
-            check(len(fields) in (16,17,19),'file event fields')
+            check(len(fields) in (16,17,21),'file event fields')
             _,pid,tid,op,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen,*rest=fields
             check(op in ('OPEN','MMAP','ACCESS') and all(v.isdigit() for v in [pid,tid,major,minor,inode,generation,mntns,magic,nlink,emajor,eminor,eino,egen]),'file event identity')
             row=dict(kind=kind,pid=int(pid),tid=int(tid),op=op,key=(int(major),int(minor),int(inode),int(generation)),mntns=int(mntns),magic=int(magic),nlink=int(nlink),exe_key=tuple(map(int,(emajor,eminor,eino,egen))))
@@ -92,9 +93,11 @@ def parse(text,stderr=''):
                 mask,path=rest;check(path.startswith('/') and len(path.encode())<511,'unresolved/truncated kernel path')
                 row.update(mask=int(mask),path=path)
             elif op=='OPEN':
-                check(len(rest)==4 and all(x.isdigit() for x in rest[:3]),'open mount/path fields')
-                row['mount_root_inode']=int(rest[0]);row['mount_id']=int(rest[1]);row['mode']=int(rest[2]);row['fs_path']=rest[3]
-                check(rest[3]=='-' or (rest[3].startswith('/') and len(rest[3].encode())<511),'unresolved/truncated filesystem path')
+                check(len(rest)==6 and all(x.isdigit() for x in rest[:5]),'open mount/path fields')
+                row['mount_root_inode']=int(rest[0]);row['mount_id']=int(rest[1]);row['mode']=int(rest[2])
+                components=[v for v in rest[5].split('/') if v]
+                check(all(len(v.encode())<127 and v not in ('.','..') for v in components),'truncated/ambiguous open component')
+                row['fs_path']='/'+'/'.join(components) if rest[3]=='1' and len(components)==int(rest[4]) else '-'
             else:check(rest==['-'],'file-object event fields')
         elif kind in ('EXEC','FORK','EXIT'):
             check(len(fields)==(8 if kind=='EXEC' else 3) and fields[1].isdigit() and fields[2].isdigit(),'process event fields')
