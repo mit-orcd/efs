@@ -13,6 +13,9 @@ b = s.index('static int put_recv_reply(')
 f = csrc.module('efs_fuse')
 w = f.index('static int fuse_write_admit(size_t size)\n')
 wrapper = f[w:f.index('\n}\n', w) + 3]
+m = s.index('static void put_full_stored(void)')
+raced = s[m:s.index('\n}\n', m) + 3].replace('put_full_stored', 'put_full_stored_raced').replace(
+    '__atomic_load_n', 'raced_load')
 code = r'''
 #include "efs/protocol.h"
 #include "progress.h"
@@ -44,10 +47,12 @@ static int efs_client_session_fenced(void) { return fenced; }
 static void (*during)(void); /* what the mount hears while the call runs */
 static int fuse_write_admit_run(size_t n, struct efs_buf_pressure_waiter *p) { (void)n; (void)p; if (during) during(); return run_rc; }
 ''' + wrapper + r'''
-/* what write() returns when the run ends EAGAIN, and EIO past its deadline */
-static void returns(int again, int io) {
+/* what write() returns when the run ends EAGAIN, EIO past its deadline, and with
+ * an exchange its deadline cut */
+static void returns(int again, int io, int cut) {
     past = 0; run_rc = -EAGAIN; assert(fuse_write_admit(1) == again);
     past = 1; run_rc = -EIO; assert(fuse_write_admit(1) == io);
+    past = 1; run_rc = -ETIMEDOUT; assert(fuse_write_admit(1) == cut);
 }
 static void members(unsigned n) { g_client.node_count = n; for (unsigned i = 0; i < n; i++) g_client.nodes[i].id = i + 1; }
 static void refuse(unsigned id, uint8_t wait, uint64_t reclaimed) {
@@ -65,7 +70,21 @@ static void hear_refused_then_stored(void) { refuse_all(100); put_full_stored();
 static void hear_stored_then_refused(void) { put_full_stored(); refuse_all(100); }
 static void hear_refused_then_accepted(void) { refuse_all(100); for (unsigned i = 1; i <= 3; i++) put_full_accepted(i); }
 static void hear_one_refused(void) { refuse(1, 1, 100); }
-static void hear(void (*h)(void), int again, int io) { during = h; returns(again, io); during = NULL; }
+static void hear(void (*h)(void), int again, int cut) { during = h; returns(again, -EIO, cut); during = NULL; }
+/* put_full_stored with another PUT thread acting after its `race_at`th load: one more
+ * refusal, then that thread's chunk is stored; or, with `older`, an earlier store's
+ * lower mark lands. */
+static void put_full_stored_raced(void);
+static int race_at, loads, older;
+static uint64_t raced_load(uint64_t *p, int order) {
+    uint64_t v = __atomic_load_n(p, order);
+    if (++loads == race_at) {
+        if (older) g_put_refused_kept = g_put_refused_all - 1;
+        else { g_put_refused_all++; put_full_stored(); }
+    }
+    return v;
+}
+''' + raced + r'''
 int main(void) {
     members(3);
     assert(!efs_client_put_cluster_full() && !ask());
@@ -74,14 +93,14 @@ int main(void) {
     assert(put_full_cluster(1) && !ask() && !ask() && !g_put_full_asking);
     /* a recent refusal is no verdict on a failure with another cause: the call keeps its errno */
     assert(!efs_client_put_cluster_full());
-    returns(-EAGAIN, -EIO);
+    returns(-EAGAIN, -EIO, -EIO);
     /* the call's own window: refused during it and nothing stored since is ENOSPC for the call that
      * ran out of time or room; an I/O error stays one */
-    hear(hear_refused, -ENOSPC, -EIO);
-    hear(hear_stored_then_refused, -ENOSPC, -EIO);
+    hear(hear_refused, -ENOSPC, -ENOSPC);
+    hear(hear_stored_then_refused, -ENOSPC, -ENOSPC);
     hear(hear_refused_then_stored, -EAGAIN, -EIO);   /* a chunk stored after the refusal */
     hear(hear_refused_then_accepted, -EAGAIN, -EIO); /* the full members take fragments again */
-    returns(-EAGAIN, -EIO);                          /* a call that began afterwards */
+    returns(-EAGAIN, -EIO, -EIO);                    /* a call that began afterwards */
     fenced = 1; hear(hear_refused, -EAGAIN, -EIO); fenced = 0;
     members(4); put_full_accepted(2); put_full_accepted(3);
     hear(hear_one_refused, -EAGAIN, -EIO);           /* a stripe is left to place on */
@@ -95,7 +114,7 @@ int main(void) {
     assert(put_full_slots_final(slots, 7));
     assert(g_put_full[1].said && g_put_full[2].said && g_put_full[3].said && lines == 3);
     assert(efs_client_put_cluster_full());
-    returns(-ENOSPC, -ENOSPC);
+    returns(-ENOSPC, -EIO, -ENOSPC); /* a final verdict renames no EIO of another cause */
     assert(!efs_client_put_full_ask(0) && !g_put_full_asking);
     assert(!ask() && g_put_full_asking);
     assert(ask() == 1 && efs_client_put_full_ask(0) == 1);
@@ -130,7 +149,7 @@ int main(void) {
     for (unsigned i = 1; i <= 3; i++) put_full_accepted(i);
     assert(!g_put_full[1].said && !g_put_full[3].said);
     assert(!put_full_cluster(1) && !ask() && !ask());
-    returns(-EAGAIN, -EIO);
+    returns(-EAGAIN, -EIO, -EIO);
     /* answers older than the wait bound say nothing */
     now += 1000; refuse(1, 0, 0);
     assert(!ask() && ask() == 1);             /* wait = 0: final at the first answer */
@@ -154,6 +173,18 @@ int main(void) {
     /* three members, one full, one down: one up is not a quorum */
     members(3); down = 1u << 3; now += EFS_WAIT_B_MS; refuse(1, 0, 0);
     assert(efs_client_put_cluster_full());
+    /* two stored chunks race: the mark of the later one is not moved back */
+    for (race_at = 1; race_at <= 2; race_at++) {
+        g_put_refused_all++;
+        loads = 0;
+        put_full_stored_raced();
+        assert(g_put_refused_kept == g_put_refused_all);
+    }
+    /* and an earlier one landing in between does not keep the later mark back */
+    g_put_refused_all += 2;
+    older = 1; race_at = 2; loads = 0;
+    put_full_stored_raced();
+    assert(g_put_refused_kept == g_put_refused_all);
     puts("K176 full ask: unchanged before the verdict, one asker per interval and at a time, "
          "memory for the rest, cleared by a rise or an accept, stale answers PASS");
     return 0;

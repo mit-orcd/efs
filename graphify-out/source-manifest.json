@@ -3479,7 +3479,7 @@
     "src/client/efs_fuse/release.h": "75b59f0a6f9692d79d494cb2201a52dbacb6cb6939481b865506830c14705921",
     "src/client/efs_fuse/support.c": "085b5bbcb24defa2d9e46212ea2751f168c37eee542f5b559d8ced32213ad450",
     "src/client/efs_fuse/support.h": "4392e4879773b2a3580a62847eaa7f943403c50662e9d510c7c5fbf2ca53a0d6",
-    "src/client/efs_fuse/write.c": "f8e82ff25c424c26ca736c78ac85b14eac799f0af18f0b4fe6a9b2f9d7519c90",
+    "src/client/efs_fuse/write.c": "5391c809735d523a254773f07ce01d3308399dc67908f47da3645c0a38aceee9",
     "src/client/efs_fuse/write.h": "cabb5f585c89dc5c5a04b44f7fcaf46bd83ab6a79e38ec3fbcbca146e798f4ea",
     "src/client/efs_fuse/writeback.c": "e1febdb5d160a07a30357c7b458122a0c30b2b20a79aec58cecfa5ab0f307f23",
     "src/client/efs_fuse/writeback.h": "2200d8e0981af48f62e9cd79b54bc080e306f4874c6e47821092e4f8eb7a2e64",
@@ -3506,7 +3506,7 @@
     "src/client/stage_evict.c": "b2270935027abfc1dcd66de54aa0620e378ef1199d63b06d7e0fa6a0c036efe5",
     "src/client/stop_control.h": "fbf5a9f0fe722f193bc462740a6d87d4cabeb41f84810240fefb72965c605575",
     "src/client/stop_phase.c": "ff693f481ac8a0ca7c30c0d75cbf6c32508dc2aa6d1248f15172888173d6bed1",
-    "src/client/write.c": "52f9d9f5a9039e9c6c5630778c2e6d11876bd27ed7160321a90ac62eaf51a235",
+    "src/client/write.c": "73b4c04756ad2a84c5b7204c715176505e109b5cf3193827804677bc4e29f591",
     "src/client/writer_state.c": "ada9b17026996ddebd4179e71fb5d698920f6a57b998688c3cd6856f8d57df1e",
     "src/common/README.md": "4702151bcc1b67b74e9971a1a484b2747f9ddc4724fb0a360d921551aadc23fb",
     "src/common/batch_obs.c": "e72017dfec6c94e04e039bf95b4502104039c7285785b0b33bfe8c3756a195b3",
@@ -4290,7 +4290,7 @@
     "tests/test_k171_report_wait.py": "58160ad2a1e04c424793350f392440741cd09d09d06b255b044804fa4f85814b",
     "tests/test_k171_ticket_wait.py": "80ce16ae5797ab3bd89c03e464f37f45230aca7b1a6bd718319ae37459c8499f",
     "tests/test_k176_flush_park.py": "2791d2f490df501d4c098280db7cb845c8732188fb0cd79e4c4ae1b7dcb9ac25",
-    "tests/test_k176_full_ask.py": "314efdc20dc3ead73ba603c02833aae1d03a6355984ccfed902e675e7dfaa6c0",
+    "tests/test_k176_full_ask.py": "4f9f67115aa9b9339be679420ac430f9ed13c1ba43505288ca2cfe362f5e8720",
     "tests/test_k176_full_store.py": "1bc28aeaab853b734d01d74f317555e7ffbdbe1b9ba550fcdaca80a74477e4bb",
     "tests/test_k176_full_verdict.c": "a040d7f3ad4cb81f9287161ae3ef1736a6431e214d3ac431dcf2ce23f1be8f69",
     "tests/test_k184_create_stale.py": "035f17d6bc78256ac27dcbb78ce4cecae9f81e92b0d8d32d1a41ec496cb2f8d6",
@@ -4479,7 +4479,7 @@
     "tests/test_prepare_bounds.py": "b0a47bbe9c6253e762d57834c89803c5a2836617f1d71de11f3a1820a255d271",
     "tests/test_prepare_cohort.py": "77ab7ff3fcdef7c7f91e5f01614de3214af49bdc44dc0bcf9843e44e00855139",
     "tests/test_prepare_wait_progress.py": "2e11b77cf16519d114c7365bcf16868e9026a7fd1b7e6e0bc3b3410904bd5097",
-    "tests/test_pressure_admission.py": "0de6565be423ee5fb6ab030c20b27c90791fb0fbf08fad861d1befad1e373331",
+    "tests/test_pressure_admission.py": "546c46c95620c06a36ae2d3f46645f904743cf0bd361da74416248ccfb195675",
     "tests/test_pressure_background.py": "51913fe420dad1b2c1f6a882cdc38df7b72c495e6b3caaecda922317c4d7c689",
     "tests/test_pressure_cohort.py": "5237bbba0d3b603f34a8dfaa5fefb62616563c6d331e7036c7f7f742ba12d5ff",
     "tests/test_pressure_contention.py": "30ea071539ee1316ac2e2e2001755e271a84f4cec2034fa2fc385f3e529554bc",
@@ -4850,5 +4850,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c6eb641099e3787d30e947450aecd781083007d8"
+  "source_commit": "4dd19b8aae8a93f440b1517b81b34d25ab769d8d"
 }

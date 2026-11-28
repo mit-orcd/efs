@@ -3697,8 +3697,13 @@ int efs_client_put_cluster_full(void)
 /* A chunk was stored: the refusals so far no longer speak for the store. */
 static void put_full_stored(void)
 {
-    __atomic_store_n(&g_put_refused_kept,
-                     __atomic_load_n(&g_put_refused_all, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    uint64_t seen = __atomic_load_n(&g_put_refused_all, __ATOMIC_RELAXED);
+    uint64_t kept = __atomic_load_n(&g_put_refused_kept, __ATOMIC_RELAXED);
+    /* PUT threads race: the mark only moves forward. */
+    while (kept < seen &&
+           !__atomic_compare_exchange_n(&g_put_refused_kept, &kept, seen, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        ;
 }
 
 uint64_t efs_client_put_refused(void)
@@ -5055,13 +5060,14 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         if (rc == EFS_OK && away_mask) /* stays on two fragments */
             rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, -1);
         if (rc == EFS_OK) {
-            put_full_stored(); /* K176 */
             /* K35: fsync proves this object from its acknowledgements. */
             struct efs_put_phase_token stripe_phase=efs_put_phase_begin(EFS_PP_STRIPE);
             rc = efs_client_stripe_note(ticket, ack_seq, ack_epoch, ack_pos);
             efs_put_phase_end(stripe_phase,rc);
-            if (rc == EFS_OK)
+            if (rc == EFS_OK) {
+                put_full_stored(); /* K176 */
                 break;
+            }
             efs_client_degraded_drop(ino, chunk_index, ticket->object);
         }
         efs_client_put_release(ticket->id.seq, 0);

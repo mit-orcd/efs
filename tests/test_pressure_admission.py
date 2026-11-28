@@ -53,7 +53,7 @@ static int fuse_pressure_kick(void){kicks++;return worker;}
 static void efs_buf_budget_stats(uint64_t*a,uint64_t*b,uint64_t*c,uint64_t*d){*a=*b=*c=*d=0;}
 static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;}
 static int trims;
-static void efs_rdcache_trim(void){trims++;}
+static int trim_takes;static void efs_rdcache_trim(void){trims++;if(trim_takes)available=0;}
 static void efs_dcache_trim_metadata(void){}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after?0:42;}
 static void efs_buf_drain_enter(void){}
@@ -97,6 +97,10 @@ assert(!fuse_write_admit(1048576)&&credit&&!claims&&drains==before);efs_buf_unre
 /* verdict standing, no interval elapsed: ENOSPC before any cache work, nothing sent or waited for */
 available=0;due=0;trims=0;
 assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==before&&!claims&&!waits&&!trims);
+/* a fenced session is told EIO, not the remembered verdict: with no room, and with room that is gone again */
+fenced=1;assert(fuse_write_admit(1048576)==-EIO&&!credit&&drains==before&&!trims);
+worker=0;available=1;trim_takes=1;assert(fuse_write_admit(1048576)==-EIO&&!credit&&drains==before);
+fenced=0;available=1;assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==before);worker=1;trim_takes=0;trims=0;
 /* interval elapsed: one write drains (asks), the next is answered from memory */
 due=1;
 assert(fuse_write_admit(1048576)==-ENOSPC&&drains==before+1&&claims==1);
@@ -111,9 +115,9 @@ assert(!fuse_write_admit(1)&&credit&&claims==2&&waits==1&&releases==1);efs_buf_u
 full=1;expired=0;deadline=0;
 run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
 run_rc=-EIO;assert(admit_caller(1)==-EIO); /* an I/O error inside the call's time stays one */
-expired=1;assert(admit_caller(1)==-ENOSPC); /* final verdict: any EIO once the time is out */
-fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
+expired=1;assert(admit_caller(1)==-EIO); /* final verdict: an EIO of another cause stays one at the deadline too */
 run_rc=-ENOMEM;assert(admit_caller(1)==-ENOMEM);
+run_rc=-ETIMEDOUT;assert(admit_caller(1)==-ENOSPC);fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
 full=0;run_rc=-EIO;assert(admit_caller(1)==-EIO);run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);
 /* refused during the call, no final verdict: only the call that ran out of time or room; an EIO that is
  * not a cut exchange stays, also past the deadline */
@@ -137,6 +141,9 @@ CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-ENOSPC&&now==deadline&&!credit);
 CUT(EFS_ERR_NET,0,29000);assert(admit_real(1)==-EIO&&now<deadline);
 CUT(EFS_ERR_NET,0,29000);assert(fuse_write_admit(1)==-EIO); /* the run marks nothing inside the time */
 CUT(-99,1,1);assert(admit_real(1)==-EIO&&now==deadline);
+full=1;CUT(-99,1,1);assert(admit_real(1)==-EIO&&now==deadline); /* final verdict, another error at the deadline */
+CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-ENOSPC&&now==deadline);
+CUT(EFS_ERR_NET,0,29000);assert(admit_real(1)==-EIO&&now<deadline);full=0;
 since=0;CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-EIO);
 puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline, full verdict from memory PASS");
 }

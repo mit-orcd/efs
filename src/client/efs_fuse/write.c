@@ -75,7 +75,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
      * reservation succeeded goes on and is not logged. */
     int remembered = efs_client_put_full_ask(0);
     if (remembered && !early_drain)
-        return -ENOSPC;
+        return efs_client_session_fenced() ? -EIO : -ENOSPC;
     if (!remembered) {
         efs_buf_budget_stats(&live, &reserved, &backing, &limit);
         efs_buf_metadata_stats(&meta, &meta_reserved, &meta_limit);
@@ -97,7 +97,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     /* K176: the store is full for good. One write() per resend interval runs the
      * drain below and so asks the members; the others are told at once. */
     if (admission == EFS_ERR_BUSY && efs_client_put_full_ask(1))
-        return -ENOSPC;
+        return efs_client_session_fenced() ? -EIO : -ENOSPC;
     if (admission == 0) {
         if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_ino(0))
             return 0;
@@ -245,14 +245,12 @@ static int fuse_write_admit(size_t size)
     int cut = rc == -ETIMEDOUT;
     if (cut)
         rc = -EIO;
-    /* K176: no room because nothing can be stored is ENOSPC. Under a final
-     * verdict that covers EAGAIN and any EIO once the call's time is out. Short
-     * of one, only a call that ran out of time or room while the store refused
-     * during it: EAGAIN, or an exchange its own deadline cut. */
-    if ((rc == -EAGAIN || (rc == -EIO && efs_client_rpc_past_deadline())) &&
-        !efs_client_session_fenced() &&
-        (efs_client_put_cluster_full() ||
-         ((rc == -EAGAIN || cut) && efs_client_put_full_since(refused))))
+    /* K176: no room because nothing can be stored is ENOSPC, for a call that ran
+     * out of time or room: EAGAIN, or an exchange its own deadline cut. Under a
+     * final verdict, or while the store refused during this call. Any other EIO
+     * keeps its name. */
+    if ((rc == -EAGAIN || cut) && !efs_client_session_fenced() &&
+        (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
         rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;
