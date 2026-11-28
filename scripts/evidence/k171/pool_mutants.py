@@ -581,6 +581,8 @@ MUTANTS.update({
     'scope-loop: the chunk map keeps 16 attempts': (
         TURN, 'for (unsigned attempt = 0; scoped || attempt < 16; attempt++) {',
         'for (unsigned attempt = 0; attempt < 16; attempt++) {', MAPGET),
+    'scope-loop: two hints spin without a pause': (
+        TURN, 'if ((!target || attempt >= 15) && (last ||', 'if (!target && (last ||', MAPGET),
     'scope-loop: a refused session command is progress': (
         TURN, 'if(reply.rc==EFS_OK) efs_wait_event();', 'efs_wait_event();', SESSION),
     'scope-loop: a refused ticket is progress': nth(

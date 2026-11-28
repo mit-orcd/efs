@@ -62,6 +62,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **p,uint32_t *n) {
  (void)c;calls++;struct efs_msg_inode_getchunks_reply *r=calloc(1,sizeof(*r));assert(r);
  r->ino=123;r->generation=456;r->status=not_primary && calls==1?EFS_INODE_RPC_NOT_PRIMARY:busy?EFS_INODE_RPC_BUSY:reply_status;
  r->primary_id=not_primary==2?1:0;fill_object_view(r);
+ if(not_primary==3){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=calls&1?2:1;} /* two members naming each other */
  *p=r;*n=efs_getchunks_reply_len(r->count);*type=bad_type?EFS_MSG_VERSION_REPLY:EFS_MSG_INODE_GETCHUNKS_REPLY;
  if(expire_recv)now=deadline;
  return fail_recv||(fail_once&&calls==1);
@@ -85,6 +86,8 @@ int main(void) {
  reset();busy=1;assert(run(&n,&gen)==EFS_ERR_BUSY&&calls==16&&freed==16&&sleeps==15);
  /* K171: a data wait asks past the 16 attempts and ends on lack of progress. */
  reset();fake_scope=1;busy=1;fake_stall=21;assert(run(&n,&gen)==EFS_ERR_BUSY&&calls==20);
+ /* Hints that point at each other: 15 attempts at once, then a pause before each. */
+ reset();n=2;fake_scope=1;not_primary=3;fake_stall=41;assert(run(&n,&gen)==EFS_ERR_BUSY&&calls==40&&sleeps==25);
  /* The exact production retirement read uses a one-record FileID-bound
   * request. A live base/span prevents retirement; packing and irreversible
   * zero-length fence masks do not name the old physical object. */

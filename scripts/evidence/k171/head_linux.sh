@@ -27,7 +27,7 @@ unit)
         getchunks_budget k114_read_sites k150_collector k32_entry_count lease_admission_lock lease_edge_rpc \
         lease_request metadata_retry_budget node_waiter_cut opid_admission publication_session_rpc put_ticket_rpc \
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
-        u4_wait_owner k122_report_loop; do
+        u4_wait_owner k122_report_loop k171_progress; do
         step edited-$t python3 tests/test_$t.py
     done
     step append bash $K/append_linux.sh "$L/append"

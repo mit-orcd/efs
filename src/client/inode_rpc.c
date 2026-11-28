@@ -3455,7 +3455,9 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             free(payload);
             payload = NULL;
             r = NULL;
-            if (!target && (last ||
+            /* K171: past the 16 attempts a hint is paused on too: two members
+             * naming each other must not spin until the data wait ends. */
+            if ((!target || attempt >= 15) && (last ||
                             rpc_writer_retry_pause(attempt) != EFS_OK))
                 return EFS_ERR_BUSY;
             continue;
