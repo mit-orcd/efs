@@ -31,7 +31,12 @@ static int update_rows(struct efs_kv *kv,const efs_ino_t *ids,unsigned count,
         if(!rc)rc=efs_meta_pack_inode(&row,rows[i].value,sizeof(rows[i].value));
         items[i]=(struct efs_kv_item){EFS_KV_PUT,rows[i].key,kn,rows[i].value,sizeof(rows[i].value)};
     }
-    if(!rc)rc=efs_kv_batch(kv,items,count);
+    /* Retain several journal batches per delta, without one WAL append per
+     * row. Alias discovery still has to sort across batch boundaries. */
+    for(unsigned base=0;!rc && base<count;base+=256){
+        unsigned n=count-base;if(n>256)n=256;
+        rc=efs_kv_batch(kv,items+base,n);
+    }
     free(items);free(rows);return rc;
 }
 static int run_fixture(void)
