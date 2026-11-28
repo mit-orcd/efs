@@ -4775,7 +4775,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
               cmd[5]==2?EFS_ERR_OVERFLOW:cmd[5]?EFS_ERR_STALE:EFS_ERR_EXIST);
     }
     if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {
-        if(clen!=45 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_PROTO;
+        /* UNSUPPORTED, as above. */
+        if(clen!=45 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))return EFS_ERR_UNSUPPORTED;
         return efs_meta_apply_expiry_renew(h->kv,rd64be(cmd+1),rd64be(cmd+9),
               rd32be(cmd+17),rd64be(cmd+21),rd64be(cmd+29),rd64be(cmd+37));
     }

@@ -15,6 +15,8 @@ Checked, through host_apply:
   * a CREATE_REFUSAL (the production branch of host_apply_dispatch) with a
     verdict byte above 2, a wrong length or a foreign shard halts the group
     the same way; a valid one applies;
+  * so does an EXPIRY_RENEW with a wrong length or for another group's inode
+    (its production branch); a well-formed one for a missing inode is a verdict;
   * every truncated length of both commands, appended bytes (one byte, a
     whole extra shard, a full extra word), decision values other than
     COMMIT/ABORT, participant counts 0 and EFS_TXN_MAX_PART+1, an
@@ -45,6 +47,7 @@ def between(text, head, end):
     return text[a:text.index(end, a)]
 
 refusal = between(s, '    if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {', '    if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {')
+renew = between(s, '    if(cmd[0]==EFS_MD_CMD_EXPIRY_RENEW) {', '    if(cmd[0]==EFS_MD_CMD_APPEND_CATCHUP)')
 shard_group = between((root / 'include/efs/raft.h').read_text(),
                       'static inline uint8_t efs_raft_shard_group(', '\n}') + '\n}\n'
 
@@ -99,7 +102,7 @@ static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)
 static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t term,uint8_t group,
                                const uint8_t *cmd,uint32_t clen){
     (void)index;(void)term;
-''' + refusal + r'''
+''' + refusal + renew + r'''
     assert(cmd[0]==EFS_MD_CMD_DECIDE || cmd[0]==EFS_MD_CMD_TXN_RETIRE);
     return apply_txn_cmd(h,cmd,clen);
 }
@@ -249,9 +252,21 @@ int main(int argc,char **argv){
         struct efs_opid_reply reply;
         assert(efs_meta_apply_opid_probe(H.kv,sh,&id,&reply)==1 && reply.rc==EFS_ERR_OVERFLOW);
     }
+    /* EXPIRY_RENEW: a frame no build sends halts; a well-formed one (here of a missing inode) is a verdict. */
+    {
+        uint8_t w[46]={EFS_MD_CMD_EXPIRY_RENEW};
+        efs_ino_t ino=2,other=2;
+        while(efs_raft_shard_group(efs_kv_inode_shard(ino))!=2)ino++;
+        while(efs_raft_shard_group(efs_kv_inode_shard(other))==2)other++;
+        wr64be(w+1,ino);wr64be(w+9,1);
+        for(uint32_t l=1;l<45;l++)bad(w,l,"renew truncated");
+        bad(w,46,"renew +1 byte");
+        memcpy(m,w,45);wr64be(m+1,other);bad(m,45,"renew inode of the other group");
+        ok(w,45);
+    }
     efs_kv_lsm_close(H.kv);
     free(keep.b);free(reopened.b);
-    printf("txn apply exact: %u malformed DECIDE/TXN_RETIRE/CREATE_REFUSAL entries halted the group with the store "
+    printf("txn apply exact: %u malformed DECIDE/TXN_RETIRE/CREATE_REFUSAL/EXPIRY_RENEW entries halted the group with the store "
            "unchanged (DECIDE and RETIRE also after restart); valid entries, a conflicting verdict and an unknown "
            "RETIRE advance PASS\n",refused);
     return 0;
