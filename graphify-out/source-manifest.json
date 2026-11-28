@@ -1779,6 +1779,7 @@
     "tests/test_k185_read.py": 2,
     "tests/test_k185_read_truncate.py": 20,
     "tests/test_k189_mkdir_exclusive.py": 18,
+    "tests/test_k189_name_matrix.py": 38,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
     "tests/test_k22_leader_admission.py": 13,
@@ -2328,7 +2329,7 @@
     "docs/how-it-works/architecture.md": "da3431b6806a943bf62c56d79a334fadb41acb1cef32b57ac4459c5d82944a0c",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
     "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
-    "docs/how-it-works/diagnostics.md": "5725fb7ad9c66c3deadbaea13f3dcc5ed845519a62ac2143ae19922a95c05621",
+    "docs/how-it-works/diagnostics.md": "4086322f0352e1998f2f216c8bf125e30ef336f120bd43cf19ef447f8439e190",
     "docs/how-it-works/failure-routes.md": "86bfe0092a7106f7438e874ae473ad2d3fe88ab6d1bf6f04b2133799b4b156b4",
     "docs/how-it-works/failure-tolerance.md": "39d472b112513e0741ab6cf88c5372bce0f1a306aa0aae733e191148efb9ebb2",
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
@@ -2343,7 +2344,7 @@
     "docs/how-it-works/put-report-transfer.md": "abe100fd24f0fcc7f8f84f9a36dcd1cc9f54983797d3f45a6cf72811e4318339",
     "docs/how-it-works/raft-host-map.md": "521d228132a4447f7722bfe8190fe6a22a7afdd77fcdcf773cc7e906d8601850",
     "docs/how-it-works/read-proof-lifetime.md": "4df456cdfc112d7c86c3aa9e5173c198096ecd3939f4690db2d6930e83164e23",
-    "docs/how-it-works/settings.md": "00c2a575c8f1fe42074d357493e143216701376351e327cd390037ef9993bed9",
+    "docs/how-it-works/settings.md": "de04127f6da415af544529d62778b6108c200e3b773d3bcae82a8291b01d02dd",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "db40c812288cc81bf8663ba8bb275e508a11aa277f0ad30232a2213f5399b36c",
@@ -2418,7 +2419,7 @@
     "include/efs/request_receipt.h": "20ac4eb8cf123cd2d342728723355bb59b0304292469dc72fd8336537674a594",
     "include/efs/session.h": "3fe74e5b9dbc81566660ba19476a5a3e26786981e9c993f6ea3a9769d2430e53",
     "include/efs/session_revoke.h": "0f251db524346e48c2f4985e4ff9a46753406b9a179f0f6e2d4bbe8f10f18cb3",
-    "include/efs/settings.h": "f5ee9e57df3147a6d6425bdfdfeda1ea29688ce30b0c9a8d5ee4efede0c4afae",
+    "include/efs/settings.h": "46f1da10a8d321d525306775b663e1f9c3f71dccd55156adc34d3ab83af75a94",
     "include/efs/sim.h": "2f28add6502dfc878738abd9e08d9b11fd74848ca1827dc24fafbfb4de983c43",
     "include/efs/storage_capacity.h": "72917089c2d7aaf144ee21da36c3c795e063f120383823da0ad9d6a4ad87cb21",
     "include/efs/store.h": "41693c3c29a446e6dc87d087fef7ebf80c2552fb6b3c2ed3826f5e471d6f9374",
@@ -3522,7 +3523,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "152849910298c481f3ae7cd5a9a28748a343997d20c9b730272e17de99ce1c56",
+    "src/server/raft_host.c": "7a49a578896e56f5773f1a11fe6b9e96bc3c56aa0df7b412f2f41640ae1853d5",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "d3d8c3f9620ebf5ca665b12ce44807305748f613337902ab48f30dfd11e2f897",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -4159,6 +4160,7 @@
     "tests/test_k185_read.py": "2b2c3b15e49eeb60207605509333cceee7719536b281460ee8985c23d9c19b9f",
     "tests/test_k185_read_truncate.py": "68ffb9bfc0efee4645a97edc6479b1c29b8ee49622656350a5ba6549f0d4f351",
     "tests/test_k189_mkdir_exclusive.py": "eb020c6e37e983e81dbe4a0bd486a0d300f6466ee495be20ecfbd8d4a39dad44",
+    "tests/test_k189_name_matrix.py": "b422950b1b8f7a56caf503225b16c23967b81b092a3f6c6e5ade849d759df32d",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "b55752273f129763d04dfe1aa618c6ea84537eaabbf450914c14f8062ae0832c",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -4248,7 +4250,7 @@
     "tests/test_lookup_path_authority.py": "e9f222d806b9663dff52e0bac85c7d40ac6fa52d277ce16f1527c2c8128bd191",
     "tests/test_lookup_read_group.py": "d4348cf67e6ee604ec02b983919ac5ba45b9376c63576e90cbc2ee9f8dd5a1e6",
     "tests/test_lookup_replacement.py": "b489e12dd58c6dcf26e3720f012e47affcecc0794c820d7b956db35831dd4094",
-    "tests/test_make_test_recipe.py": "9557cd6f5a57f80e0917f8b597d103efa399fdfc51902ae0408eac579bd29664",
+    "tests/test_make_test_recipe.py": "431fe65c9a372f0d8b6dadb8c6f874c8df0c01f34addf327848ed5ac9b26f419",
     "tests/test_make_test_summary_runner.py": "e0cee30b9f676a9d9238effa68be6ed9c6b64f3ae9dbb4d4a0e52111b5266ea8",
     "tests/test_map_fresh_open.py": "08c18cb7b0b4428a0a63f2ca6ee5703c9dc245fe681ce8b54354f0555bae5a47",
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
@@ -4697,10 +4699,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3578
+    "calls": 3587
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "934a9ab581ca69d3a1ef675f58c598eb0faa6885"
+  "source_commit": "a4f4d173eddafe7a364be0c38d4d0c41c8dce5de"
 }
