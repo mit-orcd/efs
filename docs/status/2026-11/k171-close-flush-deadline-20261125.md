@@ -11,6 +11,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **What step 1 does not buy.** The first data leg and the held-unit leg must still fit close's 30 s. The observed first leg was 11.6 s (section 1), so the ior shape on fstor007 may still fail at 30 s; no host run says either way.
 - **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id; [K196](../k/K196.md), blocking, owned by another session).
 - **Change 1, commit 3, with devel `b3efcf2b8` merged and the COMMIT wait as on devel (sections 20 to 22): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
+- **Commit 3 did not land: a K122 run on fstor007 ran 15 minutes instead of 45 s (section 23).** A background REPORT without an answer kept the file from its writers, and the test's own wait stopped finishing. Both fixed; PASS on `xorinox`; NOTRUN on the gate, gcc 11, fstor007, across hosts and RDMA. In the order that triggered it the first `close()` still fails with `EIO`.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -1879,3 +1880,70 @@ python3 scripts/evidence/k171/pool_mutants.py commit:
 The loops are `head_linux.sh`'s identity loop with this test's name and `slow member` as the pass line. The control's slow-member part alone: build `test_data_commit.c` with its include pointed at the old file and `-DEFS_WAIT_B_MS=50u -DEFS_K171_SLOW_MEMBER`, linked with `progress.c`.
 
 Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/mark/` (`SHA256SUMS`, itself `fc064697d4db7e55a2d1728b9b3ea7a1f3d62c5a5eda83075d8314d13691d2a3`; `PRUNED.txt`).
+
+## 23. The 15-minute K122 run: cause, fix, runs (Nov 28)
+
+**Verdict: PASS on `xorinox`** for the fix (limits and NOTRUN below). The failure: gate of devel `3fb2b260d` plus `2edbaa798` (tree `394e1927b`) on fstor007, `python3 tests/test_k122_late_report.py`, started 14:11:08Z, ended by SIGINT after 900 s; the same test passed on node9900. Captures: `/Users/mike/efs-artifacts/merge-wave146-20261128/fstor007-k122-hang/` (all 16 entries of `SHA256SUMS` verify; the file itself hashes `38fead03d5823787…`, not the `911ea2ee…` first quoted).
+
+### What an application saw
+
+The metadata leader accepted the file's REPORTs and answered none (the test's hold hook). Measured with `k122_order_probe.py --probe` on blocking descriptors, in the order where the background REPORT is first:
+
+| Call, in order | devel and `2edbaa798` | fixed |
+|---|---|---|
+| `close()` of the first write | `EIO` after 30 s | `EIO` after 30 s |
+| second `pwrite()` of the same file | **`EAGAIN` after 30 s** (not allowed for a blocking regular file) | returns the full count at once |
+| `fsync()`, then `close()` of it | `EIO` after 30 s each | `EIO` after 30 s each |
+| another file: `pwrite()`, `close()` | full count; `EIO` after 30 s | the same |
+
+Nothing was published while the leader was silent; the bytes stayed marked in the client's cache. When the held copies ran, a fresh mount read the newer bytes (the K122 property).
+
+### Cause
+
+- **Sender.** Not `close()`: a meta-flush pool thread, `meta_flush_main` → `efs_client_report_dirty_ino(ino, 0)` → `report_dirty_ino_run`, asked for by `write_accept_end` 10 ms after the write (`419aa90f3`, on devel). Commit 3 did not change that request. `gdb` shows it on devel and on the gate tree; for the fstor007 run it follows from the client log's attempt pattern (no backtrace names the sender there).
+- **Hold.** A background pass had no deadline: 8 attempts of up to 16 tries, 30 s a receive, holding the file's publication slot; about 32 minutes by those counts (not run to the end). `close()` waited for the slot and returned `rc=-13`, which `efs_fuse_flush_ino` returns as `EIO`.
+- **Why 15 minutes.** The test ended it, not the product. Its wait for the n-th held copy was one regex of n parts joined by `.*`, whose search time about doubles per part (23 copies 5.6 s on the captured node 3 log). Past 30 s the hold was armed too late, copy 27 ran, the second write passed, and the following wait for 26 `dispatched` lines, built the same way, did not finish.
+- **Not new in commit 3.** Natural runs on `xorinox`: 88 on devel and 88 on `394e1927b`, all pass, none in this order. With the order forced, devel fails like the gate tree.
+
+### The change (`ab612c48a`)
+
+- A background send (`!sync`, no caller deadline) is bounded by one receive bound, 30 s plus 0.5 ms a record, and a resend keeps the publication id.
+- A caller that finds its file's slot held marks the holder (`pub_want_locked`). A background pass whose send got no answer then leaves (`report-yield`); its records stay marked. A `sync` REPORT never leaves for a waiter.
+- Test, same order of events and same checks: it counts matching lines instead of the joined regex, and fails if more than 3 copies are held.
+
+### Runs
+
+Rocky 10, gcc 14.3, 16 cores, loopback TCP, buffered, three daemons, quota the fixture default. Tree: `git merge-tree --write-tree 3fb2b260d fd40c6866` = `69d8999f73` (one conflict, in the generated `docs/how-it-works/diagnostics.md`, left with markers). `head_linux.sh` gained its K106 steps afterwards (`06c833fc9`). SHA-256 prefixes: unit and mounted `efs-fuse` `d5b1e7e3`, `efs-mgmt` `ceed9dc0`, `efsd` `17c319e0`, `tests/faults/efsd` `54a798c8`; U1 (`-DEFS_FAULTS=1`) `67a908a5`, `f2267a2b`, `fcc9b054`; loops, forced runs and probe (rebuilt, the build time differs) `de10a618`, `116c960a`, `09cebe47`; devel `2fed6ef4`, `8381c1c2`, `4692139f`; `394e1927b` `09d4ef96`, `41d54686`, `ccb406e3`.
+
+| Part | Result |
+|---|---|
+| `head_linux.sh` `unit` | every step rc=0: `pool_mutants.py` 215 of 215, `progress_mutants.py` 136 of 136, TSan 29 of 29, ASan/UBSan 31 of 31, identity loops 400, 80, 80 without a failure, ten `write.c` unit tests; 5 build warnings, none in `write.c` |
+| `head_linux.sh` `mounted` | 35 of 35: five `test_k122_late_report.py` modes (45 to 49 s), five `test_k122_same_chunk.py` modes, K106 `inflight` `commit`, `report`, `reportrewrite` (6.2 s), `test_k106_halt_fsync_live.py` (3,768 operations, no error, longest `fsync` 6.2 s), and section 22's list |
+| natural loop, fixed tree, 8 at a time | 96 of 96 pass, 45 to 48 s, one copy held each, **0 runs with a copy held over 40 s after `close()` returned**; devel 88 and `394e1927b` 88: also 0 |
+| forced order, old test, devel | 3 of 3 not finished in 120 s, 4 copies held |
+| forced order, new test, devel binaries | 3 of 3 fail at 96 s: `4 REPORT copies held; the close is over` |
+| forced order, fixed tree | 9 of 9 pass (default 5, `control` 2, `two` 2); one default run held 2 copies and took 78 s, the others 1 copy and 46 to 48 s; 0 late holds |
+| forced order, `delta`, `two-delta` | NOTRUN: 4 runs, the order did not form (no REPORT before `close()`); they ran as natural ones and pass |
+
+### Limits
+
+- **The first `close()` still fails** in this order, on devel as before: its 30 s wait and the holder's 30 s receive end within milliseconds of each other. One lost reply to a background REPORT on a healthy cluster fails the `close()` that waits behind it.
+- A REPORT of many records has a receive bound above 30 s (0.5 ms a record), so a waiter can still time out first; `write()` then returns `EAGAIN`. Also so behind a `sync` holder. For commit 4.
+- A background pass that nobody waits for now gives up after its 8 attempts, about 4 minutes (about 32 before). The records stay marked until the next write, `fsync` or `close` of the file.
+- If the forced order with 2 copies met `control`, `delta` or `two-delta`, that run would pass 70 s, their budget rows (not seen: natural runs 0 in this order, `control` forced 46 and 48 s).
+- NOTRUN: the gate, gcc 11, fstor007, across hosts, RDMA, a live leader that answers after more than 30 s.
+- While the unit run was going I replaced `head_linux.sh` in its tree; after its last step bash ran one U1 step without the fault build (rc=1, no leftovers). The unit steps had finished.
+
+### Reproduce
+
+```bash
+# xorinox; trees ~/efs-k171/k122-<devel|gate|fix> from git archive, built: make -j16 efs-fuse efs-mgmt tests/faults/efsd
+bash scripts/evidence/k171/head_linux.sh k122-fix <commit> unit      # in screen, then mounted
+TREES="devel gate" bash scripts/evidence/k171/k122_loop.sh <batch> 4           # in screen; fixed: TREES=fix, 8
+TREES=fix CMD=<abs>/scripts/evidence/k171/k122_forced.py ARG=<mode> START_S=1 bash scripts/evidence/k171/k122_loop.sh <batch> 3
+python3 scripts/evidence/k171/k122_order_probe.py --probe   # from a tree root; gdb of the sender: without --probe
+```
+
+devel "new test": a copy of the devel tree with the fixed `tests/test_k122_late_report.py` and `tests/k33_daemons.py`. A run that `timeout` kills can leave its `efs-fuse`; one did (stopped by pid).
+
+Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/k122/` (`SHA256SUMS`, itself `e4a7c94b0b6de82c804067ccef2658f525244e8bda6ef02a04aa0ed6c7725d15`; `PRUNED.txt`).
