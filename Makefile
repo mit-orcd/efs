@@ -264,6 +264,7 @@ test-report-pressure:
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_unit_gate.py
 	python3 tests/test_k171_append_handoff.py
+	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
@@ -1416,8 +1417,8 @@ tests/test_put_upload_server: tests/test_put_upload_server.c src/server/put_uplo
 tests/test_put_orphan_server: tests/test_put_orphan_server.c src/server/put_orphan.c src/server/put_fence.c include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_data_commit tests/test_data_commit_index: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/client_internal.h include/efs/protocol.h
-	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< -lpthread
+tests/test_data_commit tests/test_data_commit_index: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
 src/server/raft_host.o tests/test_query_refresh: src/server/query_refresh.h src/server/query_export_lease.h
 src/server/read_proof.o: src/server/read_index_pair_remote.h

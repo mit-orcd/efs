@@ -33,6 +33,7 @@ HELD = 'test_k171_held_unit_deadline'
 DRAIN = 'test_wb_drain_budget'
 OPEN, HANDOFF = 'src/client/efs_fuse/open.c', 'test_k171_append_handoff'
 PREPARED, BATCH = 'test_append_prepared', 'test_meta_flush_batch'
+DC, PROOF, CUT = 'src/client/data_commit.c', 'test_k171_commit_wait', 'test_k106_commit_cut'
 PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
 
 MUTANTS = {
@@ -205,6 +206,20 @@ MUTANTS = {
     'handoff: a publication with no row stays watched': (
         OPEN, '    efs_watch_drop(pub);\n    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n',
         '    efs_cv_broadcast(&g_append_pub_cv);\n    struct efs_open_ref *r = open_ref_find(ino);\n    if (!r || r->append_pub != pub)\n        return NULL;\n    efs_watch_drop(pub);\n', HANDOFF),
+    'commit: an answer renews nothing': (DC, 'efs_wait_moved(&w, answered);', '(void)0;', PROOF),
+    'commit: the operation around hears nothing': (
+        DC, 'efs_wait_event(); /* progress of an operation around this one */', '(void)0;', PROOF),
+    'commit: an end of all wakes the proof only later': (DC, 'g->completed >= n || ', '(n == 0) || ', PROOF),
+    'commit: the proof keeps no reserve': (
+        DC, 'uint64_t proof_at = deadline - reserve;', 'uint64_t proof_at = deadline;', PROOF),
+    'commit: the reserve is not capped': (DC, 'if (reserve > 5000) reserve = 5000;', '', PROOF),
+    'commit: the sleep ignores the proof time': (
+        DC, 'efs_wait_cond(&w, &g->cv, &g->mu, NULL, proof_at)', 'efs_wait_cond(&w, &g->cv, &g->mu, NULL, 0)', PROOF),
+    'commit: the enclosing end is ignored': (DC, 'deadline = outer->absolute_ms;', '(void)0;', PROOF),
+    'commit: any end counts as an answer': (
+        DC, 'if (j->rc == EFS_OK) /* a refusal or a failure is no progress */\n', '', CUT),
+    'commit: an answer is not stamped': (
+        DC, 'j->group->answered_ms = efs_wait_now_ms();', '(void)0;', CUT),
     'stage: takes a free slot past a queued REPORT': (
         PUT, 'int slot = pub_get_locked(p->ino, 1, end);',
         '(void)end;\n    int slot = pub_has_locked(p->ino) ? -1 : pub_take_locked(p->ino, NULL, 0);', PREPARED),

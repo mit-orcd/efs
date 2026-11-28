@@ -32,7 +32,7 @@ def main():
         stripe=(HERE/'stripe_before_publish.c').read_text().replace('#define main upstream_data_commit_main\n#include "../test_data_commit.c"\n#undef main','#include "'+str(d/'fixture.h')+'"')
         (d/'stripe.c').write_text(stripe)
         cases=[('receipt',cc+flags+[str(d/'receipt.c')],[str(d/'receipt'),'fixed']),
-               ('stripe',cc+flags+['-I'+str(ROOT/'src/client'),str(d/'stripe.c')],[str(d/'stripe'),'fixed'])]
+               ('stripe',cc+flags+['-I'+str(ROOT/'src/client'),str(d/'stripe.c'),str(ROOT/'src/client/progress.c')],[str(d/'stripe'),'fixed'])]
         store_flags=['-I'+str(ROOT/'src/raft'),'-I'+str(ROOT/'deps/blake3'),'-DBLAKE3_NO_SSE2','-DBLAKE3_NO_SSE41','-DBLAKE3_NO_AVX2','-DBLAKE3_NO_AVX512','-DBLAKE3_USE_NEON=0']
         store_src=[str(HERE/'index_alias.c')]+[str(d/f) for f in ['raft_disk.c','raft_mem.c','raft_log.c','checksum.c','batch_obs.c']]+[str(ROOT/'deps/blake3'/p) for p in ['blake3.c','blake3_dispatch.c','blake3_portable.c']]
         cases.append(('index',cc+flags+store_flags+store_src,[str(d/'index'),str(d/'store'),'fixed']))

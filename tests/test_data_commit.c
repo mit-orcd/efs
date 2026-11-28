@@ -47,6 +47,7 @@ static uint64_t mono_ms(void)
 }
 static __thread uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
 struct efs_conn *efs_client_conn_get(efs_node_id_t id) { assert(id && id < NN); return down[id] ? NULL : &conns[id]; }
 int efs_client_node_reprobe(efs_node_id_t id) { return !down[id]; }

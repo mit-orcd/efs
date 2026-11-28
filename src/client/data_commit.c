@@ -1,6 +1,7 @@
 #include "client_internal.h"
 #include "efs/protocol.h"
 #include "efs/put_ticket.h"
+#include "progress.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -281,8 +282,9 @@ void efs_client_stripe_closed(const struct efs_put_ticket *ticket)
 
 struct commit_group {
     pthread_mutex_t mu;
-    pthread_cond_t cv;
+    struct efs_cv cv;
     unsigned completed;
+    uint64_t answered_ms; /* the last COMMIT answered OK; 0 none */
 };
 struct commit_job {
     efs_node_id_t node;
@@ -363,9 +365,45 @@ static void *commit_one(void *arg)
     pthread_mutex_lock(&j->group->mu);
     j->done = 1;
     j->group->completed++;
-    pthread_cond_broadcast(&j->group->cv);
+    if (j->rc == EFS_OK) /* a refusal or a failure is no progress */
+        j->group->answered_ms = efs_wait_now_ms();
+    efs_cv_broadcast(&j->group->cv);
     pthread_mutex_unlock(&j->group->mu);
     return NULL;
+}
+
+/* K171: wait for the COMMITs, then let the metadata proof start: when all
+ * have ended, B after the last one answered (or after the start), or at the
+ * proof reserve before the end (`deadline`, or an enclosing scope's earlier
+ * one), whichever is first. A COMMIT still running keeps its own attempt; two
+ * durable fragments can take their degraded mark before it ends. */
+static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadline)
+{
+    const struct efs_wait_scope *outer = efs_wait_current();
+    if (outer && outer->absolute_ms && outer->absolute_ms < deadline)
+        deadline = outer->absolute_ms;
+    uint64_t now = efs_wait_now_ms(), answered = 0;
+    uint64_t reserve = deadline > now ? (deadline - now) / 4 : 0;
+    if (reserve > 5000) reserve = 5000;
+    uint64_t proof_at = deadline - reserve;
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&g->mu);
+    for (;;) {
+        if (g->answered_ms != answered) {
+            answered = g->answered_ms;
+            efs_wait_moved(&w, answered);
+            efs_wait_event(); /* progress of an operation around this one */
+        }
+        if (g->completed >= n || efs_wait_now_ms() >= proof_at ||
+            efs_wait_cond(&w, &g->cv, &g->mu, NULL, proof_at) != EFS_OK)
+            break;
+    }
+    pthread_mutex_unlock(&g->mu);
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
 }
 
 static char frag_letter(uint8_t st)
@@ -469,23 +507,11 @@ static int stripe_prove(efs_ino_t ino, int all)
         return EFS_OK; /* nothing this client wrote is unproven */
 
     uint8_t *attempted = calloc(ns, 1);
-    struct commit_group group = { .mu = PTHREAD_MUTEX_INITIALIZER };
-    pthread_condattr_t attr;
-    int attr_rc = pthread_condattr_init(&attr);
-    int cv_rc = attr_rc;
-    if (!attr_rc) {
-        cv_rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-        if (!cv_rc) cv_rc = pthread_cond_init(&group.cv, &attr);
-        pthread_condattr_destroy(&attr);
-    }
-    if (!attempted || cv_rc) {
-        if (!cv_rc) pthread_cond_destroy(&group.cv);
-        pthread_mutex_destroy(&group.mu);
-        int error = attempted ? EFS_ERR_IO : EFS_ERR_NOMEM;
-        free(attempted);
+    if (!attempted) {
         free(snap);
-        return error;
+        return EFS_ERR_NOMEM;
     }
+    struct commit_group group = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = EFS_CV_INIT };
 
     uint64_t need = 0;
     for (uint32_t k = 0; k < ns; k++)
@@ -504,22 +530,8 @@ static int stripe_prove(efs_ino_t ino, int all)
             commit_one(&jobs[n]);
         n++;
     }
-    /* Leave a bounded opportunity for metadata proof while a slow COMMIT
-     * still owns its original deadline. Do not shorten any storage RPC or
-     * reset/extend the enclosing budget: two durable fragments can acquire
-     * their required degraded mark before the last worker times out. */
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    uint64_t now_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-    uint64_t reserve = deadline > now_ms ? (deadline - now_ms) / 4 : 0;
-    if (reserve > 5000) reserve = 5000;
-    uint64_t proof_at = deadline - reserve;
-    struct timespec until = { .tv_sec = proof_at / 1000,
-                              .tv_nsec = (long)(proof_at % 1000) * 1000000 };
-    pthread_mutex_lock(&group.mu);
-    while (group.completed < (unsigned)n)
-        if (pthread_cond_timedwait(&group.cv, &group.mu, &until) != 0)
-            break;
-    pthread_mutex_unlock(&group.mu);
+    /* Do not shorten any storage RPC or reset/extend the enclosing budget. */
+    commit_group_wait(&group, (unsigned)n, deadline);
 
     int rc = EFS_OK, expired_logged = 0;
     unsigned logged = 0, marked = 0, remaining = ns, by_history = 0, lost_frags = 0;
@@ -669,7 +681,6 @@ static int stripe_prove(efs_ino_t ino, int all)
                 "%u lost\n", what, by_history, lost_frags);
     for (int i = 0; i < n; i++)
         free(jobs[i].hist);
-    pthread_cond_destroy(&group.cv);
     pthread_mutex_destroy(&group.mu);
     if (marked > 8)
         fprintf(stderr, "%s: %u more stripes marked degraded\n", what, marked - 8);
