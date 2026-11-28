@@ -75,11 +75,11 @@ def run_case(case, m, problems):
     elif case == 'eight':
         one_burst('mknod', 8, mknod, stat.S_ISREG)
     else:
-        source = m.path / 'source'
-        source.write_bytes(b'')
+        for i in range(8):  # one link source per thread: 8 threads linking one file serialize on its row
+            (m.path / f'source{i}').write_bytes(b'')
         one_burst('mkdir', 8, lambda d, n: os.mkdir(d / f'f{n}'), stat.S_ISDIR)
         one_burst('symlink', 8, lambda d, n: os.symlink('target', d / f'f{n}'), stat.S_ISLNK)
-        one_burst('link', 8, lambda d, n: os.link(source, d / f'f{n}'), stat.S_ISREG)
+        one_burst('link', 8, lambda d, n: os.link(m.path / f'source{n % 8}', d / f'f{n}'), stat.S_ISREG)
 
 
 def main(argv):

@@ -930,16 +930,11 @@ void efs_pending_create_queue(struct efs_pending_create *entry)
     *tail=entry;
     pthread_mutex_unlock(&g_pending_create_mu);
 }
-/* Resolve abandoned CREATE, then clear only its exact pending token. Never
- * unlink a name after an ambiguous result: other clients may have moved it. */
-static int efs_pending_create_drain(void)
+/* Resolve a CREATE no descriptor owns, then clear only its exact pending token.
+ * Never unlink a name after an ambiguous result: other clients may have moved it.
+ * EFS_OK: nothing is owed and the entry is freed; otherwise it stays the caller's. */
+static int efs_pending_create_step(struct efs_pending_create *entry)
 {
-    pthread_mutex_lock(&g_pending_create_mu);
-    struct efs_pending_create *entry=g_pending_creates;
-    if(entry)g_pending_creates=entry->next;
-    unsigned count=g_pending_create_count;
-    pthread_mutex_unlock(&g_pending_create_mu);
-    if(!entry)return count?EFS_ERR_BUSY:EFS_OK;
     struct efs_client_create_request *request=&entry->request;
     int rc=EFS_OK;
     if(!request->attempted && !request->complete) {
@@ -962,10 +957,40 @@ static int efs_pending_create_drain(void)
         }
         (void)efs_client_create_reset(request);
     }
-    efs_pending_create_free(entry);return EFS_ERR_BUSY;
+    efs_pending_create_free(entry);return EFS_OK;
 pending:
-    efs_pending_create_queue(entry);
     return rc==EFS_OK?EFS_ERR_BUSY:rc;
+}
+static int efs_pending_create_drain(void)
+{
+    pthread_mutex_lock(&g_pending_create_mu);
+    struct efs_pending_create *entry=g_pending_creates;
+    if(entry)g_pending_creates=entry->next;
+    unsigned count=g_pending_create_count;
+    pthread_mutex_unlock(&g_pending_create_mu);
+    if(!entry)return count?EFS_ERR_BUSY:EFS_OK;
+    int rc=efs_pending_create_step(entry);
+    if(rc==EFS_OK)return EFS_ERR_BUSY;
+    efs_pending_create_queue(entry);
+    return rc;
+}
+/* K192: mknod() opens no descriptor, so nothing adopts its pending token. It is
+ * cleared here on the caller's deadline, as open(O_CREAT) adopts its own before
+ * returning: only a running call then holds a slot. The retry pass frees one slot
+ * per 100 ms, so it gets only what is still owed. */
+void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline)
+{
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    if(previous && previous<deadline)deadline=previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    int rc=EFS_ERR_BUSY;
+    while(!efs_client_rpc_past_deadline()) {
+        rc=efs_pending_create_step(entry);
+        if(rc!=EFS_ERR_BUSY)break;
+        efs_client_opid_wait(1);
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+    if(rc!=EFS_OK)efs_pending_create_queue(entry);
 }
 
 /* A lost last-close reply must not pin the shared ACK indefinitely until

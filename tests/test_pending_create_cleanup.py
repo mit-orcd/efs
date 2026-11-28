@@ -19,6 +19,13 @@ static int lock_rc;
 static int wb_lock_budget(pthread_mutex_t *mu){if(lock_rc)return lock_rc;return pthread_mutex_lock(mu);}
 static int release_rc,create_known,create_rc,lease_rc,begins,submits,cancels;
 static int efs_open_release_pending(efs_ino_t ino){assert(ino==42);return release_rc;}
+static uint64_t now_ms,rpc_deadline;static unsigned waits,busy_left;
+uint64_t efs_client_rpc_deadline_ms(void);void efs_client_rpc_set_deadline_ms(uint64_t);
+int efs_client_rpc_past_deadline(void);void efs_client_opid_wait(unsigned);
+uint64_t efs_client_rpc_deadline_ms(void){return rpc_deadline;}
+void efs_client_rpc_set_deadline_ms(uint64_t d){rpc_deadline=d;}
+int efs_client_rpc_past_deadline(void){return rpc_deadline&&now_ms>=rpc_deadline;}
+void efs_client_opid_wait(unsigned ms){assert(ms==1);waits++;now_ms+=ms;}
 '''
 # Forward declarations from the production header suffice for mock RPCs below.
 code+=structs+s[a:b]+r'''
@@ -38,6 +45,7 @@ int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,uint
 int efs_client_lease_resume(struct efs_client_lease_request *r,int probe) {
  assert(!probe&&r->active&&r->q.id.seq==88&&r->pending_token==3);submits++;
  assert(!pthread_mutex_trylock(&g_pending_create_mu));pthread_mutex_unlock(&g_pending_create_mu);
+ if(busy_left){busy_left--;return EFS_ERR_BUSY;}
  if(!lease_rc){r->complete=1;r->result=0;}return lease_rc;
 }
 int efs_client_lease_reset(struct efs_client_lease_request *r){assert(!r->active || r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
@@ -68,6 +76,23 @@ int main(void) {
  entry=unknown();create_rc=EFS_ERR_EXIST;
  assert(efs_pending_create_drain()==EFS_ERR_BUSY&&begins==1&&!g_pending_create_count);
  assert(!efs_pending_create_drain());
+ /* K192: mknod settles its own entry; a settled entry holds no slot and nothing is queued */
+ create_known=0;create_rc=0;
+ #define OWNED() ({struct efs_pending_create *e=efs_pending_create_alloc();assert(e);e->request=(struct efs_client_create_request){.active=1,.attempted=1,.complete=1,.generation=99};e->request.inode.ino=42;e->request.wire.q.id.seq=3;e;})
+ begins=submits=0;efs_pending_create_settle(OWNED(),1000);
+ assert(begins==1&&submits==1&&!waits&&!g_pending_create_count&&!g_pending_creates&&!rpc_deadline);
+ busy_left=3;begins=submits=0;efs_pending_create_settle(OWNED(),1000); /* BUSY: the same edge again, on the caller's budget */
+ assert(begins==1&&submits==4&&waits==3&&!g_pending_create_count&&!g_pending_creates);
+ lease_rc=EFS_ERR_BUSY;rpc_deadline=now_ms+5;waits=0;begins=0;
+ entry=OWNED();efs_pending_create_settle(entry,now_ms+1000); /* the caller's earlier deadline bounds it */
+ assert(waits==5&&rpc_deadline==now_ms&&begins==1&&g_pending_creates==entry&&g_pending_create_count==1&&entry->cleanup.active);
+ lease_rc=0;rpc_deadline=0;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&begins==1&&!g_pending_create_count);
+ lease_rc=EFS_ERR_NET;waits=0;entry=OWNED();efs_pending_create_settle(entry,now_ms+1000); /* not BUSY: queued at once */
+ assert(!waits&&g_pending_creates==entry);
+ lease_rc=0;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&!g_pending_create_count);
+ entry=OWNED();begins=0;efs_pending_create_settle(entry,now_ms); /* no budget left: owed to the retry pass */
+ assert(!begins&&g_pending_creates==entry);
+ assert(efs_pending_create_drain()==EFS_ERR_BUSY&&begins==1&&!g_pending_create_count);
  puts("FUSE pending CREATE cleanup: bounded admission, unattempted cancel, unknown proof retention, old-close barrier, immutable token retry and negative proof PASS");
 }
 '''

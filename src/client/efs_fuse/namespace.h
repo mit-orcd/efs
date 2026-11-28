@@ -7,8 +7,9 @@
  * LINK, utimens, TRUNCATE.
  *
  * Owns no state. CREATE acquires the created inode's lease through open.h
- * (efs_open_acquire_created) and, when the reply is lost, queues a
- * struct efs_pending_create for the retry pass. TRUNCATE and utimens
+ * (efs_open_acquire_created); mknod, which opens nothing, has it settle the
+ * pending token (efs_pending_create_settle). When the reply is lost, CREATE
+ * queues its struct efs_pending_create for the retry pass. TRUNCATE and utimens
  * flush the inode's unpublished bytes first (efs_utimens_flush_dirty,
  * append.h).
  *

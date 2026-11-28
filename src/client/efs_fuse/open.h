@@ -28,9 +28,11 @@
  *   CLOSE within its deadline and fails with the edge's error otherwise,
  *   then opens afresh). A retained row counts as open: the
  *   inode stays pinned in the cache evictor and GETATTR keeps its open-fd
- *   path until the CLOSE is proven. An abandoned CREATE whose cleanup is
- *   still owed is a struct efs_pending_create, queued by namespace.c and
- *   drained by the retry pass oldest first.
+ *   path until the CLOSE is proven. A CREATE no descriptor owns holds a
+ *   struct efs_pending_create (128 per client) until its cleanup is proven:
+ *   mknod's settles it before replying (efs_pending_create_settle); an
+ *   abandoned CREATE, or one still owed then, is queued and drained by the
+ *   retry pass oldest first, one per pass.
  *
  * Operations and their answers
  *   efs_open_acquire_fileid(ino, gen)   take this descriptor's open: the
@@ -59,6 +61,10 @@
  *       deadline. EFS_OK when nothing is retained or pending, EFS_ERR_BUSY
  *       when something is (also when the deadline is already past), any
  *       other EFS_ERR_* from the last edge proven.
+ *   efs_pending_create_settle(entry, deadline)   clear a finished CREATE's
+ *       pending token on the caller's budget (the earlier of deadline and
+ *       the caller's RPC deadline), retrying only EFS_ERR_BUSY. Takes the
+ *       entry: it is freed when nothing is owed, queued otherwise.
  *   efs_client_ino_is_open(ino)   1 while a row exists for ino, retained
  *       rows included (client_internal.h; the evictor's pin test).
  *   efs_open_retained()   rows waiting for a confirmed last close (count
@@ -144,6 +150,7 @@ int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
 struct efs_pending_create *efs_pending_create_alloc(void);
 void efs_pending_create_free(struct efs_pending_create *entry);
 void efs_pending_create_queue(struct efs_pending_create *entry);
+void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline);
 int efs_open_retry_pass(uint64_t deadline);
 void efs_open_retry_start(void);
 void efs_open_retry_stop(void);

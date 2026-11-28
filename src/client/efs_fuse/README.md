@@ -114,7 +114,7 @@ compile).
   | `efs_open_append_handoff`, `efs_open_append_burst_note`, `efs_open_append_burst_published`: 32 writes or one second publish, the 100 ms handoff, a failed publication publishes again | `test_append_burst` | `make tests/test_open_interface && ./tests/test_open_interface test_append_burst` |
   | `open_edge_mu`: the inode stripe serializes the lease edges and is taken before the table mutex | `open_lease_edge_serialization`, `open_busy_deadline` | `make tests/test_open_interface && ./tests/test_open_interface open_lease_edge_serialization open_busy_deadline` |
   | Lock: the table mutex is never held across an RPC; concurrent opens and closes on distinct inodes (TSan entry) | `test_concurrent_churn` | `make tests/test_open_interface && ./tests/test_open_interface test_concurrent_churn` |
-  | Pending CREATEs: `efs_pending_create_alloc`, `efs_pending_create_free`, `efs_pending_create_queue`, drained by the retry pass | none; whole-module fallback | `python3 scripts/tests_for.py client/efs_fuse.open` |
+  | Pending CREATEs: `efs_pending_create_alloc`, `efs_pending_create_free`, `efs_pending_create_queue`, drained by the retry pass; `efs_pending_create_settle` (mknod) | none; whole-module fallback | `python3 scripts/tests_for.py client/efs_fuse.open` |
   | `wb_lock_budget` (`test_wb_interface.c` defines its own) | none; whole-module fallback | `python3 scripts/tests_for.py client/efs_fuse.open` |
   | `efs_fuse_open_ino`, `efs_fuse_read_ino` errno answers; `fuse_fi_direct_io`, `fuse_odirect_unaligned` | none; whole-module fallback | `python3 scripts/tests_for.py client/efs_fuse.open` |
 

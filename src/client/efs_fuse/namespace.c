@@ -213,7 +213,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                 return fuse_stat_errno_create(stage_rc, "stage-open", parent.ino, name);
             }
         }
-    } else if(pending_create)efs_pending_create_queue(pending_create);
+    } else if(pending_create)efs_pending_create_settle(pending_create,end);
     if (out_ino)
         *out_ino = ino;
     return 0;

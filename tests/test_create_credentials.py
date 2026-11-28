@@ -45,6 +45,7 @@ static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p){memset(p,0
 static struct efs_pending_create *efs_pending_create_alloc(void){return calloc(1,sizeof(struct efs_pending_create));}
 static void efs_pending_create_free(struct efs_pending_create *p){free(p);}
 static void efs_pending_create_queue(struct efs_pending_create *p){free(p);}
+static int settles;static uint64_t settle_deadline;static void efs_pending_create_settle(struct efs_pending_create *p,uint64_t d){settles++;settle_deadline=d;free(p);}
 static void capture(mode_t mode,uid_t uid,gid_t gid){captured_mode=mode;captured_uid=uid;captured_gid=gid;}
 static uint64_t deadline;static uint64_t stats_now_ms(void){return 0;}static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_fuse_create_begin_wait(struct request *r,efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid){(void)p;(void)name;assert(deadline==30000);capture(mode,uid,gid);open_acquired=0;r->complete=1;r->result=create_rc;r->generation=1;r->inode.ino=42;return create_rc;}
@@ -71,6 +72,8 @@ static void check_all(int setgid,int context){
  struct fuse_file_info fi={0};efs_ino_t ino=0;
  assert(!efs_fuse_create_at(1,"file",0640,&fi,&ino,NULL)&&!deadline); /* K184: one budget around both waits, restored */
  assert(captured_gid==expected_gid && captured_uid==expected_uid && captured_mode==(S_IFREG|0640));
+ assert(!settles||settle_deadline==30000);int before=settles;
+ assert(!efs_fuse_create_at(1,"node",0640,NULL,&ino,NULL)&&settles==before+1&&settle_deadline==30000); /* K192: mknod */
  assert(!efs_fuse_mkdir_at(1,"dir",0750,&ino,NULL));
  assert(captured_gid==expected_gid && captured_uid==expected_uid && captured_mode==(S_IFDIR|0750|(setgid?S_ISGID:0)));
  assert(!efs_fuse_symlink_at("file",1,"link",&ino));
