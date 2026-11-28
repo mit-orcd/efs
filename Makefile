@@ -525,6 +525,7 @@ test-client-stop:
 	python3 tests/test_stop_dirty_drain.py
 	python3 tests/test_fixture_interrupt.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k177_stop_window.py
 
 all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 
@@ -1688,6 +1689,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
+	python3 tests/test_k177_stop_window.py
 	python3 tests/test_k157_stop_lock.py
 	python3 tests/test_shutdown_stuck_worker.py
 	python3 tests/test_read_proof_shutdown.py

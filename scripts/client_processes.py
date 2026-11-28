@@ -353,19 +353,29 @@ def controller(mount, proc=Path('/proc'), tmp=None, uid=None):
         raise RuntimeError(f'multiple processes ({pids}) hold the control endpoint of {mount}; '
                            f'ownership ambiguous')
     pid, fields, links = found[0]
+    stamp = fields[19]
+    record = None
     try:
         comm = (proc/str(pid)/'comm').read_text().strip()
-        retiring = False
-        if comm == 'efs-fuse' and '/dev/fuse' not in links:
+        if comm == 'efs-fuse':
+            if '/dev/fuse' in links:
+                return pid, stamp
             record = stop_record(mount, pid, euid(proc, pid), tmp)
-            retiring = (record is not None and record['phase'] != 'serving' and
-                        detached_candidates(mount, proc, uid, tmp) == (pid, fields[19]))
     except (FileNotFoundError, ProcessLookupError):
         return None
-    if comm != 'efs-fuse' or ('/dev/fuse' not in links and not retiring):
-        raise RuntimeError(f'PID {pid} ({comm}) holds the control endpoint of {mount} '
-                           f'without a FUSE connection; refusing')
-    return pid, fields[19]
+    # `links` is old by now: the client may have finished while we read other
+    # processes. efs-fuse publishes a record other than "serving" before it
+    # closes /dev/fuse, and removes it or makes it final only after it has
+    # closed the endpoint (K177). So: gone is no client, a published teardown
+    # is a client on its way out, and a closed endpoint is judged as closed.
+    if not alive(pid, stamp, proc):
+        return None
+    if record and record['phase'] != 'serving':
+        return pid, stamp
+    if not listening(proc, path) & inodes:
+        return detached_candidates(mount, proc, uid, tmp)
+    raise RuntimeError(f'PID {pid} ({comm}) holds the control endpoint of {mount} '
+                       f'without a FUSE connection; refusing')
 
 
 def name(proc, pid, path):

@@ -137,6 +137,18 @@ with tempfile.TemporaryDirectory(prefix='efs-processes-') as directory:
             assert run('/mnt/nofuse')==(104,'99')
     with patch.object(m,'euid',side_effect=FileNotFoundError), patch.object(m,'owned_processes',lambda *_:iter([104])):
         assert run('/mnt/nofuse') is None
+    # The endpoint closed and the record went (nobody asked for a verdict) after the descriptors were read:
+    # the verdict follows the closed endpoint, so a client still alive is still found and never refused.
+    record_path.unlink()
+    snapshot=m.descriptors
+    def closes_after_snapshot(p,pid):
+        links=snapshot(p,pid)
+        if pid==104: unlisten(61)
+        return links
+    with patch.object(m,'descriptors',closes_after_snapshot), patch.object(m,'euid',lambda *_:ME), patch.object(m,'owned_processes',lambda *_:iter([104])):
+        assert run('/mnt/nofuse')==(104,'99')
+    listen('/mnt/nofuse',61)
+    record_path.write_text('pid=104 phase=detached step=0 total=0 rc=0 reason=-\n')
     # A record alone cannot identify a reused PID or a completed client.
     unlisten(61)
     (proc/'104/cmdline').write_bytes(b'')
