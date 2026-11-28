@@ -229,6 +229,8 @@ int efs_txn_key_guarded(struct efs_kv *,const uint8_t *,uint32_t);
 int efs_txn_key_exclusive(struct efs_kv *kv, const uint8_t *key, uint32_t klen);
 
 int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *key, uint32_t klen);
+/* A stored exclusive intent's operation: 1 PUT, 0 DEL, EFS_ERR_PROTO when it does not decode. */
+int efs_txn_intent_is_put(const uint8_t *val, uint32_t vlen);
 /* Receipt-window probe: an EXCL intent, this sequence's pending verdict,
  * or a pending ACK covering it is BUSY. Other sequences commute and cannot
  * answer or reclaim this identity. Malformed/overfull scans fail closed. */

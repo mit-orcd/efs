@@ -20531,6 +20531,20 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
 }
 
+/* K189: a namespace COMMIT answered PROTO with ABORT recorded: recovery (a transaction HOST_REC_AGE_NS old) or the
+ * finisher decided first. Nothing of it applied and nothing will, so answer BUSY, which the client resends. The DECIDE
+ * answered after applying here, so the record is local; any other PROTO, or no record here, stays PROTO. */
+__attribute__((noinline))
+static int host_aborted_busy(struct efs_raft_host *h, const struct efs_txid *t, uint32_t coord, int rc)
+{
+    int decision = EFS_TXN_UNDECIDED;
+
+    if (rc == EFS_ERR_PROTO && efs_txn_decision_get(h->kv, coord, t, &decision) == EFS_OK &&
+        decision == EFS_TXN_ABORT)
+        rc = EFS_ERR_BUSY;
+    return rc;
+}
+
 /* The ordinary commands must keep sharing the cohort's fsync: a PREPARE whose
  * values are not symlink targets (EFS_TXN_BASE_VALUE_MAX, the value bound before
  * EFS_TXN_VALUE_MAX admitted them) and the
@@ -21830,6 +21844,10 @@ static int host_dir_migrate_txn(struct efs_raft_host *h, efs_ino_t dir,
         rc = host_parts_add(&parts, hsh);
     if (rc != EFS_OK)
         return rc;
+#if EFS_FAULTS
+    if (cleanup) /* test hold (tests/test_k189_split_existing.py): the name is copied, the old key not yet removed */
+        host_fault_hold_file("EFS_FAULT_DIR_CLEANUP_HOLD_FILE");
+#endif
     fill_txid(h, &t);
     for (i = 0; i < parts.n && rc == EFS_OK; i++) {
         uint32_t sh = parts.shard[i];
@@ -21995,6 +22013,10 @@ static void host_dir_spread_pass(struct efs_raft_host *h)
             }
 #endif
             rc = host_dir_migrate(h, dir, cmd, HOST_DIR_LEN, &hint);
+#if EFS_FAULTS
+            if (serve_fault && rc == EFS_ERR_BUSY) /* sync: test-only fault or debug hook */
+                fprintf(stderr, "host-fault: dir migrate busy ino=%llu\n", (unsigned long long)dir);
+#endif
         } else {
             efs_dir_spread_note(dir);
             return;
@@ -22002,8 +22024,14 @@ static void host_dir_spread_pass(struct efs_raft_host *h)
         if (rc == EFS_ERR_NOT_FOUND) {
             cmd[1] = EFS_MD_DIR_FINISH;
             rc = host_propose_wait(h, pg, cmd, HOST_DIR_LEN, &hint);
-            if (rc != EFS_OK)
+            /* K189: a FINISH refused for a pending PUT applies as done: the row says whether to try again, on a
+             * later pass so that one pass does not propose it repeatedly. */
+            struct efs_meta_row done;
+            if (rc != EFS_OK || efs_meta_apply_get_inode(h->kv, dir, &done) != EFS_OK ||
+                done.layout == EFS_META_LAYOUT_SPLITTING) {
                 efs_dir_spread_note(dir);
+                return;
+            }
             continue;
         }
         efs_dir_spread_note(dir);
@@ -22230,6 +22258,65 @@ static int host_dentry_capture_free(struct efs_raft_host *h, const uint8_t *key,
     return rc;
 }
 
+/* K189: while a directory splits, a name whose key moves may still have a PREPARE on its old key, sent before the
+ * split started, that a read of the entry rows does not show. A creating transaction requires the old key absent or a
+ * tombstone and holds a version guard on it until its decision: *guard is then 1 and the parent's home shard is a
+ * participant. The version is read first, so that a change in between is STALE at PREPARE. */
+__attribute__((noinline))
+static int host_old_key_capture(struct efs_raft_host *h, efs_ino_t parent, uint8_t layout, const char *name,
+                                uint32_t dsh, int *guard, uint64_t *ver)
+{
+    uint8_t key[EFS_KV_KEY_MAX], value[EFS_META_DENT_BYTES];
+    uint32_t klen = 0, bytes = 0, home = efs_kv_inode_shard(parent);
+
+    *guard = 0;
+    if (layout != EFS_META_LAYOUT_SPLITTING || dsh == home)
+        return EFS_OK;
+    int rc = efs_kv_key_dentry(home, parent, name, key, &klen);
+    if (rc == EFS_OK)
+        rc = efs_txn_ver_get(h->kv, key, klen, ver);
+    if (rc == EFS_OK)
+        rc = host_dentry_capture_free(h, key, klen, value, &bytes);
+    *guard = rc == EFS_OK;
+    return rc;
+}
+
+/* `ref` as in host_prep_raw. */
+__attribute__((noinline))
+static int host_old_key_prep(struct efs_raft_host *h, efs_ino_t parent, const char *name,
+                             const struct efs_txid *t, const struct efs_txn_parts *p, uint64_t ver,
+                             struct host_idx_ref *ref, int *hint)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t klen = 0, home = efs_kv_inode_shard(parent);
+    int rc = efs_kv_key_dentry(home, parent, name, key, &klen);
+
+    if (rc != EFS_OK)
+        return rc;
+    if (ref)
+        return host_prep_async(h, home, EFS_TXN_GUARD, t, p, key, klen, ver, 0, NULL, 0, ref, hint);
+    return host_prep(h, home, EFS_TXN_GUARD, t, p, key, klen, ver, 0, NULL, 0, hint);
+}
+
+/* K189 family C. Called when the transaction's PREPAREs have applied here, before its COMMIT, with the layout the
+ * names were routed by. The key of a LOCAL-routed name and the directory row share one log: a row still LOCAL means a
+ * split starts after the PREPARE, and its migration waits for that intent; a row no longer LOCAL is STALE, and the
+ * caller drops the transaction. Only host_txn_commit_ex proposes COMMIT; the finisher and recovery decide ABORT. */
+__attribute__((noinline))
+static int host_still_local(struct efs_raft_host *h, efs_ino_t dir, uint8_t routed)
+{
+    struct efs_meta_row row;
+
+    if (routed != EFS_META_LAYOUT_LOCAL)
+        return EFS_OK;
+    int rc = efs_meta_apply_get_inode(h->kv, dir, &row);
+    if (rc == EFS_ERR_NOT_FOUND) /* K161: a directory just made is an intent here until its RESOLVE applies */
+        rc = host_get_dir_row(h, dir, NULL, &row);
+    if (rc == EFS_OK && row.layout != EFS_META_LAYOUT_LOCAL)
+        rc = EFS_ERR_STALE;
+    return rc;
+}
+
 static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   const char *name, uint32_t mode,
                                   const struct efs_meta_attrs *at,
@@ -22268,6 +22355,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint32_t expiry_anchor=0,fence_anchor=0;
     uint8_t fence_key[EFS_EXPIRY_FOLDERS_KEY_BYTES];
     uint64_t fence_ver=0;
+    uint64_t old_ver=0;
+    int old_guard=0;
 
     if ((target && (mode!=(S_IFLNK|0777) || !target_len ||
          target_len>EFS_META_SYMLINK_MAX || memchr(target,0,target_len) ||
@@ -22344,6 +22433,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         rc = efs_kv_key_dseq(dsh, parent, lane, k_dseq, &ks);
     if (rc == EFS_OK)
         rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
+    if (rc == EFS_OK)
+        rc = host_old_key_capture(h, parent, prow->layout, name, dsh, &old_guard, &old_ver);
     if (rc == EFS_OK && hold) {
         /* The CREATE-time lease is owned by the request's session (K5). */
         if (!q || !efs_opid_req_valid(q) || !q->id.session_epoch)
@@ -22408,6 +22499,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
             if (rc==EFS_OK && sh == psh)
                 rc = host_prep_ino_delta(h, psh, &t, &parts, k_pino, kpi, &pd,
                                          NULL, hint);
+            if (rc == EFS_OK && sh == psh && old_guard)
+                rc = host_old_key_prep(h, parent, name, &t, &parts, old_ver, NULL, hint);
             if (rc == EFS_OK && sh == dsh) {
                 /* Value-guarded ownership blocks FENCE_LOC until decision
                  * resolution; a fence winning first rejects this snapshot. */
@@ -22448,6 +22541,8 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                         hint);
             }
         }
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow->layout);
         if (rc != EFS_OK) {
             int aborted=host_drop_parts(h,&t,&parts,hint);
             /* Allocation/policy/dentry image contention is a retryable birth
@@ -22463,6 +22558,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
     return rc;
@@ -22518,6 +22614,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     uint8_t v_cino[EFS_META_INO_BYTES];
     uint8_t d_before[EFS_META_DENT_BYTES];
     uint32_t d_before_bytes = 0;
+    uint64_t old_ver = 0;
+    int old_guard = 0;
     uint32_t kd = 0, kpi = 0, kci = 0, ks = 0;
     uint32_t psh, csh, dsh = 0, coord;
     uint64_t salt = 0;
@@ -22742,6 +22840,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         /* K189: not the version sidecar: it was read after the lookup, and a log create does not bump it. */
         rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
     }
+    if (rc == EFS_OK)
+        rc = host_old_key_capture(h, parent, prow.layout, name, dsh, &old_guard, &old_ver);
 #if EFS_FAULTS
     if (rc == EFS_OK)
         host_fault_hold_file("EFS_FAULT_MKDIR_HOLD_CAPTURED_FILE");
@@ -22780,6 +22880,10 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
                                          &prefs[np], &hint);
                 if (rc == EFS_OK)
                     np++;
+                if (rc == EFS_OK && old_guard)
+                    rc = host_old_key_prep(h, parent, name, &t, &parts, old_ver, &prefs[np], &hint);
+                if (rc == EFS_OK && old_guard)
+                    np++;
             }
             if (rc == EFS_OK && sh == csh) {
                 rc = host_prep_async(h, csh, EFS_TXN_EXCL, &t, &parts, k_cino,
@@ -22794,6 +22898,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         if (rc == EFS_OK)
             rc = host_wait_refs(h, prefs, np, &hint);
         if(prof)wait_us=now_us_()-phase;
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK) {
             (void)host_drop_parts(h, &t, &parts, &hint);
             alloc_reserved=0;
@@ -22807,6 +22913,7 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
             g_fault_mkdir_defer = 1;
 #endif
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
 #if EFS_FAULTS
             g_fault_mkdir_defer = 0;
 #endif
@@ -23526,6 +23633,8 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         rc=host_command_cohort_end(&cohort,rc,&hint);
         if (rc == EFS_OK)
             rc = host_wait_refs(h, prefs, npref, &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -23534,6 +23643,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 rmdir_done:
@@ -23834,6 +23944,8 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                            &hint);
         if (rc == EFS_OK && ug.on && ug.plan->npins)
             rc = host_ug_pin(h, &ug, &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, parent, prow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -23855,6 +23967,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 unlink_done:
@@ -25104,6 +25217,8 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     int hint = -1;
     int rc, i, touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
+    uint64_t old_ver = 0;
+    int old_guard = 0;
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_ERROR;
@@ -25246,6 +25361,8 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
 #endif
     if (rc == EFS_OK)
         rc = host_dentry_capture_free(h, k_dent, kd, d_before, &d_before_bytes);
+    if (rc == EFS_OK)
+        rc = host_old_key_capture(h, new_parent, dprow.layout, new_name, dsh, &old_guard, &old_ver);
     if (rc == EFS_OK) {
         struct efs_expiry_record expiry;
         rc=efs_expiry_get(h->kv,src_ino,row.generation,&expiry);
@@ -25268,7 +25385,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         rc = host_parts_add(&parts, dsh);
         if (rc == EFS_OK)
             rc = host_parts_add(&parts, ish);
-        if (rc == EFS_OK && touch_parent)
+        if (rc == EFS_OK && (touch_parent || old_guard))
             rc = host_parts_add(&parts, psh);
         if (rc != EFS_OK)
             goto link_done;
@@ -25292,6 +25409,8 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
             if (rc == EFS_OK && touch_parent && sh == psh)
                 rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
                                          NULL, &hint);
+            if (rc == EFS_OK && old_guard && sh == psh)
+                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
             if (rc == EFS_OK && sh == ish)
                 rc=host_prep_value(h,ish,&t,&parts,expiry_key,sizeof(expiry_key),
                      expiry_len==EFS_TXN_ABSENT?NULL:expiry_value,expiry_len,
@@ -25302,6 +25421,8 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
                 rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki, &id,
                                          NULL, &hint);
         }
+        if (rc == EFS_OK)
+            rc = host_still_local(h, new_parent, dprow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -25310,6 +25431,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
 #endif
             coord = efs_txn_coordinator(&t, &parts);
             rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 link_done:
@@ -25381,6 +25503,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     uint8_t k_dloc[EFS_KV_KEY_MAX];
     uint32_t kdl = 0;
     int dest_del_loc = 0;
+    int old_guard = 0; /* K189: nothing to delete on the destination's old key, but a PREPARE may be on it */
+    uint64_t old_ver = 0;
     efs_ino_t vic_ino = 0;
     uint64_t vic_gen = 0;
     struct host_ug ug;
@@ -25525,7 +25649,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         rc = efs_kv_key_dentry(dpsh, new_parent, new_name, k_dloc, &kdl);
         if (rc == EFS_OK && !(kdl == kd && memcmp(k_dloc, k_dst, kdl) == 0)) {
             dest_del_loc = 1;
-            rc = efs_txn_read(h->kv, k_dloc, kdl, host_txn_coord, h, dloc_before, &dloc_bytes);
+            rc = efs_txn_ver_get(h->kv, k_dloc, kdl, &old_ver);
+            if (rc == EFS_OK)
+                rc = efs_txn_read(h->kv, k_dloc, kdl, host_txn_coord, h, dloc_before, &dloc_bytes);
             if (rc == EFS_ERR_NOT_FOUND) { dloc_bytes = EFS_TXN_ABSENT; rc = EFS_OK; }
         }
     }
@@ -25927,15 +26053,18 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURED_FILE");
     }
 #endif
-    /* Nothing logical and nothing local to delete: the captured absent images are still compared by the PUT, no DEL part. */
-    if (!xist && dloc_bytes == EFS_TXN_ABSENT)
+    /* Nothing logical and nothing local to delete: no DEL part. The absent old key gets a version guard instead
+     * (K189): the PUT compares only the new key. */
+    if (!xist && dloc_bytes == EFS_TXN_ABSENT) {
+        old_guard = dest_del_loc;
         dest_del_loc = 0;
+    }
     if (rc == EFS_OK) {
         if (rc == EFS_OK && drop.del_loc)
             rc = host_parts_add(&parts, drop.psh);
         if (rc == EFS_OK && (drop.put_tomb || drop.del_hash))
             rc = host_parts_add(&parts, drop.hsh);
-        if (rc == EFS_OK && dest_del_loc)
+        if (rc == EFS_OK && (dest_del_loc || old_guard))
             rc = host_parts_add(&parts, dpsh);
         if (rc == EFS_OK && ug.on) {
             rc = host_ug_txid(h, &ug, &parts);
@@ -25976,6 +26105,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             if (rc == EFS_OK && dest_del_loc && sh == dpsh)
                 rc = host_prep_value(h, dpsh, &t, &parts, k_dloc, kdl,
                                      dloc_before, dloc_bytes, EFS_TXN_DEL, NULL, 0, &hint);
+            if (rc == EFS_OK && old_guard && sh == dpsh)
+                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
             if (rc == EFS_OK && sh == ssh) {
                 if (dsh == ssh)
                     rc = host_prep_value(h, ssh, &t, &parts, k_dst, kd,
@@ -26060,6 +26191,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
                            xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
                            &hint);
+        if (rc == EFS_OK)
+            rc = host_still_local(h, old_parent, prow.layout);
+        if (rc == EFS_OK && !same)
+            rc = host_still_local(h, new_parent, dprow.layout);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
@@ -26078,6 +26213,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+            rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
 rename_done:
