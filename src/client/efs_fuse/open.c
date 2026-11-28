@@ -909,18 +909,53 @@ int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
 static pthread_mutex_t g_pending_create_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct efs_pending_create *g_pending_creates;
 static unsigned g_pending_create_count;
-struct efs_pending_create *efs_pending_create_alloc(void)
+static pthread_cond_t g_pending_create_slot; /* a slot was freed */
+static pthread_once_t g_pending_create_once=PTHREAD_ONCE_INIT;
+static void pending_create_slot_init(void)
 {
+    pthread_condattr_t attr;
+    int rc=pthread_condattr_init(&attr);
+#ifndef __APPLE__ /* unit tests only: no condition clock there */
+    if(!rc)rc=pthread_condattr_setclock(&attr,CLOCK_MONOTONIC);
+#endif
+    if(!rc)rc=pthread_cond_init(&g_pending_create_slot,&attr);
+    if(rc)abort();
+    pthread_condattr_destroy(&attr);
+}
+/* Waits for a slot until deadline (stats_now_ms clock). EFS_OK with *out,
+ * EFS_ERR_BUSY when none was freed in time, EFS_ERR_NOMEM. */
+int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out)
+{
+    *out=NULL;
     struct efs_pending_create *entry=calloc(1,sizeof(*entry));
-    if(!entry)return NULL;
+    if(!entry)return EFS_ERR_NOMEM;
+    pthread_once(&g_pending_create_once,pending_create_slot_init);
     pthread_mutex_lock(&g_pending_create_mu);
-    if(g_pending_create_count==EFS_PENDING_CREATES_MAX){free(entry);entry=NULL;}
-    else g_pending_create_count++;
-    pthread_mutex_unlock(&g_pending_create_mu);return entry;
+    while(g_pending_create_count==EFS_PENDING_CREATES_MAX) {
+        uint64_t now=stats_now_ms();
+        if(now>=deadline)break;
+#ifdef __APPLE__
+        uint64_t at=deadline-now;
+#else
+        uint64_t at=deadline;
+#endif
+        struct timespec ts={(time_t)(at/1000u),(long)(at%1000u)*1000000L};
+#ifdef __APPLE__
+        pthread_cond_timedwait_relative_np(&g_pending_create_slot,&g_pending_create_mu,&ts);
+#else
+        pthread_cond_timedwait(&g_pending_create_slot,&g_pending_create_mu,&ts);
+#endif
+    }
+    int rc=g_pending_create_count==EFS_PENDING_CREATES_MAX?EFS_ERR_BUSY:EFS_OK;
+    if(rc==EFS_OK){g_pending_create_count++;*out=entry;}
+    pthread_mutex_unlock(&g_pending_create_mu);
+    if(rc!=EFS_OK)free(entry);
+    return rc;
 }
 void efs_pending_create_free(struct efs_pending_create *entry)
 {
     pthread_mutex_lock(&g_pending_create_mu);g_pending_create_count--;
+    pthread_cond_broadcast(&g_pending_create_slot);
     pthread_mutex_unlock(&g_pending_create_mu);free(entry);
 }
 void efs_pending_create_queue(struct efs_pending_create *entry)
@@ -932,16 +967,11 @@ void efs_pending_create_queue(struct efs_pending_create *entry)
     *tail=entry;
     pthread_mutex_unlock(&g_pending_create_mu);
 }
-/* Resolve abandoned CREATE, then clear only its exact pending token. Never
- * unlink a name after an ambiguous result: other clients may have moved it. */
-static int efs_pending_create_drain(void)
+/* Resolve a CREATE no descriptor owns, then clear only its exact pending token.
+ * Never unlink a name after an ambiguous result: other clients may have moved it.
+ * EFS_OK: nothing is owed and the entry is freed; otherwise it stays the caller's. */
+static int efs_pending_create_step(struct efs_pending_create *entry)
 {
-    pthread_mutex_lock(&g_pending_create_mu);
-    struct efs_pending_create *entry=g_pending_creates;
-    if(entry)g_pending_creates=entry->next;
-    unsigned count=g_pending_create_count;
-    pthread_mutex_unlock(&g_pending_create_mu);
-    if(!entry)return count?EFS_ERR_BUSY:EFS_OK;
     struct efs_client_create_request *request=&entry->request;
     int rc=EFS_OK;
     if(!request->attempted && !request->complete) {
@@ -964,10 +994,45 @@ static int efs_pending_create_drain(void)
         }
         (void)efs_client_create_reset(request);
     }
-    efs_pending_create_free(entry);return EFS_ERR_BUSY;
+    efs_pending_create_free(entry);return EFS_OK;
 pending:
-    efs_pending_create_queue(entry);
     return rc==EFS_OK?EFS_ERR_BUSY:rc;
+}
+static int efs_pending_create_drain(void)
+{
+    pthread_mutex_lock(&g_pending_create_mu);
+    struct efs_pending_create *entry=g_pending_creates;
+    if(entry)g_pending_creates=entry->next;
+    unsigned count=g_pending_create_count;
+    pthread_mutex_unlock(&g_pending_create_mu);
+    if(!entry)return count?EFS_ERR_BUSY:EFS_OK;
+    int rc=efs_pending_create_step(entry);
+    if(rc==EFS_OK)return EFS_ERR_BUSY;
+    efs_pending_create_queue(entry);
+    return rc;
+}
+/* K192: mknod() opens no descriptor, so nothing adopts its pending token. It is
+ * cleared here on the caller's deadline, as open(O_CREAT) adopts its own before
+ * returning: a call that settles holds its slot only while it runs. The retry pass
+ * frees one slot per 100 ms, so it gets only what is still owed. */
+void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline)
+{
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    if(previous && previous<deadline)deadline=previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    int rc=EFS_ERR_BUSY;
+    while(!efs_client_rpc_past_deadline()) {
+        /* A full identity window wakes this when an identity ends; a lost
+         * exchange or an election has no local event, so 1 ms bounds the wait. */
+        uint64_t sig=efs_client_opid_sig();
+        rc=efs_pending_create_step(entry);
+        if(rc==EFS_OK || entry->cleanup.complete) /* freed, or a recorded answer a retry cannot change */
+            break;
+        if(rc!=EFS_ERR_BUSY && rc!=EFS_ERR_NET && rc!=EFS_ERR_NOT_PRIMARY)break;
+        efs_client_opid_wait_changed(sig,1);
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+    if(rc!=EFS_OK)efs_pending_create_queue(entry);
 }
 
 /* A lost last-close reply must not pin the shared ACK indefinitely until
