@@ -243,6 +243,8 @@ int main(void)
  assert(RUN(-1,-1,{EFS_ERR_STALE,0,1,0,-1,1})==EFS_ERR_STALE && calls==1 && !logs);
  assert(!RUN(-1,-1,{EFS_OK,0,1,0,-1,1}) && calls==1);
  assert(!RUN(1,1,CUT(2),CUT(1),{EFS_ERR_IO,0,0,0,1,1},{EFS_OK,0,1,0,1}) && calls==4 && logs==3);
+ /* a leader cut after a logged mark is another event and logs */
+ assert(!RUN(-1,-1,{EFS_ERR_IO,0,0,0,-1,1},CUT(-1),{EFS_OK,0,1,0,-1}) && calls==3 && logs==2);
  /* every copy refused for the whole budget: the call ends, as unknown if a copy was ever cut */
  endless=&(const struct step){EFS_ERR_NOT_PRIMARY,0,1,0,-1,1,400};
  assert(RUN(-1,-1,{0})==EFS_ERR_NOT_PRIMARY && calls>=70 && calls<=76 && logs==1);
