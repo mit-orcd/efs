@@ -2455,7 +2455,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         if (urc == EFS_ERR_NOT_FOUND)
             inode.content_epoch = seen; /* removed and held open: its own row stands */
         else if (urc != EFS_OK)
-            return urc;
+            return EFS_ERR_IO; /* EIO whatever failed: EBUSY and EAGAIN are not read() results here */
     }
     uint64_t file_size = inode.size;
 
