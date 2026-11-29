@@ -666,8 +666,12 @@ budget row of `dropped` is 10 s (budgeted gate 1716 of 1750 s). `close()` beside
 runs on the build of `f3737a89b`, each `report-sync-fail stage=report-retry rc=-13`, no drop line.
 `make test` on `abfbc4757` under a filter that refuses IP sockets: 735 run, 20 failed, 4 NOTRUN: 19 open IP sockets;
 `test_env_inventory.py` was a real failure (this section's fault hook had no entry in `settings.md`; added).
-`sanitizer_check.sh` ThreadSanitizer and AddressSanitizer entries `k122_report_loop` and `k171_unit_gate` PASS, and
-`test_k201_ordered_size.py` and `test_pub_units.py` report nothing under either.
+`sanitizer_check.sh` ThreadSanitizer and AddressSanitizer entries `k122_report_loop` and `k171_unit_gate` PASS.
+Unit tests on the source of `99705f4c5` (fcstor004, gcc 11.5, Python 3.9.25): `k201_ordered_size`, `pub_units`,
+`k122_report_loop`, `k188_written_end`, `report_retry_eof`, `k171_unit_gate`, `report_units_fast` PASS;
+`k201_ordered_size` and `pub_units` also PASS under ThreadSanitizer and AddressSanitizer. `test_pub_units.py` does not
+read the sanitizer variables, so the flags were added to its compile line in a host copy (an earlier line here that it
+reported nothing under either was a plain run). Not covered by `make test` on this head.
 On `99705f4c5`, fcstor004: the forced-unmount test 5 alone and 18 six at once, 23 of 23, size 1,048,576 after the
 fresh mount in each, drop lines all `lost=1048576` (34.3 to 37.6 s); `test_k201_mounted.py` 3 of 3 (5.5 to 7.7 s) and
 `dropped` 3 of 3 (5.0 to 5.9 s). No listener outside ports 18200 to 18299.
@@ -798,5 +802,8 @@ devel stall copies take the branch's `stall_long.py` and `stall_sync.py`, devel 
 
 Raw logs, outside Git on the author's Mac, listed in `/Users/mike/efs-artifacts/k176-20261128/SHA256SUMS`:
 `k201/round1-fea6134da.tar.gz` (`c438c2c2b622c68a…`), `k201/round2-fea6134da-and-branch-c0072acdd.tar.gz`
-(`e32a78f8c1ce8ebf…`), `k201/k201-fcstor004-logs-20261129.tar.gz` (`76c8dd8ccccc1f88…`: every fcstor004 run of this
-page from `fa2d08e6d` on, logs without member stores).
+(`e32a78f8c1ce8ebf…`), `k201/k201-fcstor004-logs-20261129.tar.gz` (`76c8dd8ccccc1f88…`: the fcstor004 runs from
+`fa2d08e6d` up to Nov 29 02:37), `k201/k201-stopped-member-20261129.tar.gz` (`cb3e47c2b75822af…`: section 13),
+`k201/k201-fcstor004-logs-20261129b.tar.gz` (`99d4338617580214…`: logs, scripts and results of Nov 29, section 15's
+series on `99705f4c5` included; the unit runs above are not in it). Logs only, without member stores or built trees; the
+run tree on fcstor004 was deleted after archiving.
