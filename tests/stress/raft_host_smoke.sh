@@ -73,8 +73,8 @@
 # new leader and grants after owner=5's release,
 # the session record stays ACTIVE with its registered shard bit,
 # a HOLD/FLOCK carrying that uuid is accepted and a wrong epoch is BUSY,
-# fencing that session dequeues a waiter of the old epoch, resolves a
-# pending O_APPEND reservation as a FENCED_HOLE, and the new epoch is
+# fencing that session dequeues a waiter of the old epoch, releases a
+# pending unpublished O_APPEND reservation (K191), and the new epoch is
 # accepted after establish,
 # and READDIR / LOOKUP_PATH still match.
 set -eu
@@ -1383,7 +1383,7 @@ check_sess_ident() {
 # Coordinator-driven: BEGIN →
 # FENCE_LOC+ACK every touched shard → FINISH → LEASE_DROP. A queued
 # waiter of the old epoch is dequeued (BUSY/STALE) and never granted.
-# A pending O_APPEND reserve of that epoch resolves as a FENCED_HOLE.
+# A pending O_APPEND reserve of that epoch, unpublished and the tail, is released.
 # Dedicated raft-smoke-z, unlinked before crash. Session epoch becomes 2.
 check_sess_fence() {
     local lid=$1
@@ -1440,7 +1440,7 @@ check_sess_fence() {
     out=$(g0_mgmt raft-getattr "$ino")
     say "$tag sess-fence getattr after fence: $out"
     echo "$out" | grep -q 'status=0' || bad "$tag sess-fence getattr after fence not OK"
-    echo "$out" | grep -q 'size=131072' || bad "$tag sess-fence reservation not FENCED_HOLE"
+    echo "$out" | grep -q 'size=0' || bad "$tag sess-fence reservation not released"
     out=$(g0_mgmt raft-append "$ino" 4096 "$SESS_UUID" 1)
     say "$tag sess-fence old-epoch append: $out"
     echo "$out" | grep -q 'status=14' || bad "$tag sess-fence old-epoch append not FENCED"

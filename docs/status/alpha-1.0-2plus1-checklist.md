@@ -325,8 +325,9 @@ Historical October 22 legend (retained):
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
 | K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | OPEN | yes | [K201](k/K201.md) |
+| K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | OPEN | yes | [K202](k/K202.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 79 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (201 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 79 VERIFY / 4 CLOSED / 6 DECIDED / 13 OPEN (202 rows).
 <!-- K-REGISTER:END -->
 
 

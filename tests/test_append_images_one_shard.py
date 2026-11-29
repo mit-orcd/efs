@@ -27,6 +27,8 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 int efs_lease_any(struct efs_kv *kv,efs_ino_t ino,uint64_t gen){(void)kv;(void)ino;(void)gen;abort();}
+int efs_meta_pub_staged_past(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t off)
+{(void)kv;(void)ino;(void)gen;(void)off;abort();}
 ''' + cut('struct finish_image {', '\n};') + cut('struct finish_capture {', '\n};') + \
     cut('static int finish_execute(', '\n}') + r'''
 static unsigned prepared,decided,resolved,participants;

@@ -1220,6 +1220,93 @@ int efs_meta_collect_append_completion(struct efs_kv *kv,efs_ino_t ino,uint64_t 
     return meta_append_resolve(kv,ino,off,outcome,emit,ctx);
 }
 
+/* *past: an active lane of this content epoch claims bytes past off. */
+static int lanes_reach_past(struct efs_kv *kv,efs_ino_t ino,const struct efs_meta_row *row,uint64_t off,int *past)
+{
+    *past=0;
+    for(uint32_t i=0;i<EFS_META_LANES && !*past;i++) {
+        uint8_t key[EFS_KV_KEY_MAX],val[LANE_VAL];uint32_t kl=0,vl=sizeof(val);struct lane_rec ln;
+        if(!(row->active_lanes&(1ULL<<i)))continue;
+        int rc=efs_kv_key_lane(efs_kv_lane_shard(ino,(uint8_t)i),ino,row->generation,(uint8_t)i,key,&kl);
+        if(rc==EFS_OK)rc=efs_kv_get(kv,key,kl,val,&vl);
+        if(rc==EFS_ERR_NOT_FOUND)continue;
+        if(rc==EFS_OK)rc=unpack_lane(val,vl,&ln);
+        if(rc!=EFS_OK)return rc;
+        *past=ln.fenced_epoch>=row->content_epoch && ln.max_end>off;
+    }
+    return EFS_OK;
+}
+
+/* K191: take the OPEN reservation at off back: the row goes, the watermark returns to off, the size does not grow.
+ * The caller proves that its owner will never publish into the range (it abandoned that identity, or its session
+ * is revoked). Here: the row ends at the watermark and nothing is published, or staged in `stored`, past off. The
+ * lanes are looked at in `stored` first, so that a hole takes no lane image of this check; a release reads every
+ * active lane row again as an exact image of the transaction, so a publication before the decision aborts it.
+ * *released 0: nothing emitted. */
+static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
+    int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
+{
+    struct efs_meta_row row;struct append_cur cur;struct append_rsv rsv;
+    uint8_t k_rsv[EFS_KV_KEY_MAX],k_cur[EFS_KV_KEY_MAX],k_ino[EFS_KV_KEY_MAX];
+    uint8_t v_rsv[APPEND_RSV_VAL],v_cur[APPEND_CUR_VAL],v_ino[INO_VAL];
+    uint8_t k_ln[EFS_META_LANES][EFS_KV_KEY_MAX],v_ln[EFS_META_LANES][LANE_VAL];
+    struct efs_kv_item it[EFS_META_LANES+3];
+    uint32_t kr=0,kc=0,ki=0,n=0,vn=sizeof(v_rsv);
+    *released=0;
+    int rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc==EFS_OK)rc=efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,row.generation,off,k_rsv,&kr);
+    if(rc==EFS_OK)rc=efs_kv_get(kv,k_rsv,kr,v_rsv,&vn);
+    if(rc==EFS_ERR_NOT_FOUND)return EFS_OK;
+    if(rc==EFS_OK)rc=unpack_append_rsv(v_rsv,vn,&rsv);
+    if(rc==EFS_OK)rc=load_append_cur(kv,ino,row.generation,&cur);
+    if(rc!=EFS_OK)return rc;
+    if(rsv.state!=APPEND_OPEN || rsv.off!=off || !cur.nopen || rsv.len>UINT64_MAX-off ||
+       off+rsv.len!=cur.watermark || row.base_size>off)return EFS_OK;
+    int past=0;
+    rc=lanes_reach_past(stored,ino,&row,off,&past);
+    if(rc!=EFS_OK || past)return rc;
+    rc=efs_meta_pub_staged_past(stored,ino,row.generation,off);
+    if(rc!=EFS_OK)return rc==EFS_ERR_BUSY?EFS_OK:rc;
+    rc=lanes_reach_past(kv,ino,&row,off,&past); /* the images of the release */
+    if(rc!=EFS_OK || past)return rc;
+    cur.nopen--;cur.watermark=off;
+    /* The last OPEN row: every lower row is DONE, so the frontier has reached it. */
+    if(!cur.nopen && cur.frontier!=off)return EFS_ERR_PROTO;
+    rc=efs_kv_key_append_cur(efs_kv_inode_shard(ino),ino,row.generation,k_cur,&kc);
+    if(rc==EFS_OK)rc=efs_kv_key_inode(efs_kv_inode_shard(ino),ino,k_ino,&ki);
+    if(rc!=EFS_OK)return rc;
+    memset(it,0,sizeof(it));
+    it[n++]=(struct efs_kv_item){EFS_KV_DEL,k_rsv,kr,NULL,0};
+    if(!cur.nopen) {
+        row.base_size=max_u64(row.base_size,cur.frontier);
+        it[n++]=(struct efs_kv_item){EFS_KV_DEL,k_cur,kc,NULL,0};
+    } else {
+        pack_append_cur(v_cur,&cur);
+        it[n++]=(struct efs_kv_item){EFS_KV_PUT,k_cur,kc,v_cur,APPEND_CUR_VAL};
+    }
+    rc=fence_lane_bits(kv,ino,row.generation,row.active_lanes,
+                       cur.nopen?append_bar_set:append_bar_clr,&cur.watermark,it,&n,k_ln,v_ln);
+    if(rc!=EFS_OK)return rc;
+    pack_inode(v_ino,&row);
+    it[n++]=(struct efs_kv_item){EFS_KV_PUT,k_ino,ki,v_ino,INO_VAL};
+    for(uint32_t j=0;j<n;++j) {
+        rc=meta_write_check(kv,it[j].key,it[j].klen);
+        if(rc!=EFS_OK)return rc;
+    }
+    rc=emit(ctx,it,n);
+    if(rc==EFS_OK)*released=1;
+    return rc;
+}
+
+int efs_meta_collect_append_discard(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
+    int outcome,int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
+{
+    if(!kv || !stored || !ino || !emit || !released || outcome==EFS_META_APPEND_COMPLETED)return EFS_ERR_INVAL;
+    int rc=append_release(kv,stored,ino,off,emit,ctx,released);
+    if(rc!=EFS_OK || *released)return rc;
+    return meta_append_resolve(kv,ino,off,outcome,emit,ctx);
+}
+
 struct catchup_change {uint8_t key[27], value[APPEND_RSV_VAL];};
 struct catchup_scan {
     struct efs_kv *kv;
@@ -1413,6 +1500,39 @@ int efs_meta_apply_append_open(struct efs_kv *kv,efs_ino_t ino,uint64_t *offs,
     *n=page.n;return EFS_OK;
 }
 
+struct append_last_open {uint64_t off;struct efs_opid owner;unsigned found;int rc;};
+static int append_last_open_cb(void *user,const uint8_t *key,uint32_t kl,
+                                 const uint8_t *value,uint32_t length)
+{
+    struct append_last_open *s=user;struct append_rsv r;
+    (void)key;(void)kl;
+    s->rc=unpack_append_rsv(value,length,&r);
+    if(s->rc!=EFS_OK)return 1;
+    if(r.state!=APPEND_OPEN)return 0;
+    s->off=r.off;s->found=1;s->owner.session_epoch=r.epoch;s->owner.seq=r.seq;
+    memcpy(s->owner.client_uuid,r.uuid,EFS_OPID_UUID_LEN);
+    return 0;
+}
+int efs_meta_append_last_open(struct efs_kv *kv,efs_ino_t ino,uint64_t *generation,uint64_t *offset,
+    struct efs_opid *owner,unsigned *found)
+{
+    if(!kv || !ino || !generation || !offset || !owner || !found)return EFS_ERR_INVAL;
+    *found=0;
+    struct efs_meta_row row;struct append_cur cur;
+    uint8_t prefix[EFS_KV_KEY_MAX],start[EFS_KV_KEY_MAX];uint32_t pl,sl;
+    int rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc==EFS_OK)rc=load_append_cur(kv,ino,row.generation,&cur);
+    if(rc!=EFS_OK || !cur.nopen)return rc;
+    struct append_last_open s={0};
+    rc=efs_kv_key_append_rsv_prefix(efs_kv_inode_shard(ino),ino,row.generation,prefix,&pl);
+    if(rc==EFS_OK)rc=efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,row.generation,cur.frontier,start,&sl);
+    if(rc==EFS_OK)rc=efs_kv_scan_from(kv,prefix,pl,start,sl,append_last_open_cb,&s);
+    if(s.rc!=EFS_OK)return s.rc;
+    if(rc!=EFS_OK && rc!=1)return rc;
+    *generation=row.generation;*offset=s.off;*owner=s.owner;*found=s.found;
+    return EFS_OK;
+}
+
 struct append_holders_page {
     struct efs_append_holder *h;
     uint32_t n, cap, seen, want;
@@ -1485,9 +1605,11 @@ static int session_append_row(void *user,const uint8_t *key,uint32_t kl,
        efs_kv_inode_shard(rd64(key+3))!=s->shard) {
         s->rc=EFS_ERR_PROTO;return 1;
     }
+    /* K191: the highest OPEN row of the first file that has one: finished from the top, each is the tail in turn. */
+    if(s->found && (rd64(key+3)!=s->ino || rd64(key+11)!=s->generation))return 1;
     if(r.state!=APPEND_OPEN || r.epoch!=s->epoch || memcmp(r.uuid,s->uuid,16))return 0;
     s->ino=rd64(key+3);s->generation=rd64(key+11);s->offset=r.off;s->found=1;
-    return 1;
+    return 0;
 }
 int efs_meta_append_session_next(struct efs_kv *kv,uint32_t shard,
     const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,

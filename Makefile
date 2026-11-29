@@ -498,6 +498,7 @@ test-wb-runtime:
 	python3 tests/test_report_retry_eof.py
 	python3 tests/test_k188_written_end.py
 	python3 tests/test_k194_report_resolve.py
+	python3 tests/test_k191_close_step.py
 	python3 tests/test_w155_receipt_table.py
 	python3 tests/test_receipt_pending_pressure.py
 	python3 tests/test_w155_report_resolve.py
@@ -1610,6 +1611,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
+	python3 tests/test_k191_failed_append.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
