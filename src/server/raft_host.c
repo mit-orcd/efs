@@ -5266,10 +5266,22 @@ static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
     return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF));
 }
 
+/* K205: set by host_remote_cmd_resend around its host_remote_cmd_impl call; this thread's exchanges then
+ * end when the group has another leader (group_view.h), and share one transport budget. */
+struct host_fwd {
+    struct host_leader_wait lw;
+    uint64_t end_us; /* efs_iostats_now_us(): the 30 s transport budget of all copies together */
+    int lost;        /* the last exchange was cut and brought no reply: send it again */
+    int cut;         /* any copy ended that way, so the command's outcome may be unknown */
+    int replied;     /* an exchange of the last routing call brought a reply */
+};
+static __thread struct host_fwd *host_submit_fwd;
+
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
                            const uint8_t *cmd, uint32_t clen,
                            struct efs_msg_raft_mkfs_reply *rep, int io_ms)
 {
+    struct host_fwd *f = host_submit_fwd;
     uint8_t stack[1 + HOST_CMD_MAX];
     uint8_t *payload = stack;
     uint32_t plen;
@@ -5282,6 +5294,8 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
     int rc = EFS_OK;
     int old_recv_ms=0;
 
+    if (f)
+        f->lw.cut = 0; /* an earlier copy's cut says nothing about this one */
     memset(rep, 0, sizeof(*rep));
     rep->leader_hint = -1; /* K168: no hint, not node 1 (a zeroed hint names member 0) */
     /* HOST_CMD_MAX is the stack buffer, not a protocol max. A publication
@@ -5307,11 +5321,32 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
      * need metadata authority before they can finish. Budgets are unchanged.
      * STATUS is read-only but not a leaf: serving it needs a session proof,
      * so it must not hold the proof slots that proof would use (DQ). */
-    pc = !clen ? server_peer_read_conn_get(host, port) :
-         host_submit_read_only(cmd,clen) ? server_peer_status_conn_get(host, port) :
-                                           server_peer_conn_get(host, port);
+    if (f) {
+        uint64_t now = efs_iostats_now_us();
+        int left = now < f->end_us ? (int)((f->end_us - now) / 1000u) : 0;
+
+        if (!left) {
+            rc = EFS_ERR_BUSY;
+            goto out;
+        }
+        if (left < io_ms)
+            io_ms = left;
+        f->lw.target = rid;
+        const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, &f->lw, &f->lw.cut};
+        pc = server_peer_conn_get_armed(host, port, &ar);
+    } else {
+        pc = !clen ? server_peer_read_conn_get(host, port) :
+             host_submit_read_only(cmd,clen) ? server_peer_status_conn_get(host, port) :
+                                               server_peer_conn_get(host, port);
+    }
     if (!pc) {
         rc = EFS_ERR_BUSY;
+        goto out;
+    }
+    /* K205: a dial this call cut can still hand back its connection, shut after the handshake. */
+    if (f && f->lw.cut) {
+        server_peer_conn_drop(host, port, pc);
+        rc = EFS_ERR_IO;
         goto out;
     }
     /* K94: a budget spent in pool admission or connection setup fails this
@@ -5321,18 +5356,24 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
         rc = EFS_ERR_BUSY;
         goto out;
     }
+    /* The leader may have moved while this call waited for a connection. Nothing is sent. */
+    if (f && host_leader_wait_arm(pc->fd, &f->lw)) {
+        server_peer_conn_drop(host, port, pc);
+        rc = EFS_ERR_IO;
+        goto out;
+    }
     if (io_ms > 0) {
         old_recv_ms=pc->recv_timeout_ms;
         efs_conn_set_recv_timeout(pc,io_ms);
         if(pc->fd>=0)efs_set_send_timeout(pc->fd,io_ms);
     }
-    if (efs_conn_send_msg(pc, EFS_MSG_RAFT_MKFS, payload, plen) != 0) {
-        server_peer_conn_drop(host, port, pc);
-        rc = EFS_ERR_IO;
-        goto out;
-    }
-    if (efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0 ||
-        rtype != EFS_MSG_RAFT_MKFS_REPLY || rlen < sizeof(*rep)) {
+    int bad = efs_conn_send_msg(pc, EFS_MSG_RAFT_MKFS, payload, plen) != 0 ||
+              efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0 ||
+              rtype != EFS_MSG_RAFT_MKFS_REPLY || rlen < sizeof(*rep);
+    /* Disarmed before the conn leaves this call: a publish must not shut a pooled conn's next user. */
+    if (f)
+        host_leader_wait_disarm(&f->lw);
+    if (bad) {
         free(reply);
         server_peer_conn_drop(host, port, pc);
         rc = EFS_ERR_IO;
@@ -5344,8 +5385,16 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
         efs_conn_set_recv_timeout(pc,old_recv_ms);
         if(pc->fd>=0)efs_set_send_timeout(pc->fd,EFS_IO_TIMEOUT_MS);
     }
-    server_peer_conn_release(host, port, pc);
+    if (f && f->lw.cut)
+        server_peer_conn_drop(host, port, pc); /* the reply won the race against the shutdown */
+    else
+        server_peer_conn_release(host, port, pc);
 out:
+    if (f) {
+        f->replied |= rc == EFS_OK;
+        f->lost = rc != EFS_OK && f->lw.cut;
+        f->cut |= f->lost;
+    }
     if (payload != stack)
         free(payload);
     return rc;
@@ -5446,6 +5495,74 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
 }
 
 
+/* K205: the commands a forwarder may send again while an earlier copy may still apply, in either order:
+ * each applies as a no-op on its own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner
+ * tag only (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
+static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
+{
+    if (!clen)
+        return 0;
+    if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
+        return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);
+    return cmd[0] == EFS_MD_CMD_DECIDE || cmd[0] == EFS_MD_CMD_RESOLVE || cmd[0] == EFS_MD_CMD_DROP ||
+           cmd[0] == EFS_MD_CMD_TXN_RETIRE;
+}
+
+/* This member leads the group now: the command goes in the way a forwarded one would. */
+static void host_submit_self(uint8_t group, const uint8_t *cmd, uint32_t clen,
+                             struct efs_msg_raft_mkfs_reply *rep)
+{
+    uint8_t stack[1 + HOST_CMD_MAX];
+    uint8_t *payload = clen > HOST_CMD_MAX ? malloc(1u + (size_t)clen) : stack;
+
+    if (!payload) {
+        memset(rep, 0, sizeof(*rep));
+        rep->leader_hint = -1;
+        rep->rc = EFS_ERR_NOMEM;
+        return;
+    }
+    payload[0] = (uint8_t)(group | HOST_SUBMIT_FORWARDED);
+    memcpy(payload + 1, cmd, clen);
+    server_raft_host_submit(payload, 1u + clen, rep);
+    if (payload != stack)
+        free(payload);
+}
+
+/* K205: a resendable command does not wait out the transport bound on a member that stopped leading. The
+ * exchange ends when the local replica learns another leader, and the command goes to that leader, which
+ * may be this member. host_remote_cmd_impl runs once per copy, so its routing window starts again after
+ * a cut; the transport bound is one budget for all copies. Once a copy was cut its outcome is unknown, so
+ * anything but a verdict ends as the transport failure it would have been. */
+static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
+                                  const uint8_t *cmd, uint32_t clen,
+                                  struct efs_msg_raft_mkfs_reply *rep, int prefer_rid)
+{
+    struct host_fwd f = {.end_us = efs_iostats_now_us() + EFS_IO_TIMEOUT_MS * 1000ull};
+
+    for (;;) {
+        host_leader_wait_begin(&f.lw, &h->gv, group);
+        f.lost = f.replied = 0;
+        int led = host_local_leader(h, group);
+        if (led == h->raft_id && !host_group_incompatible(h, group)) {
+            host_submit_self(group, cmd, clen, rep);
+            if (rep->rc != EFS_ERR_NOT_PRIMARY)
+                return rep->rc;
+            led = host_local_leader(h, group); /* it moved under us */
+        }
+        /* A known leader beats the caller's earlier reading of it. */
+        if (led >= 0 && led != h->raft_id)
+            prefer_rid = led;
+        host_submit_fwd = &f;
+        int rc = host_remote_cmd_impl(h, group, cmd, clen, rep, prefer_rid);
+        host_submit_fwd = NULL;
+        if (!f.lost)
+            return f.cut && rc != EFS_OK && (!f.replied || rc == EFS_ERR_NOT_PRIMARY) ? EFS_ERR_IO : rc;
+        prefer_rid = -1;
+        efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d\n",
+                cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group));
+    }
+}
+
 /* A read-only forwarded proof must not borrow the mutation RPC's 30-second
  * transport wait. One absolute budget covers pool admission, connection,
  * all leader retries and TCP/RDMA frames. Mutation uncertainty retains its
@@ -5454,6 +5571,7 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           const uint8_t *cmd,uint32_t clen,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
+    if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
     uint64_t previous=efs_net_deadline_ms();
     struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
@@ -15765,7 +15883,7 @@ static void host_fence_disarm(void *ctx)
 static int host_fence_rpc(const char *host,uint16_t port,const void *req,uint32_t reqlen,void *out,uint32_t outlen)
 {
     struct host_fence_conn reg={-1,0,NULL};
-    const struct server_peer_arm ar={host_fence_arm,host_fence_disarm,&reg};
+    const struct server_peer_arm ar={host_fence_arm,host_fence_disarm,&reg,NULL};
     uint8_t rtype=0;void *reply=NULL;uint32_t rlen=0;int rc=-1;
     pthread_mutex_lock(&g_fence_mu);
     if(g_fence_stopping){pthread_mutex_unlock(&g_fence_mu);return -1;}
