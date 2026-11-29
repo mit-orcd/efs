@@ -2337,7 +2337,7 @@ Reproduce: `head_linux.sh <tree> <commit> unit`, then `mounted`, as for [section
 | `d4805cd84` (merged) | unit | `progress_mutants.py` 137 of 137; `pool_mutants.py` 108, 41, 28 (`K191:`) and 104 killed; K170's open-flush and replay-delta mutant sets, the edited and listed unit tests, append step, TSan 32 of 32 and identity loops (400 plain, 80 TSan, 80 ASan) rc=0. **ASan/UBSan rc=1: 1 of 34 failed, `test_k191_owed_abandon`** (above) |
 | `d4805cd84` | mounted | 37 test steps and the fault-hook build rc=0 |
 | `d0e25a021` (the fix) | unit | every step rc=0: mutants 137, 108, 41, 29 (`K191:`) and 104 killed, TSan 32 of 32, ASan/UBSan 34 of 34, loops 400, 80, 80 |
-| `d0e25a021` | mounted | 37 test steps and the fault-hook build rc=0 (6 to 157 s each); no kept log has `stop-refused`, `unmount-unclean` or `left to the stop` |
+| `d0e25a021` | mounted | 37 test steps and the fault-hook build rc=0 (6 to 157 s each); no kept log has `stop-refused`, `unmount-unclean` or `left to the stop`; the append tests keep no mount log, so this says nothing about K191's paths |
 
 Binaries, SHA-256 prefixes: `d4805cd84` `efs-fuse 9a1e61b6`, `efs-mgmt 1c1bc97f`, `efsd 340f24ae`, `tests/faults/efsd 9c5858fc` (U1 rebuild: `efs-fuse ec9a5270`, `efs-mgmt ff0f68b9`, `tests/faults/efsd d2e1c6cf`); `d0e25a021` `efs-fuse de318126`, `efs-mgmt 16fbecf8`, `efsd a67ecdff`, `tests/faults/efsd 6ef23171` (U1 rebuild: `efs-fuse fcd96db4`, `efs-mgmt b26f25be`, `tests/faults/efsd 315806bd`).
 
