@@ -242,11 +242,12 @@ static unsigned fences,abandons;static int sent_full,fence_answer=1;
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;abandons++;fences+=b!=0;return b?fence_answer:1;}
 /* K191: no file here is owed an abandon (test_k191_owed_abandon.py holds the table). */
 struct append_owed {int slot;};
-static int append_abandon_owed(efs_ino_t i){(void)i;return 0;}
 static int append_abandon_owed_wait(efs_ino_t i){(void)i;return EFS_OK;}
+static int append_file_taken(efs_ino_t i){(void)i;return 0;}
 void efs_client_append_end(int slot);
 static __thread struct append_owed owe_rec;
-static struct append_owed *append_owe(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int slot){(void)i;(void)l;(void)q;owe_rec.slot=slot;return &owe_rec;}
+static struct append_owed *append_hold(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int slot){(void)i;(void)l;(void)q;owe_rec.slot=slot;return &owe_rec;}
+static void append_owe(struct append_owed *o){(void)o;}
 static void append_owed_settle(struct append_owed *o,int answered){if(answered)efs_client_append_end(o->slot);}
 static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
 static unsigned probes,reserves;

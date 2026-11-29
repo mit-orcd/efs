@@ -840,13 +840,14 @@ writes share an inode.
   `EFS_APPEND_ABANDON` set in `len`. The client sends it until it is answered
   (K191): applied or nothing to do, fenced, a defect verdict, or no such file.
   The write waits for the first 10 s; after that the identity stays owed, not
-  ACKed, and a worker of its own sends it again. While a file has an owed
-  abandon its mount sends no later reservation of it (`write()` waits, then
-  `EAGAIN`) and no lease CLOSE of it (`open()` after the last close waits,
-  then `EBUSY`), and refuses a controlled stop, so no reservation sent from
-  then on lands behind the range and the close drain cannot resolve it first.
-  One sent earlier, while the owed reservation was still being retried, can,
-  and the range then stays a hole. An owed identity holds one of the mount's identity
+  ACKed, and a worker of its own sends it again. A write holds its file from
+  its reservation's first send until that is granted, proven not applied, or
+  answered by this abandon: its mount sends no other reservation of the file
+  meanwhile (`write()` waits, then `EAGAIN`), so none of this mount lands
+  behind an unresolved one. While a file has an owed abandon the mount also
+  sends no lease CLOSE of it (`open()` after the last close waits, then
+  `EBUSY`) and refuses a controlled stop, so the close drain cannot resolve
+  the range first. An owed identity holds one of the mount's identity
   positions: after the window's worth of later ones, no operation is admitted
   until the answer. A mount that stops leaves it to its session revoke
   (fencing), the fail-closed backstop.

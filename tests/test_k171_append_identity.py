@@ -229,13 +229,14 @@ static int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const s
 /* K191: no file here is owed an abandon; a final one ends its identity when
  * the abandon was answered (test_k191_owed_abandon.py holds the table). */
 struct append_owed {int slot;};
-static int append_abandon_owed(efs_ino_t ino) {(void)ino;return 0;}
 static int append_abandon_owed_wait(efs_ino_t ino) {(void)ino;return EFS_OK;}
+static int append_file_taken(efs_ino_t ino) {(void)ino;return 0;}
 void efs_client_append_end(int slot);
 static __thread struct append_owed owe_rec;
-static struct append_owed *append_owe(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int slot) {
+static struct append_owed *append_hold(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int slot) {
  (void)ino;(void)len;(void)q;owe_rec.slot=slot;return &owe_rec;
 }
+static void append_owe(struct append_owed *o) {(void)o;}
 static void append_owed_settle(struct append_owed *o,int answered) {if(answered)efs_client_append_end(o->slot);}
 static int append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int bounded) {
  (void)ino;(void)len;(void)q;

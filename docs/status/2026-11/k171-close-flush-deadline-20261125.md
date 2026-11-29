@@ -2227,7 +2227,7 @@ All on one file opened `O_APPEND`, after a `write()` that returned -1 `EIO` beca
 
 | Call, while the abandon is owed | Before | Now |
 |---|---|---|
-| `write()` of that file, any thread of the mount | reserves behind the abandoned range, which then reads as NUL bytes | waits to the call's deadline, then `EAGAIN` with nothing sent (`EIO` if it had already sent a reservation) |
+| `write()` of that file, any thread of the mount | reserves behind the abandoned range, which then reads as NUL bytes | waits to the call's deadline, then `EAGAIN` with nothing sent (since section 33 a write that has sent holds the file, so it cannot be the one waiting) |
 | `close()`, last descriptor | returns; the lease CLOSE goes out and the server resolves the range as a hole | returns as before; no lease CLOSE of the file is sent |
 | `open()` of that file after the last close | waits for the CLOSE | waits up to 30 s, then `EBUSY` |
 | controlled stop | passes | refused (`stop-refused`, `ownership-rc` busy) |
@@ -2251,7 +2251,7 @@ An owed identity is one of the mount's 16. Once 15 later ones were issued, no cr
 
 ### What remains
 
-- **Reserved behind before the hold.** While write A is still retrying its reservation (the stripe is free between sends), or after A gave up and before its entry is registered (where A does not hold the stripe), write B of the same file can reserve behind A's applied copy. A's later abandon then finds a later reservation and the server writes a hole. C2 starts at the abandon; closing this needs the file held from A's first send, which serialises appends behind a slow reservation.
+- **Reserved behind before the hold** (closed in [section 33](#33-k191-c2-a-write-holds-its-file-from-its-first-send-nov-28), which also found that the Linux kernel does not let it happen). While write A is still retrying its reservation (the stripe is free between sends), or after A gave up and before its entry is registered (where A does not hold the stripe), write B of the same file can reserve behind A's applied copy. A's later abandon then finds a later reservation and the server writes a hole. C2 starts at the abandon; closing this needs the file held from A's first send, which serialises appends behind a slow reservation.
 - Another mount is held off by the server (`OPEN` rows), not by this change.
 - **One worker, one send at a time.** Each owed abandon whose group does not answer takes its 10 s of the round, so a deliverable one behind it can wait 10 s per such entry. The unit case "holds back no other" uses refusals that answer at once.
 - `EFS_ERR_NOT_FOUND` as a verdict goes past the design note's C1. If another lookup under the abandon answers it for a file that exists, the outcome is the hole of before.
@@ -2495,3 +2495,31 @@ Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA
 
 - `fcstor005-d915c8b32-logs.tar.gz` `b66659efa3bb98165a96a1d3f1dfd5f664d641ceb7c5ed2d97fed9176a75ea01` (both runs)
 - `xorinox-head17-logs.tar.gz` `6a8762559c68563cc8cf35e4e1d70b48c40097d42e0503c01610765ca255ab44` (unit and mounted; the U1 rebuild: `efs-fuse 33afd56d`, `efs-mgmt ba1d8196`, `tests/faults/efsd e3fadcb3`)
+
+## 33. K191 C2: a write holds its file from its first send (Nov 28)
+
+Coordinator ruling of Nov 28 on the three items of the commit 4 hand-over. This section is ruling 3; the case it closes is "Reserved behind before the hold" in [section 28](#28-k191-the-client-half-of-the-release-nov-28).
+
+### On Linux FUSE the second writer does not reach the daemon
+
+Read this first: **through the kernel, write B of one mount cannot reach `efs-fuse` while write A to the same file is in it**, for `write()` and for Linux AIO. The kernel takes the inode lock exclusively for an `O_APPEND` write, and A registers its owed abandon before its reply. So the case section 28 describes (B reserves behind A on the same mount) does not occur there. [`append_serial.py`](../../../scripts/evidence/k171/append_serial.py) counts the write requests of one inode inside the daemon at once: on `xorinox` (kernel `6.12.0-211.67.1.el10_2`, source `2209c06cb`, TCP on loopback) at most 1 for 16 threads on their own descriptors, 16 threads on one descriptor, `O_DIRECT` (1,600 requests each) and 64 AIO appends submitted at once; 16 with one file per thread, the control, which saw 16. PASS. Reproduce: `python3 scripts/evidence/k171/append_serial.py` in a `git archive` tree after `make efs-fuse efs-mgmt efsd tests/faults/efsd` (the script patches `write.c` and refuses a checkout). Binaries, SHA-256 prefixes: `efs-fuse 39a75666` (with the counter), `efsd edcf3633`, `efs-mgmt a775da1a`, `tests/faults/efsd af1f33b2`; output `xorinox-append-serial-2209c06cb.out`, SHA-256 `6745a972ca899fa3c7464fdc3b1ef2ccd6938b0219d7afadef3c930e60fae286`, in the commit 4 artifact folder of section 32. Another kernel, or a request path that is not this one, was not measured. The hold below is built as ruled: it makes the property the client's own.
+
+### The change (`append.c`)
+
+- Before a reservation's first send the write takes the file in the owed-abandon table (under the append stripe, which every taker holds). It keeps it over its re-sends. It ends it, with the identity, when the reservation is granted, when a delivered fence proves that no copy applied (a foreign refusal, the two long waits), or when the session is fenced. A write that gives up turns its entry into the owed abandon, which stays until the verdict.
+- A write that finds its file taken has nothing sent: it holds no identity, no stripe and no stage, waits for the release (an event, no poll) to the call's deadline or B, and counts no attempt. At the end of that wait it returns `EAGAIN` with nothing sent.
+- The lease `CLOSE`, the lease retry pass and the controlled stop still look only at owed abandons.
+- The table has one entry per identity position (16); each entry holds its own unended identity, so it cannot fill.
+
+In the calls, all on one mount: while one `write()` on an `O_APPEND` file is unresolved, another append of that file waits instead of reserving behind it. Through the kernel that other `write()` is already waiting for the inode lock, so nothing an application can see changes there.
+
+### Tests
+
+[`test_k191_one_file.py`](../../../tests/test_k191_one_file.py) (new): the real loop, table, abandon and worker over `progress.c`, two threads of one file and an owner that keeps the file's end. A's reservation applies and its answers are lost until it gives up; B appends meanwhile. B sends nothing before A's abandon is answered (by A itself, and, second case, by the worker after A returned `EIO`), A fails with size and content unchanged, B lands at the old end. On `append.c` of `2209c06cb` (`EFS_APPEND_SOURCE`) both cases fail: B gets offset 8, the file ends at 16, A's 8 bytes are a hole. `test_k191_owed_abandon.py`: a hold is not an owed abandon, is not sent by the worker, is waited for, and its release ends the identity and wakes the waiter. `test_append_reserve_budget.py`: every send and fence with the file held, one hold over the re-sends, released on grant and delivered fence, kept on an undelivered one, no identity taken while the file is taken. In `pool_mutants.py "K191:"` nine mutants are new (`K191: hold:`), five follow the new code, and two of the old send gate's identity handling went with that code. Mac, before the Linux runs: 86 FUSE-source tests (four fail as on devel there), the K191 and append mutants 75 of 77 (the two survivors are the condition-clock mutants of `test_k171_append_identity.py`, which a Mac cannot kill), `test_k191_one_file.py` and `test_k191_owed_abandon.py` under TSan and ASan/UBSan.
+
+### Cost on the healthy path: criterion, stated before the run
+
+By reading, a healthy append takes the table's mutex three times and signals its condition once, beside a reservation that is a Raft entry. Measured with [`append_cost.py`](../../../scripts/evidence/k171/append_cost.py): one cluster of three members on one host, 16 threads of one mount appending 4 KiB records to one file, `efs-fuse` of `2209c06cb` (before) against this change, mounts alternating A B B A after a warm-up round. **Because of the kernel lock above, the figure is the rate of a queue of one**, not of 16 concurrent appends.
+
+1. The same binary as both arms first: the medians must be within 3 % of each other. If not, 3 % cannot be decided; more rounds are run until it can, before any comparison.
+2. PASS when the median rate with the change is at least 97 % of the median before. A drop of more than 3 % stops the work and the numbers go to the coordinator (ruling).

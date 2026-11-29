@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""K191: an abandon that is not answered stays owed until it is.
+"""K191: a file with an unresolved reservation is held; an abandon that is not answered stays owed until it is.
 
 append.c's real owed table and its worker over the real progress.c: the identity
 is not ended before a verdict, every other answer is sent again under the same
 bound per send, an abandon that cannot be delivered holds back no other, a waiter
 is woken by the answer and gives up at its deadline or B, and destroy joins the
-worker without ending what is owed. The send gate is test_append_reserve_budget.py,
+worker without ending what is owed. A writer's hold takes the file, counts as nothing owed, is not sent by the worker, and its release ends
+the identity and wakes the waiter. The send gate is test_append_reserve_budget.py,
 the CLOSE gate test_fuse_lease_retention.py. EFS_APPEND_SOURCE selects another
 append.c (mutants: scripts/evidence/k171/pool_mutants.py "owed:"). No daemon."""
 from pathlib import Path
@@ -13,7 +14,7 @@ import os, re, shlex, subprocess, tempfile
 from sanitize_env import cflags, timeout, wrap
 root = Path(__file__).resolve().parents[1]
 s = Path(os.environ.get('EFS_APPEND_SOURCE') or root / 'src/client/efs_fuse/append.c').read_text()
-table = s[s.index('/* K191: the abandons not answered yet'):s.index('static int append_holder_query(')]
+table = s[s.index('/* K191: the files with an unresolved reservation'):s.index('static int append_holder_query(')]
 bound = re.search(r'^#define EFS_APPEND_ABANDON_MS .*$', s, re.M)[0]
 code = r'''
 #include <assert.h>
@@ -69,9 +70,14 @@ static void ending(int slot) {
         held |= g_owed.e[i].used && g_owed.e[i].slot == slot;
     assert(held);
 }
-static struct append_owed *owe(efs_ino_t ino, int slot) {
+static struct append_owed *hold(efs_ino_t ino, int slot) {
     struct efs_opid_req q = { .id = { .seq = 1000 + ino } };
-    return append_owe(ino, 100 + ino, &q, slot);
+    return append_hold(ino, 100 + ino, &q, slot);
+}
+static struct append_owed *owe(efs_ino_t ino, int slot) {
+    struct append_owed *o = hold(ino, slot);
+    append_owe(o);
+    return o;
 }
 static int wait_ms(efs_ino_t ino, unsigned ms) {
     deadline = stats_now_ms() + ms;
@@ -79,11 +85,36 @@ static int wait_ms(efs_ino_t ino, unsigned ms) {
     deadline = 0;
     return rc;
 }
+static int woke;
+static void *waiter(void *arg) {
+    int rc = wait_ms((efs_ino_t)(uintptr_t)arg, 5000);
+    __atomic_store_n(&woke, 1, __ATOMIC_RELEASE);
+    return (void *)(uintptr_t)(rc == EFS_OK);
+}
 static void reaches(efs_ino_t ino, int n) {
     uint64_t end = stats_now_ms() + 5000;
     while (calls(ino) < n) { assert(stats_now_ms() < end); usleep(1000); }
 }
 int main(void) {
+    /* A hold: the file is that writer's, and nothing is owed (a lease CLOSE and a
+     * controlled stop do not wait for it). Another file is free. */
+    struct append_owed *h = hold(1, 50);
+    assert(append_file_taken(1) && !append_file_taken(2) && !append_abandon_owed(1) && !append_abandon_owed(0));
+    append_owed_settle(hold(2, 52), 1);
+    assert(ends(52) == 1 && append_file_taken(1) && !append_file_taken(2));
+    /* A waiter gives up at its deadline while the file is held; the release ends
+     * the identity and wakes the next one. */
+    assert(wait_ms(1, 100) == EFS_ERR_BUSY && !ends(50));
+    pthread_t t;
+    void *ok;
+    uint64_t t0 = stats_now_ms();
+    assert(!pthread_create(&t, NULL, waiter, (void *)(uintptr_t)1));
+    usleep(100000);
+    assert(!__atomic_load_n(&woke, __ATOMIC_ACQUIRE));
+    append_owed_settle(h, 1);
+    assert(!pthread_join(t, &ok) && ok && stats_now_ms() - t0 < 4000);
+    assert(!append_file_taken(1) && ends(50) == 1 && !g_owed.started && !calls(1));
+
     /* Owed from the registration; answered by the caller's own send: ended once, no worker. */
     struct append_owed *o = owe(1, 1);
     assert(append_abandon_owed(1) && append_abandon_owed(0) && !append_abandon_owed(2) && !ends(1));
@@ -95,7 +126,7 @@ int main(void) {
     files[2] = (struct file){ .script = again, .refusals = 4, .verdict = EFS_OK };
     append_owed_settle(owe(2, 2), 0);
     assert(g_owed.started);
-    uint64_t t0 = stats_now_ms(); /* the answer wakes the waiter: not its deadline */
+    t0 = stats_now_ms(); /* the answer wakes the waiter: not its deadline */
     assert(wait_ms(2, 5000) == EFS_OK && stats_now_ms() - t0 < 4000);
     assert(calls(2) == 5 && ends(2) == 1);
 
@@ -124,14 +155,22 @@ int main(void) {
     assert(append_abandon_owed_wait(10) == EFS_ERR_BUSY && stats_now_ms() - t0 >= EFS_WAIT_B_MS);
     efs_wait_scope_leave(&scope);
 
-    /* One its writer is still sending is left to it. */
-    answer(12, EFS_OK);
+    /* One its writer is still sending, as a reservation or as the first abandon,
+     * is left to it. */
+    answer(12, EFS_OK); answer(13, EFS_OK);
     o = owe(12, 12);
+    h = hold(13, 13);
     int before = calls(10);
     reaches(10, before + 2); /* two more rounds of the worker */
     assert(!calls(12) && !ends(12) && append_abandon_owed(12));
+    assert(!calls(13) && !ends(13) && !append_abandon_owed(13) && append_file_taken(13));
     append_owed_settle(o, 1);
     assert(ends(12) == 1);
+    /* Given up and unanswered: the hold is the owed abandon, and the worker's. */
+    append_owe(h);
+    assert(append_abandon_owed(13));
+    append_owed_settle(h, 0);
+    assert(wait_ms(13, 5000) == EFS_OK && calls(13) == 1 && ends(13) == 1);
 
     /* A fenced session owes nothing more, and nothing is sent for it. */
     answer(10, EFS_ERR_BUSY);
@@ -161,7 +200,7 @@ int main(void) {
     answer(41, EFS_OK);
     append_owed_settle(owe(41, 41), 0);
     assert(!g_owed.started && append_abandon_owed(41) && !ends(41));
-    puts("owed abandon: identity held to a verdict, resent otherwise, no starvation, waiters, fence, full window, stop PASS");
+    puts("owed abandon: file hold, identity held to a verdict, resent otherwise, no starvation, waiters, fence, full window, stop PASS");
     return 0;
 }
 '''

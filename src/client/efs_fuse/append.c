@@ -411,7 +411,7 @@ static int append_retry_wait(efs_ino_t ino,unsigned delay_us,int *held)
 }
 
 /* The loop's reservation identity, for a wait that may free it. */
-struct append_sent { const struct efs_opid_req *q; uint64_t len; int *slot, *sent; };
+struct append_sent { const struct efs_opid_req *q; uint64_t len; int *slot, *sent; struct append_owed **file; };
 static void append_release_sent(efs_ino_t ino, const struct append_sent *id);
 
 /* All local writers honor a publication handoff. In-flight writers finish
@@ -485,11 +485,13 @@ static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
 #define EFS_APPEND_ABANDON_MS 10000u
 /* K155: the holder query for the cause line is a diagnostic; its own bound, never the write's. */
 #define EFS_APPEND_HOLDER_MS 1000u
-/* K191: the abandons not answered yet. Each holds its own unended identity, so
- * the identity window's size is enough. While a file has one, this mount sends
- * no later reservation and no lease CLOSE of it, so nothing sent from then on
- * lands behind the abandoned range. A reservation sent while this one was still
- * being retried, or before the entry was registered, can. Never ACKed meanwhile: after
+/* K191: the files with an unresolved reservation of this mount: a write holds
+ * its file from the first send until the reservation is answered, proven absent,
+ * or given up, and a given-up one stays as an owed abandon until that is
+ * answered. Meanwhile the mount sends no other reservation of the file, so none
+ * lands behind an unresolved one; while an abandon is owed it also sends no
+ * lease CLOSE. Each entry has its own unended identity, so the identity
+ * window's size is enough. An owed one is never ACKed meanwhile: after
  * EFS_OPID_REPLY_CACHE - 1 later identities the mount admits no new operation
  * until the answer. A mount that stops first leaves them to its session revoke. */
 #define EFS_APPEND_OWED_SAY_MS 30000u
@@ -498,6 +500,7 @@ struct append_owed {
     uint64_t len, since_ms, said_ms;
     struct efs_opid_req q;
     int slot, used, busy; /* busy: a thread is sending it */
+    int held; /* its writer's reservation, not (yet) an abandon; busy stays set */
 };
 static struct {
     pthread_mutex_t mu;
@@ -509,10 +512,11 @@ static struct {
 } g_owed = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = EFS_CV_INIT,
              .work = PTHREAD_COND_INITIALIZER };
 
-static int append_owed_locked(efs_ino_t ino)
+/* An entry of ino (0: of any file); held_too: a writer's hold counts. */
+static int append_owed_locked(efs_ino_t ino, int held_too)
 {
     for (unsigned i = 0; i < EFS_OPID_REPLY_CACHE; i++)
-        if (g_owed.e[i].used && (!ino || g_owed.e[i].ino == ino))
+        if (g_owed.e[i].used && (!ino || g_owed.e[i].ino == ino) && (held_too || !g_owed.e[i].held))
             return 1;
     return 0;
 }
@@ -520,40 +524,64 @@ static int append_owed_locked(efs_ino_t ino)
 int append_abandon_owed(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_owed.mu);
-    int owed = append_owed_locked(ino);
+    int owed = append_owed_locked(ino, 0);
     pthread_mutex_unlock(&g_owed.mu);
     return owed;
 }
 
-/* Wait out the file's owed abandons: their worker sends them. EFS_ERR_BUSY at
- * the caller's deadline, or B after the wait began in a wait scope. */
+/* Another write holds the file, or an abandon of it is owed. */
+static int append_file_taken(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_owed.mu);
+    int taken = append_owed_locked(ino, 1);
+    pthread_mutex_unlock(&g_owed.mu);
+    return taken;
+}
+
+/* Wait until the file is free: a writer ends its hold, the worker gets owed
+ * abandons answered. EFS_ERR_BUSY at the caller's deadline, or B after the wait
+ * began in a wait scope. */
 static int append_abandon_owed_wait(efs_ino_t ino)
 {
     struct efs_wait w;
     int rc = EFS_OK;
     efs_wait_begin(&w);
     pthread_mutex_lock(&g_owed.mu);
-    while (rc == EFS_OK && append_owed_locked(ino))
+    while (rc == EFS_OK && append_owed_locked(ino, 1))
         rc = efs_wait_cond(&w, &g_owed.cv, &g_owed.mu, NULL, 0);
     pthread_mutex_unlock(&g_owed.mu);
     efs_wait_end(&w, NULL);
     return rc;
 }
 
-/* Takes over the identity in slot, marked as being sent by the caller. */
-static struct append_owed *append_owe(efs_ino_t ino, uint64_t len,
-                                      const struct efs_opid_req *q, int slot)
+/* The caller is about to send the reservation of identity slot: the file is its
+ * writer's from here, over its re-sends. The caller holds the stripe and found
+ * the file free; only a stripe holder takes a hold, so it still is. The hold
+ * ends with append_owed_settle(, 1), which ends the identity, or becomes an owed
+ * abandon (append_owe). */
+static struct append_owed *append_hold(efs_ino_t ino, uint64_t len,
+                                       const struct efs_opid_req *q, int slot)
 {
     struct append_owed *o = NULL;
     pthread_mutex_lock(&g_owed.mu);
     for (unsigned i = 0; i < EFS_OPID_REPLY_CACHE && !o; i++)
         if (!g_owed.e[i].used) o = &g_owed.e[i];
-    if (!o) abort(); /* more live identities than the window holds */
-    uint64_t now = stats_now_ms();
-    *o = (struct append_owed){ .ino = ino, .len = len, .since_ms = now, .said_ms = now,
-                               .q = *q, .slot = slot, .used = 1, .busy = 1 };
+    /* no entry: more live identities than the window holds */
+    if (!o || append_owed_locked(ino, 1)) abort();
+    *o = (struct append_owed){ .ino = ino, .len = len, .q = *q, .slot = slot,
+                               .used = 1, .busy = 1, .held = 1 };
     pthread_mutex_unlock(&g_owed.mu);
     return o;
+}
+
+/* The writer gives its reservation up: the hold is an owed abandon from here,
+ * marked as being sent by the caller. */
+static void append_owe(struct append_owed *o)
+{
+    pthread_mutex_lock(&g_owed.mu);
+    o->held = 0;
+    o->since_ms = o->said_ms = stats_now_ms();
+    pthread_mutex_unlock(&g_owed.mu);
 }
 
 /* The verdicts that end an abandon. Everything else is sent again: BUSY,
@@ -722,7 +750,8 @@ static void append_release_sent(efs_ino_t ino, const struct append_sent *id)
 {
     if (*id->slot < 0 || append_abandon_identity(ino, id->len, id->q, 1) != 1)
         return;
-    efs_client_append_end(*id->slot);
+    append_owed_settle(*id->file, 1); /* no copy applied: identity and file are free */
+    *id->file = NULL;
     *id->slot = -1;
     *id->sent = 0;
 }
@@ -742,8 +771,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     struct efs_opid_req q = {0};
     struct efs_append_turn turn = {0}; /* order set: it has slept for an identity and not taken one */
     int slot = -1; /* held only from a send on: sent, then kept for replay */
+    struct append_owed *file = NULL; /* K191: the hold on the file, while slot is kept */
     int rc = EFS_ERR_BUSY, held = 1, sent = 0, foreign = 0, must_probe = 0;
-    const struct append_sent id = { &q, len, &slot, &sent };
+    const struct append_sent id = { &q, len, &slot, &sent, &file };
 
     /* Foreign uuid is BUSY until their close REPORT. 2 ms × 15000 was
      * 500 reserve RPCs/s that stalled the live appender (B's 45 s SSH
@@ -813,18 +843,12 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 rc = EFS_ERR_BUSY;
                 break;
             }
-            if (slot < 0) { /* else: the sent identity, replayed */
-                slot = append_identity_take(ino, &q, stage, &id_until, &turn, &held);
-                if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
-                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-            }
-            /* K191: no reservation of a file whose abandon is unanswered goes
-             * out, a re-send included. */
-            if (append_abandon_owed(ino)) {
+            /* K191: one unresolved reservation of a file at a time in this
+             * mount. A write that finds the file taken has nothing sent: it
+             * takes no identity and waits. */
+            if (!file && append_file_taken(ino)) {
                 if (stage) efs_client_append_stage_leave(stage);
-                if (!sent) { efs_client_append_end(slot); slot = -1; }
                 efs_buf_pressure_unlock(append_mu(ino)); held = 0;
-                append_release_sent(ino, &id);
                 rc = append_abandon_owed_wait(ino);
                 if (rc == EFS_OK) rc = append_lock(ino, "append");
                 if (rc != EFS_OK) break;
@@ -832,6 +856,12 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 attempt--;
                 continue;
             }
+            if (slot < 0) { /* else: the sent identity, replayed */
+                slot = append_identity_take(ino, &q, stage, &id_until, &turn, &held);
+                if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+            }
+            if (!file) file = append_hold(ino, len, &q, slot);
             foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
             sent = 1;
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
@@ -854,7 +884,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 if (append_lock(ino, "append") != EFS_OK) { rc = EFS_ERR_BUSY; break; }
                 held = 1;
                 if (fenced == 1) {
-                    efs_client_append_end(slot); slot = -1; sent = 0;
+                    append_owed_settle(file, 1); file = NULL;
+                    slot = -1; sent = 0;
                     must_probe = 1;
                     int wr = append_retry_wait(ino, (unsigned)delay_us, &held);
                     if (wr != EFS_OK) { rc = wr; break; }
@@ -889,12 +920,15 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         !efs_client_session_fenced()) {
         /* K191: owed from here; under the stripe when the loop still holds it.
          * Never wait for the abandon while owning it. */
-        struct append_owed *o = append_owe(ino, len, &q, slot);
-        slot = -1;
+        struct append_owed *o = file;
+        append_owe(o);
+        file = NULL; slot = -1;
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
         append_owed_settle(o, append_abandon_identity(ino, len, &q, 0));
     }
-    if (slot >= 0) { efs_client_append_end(slot); slot = -1; } /* K171: before the holder query */
+    /* K171: before the holder query. Granted, or a fenced session: nothing to abandon. */
+    if (file) { append_owed_settle(file, 1); file = NULL; slot = -1; }
+    if (slot >= 0) { efs_client_append_end(slot); slot = -1; }
     if (foreign && (rc != EFS_OK || ns < len) && !efs_client_session_fenced()) {
         /* K129: the owner of the OPEN rows is another session; only its fence releases them. */
         /* K155: not under the stripe lock, and asked now (the holder at query time, which

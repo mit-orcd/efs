@@ -265,9 +265,11 @@ MUTANTS = {
     'identity: a sleep costs an attempt': (
         APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-            }''', '''if (slot == -1) continue;
+            }
+            if (!file)''', '''if (slot == -1) continue;
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-            }''', IDENT),
+            }
+            if (!file)''', IDENT),
     'identity: a sleep before the probe costs an attempt': (
         APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
@@ -567,7 +569,8 @@ MUTANTS.update({
 # K191: an unanswered abandon stays owed; no later reservation and no lease CLOSE
 # of the file before the verdict.
 OWED, LEASE = 'test_k191_owed_abandon', 'test_fuse_lease_retention'
-OGATE = '            if (append_abandon_owed(ino)) {'
+ONE = 'test_k191_one_file'
+OGATE = '            if (!file && append_file_taken(ino)) {'
 MUTANTS.update({
     'K191: owed: an unanswered send ends the identity': (
         APPEND, '        o->used = 0;\n    } else {\n',
@@ -591,33 +594,49 @@ MUTANTS.update({
     'K191: owed: every file is held by any': (
         APPEND, '(!ino || g_owed.e[i].ino == ino)', '(1 || !ino || g_owed.e[i].ino == ino)', OWED),
     'K191: owed: a waiter does not wait': (
-        APPEND, 'while (rc == EFS_OK && append_owed_locked(ino))',
-        'while (0 && rc == EFS_OK && append_owed_locked(ino))', OWED),
+        APPEND, 'while (rc == EFS_OK && append_owed_locked(ino, 1))',
+        'while (0 && rc == EFS_OK && append_owed_locked(ino, 1))', OWED),
     'K191: owed: the worker sends one being sent': (
         APPEND, 'int take = o->used && !o->busy && !g_owed.stop;', 'int take = o->used && !g_owed.stop;', OWED),
     'K191: owed: destroy does not stop the worker': (APPEND, '    g_owed.stop = 1;\n', '', OWED),
     'K191: owed: a stopped mount starts a worker': (
         APPEND, 'if (!g_owed.started && !g_owed.stop)', 'if (!g_owed.started)', OWED),
-    'K191: the send gate is open': (APPEND, OGATE, '            if (0 && append_abandon_owed(ino)) {', RESERVE),
-    'K191: the gate keeps an unsent identity': (
-        APPEND, '                if (!sent) { efs_client_append_end(slot); slot = -1; }\n', '', RESERVE),
-    'K191: the gate keeps a sent identity unfenced': (
-        APPEND, '                append_release_sent(ino, &id);\n                rc = append_abandon_owed_wait(ino);',
-        '                rc = append_abandon_owed_wait(ino);', RESERVE),
+    'K191: the send gate is open': (
+        APPEND, OGATE, '            if (0 && !file && append_file_taken(ino)) {', RESERVE),
     'K191: the gate counts an attempt': (
-        APPEND, '                held = 1;\n                attempt--;\n                continue;\n            }\n            foreign = 0;',
-        '                held = 1;\n                continue;\n            }\n            foreign = 0;', RESERVE),
+        APPEND, '                held = 1;\n                attempt--;\n                continue;\n            }\n            if (slot < 0)',
+        '                held = 1;\n                continue;\n            }\n            if (slot < 0)', RESERVE),
     'K191: the gate keeps the stage': (
-        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                if (!sent)',
-        '                if (!sent)', STAGE),
+        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                efs_buf_pressure_unlock(append_mu(ino)); held = 0;\n',
+        '                efs_buf_pressure_unlock(append_mu(ino)); held = 0;\n', STAGE),
     'K191: owed only after the stripe is given back': (
-        APPEND, '''        struct append_owed *o = append_owe(ino, len, &q, slot);
-        slot = -1;
+        APPEND, '''        append_owe(o);
+        file = NULL; slot = -1;
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
 ''', '''        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
-        struct append_owed *o = append_owe(ino, len, &q, slot);
-        slot = -1;
+        append_owe(o);
+        file = NULL; slot = -1;
 ''', RESERVE),
+    # The hold: one unresolved reservation of a file at a time in a mount.
+    'K191: hold: not taken': (
+        APPEND, 'if (!file) file = append_hold(ino, len, &q, slot);', '(void)append_hold;', RESERVE),
+    'K191: hold: another write finds the file free': (
+        APPEND, 'int taken = append_owed_locked(ino, 1);', 'int taken = append_owed_locked(ino, 0);', ONE),
+    'K191: hold: counts as an owed abandon': (APPEND, '(held_too || !g_owed.e[i].held)', '(held_too || 1)', OWED),
+    'K191: hold: a waiter passes it': (
+        APPEND, 'while (rc == EFS_OK && append_owed_locked(ino, 1))',
+        'while (rc == EFS_OK && append_owed_locked(ino, 0))', OWED),
+    'K191: hold: the worker sends it': (APPEND, '.used = 1, .busy = 1, .held = 1 };', '.used = 1, .held = 1 };', OWED),
+    'K191: hold: given up it stays one': (APPEND, '    o->held = 0;\n', '', OWED),
+    'K191: hold: kept after a fence before a long wait': (
+        APPEND, '    append_owed_settle(*id->file, 1); /* no copy applied: identity and file are free */\n',
+        '    efs_client_append_end(*id->slot);\n', RESERVE),
+    'K191: hold: kept after a delivered foreign fence': (
+        APPEND, 'append_owed_settle(file, 1); file = NULL;\n                    slot = -1;',
+        'efs_client_append_end(slot); file = NULL;\n                    slot = -1;', RESERVE),
+    'K191: hold: kept after the grant': (
+        APPEND, 'if (file) { append_owed_settle(file, 1); file = NULL; slot = -1; }',
+        'if (file) { efs_client_append_end(slot); file = NULL; slot = -1; }', RESERVE),
     'K191: an unanswered final abandon ends its identity': (
         APPEND, 'append_owed_settle(o, append_abandon_identity(ino, len, &q, 0));',
         '(void)append_abandon_identity(ino, len, &q, 0); append_owed_settle(o, 1);', RESERVE),

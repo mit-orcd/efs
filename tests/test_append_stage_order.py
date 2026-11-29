@@ -21,7 +21,7 @@ c=c.replace('(void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_u
 c=c.replace('id_waits++;last_wait','assert(!stage_active);id_waits++;last_wait')
 assert 'assert(!stage_active);id_waits++' in c
 # K191: no stage through the wait for an owed abandon, nor into the final one
-for old in ('assert(ino==1 && owed_now);','assert(ino==1 && len==8 && q->id.seq==42'):
+for old in ('assert(ino==1 && owed_now && !file_held && !inflight);','assert(o==&owe_rec && inflight==1 && file_held);'):
     assert old in c
     c=c.replace(old,'assert(!stage_active);'+old)
 c+=r'''
