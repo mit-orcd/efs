@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `4cff04d323854ae81721d1f28954648f9e23cc5c`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 27,513 nodes, 112,920 directed typed edges, 1091 communities.
+Source base: `e22a4076245e9ae71c4c8944d8def6cbfb876f31`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 27,596 nodes, 113,199 directed typed edges, 1123 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,38 +20,38 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 36308
+- `calls`: 36358
 - `case_of`: 124
-- `contains`: 38812
+- `contains`: 38926
 - `contract`: 50
-- `defines`: 2330
+- `defines`: 2334
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 13841
-- `imports_from`: 2036
-- `indirect_call`: 1386
+- `imports`: 13899
+- `imports_from`: 2050
+- `indirect_call`: 1394
 - `inherits`: 36
 - `invokes`: 1
-- `mentions_symbol`: 6932
+- `mentions_symbol`: 6945
 - `method`: 1734
-- `rationale_for`: 2577
+- `rationale_for`: 2589
 - `references`: 2504
-- `references_path`: 1781
+- `references_path`: 1782
 - `regression_for`: 8
-- `tested_by`: 1841
-- `uses`: 234
+- `tested_by`: 1845
+- `uses`: 235
 
 ## Extraction warnings
 
 - warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 396, 927 symbol(s) extracted)
-- warning: 101 code file(s) yielded no symbols (0.31 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+96 more)
+- warning: 100 code file(s) yielded no symbols (0.31 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+95 more)
 
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3884}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3899}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
