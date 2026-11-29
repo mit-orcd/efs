@@ -164,3 +164,5 @@ K187	b	G	test_k187_held_read_grow,test_k185_read	-	-	tcp	3	30
 K195	b	G	test_k195_read_unflushed_truncate,test_k185_read	-	-	tcp	3	30
 K202	b	G	test_mount_silent_member	-	-	tcp	3	30
 K203	b	G	test_read_own_bytes	-	-	tcp	3	30
+K193	b	G	test_k193_kind_errnos,test_k189_name_matrix	-	-	tcp	3	30
+K182	b	G	test_txn_stack_frames	-	-	tcp	3	30

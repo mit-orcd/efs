@@ -26,7 +26,7 @@ static int fixture_sleep(const struct timespec *delay,struct timespec *remaining
 #define nanosleep fixture_sleep
 '''+function('fuse_stat_errno')+function('fuse_unlink_errno')+function('efs_fuse_unlink_at')+function('efs_fuse_rmdir_at')+r'''
 int main(void){
- int cases[][2]={{EFS_ERR_OVERFLOW,-EOVERFLOW},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_NOT_PRIMARY,-EBUSY},{EFS_ERR_BUSY,-EBUSY},{EFS_ERR_AGAIN,-EBUSY},{EFS_ERR_NOT_FOUND,-ENOENT},{EFS_ERR_INVAL,-EINVAL},{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_OK,0}};
+ int cases[][2]={{EFS_ERR_OVERFLOW,-EOVERFLOW},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_NOT_PRIMARY,-EBUSY},{EFS_ERR_BUSY,-EBUSY},{EFS_ERR_AGAIN,-EBUSY},{EFS_ERR_NOT_FOUND,-ENOENT},{EFS_ERR_INVAL,-EINVAL},{EFS_ERR_ISDIR,-EISDIR},{EFS_ERR_NOTDIR,-ENOTDIR},{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_OK,0}};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
   status=cases[i][0];int before=mutations;assert(efs_fuse_unlink_at(42,"entry")==cases[i][1]);assert(mutations==before+1);
   before=mutations;assert(efs_fuse_rmdir_at(42,"entry")==cases[i][1]);assert(mutations==before+1 && !sleeps);

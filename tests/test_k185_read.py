@@ -157,9 +157,10 @@ int main(void){
  old_file(0);peer_shrinks(CS);unpub=1;fresh=0;assert(!rd(0,4*CS)&&got==CS&&all(0,CS,20)&&bounded==1&&!refreshed);
  /* this client's own bytes past the server's end stay readable */
  old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;own_end=3*CS;assert(!rd(0,4*CS)&&got==3*CS);
- /* no inode: its own view; any other failure is the read's; a reply that stays behind ends in EBUSY */
+ /* no inode: its own view; any other failure is EIO, BUSY and AGAIN included; a reply that stays behind ends in EBUSY */
  old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=EFS_ERR_NOT_FOUND;assert(!rd(0,4*CS)&&got==4*CS);
- old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got);
+ for(int i=0;i<3;i++){old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=(int[]){EFS_ERR_NET,EFS_ERR_BUSY,EFS_ERR_AGAIN}[i];
+  assert(rd(0,4*CS)==EFS_ERR_IO&&!got);}
  old_file(0);srv.epoch=1;efs_client_epoch_note(ino,1);unpub=1;refresh_epoch_lag=1;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&bounded==4);
  /* the refresh finds nothing: EBUSY, not the old length; any other failure is the read's */
  old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NOT_FOUND;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&refreshed==4);

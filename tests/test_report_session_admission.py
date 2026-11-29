@@ -12,12 +12,14 @@ source=r'''
 #include <errno.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #define EFS_SESSION_BITS 64
 #define EFS_META_LANES 8
 #define EFS_OK 0
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_NOT_FOUND -4
 #define EFS_ERR_INVAL -1
+#define EFS_ERR_NOMEM -2
 #define EFS_ERR_STALE -7
 #define EFS_ERR_FENCED -27
 #define EFS_ERR_UNREGISTERED -28
@@ -60,9 +62,13 @@ static int tracked_create(pthread_t *thread,const pthread_attr_t *attr,void *(*f
  return pthread_create(thread,attr,fn,arg);
 }
 #define pthread_create tracked_create
+static int no_memory;
+static void *tracked_malloc(size_t n) {return no_memory ? NULL : malloc(n);}
+#define malloc tracked_malloc
 ''' + s[a:b] + r'''
 #undef pthread_create
-static void reset(void) {memset(calls,0,sizeof(calls));active=max_active=create_calls=owner_calls=0;existing=refusal=owner_refusal=0;fail_shard=-1;fail_after=99;gate_open=0;expected_parallel=1;}
+#undef malloc
+static void reset(void) {no_memory=0;memset(calls,0,sizeof(calls));active=max_active=create_calls=owner_calls=0;existing=refusal=owner_refusal=0;fail_shard=-1;fail_after=99;gate_open=0;expected_parallel=1;}
 int main(void) {
  struct efs_raft_host h={0};struct efs_opid session={.client_uuid={17},.session_epoch=2};int hint=-1;
  struct efs_chunk_rec recs[16];for(unsigned i=0;i<16;i++)recs[i]=(struct efs_chunk_rec){1,i};
@@ -91,6 +97,10 @@ int main(void) {
  reset();refusal=EFS_ERR_BUSY;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_BUSY);assert(!active && !create_calls && !owner_calls);
  reset();fail_shard=1;hint=-1;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_STALE);
  assert(hint==3 && !active && max_active<=4);for(unsigned i=0;i<64;i++)assert(calls[i]<=1);
+ /* K182: the shard list is heap memory; without it nothing is admitted. */
+ reset();no_memory=1;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_NOMEM);
+ assert(!active && !create_calls && !owner_calls);for(unsigned shard=0;shard<64;shard++)assert(!calls[shard]);
+ reset();no_memory=1;existing=1;assert(!host_report_session_admit(&h,recs,16,&session,&hint)); /* none needed */
  reset();recs[0].ino=999;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_INVAL);assert(!active && !create_calls && !owner_calls);
  puts("REPORT sessions: one fresh owner proof, exact dedup, bounded four-way admission, retryable contention/create-failure backpressure, fencing and joined error ownership PASS");
 }

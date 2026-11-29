@@ -323,5 +323,52 @@ baseline prerequisite `199f48cd0b28ff02355fcb9e4519aca3c6ee5676`.
 The final documentation check first found the generated architecture snapshots
 stale after the README status entry. `python3 docs/gen-architecture-full.py`
 regenerated them; the corrected documentation gate passed. This was a
-documentation-only correction. Cleanup and merge receipts will be recorded
-after the guarded integration.
+documentation-only correction.
+
+The guarded fast-forward merged the reviewed changes into `devel` at
+`a1898c463e0bc729b6b73d9fc81fd7a215b32388`, from accepted
+`9265e51166bcd67aa04bcf7bab6a9a90f25641fa`. The merge receipt independently
+fingerprints and confirms preservation of the canonical checkout's pre-existing
+modified, deleted and untracked work. Runtime qualification remains bound to
+`f01db61654a60542b88ac21a830b2907fb656647`; subsequent commits through this merge
+changed only documentation, generated graphs and four candidate-plan rows.
+
+## Cleanup disposition
+
+All four finished agent clones were clean when removed; their original heads
+remain in verified recovery bundles. Six local compressed-source/RPM transfer
+copies were also removed after confirming both source commits exist in the
+canonical repository. The three completed fcstor003 scratch trees were deleted
+with `~/bin/edelete --force --delete` after source, manifest, process and mount
+checks. No sealed run evidence was changed: all 723 files across the seven
+accepted evidence directories still match their recorded SHA-256 manifests.
+
+The separate receipt directory
+`~/efs-artifacts/efficiency-20261128-PRUNED-fcstor003-1795933304953301110`
+contains `PRUNED.json`; its `SHA256SUMS` has SHA-256
+`faa990e36029891347de1f31f22aee715700c498b31530676dc5126cb0c0eb73`.
+A verified local copy is under the external evidence root above. The parent
+workspace retains `outputs/efficiency-coordination/PRUNED.txt` (SHA-256
+`54b550503d46d390480beae764c1eef7daadebc806a84c6fb7b119cd412cfcd9`),
+the exact cleanup plan/scripts, process observations and review receipts.
+
+Remote cleanup remains incomplete. The two fstor007 roots
+`/tmp/efs-eff-f01db61654a6-fstor007-attempt1` and
+`/tmp/efs-eff-f01db61654a6-fstor007-attempt2`, the node9900 roots
+`/tmp/efs-eff-f01n-k36r1` and
+`/tmp/efs-eff-f01db61654a6-node9900-attempt1`, and six reproducible files in
+the two `efficiency-20261128-transfer-*-attempt1` directories are retained.
+Automatic approval review rejected the node9900 deletion before execution,
+requiring explicit user authorization for those exact remote paths. Approval
+was requested; no rejected deletion was retried. Fstor007 also has an unrelated
+SSH controller whose restricted visibility remains unclassified.
+
+Cleanup scans found zero observed readable references to the owned roots.
+The reviewed policy accepts only the cleanup's own SSH ancestor, verified
+systemd PAM helpers, pinned protected SCREEN identities and two precisely
+identified separate wave-157b controllers. Some controller descriptors remain
+unreadable; this is an explicit visibility limitation, not a claim of universal
+descriptor access. Unknown opacity and positive references still block
+deletion. Protected services, foreign work, shared dependencies, text evidence
+and its archives remain untouched. The retained plan must be freshly checked
+before completing remote disposal.

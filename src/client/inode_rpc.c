@@ -248,6 +248,8 @@ static int rpc_status_to_efs(uint8_t st)
     case EFS_INODE_RPC_INVAL:       return EFS_ERR_INVAL;
     case EFS_INODE_RPC_NOT_PRIMARY: return EFS_ERR_NOT_PRIMARY;
     case EFS_INODE_RPC_NOT_EMPTY:   return EFS_ERR_NOT_EMPTY;
+    case EFS_INODE_RPC_ISDIR:       return EFS_ERR_ISDIR;
+    case EFS_INODE_RPC_NOTDIR:      return EFS_ERR_NOTDIR;
     case EFS_INODE_RPC_STALE:
     case EFS_INODE_RPC_MOVED:       return EFS_ERR_STALE;
     case EFS_INODE_RPC_NODATA:      return EFS_ERR_NODATA;

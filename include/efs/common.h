@@ -161,6 +161,9 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
  * builds a value over the record bound. Fatal for its Raft group, never a verdict and never retried as NOMEM. */
 #define EFS_ERR_TXN_FULL -31 /* an entry writes more than one apply takes */
 #define EFS_ERR_TXN_VALUE -32 /* a transaction record value is over the record bound */
+/* K193: namespace refusals on the object's kind; nothing was changed. */
+#define EFS_ERR_ISDIR     -33 /* EISDIR: the name is a directory and the call needs a non-directory */
+#define EFS_ERR_NOTDIR    -34 /* ENOTDIR: the name is not a directory and the call needs one */
 
 typedef uint64_t efs_ino_t;
 
