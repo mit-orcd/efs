@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""python3 stall_long.py <built tree> chunk|member [seconds]: what write() does when a store stalls longer than its
+"""python3 stall_long.py <built tree> chunk|member|slowput|slowput2 [seconds]: what write() does when a store stalls longer than its
 deadline, for the file that holds the stalled chunk and for a second file of the same mount.
 
 Three private members, 32 GiB quota, one mount. Writer F: 1 MiB write()s forward in file f. Writer G: the same in file
@@ -8,6 +8,11 @@ g from offset 64 MiB, so that it has no chunk 400 for the chunk fault to hold. B
   chunk   every flush attempt of f's chunk 400 is held (tree: a copy patched with stick_chunk3.py, its
           tests/faults/fullwait-client built); the hold file is removed and the held attempt released at the end
   member  member 3 is stopped (SIGSTOP) and continued at the end
+  slowput member 3 (an EFS_FAULTS efsd, tests/faults/efsd) answers every fragment PUT only `seconds` late while the
+          window lasts (EFS_FAULT_DEST_FILE `slow:<ms> put`); it stays up and answers everything else
+  slowput2 as slowput with six members, of which 5 and 6 answer late: a chunk with two of its three fragments on them
+          cannot reach two acknowledgements, the others can
+EFS_TRANSPORT (tcp or rdma, default auto) reaches the members and the mount; `transport` repeats what they logged.
 Prints one `K201 stall_long {json}` line: per writer, bytes, every errno with its time and the call's duration, the
 longest write() overall and the longest by whether it began before, during or after the stall; the longest gap in
 accepted bytes during it; fsync() and close() of each file after the writers stop; whether chunk 400 was stored during
@@ -20,7 +25,9 @@ from pathlib import Path
 tree = Path(sys.argv[1]).resolve()
 mode = sys.argv[2]
 SECONDS = float(sys.argv[3]) if len(sys.argv) > 3 else 40
-assert mode in ('chunk', 'member'), mode
+assert mode in ('chunk', 'member', 'slowput', 'slowput2'), mode
+MEMBERS = list(range(1, 7 if mode == 'slowput2' else 4))
+SLOW = {'slowput': [3], 'slowput2': [5, 6]}.get(mode, [])
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons  # noqa: E402
 from k33_daemons import Cluster, Mount, fuse_ok, payload  # noqa: E402
@@ -51,9 +58,10 @@ c = Cluster(work, 's', [1, 2, 3], env)
 body = {n: payload(n, MB) for n in 'fg'}
 out = {'mode': mode, 'stall_s': SECONDS, 'work': str(work)}
 try:
-    for i in (1, 2, 3):
-        c.start(i, join=None if i == 1 else 1, quota='32G')
-    c.wait_members([1, 2, 3], 3, timeout=120)
+    for i in MEMBERS:
+        slow = {'EFS_FAULT_DEST_FILE': str(work / 'slow')} if i in SLOW else None
+        c.start(i, join=None if i == 1 else 1, quota='32G', extra_env=slow)
+    c.wait_members(MEMBERS, len(MEMBERS), timeout=120)
     hold, fifo = work / 'hold', work / 'release'
     os.mkfifo(fifo)
     release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
@@ -99,6 +107,14 @@ try:
         done.wait(SECONDS)  # the length of the stall under test
         hold.unlink()
         os.write(release, b'R' * 16)
+    elif SLOW:
+        done.wait(LEAD)
+        begin[0] = time.monotonic() - t0
+        (work / 'slow').write_text(f'slow:{int(SECONDS * 1000)} put\n')
+        try:
+            done.wait(SECONDS)  # the length of the stall under test
+        finally:
+            (work / 'slow').unlink()
     else:
         done.wait(LEAD)
         begin[0] = time.monotonic() - t0
@@ -109,7 +125,7 @@ try:
             c.procs[3].send_signal(signal.SIGCONT)
     finish[0] = time.monotonic() - t0
     at_end = m.text()
-    done.wait(15)  # what follows the stall
+    done.wait(SECONDS + 5 if SLOW else 15)  # what follows the stall; a PUT held late answers late
     done.set()
     for t in ts:
         t.join()
@@ -140,6 +156,11 @@ try:
         out['held_attempts'] = len(re.findall(rf'u1-held phase=detached ino={ino} ci={CI}\n', log))
         out['held_other_files'] = len(set(re.findall(r'u1-held phase=detached ino=(\d+) ', log)) - {str(ino)})
         out['ci400_stored_during'] = bool(re.search(rf'dcache ino={ino} ci={CI} put-record', at_end))
+    said = m.text() + ''.join(c.log(i) for i in SLOW or [3])
+    out['transport'] = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport [^\n]*', said)))
+    if SLOW:
+        out['puts_delayed_logged'] = said.count('fault: EFS_FAULT_DEST_FILE slow:')  # the hook logs the first 20
+        assert out['puts_delayed_logged'], 'setup: member 3 delayed no PUT'
     out['log'] = {k: len(re.findall(k, log)) for k in ('report-pressure', 'report-admission timeout', 'dcache-pressure',
                                                        'report-sync-fail', 'writeback')}
     v = Mount(c, 1, 'fresh', env=c.env)
