@@ -101,3 +101,36 @@ Mutants in `mutant-closure-final` and `mutant-peak` replace respectively
 in the source returned by `fixture()`, then invoke review3 `run()` and require
 `CalledProcessError`. Their assertion stderr is preserved. These are controls
 on the source-extracted diagnostic, not product qualification.
+
+## Native budget discovery and fixture correction
+
+The first integrated frozen candidate `fa8f5b7a277079f35f7ba52d19ca792c2c6a40a6`
+on fstor007 completed the native recipe but reported original OVERBUDGET results:
+`test_query_subtree_negative.py` 10.1/5 s,
+`test_query_sort_peak_negative.py` 10.5/5 s, and
+`test_query_disk_io` 6.4/5 s. These results remain OVERBUDGET; no budget,
+selector or deadline is raised. The parent's prior same-host batch recorded
+IO at 1.1–1.2 s and the two controls at 2.5/2.6 s. Independent investigation
+identified repeated execution of the new real dirty fixture: both existing
+negative controls ran the entire IO main, including all three new large stars.
+The runtime difference is a fixture cost observation, not product speedup.
+
+Test-only correction `88c3ffdfa480d0fe6c0a43a122c2c3d3fff2ed77` keeps the
+reverse-order star at 1,100 directories to cross inline capacity with real
+incremental disk builds. Ascending and mixed stars use 32 directories each;
+the 80-deep leaf-change case is unchanged. Every duplicate-invalidation,
+retained-generation, fresh-fold comparison and real-incremental `refolded`
+assertion remains. Mixed multiplication by 501 is still a permutation at 32.
+The separate helper diagnostic still covers all four 4,096-entry orders,
+duplicates, deep closure, allocator/error and exact admission boundaries.
+This removes equivalent large namespace construction rather than reducing
+any stated behavior coverage. The parent separately owns isolating the two
+negative controls to their relevant fixtures.
+
+Local full-translation syntax and `git diff --check` PASS on this correction;
+`syntax-a4.log` is retained under the raw E7 path above. Linux runtime/budget
+qualification of the corrected combined candidate remains NOTRUN here and
+must demonstrate the unchanged five-second budgets. Original fa8 runs are
+not changed or silently retried. Its AMD full run also continues unchanged
+under separate parent qualification orchestration; no concurrent diagnostic
+or source mutation is introduced into that running tree.
