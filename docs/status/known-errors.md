@@ -14,7 +14,6 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 | Row | System call and condition | What the application gets | What POSIX expects | Seen | Stored data |
 | --- | --- | --- | --- | --- | --- |
 | [K186](k/K186.md) | One `read()` of more than 512 KiB by client B while client A truncates or rewrites the same file | Old bytes with a short count that ends at a multiple of 512 KiB; on a rewrite old bytes followed by new ones | The file as it was before or after the truncate (D66); a local Linux file system can cut such a read short as well | 2 of 40,532 reads in a 150 s two-client race (nuc, Nov 27); never on demand | Correct; the next read is right |
-| [K190](k/K190.md) | `read()` to end of file by client B while client A truncates the file and rewrites it front to back | The full new length with whole blocks of zeros inside, no error; right again about 2 s later | Nothing, a prefix or the whole new file | A few saved reads in runs of thousands (nuc and node9900, Nov 27), with and without the K185 fix; never on demand | Correct; the next read is right |
 
 ## Candidates, not parked
 
@@ -28,6 +27,7 @@ These are open and still block alpha. They are named here because their evidence
 
 | Row | When | Why |
 | --- | --- | --- |
+| [K190](k/K190.md): `read()` by client B returns the new length with blocks of zeros while client A truncates and rewrites the file | Nov 29, was parked since Nov 27 | The cause was found and it fails on demand: 9 such reads in 6 runs of 150 s on a healthy cluster, and with client A killed before its resend the size stays over a chunk never stored. It blocks alpha; the first of two fixes landed in wave 158. |
 | [K184](k/K184.md): `open(O_CREAT)` returns `EIO`, and two `open(O_CREAT\|O_EXCL)` of one name both succeed, while a directory is being spread | Nov 27, parked for some hours | It fails on demand in a build that spreads a directory at 64 entries, and wrong state stays behind. Both break the rule above, so it blocks again. A fix is written and in review |
 | [K106](k/K106.md): `fsync()` or `close()` returns `EIO` while one of three members hangs | Nov 27, was a candidate | 0 of 30 runs failed on the fix, so the row is VERIFY. What is left (the member hangs late in the commit step: `EIO` after 21 s) fails when timed on purpose, so it is not parked; it is owed with [K171](k/K171.md) |
 | [K170](k/K170.md): `write()` returns `ENOMEM` when the client's write cache is full | Nov 27, was a candidate | The comparison on node9900 proved nothing (old build 2 of 48, devel 0 of 48), and a unit probe shows two kinds of write that still return `ENOMEM` and two more read from the code that return `EIO`. It stays open and blocks |

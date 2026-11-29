@@ -313,7 +313,7 @@ Historical October 22 legend (retained):
 | K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | VERIFY | no | [K187](k/K187.md) |
 | K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFY | yes | [K188](k/K188.md) |
 | K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | VERIFY | yes | [K189](k/K189.md) |
-| K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | no | [K190](k/K190.md) |
+| K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | yes | [K190](k/K190.md) |
 | K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | OPEN | yes | [K191](k/K191.md) |
 | K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
 | K193 | rename(), rmdir() and unlink() against a concurrent change of kind: EINVAL, and unlink() could remove a new directory | server and client, errno of rename against a concurrent mkdir of the target name | VERIFY | no | [K193](k/K193.md) |
@@ -327,8 +327,10 @@ Historical October 22 legend (retained):
 | K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | OPEN | yes | [K201](k/K201.md) |
 | K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFY | yes | [K202](k/K202.md) |
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
+| K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | OPEN | yes | [K204](k/K204.md) |
+| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | OPEN | yes | [K205](k/K205.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 85 VERIFY / 4 CLOSED / 6 DECIDED / 8 OPEN (203 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 85 VERIFY / 4 CLOSED / 6 DECIDED / 10 OPEN (205 rows).
 <!-- K-REGISTER:END -->
 
 
