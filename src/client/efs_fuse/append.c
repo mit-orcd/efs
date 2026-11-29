@@ -3,6 +3,7 @@
 #include "append.h"
 #include "open.h"
 #include "writeback.h"
+#include "../put_full.h"
 
 /* Serialize O_APPEND reserve+patch with close/fsync flush. Four threads
  * each write+close: without this, two flushes GET the same unpublished
@@ -187,7 +188,8 @@ out:
  * still hold, not this call's verdict: wait for it, with no append stripe held
  * and no drain copy of its own, and publish again. The caller keeps its
  * reservations, so the wait ends at the deadline at the latest, as
- * EFS_ERR_AGAIN. A real allocation failure stays EFS_ERR_NOMEM. */
+ * EFS_ERR_AGAIN, or as EFS_ERR_QUOTA where the store refuses as full (K176).
+ * A real allocation failure stays EFS_ERR_NOMEM. */
 int efs_append_flush_report(const char *caller, efs_ino_t ino)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -198,12 +200,17 @@ int efs_append_flush_report(const char *caller, efs_ino_t ino)
     struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
     efs_wait_scope_enter(&scope, deadline);
     struct efs_buf_pressure_waiter waiter = { 0 };
+    uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
     int rc;
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
     rc = append_flush_room_run(caller, ino, previous, &waiter);
     pthread_cleanup_pop(1);
     efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
+    /* K176: no room came because nothing can be stored (fuse_write_admit's rule). */
+    if (rc == EFS_ERR_AGAIN && !efs_client_session_fenced() &&
+        (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
+        rc = EFS_ERR_QUOTA;
     return rc;
 }
 
@@ -682,6 +689,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
      * reserved range with this client's bytes. */
     if (rc != EFS_OK || ns < len) {
         if(held)efs_buf_pressure_unlock(append_mu(ino));
+        if (!sent && rc == EFS_ERR_QUOTA)
+            return -ENOSPC; /* K176: the store refused the flush and nothing was sent */
         if (!sent && !foreign &&
             (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN || rc == EFS_OK))
             return -EAGAIN; /* Local admission refused; no reservation exists. */

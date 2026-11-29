@@ -37,6 +37,7 @@ tests/test_lock
 tests/test_stage_evict
 tests/test_hardlink_alias
 tests/test_conn_fd
+tests/test_k176_full_verdict
 tests/perf/tcp_rdma/xprt_bench
 tests/faults/fault_sim
 
@@ -126,6 +127,7 @@ tests/test_retained_namespace_audit
 tests/test_kv_reader_gate
 /tests/faults/efsd
 /tests/faults/mapttl-client
+/tests/faults/fullwait-client
 /tests/faults/server/
 /tests/faults/kv/
 /tests/nodirect_fs

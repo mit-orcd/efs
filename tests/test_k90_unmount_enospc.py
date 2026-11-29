@@ -14,6 +14,9 @@ Skipped (NOTRUN) without FUSE.
 """
 import errno,os,re,subprocess,tempfile,threading,time
 from pathlib import Path
+import k33_daemons
+# K176: a client whose only difference is the shortened wait for a full member's verdict.
+k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
 from k33_daemons import Cluster,Mount,fuse_ok,mgmt,payload
 
 if not fuse_ok():
@@ -25,6 +28,7 @@ UNMOUNT_BOUND_S=30.0   # half the product stop bound; a held unit took all of it
 work=Path(tempfile.mkdtemp(prefix='efs-k90-',dir=os.environ.get('TMPDIR')))
 env={k:v for k,v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env.update(EFS_FAULT_PACK_MIN_AGE_MS='600000')  # the packer must not free room under the test
+env['EFS_FAULT_FULL_WAIT_MS'] = '1000'
 c=Cluster(work,'k90',[1,2,3],env)
 
 

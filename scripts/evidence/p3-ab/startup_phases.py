@@ -59,7 +59,7 @@ put = replace_function(put, 'report_clock_ms', 'return now;')
 put = replace_function(put, 'efs_client_conn_get', 'delay_phase(&checkout_ms,1,n==1);checkouts++;return &conns[n-1];')
 put = replace_function(put, 'efs_conn_send_msg_parts', '(void)t;(void)a;(void)an;(void)b;(void)bn;delay_phase(&send_ms,2,c==&conns[0]);if(c==&conns[1])second_send=now-10000;sends++;return 0;')
 put = replace_function(put, 'efs_conn_reply_watch_quick', '(void)c;return EFS_CONN_REPLY_READY;')
-put = replace_function(put, 'efs_conn_recv_put_reply', 'delay_phase(&reply_ms,3,c==&conns[0]);*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=EFS_PUT_CHUNK_OK;*path=0xff;return 0;')
+put = replace_function(put, 'efs_conn_recv_put_reply', 'delay_phase(&reply_ms,3,c==&conns[0]);(void)full;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=EFS_PUT_CHUNK_OK;*path=0xff;return 0;')
 put = replace_function(put, 'test_poll', 'assert(n==1 && f[0].events==POLLOUT);if(scenario==4 && f[0].fd==10){assert(t==100);now+=t;backpressure_ms+=t;return 0;}f[0].revents=POLLOUT;return 1;')
 put += r'''
 int main(void){

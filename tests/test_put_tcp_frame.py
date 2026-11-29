@@ -9,6 +9,7 @@ def function(name):
     return s[a:s.index('\n}',a)+2]
 code=r'''
 #include "efs/protocol.h"
+#include "efs/put_upload.h"
 #include "efs/network.h"
 #include "efs/rdma.h"
 #include <arpa/inet.h>
@@ -23,7 +24,7 @@ static uint8_t rdma_payload[EFS_PUT_REPLY_LEN];static uint32_t rdma_len=EFS_PUT_
 void efs_conn_note_ok(struct efs_conn *c){(void)c;noted++;}
 int efs_conn_reply_watch_quick(struct efs_conn *c){assert(c->rc);quick++;return EFS_CONN_REPLY_READY;}
 int efs_conn_reply_watch_us(struct efs_conn *c,int b){assert(c->rc && b==24);spin++;return EFS_CONN_REPLY_READY;}
-int efs_recv_put_reply(int fd,uint8_t *t,uint8_t *s,uint8_t *p,uint64_t *epoch,uint64_t *ack){(void)ack;(void)epoch;(void)fd;(void)t;(void)s;(void)p;assert(0);return -1;}
+int efs_recv_put_reply(int fd,uint8_t *t,uint8_t *s,uint8_t *p,uint64_t *epoch,uint64_t *ack,struct efs_put_full *f){(void)f;(void)ack;(void)epoch;(void)fd;(void)t;(void)s;(void)p;assert(0);return -1;}
 static int conn_rdma_frame(struct efs_conn *c,uint8_t *t,const uint8_t **p,uint32_t *n){(void)c;*t=EFS_MSG_PUT_CHUNK_REPLY;*p=rdma_payload;*n=rdma_len;return 0;}
 void efs_rdma_message_release(struct efs_rdma_conn *c){(void)c;released++;}
 '''+function('efs_conn_recv_put_reply')+function('efs_conn_put_reply_watch')+r'''
@@ -38,8 +39,8 @@ int main(void){
    assert(w==(i+1==4+size?EFS_CONN_REPLY_READY:fd[0]));
   }
   assert(efs_conn_put_reply_watch(&c,0)==EFS_CONN_REPLY_READY);
-  uint8_t type=0,status=1,path=0;uint64_t epoch=0,ack=0;
-  assert(!efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack));
+  uint8_t type=0,status=1,path=0;uint64_t epoch=0,ack=0;struct efs_put_full full={9,9};
+  assert(!efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack,&full));
   assert(type==EFS_MSG_PUT_CHUNK_REPLY&&status==EFS_PUT_CHUNK_OK&&path==7&&epoch==0x0123456789abcdefULL&&ack==0x0700000000010002ULL&&!c.put_reply_used);
  }
  assert(noted==1);
@@ -56,12 +57,43 @@ int main(void){
  c.rc=(void *)1;c.recv_chan=EFS_CONN_RDMA;c.put_reply_used=0;
  assert(efs_conn_put_reply_watch(&c,0)==EFS_CONN_REPLY_READY && quick==1 && !spin);
  assert(efs_conn_put_reply_watch(&c,24)==EFS_CONN_REPLY_READY && quick==1 && spin==1 && !c.put_reply_used);
- uint8_t type=0,status=1,path=0;uint64_t epoch=0,ack=0;
+ uint8_t type=0,status=1,path=0;uint64_t epoch=0,ack=0;struct efs_put_full full={9,9};
  rdma_payload[0]=EFS_PUT_CHUNK_OK;rdma_payload[1]=3;efs_put_epoch_write(rdma_payload+2,99);efs_put_epoch_write(rdma_payload+10,0x0300000000010005ULL);
- assert(!efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack));
+ assert(!efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack,&full));
  assert(epoch==99 && ack==0x0300000000010005ULL && path==3 && status==EFS_PUT_CHUNK_OK && released==1);
- rdma_len=2;assert(efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack)==EFS_ERR_PROTO && released==2);
- puts("PUT TCP frames: bytewise header/body, mandatory verifier, legacy rejection, reuse, malformed length, partial EOF and RDMA delegation PASS");return 0;
+ assert(!full.wait && !full.reclaimed);
+ rdma_len=2;assert(efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack,&full)==EFS_ERR_PROTO && released==2);
+ /* K176: the former 18-byte reply, and one longer than 27, are refused. */
+ rdma_len=18;assert(efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack,&full)==EFS_ERR_PROTO && released==3);
+ rdma_len=EFS_PUT_REPLY_LEN+1;assert(efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack,&full)==EFS_ERR_PROTO && released==4);
+ rdma_len=EFS_PUT_REPLY_LEN;
+ /* The full-refusal fields: a QUOTA reply carries them (either transport);
+  * wait above 1, or either field in any other reply, is refused. */
+ static const struct { uint8_t status,wait; uint64_t reclaimed; int ok; } cases[]={
+  {EFS_PUT_CHUNK_QUOTA_EXCEEDED,1,(1ull<<62)+7,1},{EFS_PUT_CHUNK_QUOTA_EXCEEDED,0,1ull<<62,1},
+  {EFS_PUT_CHUNK_QUOTA_EXCEEDED,2,1,0},{EFS_PUT_CHUNK_QUOTA_EXCEEDED,255,1,0},
+  {EFS_PUT_CHUNK_OK,1,0,0},{EFS_PUT_CHUNK_OK,0,5,0},{EFS_PUT_CHUNK_BUSY,1,0,0},{EFS_PUT_CHUNK_BUSY,0,0,1},
+  {EFS_PUT_CHUNK_ERROR,0,1,0},{EFS_PUT_CHUNK_STALE,1,1,0}};
+ unsigned released0=released,i0;
+ for(i0=0;i0<sizeof(cases)/sizeof(cases[0]);i0++){
+  rdma_payload[0]=cases[i0].status;rdma_payload[18]=cases[i0].wait;efs_put_epoch_write(rdma_payload+19,cases[i0].reclaimed);
+  int want=cases[i0].ok?EFS_OK:EFS_ERR_PROTO;
+  full=(struct efs_put_full){9,9};
+  assert(efs_conn_recv_put_reply(&c,&type,&status,&path,&epoch,&ack,&full)==want);
+  if(want==EFS_OK)assert(full.wait==cases[i0].wait&&full.reclaimed==cases[i0].reclaimed);
+  /* the same payload buffered from TCP */
+  struct efs_conn t={.fd=-1};uint32_t nbe=htonl(1+EFS_PUT_REPLY_LEN);
+  memcpy(t.put_reply,&nbe,4);t.put_reply[4]=EFS_MSG_PUT_CHUNK_REPLY;memcpy(t.put_reply+5,rdma_payload,EFS_PUT_REPLY_LEN);t.put_reply_used=5+EFS_PUT_REPLY_LEN;
+  full=(struct efs_put_full){9,9};
+  assert(efs_conn_recv_put_reply(&t,&type,&status,&path,&epoch,&ack,&full)==want);
+  if(want==EFS_OK)assert(full.wait==cases[i0].wait&&full.reclaimed==cases[i0].reclaimed);
+  /* and what the server's encoder makes is accepted */
+  uint8_t wire[EFS_PUT_REPLY_LEN];struct efs_put_full in={1,(1ull<<62)+3};
+  efs_put_reply_encode(i0%2?EFS_ERR_QUOTA:EFS_ERR_BUSY,0xff,5,0,&in,wire);
+  assert(!efs_put_reply_full(wire,&full)&&full.wait==(i0%2)&&full.reclaimed==(i0%2?in.reclaimed:0));
+ }
+ assert(released==released0+i0);
+ puts("PUT TCP frames: bytewise header/body, mandatory verifier, legacy rejection, full-refusal fields (K176), reuse, malformed length, partial EOF and RDMA delegation PASS");return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-put-frame-') as d:

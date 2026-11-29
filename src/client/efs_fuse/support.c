@@ -1057,6 +1057,8 @@ int fuse_stat_errno(int rc)
         return -EEXIST;
     if (rc == EFS_ERR_NAMETOOLONG)
         return -ENAMETOOLONG;
+    if (rc == EFS_ERR_QUOTA)
+        return -ENOSPC;
     return -EIO;
 }
 

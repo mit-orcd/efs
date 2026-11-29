@@ -28,6 +28,7 @@ code = r'''
 #define EFS_ERR_IO -1
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5
+#define EFS_ERR_NET -6
 #define EFS_CHUNK_SIZE 131072
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 #define FUSE_PRESSURE_CONTENDED 1
@@ -80,7 +81,7 @@ static int pressure_flush_locked(efs_ino_t ino){
  if(chain&&ino==42){available=1;return 0;}
  if(!result){available=1;owned=0;}return result;
 }
-''' + fn('fuse_pressure_flush') + fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
+''' + fn('fuse_pressure_flush') + 'int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run').replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)') + r'''
 /* As efs_fuse_write: admission runs in the entry's scope. */
 static int write_admit(size_t size){
  struct efs_wait_scope s;efs_wait_scope_enter(&s,deadline);

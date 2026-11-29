@@ -66,7 +66,7 @@ static int efs_test_pressure_wait(uint64_t end){
  return end && now>=end?EFS_ERR_BUSY:EFS_OK;
 }
 #define efs_buf_pressure_wait efs_test_pressure_wait
-'''+fn('fuse_pressure_flush')+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
 static void reset(uint64_t end,uint64_t ready,int pending){
  assert(!owned && !g_live && !g_reserved && !g_meta_reserved && !t_drain);
  now=1;deadline=end;ready_at=ready;waits=flushes=selected=0;storage_rc=heal=0;
