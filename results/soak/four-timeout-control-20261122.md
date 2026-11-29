@@ -58,7 +58,15 @@ environment in the committed [build script](../../scripts/evidence/four-timeout-
 Create the private source, FUSE prefix, tmp/output directories and an exclusively
 owned `/tmp/efs-four-timeouts-20261122.lock/owner` containing
 `four-timeouts-20261122-5a0` before using that script. The lock is an admission
-prerequisite, not permission to reuse an existing fixture. The system libfuse 3.10.2 is too old.
+prerequisite, not permission to reuse an existing fixture. The helper verifies
+clean exact source and all directories before creating output. It atomically
+reserves a new `build-reproduction/` output directory and uses noclobber;
+existing or interrupted output refuses reuse. Historical build-resume receipts
+are never its output destination. The original build script remains externally
+preserved as `build-resume.sh`, SHA256
+`c9b442393f6e4163c95af08de26d1fcd5cdddce71eadaccee63cbf30adfc990e`.
+The committed reproducer differs from that historical script only in admission
+checks and output preservation handling; it is not the script run in 2026-11-22. The system libfuse 3.10.2 is too old.
 Use the committed [normal control](../../scripts/evidence/four-timeout-control/normal.py)
 or [loaded control](../../scripts/evidence/four-timeout-control/loaded.py).
 Their fixed root and exclusive output creation intentionally refuse reuse;

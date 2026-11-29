@@ -1642,7 +1642,7 @@ Latest G/H integration: [current devel and isolated xorinox checks PASS](../stat
 
 Prior live G/H check: [isolated xorinox capture validation PASS](../status/2026-11/stage3-gh-live-fixed-20261127.md); failed attempts preserved and performance acceptance gates remain NOTRUN.
 
-Historical [four-timeout baseline controls](../../results/soak/four-timeout-control-20261122.md): restored exact-source unloaded/short-loaded evidence; original distributed causes remain OPEN, with no current-source rerun claim.
+Historical [four-timeout baseline controls](../../results/soak/four-timeout-control-20261122.md): restored exact-source unloaded/short-loaded evidence; original distributed causes remain OPEN, with no current-source rerun claim. Reproduction tools: [build](../../scripts/evidence/four-timeout-control/build.sh), [normal](../../scripts/evidence/four-timeout-control/normal.py), [loaded](../../scripts/evidence/four-timeout-control/loaded.py).
 
 ### Start here
 
