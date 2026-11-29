@@ -1,9 +1,11 @@
 # K191: a failed append's reservation is released, server part (Nov 28 2026)
 
-Verdict: **PASS on intel2 for the server part: units, source tests and the append cluster tests. FAIL, and
-also on devel at the same line: the live revoked-session case. NOTRUN: full gate, sanitizers, RDMA. The row is not
-closed: two cases need the client (below).** Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; tested
-source `87d4188e7`.
+Verdict: **PASS on intel2 for units, source tests, the append cluster tests, the live revoked-session case (64
+reservations), the live append failover runs and the ThreadSanitizer and AddressSanitizer runs listed below, but for two
+failures that devel `b530741b8` shows identically: the live deferred-close case, and a leak in `test_pub_stage`'s own
+setup. So the close step has no live evidence. NOTRUN: full gate, RDMA, the whole smoke script. The row is not closed:
+two cases need the client (below).** Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on
+`87d4188e7`, review runs on `c5871119d`, then merged with devel `93be1366f` (wave 152).
 
 ## What an application sees
 
@@ -28,6 +30,10 @@ is the lesser harm than a release that lets another client's successful append b
 A live owner's last close keeps the hole: the server cannot tell an undelivered abandon (release would be right) from
 a `write()` that succeeded before a failed `close()`, whose bytes the mount still holds and publishes later.
 
+A release records the lane rows in its transaction; a hole does not. The checks read the stored rows, and only a release
+reads the lanes again through the planner, so a hole takes no more rows than on devel and cannot make another writer's
+report answer `BUSY` (`published_tail_hole_takes_no_lane` fails on the first version of this change).
+
 No wire message and no row encoding changed; no fresh format.
 
 ## What remains
@@ -48,7 +54,56 @@ All keep the behaviour of devel.
 1 and 2 need the client to retry an abandon until it is answered and to send no later reservation and no lease CLOSE
 of that file before that. No client file is changed here.
 
-## Checks and results
+## Review runs (`c5871119d`)
+
+Same host, ports 18800 to 18899, each step under 300 s, no kernel errors. Build: `make -j8 efsd efs-fuse efs-mgmt
+libefs.a`, 3 warnings (devel `b530741b8`: 3); the `EFS_FAULTS=1` tree 4.
+
+| binary | `c5871119d` | `c5871119d` `EFS_FAULTS=1` | devel `b530741b8` |
+|---|---|---|---|
+| `efsd` | `3adb5ada…59786486` | `82c1678a…b6e7e4e2` | `3eecf60c…f07f9d4` |
+| `efs-fuse` | `c9aa3ee4…ddf989c4a` | `9419b53c…0b7f11b94` | `77a98f46…77790165` |
+| `libefs.a` | `2acccc02…17897b60` | `9f1388c5…bbad7d1bb` | `8b071a59…2b0e3a6c` |
+
+Full hashes are in the build logs of the archive.
+
+### Live cases
+
+| case | result |
+|---|---|
+| `gc_reclamation.py --session-append`: 64 reservations of a revoked session, completed in two cold halves of 32 | PASS, 65 s: size and bytes are the original ones, `open=0 reservations=0` in every store, physical reclaim |
+| `gc_reclamation.py --deferred-close`: a live owner's close with 64 open reservations, cold restart | **FAIL, devel identical**: after 180 s `stat()` size 1,048,576, want 9,437,184; stopped stores hold one close marker, 64 `OPEN` reservations, no lock. Cause not investigated |
+| `append_failover.py`, lost reserve replies, 2,000 records | PASS, 4 of 4 failed writes are the injected ones; 4 server `append-abandon … retired=1`; **0 holes** in all three views, so each was released |
+| the same with step-down, 4,000 records | PASS, 8 of 8 injected, 8 `retired=1`, 0 holes |
+| `append_failover.py` step-down, 4,000 records | PASS, 0 failed writes |
+| `append_failover.py` kill, 4,000 records | PASS, 0 failed writes |
+| `check_session` and `check_sess_fence` of `raft_host_smoke.sh`, three local daemons | the changed line (size 0 after a fence) PASS; six other checks FAIL, devel identical |
+
+The step-down, lost-reply step-down and kill runs were first started with 8,000 records and were cut by the 295 s bound
+with 5,600 to 6,100 records visible, without a verdict; the recorded 20,000-record run without failover was not started.
+
+The smoke script cannot start a daemon on devel or here: it passes flags removed by K33 and names retired hosts. The
+two functions were extracted unchanged from the committed file and run against local daemons. With this branch's script
+against devel's daemons the changed line fails (`size=131072`, "reservation not released"), so it tells the two apart.
+The six other failures follow from every `raft-fcntl` there answering `INVAL` (6), with devel's script and daemons too:
+that section's waiter and old-epoch lock checks did not test anything.
+
+### Sanitizers
+
+gcc 14.3.1, `tests/sanitizer_check.sh` builds, each unlisted binary checked for `__tsan_init` / `__asan_init`.
+
+| entries | ThreadSanitizer | AddressSanitizer + UBSan + LeakSanitizer |
+|---|---|---|
+| listed: `meta_apply`, `append_transaction`, `session` | PASS | PASS |
+| listed ASan only: `append_receipt`, `txn`, `sim` | | PASS |
+| `test_append_cleanup`, `test_append_interleave`, `test_txn_retire` | PASS | PASS |
+| `test_append_receipt`, `test_txn` | PASS | (listed above) |
+| `test_pub_stage` | PASS | **FAIL, devel identical**: 1,078,995 bytes in 37,056 allocations leaked; the three direct leaks are `efs_kv_mem_create` in the test's `setup()` |
+| daemon tests `k191_failed_append`, `k129_dead_appender`, instrumented `efsd` and `efs-fuse` | PASS | PASS |
+
+The Python source-slicing tests of this change build their own harness without a sanitizer and were not repeated here.
+
+## First run (`87d4188e7`)
 
 Host intel2, one machine, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python 3.12.15, 8 cores; local XFS under
 `$HOME`; every cluster is three daemons (four in the live case) on loopback, TCP, buffered, default quota of the test
@@ -70,12 +125,12 @@ harness. Build of `87d4188e7`: `make -j8`, 5 warnings, the same lines as devel `
 | `k191_failed_append` (4 s), `k188_held_append` (`rewrite`, `cut`, all cases) | exit 0 |
 | `k129_dead_appender` (31 s), `k129_idle_appender`, `k137_shared_append`, `k137_foreign_hold`, `k142_ordered_wait`, `k114_false_cut append` | exit 0 |
 | `k121_late_truncate` (`fenced`, `session`), `k42_reap_owed`, `k54_member_down_fence` | exit 0 |
-| `tests/live/gc_reclamation.py --session-append` | **FAIL**, see below |
+| `tests/live/gc_reclamation.py --session-append` | **FAIL**, stale test, see below |
 
-The live case aborts in `tests/live/session_append.c:35` at the call on line 72: a session `FINISH` that the helper
-expects to be refused `BUSY` is answered `OK`. Devel `b530741b8` prints the same six replies (command, subcommand,
-result) and aborts the same way. It
-stops before the file's size is read, so this branch's change to that case's expected size is **not verified**.
+The live case aborted at `tests/live/session_append.c:72`, on devel too: the helper expected a session `FINISH` to be
+refused `BUSY` after the only touched shard had acknowledged. `FINISH` answers `OK` as soon as every touched shard has
+(`finish_fence`, `src/meta/session.c`), and a reservation registers no shard but the inode's. The test was stale; the
+`BUSY` check now comes before that acknowledgement (review runs below).
 
 After that run one unit case was tightened (`staged_publication_keeps_range` admits its ticket first, so the late
 `BUSY` is the stage `PREPARE`'s own); the file passes on the Mac and was not rerun on Linux. The new and changed
@@ -89,7 +144,8 @@ named `test_txn_batch_apply`, which is a Python test, and reported it as a build
 
 Raw logs, outside Git: `~/efs-artifacts/k191-append-release-20261128/` on the Mac (`k191-all.tgz`
 `e09302e2c1fca8a4c2539ab33e5666a0f815999598a25f624a849df3ae12510e`, `k191-logs.tgz`
-`827981ae3587f116ce51696fe9ec7b6fed930ac1e771ac048e1f447272395708`). The work directory on intel2 is removed.
+`827981ae3587f116ce51696fe9ec7b6fed930ac1e771ac048e1f447272395708`; review runs `k191-review.tgz`
+`06b39b1f8bcf64adbc99da4559bc3eb43982d3f5859cdfe9634f9ddb0ba85a52`). The work directory on intel2 is removed.
 
 ## Baseline
 
@@ -122,17 +178,54 @@ for t in test_append_cleanup test_append_transaction test_append_interleave test
 for t in test_k191_close_step test_k191_failed_append test_k129_dead_appender; do python3 tests/$t.py || break; done
 ```
 
-The live revoked-session case takes two scratch directories and four loopback ports from `--port`; it keeps its
-directories, which are removed by hand afterwards.
+The live cases take two scratch directories and four loopback ports from `--port`; they keep their directories, which
+are removed by hand afterwards. The deferred-close case's stopped stores are read with the helper it builds,
+`<root>/gc-*/close-step inspect <root>/gc-*/n1/mdraft/kv 4097`.
 
 ```bash
 python3 tests/live/gc_reclamation.py --session-append --port 18860 --root "$PWD/g1" --root "$PWD/g2"
 ```
 
+```bash
+python3 tests/live/gc_reclamation.py --deferred-close --port 18870 --root "$PWD/g3" --root "$PWD/g4"
+```
+
+The lost-reply failover runs need a fault build, made in its own clean tree (objects are not rebuilt for a changed
+flag); the others a plain one.
+
+```bash
+make -j8 EFS_FAULTS=1 efsd efs-fuse efs-mgmt && python3 tests/live/append_failover.py --rel . --root "$PWD/fo-lost" --port 18820 --records 4000 --writers 4 --peer-writers 1 --lose-reserve-every 211 --lose-reserve-max 8 --failover step-down --interval 4 --first-event 3
+```
+
+The other runs: `--records 2000 … --lose-reserve-every 97 --lose-reserve-max 4` without `--failover`; step-down is
+`--records 4000 --writers 4 --failover step-down --interval 4 --first-event 3`; kill is
+`--records 4000 --writers 4 --failover kill --interval 12 --first-event 5 --down 3`.
+
+The two smoke functions, sourced from the committed script, against three local daemons (a built tree, an empty
+directory):
+
+```bash
+bash scripts/evidence/k191/fence_smoke.sh "$PWD" "$PWD/fence-run"
+```
+
+```bash
+EFS_SAN_ONLY="meta_apply append_transaction session" EFS_SAN_LOGDIR="$PWD/san" bash tests/sanitizer_check.sh tsan
+```
+
+Unlisted binaries and daemon tests run from the built tree (`san/build`) with `EFS_SAN_LIST=<file of name|command>`;
+`asan` the same.
+
+## Open points of the review, not verified
+
+Raised by the static review of `c3fb8b7d2`; neither traced nor run:
+
+- whether a publication stage on a lane that was not active at the check is refused after the second scan of staged
+  publications;
+- `host_publication_command_valid` (`src/server/raft_host.c`);
+- the session check of `publish_ticketed` (`src/meta/meta_apply/publish.c`) at commit.
+
 ## Limits and gates not run
 
-NOTRUN: full gate, TSan, ASan, gcc 11 frames, RDMA, 6 and 9 member clusters, `tests/stress/raft_host_smoke.sh`
-(its expected size after a fence changed), `gc_reclamation.py --deferred-close` (the live last close of a live owner
-over 64 open reservations; the close-step test here covers only its routing), a run under Python 3.9, the live append
-failover run (its accounting no longer demands a hole),
-devel with protocol 8.
+NOTRUN: full gate, gcc 11 frames, RDMA, 6 and 9 member clusters, the whole of `tests/stress/raft_host_smoke.sh`, a live
+close step of any owner (the deferred-close case stops before it completes a row; `test_k191_close_step.py` covers only
+its routing), a run under Python 3.9, devel with protocol 8.
