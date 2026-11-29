@@ -78,7 +78,8 @@ static void t_close(efs_ino_t i) {
 /* K201 kick: each close asks for the file's REPORT, with no window left to wait for; a K102 inode that is gone needs none. */
 static unsigned asks, silent;
 static void report_idle_ask(efs_ino_t i) { (void)i; asks++; }
-static void meta_flush_enqueue(efs_ino_t i) { assert(!put_win_busy(i)); asks++; }
+/* No meta_flush_enqueue here: under the cache locks only the pool's queue, which takes no other mutex, may be asked. */
+static void meta_flush_queue(efs_ino_t i, unsigned delay_ms) { (void)delay_ms; assert(!put_win_busy(i)); asks++; }
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 uint64_t efs_net_deadline_ms(void) { return 0; } /* progress.c */
 static int fetch_error, no_row, put_rc, job0_rc, gone, alloc_fail_at, allocs, concurrent_dirty;
@@ -142,6 +143,7 @@ source += function('dcache_flush_slot_inner_budgeted') + '\n' + block('struct fl
 source += function('dcache_flush_complete') + '\n'
 source += function('flush_pipe_init') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
 static void reset(void) {
+    g_client.meta_flush_started=1;
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);
     *e=(struct dcache_ent){.ino=1,.ci=0,.len=CS,.have_base=1,.dirty=1,.on_dirty=1,
       .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2};

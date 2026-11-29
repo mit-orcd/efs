@@ -264,7 +264,7 @@ State: the queue and stop flag in `g_client` (`meta_flush_qn`, `meta_flush_stop`
 
 Entry points: `efs_client_enable_meta_batch`, `efs_client_stop_meta_flush`, `efs_client_note_meta_change`.
 
-Functions: `meta_flush_enqueue_in` `meta_flush_enqueue` `meta_flush_main` `efs_client_enable_meta_batch` `efs_client_stop_meta_flush` `efs_client_note_meta_change`
+Functions: `meta_flush_queue` `meta_flush_enqueue_in` `meta_flush_enqueue` `meta_flush_main` `efs_client_enable_meta_batch` `efs_client_stop_meta_flush` `efs_client_note_meta_change`
 
 Logs: none.
 

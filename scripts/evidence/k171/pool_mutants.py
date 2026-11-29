@@ -655,7 +655,7 @@ MUTANTS.update({
     'K201: kick: a failed steal asks nobody': (
         'src/client/write.c', '            report_idle_ask(ino);\n            return fetch_rc;', '            return fetch_rc;', CALLERS),
     'K201: kick: a reclaim upload asks nobody': (
-        'src/client/write.c', '            meta_flush_enqueue(ino);\n        if (retired)', '            if (0) meta_flush_enqueue(ino);\n        if (retired)', CALLERS),
+        'src/client/write.c', '            meta_flush_queue(ino, 10);\n        if (retired)', '            if (0) meta_flush_queue(ino, 10);\n        if (retired)', CALLERS),
     'K201: kick: no window is ever open': (
         PW, '    return w != NULL;\n', '    return w == NULL && 0;\n', SLOTS),
     'K191: the send gate is open': (

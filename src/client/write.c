@@ -3542,21 +3542,15 @@ int efs_client_report_pressure_ino(efs_ino_t only_ino)
  * threshold: REPORT the whole dirty set). A pool thread pops one and
  * runs the blocking REPORT off the FUSE worker threads; an inode that
  * is already in flight is left for its next kick by report_dirty_ino.
- * The queue dedupes, so a burst of kicks for one inode is one entry. */
-/* delay_ms: from the first kick of a burst to its dispatch. */
-static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
+ * The queue dedupes, so a burst of kicks for one inode is one entry.
+ *
+ * meta_flush_queue is the queue of a running pool: it takes meta_flush_mu and
+ * nothing else, so a caller may hold cache mutexes.
+ * delay_ms: from the first kick of a burst to its dispatch. */
+static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms)
 {
     unsigned i;
 
-    if (!g_client.meta_flush_started) {
-        /* No pool (C tests / before enable): the next forced REPORT
-         * carries it. */
-        efs_client_ensure_dir_locks();
-        pthread_mutex_lock(&g_client.dirty_mu);
-        g_client.meta_dirty = 1;
-        pthread_mutex_unlock(&g_client.dirty_mu);
-        return;
-    }
     pthread_mutex_lock(&g_client.meta_flush_mu);
     /* Background-only coalescing. A later kick never moves this boundary
      * later; one with a shorter delay may move it earlier. Explicit
@@ -3602,6 +3596,20 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
     }
     pthread_cond_signal(&g_client.meta_flush_cv);
     pthread_mutex_unlock(&g_client.meta_flush_mu);
+}
+
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
+{
+    if (!g_client.meta_flush_started) {
+        /* No pool (C tests / before enable): the next forced REPORT
+         * carries it. */
+        efs_client_ensure_dir_locks();
+        pthread_mutex_lock(&g_client.dirty_mu);
+        g_client.meta_dirty = 1;
+        pthread_mutex_unlock(&g_client.dirty_mu);
+        return;
+    }
+    meta_flush_queue(ino, delay_ms);
 }
 
 static void meta_flush_enqueue(efs_ino_t ino)
@@ -8547,9 +8555,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * locks before any snapshot can run. */
         dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
         put_win_close(ino);
-        /* As report_idle_ask, but under the cache locks: leaf mutexes only. */
-        if (!put_win_busy(ino))
-            meta_flush_enqueue(ino);
+        /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
+         * not meta_flush_enqueue, which takes dirty_mu without a pool. */
+        if (g_client.meta_flush_started && !put_win_busy(ino))
+            meta_flush_queue(ino, 10);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
             e = &g_dcache.e[s];
