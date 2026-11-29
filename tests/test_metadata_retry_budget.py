@@ -70,7 +70,7 @@ int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;ca
 static void opid_retry_ack(void *packet,uint32_t length){(void)packet;(void)length;}
 static int efs_client_session_check(void){return EFS_OK;} /* K5 mount session, ready */
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost; /* W155 */
-static __thread efs_node_id_t rpc_tl_avoid;
+static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 '''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
