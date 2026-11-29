@@ -13,7 +13,9 @@ Historical [four-timeout baseline controls](../../results/soak/four-timeout-cont
 
 ## Start here
 
-[Second efficiency review](../evidence/2026-11-29-efficiency-followup.md): refreshed Graphify from devel; reproduced repeated packer sorting/copies, three append-queue scans, four duplicate codec pairs, and a capacity-wrap hang limited to the whole-image import helper. These are new open findings, not completed fixes or live performance claims.
+[Third efficiency review](../evidence/2026-11-29-efficiency-review3.md): E5 ReadIndex retirement search, E6 disk-query path copying and D4 simulator codec duplication remain OPEN. Source-extracted operation counts and byte-equivalence checks PASS on macOS; no product change, live performance result or new Linux qualification is claimed.
+
+[Second efficiency fixes](../evidence/2026-11-29-efficiency-fixes2.md): E3/E4/D3/H1 qualified after independent review. Corrected Linux run completes all 938 commands with FAIL 0, no budget overruns and one explicit hardware-RDMA host-limit NOTRUN; original-source TSan 84/84, ASan/UBSan 96/96 and eight focused instrumented runs pass with unchanged product/build inputs. Original failures are retained. No live performance or broader Stage 3 acceptance is claimed.
 
 [Four efficiency and duplication fixes](../evidence/2026-11-28-efficiency-review.md): merged into `devel` at `a1898c463`, with source-bound evidence retained. Owned cleanup complete after explicit approval: all five task clones, seven remote scratch trees and six remote transfer files removed; sealed evidence and shared dependencies preserved. REPORT size aggregation and the locked no-unit fast path, shared ACK refresh and bounded store-directory creation. Primary Linux full suite: 932 commands, zero failures/overruns, one declared RDMA hardware limit; 83 TSan, 96 ASan/UBSan and focused checks PASS. Secondary node9900 full run remains INCOMPLETE on one 49.3 s/35 s timing miss; three isolated same-build repetitions pass and the original record is retained. No live throughput, hardware-RDMA, broader Stage 3 or soak acceptance is claimed.
 

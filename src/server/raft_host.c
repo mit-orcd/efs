@@ -21660,7 +21660,8 @@ static int host_append_holds_open(struct efs_raft_host *h,efs_ino_t ino,uint64_t
 
 /* Before a reserve or a probe. EFS_OK: go on; EFS_ERR_FOREIGN_OPEN: someone
  * who waited first is served first (the caller is queued); else the
- * admission error. With no queue on ino this is one mutex-guarded counter. */
+ * admission error. An empty global queue needs one mutex-guarded counter check;
+ * otherwise state selection scans the bounded table once. */
 static int host_append_gate(struct efs_raft_host *h,efs_ino_t ino,uint64_t len,
                              const struct efs_opid_req *q,int *hint)
 {

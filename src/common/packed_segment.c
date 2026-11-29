@@ -1,18 +1,9 @@
+#include "efs/byteorder.h"
 #include "efs/packed_segment.h"
 #include "efs/checksum.h"
 #include <stdlib.h>
 #include <string.h>
 
-static void put(uint8_t *p, uint64_t v, unsigned n)
-{
-    while (n) { p[--n] = (uint8_t)v; v >>= 8; }
-}
-static uint64_t get(const uint8_t *p, unsigned n)
-{
-    uint64_t v = 0;
-    while (n--) v = (v << 8) | *p++;
-    return v;
-}
 static int geometry_valid(size_t n)
 {
     return n >= EFS_SEGMENT_ALIGNMENT && n <= EFS_SEGMENT_MAX_SIZE &&
@@ -29,11 +20,11 @@ static int ref_valid(const struct efs_pack_ref *r)
 int efs_pack_ref_encode(const struct efs_pack_ref *r, uint8_t out[EFS_PACK_REF_BYTES])
 {
     if (!out || !ref_valid(r)) return EFS_ERR_INVAL;
-    put(out, r->ino, 8); put(out + 8, r->inode_generation, 8);
-    put(out + 16, r->content_epoch, 8); put(out + 24, r->record_generation, 8);
-    put(out + 32, r->segment_id, 8); put(out + 40, r->segment_generation, 8);
-    put(out + 48, r->geometry, 4); put(out + 52, r->publication_group, 4);
-    put(out + 56, r->offset, 4); put(out + 60, r->len, 4);
+    efs_store_be64(out, r->ino); efs_store_be64(out + 8, r->inode_generation);
+    efs_store_be64(out + 16, r->content_epoch); efs_store_be64(out + 24, r->record_generation);
+    efs_store_be64(out + 32, r->segment_id); efs_store_be64(out + 40, r->segment_generation);
+    efs_store_be32(out + 48, r->geometry); efs_store_be32(out + 52, r->publication_group);
+    efs_store_be32(out + 56, r->offset); efs_store_be32(out + 60, r->len);
     memcpy(out + 64, r->digest, EFS_HASH_SIZE);
     return EFS_OK;
 }
@@ -42,11 +33,11 @@ int efs_pack_ref_decode(const uint8_t *in, size_t len, struct efs_pack_ref *out)
     struct efs_pack_ref r;
     if (!in || !out || len != EFS_PACK_REF_BYTES) return EFS_ERR_PROTO;
     memset(&r, 0, sizeof(r));
-    r.ino = get(in, 8); r.inode_generation = get(in + 8, 8);
-    r.content_epoch = get(in + 16, 8); r.record_generation = get(in + 24, 8);
-    r.segment_id = get(in + 32, 8); r.segment_generation = get(in + 40, 8);
-    r.geometry = (uint32_t)get(in + 48, 4); r.publication_group = (uint32_t)get(in + 52, 4);
-    r.offset = (uint32_t)get(in + 56, 4); r.len = (uint32_t)get(in + 60, 4);
+    r.ino = efs_load_be64(in); r.inode_generation = efs_load_be64(in + 8);
+    r.content_epoch = efs_load_be64(in + 16); r.record_generation = efs_load_be64(in + 24);
+    r.segment_id = efs_load_be64(in + 32); r.segment_generation = efs_load_be64(in + 40);
+    r.geometry = (uint32_t)efs_load_be32(in + 48); r.publication_group = (uint32_t)efs_load_be32(in + 52);
+    r.offset = (uint32_t)efs_load_be32(in + 56); r.len = (uint32_t)efs_load_be32(in + 60);
     memcpy(r.digest, in + 64, EFS_HASH_SIZE);
     if (!ref_valid(&r)) return EFS_ERR_PROTO;
     *out = r;
@@ -74,9 +65,9 @@ int efs_pack_build(uint64_t id, uint64_t generation, uint32_t group,
     /* No validation after this point: callers can retry a rejected build safely. */
     memset(image, 0, size);
     memcpy(image, "EFSPACK1", 8);
-    put(image + 8, EFS_PACK_VERSION, 4); put(image + 12, EFS_PACK_HEADER_BYTES, 4);
-    put(image + 16, size, 4); put(image + 20, used, 4); put(image + 24, count, 4);
-    put(image + 32, id, 8); put(image + 40, generation, 8); put(image + 48, group, 4);
+    efs_store_be32(image + 8, EFS_PACK_VERSION); efs_store_be32(image + 12, EFS_PACK_HEADER_BYTES);
+    efs_store_be32(image + 16, size); efs_store_be32(image + 20, used); efs_store_be32(image + 24, count);
+    efs_store_be64(image + 32, id); efs_store_be64(image + 40, generation); efs_store_be32(image + 48, group);
     efs_hash(image, 64, image + 64);
     uint32_t offset = EFS_PACK_HEADER_BYTES + count * EFS_PACK_RECORD_BYTES;
     for (uint32_t i = 0; i < count; i++) {
@@ -90,9 +81,9 @@ int efs_pack_build(uint64_t id, uint64_t generation, uint32_t group,
         ref->geometry = (uint32_t)size; ref->publication_group = group;
         ref->offset = offset; ref->len = r->len;
         efs_hash(r->data, r->len, ref->digest);
-        put(p, r->ino, 8); put(p + 8, r->inode_generation, 8);
-        put(p + 16, r->content_epoch, 8); put(p + 24, r->record_generation, 8);
-        put(p + 32, offset, 4); put(p + 36, r->len, 4);
+        efs_store_be64(p, r->ino); efs_store_be64(p + 8, r->inode_generation);
+        efs_store_be64(p + 16, r->content_epoch); efs_store_be64(p + 24, r->record_generation);
+        efs_store_be32(p + 32, offset); efs_store_be32(p + 36, r->len);
         memcpy(p + 40, ref->digest, EFS_HASH_SIZE);
         memcpy(image + offset, r->data, r->len);
         offset += r->len;
@@ -117,16 +108,16 @@ int efs_pack_validate(const uint8_t *image, size_t size)
     uint64_t inos[EFS_PACK_MAX_RECORDS];
     __atomic_fetch_add(&validations, 1, __ATOMIC_RELAXED);
     if (!image || !geometry_valid(size)) return EFS_ERR_PROTO;
-    uint32_t version = (uint32_t)get(image + 8, 4);
+    uint32_t version = (uint32_t)efs_load_be32(image + 8);
     uint32_t max_payload = version == 1 ? EFS_PACK_V1_MAX_PAYLOAD : EFS_PACK_MAX_PAYLOAD;
     if (memcmp(image, "EFSPACK1", 8) || (version != 1 && version != EFS_PACK_VERSION) ||
-        get(image + 12, 4) != EFS_PACK_HEADER_BYTES || get(image + 16, 4) != size ||
-        !get(image + 32, 8) || !get(image + 40, 8)) return EFS_ERR_PROTO;
-    if (get(image + 28, 4)) return EFS_ERR_PROTO;
+        efs_load_be32(image + 12) != EFS_PACK_HEADER_BYTES || efs_load_be32(image + 16) != size ||
+        !efs_load_be64(image + 32) || !efs_load_be64(image + 40)) return EFS_ERR_PROTO;
+    if (efs_load_be32(image + 28)) return EFS_ERR_PROTO;
     for (unsigned i = 52; i < 64; i++) if (image[i]) return EFS_ERR_PROTO;
     efs_hash(image, 64, digest);
     if (memcmp(digest, image + 64, EFS_HASH_SIZE)) return EFS_ERR_CHECKSUM;
-    uint32_t used = (uint32_t)get(image + 20, 4), count = (uint32_t)get(image + 24, 4);
+    uint32_t used = (uint32_t)efs_load_be32(image + 20), count = (uint32_t)efs_load_be32(image + 24);
     if (!count || count > EFS_PACK_MAX_RECORDS || used > size ||
         used < EFS_PACK_HEADER_BYTES + count * EFS_PACK_RECORD_BYTES + EFS_HASH_SIZE)
         return EFS_ERR_PROTO;
@@ -139,8 +130,8 @@ int efs_pack_validate(const uint8_t *image, size_t size)
     uint64_t end = EFS_PACK_HEADER_BYTES + count * EFS_PACK_RECORD_BYTES;
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *p = image + EFS_PACK_HEADER_BYTES + i * EFS_PACK_RECORD_BYTES;
-        uint64_t ino = get(p, 8), offset = get(p + 32, 4), len = get(p + 36, 4);
-        if (!ino || !get(p + 8, 8) || !get(p + 24, 8) || !len ||
+        uint64_t ino = efs_load_be64(p), offset = efs_load_be32(p + 32), len = efs_load_be32(p + 36);
+        if (!ino || !efs_load_be64(p + 8) || !efs_load_be64(p + 24) || !len ||
             len > max_payload || offset != end ||
             offset + len > used - EFS_HASH_SIZE) return EFS_ERR_PROTO;
         inos[i] = ino;
@@ -158,7 +149,7 @@ int efs_pack_validate(const uint8_t *image, size_t size)
 static void view_seal(const uint8_t *image, size_t size, uint8_t out[EFS_HASH_SIZE])
 {
     uint8_t in[16 + EFS_PACK_HEADER_BYTES];
-    put(in, (uint64_t)(uintptr_t)image, 8); put(in + 8, size, 8);
+    efs_store_be64(in, (uint64_t)(uintptr_t)image); efs_store_be64(in + 8, size);
     memcpy(in + 16, image, EFS_PACK_HEADER_BYTES);
     efs_hash(in, sizeof(in), out);
 }
@@ -166,7 +157,7 @@ static int view_valid(const struct efs_pack_view *v)
 {
     uint8_t seal[EFS_HASH_SIZE];
     if (!v || !v->image || !geometry_valid(v->geometry) || !v->count ||
-        v->count > EFS_PACK_MAX_RECORDS || get(v->image + 24, 4) != v->count) return 0;
+        v->count > EFS_PACK_MAX_RECORDS || efs_load_be32(v->image + 24) != v->count) return 0;
     view_seal(v->image, v->geometry, seal);
     return !memcmp(seal, v->seal, EFS_HASH_SIZE);
 }
@@ -176,7 +167,7 @@ int efs_pack_view_open(const uint8_t *image, size_t size, struct efs_pack_view *
     memset(v, 0, sizeof(*v));
     int rc = efs_pack_validate(image, size);
     if (rc != EFS_OK) return rc;
-    v->image = image; v->geometry = size; v->count = (uint32_t)get(image + 24, 4);
+    v->image = image; v->geometry = size; v->count = (uint32_t)efs_load_be32(image + 24);
     view_seal(image, size, v->seal);
     return EFS_OK;
 }
@@ -185,7 +176,7 @@ static int view_record(const struct efs_pack_view *v, uint32_t i, const uint8_t 
 {
     uint8_t digest[EFS_HASH_SIZE];
     const uint8_t *p = v->image + EFS_PACK_HEADER_BYTES + i * EFS_PACK_RECORD_BYTES;
-    uint64_t offset = get(p + 32, 4), len = get(p + 36, 4);
+    uint64_t offset = efs_load_be32(p + 32), len = efs_load_be32(p + 36);
     if (!len || len > EFS_PACK_MAX_PAYLOAD ||
         offset < EFS_PACK_HEADER_BYTES + (uint64_t)v->count * EFS_PACK_RECORD_BYTES ||
         offset + len + EFS_HASH_SIZE > v->geometry) return EFS_ERR_PROTO;
@@ -201,15 +192,15 @@ int efs_pack_view_read(const struct efs_pack_view *v, const struct efs_pack_ref 
     *data = NULL; *len = 0;
     if (!ref_valid(r) || !view_valid(v)) return EFS_ERR_INVAL;
     const uint8_t *image = v->image;
-    if (r->geometry != v->geometry || r->segment_id != get(image + 32, 8) ||
-        r->segment_generation != get(image + 40, 8) ||
-        r->publication_group != get(image + 48, 4)) return EFS_ERR_STALE;
+    if (r->geometry != v->geometry || r->segment_id != efs_load_be64(image + 32) ||
+        r->segment_generation != efs_load_be64(image + 40) ||
+        r->publication_group != efs_load_be32(image + 48)) return EFS_ERR_STALE;
     /* Validated record offsets strictly increase: find the record at the
      * reference's offset; any other inode or field there is stale. */
     uint32_t lo = 0, hi = v->count;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        uint64_t off = get(image + EFS_PACK_HEADER_BYTES + mid * EFS_PACK_RECORD_BYTES + 32, 4);
+        uint64_t off = efs_load_be32(image + EFS_PACK_HEADER_BYTES + mid * EFS_PACK_RECORD_BYTES + 32);
         if (off == r->offset) { lo = mid; hi = mid + 1; break; }
         if (off < r->offset) lo = mid + 1; else hi = mid;
     }
@@ -217,9 +208,9 @@ int efs_pack_view_read(const struct efs_pack_view *v, const struct efs_pack_ref 
     const uint8_t *p;
     int rc = view_record(v, lo, &p);
     if (rc != EFS_OK) return rc;
-    if (r->ino != get(p, 8) || r->inode_generation != get(p + 8, 8) ||
-        r->content_epoch != get(p + 16, 8) || r->record_generation != get(p + 24, 8) ||
-        r->offset != get(p + 32, 4) || r->len != get(p + 36, 4) ||
+    if (r->ino != efs_load_be64(p) || r->inode_generation != efs_load_be64(p + 8) ||
+        r->content_epoch != efs_load_be64(p + 16) || r->record_generation != efs_load_be64(p + 24) ||
+        r->offset != efs_load_be32(p + 32) || r->len != efs_load_be32(p + 36) ||
         memcmp(r->digest, p + 40, EFS_HASH_SIZE)) return EFS_ERR_STALE;
     *data = image + r->offset; *len = r->len;
     return EFS_OK;
@@ -242,11 +233,11 @@ int efs_pack_view_record_at(const struct efs_pack_view *v, uint32_t i, struct ef
     int rc = view_record(v, i, &p);
     if (rc != EFS_OK) return rc;
     memset(out, 0, sizeof(*out));
-    out->ino = get(p, 8); out->inode_generation = get(p + 8, 8);
-    out->content_epoch = get(p + 16, 8); out->record_generation = get(p + 24, 8);
-    out->offset = (uint32_t)get(p + 32, 4); out->len = (uint32_t)get(p + 36, 4);
+    out->ino = efs_load_be64(p); out->inode_generation = efs_load_be64(p + 8);
+    out->content_epoch = efs_load_be64(p + 16); out->record_generation = efs_load_be64(p + 24);
+    out->offset = (uint32_t)efs_load_be32(p + 32); out->len = (uint32_t)efs_load_be32(p + 36);
     memcpy(out->digest, p + 40, EFS_HASH_SIZE);
-    out->segment_id = get(image + 32, 8); out->segment_generation = get(image + 40, 8);
-    out->publication_group = (uint32_t)get(image + 48, 4); out->geometry = (uint32_t)v->geometry;
+    out->segment_id = efs_load_be64(image + 32); out->segment_generation = efs_load_be64(image + 40);
+    out->publication_group = (uint32_t)efs_load_be32(image + 48); out->geometry = (uint32_t)v->geometry;
     return ref_valid(out) ? EFS_OK : EFS_ERR_PROTO;
 }

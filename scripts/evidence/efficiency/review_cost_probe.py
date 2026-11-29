@@ -55,10 +55,12 @@ printf("empty_state=%d empty_visits=%lu unrelated_state=%d unrelated_visits=%lu 
 
 packer = (repo/'src/server/packer.c').read_text()
 structure = re.search(r'struct pk_file \{.*?\n\};', packer, re.S).group()
-names = ['pk_file_cmp','pk_segcount','pk_attempt']
+names = ['pk_file_cmp','pk_file_ref_cmp','pk_segcount','pk_attempt']
 functions = '\n'.join(function('src/server/packer.c',name) for name in names)
 functions = functions.replace('qsort(', 'counted_qsort(').replace('memcpy(', 'counted_memcpy(')
-packer_source = '''#include "efs/pack_mapping.h"
+functions = functions.replace('tmp[kept++] = *refs[i];', '{ tmp[kept++] = *refs[i]; copy_bytes += sizeof(*tmp); }')
+packer_source = '''#define PK_SCAN_MAX 4096
+#include "efs/pack_mapping.h"
 #include "efs/packed_segment.h"
 #include <stdlib.h>
 #include <stdint.h>
@@ -71,7 +73,7 @@ static void *counted_memcpy(void *a,const void*b,size_t n){copy_bytes+=n;return 
 int main(void){unsigned n=4096;struct pk_file *f=calloc(n,sizeof(*f)),*tmp=calloc(n,sizeof(*tmp));if(!f||!tmp)return 2;
 for(unsigned i=0;i<n;i++){f[i].c.ino=i+1;f[i].c.parent=(i*37)%257;f[i].c.size=EFS_PACK_MAX_PAYLOAD;f[i].epoch=i/5;f[i].order=i;}
 uint32_t after=0;unsigned selected=pk_attempt(f,n,1,tmp,&after);
-printf("input=%u selected=%u after=%u sort_calls=%lu sorted_items=%lu copied_bytes=%lu row_bytes=%zu\\n",n,selected,after,sorts,sort_items,copy_bytes,sizeof(*f));free(f);free(tmp);return 0;}
+printf("input=%u selected=%u after=%u sort_calls=%lu sorted_items=%lu gather_and_copy_bytes=%lu row_bytes=%zu\\n",n,selected,after,sorts,sort_items,copy_bytes,sizeof(*f));free(f);free(tmp);return 0;}
 '''
 
 growth = function('src/kv/kv_snap.c','col_grow_a')
@@ -93,21 +95,23 @@ result={'source':subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD
         'packer':run_c('packer_sort_count',packer_source),
         'growth_control':run_c('growth_boundary',growth_source),
         'growth_2gib_boundary':run_c('growth_boundary',growth_source,('boundary',),timeout=.5),
-        'scope':'Extracted production functions; queue/packer loop/call instrumentation only. Synthetic capacity boundary state for growth, allocation stub, no 2GiB allocation or live cluster. No product source changed.'}
+        'scope':'Extracted production functions; queue/packer loop/call instrumentation only. Synthetic capacity boundary state for growth, allocation stub, no 2GiB allocation or live cluster. This diagnostic does not modify product source; these counts are not acceptance or live performance results.'}
 result['source_hashes']={p:hashlib.sha256((repo/p).read_bytes()).hexdigest() for p in ['src/server/append_queue.c','src/server/append_queue.h','src/server/packer.c','src/kv/kv_snap.c']}
 (out/'probe-results.json').write_text(json.dumps(result,indent=2)+'\n')
 print(json.dumps(result,indent=2))
 
-# Same integer codec algorithm, with only parameter names normalized.
-duplicates=[]
-for path in ['src/common/frag_record.c','src/common/packed_segment.c','src/common/pack_ledger.c','src/meta/pack_mapping.c']:
-    mapping={'v':'value','n':'width'} if 'frag_record' in path or 'packed_segment' in path else {'n':'value','bytes':'width'}
-    hashes={}
-    for name in ['put','get']:
-        source=function(path,name)
-        source=re.sub(r'\b(?:'+('|'.join(mapping))+r')\b',lambda m:mapping[m.group()],source)
-        tokens=re.findall(r'[A-Za-z_][A-Za-z_0-9]*|\d+|\S',source)
-        hashes[name]=hashlib.sha256(' '.join(tokens).encode()).hexdigest()
-    duplicates.append({'source':path,'parameter_renaming':mapping,'token_sha256':hashes})
-(out/'duplicate-helpers.json').write_text(json.dumps(duplicates,indent=2)+'\n')
-print('Normalized encoder/decoder groups:', len({r['token_sha256']['put'] for r in duplicates}), len({r['token_sha256']['get'] for r in duplicates}))
+# The four formats now use a established shared byte-order header.
+header = 'include/efs/byteorder.h'
+consumers = ['src/common/frag_record.c','src/common/packed_segment.c',
+             'src/common/pack_ledger.c','src/meta/pack_mapping.c']
+shared = {'helper':header, 'sha256':hashlib.sha256((repo/header).read_bytes()).hexdigest(),
+          'consumers':[]}
+for path in consumers:
+    source = (repo/path).read_text()
+    shared['consumers'].append({'source':path,
+        'sha256':hashlib.sha256(source.encode()).hexdigest(),
+        'includes_shared_helper':'efs/byteorder.h"' in source,
+        'local_put_get_remaining':bool(re.search(r'\b(?:put|get)\s*\(',source)),
+        'used_helpers':sorted(set(re.findall(r'efs_(?:store|load)_be(?:16|32|64)',source)))})
+(out/'shared-codecs.json').write_text(json.dumps(shared,indent=2)+'\n')
+print('Shared codec consumers:', len(shared['consumers']))
