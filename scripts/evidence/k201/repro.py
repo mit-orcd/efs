@@ -14,7 +14,9 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      (EFS_FAULT_U1_HOLD, at most 8 s). Chunks 1-7 are written, then the writer makes no further call.
                      late: the hold is released once a second mount sees the higher chunks' size (or after 6 s).
                      late-timeout: never released, the flush ends BUSY after 8 s. Recorded: what the second mount sees
-                     (st_size, whether chunk 0 reads back) while held and for 40 s after.
+                     (st_size, whether chunk 0 reads back) while held and for 40 s after; then, still before close(), whether the writer
+                     logged an applied report of chunk 0 and what a fresh mount reads. Without the rule this is only the
+                     baseline.
 One `K201 <case> {json}` line per case: the accepted end; st_size seen by the observer before close(), after close()
 and after the unmount; per 128 KiB block below the final size what read() gave on a fresh mount (stored = the bytes
 write() accepted; zeros; old = the bytes before the overwrite; hole = never written, zeros). `reached` is false when
@@ -22,8 +24,9 @@ the writer unmounted cleanly (nothing was lost) or, for seqfar, when the far wri
 show its shape. No verdict: it records what the build does.
 `held_if_a2` counts the 128 KiB blocks stored above the first accepted block that reads zeros: what rule a2 would have
 held back. The writer's last ticket and session lines are recorded too.
-K201_RECLAIM=<s> (full*, seqfar and the other single-writer cases): after the unmount, with the members still up,
-count the fragment files on all stores for at most <s> seconds, until no more than 3 per published block are left.
+K201_RECLAIM=<s> (single-writer cases; `overwrite` also stores a filler file, which is not subtracted): from the
+unmount's return, with the members up and before any further mount, count the fragment files on all stores until the
+count has not changed for 30 s, at most <s> seconds. published_files is 3 per published 128 KiB block.
 K201_PORTS=<first>-<last> keeps every listener in that range (shared test hosts).
 The work directories (member and mount logs) stay under TMPDIR.
 """
@@ -222,17 +225,16 @@ def multi(case):
             c.stop_all()
 
 
-def reclaim(c, ids, published):
-    """Fragment files under the stores beyond 3 per published 128 KiB block, watched for K201_RECLAIM seconds."""
+def reclaim(c, ids):
+    """Fragment files on all stores, from the unmount's return until unchanged for 30 s or for K201_RECLAIM s."""
     series, t0 = [], time.monotonic()
     while True:
         n = sum(k33_daemons.fragments(str(c.dir / f'n{i}')) for i in ids)
         t = round(time.monotonic() - t0, 1)
         if not series or series[-1][1] != n:
             series.append([t, n])
-        if n <= 3 * published or t >= float(os.environ['K201_RECLAIM']):
-            return {'published_blocks': published, 'expected_files': 3 * published, 'files_by_s': series,
-                    'watched_s': t}
+        if t - series[-1][0] >= 30 or t >= float(os.environ['K201_RECLAIM']):
+            return {'files_by_s': series, 'watched_s': t}
         time.sleep(1)  # observation period only: nothing is ordered by it
 
 
@@ -296,6 +298,8 @@ def late(case):
         out['held'] = re.findall(r'u1-(held|released) phase=detached[^\n]*', log)
         out['reports_ci0'] = re.findall(rf'report ino={ino} ci=0 [^\n]*', log)[:5]
         out['reports_higher'] = len(re.findall(rf'report ino={ino} ci=[1-7] [^\n]*rc=0', log))
+        out['ci0_applied_before_close'] = bool(re.search(rf'report ino={ino} ci=0 [^\n]*rc=0', log))
+        out['fresh_before_close'] = look(c, 'f', [(0, 8 * BLK)])
         out['close'] = result(os.close, fd)
         out['after_close'] = seen()
         o.close()
@@ -383,13 +387,15 @@ def run(case):
         out['size_after_close'] = size_at(o, 'f')
         out['unmount'] = unmount(m, ino)
         out['reached'] = out['unmount']['exit'] != 0 and out.get('far_write', 'OK') == 'OK'
+        if os.environ.get('K201_RECLAIM'):
+            out['reclaim'] = reclaim(c, ids)
         if case == 'down':
             c.start(3, quota=quota)
             c.wait_members([1, 2, 3], 3)
         o.close()
         out['after'] = look(c, 'f', written, old)
-        if os.environ.get('K201_RECLAIM'):
-            out['reclaim'] = reclaim(c, ids, out['after']['st_blocks'] * 512 // BLK)
+        if 'reclaim' in out:
+            out['reclaim']['published_files'] = 3 * (out['after']['st_blocks'] * 512 // BLK)
         lost = out['unmount']['lost_ci']
         out['unmount']['lost_ci'] = {'n': len(lost), 'first': lost[:1], 'last': lost[-1:],
                                      'below_size': sum(1 for ci in lost if ci * BLK < out['after']['st_size'])}
