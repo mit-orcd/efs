@@ -15,7 +15,7 @@ mounted() { local n=$1; shift; local s=$(date +%s)
     echo "$n rc=${rc:-notrun} seconds=$(($(date +%s) - s)) | $(grep -E 'PASS|FAIL|VERDICT' "$root/logs/mount/$tree-$n.out" 2>/dev/null | tail -1 | cut -c1-160)" >>"$S"; }
 case $part in
 unit)
-    step build make -j16 EFS_GIT_ID="$C" efs-fuse efs-mgmt efsd tests/faults/efsd tests/faults/symlink-replay-client libefs.a
+    step build make -j16 EFS_GIT_ID="$C" efs-fuse efs-mgmt efsd tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client libefs.a
     sha256sum efs-fuse efs-mgmt efsd tests/faults/efsd >"$L/binaries.sha256"
     for p in core tree rows k153; do step $p bash $K/progress_linux.sh "$L/$p" "$C" $p; done
     step progress_mutants python3 $K/progress_mutants.py
@@ -30,7 +30,9 @@ unit)
         lease_request metadata_retry_budget opid_admission publication_session_rpc put_ticket_rpc \
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
         u4_wait_owner k122_report_loop k171_progress k191_owed_abandon fuse_lease_retention open_lease \
-        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity k170_open_flush conn_checkout_budget node_probe_exchange node_reprobe resolver_deadline; do
+        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity k170_open_flush conn_checkout_budget node_probe_exchange node_reprobe resolver_deadline \
+        client_memory k170_drain_scratch k176_full_ask pressure_admission pressure_contention pressure_notifications \
+        pressure_signals pressure_wait_budget write_budget; do
         step edited-$t python3 tests/test_$t.py
     done
     # K170 (wave 152) sits on the reserve loop and the unit gate: its two sets the rows part does not run
@@ -48,7 +50,7 @@ k171_commit_wait k171_buffer_admission k170_open_flush k170_replay_refusal u1_re
 put_window_callers_retired put_window_callers_drain put_window_callers_nomem put_window_callers_fetch \
 put_window_callers_fetch_retired data_commit put_ticket_batch read_sites_report k122_flush_direct k122_report_loop"
     step tsan env EFS_SAN_ONLY="$common waiter_cut_gating waiter_cut_ticket_src" EFS_SAN_LOGDIR="$L/san-tsan" bash tests/sanitizer_check.sh tsan
-    step asan env EFS_SAN_ONLY="$common append_cohort inode_lock_stripes report_snapshot_locks identified_resolve report_resolve" EFS_SAN_LOGDIR="$L/san-asan" bash tests/sanitizer_check.sh asan
+    step asan env EFS_SAN_ONLY="$common client_memory append_cohort inode_lock_stripes report_snapshot_locks identified_resolve report_resolve" EFS_SAN_LOGDIR="$L/san-asan" bash tests/sanitizer_check.sh asan
     for kind in "plain 400 EFS_PLAIN=1" "tsan 80 EFS_TEST_TSAN=1" "asan 80 EFS_TEST_SANITIZE=1 EFS_SANITIZE=1"; do
         set -- $kind; k=$1 n=$2; shift 2; mkdir -p "$L/loop-$k"
         step loop-$k env TSAN_OPTIONS="halt_on_error=1 detect_deadlocks=0 exitcode=66" "$@" bash -c \
@@ -76,6 +78,7 @@ mounted)
     done
     mounted k106_halt_fsync python3 tests/test_k106_halt_fsync_live.py
     for p in grow-a grow-b full; do mounted b_geometry-$p env EFS_B_PHASES=$p python3 tests/test_b_geometry.py; done
+    mounted k176_full_store python3 tests/test_k176_full_store.py
     # U1 waits for a fault hook, so it runs last, on the tree rebuilt with -DEFS_FAULTS=1.
     step u1-build make -B -j16 EFS_GIT_ID="$C" EXTRA_DEFS=-DEFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd
     sha256sum efs-fuse efs-mgmt tests/faults/efsd >"$L/binaries-u1.sha256"
