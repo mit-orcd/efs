@@ -514,6 +514,24 @@ MUTANTS = {
 }
 
 
+# K172: write() takes K176's refusal mark once, and the unit gate follows the rule.
+MUTANTS.update({
+    'K172: write: the mark taken per pass': (
+        ADMIT, 'rc = efs_fuse_write_pass(path, buf, size, offset, fi, refused);',
+        'rc = efs_fuse_write_pass(path, buf, size, offset, fi, refused = efs_client_put_refused());', 'test_write_budget'),
+    'K172: write_buf: the mark taken per pass': (
+        ADMIT, 'rc = efs_fuse_write_buf_pass(path, buf, offset, fi, refused);',
+        'rc = efs_fuse_write_buf_pass(path, buf, offset, fi, refused = efs_client_put_refused());', 'test_write_budget'),
+    'K172: gate: a full store is not told': (
+        ADMIT, 'fuse_write_full(refused) ? -ENOSPC : -EAGAIN', '((void)refused, -EAGAIN)', 'test_write_budget'),
+    'K172: full: a fenced session is renamed': (
+        ADMIT, 'return !efs_client_session_fenced() &&\n        (', 'return (', 'test_write_budget'),
+    'K172: admission takes its own mark': (
+        ADMIT, 'if ((rc == -EAGAIN || cut) && fuse_write_full(refused))',
+        'if ((rc == -EAGAIN || cut) && fuse_write_full(((void)refused, efs_client_put_refused())))', 'test_pressure_admission'),
+})
+
+
 # The four entries' scopes. 'no absolute end' dies only on the field assert: the
 # thread deadline clips the scope's waits too.
 ENTRY = 'test_write_budget'

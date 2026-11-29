@@ -229,12 +229,20 @@ pressure_exhausted:
     return -EAGAIN;
 }
 
+/* K176's rule for a write() out of time or room: the store is full for good, or it
+ * refused after `refused`, the mark the call took when it began. A fenced session
+ * keeps its errno. */
+static int fuse_write_full(uint64_t refused)
+{
+    return !efs_client_session_fenced() &&
+        (efs_client_put_cluster_full() || efs_client_put_full_since(refused));
+}
+
 /* Stack registration is removed on every return, including cancellation. */
-static int fuse_write_admit(size_t size)
+static int fuse_write_admit(size_t size, uint64_t refused)
 {
     struct efs_buf_pressure_waiter waiter = { 0 };
     int rc;
-    uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
     rc = fuse_write_admit_run(size, &waiter);
     efs_client_put_full_asked();
@@ -246,11 +254,9 @@ static int fuse_write_admit(size_t size)
     if (cut)
         rc = -EIO;
     /* K176: no room because nothing can be stored is ENOSPC, for a call that ran
-     * out of time or room: EAGAIN, or an exchange its own deadline cut. Under a
-     * final verdict, or while the store refused during this call. Any other EIO
-     * keeps its name. */
-    if ((rc == -EAGAIN || cut) && !efs_client_session_fenced() &&
-        (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
+     * out of time or room: EAGAIN, or an exchange its own deadline cut. Any other
+     * EIO keeps its name. */
+    if ((rc == -EAGAIN || cut) && fuse_write_full(refused))
         rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;
@@ -422,15 +428,17 @@ static int efs_fuse_write_admitted(const char *path,const char *buf,size_t size,
 /* After a pass a unit gate refused, which holds nothing now: 0 to run it
  * again, or the write's errno. w stays begun across the passes of one write. */
 static int fuse_unit_gate_wait(const char *entry, size_t size, off_t offset,
-                               struct fuse_file_info *fi, struct efs_wait *w)
+                               struct fuse_file_info *fi, struct efs_wait *w,
+                               uint64_t refused)
 {
     if (efs_client_unit_gate_wait(efs_file_ino(fi, 0), (uint64_t)offset, size, w) != EFS_OK)
-        return fuse_write_admission_error(entry, "unit-gate", -EAGAIN, size, offset, fi);
+        return fuse_write_admission_error(entry, "unit-gate",
+                fuse_write_full(refused) ? -ENOSPC : -EAGAIN, size, offset, fi);
     return 0;
 }
 
 static int efs_fuse_write_pass(const char *path, const char *buf, size_t size,
-                          off_t offset, struct fuse_file_info *fi)
+                          off_t offset, struct fuse_file_info *fi, uint64_t refused)
 {
     int extent = fuse_validate_write_extent(offset, size);
     if (extent)
@@ -445,7 +453,7 @@ static int efs_fuse_write_pass(const char *path, const char *buf, size_t size,
     if (admission != EFS_OK)
         return fuse_write_admission_error("write", "report",
                 fuse_stat_errno(admission), size, offset, fi);
-    int rc = fuse_write_admit(size);
+    int rc = fuse_write_admit(size, refused);
     if (rc) {
         efs_client_report_unreserve();
         return fuse_write_admission_error("write", "buffer",
@@ -461,11 +469,12 @@ static int efs_fuse_write_run(const char *path, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
     struct efs_wait gated = {0};
+    uint64_t refused = efs_client_put_refused(); /* K176: this call begins, all passes */
     int rc;
     do
-        rc = efs_fuse_write_pass(path, buf, size, offset, fi);
+        rc = efs_fuse_write_pass(path, buf, size, offset, fi, refused);
     while (rc == FUSE_UNIT_GATED &&
-           !(rc = fuse_unit_gate_wait("write", size, offset, fi, &gated)));
+           !(rc = fuse_unit_gate_wait("write", size, offset, fi, &gated, refused)));
     if (gated.since_ms)
         efs_wait_end(&gated, NULL);
     return rc;
@@ -765,7 +774,8 @@ static int efs_fuse_write_buf_admitted(const char *path,struct fuse_bufvec *buf,
 }
 
 static int efs_fuse_write_buf_pass(const char *path, struct fuse_bufvec *buf,
-                              off_t offset, struct fuse_file_info *fi)
+                              off_t offset, struct fuse_file_info *fi,
+                              uint64_t refused)
 {
     int extent = fuse_validate_write_extent(offset, fuse_buf_size(buf));
     if (extent)
@@ -781,7 +791,7 @@ static int efs_fuse_write_buf_pass(const char *path, struct fuse_bufvec *buf,
     if (admission != EFS_OK)
         return fuse_write_admission_error("write_buf", "report",
                 fuse_stat_errno(admission), size, offset, fi);
-    int rc = fuse_write_admit(size);
+    int rc = fuse_write_admit(size, refused);
     if (rc) {
         efs_client_report_unreserve();
         return fuse_write_admission_error("write_buf", "buffer",
@@ -799,11 +809,12 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
 {
     struct efs_wait gated = {0};
     size_t size = fuse_buf_size(buf);
+    uint64_t refused = efs_client_put_refused(); /* K176: this call begins, all passes */
     int rc;
     do
-        rc = efs_fuse_write_buf_pass(path, buf, offset, fi);
+        rc = efs_fuse_write_buf_pass(path, buf, offset, fi, refused);
     while (rc == FUSE_UNIT_GATED &&
-           !(rc = fuse_unit_gate_wait("write_buf", size, offset, fi, &gated)));
+           !(rc = fuse_unit_gate_wait("write_buf", size, offset, fi, &gated, refused)));
     if (gated.since_ms)
         efs_wait_end(&gated, NULL);
     return rc;

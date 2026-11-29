@@ -5,7 +5,13 @@ import os,shlex,subprocess,tempfile
 import csrc
 s=csrc.module('efs_fuse','PRESSURE_ADMISSION_SOURCE')
 a=s.index('static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)');b=s.index('\n}',a)+2
-c=s.index('static int fuse_write_admit(size_t size)\n');d=s.index('\n}',c)+2
+c=s.index('static int fuse_write_admit(size_t size, uint64_t refused)\n');d=s.index('\n}',c)+2
+h=s.index('static int fuse_write_full(uint64_t refused)\n');full_fn=s[h:s.index('\n}',h)+2]
+def caller(name,run):
+ body=s[c:d]
+ for old,new in (('fuse_write_admit_run(size, &waiter)',run),('fuse_write_admit(size_t size, uint64_t refused)',name+'(size_t size, uint64_t refused)')):
+  assert body.count(old)==1,old;body=body.replace(old,new)
+ return body
 code=r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -68,11 +74,12 @@ static void efs_buf_pressure_end(void *w){(void)w;}
 static int run_rc,full;
 static int run_stub(size_t size,struct efs_buf_pressure_waiter *w){(void)size;(void)w;return run_rc;}
 static int efs_client_put_cluster_full(void){return full;}
-static int since;static uint64_t efs_client_put_refused(void){return 7;}
+/* The call's mark, then another value: a second take is not the call's. */
+static int since,takes;static uint64_t efs_client_put_refused(void){return takes++?9:7;}
 static int efs_client_put_full_since(uint64_t mark){assert(mark==7);return since;}
-'''+s[c:d].replace('fuse_write_admit_run(','run_stub(').replace('fuse_write_admit(size_t size)','admit_caller(size_t size)')+r'''
+'''+full_fn+'\n'+caller('admit_caller','run_stub(size, &waiter)')+r'''
 #define fuse_write_admit_real(s, w) fuse_write_admit(s)
-'''+s[c:d].replace('fuse_write_admit_run(size, &waiter)','fuse_write_admit_real(size, &waiter)').replace('fuse_write_admit(size_t size)','admit_real(size_t size)')+r'''
+'''+caller('admit_real','fuse_write_admit_real(size, &waiter)')+r'''
 int main(void){
 assert(!fuse_write_admit(1048576)&&credit&&kicks==1&&!drains&&!unreserves);
 efs_buf_unreserve();worker=0;
@@ -112,39 +119,44 @@ assert(!fuse_write_admit(1048576)&&credit&&drains==before+2&&claims==1);efs_buf_
 /* the asker gives the ask up before it waits */
 standing=1;due=1;available=0;high=1;no_dirty=1;releases=0;waits=0;deadline=1000;now=1;
 assert(!fuse_write_admit(1)&&credit&&claims==2&&waits==1&&releases==1);efs_buf_unreserve();
+const uint64_t mark=efs_client_put_refused();assert(mark==7);
 full=1;expired=0;deadline=0;
-run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
-run_rc=-EIO;assert(admit_caller(1)==-EIO); /* an I/O error inside the call's time stays one */
-expired=1;assert(admit_caller(1)==-EIO); /* final verdict: an EIO of another cause stays one at the deadline too */
-run_rc=-ENOMEM;assert(admit_caller(1)==-ENOMEM);
-run_rc=-ETIMEDOUT;assert(admit_caller(1)==-ENOSPC);fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
-full=0;run_rc=-EIO;assert(admit_caller(1)==-EIO);run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);
+run_rc=-EAGAIN;assert(admit_caller(1,mark)==-ENOSPC);
+run_rc=-EIO;assert(admit_caller(1,mark)==-EIO); /* an I/O error inside the call's time stays one */
+expired=1;assert(admit_caller(1,mark)==-EIO); /* final verdict: an EIO of another cause stays one at the deadline too */
+run_rc=-ENOMEM;assert(admit_caller(1,mark)==-ENOMEM);
+run_rc=-ETIMEDOUT;assert(admit_caller(1,mark)==-ENOSPC);fenced=1;assert(admit_caller(1,mark)==-EIO);fenced=0;
+full=0;run_rc=-EIO;assert(admit_caller(1,mark)==-EIO);run_rc=-EAGAIN;assert(admit_caller(1,mark)==-EAGAIN);
 /* refused during the call, no final verdict: only the call that ran out of time or room; an EIO that is
  * not a cut exchange stays, also past the deadline */
-since=1;run_rc=-EAGAIN;assert(admit_caller(1)==-ENOSPC);
-run_rc=-EIO;assert(admit_caller(1)==-EIO);expired=0;assert(admit_caller(1)==-EIO);
-fenced=1;run_rc=-EAGAIN;assert(admit_caller(1)==-EAGAIN);fenced=0;since=0;
+since=1;run_rc=-EAGAIN;assert(admit_caller(1,mark)==-ENOSPC);
+run_rc=-EIO;assert(admit_caller(1,mark)==-EIO);expired=0;assert(admit_caller(1,mark)==-EIO);
+fenced=1;run_rc=-EAGAIN;assert(admit_caller(1,mark)==-EAGAIN);fenced=0;since=0;
 /* a writer that only waited: every drain finds its file held by another writer */
 standing=0;starved=1;available=0;high=1;no_dirty=0;drain_rc=FUSE_PRESSURE_CONTENDED;expired=0;deadline=30000;now=1;
 before=drains;assert(fuse_write_admit(1)==-EAGAIN&&drains>before&&!credit&&now==deadline);
-run_rc=-EAGAIN;since=1;assert(admit_caller(1)==-ENOSPC);since=0;
+run_rc=-EAGAIN;since=1;assert(admit_caller(1,mark)==-ENOSPC);since=0;
 /* A cut exchange as the run marks it, under the real caller. */
-since=1;expired=1;run_rc=-ETIMEDOUT;assert(admit_caller(1)==-ENOSPC);
-fenced=1;assert(admit_caller(1)==-EIO);fenced=0;
-since=0;assert(admit_caller(1)==-EIO); /* nothing refused: the mark never leaves */
-full=1;assert(admit_caller(1)==-ENOSPC);full=0;
+since=1;expired=1;run_rc=-ETIMEDOUT;assert(admit_caller(1,mark)==-ENOSPC);
+fenced=1;assert(admit_caller(1,mark)==-EIO);fenced=0;
+since=0;assert(admit_caller(1,mark)==-EIO); /* nothing refused: the mark never leaves */
+full=1;assert(admit_caller(1,mark)==-ENOSPC);full=0;
 /* Run and caller together. Refused during the call, nothing stored, and the drain's exchange is cut by the
  * call's deadline: ENOSPC. The same exchange lost 1 s before it, or another error as late: EIO. */
 since=1;expired=0;starved=0;high=1;no_dirty=0;
 #define CUT(drain, at_end, start) (drain_rc=(drain),expire_drain=(at_end),available=0,cohorts_to_free=1,deadline=30000,now=(start))
-CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-ENOSPC&&now==deadline&&!credit);
-CUT(EFS_ERR_NET,0,29000);assert(admit_real(1)==-EIO&&now<deadline);
+CUT(EFS_ERR_NET,1,1);assert(admit_real(1,mark)==-ENOSPC&&now==deadline&&!credit);
+CUT(EFS_ERR_NET,0,29000);assert(admit_real(1,mark)==-EIO&&now<deadline);
 CUT(EFS_ERR_NET,0,29000);assert(fuse_write_admit(1)==-EIO); /* the run marks nothing inside the time */
-CUT(-99,1,1);assert(admit_real(1)==-EIO&&now==deadline);
-full=1;CUT(-99,1,1);assert(admit_real(1)==-EIO&&now==deadline); /* final verdict, another error at the deadline */
-CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-ENOSPC&&now==deadline);
-CUT(EFS_ERR_NET,0,29000);assert(admit_real(1)==-EIO&&now<deadline);full=0;
-since=0;CUT(EFS_ERR_NET,1,1);assert(admit_real(1)==-EIO);
+CUT(-99,1,1);assert(admit_real(1,mark)==-EIO&&now==deadline);
+full=1;CUT(-99,1,1);assert(admit_real(1,mark)==-EIO&&now==deadline); /* final verdict, another error at the deadline */
+CUT(EFS_ERR_NET,1,1);assert(admit_real(1,mark)==-ENOSPC&&now==deadline);
+CUT(EFS_ERR_NET,0,29000);assert(admit_real(1,mark)==-EIO&&now<deadline);full=0;
+since=0;CUT(EFS_ERR_NET,1,1);assert(admit_real(1,mark)==-EIO);
+/* K172: refused earlier in the call, no final verdict, and this pass starts after the call's end. */
+full=0;fenced=0;expired=1;since=1;assert(admit_real(1,mark)==-ENOSPC&&!credit);
+since=0;assert(admit_real(1,mark)==-EAGAIN); /* nothing refused since the call began */
+since=1;fenced=1;assert(admit_real(1,mark)==-EAGAIN&&!credit);fenced=0;
 puts("pressure admission: reserved success, worker failure fallback, real budget refusal, error propagation, deadline, full verdict from memory PASS");
 }
 '''
