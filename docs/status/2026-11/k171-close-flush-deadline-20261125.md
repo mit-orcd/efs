@@ -3193,9 +3193,20 @@ The review's three guarantees and their cases: a chunk counted after a walk bega
 
 **Read, not changed.** A count is also gone, with its chunk still dirty, when (a) a sweep is refused as full: the K176 rule empties the whole count, including that of a chunk filled during the sweep; (b) the thread that claimed the chunk gets no buffer, finds the chunk owned by another publication, or its upload fails. In each the chunk waits for a later drain, `fsync()` or `close()`, unless a surplus count reaches it. All need a full cluster, a spent buffer budget or a failed upload.
 
+### Did the fix remove the idle test's failures (`xorinox`)
+
+| Run | Result |
+|---|---|
+| `test_k171_idle_kick.py`, the fix on `d623f15cb`, 60 runs | 60 PASS |
+| the same with a line printed for each count kept, 30 runs | 30 PASS; the count was kept in 18 of them (29 times) |
+| `d623f15cb` with a line printed for each whole chunk whose count is erased, 45 runs | 41 PASS, 4 FAIL. Each failing run had such a line for a whole chunk of the file, in 3 of the 4 for the chunk that was never uploaded; 15 passing runs had such lines too |
+| the fixed tree with the same lines, 15 runs | 15 PASS |
+
+The two printing patches are `scripts/evidence/k171/erased_count_patch.py` (argument `old` before the fix).
+
 ### The review of Nov 29 (`7a77fb889..d623f15cb`, merge after fixes)
 
-**A file that found every REPORT slot taken was not asked for again** (point 2). In POSIX terms: while 64 files were being published, or a call waited for a slot, a `write()` of a further idle file stayed unread on other mounts, without an errno, until a later call or upload for that file. Now the background REPORT records the file, and each slot release asks for one recorded file, the oldest first; with more than 64 recorded it asks for the whole set once. No timer. Unit case `a_report_without_a_slot_is_asked_for_by_a_release` in `test_k171_report_wait.py`; mutants:
+**A file that found every REPORT slot taken was not asked for again** (point 2). In POSIX terms: while 64 files were being published, or a call waited for a slot, a `write()` of a further idle file stayed unread on other mounts, without an errno, until a later call or upload for that file. Now the background REPORT records the file, and each slot release asks for one recorded file, the oldest first; with more than 64 recorded it asks for the whole set once. No timer. Lock order: the release asks while it holds `dirty_mu`, so there is now the edge `dirty_mu`, then `meta_flush_mu`; no holder of `meta_flush_mu` takes `dirty_mu` (the three holders of section 40). Unit case `a_report_without_a_slot_is_asked_for_by_a_release` in `test_k171_report_wait.py`; mutants:
 
 ```bash
 python3 scripts/evidence/k171/pool_mutants.py 'K171: missed ask'
@@ -3215,4 +3226,32 @@ Limits (read, not run): an ask dropped because the file's own slot was held by a
 ### An ask that races the unmount (by reading)
 
 An ask can be left in the flush queue; no byte depends on it. `efs_client_shutdown` first stops the reclaim threads and waits for them, then flushes the cache on its own thread (that flush can still ask), then `efs_client_stop_meta_flush` stops and joins the flush threads, dropping whatever is queued. A queued ask is a hint only: the file's records stay in the dirty table, and the stop sends the whole table in one synchronous REPORT when any record is left. Its result is discarded there. Before the shutdown, the FUSE client's drain (`efs_fuse/main.c`) already repeats flush and forced REPORT until they succeed, the store is full, the session is fenced or the drain deadline passes, and prints `UNMOUNT DATA LOSS` otherwise; a controlled stop is refused while records are pending. The read of `meta_flush_started` without the lock in the reclaim flush: at that point of an unmount the only thread that writes the flag is the one running the flush. Not observed, and not traced whether a failure of the last REPORT is reported anywhere else.
+
+### Mounted runs that make the two new asks fire (`xorinox`, `67e12b506`)
+
+Throwaway counting copies, patched by `scripts/evidence/k171/count_asks_patch.py`.
+
+- **Reclaim-flush ask** (`reclaim_flush_fire.py`: dirty cache limit 1 MiB, PUTs 1 s late, one 128 KiB `write()` per file, kept open): with 60 files, one upload from the writing thread and 1 reclaim-flush ask; every file read back right on the other mount. With 10 files the path was not reached.
+- **Slot-release ask** (`report_slots_fire.py`). With the product's 64 slots no run filled them: 0 missed asks with up to 240 threads calling `fsync()` (about 360 calls a second here). **At 64 slots the path is NOTRUN mounted.** With 4 slots (`--slots 4`), 32 callers, 20 s:
+
+  | PUT delay | Release asks (missed file / whole set) | Held files the other mount does not read 5 s after the load stopped |
+  |---|---|---|
+  | none, 3 runs | 788 / 113, 583 / 84, 2308 / 213 | 0 of 320, 0 of 320, 0 of 251 |
+  | 50 ms, 1 run | 578 / 78 | 0 of 320 |
+  | none, release ask removed (`--no-slot-ask`), 3 runs | none | **125 of 226, 180 of 282**, 0 of 311 |
+  | 50 ms, ask removed, 1 run | none | 0 of 300 |
+
+  A held file there is one whose `write()` returned its count and whose process makes no further call: without the ask the other mount kept reading the old size and content, without an errno.
+
+Reproduce, each in a throwaway copy of the tree (Linux with FUSE), then `sort $K171_FIRES | uniq -c`:
+
+```bash
+python3 scripts/evidence/k171/count_asks_patch.py && make -j16 tests/faults/efsd efs-fuse efs-mgmt && K171_FIRES=/tmp/efs-k171-fires python3 scripts/evidence/k171/reclaim_flush_fire.py 60
+```
+
+```bash
+python3 scripts/evidence/k171/count_asks_patch.py --slots 4 && make -j16 tests/faults/efsd efs-fuse efs-mgmt && K171_FIRES=/tmp/efs-k171-fires python3 scripts/evidence/k171/report_slots_fire.py 20 0 32
+```
+
+The control adds `--no-slot-ask` to the patch of a fresh copy; the delayed run passes `50` for the `0`.
 
