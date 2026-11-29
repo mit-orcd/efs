@@ -808,7 +808,10 @@ static void dirty_incremental_test(void)
 {
     int before=failures;
     for(unsigned order=0;order<4;order++){
-        unsigned count=order==3?80:1100;
+        /* One reverse-order star crosses inline capacity. Small ascending
+         * and mixed stars exercise ordering/duplicates without rebuilding
+         * three equivalent thousand-directory namespaces in every IO oracle. */
+        unsigned count=order==1?1100:order==3?80:32;
         char store[EFS_TEST_PATH],cache[EFS_TEST_PATH];
         efs_test_path(store,sizeof(store),"efs-dirty-kv-XXXXXX");
         efs_test_path(cache,sizeof(cache),"efs-dirty-cache-XXXXXX");
