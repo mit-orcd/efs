@@ -44,3 +44,9 @@ Needs FUSE and `EFS_FUSE_PREFIX`; on the test host: `make -j16 all efsd tests/fa
 ## Not verified
 
 Other kernels and RDMA; the 4-member ao mount with the suite and the loop together; the `65cc5b54f` build itself (not rebuilt); any state of the original run beyond its log (no daemon trace survives); the mkdir/create ENOENT above.
+
+## Diagnostic in the suite, 2,000 more executions (Nov 28)
+
+The failure message is now in `tests/posix/posix_suite.py` (replacing the "not merged" state above): inode, mode and link count of `t`, `l` and `h`, or the errno of the lstat that failed; the verdict is unchanged. Observer re-pinned ([provenance](../../evidence/concurrent-create-provenance-20261122.md)). Forced on macOS by replacing `os.link` with a following one, with and without a failing lstat: both report and fail.
+
+`K158_WORKERS=8 K158_ROUNDS=250 python3 scripts/evidence/k158/link_symlink_loop.py` on nuc (kernel 6.12.0-211.67.1.el10_2, TCP, 3 loopback members, tree `aeded731d`), beside the `make test` commands run four at a time (load 11): **0 failures in 2,000 executions**, 67 s. Total now 0 of 21,215. Raw log `logs/k158-loop.log` in `~/efs-artifacts/rename-errno-frames-20261129/` on the author's Mac, `SHA256SUMS` sha256 `129d6e57e02c011dbdcca187d009330734c788dc0759da25ea931dd3cce4a822`.
