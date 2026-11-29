@@ -117,7 +117,7 @@ def size_at(o, name):
 
 def look(c, name, written, old=None):
     """Read `name` on a fresh mount. written: [(start, end)] the write() calls accepted."""
-    v = Mount(c, 1, 'mnt-v', env=c.env)
+    v = Mount(c, 1, f'mnt-v-{name}', env=c.env)
     try:
         st = os.stat(v.path / name)
         got = {'st_size': st.st_size, 'st_blocks': st.st_blocks, 'stored': 0, 'zeros': 0, 'old': 0, 'hole': 0,
