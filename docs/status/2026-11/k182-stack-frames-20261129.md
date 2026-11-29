@@ -50,7 +50,7 @@ The other setups are `CC=` a two-line `sh` wrapper that execs the compiler with 
 
 Which helper matters for one caller: [`frame_what_if.py`](../../../scripts/evidence/k182/frame_what_if.py) `. noinline server_raft_host_mkdir host_fwd_create`.
 
-`efs-mgmt status` before and after, and the directory renames that now allocate, on 3 members on one host (TCP, 1 GiB quota each, about 30 s, needs FUSE and `tests/faults/efsd`): build `efs-mgmt` once with the parent's `src/mgmt/efs_mgmt.c`, then run [`status_and_rename.py`](../../../scripts/evidence/k182/status_and_rename.py) `. PATH-TO-THAT-BINARY`. On a shared host set `PYTHONPATH=$PWD/scripts/evidence/k182/portrange` for listener ports 18900 to 18999. The script removes its cluster on PASS and keeps it on failure.
+`efs-mgmt status` before and after, and the directory renames that now allocate, on 3 members on one host (TCP, 1 GiB quota each, about 30 s, needs FUSE and `tests/faults/efsd`): build `efs-mgmt` once with the parent's `src/mgmt/efs_mgmt.c`, then run [`status_and_rename.py`](../../../scripts/evidence/k182/status_and_rename.py) `. PATH-TO-THAT-BINARY`. On a shared host set `PYTHONPATH=$PWD/scripts/evidence/k182/portrange` for listener ports 18900 to 18999 ([`sitecustomize.py`](../../../scripts/evidence/k182/portrange/sitecustomize.py)). The script removes its cluster on PASS and keeps it on failure.
 
 ## Results
 
@@ -60,4 +60,4 @@ Which helper matters for one caller: [`frame_what_if.py`](../../../scripts/evide
 
 ## Limits
 
-No allocation failure was injected into rename_at; that path is verified by reading. gcc 11.5 frames are not measured here.
+No allocation failure was injected into rename_at; that path is verified by reading. gcc 11.5 frames are not measured here. Raw logs: `~/efs-artifacts/rename-errno-frames-20261129/` on the author's Mac, `SHA256SUMS` sha256 `129d6e57e02c011dbdcca187d009330734c788dc0759da25ea931dd3cce4a822`.
