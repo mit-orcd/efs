@@ -22,7 +22,7 @@ unit)
     step pool_mutants_1 python3 $K/pool_mutants.py writeback: PUT: stamp: "a refused step" ledger: stream: RPC: admission: batch: scope-loop: errno:
     step pool_mutants_2 python3 $K/pool_mutants.py append: identity:
     step pool_mutants_4 python3 $K/pool_mutants.py K191:
-    step pool_mutants_3 python3 $K/pool_mutants.py handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry:
+    step pool_mutants_3 python3 $K/pool_mutants.py handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry: conn:
     # Every harness commit 4 changed, the ones that do not build on macOS included. The two that take a case
     # argument (k114_read_sites, node_waiter_cut) run in the tree part, one command per case.
     for t in append_sequence create_request create_retry_ack create_retry_identity dual_ladder_not_primary \
@@ -30,11 +30,13 @@ unit)
         lease_request metadata_retry_budget opid_admission publication_session_rpc put_ticket_rpc \
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
         u4_wait_owner k122_report_loop k171_progress k191_owed_abandon fuse_lease_retention open_lease \
-        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity k170_open_flush; do
+        k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity k170_open_flush conn_checkout_budget node_probe_exchange node_reprobe resolver_deadline; do
         step edited-$t python3 tests/test_$t.py
     done
     # K170 (wave 152) sits on the reserve loop and the unit gate: its two sets the rows part does not run
     for m in open_flush replay_delta; do step k170_${m}_mutants python3 scripts/evidence/k170/${m}_mutants.py; done
+    # the member-view waits (monotonic clock) have no sliced harness: the unit binary builds the whole file
+    step member_view bash -c 'make EFS_GIT_ID="$0" tests/test_member_view && ./tests/test_member_view' "$C"
     step append bash $K/append_linux.sh "$L/append"
     for t in append_prepared meta_flush_batch put_drain report_pressure report_stepdown w155_report_resolve \
         w166_authority write_acceptance_gate write_gate_refusal k33_payload; do

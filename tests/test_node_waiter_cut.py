@@ -150,6 +150,7 @@ if case=='ticket_src':
 a=s.find('static int node_cut_slot_locked(')
 if a<0:a=s.index('enum { NODE_EX_FAILED') # a source without the shared cut: with this tree's client_internal.h (conn_dial_fd, verify_fix.sh) it runs and fails on assertions; with its own the dial_ scenarios do not compile
 b=s.index('struct efs_conn *efs_client_conn_get(')
+ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3] # conn_cv as the product builds it
 code=r'''
 #include "client_internal.h"
 #include "efs/network.h"
@@ -210,7 +211,7 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
+'''+cvinit+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static int xrc;static int other_saw;
@@ -228,7 +229,7 @@ static void finish(struct W *w,int slot){close(w->sv[0]);close(w->sv[1]);free(w-
 int main(int argc,char **argv){
  (void)argc;const char *which=argv[1];
  alarm(60);sem_init(&entered,0,0);sem_init(&go,0,0);
- for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);pthread_cond_init(&g_client.conn_cv[i],NULL);g_client.node_probe_fd[i]=-1;}
+ for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);cv_init_monotonic(&g_client.conn_cv[i]);g_client.node_probe_fd[i]=-1;}
  strcpy(g_client.nodes[0].addr,"10.0.0.2");g_client.nodes[0].port=1234;g_client.nodes[0].id=3;g_client.node_count=1;
  char x;struct W w[2];reset();
  if(!strcmp(which,"drop_one")){

@@ -121,7 +121,7 @@ void efs_client_conn_init(void)
         g_client.node_exch_end_ms[i] = 0;
         if (!conn_pool_inited) {
             pthread_mutex_init(&g_client.conn_lock[i], NULL);
-            pthread_cond_init(&g_client.conn_cv[i], NULL);
+            cv_init_monotonic(&g_client.conn_cv[i]);
         }
     }
     __atomic_store_n(&g_client.node_probe_stop, 0, __ATOMIC_SEQ_CST);
@@ -193,6 +193,17 @@ unsigned efs_client_view_poll_ms = EFS_VIEW_POLL_MS;
 #define EFS_VIEW_MISS_MS   1000
 #define EFS_VIEW_REFUSE_LOG_MS 30000
 
+/* The timed waits of this file's conditions are on the monotonic clock: on the
+ * wall clock a step back stretches one. */
+static void cv_init_monotonic(pthread_cond_t *cv)
+{
+    pthread_condattr_t attr; /* on a realtime condition the deadline would read as past: fail closed */
+    if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
+        pthread_cond_init(cv, &attr))
+        abort();
+    pthread_condattr_destroy(&attr);
+}
+
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
@@ -207,7 +218,11 @@ static struct {
     int64_t last_refusal_ms;
     uint64_t installs, refusals;
     pthread_t th;
-} g_view = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+} g_view = {.mu = PTHREAD_MUTEX_INITIALIZER};
+__attribute__((constructor)) static void view_cv_init(void)
+{
+    cv_init_monotonic(&g_view.cv);
+}
 static __thread int view_thread_self;
 
 static int view_reply(int fd, struct efs_conn *c, struct efs_membership *out)
@@ -415,7 +430,7 @@ static void *view_thread(void *arg)
     while (!g_view.stop) {
         if (!g_view.kick) {
             struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
+            clock_gettime(CLOCK_MONOTONIC, &ts);
             ts.tv_sec += g_view.poll_ms / 1000;
             ts.tv_nsec += (long)(g_view.poll_ms % 1000) * 1000000;
             ts.tv_sec += ts.tv_nsec / 1000000000;
@@ -496,7 +511,7 @@ static int view_await(efs_node_id_t id)
     while (!(found = node_index_for_id(id) >= 0) && g_view.running && !g_view.stop &&
            g_view.rounds < want && (now = monotonic_ms()) < end) {
         struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
+        clock_gettime(CLOCK_MONOTONIC, &ts);
         int64_t w = end - now > 100 ? 100 : end - now;
         ts.tv_nsec += (long)w * 1000000;
         ts.tv_sec += ts.tv_nsec / 1000000000;
@@ -833,8 +848,12 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             /* Bounded wait: never hang a FUSE thread forever when the pool is
              * exhausted. After the deadline return a transient net error so the
              * caller backs off/retries instead of deadlocking the mount. */
+            /* shortcut: 50 ms slices. They cover a lost wake: a signalled
+             * waiter that is past its end returns without passing it on, and
+             * node_probes_stop (shutdown) sleeps on this condition too. Both
+             * need a fix before the slices can go. */
             struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
+            clock_gettime(CLOCK_MONOTONIC, &ts);
             int64_t wait = admission_end - now;
             if (wait > 50) wait = 50;
             ts.tv_nsec += (long)wait * 1000000;

@@ -81,6 +81,7 @@ int main(void)
 node=(root/'src/client/node_cache.c').read_text();a=node.index('struct efs_conn *efs_client_conn_get(')
 checkout=node[a:node.index('\n}',a)+2].replace('+ EFS_NODE_ADMISSION_MS','+ 50')
 h=node.index('static int node_cut_slot_locked(');checkout=node[h:node.index('\n}',h)+2]+'\n'+checkout # the checkout's silent-mark cut
+ci=node.index('static void cv_init_monotonic(');checkout=node[ci:node.index('\n}',ci)+3]+checkout # conn_cv as the product builds it
 stubs=r'''
 struct efs_client g_client;
 static int64_t monotonic_ms(void) {return (int64_t)resolver_now_ms();}
@@ -115,7 +116,7 @@ code=code.replace('int main(void)',stubs+checkout+'\nint main(void)',1)
 needle_test=''' assert(!__atomic_load_n(&resolver_jobs,__ATOMIC_ACQUIRE) && descriptors()==baseline);
  efs_net_set_deadline_ms(resolver_now_ms());'''
 replacement=''' assert(!__atomic_load_n(&resolver_jobs,__ATOMIC_ACQUIRE) && descriptors()==baseline);
- pthread_mutex_init(&g_client.conn_lock[0],NULL);pthread_cond_init(&g_client.conn_cv[0],NULL);
+ pthread_mutex_init(&g_client.conn_lock[0],NULL);cv_init_monotonic(&g_client.conn_cv[0]);
  strcpy(g_client.nodes[0].addr,"hung.test");g_client.nodes[0].port=1234;
  pthread_mutex_lock(&fake_mu);frozen=1;pthread_mutex_unlock(&fake_mu);
  efs_net_set_deadline_ms(0);uint64_t checkout_start=resolver_now_ms();

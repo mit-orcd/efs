@@ -37,6 +37,7 @@ TURN = 'src/client/inode_rpc.c'
 PREPARED, BATCH = 'test_append_prepared', 'test_meta_flush_batch'
 DC, PROOF, CUT = 'src/client/data_commit.c', 'test_k171_commit_wait', 'test_k106_commit_cut'
 PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
+NODES, CHECKOUT = 'src/client/node_cache.c', 'test_conn_checkout_budget'
 
 MUTANTS = {
     'writeback: a popped job is not followed': (
@@ -670,6 +671,12 @@ MUTANTS.update({
         TURN, 'if (scoped ? efs_wait_over(&w) :\n            now_ms', 'if (now_ms', OPID),
     'identity: an ended identity renews nothing': (
         TURN, 'efs_wait_moved(&w, now_ms);', '', OPID),
+    # Commit 4: the member connection wait on the monotonic clock
+    'conn: the condition on the wall clock': (
+        NODES, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||', '0 ||', CHECKOUT),
+    'conn: the slice end on the wall clock': (
+        NODES, 'clock_gettime(CLOCK_MONOTONIC, &ts);\n            int64_t wait = admission_end - now;',
+        'clock_gettime(CLOCK_REALTIME, &ts);\n            int64_t wait = admission_end - now;', CHECKOUT),
 })
 
 
