@@ -1642,6 +1642,8 @@ Latest G/H integration: [current devel and isolated xorinox checks PASS](../stat
 
 Prior live G/H check: [isolated xorinox capture validation PASS](../status/2026-11/stage3-gh-live-fixed-20261127.md); failed attempts preserved and performance acceptance gates remain NOTRUN.
 
+Historical [four-timeout baseline controls](../../results/soak/four-timeout-control-20261122.md): restored exact-source unloaded/short-loaded evidence; original distributed causes remain OPEN, with no current-source rerun claim. Reproduction tools: [build](../../scripts/evidence/four-timeout-control/build.sh), [normal](../../scripts/evidence/four-timeout-control/normal.py), [loaded](../../scripts/evidence/four-timeout-control/loaded.py).
+
 ### Start here
 
 [Launcher root follow-up](../../results/soak/launcher-root-followup-20261127.md): full 256-operation/300 MiB workload, persistent observed-input verification, root retirement and store cleanup PASS on combined devel candidate `18fd1b417` (predecessor `40df3588f` retained separately), with exact driver bytes and the explicitly approved systemd startup trust boundary. Prior root/limit/interruption controls and every failed run remain source-bound in the ledger. Local, graph and documentation validation completed; parent runtime and integration review accepted. Merged at `f4bfa71c4`; receipt-matched disposable cleanup complete and temporary qualification VM stopped. Activation still requires separate admission. Soak VMs remain stopped.
@@ -1675,7 +1677,7 @@ Private qualification tools: [full input controller](../../scripts/evidence/enom
 
 [Soak memory rule replaced, Nov 28](../status/2026-11/soak-memory-rule-20261128.md): one slope rule for members and mounts plus a mount cap; fails no saved run, one mount of each 12.5 h run NOTRUN; under the endurance schedule no trend can be judged. 15 min live soak on intel1 rc 0, memory NOTRUN; K183 and K198 will read NOTRUN in the candidate run, accepted by the user Nov 28: the 12.5 h runs are their evidence, a 12 h soak is owed after alpha. Not a gate.
 
-[RDMA mount over soft RoCE, Nov 28](../status/2026-11/k178-rdma-mount-rxe-20261128.md): the default (background) `efs-fuse` mount over `rxe0` **FAIL**s on `906c1791d` and `ced200c52` (first send after the fork returns `EACCES`); `-f` mounts pass. Hardware RDMA not shown either way. Blocks the K178 live check on amd.
+[T1/T4 final qualification](../status/2026-11/t1-t4-final-qualification-20261128.md): exact `5c8975062` passes both 923-command Linux gates without failures or budget overruns, full TSan 83/83 and ASan 96/96, and native RDMA identity/soak/end-identity. K178/K197 VERIFY; full candidate cells, hardware lane, endurance/memory and unrelated open defects remain explicit. Original failures and interrupted attempts are preserved.
 
 [K170 Linux qualification — scoped PASS](../status/2026-11/k170-linux-qualification-20261125.md): product, mounted, sanitizer and corrected latch/reclaim gates qualified; original full-suite incomplete/failure receipts retained. Append reservation-tail, historical EIO and host-limited gates remain open; soak stopped.
 

@@ -47,7 +47,8 @@ shell-quoted, so never quote them in the template):
      "seed": "10.0.0.1:17432",
      "nodes": [{"addr": "10.0.0.1:17432", "host": "h1"}, ...],
      "mounts": [{"path": "/mnt/a", "host": "h1"}, {"path": "/mnt/b", "host": "h2"}],
-     "transport": "rdma",                    # fragment I/O is O_DIRECT only (D42)
+     "transport": "rdma", "rdma_dev": "rxe0", "rdma_ip": "10.0.0.1",
+                                             # fragment I/O is O_DIRECT only (D42)
      "features": {"packing": true, "efs_commands": true, "expiry": false},
      "quota": "...", "hardware": "...", "notes": "...",
      "mgmt_host": "local",                   # where efs-mgmt reaches the nodes
@@ -106,7 +107,7 @@ DEFAULT_FIXTURE = dict(
     d3_static_files=200, d3_writers=8, d3_queriers=4, d3_load_s=300, d3_io_deadline_s=10,
     d3_query_deadline_s=8, d3_index_wait_s=600,
     e4_small_per_member=5000, e4_large_per_member=2, e4_large_mib=256, e4_threads=16,
-    e4_query_deadline_s=30, e4_refresh_s=60, e4_reclaim_s=900, soak_hours=4, soak_profile='endurance')
+    e4_query_deadline_s=30, e4_refresh_s=60, e4_reclaim_s=900, soak_hours=4, soak_profile='endurance', soak_port_base=19820)
 
 
 def delete_command(path):
@@ -459,6 +460,7 @@ class Loopback(Controller):
         self.procs, self.c = {}, {}
         # .efs follows the cluster commands-policy, enabled by default (D42).
         self.rdma_dev = getattr(args, 'rdma_dev', None)
+        self.rdma_ip = getattr(args, 'rdma_ip', None)
         self.transport = 'rdma' if self.rdma_dev else 'tcp'
         self.env = dict(os.environ, EFS_TRANSPORT=self.transport, TMPDIR=str(work / 'tmp'))
         if self.rdma_dev:
@@ -469,7 +471,7 @@ class Loopback(Controller):
                     seed=self.addrs[0], owned=True,
                     nodes=[dict(addr=a, host='local', id=i + 1) for i, a in enumerate(self.addrs)],
                     mounts=[dict(path=str(m), host='local') for m in self.mounts],
-                    transport=self.transport, **({'rdma_dev': self.rdma_dev} if self.rdma_dev else {}),
+                    transport=self.transport, **({'rdma_dev': self.rdma_dev, 'rdma_ip': self.rdma_ip} if self.rdma_dev else {}),
                     features=dict(efs_commands='cluster commands-policy (default: enabled)',
                                   packing='build default (not set by the driver)'),
                     quota=f'{self.quota} per daemon', hardware=f'{socket.gethostname()} (one host, loopback)',
@@ -2652,6 +2654,7 @@ def g_plugin(name, spec):
                       seed=q.cluster.get('seed', ''), mount=(q.mount(0) or {}).get('path', ''),
                       peer_mount=(q.mount(1) or {}).get('path', ''),
                       transport=q.cluster.get('transport', ''),
+                      soak_port_base=q.fixture['soak_port_base'],
                       soak_hours=q.fixture['soak_hours'], soak_profile=q.fixture['soak_profile'], candidate=q.cluster.get('candidate', 'unknown'))
         if spec.get('requires'):
             need = spec['requires'].format(**values)
@@ -2690,6 +2693,8 @@ def g_standalone_plugin(name, spec):
     plugin = g_plugin(name, spec)
 
     def gate(q, g):
+        if spec.get('notrun'):
+            return NOTRUN, spec['notrun']
         if not q.control.owned:
             return NOTRUN, 'standalone plugin cannot suspend an externally managed cluster'
         if 'restart' not in q.allow:
@@ -2817,14 +2822,28 @@ def default_plugins(cluster, extra):
                                    requires='{source}/scripts/d4_progress.py', items='D4',
                                    ledger='Scale/progress evidence (E4, D4)', deadline_s=7200,
                                    doc='D4 bounded progress under packing, indexing and KV compaction')}
+    transport = cluster.get('transport', 'tcp')
+    transport_args = ' --transport ' + shlex.quote(transport)
+    missing = []
+    if transport == 'rdma':
+        for key in ('rdma_dev', 'rdma_ip'):
+            value = cluster.get(key)
+            if not value:
+                missing.append('cluster.' + key)
+            else:
+                # Preserve literal braces through the plugin template formatter.
+                escaped = shlex.quote(str(value)).replace('{', '{{').replace('}', '}}')
+                transport_args += ' --' + key.replace('_', '-') + ' ' + escaped
     plugins['soak'] = dict(
+        notrun=('soak needs ' + ', '.join(missing)) if missing else '',
         standalone=True, needs=('restart',),
         command='cd {source} && nice -n 10 python3 scripts/soak.py --work {gate_dir}/runtime '
-                '--out {gate_dir}/soak --hours {soak_hours} --profile {soak_profile} --source {candidate}',
+                '--out {gate_dir}/soak --hours {soak_hours} --profile {soak_profile} --source {candidate} '
+                '--port-base {soak_port_base}' + transport_args,
         host=cluster.get('private', {}).get('host', 'local'),
         requires='{source}/scripts/soak.py', items='E4, D4',
         ledger='Scale/progress evidence (E4, D4)', deadline_s=18000,
-        doc='seeded five-to-seven-member private loopback soak; fixture.soak_hours/profile (default four-hour endurance); not multi-host/RDMA qualification')
+        doc='seeded five-to-seven-member private loopback soak; fixture.soak_hours/profile (default four-hour endurance); cell transport (RDMA requires rdma_dev/rdma_ip and every process start line); not multi-host qualification')
     plugins.update(cluster.get('plugins', {}))
     for spec in extra:
         name, _, command = spec.partition('=')
@@ -3504,6 +3523,7 @@ def main(argv=None):
                    'or the topology\'s)')
     r.add_argument('--private-port-base', type=int, help='live harness ports with --loopback '
                    '(default 18700 or the topology\'s)')
+    r.add_argument('--rdma-ip', help='with --loopback RDMA: address recorded by the soak gate; missing address makes soak NOTRUN')
     r.add_argument('--rdma-dev', help='with --loopback: run the daemons, mounts and live harnesses over RDMA on this HCA')
     r.add_argument('--fixture', action='append', default=[], metavar='KEY=JSON',
                    help='override a fixture value (e.g. append_failover_args="--records 800"; JSON, else a string)')
