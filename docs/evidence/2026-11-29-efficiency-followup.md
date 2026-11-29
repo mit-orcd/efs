@@ -35,13 +35,18 @@ at every binary-search probe, then sorts the accepted prefix again at line 473.
 The production caller at line 1854 allows up to `PK_SCAN_MAX == 4096` candidates.
 This work precedes reading/packing and is repeated on subsequent passes.
 
-A source-extracted fixture with 4,096 candidates, each using the permitted
+A source-extracted fixture with 4,096 synthetic candidates, each using the permitted
 maximum payload, and a one-segment pass cap selected seven entries. It made
 **14 sort calls**, submitted **8,208 rows** to those calls in total, and copied
 **12,990,384 bytes** through the probe-loop `memcpy` calls. The measured row
 size was 1,584 bytes. These are deterministic call/byte counts for the fixture,
 not live latency or throughput measurements; sort comparison counts are not
 claimed. When the whole prefix fits, the existing code still sorts it twice.
+The binary-search design is already documented in
+[K151's cursor correction](../status/2026-11/k151-packer-lag-20261122.md): it
+prevents starvation caused by choosing a different ordering's prefix. This
+finding quantifies an optimization opportunity within that accepted behavior;
+it does not propose undoing the cursor correction.
 
 Suggested work: sort lightweight indices once, evaluate each permitted prefix
 in that order, and gather the accepted rows once; alternatively first remove
@@ -169,15 +174,21 @@ or inefficiencies are fixed.
 | Check | Result |
 | --- | --- |
 | Append-queue extracted counter fixture | PASS: 0 visits empty, 768 visits for an unrelated inode with one live waiter |
-| Packer extracted sort/copy fixture | PASS: counts above, seven selected identities and resume index seven |
+| Packer extracted sort/copy fixture | PASS: counts above, seven selected rows and resume index seven |
 | Growth allocation-failure control | PASS: allocator reached at 8,192 bytes, explicit error |
 | Growth 2 GiB capacity boundary | Reproduced timeout; source arithmetic explains the zero-capacity loop |
 | Four codec pairs | Confirmed identical normalized encoder and decoder token hashes |
 | Initial canonical rebuild and graph tests | PASS: eight navigation checks, 13 graph tests, four label tests |
 | Product build, full suite, sanitizers, live workload/performance | NOTRUN for this review; no product code changed |
 
-Local observations were made on macOS with the installed `cc`, Python 3 and
-no EFS daemons, mounts, transport or storage fixture. Their raw records are
+Local observations used macOS 27.2.1 on arm64, Apple clang 21.0.0 and
+Python 3.15.2, with no EFS daemons, mounts, transport or storage fixture. Their raw records are
 under the parent workspace's `outputs/efficiency-review-20261129/`, including
 `reproduced/probe-results.json` and `reproduced/duplicate-helpers.json`.
 Final graph and documentation checks accompany the committed snapshot.
+
+Final validation: the snapshot including the diagnostic script contains **27,344
+nodes and 112,163 edges**, with 1,059 communities and 2,521 independently
+verified input hashes. All 13 graph tests passed (107.295 seconds), all four
+label tests passed, and the documentation gate passed. Product files are
+byte-identical to the reviewed devel source; the new findings remain open.
