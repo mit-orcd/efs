@@ -827,6 +827,8 @@ static void dirty_incremental_test(void)
             unsigned parent=order==1?count-1-i:order==2?(i*501)%count:i;
             CHECK(!efs_meta_apply_create_file(kv,&attrs,dirs[parent],S_IFREG|0644,"file",&files[i]));
         }
+        efs_ino_t unchanged;
+        CHECK(!efs_meta_apply_create_file(kv,&attrs,EFS_ROOT_INO,S_IFREG|0644,"unchanged",&unchanged));
         struct efs_kv_lsm_snapshot *source=NULL;struct efs_query_disk *old=NULL,*next=NULL,*fresh=NULL;
         CHECK(!efs_kv_lsm_snapshot_pin(kv,32<<20,&source));
         CHECK(!efs_query_disk_build(cache,source,NULL,64<<20,NULL,NULL,NULL,&old));
@@ -849,6 +851,10 @@ static void dirty_incremental_test(void)
         CHECK(!efs_query_disk_build(cache,source,old,64<<20,NULL,NULL,NULL,&next));
         CHECK(!efs_query_disk_build(cache,source,NULL,64<<20,NULL,NULL,NULL,&fresh));
         if(next && fresh && old){
+            /* Full fallback refolds every inode, including the unchanged
+             * regular-file sentinel; incremental reuse must skip it. */
+            CHECK(efs_query_disk_refolded(next)>0);
+            CHECK(efs_query_disk_refolded(next)<next->count);
             for(unsigned i=0;i<=count;i++){
                 efs_ino_t ino=i?dirs[i-1]:EFS_ROOT_INO;struct efs_query_rollup a,b;
                 CHECK(!efs_query_disk_stats(next,ino,&a));CHECK(!efs_query_disk_stats(fresh,ino,&b));
@@ -856,7 +862,7 @@ static void dirty_incremental_test(void)
             }
             struct efs_query_rollup a,b;
             CHECK(!efs_query_disk_stats(next,EFS_ROOT_INO,&a));CHECK(!efs_query_disk_stats(old,EFS_ROOT_INO,&b));
-            CHECK(a.tree_bytes==7*(order==3?1:count) && !b.tree_bytes && a.tree_files==count && a.tree_dirs==count);
+            CHECK(a.tree_bytes==7*(order==3?1:count) && !b.tree_bytes && a.tree_files==count+1 && a.tree_dirs==count);
         }
         efs_query_disk_free(old);efs_query_disk_free(next);efs_query_disk_free(fresh);
         efs_kv_lsm_snapshot_release(source);efs_kv_lsm_close(kv);free(dirs);free(files);
