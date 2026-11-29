@@ -44,22 +44,16 @@ replace_once('''        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_m
                     (rc != EFS_OK || rep->rc == EFS_ERR_NOT_PRIMARY) && !host_past_deadline(&end));
         if (rc != EFS_OK) {
 ''')
-replace_once('''    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0) {
-        server_peer_conn_drop(host, port, pc);
-        return -1;
-    }
-    if (efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
-        server_peer_conn_drop(host, port, pc);
+replace_once('''    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+        efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
 ''', '''    uint64_t t0 = now_us_();
-    int io = efs_conn_send_msg(pc, req_type, req, reqlen);
-    if (io == 0)
-        io = efs_conn_recv_msg(pc, &rtype, &reply, &rlen);
+    int io = efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+             efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0;
     uint64_t us = now_us_() - t0;
     if (us >= 1000000ull)
         efs_telemetry_log(0, "raft-host: forward-slow rpc=%u to=%d ms=%llu rc=%d\\n",
-                req_type, rid, (unsigned long long)(us / 1000ull), io);
-    if (io != 0) {
-        server_peer_conn_drop(host, port, pc);
+                req_type, rid, (unsigned long long)(us / 1000ull), -io);
+    if (io) {
 ''')
 replace_once('''    free(plan);
     if (rc != EFS_OK)
