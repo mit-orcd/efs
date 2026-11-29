@@ -406,9 +406,11 @@ struct efs_raft_host {
     uint32_t mb_acked[EFS_MAX_NODES]; /* count each member acknowledged */
     uint64_t mb_retry_us[EFS_MAX_NODES];
     uint64_t mb_term;                 /* group-0 term of the pump state */
-    uint32_t mb_g2_copied;            /* count group 2 is known to hold */
+    uint32_t mb_g2_copied;            /* count group 2 is known to hold; atomic: formations also set it */
     uint64_t mb_sig, mb_sig_us, mb_log_us;
     uint64_t boot_id;
+    /* This boot's entropy until a formation here stores the committed export salt. Formations run on the member
+     * thread and on request threads: atomic once threads exist. */
     uint64_t salt;
     /* Per-export MKDIR scatter salt (architecture.md §7.4). Cached after
      * the first successful KV read — it is written once at raft-mkfs and
@@ -7421,7 +7423,8 @@ static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
     /* K148: bit 63 marks a node-issued txid, bits 48..55 name the issuing node
      * (publication txids are content hashes with bit 63 clear). */
     uint64_t b = HOST_TXID_NODE | ((uint64_t)(h->raft_id & 0xff) << 48) |
-                 ((h->boot_id ^ h->salt ^ (seq << 16)) & 0xffffffffffffull);
+                 ((h->boot_id ^ __atomic_load_n(&h->salt, __ATOMIC_ACQUIRE) ^ (seq << 16)) &
+                  0xffffffffffffull);
 
     memcpy(t->bytes, &a, 8);
     memcpy(t->bytes + 8, &b, 8);
@@ -9404,7 +9407,8 @@ static int attach_replica(struct efs_raft_host *h, int gi, uint32_t cfg_voters)
     cfg.boot_id = h->boot_id;
     /* Entropy-seeded (h->salt reads /dev/urandom) per-(node,group) so the
      * randomized election timeout is actually de-synchronized in production. */
-    cfg.rng_seed = h->salt ^ ((uint64_t)(h->raft_id + 1) << 32) ^
+    cfg.rng_seed = __atomic_load_n(&h->salt, __ATOMIC_ACQUIRE) ^
+                   ((uint64_t)(h->raft_id + 1) << 32) ^
                    ((uint64_t)(group + 1) * 0x9e3779b97f4a7c15ULL);
     cfg.group = group;
     cfg.store = st;
@@ -14488,7 +14492,7 @@ int server_raft_host_start(struct efsd_server *s)
             h->raft_id, __atomic_load_n(&h->n,__ATOMIC_ACQUIRE),
             h->formed ? "formed" : "unformed (forms automatically with 3 members)",
             (unsigned long long)h->boot_id,
-            (unsigned long long)h->salt,
+            (unsigned long long)__atomic_load_n(&h->salt, __ATOMIC_ACQUIRE),
             h->g[0].hosted ? "hosted" : "off",
             h->g[1].hosted ? "hosted" : "off");
     return 0;
@@ -14851,7 +14855,7 @@ static int host_form(struct efs_raft_host *h, const struct efs_membership *want,
             efs_telemetry_log(0, "raft-host: raft-mkfs: table exists with salt %llu; "
                     "proposed salt %llu not used (mkfs once)\n",
                     (unsigned long long)salt, (unsigned long long)want->cluster);
-        h->salt = salt;
+        __atomic_store_n(&h->salt, salt, __ATOMIC_RELEASE);
         if (!efs_membership_extends(&committed, want))
             efs_telemetry_log(0, "raft-host: raft-mkfs: the cluster formed earlier with %u members; "
                     "this request's %u members not used\n", committed.formed, want->count);
@@ -14860,7 +14864,7 @@ static int host_form(struct efs_raft_host *h, const struct efs_membership *want,
     if (rc == EFS_OK) {
         scmd[0] = EFS_MD_CMD_SALT;
         wr32be(scmd + 1, efs_kv_anchor_shard(2));
-        wr64be(scmd + 5, h->salt);
+        wr64be(scmd + 5, salt);
         rc = efs_membership_encode(&committed, scmd + 13, EFS_MEMBERSHIP_MAX_LEN, &rlen);
         /* Group 2 was attached by the notice just now: allow its first
          * election before giving up. */
@@ -14872,7 +14876,7 @@ static int host_form(struct efs_raft_host *h, const struct efs_membership *want,
             usleep(50000);
         }
         if (rc == EFS_OK)
-            h->mb_g2_copied = committed.count;
+            __atomic_store_n(&h->mb_g2_copied, committed.count, __ATOMIC_RELEASE);
     }
     return rc;
 }
@@ -15045,7 +15049,7 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
         out->rc = EFS_ERR_NOT_PRIMARY;
         return;
     }
-    out->salt = h->salt;
+    out->salt = __atomic_load_n(&h->salt, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&h->formed, __ATOMIC_ACQUIRE) &&
         !host_hosts(h, EFS_RAFT_GROUP_SHARD)) {
         /* The full formation operation reads back group 0's committed
@@ -15103,7 +15107,7 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
             rc = EFS_ERR_UNFORMED;
         }
     }
-    out->salt = h->salt;
+    out->salt = __atomic_load_n(&h->salt, __ATOMIC_ACQUIRE);
     pthread_mutex_lock(&h->mu);
     r = group_raft(h, EFS_RAFT_GROUP_SHARD);
     if (r)
@@ -15325,7 +15329,7 @@ static void host_notice_pump(struct efs_raft_host *h, uint64_t now)
         h->mb_term = term;
         memset(h->mb_acked, 0, sizeof(h->mb_acked));
         memset(h->mb_retry_us, 0, sizeof(h->mb_retry_us));
-        h->mb_g2_copied = 0;
+        __atomic_store_n(&h->mb_g2_copied, 0, __ATOMIC_RELEASE);
     }
     cmd[0] = EFS_MD_REQ_FORMED;
     if (efs_membership_encode(&m, cmd + 1, sizeof(cmd) - 1, &rlen) != EFS_OK)
@@ -15350,7 +15354,7 @@ static void host_notice_pump(struct efs_raft_host *h, uint64_t now)
             h->mb_retry_us[i] = now + 2000000ull;
         }
     }
-    if (h->mb_g2_copied < m.count) {
+    if (__atomic_load_n(&h->mb_g2_copied, __ATOMIC_ACQUIRE) < m.count) {
         uint8_t scmd[13 + EFS_MEMBERSHIP_MAX_LEN];
         uint64_t salt = 0;
         int hint = -1;
@@ -15364,7 +15368,7 @@ static void host_notice_pump(struct efs_raft_host *h, uint64_t now)
             EFS_OK) {
             if (m.count > m.formed)
                 host_test_exit("after-g2-copy");
-            h->mb_g2_copied = m.count;
+            __atomic_store_n(&h->mb_g2_copied, m.count, __ATOMIC_RELEASE);
         }
     }
 }

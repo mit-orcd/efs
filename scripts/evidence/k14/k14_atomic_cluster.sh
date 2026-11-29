@@ -171,7 +171,9 @@ run)
   [ -n "$pid" ] && kill -9 "$pid"
   wait_all "$WPIDS"
   fusermount3 -uz "$D/mntA" 2>/dev/null
-  mount_client A || { echo "FAIL remount A"; tail -5 "$D/logs/clientA.out"; }
+  # Without the mount $D/mntA is a local directory: writers there would "publish" without EFS.
+  mount_client A || { echo "FAIL remount A; stopping before any more file calls"; tail -5 "$D/logs/clientA.out"
+    kill $RPIDS 2>/dev/null; exit 1; }
   start_writers 15; wait_all "$WPIDS"; wait_all "$RPIDS"; summary p3
   check "p3 no torn read across the client restart" '[ "$(torn_total p3)" = 0 ]'
   check "p3 writers published after the restart" \

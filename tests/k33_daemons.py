@@ -273,9 +273,11 @@ class Cluster:
     def wait_voters(self, ids, want, timeout=60):
         end, got = time.time() + timeout * SLOW, {}
         while time.time() < end:
-            got = {i: self.status(i) for i in ids}
-            if all(want(i, got[i]) for i in ids):
-                return got
+            # Ask only after each member's own readiness line: before that it can refuse the connection.
+            if all(re.search(r'node \d+ listening on ', self.last_run(i)) for i in ids):
+                got = {i: self.status(i) for i in ids}
+                if all(want(i, got[i]) for i in ids):
+                    return got
             self.check_alive()
             time.sleep(0.3)
         raise AssertionError(f'voters never settled: {got}\n' +
@@ -425,9 +427,10 @@ class Mount:
             end = time.time() + 30 * SLOW
             while time.time() < end and not os.path.ismount(self.path):
                 if self.p.poll() is not None:
-                    raise AssertionError(self.logp.read_text()[-2000:])
+                    break
                 time.sleep(0.1)
-            assert os.path.ismount(self.path), self.logp.read_text()[-2000:]
+            assert os.path.ismount(self.path), \
+                f'{self.path}: EFS mount did not come up (efs-fuse exit {self.p.poll()})\n' + self.logp.read_text()[-2000:]
         except BaseException:
             # A failed constructor never reaches its caller's mount list.
             # Keep its log/fixture, but do not orphan a live FUSE process.

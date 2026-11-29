@@ -800,6 +800,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_ticket_rpc.py
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
+	python3 tests/test_own_run_lanes.py
+	python3 tests/test_k05_mount_gate.py
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_put_ticket_compact.py
@@ -1575,6 +1577,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_decoder_refusal.py
 	python3 tests/test_shutdown_blocked_io.py
 	python3 tests/test_w153_formation.py
+	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
