@@ -1,106 +1,247 @@
 # W173 / W171 — fourth efficiency fixes and qualification
 
-Purpose: implement E7, D5 and N1 from the
-[fourth review](2026-11-29-efficiency-review4.md), based on devel
-`d7529ac5aac908da18fec46b11508f4c4463978d`.
-Current verdict: **implementation and local review complete; Linux qualification
-IN PROGRESS, merge NOTRUN**. This page is the current qualification home;
-the individual reports retain their source-specific attempts and limitations.
-No live performance, broader Stage 3 or alpha acceptance is claimed.
+**Final qualification PENDING; final review, merge and cleanup PENDING.**
+Purpose: close E7/D5 in W173 and the N1 portion of W171 from the
+[fourth review](2026-11-29-efficiency-review4.md). Three Sol light agents
+implemented and cross-reviewed [E7](2026-11-29-efficiency-e7.md),
+[D5](2026-11-29-efficiency-d5.md) and [N1](2026-11-29-efficiency-n1.md).
+Their changes and subsequent fixture corrections have scoped source reviews.
+Every original attempt below retains its own source, failures and limitations.
+No live speedup, whole Stage 3, hardware-RDMA or alpha acceptance is claimed.
 
-| Finding | Reviewed handback | Change and local result |
-| --- | --- | --- |
-| E7 | `07fe285a7b8f3d133b14f91e61634c40d1b6cc6e` | Append-only entries, bounded AVL lookup, ancestor cursor, allocation-free final heapsort; [evidence](2026-11-29-efficiency-e7.md) |
-| D5 | `fcceee539c880d6dfd6253fa9df797e258e2d709` | Seven local BE64 helpers replaced by existing shared helpers; [evidence](2026-11-29-efficiency-d5.md) |
-| N1 | `366e560aea1ee841b1f4007d2c925d1553f2fc02` | 58-line status index, ten Current efforts, reversible preservation of the 243-line checkpoint and 154 links; [evidence](2026-11-29-efficiency-n1.md) |
+## Sources and final gate inventory
 
-Three Sol light agents implemented the changes in separate clones. Parent and
-independent cross-reviews found two test gaps and corrected them: E7's real
-fixture now proves incremental execution with a refolded-count assertion and
-a forced-FULL negative control; N1's bound guard recognizes table structure,
-so renaming its first column cannot bypass the ten-effort limit. Reviewed
-source has no remaining identified blocker; actual Linux execution remains
-necessary to qualify the new incremental fixtures.
+| Source | Identity / role |
+| --- | --- |
+| Review baseline | `d7529ac5aac908da18fec46b11508f4c4463978d` |
+| Original frozen candidate | `fa8f5b7a277079f35f7ba52d19ca792c2c6a40a6`; tree `3622829b8689446714dd7530d59df790e0071412` |
+| Intermediate corrected candidate | `ba019afffb387298aa96a5265540adff7a4103ee`; tree `744c276b0dafce92f51900f8120ce802fb9f3ea2`; D5 declaration corrected, wave 159 incorporated |
+| Failed selector candidate | `445786ddec59830f09b855f5984907706ed8e024`; tree `79bf8e269e83509cfbc9773d0fa2ab29cc546ab7` |
+| Corrected early exits | `0c69eb277d51e88ab45edb08d47aefcc85a12968`; evidence retraction `07bb973fe75bfdaa060afc9a51d2002e9a76b5a1`; merged at `05f0c06726189d975b28aa295d86b5f157b37710` |
+| Latest devel integration | `e17d627b9` (wave 160), incorporated by `07d310890135a92e233d421d44aca427bc65f9f9` before final freeze |
+| Final tested candidate | `fbd7a628924813130dd298c2cd998ae39a23a021`; tree `04641fdb4658cf5d252ca728efe43a4c33397bf6` |
+| Later integration head | `9e241a06204f583b203e2c079098cd1d9e538d24`, incorporating devel `22d7a1f730bbba9e32d565070995b33bab8bb450`; three evidence/helper additions only |
 
-E7's dirty entries grow from 328 to 344 bytes. Inline entry storage increases
-by 16,384 bytes, and the unchanged 16 MiB heap limit still admits at most
-32,768 entries with the existing doubling policy. Caller-budget boundaries
-and simultaneous old/new heap charging are preserved and tested; the extra
-metadata can cause earlier fallback at a tight caller cap. Synthetic 4,096-entry
-ancestor closure now visits 4,096 entries, against 8,394,752 done-bit checks
-in the original probe. AVL height and membership controls cover ordered,
-permuted and duplicate insertion plus deep closure. These are bounded helper
-work measurements, not live latency/throughput results.
+Final pinned inventory: **949 native commands, 90 default TSan selections,
+101 default ASan/UBSan selections**. Counts alone are not execution results.
+Wave 159/160 include other product changes: results from fa8, ba019 and 445786
+must not be promoted to the final source or treated as identical-product runs.
+`devel-evidence-delta.json` confirms the integration delta consists only of the
+K205 dated evidence page and `matrix_table.py`/`run_combined.sh`; product/build/test
+paths remain identical. Helpers passed separate Python3.9 AST / `bash -n` checks.
+The full gates remain bound to **fbd**, never relabeled as runs of **9e241**.
+Final2 receipts retain the passing sanitizer and incomplete native attempts;
+accepted combined qualification remains **PENDING**.
 
-D5 operation-byte tests include independent oracles, unaligned offsets,
-canaries and five killed mutants; actual simulator integration remains part of
-the Linux gate. N1 keeps K174 **VERIFY / blocks alpha: yes / candidate run owed**
-and preserves the original unmerged R3 checkpoint as history. Other retained
-failures and open gates are not closed by documentation cleanup.
+## Changes and retained constraints
 
-The parent registers D5, E7's negative control and N1's parser controls in the
-ordinary recipe, and N1 controls also run in `make docs-check`. New budget rows
-are 10, 10 and 5 seconds respectively; existing budgets, selector lists,
-timeouts, attempt counts and gate bounds are unchanged.
+E7 replaces repeated sorted-array shifts and restart scans with append-only
+entries, bounded AVL lookup, a once-per-entry ancestor cursor and allocation-free
+final heapsort. Entries grow 328→344 bytes and inline storage grows 16,384 bytes.
+The unchanged 16 MiB heap cap admits 32,768 entries under doubling; simultaneous
+old/new allocation charging and caller caps remain enforced. Added metadata can
+cause earlier FULL fallback at a tight caller cap; this cost is not hidden.
+Synthetic closure visits 4,096 entries versus 8,394,752 original done-bit checks.
+That is helper work, not measured live latency or throughput.
 
-The original Linux candidate `fa8f5b7a2770` exposed a strict GCC array-parameter
-mismatch in the new D5 fixture; matching its declaration to the public header
-corrected it without changing warnings, assertions or product source. Both
-original default sanitizer suites passed (84 TSan / 96 ASan), while the separate
-D5 checks failed compilation. The first native fstor007 run retained K190's
-zero-read failure and three overbudget query checks. These are original failures,
-not passing gates. Its external observations were a waiting wave 160 controller;
-raw monitor flags remain unchanged. AMD's original run also reported a K171
-stepped-harness timeout. Full attempt identities and final counts will be sealed
-in this qualification record.
+Real incremental coverage preserves all original **1,100/1,100/1,100/80** directory
+cases, their files/sentinels, topology, three builds and fresh-fold/refolded
+assertions. Four explicit commands isolate these cases under **five seconds each**;
+the default IO command keeps its prior non-dirty fixtures. Both default sanitizer
+lists explicitly include all four instrumented cases. Unknown/multiple selectors
+return 2. Subtree/sort negatives execute only their relevant unchanged oracle;
+forced-FULL retains the full-size descending case and specific rejection marker.
+No existing budget, warning, assertion, deadline or selector is waived.
+The [cost correction](2026-11-29-query-negative-test-cost.md) retains the
+original same-host comparison: old IO 1.1–1.2s versus combined fixture 6.4s;
+old subtree/sort negatives 2.5/2.6s versus 10.1/10.5s. The repeated execution
+was removed; the full-size fixtures remain independent required commands.
 
-The next candidate also includes devel wave 159 `3244243f0`. D5's correction
-passed native, TSan and ASan focused checks on `ba019afff`; the latter's native
-run was subsequently disturbed by another session's K201 workload. The new E7
-fixtures had increased the ordinary IO test's cost from the earlier same-host
-1.1–1.2 seconds to 6.4 seconds, and both negative controls repeated that work.
-[Focused isolation](2026-11-29-query-negative-test-cost.md) retains each original
-1,100/1,100/1,100/80-directory fixture as a separate five-second command and
-runs only the relevant fixture in each negative control. Four explicit dirty
-cases are added to both default sanitizer lists (89 TSan / 100 ASan selections).
-No existing budget, deadline or assertion is relaxed. Fresh focused cost checks
-and full qualification of this corrected source remain owed before merge.
+D5 replaces seven local BE64 helpers with existing alignment-safe shared helpers.
+Source review confirms unchanged field offsets, lengths and guards. Independent
+byte oracles, unaligned offsets, canaries and five mutants check actual extracted
+operation paths; dependency stubs do not establish full simulator integration.
+The GCC11 fixture declaration fix matches the public array bound without changing
+product code, compiler warnings or assertions.
 
-Original local failures are retained: E7's macOS build lacks the existing
-Linux `fopencookie` API; the first combined diagnostic had a C-string escaping
-compile error, corrected without changing product source; the first recipe
-check rejected the unregistered N1 parser test, then passed after registration.
-N1's first documentation check found stale generated architecture mirrors;
-regeneration corrected them. None of these failures is called a passing Linux run.
+N1 restores the 58-line/ten-effort landing page. All 243 original lines and 154
+links are reversibly preserved in one dated checkpoint; structural bounds tests
+resist renamed headers. K174 remains **VERIFY / blocks alpha yes / candidate run
+owed**, after wave 130 gate `31cc06b36`; its unmerged R3 checkpoint is historical.
+K190 remains **OPEN and blocks alpha**. The original native product failure and
+prior inconclusive attribution are retained; this batch supplies no closure.
 
-Reproduce focused portable checks with Python 3 and a C compiler:
+## Original frozen fa8 attempts — sealed, source-bound
+
+| Host / attempt | Exact result and qualification limit |
+| --- | --- |
+| fcstor003 sanitizer | Default **TSan 84/84 PASS**, **ASan/UBSan 96/96 PASS**. Added D5 fixture FAILs GCC11 compilation in both modes (`-Werror=array-parameter`); other focused checks pass. Seal **FAIL_OR_INCOMPLETE**, not aggregate PASS. |
+| fstor007 native | **943/943, FAIL 2, NOTRUN 1, OVERBUDGET 3, STATUS FAIL**. Failures: K190 swept-base live and D5 GCC fixture. Hardware RDMA host-limit NOTRUN. Overbudgets: subtree 10.1/5s, sort 10.5/5s, IO 6.4/5s. Raw overlap flag retained; later sample attribution supports a queued wave160 controller/sleep children, with no observed competing build/test workload; limits below apply. |
+| amd native | **943/943, FAIL 2, NOTRUN 2, OVERBUDGET 5, STATUS FAIL**. Failures: K171 progress stepped-harness hang and D5 GCC fixture. NOTRUN: hardware RDMA and store durability because TMPDIR is **not XFS**. Five overruns: pack progress 32.8/30s, subtree 11.1/5s, sort 11.3/5s, query delta 8.5/5s, IO 8.0/5s. Raw flags later attributed to task-descendant workers and apport with task-temporary path operands; attribution limits below apply. **No accepted AMD gate.** |
+| node9900 admission | **NOTRUN**: actual external wave 159 TSan active; zero task build/test commands. Private Valgrind probe PASS is not qualification. Admission refusal driver rc1 is not a product-test failure. |
+
+Raw fa8 attempts remain under `linux/efficiency4-20261129-fa8f5b7a2770-*` and
+`amd/fetched-original/efficiency4-20261129-fa8f5b7a2770-amd-a1/`.
+Full source/monitor guards were recorded; driver rc0 means collection completed,
+not that qualification passed. Original failures and raw `overlap_free=false`
+flags remain unchanged. fstor007's 148 samples identify one queued controller and
+92 sleep children; captured wait logs show no start marker or competing build/test
+workload. They do not prove zero resource use, immutable scripts for every instant,
+or absence of short unobserved jobs, and explain away no timeout or overbudget.
+AMD's 15 flagged samples / 24 observations comprise 12 recorded task descendants
+and 12 kernel-reparented apport observations with encoded task-temporary paths.
+Apport exe/cwd were opaque; no historical executable existence/ELF proof exists,
+and later paths are absent. Standing desktop/Hermes identity stability proves no
+inactivity. This is limited retrospective attribution, not external-load causation,
+exclusive-host or performance proof; failures/overruns remain unwaived. See
+`queue-controller-review/final-review.json`, `amd/original-final-report.json` and
+`amd/original-all-flag-attribution.json`.
+
+## Intermediate ba019 results — not final-source acceptance
+
+| Host / attempt | Exact result and limit |
+| --- | --- |
+| fcstor005 sanitizer | **TSan 85/85 PASS**, **ASan/UBSan 96/96 PASS**; all supplementary focused checks and D5 native/TSan/ASan preflight PASS. Seal PASS, no audit blockers for this attempt. |
+| fcstor004 native | **944/944, FAIL 0, NOTRUN 1, OVERBUDGET 9, STATUS INCOMPLETE**; full recipe rc3, driver rc0 for collection. Hardware RDMA host-limit NOTRUN; observed external workload, so `overlap_free=false`. Source/monitor coverage and gap checks pass, but independent audit is **AUDIT_BLOCKED**. |
+| Both hosts, D5 focused | Corrected native, TSan and ASan operation fixture PASS on both hosts (six rc0 executions); no broader runtime acceptance inferred. |
+
+The nine fcstor004 overruns are stop-progress 24.3/20s, txn-retire 10.8/10s,
+D39 shards 56.8/45s, 32.3/25s and 10.8/10s, subtree 12.2/5s, sort 12.7/5s,
+forced-FULL negative 13.5/10s and IO 11.0/5s. They remain failed qualification
+conditions despite zero command correctness failures. The sealed archive hash is
+`f040a6f8c1f74048fb29f33d09d94d6ada66dcefe95f83286fb6255095e1ae8f`.
+See `linux-corrected/efficiency4-20261129-ba019afffb38-*` and
+`intermediate-independent-audit-d5.json`; the combined audit is blocked by the
+native attempt, while the sanitizer attempt has no blockers.
+
+## Failed 445786 build and checked correction
+
+Both fcstor003 and fcstor008 attempts are sealed **FAIL_OR_INCOMPLETE**.
+Only IO preflight **build row 1/11** ran: `make -j16 tests/test_query_disk_io`
+returned 2 after 6.410/6.375s. GCC rejected two `continue` statements left outside
+an order loop removed by the selector refactor. All ten runtime IO preflight
+rows and subsequent D5/default gates were **NOTRUN**, not timing passes.
+
+The earlier local `syntax-a5.log` PASS claim was false: it contains those two
+compiler errors; later shell commands masked the compiler status. The evidence
+explicitly retracts that claim and preserves the failed log. AST/diff success
+never establishes C compilation. This error is not excused by later success.
+
+The correction changes only those two early setup-failure statements to `return`.
+`CHECK` already increments failures; allocation failure still frees both arrays
+and closes KV, and selected main returns nonzero. All normal workload/oracle
+bytes remain unchanged; no residual `continue`/`break` remains in that fixture.
+`syntax-a7-check-true.json` records an explicit checked compiler run, rc0 and
+empty output. Independent parent whole-TU syntax at `05f0c067` also records rc0
+and a matching source hash. Both checks are **syntax only**; Linux qualification
+on the newly frozen combined source is recorded separately below.
+
+Other original local failures remain recorded: macOS lacks the existing Linux
+`fopencookie` API; the first diagnostic had a C-string escaping error; the first
+recipe check rejected the unregistered N1 test; stale architecture mirrors and,
+later, ledger ordering failed docs checks. Each was corrected and rerun explicitly;
+none is a passing Linux attempt.
+
+## Final method, evidence and open gates
+
+Before full gates: frozen-source guards, source-only reconstruction from verified
+immutable fa8 archive plus full-index patch, exact target tree/commit verification,
+fresh EFS build, then all eleven IO preflight rows with unchanged budgets/markers.
+Bounded preflight commands own new process groups; timeout kills only that group,
+records FAIL and permits no retry/limit increase. Preserve the D5 triple preflight.
+Run all 949 ordinary commands and unchanged default 90/101 sanitizer selections;
+record every source ID, command index, NOTRUN reason, overbudget and diagnostic.
+
+The first fbd native attempt on **fcstor008 is INCOMPLETE**: 949/949 commands,
+FAIL 0, hardware-RDMA host-limit NOTRUN 1 (index 278), and four OVERBUDGET rows:
+transaction retirement 10.2/10s (913), D39 shards 56.9/45s, 32.4/25s and
+10.7/10s (914–916). Recipe rc3, STATUS elapsed 1,877s, outer command 1,895.66s;
+driver rc0 means collection completed. These are unwaived qualification failures.
+The new IO rows passed: old 1.0s; ascending/descending/mixed/deep 2.0/2.2/2.1/0.3s;
+subtree/sort/fallback controls 1.5/1.5/2.4s. All eleven preflights passed on both
+hosts, with unchanged limits. `final2-independent-audit-d5.json` is BLOCKED by
+native budget/recipe consequences only; source/transport/monitor checks pass.
+
+On the same fbd source, **fcstor003 TSan 90/90 PASS** (986s; outer 1,015.26s),
+**ASan/UBSan 101/101 PASS** (615s; outer 733.58s), and all focused controls PASS.
+Both hosts used Linux 5.14.0-687.39.1.el9_8 x86_64, glibc 2.34, GCC 11.5.0,
+Python 3.9.25, private libfuse 3.16.2 and fresh source-pinned builds.
+The sanitizer evidence archive SHA256 is
+`a9667593cdf247d06d008300dd692aedcd04e0782684322edc5d5ad1dfcb4e99`;
+the incomplete native archive is
+`c6a8ba86e7fee996923acca412e7e400b4ce6d7be902a347fe342d776101cf1f`.
+All binary hashes, per-command durations, seals and limits are in
+`final2-receipt-summary-d5.json` and the two `linux-final2/` attempt directories.
+
+Read-only timing triage found D39's two model files byte-identical since budget
+calibration `c25975a368`, with deterministic CPU work and no sleeps/subprocesses.
+The EPYC 7402P hosts fcstor004/008 both took about 57/32/11s, versus 33/18/6s
+on EPYC 9274F fstor007; this supports a host-capacity mismatch, not a test-code
+regression. Transaction retirement has existing quadratic fixture/backend work;
+its test, KV memory backend and transaction source are unchanged fa8→fbd, but
+that alone is not a product-wide attribution. No budget or workload is reduced.
+A new exact-fbd native run on user-authorized EPYC 9474F node9901 is being
+prepared, with four explicit capacity checks (10/45/25/10s) before the full
+recipe. Its standing cluster processes must remain identity-protected. Final
+native acceptance and combined evidence review remain **PENDING**.
+
+Later-head docs/architecture/graph/manifest validation and explicit allowed-delta
+checks remain **PENDING**. The frozen fbd graph had 13 tests PASS, 2,562 input
+hashes verified, 27,593 nodes and 113,191 edges. Retain partial `protocol.h`
+parsing, symbol-less files, unresolved calls and 4/26 paraphrase-navigation
+coverage gaps. Catalogue edges are not runtime coverage; HTML is an overview.
+
+Raw evidence home (outside Git):
+`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/efficiency-fixes4-20261129/`.
+It retains exact commands, environment/dependencies, source/build/binary and driver
+hashes, sealed original/corrected attempts and transfer receipts. Same-UID sampled monitor observations cover
+all preflight/command intervals but prove neither exclusive-host use nor universal
+process visibility; preserve opaque/external records and their audit limitations.
+Final acceptance cannot follow from driver rc0, source review or missing records.
+
+Merge/final canonical reachability: **PENDING**. Cleanup: **PENDING**; the read-only
+`cleanup-local-plan.json` authorizes no deletion. Keep active AMD/ORCD scratch,
+shared dependencies, unrelated work and retained evidence until completion,
+sealing/audit and explicit owned-path cleanup receipts. No push, deployment or
+soak restart is claimed. K174/K190 and unrelated candidate/hardware/performance,
+endurance/memory and broader release gates remain separately owed.
+
+## Reproduction
+
+Use a fresh Linux checkout of the exact tested commit, GCC with libibverbs,
+libfuse3 and Valgrind headers; use an XFS scratch filesystem for store durability.
+The tests create their own temporary stores/loopback fixtures with recipe-defined
+transports and buffered/direct IO modes; this is not a deployed or hardware-RDMA
+cluster qualification. Preserve the recipe budgets and sanitizer defaults. Set
+`TMPDIR` to an owned scratch directory, `EFS_FUSE_PREFIX` to the installed libfuse3
+prefix and `EFS_CLUSTER_SCRIPTS` to the cluster helper checkout. Exact dependency
+and per-host build/binary hashes are in the sealed identity/preflight records.
 
 ```sh
-python3 tests/test_sim_be64_d5.py
-python3 tests/test_status_index_bounds.py
+export EFS_BUILD_JOBS=16 EFS_TEST_JOBS=4 EFS_SAN_JOBS=16
+make -j16 all
+make -j16 efsd
+bash scripts/make_test_summary.sh
+python3 tests/test_make_test_recipe.py
+python3 tests/test_candidate_run.py
+python3 tests/test_qualify_driver.py
+python3 scripts/gen_settings.py --check
+make docs-check
+bash tests/sanitizer_check.sh tsan
+bash tests/sanitizer_check.sh asan
 python3 scripts/evidence/efficiency/status_index_preservation.py
 python3 scripts/evidence/efficiency/review4_cost_probe.py --output /tmp/efs-efficiency4-new-output
-python3 tests/test_make_test_recipe.py
-make docs-check
 ```
 
-The review diagnostic delegates collection/admission checks to
-[`e7_dirty_probe.py`](../../scripts/evidence/efficiency/e7_dirty_probe.py)
-and codec checks to extracted actual D5 operation paths. It records source
-hashes and compiler commands; use a fresh output directory. Temporary C
-binaries are removed automatically. Native Linux checks must also execute
-`./tests/test_query_disk_io`, `./tests/test_sim`,
-`python3 tests/test_query_dirty_fallback_negative.py`, the existing query
-negative controls, the full unchanged recipe through
-`bash scripts/make_test_summary.sh`, and default
-`bash tests/sanitizer_check.sh tsan` / `asan` selections. A helper diagnostic
-does not replace these gates.
-
-Raw original and corrected attempts, independent review records, source
-identities and exact orchestration inputs are retained outside Git at
-`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/efficiency-fixes4-20261129/`.
-Local diagnostics ran on macOS 27.2.1 arm64, Python 3.15.2, Apple clang 21.0.0;
-no mount, daemon, cluster or transport was involved. Exact Linux source,
-environment, binaries, results, merge and cleanup receipts will be recorded
-below when completed. Original K190 failure/attribution and broader release
-gates remain open independently of this batch.
+In each sanitizer mode, also run `tests/test_sim_be64_d5.py`,
+`tests/test_query_path_linear.py` and `tests/test_sim_be64.py` with the mode's
+`EFS_TEST_TSAN=1` or `EFS_TEST_SANITIZE=1` and
+`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; ASan focused runs also set
+`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`. D5 additionally runs native
+and both sanitizer modes before the suites. Execute the ordinary IO case, four
+dirty selectors, three negative controls and unknown/multiple-argument refusal
+before the full suites; the retained `io-preflight.py` records their exact
+commands, markers, 5/10-second limits and checked process-group timeouts.
+No sanitizer selector/timeout overrides are set. After recording evidence,
+remove only the owned scratch trees and reproducible source/build transfers;
+retain text logs, source identities and seals. Shared dependencies remain.
