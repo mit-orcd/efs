@@ -13,6 +13,8 @@ Historical [four-timeout baseline controls](../../results/soak/four-timeout-cont
 
 ## Start here
 
+[Third efficiency fixes](../evidence/2026-11-29-efficiency-fixes3.md): E5/E6/D4 implemented and cross-reviewed; local focused regressions and operation counts PASS. Combined Linux native and sanitizer qualification PENDING; no live performance or broader Stage 3 acceptance is claimed.
+
 [Third efficiency review](../evidence/2026-11-29-efficiency-review3.md): E5 ReadIndex retirement search, E6 disk-query path copying and D4 simulator codec duplication remain OPEN. Source-extracted operation counts and byte-equivalence checks PASS on macOS; no product change, live performance result or new Linux qualification is claimed.
 
 [Second efficiency fixes](../evidence/2026-11-29-efficiency-fixes2.md): E3/E4/D3/H1 qualified after independent review. Corrected Linux run completes all 938 commands with FAIL 0, no budget overruns and one explicit hardware-RDMA host-limit NOTRUN; original-source TSan 84/84, ASan/UBSan 96/96 and eight focused instrumented runs pass with unchanged product/build inputs. Original failures are retained. No live performance or broader Stage 3 acceptance is claimed.
