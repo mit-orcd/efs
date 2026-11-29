@@ -34,7 +34,7 @@ The Ubuntu-like gcc 15 setup reproduces the row's rename_at figure (125,240) exa
 
 ## Reproduction
 
-Environment: nuc, x86_64, 8 threads, RHEL gcc 14.3.1 and gcc-toolset-15 15.2.1; project CFLAGS; trees copied with `git archive`.
+Tested source: `1b7fb62ac` (the measured `raft_host.c` has sha256 `b53be1a5…`, `efs_mgmt.c` `498e71a2…`); before: devel `fea6134da`. Environment: nuc, x86_64, 8 threads, RHEL gcc 14.3.1 and gcc-toolset-15 15.2.1; project CFLAGS; trees copied with `git archive`.
 
 ```sh
 python3 tests/test_txn_stack_frames.py --print            # gcc 14, frames over 4,096 bytes
@@ -60,4 +60,4 @@ Which helper matters for one caller: [`frame_what_if.py`](../../../scripts/evide
 
 ## Limits
 
-No allocation failure was injected into rename_at; that path is verified by reading. gcc 11.5 frames are not measured here. Raw logs: `~/efs-artifacts/rename-errno-frames-20261129/` on the author's Mac, `SHA256SUMS` sha256 `129d6e57e02c011dbdcca187d009330734c788dc0759da25ea931dd3cce4a822`.
+`status_and_rename.py` and `test_k193_kind_errnos.py` also passed on an AddressSanitizer and UndefinedBehaviorSanitizer build with leak detection (`make -j8 EXTRA_DEFS="-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic" LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=address,undefined" tests/faults/efsd efs-mgmt efs-fuse libefs.a`, run with `EFS_SANITIZE=1`): no report. No allocation failure was injected into rename_at; that path is verified by reading. gcc 11.5 frames are not measured here. Raw logs: `~/efs-artifacts/rename-errno-frames-20261129/` on the author's Mac, `SHA256SUMS` sha256 `4f3731bb4e212a7426e06dd1b6019b9570014d67728a0dcffcdd515bbc7ca1c9`.
