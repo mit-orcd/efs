@@ -2523,3 +2523,18 @@ By reading, a healthy append takes the table's mutex three times and signals its
 
 1. The same binary as both arms first: the medians must be within 3 % of each other. If not, 3 % cannot be decided; more rounds are run until it can, before any comparison.
 2. PASS when the median rate with the change is at least 97 % of the median before. A drop of more than 3 % stops the work and the numbers go to the coordinator (ruling).
+
+### Cost: measured
+
+**Verdict: **PASS** by the criterion above.** Source `94163e2c8` (the change; the criterion is in that commit) against `2209c06cb` (before). `xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs, Rocky 10, kernel `6.12.0-211.67.1.el10_2`; three members on one host, quota 4G each, TCP on loopback, buffered, store on a Kingston NVMe (xfs). Both arms run on the daemons of `94163e2c8` (`src/server`, `src/meta`, `src/raft`, `src/kv` are the same in both commits). 10 counted mounts per arm after a warm-up, 160 appends per mount (16 threads, 10 each).
+
+| Run | A median (appends/s) | B median | B/A | per-round range A; B | median of one `write()`'s p50, A; B |
+|---|---|---|---|---|---|
+| A/A: `2209c06cb` both arms | 45.6 | 45.1 | 0.9899 | 42.2 to 47.1; 42.1 to 47.2 | 318; 328 ms |
+| before (A) against the change (B) | 41.5 | 40.8 | **0.9835** | 37.3 to 44.8; 38.1 to 43.7 | 363; 369 ms |
+
+The A/A medians differ by 1.0 %, inside the 3 % the criterion asks for. The change's median rate is 1.7 % under the old one: it passes, and the difference is not much larger than the one between two runs of one binary; the two runs also differ from each other by about 10 % (host state), so only the ratios within a run mean anything. The figures are a queue of one (the kernel lock).
+
+Not part of the criterion, seen while sizing the rounds and **not investigated**: the old binary alone appended at 22 per second when one file took 2,400 appends (two mounts, then the script's 300 s limit ended it), against about 45 per second with 160. Each 4 KiB append takes about 22 to 25 ms of the queue on this host.
+
+Reproduce: in a tree of the change with `make efs-fuse efs-mgmt efsd tests/faults/efsd`, and the old `efs-fuse` built from a `git archive` of `2209c06cb`: `python3 scripts/evidence/k171/append_cost.py <old efs-fuse> <old efs-fuse> 10 10`, then `<old efs-fuse> $PWD/efs-fuse 10 10` (about 95 s each). Binaries, SHA-256 prefixes: old `efs-fuse 818f350a`; `94163e2c8`: `efs-fuse 1f4a12ba`, `efsd b80d8dbb`, `efs-mgmt 441ede88`, `tests/faults/efsd 467aecb9`. Logs: `xorinox-append-cost-94163e2c8.tar.gz`, SHA-256 `eb2d0669bb7ef7f2695f8bf1dd2b8245c3d786938bcdfdce8e97453a82ea8de2`, in the commit 4 artifact folder of section 32. NOTRUN: a second host, more than one mount, other record sizes, `O_DIRECT`, RDMA.
