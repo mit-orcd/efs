@@ -45,3 +45,15 @@ complete extract-source fixture suite, SAN, combined graph regeneration and
 integration review remain with the parent gate. Raw local command logs are
 in `/tmp/d2-build.log` and `/tmp/d2-docs-check-verified.log`; reproduction does
 not depend on them.
+
+Review follow-up: the driver now uses `sanitize_env.cflags()`, `wrap()` and
+`timeout()` so sanitizer and memcheck gates instrument and wrap all six
+binaries. Compilation must succeed, positive binaries must pass, and each
+negative binary must print its specific assertion oracle without sanitizer
+diagnostics; a compile failure or runtime setup failure is not a mutant kill.
+Both `python3 tests/test_store_mkdir.py` and
+`EFS_TEST_SANITIZE=1 python3 tests/test_store_mkdir.py` passed locally with
+two positive cases and all four intended mutant rejections. The latter
+instruments AddressSanitizer and UndefinedBehaviorSanitizer together; this
+successful direct harness run does not supersede the separate prefix-test
+LeakSanitizer probe limitation above or the pending full Linux/SAN gate.

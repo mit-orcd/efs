@@ -2,6 +2,7 @@
 """Store mkdir wrappers: exact bounds, syscall contract and real filesystem errors."""
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
+from sanitize_env import cflags, wrap, timeout
 root = Path(__file__).resolve().parents[1]
 header = (root / 'include/efs/mkdir.h').read_text()
 pre = r'''
@@ -60,12 +61,13 @@ with tempfile.TemporaryDirectory(prefix='efs-store-mkdir-') as td:
    real=header.replace('EFS_MKDIR_H','EFS_MKDIR_REAL_H').replace('efs_mkdir_p(', 'efs_mkdir_p_real(')
    code=pre+f'\n#define LIMIT {limit}\n#define {macro} LIMIT\n'+wrapper+'\n'+real+post
    (p/'test.c').write_text(code)
-   subprocess.run(cc+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(p),'-I'+str(root/'include'),str(p/'test.c'),'-o',str(p/'test')],check=True)
+   subprocess.run(cc+cflags()+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(p),'-I'+str(root/'include'),str(p/'test.c'),'-o',str(p/'test')],check=True)
    run=p/(macro+variant);run.mkdir()
-   result=subprocess.run([str(p/'test')],cwd=run,capture_output=True,timeout=10)
+   result=subprocess.run(wrap()+[str(p/'test')],cwd=run,capture_output=True,timeout=timeout(10))
    if variant=='positive':
     assert result.returncode==0,result.stderr.decode()
    else:
     oracle = b'mkdir_p(path)==EFS_OK' if variant=='bound' else b'mkdir_p("a/b")==EFS_OK'
     assert result.returncode!=0 and oracle in result.stderr,(variant,result.stderr)
+    assert not any(marker in result.stderr for marker in (b'ERROR: AddressSanitizer', b'ERROR: LeakSanitizer', b'WARNING: ThreadSanitizer', b'runtime error:')),(variant,result.stderr)
    print(source,variant,'PASS' if variant=='positive' else 'mutant rejected')
