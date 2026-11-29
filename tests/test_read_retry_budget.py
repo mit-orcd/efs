@@ -21,6 +21,7 @@ code=r'''
 #include <stdio.h>
 #define HOST_READ_TRIES 80
 #define HOST_TICK_US 5000
+#define HOST_SESS_GET 0
 struct efs_raft_host {int raft_id;};
 static uint64_t now_ms=10000,deadline;
 static unsigned calls,expired_calls;

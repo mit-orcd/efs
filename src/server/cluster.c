@@ -540,6 +540,20 @@ struct hb_probe {
     int ok;
 };
 
+/* K205: what the node table now says about the probed members, bit = node id - 1: `missed` did not answer
+ * the last probe, `marked` is marked down. s->lock held. */
+static void hb_member_sets(const struct hb_probe *probe, uint32_t np, uint32_t *missed, uint32_t *marked)
+{
+    *missed = *marked = 0;
+    for (uint32_t k = 0; k < np; k++) {
+        efs_node_id_t id = probe[k].id;
+        if (hb_peer[id].streak)
+            *missed |= 1u << (id - 1u);
+        if (hb_peer[id].down_until_ms)
+            *marked |= 1u << (id - 1u);
+    }
+}
+
 static void *hb_probe_run(void *arg)
 {
     struct hb_probe *p = arg;
@@ -669,7 +683,7 @@ static void *heartbeat_thread(void *arg)
             if (probe[k].ok)
                 server_peer_note_up(probe[k].addr, probe[k].port);
         now = hb_now_ms();
-        uint32_t missed = 0, marked = 0; /* bit = node id - 1 */
+        uint32_t missed, marked;
         pthread_mutex_lock(&s->lock);
         for (uint32_t k = 0; k < np; k++) {
             struct hb_peer *hp = &hb_peer[probe[k].id];
@@ -678,7 +692,6 @@ static void *heartbeat_thread(void *arg)
                 hp->down_until_ms = 0;
                 continue;
             }
-            missed |= 1u << (probe[k].id - 1u);
             if (hp->streak < 1000)
                 hp->streak++;
             if (hp->streak >= EFS_HB_DOWN_FAILS && hp->down_until_ms <= now) {
@@ -689,10 +702,9 @@ static void *heartbeat_thread(void *arg)
                         probe[k].id, probe[k].addr, probe[k].port,
                         EFS_HB_DOWN_MS / 1000);
             }
-            if (hp->down_until_ms)
-                marked |= 1u << (probe[k].id - 1u);
         }
         server_heartbeat_apply_locked(s);
+        hb_member_sets(probe, np, &missed, &marked);
         pthread_mutex_unlock(&s->lock);
         server_raft_host_peers_heard(missed, marked); /* K205: outside s->lock, it takes leader_mu */
     }
