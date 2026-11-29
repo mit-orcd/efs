@@ -23,16 +23,16 @@ All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read
 
 `host_remote_cmd_impl` (`src/server/raft_host.c:5377`) waits `EFS_IO_TIMEOUT_MS` (30 s) for a mutation's reply (`:5417-5419`). Its routing deadline (400 ms, `:5390`) is taken before the receive, so a failed 30 s exchange returns the error (`:5420-5421`) and is never sent again. Nothing ends the exchange when the group elects another leader.
 
-Waits on members that were running (lines a stopped member logs about its own forwards measure its freeze and are ignored):
+Waits logged by members that were running, all by member 1 to the stopped member (lines a stopped member logs about its own forwards measure its freeze and are ignored):
 
-| Run | Command, group | Wait | New leader at the end | Effect |
+| Run | Command, group | Wait | New leader at the end of the wait | Effect |
 |---|---|---|---|---|
-| TCP `stall-1-3-3-2` | 88 TXN_BATCH, 2 | 30495 ms | other member | REPORT outcome unknown, `write()` 29.95 s |
-| TCP `stall-2-3-3-3` | 88, 2 | 30311 ms | other member | same, 29.95 s |
-| TCP `stall-3-1-3-1` | 88, 0 | 30197 ms | other member | same, 30.7 s |
-| TCP `stall-3-2-3-2` | 6 DECIDE, 0 | 30100 ms | other member | same, 29.95 s |
-| TCP `stall-3-1-3-3`, `stall-3-2-3-1` | 83 TXN_RETIRE, 0 | 30.2 to 30.4 s | other member | background |
-| RDMA `stall-3-2-3-3` | 88 sub 7 (batched RESOLVE), 0 | 30001 ms | other member | mount `report-sync-fail rc=-13`; `write()` `EAGAIN` 30.05 s and a short count 31.04 s |
+| TCP `stall-1-3-3-2` | 88 TXN_BATCH, 2 | 30495 ms | member 2 | REPORT outcome unknown, `write()` 29.95 s |
+| TCP `stall-2-3-3-3` | 88, 2 | 30311 ms | **member 1, the forwarder** | same, 29.95 s |
+| TCP `stall-3-1-3-1` | 88, 0 | 30197 ms | member 2 | same, 30.7 s |
+| TCP `stall-3-2-3-2` | 6 DECIDE, 0 | 30100 ms | **member 1, the forwarder** | same, 29.95 s |
+| TCP `stall-3-1-3-3`, `stall-3-2-3-1` | 83 TXN_RETIRE, 0 | 30.2 to 30.4 s | member 1, member 2 | background |
+| RDMA `stall-3-2-3-3` | 88 sub 7 (batched RESOLVE), 0 | 30001 ms | member 2 | mount `report-sync-fail rc=-13`; `write()` `EAGAIN` 30.05 s and a short count 31.04 s |
 
 The TCP matrix ran before the batch sub-command was printed. Why TCP shows no errno (reading and logs, partly inference): the forward still waits the full 30 s, but the mount's reply-wait cut ends its own exchanges with the stopped member within seconds, which RDMA does not have (path b). Three TCP calls ended at 29.95 s, under the 30 s bound by 50 ms.
 
@@ -52,7 +52,7 @@ Counts per series (stop = SIGSTOP of the named group's leader for 10 s):
 
 **M1, undecided pins of the stopped member's truncate (run 50, traced; run 5 by the same shape).** Member 1 stops while its truncate holds pins (a transaction with 9 parts, no decision). The mount waits 6 s for member 1, retries on member 2, and member 2's pin PREPARE is refused 16 times per attempt (`pin=16`, pending record `decision=0`, age 7.0 s). The mount gives up at 8.0 s. Recovery aborts the transaction at age 9.9 s (`HOST_REC_AGE_NS` 5 s plus a 5 s re-arm). 2.1 s after the failed call the resumed member 1 logs `truncate-end rc=0`: **its request ran on and cut the file**.
 
-**M2, the retained pin of a committed publication (shown by trace; 6 `EBUSY` of the first series attributed by signature).** A publication (`fsync()`) is decided COMMIT and its coordinator stops before TXN_RETIRE. `truncate_lazy_inner` refuses every shrink with `BUSY` while such a pin exists (`efs_meta_pub_pinned`, `src/meta/meta_apply/append.c:384`). Traced: `propose=16` with a pending record `pin_only=1 decision=1` on the inode's shard (calls of 4.4 and 2.3 s). The recovery pass skips that record (`raft_host.c:10907`) and leaves it to the decision sweep, which reads 256 decision keys, deleted ones included, per pass of at least 5 s: sweeps at age 23.9 s and 60.4 s were logged, with pages of 0 live records before them. In the first series, runs 12 to 14 are one episode on one cluster: `EBUSY` six times over about 50 s, mostly with all members running, forwarded TRUNCATE entries answered `BUSY` in milliseconds, and the first success right after the 60.4 s sweep. That series did not record pending records, so the attribution is **inferred**.
+**M2, the retained pin of a committed publication (shown by trace; 6 `EBUSY` of the first series attributed by signature).** A publication (`fsync()`) is decided COMMIT and its coordinator stops before TXN_RETIRE. `truncate_lazy_inner` refuses every shrink with `BUSY` while such a pin exists (`efs_meta_pub_pinned`, `src/meta/meta_apply/append.c:384`). Traced: `propose=16` with a pending record `pin_only=1 decision=1` on the inode's shard (calls of 4.4 and 2.3 s). The recovery pass skips that record (`raft_host.c:10907`) and leaves it to the decision sweep, which reads 256 decision keys, deleted ones included, per pass of at least 5 s: sweeps at age 23.9 s and 60.4 s were logged, with pages of 0 live records before them. In the first series, runs 12 to 14 are one episode on one cluster: `EBUSY` six times over about 50 s, also while all members were running, forwarded TRUNCATE entries answered `BUSY` in milliseconds, and the first success right after the 60.4 s sweep. That series did not record pending records, so the attribution is **inferred**.
 
 **M3, the K205 forward (group 2 stop, run 10).** Member 1, running, applied the truncate, then forwarded the batched RESOLVE to group 2's stopped leader and waited 10013 ms, until that member resumed (reply `NOT_PRIMARY`, not sent again). `truncate-end rc=0 ms=10022`; the mount's single attempt ran out at 8.0 s: `EBUSY`, file already 4096 bytes.
 
