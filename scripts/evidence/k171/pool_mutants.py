@@ -386,7 +386,7 @@ MUTANTS = {
     'budget: an applied REPORT asks for no drain': (
         PUT, 'if (rc == EFS_OK)\n            report_drain_again(10);', '(void)0;', LOOP),
     'budget: a failed send asks at once': (
-        PUT, 'report_drain_again(100);\n    }\n    return rc;', 'report_drain_again(10);\n    }\n    return rc;', LOOP),
+        PUT, 'report_drain_again(100);\n    }\n    free(uheld);', 'report_drain_again(10);\n    }\n    free(uheld);', LOOP),
     'slots: a queue behind a slot wait follows nobody': (
         PUT, '(!held || pub_slot_holds(i, ino))', '(((void)held, pub_slot_holds(i, ino)))', SLOTS),
     'slots: a snapshot takes a held inode': (
@@ -632,6 +632,22 @@ MUTANTS.update({
     'K191: owed: pace: no pause': (APPEND, 'early += !answered && now < until;', '(void)until;', OWED),
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
+    'K201: kick: a landing asks for no held file': (
+        'src/client/write.c', 'if (n || held)\n        meta_flush_enqueue(ino);', 'if (n || (0 && held))\n        meta_flush_enqueue(ino);', SLOTS),
+    'K201: kick: a held round marks nothing': (
+        'src/client/write.c', '            r->held = 1;\n', '            (void)0;\n', SLOTS),
+    'K201: kick: a landing during a round is lost': (
+        'src/client/write.c', '        if (arrived)\n            meta_flush_enqueue', '        if (0 && arrived)\n            meta_flush_enqueue', SLOTS),
+    'K201: kick: a landing is not noted': (
+        'src/client/write.c', '        r->arrived = 1;\n', '', SLOTS),
+    'K201: kick: every held file asks at once': (
+        'src/client/write.c', 'int arrived = r && r->arrived;', 'int arrived = r != NULL;', SLOTS),
+    'K201: kick: a round with nothing to send marks nothing': (
+        'src/client/write.c', 'report_release_held(pub, uheld, nuheld);\n        free(uheld);', 'pub_release(pub);\n        free(uheld);', SLOTS),
+    'K201: kick: an applied round marks nothing': (
+        'src/client/write.c', '         * in-flight. */\n        report_release_held(pub, uheld, nuheld);', '         * in-flight. */\n        pub_release(pub);', SLOTS),
+    'K201: kick: a failed round marks nothing': (
+        'src/client/write.c', 'dirty_snap_remark_locked(&ds);\n        report_release_held(pub, uheld, nuheld);', 'dirty_snap_remark_locked(&ds);\n        pub_release(pub);', SLOTS),
     'K191: the send gate is open': (
         APPEND, OGATE, '            if (0 && !file && append_file_taken(ino)) {', RESERVE),
     'K191: the gate counts an attempt': (

@@ -856,6 +856,10 @@ struct ino_dirty {
     int ino_marked;   /* the row (size/mtime) needs an irec */
     uint64_t since_ms; /* oldest unpublished mark, monotonic */
     unsigned landed;  /* D24: landed PUTs since this inode's last kick */
+    /* held: a REPORT held records of this file (report_release_held). arrived:
+     * a chunk landed while this record existed; a REPORT takes the record, so
+     * after one that means: since that REPORT began. */
+    unsigned char held, arrived;
     struct ino_dirty *next;
 };
 #define IDIRTY_BUCKETS 4096
@@ -1606,12 +1610,17 @@ static void report_landed_note(efs_ino_t ino)
 {
     struct ino_dirty *r;
     unsigned n = 0;
+    int held = 0;
 
     pthread_mutex_lock(&g_client.dirty_mu);
     r = idirty_find(ino);
-    if (r && ++r->landed >= REPORT_LANDED_CHUNKS) {
-        n = r->landed;
-        r->landed = 0;
+    if (r) {
+        r->arrived = 1;
+        held = r->held;
+        if (++r->landed >= REPORT_LANDED_CHUNKS) {
+            n = r->landed;
+            r->landed = 0;
+        }
     }
     int waits = report_room.head != NULL;
     pthread_mutex_unlock(&g_client.dirty_mu);
@@ -1620,7 +1629,35 @@ static void report_landed_note(efs_ino_t ino)
     if (n) {
         fprintf(stderr, "report-landed: ino=%llu %u chunks landed, kicking REPORT\n",
                 (unsigned long long)ino, n);
+    }
+    if (n || held)
         meta_flush_enqueue(ino);
+}
+
+/* The end of a REPORT that may have held records, marked dirty again by now:
+ * releases its slot and marks their files, so that each chunk of theirs that
+ * lands from here asks for their REPORT (report_landed_note). Nobody else does
+ * once a file's writer is idle. One that landed while this REPORT had the slot
+ * asks here: a REPORT asked for before this release would have found it taken. */
+static void report_release_held(int pub, const struct report_held *held, uint32_t nheld)
+{
+    pthread_mutex_lock(&g_client.dirty_mu);
+    for (uint32_t i = 0; i < nheld; i++) {
+        struct ino_dirty *r = idirty_find(held[i].ino);
+        if (r)
+            r->held = 1;
+    }
+    pub_free_locked(pub);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    for (uint32_t i = 0; i < nheld; i++) {
+        if (i && held[i].ino == held[i - 1].ino)
+            continue;
+        pthread_mutex_lock(&g_client.dirty_mu);
+        struct ino_dirty *r = idirty_find(held[i].ino);
+        int arrived = r && r->arrived;
+        pthread_mutex_unlock(&g_client.dirty_mu);
+        if (arrived)
+            meta_flush_enqueue(held[i].ino);
     }
 }
 
@@ -3008,8 +3045,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         free(irecs);
         free(usent);
         report_units_remark(uheld, nuheld);
+        report_release_held(pub, uheld, nuheld);
         free(uheld);
-        pub_release(pub);
         dirty_snap_free(&ds);
         return nuheld ? EFS_ERR_AGAIN : EFS_OK;
     }
@@ -3346,7 +3383,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             rc = EFS_ERR_AGAIN;
     }
     free(usent);
-    free(uheld);
     free(crecs);
     free(cseq);
     free(irecs);
@@ -3354,7 +3390,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     if (rc == EFS_OK || rc == EFS_ERR_AGAIN) {
         /* The owner now has these sizes: stop reporting them as
          * in-flight. */
-        pub_release(pub);
+        report_release_held(pub, uheld, nuheld);
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
          * for their writer, whose end asks. */
@@ -3367,11 +3403,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * dropped before the snapshot is freed. */
         report_snapshot_lock(only_ino);
         dirty_snap_remark_locked(&ds);
-        pub_release(pub);
+        report_release_held(pub, uheld, nuheld);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
     }
+    free(uheld);
     return rc;
 }
 

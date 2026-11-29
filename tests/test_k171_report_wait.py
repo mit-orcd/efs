@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """K171: the waits for a publication slot and for the REPORT record budget end
 on a lack of progress, in order of arrival, and on events rather than polls.
+A file whose REPORT held records is asked for again when a chunk of it lands.
 
 The real slots, acceptance gate and record budget of write.c, over the real
 progress.c with a stopped clock. No daemon or mount.
@@ -17,6 +18,11 @@ def function(name):
     return w[m.start():w.index('\n}',m.end())+2]+'\n'
 def structure(name):
     a=w.index('struct '+name+' {'); return w[a:w.index('\n};',a)+3]+'\n'
+# Each exit of a REPORT that has held records ends through report_release_held, after they are marked dirty again.
+run=function('report_dirty_ino_run')
+assert run.count('report_release_held(pub, uheld, nuheld);')==3 and 'report_units_remark(uheld, nuheld);\n        report_release_held(pub, uheld, nuheld);' in run
+assert run.index('report_units_remark(uheld, nuheld);\n        if (cn)')<run.rindex('report_release_held(pub, uheld, nuheld);')
+assert 'dirty_snap_remark_locked(&ds);\n        report_release_held(pub, uheld, nuheld);' in run
 slots=w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
 budget=w[w.index('#define REPORT_PRESSURE_RECORD_BYTES'):w.index('\nint efs_client_ino_is_dirty(')]
 code=r'''
@@ -47,7 +53,7 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
 }
 static void meta_flush_enqueue(efs_ino_t ino) { meta_flush_enqueue_in(ino, 10); }
 #define REPORT_LANDED_CHUNKS 8192u
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+structure('report_held')+function('report_release_held')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
 #define B EFS_WAIT_B_MS
 enum { WRITER, REPORT, ADMIT };
 struct caller {
@@ -345,6 +351,51 @@ static void only_a_new_low_renews_an_admission(void) {
     quiet();
 }
 
+/* A REPORT of files 5000.. takes a slot and detaches their records; what exists
+ * at its end was made after that. */
+static int report_begins(unsigned files) {
+    for (unsigned i = 0; i < files; i++) drop(i);
+    mark(files);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_take_locked(5000, NULL, 0);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    assert(slot >= 0);
+    return slot;
+}
+/* A file a REPORT held records of is asked for on each chunk that lands after
+ * it, and at its end for one that landed while it ran: nobody else asks once the
+ * writer is idle. */
+static void a_held_file_is_asked_when_a_chunk_lands(void) {
+    const struct report_held one = { 5000, 3 }, three[] = { { 5000, 3 }, { 5000, 4 }, { 5001, 0 } };
+    mark(2);
+    kicks = 0;
+    report_landed_note(5001); assert(!LOAD(kicks)); /* no REPORT held it */
+    /* held, nothing landed meanwhile: no REPORT asked, then one a landing */
+    report_release_held(report_begins(1), &one, 1);
+    assert(!LOAD(kicks) && !slots_used() && marks[0]->held);
+    report_landed_note(5000); assert(LOAD(kicks) == 1 && last_delay == 10);
+    report_landed_note(5000); assert(LOAD(kicks) == 2);
+    /* the next REPORT took the record: a landing during it asks at its end only */
+    int slot = report_begins(1);
+    report_landed_note(5000); assert(LOAD(kicks) == 2);
+    report_release_held(slot, &one, 1); assert(LOAD(kicks) == 3 && !slots_used());
+    /* a REPORT that held nothing leaves the file unmarked */
+    slot = report_begins(1);
+    report_landed_note(5000);
+    report_release_held(slot, NULL, 0);
+    report_landed_note(5000); assert(LOAD(kicks) == 3);
+    /* two files held, a chunk of the second landed meanwhile */
+    slot = report_begins(2);
+    report_landed_note(5001);
+    report_release_held(slot, three, 3);
+    assert(LOAD(kicks) == 4 && marks[0]->held && marks[1]->held);
+    /* a held file whose record is gone again */
+    drop(1);
+    slot = report_begins(1);
+    report_release_held(slot, three, 3); assert(LOAD(kicks) == 4);
+    drop(0); quiet();
+}
+
 int main(void) {
     assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
     report_limit_records = 8; report_limit_bytes = 16384;
@@ -367,6 +418,8 @@ int main(void) {
     only_a_new_low_renews_an_admission();
     new_lows_carry_past_the_old_total();
     drains_are_asked_while_an_admission_waits();
+    a_held_file_is_asked_when_a_chunk_lands();
+    puts("K171 held file: a REPORT asked for each landing after a held round, and at its end for one during it PASS");
     puts("K171 REPORT record budget: first come, first served on each release; 8 s without a scope; renewed by a new low only PASS");
     return 0;
 }
