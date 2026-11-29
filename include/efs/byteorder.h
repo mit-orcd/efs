@@ -4,6 +4,14 @@
 
 /* Byte-wise access is alignment-safe and independent of host endianness.
  * These primitives do not validate a buffer length; decoders do that first. */
+static inline void efs_store_be16(uint8_t *p, uint16_t v)
+{
+    p[0]=(uint8_t)(v>>8); p[1]=(uint8_t)v;
+}
+static inline uint16_t efs_load_be16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0]<<8 | p[1]);
+}
 static inline void efs_store_be32(uint8_t *p, uint32_t v)
 {
     p[0]=(uint8_t)(v>>24); p[1]=(uint8_t)(v>>16);

@@ -1,4 +1,4 @@
-#include "record_endian.h"
+#include "efs/byteorder.h"
 #include "efs/frag_record.h"
 #include "efs/checksum.h"
 #include <string.h>
@@ -25,16 +25,16 @@ int efs_frag_record_encode(const struct efs_frag_ident *id,
         return EFS_ERR_INVAL;
     memset(out, 0, EFS_FRAG_RECORD_BYTES);
     memcpy(out, magic, 8);
-    efs_record_put_be16(out + 8, EFS_FRAG_RECORD_VERSION);
-    efs_record_put_be16(out + 10, id->kind);
-    efs_record_put_be32(out + 12, EFS_FRAG_RECORD_BYTES);
-    efs_record_put_be32(out + 16, id->space);
-    efs_record_put_be32(out + 20, id->fragment_index);
-    efs_record_put_be64(out + 24, id->object);
-    efs_record_put_be64(out + 32, id->generation);
-    efs_record_put_be32(out + 40, id->chunk_index);
-    efs_record_put_be32(out + 44, id->payload_len);
-    efs_record_put_be32(out + 48, id->coding_profile);
+    efs_store_be16(out + 8, EFS_FRAG_RECORD_VERSION);
+    efs_store_be16(out + 10, id->kind);
+    efs_store_be32(out + 12, EFS_FRAG_RECORD_BYTES);
+    efs_store_be32(out + 16, id->space);
+    efs_store_be32(out + 20, id->fragment_index);
+    efs_store_be64(out + 24, id->object);
+    efs_store_be64(out + 32, id->generation);
+    efs_store_be32(out + 40, id->chunk_index);
+    efs_store_be32(out + 44, id->payload_len);
+    efs_store_be32(out + 48, id->coding_profile);
     memcpy(out + 56, payload_digest, EFS_HASH_SIZE);
     efs_hash(out, 88, out + 88);
     return EFS_OK;
@@ -48,11 +48,11 @@ int efs_frag_record_parse(const uint8_t *rec, size_t len,
     uint8_t bound[EFS_HASH_SIZE];
     if (!rec || len < EFS_FRAG_RECORD_BYTES)
         return EFS_ERR_CHECKSUM; /* torn or absent evidence */
-    if (memcmp(rec, magic, 8) || efs_record_get_be16(rec + 8) != EFS_FRAG_RECORD_VERSION ||
-        efs_record_get_be32(rec + 12) != EFS_FRAG_RECORD_BYTES || efs_record_get_be32(rec + 52) ||
+    if (memcmp(rec, magic, 8) || efs_load_be16(rec + 8) != EFS_FRAG_RECORD_VERSION ||
+        efs_load_be32(rec + 12) != EFS_FRAG_RECORD_BYTES || efs_load_be32(rec + 52) ||
         memcmp(rec + 120, zero, 8))
         return EFS_ERR_FRAG_FORMAT;
-    uint32_t kind = (uint32_t)efs_record_get_be16(rec + 10);
+    uint32_t kind = (uint32_t)efs_load_be16(rec + 10);
     if (kind != EFS_FRAG_KIND_CHUNK && kind != EFS_FRAG_KIND_SEGMENT)
         return EFS_ERR_FRAG_FORMAT;
     efs_hash(rec, 88, bound);
@@ -60,13 +60,13 @@ int efs_frag_record_parse(const uint8_t *rec, size_t len,
         return EFS_ERR_CHECKSUM;
     struct efs_frag_ident r = {
         .kind = kind,
-        .space = (uint32_t)efs_record_get_be32(rec + 16),
-        .fragment_index = (uint32_t)efs_record_get_be32(rec + 20),
-        .object = efs_record_get_be64(rec + 24),
-        .generation = efs_record_get_be64(rec + 32),
-        .chunk_index = (uint32_t)efs_record_get_be32(rec + 40),
-        .payload_len = (uint32_t)efs_record_get_be32(rec + 44),
-        .coding_profile = (uint32_t)efs_record_get_be32(rec + 48),
+        .space = (uint32_t)efs_load_be32(rec + 16),
+        .fragment_index = (uint32_t)efs_load_be32(rec + 20),
+        .object = efs_load_be64(rec + 24),
+        .generation = efs_load_be64(rec + 32),
+        .chunk_index = (uint32_t)efs_load_be32(rec + 40),
+        .payload_len = (uint32_t)efs_load_be32(rec + 44),
+        .coding_profile = (uint32_t)efs_load_be32(rec + 48),
     };
     if (!ident_valid(&r))
         return EFS_ERR_FRAG_FORMAT;
