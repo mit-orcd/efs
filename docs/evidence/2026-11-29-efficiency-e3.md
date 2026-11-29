@@ -74,3 +74,13 @@ integration: register `tests/test_pack_attempt_cost.py` in Makefile and a new
 `pk_file_ref_cmp` and the new `pk_segcount` signature; rebuild/validate the graph;
 run Linux product build, duplicate-candidate, full-suite and sanitizer gates.
 No timeouts, budgets, attempt counts or sleeps were raised.
+
+## Parent integration follow-up
+
+The [combined qualification](2026-11-29-efficiency-fixes2.md) records the later
+Linux native/sanitizer results, exact source identities, corrected rerun and
+remaining scope limits. The local NOTRUN statements above describe this original
+handback, not the final combined result. Raw authoring text formerly in temporary
+paths is retained under the coordinator workspace
+`outputs/efficiency-fixes2-20261129/agent-evidence/e3/`; see the combined
+page for its absolute root and cleanup status.

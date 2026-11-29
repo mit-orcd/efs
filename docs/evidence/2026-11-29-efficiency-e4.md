@@ -69,3 +69,13 @@ Raw local text logs and baseline/mutant source are outside Git at
 were removed after validation. Reproduction needs no retained private artifacts.
 Parent must add the Python regression to the test recipe and budgets catalogue,
 refresh the canonical graph and run documentation gates with its combined changes.
+
+## Parent integration follow-up
+
+The [combined qualification](2026-11-29-efficiency-fixes2.md) records the later
+Linux native/sanitizer results, exact source identities, corrected rerun and
+remaining scope limits. The local NOTRUN statements above describe this original
+handback, not the final combined result. Raw authoring text formerly in temporary
+paths is retained under the coordinator workspace
+`outputs/efficiency-fixes2-20261129/agent-evidence/e4/`; see the combined
+page for its absolute root and cleanup status.

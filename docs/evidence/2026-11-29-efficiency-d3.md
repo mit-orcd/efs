@@ -139,3 +139,13 @@ and was not edited here. Search results and all new test logs are separately
 retained under `/tmp/efs-d3-evidence/final-harness-*`; previous handback logs were
 not overwritten. Temporary generated C/binaries are removed by the tests. No
 new test or shared Makefile/budget wiring is needed.
+
+## Parent integration follow-up
+
+The [combined qualification](2026-11-29-efficiency-fixes2.md) records the later
+Linux native/sanitizer results, exact source identities, corrected rerun and
+remaining scope limits. The local NOTRUN statements above describe this original
+handback, not the final combined result. Raw authoring text formerly in temporary
+paths is retained under the coordinator workspace
+`outputs/efficiency-fixes2-20261129/agent-evidence/d3/`; see the combined
+page for its absolute root and cleanup status.

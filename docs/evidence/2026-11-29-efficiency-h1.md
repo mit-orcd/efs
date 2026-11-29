@@ -60,3 +60,13 @@ review's source search; this synthetic arithmetic reproduction does not claim
 a live production hang or measured performance benefit. Full EFS builds need
 Linux (`fopencookie` is unavailable on this Mac). The coordinator owns test
 registration/budget and graph updates.
+
+## Parent integration follow-up
+
+The [combined qualification](2026-11-29-efficiency-fixes2.md) records the later
+Linux native/sanitizer results, exact source identities, corrected rerun and
+remaining scope limits. The local NOTRUN statements above describe this original
+handback, not the final combined result. Raw authoring text formerly in temporary
+paths is retained under the coordinator workspace
+`outputs/efficiency-fixes2-20261129/agent-evidence/h1/`; see the combined
+page for its absolute root and cleanup status.
