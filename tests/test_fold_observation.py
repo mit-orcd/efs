@@ -81,7 +81,7 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *buf,uint32_t len,
                           uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,
                           const struct efs_chunk_entry *obs) {
-    (void)end;(void)ino;(void)ci;(void)seq;assert(len==CS && !off && !span && obs);
+    (void)ino;(void)ci;(void)seq;assert(len==CS && !off && !span && obs);assert(end==4756); /* K201: the slot's written end */
     ++captures;memcpy(sent,buf,CS);sent_obs=*obs;sent_bg=bg;return EFS_OK;
 }
 int efs_encode_chunk(const uint8_t *buf,size_t len,size_t stripe,uint8_t *frags[EFS_NUM_FRAGMENTS]) {
@@ -166,7 +166,7 @@ static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (voi
     "dcache_put_now_budgeted"]) + r'''
 static void reset(void) {
     memset(&slot,0,sizeof(slot));memset(&map,0,sizeof(map));memset(&remote,0,sizeof(remote));
-    slot.ino=1;slot.len=CS;slot.data=malloc(CS);assert(slot.data);
+    slot.ino=1;slot.len=CS;slot.wend=4756;slot.data=malloc(CS);assert(slot.data);
     memset(slot.data,'A',CS);slot.have_base=1;slot.object_gen=7;slot.base_gen=7;
     map.generation=remote.generation=7;remote.ndelta=1;remote.delta_seq=9;
     remote.deltas[0].generation=8;remote.deltas[0].off=500;remote.deltas[0].len=4256;

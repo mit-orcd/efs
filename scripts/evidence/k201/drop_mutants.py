@@ -81,6 +81,7 @@ M = [
     ('older-put-lands', W, 'if (de && (!snap_seq || snap_seq >= de->object_seq)) {', 'if (de) {', UNIT),
     ('reput-end-lost', W, 'snap_seq, snap_end, 0, 0, obs);', 'snap_seq, 0 * snap_end, 0, 0, obs);', FOLD),
     ('snapshot-end-lost', W, '*end_out = e->wend;\n', '*end_out = 0;\n', FLUSH),
+    ('body-replay-end-lost', W, 'uint32_t end = e->wend;', 'uint32_t end = 0 * e->wend;', FOLD),
     ('replay-end-lost', W, 'end = e->stored_end; /*', 'end = 0; /*', STALE),
 ]
 

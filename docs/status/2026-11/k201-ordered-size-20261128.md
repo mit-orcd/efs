@@ -747,7 +747,7 @@ filtered tests did not run on this head.
 
 ### After the third review (`5050de19c`)
 
-A second review by reading, of `24dabfb45..8069709ff`, found one blocking item, made by the re-mark of the second
+A second review by reading, of the commits after `24dabfb45` (read at `c0670824d`), found one blocking item, made by the re-mark of the second
 table's second row. A lost byte lies **inside** a chunk when the published size is not a multiple of 128 KiB. The given-up
 chunk there keeps its cached body, so it stayed counted as unpublished and was asked for again instead of discarded.
 
@@ -775,7 +775,9 @@ Run: 100 bytes stored and synced; one `write()` of 200 bytes at offset 50; its r
 - Tests the review found weak: the stored-end slice now includes the guard that stops an older `PUT` landing over a
   newer one (`stored-end`; mutant `older-put-lands`); the harness callers of the `PUT` pass a real written end and
   check it. The unit cases from `pinned-byte` on note the published size at epoch 2: `discard-beside-walk`,
-  `noted-after-walk` and `cleared-beside-walk` had it ignored behind an earlier case's epoch and ran with size 0.
+  `noted-after-walk` and `cleared-beside-walk` had it ignored behind an earlier case's epoch and ran with size 0. After
+  the runs below, the replay of a cached body got the same check (`fold_observation`, test only; mutant
+  `body-replay-end-lost`): 58 of 58 on the Mac.
 - `make docs-check` failed from `c280e5bd9` on (`wb_loss_settle` in no concern of the write path map); fixed in
   `aab44ac31`.
 
