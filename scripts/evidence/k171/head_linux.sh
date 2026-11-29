@@ -22,7 +22,7 @@ unit)
     step pool_mutants_1 python3 $K/pool_mutants.py writeback: PUT: stamp: "a refused step" ledger: stream: RPC: admission: batch: scope-loop: errno:
     step pool_mutants_2 python3 $K/pool_mutants.py append: identity:
     step pool_mutants_4 python3 $K/pool_mutants.py K191: K172:
-    step pool_mutants_3 python3 $K/pool_mutants.py handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry: conn:
+    step pool_mutants_3 python3 $K/pool_mutants.py handoff: commit: stage: kick: lock: slots: budget: REPORT: window: entry: conn: lookup:
     # Every harness commit 4 changed, the ones that do not build on macOS included. The two that take a case
     # argument (k114_read_sites, node_waiter_cut) run in the tree part, one command per case.
     for t in append_sequence create_request create_retry_ack create_retry_identity dual_ladder_not_primary \
@@ -31,7 +31,8 @@ unit)
         put_ticket_owner w155_identified_resolve put_drain append_reserve_budget append_stage_order namespace_bounds \
         u4_wait_owner k122_report_loop k171_progress k191_owed_abandon fuse_lease_retention open_lease \
         k21_retry_fairness u4_wait_close stop_dirty_drain open_retry_fairness k171_append_identity k170_open_flush conn_checkout_budget node_probe_exchange node_reprobe resolver_deadline \
-        client_memory k170_drain_scratch k176_full_ask pressure_admission pressure_contention pressure_notifications \
+        client_memory k191_one_file k191_close_step report_resolved_retry k171_held_unit_deadline dual_ladder_not_primary \
+        k170_drain_scratch k176_full_ask pressure_admission pressure_contention pressure_notifications \
         pressure_signals pressure_wait_budget write_budget; do
         step edited-$t python3 tests/test_$t.py
     done
@@ -45,7 +46,7 @@ unit)
         step unit-$t python3 tests/test_$t.py
     done
     common="wb_interface open_interface put_window_interface u1_owned_write k170_drain_scratch write_gate_refusal \
-k171_progress k171_ticket_wait k171_report_wait k171_unit_gate k171_append_handoff k171_append_identity k191_owed_abandon \
+k171_progress k171_ticket_wait k171_report_wait k171_unit_gate k171_append_handoff k171_append_identity k191_owed_abandon k191_one_file \
 k171_commit_wait k171_buffer_admission k170_open_flush k170_replay_refusal u1_refusal_error put_window_callers_ok put_window_callers_fail \
 put_window_callers_retired put_window_callers_drain put_window_callers_nomem put_window_callers_fetch \
 put_window_callers_fetch_retired data_commit put_ticket_batch read_sites_report k122_flush_direct k122_report_loop"
@@ -69,6 +70,7 @@ mounted)
     for c in rewrite cut; do mounted k188_held_append-$c python3 tests/test_k188_held_append.py $c; done
     mounted k188_held_append-k194 python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
     mounted k191_late_reserve python3 tests/test_k191_late_reserve.py
+    mounted k191_failed_append python3 tests/test_k191_failed_append.py
     for m in same control two delta two-delta; do mounted k122_late-$m python3 tests/test_k122_late_report.py $m; done
     for m in whole 4k-same 4k-disjoint multi8 multi2; do
         a=$m; [ $m = whole ] && a=; mounted k122_chunk-$m python3 tests/test_k122_same_chunk.py $a
