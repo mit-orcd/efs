@@ -2,8 +2,9 @@
 """python3 stopped_forward.py <built tree> <leader of group 0> <leader of group 2> [stop member 3] [seconds 40]
 
 K205 path a. Three private members on one host, one mount through member 1, group leaders placed by operator
-transfer and read again just before the stop. Two writers do 1 MiB pwrite()s forward in files f and g (their inodes
-fall in different groups); 3 s in, one member gets SIGSTOP for the given time, then SIGCONT, and writing goes on for
+transfer and read again just before the stop. Two writers do 1 MiB pwrite()s forward in files f and g (both inodes
+fall in group 0; their chunk lanes alternate between the groups, so path a needs the stopped member to lead group 2
+and a live member to lead group 0); 3 s in, one member gets SIGSTOP for the given time, then SIGCONT, and writing goes on for
 15 s. Reports every write() that returned an errno or fewer bytes than asked (start, duration), the longest write(),
 fsync() and close() of both files, a sampled read-back on a fresh mount, and from each member's log the forward,
 REPORT-failure and election lines. FAIL = any errno, short count or wrong byte.

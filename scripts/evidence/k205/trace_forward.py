@@ -8,6 +8,8 @@ Evidence runs only; not for a commit to src/ (the unit tests that slice these tw
       reply the receiver's; resend=1 when host_remote_cmd_impl picks a member and sends again.
   raft-host: forward-slow rpc=  to= ms= rc=
       one forwarded inode RPC (host_inode_rpc_peer) that took 1 s or more.
+  raft-host: truncate-end ino= rc= ms=
+      a shrinking or growing truncate handler that ended not OK, or after 1 s or more.
 """
 import sys
 from pathlib import Path
@@ -52,6 +54,19 @@ replace_once('''    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0) {
                 req_type, rid, (unsigned long long)(us / 1000ull), io);
     if (io != 0) {
         server_peer_conn_drop(host, port, pc);
+''')
+replace_once('''    free(plan);
+    if (rc != EFS_OK)
+        APPLY_LOG("raft-host: truncate not applied ino=%llu rc=%d\\n",
+                  (unsigned long long)ino, rc);
+''', '''    free(plan);
+    if (rc != EFS_OK || now_us_() - k205_t0 >= 1000000ull)
+        efs_telemetry_log(0, "raft-host: truncate-end ino=%llu rc=%d ms=%llu\\n",
+                  (unsigned long long)ino, rc, (unsigned long long)((now_us_() - k205_t0) / 1000ull));
+''')
+replace_once('''    for (int attempt = 0; attempt < HOST_TRUNC_LAZY_TRIES; attempt++) {
+''', '''    uint64_t k205_t0 = now_us_();
+    for (int attempt = 0; attempt < HOST_TRUNC_LAZY_TRIES; attempt++) {
 ''')
 path.write_text(text)
 print('traced', path)
