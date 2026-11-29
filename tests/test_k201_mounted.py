@@ -35,10 +35,15 @@ chunk whose PUT is in flight at the discard, writes merged into one unit (all un
 stored, the forced unmount (tests/test_k201_ordered_size.py and scripts/evidence/k201/repro.py), a granted append, a file
 written by several mounts at once, and publication while the writer makes no further call (it has none, with or without
 the rule: scripts/evidence/k201/repro.py late).
-Arguments: the cases to run (default all but dropped). On a tree without the rule new, killed and rewrite fail and overwrite and
+- window (run by name, no gate row): 100 bytes stored. A write() of all of chunk 0 whose PUT is held, then 200 bytes at
+  50, stored by a close() of a second descriptor that then waits for the held PUT; their record is given up. Inside the
+  hold: no later REPORT names the chunk, each claims size 0, and the second mount reads the 100 stored bytes. After it:
+  close() and fsync() return EIO and the second mount reads the same. ftruncate(100), 200 bytes at 100, fsync(): the
+  second mount reads 300 bytes.
+Arguments: the cases to run (default all but dropped and window). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
 """
-import errno, os, re, signal, sys, tempfile, time
+import errno, itertools, os, re, signal, sys, tempfile, threading, time
 from pathlib import Path
 
 import k33_daemons
@@ -48,8 +53,8 @@ from k33_daemons import Cluster, Mount, fuse_ok, payload
 if not fuse_ok():
     print('K201 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
-ALL = ['new', 'killed', 'overwrite', 'hole', 'rewrite', 'dropped']
-CASES = sys.argv[1:] or ALL[:-1]  # dropped has its own gate row
+ALL = ['new', 'killed', 'overwrite', 'hole', 'rewrite', 'dropped', 'window']
+CASES = sys.argv[1:] or ALL[:5]  # dropped has its own gate row; window has none, it is run by name
 assert set(CASES) <= set(ALL), CASES
 BLK, N = 1 << 17, 8
 SIZE, TAIL = N * BLK, b'x'
@@ -322,6 +327,81 @@ try:
             assert [cut] + after == ['OK'] * 4, ('mid', 'the truncate to the published size ends the error', cut, after)
             assert end == (101, old[:100] + TAIL), ('mid', 'after the truncate', end[0])
             assert drops == ['100'], ('mid', 'discarded once', drops)
+        w.close()
+    if 'window' in CASES:
+        with open(other.path / 'g', 'xb') as f:
+            f.write(b'g')
+        give, hold = work / 'window.giveup', work / 'window.hold'
+        fifo = work / 'window.release'
+        os.mkfifo(fifo)
+        release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        w = fault_writer('w-window', EFS_FAULT_U1_HOLD=str(hold), EFS_FAULT_GIVE_UP=str(give))
+        fd = os.open(w.path / 'win', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        ino = os.fstat(fd).st_ino
+        stored = b'0' * 100
+        assert os.pwrite(fd, stored, 0) == 100
+        os.fsync(fd)
+
+        def after(mark, pattern):
+            w.wait_log(rf'(?s)\A.{{{mark}}}.*{pattern}', 5)
+
+        def closes(n, until=None, mark=0):
+            """close() of an unchanged file: every 4096th asks for a REPORT of every file with unpublished records
+            (the client's batch count), the one such request that waits for no PUT."""
+            for i in range(n):
+                os.close(os.open(w.path / 'g', os.O_RDONLY))
+                if until and not i % 64 and re.search(until, w.text()[mark:]):
+                    return
+            assert not until, ('window', 'no REPORT of every file', until)
+
+        closes(4000)  # primes that count: fewer closes are left to do inside the hold
+        hold.write_text(f'detached 0 {fifo}\n')
+        older = b'1' * BLK  # a whole chunk: write-behind stores it with no further call, and the hook holds that PUT
+        mark = len(w.text())
+        assert os.pwrite(fd, older, 0) == BLK
+        wait_flushed(w, fd, older, mark, {0: rf'u1-held phase=detached ino={ino} ci=0\n'})
+        # The held chunk has no stored object now: the first record a REPORT can carry for it is of the newer bytes.
+        give.write_text('0\n')
+        mark = len(w.text())
+        assert os.pwrite(fd, b'2' * 200, 50) == 200
+        flushed = []
+        t = threading.Thread(target=lambda: flushed.append(result(os.close, os.dup(fd))))
+        t.start()  # stores the newer bytes, then waits for the held PUT
+        after(mark, rf'dcache ino={ino} ci=0 put-record')
+        closes(6000, rf'fault-give-up ino={ino} ci=0\n', mark)
+        given = w.text().index(f'fault-give-up ino={ino} ci=0\n', mark)
+        after(given, rf'report-irec ino={ino} ')
+        mark = len(w.text())
+        closes(6000, rf'report-irec ino={ino} ', mark)  # the REPORT of the window
+        during = see(other, 'win')
+        log = w.text()
+        assert 'u1-released' not in log, 'setup: the hold ended before the look'
+        sent = re.findall(rf' report ino={ino} ci=0 .*', log[given:])
+        claims = re.findall(rf' report-irec ino={ino} size=(\d+) ', log[given:])
+        os.write(release, b'R')
+        t.join(30)
+        assert not t.is_alive(), 'close() did not return'
+        after(given, rf'u1-released phase=detached ino={ino} ci=0 rc=0\n')
+        got = [flushed[0], result(os.fsync, fd)]
+        ended = see(other, 'win')
+        # the file's end is claimed again once the error ends
+        cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
+               result(os.close, fd)]
+        grown = see(other, 'win')
+        drops = re.findall(rf'report-drop ino={ino} lost=(-?\d+) ', w.text())
+
+        def shape(v):
+            return v[0], ''.join(f'{chr(c)}x{len(list(g))} ' for c, g in itertools.groupby(v[1])).strip()
+
+        print(f'K201 window: during the hold: records of the chunk sent after the give-up {len(sent)}, size claims '
+              f'{claims}, other mount {shape(during)}; after it: close()/fsync() {got}, other mount {shape(ended)}, '
+              f'drop lines {drops}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
+        assert during == (100, stored), ('window', 'held', shape(during))
+        assert not sent and claims and set(claims) == {'0'}, ('window', 'nothing of the given-up write() is named',
+                                                              sent, claims)
+        assert got == ['EIO', 'EIO'] and ended == (100, stored), ('window', 'released', got, shape(ended))
+        assert cut == ['OK'] * 4 and grown == (300, stored + b'3' * 200), ('window', 'afterwards', cut, shape(grown))
+        os.close(release)
         w.close()
     other.close()
     print('K201 mounted PASS:', ' '.join(CASES))

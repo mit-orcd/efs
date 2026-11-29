@@ -525,7 +525,10 @@ int main(void){
   filled(&r);CHECK(!r.n&&!marks&&gone(&r)==1);CHECK(!remark(&r)&&!marks&&!entry(7,0)&&losses==1&&forgot==1);}
  /* The same hold over an object a REPORT has applied, a newer snapshot in flight: not named again, asked for again. */
  begin("committed-flying");{struct dcache_ent *e=stuck();e->committed_object=100;e->committed_seq=1;e->snapshots=1;e->snap_seq=2;
-  filled(&r);CHECK(!r.n&&marks==1&&!r.nheld);uint64_t obj;CHECK(!unit_chunk_state(7,0,&obj)&&!obj);}
+  filled(&r);CHECK(!r.n&&marks==1&&!r.nheld);uint64_t obj;CHECK(!unit_chunk_state(7,0,&obj)&&!obj);
+  /* No lower claim stays behind: once the newer PUT landed, the next REPORT names it and claims its written end. */
+  e->object_gen=101;e->object_seq=2;e->snapshots=0;e->wend=300;
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==300);}
  /* An object still to be published is named, and so is one under newer bytes. */
  for(int k=0;k<2;k++){begin(k?"committed-dirty":"uncommitted");struct dcache_ent *e=stuck();uint64_t obj=0;
   if(k){e->committed_object=100;e->committed_seq=1;e->dirty=1;}

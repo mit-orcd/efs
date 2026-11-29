@@ -1941,7 +1941,7 @@
     "tests/test_k195_read_unflushed_truncate.py": 11,
     "tests/test_k196_txid_unique.py": 1,
     "tests/test_k201_forced_unmount.py": 1,
-    "tests/test_k201_mounted.py": 10,
+    "tests/test_k201_mounted.py": 14,
     "tests/test_k201_ordered_size.py": 2,
     "tests/test_k201_twoends.py": 3,
     "tests/test_k21_flock_admission.py": 4,
@@ -4498,8 +4498,8 @@
     "tests/test_k195_read_unflushed_truncate.py": "d16550df96d69bf3582d39ccf7d1b31644e653da8b0ec51e480e1049e5c437e4",
     "tests/test_k196_txid_unique.py": "02f5f8ebb6820dde8620e83561009bd4b541a85f561a5fb89d16ea56d631b141",
     "tests/test_k201_forced_unmount.py": "4d3c9a0d383b45eab607efb92afa2acdd37c8f5c8080cc9d18eca2491140b2e2",
-    "tests/test_k201_mounted.py": "0dfddb6b96364798dc8e65f700cf1bc8afe5afb550670e89ac42f5c414625bbf",
-    "tests/test_k201_ordered_size.py": "901529c3a416b7aef7353eeb8d94aa9df10061a900bedee796431f2650283ff4",
+    "tests/test_k201_mounted.py": "0666ab4540b7ffb5871800660a8b645fec47165b30c6c8e5a3bda69f190be46d",
+    "tests/test_k201_ordered_size.py": "7bc9b2ea1c01a9579f05def1403615e1c69ac33110ade0da79df8dca0cbcdf5e",
     "tests/test_k201_twoends.py": "5f2072e835524e6ed4ac2b740c07e77de4cdef11e6e944fd11d7332a4e6e92d0",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "a0cc01d3f520f2765732c4d4eb385f847c17074d2e9d6e78da326d2e48de8ce6",
@@ -5051,10 +5051,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3906
+    "calls": 3909
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "80a461785b2ff89a669d9ae0c43a93d4ebabc35a"
+  "source_commit": "8268056ed916653f205372c81a1e399a79f5fb22"
 }
