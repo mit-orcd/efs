@@ -314,17 +314,21 @@ static void report_units_published(const struct unit_sent *sent, uint32_t nsent)
 static void report_units_remark(const struct report_held *held, uint32_t nheld);
 static int unit_wait_idle(efs_ino_t ino);
 /* While up, unit_begin refuses the writes that could keep a unit of ino from
- * becoming whole. On the stack of the REPORT's thread, whose record rec is. */
+ * becoming whole, and after unit_gate_cut every write that ends past floor.
+ * On the stack of the REPORT's thread, whose record rec is. */
 struct unit_gate {
     struct unit_gate *next;
     efs_ino_t ino;
     int up;
+    int cut;
+    uint64_t floor;
     struct efs_watch watch;
 };
 static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino);
 static void unit_gate_drop(struct unit_gate *g);
-/* The gate of the REPORT this thread is shaping: shape lifts it as soon as it
- * finds every unit of that file whole. */
+static __attribute__((unused)) void unit_gate_cut(uint64_t floor);
+/* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
+ * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
 
 /* A pulled span-only row has no local PUT identity. Retain its report mark
@@ -3376,8 +3380,10 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     }
     int resolved_stale = 0;
     struct unit_gate gate = {0};
+    t_unit_gate = only_ino ? &gate : NULL; /* a first run may cut (K201) */
     int rc = report_dirty_ino_run(only_ino, sync,
                                   completion_deadline, &resolved_stale, applied);
+    t_unit_gate = NULL;
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
      * definite PARTIAL/STALE AFTER the inner send loop has ended. The run
      * retained its snapshot and putids; a new run mints a new pubid and uses
@@ -9023,14 +9029,21 @@ static int unit_range(uint64_t offset, uint64_t len, uint32_t *lo, uint32_t *hi)
 }
 
 /* Caller holds g_unit_mu. A unit write of a gated file could merge with a
- * held unit; any other write only if it touches one. */
+ * held unit; any other write only if it touches one, or ends past the floor of
+ * a cut gate. */
 static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
 {
-    struct unit_gate *g = g_unit_gates;
+    struct unit_gate *up = NULL;
 
-    while (g && g->ino != ino)
-        g = g->next;
-    if (!g)
+    /* Two REPORTs of one file each have a gate: any cut one refuses. */
+    for (struct unit_gate *g = g_unit_gates; g; g = g->next) {
+        if (g->ino != ino)
+            continue;
+        if (g->cut && len && (offset >= g->floor || len > g->floor - offset))
+            return 1;
+        up = g;
+    }
+    if (!up)
         return 0;
     uint32_t lo, hi, cs = data_chunk_size();
     if (unit_range(offset, len, &lo, &hi))
@@ -9057,6 +9070,27 @@ static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino)
     g->next = g_unit_gates;
     __atomic_store_n(&g_unit_gates, g, __ATOMIC_RELEASE);
     g->up = 1;
+    pthread_mutex_unlock(&g_unit_mu);
+}
+
+/* A run of this thread's per-file REPORT holds records behind bytes at or past
+ * floor that are not stored (K201). Until that REPORT ends, no new write of the
+ * file that ends past floor begins, so that its rounds do not chase them. It
+ * only flags the gate: the held loop raises it, for a caller in a wait scope.
+ * The lowest floor of the REPORT stands. Call it from the run, with no cache,
+ * epoch or buffer mutex held (the table lock may be).
+ * shortcut: a single-chunk write already past unit_begin is not waited for and
+ * can leave one more round held; register such writers if that uses up rounds. */
+static void unit_gate_cut(uint64_t floor)
+{
+    struct unit_gate *g = t_unit_gate;
+
+    if (!g)
+        return;
+    pthread_mutex_lock(&g_unit_mu);
+    if (!g->cut || floor < g->floor)
+        g->floor = floor;
+    g->cut = 1;
     pthread_mutex_unlock(&g_unit_mu);
 }
 
@@ -9349,7 +9383,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
     if (i == cn) {
         for (i = 0; i < cn; i++)
             crecs[i].publish_flags &= ~EFS_CHUNK_REC_F_UNIT_NEXT;
-        if (t_unit_gate)
+        if (t_unit_gate && !t_unit_gate->cut)
             unit_gate_drop_locked(t_unit_gate);
         pthread_mutex_unlock(&g_unit_mu);
         return EFS_OK;
@@ -9415,7 +9449,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
             k++;
         }
     }
-    if (t_unit_gate && !gate_held && rc == EFS_OK)
+    if (t_unit_gate && !t_unit_gate->cut && !gate_held && rc == EFS_OK)
         unit_gate_drop_locked(t_unit_gate); /* later writes: the next REPORT */
     pthread_mutex_unlock(&g_unit_mu);
     if (rc == EFS_OK) {

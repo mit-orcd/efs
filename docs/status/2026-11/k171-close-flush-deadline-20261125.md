@@ -19,6 +19,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Devel `fea6134da` (wave 154, K176) merged and K172's `write()` errno at the unit gate (sections 31 and 32, Nov 28): PASS at `d915c8b32`** on `xorinox` (unit, mounted over loopback TCP) and on `fcstor005` with gcc 11 (unit parts, mutants, loaded rounds, no TCP). The admission mapping is not built. NOTRUN: `make test-all`, a cluster across hosts, RDMA, any mount on gcc 11.
 - **Commit 4's last head, with devel `510e9a496` merged (sections 33 to 36, Nov 28 and 29): PASS for what ran, product code of `b35c5b6c7`, on `xorinox` (units, mutants, TSan, ASan, 47 mounted steps over loopback TCP, the window probe) and on `fcstor005` with gcc 11 (units, mutants, loaded rounds, no TCP). One test was fixed after those runs and its parts rerun at `28b6e6723`. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts, any mount on gcc 11, a mount with a halted member.**
 - **The review of commit 4 (section 37, Nov 29), `db5750838`: the blocking finding (a halted leader keeps an owed abandon unanswered) is not confirmed on TCP, RDMA live NOTRUN; an `O_APPEND` `write()` that returned about 9 s past its 30 s is fixed. PASS on `xorinox` for the runs listed; the worker's sleep backoff is unchanged, a question open. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
+- **The whole-file gate for K201's cut (section 38, Nov 29): PASS on macOS and `xorinox` (units, mutants, TSan, ASan/UBSan, mounted runs that never raise it). Nothing on this branch calls it. NOTRUN: gcc 11, `make test-all`, a mount in which it goes up.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -2854,3 +2855,40 @@ python3 scripts/evidence/k171/halted_leader_variants.py no-cut
 `K171H_QUIET=1` (probes only once the abandon is answered) and `K171H_CONTROL=1` (nothing owed) apply to the test and pass through the `no-cut` variant. A "before" figure: the same commands in a tree of `09125086b` with these test and script files laid over it. Cleanup: remove the tree; a failed test run keeps its directory under `TMPDIR` and says where.
 
 Binaries, SHA-256 prefixes: after, `efs-fuse 0cfb624e`, `efs-mgmt ecdbb8d3`, `tests/faults/efsd 344187fc`; before, `efs-fuse bf2704a6`; after with no cut (the first runs), `efs-fuse 3120ecbb`. Text logs, outside Git, in `~/efs-artifacts/k171-commit4b-20261129/xorinox/` (SHA-256): `logs-b1.tar.gz` `a80740f4c347bf47b41f449b44c4ff02c0e435f3230d7681cb95365902251203`, `logs-v.tar.gz` (the script runs and the 30 s controls) `35eb7369b4d6c36fabc1e4792cbb8fd423113130901b10260ceb6738a168ca10`.
+
+## 38. The whole-file gate for K201's cut (Nov 29)
+
+**Verdict: PASS on macOS and on `xorinox` (gcc 14.3.1) for the gate's unit tests, 33 of 33 mutants and the runs below, with six mounted runs on `xorinox` that never raise the gate; NOTRUN on gcc 11, `make test-all`, RDMA, a cluster across hosts, and any mount in which the gate goes up.** Nothing on this branch calls the new function, so no mount behaves differently with it. Purpose: K201 (its review's blocking finding B1), asked for by the coordinator. Source: this section's commit, on `038a7b1e6` (first written on `09125086b` as `49f9b9a81`).
+
+**The failure it is for (by reading; K201 reproduces it first).** K201 makes `fsync()` and `close()` hold the records above the lowest byte of the file that is accepted and not stored. A second thread writing single chunks lower in the file can leave such a byte in every one of the 16 rounds: `fsync()` then returns -1 `EIO` on a healthy store. The unit gate stops only writes that form or touch a publication unit.
+
+**What is built** (`src/client/write.c`).
+
+- `unit_gate_cut(floor)`: a run of a one-file REPORT calls it when it holds records behind its cut. It flags the REPORT's gate; the held loop raises that gate as before (only for a caller in a wait scope) and lowers it when the REPORT ends. While it is up, no new write of the file that ends past `floor` begins; the lowest floor of the REPORT stands.
+- The first run of a REPORT now has the gate to flag. `report_units_shape` leaves a flagged gate up, units or none.
+- `unit_gated` asks every gate of the file: two REPORTs of one file each have one.
+- No new wait, deadline or round count.
+
+**In POSIX terms, once K201 calls it.** A `write()` at or above the floor waits while an `fsync()` of the file is in these rounds. It follows that REPORT's progress, and returns -1 `EAGAIN` (`ENOSPC` on a full store) when its wait ends, as a unit write does today.
+
+**Limits.** A single-chunk `write()` that had already begun is not waited for and can leave one more round held (`shortcut:` comment). `O_APPEND` writes do not ask the gate: `fsync()` and `close()` hold them out with the append stripe during their REPORT. The REPORT that `efs_client_truncate` (`ftruncate()`, `truncate()`, `open()` with `O_TRUNC`, a `fallocate()` that grows the file) and the time-setting paths of `ops.c` run has no wait scope, so its gate never goes up: by reading, `ftruncate()` beside any lower writer of the file can still use up the 16 rounds and return -1 `EBUSY` under K201 (the time-setting drain ignores that result). A whole-mount REPORT has no gate.
+
+**Not built.** A pressure pass that applied no chunk record still counts as a drain. Reporting it busy changes what both pressure loops do next (the `write()` loop stops trying other files, the background pass stops and logs) and the harnesses of the held loop; it belongs with commit 5's cache wait.
+
+**Runs.** macOS (27.2.1, Apple clang 21.0.0): of the 53 unit tests that compile `write.c` and start no daemon, 52 pass; `test_meta_flush_batch` fails there on `09125086b` too. `report_units_mutants.py` (needs the git checkout): 2 of 2 killed. `held_unit_mutants.py`: 33 of 33 killed.
+
+`xorinox` (Rocky 10, gcc 14.3.1, Python 3.12, 16 CPUs; mounts: three members on one host, TCP on loopback, buffered), a copy of the tree `be324be57` plus the stub of `038a7b1e6`; `src/client/write.c` SHA-256 `ba9e9fbd`:
+
+| Run | Result |
+|---|---|
+| `make -j16 tests/faults/efsd efs-fuse efs-mgmt` | built; no warning in `write.c` |
+| `make -k -j16 test-bins`; `./tests/test_open_interface` | every binary builds; PASS |
+| the 53 `write.c` unit tests; 9 unit tests that read `open.c` or `append.c` | 52 and 8 pass; both times only `test_code_graph` fails, which needs the git checkout (PASS in it) |
+| `sanitizer_check.sh` `tsan` and `asan`, `EFS_SAN_ONLY='k171_unit_gate k122_report_loop k171_report_wait'` | PASS, 3 of 3 each |
+| `test_k171_unit_gate.py` 15 times each plain, TSan, ASan/UBSan | no failure |
+| `held_unit_mutants.py`; `k122/report_loop_mutants.py` | 33 of 33 killed, 70 s; head passes, 6 of 6 killed |
+| mounted: `test_k171_halted_leader_abandon`, `test_k191_failed_append`, `test_k171_close_slow_put`, `test_k122_late_report` (default and `delta`), `test_k38_swept_hint_live` | PASS; no mount or process left |
+
+Binaries, SHA-256 prefixes: `efs-fuse be016cd9`, `efs-mgmt 67ffd801`, `tests/faults/efsd 4aae059f`. Text logs, outside Git: `~/efs-artifacts/k171-commit4b-20261129/xorinox/logs-gate.tar.gz`, SHA-256 `6529d7440ac525ddea01e688fd73ce727eb234d40f874e149659d9c343656186`.
+
+**Reproduce:** from a tree of this section's commit, `python3 tests/test_k171_unit_gate.py` (`EFS_TEST_TSAN=1` or `EFS_TEST_SANITIZE=1` for the sanitizer builds), `python3 tests/test_k171_held_unit_deadline.py`, `python3 scripts/evidence/k171/held_unit_mutants.py`, `python3 scripts/evidence/e2/report_units_mutants.py`, and the commands of the table. `sanitizer_check.sh` needs a tree that has not been built. `k122/report_loop_mutants.py <output directory>` takes its baseline from Git, or from `K122_BASELINE_SOURCE`: a file with `src/client/write.c` of `ac1862cc5`. Cleanup: remove the tree and the output directory.

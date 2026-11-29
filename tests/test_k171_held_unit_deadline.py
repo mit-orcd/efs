@@ -125,9 +125,9 @@ int main(void){
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==2 && !flush_deadline && !seen_deadline[1] && !seen_since[1]);
  /* The gate: raised before the held-unit wait, kept for the shape of the next
   * run (which lifts it), and gone after the loop on every way out. The first
-  * run shapes without one. */
+  * run has the gate to flag (K201), not yet raised. */
  reset(31000);scoped=1;plan[0]=HELD;plan[1]=HELD;plan[2]=DONE;
- assert(report_dirty_ino_complete(7,1,1)==EFS_OK && raises==1 && !shaping[0] && gate_up[1] && gate_up[2] && drops_up==1 && !t_unit_gate);
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && raises==1 && shaping[0] && !gate_up[0] && gate_up[1] && gate_up[2] && drops_up==1 && !t_unit_gate);
  reset(31000);scoped=1;plan[0]=HELD;flush_takes=40000;
  assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_BUSY && raises==1 && drops_up==1);
  /* None for a whole-mount REPORT, a caller without a wait scope or a receipt
