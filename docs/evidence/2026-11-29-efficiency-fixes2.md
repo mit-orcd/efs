@@ -46,3 +46,17 @@ use the committed individual regressions and `scripts/evidence/efficiency/review
 Temporary compiler outputs are removed by the fixtures. Linux gate scripts,
 commands, exact build identities, original failures and cleanup receipts are
 retained externally with the final qualification summary.
+
+## First Linux attempt and harness correction
+
+The first full run on `6b286c46752893f45366a38ea73a811607ad87a9`
+failed command 443, `python3 tests/test_pack_compact_progress.py`: its extractor
+looked for the deleted local `put` helper and raised `ValueError` before C
+compilation. This original run remains FAIL in its own sealed record. The test
+now includes the shared byte-order header and uses it when constructing model
+keys. All 14 existing mutations and controls remain, and the corrected local
+command passes. The harness does not honor sanitizer environment flags, so no
+instrumented run is inferred from those flags. A complete corrected native run
+is required before merge. No product source, pass bound, budget or timeout
+changed for this correction. Original-source sanitizer results will be recorded
+with their own exact source and an explicit product-input comparison.
