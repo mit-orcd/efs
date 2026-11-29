@@ -20,7 +20,7 @@ import csrc
 src = csrc.module('raft_host')
 read_proof = csrc.module('read_proof')
 
-EXPECTED = (230, 23, 12, 0)  # (raft_host.c sinks, functions with raw picks, read_proof.c sinks, its raw picks); K165 added two local carriers: `pctx.base.hint = hint` (host_ug_pin_victim, copy of host_ug_pin's) and `int hint = -1` (the REPORT wrapper), neither is stored in a reply
+EXPECTED = (231, 23, 12, 0)  # (raft_host.c sinks, functions with raw picks, read_proof.c sinks, its raw picks); K205 added the constant none of host_submit_self's out-of-memory reply; K165 added two local carriers: `pctx.base.hint = hint` (host_ug_pin_victim, copy of host_ug_pin's) and `int hint = -1` (the REPORT wrapper), neither is stored in a reply
 RAW = ('host_pick_peer', 'host_fwd_leader_pick')
 RAW_VARS = {'rid', 'peer', 'first', 'target'}  # the variables a raw pick may be stored in (plus gs->leader, a status line)
 HINT_VARS = {'hint', 'lid', 'hh', 'preferred'}  # locals holding a hint; each assignment to one is checked too

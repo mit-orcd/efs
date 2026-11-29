@@ -1,4 +1,5 @@
 #include "group_view.h"
+#include <sys/socket.h>
 
 /* The published group view and its sleepers: see group_view.h for the
  * contract. The bodies below moved from raft_host.c unchanged except for how
@@ -9,6 +10,8 @@ void group_view_init(struct group_views *gv)
     uint32_t k;
 
     pthread_mutex_init(&gv->view_mu, NULL);
+    pthread_mutex_init(&gv->leader_mu, NULL);
+    gv->leader_waits = NULL;
     pthread_mutex_init(&gv->cv_mu, NULL);
     pthread_cond_init(&gv->applied_cv, NULL);
     for (k = 0; k < HOST_WAITERS; k++)
@@ -20,6 +23,7 @@ void group_view_destroy(struct group_views *gv)
     uint32_t k;
 
     pthread_mutex_destroy(&gv->view_mu);
+    pthread_mutex_destroy(&gv->leader_mu);
     pthread_cond_destroy(&gv->applied_cv);
     for (k = 0; k < HOST_WAITERS; k++)
         pthread_cond_destroy(&gv->wait_slot[k].cv);
@@ -41,6 +45,66 @@ int group_view_waiting(struct group_views *gv)
         if(gv->wait_slot[k].active){waiting=1;break;}
     pthread_mutex_unlock(&gv->cv_mu);
     return waiting;
+}
+
+static int leader_moved(const struct host_leader_wait *w, int leader, uint64_t term)
+{
+    return leader >= 0 && leader != w->target && (term > w->base_term || w->base_leader < 0);
+}
+
+void host_leader_wait_begin(struct host_leader_wait *w, struct group_views *gv, uint8_t group)
+{
+    struct host_view v;
+
+    host_view_get(gv, group, &v);
+    *w = (struct host_leader_wait){.gv = gv, .group = group, .fd = -1, .target = -1,
+                                   .base_term = v.has ? v.term : 0, .base_leader = v.has ? v.leader : -1};
+}
+
+/* Link first, then read the view, both under leader_mu: a publish that this read misses scans the list
+ * after the read and finds the wait. */
+int host_leader_wait_arm(int fd, void *wait)
+{
+    struct host_leader_wait *w = wait;
+    struct host_view v;
+    int moved;
+
+    pthread_mutex_lock(&w->gv->leader_mu);
+    host_view_get(w->gv, w->group, &v);
+    moved = v.has && leader_moved(w, v.leader, v.term);
+    if (moved) {
+        w->cut = 1;
+    } else {
+        w->fd = fd;
+        w->next = w->gv->leader_waits;
+        w->gv->leader_waits = w;
+    }
+    pthread_mutex_unlock(&w->gv->leader_mu);
+    return moved;
+}
+
+void host_leader_wait_disarm(void *wait)
+{
+    struct host_leader_wait *w = wait, **at;
+
+    pthread_mutex_lock(&w->gv->leader_mu);
+    for (at = &w->gv->leader_waits; *at; at = &(*at)->next)
+        if (*at == w) {
+            *at = w->next;
+            break;
+        }
+    pthread_mutex_unlock(&w->gv->leader_mu);
+}
+
+static void leader_waits_cut(struct group_views *gv, uint8_t group, int leader, uint64_t term)
+{
+    pthread_mutex_lock(&gv->leader_mu);
+    for (struct host_leader_wait *w = gv->leader_waits; w; w = w->next)
+        if (w->group == group && !w->cut && leader_moved(w, leader, term)) {
+            w->cut = 1;
+            (void)shutdown(w->fd, SHUT_RDWR); /* over RDMA this is the control socket: the receive ends too */
+        }
+    pthread_mutex_unlock(&gv->leader_mu);
 }
 
 /* Publish one group's replica state for lock-free readers. The caller holds h->mu and hands over
@@ -96,6 +160,7 @@ void host_publish_view(struct group_views *gv, int gi, struct efs_raft *r)
      * neither a sequence write nor cache-line invalidation. */
     if (!changed)
         return;
+    int led = !V_LOAD(g->v_has) || V_LOAD(g->v_leader) != leader || V_LOAD(g->v_term) != term;
     pthread_mutex_lock(&gv->view_mu);
     __atomic_add_fetch(&g->v_seq, 1, __ATOMIC_SEQ_CST);
     V_STORE(g->v_read_context, read_context);
@@ -118,6 +183,8 @@ void host_publish_view(struct group_views *gv, int gi, struct efs_raft *r)
         V_STORE(g->v_stamp, V_LOAD(g->v_stamp) + 1);
     __atomic_add_fetch(&g->v_seq, 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&gv->view_mu);
+    if (led)
+        leader_waits_cut(gv, g->group, leader, term);
 }
 
 /* Sleep until the pump wakes this waiter or `end` passes. cv_mu HELD by

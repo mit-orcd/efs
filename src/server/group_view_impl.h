@@ -48,6 +48,9 @@ struct group_views {
      * never across the getters; a reader that keeps finding v_seq odd waits
      * on it instead of spinning. */
     pthread_mutex_t view_mu;
+    /* K205: armed leader exchanges. Leaf lock; a publisher takes it after view_mu is released. */
+    pthread_mutex_t leader_mu;
+    struct host_leader_wait *leader_waits;
     /* Sleepers (host_wait_applied, host_read_index) sleep under cv_mu, not
      * h->mu: their predicate is the published view, and the pump takes cv_mu
      * only to scan and count. */
