@@ -560,6 +560,8 @@ static int append_file_taken(efs_ino_t ino)
     return taken;
 }
 
+static void append_owed_start_locked(void);
+
 /* Wait until the file is free: a writer ends its hold, the worker gets owed
  * abandons answered. EFS_ERR_BUSY at the caller's deadline, or B after the wait
  * began in a wait scope. */
@@ -569,8 +571,10 @@ static int append_abandon_owed_wait(efs_ino_t ino)
     int rc = EFS_OK;
     efs_wait_begin(&w);
     pthread_mutex_lock(&g_owed.mu);
-    if (append_owed_locked(ino, 0))
+    if (append_owed_locked(ino, 0)) {
+        append_owed_start_locked();
         append_owed_kick();
+    }
     while (rc == EFS_OK && append_owed_locked(ino, 1))
         rc = efs_wait_cond(&w, &g_owed.cv, &g_owed.mu, NULL, 0);
     pthread_mutex_unlock(&g_owed.mu);
@@ -623,7 +627,8 @@ static int append_abandon_answered(int rc)
 static void *append_owed_main(void *unused);
 
 /* g_owed.mu held. A failed start leaves the file owed with no sender; the next
- * unanswered send and each pass of the open retry worker try again. */
+ * unanswered send, a write that waits for the file and each
+ * efs_open_retry_pass try again. */
 static void append_owed_start_locked(void)
 {
     __atomic_store_n(&efs_client_leader_moved, append_owed_leader_moved, __ATOMIC_RELEASE);

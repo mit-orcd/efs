@@ -162,6 +162,16 @@ int main(void) {
     append_abandon_pass();
     assert(g_owed.started && wait_ms(14, 5000) == EFS_OK && calls(14) == 1 && ends(14) == 1);
 
+    /* With no pass either (the open retry worker never started): a write that
+     * waits for the file starts the sender. */
+    append_abandon_stop();
+    g_owed.stop = 0;
+    answer(16, EFS_OK);
+    fail_create = 1;
+    append_owed_settle(owe(16, 16), 0);
+    assert(!fail_create && !g_owed.started && !calls(16));
+    assert(wait_ms(16, 5000) == EFS_OK && g_owed.started && calls(16) == 1 && ends(16) == 1);
+
     /* Unanswered: sent again whatever else comes back, until a verdict. */
     static const int again[] = { EFS_ERR_BUSY, EFS_ERR_NOT_PRIMARY, EFS_ERR_UNREGISTERED, EFS_ERR_NET };
     files[2] = (struct file){ .script = again, .refusals = 4, .verdict = EFS_OK };

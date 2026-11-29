@@ -1053,6 +1053,9 @@ int efs_open_retry_pass(uint64_t deadline)
     if (hold && !access(hold, F_OK))
         return EFS_OK;
 #endif
+    /* K191: here, not in the worker's loop, so a controlled stop's passes start
+     * a refused sender too, also when the worker itself never started. */
+    append_abandon_pass();
     uint64_t previous = efs_client_rpc_deadline_ms();
     if (previous && previous < deadline)
         deadline = previous;
@@ -1096,7 +1099,6 @@ static void *efs_open_retry_worker(void *unused)
         lookup_pin_expire();
         d2=stats_now_ms();
         append_publish_idle();
-        append_abandon_pass();
         d3=stats_now_ms();
         uint64_t pass_ms=d3-pass0;
         g_pass_n++;

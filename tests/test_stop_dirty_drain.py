@@ -112,6 +112,7 @@ static int efs_pending_create_drain(void){return create_pending?-13:EFS_OK;}
 static int efs_open_drain_pending(void) {return lease_pending?-16:EFS_OK;}
 static int owed; /* K191: an abandon is owed */
 static int append_abandon_owed(unsigned long long ino) {(void)ino;return owed;}
+static void append_abandon_pass(void) {}
 static uint64_t efs_dcache_pending_records(const char *reason) {(void)reason;return body_pending;}
 static void efs_client_report_pressure_stats(struct efs_report_pressure *p) {
  *p=(struct efs_report_pressure){.inflight_records=rounds<=flight_rounds};

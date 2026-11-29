@@ -610,7 +610,9 @@ MUTANTS.update({
     'K191: owed: pace: a new owed one waits out the pause': (
         APPEND, 'if (o->fresh) { o->fresh = 0; append_owed_kick(); }', '', OWED),
     'K191: owed: pace: a waiter waits out the pause': (
-        APPEND, 'if (append_owed_locked(ino, 0))\n        append_owed_kick();', '(void)0;', OWED),
+        APPEND, '        append_owed_kick();\n    }', '    }', OWED),
+    'K191: owed: pace: a waiter starts no sender': (
+        APPEND, '        append_owed_start_locked();\n        append_owed_kick();', '        append_owed_kick();', OWED),
     'K191: owed: pace: no leader hook': (
         APPEND, '__atomic_store_n(&efs_client_leader_moved, append_owed_leader_moved, __ATOMIC_RELEASE);',
         '(void)append_owed_leader_moved;', OWED),
