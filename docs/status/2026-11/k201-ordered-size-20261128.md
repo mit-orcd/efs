@@ -730,12 +730,19 @@ those cached chunks held the claim below them until the process ended. `close()`
 the fresh mount were as in the other runs.
 
 **`make test` on the same build** under a filter that refuses IP sockets (`socket(AF_INET)` and `AF_INET6` answer
-`EACCES`): 739 run, 20 failed, 4 NOTRUN, 3 of them host limits (8 jobs, 91 s wall with the 30 s build). 19 failures are
-tests that open IP sockets (one of them, `test_candidate_run.py`, shows only a failed script; it passes 54 of 54 on the
-Mac). One was real: `scripts/gen_settings.py --check`, because the count of fault hooks in `include/efs/settings.h` had
+`EACCES`): 739 run, 20 failed, 4 NOTRUN, 3 of them host limits (8 jobs, 91 s wall with the 30 s build). 19 failures
+carry the same names as the 19 socket failures of the filtered run on `abfbc4757` (one of them,
+`test_candidate_run.py`, shows only a failed script here; it passes 54 of 54 on the Mac). One was real: `scripts/gen_settings.py --check`, because the count of fault hooks in `include/efs/settings.h` had
 not followed this section's new hook; fixed in `4a2aca99e` (one number printed by the settings listing). After it,
 `gen_settings.py --check` passes and `test_settings_listing.py` passes on ports 18200 to 18202. `make test` was not run
-again whole on `4a2aca99e`; the 19 socket tests did not run on this host.
+again whole after it.
+
+**Mounted client tests the filter refused**, on `c0670824d` (source sum `324dfdd7d6941d3e`), ports 18200 to 18299, one
+at a time, 3 of 3 PASS each: `test_k90_unmount_enospc.py` (the gate's unmount after `ENOSPC`; 6.7 to 7.2 s),
+`test_k102_removed_inode_flush.py` (4.7 to 5.4 s), `test_b6_room_claimant.py` (7.2 to 7.7 s),
+`test_k38_swept_hint_live.py` (11.2 to 12.7 s), `test_k190_swept_base_live.py` (15.1 to 16.1 s) and
+`test_k88_chunk_hints_live.py` (about 4 s; its driver binary built first). No listener outside the range. The other 13
+filtered tests did not run on this head.
 
 ## 16. Not covered
 
@@ -817,6 +824,7 @@ python3 tests/test_pub_units.py                                                 
 # `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`
 EFS_TEST_TARGET=test EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh                # the same, whole unit list
 EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_settings_listing.py
+make -j16 tests/test_k88_chunk_hints; for t in k90_unmount_enospc k102_removed_inode_flush b6_room_claimant k38_swept_hint_live k190_swept_base_live k88_chunk_hints_live; do EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_$t.py; done
 # section 14, in the stick_chunk3.py copies (short and long); release after 10 or 40 s; also: close
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 <repo>/scripts/evidence/k201/stall_sync.py $PWD fsync 40)
 ```
@@ -858,6 +866,7 @@ and stop their members; delete the run directories.
 | section 15, the source of the commit that adds its walls | `84431578b65e` | `fe5b2d281be8`, faults `0d501ad8dc48` |
 | section 15, `99705f4c5` | `55a940134910` | `564a310b3fb5`, faults `4207f1fc8269` |
 | section 15, `8069709ff` (`fullwait-client` `a1212751f8e1`) | `ccc82ef37719` | `3487bdb203d9`, faults `c73738319a93` |
+| section 15, `c0670824d` (`fullwait-client` `560a467dc11b`) | `64732a88d13c` | `7f25dcbca6ef`, faults `580e168b0bfb` |
 | devel `08e7fd97e` with the send trace / fault build | `0bcd62b5322e` / `9c8aa6e358ed` | `96aeb35aadc6`, faults `5d10e34ce4c9` / faults `bc9ba05ea43d` |
 
 The devel trees take the branch's `scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py` (devel
@@ -873,5 +882,6 @@ Raw logs, outside Git on the author's Mac, listed in `/Users/mike/efs-artifacts/
 `k201/k201-fcstor004-logs-20261129b.tar.gz` (`99d4338617580214…`: logs, scripts and results of Nov 29, section 15's
 series on `99705f4c5` included; the unit runs on it are not in it),
 `k201/k201-fcstor004-logs-20261129c.tar.gz` (`2e2568934698aa07…`: the run scripts, build, unit, sanitizer, mutant,
-mounted and `make test` outputs on `8069709ff`). Logs only, without member stores or built trees; the run tree on
+mounted and `make test` outputs on `8069709ff`),
+`k201/k201-fcstor004-logs-20261129d.tar.gz` (`429acaa40f9cd819…`: the six mounted client tests on `c0670824d`). Logs only, without member stores or built trees; the run tree on
 fcstor004 was deleted after archiving.
