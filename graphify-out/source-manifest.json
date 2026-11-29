@@ -2021,7 +2021,7 @@
     "tests/test_lookup_path_authority.py": 1,
     "tests/test_lookup_read_group.py": 1,
     "tests/test_lookup_replacement.py": 2,
-    "tests/test_make_test_recipe.py": 2,
+    "tests/test_make_test_recipe.py": 3,
     "tests/test_make_test_summary_runner.py": 8,
     "tests/test_map_fresh_open.py": 1,
     "tests/test_member_limit.py": 1,
@@ -2510,7 +2510,7 @@
     "docs/how-it-works/settings.md": "c1c22bab7cdc61b14ddfeb4e5581f039015484548c4cf4bdbf2997bbffefcdd3",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
-    "docs/how-it-works/testing.md": "3f7754afeb96cdbe24f6596fe6a453aef5372bf7b5c46eb7684d7e2e903d818b",
+    "docs/how-it-works/testing.md": "5faad4664ec1b28e9832aca39251f43c3db8411aafc6cb409a095284c8b2c2a9",
     "docs/how-it-works/verification.md": "f6903aae01af5eac47ef837a31544d2033f505803fc9066daadac5198ff9c270",
     "docs/how-it-works/write-path-map.md": "16cb8f5711b2061a5b7781973c61cd446d000cc22ebeaca6e0d8727872179eff",
     "docs/operations/runbooks.md": "0794184671348626a05380aeca58e9b26c64f4413cd9f6e6893e347b12a486e9",
@@ -3521,7 +3521,7 @@
     "scripts/graph-community-labels.py": "f06ed2e51fe653159b5fe9625e6731e2b86ffca1ef761fd4bfafee86f9021dd6",
     "scripts/install-code-graph-hooks.py": "76963083b38e009a044c6daf69fdc8d7e5af5c343a6cc927d8048515d62fe6f8",
     "scripts/leader_placement.py": "9ad991ac6d4b93dabe4caa207f1cec96ed3afe22cc039a4bb184ae1bab0acf35",
-    "scripts/make_test_summary.sh": "c94aa8107281bb787bd6ef4aa14c97d5f230434d9b5d293f973a274bb3355407",
+    "scripts/make_test_summary.sh": "a3ffd03dd824f2a4de862a6afa16c82055a7d3496fa7567eea506a9da3ede4aa",
     "scripts/measure_question_routes.py": "d1e46d424bf3df89d7eeba0614bdbf7d4521e2a5c4a7a2ddc13e1bf126f1c76a",
     "scripts/metrics_e2e_report.py": "fd4ae41a1884f4146a286f0bcdb6a34f54626c4e653173bc9b5ebdeaecfb8d6e",
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
@@ -4565,8 +4565,8 @@
     "tests/test_lookup_path_authority.py": "e9f222d806b9663dff52e0bac85c7d40ac6fa52d277ce16f1527c2c8128bd191",
     "tests/test_lookup_read_group.py": "d4348cf67e6ee604ec02b983919ac5ba45b9376c63576e90cbc2ee9f8dd5a1e6",
     "tests/test_lookup_replacement.py": "b489e12dd58c6dcf26e3720f012e47affcecc0794c820d7b956db35831dd4094",
-    "tests/test_make_test_recipe.py": "cbeb1039a1c66b4e382e8d795ac8522b37250fdb4da4cdfc9b019f807d80bb2b",
-    "tests/test_make_test_summary_runner.py": "e0cee30b9f676a9d9238effa68be6ed9c6b64f3ae9dbb4d4a0e52111b5266ea8",
+    "tests/test_make_test_recipe.py": "e667f63121d17316a9ba4a569ba5262b0d8d1dec2c93458d5d73c995483a5b79",
+    "tests/test_make_test_summary_runner.py": "d0a2e6d369fd6a6c56f97b2670c819a4b3d646945906493b55f12590b5742b57",
     "tests/test_map_fresh_open.py": "08c18cb7b0b4428a0a63f2ca6ee5703c9dc245fe681ce8b54354f0555bae5a47",
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
     "tests/test_member_view.c": "363e175b2df1f897d697d9b563004aff3745c718ee0ebbc777670d0219184810",
@@ -5025,10 +5025,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3853
+    "calls": 3854
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2d9e799c4352d2790ce557898f01243be6ae3088"
+  "source_commit": "fde922e9bff4f222fc84e2360e16a8c9b1d171e3"
 }

@@ -142,6 +142,18 @@ EXCLUSIVE=re.compile(r"rdma|shutdown|client_processes|server_processes|cluster_s
                      r"tsan|make_test_summary|fork_oracle|stage_evict_lru|"
                      r"test_kv_snap_import$|test_snap_import_pump$|test_raft_rotate_stall|"
                      r"bench|test_soak\.py|test_pack_dup_candidate|test_w166_authority|test_report_stepdown|test_stop_progress")
+# A second lane inside the exclusive phase: the LANE commands run one after the
+# other while the BESIDE commands run one after the other. BESIDE names each
+# command (a new test stays alone until it is added): no process discovery, and
+# none of the prefill, REPORT or stop-progress clocks above. Every other
+# exclusive command still runs alone, before both.
+# tests/test_make_test_recipe.py models the same split.
+LANE=re.compile(r"test_read_proof_shutdown|test_opid_admission")
+BESIDE=re.compile(r"test_rdma_(arena|fork_poller|gid|handler_alignment|handoff|memcheck|progress_ready|registry_probe|"
+                  r"reply_budget|segmented|setup_reentry|trace|xprt)\b|efs-rdma-message|test_qualify_rdma_live|"
+                  r"test_shutdown_(blocked_io|bounded|stuck_worker)|test_bench_(latency|lookup_walk|published)|"
+                  r"test_session_latch_tsan|test_direct_read_fork_oracle|test_heartbeat_shutdown|test_gc_reap_shutdown|"
+                  r"test_soak_monitor_shutdown")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
 import threading
@@ -191,7 +203,16 @@ else:
             pending.remove(pick); slots=min(budget(pick[1])[1],jobs); free-=slots
             t=threading.Thread(target=pooled_one,args=(pick[0],pick[1],slots)); t.start(); threads.append(t)
     for t in threads: t.join()
-    for i,c in alone: one(i,c)
+    lane=[ic for ic in alone if LANE.search(ic[1])]
+    beside=[ic for ic in alone if ic not in lane and BESIDE.search(ic[1])]
+    for ic in alone:
+        if ic not in lane and ic not in beside: one(*ic)
+    def second_lane():
+        # its own scratch, as in the pool: the other lane uses TMPDIR itself
+        for i,c in lane: one(i,c,os.path.join(os.environ.get("TMPDIR",os.path.abspath("tmp")),"case-%d"%i))
+    side=threading.Thread(target=second_lane); side.start()
+    for ic in beside: one(*ic)
+    side.join()
 # A command whose worker raised left no verdict: it must not count as passed.
 for i in sorted(set(range(len(cmds)))-completed):
     fails.append((i,1,cmds[i].split("\n")[0][:150],"runner did not complete or capture this command; see the runner's stderr","<runner stderr>"))

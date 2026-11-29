@@ -203,6 +203,21 @@ try:
     assert Path(d,'ran.log').read_text().splitlines()==[
         'pooled','test_pack_dup_candidate','test_w166_authority','test_report_stepdown','test_stop_progress']
 
+    # The second lane: a command that is neither LANE nor BESIDE runs first,
+    # wherever the recipe lists it; then the lane's commands run in series, in
+    # their own TMPDIR, while the BESIDE series runs. The fifo only completes
+    # when a LANE and a BESIDE command are alive together.
+    cmds = ('cat meet >> ran.log; echo "test_read_proof_shutdown $TMPDIR" >> ran.log\n'
+            'echo "test_opid_admission $TMPDIR" >> ran.log\n'
+            'echo "test_shutdown_blocked_io $TMPDIR" > meet\n'
+            'mkfifo meet; echo "test_stop_progress $TMPDIR" >> ran.log\n')
+    rc,s,d=run(cmds,timeout=10,jobs=4);dirs.append(d)
+    assert rc==0,(rc,s)
+    rows=[l.split() for l in Path(d,'ran.log').read_text().splitlines()]
+    assert [r[0] for r in rows]==['test_stop_progress','test_shutdown_blocked_io',
+                                  'test_read_proof_shutdown','test_opid_admission'],rows
+    assert [r[1].rpartition('/')[2] for r in rows]==['tmp','tmp','case-0','case-1'],rows
+
     # Explicit external scratch must stay external, including pool children.
     with tempfile.TemporaryDirectory(prefix='efs-summary-external-') as external:
         env=dict(os.environ,EFS_TEST_JOBS='2',TMPDIR=external)
@@ -253,4 +268,4 @@ finally:
         for d in dirs: shutil.rmtree(d, ignore_errors=True)
     else:
         print('kept failed runner fixtures: ' + ', '.join(dirs), file=sys.stderr)
-print('make_test_summary runner: pass 0, failure 1, timeout 1, incomplete 3, empty 1, parallel pool exactly-once/TMPDIR/exclusive, budgets largest-first/slots/OVERBUDGET, full failure logs PASS')
+print('make_test_summary runner: pass 0, failure 1, timeout 1, incomplete 3, empty 1, parallel pool exactly-once/TMPDIR/exclusive, second lane, budgets largest-first/slots/OVERBUDGET, full failure logs PASS')
