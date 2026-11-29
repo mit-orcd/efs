@@ -6,6 +6,7 @@ root=Path(__file__).resolve().parents[1];s=(root/'src/client/inode_rpc.c').read_
 def fn(p):
  a=s.index(p);return s[a:s.index('\n}',a)+2]
 code=r'''
+#include "efs/busy_pace.h"
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}

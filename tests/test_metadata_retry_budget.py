@@ -8,6 +8,7 @@ def fn(prefix,second=False):
  if second:a=s.index(prefix,a+len(prefix))
  return s[a:s.index('\n}',a)+2]
 code=r'''
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/protocol.h"
 #include "efs/meta_cmd.h"

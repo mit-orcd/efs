@@ -6,6 +6,7 @@ root=Path(__file__).resolve().parents[1]
 s=(root/'src/client/inode_rpc.c').read_text();start=s.index('static int rpc_writer_retry_pause(unsigned attempt)\n{')
 function=s[start:s.index('\n}',start)+2]
 source=r'''
+#include "efs/busy_pace.h"
 #include "efs/common.h"
 #include <assert.h>
 #include <stdio.h>

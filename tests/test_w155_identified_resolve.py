@@ -41,6 +41,7 @@ client = ''.join([
     fn('static int rpc_send_recv_dual(', 2)])
 
 code = r'''
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/protocol.h"
 static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }

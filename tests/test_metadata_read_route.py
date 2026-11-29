@@ -25,6 +25,7 @@ static struct efs_conn conns[5]={{0},{1},{2},{3},{4}};
 static unsigned down,unavailable,calls[5];
 static efs_node_id_t leaders[2];
 #define g_group_leader leaders
+static void (*efs_client_leader_moved)(void);
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static efs_node_id_t rpc_leader_of(uint8_t g){return leaders[g>>1];}
 static int efs_client_node_is_down(efs_node_id_t id){return !!(down&(1u<<id));}

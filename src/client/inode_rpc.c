@@ -1,3 +1,4 @@
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
@@ -757,6 +758,8 @@ static uint32_t raft_group_voters(uint8_t group, int n)
 static efs_node_id_t g_group_leader[2];
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 
+void (*efs_client_leader_moved)(void);
+
 static void rpc_note_leader(uint8_t group, efs_node_id_t nid)
 {
     unsigned gi = group >> 1;
@@ -764,8 +767,12 @@ static void rpc_note_leader(uint8_t group, efs_node_id_t nid)
     if (gi >= 2 || nid == 0 || nid > EFS_RAFT_MAX_PEERS)
         return;
     efs_node_id_t previous=__atomic_exchange_n(&g_group_leader[gi],nid,__ATOMIC_RELAXED);
-    if (previous != nid)
+    if (previous != nid) {
         efs_meta_read_route_reset(&g_read_routes);
+        void (*moved)(void) = __atomic_load_n(&efs_client_leader_moved, __ATOMIC_ACQUIRE);
+        if (moved)
+            moved();
+    }
 }
 
 static efs_node_id_t rpc_leader_of(uint8_t group)
@@ -2298,7 +2305,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
 
 static int rpc_writer_retry_pause(unsigned attempt)
 {
-    unsigned delay = 50000u << (attempt < 4 ? attempt : 4);
+    unsigned delay = EFS_BUSY_PACE_MS(attempt) * 1000u;
     uint64_t deadline = efs_client_rpc_deadline_ms();
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;

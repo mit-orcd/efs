@@ -595,6 +595,9 @@ struct efs_ino_size_rec;
 void efs_client_rpc_set_deadline_ms(uint64_t mono_ms);
 uint64_t efs_client_rpc_deadline_ms(void);
 int efs_client_rpc_past_deadline(void);
+/* NULL, or called when the noted leader of a metadata group changes, from the
+ * thread that read the reply: it must not block. */
+extern void (*efs_client_leader_moved)(void);
 /* K191: nonzero when the thread's deadline leaves less than one answer time
  * (never without a deadline). A request that changes the cluster is then not
  * sent: its answer would be cut, and what it did could not be told from

@@ -48,7 +48,9 @@ code = r'''
 #include <sys/types.h>
 #include <unistd.h>
 #include "client_internal.h"
+#include "efs/busy_pace.h"
 #include "progress.h"
+void (*efs_client_leader_moved)(void); /* inode_rpc.c */
 #include "efs/write_extent.h"
 #define EFS_APPEND_ABANDON_MS 100u
 #define EFS_APPEND_HOLDER_MS 1000u

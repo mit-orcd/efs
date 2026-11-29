@@ -1329,6 +1329,7 @@ tests/faults/fault_sim: tests/faults/fault_sim.c src/sim/sim.o src/sim/sim_raft.
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
 src/client/inode_rpc.o: src/client/metadata_read_route.h
+src/client/inode_rpc.o src/client/efs_fuse/append.o: include/efs/busy_pace.h
 
 tests/measure/metadata_route_smoke: tests/measure/metadata_route_smoke.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)

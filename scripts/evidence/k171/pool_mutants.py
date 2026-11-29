@@ -585,7 +585,7 @@ MUTANTS.update({
         APPEND, 'while (stats_now_ms() < until && !efs_wait_over(&w)) {', 'while (stats_now_ms() < until) {',
         RESERVE),
     'K191: owed: a send has no bound of its own': (
-        APPEND, '        efs_client_rpc_set_deadline_ms(stats_now_ms() + EFS_APPEND_ABANDON_MS);\n        int rc =',
+        APPEND, '        efs_client_rpc_set_deadline_ms(until);\n        int rc =',
         '        int rc =', OWED),
     'K191: owed: BUSY is a verdict': (
         APPEND, 'return rc == EFS_OK || rc == EFS_ERR_FENCED ||', 'return rc == EFS_OK || rc == EFS_ERR_BUSY || rc == EFS_ERR_FENCED ||', OWED),
@@ -605,6 +605,31 @@ MUTANTS.update({
     'K191: owed: destroy does not stop the worker': (APPEND, '    g_owed.stop = 1;\n', '', OWED),
     'K191: owed: a stopped mount starts a worker': (
         APPEND, 'if (!g_owed.started && !g_owed.stop)', 'if (!g_owed.started)', OWED),
+    'K191: owed: pace: every unanswered send is a kick': (
+        APPEND, 'if (o->fresh) { o->fresh = 0; append_owed_kick(); }', 'append_owed_kick();', OWED),
+    'K191: owed: pace: a new owed one waits out the pause': (
+        APPEND, 'if (o->fresh) { o->fresh = 0; append_owed_kick(); }', '', OWED),
+    'K191: owed: pace: a waiter waits out the pause': (
+        APPEND, 'if (append_owed_locked(ino, 0))\n        append_owed_kick();', '(void)0;', OWED),
+    'K191: owed: pace: no leader hook': (
+        APPEND, '__atomic_store_n(&efs_client_leader_moved, append_owed_leader_moved, __ATOMIC_RELEASE);',
+        '(void)append_owed_leader_moved;', OWED),
+    'K191: owed: pace: a leader noted by its own send is a kick': (
+        APPEND, 'if (!t_owed_worker)\n        append_owed_kick();', 'append_owed_kick();', OWED),
+    'K191: owed: pace: a new leader is told to nobody': (
+        TURN, '        if (moved)\n            moved();\n', '        (void)moved;\n', 'test_client_leader_forget'),
+    'K191: owed: pace: a kick during a round is lost': (
+        APPEND, 'else append_owed_pause(attempt++, seen);',
+        'else { seen = __atomic_load_n(&g_owed.kicks, __ATOMIC_ACQUIRE); append_owed_pause(attempt++, seen); }', OWED),
+    'K191: owed: pace: a kick starts the ladder again': (
+        APPEND, 'else append_owed_pause(attempt++, seen);',
+        'else { append_owed_pause(attempt++, seen); '
+        'if (__atomic_load_n(&g_owed.kicks, __ATOMIC_ACQUIRE) != seen) attempt = 0; }', OWED),
+    'K191: owed: pace: a send at its bound is paced': (
+        APPEND, 'early += !answered && now < until;', 'early += !answered;', OWED),
+    'K191: owed: pace: no pause': (APPEND, 'early += !answered && now < until;', '(void)until;', OWED),
+    'K191: owed: pace: destroy waits out the pause': (
+        APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
     'K191: the send gate is open': (
         APPEND, OGATE, '            if (0 && !file && append_file_taken(ino)) {', RESERVE),
     'K191: the gate counts an attempt': (

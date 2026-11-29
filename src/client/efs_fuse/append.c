@@ -4,6 +4,7 @@
 #include "open.h"
 #include "writeback.h"
 #include "../put_full.h"
+#include "efs/busy_pace.h"
 
 /* Serialize O_APPEND reserve+patch with close/fsync flush. Four threads
  * each write+close: without this, two flushes GET the same unpublished
@@ -502,16 +503,36 @@ struct append_owed {
     struct efs_opid_req q;
     int slot, used, busy; /* busy: a thread is sending it */
     int held; /* its writer's reservation, not (yet) an abandon; busy stays set */
+    int fresh; /* owed, and no send of it has gone unanswered yet */
 };
 static struct {
     pthread_mutex_t mu;
     struct efs_cv cv;    /* an abandon was answered */
     pthread_cond_t work; /* the worker: one is left to send, or stop */
+    struct efs_cv retry; /* the worker's pause: a kick or stop ends it */
+    uint64_t kicks;      /* atomic */
     pthread_t thread;
     int started, stop;
     struct append_owed e[EFS_OPID_REPLY_CACHE];
 } g_owed = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = EFS_CV_INIT,
-             .work = PTHREAD_COND_INITIALIZER };
+             .work = PTHREAD_COND_INITIALIZER, .retry = EFS_CV_INIT };
+
+/* A new owed abandon, a waiter for its file, or a new group leader: a paused
+ * worker sends at once. Any thread, any lock held: g_owed.mu is not taken. */
+static void append_owed_kick(void)
+{
+    __atomic_add_fetch(&g_owed.kicks, 1, __ATOMIC_RELEASE);
+    efs_cv_broadcast(&g_owed.retry);
+}
+
+/* A leader noted by the worker's own send is no kick: that send already went on
+ * to it, and a note that flips on each send would leave no pause. */
+static __thread int t_owed_worker;
+static void append_owed_leader_moved(void)
+{
+    if (!t_owed_worker)
+        append_owed_kick();
+}
 
 /* An entry of ino (0: of any file); held_too: a writer's hold counts. */
 static int append_owed_locked(efs_ino_t ino, int held_too)
@@ -548,6 +569,8 @@ static int append_abandon_owed_wait(efs_ino_t ino)
     int rc = EFS_OK;
     efs_wait_begin(&w);
     pthread_mutex_lock(&g_owed.mu);
+    if (append_owed_locked(ino, 0))
+        append_owed_kick();
     while (rc == EFS_OK && append_owed_locked(ino, 1))
         rc = efs_wait_cond(&w, &g_owed.cv, &g_owed.mu, NULL, 0);
     pthread_mutex_unlock(&g_owed.mu);
@@ -581,6 +604,7 @@ static void append_owe(struct append_owed *o)
 {
     pthread_mutex_lock(&g_owed.mu);
     o->held = 0;
+    o->fresh = 1;
     o->since_ms = o->said_ms = stats_now_ms();
     pthread_mutex_unlock(&g_owed.mu);
 }
@@ -602,6 +626,7 @@ static void *append_owed_main(void *unused);
  * unanswered send and each pass of the open retry worker try again. */
 static void append_owed_start_locked(void)
 {
+    __atomic_store_n(&efs_client_leader_moved, append_owed_leader_moved, __ATOMIC_RELEASE);
     if (!g_owed.started && !g_owed.stop)
         g_owed.started = pthread_create(&g_owed.thread, NULL, append_owed_main, NULL) == 0;
 }
@@ -629,6 +654,7 @@ static void append_owed_settle(struct append_owed *o, int answered)
     } else {
         append_owed_start_locked();
         pthread_cond_signal(&g_owed.work);
+        if (o->fresh) { o->fresh = 0; append_owed_kick(); }
     }
     pthread_mutex_unlock(&g_owed.mu);
     if (!answered) return;
@@ -636,10 +662,10 @@ static void append_owed_settle(struct append_owed *o, int answered)
 }
 
 /* One send of each owed abandon that no thread is sending. Returns how many
- * were left unanswered. */
+ * were left unanswered before their send's bound: the ones to pace. */
 static int append_owed_send(void)
 {
-    int left = 0;
+    int early = 0;
     for (unsigned i = 0; i < EFS_OPID_REPLY_CACHE; i++) {
         struct append_owed *o = &g_owed.e[i];
         pthread_mutex_lock(&g_owed.mu);
@@ -648,7 +674,8 @@ static int append_owed_send(void)
         pthread_mutex_unlock(&g_owed.mu);
         if (!take) continue;
         int retired = 0;
-        efs_client_rpc_set_deadline_ms(stats_now_ms() + EFS_APPEND_ABANDON_MS);
+        uint64_t until = stats_now_ms() + EFS_APPEND_ABANDON_MS;
+        efs_client_rpc_set_deadline_ms(until);
         int rc = efs_client_session_fenced() ? EFS_ERR_FENCED :
             efs_client_rpc_append_abandon(g_client.export_id, o->ino, o->len, &o->q,
                                           &retired);
@@ -665,9 +692,9 @@ static int append_owed_send(void)
             fflush(stderr);
         }
         append_owed_settle(o, answered);
-        left += !answered;
+        early += !answered && now < until;
     }
-    return left;
+    return early;
 }
 
 static int append_owed_idle_locked(void)
@@ -678,13 +705,31 @@ static int append_owed_idle_locked(void)
     return 0;
 }
 
-/* No event says that an owed abandon can be delivered now: before a round it
- * backs off as the write's own retry does, longer after one that left some. */
+/* Until the ladder's time, a kick since `seen`, or stop. */
+static void append_owed_pause(unsigned attempt, uint64_t seen)
+{
+    uint64_t until = efs_wait_now_ms() + EFS_BUSY_PACE_MS(attempt);
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&g_owed.mu);
+    while (!g_owed.stop && efs_wait_now_ms() < until &&
+           __atomic_load_n(&g_owed.kicks, __ATOMIC_ACQUIRE) == seen &&
+           efs_wait_cond(&w, &g_owed.retry, &g_owed.mu, NULL, until) == EFS_OK)
+        ;
+    pthread_mutex_unlock(&g_owed.mu);
+    efs_wait_end(&w, NULL);
+}
+
+/* An answer without a verdict (a server's BUSY) may be followed by no event at
+ * all, so after one the worker paces its next round, on the client's BUSY
+ * ladder; a kick or destroy ends the pause. A send that ran to its bound has
+ * already waited: the next round follows at once. */
 static void *append_owed_main(void *unused)
 {
     (void)unused;
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
-    unsigned delay_us = 2000;
+    t_owed_worker = 1;
+    unsigned attempt = 0;
     for (;;) {
         pthread_mutex_lock(&g_owed.mu);
         while (!g_owed.stop && !append_owed_idle_locked())
@@ -692,9 +737,10 @@ static void *append_owed_main(void *unused)
         int stop = g_owed.stop;
         pthread_mutex_unlock(&g_owed.mu);
         if (stop) return NULL;
-        usleep(delay_us);
-        if (!append_owed_send()) delay_us = 2000;
-        else if (delay_us < 100000u) delay_us *= 2;
+        /* before the round: a kick during it ends the pause that follows */
+        uint64_t seen = __atomic_load_n(&g_owed.kicks, __ATOMIC_ACQUIRE);
+        if (!append_owed_send()) attempt = 0;
+        else append_owed_pause(attempt++, seen);
     }
 }
 
@@ -708,6 +754,7 @@ void append_abandon_stop(void)
     g_owed.started = 0;
     pthread_cond_broadcast(&g_owed.work);
     pthread_mutex_unlock(&g_owed.mu);
+    efs_cv_broadcast(&g_owed.retry);
     if (started)
         pthread_join(g_owed.thread, NULL);
 }

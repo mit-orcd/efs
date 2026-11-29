@@ -51,6 +51,9 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { if (n == 3) asked
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid) { *nid = 1; return &conns[1]; }
 ''' + fn('static uint32_t raft_group_voters(') + '''
 static efs_node_id_t g_group_leader[2];
+static void (*efs_client_leader_moved)(void);
+static unsigned moves;
+static void on_move(void) { moves++; }
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 ''' + fn('static void rpc_note_leader(') + fn('static efs_node_id_t rpc_leader_of(') + \
     fn('static void rpc_forget_leader(') + fn('static struct efs_conn *raft_voter_conn_skip(') + r'''
@@ -61,7 +64,10 @@ int main(void)
     efs_node_id_t nid = 0;
     assert(efs_raft_shard_group(shard) == g2);
     /* Node 3 led group 2: the note and a read route name it. */
+    efs_client_leader_moved = on_move;
     rpc_note_leader(g2, 3);
+    rpc_note_leader(g2, 3);
+    assert(moves == 1); /* told of a change of leader, not of each reply */
     efs_meta_read_route_note(&g_read_routes, 77, 3);
     assert(raft_voter_conn_skip(shard, &nid, 0)->node == 3 && asked_halted == 1);
     /* Group 2 moved to node 1: node 3 refuses with hint 1. */

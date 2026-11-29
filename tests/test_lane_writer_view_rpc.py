@@ -13,6 +13,7 @@ hintless = text[hl_start:text.index('\n}', hl_start) + 2]
 hint_start = text.index('static struct efs_conn *rpc_hint_or_voter(')
 hint = text[hint_start:text.index('\n}', hint_start) + 2]
 source = r'''
+#include "efs/busy_pace.h"
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}

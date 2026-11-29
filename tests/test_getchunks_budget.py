@@ -7,6 +7,7 @@ root=Path(__file__).resolve().parents[1];s=(root/'src/client/inode_rpc.c').read_
 def fn(prefix):
  a=s.index(prefix);return s[a:s.index('\n}',a)+2]
 code=r'''
+#include "efs/busy_pace.h"
 #include "efs/protocol.h"
 #include "efs/kv_key.h"
 #include <assert.h>
