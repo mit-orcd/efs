@@ -194,6 +194,20 @@ A line counts only when it ends `-> NET`: the call's deadline had passed (every 
 
 The forward waits the fix covers are gone; the application result is not shown better. In the three runs with a cut the mount's lost exchanges were logged about 30 s later, which is path b. Whether 12 against 10 failures is chance is not determined. Raw logs: `f1/fcstor006-f1-rdma-logs.tar.gz` (`eacd63f503b84535`), binaries `f1/fcstor006-f1-binaries.sha256`.
 
+### Re-run on the hand-over head (intel1)
+
+Source `7f85eac15` (the F1 commits on devel `5ec369398`, which adds no `src/` change). "Before" is the same tree with `src/` and `include/` of devel `5ec369398`.
+
+| Check | Result |
+|---|---|
+| `make test` (units) | `UNITS rc=0` |
+| `tests/test_k205_forward_cut.py` before | **0 of 5 PASS**: `ftruncate()` errno 16 after 8.00 s, wall 12.1 to 12.8 s |
+| `tests/test_k205_forward_cut.py` with F1 | **20 of 20 PASS** (0.55 to 0.96 s), wall 5.4 to 6.9 s |
+| Mutants (`mutants.py`) | **35 of 35 killed** |
+| `sanitizer_check.sh` tsan and asan, `group_view_interface read_proof_interface read_proof_shutdown k205_forward_cut_live` | **4 of 4 PASS** each (the copy's `k33_daemons.free_port` limited to 18700-18799, not committed) |
+
+Identity (sha256, first 16 hex): before `tests/faults/efsd` `352fa6dfcd15afce`, `efs-fuse` `427b4641878e6cb5`; with F1 `eca0c968739181d4`, `430d215354b2f631`. Raw logs: `f1/intel1-f1-handover-head-logs.tar.gz` (`13bc65dda810d852`). The mounted test is in both sanitizer lists and **not in the Makefile or `tests/budgets.tsv`**.
+
 ### Limits
 
 * Not covered: a member with no replica of the command's group (6 and 9 members) has no view to cut on; a forward to a hinted member is cut only by a newer view; the dial before the peer pool (`efs_connect_tcp` itself) is not shut down.
