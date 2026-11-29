@@ -192,6 +192,7 @@
     "scripts/evidence/e2/report_units_mutants.py": 1,
     "scripts/evidence/ed/tag_audit.py": 7,
     "scripts/evidence/efficiency/review3_cost_probe.py": 7,
+    "scripts/evidence/efficiency/review4_cost_probe.py": 6,
     "scripts/evidence/efficiency/review_cost_probe.py": 3,
     "scripts/evidence/efs-query-tail/corr.py": 1,
     "scripts/evidence/efs-query-tail/instrument.py": 2,
@@ -2726,6 +2727,7 @@
     "scripts/evidence/e2/report_units_mutants.py": "3e504c3379e1f5ce9bd18b03c5ca699d92856660207273f2f19ed683882d4846",
     "scripts/evidence/ed/tag_audit.py": "8249d0920d1703c51dbcac46c6306dc324f7aacc3c48f5c7f9e365483f71f6aa",
     "scripts/evidence/efficiency/review3_cost_probe.py": "ef7faa3656e93a5b9a87be99d5ef89d6815144228dcb30e026cd87436109b726",
+    "scripts/evidence/efficiency/review4_cost_probe.py": "16df37be8c77f8ed18c7b32b78ef1094224fb1cce4544ff3004054f499066270",
     "scripts/evidence/efficiency/review_cost_probe.py": "29106ecc236b86e2868cc7a6d666c3ed0bc59dbfa226c8f155d1bc2ae3e4161c",
     "scripts/evidence/efs-query-tail/corr.py": "ce0f417ca543f62d1ce36178a28d03911d853f19365db34e4d5989c8ecc022f1",
     "scripts/evidence/efs-query-tail/instrument.py": "16f8439ab6b1ed53be94f8182c7a521ac4be89f0c68b17e759e6960d6d9c442d",
@@ -5035,10 +5037,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3862
+    "calls": 3868
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "805b7ed76010d8ef40414f9c4797ed4022a750bf"
+  "source_commit": "661285f5c504039c2b65de1f1287fa40ff705ce7"
 }
