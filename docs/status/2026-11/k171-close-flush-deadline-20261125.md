@@ -21,6 +21,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The review of commit 4 (section 37, Nov 29), `db5750838`: the blocking finding (a halted leader keeps an owed abandon unanswered) is not confirmed on TCP, RDMA live NOTRUN; an `O_APPEND` `write()` that returned about 9 s past its 30 s is fixed. PASS on `xorinox` for the runs listed; the worker's sleep backoff is unchanged, a question open. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **The whole-file gate for K201's cut (section 38, Nov 29): PASS on macOS and `xorinox` (units, mutants, TSan, ASan/UBSan, mounted runs that never raise it). Nothing on this branch calls it. NOTRUN: gcc 11, `make test-all`, a mount in which it goes up.**
 - **The owed abandon's pace and the halted leader over RDMA ([section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29)), `a9bd9dfb1`: the worker's sleep backoff is replaced by a paced wait that events end, PASS on `xorinox` for the runs listed. Over RDMA on `fcstor005` an owed abandon was answered 15.0 s after the quorum returned, and `open()` and `mkdir()` begun then succeeded only after 30.1 s, with the change and without it: the test's 20 s bound FAILS there. NOTRUN: `make test`, `make test-all`, a cluster across hosts.**
+- **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries. NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -2989,3 +2990,178 @@ EFS_TEST_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 MEMBER_PROOF=1 python3 scripts/evide
 Add `K171H_QUIET=1` or `K171H_CONTROL=1` for the other two modes, and `EFS_TEST_TRANSPORT=tcp` for the TCP run. Without the change: the same in a tree with `git diff a9bd9dfb1 7a77fb889 -- src include Makefile` applied. Expected with an abandon owed and probes at once: FAIL on the probe bound. Cleanup: remove the tree and `TMPDIR`; a failed run keeps its directory there and says where.
 
 Text logs, outside Git, in `~/efs-artifacts/k171-s3-20261129/` (SHA-256): `xorinox/logs.tar.gz` `950ee3dffe1fc21a279e9d1265a1d57c9dd9356477e89c9692d3f5588eb7212d`, `fcstor005/logs.tar.gz` `dc37f4aacb7035fc8ccd4d92014ded942214c8e69e26e4aebf65dd4602046e20`. The remote trees were deleted.
+
+## 40. The idle writer: a file's REPORT is asked for when its last upload ends (Nov 29)
+
+**Verdict: PENDING-VERIFY.** Purpose: the second finding of [K201](../k/K201.md)'s review (S2), released by the coordinator: when a writer makes no further call, nobody sends the REPORT that would publish what an earlier one left out. Source `fb9d7b807` and `2ee514e14`; test `d623f15cb`.
+
+**In POSIX terms.** A process `write()`s and then does nothing more with the file: no `fsync()`, no `close()`. Another mount's `stat()` and `read()` show only what a REPORT has published; the rest reads as the previous size and content, without an errno, for as long as the writer idles. With this change one more REPORT is asked for once the file's uploads have ended. No errno and no wait changes. It does not make every written byte visible (limits below).
+
+### The trigger
+
+`report_idle_ask` asks the flush thread for the file when it has **no open PUT window** and a chunk has landed since the last REPORT took its dirty record. It runs after every window close but the retired base fetch's (nothing was uploaded), after a landing, and at the end of a REPORT run for each file the run detached marks from. At the close inside the reclaim flush, under the cache locks, it asks without the landing condition. `put_win_busy` (`put_window.c`) answers the window question.
+
+**Lock order.** New: cache mutexes, then `meta_flush_mu`. No path takes a cache mutex, or any other mutex, while it holds `meta_flush_mu`: its holders are `meta_flush_queue` (queue operations only), `meta_flush_main` (unlocks before the REPORT) and `efs_client_stop_meta_flush` (sets the stop flag); found with `grep -rn meta_flush_mu src include`. The first build of the reclaim site had an inversion: without a flush pool the enqueue takes `dirty_mu`, which a REPORT's snapshot holds while it takes cache mutexes. Not seen to happen (reclaim stops before the pool); `2ee514e14` makes that site ask a running pool only, through a function that takes `meta_flush_mu` and nothing else.
+
+It is **not** the trigger as released ("when that chunk lands"), nor K201's design note items 1 to 4. The first build (`2edae973a`) marked a file a REPORT had held records of and asked at every landing. Measured with an earlier form of the script below: 147 to 176 REPORTs for the 256 MiB streamed file against 11 to 14 without it, about 200 to 215 against about 103 for the paced one, and a writer could be left up to 21 MiB short with every upload done, because a file no REPORT had held was not asked for. The new trigger needs no mark of why records were held. Item 4 of the note (a 100 ms re-enqueue of a failed round) is not built.
+
+### Measured (`xorinox`, 5 runs per tree, alternating)
+
+Three members and two mounts on one host, TCP on loopback, 1 GiB quota per member, 1 MiB `write()`s into 128 KiB chunks. `stream`: 256 writes back to back. `paced`: 100 writes 50 ms apart. `slow`: 40 writes 50 ms apart, every member answering a fragment PUT 300 ms late. Each file is left until no new REPORT appears for 2 s, then `fsync()`ed. Before: `9c81ce0d3`; after: `b025a9829` (`2ee514e14` changes only the reclaim site's call, which with the pool running does the same).
+
+| File | REPORTs before `fsync()`, before / after (runs 1 to 5) | Chunks uploaded and unread by the other mount, before / after | Whole uploaded 1 MiB writes unread, before / after |
+|---|---|---|---|
+| stream | 17 19 25 17 17 / 17 19 20 24 18 | 168 112 0 182 210 / 189 196 105 98 105 | none / none |
+| paced | 103 103 102 103 103 / 197 194 194 192 192 | 69 63 112 70 56 / 70 63 49 126 49 | none / none |
+| slow | 42 in every run / 42 in every run | 24 0 14 24 32 / 0 0 0 0 0 | 3 0 0 3 4 / none |
+
+- **Gain:** with late PUTs, the tree before left 3 or 4 writes, uploaded in full, unreadable on the other mount in 3 of 5 runs; the head in none of these 5. In 100 further slow files (`report_rounds.py 25`, 2 runs per tree, alternating): before, such a write in 8 of 50 files (6 and 2); head, in 0 of 50. A chunk was left not uploaded in 17 of 50 files before and 19 of 50 on the head, in every case the split last chunk of a newest write (next but one bullet).
+- **One run of the head failed the same way** and has no explanation: the fifth of a second series of 5 left 23 uploaded writes unread and the size at 16,777,216 of 41,943,040 bytes, 1 of 320 chunks not uploaded. The claim stops at that chunk's `write()`, so it is one of 128 to 135, with the 184 chunks of the later writes uploaded; its log was not kept. Not seen again in the 50 files above. A split chunk (135) left behind in the middle of a file, or a whole chunk that lost its upload (below), would both give these numbers; **cause not traced.**
+- **Cost:** the paced writer sends about 1.9 times the REPORTs (one more per write: its uploads end between two writes). The streamed and slow files send what they sent. [Small files pay too](#small-files-what-they-pay).
+- **Limit, both trees:** in `stream` and `paced` the last 128 KiB chunk of each of the newest writes (up to 30 chunks; at least 7 in all but one of 20 file runs) is not uploaded before `fsync()`. A 1 MiB `write()` is published whole or not at all, so those writes stay unreadable elsewhere and the size short by up to 30 MiB for as long as the writer idles. A REPORT cannot change that.
+- **Why that chunk waits** (found with the mounted test below): from a buffer that is not page-aligned, as in this script, the kernel sends a 1 MiB `write()` as two requests that share its last chunk. A chunk filled in two parts is not uploaded when it becomes full; the background drain (once the cache holds an eighth of `EFS_DCACHE_HARD_BYTES`, 32 MiB by default), `fsync()` or `close()` uploads it. So a mount below the threshold keeps such a write unpublished however small it is: in one run with 40 MiB written and the threshold raised to 128 MiB, chunk 7 of the first write was not uploaded within 10 s. Devel behaviour, not changed here.
+- **Not covered:** a REPORT that fails is asked again only by a later landing, window close or call.
+
+### Checks
+
+- `test_k171_report_wait.py` links the real `put_window.c`; case `the_last_upload_asks` (with 200 rounds of two threads landing at once) and counts of the five release sites, nine window closes and eight asks. `test_put_window_callers.py` counts an ask or a stated silence for every close. 13 `K201: kick` mutants in `pool_mutants.py`.
+- **Mounted, without a helper that asks again:** `test_k171_idle_kick.py` (three members, TCP on loopback, two mounts): one page-aligned 1 MiB `write()` with the upload of chunk 0 held, then no call on the writer; the second mount must read the bytes within 10 s of the release. PASS 3 of 3 with the kick (0.11 to 0.14 s), FAIL 3 of 3 on `9c81ce0d3`, where the writer log shows no REPORT in those 10 s. Two earlier forms of the test proved nothing: they also passed, or failed, because of the background drain. **The test is not stable:** 30 later runs on the head gave 27 PASS and 3 failures in its setup (next subsection).
+
+### A whole chunk can lose its upload (devel code; found with the new test)
+
+**In POSIX terms.** A `write()` has returned its full count, and the process makes no `fsync()` or `close()`. 128 KiB of it are not sent to the members, so no REPORT can publish that `write()`: another mount keeps reading the previous size and content, without an errno, while the writer idles and its cache stays under the drain threshold. `fsync()` and `close()` upload it; no lost byte was seen.
+
+**Mechanism.** A chunk that a `write()` fills whole is uploaded by the reclaim threads: it is counted, and they are woken (`dcache_kick_complete`). `dcache_reclaim_main` walks the 64 dirty lists one at a time; when it finds nothing it stores 0 in the count. A chunk filled during the walk, in a list already passed, was counted before that store, so its count is erased and, under the cache limit, no thread is woken for it. A later whole chunk brings one count, for one chunk, so one stays behind until a drain. The line is on devel since `292fc6da0` (Oct 1); this branch does not change it. It is outside the kick: a chunk that never lands asks for nothing.
+
+| Evidence | Result |
+|---|---|
+| Throwaway probe built from the `test_k176_flush_park.py` harness (real `dcache_reclaim_main` and `dcache_kick_complete`): a chunk is stored as the walk unlocks its last list | `d623f15cb`: the threads park, chunk dirty, count 0 (FAIL). With the proposed change in a scratch copy: chunk taken (PASS), and the K176 test passes |
+| `test_k171_idle_kick.py`, 30 runs on `d623f15cb`, alone, `xorinox` | 27 PASS; 3 failed with `not within 10 s: chunks 1 to 7 uploaded`. One run of three on a throwaway variant tree failed the same way |
+| The 4 writer logs of those failures | in each one, whole chunk 6 or 7 is not taken for upload (no `snap-copy`) before the hold on chunk 0 runs out; the other chunks are |
+
+The probe shows the window; the mounted logs show the symptom; no trace line joins the two. **Proposed, not in this head** (the coordinator rules): empty the count only if no chunk was counted since before the walk (a second counter that never decreases; six lines in `write.c`). Until then `test_k171_idle_kick.py` in `test-long` would fail about one run in ten on this host.
+
+#### Small files: what they pay
+
+`report_smallfiles.py`: 300 files, 8 threads, open, 4 KiB `write()`, `close()`; JSON per run. 8 alternating runs per tree, each tree built with uncommitted trace lines (who asks for a REPORT, what each snapshot carries, when the flush thread takes the file). Before: `9c81ce0d3`; after: `d623f15cb`; "sent first": a throwaway variant of the head in which the new ask is made only for a file this mount has already sent a REPORT for (the cheaper condition the coordinator asked about). The runs fall into two groups by how long uploads took on this host, 5 and 3 of 8 in every tree: the median time from the end of the `write()` to its upload landing is 7 to 9 ms or 12 to 15 ms, and `close()` takes about 15 or 21 ms with it.
+
+| Runs | Background REPORTs per 300 files, before | after | sent first | `close()` median, ms, before / after |
+|---|---|---|---|---|
+| upload lands within 9 ms (5, 5, 5 runs) | 74 to 125, mean 100 | 180 to 202, mean 194 | 100 to 223, mean 182 | 14.8 to 16.8 / 14.5 to 15.8 |
+| upload takes 12 ms or more (3, 3, 3 runs) | 282, 284, 290 | 289, 285, 221 | 292, 287, 291 | 21.3 to 21.8 / 21.1 to 22.1 |
+
+- **REPORTs per file.** A call's own REPORT: 1 per file in every run. All REPORTs: about 1.33 before and 1.65 after with quick uploads (+24 %), about 1.9 in both with slow ones.
+- **Raft entries:** 1,800 to 1,803 per run in all trees, 6.0 per file. The extra REPORT adds none.
+- **Wall time:** 3.8 to 5.0 s in all trees.
+- **What the extra REPORT is.** Not the new ask's. In two traced runs of the head every background REPORT (187 and 189 of them) was asked for by the old trigger, the end of a `write()` (`write_accept_end`), left some milliseconds later, **before** the file's upload had landed, and carried no chunk record (the inode record only, size 0). It completes before `close()`'s REPORT is sent, and `close()`'s still carries the file's one chunk record: it carries no less. The new ask, made when the upload lands, sent no REPORT of its own in those runs: `close()` had taken the file by then.
+- **Why it is sent more often** (read in `meta_flush_queue`; the timing agrees, no trace line joins them). The flush queue has one 10 ms batch delay, begun by the first ask of a batch. The new asks begin batches that a later file's end-of-`write()` ask joins, so that file leaves sooner: median 7 to 8 ms after its ask instead of 10 (142 of 300 files under 8 ms, against 38 before, run 1). Uploads take 7 to 9 ms in those runs, so the REPORT now often beats the upload.
+- **The cheaper condition does not help.** "Sent first" held the new ask back for 8 to 203 files a run and sent about as many background REPORTs: the asks it still makes, for files that had already sent one, begin batches all the same.
+- **Not tried** (both change older code, the coordinator rules): a delay counted from each file's own ask instead of the batch's; the end-of-`write()` ask made only when no upload of the file is open, which must still publish a `write()` that a REPORT held.
+
+Without trace lines, 3 further runs per tree gave 61, 134, 129 background REPORTs before and 295, 166, 287 after, in the same two groups. An earlier variant for the cheaper condition flagged files by the low 16 bits of the inode number, which different files share; its numbers are discarded.
+
+### Checks on the final head (`xorinox`, `d623f15cb`)
+
+| Run | Result |
+|---|---|
+| `make -j16 tests/faults/efsd efs-fuse efs-mgmt tests/faults/fullwait-client`; `make -k -j16 test-bins` | built (up to date with the head's sources, checked by SHA-256 of 2,565 files); every test binary links |
+| 264 test commands (every `budgets.tsv` row of `client/write` and `client/efs_fuse*`, and section 39's list; some start daemons), 6 at a time | 260 pass; 4 failed, all pass alone (next table) |
+| `pool_mutants.py 'K191: owed' 'K201: kick' 'budget: a failed send asks at once'` | 42 of 42 killed |
+| `halted_leader_mutants.py` | 2 of 2 killed |
+| `sanitizer_check.sh` `tsan` and `asan`, 10 entries each (`k191_owed_abandon`, `k171_report_wait`, `k122_report_loop`, seven `put_window_callers`) | PASS, 10 of 10 each |
+| mounted, one at a time: `k171_halted_leader_abandon`, `k191_failed_append`, `k191_late_reserve`, `k129_idle_appender`, `k129_dead_appender`, `k137_shared_append`, `k137_foreign_hold`, `k188_held_append` (six cases), `k190_swept_base_live`, `k171_close_slow_put`, `k188_flush_after_truncate`, `k38_swept_hint_live`, `k38_shared_chunk_pressure`, `pub_unit_forward_abort`, `k122_late_report`, `k176_full_store`, `k102_removed_inode_flush`, `k130_rewrite_after_span`, `k146_flock_release_retry` | PASS, 19 of 19; no mount or process left |
+
+**Failed parts of the two parallel runs** (on `b025a9829` and on the head), each then run alone, one at a time, 290 s cap, the runner's cap in the parallel run being 150 s per command:
+
+| Command | In the parallel run | Alone, head / before (`9c81ce0d3`) | Cause |
+|---|---|---|---|
+| `test_k35_fsync_degraded.py` | both runs: no output | PASS 155.8 s / not run | over the 150 s cap on this host |
+| `test_k131_rename_open.py` | both runs: no output | PASS 163.3, 171.7 s / PASS 164.5, 169.4 s | over the cap; the same without the kick (its row is from `node9900`) |
+| `test_mount_silent_member.py` | both runs: stopped in its seventh start | PASS 162.0 s / not run | over the cap |
+| `test_stop_progress.py` | `b025a9829`: no output; head: passed in 133.5 s, 122.5 s of it creating 1,500 directories | PASS 54.5, 47.8, 54.6, 49.2, 48.6 s / PASS 55.0, 47.7 s | the cap under load (inferred for the first run: the unbuffered output is lost at the kill) |
+| `test_k122_same_chunk.py 4k-same` | both runs: longest call 3.69 s and 3.23 s, bound 1.00 s; content and replicas correct | 7 of 7 PASS, longest 0.14 to 0.27 s, 68 to 72 calls/s / 7 of 7 PASS, 0.14 to 0.20 s, 69 to 76 calls/s | load: both trees fail it in the same third of the list (below); with three daemon tests beside it both pass (2 runs each, longest 0.42, 0.42 s head, 0.31, 0.31 s before) |
+| `test_meta_flush_batch.py && test_kv_flush_finish.py` | `b025a9829` only: failed | passes in the head's parallel run | my runner: the compound command made an invalid log path |
+
+**The third part of the list on both trees** (6 at a time, alternating, 2 runs each): 85 of 88 pass in every run, before and after, and the same three fail: `k131_rename_open`, `mount_silent_member`, and `k122_same_chunk 4k-same` (longest call 4.87 and 3.95 s before, 3.11 and 4.18 s after; each run 77 to 85 s against about 8 s alone). The capped tests leave mounts and daemons behind for a short time; none was left at the end.
+
+**TSan with real PUT windows.** A throwaway copy of `d623f15cb`, client and daemons built with `EXTRA_DEFS=-fsanitize=thread`, with three uncommitted lines that append a word to a file: where `report_idle_ask` asks, where the reclaim flush asks, and where `put_win_close` removes a window. `TSAN_OPTIONS` as in `sanitizer_check.sh` (`halt_on_error=0 die_after_fork=0 detect_deadlocks=0`, so **lock order is not checked** by these runs).
+
+| Run | Windows closed | `report_idle_ask` asked | Reclaim-flush ask | TSan reports | Result |
+|---|---|---|---|---|---|
+| `test_k171_idle_kick.py`, 3 runs | 8 in each | 1 in each | 0 | 0 | PASS (0.09 to 0.11 s) |
+| `report_rounds.py` | 3,168 | 110 | 0 | 0 | ran to its end |
+| the same with `EFS_DCACHE_BYTES=1048576` | 3,168 | 111 | 0 | 0 | ran to its end |
+| `test_k38_shared_chunk_pressure.py` | 3,510 | 159 | 0 | 0 | PASS |
+
+**The reclaim flush's ask fired in no mounted run** (also not in two throwaway drivers, not kept). It runs only in the unit harness `test_put_window_callers.py`, under TSan and ASan/UBSan, with a stand-in for `meta_flush_queue`.
+
+Binaries of the checks and of the small-file measurement, SHA-256 prefixes: `efs-fuse 9787be80`, `efs-mgmt 6270120f`, `tests/faults/efsd 26b4d5e9` (built from `2ee514e14`, the same product code). Binaries of the five-run measurement: after `efs-fuse f1b35350`, `efs-mgmt 42a575c4`, `tests/faults/efsd c678a033`; before `efs-fuse 4b8bc0e6`, `efs-mgmt 2eb8f00c`, `tests/faults/efsd f8a6fe95`. The 100 slow files used those two trees' builds (`efs-fuse 9787be80` head, `4b8bc0e6` before); the traced small-file builds were `efs-fuse b6b3874c` (before), `f2f0a9f7` (head), `233ce1b4` (sent first), with the same daemons and `efs-mgmt` as their trees. `xorinox`: Linux 6.12.0-211.67.1.el10_2, XFS, 16 CPUs, gcc 14.3.1, Python 3.12.15; default feature set, no direct-I/O option.
+
+### The rest of the delta review (Nov 29)
+
+- **An owed abandon without a sender** (`bde358f88`). If the `open()` retry worker never started, nothing restarted a refused sender. `efs_open_retry_pass` now does, so a controlled stop's passes and a `write()` waiting for the file make the call. Cases in `test_k191_owed_abandon.py` and the open-retry tests.
+- **The halted-leader test** (`a18aab5c9`, `9c81ce0d3`) now asserts what another mount reads after the failed append.
+- **A halted lowest-id leader over RDMA keeping the abandon unanswered without end:** not seen. The run of [section 39](#the-halted-leader-over-rdma-fcstor005) had that shape with the mount idle: answered after 15 s, by another member.
+
+### The stopped member of [K205](../k/K205.md) and commit 5 (by reading)
+
+Neither of devel's two paths is covered by commit 5 as listed.
+
+- **Client, RDMA** (`write()` -1 `EAGAIN` at 30.2 s, one member frozen): the mount waited on a PUT-ticket request to that member until the call's 30 s end cut it. `efs_client_conn_await_reply` returns at once for an RDMA connection, so the reply-wait cut of [K106](../k/K106.md) does not exist there. Removing the call's total leaves the receive's own 30 s and the 30 s since last progress: the same moment, as `EIO` under commit 5. **Added to the commit 5 list:** the RDMA reply-wait cut comes first.
+- **Server** (`write()` -1 `EIO` at 30.04 s, then a short count): a running member spent 30.01 s in the REPORT's unit phase and answered after the client had given up. By reading, a member's forwarded mutation to a group leader waits 30 s and does not pick the newly elected one (`host_remote_cmd_impl`); which forward blocked is not logged. Client work cannot shorten it.
+
+### Reproduce
+
+Linux with FUSE, a tree of `d623f15cb`; each step under 300 s (the 264 unit commands in three parts). Prerequisite for the comparisons: a second tree of `9c81ce0d3` with `scripts/evidence/k171/report_rounds.py`, `report_smallfiles.py` and `tests/test_k171_idle_kick.py` copied in.
+
+```bash
+make -j16 tests/faults/efsd efs-fuse efs-mgmt
+```
+
+```bash
+python3 scripts/evidence/k171/report_rounds.py
+```
+
+One JSON line per run; alternate the trees. The script removes its work directory.
+
+```bash
+python3 tests/test_k171_report_wait.py && python3 tests/test_put_window_callers.py
+```
+
+```bash
+python3 scripts/evidence/k171/pool_mutants.py 'K201: kick'
+```
+
+```bash
+python3 scripts/evidence/k171/report_smallfiles.py
+```
+
+The sanitizer entries: `EFS_SAN_ONLY='k191_owed_abandon k171_report_wait k122_report_loop put_window_callers_ok put_window_callers_fail put_window_callers_retired put_window_callers_drain put_window_callers_nomem put_window_callers_fetch put_window_callers_fetch_retired' bash tests/sanitizer_check.sh tsan` (and `asan`). The mounted TSan runs: build with `make EXTRA_DEFS="-fsanitize=thread" LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=thread" tests/faults/efsd efs-fuse efs-mgmt tests/faults/fullwait-client` in a copy with the three counting lines, then run each command with `EFS_TEST_TSAN=1` and the `TSAN_OPTIONS` above plus a `log_path`.
+
+```bash
+make -j16 tests/faults/fullwait-client tests/faults/efsd efs-mgmt && python3 tests/test_k171_idle_kick.py
+```
+
+Run it 30 times, one at a time, for the rate. The lost chunk, no daemons needed (exit 1 on the tree, 0 with the proposed change):
+
+```bash
+python3 scripts/evidence/k171/reclaim_lost_kick_probe.py
+```
+
+```bash
+python3 scripts/evidence/k171/reclaim_lost_kick_probe.py --proposed
+```
+
+The 100 slow files, alternating the trees:
+
+```bash
+python3 scripts/evidence/k171/report_rounds.py 25
+```
+
+Who asks for the small files' REPORTs: in a throwaway copy of each tree (`report_smallfiles.py` of the head copied in), patch (`sent-first` for the variant), build, run with a log, sum up. 8 rounds, the trees in turn:
+
+```bash
+python3 scripts/evidence/k171/report_trace_patch.py && make -j16 tests/faults/efsd efs-fuse efs-mgmt && REPORT_LOG=/tmp/efs-k171-small.log python3 scripts/evidence/k171/report_smallfiles.py && python3 scripts/evidence/k171/report_trace_sum.py /tmp/efs-k171-small.log
+```
+
+Text logs, outside Git, in `~/efs-artifacts/k171-kick-20261129/`: the host's logs `xorinox-logs.tar.gz` (SHA-256 `a23367a48ce646f38365ac04e06abc5ead4c8098ac13910390f94abf0fabebd0`), the failed runs' writer logs in `lost-kick/`, the slow-file logs in `slow-logs/`, and `SHA256SUMS`.
