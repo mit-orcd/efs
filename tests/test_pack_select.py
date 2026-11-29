@@ -461,7 +461,16 @@ def run(code, expect_ok, label, only=''):
     if expect_ok: print(r.stdout.strip())
 LEFT_REAL = ''
 ATTEMPT_REAL = 'K = pk_attempt(f, n, maxsegs, tmp, &after);'
-ATTEMPT_PIN = ('qsort(f, n, sizeof(f[0]), pk_file_cmp); K = n; while (K && pk_segcount(f, K) > maxsegs) K--; '
+real_helper = r"""
+static uint32_t pin_segcount(const struct pk_file *f, uint32_t n) {
+    uint32_t segs=0,i=0;
+    while(i<n) { uint32_t j=i,used=EFS_PACK_HEADER_BYTES+EFS_HASH_SIZE;
+        while(j<n && j-i<EFS_PACK_MAX_RECORDS && used+EFS_PACK_RECORD_BYTES+f[j].c.size<=EFS_SEGMENT_MAX_SIZE) {used+=EFS_PACK_RECORD_BYTES+f[j].c.size;j++;}
+        i=j>i?j:i+1;segs++;
+    } return segs;
+}
+"""
+ATTEMPT_PIN = ('qsort(f, n, sizeof(f[0]), pk_file_cmp); K = n; while (K && pin_segcount(f, K) > maxsegs) K--; '
                'after = UINT32_MAX; for (uint32_t x = K; x < n; x++) if (f[x].order < after) after = f[x].order;')
 real = CODE.replace('SUPERSEDED_EXPR', 'pk_key_superseded(m_probe, NULL, e, mf[e->ino].mtime_epoch)').replace('LEFT_EXPR', LEFT_REAL).replace('ATTEMPT_CODE', ATTEMPT_REAL)
 run(real, True, 'real')
@@ -493,7 +502,7 @@ mutant('    return u;', '    return n;', 'no dedupe', 'g')
 mutant('if (*nkeep >= need || bytes >= maxbytes ||', 'if (*nkeep >= need ||', 'no segment capacity (loop exit)', 'h',
        real.replace('bytes < maxbytes && r->examined', 'r->examined').replace('uint64_t bytes = 0;', 'uint64_t bytes = 0; (void)bytes;'))
 # 8: the pass attempts the parent-sorted first files and goes back to the lowest unattempted key
-run_mutant(real.replace(ATTEMPT_REAL, ATTEMPT_PIN), 'parent-sorted attempt with min-order rewind', 'i')
+run_mutant(real.replace(ATTEMPT_REAL, ATTEMPT_PIN).replace('static struct pk_selres pass2(', real_helper + '\nstatic struct pk_selres pass2('), 'parent-sorted attempt with min-order rewind', 'i')
 # 9: no bound on the chunks one pass reads
 mutant(' && r->chunks < budget / PK_CHUNK', '', 'no chunk bound', 'j')
 # 10: a chunk of deleted keys does not advance the cursor

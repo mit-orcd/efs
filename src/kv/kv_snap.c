@@ -244,8 +244,12 @@ static int col_grow_a(struct collect *c, uint32_t add)
     if (need <= c->acap)
         return EFS_OK;
     cap = c->acap ? c->acap : 4096;
-    while (cap < need)
+    while (cap < need) {
+        /* Refuse growth that cannot preserve the uint32_t capacity. */
+        if (cap > UINT32_MAX / 2)
+            return EFS_ERR_NOMEM;
         cap *= 2;
+    }
     p = realloc(c->arena, cap);
     if (!p)
         return EFS_ERR_NOMEM;

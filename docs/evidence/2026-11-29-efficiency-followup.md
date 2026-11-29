@@ -2,6 +2,10 @@
 
 ## Scope and source
 
+Follow-up: implementation and current qualification status are recorded in
+[the second fixes report](2026-11-29-efficiency-fixes2.md). The observations below
+remain the original reviewed-source findings and diagnostic results.
+
 Review source: `9879ca00abfae3aff77b7aa51c76eea9dcf82ddf`, the current `devel`
 after wave 157 and the [completed first-pass cleanup](2026-11-28-efficiency-review.md).
 The four first-pass fixes are already merged. This pass changes no product code

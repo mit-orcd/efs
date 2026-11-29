@@ -32,6 +32,7 @@ assert 'uint32_t built = pk_compact_batch(kv, group, term, nodes, count, want, r
 
 head = r'''
 #include "efs/pack_mapping.h"
+#include "efs/byteorder.h"
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <stdio.h>
@@ -203,8 +204,7 @@ static int pk_cancel(uint8_t group, uint64_t id, uint64_t gen)
 }
 ''' + line('#define PK_ABANDON_KEYS ') + fn('static void pk_abandon(')
 
-abandon_model = cut(m, 'static void put(uint8_t *p', 'uint32_t efs_pack_group_anchor') + \
-    cut(m, 'int efs_pack_object_key', 'int efs_pack_degraded_key') + r'''
+abandon_model = cut(m, 'int efs_pack_object_key', 'int efs_pack_degraded_key') + r'''
 int efs_pack_object_get(struct efs_kv *kv, uint32_t group, uint64_t id, uint64_t gen, struct efs_pack_object *o)
 { (void)kv; (void)group; (void)gen; *o = by_id(id)->o; return EFS_OK; }
 /* The product's bounded scan: keys from `start` on in key order (ids grow with the array), at most
@@ -217,7 +217,7 @@ static int efs_kv_lsm_scan_work(struct efs_kv *kv, const uint8_t *p, uint32_t pl
     uint32_t seen = 0;
     for (uint32_t i = 0; i < nseg; i++) {
         uint8_t k[EFS_PACK_OBJECT_KEY_BYTES] = {p[0], p[1], p[2]};
-        put(k + 3, seg[i].o.ledger.segment_id, 8); put(k + 11, 1, 8);
+        efs_store_be64(k + 3, seg[i].o.ledger.segment_id); efs_store_be64(k + 11, 1);
         uint32_t shared = sl < sizeof(k) ? sl : sizeof(k);
         int c = sl ? memcmp(k, start, shared) : 1;
         if (c < 0 || (!c && sizeof(k) < sl)) continue;
