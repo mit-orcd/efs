@@ -636,8 +636,8 @@ entry, newer bytes, below the published size). `tests/test_pub_units.py`: no `RE
 `wb_recovery.h`): 41 of 41 caught at `abfbc4757`.
 
 **The forced unmount inside a `write()` over several chunks** is the forced-unmount test (section 2: 1 MiB `write()`s).
-All 23 runs on the build of `f3737a89b` and all 23 on the build of `abfbc4757` pass. The drop line of the mount log reads
-`lost=1048576`, the first byte of the `write()` that holds the held chunk, in all but one:
+All 23 runs on each of the builds of `f3737a89b`, `abfbc4757` and `99705f4c5` (the `REPORT` change below) pass. The drop
+line of the mount log reads `lost=1048576`, the first byte of the `write()` that holds the held chunk, in all but one run:
 
 | Call of the application, the one odd run (`abfbc4757`) | Returned |
 |---|---|
@@ -660,7 +660,7 @@ reading that has the byte. The first reading stays for a byte that this mount's 
 Unit cases `discard-beside-walk` and `noted-after-walk` (both fail on the earlier order) and `cleared-beside-walk`;
 two more mutants, 43 of 43 caught.
 
-On this build, fcstor004: `dropped` 20 of 20 alone (4.5 to 6.1 s) and 24 of 24 six at once (4.9 to 7.7 s);
+On `abfbc4757`, fcstor004: `dropped` 20 of 20 alone (4.5 to 6.1 s) and 24 of 24 six at once (4.9 to 7.7 s);
 `test_k201_mounted.py` 5 of 5 (5.6 to 6.5 s); the forced-unmount test 5 alone and 18 six at once (34.2 to 37.0 s). The
 budget row of `dropped` is 10 s (budgeted gate 1716 of 1750 s). `close()` beside a writer (section 12) failed in 3 of 5
 runs on the build of `f3737a89b`, each `report-sync-fail stage=report-retry rc=-13`, no drop line.
@@ -668,7 +668,10 @@ runs on the build of `f3737a89b`, each `report-sync-fail stage=report-retry rc=-
 `test_env_inventory.py` was a real failure (this section's fault hook had no entry in `settings.md`; added).
 `sanitizer_check.sh` ThreadSanitizer and AddressSanitizer entries `k122_report_loop` and `k171_unit_gate` PASS, and
 `test_k201_ordered_size.py` and `test_pub_units.py` report nothing under either.
-**Not covered mounted:** merged units, chunks no `REPORT` carried, a `PUT` in flight at the discard other than in that
+On `99705f4c5`, fcstor004: the forced-unmount test 5 alone and 18 six at once, 23 of 23, size 1,048,576 after the
+fresh mount in each, drop lines all `lost=1048576` (34.3 to 37.6 s); `test_k201_mounted.py` 3 of 3 (5.5 to 7.7 s) and
+`dropped` 3 of 3 (5.0 to 5.9 s). No listener outside ports 18200 to 18299.
+**Not covered mounted:** the discard beside a `REPORT`, merged units, chunks no `REPORT` carried, a `PUT` in flight at the discard other than in that
 run, the newer-bytes case.
 
 ## 16. Not covered
@@ -784,6 +787,7 @@ and stop their members; delete the run directories.
 | `580272043` with the send trace / fault build | `e6d8e61140c5` / `e0b62a85e972` | `259866888c3e`, faults `72dfbce31dca` / faults `650f160acd9b` |
 | section 15, `f3737a89b` with its mounted test | `b424ceea72d2` | `7f1faacbc651`, faults `1a9c42605532` |
 | section 15, the source of the commit that adds its walls | `84431578b65e` | `fe5b2d281be8`, faults `0d501ad8dc48` |
+| section 15, `99705f4c5` | `55a940134910` | `564a310b3fb5`, faults `4207f1fc8269` |
 | devel `08e7fd97e` with the send trace / fault build | `0bcd62b5322e` / `9c8aa6e358ed` | `96aeb35aadc6`, faults `5d10e34ce4c9` / faults `bc9ba05ea43d` |
 
 The devel trees take the branch's `scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py` (devel
