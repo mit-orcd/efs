@@ -561,6 +561,7 @@
     "scripts/evidence/k189/review.sh": 6,
     "scripts/evidence/k189/split_rate.py": 7,
     "scripts/evidence/k189/step2.sh": 7,
+    "scripts/evidence/k191/fence_smoke.sh": 3,
     "scripts/evidence/k192/intel2.sh": 6,
     "scripts/evidence/k192/refusal.py": 8,
     "scripts/evidence/k196/census_series.sh": 5,
@@ -3029,6 +3030,7 @@
     "scripts/evidence/k189/review.sh": "7c1840e8e1a08e761f00267879253b90f38bb483d2662f731bbd781bf7eb3387",
     "scripts/evidence/k189/split_rate.py": "e84dbeaa67d0421553ceaddcdbaba6b268cb2d89ae4e9e4c30c866dd55f7e02b",
     "scripts/evidence/k189/step2.sh": "5e1cfcc37d4fdf3161d56046d7cbf1ebaab85d90c0fdde22cf7064de7670ae47",
+    "scripts/evidence/k191/fence_smoke.sh": "83d0d5a22e2b3ffc4dee46d63d957ba26ec3e7d69ce162148f43129fa07a7101",
     "scripts/evidence/k192/intel2.sh": "d485694eb0592b0a13c6771bb410cd81ed081d508124868e37b6aaab8755f424",
     "scripts/evidence/k192/refusal.py": "dfba4a2c710b0ab7a152a810f5302092eea6c522744385943f4e88883a86e1fb",
     "scripts/evidence/k196/census_series.sh": "88ffc5a8eff0b521e80faa3632f3795f5525af18e65bdff8581e4b48d3e6e40e",
@@ -4908,5 +4910,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "9871e97457abecb30905792ea79dbf1d8557a137"
+  "source_commit": "751a5a5be9b1dc7013d2b6db16d5dd8af968ac85"
 }
