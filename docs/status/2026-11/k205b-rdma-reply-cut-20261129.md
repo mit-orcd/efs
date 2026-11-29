@@ -3,11 +3,13 @@
 **Verdict: PASS for path b on one host.** In 54 of 54 RDMA runs with the fix and
 no [K205](../k/K205.md) path a (a server forward to the frozen member that waited
 29 s or more), every `write()` returned the full count and no errno; 42 of them
-caught a request waiting on the frozen member (a cut). In the other 5 of 60 runs
-`write()` returned an errno, and each had such a forward of a batched PREPARE,
-which [K205's server fix](#combined-with-k205s-server-fix) does not cover: 1 of
-24 runs without that fix, 1 of 12 with its commit `bbfea4bfc`, 3 of 24 with its
-final head `b4a1572fa`. "Path a alone returns no errno from `write()`" is not met.
+caught a request waiting on the frozen member (a cut). The other 6 of the 60 runs
+had such a forward. One (RESOLVE, without
+[K205's server fix](#combined-with-k205s-server-fix)) returned full counts; in 5,
+each with a batched PREPARE, which that fix does not cover, `write()` returned an
+errno: 1 of 24 runs without the fix, 1 of 12 with its commit `bbfea4bfc`, 3 of 24
+with its final head `b4a1572fa`. "Path a alone returns no errno from `write()`" is
+not met.
 Devel before the change failed 7 of 12. Full gate by this session: NOTRUN.
 
 - **Purpose / rows:** K205 path b and the open RDMA part of
@@ -224,7 +226,7 @@ python3 <scripts>/matrix_table.py <out>
 | Runs | `write()` | `fsync()`, `close()`, sampled read-back |
 |---|---|---|
 | 21 without a forward wait of 29 s or more (20 with a cut) | every call full, no errno, longest 9.10 s | good |
-| 3 with such a wait, batched PREPARE (4 forwards) | 6 calls not full, one per writer: `EIO` 3, `EAGAIN` 2, short count 1 | good: both calls 0, every accepted byte read back |
+| 3 with such a wait, batched PREPARE (4 forwards) | 6 calls not full, one per writer: `EIO` 3, `EAGAIN` 2, short count 1 | `fsync()` and `close()` 0; sampled read-back 0 MiB wrong, file size equal to the bytes accepted |
 
 In the three failed runs running member 1 waited 30,001 to 30,003 ms on stopped
 member 3; when the wait ended another member led the group than the one the
@@ -233,7 +235,7 @@ failed ones succeeded.
 
 | Run | File: `write()` of 1,048,576 bytes | What the mount log ties it to |
 |---|---|---|
-| `stall-3-2-3-1` | f: -1 `EIO` after 30.03 s; g: -1 `EIO` after 30.04 s | each call failed while flushing the **other** file to free buffer space: that file's `REPORT` to member 1 carries this call's deadline, reached it, outcome unknown |
+| `stall-3-2-3-1` | f: -1 `EIO` after 30.00 s; g: -1 `EIO` after 30.04 s | each call failed while flushing the **other** file to free buffer space: that file's `REPORT` to member 1 carries this call's deadline, reached it, outcome unknown |
 | `stall-1-3-3-2` | f: -1 `EIO` after 30.03 s | 1 ms after the `REPORT` of the other file ended with outcome unknown, while f waited for buffer space (both calls had the same deadline, so only the timing ties them) |
 | `stall-1-3-3-2` | g: -1 `EAGAIN` after 30.00 s | no buffer space by the call's deadline; overlaps the PREPARE wait |
 | `stall-2-3-3-4` | f: 1,048,528 returned after 31.15 s | the last 48 bytes failed with `EIO` when the `REPORT` of f, under the same deadline, ended with outcome unknown |
