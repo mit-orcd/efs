@@ -63,7 +63,7 @@ def run(c):
 
     signal_members(signal.SIGSTOP, 2, 3)
     if CONTROL:
-        time.sleep(39 * SLOW)  # about as long as the failing write() keeps them stopped
+        time.sleep(30 * SLOW)  # about as long as the failing write() keeps them stopped
     else:
         began = time.monotonic()
         try:
