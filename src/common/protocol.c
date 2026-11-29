@@ -149,7 +149,7 @@ _Static_assert(sizeof(((struct efs_conn *)0)->put_reply) == 4 + 1 + EFS_PUT_REPL
                "put_reply buffer holds one PUT reply frame");
 
 int efs_recv_put_reply(int fd, uint8_t *type, uint8_t *status, uint8_t *path, uint64_t *epoch,
-                       uint64_t *ack)
+                       uint64_t *ack, struct efs_put_full *full)
 {
     uint32_t be;
     uint32_t nlen;
@@ -163,6 +163,8 @@ int efs_recv_put_reply(int fd, uint8_t *type, uint8_t *status, uint8_t *path, ui
     uint8_t raw[1 + EFS_PUT_REPLY_LEN];
     if (efs_recv_all(fd, raw, nlen) != 0)
         return EFS_ERR_NET;
+    if (efs_put_reply_full(raw + 1, full) != EFS_OK)
+        return EFS_ERR_PROTO;
     if (type)
         *type = raw[0];
     if (status)
@@ -678,7 +680,8 @@ int efs_conn_recv_u8_reply(struct efs_conn *c, uint8_t *type, uint8_t *status)
 }
 
 int efs_conn_recv_put_reply(struct efs_conn *c, uint8_t *type, uint8_t *status,
-                            uint8_t *path, uint64_t *epoch, uint64_t *ack)
+                            uint8_t *path, uint64_t *epoch, uint64_t *ack,
+                            struct efs_put_full *full)
 {
     if (path)
         *path = 0xff;
@@ -689,7 +692,8 @@ int efs_conn_recv_put_reply(struct efs_conn *c, uint8_t *type, uint8_t *status,
             uint32_t be;
             memcpy(&be, c->put_reply, sizeof(be));
             uint32_t nlen = ntohl(be);
-            if (nlen != 1 + EFS_PUT_REPLY_LEN || c->put_reply_used != 4 + nlen)
+            if (nlen != 1 + EFS_PUT_REPLY_LEN || c->put_reply_used != 4 + nlen ||
+                efs_put_reply_full(c->put_reply + 5, full) != EFS_OK)
                 return EFS_ERR_PROTO;
             if (type)
                 *type = c->put_reply[4];
@@ -703,7 +707,7 @@ int efs_conn_recv_put_reply(struct efs_conn *c, uint8_t *type, uint8_t *status,
             efs_conn_note_ok(c);
             return EFS_OK;
         }
-        return efs_recv_put_reply(c->fd, type, status, path, epoch, ack);
+        return efs_recv_put_reply(c->fd, type, status, path, epoch, ack, full);
     }
 
     const uint8_t *pl = NULL;
@@ -712,7 +716,7 @@ int efs_conn_recv_put_reply(struct efs_conn *c, uint8_t *type, uint8_t *status,
 
     if (rc != EFS_OK)
         return rc;
-    if (plen != EFS_PUT_REPLY_LEN) {
+    if (plen != EFS_PUT_REPLY_LEN || efs_put_reply_full(pl, full) != EFS_OK) {
         efs_rdma_message_release(c->rc);
         return EFS_ERR_PROTO;
     }

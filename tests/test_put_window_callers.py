@@ -210,6 +210,10 @@ int main(int argc,char **argv) {
         put_rc=EFS_ERR_NOT_FOUND;gone=1;pipe_one(0);check("retired pipe");
         reset();put_rc=EFS_ERR_NOT_FOUND;gone=1;
         (void)dcache_flush_slot_inner_budgeted(0,1,1);check("retired direct");
+        /* K176: a full member refuses with QUOTA, removed inode or not. */
+        reset();put_rc=EFS_ERR_QUOTA;gone=1;pipe_one(0);check("retired full pipe");
+        reset();put_rc=EFS_ERR_QUOTA;gone=1;
+        (void)dcache_flush_slot_inner_budgeted(0,1,1);check("retired full direct");
     } else if(!strcmp(sc,"drain")) {
         /* a full pipe whose first job failed: the drain inside flush_pipe_add fails */
         struct flush_pipe p;int added;flush_pipe_init(&p);job0_rc=EFS_ERR_IO;
@@ -220,22 +224,22 @@ int main(int argc,char **argv) {
         /* Retirement must not mask the later ordinary error, nor overwrite
          * an earlier batch error. Every accepted snapshot is completed. */
         struct flush_pipe p;int added;flush_pipe_init(&p);
-        gone=1;job0_rc=EFS_ERR_STALE;put_rc=EFS_ERR_QUOTA;
+        gone=1;job0_rc=EFS_ERR_STALE;put_rc=EFS_ERR_BUSY;
         for(int i=0;i<3;i++)assert(steal_add(&p,&added)==EFS_OK&&added);
         release_before=releases;expect_completion=1;
-        assert(flush_pipe_drain(&p)==EFS_ERR_QUOTA);
+        assert(flush_pipe_drain(&p)==EFS_ERR_BUSY);
         assert(retire_checks==1&&drops==1&&wb_errors==1);
         assert(g_dcache.e[0].dirty&&p.n==0);
         for(int i=0;i<3;i++)assert(p.copies[i]==NULL);
         expect_completion=0;check("mixed retirement and failure");
         job0_rc=EFS_ERR_IO;
         assert(steal_add(&p,&added)==EFS_OK&&added);
-        assert(flush_pipe_drain(&p)==EFS_ERR_QUOTA);
-        assert(flush_pipe_drain(&p)==EFS_ERR_QUOTA);check("first error retained");
+        assert(flush_pipe_drain(&p)==EFS_ERR_BUSY);
+        assert(flush_pipe_drain(&p)==EFS_ERR_BUSY);check("first error retained");
     } else if(!strcmp(sc,"retry")) {
         /* STALE/NOT_FOUND without confirmed inode removal remain retryable. */
-        int errors[]={EFS_ERR_STALE,EFS_ERR_NOT_FOUND};
-        for(unsigned i=0;i<2;i++) {
+        int errors[]={EFS_ERR_STALE,EFS_ERR_NOT_FOUND,EFS_ERR_QUOTA};
+        for(unsigned i=0;i<3;i++) {
             reset();put_rc=errors[i];pipe_one(errors[i]);
             assert(retire_checks==1&&!drops&&!wb_errors);
             assert(g_dcache.e[0].dirty&&dirty_bytes==CS);

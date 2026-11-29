@@ -26,7 +26,7 @@ root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).reso
 sys.path.insert(0, str(root / 'tests/live'))
 import ticket_put  # noqa: E402
 
-HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ', 7, 0)
+HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ', 8, 0)
 
 
 def exact(sock, n):
@@ -53,7 +53,7 @@ def put_status(cluster, ticket, fi):
     end = time.monotonic() + 30
     while True:
         reply = put_reply(cluster.base + ticket.nodes[fi] - 1, ticket.body(fi))
-        assert len(reply) == 19 and reply[0] == 7, reply
+        assert len(reply) == 28 and reply[0] == 7, reply
         if reply[1] != ticket_put.BUSY or time.monotonic() > end:
             return reply[1]
         time.sleep(.1)

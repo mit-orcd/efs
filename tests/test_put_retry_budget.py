@@ -14,6 +14,7 @@ code=r'''
 #include "efs/put_ticket.h"
 #include "put_phase.h"
 #include "progress.h"
+#include "put_full.h" /* K176: PUT_FULL_ASK_MS */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,15 @@ static int silent_dial,mark_once;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||!!(blocked_down&(1ull<<n));}
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
 static void node_note_full(efs_node_id_t n){assert(n==3);fulls++;}
+static int says_full; /* K176: member 3's latest answer to this client says full */
+static __attribute__((unused)) int put_full_member(efs_node_id_t n){return says_full&&n==3;}
+/* K176: the members' full verdict (put_full.h, tests/test_k176_full_verdict.c): final from attempt final_at on. */
+static unsigned final_at;
+static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read */
+static int cluster_full,final_full; /* no stripe by the latest answers / by final verdicts */
+static int put_full_cluster(int refused){return final_full||(refused&&cluster_full);}
+static unsigned kept;static void put_full_stored(void){kept++;} /* a chunk was stored */
+static int put_full_slots_final(const efs_node_id_t *n,uint32_t mask){(void)n;assert(mask);return final_at&&calls>=final_at;}
 static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs++;}
 /* B5: a full member's slot moves to the spare (node 4) while one is left. */
 static unsigned aways,stripes,drops;static int stripe_rc=EFS_OK,degrade_hard;
@@ -81,7 +91,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
  /* full_slot: that member refuses as full after the other two ACK. */
- if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot)quota[i]=1;else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
+ if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot){quota[i]=1;g_put_refusals++;}else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  /* Acks from an earlier attempt of the same object still count. */
  if(rc==EFS_OK)for(unsigned i=0;i<3;i++)if(!degrade||i!=2||t->nodes[2]!=3){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}
  if(rc==EFS_OK && busy_third){busy_third--;failed[2]=3;if(!busy_third){acked[2]=1;seq[2]=calls*3+3;epoch[2]=9;}}
@@ -155,6 +165,9 @@ int main(void){
  assert(PUT(&t)==EFS_ERR_FENCED && !calls);admit_rc=0;
  calls=0;terminal=EFS_ERR_QUOTA;deadline=0;
  assert(PUT(&t)==EFS_ERR_QUOTA && calls==1 && !deadline);
+ /* K176: only a stored chunk is told to the verdict */
+ calls=0;terminal=EFS_OK;deadline=report_clock_ms()+100;{unsigned k=kept;assert(PUT(&t)==EFS_OK&&kept==k+1);
+ calls=0;terminal=EFS_ERR_QUOTA;assert(PUT(&t)==EFS_ERR_QUOTA&&kept==k+1);}
  /* B5: one full member is never a degraded acknowledgement. With a spare
   * the object is placed again (new ticket, the refused one released) and
   * stored on three members; without one the write is QUOTA (ENOSPC). */
@@ -166,13 +179,36 @@ int main(void){
  g_client.node_count=3;nodes[2]=3;calls=0;fulls=0;spare_left=0;before=admits;rel=releases;
  deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_ERR_QUOTA);
- assert(admits==before+1&&releases==rel+1&&!fulls&&notes==nb&&nodes[2]==3&&calls>1&&calls<=128);
+ /* not final: one paced resend after another (5 ms attempt, 50 ms pause) until the deadline */
+ assert(admits==before+1&&releases==rel+1&&!fulls&&notes==nb&&nodes[2]==3&&calls>1&&calls<=10);
+ /* a final verdict ends it: no resend */
+ calls=0;final_at=1;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&calls==1);
+ final_at=0;
  /* Reclaim returns space: retain the same ticket and prior ACKs, with
   * no new object, no degraded acknowledgement and no deadline renewal. */
  calls=0;quota_recover_after=2;before=admits;rel=releases;deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_OK&&calls==3&&admits==before+1&&releases==rel&&notes==nb);
  quota_recover_after=0;
- full_slot=-1;
+ /* K176: it said "full", then gives no answer to a resend before the call ends (failed 2, the local budget): still a
+  * full member, never a degraded acknowledgement. */
+ degrade=1;nodes[2]=3;calls=0;quota_recover_after=1;rel=releases;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&notes==nb&&releases==rel+1&&calls>1);
+ /* with no deadline the unanswered resends are bounded by the 128 attempts */
+ {struct efs_wait_scope scope;uint64_t was=stepped;stepped=500000;efs_wait_scope_enter(&scope,0);
+ calls=0;deadline=0;nb=notes;assert(PUT(&t)==EFS_ERR_QUOTA&&notes==nb&&calls>1&&calls<=129);
+ efs_wait_scope_leave(&scope);stepped=was;deadline=0;}
+ quota_recover_after=0;full_slot=-1;
+ /* the same when the "full" answer went to another PUT of this client */
+ says_full=1;calls=0;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&notes==nb);
+ /* a member marked down is an outage even if its last answer was "full" */
+ down_third=1;reprobe_ok=0;calls=0;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_OK&&notes==nb+1);down_third=0;
+ /* it said "full" and then failed hard: an outage, the degraded acknowledgement stands (D40) */
+ full_slot=2;quota_recover_after=1;degrade_hard=1;calls=0;nb=notes;deadline=report_clock_ms()+500;
+ assert(PUT(&t)==EFS_OK&&notes==nb+1);
+ says_full=0;quota_recover_after=0;full_slot=-1;degrade=0;degrade_hard=0;aways=0;
  /* K35: a member that failed hard on a two-fragment acknowledgement: with
   * a spare the object is placed again there (new ticket, the degraded one
   * released, never recorded degraded) and stored on three; without one
@@ -228,6 +264,32 @@ int main(void){
  /* K171. One pass: a 5 ms attempt and a 50 ms pause, so B is about 545 of them. */
 #define ENDS_B_AFTER(from) (stepped-(from)>=EFS_WAIT_B_MS && stepped-(from)<EFS_WAIT_B_MS+100)
  stepped=1000000;full_slot=-1;
+ /* K176: another PUT's recent refusal says nothing about this one: BUSY and NET keep their name. */
+ cluster_full=1;terminal=EFS_ERR_BUSY;calls=0;deadline=stepped+100;
+ assert(PUT(&t)==EFS_ERR_BUSY&&calls);
+ calls=0;deadline=stepped;
+ assert(PUT(&t)==EFS_ERR_BUSY&&!calls);
+ terminal=EFS_ERR_NET;hard_fail=1;calls=0;deadline=stepped+10000;
+ assert(PUT(&t)==EFS_ERR_NET&&calls==4);
+ hard_fail=0;
+ /* its own refusal, then BUSY until the deadline: ENOSPC while no stripe can be placed, else BUSY */
+ terminal=EFS_ERR_BUSY;full_slot=2;quota_recover_after=1;spare_left=0;nodes[2]=3;calls=0;deadline=stepped+500;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&calls>1);
+ cluster_full=0;calls=0;deadline=stepped+500;
+ assert(PUT(&t)==EFS_ERR_BUSY&&calls>1);
+ full_slot=-1;quota_recover_after=0;
+ /* its resend cut by the deadline can look like a hard failure: a member that said full is still full */
+ terminal=EFS_OK;degrade=1;degrade_hard=1;says_full=1;spare_left=0;nodes[2]=3;calls=0;n0=notes;deadline=stepped+3;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&calls==1&&notes==n0);
+ degrade=0;degrade_hard=0;says_full=0;terminal=EFS_ERR_BUSY;
+ /* a final verdict: ENOSPC without a refusal of its own, also for a PUT never sent; STALE stays */
+ final_full=1;calls=0;deadline=stepped+100;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&calls);
+ calls=0;deadline=stepped;
+ assert(PUT(&t)==EFS_ERR_QUOTA&&!calls);
+ terminal=EFS_ERR_STALE;deadline=stepped+100;
+ assert(PUT(&t)==EFS_ERR_STALE);
+ final_full=0;
  /* Without a scope the 128 attempts stand, whatever the deadline. */
  terminal=EFS_ERR_BUSY;calls=0;deadline=stepped+10*EFS_WAIT_B_MS;
  assert(PUT(&t)==EFS_ERR_BUSY&&calls==128);
@@ -255,10 +317,13 @@ int main(void){
   busy_third=300;calls=0;
   assert(PUT(&t)==EFS_OK&&calls==300&&notes==n0);
   busy_third=0;degrade=0;
-  /* a full cluster still has 128 attempts */
-  full_slot=2;spare_left=0;nodes[2]=3;calls=0;
-  assert(PUT(&t)==EFS_ERR_QUOTA&&calls==128);
-  full_slot=-1;
+  /* K176: refusals as full do not use up the 128 attempts: past them, until the call's end */
+  full_slot=2;spare_left=0;nodes[2]=3;calls=0;from=stepped;deadline=stepped+EFS_WAIT_B_MS;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls>128&&ENDS_B_AFTER(from));
+  /* or until the verdict is final */
+  calls=0;final_at=300;deadline=0;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls==300);
+  final_at=0;full_slot=-1;
   /* hard failures stay at four */
   terminal=EFS_ERR_NET;hard_fail=1;calls=0;
   assert(PUT(&t)==EFS_ERR_NET&&calls==4);
@@ -280,4 +345,4 @@ with tempfile.TemporaryDirectory(prefix='efs-put-retry-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-D_GNU_SOURCE','-pthread','-Wall','-Wextra','-Werror','-DEFS_WAIT_HOOKS','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34), an unreachable one resent once, then placed around where a spare exists (K35) PASS')
+print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, full resends paced until the verdict or the deadline, a BUSY PUT on a full cluster ENOSPC (K176), a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34), an unreachable one resent once, then placed around where a spare exists (K35) PASS')
