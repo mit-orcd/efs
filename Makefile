@@ -496,6 +496,7 @@ test-wb-runtime:
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
 	python3 tests/test_k188_written_end.py
+	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
 	python3 tests/test_w155_receipt_table.py
 	python3 tests/test_receipt_pending_pressure.py
