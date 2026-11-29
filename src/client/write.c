@@ -10362,6 +10362,9 @@ static struct {
     int64_t empty_until_ns;
     /* Full-chunk overwrites waiting to be PUT before close (W30). */
     uint64_t complete;
+    /* dcache_kick_complete calls, never lowered: a walk that found nothing
+     * empties `complete` only if this stood still since before it (K171). */
+    uint64_t full_kicks;
     /* Workers inside cond_wait. A kick takes `mu` only when this is
      * non-zero (Oct 1 2026, fstor007 20 GiB dd: `dcache_kick_complete`
      * ran 8× per 1 MiB write and every finished sweep broadcast to the
@@ -10480,8 +10483,8 @@ static void *dcache_reclaim_main(void *arg)
                 efs_ino_t pino = 0;
                 uint32_t pci = 0;
                 int found = 0;
-                int full = 0;
                 int sh;
+                uint64_t kicked;
                 uint8_t *copy = NULL;
                 uint32_t len = 0;
                 uint64_t bg = 0, seq = 0;
@@ -10492,6 +10495,8 @@ static void *dcache_reclaim_main(void *arg)
 
                 if (comp == 0 && dirty <= low)
                     break;
+                kicked = __atomic_load_n(&g_reclaim.full_kicks,
+                                         __ATOMIC_SEQ_CST);
                 for (sh = 0; sh < DCACHE_SHARDS && !found; sh++) {
                     struct dcache_ent *e;
 
@@ -10510,22 +10515,33 @@ static void *dcache_reclaim_main(void *arg)
                         e->reclaim_claimed = 1;
                         pino = e->ino;
                         pci = e->ci;
-                        full = is_full;
                         found = 1;
+                        if (is_full) {
+                            /* Spent under the shard lock, so a walk that
+                             * skips this claim empties the count after it;
+                             * never below zero. */
+                            uint64_t c = __atomic_load_n(&g_reclaim.complete,
+                                                         __ATOMIC_SEQ_CST);
+                            while (c && !__atomic_compare_exchange_n(
+                                            &g_reclaim.complete, &c, c - 1, 0,
+                                            __ATOMIC_SEQ_CST,
+                                            __ATOMIC_SEQ_CST))
+                                ;
+                        }
                         break;
                     }
                     pthread_mutex_unlock(&g_dcache.shard[sh]);
                 }
                 if (!found) {
-                    __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_RELAXED);
+                    /* A chunk filled behind the walk was counted after
+                     * `kicked` was read: keep the count and walk again. */
+                    uint64_t left = __atomic_exchange_n(&g_reclaim.complete, 0,
+                                                        __ATOMIC_SEQ_CST);
+                    if (__atomic_load_n(&g_reclaim.full_kicks,
+                                        __ATOMIC_SEQ_CST) != kicked)
+                        __atomic_add_fetch(&g_reclaim.complete, left,
+                                           __ATOMIC_SEQ_CST);
                     break;
-                }
-                if (full) {
-                    uint64_t c = __atomic_load_n(&g_reclaim.complete,
-                                                 __ATOMIC_RELAXED);
-                    if (c)
-                        __atomic_fetch_sub(&g_reclaim.complete, 1,
-                                           __ATOMIC_RELAXED);
                 }
                 st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
                                         &doff, &dlen, &obs,
@@ -10611,6 +10627,8 @@ static void dcache_reclaim_start(void)
 static void dcache_kick_complete(void)
 {
     pthread_once(&g_reclaim_once, dcache_reclaim_start);
+    /* full_kicks first: a walk that takes this count away must see it. */
+    __atomic_add_fetch(&g_reclaim.full_kicks, 1, __ATOMIC_SEQ_CST);
     __atomic_add_fetch(&g_reclaim.complete, 1, __ATOMIC_SEQ_CST);
     reclaim_kick();
 }

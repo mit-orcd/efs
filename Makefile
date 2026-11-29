@@ -614,6 +614,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
 	python3 tests/test_k176_flush_park.py
+	python3 tests/test_k171_reclaim_count.py
 	python3 tests/test_b6_log_accounting.py
 	python3 tests/test_b6_full_oracle.py
 	python3 tests/test_decoder_inputs.py

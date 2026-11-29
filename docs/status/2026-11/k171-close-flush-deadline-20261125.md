@@ -3039,7 +3039,7 @@ Three members and two mounts on one host, TCP on loopback, 1 GiB quota per membe
 | `test_k171_idle_kick.py`, 30 runs on `d623f15cb`, alone, `xorinox` | 27 PASS; 3 failed with `not within 10 s: chunks 1 to 7 uploaded`. On throwaway variant trees 1 run of 3 and 2 of 5 failed the same way |
 | The writer logs of those 6 failures | in each one, whole chunk 6 or 7 is not taken for upload (no `snap-copy`) before the hold on chunk 0 runs out; the other chunks are |
 
-The probe shows the window; the mounted logs show the symptom; no trace line joins the two. **Proposed, not in this head** (the coordinator rules): empty the count only if no chunk was counted since before the walk (a second counter that never decreases; six lines in `write.c`). Until then `test_k171_idle_kick.py` in `test-long` would fail about one run in ten on this host.
+The probe shows the window; the mounted logs show the symptom; no trace line joins the two. **Proposed at the time** (built since, [section 41](#41-the-flush-threads-count-of-waiting-chunks); the probe, as it stood at `be88a5a09`, is now `tests/test_k171_reclaim_count.py`): empty the count only if no chunk was counted since before the walk (a second counter that never decreases; six lines in `write.c`). Until then `test_k171_idle_kick.py` in `test-long` would fail about one run in ten on this host.
 
 #### Small files: what they pay
 
@@ -3154,14 +3154,10 @@ The sanitizer entries: `EFS_SAN_ONLY='k191_owed_abandon k171_report_wait k122_re
 make -j16 tests/faults/fullwait-client tests/faults/efsd efs-mgmt && python3 tests/test_k171_idle_kick.py
 ```
 
-Run it 30 times, one at a time, for the rate. The lost chunk, no daemons needed (exit 1 on the tree, 0 with the proposed change):
+Run it 30 times, one at a time, for the rate. The lost chunk, no daemons needed (section 41):
 
 ```bash
-python3 scripts/evidence/k171/reclaim_lost_kick_probe.py
-```
-
-```bash
-python3 scripts/evidence/k171/reclaim_lost_kick_probe.py --proposed
+python3 tests/test_k171_reclaim_count.py
 ```
 
 The 100 slow files, alternating the trees:
@@ -3177,3 +3173,20 @@ python3 scripts/evidence/k171/report_trace_patch.py && make -j16 tests/faults/ef
 ```
 
 Text logs, outside Git, in `~/efs-artifacts/k171-kick-20261129/`: the host's logs `xorinox-logs.tar.gz` (SHA-256 `a23367a48ce646f38365ac04e06abc5ead4c8098ac13910390f94abf0fabebd0`), the failed runs' writer logs in `lost-kick/`, the slow-file logs in `slow-logs/`, the second series in `variant-logs.tar.gz` (SHA-256 `c37bb2f5a5f666316edb3735fed2f49a20da8b30158639590b10772fb5025344`) with its summary `runner-outputs/variant.txt`, and `SHA256SUMS`.
+
+## 41. The flush threads' count of waiting chunks
+
+**In POSIX terms.** Section 40: a `write()` returned its full count, no `fsync()` or `close()` followed, and 128 KiB of it were never sent, so another mount kept reading the previous size and content, without an errno.
+
+**Change** (`src/client/write.c`, `dcache_reclaim_main` and `dcache_kick_complete`):
+
+- A second counter, `full_kicks`, is raised by each whole-chunk kick before the count of waiting chunks and is never lowered. A walk that found nothing takes the count away and puts it back if `full_kicks` moved since before the walk; the same thread then walks again.
+- A thread spends one count while it still holds the lock of the list it claimed the chunk in, with a compare-and-swap that stops at zero. Before: after the unlock, as a read followed by a subtraction. Two threads could both read 1 and leave the largest 64-bit value, to which the next kick adds one: 0, with that chunk waiting. A second thread could also empty the count between the claim and the subtraction, which then took the count of a chunk filled since.
+
+**Unit case** `tests/test_k171_reclaim_count.py`: the real two functions, one thread, each interleaving placed by a hook on the walk's own lock and atomic calls. `scripts/evidence/k171/reclaim_mutants.py d623f15cb`: 8 mutants and the code before the fix, each fails the cases named in the script.
+
+```bash
+python3 scripts/evidence/k171/reclaim_mutants.py d623f15cb
+```
+
+**Read, not changed.** A count is also gone, with its chunk still dirty, when (a) a sweep is refused as full: the K176 rule empties the whole count, including that of a chunk filled during the sweep; (b) the thread that claimed the chunk gets no buffer, finds the chunk owned by another publication, or its upload fails. In each the chunk waits for a later drain, `fsync()` or `close()`, unless a surplus count reaches it. All need a full cluster, a spent buffer budget or a failed upload.
