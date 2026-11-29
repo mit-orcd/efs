@@ -54,7 +54,7 @@ MB, BLK, CI, LEAD, CAP = 1 << 20, 1 << 17, 400, 3.0, 14 << 30
 START = {'f': 0, 'g': 64 * MB}  # the fault holds chunk 400 of any file: g starts above it
 work = Path(tempfile.mkdtemp(prefix=f'efs-k201s-{mode}-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-c = Cluster(work, 's', [1, 2, 3], env)
+c = Cluster(work, 's', MEMBERS, env)
 body = {n: payload(n, MB) for n in 'fg'}
 out = {'mode': mode, 'stall_s': SECONDS, 'work': str(work)}
 try:

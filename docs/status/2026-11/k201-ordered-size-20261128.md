@@ -383,7 +383,67 @@ from 1.5 GiB; meanwhile the second thread's `fsync()` or `close()` (on a duplica
 - Not fixed here: the fix is a gate on new writes of the file while a round holds records (K171's code, not on devel
   at this head).
 
-## 13. Not covered
+## 13. A real silent or slow member: what `write()` returns, a2 and devel (Nov 29)
+
+No fault in the client: the unmodified `efs-fuse` of `62034dc10` (a2) and of devel `510e9a496`, three members on one
+host, one mount, writers `f` (from offset 0) and `g` (from 64 MiB), 1 MiB `write()`s, a 40 s window opening 3 s after
+the writers start. `member`: member 3 is stopped (`SIGSTOP`). `slowput`: member 3 sleeps 40 s before it serves any
+fragment `PUT` received in the window (`EFS_FAULT_DEST_FILE`, fault `efsd`; each run logged the delayed requests).
+`stall_long.py`; RDMA is `mlx5_0` over 127.0.0.1; transport confirmed in the mount and member logs. 3 runs per cell,
+builds alternating. In all 24 runs the later `fsync()` and `close()` of both files returned 0 and a fresh mount read
+no wrong MiB (first 64 MiB and every 16th) and no short size.
+
+| Cell | Build | Runs with an errno | Calls that failed (file, errno, seconds) | Longest `write()` of each run, s |
+|---|---|---|---|---|
+| TCP `member` | a2 | 0 of 3 | none | 6.7, 7.7, 8.1 |
+| TCP `member` | devel | 0 of 3 | none | 6.8, 7.4, 7.8 |
+| RDMA `member` | a2 | 1 of 3 | run 3: `f` and `g` `EAGAIN` 30.3, 30.2 | 7.2, 7.1, 30.3 |
+| RDMA `member` | devel | **3 of 3** | run 1: `g` `EAGAIN` 30.0; runs 2 and 3: `f` and `g` `EAGAIN` 30.0 to 30.2 | 30.1, 30.1, 30.2 |
+| TCP `slowput` | a2 | **2 of 3** | runs 1 and 2: `g` `EAGAIN` 30.2, 30.0 | 40.3, 30.0, 40.7 |
+| TCP `slowput` | devel | 0 of 3 | none | 29.0, 29.1, 36.4 |
+| RDMA `slowput` | a2 | 2 of 3 | run 1: `f` `EAGAIN` 30.0; run 3: `f` `EAGAIN` 30.0, `g` `EAGAIN` 38.4 | 38.2, 38.3, 38.4 |
+| RDMA `slowput` | devel | 3 of 3 | run 1: `f` `EAGAIN` 30.1; run 2: `g` `EAGAIN` 30.1; run 3: `g` `EAGAIN` 30.0 | 30.1, 42.2, 30.0 |
+
+- POSIX: a blocking `write()` on a regular file does not return `EAGAIN`; a local file system returns the count. The
+  failed call stored nothing that was read back wrong.
+- Some `write()`s lasted longer than 30 s (up to 42.2 s) and returned the full count, on both builds.
+- Over all 12 runs per build: a2 had an errno in 5, devel in 6. TCP `slowput` is the one cell where a2 had errnos
+  and devel none. Three runs per cell do not give a rate.
+- The mount logs of the failing runs show `dcache-pressure ... failed=body`, `write-pressure-exhausted` and
+  `write-admission-fail stage=buffer rc=-11`: the cache's body budget, on both builds.
+- With one member's `PUT`s 40 s late, the writers made almost no progress during the window on either build, although
+  two of three members answered: 0 to 1 MiB per file accepted during it (117 to 120 MiB in one devel run). With a
+  stopped member on TCP, 3.0 to 3.4 GiB per file were accepted during the window.
+
+## 14. `fsync()` and `close()` during a one-chunk stall, a2 and devel (Nov 29)
+
+The two writers of section 6 each write 128 MiB (`f` from offset 0, `g` from 64 MiB, so `g` never touches the held
+chunk) and then make no further `write()`. One second after the first attempt to store `f`'s chunk 400 is held, two
+threads call the same operation at once, one on `f` and one on `g`; the hold ends 10 s or 40 s after it began.
+`short`: the held attempt ends after 8 s and is retried; `long`: it ends only at its caller's deadline (a fault no
+unfaulted run has produced, section 13). `stall_sync.py`, a2 `62034dc10` against devel `510e9a496`, `mlx5_0`,
+3 runs per cell, 48 runs. In all of them every `write()` returned the full count (longest 2.6 s), every `fsync()` and
+`close()` made after the release returned 0, and a fresh mount read every MiB and the full size.
+
+| Attempt, release | Call | `f`: a2 / devel | `g`: a2 / devel |
+|---|---|---|---|
+| short, 10 s | `fsync()` | 0 (8.8 to 8.9 s) / 0 (8.2 to 9.0 s) | 0 (0.4 to 6.9 s) / 0 (0.4 to 7.0 s) |
+| short, 10 s | `close()` | 0 (8.0 to 9.0 s) / 0 (8.8 to 9.0 s) | 0 (0.4 to 6.8 s) / 0 (6.8 to 7.0 s) |
+| short, 40 s | `fsync()` | **`EIO` 3 of 3** (14.2 to 14.9 s) / **`EIO` 3 of 3** (13.3 to 14.9 s) | 0 (0.3 to 6.9 s) / 0 (0.2 to 6.9 s) |
+| short, 40 s | `close()` | **`EIO` 3 of 3** (14.8 to 15.0 s) / **`EIO` 3 of 3** (13.3 to 14.9 s) | 0 (0.3 to 6.9 s) / 0 (5.3 to 6.9 s) |
+| long, 10 s | `fsync()` | 0 (8.1 to 8.8 s) / 0 (7.3 to 7.5 s) | 0 (0.3 to 8.8 s) / 0 (7.3 to 7.5 s) |
+| long, 10 s | `close()` | 0 (7.4 to 8.9 s) / 0 (7.5 to 9.0 s) | 0 (0.2 to 0.3 s) / 0 (7.5 to 9.0 s) |
+| long, 40 s | `fsync()` | **`EIO` 3 of 3** (30.0 s) / **`EIO` 3 of 3** (30.0 s) | **`EIO` 3 of 3** (30.0 s) / 0 (0.2 to 0.4 s) |
+| long, 40 s | `close()` | **`EIO` 3 of 3** (30.0 s) / **`EIO` 3 of 3** (30.0 s) | **`EIO` 1 of 3** / **`EIO` 2 of 3** (30.0 s) |
+
+- `f`: a file with a chunk that cannot be stored fails `fsync()` and `close()` with `EIO` on both builds once the stall
+  outlasts the call. A local file system has no such wait; the data was stored after the release.
+- `g`, short attempts: no errno on either build.
+- `g`, long attempt: `EIO` from a call on a file that has no stalled chunk, **on devel too** (`close()`, 2 of 3). a2
+  added it for `fsync()` (3 of 3 against 0 of 3); in the two a2 runs whose mount logs were read, `g`'s own flush ended
+  `dcache-flush-fail stage=put-window rc=-13` at 30 s. Why was not traced.
+
+## 15. Not covered
 
 | Call | Condition | What it can return |
 |---|---|---|
@@ -399,7 +459,7 @@ from 1.5 GiB; meanwhile the second thread's `fsync()` or `close()` (on a duplica
 
 The metadata cost of the per-file table was not measured on its own.
 
-## 14. Reproduce
+## 16. Reproduce
 
 Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro.py),
 [`scripts/evidence/k201/after_unmount.py`](../../../scripts/evidence/k201/after_unmount.py),
@@ -412,7 +472,8 @@ Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro
 [`scripts/evidence/k201/lost_kick.py`](../../../scripts/evidence/k201/lost_kick.py),
 [`scripts/evidence/k201/held_rounds.py`](../../../scripts/evidence/k201/held_rounds.py),
 [`scripts/evidence/k201/stick_chunk3.py`](../../../scripts/evidence/k201/stick_chunk3.py),
-[`scripts/evidence/k201/stall_long.py`](../../../scripts/evidence/k201/stall_long.py).
+[`scripts/evidence/k201/stall_long.py`](../../../scripts/evidence/k201/stall_long.py),
+[`scripts/evidence/k201/stall_sync.py`](../../../scripts/evidence/k201/stall_sync.py).
 
 From the repo root of the commit, Linux with libfuse 3 (`EFS_FUSE_PREFIX` names a private prefix). Members run on
 127.0.0.1; `K201_PORTS` / `EFS_EVIDENCE_PORTS` bound the listeners. Output stays outside Git.
@@ -445,6 +506,10 @@ TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/repro.py $PWD 
 (cd <copy> && python3 <repo>/scripts/evidence/k201/held_rounds.py && make -j16 efs-fuse)             # section 12, round count
 (cd <copy> && python3 <repo>/scripts/evidence/k201/stick_chunk3.py long && make -j16 tests/faults/fullwait-client)   # section 6; without `long`: 8 s attempts
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD chunk 40)          # and: member 40, on a plain build
+# section 13, plain build with tests/faults/efsd; <tr>: tcp or rdma; modes member, slowput, slowput2 (six members)
+EFS_TRANSPORT=<tr> TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD slowput 40
+# section 14, in the stick_chunk3.py copies (short and long); release after 10 or 40 s; also: close
+(cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 <repo>/scripts/evidence/k201/stall_sync.py $PWD fsync 40)
 ```
 
 Host: fcstor004, Linux 5.14.0-687.39.1.el9_8, 24 CPUs, 250 GB, XFS `/tmp` (`/dev/md0`), `mlx5_0`. Members use the
