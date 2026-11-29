@@ -151,8 +151,31 @@ def group_view_header():
     return s[a:i] + s[j:s.index('\n#endif', j)] + '\n'
 
 
+def forward_decls():
+    """K205: struct server_peer_arm, struct host_leader_wait and struct host_fwd with its thread
+    variable, which host_rpc_submit uses; the harness defines the functions."""
+    a_h = (root / 'src/server/server_internal.h').read_text()
+    v = module('group_view')
+    r = module('raft_host')
+
+    def struct(text, name):
+        a = text.index('struct %s {' % name)
+        return text[a:text.index('\n};', a) + 4]
+
+    b = r.index('struct host_fwd {')
+    end = 'static __thread struct host_fwd *host_submit_fwd;\n'
+    return (struct(a_h, 'server_peer_arm') + struct(v, 'host_leader_wait') +
+            r[b:r.index(end, b) + len(end)])
+
+
 def group_view_func(name):
     """The body of one non-inline function of src/server/group_view.c."""
     s = module('group_view')
     a = s.index('\n' + 'void ' + name + '(', s.index('#include "group_view.h"')) + 1
-    return s[a:s.index('\n}', a) + 2]
+    body = s[a:s.index('\n}', a) + 2]
+    if name == 'host_publish_view':  # with the K205 waiter cut it calls
+        a = s.index('static int leader_moved(')
+        b = s.index('static void leader_waits_cut(')
+        cut = s[b:s.index('\n}', b) + 2]
+        body = '#include <sys/socket.h>\n' + s[a:s.index('\n}', a) + 2] + '\n' + cut + '\n' + body
+    return body

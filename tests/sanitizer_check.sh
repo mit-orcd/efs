@@ -133,6 +133,8 @@ u1_owned_write|tests/test_u1_owned_write.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
+# K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
+k205_forward_cut_live|tests/test_k205_forward_cut.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
@@ -286,6 +288,8 @@ k171_buffer_admission|tests/test_k171_buffer_admission.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
+# K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
+k205_forward_cut_live|tests/test_k205_forward_cut.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py

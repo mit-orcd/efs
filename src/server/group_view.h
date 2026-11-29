@@ -145,6 +145,28 @@ struct host_view {
 
 struct group_views; /* complete type in group_view_impl.h, included below */
 
+/* K205: one exchange with a group's leader. While armed, a publish that names another leader shuts the
+ * exchange's socket, so its send or receive returns now instead of at the transport bound. Only for a
+ * request that may be sent twice. "Another leader" is one that is known, is not the target, and was learned
+ * after host_leader_wait_begin: a newer term, or the first leader of a term that had none then. Without a
+ * local replica no view changes and nothing is shut. */
+struct host_leader_wait {
+    struct host_leader_wait *next; /* private while armed */
+    struct group_views *gv;
+    uint64_t base_term;
+    int base_leader;
+    int target; /* raft id the request goes to; set by the caller before arming */
+    int fd;
+    int cut;    /* 1: the socket was shut, or arming was refused; read after disarm */
+    uint8_t group;
+};
+/* Take the view the target is picked from. */
+void host_leader_wait_begin(struct host_leader_wait *w, struct group_views *gv, uint8_t group);
+/* struct server_peer_arm callbacks (ctx is the wait). arm returns 1, with cut set and nothing armed, when
+ * the group has moved already. disarm must run before the fd is closed or handed back; it may run twice. */
+int host_leader_wait_arm(int fd, void *wait);
+void host_leader_wait_disarm(void *wait);
+
 void group_view_init(struct group_views *gv);
 void group_view_destroy(struct group_views *gv);
 void group_view_attach(struct group_views *gv, int gi, uint8_t group);
