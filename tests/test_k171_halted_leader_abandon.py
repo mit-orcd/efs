@@ -80,6 +80,7 @@ def run(c):
         assert not re.search(r'append-abandon-answered', A.text()), 'SETUP: the abandon was answered without a quorum'
 
     signal_members(signal.SIGSTOP, 1)
+    print('halted: member 1, the leader of both groups and the lowest of voter ids 1 2 3', flush=True)
     mark = len(A.text())
     signal_members(signal.SIGCONT, 2, 3)
     resumed = time.monotonic()
@@ -142,7 +143,7 @@ def run(c):
             bad.append(f'{kind}: {len(mine)} calls, {len(failed)} failed, longest '
                        f'{worst[2] if worst else None} s')
     after = A.text()[mark:]
-    said = [l for l in after.splitlines() if re.search(r'inode-rpc: retry|append-abandon|node-waiter-cut|node-down', l)]
+    said = [l for l in after.splitlines() if re.search(r'inode-rpc: retry|append-abandon|node-waiter-cut|node-down|protocol \d+ declaration', l)]
     print(f'client lines after the resume ({len(said)}, first 40):', *said[:40], sep='\n  ', flush=True)
 
     signal_members(signal.SIGCONT, 1)
