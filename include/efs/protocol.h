@@ -472,8 +472,9 @@ struct efs_msg_pack_compact_reply {
  * 4 = every metadata mutation carries a registered session (K5/W134);
  * 5 = every data PUT names a ticket (K13); 6 = bounded atomic symlink CREATE;
  * 7 = the REPORT size record carries the owed append end and its epoch (K194);
- * 8 = the PUT reply carries whether room can come back and what was reclaimed (K176). */
-#define EFS_PROTOCOL_VERSION 8u /* PUT reply says whether a full member can free room */
+ * 8 = the PUT reply carries whether room can come back and what was reclaimed (K176);
+ * 9 = metadata replies carry "is a directory" and "not a directory" (K193). */
+#define EFS_PROTOCOL_VERSION 9u /* metadata replies say EISDIR and ENOTDIR */
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
 struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
 /* Send the declaration and check the reply; 0 when accepted. */
@@ -1246,6 +1247,9 @@ struct efs_msg_query_stats_reply {
  * proposed and no receipt exists. Distinct from BUSY (cleanup, exact-image
  * conflict), whose identity the caller keeps. */
 #define EFS_INODE_RPC_FOREIGN_OPEN 17
+/* K193: rename()/rmdir() refused on the kind of an object; nothing was changed. */
+#define EFS_INODE_RPC_ISDIR     18
+#define EFS_INODE_RPC_NOTDIR    19
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
 #define EFS_INODE_RPC_LOCK_LIMIT 253

@@ -28,8 +28,7 @@ usage: test_k189_name_matrix.py SHAPE... [--part I/N] [--first CALL] [--second C
        test_k189_name_matrix.py --load ROUNDS SHAPE:FIRST:SECOND...      (no holds; both calls start together, or,
            with K189M_JITTER=N, each after 0 to N-1 lookups of an absent name; K189M_LOAD_S caps each pair)
 `make test-long` runs `root nested --families-ab` (36 cells); the rest of the matrix and the loads run by hand.
-Needs tests/faults/efsd and efs-fuse. Exit 0: every cell passes except the known open ones (known_open), which still
-fail; a load exits 0 only with no wrong round at all.
+Needs tests/faults/efsd and efs-fuse. Exit 0: every cell passes; a load exits 0 only with no wrong round at all.
 """
 import argparse
 import errno
@@ -404,16 +403,8 @@ def table(rows):
                     print(f'{first + "@" + kind:18}' + ''.join(f'{c:>9}' for c in cols))
 
 
-def known_open(shape, first, kind, second):
-    """the family of a cell that fails today, None for a cell that must pass
-    (docs/status/2026-11/k189-name-matrix-20261127.md). D (K193): rename(file, name) while the name becomes a directory
-    answers EINVAL, not EISDIR; nothing else may be wrong."""
-    cell = (first, kind, second)
-    return 'D' if cell in (('mkdir', 'prepared', 'rename'), ('rename', 'captured', 'mkdir')) else None
-
-
 # --families-ab (`make test-long`): the root and nested cells that failed before families A and B were built, less the
-# three of family D. A: link() delayed before its PREPARE. B: a log create meeting a PREPAREd name.
+# three of family D (K193, run by hand; test_k193_kind_errnos.py holds one such cell in the gate). A: link() delayed before its PREPARE. B: a log create meeting a PREPAREd name.
 AB = {shape: {(first, kind): tuple(second.split()) for first, kind, second in rows} for shape, rows in {
     'root': (('mkdir', 'prepared', 'creat mknod symlink'), ('link', 'txn', 'creat mknod mkdir symlink link rename'),
              ('link', 'captured', 'creat mknod symlink'), ('link', 'prepared', 'creat mknod symlink'),
@@ -432,7 +423,7 @@ def matrix(args):
 
     i, n = (int(v) for v in args.part.split('/'))
     todo = todo[i - 1::n]
-    rows, cl, broken, unexpected, opened = [], None, [], [], 0
+    rows, cl, broken, unexpected = [], None, [], []
     for shape, first, kind, second in todo:
         started = time.monotonic()
         try:
@@ -445,14 +436,9 @@ def matrix(args):
         except Exception as e:
             traceback.print_exc()
             verdict, detail = 'ERROR', f'{type(e).__name__}: {e}'
-        family = known_open(shape, first, kind, second)
-        expected = verdict == ('FAIL' if family else 'PASS')
-        if family == 'D' and ('EINVAL' not in detail or 'st_nlink' in detail):
-            expected = False
         rows.append((shape, first, kind, second, verdict))
-        if not expected:
-            unexpected.append(f'{shape} {first}@{kind} {second} {verdict} (open: {family})')
-        opened += family is not None
+        if verdict != 'PASS':
+            unexpected.append(f'{shape} {first}@{kind} {second} {verdict}')
         print(f'K189M cell {shape} {first}@{kind} {second} {verdict} {time.monotonic() - started:.2f}s {detail}',
               flush=True)
         if verdict in ('HANG', 'ERROR'):  # what is held or half done must not reach the next cell
@@ -464,7 +450,7 @@ def matrix(args):
         broken += finish(cl)
     table(rows)
     counts = {v: sum(r[4] == v for r in rows) for v in ('PASS', 'FAIL', 'NOHOLD', 'HANG', 'ERROR')}
-    print(f'K189M cells {len(rows)} {counts} known open {opened} unexpected {len(unexpected)}'
+    print(f'K189M cells {len(rows)} {counts} unexpected {len(unexpected)}'
           + (f' run problems {broken}' if broken else ''))
     for line in unexpected:
         print(f'K189M unexpected {line}')

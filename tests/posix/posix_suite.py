@@ -3824,7 +3824,19 @@ def link_of_symlink(d):
     os.link(os.path.join(d, "l"), os.path.join(d, "h"),
             follow_symlinks=False)
     if not os.path.islink(os.path.join(d, "h")):
-        raise Fail("link() of a symlink followed the target")
+        # K158: say what each name is, so a recurrence tells a wrong link (h
+        # has t's inode) from a wrong lstat of the right one. A name that
+        # cannot be read is reported, never raised: the verdict stays this Fail.
+        seen = []
+        for name in ("t", "l", "h"):
+            try:
+                st = os.lstat(os.path.join(d, name))
+                seen.append("%s ino=%d mode=%o nlink=%d" % (
+                    name, st.st_ino, st.st_mode, st.st_nlink))
+            except OSError as e:
+                seen.append("%s lstat errno=%d" % (name, e.errno))
+        raise Fail("link() of a symlink followed the target: " +
+                   ", ".join(seen))
     eq(os.lstat(os.path.join(d, "l")).st_ino,
        os.lstat(os.path.join(d, "h")).st_ino, "same symlink ino")
     eq(os.lstat(os.path.join(d, "l")).st_nlink, 2, "symlink nlink")
