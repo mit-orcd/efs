@@ -804,10 +804,10 @@ static void subtree_page_test(void)
 }
 /* Real snapshot/build coverage for dirty lookup, growth, duplicates and
  * ancestor closure. Compare every directory with an independent fresh fold. */
-static void dirty_incremental_test(void)
+static void dirty_incremental_test(unsigned order)
 {
     int before=failures;
-    for(unsigned order=0;order<4;order++){
+    {
         unsigned count=order==3?80:1100;
         char store[EFS_TEST_PATH],cache[EFS_TEST_PATH];
         efs_test_path(store,sizeof(store),"efs-dirty-kv-XXXXXX");
@@ -867,7 +867,7 @@ static void dirty_incremental_test(void)
         efs_query_disk_free(old);efs_query_disk_free(next);efs_query_disk_free(fresh);
         efs_kv_lsm_snapshot_release(source);efs_kv_lsm_close(kv);free(dirs);free(files);
     }
-    printf("dirty incremental: ascending/descending/mixed aliases, duplicate invalidation, growth and deep closure vs fresh fold %s\n",failures==before?"PASS":"FAIL");
+    printf("dirty incremental order=%u: duplicate invalidation, growth/ancestor closure and fresh fold %s\n",order,failures==before?"PASS":"FAIL");
 }
 static void changed_journal_test(void)
 {
@@ -1094,15 +1094,21 @@ done:
     efs_kv_lsm_snapshot_release(source);efs_kv_lsm_close(kv);
     printf("query cache format: failed publication keeps current; v5/v6 current refused and untouched, v7 restores %s\n",failures?"FAIL":"PASS");
 }
-int main(void)
+int main(int argc,char **argv)
 {
+    if(argc!=1){
+        const char *selectors[]={"dirty-ascending","dirty-descending","dirty-mixed","dirty-deep"};
+        if(argc==2)for(unsigned order=0;order<4;order++)if(!strcmp(argv[1],selectors[order])){
+            dirty_incremental_test(order);return failures?1:0;
+        }
+        fprintf(stderr,"usage: %s [dirty-ascending|dirty-descending|dirty-mixed|dirty-deep]\n",argv[0]);return 2;
+    }
     sort_budget_test();
     publication_and_format_test();
     raw_sync_batch_test();
     orphan_preflight_test();
     alias_batch_test();
     changed_journal_test();
-    dirty_incremental_test();
     pending_preflight_test();
     rebuild_cache_test();
     local_page_test();

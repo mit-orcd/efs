@@ -80,11 +80,11 @@ parent order, duplicated directory/file invalidation and heap growth; a fourth
 80-deep snapshot changes only the leaf file to require online ancestor closure.
 It compares every resulting directory rollup to an independent fresh full disk
 fold and checks that the retained old generation keeps its previous totals.
-It is registered by the existing IO test main. An unchanged regular-file
+Its final four explicit IO selectors are listed below. An unchanged regular-file
 sentinel proves that `0 < refolded < inode count`: full fallback refolds every
 inode, whereas incremental build must reuse the sentinel. The
 [negative control](../../tests/test_query_dirty_fallback_negative.py) forces
-the real builder call to FULL, runs only this fixture and requires rejection
+the real builder call to FULL, runs only the descending fixture and requires rejection
 by that assertion. Its Linux-only execution is NOTRUN locally. Parent owns
 registration of the new negative-control script. Fixture execution and the existing subtree/sort-peak/retained-orphan
 negative controls remain Linux integration work.
@@ -101,3 +101,65 @@ Mutants in `mutant-closure-final` and `mutant-peak` replace respectively
 in the source returned by `fixture()`, then invoke review3 `run()` and require
 `CalledProcessError`. Their assertion stderr is preserved. These are controls
 on the source-extracted diagnostic, not product qualification.
+
+## Native budget discovery and fixture correction history
+
+The first integrated frozen candidate `fa8f5b7a277079f35f7ba52d19ca792c2c6a40a6`
+on fstor007 completed the native recipe but reported original OVERBUDGET results:
+`test_query_subtree_negative.py` 10.1/5 s,
+`test_query_sort_peak_negative.py` 10.5/5 s, and
+`test_query_disk_io` 6.4/5 s. These results remain OVERBUDGET; no budget,
+selector or deadline is raised. The parent's prior same-host batch recorded
+IO at 1.1–1.2 s and the two controls at 2.5/2.6 s. Independent investigation
+identified repeated execution of the new real dirty fixture: both existing
+negative controls ran the entire IO main, including all three new large stars.
+The runtime difference is a fixture cost observation, not product speedup.
+
+Provisional test-only change `88c3ffdfa480d0fe6c0a43a122c2c3d3fff2ed77` kept the
+reverse-order star at 1,100 directories to cross inline capacity with real
+incremental disk builds. Ascending and mixed stars use 32 directories each;
+the 80-deep leaf-change case is unchanged. Every duplicate-invalidation,
+retained-generation, fresh-fold comparison and real-incremental `refolded`
+assertion remains. Mixed multiplication by 501 is still a permutation at 32.
+The separate helper diagnostic still covers all four 4,096-entry orders,
+duplicates, deep closure, allocator/error and exact admission boundaries.
+That provisional size reduction was not qualified and was superseded before
+integration by the full-size selector correction below. The parent separately
+owns isolating the two negative controls to their relevant fixtures.
+
+Local full-translation syntax and `git diff --check` PASS on this correction;
+`syntax-a4.log` is retained under the raw E7 path above. Linux runtime/budget
+qualification of the corrected combined candidate remains NOTRUN here and
+must demonstrate the unchanged five-second budgets. Original fa8 runs are
+not changed or silently retried. Its AMD full run also continues unchanged
+under separate parent qualification orchestration; no concurrent diagnostic
+or source mutation is introduced into that running tree.
+
+
+## Final full-size selector correction
+
+`3d656e68aa17c239c1d59f3a6fb94b1d561fd61e` restores all original fixture
+sizes, and splits their execution into four independently registered commands:
+
+| Command argument to `tests/test_query_disk_io` | Fixture |
+| --- | --- |
+| `dirty-ascending` | 1,100-directory ascending star; real heap growth |
+| `dirty-descending` | 1,100-directory descending alias-parent star; real heap growth |
+| `dirty-mixed` | 1,100-directory mixed alias-parent star; real heap growth |
+| `dirty-deep` | 80-directory chain; leaf-only change and online ancestor closure |
+
+Each retains duplicate invalidation, all-directory fresh-fold comparisons,
+retained-old-generation totals and the real incremental refolded-count
+assertions. Default execution runs the prior IO suite; each explicit argument
+runs exactly one new dirty workload. Unknown or multiple arguments return 2.
+The forced-FULL negative control runs the descending workload only and requires
+failure of its refolded-count assertion. No product logic, fixture size,
+assertion, existing budget or deadline changes. The parent registers all four
+commands separately under the unchanged five-second ceiling and both default
+sanitizer lists; the final integrated inventory must include those registrations.
+
+Local full IO translation-unit syntax (`syntax-a5.log`), negative-control Python
+AST parse and `git diff --check` PASS. Native default/selector execution,
+strict-argument exit checks, per-selector budget qualification and forced-FULL
+rejection remain Linux integration gates on the new combined source. The
+original overbudget results above remain unchanged and discoverable.
