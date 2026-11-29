@@ -146,7 +146,13 @@ only 4/26 paraphrased owner questions reach the expected owner within ten
 nodes. `protocol.h` has a partial parse warning, 101 code files yield no
 symbols, and 3,847 call targets remain unresolved. The HTML is a community
 overview above 5,000 nodes, not a full layout. The final refresh includes this
-new diagnostic; inspect its manifest for the final counts/source identity.
+new diagnostic: **27,441 nodes / 112,685 edges**, 3,853 unresolved calls;
+manifest source `19b2e0be7a54085fe4f6360ddf907ead7f68e81c`. All 2,536 manifest
+input hashes match the working source. Product, test and build files remain
+byte-identical to reviewed devel. `make docs-check` passes with no dangling
+links or orphan evidence scripts.
+Final graph validation repeats successfully: 13 graph tests and four label
+tests PASS; the paraphrase diagnostic remains 4/26.
 
 Broad queries were truncated and used only for discovery. Component
 explanations preceded source inspection. The status landing page is outside

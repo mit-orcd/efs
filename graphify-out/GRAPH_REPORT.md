@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `194083eba632a9cb3ffdd40504e27ee69f49cacb`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 27,433 nodes, 112,658 directed typed edges, 1114 communities.
+Source base: `19b2e0be7a54085fe4f6360ddf907ead7f68e81c`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 27,441 nodes, 112,685 directed typed edges, 1069 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,23 +20,23 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 36280
+- `calls`: 36284
 - `case_of`: 124
-- `contains`: 38719
+- `contains`: 38731
 - `contract`: 50
 - `defines`: 2329
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 13750
-- `imports_from`: 2019
-- `indirect_call`: 1376
+- `imports`: 13756
+- `imports_from`: 2021
+- `indirect_call`: 1378
 - `inherits`: 36
 - `invokes`: 1
 - `mentions_symbol`: 6932
 - `method`: 1734
-- `rationale_for`: 2562
+- `rationale_for`: 2563
 - `references`: 2504
 - `references_path`: 1780
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3847}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3853}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
