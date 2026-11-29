@@ -1,7 +1,8 @@
 #!/bin/sh
 # sh run_matrix.sh <built tree> <out dir> <ports lo-hi> <rounds> "<lead0>:<lead2>:<stop> ..."
 # Runs stopped_forward.py once per placement per round, one cluster at a time; keeps each run's output and member and
-# mount logs under <out dir>/<tag>/ and removes the run's stores. Ends with ALL-DONE and the listener count.
+# mount logs under <out dir>/<tag>/ and removes the run's stores
+# (EFS_K205_RM names the tree delete command; ORCD hosts: "$HOME/bin/edelete --force --delete"). Ends with ALL-DONE and the listener count.
 tree=$1 out=$2 ports=$3 rounds=$4 places=$5
 mkdir -p "$out/tmp"
 n=1
@@ -16,7 +17,7 @@ while [ "$n" -le "$rounds" ]; do
       [ -d "$w" ] || continue
       if grep -q " $w/" /proc/mounts; then echo "MOUNT LEFT $w"; continue; fi
       cp "$w"/s/*.log "$out/$tag/" 2>/dev/null
-      rm -rf "$w"
+      ${EFS_K205_RM:-rm -rf} "$w" > /dev/null
     done
   done
   n=$((n + 1))

@@ -1,7 +1,8 @@
 #!/bin/sh
 # sh run_truncate.sh <built tree> <out dir> <ports lo-hi> <runs> "<group>:<transfer|stop> ..."
 # Runs truncate_change.py once per placement, one cluster at a time; keeps output and logs under <out dir>/<tag>/ and
-# removes the stores. Ends with ALL-DONE and the listener count of 18400-18799.
+# removes the stores.
+# EFS_K205_RM names the tree delete command (ORCD hosts: "$HOME/bin/edelete --force --delete"). Ends with ALL-DONE and the listener count of 18400-18799.
 tree=$1 out=$2 ports=$3 runs=$4 places=$5
 mkdir -p "$out/tmp"
 for p in $places; do
@@ -14,7 +15,7 @@ for p in $places; do
     [ -d "$w" ] || continue
     if grep -q " $w/" /proc/mounts; then echo "MOUNT LEFT $w"; continue; fi
     cp "$w"/s/*.log "$out/$tag/" 2>/dev/null
-    rm -rf "$w"
+    ${EFS_K205_RM:-rm -rf} "$w" > /dev/null
   done
 done
 echo "LISTENERS-END $(ss -ltnH | awk '{print $4}' | grep -cE ":(18[4-7][0-9][0-9])\$")"
