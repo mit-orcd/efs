@@ -1,12 +1,12 @@
 # K182: the stack frames over their limits (gcc 14, gcc 15)
 
-**Verdict: PASS on gcc 14.3.1 and gcc 15.2.1, five compiler setups; gcc 11.5 (the gate compiler) NOTRUN here. No limit changed.** Row: [K182](../k/K182.md). Question: which frames exceed `tests/test_txn_stack_frames.py`, why, and what keeps them inside. efsd threads have a 1 MiB stack.
+**Verdict: PASS on gcc 11.5.0 (the gate compiler), 14.3.1 and 15.2.1, seven compiler setups. No limit changed.** Row: [K182](../k/K182.md). Question: which frames exceed `tests/test_txn_stack_frames.py`, why, and what keeps them inside. efsd threads have a 1 MiB stack.
 
 ## Cause
 
 Two frames were large on every compiler: `server_raft_host_rename_at` held two arrays of 144 guards (48 KB each), `cmd_status` a second copy of the member table (67 KB).
 
-The other three overs (`host_report_once`, `server_raft_host_mkdir`, `host_put_orphan_pass`) are not a gcc 15 effect. They appear with `-fstack-protector-strong` (Ubuntu's gcc default), on gcc 15 and, for the first two, on gcc 14: with it, arrays of inlined helpers stop sharing stack slots. One flag at a time on gcc 15: `-fstack-clash-protection`, `-fcf-protection=full` and `_FORTIFY_SOURCE=3` stay within the limits; the protector alone gives 30,360 / 28,488 / 8,208. Plain gcc 15 and gcc 15 with `-march=znver5` were within every limit before the change.
+The other three overs (`host_report_once`, `server_raft_host_mkdir`, `host_put_orphan_pass`) are not a gcc 15 effect. They appear with `-fstack-protector-strong` (Ubuntu's gcc default), on gcc 15, on gcc 11.5 (all three, with the Ubuntu-like flag set) and, for the first two, on gcc 14: with it, arrays of inlined helpers stop sharing stack slots. One flag at a time on gcc 15: `-fstack-clash-protection`, `-fcf-protection=full` and `_FORTIFY_SOURCE=3` stay within the limits; the protector alone gives 30,360 / 28,488 / 8,208. Plain gcc 15 and gcc 15 with `-march=znver5` were within every limit before the change.
 
 ## Change
 
@@ -24,6 +24,8 @@ Each cell: before / after. Limits: rename_at 123,904, report_once 26,624, mkdir 
 
 | Compiler setup | rename_at | report_once | mkdir | put_orphan_pass | cmd_status | test before, after |
 |---|---|---|---|---|---|---|
+| gcc 11.5.0 (gate) | 107,040 / 10,272 | 24,568 / 17,272 | 23,696 / 23,696 | 7,888 / < 4,096 | 72,272 / 6,992 | PASS, PASS |
+| gcc 11.5, Ubuntu-like flags | 108,224 / 11,472 | 30,328 / 18,776 | 28,144 / 24,240 | 8,224 / < 4,096 | 76,432 / 9,104 | FAIL, PASS |
 | gcc 14.3.1 | 107,096 / 10,328 | 24,568 / 17,240 | 23,816 / 23,816 | 7,856 / < 4,096 | 72,272 / 6,992 | PASS, PASS |
 | gcc 15.2.1 | 107,320 / 10,552 | 24,568 / 17,240 | 24,136 / 24,136 | 7,856 / < 4,096 | 72,272 / 6,992 | PASS, PASS |
 | gcc 15 `-march=znver5` | 107,832 / 11,064 | 24,664 / 17,368 | 24,648 / 24,648 | 7,872 / < 4,096 | 72,256 / 6,992 | PASS, PASS |
@@ -46,11 +48,13 @@ The other setups are `CC=` a two-line `sh` wrapper that execs the compiler with 
 
 - `-march=znver5`: `gcc15 "$@" -march=znver5 -mtune=znver5`
 - Ubuntu-like gcc 15: `gcc15 -fstack-protector-strong -fstack-clash-protection -fcf-protection=full "$@" -march=znver5 -mtune=znver5 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3`
-- Ubuntu-like gcc 14: `gcc "$@" -fstack-protector-strong -fstack-clash-protection -fcf-protection=full -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3`
+- Ubuntu-like gcc 14 and gcc 11.5: `gcc "$@" -fstack-protector-strong -fstack-clash-protection -fcf-protection=full -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3`
 
 Which helper matters for one caller: [`frame_what_if.py`](../../../scripts/evidence/k182/frame_what_if.py) `. noinline server_raft_host_mkdir host_fwd_create`.
 
 `efs-mgmt status` before and after, and the directory renames that now allocate, on 3 members on one host (TCP, 1 GiB quota each, about 30 s, needs FUSE and `tests/faults/efsd`): build `efs-mgmt` once with the parent's `src/mgmt/efs_mgmt.c`, then run [`status_and_rename.py`](../../../scripts/evidence/k182/status_and_rename.py) `. PATH-TO-THAT-BINARY`. On a shared host set `PYTHONPATH=$PWD/scripts/evidence/k182/portrange` for listener ports 18900 to 18999 ([`sitecustomize.py`](../../../scripts/evidence/k182/portrange/sitecustomize.py)). The script removes its cluster on PASS and keeps it on failure.
+
+gcc 11.5 rows: fcstor006, x86_64, 24 cpus, gcc 11.5.0, Python 3.9.25; base tarball of `6ede10a1e` plus `git diff --binary 6ede10a1e` to `fea6134da` (before) and to `d57f3783e`, this series merged with devel `4e872f068` (after; `raft_host.c` sha256 `b53be1a5…`, unchanged by the merge). Logs: `~/efs-artifacts/rename-errno-frames-20261129-fcstor006/` on the author's Mac, `SHA256SUMS` sha256 `b4c48432065e920e4a4934ec8cf149bd5d0119893042f5f657531e1f78f13215`.
 
 ## Results
 
@@ -60,4 +64,4 @@ Which helper matters for one caller: [`frame_what_if.py`](../../../scripts/evide
 
 ## Limits
 
-`status_and_rename.py` and `test_k193_kind_errnos.py` also passed on an AddressSanitizer and UndefinedBehaviorSanitizer build with leak detection (`make -j8 EXTRA_DEFS="-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic" LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=address,undefined" tests/faults/efsd efs-mgmt efs-fuse libefs.a`, run with `EFS_SANITIZE=1`): no report. No allocation failure was injected into rename_at; that path is verified by reading. gcc 11.5 frames are not measured here. Raw logs: `~/efs-artifacts/rename-errno-frames-20261129/` on the author's Mac, `SHA256SUMS` sha256 `4f3731bb4e212a7426e06dd1b6019b9570014d67728a0dcffcdd515bbc7ca1c9`.
+`status_and_rename.py` and `test_k193_kind_errnos.py` also passed on an AddressSanitizer and UndefinedBehaviorSanitizer build with leak detection (`make -j8 EXTRA_DEFS="-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic" LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=address,undefined" tests/faults/efsd efs-mgmt efs-fuse libefs.a`, run with `EFS_SANITIZE=1`): no report. No allocation failure was injected into rename_at; that path is verified by reading. Raw logs: `~/efs-artifacts/rename-errno-frames-20261129/` on the author's Mac, `SHA256SUMS` sha256 `4f3731bb4e212a7426e06dd1b6019b9570014d67728a0dcffcdd515bbc7ca1c9`.
