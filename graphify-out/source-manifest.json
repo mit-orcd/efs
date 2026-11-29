@@ -604,8 +604,10 @@
     "scripts/evidence/k205/trace_forward.py": 2,
     "scripts/evidence/k205/truncate_change.py": 4,
     "scripts/evidence/k205b/live_over.py": 2,
+    "scripts/evidence/k205b/matrix_table.py": 1,
     "scripts/evidence/k205b/mutants.py": 1,
     "scripts/evidence/k205b/per_op.py": 1,
+    "scripts/evidence/k205b/run_combined.sh": 2,
     "scripts/evidence/k205b/run_live.sh": 2,
     "scripts/evidence/k205b/run_meta.sh": 1,
     "scripts/evidence/k205b/run_stall.sh": 1,
@@ -2540,7 +2542,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "9bf5bfa9cf7fec3ade7252da6e474c84732d0935f96f63622c9f271698a82f68",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "f52de07124a68a3269ccf49a80c9e17b9218aad06725b3c1463c60701440051f",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -3155,8 +3157,10 @@
     "scripts/evidence/k205/trace_forward.py": "9fd5d35ac9bf24d959a20bc27b3406232c524fbd839375196454f1afa36c7b3d",
     "scripts/evidence/k205/truncate_change.py": "0bfdb3ae36f2a9c0fdc0d5d85b1d73dfc26f09c4461331868a92b85047948b52",
     "scripts/evidence/k205b/live_over.py": "48b887e3079889b3b9d60f85405558de6716054478e8729ff3da2d31e0d6d8e6",
+    "scripts/evidence/k205b/matrix_table.py": "5f2e30950859ed34986c45f9cebdbbba244bc68f68c4849da24e00d03905c8cb",
     "scripts/evidence/k205b/mutants.py": "b77827ff03a206d2531d54ec3a31d38b4cd74e9aef365576650e11b21a853223",
     "scripts/evidence/k205b/per_op.py": "9f81c5f9d37df343c41d0805232aaec1a7659750fa670bc795c8821a92d6a07a",
+    "scripts/evidence/k205b/run_combined.sh": "2a1acedcabaa3580a56a97cc49ceb362a8870650e92685d795863f2546764a07",
     "scripts/evidence/k205b/run_live.sh": "74a15fabaa6b08d943a7eed42693bc5e9be5e8815f04392d663bbfb9a6006d7c",
     "scripts/evidence/k205b/run_meta.sh": "a9bdf26eca25d8a7fc54e05feb8fb445b01d3cd610b0405b45b664c1cc01fd05",
     "scripts/evidence/k205b/run_stall.sh": "358495846364c507ecd9d053eccdf7666039d35e4107cc9f5257e19efb123bea",
@@ -5074,5 +5078,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e17d627b9dcf00570c3a022ad5ae2461b763bd27"
+  "source_commit": "ee5464f4620252a885981ff99e3e7854da0090cb"
 }
