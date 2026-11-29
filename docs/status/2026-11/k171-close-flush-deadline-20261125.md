@@ -16,6 +16,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Devel `93be1366f` (wave 152, K170) merged (section 29, Nov 28): PASS on `xorinox` at `d0e25a021`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. The merged head failed one ASan unit test, a K191 ordering defect of this branch, fixed there. Not merged into devel.
 - **Commit 4, the clock of the member connection and view waits (section 30, Nov 28): PASS on `xorinox` at `29bafeaaf`**, same parts and the same NOTRUN list; two earlier heads of the change failed (a build error, then a test harness). Two rows are not built: session start (by reading not reachable in a mount; proposed to drop) and the shared identity predicate.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
+- **Devel `fea6134da` (wave 154, K176) merged and K172's `write()` errno at the unit gate (sections 31 and 32, Nov 28): PASS at `d915c8b32`** on `xorinox` (unit, mounted over loopback TCP) and on `fcstor005` with gcc 11 (unit parts, mutants, loaded rounds, no TCP). The admission mapping is not built. NOTRUN: `make test-all`, a cluster across hosts, RDMA, any mount on gcc 11.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -1808,7 +1809,7 @@ From the review of `ab612c48a` and the K176 review (coordinator, Nov 28):
 - **Commit 5:** quota resends of a PUT are no longer bounded by the 128 attempts (`counted--` in `write.c`); in a wait scope without a deadline a member that keeps reclaiming and never has room keeps the PUT resending.
 - **Commit 5, to check:** `fsync()`/`close()` return `EIO` when the call's 30 s end cuts a ticket exchange before the "full" verdict (K176). That case goes away with the cap.
 
-**Commit 4, after the wave 151 devel head (K176) is merged** (row K172; coordinator and the K176 session, by reading, not reproduced):
+**Commit 4, after the wave 151 devel head (K176) is merged** (row K172; coordinator and the K176 session, by reading, not reproduced; built as [section 32](#32-commit-4-write-errno-at-the-unit-gate-on-a-full-store-k172-nov-28)):
 
 - A blocking multi-chunk `write()` (or one into chunks another multi-chunk `write()` is still writing) held by `fuse_unit_gate_wait` while another thread's `fsync()`/`close()` holds new writes back returns `EAGAIN` (`stage=unit-gate`) at its own 30 s end with nothing stored, also on a store that refuses as full, where a local file system waits or returns `ENOSPC`; the gate wait is outside `fuse_write_admit*`, so K176's `ENOSPC` rule does not see it.
 - The same hold released late: `fuse_write_admit` takes K176's refusal mark anew on each pass, so refusals heard earlier no longer count and a pass out of time returns `EAGAIN` unless the "full" verdict is final.
@@ -2132,7 +2133,7 @@ A caller that started to wait during a background REPORT's retry pause waited fo
 - **Rule.** A REPORT that spent at least one answer time behind another publication of the file, and has less than that left, sends no first copy. One line, `report-late`; the records stay marked. Narrower than the reservation rule on purpose: judging every short deadline would stop the 1 s idle publication (`append_publish_idle`) from ever sending, and would fail an `fsync()`/`close()` that a healthy leader answers in time.
 - **Cost.** In that state `fsync()`/`close()` return `EIO` with nothing sent, and `truncate()`/`utimens()` can return `EBUSY` (they could already, by `report-slot-timeout`). The answer time is `EFS_RPC_ANSWER_MS` (1,000 ms), reused from the reservation rule; it is not measured for REPORT.
 - **`write()`.** `BUSY` from the publication before a unit or before an append reservation consumed nothing and came back as `EBUSY`; now `EAGAIN`.
-- **Not changed, waits for the wave 151 head:** the errno at `efs_fuse/write.c:164` (K176 rewrites those lines). The rule to apply: rename to `EAGAIN` only when the call's own deadline cut the report and nothing was consumed, keeping `ENOSPC`; a fenced session and members down keep `EIO`; `EIO` for a blocking write stays commit 5. The not-sent case already ends `EAGAIN` by the rule above.
+- **Not changed, waits for the wave 151 head:** the errno at `efs_fuse/write.c:164` (K176 rewrites those lines). The rule to apply: rename to `EAGAIN` only when the call's own deadline cut the report and nothing was consumed, keeping `ENOSPC`; a fenced session and members down keep `EIO`; `EIO` for a blocking write stays commit 5. The not-sent case already ends `EAGAIN` by the rule above. After the K176 merge it is still not built: [section 32](#32-commit-4-write-errno-at-the-unit-gate-on-a-full-store-k172-nov-28).
 
 ### A sent append identity and the two long waits (`b46d9deff`)
 
@@ -2200,7 +2201,7 @@ Question (section 20): is the slower stress mode's longer wait caused by the wok
 | Append stripe per file or released across the wait; the queued stage keeping its stripe, and the walk of that case on the K170 tree | not built, not walked again |
 | One predicate for `opid_room_locked` and `opid_take_locked` | a shared helper has to be added to every harness that slices `opid_take_locked` |
 | A refused `ledger_remove` leaving an unsent ticket `putting` | only under a corrupt ledger |
-| K172's end-of-call errno and the mapping at `efs_fuse/write.c:164`, with the unit gate's `EAGAIN` | waits for the devel head with K176 |
+| K172's end-of-call errno and the mapping at `efs_fuse/write.c:164`, with the unit gate's `EAGAIN` | the unit gate and the per-call mark are built after the K176 merge, the mapping is not: [section 32](#32-commit-4-write-errno-at-the-unit-gate-on-a-full-store-k172-nov-28) |
 | Base-chunk fetch; section 14's fence and unmount checks | in no commit's row |
 
 ### Runs (`xorinox`: gcc 14.3.1, Python 3.12.15, 16 CPUs; three members on one host, TCP on loopback)
@@ -2397,3 +2398,100 @@ Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA
 
 Limits: one host, loopback TCP; no run steps the wall clock or fills a member's pool on a mount. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11.
 
+## 31. Devel `fea6134da` (wave 154, K176) merged (Nov 28)
+
+Merge `d5e339d67`. K176 makes a store that refuses as full end `write()`, `fsync()`, `close()` and the truncate calls in `ENOSPC` ([its page](k176-full-store-20261127.md)).
+
+### What an application sees: one errno differs from K176 alone
+
+An `O_APPEND` `write()` sent its reservation request, was told to retry, and the flush before the retry is refused as full.
+
+| Source | `write()` | State afterwards |
+|---|---|---|
+| devel `fea6134da` | -1, `EIO` | no byte accepted; the reservation is abandoned |
+| this branch, the client's cancel of the request is answered and nothing had been reserved | -1, **`ENOSPC`** | no byte accepted, no reservation exists |
+| this branch, the cancel is not answered, or a copy of the request had reserved | -1, `EIO` | as devel; the abandon is owed until answered (section 28) |
+
+The cause: since commit 4 the client cancels (fences) a sent request before a wait of unknown length (section 27), so on the first of the two branch rows K176's "nothing was sent" test is true again, and truthfully: nothing exists on the server for this call. `test_k170_open_flush.py` held the `EIO` expectation (`sent_full`); it now has `sent_full` (`ENOSPC`) and `sent_full_kept` (`EIO`, two cancel exchanges), so a change that moves the `ENOSPC` return ahead of the "nothing sent" test still fails one of them. The table row in K176's page that reads "`EIO`, unchanged" describes devel, not this branch.
+
+### Other meeting points
+
+The coordinator's commit 5 notes from this merge (`fsync()`/`close()` can still return `EIO` on a full store when the call's 30 s end cuts an exchange before the verdict; quota resends without a deadline have no count bound) are the two K176 rows already [listed for commit 5](#19-review-of-9945efa89-fixes-answers-and-what-is-owed-nov-27).
+
+Textual conflicts: the generated `diagnostics.md`, two test counts in the client READMEs, and the stubs of `test_k170_open_flush.py`. `append.c`, `efs_fuse/write.c` and `write.c` merged without a conflict. Not walked by reading beyond the row above: K176's resend of a refused `PUT` inside the progress-bounded loops, and the controlled stop's drain with an owed abandon.
+
+### Runs of the merged head (`xorinox` as in section 28)
+
+**Verdict: PASS for the unit run of `d5e339d67`; mounted NOTRUN on this head** (run on the head of section 32, which contains it). Reproduce: `head_linux.sh <tree> d5e339d67 unit` on a `git archive` tree, as for [sections 27 and 28](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered); remove the tree after.
+
+| Source | Run | Result |
+|---|---|---|
+| `d5e339d67` | unit | 66 of 66 steps rc=0: mutants 137 (progress), 108, 41, 106 and 29 killed, K170 15 and 27 killed, K153 14 killed and the waiter-fence survivor (expected on x86-64); TSan 32 of 32, ASan/UBSan 34 of 34; identity loops 400 plain, 80 TSan, 80 ASan without a failure |
+
+Binaries, SHA-256 prefixes: `efs-fuse 1e87a00d`, `efs-mgmt d2cec997`, `efsd 28f0a5e5`, `tests/faults/efsd 522822b9`. Log: `~/efs-artifacts/k171-change1-20261127/commit4/xorinox-head16-logs.tar.gz`, SHA-256 `077e6acf64e4bb212b933166bf4a9303695386c073e3ec9c210018ca781f0573`.
+
+## 32. Commit 4: `write()` errno at the unit gate on a full store, K172 (Nov 28)
+
+Spec: the K176 session's (cases A and B). Code `246d8ea22`. Found by reading; not reproduced.
+
+### What an application sees
+
+A `write()` of two or more chunks (or into chunks that another such write holds) waits while another thread's `fsync()` or `close()` of the file holds new writes back.
+
+| Case | Before | Now |
+|---|---|---|
+| Still held when the wait gives up (the call's end at the latest); the store is full for good, or refused a `PUT` since this call began and no whole chunk was stored after that | -1, `EAGAIN`, nothing stored | -1, **`ENOSPC`**, nothing stored |
+| The same on a store that did not refuse, or on a fenced session | -1, `EAGAIN` | unchanged |
+| Released; a later pass runs out of time in admission; the refusal came during an earlier pass or the hold | -1, `EAGAIN` (the mark was taken anew per pass) | -1, **`ENOSPC`** |
+
+`efs_fuse_write_run` and `efs_fuse_write_buf_run` take K176's mark once per call and hand it to the pass (admission) and to the gate wait; `fuse_write_full` holds the condition for both. No wait, bound or log line changes, except that the `ENOSPC` cases print no `unit-gate` line, as K176's other `ENOSPC` answers print none.
+
+### Limits: `write()` ends that still do not say `ENOSPC` on a full store (by reading)
+
+| Where | `errno` |
+|---|---|
+| **A pass that starts after the call's end:** the REPORT record admission runs first and refuses it, so the row "a later pass runs out of time in admission" needs the end to fall between the two admissions. The spec's cases stub the first | `EBUSY` (stage `report`) |
+| The REPORT record room is full to the call's end | `EBUSY` (stage `report`) |
+| The call arrives with its time already gone | `EAGAIN` (stage `entry-deadline`) |
+| The flush at the unit size cap ends busy (its own K176 rule covers only a refused cache room, with its own mark); after 8 rounds | `EAGAIN`; `EBUSY` |
+| A body store or patch refused by the publication slot's wait | `EAGAIN` |
+| `O_APPEND`: the burst publication or the append stripe ends busy | `EAGAIN` |
+| `O_APPEND`: no reservation was sent (too little time left, no request identity) | `EAGAIN` |
+
+The first two sit in the two pass functions this item edits; renaming them is not part of the spec and waits for the coordinator.
+
+### The admission errno mapping: not built (by reading)
+
+The [section 27](#27-commit-4-first-items-nov-28) rule (a `write()` returns `EAGAIN`, not `EIO`, when its own deadline cut the report inside admission and nothing was consumed; a fenced session and members down keep `EIO`) is not built, because the code that reaches the mapping does not separate its last two cases:
+
+- A synchronous `REPORT` of the pressure flush that was sent and cut goes to the receipt lookup with no time left, ends `outcome=unknown` and returns `EFS_ERR_IO` (`efs_client_rpc_report_resolve`, `inode_rpc.c`). K176's cut sentinel covers `EFS_ERR_NET` only, so this is `-1 EIO`.
+- With more members down than the promise covers, the same lookup ends the same way, and an exchange cut by the deadline gives the same `EFS_ERR_NET` as one cut on a healthy cluster.
+
+Renaming either code at the mapping would turn the members-down `EIO` into `EAGAIN` in those orders. It needs a members-down verdict, or a distinct code from the lookup for "this caller's deadline left no time", neither of which this item may invent. No byte of the new `write()` is consumed in any of these; the older records stay marked.
+
+### Tests
+
+`test_pressure_admission.py`: a pass that starts after the call's end with an earlier refusal (`ENOSPC`), none (`EAGAIN`), fenced (`EAGAIN`); the stubbed counter gives the call's mark once, so admission taking its own fails. `test_write_budget.py`: cases B1 to B5 through both entries over the real passes, loops, gate wait and admission wrapper, with the admission run stubbed. Five mutants (`K172:`). Eight harnesses follow the new signature. The older evidence scripts under `scripts/evidence/enomem-*` slice the admission function without K176's stubs (by reading, on devel too) and were left. No mounted run holds a `write()` at a unit gate on a full store.
+
+### Runs of this section
+
+**Verdict: **PASS** on `xorinox` (unit and mounted); PASS on `fcstor005` for what can run there without TCP (two entries NOTRUN; the two K153 fence survivors are the recorded ones).** Purpose: K171 and K172 (neither closes here). Source `d915c8b32` (product code as `246d8ea22`; the later commit changes `head_linux.sh` only). NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts, any mounted run on gcc 11.
+
+| Host and build | Run | Result |
+|---|---|---|
+| `xorinox` (gcc 14.3.1, Python 3.12.15, 16 CPUs) | unit | 75 of 75 steps rc=0: mutants 137, 108, 41, 106 and 29 killed, K170 15 and 27, K153 14 and the waiter-fence survivor; TSan 32 of 32, ASan/UBSan 35 of 35; identity loops 400, 80, 80. The five `K172:` mutants were in none of the script's groups (added after the run) |
+| `xorinox` | mounted (three members on one host, TCP on loopback, buffered) | 38 test steps and the fault-hook build rc=0 (6 to 153 s each), `test_k176_full_store.py` among them; `head_linux.sh <tree> d915c8b32 mounted` |
+| `fcstor005` (gcc 11.5.0, Python 3.9.25, 24 CPUs), no TCP | TSan list; ASan/UBSan list | 69 of 71; 85 of 87. `pump_logging` and `stop_blocked_stderr` need a TCP socket, which the wrapper refuses: NOTRUN there |
+| `fcstor005` | mutants | progress 137 of 137; `pool_mutants.py` 289 of 289 (the five `K172:` included); K170 drain-scratch 37, open-flush 15, replay-delta 27, held-unit 24 killed; K153: 13 killed, 2 survived (waiter fence: expected on x86-64; signaler fence: [K153](k153-wake-completion-20261122.md) records it killed in 5 of 13 runs) |
+| `fcstor005` | loaded rounds, 48 at a time | 4,400 runs of 11 tests, 1,200 of the 3 queue tests, 300 TSan and 300 ASan runs of 3 tests: no failure |
+
+**A failure of the run itself.** The first `fcstor005` run broke that host's rule (listeners only on ports 18300 to 18399): the TSan entry `k109_stalled_member` started three `efsd` on `127.0.0.1` ports 49421, 50845 and 55367. It reaches daemons through `tests/live/` and `client.sh`, which the scan of the lists did not follow. The run was stopped by exact pid about 35 s later; no mount of the test remained. Nothing of it counts above. The rerun ran under [`nonet.c`](../../../scripts/evidence/k171/nonet.c) (seccomp: no process can open an IPv4 or IPv6 socket, checked inside the run) with [`gcc11_run.sh`](../../../scripts/evidence/k171/gcc11_run.sh); a 2 s sample saw no new listener.
+
+Reproduce on such a host: extract the commit under `<dir>/src`, put a libfuse 3.16 prefix with a correct `lib64/pkgconfig/fuse3.pc` at `<dir>/fuse` (the host's shared `$HOME/efs-deps/libfuse` copy of that file names another prefix), then `EFS_FUSE_PREFIX=<dir>/fuse make -j24 EFS_GIT_ID=<commit> efs-fuse efs-mgmt efsd tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client libefs.a`, `gcc -O2 -Wall -Wextra -Werror -o <dir>/nonet scripts/evidence/k171/nonet.c`, and `<dir>/nonet bash scripts/evidence/k171/gcc11_run.sh <dir> <commit>`. `<dir>/tsan.run` and `asan.run` hold the names of `tests/sanitizer_check.sh`'s lists without these: TSan: `member_view read_proof_shutdown k36_recovery k36_segment_recovery k110_barrier_history mkfs_salt_race k37_segment_rebuild d4_progress k38_swept_hint_live k88_chunk_hints_live k96_status_slots_live k109_stalled_member member_limit`; ASan: `resolver_deadline member_view read_proof_shutdown env_removed k36_recovery k36_segment_recovery k110_barrier_history k37_segment_rebuild d4_progress k109_stalled_member`. Cleanup: remove `<dir>`.
+
+Binaries, SHA-256 prefixes: `xorinox` `efs-fuse b277dcf0`, `efs-mgmt c6cd1aba`, `efsd 4989f0ae`, `tests/faults/efsd 972bb3f1`; `fcstor005` `efs-fuse 4c07f56a`, `efs-mgmt d8290384`, `efsd ff42ad93`, `tests/faults/efsd 713a3416`.
+
+Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256; what was removed from the hosts is in `PRUNED.txt` there):
+
+- `fcstor005-d915c8b32-logs.tar.gz` `b66659efa3bb98165a96a1d3f1dfd5f664d641ceb7c5ed2d97fed9176a75ea01` (both runs)
+- `xorinox-head17-logs.tar.gz` `6a8762559c68563cc8cf35e4e1d70b48c40097d42e0503c01610765ca255ab44` (unit and mounted; the U1 rebuild: `efs-fuse 33afd56d`, `efs-mgmt ba1d8196`, `tests/faults/efsd e3fadcb3`)
