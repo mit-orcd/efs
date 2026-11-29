@@ -252,8 +252,20 @@ The four child branch handbacks are preserved as verified recovery bundles under
 byte-for-byte into `agent-evidence/{e3,e4,d3,h1}/` (E4's original checksum file is
 named `ORIGINAL-SHA256SUMS`). Original local preparation failures remain retained.
 
-Merge and cleanup receipts are pending. Cleanup will remove only the three
-terminal task-owned Linux source/build roots, the four reproducible transfer
-archives, five task clones and their compiler scratch. Shared dependencies,
-other sessions' work and sealed text evidence remain. The cleanup plan and
-preservation checks are retained externally; no pruning is claimed yet.
+The qualified fixes merged into local `devel` at
+`fb22d5f1f898224ed1035032214b9dcab75b8f43`; the guarded merge preserved existing
+uncommitted work. Three terminal Linux source/build roots and four reproducible
+transfer archives were removed after fresh tracked-source, inventory, process
+and mount checks. Every sealed evidence hash was verified again afterward.
+Shared dependencies and other sessions' work remain. The first cleanup attempt
+stopped before deleting anything because its SSH observer-name check omitted
+fstor007's recorded `sshd` spelling; the narrow ancestor check was corrected.
+
+Exact remote removals are recorded in `PRUNED-fstor007-1795968991.json` and
+`PRUNED-fcstor003-1795969003.json` under the external evidence root, with separate
+remote copies under `~/efs-artifacts/efficiency2-20261129-cleanup-receipts/`.
+Local scratch disposition is recorded in `PRUNED.txt` and `local-cleanup.json`;
+branch recovery bundles, copied focused evidence and retained orchestration
+remain outside Git. Sealed attempt directories are immutable and contain no
+cleanup-receipt edits. The final documentation update changes no qualified
+product, build, test or graph inputs.
