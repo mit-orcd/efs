@@ -19,7 +19,8 @@ src = Path(os.environ.get('K188_WRITE_SOURCE', root / 'src/client/write.c')).rea
 # Count record-key inspections, rather than elapsed time: the former quadratic
 # implementation makes N*N visits even though it reads each cache end only once.
 src = src.replace('crecs[c].ino', 'record_ino(&crecs[c])')
-src = src.replace('calloc(slots, sizeof(*index))', '(fail_index ? NULL : calloc(slots, sizeof(*index)))')
+src = src.replace('calloc(slots, sizeof(*index))', '(index_allocs++, fail_index ? NULL : calloc(slots, sizeof(*index)))')
+src = src.replace('uint32_t cn = *pcn, mine = 0', 'hold_calls++; uint32_t cn = *pcn, mine = 0')
 
 
 def fn(name):
@@ -45,11 +46,11 @@ code = r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos;};
 struct report_held {efs_ino_t ino; uint32_t ci;};
 struct unit_sent {efs_ino_t ino;};
-static uint64_t record_visits, cache_reads;
+static uint64_t record_visits, cache_reads, index_allocs, hold_calls;
 static int scaling, fail_index;
 static efs_ino_t record_ino(const struct efs_chunk_rec *r){record_visits++;return r->ino;}
 static uint64_t ends[2][8];
-static uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){cache_reads++;if(scaling)return ino*100+ci;assert((ino==7||ino==9)&&ci<8);return ends[ino==9][ci];}
+static uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){cache_reads++;if(scaling)return ino*100+ci;assert((ino==0||ino==7||ino==9)&&ci<8);return ends[ino==9][ci];}
 static uint64_t report_snap_live(const struct dirty_snap *d){uint64_t n=0;for(uint64_t i=0;i<d->chunk_count;i++)n+=d->chunk_inos[i]!=0;return n;}
 static int report_replay_stale(efs_ino_t ino){(void)ino;return 0;}
 static int land=-1,replay_rc;
@@ -126,7 +127,8 @@ int main(void){
  uint64_t ep;assert(!report_owed_claim(7,cs,&ep)&&!ep);report_owed_keep(7);assert(!g_size_owed_n);
  /* Records and no end (committed or their slot reused since the snapshot): that file's records are held and its units
   * stay pending; the other files' records, units and sizes go. Its size record stays at 0 for a rebuilt REPORT. */
- ends[0][0]=ends[0][1]=0;ends[1][0]=4096;
+ for(int failure=0;failure<2;failure++){
+ fail_index=failure;ends[0][0]=ends[0][1]=0;ends[1][0]=4096;
  {struct efs_chunk_rec c[4]={{.ino=7,.chunk_index=0},{.ino=9},{.ino=7,.chunk_index=1},{.ino=9,.chunk_index=0}};
   uint64_t cq[4]={70,90,71,91};struct unit_sent u[3]={{7},{9},{7}};uint32_t n=4,nu=3,nheld=1;
   struct report_held *held=calloc(1,sizeof(*held));held[0]=(struct report_held){11,3};
@@ -137,6 +139,27 @@ int main(void){
   assert(three[0].ino==7&&!three[0].size&&three[1].size==20&&c3[1]==20&&three[2].ino==11&&!three[2].size&&three[2].mtime==5);
   /* The rebuilt REPORT carries the file again with an end: claimed. */
   ends[0][0]=100;c3[0]=1u<<20;assert(claim(q,1,three,c3,1)==1&&three[0].size==100);free(held);}
+ }
+ fail_index=0;
+ /* Empty and duplicate/zero inode rows preserve their ordinary wire order.
+  * Duplicate no-end rows must not attempt a second (zero-length) hold. */
+ for(int failure=0;failure<2;failure++){
+  fail_index=failure;ends[0][0]=0;
+  struct efs_chunk_rec c[2]={{.ino=0},{.ino=7}};uint64_t sq[2]={10,70};
+  struct efs_ino_size_rec sizes[4]={{.ino=0},{.ino=7},{.ino=0},{.ino=7}};
+  uint64_t caps[4]={10,20,30,40};struct report_held *h=NULL;uint32_t nh=0,ns=0,nc=2;
+  record_visits=cache_reads=index_allocs=hold_calls=0;
+  assert(!report_claim_sizes(c,sq,&nc,NULL,NULL,0,NULL,&ns,&h,&nh));
+  assert(nc==2&&!nh&&!record_visits&&!cache_reads&&!index_allocs);
+  assert(report_claim_sizes(c,sq,&nc,sizes,caps,4,NULL,&ns,&h,&nh)==4);
+  assert(!nc&&nh==2&&h[0].ino==0&&h[1].ino==7&&hold_calls==2);
+  for(unsigned k=0;k<4;k++)assert(sizes[k].ino==(k%2?7:0)&&!sizes[k].size&&caps[k]==10*(k+1));
+  free(h);
+  ends[0][0]=99;
+  struct efs_chunk_rec zero={.ino=0};struct efs_ino_size_rec zr[2]={{.ino=0},{.ino=0}};
+  uint64_t zcap[2]={50,70};assert(claim(&zero,1,zr,zcap,2)==2&&zr[0].size==50&&zr[1].size==70);
+ }
+ fail_index=0;
  /* Unsorted, interleaved records and reversed inode order: aggregate by key,
   * refresh after a retry, preserve size order, and visit records linearly. */
  {enum {N=2048};struct efs_chunk_rec *c=calloc(2*N,sizeof(*c));

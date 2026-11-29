@@ -2355,25 +2355,29 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
      * record set may both have changed. Keep wire and held-record ordering intact.
      * Allocation failure uses the allocation-free lookup below, retaining the
      * existing fail-closed hold behavior. */
-    struct claim_end { efs_ino_t ino; uint64_t end; int carried; };
+    if (!in)
+        return 0;
+    struct claim_end { efs_ino_t ino; uint64_t end; int carried, used; };
+    uint64_t demand = (uint64_t)in * 2;
     size_t slots = 1;
-    while (slots < (size_t)in * 2 && slots <= SIZE_MAX / 2)
+    while ((uint64_t)slots < demand && slots <= SIZE_MAX / 2)
         slots *= 2;
-    struct claim_end *index = slots >= (size_t)in * 2 && slots <= SIZE_MAX / sizeof(*index)
+    struct claim_end *index = (uint64_t)slots >= demand && slots <= SIZE_MAX / sizeof(*index)
                                   ? calloc(slots, sizeof(*index)) : NULL;
     if (index) {
         for (uint32_t k = 0; k < in; k++) {
             size_t at = report_size_hash(irecs[k].ino) & (slots - 1);
-            while (index[at].ino && index[at].ino != irecs[k].ino)
+            while (index[at].used && index[at].ino != irecs[k].ino)
                 at = (at + 1) & (slots - 1);
             index[at].ino = irecs[k].ino;
+            index[at].used = 1;
         }
         for (uint32_t c = 0; c < *pcn; c++) {
             efs_ino_t ino = crecs[c].ino;
             size_t at = report_size_hash(ino) & (slots - 1);
-            while (index[at].ino && index[at].ino != ino)
+            while (index[at].used && index[at].ino != ino)
                 at = (at + 1) & (slots - 1);
-            if (!ino || !index[at].ino)
+            if (!index[at].used)
                 continue;
             index[at].carried = 1;
             uint64_t end = dcache_written_end(ino, crecs[c].chunk_index);
@@ -2385,9 +2389,10 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
     for (uint32_t k = 0; k < in; k++) {
         int carried;
         uint64_t end;
+        size_t at = 0;
         if (index) {
-            size_t at = report_size_hash(irecs[k].ino) & (slots - 1);
-            while (index[at].ino && index[at].ino != irecs[k].ino)
+            at = report_size_hash(irecs[k].ino) & (slots - 1);
+            while (index[at].used && index[at].ino != irecs[k].ino)
                 at = (at + 1) & (slots - 1);
             carried = index[at].carried;
             end = index[at].end;
@@ -2406,6 +2411,10 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
             }
             if (!report_hold_file(irecs[k].ino, crecs, cseq, pcn, sent, nsent, held, nheld))
                 continue;
+            /* A duplicate size row now sees no carried records, just as a
+             * rescan would after the first row held this file. */
+            if (index)
+                index[at].carried = 0;
         }
         irecs[out] = irecs[k];
         cap[out] = cap[k];
