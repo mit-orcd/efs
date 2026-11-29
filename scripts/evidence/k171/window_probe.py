@@ -14,10 +14,11 @@ held:    one with the sends dropped; creates until one no longer returns (the wi
          30 s. queue: three creates of one directory beside them, each ending within 30 s of the one before.
 released: the same calls on other files while still pinned, the drop removed 0.3 s in: all must succeed, no remount.
 readback: a second mount of the fault build: a record, then a write() whose answer and abandon are lost (EIO), then a
-         second thread appends: it must still be waiting 2 s later; the drop removed, it succeeds,
-         and a mount without faults reads the first record and the second with nothing between them.
+         second thread appends: the mount's file hold keeps it (a line the script adds says so) and it still waits 2 s
+         later; the drop removed, it succeeds, and a mount of the plain efs-fuse of this tree reads the first record and
+         the second with nothing between them.
 
-usage (after make efs-mgmt efsd tests/faults/efsd): python3 scripts/evidence/k171/window_probe.py
+usage (after make efs-fuse efs-mgmt efsd tests/faults/efsd): python3 scripts/evidence/k171/window_probe.py
 """
 import errno, fcntl, os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -37,6 +38,14 @@ if 'probe-abandon' not in text:
     return rc;
 ''')
     src.write_text(text)
+held_src = root / 'src/client/efs_fuse/append.c'
+text = held_src.read_text()
+if 'probe-held' not in text: # a write the file hold keeps back says so, in the daemon
+    old = '    while (rc == EFS_OK && append_owed_locked(ino, 1))\n'
+    assert text.count(old) == 1
+    held_src.write_text(text.replace(old, '''    if (append_owed_locked(ino, 1))
+        fprintf(stderr, "probe-held ino=%llu\\n", (unsigned long long)ino);
+''' + old))
 FAULTY = 'tests/faults/symlink-replay-client'
 subprocess.run(['make', '-j16', FAULTY], cwd=root, check=True, stdout=subprocess.DEVNULL)
 
@@ -225,6 +234,8 @@ try:
     t = Running('second appender', lambda: out.append(os.write(ap[1], second_rec)))
     t.join(2)
     waited = t.is_alive()
+    # held by the mount's own file hold, not queued in the kernel behind the first write (that one has returned)
+    held_in = 'probe-held ino=%d' % os.fstat(ap[1]).st_ino in a.text()
     drop.unlink()
     t.join(40)
     for fd in ap:
@@ -233,11 +244,11 @@ try:
     b = k.Mount(c, 2, 'b', env=env)
     data = (b.path / 'readback').read_bytes()
     answered = re.findall(r'append-abandon-answered .*', a.text())
-    print('readback: lost write() %s; second appender waiting after 2 s: %s, then %s %.2f s, %s bytes; another mount '
+    print('readback: lost write() %s; second appender held in the daemon: %s; waiting after 2 s: %s, then %s %.2f s, %s bytes; another mount '
           'reads %d bytes, first+second: %s, NUL bytes: %d; %s'
-          % (got[0], waited, t.got[0] if t.got else 'STILL RUNNING', t.got[1] if t.got else 0, out, len(data),
+          % (got[0], held_in, waited, t.got[0] if t.got else 'STILL RUNNING', t.got[1] if t.got else 0, out, len(data),
              data == first_rec + second_rec, data.count(0), answered or 'no answered line'), flush=True)
-    if not (got[0] == 'EIO' and waited and t.got and t.got[0] == 'ok' and out == [len(second_rec)]
+    if not (got[0] == 'EIO' and held_in and waited and t.got and t.got[0] == 'ok' and out == [len(second_rec)]
             and data == first_rec + second_rec and answered):
         bad.append('readback')
     b.close()

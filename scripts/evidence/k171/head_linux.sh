@@ -38,6 +38,10 @@ unit)
     done
     # K170 (wave 152) sits on the reserve loop and the unit gate: its two sets the rows part does not run
     for m in open_flush replay_delta; do step k170_${m}_mutants python3 scripts/evidence/k170/${m}_mutants.py; done
+    # devel 9265e5116 (wave 156): the read path and the start-up waits beside this branch's changes
+    for t in k185_read get_integrity read_failure_admission read_refs_window client_metadata_authority; do
+        step merged-$t python3 tests/test_$t.py
+    done
     # the member-view waits (monotonic clock) have no sliced harness: the unit binary builds the whole file
     step member_view bash -c 'make EFS_GIT_ID="$0" tests/test_member_view && ./tests/test_member_view' "$C"
     step append bash $K/append_linux.sh "$L/append"
@@ -81,6 +85,9 @@ mounted)
     mounted k106_halt_fsync python3 tests/test_k106_halt_fsync_live.py
     for p in grow-a grow-b full; do mounted b_geometry-$p env EFS_B_PHASES=$p python3 tests/test_b_geometry.py; done
     mounted k176_full_store python3 tests/test_k176_full_store.py
+    for t in mount_silent_member k187_held_read_grow k195_read_unflushed_truncate read_own_bytes; do
+        mounted $t python3 tests/test_$t.py
+    done
     # U1 waits for a fault hook, so it runs last, on the tree rebuilt with -DEFS_FAULTS=1.
     step u1-build make -B -j16 EFS_GIT_ID="$C" EXTRA_DEFS=-DEFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd
     sha256sum efs-fuse efs-mgmt tests/faults/efsd >"$L/binaries-u1.sha256"
