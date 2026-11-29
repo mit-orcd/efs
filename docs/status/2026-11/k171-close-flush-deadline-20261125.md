@@ -17,6 +17,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Commit 4, the clock of the member connection and view waits (section 30, Nov 28): PASS on `xorinox` at `29bafeaaf`**, same parts and the same NOTRUN list; two earlier heads of the change failed (a build error, then a test harness). Two rows are not built: session start (by reading not reachable in a mount; proposed to drop) and the shared identity predicate.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Devel `fea6134da` (wave 154, K176) merged and K172's `write()` errno at the unit gate (sections 31 and 32, Nov 28): PASS at `d915c8b32`** on `xorinox` (unit, mounted over loopback TCP) and on `fcstor005` with gcc 11 (unit parts, mutants, loaded rounds, no TCP). The admission mapping is not built. NOTRUN: `make test-all`, a cluster across hosts, RDMA, any mount on gcc 11.
+- **Commit 4's last head, with devel `510e9a496` merged (sections 33 to 36, Nov 28 and 29): PASS for what ran, product code of `b35c5b6c7`, on `xorinox` (units, mutants, TSan, ASan, 47 mounted steps over loopback TCP, the window probe) and on `fcstor005` with gcc 11 (units, mutants, loaded rounds, no TCP). One test was fixed after those runs and its parts rerun at `28b6e6723`. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts, any mount on gcc 11, a mount with a halted member.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -2586,7 +2587,7 @@ No, not without a wire and server change.
 
 ## 35. Commit 4: the rulings of Nov 28, and the receipt lookup
 
-**Verdict for the lookup: PASS in the unit harness on macOS at `ef65dafec` (clang; cases K to N and 10 mutants; the ASan/UBSan switch of the test gave no report). Linux: the runs of this head. NOTRUN: a mount with a halted member, RDMA, a cluster across hosts, `make test-all`.** Purpose: K171 (stays open). Code: `ef65dafec`.
+**Verdict for the lookup: PASS in the unit harness on macOS at `ef65dafec` (clang; cases K to N and 10 mutants; the ASan/UBSan switch of the test gave no report) and on Linux at `b35c5b6c7` ([section 36](#36-commit-4-the-last-head-with-wave-157-nov-29)). NOTRUN: a mount with a halted member, RDMA, a cluster across hosts, `make test-all`.** Purpose: K171 (stays open). Code: `ef65dafec`.
 
 ### The rulings
 
@@ -2641,3 +2642,109 @@ When the answer to a synchronous `REPORT` is lost (`close()`, `fsync()`, a `writ
 - **No error is remembered** for the file (section 2; whether the K176 merge changed that for a full store was not checked): a later `fsync()` or `close()` can return 0.
 - **A controlled stop** is refused while the bytes cannot be flushed (`stop-refused`, the mount is kept). **A forced unmount** retries for 60 s (a full-store refusal ends it at once); then `efs-fuse` exits 1, and what it names as given up is lost, as are the bytes of a client that dies first. The `EIO` of `close()` was then the application's only notice, and the file's size can still cover lost bytes, which read as zeros ([K201](../k/K201.md)).
 - **`O_APPEND`:** a last `close()` by a live owner makes the server resolve a reservation not yet published as a range that reads NUL bytes ([K191](k191-append-release-20261128.md), "a live owner's last close keeps the hole"). Whether the bytes published later are accepted into that range was not checked.
+
+## 36. Commit 4: the last head, with wave 157 (Nov 29)
+
+**Verdict: PASS for the units, mutants, sanitizer runs, loaded rounds and loopback mounts listed, product code of `b35c5b6c7`.** Not clean in those runs: one `xorinox` step failed on a test that missed a mutant (fixed in `fa8cf17df`, its parts rerun at `28b6e6723`: PASS), the two entries of each `fcstor005` sanitizer list that need TCP fail there, and the K153 fence mutants survive as before. Purpose: K171, K172 and K191 (none closes here). Source `b35c5b6c7`: commit 4 (last `src/` change of this branch `ef65dafec`) with devel `9265e5116` (wave 156: K187, K195, K203, and K202's start-up waits in `node_cache.c`) merged in `cf2f870d3`, devel `a1898c463` (four efficiency fixes) in `ec85fc935` and devel `510e9a496` (wave 157: K193, K182, protocol 9) in `c01143fda`; after them a test change (`e0293dc9e`) and one of the run scripts. A second test change (`fa8cf17df`) and its script (`28b6e6723`) followed the first runs; the parts that use that test were run again at `28b6e6723` (rows below). No file under `src/` changed after `c01143fda`; later commits change this page and the code graph only. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts, any mounted run on gcc 11, a mount with a halted member.
+
+| Host and build | Run | Result |
+|---|---|---|
+| `xorinox` (gcc 14.3.1, Python 3.12.15, 16 CPUs) | `head_linux.sh <tree> b35c5b6c7 unit` | 99 of 100 steps pass; one fails: 40 of 41 mutants of `pool_mutants_2` killed (second harness case below). Mutants: progress 137 of 137; pool 108, 40 of 41, 114 and 41; K170 15, 27 and 37; held unit 24; K153 14 killed, 1 survivor (the waiter fence). TSan 33 of 33, ASan/UBSan 36 of 36. `k171_append_identity` under load, 16 at a time: 400 plain, 80 TSan, 80 ASan, no failure |
+| `xorinox` | `head_linux.sh <tree> b35c5b6c7 mounted` (three members on one host, TCP on loopback, buffered) | 47 of 47 steps pass; no leftover process or mount, no `progress-contract broken` line |
+| `xorinox` | `window_probe.py` through `mount_run.sh` | PASS, 130 s |
+| `fcstor005` (gcc 11.5.0, Python 3.9.25, 24 CPUs), no TCP | TSan list; ASan/UBSan list | TSan 70 of 72, ASan/UBSan 86 of 88; both times `pump_logging` and `stop_blocked_stderr`, which need a TCP socket |
+| `fcstor005` | mutants | progress 137 of 137; pool 304 of 304; K170 15, 27 and 37; held unit 24; K153 13 killed, 2 survivors (the two fence mutants) |
+| `fcstor005` | devel's unit tests of the three merges; loaded rounds, 48 at a time | 18 of 18 pass; 4,400 plain rounds over 11 tests, 1,200 over 3 pool tests, 300 TSan and 300 ASan: no failure, no listening socket |
+| `xorinox`, `28b6e6723` | the test, its mutants, `late_sleeper.py` 20 runs with the new and the old test, TSan, ASan/UBSan, loaded rounds 16 at a time | test PASS, 41 of 41 mutants; `late_sleeper.py`: new test passes 20 of 20 and misses the mutant 0 of 20 times, old test misses it 7 of 20; TSan and ASan PASS; 400, 80 and 80 rounds, no failure |
+| `fcstor005`, `28b6e6723` (the two files laid over the built tree) | the same, loaded rounds 48 at a time | the same under `nonet`: 41 of 41 mutants; new test misses 0 of 20, old test 6 of 20; TSan and ASan PASS; 400, 80 and 80 rounds, no failure |
+
+### Devel `a1898c463` against commit 4's identity code (by reading)
+
+- The ACK refresh change moves the body that `opid_refresh_ack` and `opid_refresh_wait_ack` each had into `opid_refresh_window_ack(q, window)`; the conditions are the same: the request owns its sequence in that window, the ACK stays below the oldest sequence in flight there, and uuid and epoch match.
+- The append reservation and the abandon do not call it. `efs_client_rpc_append_reserve` and `append_flagged` set the ACK themselves, one below the oldest mutation sequence in flight at or below their own. An owed identity stays in flight until its abandon is answered, so no request's ACK, by either path, reaches it (the server's condition C4 holds).
+- The identity window (`opid_room_locked`, `opid_take_locked`) is unchanged by it.
+- Section 27's "about 41 s" (a sent identity that can no longer end in time holds the window): with K191's client half the `write()` still returns in that time, but the identity is kept until the abandon is answered ([section 34](#34-k191-the-identity-window-accepted-for-commit-4-under-three-conditions-nov-28)), so the window is no longer bounded by it. The merge changes neither.
+- None of the tests of the three rulings contains the changed function (`test_w155_report_resolve.py` stubs its caller `opid_retry_ack`); they pass unchanged.
+- In `write.c` devel changed `report_claim_sizes` and `report_units_shape` and added `report_size_hash`; this branch's changes of that file are in other functions.
+
+### Devel `510e9a496` (wave 157, protocol 9)
+
+- Conflicts: two generated documents only (regenerated).
+- In the client files this branch changes, the wave adds two `case` lines to `rpc_status_to_efs` (`inode_rpc.c`: the two new reply codes, "is a directory" and "not a directory"). The errno they become is set in `efs_fuse/namespace.c`, which this branch does not change. This branch changes no wire message.
+- No test of this branch builds a client declaration of its own: `test_live_protocol_version.py` reports 33 hand-built declarations, all on protocol 9.
+
+### Two test failures, both in harnesses
+
+Both harnesses moved on without waiting for a second thread to look at the state they had just made. No time limit and no product code changed. The other cases of these and the other pool tests were not searched for the same pattern.
+
+#### `k171_ticket_wait`, the batch case
+
+Seen once in 4,400 loaded rounds on `fcstor005` at `6c1fe4936`: the batch case ran into the test's 10 s limit. The owner (`put_ticket_owner.c`) did what its rules say; the harness assumed an order between two threads that nothing enforced.
+
+| Step of the case | What went wrong under load |
+|---|---|
+| the sender's wait ends; the case checks that caller `c` returns busy and moves on | caller `b`, behind it, had not yet looked at its own expiry |
+| the next step raises the batch count by hand and counts the sleeps of caller `e` | `b`, looking late, saw the raised count, renewed and stayed in the line; its sleeps stood in for those of `e` |
+| the clock takes its last step | `e` had looked late too, renewed at that step and never expired: the fake clock had stopped |
+
+Fix (`e0293dc9e`, test only): the case waits until `b` is asleep in the owner's wait for a ticket whose own wait is over, before it moves on.
+
+Reproduce, Linux, from a built tree: this makes a copy of the test that keeps its binaries instead of running them, then runs the batch binary 40,000 times, 96 at a time on 16 CPUs, 8 s each.
+
+```bash
+sed 's|subprocess.run(wrap()+\[exe\],check=True,timeout=10)|__import__("shutil").copy(exe,__import__("os").environ["KEEP"]+"/"+name)|' tests/test_k171_ticket_wait.py >tests/zz_ticket_keep.py
+```
+
+```bash
+mkdir -p /tmp/k171-ticket && KEEP=/tmp/k171-ticket python3 tests/zz_ticket_keep.py
+```
+
+```bash
+seq 40000 | xargs -P 96 -I{} sh -c 'timeout 8 /tmp/k171-ticket/batch >/dev/null 2>&1 || echo failed {}'
+```
+
+Before the fix (test of `acde0f3da`), by a script that stops at the first hang: 6 hung of 43,431 runs, and 9 of 39,422 with trace lines added; the stacks showed `e` asleep until 6600 at a fake time of 5600 and the trace showed `b` sleeping after the batch count moved. After it: 1,023,769 runs, none hung. Cleanup: remove `tests/zz_ticket_keep.py` and `/tmp/k171-ticket`.
+
+#### `k171_append_identity`, the arrival-order case
+
+Seen once, in the unit run of `b35c5b6c7` on `xorinox`: the pool mutant `identity: leaves without room` (a sleeper for an append identity leaves its sleep although the window is shut) passed the test, so 40 of 41 mutants of that step were killed. The case ends the oldest identity, waits until the sender it freed has ended its own, and ends the next one at once. A sleeper that had not looked in between found room again, and the mutant's wrong leave looked right. Fix (`fa8cf17df`, test only): after each step the case wakes the sleepers and waits until every one has looked and sleeps again.
+
+Reproduce, from a source tree: `python3 scripts/evidence/k171/late_sleeper.py 10` makes a woken sleeper that finds no room 20 ms late, in a copy of the tree, and runs the case with and without the mutant. A second argument runs another test file, here the old one (`git show fa8cf17df^:tests/test_k171_append_identity.py`). On macOS with 10 runs each: the unmodified code passed 10 of 10 under both tests; the mutant passed 5 of 10 under the old test and 0 of 10 under the new one. Linux: the table above.
+
+### The client half against the server half, on a mount
+
+[`window_probe.py`](../../../scripts/evidence/k171/window_probe.py), whose server code is devel's (K191's server half). PASS at `b35c5b6c7`: 40 given-up appends with answered abandons left their file at size 0; with one abandon dropped the mount went as in [section 34](#34-k191-the-identity-window-accepted-for-commit-4-under-three-conditions-nov-28) (813 sends of the owed identity), and once it was answered the held calls went on without a remount, the file at size 0. The new case, a second mount of the client fault build:
+
+| Step | Seen |
+|---|---|
+| a 131,072-byte `O_APPEND` record, `fsync()` | success |
+| a second record whose reservation answer and abandon are both lost | `write()` = -1 `EIO` |
+| a second thread appends 131,072 bytes through another descriptor | held by the mount's file hold (a line the script adds in the daemon), still waiting after 2 s |
+| the abandon gets through (`retired=1`) | the second `write()` returns 131,072 |
+| a mount of the plain `efs-fuse`, on another node, reads the file | 262,144 bytes: the first record, then the second, no NUL byte |
+
+Both appenders are on one mount, the case the hold is for. Another mount appending to the file while the abandon is owed meets the server's `OPEN` row and waits; this script does not run it.
+
+### Earlier heads (baselines only)
+
+- `acde0f3da` / `6c1fe4936` (wave 156 and `a1898c463` merged, protocol 8; product code of the two the same): `xorinox` unit 93 of 93, its mounted part stopped when wave 157 arrived. `fcstor005`: TSan and ASan failed only the two TCP entries, every mutant set but K153 clean, K153's two fence survivors, and 6,199 of 6,200 loaded runs passed (the failure above).
+- `d8c80fd83` (wave 156 merged): `xorinox` unit 85 of 85; mounted 41 of 44, the three read tests of wave 156 not started because the script's build lacked `tests/faults/mapttl-client` (added in `acde0f3da`); the probe passed. `fcstor005`: TSan 70 of 72 and ASan 86 of 88 (the two TCP entries), every mutant set but K153 clean, K153's two fence survivors, 6,200 loaded runs without a failure.
+- `bf315c0fd` (before wave 156): `xorinox` unit 78 of 80, both failures one harness (`test_create_retry_identity`: gcc `-Werror`, a declared variable unused; fixed in `2da69e93f`), mounted 40 of 40. `fcstor005` clean but for the same two TCP entries.
+
+### Reproduce
+
+`xorinox`-like host: `git archive` the commit into `~/efs-k171/<tree>`; run `scripts/evidence/k171/head_linux.sh <tree> <commit> unit`, then `mounted` (each step under 300 s). The probe patches its tree, so it gets one of its own: there `make efs-fuse efs-mgmt efsd tests/faults/efsd`, then from `~/efs-k171`: `bash <tree>/scripts/evidence/k171/mount_run.sh <name> <tree> python3 scripts/evidence/k171/window_probe.py`. A host without TCP: the recipe of [section 32](#32-commit-4-write-errno-at-the-unit-gate-on-a-full-store-k172-nov-28) with this commit. The rerun of the changed test: `python3 tests/test_k171_append_identity.py`, `scripts/evidence/k171/pool_mutants.py append: identity:`, `scripts/evidence/k171/late_sleeper.py 20`, the entry `k171_append_identity` of `tests/sanitizer_check.sh` for `tsan` and `asan`, and the loaded rounds of `head_linux.sh`. Cleanup: remove the trees.
+
+Binaries, SHA-256 prefixes. `xorinox` `b35c5b6c7`: `efs-fuse 20c7de65`, `efs-mgmt 9e2153e0`, `efsd 135f94bf`, `tests/faults/efsd 6535d53a`; the U1 rebuild `efs-fuse 45d5856a`; the probe tree `efs-fuse e5c60384`, `efsd 5b0ce6c2`. `fcstor005` `b35c5b6c7`: `efs-fuse c5782851`, `efs-mgmt 0d553969`, `efsd 3b09e1a6`, `tests/faults/efsd b7cf3524`. Baselines: `xorinox` `acde0f3da` `efs-fuse 6a12193f`, `efsd afeadac3`; `d8c80fd83` `efs-fuse 24976b80`, `efsd 37070993`; `bf315c0fd` `efs-fuse c58e876e`, `efsd 209ff779`; `fcstor005` `6c1fe4936` `efs-fuse 60b780fc`, `efsd 4bb46bce`; `d8c80fd83` `efs-fuse bc4f61e2`, `efsd 6e91be27`; `bf315c0fd` `efs-fuse 31dd5547`, `efsd 84369828`.
+
+Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256; what was removed from the hosts is in `PRUNED.txt` there):
+
+- `xorinox-head39-b35c5b6c7-logs.tar.gz` (with the `28b6e6723` rerun) `938852ddef037ecf4064cbdd7d6cef608068b0de51d57a7fa61fa4a4eb416806`
+- `fcstor005-b35c5b6c7-logs.tar.gz` (with the `28b6e6723` rerun) `2a6482c493ced663d9bd39f31fea2b19c05d2ea958e24e67f9d9f030791815c0`
+- `xorinox-head38-acde0f3da-and-ticket-repro.tar.gz` `fabbb8d685ed44ae54e81f83f2aed6c81ace9d6119d18d6ae97aa4ab69e29a1b`
+- `fcstor005-6c1fe4936-logs.tar.gz` `38d92a2624f12a6b508827f3b4ef0a961895f6aec58cf8882afc3693b12aa95a`
+- `xorinox-head37-d8c80fd83-logs.tar.gz` `d97ffebd23fa2fc2ad30c8e8c2bffbdc3267a9fa7bcbb1f53cc64f8d73e9dc4b`
+- `xorinox-window-probe-d8c80fd83.tar.gz` `fe5e46c0fd5f203218b2919ebb78738128390eebf18536d236ea5a28bd3c983b`
+- `fcstor005-d8c80fd83-logs.tar.gz` `cb88ccca251dfc996f7a23dd9d059006233e4a351b80990eb88c7aa888b79102`
+- `xorinox-head36-bf315c0fd-logs.tar.gz` `a2534406570225f550e99dadfa0784ca1c459772f0dfc3175b2636cf3ce8001a`
+- `fcstor005-bf315c0fd-logs.tar.gz` `b27698b53d9d6f6cee45fc3df74187ddeffc43329d788705da06e7c52851aa0a`
