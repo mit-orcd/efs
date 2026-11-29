@@ -58,3 +58,8 @@ two positive cases and all four intended mutant rejections. The latter
 instruments AddressSanitizer and UndefinedBehaviorSanitizer together; this
 successful direct harness run does not supersede the separate prefix-test
 LeakSanitizer probe limitation above or the pending full Linux/SAN gate.
+
+Combined-source qualification and reproduction at
+`f01db61654a60542b88ac21a830b2907fb656647` are recorded in the
+[four-finding integration review](2026-11-28-efficiency-review.md). The historical local verdict
+and source identity above remain unchanged.

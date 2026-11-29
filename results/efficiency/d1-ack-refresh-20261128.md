@@ -59,3 +59,8 @@ Both `python3 tests/test_opid_refresh_ack.py --mutants` and
 `EFS_TEST_SANITIZE=1 python3 tests/test_opid_refresh_ack.py --mutants` PASS on
 this Darwin/clang host, including both runtime assertion mutant kills.
 This local ASan/UBSan result does not replace the full Linux/SAN gate.
+
+Combined-source qualification and reproduction at
+`f01db61654a60542b88ac21a830b2907fb656647` are recorded in the
+[four-finding integration review](../../docs/evidence/2026-11-28-efficiency-review.md). The historical local verdict
+and source identity above remain unchanged.

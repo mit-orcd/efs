@@ -59,3 +59,8 @@ Limitations: the full path adds an inode-row precheck and mutex acquisition;
 no throughput/latency claim is made. Graphify explain client/write selected
 the component; combined graph regeneration/test_code_graph is deferred to
 the parent after integration. No generated graph output is committed.
+
+Combined-source qualification and reproduction at
+`f01db61654a60542b88ac21a830b2907fb656647` are recorded in the
+[four-finding integration review](../docs/evidence/2026-11-28-efficiency-review.md). The historical local verdict
+and source identity above remain unchanged.
