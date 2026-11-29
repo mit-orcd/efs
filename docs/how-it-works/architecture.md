@@ -1040,7 +1040,9 @@ length is the length the client will attempt (it holds the whole request
 buffer before reserving), so a short append arises only from failure. Every
 reservation resolves: COMPLETED, ABORTED_HOLE (a live client's failed
 append, which it commits itself), or FENCED_HOLE (session fencing, the
-backstop). The visible frontier advances over contiguous *resolved*
+backstop). An unpublished tail reservation of an abandoned identity or a
+fenced session is released instead, so the file does not grow (K191, data
+protocol). The visible frontier advances over contiguous *resolved*
 reservations; data movement is parallel. A reservation resolves only when
 its owner publishes the bytes, and the server refuses another client's
 reserve while any OPEN row stands, so an owner must not keep unpublished

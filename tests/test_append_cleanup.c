@@ -6,6 +6,7 @@
  * never overtaken. */
 #include "efs/meta_apply.h"
 #include "efs/session.h"
+#include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <stdio.h>
@@ -109,8 +110,37 @@ static uint8_t row_outcome(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t
  return value[45];
 }
 
-/* Grant, lose the reply, fence the session, cleanup retires, frontier
- * advances, late completion refused. */
+/* The row at off, DONE or OPEN, is there. */
+static int row_there(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t off)
+{
+ uint8_t key[EFS_KV_KEY_MAX],value[48];uint32_t kl,vl=sizeof(value);
+ assert(efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,gen,off,key,&kl)==EFS_OK);
+ return efs_kv_get(kv,key,kl,value,&vl)==EFS_OK;
+}
+static void row_body(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t off,uint8_t body[48])
+{
+ uint8_t key[EFS_KV_KEY_MAX];uint32_t kl,vl=48;
+ assert(efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,gen,off,key,&kl)==EFS_OK);
+ assert(efs_kv_get(kv,key,kl,body,&vl)==EFS_OK && vl==48);
+}
+static uint64_t watermark_of(struct efs_kv *kv,efs_ino_t ino)
+{
+ uint64_t watermark=0,frontier=0;uint32_t open=0;
+ int rc=efs_meta_apply_append_state(kv,ino,&watermark,&frontier,&open);
+ assert(rc==EFS_OK || rc==EFS_ERR_NOT_FOUND);return watermark;
+}
+static int fenced_step(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t off,const struct efs_opid_req *q)
+{struct efs_txid t=next_tx();return efs_meta_finish_append_fenced(kv,ino,gen,off,q->id.client_uuid,1,&t,&ops,kv,&append_wait);}
+/* The row the session cleanup would finish next (0: none). */
+static uint64_t next_row(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q)
+{
+ efs_ino_t sel;uint64_t sgen,soff=0;unsigned found=0;
+ assert(efs_meta_append_session_next(kv,efs_kv_inode_shard(ino),q->id.client_uuid,1,&sel,&sgen,&soff,&found)==EFS_OK);
+ assert(!found || sel==ino);return found?soff:0;
+}
+
+/* Grant, lose the reply, fence the session: the owner can never publish, so the
+ * unpublished tail is released (K191): size unchanged, the offset granted again. */
 static void fenced_lost_reply(void)
 {
  efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
@@ -121,39 +151,54 @@ static void fenced_lost_reply(void)
  /* The stranded reservation blocks every other appender. */
  assert(try_reserve(kv,ino,&b,NULL)==EFS_ERR_FOREIGN_OPEN);
  /* Session still established: no cleanup authority yet. */
- struct efs_txid t=next_tx();
- assert(efs_meta_finish_append_fenced(kv,ino,gen,off,a.id.client_uuid,1,&t,&ops,kv,&append_wait)==EFS_ERR_BUSY);
+ assert(fenced_step(kv,ino,gen,off,&a)==EFS_ERR_BUSY);
+ uint8_t body[48];row_body(kv,ino,gen,off,body); /* the OPEN image the owner captured */
  assert(efs_session_fence_local(kv,shard,a.id.client_uuid,2)==EFS_OK);
- efs_ino_t sel;uint64_t sgen,soff;unsigned found=0;
- assert(efs_meta_append_session_next(kv,shard,a.id.client_uuid,1,&sel,&sgen,&soff,&found)==EFS_OK &&
-        found && sel==ino && sgen==gen && soff==off);
- t=next_tx();
- assert(efs_meta_finish_append_fenced(kv,ino,gen,off,a.id.client_uuid,1,&t,&ops,kv,&append_wait)==EFS_OK);
- assert(row_outcome(kv,ino,gen,off)==EFS_META_APPEND_FENCED_HOLE);
- state(kv,ino,&open,&size);assert(!open && size==208);
- assert(efs_meta_append_session_next(kv,shard,a.id.client_uuid,1,&sel,&sgen,&soff,&found)==EFS_OK && !found);
- /* Later appends proceed past the retired range. */
- assert(try_reserve(kv,ino,&b,&off2)==EFS_OK && off2==208);
- /* Late completions from the fenced owner are refused, never applied. */
- assert(complete(kv,ino,off,&a)==EFS_ERR_FENCED);
- uint8_t key[EFS_KV_KEY_MAX],body[48];uint32_t kl,vl=sizeof(body);
- assert(efs_kv_key_append_rsv(shard,ino,gen,off,key,&kl)==EFS_OK && efs_kv_get(kv,key,kl,body,&vl)==EFS_OK);
- body[45]=0; /* the OPEN image the owner captured before retirement */
+ assert(next_row(kv,ino,&a)==off);
+ assert(fenced_step(kv,ino,gen,off,&a)==EFS_OK);
+ assert(!row_there(kv,ino,gen,off) && !watermark_of(kv,ino));
+ state(kv,ino,&open,&size);assert(!open && size==200);
+ assert(!next_row(kv,ino,&a));
+ /* A repeated step finds no row and changes nothing. */
+ assert(fenced_step(kv,ino,gen,off,&a)==EFS_ERR_NOT_FOUND);
+ /* The range is granted again; the fenced owner never touches the new row. */
+ assert(try_reserve(kv,ino,&b,&off2)==EFS_OK && off2==200);
  assert(efs_meta_apply_append_complete_atomic(kv,ino,gen,off,&a.id,0,body)==EFS_ERR_FENCED);
- /* The decide-once row itself refuses a completion of the retired range. */
- t=next_tx();
- assert(efs_meta_finish_append(kv,ino,off,EFS_META_APPEND_COMPLETED,&t,&ops,kv)==EFS_ERR_STALE);
- assert(efs_meta_apply_append_resolve(kv,ino,off,EFS_META_APPEND_COMPLETED)==EFS_ERR_STALE);
- /* A repeated retirement is a no-op. */
- t=next_tx();
- assert(efs_meta_finish_append_fenced(kv,ino,gen,off,a.id.client_uuid,1,&t,&ops,kv,&append_wait)==EFS_OK);
- assert(row_outcome(kv,ino,gen,off)==EFS_META_APPEND_FENCED_HOLE);
+ assert(fenced_step(kv,ino,gen,off,&a)==EFS_ERR_STALE);
  assert(complete(kv,ino,off2,&b)==EFS_OK);
- state(kv,ino,&open,&size);assert(!open && size==216);
+ state(kv,ino,&open,&size);assert(!open && size==208);
+ assert(efs_meta_apply_check(kv)==EFS_OK);
  efs_kv_mem_free(kv);
 }
 
-/* Grant, lose the reply, the live owner abandons the exact identity. */
+/* Several rows of a fenced owner: highest first, so each is the tail in turn.
+ * One with something published in its range stays a hole, as do those below. */
+static void fenced_rows_highest_first(void)
+{
+ for(int published=0;published<2;++published) {
+  efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+  uint32_t shard=efs_kv_inode_shard(ino),open;uint64_t size;
+  struct efs_opid_req a=identity(42,1,0),a2=identity(42,2,0),a3=identity(42,3,0);
+  assert(grant(kv,ino,&a)==200 && grant(kv,ino,&a2)==208 && grant(kv,ino,&a3)==216);
+  if(published) { /* bytes of the lowest range reach the file */
+   struct efs_meta_pub p=publication(ino,gen,2,204,30);assert(efs_meta_apply_publish(kv,&p)==EFS_OK);
+  }
+  assert(efs_session_fence_local(kv,shard,a.id.client_uuid,2)==EFS_OK);
+  assert(next_row(kv,ino,&a)==216 && fenced_step(kv,ino,gen,216,&a)==EFS_OK);
+  assert(watermark_of(kv,ino)==216);
+  assert(next_row(kv,ino,&a)==208 && fenced_step(kv,ino,gen,208,&a)==EFS_OK);
+  assert(watermark_of(kv,ino)==208 && !row_there(kv,ino,gen,208));
+  assert(next_row(kv,ino,&a)==200 && fenced_step(kv,ino,gen,200,&a)==EFS_OK);
+  if(published) assert(row_outcome(kv,ino,gen,200)==EFS_META_APPEND_FENCED_HOLE);
+  else assert(!row_there(kv,ino,gen,200));
+  state(kv,ino,&open,&size);assert(!open && size==(published?208:200));
+  assert(!next_row(kv,ino,&a) && efs_meta_apply_check(kv)==EFS_OK);
+  efs_kv_mem_free(kv);
+ }
+}
+
+/* Grant, lose the reply, the live owner abandons the exact identity: the
+ * unpublished tail is released (K191). */
 static void abandoned_lost_reply(void)
 {
  efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
@@ -164,34 +209,238 @@ static void abandoned_lost_reply(void)
  /* Wrong length names a different operation. */
  struct efs_txid t=next_tx();
  assert(efs_meta_abandon_append(kv,ino,9,&a,&t,&ops,kv,&retired)==EFS_ERR_INVAL && !retired);
+ uint8_t body[48];row_body(kv,ino,gen,off,body);
  assert(abandon(kv,ino,&a,&retired)==EFS_OK && retired==1);
- assert(row_outcome(kv,ino,gen,off)==EFS_META_APPEND_ABORTED_HOLE);
- state(kv,ino,&open,&size);assert(!open && size==208);
- assert(try_reserve(kv,ino,&b,&off2)==EFS_OK && off2==208);
- /* The receipt says retired: a replayed reserve never learns the offset
-  * and never allocates again; a late completion is refused. */
+ assert(!row_there(kv,ino,gen,off) && !watermark_of(kv,ino));
+ state(kv,ino,&open,&size);assert(!open && size==200);
+ /* A completion captured before the release finds no row. */
+ assert(efs_meta_apply_append_complete_atomic(kv,ino,gen,off,&a.id,0,body)==EFS_ERR_STALE);
+ assert(try_reserve(kv,ino,&b,&off2)==EFS_OK && off2==200);
+ assert(efs_meta_apply_append_complete_atomic(kv,ino,gen,off,&a.id,0,body)==EFS_ERR_STALE);
+ /* The receipt says retired: a late copy of the reserve never learns an offset
+  * and never allocates again, and a replayed abandon leaves b's row alone. */
  uint64_t got=999;
  assert(efs_meta_append_result(kv,ino,8,&a,&got)==EFS_ERR_STALE && got==999);
  assert(try_reserve(kv,ino,&a,NULL)==EFS_ERR_STALE);
  assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&a,decision,kv,&got)==EFS_ERR_STALE && got==999);
- assert(complete(kv,ino,off,&a)==EFS_ERR_STALE);
  assert(abandon(kv,ino,&a,&retired)==EFS_OK && !retired); /* exact replay */
  /* Delayed reserve: the abandon lands first, the reserve can never apply. */
  struct efs_opid_req late=identity(42,2,1);
  assert(abandon(kv,ino,&late,&retired)==EFS_OK && !retired);
  assert(try_reserve(kv,ino,&late,NULL)==EFS_ERR_STALE);
  assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&late,decision,kv,&got)==EFS_ERR_STALE);
- state(kv,ino,&open,&size);assert(open==1 && size==208); /* only b's reservation */
+ state(kv,ino,&open,&size);assert(open==1 && size==200); /* only b's reservation */
  /* The owner's next identity still appends normally. */
  struct efs_opid_req next=identity(42,3,2);
  assert(complete(kv,ino,off2,&b)==EFS_OK);
- uint64_t off3=0;assert(try_reserve(kv,ino,&next,&off3)==EFS_OK && off3==216);
+ uint64_t off3=0;assert(try_reserve(kv,ino,&next,&off3)==EFS_OK && off3==208);
  assert(complete(kv,ino,off3,&next)==EFS_OK);
- state(kv,ino,&open,&size);assert(!open && size==224);
+ state(kv,ino,&open,&size);assert(!open && size==216);
  /* A fenced owner is cleaned by session cleanup, not by abandon. */
  assert(efs_session_fence_local(kv,efs_kv_inode_shard(ino),a.id.client_uuid,2)==EFS_OK);
  struct efs_opid_req fenced=identity(42,4,3);
  assert(abandon(kv,ino,&fenced,&retired)==EFS_ERR_FENCED && !retired);
+ efs_kv_mem_free(kv);
+}
+
+/* A reservation behind the abandoned one: the first stays a hole. In order from
+ * the top, both go. A release lowers the lane bars to the new watermark. */
+static void abandon_order(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0),a2=identity(42,2,0);
+ assert(grant(kv,ino,&a)==200 && grant(kv,ino,&a2)==208);
+ assert(abandon(kv,ino,&a,&retired)==EFS_OK && retired==1);
+ assert(row_outcome(kv,ino,gen,200)==EFS_META_APPEND_ABORTED_HOLE);
+ state(kv,ino,&open,&size);assert(open==1 && size==208 && watermark_of(kv,ino)==216);
+ assert(abandon(kv,ino,&a2,&retired)==EFS_OK && retired==1);
+ state(kv,ino,&open,&size);assert(!open && size==208 && !row_there(kv,ino,gen,208));
+ efs_kv_mem_free(kv);
+
+ kv=fixture(&ino,&gen);
+ a=identity(42,1,0);a2=identity(42,2,0);
+ assert(grant(kv,ino,&a)==200 && grant(kv,ino,&a2)==208);
+ assert(abandon(kv,ino,&a2,&retired)==EFS_OK && retired==1);
+ state(kv,ino,&open,&size);assert(open==1 && size==200 && watermark_of(kv,ino)==208);
+ struct efs_meta_pub p=publication(ino,gen,2,212,30);
+ assert(efs_meta_apply_publish(kv,&p)==EFS_ERR_BUSY); /* past the new watermark */
+ assert(abandon(kv,ino,&a,&retired)==EFS_OK && retired==1);
+ state(kv,ino,&open,&size);assert(!open && size==200 && !watermark_of(kv,ino));
+ assert(efs_meta_apply_check(kv)==EFS_OK);
+ efs_kv_mem_free(kv);
+}
+
+/* Anything published in the range: never taken back. */
+static void published_range_stays(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size,off2=0;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0),b=identity(43,1,0);
+ assert(grant(kv,ino,&a)==200);
+ struct efs_meta_pub p=publication(ino,gen,2,201,30);assert(efs_meta_apply_publish(kv,&p)==EFS_OK);
+ assert(abandon(kv,ino,&a,&retired)==EFS_OK && retired==1);
+ assert(row_outcome(kv,ino,gen,200)==EFS_META_APPEND_ABORTED_HOLE);
+ state(kv,ino,&open,&size);assert(!open && size==208);
+ assert(try_reserve(kv,ino,&b,&off2)==EFS_OK && off2==208);
+ efs_kv_mem_free(kv);
+}
+
+/* A tail that cannot be released stays a hole, and with an earlier row open that hole takes no lane row: another
+ * writer's REPORT is not held up by it. */
+static unsigned lane_images;
+static int prepare_count_lanes(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                               const struct efs_meta_append_image *q)
+{
+ lane_images+=q->klen>2&&q->key[2]==EFS_KV_KIND_LANE;
+ return prepare(ctx,t,p,q);
+}
+static void published_tail_hole_takes_no_lane(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0),b=identity(42,2,0);
+ assert(grant(kv,ino,&a)==200 && grant(kv,ino,&b)==208);
+ struct efs_meta_pub p=publication(ino,gen,2,209,30);assert(efs_meta_apply_publish(kv,&p)==EFS_OK);
+ const struct efs_meta_append_ops counting={prepare_count_lanes,decide,resolve};
+ struct efs_txid t=next_tx();
+ assert(efs_meta_abandon_append(kv,ino,8,&b,&t,&counting,kv,&retired)==EFS_OK && retired==1);
+ assert(row_outcome(kv,ino,gen,208)==EFS_META_APPEND_ABORTED_HOLE);
+ state(kv,ino,&open,&size);assert(open==1 && size==200 && watermark_of(kv,ino)==216); /* a is still open below */
+ assert(!lane_images);
+ efs_kv_mem_free(kv);
+}
+
+/* A publication into the range between the plan and its PREPARE aborts the
+ * release; the retry sees it and leaves a hole. */
+static struct efs_meta_pub race_pub;static int race_armed;
+static int prepare_after_publish(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                                 const struct efs_meta_append_image *q)
+{
+ if(race_armed){race_armed=0;assert(efs_meta_apply_publish(ctx,&race_pub)==EFS_OK);}
+ return prepare(ctx,t,p,q);
+}
+static void publish_races_release(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0);
+ assert(grant(kv,ino,&a)==200);
+ race_pub=publication(ino,gen,2,204,30);race_armed=1;
+ const struct efs_meta_append_ops racing={prepare_after_publish,decide,resolve};
+ struct efs_txid t=next_tx();
+ int rc=efs_meta_abandon_append(kv,ino,8,&a,&t,&racing,kv,&retired);
+ assert(rc!=EFS_OK && !retired && !race_armed);
+ state(kv,ino,&open,&size);assert(open==1 && watermark_of(kv,ino)==208);
+ assert(abandon(kv,ino,&a,&retired)==EFS_OK && retired==1);
+ state(kv,ino,&open,&size);assert(!open && size==208);
+ efs_kv_mem_free(kv);
+}
+
+/* A chunk publication of owner 42 with its PUT ticket admitted; end is the size it would publish. try_stage stages
+ * it on its lane shard, undecided, and answers what that PREPARE answers. */
+static struct efs_txid stage_tx;static uint32_t stage_shard;
+static struct efs_opid stage_session;static struct efs_meta_pub stage_pub;
+static void admit_stage(struct efs_kv *kv,efs_ino_t ino,uint64_t end)
+{
+ struct efs_meta_row row;struct efs_meta_chunk old;struct efs_put_ticket ticket;
+ struct efs_opid session={0};
+ session.client_uuid[0]=42;session.session_epoch=1;session.seq=9;
+ assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK && efs_meta_apply_get_chunk(kv,ino,1,&old)==EFS_OK);
+ struct efs_meta_pub p=publication(ino,row.generation,1,end,0);
+ p.candidate_gen=efs_meta_candidate_gen(session.client_uuid,1,session.seq,1,0);p.expected_gen=old.generation;
+ p.content_epoch=row.content_epoch;p.mtime_gen=row.mtime_gen;p.lane_local=1;p.fresh_object=1;
+ p.ticketed=1;p.put_id=session;p.publication_id=session;p.put_fragment_len=EFS_DEFAULT_CHUNK_SIZE/2;
+ p.put_member_mask=7;
+ stage_shard=efs_kv_lane_shard(ino,1);
+ assert(efs_session_establish(kv,stage_shard,session.client_uuid,1)==EFS_OK);
+ assert(efs_put_ticket_from_pub(&p,&ticket)==EFS_OK && efs_put_ticket_admit(kv,&ticket)==EFS_OK);
+ stage_session=session;stage_pub=p;
+}
+static int try_stage(struct efs_kv *kv)
+{
+ uint8_t key[EFS_KV_KEY_MAX],pay[EFS_PUB_STAGE_PREPARE_LEN]={0};uint32_t kl;
+ efs_ino_t ino=stage_pub.ino;
+ struct efs_txn_parts parts={.n=2,.shard={efs_kv_inode_shard(ino),stage_shard}};
+ stage_tx=next_tx();
+ assert(efs_meta_pub_stage_encode(&stage_pub,&stage_session,pay)==EFS_OK);
+ assert(efs_kv_key_chunk(stage_shard,ino,stage_pub.inode_gen,1,1,key,&kl)==EFS_OK);
+ return efs_txn_apply_prepare(kv,EFS_TXN_PUBLISH,&stage_tx,&parts,key,kl,pay,sizeof(pay));
+}
+static int stage_armed,stage_late;
+static int prepare_after_stage(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                               const struct efs_meta_append_image *q)
+{
+ if(stage_armed){stage_armed=0;assert(try_stage(ctx)==EFS_OK);}
+ return prepare(ctx,t,p,q);
+}
+static int decide_after_stage(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
+{
+ if(stage_late){stage_late=0;assert(try_stage(ctx)==EFS_ERR_BUSY);}
+ return decide(ctx,t,p,d);
+}
+/* A publication staged past a reservation can still apply: that range stays a hole, and its commit applies. One that
+ * lands between the plan and the PREPAREs aborts the attempt; once the lanes are prepared none can be staged; one
+ * that ends at the reservation or below does not matter. */
+static void staged_publication_keeps_range(void)
+{
+ for(int c=0;c<4;c++) {
+  efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+  uint32_t open;uint64_t size;unsigned retired=9;
+  struct efs_opid_req a=identity(42,1,0);
+  assert(grant(kv,ino,&a)==200);
+  admit_stage(kv,ino,c==2?200:204);stage_armed=c==1;stage_late=c==3;
+  if(c==0 || c==2)assert(try_stage(kv)==EFS_OK);
+  const struct efs_meta_append_ops staging={prepare_after_stage,decide_after_stage,resolve};
+  struct efs_txid t=next_tx();
+  int rc=efs_meta_abandon_append(kv,ino,8,&a,&t,&staging,kv,&retired);
+  if(c==1) {
+   assert(rc==EFS_ERR_BUSY && !retired && !stage_armed);
+   state(kv,ino,&open,&size);assert(open==1 && watermark_of(kv,ino)==208);
+   rc=abandon(kv,ino,&a,&retired);
+  }
+  assert(rc==EFS_OK && retired==1 && !stage_late);
+  state(kv,ino,&open,&size);
+  if(c<2) {
+   assert(!open && size==208 && row_outcome(kv,ino,gen,200)==EFS_META_APPEND_ABORTED_HOLE);
+  } else assert(!open && size==200 && !row_there(kv,ino,gen,200));
+  if(c!=3)assert(efs_meta_apply_txn_resolve(kv,&stage_tx,stage_shard,EFS_TXN_COMMIT)==EFS_OK);
+  efs_kv_mem_free(kv);
+ }
+}
+
+/* The decided release applied twice (a replayed entry) changes nothing. */
+static void release_applied_twice(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size,off2=0;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0),b=identity(43,1,0);
+ assert(grant(kv,ino,&a)==200);
+ struct efs_txid t=next_tx();
+ assert(efs_meta_abandon_append(kv,ino,8,&a,&t,&lost_resolve,kv,&retired)==EFS_ERR_IO);
+ assert(resolve(kv,&t,&pending_parts,EFS_TXN_COMMIT)==EFS_OK);
+ assert(try_reserve(kv,ino,&b,&off2)==EFS_OK && off2==200);
+ assert(resolve(kv,&t,&pending_parts,EFS_TXN_COMMIT)==EFS_OK);
+ state(kv,ino,&open,&size);assert(open==1 && size==200 && row_there(kv,ino,gen,200));
+ assert(efs_meta_apply_check(kv)==EFS_OK);
+ efs_kv_mem_free(kv);
+}
+
+/* The offset holds a later reservation (another seq): an old identity never
+ * touches it. The row is rewritten here to stand for that later grant. */
+static void old_identity_new_row(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t shard=efs_kv_inode_shard(ino),open;uint64_t size;unsigned retired=9;
+ struct efs_opid_req a=identity(42,1,0);
+ assert(grant(kv,ino,&a)==200);
+ uint8_t body[48],key[EFS_KV_KEY_MAX];uint32_t kl;
+ row_body(kv,ino,gen,200,body);assert(body[43]==1);body[43]=9;
+ assert(efs_kv_key_append_rsv(shard,ino,gen,200,key,&kl)==EFS_OK && efs_kv_put(kv,key,kl,body,48)==EFS_OK);
+ assert(abandon(kv,ino,&a,&retired)==EFS_OK && !retired);
+ uint8_t after[48];row_body(kv,ino,gen,200,after);assert(!memcmp(after,body,48));
+ state(kv,ino,&open,&size);assert(open==1 && size==200 && watermark_of(kv,ino)==208);
+ uint64_t got=0;assert(efs_meta_append_result(kv,ino,8,&a,&got)==EFS_ERR_STALE);
  efs_kv_mem_free(kv);
 }
 
@@ -601,6 +850,14 @@ int main(void)
  holders_list();
  fenced_lost_reply();
  abandoned_lost_reply();
+ fenced_rows_highest_first();
+ abandon_order();
+ published_range_stays();
+ published_tail_hole_takes_no_lane();
+ publish_races_release();
+ staged_publication_keeps_range();
+ release_applied_twice();
+ old_identity_new_row();
  completed_then_cleanup();
  live_owner_untouched();
  foreign_open_wait();
@@ -611,7 +868,7 @@ int main(void)
  floor_straddle();
  floor_pages();
  dead_inode_retired();
- puts("append cleanup (K15/W64): lost reply retired by fence or abandon, frontier advances, late completion/replay refused, completion never overtaken, live owner untouched PASS");
+ puts("append cleanup (K15/W64, K191): lost reply retired by fence or abandon, unpublished tail released, else a hole, late completion/replay refused, completion never overtaken, live owner untouched PASS");
  puts("append cleanup (K42 reopened): a dead inode's rows of the revoked session are deleted by the step itself, not left to the reaper; the other session's rows and the reap completion stay PASS");
  puts("append cleanup (K155): the holders listing: tallies per session, cap 8 sets more, a cursor that cannot be accounted for is BUSY PASS");
  puts("append cleanup (K112): rows of the revoked session wholly below min(base_size, frontier) retire under a foreign OPEN; other sessions, other epochs, straddling and higher rows stay; pages of 8 PASS");

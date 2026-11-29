@@ -415,7 +415,7 @@ static void fenced_completion(void)
  uint32_t shard=efs_kv_inode_shard(ino);efs_ino_t selected=0;uint64_t generation=0,off=0;unsigned found=99;
  assert(efs_meta_append_session_next(kv,shard,q.id.client_uuid,1,&selected,&generation,&off,&found)==EFS_ERR_BUSY && !found);
  assert(efs_session_fence_local(kv,shard,q.id.client_uuid,2)==EFS_OK);
- assert(efs_meta_append_session_next(kv,shard,q.id.client_uuid,1,&selected,&generation,&off,&found)==EFS_OK && found && selected==ino && generation==gen && off==200);
+ assert(efs_meta_append_session_next(kv,shard,q.id.client_uuid,1,&selected,&generation,&off,&found)==EFS_OK && found && selected==ino && generation==gen && off==216); /* the highest first (K191) */
  t.bytes[1]=10;
  assert(efs_meta_finish_append_fenced(kv,ino,gen+1,off,q.id.client_uuid,1,&t,&ops,kv,&append_wait)==EFS_ERR_STALE);
  uint8_t inode_key[EFS_KV_KEY_MAX],inode_value[EFS_META_INO_BYTES];uint32_t il,iv=sizeof(inode_value);
@@ -439,7 +439,8 @@ static void fenced_completion(void)
  t.bytes[1]=11;assert(efs_meta_finish_append_fenced(kv,ino,gen,off,q.id.client_uuid,1,&t,&ops,kv,&append_wait)==EFS_OK);
  assert(efs_meta_append_session_next(kv,shard,q.id.client_uuid,1,&selected,&generation,&off,&found)==EFS_OK && !found);
  uint32_t open;uint64_t watermark,frontier;
- assert(efs_meta_apply_append_state(kv,ino,&watermark,&frontier,&open)==EFS_OK && open==1 && watermark==224 && frontier==208);
+  /* 200 had reservations above it: a hole. 216 was the tail: released. */
+ assert(efs_meta_apply_append_state(kv,ino,&watermark,&frontier,&open)==EFS_OK && open==1 && watermark==216 && frontier==208);
  /* Corrupt evidence cannot become false empty-phase proof. */
  assert(efs_kv_put(kv,key,kl,value,2)==EFS_OK);
  assert(efs_meta_append_session_next(kv,shard,q.id.client_uuid,1,&selected,&generation,&off,&found)==EFS_ERR_PROTO && !found);
