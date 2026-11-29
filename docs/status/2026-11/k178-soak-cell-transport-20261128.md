@@ -529,3 +529,52 @@ commands, source manifest, startup proofs and binary identities remain external.
 `PRUNED` and cleanup/lock-release receipts record verified removal of the
 owned amd root and a clean final preflight; earlier 78/be1 evidence is unchanged.
 The refreshed Linux full-suite and sanitizer gates are pending at this checkpoint.
+
+## Wave 154 integration and native proof
+
+Devel then advanced to `fea6134daa0250325d35657f1eef8294163c1d79`, adding
+K176 full-store behavior and protocol 8. Combined runtime candidate
+`5c89750620aaa7f03485f772bcbd67fb9804c62e`, tree
+`2bd3a9e0d79939671bd02ee51f761d54bd35e82d`, includes those changes. The user
+instructed qualification to continue without a devel merge hold. The earlier
+567 full-suite/sanitizer/native results remain bound to 567; none is relabeled
+as testing this protocol-8 runtime.
+
+The native `identity,soak` rerun on exact `5c8975062` is **PASS**, exit 0:
+`identity`, `soak`, `_identity-end` = 3 PASS/0 FAIL/0 NOTRUN. Use the same
+reproduction command with the full 5c commit in `--candidate`, `EFS_GIT_ID`
+and `EFS_GIT_DESCRIBE`, keeping the integration branch identity. The unchanged
+900-second rehearsal completes all nine events and verifies 512 current files.
+Child total is 1089.494 seconds; qualify total is 1092.985 seconds. All 4603
+archive entries verify before/after build/run. Initial/final identities agree
+for the three members, two clients and harness, with matching four binary hashes.
+Thirteen member plus five client starts and ten initial/resumed parent starts
+reconcile to RDMA logs. RSS remains NOTRUN; no full-cell, hardware-performance
+or long-endurance verdict is inferred.
+
+Evidence: `/Users/mike/efs-artifacts/agent-T1-20261128-5c897506/`;
+125-file `SHA256SUMS` SHA256
+`92915e77dca6e8a9acb19ec6da22d9e889a80f422cb1d7becc72c9721c6122d9`.
+The parent independently verified all entries, raw gate counts, source keys,
+matching binary hashes, nine events and 512 files. Commands, source manifest,
+transport proofs and binary identities remain external. Guarded cleanup removed
+only the owned amd root after verified transfer; the final preflight was clean
+and the host lock released. Earlier source evidence remains unchanged.
+
+Subsequent fixture-only commit `d342cd5a4309adddf8d6ee1e9f7c8684f504b595`
+adapts the ENOMEM evidence generator to protocol-8 full-store helper signatures,
+modeling no member reporting full; it does not test K176 full-store semantics.
+Its original compile failure and corrected 28-case/concurrency/loss controls
+remain separately recorded in the flock branch handback. Product, normal-suite
+and sanitizer inputs remain identical to tested 5c. Full Linux gates on 5c
+are pending at this checkpoint.
+
+## Final coordinator disposition
+
+The pending checkpoints above are now resolved by the separately recorded
+[final qualification](t1-t4-final-qualification-20261128.md): exact 5c passes
+both 923-command full Linux gates without command failures or budget overruns,
+full TSan 83/83 and ASan 96/96, and native identity/soak/end-identity. Each full
+suite retains its explicit hardware-RDMA host limitation. K178/K197 are VERIFY;
+candidate cells, endurance/memory and unrelated open findings remain owed.
+All preceding FAIL, NOTRUN and INCOMPLETE attempts retain their own identities.
