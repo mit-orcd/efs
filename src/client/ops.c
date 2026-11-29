@@ -724,6 +724,15 @@ int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
     return 1;
 }
 
+/* K187: when a file's size was last asked of its server, kept as a mapping of a chunk no file has: tagged by inode,
+ * the same freshness, and the same fence (an open, or a changed size, asks again). */
+#define SIZE_ASKED_CI (UINT32_MAX - 1u)
+
+static void size_asked(efs_ino_t ino, uint64_t us)
+{
+    map_fresh_mark(ino, SIZE_ASKED_CI, SIZE_ASKED_CI + 1, us);
+}
+
 static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
                              struct pull_absent *ab)
 {
@@ -1351,6 +1360,7 @@ int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out)
     if (!out || !ino)
         return EFS_ERR_INVAL;
     have = efs_client_stat_local(ino, &local) == EFS_OK;
+    uint64_t asked = map_fresh_now_us();
     rpc_ok = efs_client_rpc_getattr(g_client.export_id, ino, &rpc);
     if (!have && rpc_ok != EFS_OK)
         return rpc_ok;
@@ -1393,8 +1403,10 @@ int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out)
         /* fstat's accepted clean EOF must also bound the subsequent data
          * read: FOPEN_DIRECT_IO does not clamp that read to kernel i_size.
          * Adoption keeps unpublished bodies, and invalidates a clean shrink. */
-        if (!efs_client_ino_has_unpublished_data(ino))
+        if (!efs_client_ino_has_unpublished_data(ino)) {
             adopt_rpc_inode(&rpc);
+            size_asked(ino, asked);
+        }
         *out = rpc;
         overlay_local_size(out, 0);
     } else {
@@ -1418,10 +1430,12 @@ int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *out)
     efs_client_unlock_dir(ino);
 
     struct efs_inode rpc;
+    uint64_t asked = map_fresh_now_us();
     int grc = efs_client_rpc_getattr(g_client.export_id, ino, &rpc);
     if (grc != EFS_OK)
         return grc;
     adopt_rpc_inode(&rpc);
+    size_asked(ino, asked);
     efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
     if (efs_export_get_inode(&g_client.export, ino, out) == 0) {
@@ -1440,10 +1454,51 @@ int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out)
     if (!out || !ino)
         return EFS_ERR_INVAL;
     struct efs_inode rpc;
+    uint64_t asked = map_fresh_now_us();
     int grc = efs_client_rpc_getattr(g_client.export_id, ino, &rpc);
     if (grc != EFS_OK)
         return grc;
     efs_client_adopt_lookup(&rpc, out);
+    size_asked(ino, asked);
+    return EFS_OK;
+}
+
+/* K195: the size stat() reports for a file this client holds unpublished data for, taken into the caller's copy of
+ * the row with the epoch it belongs to. The cached row is not touched: it caps what a REPORT may claim. */
+int efs_client_size_unpublished(efs_ino_t ino, struct efs_inode *row)
+{
+    /* Sampled before the question: a REPORT applied between the reply and the overlay takes its end out of the cache. */
+    uint64_t own = efs_client_ino_written_end(ino, 0, row->size);
+    struct efs_inode now;
+    int rc = efs_client_rpc_getattr(g_client.export_id, ino, &now);
+    if (rc != EFS_OK)
+        return rc;
+    overlay_local_size(&now, 0);
+    uint64_t size = own > now.size ? own : now.size;
+    if (size < row->size)
+        row->size = size;
+    row->content_epoch = now.content_epoch;
+    return EFS_OK;
+}
+
+/* K187: a read stopped at byte `at`, short of its request, on the cached size. When that size was not asked within the
+ * map freshness, ask. Only growth is adopted here (a shrink shows as a newer truncate epoch, read_round_check).
+ * *grew: the file reaches past `at`. No inode (removed, held open) leaves the cached answer. A failed request
+ * leaves *grew 0 and no stamp, so the next such read asks again. */
+int efs_client_size_catch_up(efs_ino_t ino, uint64_t at, int *grew)
+{
+    *grew = 0;
+    if (efs_client_map_fresh(ino, SIZE_ASKED_CI, SIZE_ASKED_CI + 1))
+        return EFS_OK;
+    struct efs_inode rpc, local;
+    uint64_t asked = map_fresh_now_us();
+    int rc = efs_client_rpc_getattr(g_client.export_id, ino, &rpc);
+    if (rc != EFS_OK)
+        return rc == EFS_ERR_NOT_FOUND ? EFS_OK : rc;
+    if (efs_client_stat_local(ino, &local) == EFS_OK && rpc.size > local.size)
+        adopt_rpc_inode(&rpc);
+    size_asked(ino, asked);
+    *grew = rpc.size > at;
     return EFS_OK;
 }
 

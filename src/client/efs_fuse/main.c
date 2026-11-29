@@ -492,6 +492,9 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
 
 static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t node_count);
 
+/* Members that did not answer protocol_check; the Raft root poll skips them. */
+static uint8_t g_boot_silent[EFS_MAX_NODES];
+
 /* Mount bootstrap. The Raft+KV host does not serve GET_META (there is no
  * serialized table), so a fetch path cannot work. The client already has the shard->group->voter mapping compiled in
  * (kv_key.h / raft.h), so all it needs from the cluster is confirmation that
@@ -520,6 +523,7 @@ static int protocol_check(void)
             fprintf(stderr, "node %s:%u refused protocol %u (rc=%d)\n", g_client.nodes[i].addr,
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION, rc);
         } else {
+            g_boot_silent[i] = 1;
             fprintf(stderr, "node %s:%u did not answer the protocol %u declaration "
                     "(older daemon or down)\n", g_client.nodes[i].addr,
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION);
@@ -537,6 +541,8 @@ static int raft_bootstrap_metadata(void)
 {
     for (int attempt = 0; attempt < 50; attempt++) {
         for (uint32_t i = 0; i < g_client.node_count; i++) {
+            if (g_boot_silent[i])
+                continue;
             int fd = efs_connect_tcp(g_client.nodes[i].addr,
                                      g_client.nodes[i].port);
             if (fd < 0)
@@ -963,11 +969,19 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         }
         if (child > 0) {
             close(pfd[1]);
+            struct timespec t0, t1;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
             int ok = efs_fuse_wait_ready(pfd[0], child, 30000);
+            clock_gettime(CLOCK_MONOTONIC, &t1);
             close(pfd[0]);
+            /* The wait fails alike for a dead child and for a spent window. */
+            long long waited_ms = (t1.tv_sec - t0.tv_sec) * 1000LL +
+                                  (t1.tv_nsec - t0.tv_nsec) / 1000000;
             if (ok != 0)
-                fprintf(stderr,
-                        "ERROR: efs-fuse did not start serving within 30s\n");
+                fputs(waited_ms >= 30000
+                          ? "ERROR: efs-fuse did not start serving within 30s\n"
+                          : "ERROR: efs-fuse exited before serving\n",
+                      stderr);
             /* Only the child bootstraps connections. Free the launcher's
              * heap-only export shell without running client shutdown. */
             efs_export_free(&g_client.export);

@@ -168,7 +168,8 @@ struct finish_capture {
     struct efs_kv *base;
     struct finish_image *images;
     uint32_t count, capacity, mutations;
-    efs_ino_t close_ino;
+    efs_ino_t close_ino,release_ino; /* release_ino: a reservation of it is taken back (K191) */
+    uint64_t release_gen,release_off;
     int refused; /* finish_execute: the refused PREPARE's rc (COMMIT never proposed) */
 };
 static int finish_data_key(const uint8_t *key,uint32_t n)
@@ -338,6 +339,10 @@ static int finish_execute(struct finish_capture *capture,const struct efs_txid *
                 (uint64_t)q.expected[6]<<8 | q.expected[7]);
             rc=held<0?held:held?EFS_ERR_BUSY:EFS_OK;
         }
+        /* K191: a publication staged since the plan may reach into the released range and commit after it. Every
+         * lane is prepared now, so no further one can be staged; the retry sees it and leaves a hole. */
+        if(rc==EFS_OK && i+1==c.count && c.release_ino)
+            rc=efs_meta_pub_staged_past(c.base,c.release_ino,c.release_gen,c.release_off);
         if(rc!=EFS_OK) {
             capture->refused=rc;
             int aborted=ops->decide(ctx,t,&parts,EFS_TXN_ABORT);
@@ -555,8 +560,10 @@ int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gener
     if(rc==EFS_OK && (memcmp(value+16,uuid,16) ||
        ((uint32_t)value[32]<<24 | (uint32_t)value[33]<<16 |
         (uint32_t)value[34]<<8 | value[35])!=epoch))rc=EFS_ERR_STALE;
-    if(rc==EFS_OK)rc=efs_meta_collect_append_completion(&capture,ino,offset,
-                                      EFS_META_APPEND_FENCED_HOLE,finish_batch,&c);
+    int released=0;
+    if(rc==EFS_OK)rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
+                                      EFS_META_APPEND_FENCED_HOLE,finish_batch,&c,&released);
+    if(released){c.release_ino=ino;c.release_gen=generation;c.release_off=offset;}
     if(rc==EFS_OK && c.mutations)rc=finish_refusal(&c,finish_execute(&c,t,ops,ctx),wait);
     finish_free(&c);return rc;
 }
@@ -1114,7 +1121,9 @@ int efs_meta_apply_append_complete_atomic(struct efs_kv *kv,efs_ino_t ino,uint64
  * still-established session. Decide-once happens at the receipt window: the
  * identity's result becomes STALE (retired), so a delayed reserve or replay
  * can never allocate or learn an offset. If the reservation already applied
- * and is still OPEN it resolves as ABORTED_HOLE, so the frontier advances.
+ * and is still OPEN it is released when it is the unpublished tail (K191: the
+ * size does not grow), else it resolves as ABORTED_HOLE, so the frontier
+ * advances.
  * A completion already in the log wins: the row is left as it is. All
  * images (owner session row, inode, receipt, reservation, cursor, lanes)
  * are one exact-image transaction; any concurrent change aborts it. */
@@ -1200,12 +1209,17 @@ static int abandon_inner(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
         else if(rc==EFS_OK) {
             if(vl!=sizeof(value) || value[44]>1)rc=EFS_ERR_PROTO;
             else if(memcmp(value+16,q->id.client_uuid,16) ||
-                    ((uint32_t)value[32]<<24|(uint32_t)value[33]<<16|
-                     (uint32_t)value[34]<<8|value[35])!=q->id.session_epoch)
-                rc=EFS_ERR_PROTO; /* receipt and reservation disagree */
+                    efs_load_be32(value+32)!=q->id.session_epoch ||
+                    ((uint64_t)efs_load_be32(value+36)<<32|efs_load_be32(value+40))!=q->id.seq)
+                /* A later reservation holds this offset (this identity's range was released and granted again), so
+                 * the row is not this identity's to touch: the abandon answers OK and its receipt goes STALE. Without
+                 * releases such a row could not exist and was answered EFS_ERR_PROTO. */
+                ;
             else if(!value[44]) {
-                rc=efs_meta_collect_append_completion(&capture,ino,offset,
-                    EFS_META_APPEND_ABORTED_HOLE,finish_batch,&c);
+                int released=0;
+                rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
+                    EFS_META_APPEND_ABORTED_HOLE,finish_batch,&c,&released);
+                if(released){c.release_ino=ino;c.release_gen=row.generation;c.release_off=offset;}
                 if(rc==EFS_OK)*retired=1;
             }
         }
