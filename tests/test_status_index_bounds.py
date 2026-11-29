@@ -24,6 +24,17 @@ class StatusIndexBounds(unittest.TestCase):
         self.assertEqual(GATE.status_index_errors(ten), [])
         self.assertTrue(GATE.status_index_errors(ten + "\n| extra | owed | owner |"))
 
+    def test_renamed_header_cannot_evade_limit(self):
+        eleven = HEADER.replace("Effort", "Task") + "\n".join(
+            "| A | owed | owner |" for _ in range(11))
+        self.assertTrue(GATE.status_index_errors(eleven))
+        self.assertTrue(GATE.status_index_errors("\n".join(
+            line.strip("|") for line in eleven.splitlines())))
+
+    def test_pipe_prose_is_not_a_table(self):
+        self.assertEqual(GATE.status_index_errors(
+            "## Current\n" + "\n".join("A | prose" for _ in range(11))), [])
+
     def test_other_sections_and_fences_are_not_efforts(self):
         ten = HEADER + "\n".join("| A | owed | owner |" for _ in range(10))
         self.assertEqual(GATE.status_index_errors(ten + "\n```\n| fake | row | owner |\n```\n## Other\n| extra | row | owner |"), [])
