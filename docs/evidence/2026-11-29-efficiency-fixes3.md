@@ -300,3 +300,41 @@ checklist document; the other 2,528 input hashes are unchanged. The original
 graph's counts above describe the tested candidate. Graph/navigation and
 documentation checks are rerun on the combined tree; no new runtime result
 is inferred for the incoming evidence scripts or defect findings.
+
+
+## Cleanup completed
+
+The reviewed integration was merged into devel at
+`97fdf39c0916a02602edb27c9067c71fff247093`, preserving the canonical checkout's
+pre-existing uncommitted work. Cleanup then removed all five private Linux
+scratch trees: original native, fresh native and comparison on fstor007;
+original sanitizers and second-host native (including the serial timing
+follow-up) on fcstor003. The shared reproducible source transfer was removed
+last, after both hosts' sealed removal receipts verified. Shared prerequisites,
+other sessions' work and the separate Windows 24-hour chat were untouched.
+
+The five local clones and their private branch refs were removed after all
+three agents finished. All implementation heads remain reachable from devel.
+The unmerged diagnostic control is recoverable from its verified incremental
+bundle plus the canonical candidate; private Git metadata was also archived.
+Four reproducible local transfer archives were removed. Remaining orchestration
+scripts, manifests and logs were moved intact into `orchestration/` under the
+output directory above; the task's `work/efficiency-fixes3-20261129/` directory
+is absent.
+
+Original cleanup attempts stopped before any deletion on a new external gate
+controller and a renewed login helper. Their sealed refusal receipts remain.
+The corrected cleanup rechecked exact inventories and observed references before
+each removal, retained raw logs byte-for-byte, and verified narrowly identified
+PAM/SSH processes and the external wave159 controller. Those processes' protected
+fields remained unreadable: this is explicit limited visibility, not proof of
+an exclusive host. No other session was stopped or signalled.
+
+Sealed cleanup receipts are retained locally and under host `~/efs-artifacts/`
+as `efficiency3-20261129-cleanup-fstor007-scratch-a2` (491 verified files),
+`efficiency3-20261129-cleanup-fcstor003-scratch-a2` (242) and
+`efficiency3-20261129-cleanup-transfer-a1` (5). Their manifests and completion
+records list exact removed paths; local `PRUNED.txt`, `local-transfer-prune.json`
+and `local-clone-recovery-c00de540f9429de5/` record local disposition. All original
+test seals, comparison results, failures and timing overruns remain unchanged.
+The full K190 failure archive remains **KEEP for open investigation**.
