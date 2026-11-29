@@ -47,8 +47,11 @@ The [preservation reproducer](../../scripts/evidence/efficiency/status_index_pre
 reads the recorded base through Git and reverses only the archived relative-link
 rebasing, then checks complete text equality and K174 ancestry. The bounds
 regression covers the real index, 119-line positive/120-line negative controls,
-ten/eleven-effort controls, inline code containing pipes, fenced fake rows and
-rows outside Current. `scripts/check_doc_links.py` applies the bounds in the
+ten/eleven-effort controls (including renamed headers and optional outer pipes),
+inline code containing pipes, pipe-containing prose, fenced fake rows and rows
+outside Current. Table recognition uses header/separator structure rather than
+a specific column label. The gate reads only the landing-page path; it does not
+apply its bounds to the historical checkpoint or generated ledger. `scripts/check_doc_links.py` applies the bounds in the
 existing docs gate; no new Makefile registration is needed.
 Environment: local macOS arm64, Python 3.15.2; no daemon, mount, transport,
 cluster topology, buffered/direct I/O, fixture quota or workload concurrency.
@@ -56,7 +59,7 @@ There are no runtime fixtures to clean up. Raw command output and the complete
 preservation map are outside Git at
 `/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/efficiency-fixes4-20261129/n1/`.
 
-Local results: preservation PASS; four bounds regression tests PASS. The first
+Local results: preservation PASS; six bounds regression tests PASS. The first
 `make docs-check` attempt FAILed only because generated architecture mirrors
 were stale after documentation edits. After local `python3 docs/gen-architecture-full.py`,
 `make docs-check` PASSed, including zero dangling links and zero orphan scripts.

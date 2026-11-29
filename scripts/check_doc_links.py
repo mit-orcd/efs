@@ -75,31 +75,42 @@ def status_index_errors(text):
         errors.append(f"status index has {len(lines)} lines (must be under 120)")
     current = False
     table = False
+    header_cells = None
     fence = None
     efforts = 0
     for line in lines:
         m = re.match(r"\s*(`{3,}|~{3,})", line)
         if m and (fence is None or (m[1][0] == fence[0] and len(m[1]) >= len(fence))):
             fence = None if fence else m[1]
+            header_cells = None
+            table = False
             continue
         if fence:
             continue
         if line.startswith("## "):
             current = line.strip() == "## Current"
             table = False
+            header_cells = None
             continue
         if not current:
             continue
-        # Inline code may contain pipes, but still belongs to one Markdown row.
-        cells = [c.strip() for c in CODE.sub("", line).strip().strip("|").split("|")]
-        if line.lstrip().startswith("|") and cells[0] == "Effort":
-            table = True
+        # A table starts with a header followed immediately by a separator;
+        # column labels are presentation, not part of the effort-count contract.
+        row = CODE.sub("", line).replace(r"\|", "")
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        if "|" not in row or len(cells) < 2:
+            table = False
+            header_cells = None
             continue
-        if table:
-            if not line.lstrip().startswith("|"):
-                table = False
-            elif not all(re.fullmatch(r":?-+:?", c) for c in cells):
+        separator = all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
+        if not table and separator and header_cells == len(cells):
+            table = True
+            header_cells = None
+        elif table:
+            if not separator:
                 efforts += 1
+        else:
+            header_cells = len(cells)
     if efforts > 10:
         errors.append(f"Current table has {efforts} efforts (maximum 10)")
     return errors
