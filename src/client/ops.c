@@ -355,13 +355,16 @@ struct epoch_seen {
     efs_ino_t ino;
     uint64_t epoch;
     /* K201: the largest size a server reply or an applied REPORT of this mount showed, the content epoch of the
-     * reply it came from, and 1 + the lowest byte past it this mount gave up (0 none). */
-    uint64_t pub, pub_epoch, lost;
+     * reply it came from, and 1 + the lowest byte past it this mount gave up (0 none). cut_at: g_pub_cuts when the
+     * file was last cut (this mount's truncate, or a newer content epoch). */
+    uint64_t pub, pub_epoch, lost, cut_at;
 };
 static struct epoch_seen *g_epoch_seen[EPOCH_BUCKETS];
 static size_t g_epoch_seen_n;
 static int g_epoch_seen_lost; /* one could not be stored: no read can be judged */
 static int g_lost_byte_dropped; /* a given-up byte could not be recorded: no claim may extend a file */
+static uint64_t g_pub_cuts;               /* cuts seen, of any file */
+static __thread uint64_t t_pub_round;     /* g_pub_cuts when this thread's REPORT chose its claims */
 
 static struct epoch_seen *epoch_seen_find(uint32_t b, efs_ino_t ino)
 {
@@ -418,13 +421,22 @@ void efs_client_published_note(efs_ino_t ino, uint64_t epoch, uint64_t size)
     pthread_mutex_lock(&g_epoch_mu[b & 63]);
     struct epoch_seen *e = epoch_seen_get(b, ino);
     if (e && (epoch > e->pub_epoch || (epoch == e->pub_epoch && size > e->pub))) {
+        if (epoch > e->pub_epoch)
+            e->cut_at = __atomic_add_fetch(&g_pub_cuts, 1, __ATOMIC_ACQ_REL);
         e->pub = size;
         e->pub_epoch = epoch;
     }
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
 }
 
-/* An applied REPORT claimed `size`. */
+/* This thread's REPORT is about to choose its claims. */
+void efs_client_published_round(void)
+{
+    t_pub_round = __atomic_load_n(&g_pub_cuts, __ATOMIC_ACQUIRE);
+}
+
+/* An applied REPORT claimed `size`. One whose file was cut since its claims were chosen says nothing about the file
+ * now: too low only holds more. */
 void efs_client_published_raise(efs_ino_t ino, uint64_t size)
 {
     if (!size)
@@ -432,7 +444,7 @@ void efs_client_published_raise(efs_ino_t ino, uint64_t size)
     uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
     pthread_mutex_lock(&g_epoch_mu[b & 63]);
     struct epoch_seen *e = epoch_seen_get(b, ino);
-    if (e && size > e->pub)
+    if (e && e->cut_at <= t_pub_round && size > e->pub)
         e->pub = size;
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
 }
@@ -442,8 +454,9 @@ void efs_client_published_cut(efs_ino_t ino, uint64_t size)
 {
     uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
     pthread_mutex_lock(&g_epoch_mu[b & 63]);
-    struct epoch_seen *e = epoch_seen_find(b, ino);
+    struct epoch_seen *e = epoch_seen_get(b, ino);
     if (e) {
+        e->cut_at = __atomic_add_fetch(&g_pub_cuts, 1, __ATOMIC_ACQ_REL);
         e->pub = size;
         if (e->lost > size)
             e->lost = 0;

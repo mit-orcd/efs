@@ -761,6 +761,7 @@ int efs_client_epoch_seen(efs_ino_t ino, uint64_t *epoch);
 void efs_client_epoch_sweep(void);
 /* K201: the published size and the lowest given-up byte past it, per file (ops.c). */
 void efs_client_published_note(efs_ino_t ino, uint64_t epoch, uint64_t size);
+void efs_client_published_round(void);
 void efs_client_published_raise(efs_ino_t ino, uint64_t size);
 void efs_client_published_cut(efs_ino_t ino, uint64_t size);
 void efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end);

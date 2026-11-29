@@ -28,7 +28,8 @@ def fn(name, text=src):
 a = ops.index('#define EPOCH_BUCKETS')
 table = ops[a:ops.index('static void epoch_seen_raise', a)].replace('static int g_epoch_seen_lost;', 'static int g_epoch_seen_lost __attribute__((unused));')
 table += '\n'.join(fn(n, ops) for n in (
-    'efs_client_published_note', 'efs_client_published_raise', 'efs_client_published_cut', 'efs_client_lost_note',
+    'efs_client_published_note', 'efs_client_published_round', 'efs_client_published_raise', 'efs_client_published_cut',
+    'efs_client_lost_note',
     'efs_client_published'))
 a = src.index('struct size_owed {')
 product = src[a:src.index('static struct size_owed **report_owed_find', a)]
@@ -36,7 +37,7 @@ a = src.index('struct cut_carried {')
 product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
-    'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
+    'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty'))
 code = r'''
 #include "efs/protocol.h"
@@ -138,7 +139,7 @@ int main(void){
  }
  /* An applied chunk is no cut, whatever lies above it. */
  begin("applied");{struct dcache_ent *e=landed(7,0,CS);e->committed_object=e->object_gen;e->committed_seq=e->object_seq;
-  e->wend=0;}landed(7,1,CS);efs_client_published_raise(7,CS);report(&r,one,1);CHECK(r.ir[0].size==2*CS&&!r.nheld);
+  e->wend=0;}landed(7,1,CS);efs_client_published_round();efs_client_published_raise(7,CS);report(&r,one,1);CHECK(r.ir[0].size==2*CS&&!r.nheld);
  /* Below the published size (an overwrite, or a hole): nothing is held. */
  begin("below-published");efs_client_published_note(7,0,4*CS);dirty(7,0,CS);landed(7,1,CS);landed(7,2,CS);
  report(&r,high,2);CHECK(carries(&r,1)&&carries(&r,2)&&!r.nheld&&r.ir[0].size==3*CS);
@@ -182,7 +183,23 @@ int main(void){
  {uint64_t lost;CHECK(efs_client_published(8,&lost)==500&&lost==UINT64_MAX);
   efs_client_published_note(8,2,100);CHECK(efs_client_published(8,&lost)==100);
   efs_client_published_note(8,1,900);CHECK(efs_client_published(8,&lost)==100);
-  efs_client_published_raise(8,300);CHECK(efs_client_published(8,&lost)==300&&pub()==0);}
+  efs_client_published_round();efs_client_published_raise(8,300);CHECK(efs_client_published(8,&lost)==300&&pub()==0);}
+ /* A claim chosen before the file was cut (this mount's truncate, or a newer epoch seen) raises nothing; the cut of
+  * another file does not matter. */
+ begin("raise-after-truncate");efs_client_published_round();efs_client_published_cut(7,10);
+ efs_client_published_raise(7,5*CS);CHECK(pub()==10);
+ efs_client_published_round();efs_client_published_note(7,1,20);efs_client_published_raise(7,5*CS);CHECK(pub()==20);
+ efs_client_published_round();efs_client_published_cut(9,0);efs_client_published_raise(7,CS);CHECK(pub()==CS);
+ /* An owed O_APPEND end passes the cut no more than the claim does, and is still owed afterwards. */
+ begin("owed-past-cut");efs_client_append_reserved(7,1);
+ {uint64_t ep;report_owed_claim(7,5*CS,&ep);report_owed_keep(7);}
+ landed(7,0,CS);dirty(7,1,CS);{const uint32_t zero[1]={0};report(&r,zero,1);}
+ CHECK(r.ir[0].size==CS&&r.ir[0].owed_end==CS&&r.ir[0].owed_epoch==1);
+ begin("owed-cut-at-0");efs_client_append_reserved(7,2);
+ {uint64_t ep;report_owed_claim(7,5*CS,&ep);report_owed_keep(7);}
+ dirty(7,0,CS);landed(7,1,CS);report(&r,one,1);
+ CHECK(r.ir[0].size==0&&r.ir[0].owed_end==0&&r.ir[0].owed_epoch==0);
+ entry(7,0)->dirty=0;entry(7,0)->wend=0;report(&r,one,1);CHECK(r.ir[0].owed_end==5*CS&&r.ir[0].owed_epoch==2);
  free(r.held);begin("end");
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;

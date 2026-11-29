@@ -130,6 +130,7 @@ static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
+static __attribute__((unused)) void efs_client_published_round(void){}
 static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
 struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,

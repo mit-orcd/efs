@@ -2362,6 +2362,7 @@ static uint32_t report_cut_files(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
     struct cut_carried *car = n ? malloc((size_t)n * sizeof(*car)) : NULL;
     if (!car)
         n = 0;
+    efs_client_published_round(); /* a cut from here on voids this REPORT's raise of its file */
     for (uint32_t c = 0; c < n; c++)
         car[c] = (struct cut_carried){crecs[c].ino, crecs[c].chunk_generation, crecs[c].chunk_index};
     if (n)
@@ -2473,6 +2474,10 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
         if (irecs[k].size < size)
             size = irecs[k].size; /* K201: the cut */
         uint64_t owed = report_owed_claim(irecs[k].ino, size, &epoch);
+        if (owed > irecs[k].size)
+            owed = irecs[k].size; /* K201: an owed end passes the cut no more than the claim does; it stays owed */
+        if (!owed)
+            epoch = 0; /* the host refuses an epoch that dates no end */
         if (carried && !end && !owed) {
             static int logged;
             if (logged < 10) {
@@ -7575,13 +7580,14 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     e->data = chunk;
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci)
-        e->wend = 0;
+        e->wend = e->snap_end = 0;
     e->ino = ino;
     e->ci = ci;
     dcache_set_dirty(e, dcache_slot(ino, ci));
     e->have_base = 1;
     e->nrange = 0;
     e->object_gen = 0;
+    e->stored_end = 0;
     e->object_delta_off = 0;
     e->object_delta_len = 0;
     e->object_delta_base_n = 0;
@@ -9910,7 +9916,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                         !efs_writer_state_owned(e->writer);
         if (owns_body) {
             e->nrange = 0;
-            e->wend = 0;
+            e->wend = e->snap_end = e->stored_end = 0;
             dcache_pin_release(e);
         }
         /* D23: the committed full image is the slot's whole content now
