@@ -16,10 +16,9 @@ the idle publication needs 1 s) and is SIGKILLed. Mount B's append must then:
     B's mount log (the cause and the holder, K155).
 `efs-mgmt raft-append-holders NODE:PORT INO` must name the same holder (A's log
 uuid is only the oracle); the operator fence takes the uuid from that query, must
-exit 0, and the query then lists no holder. The file size then counts A's 4 records, and B's append lands at offset 4 records. Whole file read back: A's published
-records are intact, A's unpublished ranges are holes (zeros: the fence retires
-them FENCED_HOLE; the bytes died with the client), B's record follows, size
-5 records. Three loopback daemons, about 30 s; make test-long. Runbook:
+exit 0, and the query then lists no holder. The file size then counts A's 2 published records only (K191: the fence
+releases the unpublished ranges at the end of the file; the bytes died with the client), and B's append lands at offset
+2 records. Whole file read back: A's published records are intact, B's record follows, size 3 records. Three loopback daemons, about 30 s; make test-long. Runbook:
 docs/how-it-works/failure-routes.md, section `append-foreign-open`.
 """
 import errno, os, re, subprocess, sys, tempfile, time
@@ -106,15 +105,15 @@ def main():
         q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino)], env=env,
                            capture_output=True, text=True, timeout=120)
         assert q.returncode == 0 and 'holders=0 more=0 open_rows=0' in q.stdout, ('after the fence', q.stdout, q.stderr)
-        size = os.stat(b.path / 'f').st_size  # the fence keeps A's ranges in the size as holes
-        assert size == 4 * REC, f'size after the fence {size}, want {4 * REC}'
+        size = os.stat(b.path / 'f').st_size  # the fence releases A's unpublished ranges (K191)
+        assert size == 2 * REC, f'size after the fence {size}, want {2 * REC}'
         t = time.time()
         os.write(fdb, body('B', 1))
         os.close(fdb)
         data = (b.path / 'f').read_bytes()
-        want = body('A', 0) + body('A', 1) + bytes(2 * REC) + body('B', 1)
+        want = body('A', 0) + body('A', 1) + body('B', 1)
         assert len(data) == len(want), f'size {len(data)}, want {len(want)}'
-        for n in range(5):
+        for n in range(3):
             assert data[n * REC:(n + 1) * REC] == want[n * REC:(n + 1) * REC], f'record slot {n} differs'
         print(f'k129 dead appender: PASS (B refused with EIO after {refused:.1f} s; after the fence B appended in {time.time() - t:.2f} s)')
         return 0
