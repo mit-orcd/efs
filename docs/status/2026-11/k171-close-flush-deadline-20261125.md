@@ -13,6 +13,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Change 1, commit 3, with devel `b3efcf2b8` merged and the COMMIT wait as on devel (sections 20 to 22): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
 - **Commit 3 did not land: a K122 run on fstor007 ran 15 minutes instead of 45 s (section 23).** A background REPORT without an answer kept the file from its writers, and the test's own wait stopped finishing. Both fixed; PASS on `xorinox`; NOTRUN on the gate, gcc 11, fstor007, across hosts and RDMA. In the order that triggered it the first `close()` still fails with `EIO`.
 - **Commit 4 and K191's client half (sections 26 to 28, Nov 28): PASS on `xorinox`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP, [runs](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered)); NOTRUN on the gate, gcc 11, across hosts, RDMA, and with the K191 server branch. The K172 end-of-call errno item is not built; three questions need a ruling.
+- **Devel `93be1366f` (wave 152, K170) merged (section 29, Nov 28): PASS on `xorinox` at `d0e25a021`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. The merged head failed one ASan unit test, a K191 ordering defect of this branch, fixed there. Not merged into devel.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -2289,3 +2290,60 @@ Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA
 - `xorinox-head10-logs.tar.gz` `84ab639c75971703ac482667a6adb45baabf5d32ac61b92d912046c960f77741` (`a9db1a5fe`)
 
 Limits: one host, loopback TCP. **No mounted run forces an owed abandon**, a refused CLOSE or a refused stop; K191's client half rests on the unit cases, the mutants and mounted runs of the append paths around it. "No NUL bytes" needs the server branch, never run together with this one. Not run: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11, valgrind on the K191 test.
+
+## 29. Devel `93be1366f` (wave 152, K170) merged (Nov 28)
+
+K170's wait for cache room sits in `efs_append_flush_report`, on commit 3's waits. Merge `382815af2`.
+
+### Where the two meet
+
+| Place | Resolution |
+|---|---|
+| `fuse_unit_begin`, `fuse_append_prepared` | one shape (no `append_held`, removed in `0533d4a42`); `EFS_ERR_BUSY` (out of time before anything was consumed, section 27) and `EFS_ERR_AGAIN` (no cache room by the deadline) both answer `EAGAIN`. K170 names `AGAIN` only after a flush has waited, so its line alone would have brought `EBUSY` back for one that never did |
+| `tests/test_k170_open_flush.py` | follows the branch's reserve loop. Its `admission` and `handoff` cases now assert that no identity had to be fenced (an identity taken before the wait is freed by section 27's fence, so the old assertions did not see it); `late` runs `utimensat()`, where the `BUSY` to `AGAIN` rename still decides the errno |
+| `pool_mutants.py` (3 patterns), `k170/open_flush_mutants.py` (3) | follow the merged lines; the host script runs K170's open-flush and replay mutant sets and its two new sanitizer entries |
+
+### What a thread holds across the room wait (by reading; the walk section 27 left for this tree)
+
+| Caller | Held | Not held |
+|---|---|---|
+| `write()`, `O_APPEND`, "reserve" (old units in the way) | its prepared stage's buffers; **a sent identity whose fence found an applied copy or was not delivered, up to the call's deadline** | append stripe, publication slot (the refused entry released it), unsent identity |
+| `write()`, `O_APPEND`, "burst" | its stage's buffers; the file's publishing mark (other appenders of the file wait behind it, holding their own buffers, no stripe and no unsent identity; a sent one as in the row above) | append stripe, publication slot, identity |
+| `write()`, other, "unit" | the call's admission | append stripe, unit writer record |
+
+No cycle found: the room waited for is a drain copy, taken from the drain headroom, which no writer's buffers can use; other drains give it back as their PUTs end. A publisher that waits records no progress, so the appenders behind its mark end at their own end (`EAGAIN` with nothing sent, `EIO` after a send), as behind any stalled publication. Not run: a mount with a publisher held in the room wait and appenders behind it.
+
+### An owed abandon could free its file before its identity (`d0e25a021`)
+
+Found by the ASan run of the merged head: `test_k191_owed_abandon` failed once (`wait_ms(...) == EFS_OK && ends(...) == 1`). A defect of section 28's code (`d805100f8`), not of the merge; its earlier passes were timing.
+
+- **Application view.** A `write()` or `close()` waiting for the file's owed abandon could go on while the answered operation's identity (one of the mount's 16 positions) was still held, for the few instructions between the two steps. By reading, nothing reached the application and no data was affected: the abandon was already answered.
+- **Cause.** `append_owed_settle` freed the entry under `g_owed.mu` and ended the identity after unlocking. A 1 ms delay in that gap fails the test 3 of 3 on the Mac.
+- **Fix.** The identity ends under `g_owed.mu`, before the entry is freed. Ending it first without the lock would let a newer operation take the freed position, give up, and find the owed table full (`abort()` in `append_owe`). The new order nests `opid_mu` (and the collector's mutex, taken after it) inside `g_owed.mu`; by reading no holder of either calls into the owed table (`inode_rpc.c` has no reference to it).
+- **Test.** The stub that ends an identity asserts that its entry still holds the file, so the order is checked without timing; a mutant restores a free-before-end order and is killed.
+
+### For commit 5 (from K170's limits)
+
+- `ftruncate()`, `truncate()`, `open(O_TRUNC)` answer `EAGAIN` when no cache room came and `EBUSY` when the append lock or the write-back jobs were not got in 8 s; neither is a result POSIX gives `ftruncate()`. The size report the truncate sends afterwards is outside the wait and can still answer `ENOMEM`.
+- `fuse_unit_begin` still answers `EBUSY` after eight rounds that each published and found the unit full again.
+- The room wait ends at the call's deadline and follows no progress.
+
+### Runs of this section (`xorinox` as in section 28; three members on one host, TCP on loopback, buffered)
+
+Reproduce: `head_linux.sh <tree> <commit> unit`, then `mounted`, as for [sections 27 and 28](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered); no cleanup beyond removing the tree.
+
+| Source | Run | Result |
+|---|---|---|
+| `d4805cd84` (merged) | unit | `progress_mutants.py` 137 of 137; `pool_mutants.py` 108, 41, 28 (`K191:`) and 104 killed; K170's open-flush and replay-delta mutant sets, the edited and listed unit tests, append step, TSan 32 of 32 and identity loops (400 plain, 80 TSan, 80 ASan) rc=0. **ASan/UBSan rc=1: 1 of 34 failed, `test_k191_owed_abandon`** (above) |
+| `d4805cd84` | mounted | 37 test steps and the fault-hook build rc=0 |
+| `d0e25a021` (the fix) | unit | every step rc=0: mutants 137, 108, 41, 29 (`K191:`) and 104 killed, TSan 32 of 32, ASan/UBSan 34 of 34, loops 400, 80, 80 |
+| `d0e25a021` | mounted | 37 test steps and the fault-hook build rc=0 (6 to 157 s each); no kept log has `stop-refused`, `unmount-unclean` or `left to the stop` |
+
+Binaries, SHA-256 prefixes: `d4805cd84` `efs-fuse 9a1e61b6`, `efs-mgmt 1c1bc97f`, `efsd 340f24ae`, `tests/faults/efsd 9c5858fc` (U1 rebuild: `efs-fuse ec9a5270`, `efs-mgmt ff0f68b9`, `tests/faults/efsd d2e1c6cf`); `d0e25a021` `efs-fuse de318126`, `efs-mgmt 16fbecf8`, `efsd a67ecdff`, `tests/faults/efsd 6ef23171` (U1 rebuild: `efs-fuse fcd96db4`, `efs-mgmt b26f25be`, `tests/faults/efsd 315806bd`).
+
+Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256; what was removed from the host is in `PRUNED.txt` there):
+
+- `xorinox-head11-logs.tar.gz` `b2adda7795b60c49fb1ebd5112fa0fb72335620a4bb5afba61320820758eef60` (`d4805cd84`)
+- `xorinox-head12-logs.tar.gz` `7f5c3d054b24f936e4d00dfae8b34fca8392445c8c663b745bbeac63ebe71b4d` (`d0e25a021`)
+
+Limits: as for section 28. No mounted run holds a publisher in the cache-room wait with appenders behind it, and none forces an owed abandon. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11.
