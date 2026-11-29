@@ -43,7 +43,7 @@ def utc():
     return datetime.now(timezone.utc).strftime('%H:%M:%S.%f')[:-3]
 
 
-KEEP = re.compile(r'forward-slow(?!.*cmd=4[01] )|truncate-end|became leader|leader steps down|marked down')
+KEEP = re.compile(r'forward-slow(?!.*cmd=40 )|truncate-end|became leader|leader steps down|marked down')
 assert fuse_ok(), 'FUSE unavailable'
 SIZE, CUT = 2 << 20, 4096
 work = Path(tempfile.mkdtemp(prefix=f'efs-k204t-{GROUP}-{MODE}-', dir=os.environ.get('TMPDIR')))

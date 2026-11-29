@@ -2,9 +2,9 @@
 """python3 trace_forward.py <tree>: add the K205 diagnostic line to a copy of the tree's src/server/raft_host.c.
 
 Evidence runs only; not for a commit to src/ (the unit tests that slice these two functions do not stub it).
-  raft-host: forward-slow cmd=  group= to= ms= rc= reply= leader_sent= leader_now= resend=
-      one forwarded raft command that took 1 s or more, or ended not OK. cmd is the command's first byte (0 = empty,
-      a ReadIndex); to/leader_* are raft ids (member N is raft id N-1, -1 none); rc is the transport result,
+  raft-host: forward-slow cmd=  sub=  group= to= ms= rc= reply= leader_sent= leader_now= resend=
+      one forwarded raft command that took 1 s or more, or ended not OK. cmd and sub are the command's first two bytes (cmd 0 = empty,
+      a ReadIndex; for cmd 88, TXN_BATCH, sub is 5 PREPARE, 7 RESOLVE, 8 DROP); to/leader_* are raft ids (member N is raft id N-1, -1 none); rc is the transport result,
       reply the receiver's; resend=1 when host_remote_cmd_impl picks a member and sends again.
   raft-host: forward-slow rpc=  to= ms= rc=
       one forwarded inode RPC (host_inode_rpc_peer) that took 1 s or more.
@@ -32,8 +32,8 @@ replace_once('''        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_m
         uint64_t us = now_us_() - t0;
         if (us >= 1000000ull || rc != EFS_OK || rep->rc != EFS_OK)
             efs_telemetry_log(0,
-                    "raft-host: forward-slow cmd=%u group=%u to=%d ms=%llu rc=%d reply=%d leader_sent=%d leader_now=%d resend=%d\\n",
-                    clen ? cmd[0] : 0u, group, rid, (unsigned long long)(us / 1000ull), rc,
+                    "raft-host: forward-slow cmd=%u sub=%u group=%u to=%d ms=%llu rc=%d reply=%d leader_sent=%d leader_now=%d resend=%d\\n",
+                    clen ? cmd[0] : 0u, clen > 1 ? cmd[1] : 0u, group, rid, (unsigned long long)(us / 1000ull), rc,
                     rc == EFS_OK ? rep->rc : 0, led, host_local_leader(h, group),
                     (rc != EFS_OK || rep->rc == EFS_ERR_NOT_PRIMARY) && !host_past_deadline(&end));
         if (rc != EFS_OK) {
