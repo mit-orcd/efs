@@ -2011,6 +2011,7 @@
     "tests/test_mkfs_salt_race.py": 1,
     "tests/test_mount_identity_rpc.py": 2,
     "tests/test_mount_idle.py": 1,
+    "tests/test_mount_silent_member.py": 11,
     "tests/test_mtime_barrier.c": 12,
     "tests/test_mtime_prepare_batch.py": 2,
     "tests/test_name_index.c": 4,
@@ -2441,7 +2442,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "156b04e31dabed4670c0ff64ba185db418c25e6623c09fa00e31616ebf1031c5",
+    "Makefile": "8e125425a47cba3740ac36f17710aa20f2008331d928b4b7f214e04db0147023",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -3554,7 +3555,7 @@
     "src/client/efs_fuse/ll_run.h": "f86a2ca07b5d126cf9530921e8faebb28728a8a9b76a757883262e41d8867eb4",
     "src/client/efs_fuse/lookup.c": "b82fae886cd9b0e3cb10968b5b1a10ba2b6b6bd7d282986db3917e835f8eeb6d",
     "src/client/efs_fuse/lookup.h": "5f26696a9f1ed59d3572bb45ee6afa92f26cd7da8fe607c6deb221c2cf60c001",
-    "src/client/efs_fuse/main.c": "b193db8de376adced46fc89d863eb5b51c5c01009c211512252c5c2e1adeca1b",
+    "src/client/efs_fuse/main.c": "de5b3f9b23548e9f9f32a257c0d20318f3265cb02414c0029bead5730c0d848b",
     "src/client/efs_fuse/namespace.c": "dbecbb9fd76a2af4bba3c534519a58663c3f89b1438594627b2537a601ac65bb",
     "src/client/efs_fuse/namespace.h": "e12f6e50a6a546280c5962d1150c09df592fa0d441a9533ad6b28a486c5eef8f",
     "src/client/efs_fuse/open.c": "4a3db1d62dd7427f98188d8df2fb568554011c122600a4c2609abdc8680d2051",
@@ -3571,7 +3572,7 @@
     "src/client/efs_fuse/writeback.h": "2200d8e0981af48f62e9cd79b54bc080e306f4874c6e47821092e4f8eb7a2e64",
     "src/client/inode_rpc.c": "7b2c91bc322d066e3aea28715aeb27ee73ff64c7908e9fc5480502ef787f4262",
     "src/client/metadata_read_route.h": "14d742d17370d118877ebe32e63592c95c1943656713326eb62e75b9bcc5a013",
-    "src/client/node_cache.c": "6f52d768e1c384f461c7b320b937560dced572828ee7c440f3638703ef6b2374",
+    "src/client/node_cache.c": "cf80d437bd93bd7d1343f80e51d735a2d23095499fa26324812343d740e62cbf",
     "src/client/ops.c": "1db87fa8efa962315fa7bcd964c319360a074f92b37d3073f64780b1bbb49031",
     "src/client/progress.c": "77e00e66fa140fc1588f01e96740af864b1711d75519e468056a079378f8449e",
     "src/client/progress.h": "3756f84d17e42f5bae3ad04498d6ce4d52fc2d8f2892ccaa9bece8726f003583",
@@ -3768,7 +3769,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "af84100a7878d7f8533a086c9916b3ee4750db622389dd1e4b5102514d18618b",
+    "tests/budgets.tsv": "c5464286d4e846b64bbcfdb1df32433a139cdb7510d094b8cc3501017c967b27",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4514,6 +4515,7 @@
     "tests/test_mkfs_salt_race.py": "23f88895d1d43fd49ef9c6ea3ad803e0c2790f1265e6bd50ecdf5758c483377a",
     "tests/test_mount_identity_rpc.py": "d427c82559181bcf363740c75ac5bb72b5149d61c979368c9c0f8bfda8ce2960",
     "tests/test_mount_idle.py": "a02a6d81f05998744dc4858b91dd818a03a1d2c11dac853aca553dd69a61f779",
+    "tests/test_mount_silent_member.py": "eab5d1f1c9d955bc8e57c0606b6fcbd122838fb758b8b8051cc9f2ec43791c5f",
     "tests/test_mtime_barrier.c": "035465817900e26aafbfaa76d6be486a31b79dfed461f60e04953f3108a018a5",
     "tests/test_mtime_prepare_batch.py": "595d992f1bcb5a90e702856f441ec173b26bfe0851beb221cf4c4b881c26a7c4",
     "tests/test_name_index.c": "f9ea9bcd60882646a2bc30d114af62714aa00782b8ff9fdec967894c6719ccb5",
@@ -4943,10 +4945,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3872
+    "calls": 3886
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7b676621ee7a73b57cb468ca5332e4f8b2c2e938"
+  "source_commit": "cde30149aeff0be1c07174d9aea55a3861a794e2"
 }
