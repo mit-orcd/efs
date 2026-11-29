@@ -8,7 +8,8 @@ Three loopback daemons, both Raft groups led by node 1 (the lowest voter id), on
    another file and mkdir() until the abandon is answered, and for TAIL_S after it.
 PASS: that write() returns within 35 s (its 30 s) and none of its abandon calls ends without a send; the abandon is
 answered within BOUND_S of the resume; every probe succeeds, none longer than BOUND_S.
-Times are printed. Member 1 is resumed at the end, the descriptor is closed and a second mount reads the file.
+Times are printed. Member 1 is resumed at the end and the descriptor is closed; a second mount then reads exactly the
+bytes the write() calls reported (the first append): the abandoned reservation leaves no length and no NUL byte.
 
 Needs `make tests/faults/efsd efs-fuse efs-mgmt`, /dev/fuse and fusermount3: NOTRUN (exit 0) without them. About 60 s.
 EFS_TEST_TRANSPORT picks the transport of members and mounts (default tcp). The client's reply-wait cut that ends a
@@ -62,6 +63,7 @@ def run(c):
     os.fsync(a)
 
     signal_members(signal.SIGSTOP, 2, 3)
+    got = 0  # the second write()'s count, or its errno's name
     if CONTROL:
         time.sleep(30 * SLOW)  # about as long as the failing write() keeps them stopped
     else:
@@ -152,8 +154,10 @@ def run(c):
     data = (B.path / 'x').read_bytes()
     zeros = [(m.start(), len(m.group())) for m in re.finditer(rb'\x00+', data)]
     print(f'another mount reads {len(data)} bytes, NUL runs (offset, length) {zeros}', flush=True)
-    if data[:HEAD] != head:
-        bad.append('the first append is not what another mount reads')
+    want = head + b'b' * (got if isinstance(got, int) else 0)
+    if data != want:
+        bad.append(f'another mount does not read the {len(want)} bytes the write() calls reported: '
+                   f'{len(data)} bytes, NUL runs {zeros[:5]}')
     B.close()
     A.close()
     return bad
