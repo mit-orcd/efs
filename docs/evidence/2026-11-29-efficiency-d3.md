@@ -102,3 +102,40 @@ source hashes. Reproduction needs no private artifacts. Coordinator still owns
 Linux recovery, mapping/switch, candidate-alive and validate-once tests, full
 build/suite and ASan/TSan gates; Makefile/test-budget wiring, navigation refresh
 and aggregate evidence. No limits, timeouts, attempts or sleeps were increased.
+
+## Existing compaction fixture adaptation
+
+The coordinator's native full candidate `6b286` stopped at command 443:
+`python3 tests/test_pack_compact_progress.py` line 206 attempted to extract
+`static void put(uint8_t *p` from mapping source and raised `ValueError` before
+compilation. This is a test extractor dependency on the removed local helpers,
+not a product failure. The original failure is retained as
+`/tmp/efs-d3-evidence/final-harness-original-failure.log`.
+
+The adaptation includes `efs/byteorder.h` in the extracted fixture, retains
+extraction of the actual object-key encoder, removes extraction of the deleted
+helpers, and writes model keys with `efs_store_be64`. No product code, test
+controls, 14 mutants, deadlines or budgets change. Tested source is the commit
+adding this section (use the page's `git log` command above). Environment and
+compiler are the same local Darwin/clang environment described above.
+
+| Command | Exit/result |
+| --- | --- |
+| `python3 tests/test_pack_compact_progress.py` | 0; all original controls and 14 mutants pass |
+| `python3 tests/test_pack_base_reads.py` | 0; real segment/reference read checks pass |
+| `python3 tests/test_pack_compact_schedule.py` | 0 |
+| `python3 tests/test_record_endian.py` | 0; three cases |
+| `python3 -m py_compile tests/test_pack_compact_progress.py` | 0 |
+| `git diff --check` | 0 |
+
+The existing progress harness does not consume sanitizer environment flags; this
+narrow extractor adaptation does not change that plumbing or claim a new
+instrumented run. Linux full-suite/native gates remain coordinator-owned.
+
+A search of Python tests and scripts for the four codec paths and removed local
+helper signatures found no other test depending on the deleted pair. The shared
+`review_cost_probe.py` diagnostic was already adapted on the coordinator branch
+and was not edited here. Search results and all new test logs are separately
+retained under `/tmp/efs-d3-evidence/final-harness-*`; previous handback logs were
+not overwritten. Temporary generated C/binaries are removed by the tests. No
+new test or shared Makefile/budget wiring is needed.
