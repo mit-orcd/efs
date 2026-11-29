@@ -2955,7 +2955,7 @@ Binaries, SHA-256 prefixes: with the change `efs-fuse 553aed9a`, `efs-mgmt f6a96
 
 - **A server that holds the abandon until it can answer** (S3, option b; server code, not designed): on a conflict with another transaction on the file's row, `host_append_abandon` waits for that transaction to resolve and runs again; while the member is not running it parks the request until the member runs or can name the leader. Both end at the sender's deadline, and the client's pace for these two answers then goes.
 - **errno:** an `fsync()`, `close()` or `O_SYNC` `write()` whose sync `REPORT` was not sent for lack of time returns -1 `EIO` also on a full store, where the K176 rule says `ENOSPC` ([section 37](#two-notes-of-the-review-answered-by-reading)).
-- **A 3.2 s resend wait** reported by the K190 client work: its five refusals on devel each show 3.15 to 3.22 s between two `stale-class` lines of one unit's records, which the writer-view `BUSY` pauses (3,150 ms) would fit. Not looked at here.
+- **A 3.2 s resend wait** reported by the K190 client work: its five refusals on devel each show 3.15 to 3.22 s between two `stale-class` lines of one unit's records, which the writer-view `BUSY` pauses (3,150 ms) would fit. Looked at on Nov 29 as [K208](../k/K208.md), by reading and the [facts session](facts-four-findings-20261129.md)'s logs, nothing run: `stale_retry_owned` asks for a writer view that stays `BUSY` while the chunk's lane is unswept (8 asks, 3,150 ms of pauses), and an overwrite resent after that wait carries an epoch older than the newest shrink. Commit 5 as listed removes neither that wait nor the `EIO`: the `REPORT`'s own 30 s without an applied record stays. A client change is proposed, not designed in detail or built.
 - The `REPORT` re-send in `write.c` keeps its own copy of the ladder (50 ms doubling to 400 ms).
 - Listed before: the `usleep` of `append_abandon_identity`; the cache wait and the report-room wait do not follow the PUT; a pressure pass that applied nothing counts as a drain.
 
@@ -3203,6 +3203,36 @@ The review's three guarantees and their cases: a chunk counted after a walk bega
 | the fixed tree with the same lines, 15 runs | 15 PASS |
 
 The two printing patches are `scripts/evidence/k171/erased_count_patch.py` (argument `old` before the fix).
+
+### Uploaded writes the other mount does not read, on the final head (`xorinox`)
+
+**In POSIX terms.** A process `write()`s and makes no further call. While uploads of the file are still running, or while one chunk of an earlier `write()` is not uploaded, another mount reads the previous content and size for that `write()` and for every later one, although the later ones were sent. No errno; `fsync()` and `close()` publish all; no byte lost.
+
+`report_rounds.py`, files of 40 writes. Counted: slow files with a whole 1 MiB `write()` uploaded and unread at the script's quiet (2 s without a new REPORT).
+
+| Series | Tree | Such files |
+|---|---|---|
+| PUTs 300 ms late, 4 runs of 25 | `d623f15cb` with the erase lines | 2 of 100 |
+| the same | the fix with the erase lines | 0 of 100 |
+| 300 ms, 5 runs of 18 | `d623f15cb` with the erase lines | 0 of 90 |
+| the same | `67e12b506` (final product code) | **2 of 90** |
+| 300 ms, 5 runs of 18, with the capture below | `67e12b506` | 0 of 90 |
+| 600 ms, 10 files, with the capture | `67e12b506` | **7 of 10** |
+
+- **The 7 captured files ended by themselves.** 5 s after the quiet, in all 7: every one of the 320 chunks uploaded, every chunk that had been uploaded and unread at the quiet now read by the other mount (those uploaded after it were not read by the check), the size 41,943,040 bytes, no REPORT with a result other than 0. In each trace some upload of the file was in flight without a break from the first to the last; a synchronous REPORT, before the script's `fsync()`, followed the last upload by 45 to 64 ms (which caller sent it is not traced). So at the quiet uploads were still running: while one is, `report_idle_ask` asks nothing (section 40), and the 2 s ran out.
+- **The 2 files of the 300 ms series** (before the capture existed; each size 15,728,640 bytes, 18 and 20 writes unread). In both, uploads that had begun ended after the quiet. In one, every chunk was uploaded 5 s later. In the other, the split last chunks of the newest five writes were not (the limit of section 40); whether its earlier writes had become readable was not recorded.
+- **An older write can hold the later ones too.** In the first of those two, the split last chunks of the 16th to 18th writes were still not uploaded at the quiet while chunks of later writes were. The background drain does not take chunks oldest first. If it stopped before reaching such a chunk, that write and every later one would stay unpublished until a drain, `fsync()` or `close()` (by reading; not seen to last).
+- **Section 40's unexplained run** (23 writes unread, size 16,777,216 bytes, one of chunks 128 to 135 not uploaded; the 1 of 60 files): **whether the fix of this section covers it is not shown.** The final head produces the same shape. That run's log was not kept, so whether its chunk was still in flight, was a split chunk the drain left (135), or a whole one whose count was erased is unknown. The 0 of 100 above is no evidence for the fix: the final head showed 2 of 90 afterwards.
+
+Reproduce, in a throwaway copy of the tree (Linux with FUSE), `K171_CAPTURE` an existing directory:
+
+```bash
+python3 scripts/evidence/k171/unread_capture_patch.py 600 && make -j16 tests/faults/efsd efs-fuse efs-mgmt && K171_CAPTURE=/tmp/efs-k171-capture python3 scripts/evidence/k171/report_rounds.py 10
+```
+
+```bash
+python3 scripts/evidence/k171/put_windows.py /tmp/efs-k171-capture/*-later.log
+```
 
 ### The review of Nov 29 (`7a77fb889..d623f15cb`, merge after fixes)
 
