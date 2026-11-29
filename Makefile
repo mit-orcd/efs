@@ -310,6 +310,10 @@ test-report-pressure:
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_select.py
+	python3 tests/test_pack_attempt_cost.py
+	python3 tests/test_append_queue_scan.py
+	python3 tests/test_record_endian.py
+	python3 tests/test_kv_snap_growth.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
 	python3 tests/test_pack_base_reads.py
@@ -1811,6 +1815,7 @@ src/server/store.o src/bench/store.o tests/test_store_durability tests/test_veri
 # W125 packed segment format, codec and lifetime ledger.
 tests/test_small_segment: tests/test_small_segment.c src/data/erasure.c include/efs/erasure.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_small_segment.c src/data/erasure.c
+src/common/frag_record.o src/common/packed_segment.o src/common/pack_ledger.o src/meta/pack_mapping.o: src/common/record_endian.h
 src/common/frag_record.o: include/efs/frag_record.h
 src/server/store.o src/server/segment_store.o src/bench/store.o: include/efs/frag_record.h src/server/storage_roots.h
 src/common/packed_segment.o: include/efs/packed_segment.h include/efs/erasure.h

@@ -13,7 +13,7 @@ Historical [four-timeout baseline controls](../../results/soak/four-timeout-cont
 
 ## Start here
 
-[Second efficiency review](../evidence/2026-11-29-efficiency-followup.md): refreshed Graphify from devel; reproduced repeated packer sorting/copies, three append-queue scans, four duplicate codec pairs, and a capacity-wrap hang limited to the whole-image import helper. These are new open findings, not completed fixes or live performance claims.
+[Second efficiency fixes](../evidence/2026-11-29-efficiency-fixes2.md): four isolated fixes integrated for qualification; focused regressions, baselines and mutants pass their expected checks. Combined Linux gates remain pending. The [original review](../evidence/2026-11-29-efficiency-followup.md) is retained; no live performance or broader Stage 3 acceptance is claimed.
 
 [Four efficiency and duplication fixes](../evidence/2026-11-28-efficiency-review.md): merged into `devel` at `a1898c463`, with source-bound evidence retained. Owned cleanup complete after explicit approval: all five task clones, seven remote scratch trees and six remote transfer files removed; sealed evidence and shared dependencies preserved. REPORT size aggregation and the locked no-unit fast path, shared ACK refresh and bounded store-directory creation. Primary Linux full suite: 932 commands, zero failures/overruns, one declared RDMA hardware limit; 83 TSan, 96 ASan/UBSan and focused checks PASS. Secondary node9900 full run remains INCOMPLETE on one 49.3 s/35 s timing miss; three isolated same-build repetitions pass and the original record is retained. No live throughput, hardware-RDMA, broader Stage 3 or soak acceptance is claimed.
 
