@@ -8,7 +8,8 @@ The split of one large `read()` ([K186](../k/K186.md)) is not changed: [options]
 ## In POSIX terms
 
 - K187: `read()` on a descriptor held open returned end of file at the old size after another client's `fsync()`ed
-  append. Now the appended bytes, once the last size request is 200 ms old.
+  append. Now the appended bytes, once the last size request is 200 ms old. If that request fails, the short read or
+  end of file is returned as before (no new error).
 - K195: with an unflushed write of its own, `pread()` returned the old length after another client's truncate while
   `stat()` reported the new one. Now both give the new length.
 - No row yet: after another client wrote the same range, a later `pread()` longer than this client's own unflushed
@@ -67,9 +68,51 @@ Cleanup: remove `~/efs-read2`.
 | 33 unit tests that read `read.c` or `ops.c` | not run | PASS |
 | sanitizers | not run | ASan 3 of 3 PASS; TSan 1 of 1 (`k170_open_flush`; the other two are not in its list) |
 
+## After the static review (`fddeb429f`, devel `4e872f068` merged)
+
+Changed: a failed size request keeps the cached answer (it returned `EIO` or `EBUSY` on an unchanged file); the three
+mounted tests no longer sleep: mount B is `tests/faults/mapttl-client` with `EFS_FAULT_MAP_TTL_MS=0` (existing test
+client), so each case judges its first read. The 200 ms age itself is covered by `tests/test_k185_read.py`.
+
+Same host and form of commands; devel `4e872f068` with the three new tests copied in, `b14840deb` (before the review
+fix), and `fddeb429f`. sha256 prefixes `efs-fuse` / `efsd` / `efs-mgmt` / `mapttl-client`: devel `8d5a455a` /
+`3c62b5f6` / `f0d551a7` / `85dc6ca1`, `b14840deb` `db930f3e` / `004d1b7d` / `70a68cb6` / `0ab1a652`, `fddeb429f`
+`f48ce3ab` / `acc596c9` / `78f853ce` / `05be3ff9`.
+
+| What | devel `4e872f068` | `fddeb429f` |
+| --- | --- | --- |
+| `test_k187_held_read_grow` | FAIL: first read 0 bytes, want 100000 | PASS 3 of 3 (5.5 to 6.0 s) |
+| `test_k195_read_unflushed_truncate` | FAIL 8 of 8 | PASS 3 of 3 (5.2 to 6.1 s) |
+| `test_read_own_bytes` | FAIL 4 of 4 | PASS 3 of 3 (5.1 to 5.4 s) |
+| `test_k185_read_truncate`, two mounted `test_k188_*`, `test_k188_written_end` | not run | PASS |
+| 33 unit tests that read `read.c` or `ops.c` | not run | PASS |
+| `posix_2client.py --local` | not rerun | 72/72 |
+| ASan, the three entries; TSan `k170_open_flush` | not run | PASS |
+
+[`eof_noquorum.py`](../../../scripts/evidence/read-two-clients/eof_noquorum.py): one mount holds a file open, two of
+three members are stopped, then `read()` at the end (twice) and `fstat()`.
+
+| Build | `read()` at end, quorum lost | `fstat()` |
+| --- | --- | --- |
+| devel `4e872f068` | 0 bytes at once | size, after 16.0 s |
+| `b14840deb` | `EBUSY` after 16.0 s | size, after 16.0 s |
+| `fddeb429f` | 0 bytes, after 16.0 s, each read | size, after 16.0 s |
+
+So the answer is devel's again, but a read at end of file now waits for the request deadline while metadata is
+unreachable.
+
+## Cost while K195 applies
+
+While a client holds unpublished data on a file and has seen a truncate epoch newer than its row, every read request
+fences the file's mappings (which also clears the size stamp), sends one `GETATTR`, and pulls the mappings of its
+chunks again instead of reusing them for 200 ms; a read that ends short sends a second `GETATTR`. It ends when the
+client publishes. By code, not measured.
+
 ## Limits and evidence
 
-One host, loopback TCP, synchronous calls. No full gate, `make test`, gcc 11.5, Python 3.9 run, RDMA or load run;
-the three new mounted tests have no sanitizer entry. A failed size request was exercised by unit stubs only.
-Logs: Mac `/Users/mike/efs-artifacts/read-two-clients-20261129/`, sha256 of `SHA256SUMS`
-`cafbdf1210a31f3c523327a0921e371e97e39cbe58612a9f80a5c817ad856050`. The host tree was removed.
+The table under Results is the first build. One host, loopback TCP, synchronous calls. No full gate, `make test`,
+gcc 11.5, Python 3.9 run, RDMA or load run; the three new mounted tests have no sanitizer entry. A failed size request
+was exercised by the unit tests and the quorum run. Logs: Mac `/Users/mike/efs-artifacts/read-two-clients-20261129/`,
+sha256 of `SHA256SUMS.review` (the rerun)
+`496faab8bee3ace6fd511c4258039fa495e4482e5e8aa23e072f8f291eaa96cd`, of `SHA256SUMS` (first build)
+`cafbdf1210a31f3c523327a0921e371e97e39cbe58612a9f80a5c817ad856050`. The host trees were removed.
