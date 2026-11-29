@@ -24,9 +24,10 @@ the writer unmounted cleanly (nothing was lost) or, for seqfar, when the far wri
 show its shape. No verdict: it records what the build does.
 `held_if_a2` counts the 128 KiB blocks stored above the first accepted block that reads zeros: what rule a2 would have
 held back. The writer's last ticket and session lines are recorded too.
-K201_RECLAIM=<s> (single-writer cases; `overwrite` also stores a filler file, which is not subtracted): from the
-unmount's return, with the members up and before any further mount, count the fragment files on all stores until the
-count has not changed for 30 s, at most <s> seconds. published_files is 3 per published 128 KiB block.
+K201_RECLAIM=<s> (single-writer cases; `overwrite` also stores a filler file, which is not subtracted): count the
+fragment files on all stores just before the unmount, then for <s> seconds from its return, with the members up and
+before any further mount. published_files is 3 per published 128 KiB block. Export EFS_GC_DBG=1 to have the members
+log what their collector deletes.
 K201_PORTS=<first>-<last> keeps every listener in that range (shared test hosts).
 The work directories (member and mount logs) stay under TMPDIR.
 """
@@ -103,6 +104,7 @@ def unmount(m, ino):
     text = m.text()
     lost = [int(x) for x in re.findall(rf'force-discard ino={ino} ci=(\d+) ', text)]
     return {'exit': rc, 's': round(time.monotonic() - t, 1), 'lost_ci': sorted(set(lost)),
+            'cleaned': re.findall(r'session revoked at unmount: .*?(cleanup_ms=\d+ cleaned=\d+)', text)[-1:],
             'said': sorted(set(re.findall(r'(UNMOUNT DATA LOSS|unmount: ENOSPC|session fenced)', text))),
             'tickets': re.findall(r'put tickets outstanding at unmount: (.*)', text)[-1:],
             'revoke': re.findall(r'session revoked at unmount: (epoch=\d+ touched=\d+ rc=-?\d+)', text)[-1:]}
@@ -225,15 +227,18 @@ def multi(case):
             c.stop_all()
 
 
+def fragment_files(c, ids):
+    return sum(k33_daemons.fragments(str(c.dir / f'n{i}')) for i in ids)
+
+
 def reclaim(c, ids):
-    """Fragment files on all stores, from the unmount's return until unchanged for 30 s or for K201_RECLAIM s."""
+    """Fragment files on all stores, each change for K201_RECLAIM seconds from the unmount's return."""
     series, t0 = [], time.monotonic()
     while True:
-        n = sum(k33_daemons.fragments(str(c.dir / f'n{i}')) for i in ids)
-        t = round(time.monotonic() - t0, 1)
+        n, t = fragment_files(c, ids), round(time.monotonic() - t0, 1)
         if not series or series[-1][1] != n:
             series.append([t, n])
-        if t - series[-1][0] >= 30 or t >= float(os.environ['K201_RECLAIM']):
+        if t >= float(os.environ['K201_RECLAIM']):
             return {'files_by_s': series, 'watched_s': t}
         time.sleep(1)  # observation period only: nothing is ordered by it
 
@@ -385,10 +390,11 @@ def run(case):
         out['size_before_close'] = size_at(o, 'f')
         out['close'] = result(os.close, fd)  # recorded, the "application" ignores it
         out['size_after_close'] = size_at(o, 'f')
+        before = fragment_files(c, ids) if os.environ.get('K201_RECLAIM') else None
         out['unmount'] = unmount(m, ino)
         out['reached'] = out['unmount']['exit'] != 0 and out.get('far_write', 'OK') == 'OK'
         if os.environ.get('K201_RECLAIM'):
-            out['reclaim'] = reclaim(c, ids)
+            out['reclaim'] = dict(reclaim(c, ids), files_before_unmount=before)
         if case == 'down':
             c.start(3, quota=quota)
             c.wait_members([1, 2, 3], 3)
