@@ -143,9 +143,11 @@ no `report-pressure`, `report-admission timeout` or `report-sync-fail` line.
 | during the hold (traced run, [`stall_timeline.py`](../../../scripts/evidence/k201/stall_timeline.py)) | after a pause of about 1 s, chunks go on being stored and published | 2005 chunks (251 MiB) stored in the first 1.5 s, none published; then no store and no `REPORT` until the release at 8.0 s |
 
 - The writer's log shows `dcache-pressure ... failed=body` on both builds, at about 252 MiB live of a 256 to 288 MiB
-  body budget (limit 384 MiB). By reading, not traced: a stored chunk whose record is held keeps its cache entry
-  (`dcache_metadata_idle`), so the held chunks fill that budget and `write()` waits. The report room (8192 records,
-  about 4095 chunks) was not reached. The budget is per mount, so by reading other files' `write()`s wait too.
+  body budget (limit 384 MiB); the 2005 stored, unpublished chunks of the traced run are about those bytes. By
+  reading, not traced in the run: a stored chunk's body leaves the cache only when the `REPORT` that publishes it is
+  accepted (the commit path around `dcache_body_to_rdcache`, whose comment says why), so held chunks fill the budget
+  and `write()` waits. The report room (8192 records, about 4095 chunks) was not reached. The budget is per mount, so
+  by reading, not run, other files' `write()`s wait too.
 - A stall longer than `write()`'s deadline: **not measured** (the fault ends at 8 s), neither is its errno.
 - Two other ways did not keep a chunk unstored, so they say nothing about a pile-up: losing the first flush request
   of chunks 3 and 7 (`dropkick.py`, 3 runs of 2 GiB, untraced: the second mount's size passed both before `close()`;
@@ -236,8 +238,8 @@ builds.
   give; 15 report-path unit tests PASS (`k188_written_end`, `k201_ordered_size`, `k122_report_loop`,
   `report_retry_eof`, `report_units_fast`, `k171_unit_gate`, `k171_held_unit_deadline`, `k38_report_bound`,
   `pub_units`, `append_prepared`, `pressure_cohort`, `report_pressure`, `report_resolved_retry`, `report_span_base`,
-  `k38_stale_span_replay`); `py_compile` of the changed tests and scripts; ThreadSanitizer `k171_unit_gate`,
-  `k122_report_loop` PASS.
+  `k38_stale_span_replay`); `py_compile` of the changed tests and scripts; `k171_unit_gate` and `k122_report_loop`
+  with `EFS_TEST_TSAN=1`: PASS, no ThreadSanitizer warning.
 - Mac: the tests that compile parts of `write.c` PASS, except `test_meta_flush_batch`, which fails to compile on devel
   `a1898c463` too (`pthread_condattr_setclock` under `-std=c99`), and `test_u1_flush_direct_mounted`, which needs
   arguments and a built tree (not run). `make docs-check` and `tests/test_make_test_recipe.py` (budgeted gate 1674 s of 1750 s): PASS.
