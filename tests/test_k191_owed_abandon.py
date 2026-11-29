@@ -35,7 +35,8 @@ int efs_client_session_fenced(void) { return __atomic_load_n(&fenced, __ATOMIC_A
 /* Identities: a slot is ended once. */
 static int ended[64];
 static int ends(int slot) { return __atomic_load_n(&ended[slot], __ATOMIC_ACQUIRE); }
-void efs_client_append_end(int slot) { assert(!__atomic_fetch_add(&ended[slot], 1, __ATOMIC_ACQ_REL)); }
+static void ending(int slot);
+void efs_client_append_end(int slot) { ending(slot); assert(!__atomic_fetch_add(&ended[slot], 1, __ATOMIC_ACQ_REL)); }
 /* The owner, per file: `refusals` answers of script[] in turn, then `verdict`. */
 #define FILES 64
 static pthread_mutex_t rpc_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -60,6 +61,14 @@ int efs_client_rpc_append_abandon(efs_export_id_t ex, efs_ino_t ino, uint64_t le
     return rc;
 }
 ''' + bound + '\n' + table + r'''
+/* An owed identity is ended while its entry still holds the file (the caller
+ * has mu): whoever finds the file free finds the identity ended. */
+static void ending(int slot) {
+    int held = 0;
+    for (unsigned i = 0; i < EFS_OPID_REPLY_CACHE; i++)
+        held |= g_owed.e[i].used && g_owed.e[i].slot == slot;
+    assert(held);
+}
 static struct append_owed *owe(efs_ino_t ino, int slot) {
     struct efs_opid_req q = { .id = { .seq = 1000 + ino } };
     return append_owe(ino, 100 + ino, &q, slot);

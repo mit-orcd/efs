@@ -550,7 +550,12 @@ MUTANTS.update({
 OWED, LEASE = 'test_k191_owed_abandon', 'test_fuse_lease_retention'
 OGATE = '            if (append_abandon_owed(ino)) {'
 MUTANTS.update({
-    'K191: owed: an unanswered send ends the identity': (APPEND, '    if (!answered) return;\n', '', OWED),
+    'K191: owed: an unanswered send ends the identity': (
+        APPEND, '        o->used = 0;\n    } else {\n',
+        '        o->used = 0;\n    } else {\n        efs_client_append_end(o->slot);\n', OWED),
+    'K191: owed: the file is free before the identity ends': (
+        APPEND, '        efs_client_append_end(o->slot);\n        o->used = 0;\n',
+        '        o->used = 0;\n        efs_client_append_end(o->slot);\n', OWED),
     'K191: owed: no worker is started': (
         APPEND, 'g_owed.started = pthread_create(', 'g_owed.started = 0 && pthread_create(', OWED),
     'K191: owed: a send has no bound of its own': (

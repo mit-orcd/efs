@@ -567,9 +567,12 @@ static void *append_owed_main(void *unused);
 static void append_owed_settle(struct append_owed *o, int answered)
 {
     pthread_mutex_lock(&g_owed.mu);
-    int slot = o->slot;
     o->busy = 0;
     if (answered) {
+        /* Ended before the file stops being owed, so a waiter finds the
+         * identity gone; under mu, so append_owe never sees a full table with
+         * the identity already free for a newer one. */
+        efs_client_append_end(o->slot);
         o->used = 0;
     } else {
         /* A failed start is tried again by the next unanswered send; until one
@@ -580,7 +583,6 @@ static void append_owed_settle(struct append_owed *o, int answered)
     }
     pthread_mutex_unlock(&g_owed.mu);
     if (!answered) return;
-    efs_client_append_end(slot);
     efs_cv_broadcast(&g_owed.cv);
 }
 
