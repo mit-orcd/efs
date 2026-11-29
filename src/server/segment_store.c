@@ -367,6 +367,8 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
             struct efs_node *on = server_local_node(s);
             if (on && old) on->used = on->used >= old ? on->used - old : 0;
             pthread_mutex_unlock(&s->lock);
+            server_quota_freed(s, old);
+            server_disk_freed(s, old);
         }
     }
     /* Charge the payload like a fragment before writing it. A segment may
@@ -387,6 +389,8 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
     }
     ln->used += len;
     pthread_mutex_unlock(&s->lock);
+    server_quota_freed(s, 0 - (uint64_t)len);
+    server_disk_freed(s, 0 - (uint64_t)len);
     int created = 0;
     rc = sg_write(s, path, group, id, gen, fi, data, len, sum, &created);
     if (rc != EFS_OK || !created) {
@@ -394,6 +398,8 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
         ln = server_local_node(s);
         if (ln && ln->used >= len) ln->used -= len;
         pthread_mutex_unlock(&s->lock);
+        server_quota_freed(s, len);
+        server_disk_freed(s, len);
     }
     server_usage_mark_dirty(s);
     pthread_rwlock_unlock(g);
@@ -561,6 +567,8 @@ int server_segment_delete(struct efsd_server *s, uint32_t group, uint64_t id, ui
         int removed_here = !unlink(path);
         if (!removed_here && errno != ENOENT) { rc = EFS_ERR_IO; continue; }
         any = 1;
+        if (removed_here && (uint64_t)st.st_size > SG_TAIL)
+            server_disk_freed(s, (uint64_t)st.st_size - SG_TAIL);
         /* Recovery may have won the unlink after our stat and debited its
          * bytes. The journal must not also claim that physical removal. */
         if (removed_here && removed && (uint64_t)st.st_size > SG_TAIL)

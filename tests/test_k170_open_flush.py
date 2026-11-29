@@ -34,6 +34,14 @@ Modes, with every drain copy slot held by "other drains":
   two              two writers hold cache reservations that together leave no copy: both end by
                    their deadline and release.
   two_release      the same, one deadline short: its release admits the other.
+K176, a store that refuses as full (the store's answers are stubs): ENOSPC on every path.
+  <path>:full      nothing comes back and the store refused during the call: ENOSPC at the deadline.
+  <path>:final     the same with the verdict already final: ENOSPC at the deadline.
+  <path>:refused   the pass's own PUT is refused: ENOSPC, without a wait.
+  <path>:io        the PUT fails with another error under a final verdict: EIO.
+  <path>:before    refusals before the call, none during it, no final verdict: as <path>:deadline.
+  full_fence       a session fenced by the time the wait ends is not answered ENOSPC (EAGAIN, as before).
+  sent_full        a sent O_APPEND reservation whose retry's flush is refused: abandoned, EIO.
 Run: python3 tests/test_k170_open_flush.py        (K170_MODES selects)
 """
 from pathlib import Path
@@ -157,9 +165,15 @@ static void dcache_ensure(void){}
 static int dcache_dirty_cis_of(efs_ino_t i,uint32_t **out){passes[i]++;if(!dirty[i])return 0;*out=calloc(1,sizeof(**out));return 1;}
 static int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 static int copied;
+/* K176's view of the store: `heard` refusals during the call, a `final` verdict, a refused PUT of its own. */
+static uint64_t store_refusals;static int store_heard,store_final,put_fails,quiet_during,fence_in_pass;
+uint64_t efs_client_put_refused(void){return __atomic_load_n(&store_refusals,__ATOMIC_RELAXED);} /* PUT threads bump it, as in the client */
+int efs_client_put_cluster_full(void){return store_final;}
+int efs_client_put_full_since(uint64_t mark){return store_heard&&__atomic_load_n(&store_refusals,__ATOMIC_RELAXED)!=mark;}
 static void flush_pipe_init(struct flush_pipe *p){p->rc=EFS_OK;}
 static int flush_pipe_add(struct flush_pipe *p,efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t o,uint32_t n,const struct efs_chunk_entry *obs){
- (void)p;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;copied=1;efs_buf_free(b,l);dirty[i]=0;__atomic_add_fetch(&puts_done,1,__ATOMIC_SEQ_CST);return EFS_OK;}
+ (void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;copied=1;efs_buf_free(b,l);
+ if(put_fails){p->rc=put_fails;return EFS_OK;}dirty[i]=0;__atomic_add_fetch(&puts_done,1,__ATOMIC_SEQ_CST);return EFS_OK;}
 static pthread_mutex_t stub_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t stub_cv=PTHREAD_COND_INITIALIZER;
 /* stub_mu held: sleeps until stub_cv is signalled or the caller's deadline; the caller re-tests. */
 static void stub_wait(void){
@@ -178,6 +192,8 @@ static int flush_pipe_drain(struct flush_pipe *p){
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
  (void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
  if(ndl<64)pass_dl[ndl++]=deadline;
+ if(!quiet_during)__atomic_fetch_add(&store_refusals,1,__ATOMIC_RELAXED); /* another drain's PUT is refused while this call runs */
+ if(fence_in_pass&&ndl>=2)__atomic_store_n(&fenced,1,__ATOMIC_SEQ_CST); /* after the pass's own fence check */
  if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}
  *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
 static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
@@ -215,11 +231,14 @@ static int efs_open_append_published_wait(efs_ino_t i){(void)i;
  pthread_mutex_unlock(&stub_mu);return rc;}
 int efs_client_unit_wait_writers(efs_ino_t i){(void)i;return EFS_OK;} /* no other writer here */
 void efs_client_append_reserved(efs_ino_t i,uint64_t e){(void)i;(void)e;}
-static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;return 1;}
+static unsigned abandons;static int sent_full;
+static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;abandons++;return 1;}
 static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
 static unsigned probes,reserves;
 int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q){(void)e;(void)i;(void)l;assert(efs_opid_req_valid(q));probes++;return EFS_OK;}
-int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch){(void)e;(void)i;assert(efs_opid_req_valid(q));reserves++;*start=0;*end=l;*epoch=1;return EFS_OK;}
+int efs_client_rpc_append_reserve(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch){(void)e;(void)i;assert(efs_opid_req_valid(q));reserves++;
+ if(sent_full&&reserves==1){dirty[i]=1;return EFS_ERR_BUSY;} /* sent, not taken; the file has unpublished bytes again */
+ *start=0;*end=l;*epoch=1;return EFS_OK;}
 int efs_dcache_trace_on(void){return 1;}
 static int efs_write_extent_valid(uint64_t o,uint64_t l,uint32_t c){(void)o;(void)l;(void)c;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
@@ -368,6 +387,31 @@ int main(int argc,char **argv){
    assert(passes[3]==2&&cond_waits>=1&&cond_waits<=2); /* one armed retry, one wait: no poll */
    assert(!truncates);                              /* the file is not cut */
    release_all();
+  }else if(!strcmp(mode,"full")||!strcmp(mode,"final")){
+   if(mode[1]=='u')store_heard=1;else store_final=1;
+   hold_all();
+   int rc=do_write(path,3,200,&took);
+   printf("%s rc=%d took_ms=%llu passes=%u\n",argv[1],rc,(unsigned long long)took,passes[3]);fflush(stdout);
+   assert(rc==-ENOSPC&&took>=200&&took<200+LATE_MS&&dirty[3]&&!truncates);
+   release_all();
+  }else if(!strcmp(mode,"refused")){
+   put_fails=EFS_ERR_QUOTA;
+   int rc=do_write(path,3,5000,&took);
+   printf("%s rc=%d took_ms=%llu cond_waits=%u\n",argv[1],rc,(unsigned long long)took,cond_waits);fflush(stdout);
+   assert(rc==-ENOSPC&&took<5000&&dirty[3]&&!cond_waits&&!truncates&&!reserves&&!abandons);
+  }else if(!strcmp(mode,"io")){
+   /* a full store does not rename another error */
+   store_final=1;put_fails=EFS_ERR_IO;
+   int rc=do_write(path,3,5000,&took);
+   printf("%s rc=%d took_ms=%llu\n",argv[1],rc,(unsigned long long)took);fflush(stdout);
+   assert(rc==-EIO&&took<5000&&dirty[3]&&!truncates);
+  }else if(!strcmp(mode,"before")){
+   /* refusals before the call began, none during it, no final verdict: as any starved flush */
+   store_heard=1;store_refusals=7;quiet_during=1;hold_all();
+   int rc=do_write(path,3,200,&took);
+   printf("%s rc=%d took_ms=%llu\n",argv[1],rc,(unsigned long long)took);fflush(stdout);
+   assert(rc==(eio?-EIO:-EAGAIN)&&took>=200&&took<200+LATE_MS&&dirty[3]);
+   release_all();
   }else if(!strcmp(mode,"malloc")){
    fail_malloc=1;                                   /* the pool's first slab */
    int rc=do_write(path,3,5000,&took);
@@ -393,6 +437,19 @@ int main(int argc,char **argv){
   int rc=do_write("unit",3,200,&took);
   printf("late rc=%d took_ms=%llu passes=%u\n",rc,(unsigned long long)took,passes[3]);fflush(stdout);
   assert(rc==-EAGAIN&&took>=200&&took<200+LATE_MS&&passes[3]==2);
+ }else if(!strcmp(argv[1],"sent_full")){
+  /* The reserve went out and was answered BUSY; the flush before the retry is refused as full. The
+   * outcome handling of a sent reservation still runs: abandoned, and EIO as for any sent one. */
+  sent_full=1;put_fails=EFS_ERR_QUOTA;
+  int rc=do_write("clean",3,5000,&took);
+  printf("sent_full rc=%d reserves=%u abandons=%u commits=%u\n",rc,reserves,abandons,commits);fflush(stdout);
+  assert(rc==-EIO&&reserves==1&&abandons==1&&!commits&&dirty[3]);
+ }else if(!strcmp(argv[1],"full_fence")){
+  store_final=1;fence_in_pass=1;hold_all();
+  int rc=do_write("unit",3,200,&took);
+  printf("full_fence rc=%d took_ms=%llu\n",rc,(unsigned long long)took);fflush(stdout);
+  assert(rc==-EAGAIN&&took>=200&&took<200+LATE_MS&&fenced);
+  release_all();
  }else if(!strcmp(argv[1],"fence")){
   hold_all();pthread_t t;assert(!pthread_create(&t,NULL,fencer,NULL));
   int rc=do_write("unit",3,5000,&took);
@@ -444,8 +501,8 @@ int main(int argc,char **argv){
 
 modes = os.environ.get('K170_MODES', ' '.join(
     '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync', 'fsync', 'close', 'fallocate', 'utimens', 'truncate')
-    for m in ('release', 'deadline', 'malloc')
-) + ' noise transient late fence admission handoff handoff_deadline two two_release').split()
+    for m in ('release', 'deadline', 'malloc', 'full', 'final', 'refused', 'io', 'before')
+) + ' noise transient late fence full_fence sent_full admission handoff handoff_deadline two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))
 clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
@@ -466,4 +523,5 @@ with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
             failed.append('%s=%s' % (mode, rc))
 if failed:
     raise SystemExit('K170 open flush FAIL: ' + ' '.join(failed))
-print('K170 open flush PASS: a flush refused cache room waits for it inside its one deadline, holding no identity')
+print('K170 open flush PASS: a flush refused cache room waits for it inside its one deadline, holding no identity; '
+      'ENOSPC where the store refuses as full')

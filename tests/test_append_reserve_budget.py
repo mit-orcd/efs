@@ -28,6 +28,7 @@ code=r'''
 #define EFS_ERR_BUSY -1
 #define EFS_ERR_IO -2
 #define EFS_ERR_FENCED -27
+#define EFS_ERR_QUOTA -31
 #define EFS_ERR_FOREIGN_OPEN -30
 #define EFS_CHUNK_SIZE 131072
 typedef uint64_t efs_ino_t;

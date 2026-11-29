@@ -34,6 +34,11 @@ static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
+/* K176: nothing is refused as full here (test_k170_open_flush.py covers that). */
+static uint64_t efs_client_put_refused(void) {return 0;}
+static int efs_client_put_cluster_full(void) {return 0;}
+static int efs_client_put_full_since(uint64_t mark) {(void)mark;return 0;}
+static int efs_client_session_fenced(void) {return 0;}
 static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
 static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''

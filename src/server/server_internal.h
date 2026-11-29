@@ -126,6 +126,11 @@ struct efsd_server {
      * acceptance but still on disk; physical admission guard state. */
     uint64_t reclaim_pending_bytes;
     int reclaim_fail_closed; /* journal loss detected: refuse data PUTs */
+    /* K176, atomic, modulo 2^64: net bytes deletes gave back to the quota, and
+     * net unlinked bytes beyond gc_removed_payload_bytes (segment writes count
+     * against both, so compaction is not progress); the disk total as of the
+     * last statvfs sample. */
+    uint64_t full_quota_freed, full_disk_adj, full_disk_at_sample;
     /* Per filesystem: usable bytes at the last sample, bytes admitted since.
      * phys_fs[r] maps storage root r to its filesystem slot + 1 (0 = not
      * sampled yet: admitted). */
@@ -776,6 +781,16 @@ void server_reclaim_status(struct efsd_server *s, struct efs_reclaim_status *out
 /* Physical admission guard for a fragment at `path`, called with s->lock
  * held. 0 = admitted (and charged to that filesystem). */
 int server_phys_admit_locked(struct efsd_server *s, const char *path, uint64_t bytes);
+/* K176: a fragment write refused because the filesystem is at its floor (the
+ * quota refusal stays EFS_ERR_QUOTA). server_full_answer turns it into
+ * EFS_ERR_QUOTA and the reply's full-refusal fields; both outcomes of a full
+ * member are QUOTA on the wire. */
+#define SERVER_ERR_DISK_FULL (-111)
+int server_full_answer(struct efsd_server *s, int rc, struct efs_put_full *full);
+static inline void server_quota_freed(struct efsd_server *s, uint64_t bytes)
+{ __atomic_fetch_add(&s->full_quota_freed, bytes, __ATOMIC_RELAXED); }
+static inline void server_disk_freed(struct efsd_server *s, uint64_t bytes)
+{ __atomic_fetch_add(&s->full_disk_adj, bytes, __ATOMIC_RELAXED); }
 void server_phys_sample(struct efsd_server *s);
 /* store.c helpers used by reclaim.c. */
 pthread_rwlock_t *server_inode_guard(efs_export_id_t eid, efs_ino_t ino);

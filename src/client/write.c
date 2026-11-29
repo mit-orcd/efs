@@ -4,6 +4,7 @@
 #include "put_window.h"
 #include "put_phase.h"
 #include "progress.h"
+#include "put_full.h"
 #include "sparse_metadata.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -3623,6 +3624,207 @@ static int put_reply_fault(efs_node_id_t nid, efs_ino_t ino, uint32_t ci,
 }
 #endif
 
+/* K176: each member's latest refusal as full (put_full.h). */
+static struct put_full_member g_put_full[EFS_MAX_NODES + 1];
+static pthread_mutex_t g_put_full_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_put_full_latest; /* the latest refusal of any member; 0 none */
+static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read */
+static uint64_t g_put_refused_all;  /* the refusals every PUT of the mount read */
+static uint64_t g_put_refused_kept; /* that count when a chunk was last stored */
+
+/* How long a full member that may free room is waited on after its last rise. */
+static uint64_t put_full_wait_ms(void)
+{
+#if EFS_FAULTS /* tests/faults/fullwait-client */
+    const char *e = getenv("EFS_FAULT_FULL_WAIT_MS");
+    if (e)
+        return strtoull(e, NULL, 10);
+#endif
+    return EFS_WAIT_B_MS;
+}
+
+/* One line when a member's verdict is first final and one when room is seen
+ * there again, so an operator sees when the store became full and when it
+ * stopped being so. Both are due when a PUT reply shows it. */
+struct put_full_lines {
+    unsigned n;
+    struct { efs_node_id_t id; int full; const char *cause; } line[EFS_NUM_FRAGMENTS];
+};
+
+/* g_put_full_mu held: note a line that is due. */
+static void put_full_mark(struct put_full_lines *due, efs_node_id_t id, int full,
+                          const char *cause)
+{
+    if (full)
+        cause = g_put_full[id].wait ? "nothing-reclaimed" : "nothing-pending";
+    if (g_put_full[id].said == full)
+        return;
+    g_put_full[id].said = (uint8_t)full;
+    due->line[due->n].id = id;
+    due->line[due->n].full = full;
+    due->line[due->n++].cause = cause;
+}
+
+/* Without the lock: stderr may block, and every PUT reply takes it. */
+static void put_full_say(const struct put_full_lines *due)
+{
+    for (unsigned i = 0; i < due->n; i++)
+        fprintf(stderr, "put-full-verdict node=%u full=%d cause=%s\n",
+                (unsigned)due->line[i].id, due->line[i].full, due->line[i].cause);
+}
+
+static void put_full_accepted(efs_node_id_t id)
+{
+    if (!id || id > EFS_MAX_NODES ||
+        !__atomic_load_n(&g_put_full[id].last_ms, __ATOMIC_RELAXED))
+        return;
+    struct put_full_lines due = {0};
+    pthread_mutex_lock(&g_put_full_mu);
+    __atomic_store_n(&g_put_full[id].last_ms, 0, __ATOMIC_RELAXED);
+    put_full_mark(&due, id, 0, "accepted");
+    pthread_mutex_unlock(&g_put_full_mu);
+    put_full_say(&due);
+}
+
+static int put_full_refused(efs_node_id_t id, const struct efs_put_full *answer)
+{
+    if (!id || id > EFS_MAX_NODES)
+        return 0;
+    g_put_refusals++;
+    __atomic_add_fetch(&g_put_refused_all, 1, __ATOMIC_RELAXED);
+    uint64_t quiet = put_full_wait_ms();
+    struct put_full_lines due = {0};
+    pthread_mutex_lock(&g_put_full_mu);
+    uint64_t now = report_clock_ms();
+    int rose = put_full_note(&g_put_full[id], answer, now, EFS_WAIT_B_MS);
+    if (put_full_final(&g_put_full[id], now, EFS_WAIT_B_MS, quiet))
+        put_full_mark(&due, id, 1, NULL);
+    else if (rose)
+        put_full_mark(&due, id, 0, "reclaimed");
+    __atomic_store_n(&g_put_full_latest, now, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&g_put_full_mu);
+    put_full_say(&due);
+    return rose;
+}
+
+/* One of the refusing slots has no room to wait for. */
+static int put_full_slots_final(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], uint32_t mask)
+{
+    uint64_t quiet = put_full_wait_ms();
+    int final = 0;
+    struct put_full_lines due = {0};
+    pthread_mutex_lock(&g_put_full_mu);
+    uint64_t now = report_clock_ms();
+    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+        if ((mask & (1u << i)) && nodes[i] && nodes[i] <= EFS_MAX_NODES &&
+            put_full_final(&g_put_full[nodes[i]], now, EFS_WAIT_B_MS, quiet)) {
+            put_full_mark(&due, nodes[i], 1, NULL);
+            final = 1;
+        }
+    pthread_mutex_unlock(&g_put_full_mu);
+    put_full_say(&due);
+    return final;
+}
+
+/* g_put_full_mu held. Some member counts as full and the others cannot take a
+ * stripe: that needs two of them up, and a third that is not full, which may be
+ * down (a degraded acknowledgement). Full: its latest answer says so, or with
+ * `final` != 0 its verdict is final after that many ms without a rise. */
+static int put_full_no_stripe(uint64_t now, uint64_t final)
+{
+    uint32_t count = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    unsigned full = 0, open = 0, down = 0;
+    for (uint32_t n = 0; n < count && n < EFS_MAX_NODES; n++) {
+        efs_node_id_t id = g_client.nodes[n].id;
+        if (!id || id > EFS_MAX_NODES)
+            continue;
+        if (final ? put_full_final(&g_put_full[id], now, EFS_WAIT_B_MS, final)
+                  : put_full_refusing(&g_put_full[id], now, EFS_WAIT_B_MS))
+            full++;
+        else if (efs_client_node_is_down(id))
+            down++;
+        else
+            open++;
+    }
+    return full && (open < EFS_NUM_FRAGMENTS - 1 || open + down < EFS_NUM_FRAGMENTS);
+}
+
+/* No chunk can be placed because members refuse as full. After a refusal of the
+ * caller's own PUT the latest answers say so; otherwise only a final verdict
+ * does, so that a failure with another cause keeps its own name. */
+static int put_full_cluster(int refused)
+{
+    uint64_t quiet = refused ? 0 : put_full_wait_ms();
+    pthread_mutex_lock(&g_put_full_mu);
+    int full = put_full_no_stripe(report_clock_ms(), quiet);
+    pthread_mutex_unlock(&g_put_full_mu);
+    return full;
+}
+
+int efs_client_put_cluster_full(void)
+{
+    return put_full_cluster(0);
+}
+
+/* A chunk was stored: the refusals so far no longer speak for the store. */
+static void put_full_stored(void)
+{
+    uint64_t seen = __atomic_load_n(&g_put_refused_all, __ATOMIC_RELAXED);
+    uint64_t kept = __atomic_load_n(&g_put_refused_kept, __ATOMIC_RELAXED);
+    /* PUT threads race: the mark only moves forward. */
+    while (kept < seen &&
+           !__atomic_compare_exchange_n(&g_put_refused_kept, &kept, seen, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        ;
+}
+
+uint64_t efs_client_put_refused(void)
+{
+    return __atomic_load_n(&g_put_refused_all, __ATOMIC_RELAXED);
+}
+
+int efs_client_put_full_since(uint64_t mark)
+{
+    uint64_t refused = efs_client_put_refused();
+    return refused != mark &&
+           __atomic_load_n(&g_put_refused_kept, __ATOMIC_RELAXED) != refused &&
+           put_full_cluster(1);
+}
+
+static struct put_full_ask g_put_full_ask; /* under g_put_full_mu */
+static __thread int g_put_full_asking;
+
+int efs_client_put_full_ask(int claim)
+{
+    /* Every write() short of buffer room asks this: no lock unless a member
+     * refused as full lately. */
+    uint64_t latest = __atomic_load_n(&g_put_full_latest, __ATOMIC_RELAXED);
+    if (!latest || report_clock_ms() - latest >= EFS_WAIT_B_MS)
+        return 0;
+    uint64_t quiet = put_full_wait_ms();
+    int memory = 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    uint64_t now = report_clock_ms();
+    if (put_full_no_stripe(now, quiet)) {
+        memory = put_full_ask_begin(&g_put_full_ask, now, PUT_FULL_ASK_MS,
+                                    EFS_WAIT_B_MS, claim);
+        if (claim && !memory)
+            g_put_full_asking = 1;
+    }
+    pthread_mutex_unlock(&g_put_full_mu);
+    return memory;
+}
+
+void efs_client_put_full_asked(void)
+{
+    if (!g_put_full_asking)
+        return;
+    g_put_full_asking = 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    g_put_full_ask.out = 0;
+    pthread_mutex_unlock(&g_put_full_mu);
+}
+
 /* Consume one PUT reply from a conn that reply_watch marked ready (or whose
  * poll fd fired). 1: stored; 0: quota; -2: retryable pressure/leadership;
  * -3: terminal ticket refusal (not ADMITTED or session fenced); -1: the
@@ -3633,8 +3835,9 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
 {
     uint8_t reply_type = 0, status = 0, path = 0xff;
     uint64_t epoch = 0, ack = 0;
+    struct efs_put_full full = {0};
     (void)ino; (void)ci; (void)fi;
-    if (efs_conn_recv_put_reply(conn, &reply_type, &status, &path, &epoch, &ack) != 0 ||
+    if (efs_conn_recv_put_reply(conn, &reply_type, &status, &path, &epoch, &ack, &full) != 0 ||
         reply_type != EFS_MSG_PUT_CHUNK_REPLY || !epoch) {
         efs_client_conn_drop(nid, conn);
         efs_client_node_note_fail(nid);
@@ -3656,6 +3859,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
 #endif
         efs_client_node_note_ok(nid);
         efs_client_conn_release(nid, conn);
+        put_full_accepted(nid);
         efs_wait_event(); /* a new acknowledgement: the operation advanced */
         if (seq_out)
             *seq_out = seq;
@@ -3667,6 +3871,8 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
     }
     if (status == EFS_PUT_CHUNK_QUOTA_EXCEEDED) {
         efs_client_conn_release(nid, conn);
+        if (put_full_refused(nid, &full))
+            efs_wait_event(); /* K176: room being reclaimed is progress */
         return 0;
     }
     if (status == EFS_PUT_CHUNK_BUSY) {
@@ -4314,7 +4520,10 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
      * poll(0)+drop used to close the third peer on almost every chunk;
      * 8-job 1M then spent its time in efs_connect_tcp. Cap the drain so a
      * truly stuck peer cannot sit on SO_RCVTIMEO. */
-    if (acks >= 2) {
+    /* K176: an attempt ended early by a refusal as full drains the same way:
+     * the owed reply is usually a refusal too, and dropping its connection
+     * would reconnect on every resend. */
+    if (acks >= 2 || (early && quota_errors)) {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         int64_t now_ms = (int64_t)ts.tv_sec * 1000 +
@@ -4624,6 +4833,17 @@ static int put_quota_has_spares(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS], ui
     return 0;
 }
 
+/* Its latest answer to this client says full. */
+static int put_full_member(efs_node_id_t id)
+{
+    if (!id || id > EFS_MAX_NODES)
+        return 0;
+    pthread_mutex_lock(&g_put_full_mu);
+    int full = put_full_refusing(&g_put_full[id], report_clock_ms(), EFS_WAIT_B_MS);
+    pthread_mutex_unlock(&g_put_full_mu);
+    return full;
+}
+
 /* Retries reuse the ticket: same object name, placement and bytes.
  * *quota_mask gets the slots whose member refused the object as full.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
@@ -4650,6 +4870,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     int acked[EFS_NUM_FRAGMENTS] = {0, 0, 0};
     int quota[EFS_NUM_FRAGMENTS] = {0, 0, 0};
     int hard_attempts = 0, resent = 0;
+    uint32_t refused = 0; /* K176: slots whose member answered "full" to any attempt */
     *quota_mask = 0;
     *unreachable_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
@@ -4673,6 +4894,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (quota[i] && !acked[i])
                 *quota_mask |= 1u << i;
         }
+        refused |= *quota_mask;
         if (*quota_mask && (rc == EFS_OK || rc == EFS_ERR_QUOTA) &&
             !put_quota_has_spares(nodes, *quota_mask) && !quota_waited) {
             quota_waited = 1;
@@ -4708,12 +4930,23 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             /* B5: a full member is not an outage. Acknowledging the stripe
              * on two fragments would create protection debt that no
              * rebuild can pay while the member stays full; the caller
-             * places the object again without it, or reports ENOSPC. */
+             * places the object again without it, or reports ENOSPC.
+             * K176: nor is a full member whose resend has no answer: failed
+             * 2, or failed 1 once the caller's deadline has passed (a
+             * connection the deadline cut). The earlier "full" stands. */
+            const int unanswered = !(missing & *quota_mask) && !efs_client_node_is_down(nodes[slot]) &&
+                                   (failed[slot] == 2 ||
+                                    (failed[slot] == 1 && efs_client_rpc_past_deadline())) &&
+                                   ((refused & missing) || put_full_member(nodes[slot]));
+            if (unanswered) *quota_mask |= missing;
             if (missing & *quota_mask) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
-                if (efs_client_rpc_past_deadline() || EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
+                if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                    EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
+                /* K176: resends after an answered "full" end on the verdict above; unanswered ones count */
+                counted -= !unanswered;
                 continue;
             }
             /* K34: two acks with the third member alive but BUSY (its
@@ -4750,8 +4983,10 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    failed[mi]);
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
-            if (efs_client_rpc_past_deadline() || EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(50000)) != EFS_OK)
+            if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                 return rc;
+            counted--;
             continue;
         }
         if (rc == EFS_ERR_QUOTA || rc == EFS_ERR_STALE)
@@ -4847,6 +5082,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     efs_wait_begin(&own);
     const uint64_t snap_order = efs_put_snap_order; /* K122: every placement of these bytes carries it */
     efs_put_snap_order = 0;
+    const uint64_t refusals = g_put_refusals; /* K176: did this PUT hear "full" */
     int rc = EFS_OK;
     if (efs_client_rpc_past_deadline()) rc = EFS_ERR_BUSY;
     /* Only an object that has never been sent can change placement. */
@@ -4922,8 +5158,10 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             struct efs_put_phase_token stripe_phase=efs_put_phase_begin(EFS_PP_STRIPE);
             rc = efs_client_stripe_note(ticket, ack_seq, ack_epoch, ack_pos);
             efs_put_phase_end(stripe_phase,rc);
-            if (rc == EFS_OK)
+            if (rc == EFS_OK) {
+                put_full_stored(); /* K176 */
                 break;
+            }
             efs_client_degraded_drop(ino, chunk_index, ticket->object);
         }
         efs_client_put_release(ticket->id.seq, 0);
@@ -4951,6 +5189,11 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         memset(ticket, 0, sizeof(*ticket));
         rc = EFS_OK;
     }
+    /* K176: a PUT that ran out of time after it was refused as full, or one
+     * (sent or not) under a final verdict, while no stripe can be placed failed
+     * because the store is full: ENOSPC, not a retry. */
+    if (rc == EFS_ERR_BUSY && put_full_cluster(g_put_refusals != refusals))
+        rc = EFS_ERR_QUOTA;
     if (rc != EFS_OK && getenv("EFS_PUT_TICKET_DBG"))
         fprintf(stderr, "put ino=%llu ci=%u seq=%llu rc=%d\n", (unsigned long long)ino,
                 chunk_index, (unsigned long long)ticket->id.seq, rc);
@@ -7836,7 +8079,8 @@ static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
 
 /* K102: a flush of (ino, ci) failed with rc. NOT_FOUND (the chunk's merge-base
  * fetch) and STALE (the PUT ticket of a removed FileID is not admitted) are
- * the two answers a removed inode gives. When a fresh getattr confirms the
+ * the two answers a removed inode gives; a full member refuses its PUT with
+ * QUOTA before it can say so (K176). When a fresh getattr confirms the
  * inode itself is gone (the same rc from a session or ticket lookup is not
  * that), the chunk can never be published: retire its cache entry instead of
  * re-dirtying it for every later pass, and report the loss once through the
@@ -7847,7 +8091,7 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
 {
     struct efs_inode ri;
 
-    if ((rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE) ||
+    if ((rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE && rc != EFS_ERR_QUOTA) ||
         efs_client_rpc_getattr(g_client.export_id, ino, &ri) != EFS_ERR_NOT_FOUND)
         return 0;
     dcache_drop_locked(ino, ci, -1);
@@ -10007,6 +10251,7 @@ static void *dcache_reclaim_main(void *arg)
         pthread_mutex_unlock(&g_reclaim.mu);
 
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
+        int refused = 0;
         /* Up to one pipeline of PUTs in flight (the close path's
          * flush_pipe), not one chunk then a wait. Full overwrites are
          * taken even under the dirty cap; partial have_base chunks only
@@ -10097,11 +10342,15 @@ static void *dcache_reclaim_main(void *arg)
                                    dlen, have_obs ? &obs : NULL) != EFS_OK)
                     break;
             }
-            (void)flush_pipe_drain(&pipe);
+            refused = flush_pipe_drain(&pipe) == EFS_ERR_QUOTA;
         }
         pthread_mutex_lock(&g_reclaim.mu);
         g_reclaim.active--;
-        if (npopped == 0) {
+        /* K176: a sweep refused as full did no work: park until a writer kicks,
+         * or the same chunks are sent again at once, for ever. */
+        if (refused) /* leftover whole-chunk kicks would keep it running */
+            __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST);
+        if (npopped == 0 || refused) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
             if ((int64_t)(g_reclaim.empty_kicks - kicks_seen) < 0)
