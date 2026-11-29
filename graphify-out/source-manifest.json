@@ -2885,7 +2885,7 @@
     "scripts/evidence/fsync-freeze/tcp_deadline.c": "f25aadafc84de08ea7b3342616dd04807bc7128dfe3232606c09cf8e092a1d7d",
     "scripts/evidence/gate-budget/after.sh": "ecd637f9f5a3f3ac8ba1c6a99be02829425e83c1b1ffc8c1faa43ea4e3ce2c4d",
     "scripts/evidence/gate-budget/compare-report.py": "aa651635953f9d52cb7e2ac494ee35c7d5872f18bce476d40b8df06ff1a410a3",
-    "scripts/evidence/gate-budget/compare.sh": "c8a05585ed9874826b073fdb5799eb49d41d72caad3e174a579158ca806083e3",
+    "scripts/evidence/gate-budget/compare.sh": "6f3f48d2ca9ed073a5f9c4f32e365d55a8c060456c5bbbdca0e52fc9efe26541",
     "scripts/evidence/gate-budget/disk-load.sh": "e92e8c326ab5300b6830ea18b4765897a1a8828dad226b0c99365d88d4e78aa4",
     "scripts/evidence/gate-budget/expiry-run.sh": "67edbee9e8eb86237156af22c2c798141937654205f8a289562c2cd8e5472e42",
     "scripts/evidence/gate-budget/gate-report.py": "239a4f79eb5b19bab0f3e8a469fbe990e2c04a49951e1e602fb05a0e00921326",
@@ -5118,5 +5118,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ef13422dae1a2da5db7537988c82454bae89c834"
+  "source_commit": "0d87172ed2184db2602580ead33f825f1237781d"
 }

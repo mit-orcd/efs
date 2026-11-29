@@ -30,7 +30,8 @@ for tag in new dev dev new new dev new; do
     echo "$(date +%T) gate $k $tag load $(cut -d' ' -f1-3 /proc/loadavg)" >> "$W/progress"
     bash "$W/gate-sampled.sh" "$W/$tag" "$W/$tag/tree" >> "$W/gates.log" 2>&1
     mv "$W/$tag/gate" "$W/$tag/gate-$k" || exit 2
-    ~/bin/edelete --force --delete "$W/$tag/gtmp" > /dev/null
+    # a failed command leaves its stores under TMPDIR: keep them (paths in its log say gtmp, they are in gtmp-$k)
+    mv "$W/$tag/gtmp" "$W/$tag/gtmp-$k" || exit 2
     echo "$(date +%T) gate $k $tag $(head -1 "$W/$tag/gate-$k/summary.txt")" >> "$W/progress"
 done
 echo done > "$W/done"
