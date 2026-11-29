@@ -329,7 +329,7 @@ Historical October 22 legend (retained):
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
 | K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | OPEN | yes | [K204](k/K204.md) |
 | K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | OPEN | yes | [K205](k/K205.md) |
-| K206 | link() on a stale name cuts unflushed write()s off the file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | OPEN | yes | [K206](k/K206.md) |
+| K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | OPEN | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | OPEN | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
 
