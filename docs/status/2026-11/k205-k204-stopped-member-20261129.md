@@ -242,6 +242,8 @@ NOTRUN at this head: `make test` (the unit suite binds ports outside this run's 
 
 Identity (sha256, first 16 hex): `efsd` `0f203aa6badbb3e9`, `efs-fuse` `95d856b040bc2c81`, `tests/faults/efsd` `e291ae16537bff84`. Scripts of the run (port wrapper, runner) and raw logs: `f1/fcstor006-f1-review-logs.tar.gz` (`0d46203ca6eb1804`).
 
+Merged with devel `f3ffafffd` as `805b7ed76` (one conflict, `tests/budgets.tsv`: both sides appended rows, all kept, none edited). Same host and ports, 2610 files equal by sha256: build; 13 harnesses PASS, `test_make_test_recipe.py` among them (budgeted gate 1680 s of 1750 s); mounted test 5 of 5 over TCP and 5 of 5 over RDMA. Identity: `efsd` `07f990b2e2df4097`, `efs-fuse` `0cb2391d33f657b1`, `tests/faults/efsd` `e247c3047c04d556`; raw logs `f1/fcstor006-f1-merged-head-logs.tar.gz` (`6b3a97b73bafad2e`). Sanitizers and mutants not repeated on the merge.
+
 ### Limits
 
 * Not covered: a member with no replica of the command's group (6 and 9 members) has no view to cut on; a forward to a hinted member is cut only by a newer view; the dial before the peer pool (`efs_connect_tcp` itself) is not shut down.
