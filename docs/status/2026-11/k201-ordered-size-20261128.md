@@ -1,17 +1,18 @@
 # K201: after a forced unmount, accepted bytes that were lost give a shorter file, not zeros (Nov 28 and 29 2026)
 
-Verdict: **PASS** on one host for the shapes in sections 2 to 4: where devel returned zeros below the file size, the
-branch's files end before the first lost byte. **One shape still reads zeros** (a lost write below a size already
-stored, `farfirst` in section 4). **[K190](../k/K190.md) is not gone** (section 8). **A new cost is measured:** while
-one chunk's store stalls, `write()` waits once about 250 MiB more has been accepted (section 6). Full gate and a
-multi-host cluster: **NOTRUN**. Rule: [D70](../decisions.md), built as "hold the records past the cut" (a2 of the
-design). Item: [K201](../k/K201.md), blocks alpha; the rows stay the coordinator's.
+Verdict: **FAIL for acceptance** (coordinator, Nov 29): while one chunk's store stalls longer than `write()`'s
+30 s limit, `write()` on a file that never touched that chunk returns `EIO` (section 6); `close()` can also return `EIO`
+beside a second writer (section 12). **PASS** on one host for the shapes in sections 2 to 4: where devel returned zeros
+below the file size, the branch's files end before the first lost byte; one shape still reads zeros (a lost write below
+a size already stored, `farfirst` in section 4). [K190](../k/K190.md) is not gone (section 8). Multi-host cluster:
+**NOTRUN**. Rule: [D70](../decisions.md), built as "hold the records past the cut" (a2 of the design), which is not to
+be merged in this form. Item: [K201](../k/K201.md), blocks alpha; the rows stay the coordinator's.
 
-Tested source, branch `claude/k201-ordered-size`: sections 2, 8 and 9, the second table of section 4 and the stall
-measurement of section 6 on binaries of `dd8dd2716` (devel `a1898c463` merged), compared with devel `a1898c463`; the
-scripts added for those runs are in the commit that updates this page. Sections 3, 5 and 7 and the first tables of
-sections 4 and 6 at `fa2d08e6d` (devel `4e872f068` merged) or the commit named there. Devel `510e9a496` (wave 157,
-protocol 9) is **not merged and not tested**. No protocol change, no sleep, no bound or existing budget raised.
+Tested source, branch `claude/k201-ordered-size`: the forced unmount in section 2, the stalls past the deadline in
+section 6 and sections 11 and 12 on `62034dc10` against devel `510e9a496`; the first table of section 10 on
+`26c048a73`; the rest of sections 2, 8 and 9, the second table of section 4 and the 8 s stall of section 6 on
+`dd8dd2716` against devel `a1898c463`; sections 3, 5 and 7 and the first tables of sections 4 and 6 at `fa2d08e6d`
+(devel `4e872f068` merged) or the commit named there. No protocol change, no sleep, no bound or existing budget raised.
 
 ## 1. The defect and the change, in POSIX terms
 
@@ -45,11 +46,26 @@ One chunk's flush is held (fault build); a second mount reads while the writer i
 - The test is new in `make test-long`. The unit case `tests/test_k201_ordered_size.py` covers the cut of a partly
   stored chunk and the forced unmount's discard.
 - The test had one failure in 16 earlier runs (Nov 28): the background flusher can lose the request to store a full
-  chunk (devel does too), and the test then waited for it. It now writes that chunk again. Checked on a throwaway
+  chunk (devel does too, section 11), and the test then waited for it. It now writes that chunk again. Checked on a throwaway
   build that loses the first such request for chunks 3 and 7 in every mount
   ([`dropkick.py`](../../../scripts/evidence/k201/dropkick.py)): the test of `3669ba7f9` FAIL 3/3 invocations; this
   test PASS 3/3, PASS 29/29 started 6 at once (10.2 to 12.9 s, one did not start) and 3/3 alone. The budget row (10 s)
   is for a normal build.
+
+**Forced unmount** ([`test_k201_forced_unmount.py`](../../../tests/test_k201_forced_unmount.py), new in
+`make test-long`; `62034dc10` against devel `510e9a496`, `mlx5_0`). A mount writes 1 MiB and `fsync()`s it, one
+later chunk's flush is held, `write()`s go forward until `ENOSPC`, then `close()` (`ENOSPC`), `fusermount -u`, and a
+fresh mount reads everything below the size.
+
+| Build | Runs | Result |
+|---|---|---|
+| devel | 5 alone | FAIL 5/5: size 67 to 102 MB, `read()` below it differs from what was written, from the first byte past the `fsync()`ed MiB (329 to 636 chunks), no errno |
+| branch | 5 alone, 18 with 6 at once | PASS 23/23: size 1,048,576, the `fsync()`ed bytes read back; 1,504 to 1,728 chunks of accepted, unpublished data gone with the unmount (devel loses them too) |
+
+- Time 33.9 to 37.0 s, nearly all of it `write()`'s wait before it reports a full store; budget row 50 s (budgeted
+  gate 1686 of 1750 s). A plain full-store run (`repro.py full4`) does not make a test: its devel result varies from
+  0 to 24 zero blocks between runs, so the test holds one chunk to force the shape.
+- An earlier form without the `fsync()`ed MiB passed 23/23 on the branch with a size of 0: nothing was read back.
 
 ## 3. `ior` shape: 6 members, 1 GiB quota, 4 mounts, forced unmount (fcstor004, TCP, 3 runs each)
 
@@ -132,7 +148,7 @@ no `report-pressure`, `report-admission timeout` or `report-sync-fail` line.
 - Nothing failing, no pile-up was seen: the chunks held past the cut at the two forced unmounts of section 5 were 80
   and 40.
 
-**A chunk that stays unstored while later ones are stored** (`dd8dd2716` and devel `a1898c463`, fcstor004, RDMA;
+**A chunk that stays unstored while later ones are stored** (`dd8dd2716` and devel `a1898c463`, fcstor004;
 `repro.py stall`: one writer, 2 GiB in 1 MiB `write()`s, chunk 3's store held until the fault ends it after 8 s):
 
 | | devel | Branch |
@@ -148,7 +164,6 @@ no `report-pressure`, `report-admission timeout` or `report-sync-fail` line.
   accepted (the commit path around `dcache_body_to_rdcache`, whose comment says why), so held chunks fill the budget
   and `write()` waits. The report room (8192 records, about 4095 chunks) was not reached. The budget is per mount, so
   by reading, not run, other files' `write()`s wait too.
-- A stall longer than `write()`'s deadline: **not measured** (the fault ends at 8 s), neither is its errno.
 - Two other ways did not keep a chunk unstored, so they say nothing about a pile-up: losing the first flush request
   of chunks 3 and 7 (`dropkick.py`, 3 runs of 2 GiB, untraced: the second mount's size passed both before `close()`;
   how long they waited is not known), and a flusher that never picks chunk 3
@@ -156,9 +171,44 @@ no `report-pressure`, `report-admission timeout` or `report-sync-fail` line.
   99th to 129th chunk; 3 untraced runs besides). In all these and in 5 plain runs per build (`repro.py strand`) every
   `write()` succeeded, longest 0.19 to 2.47 s (devel 0.25 to 2.41 s), with no `report-pressure` line; just before
   `close()` the second mount's size was 204 to 238 MB short on the branch and 63 to 119 MB on devel.
-- **a2 or a1** (D70 names a1 as the fallback if the held-record memory proves bad; the decision is the
-  coordinator's). Recommendation: keep a2. The memory is bounded and the wait ends with the stall. a1 would hold
-  nothing in the cache but leaves chunk rows past the end of file after a discard.
+
+**A stall past `write()`'s 30 s limit** (`62034dc10` against devel `510e9a496`, `mlx5_0`, 32 GiB quota, one mount,
+two writers `f` and `g`, 1 MiB `write()`s, 40 s stall; [`stall_long.py`](../../../scripts/evidence/k201/stall_long.py)).
+After every stall all `fsync()`s and `close()`s returned 0 and a fresh mount read no wrong MiB (first 64 MiB and every
+16th). No run called `fsync()` or `close()` during a stall.
+
+One chunk of `f` never stored, `g` starting at 64 MiB so that it never touches it
+([`stick_chunk3.py`](../../../scripts/evidence/k201/stick_chunk3.py); `long`: the held attempt ends only at its
+caller's deadline; short: after 8 s). 3 runs per row:
+
+| Case | errno | Longest `write()` | Accepted per file |
+|---|---|---|---|
+| long, branch | **3 of 3**: `g` `EIO` at 30.0 s in two runs, `f` and `g` in the third | 30.0 s | 1.3 to 1.4 GiB (about 80 MiB during the stall) |
+| long, devel | none | 1.75 to 1.78 s | 3.8 to 4.0 GiB |
+| short, branch | none | 22.6 to 24.1 s | 1.5 to 1.6 GiB |
+| short, devel | none | 1.5, 8.4, 8.5 s | 3.4 to 3.7 GiB |
+
+Branch lines of a failing run: `report-sync-fail stage=report rc=-6`, then
+`write-admission-fail stage=buffer rc=-5` 1 ms past the deadline. A local file system returns the count.
+
+One of 3 members stopped (`SIGSTOP`) for 40 s, both writers from offset 0 (the script before `g` was moved):
+
+| Build | Runs | Result |
+|---|---|---|
+| branch | 3 | no errno, longest pause 7.0 to 7.4 s |
+| devel | 3 | **2 of 3 with an errno**: run 1 `g` `EIO` at 30.04 s and `f` a short count (1,048,528 of 1,048,576) at 30.11 s; run 3 both `EAGAIN` at 30.21 s; run 2 none, 7.4 s |
+
+- Devel run 1: the `REPORT` to a running member got no answer for 29,974 ms (`inode-rpc: retry type=67 why=recv
+  cut=deadline nid=1`, `report-resolve outcome=unknown -> EIO`, `report-sync-fail stage=report`). Devel run 3: 21 s
+  with no mount log line but counters, then `put-ticket: lost exchange nid=3 -> NET` (the stopped member),
+  `write-pressure-exhausted live=291897344`, `write-admission-fail stage=buffer rc=-11`. Nothing this item changes
+  lies on these paths; the branch's 3 clean runs are not evidence of a fix.
+- **Why a held chunk keeps its body, and why releasing it is not enough** (by reading, not run): a body leaves the
+  cache only at commit; releasing it at landing needs new code for the mount's own `read()` of that chunk, a later
+  partial `write()` and a stale replay, and held chunks would then fill the per-mount `REPORT` record budget (8192
+  records, 2 per chunk) at about 511 MiB, after which every `write()` of the mount waits and fails (`EBUSY`).
+- The replacement (a1, D70's fallback, or a variant) is a design question open with the coordinator; a1 publishes
+  chunks above the claimed size, which a later `ftruncate()` upward would expose (by reading).
 
 ## 7. A writer that stops calling
 
@@ -225,8 +275,13 @@ the claim (`publish_inner_as`, `src/meta/meta_apply/publish.c`); a record whose 
 alone and the others commit (`host_report_once`). A learns `-14`, fetches and sends the refused chunks again. A
 `REPORT` with a size and no chunk record changes nothing (`host_report_once`, `count == 0`), so the client cannot send
 the size by itself afterwards, and it cannot lower a claim for a refusal it does not know of yet. A fix belongs in the
-server (a `REPORT` raising no size past a record it refuses); none was designed or built. Why those records are refused
-after the `ftruncate()` was not examined.
+server; K190 has its own row (it blocks alpha) and nothing for it was built here. **A server that only raises no size
+past a refused record would leave these files short for good** (by reading and these traces, not run): in the 13 files
+traced on the runs above, A's one resend claims only the end of the records it resends (1, 2 or 3 MiB of a 2.2 MB or
+longer file), so the length is right today only because the refused `REPORT` had raised it. The member logs of the 12
+runs hold 41 `pub-stale why=image-base` refusals; 35 were matched to a file operation, all an `ftruncate()` to 0 and
+rewrite of chunks the file had before an earlier truncate below them (not sufficient: files with that history also
+rewrite cleanly). Why the client sends the old base was not examined.
 
 Earlier baselines, superseded: devel `9265e5116` and branch `757c2d8dd`, 6 runs each: 4 and 4 reads, all from a
 `REPORT` taken in part. Before that (devel `fea6134da`), untraced and then partly traced runs showed such reads on both
@@ -247,25 +302,104 @@ builds.
   that run had no socket filter, so its test daemons may have listened on ephemeral loopback ports outside the host's
   range (not checked).
 
-## 10. Not covered
+## 10. After merging devel `510e9a496`, and the review fixes (Nov 29)
+
+Merged head `26c048a73` against devel `510e9a496` (fcstor004, `mlx5_0`): both build with the same 7 compiler
+warnings; 16 report-path unit tests and `k171_unit_gate`, `k122_report_loop` under ThreadSanitizer PASS.
+`tests/test_k201_mounted.py`: branch 18 of 18 started 6 at once (5.5 to 7.8 s) and 3 of 3 alone (6.2 to 7.0 s); devel
+FAIL 3 of 3 in `new`, `killed` and `rewrite`, PASS in `overwrite` and `hole`.
+
+Nothing failing, 5 runs per case and build, alternating, one at a time. No `write()`, `fsync()` or `close()` error and
+no `report-pressure`, `report-admission timeout` or `report-sync-fail` line in the 46 runs of this table and the next:
+
+| Case | Median MiB/s devel / branch | Longest `write()` s | `st_size` still to appear before `close()`, MiB | Longest `fsync()` s |
+|---|---|---|---|---|
+| `seq` | 173 / 167 | 0.16–1.29 / 0.25–2.40 | 153–176 / 198–229 | - |
+| `header` | 159 / 163 | 0.26–1.52 / 0.26–2.50 | 160–166 / 210–227 | - |
+| `twoends` | 147 / 137 | 0.81–1.44 / 0.86–2.33 | 1–80 / 9–75 | 1.37 / 2.34 |
+| `backwards` | 146 / 144 | 1.38–1.53 / 1.29–1.46 | 0 / 0 | 2.23 / 1.48 |
+| `stall` (chunk 3 held until the fault's 8 s end, 3 runs) | 145 / 105 | 0.29–2.42 / **6.66–6.73** | 83–99 / 213–229 | - |
+
+| Full store, one run: zero 128 KiB blocks below the size | devel | Branch |
+|---|---|---|
+| `full4` | 0 | 0 |
+| `seqfar` | 0 (far write accepted) | 0 (far write refused) |
+| `farfirst` | 160 | 176 |
+| `multi6-w2` | 0, 0 | 0, 0 |
+| `overwrite` | 48 old blocks, `close()` `EIO` | 48 old blocks, `close()` `ENOSPC` |
+
+An independent reading of `0586cc53b` found five things, fixed or answered as follows (`d63d917d2`, unit cases
+`62034dc10`; each new unit case fails on the code without the fix). `B1` is section 12.
+
+| Finding | Call and condition | What a caller got | Now |
+|---|---|---|---|
+| a granted `O_APPEND` end still owed was sent past the cut | `stat()` on a second mount, after a `REPORT` taken in part | a size over unstored bytes | the owed end passes the cut no more than the claim does, and stays owed |
+| a reply that arrived after this mount's truncate raised the published size again | later `REPORT`s of that file | the rule switched off below the old size | raised only if no truncate or new content epoch followed the send |
+| two per-chunk "stored up to" marks survived a rewrite of the cache slot | `REPORT` of a rewritten chunk | by reading, a claim over bytes not stored | reset with the slot |
+| a landed store below the cut asks for no `REPORT` | `stat()` on a second mount, writer idle | the shorter size until the writer's next `write()`, `fsync()`, `close()` or unmount; devel leaves its own unpublished records the same way (section 7) | **not changed** (needs a new kick in the report loop) |
+| a record dropped after a writeback error is not noted as lost | `stat()` on a second mount after the error | later bytes may publish past it; the writer gets `EIO` | **not changed**: noting it would hold the file's size until a truncate and fail every later `fsync()` behind it |
+
+## 11. Chunks a plain sequential write leaves unstored until a later call
+
+[`lost_kick.py`](../../../scripts/evidence/k201/lost_kick.py), nothing faulted: 64 chunks per new file in 1 MiB
+`write()`s; counted are the chunks with no `PUT` record 2 s after the last `write()`, before `close()` (all are stored
+by `close()`; no error).
+
+| Build | Writers | Buffer | Chunks unstored | Files with one |
+|---|---|---|---|---|
+| devel `510e9a496` | 1 | page-aligned | 23 and 61 of 19,200 (two runs) | 21 and 25 of 300 |
+| devel | 4 | page-aligned | 0 of 25,600 | 0 of 400 |
+| branch `62034dc10` | 1 | page-aligned | 41 of 19,200 | 30 of 300 |
+| devel | 1 | not page-aligned | 309 of 2,560, 304 of them the last chunk of a `write()` (320 such) | 38 of 40 |
+| devel, same script before the buffer option | 1 and 4 | not page-aligned | 2,291 and 2,281 of 19,200; 800 of 25,600 | 288, 286 of 300; 101 of 400 |
+
+- Two causes, the first the common one. By reading, a buffer that does not start on a page reaches the client as two
+  requests per 1 MiB `write()`; the chunk split between them has, in a new file, no base, no request to flush it is
+  made, and the background flusher skips such chunks. It waits for `fsync()`, `close()` or another path that stores
+  dirty chunks (16 of the 320 had been stored within the 2 s; by which path was not traced). The second is rare (the
+  aligned rows): by reading, the flusher's sweep clears its count of pending requests when it finds nothing, and
+  drops one that arrived meanwhile.
+- POSIX: before that later call another client has not got those bytes. On devel a size published past such a chunk
+  reads as zeros there (the K201 defect; not read back in these runs); on the branch the file is shorter, because the
+  size stops before the first such chunk.
+
+## 12. `close()` returns `EIO` beside a writer at lower offsets (open, blocks this item)
+
+Healthy cluster, one new file, two threads of one mount: one writes 64 KiB `write()`s forward from offset 0, the other
+from 1.5 GiB; meanwhile the second thread's `fsync()` or `close()` (on a duplicate descriptor) every 0.5 s
+(`repro.py twoends64`, `twoends64-close`; fcstor004, `mlx5_0`).
+
+| Case | devel `510e9a496` | Branch `62034dc10` |
+|---|---|---|
+| `fsync()` | 3 runs, every call returned 0 | `26c048a73`: 3 runs, every call 0; `62034dc10`: 3 runs, every call 0 |
+| `close()` | 3 runs, 28 calls, all 0 | 3 runs: **1 `EIO` in 27 calls**; traced copy, 10 runs: **1 in 90** |
+
+- `write()` returned inside the `fsync()` periods about 10 times per run and inside the `close()` periods over 30,000
+  times: Linux holds writes of the file off during `fsync()`, not during `close()`. So only `close()` met the case.
+- The failed call, traced ([`held_rounds.py`](../../../scripts/evidence/k201/held_rounds.py)): the report loop ran its
+  **16 rounds**, each ending with the caller's records still held behind a byte the other thread had written and not
+  yet stored, and gave up after 1.4 s (`report-sync-fail stage=report-retry rc=-13`). A local file system returns 0.
+  All bytes were stored by the end of the run (final size complete); the application is told otherwise.
+- Not fixed here: the fix is a gate on new writes of the file while a round holds records (K171's code, not on devel
+  at this head).
+
+## 13. Not covered
 
 | Call | Condition | What it can return |
 |---|---|---|
 | `read()` after a forced unmount | a lost `write()` below a size already stored: far block first; a second writer of the same mount further along once its bytes are published (N-to-1 shared file from one mount) | zeros, no errno |
 | same | a lost write into a never-stored gap below the stored end inside one 128 KiB block | zeros |
-| same | a granted `O_APPEND` end that is still owed | not examined |
 | same, and on a second mount | a file written by several mounts at once: one mount's cut does not bound another's claim | zeros |
 | `read()` by another client, and after a forced unmount | a `REPORT` the server takes in part: the size is applied, refused chunks are resent (section 8). Zeros until the resend is applied (seen, up to 3.1 s after a read); if the resend is lost on a full store, zeros that stay (by reading, not run) | zeros, no errno |
-| `read()` by another client | a full 128 KiB chunk whose flush request the background flusher loses (devel does too): stored by a later full-chunk `write()` (one chunk per request, first in table order), the dirty limit, `fsync()` or `close()`; with this rule the size stays before it. Not part of this change | the shorter file |
+| `read()` by another client | a chunk the background flusher does not store before a later call (section 11, devel too); with this rule the size stays before it. Not part of this change | the shorter file |
 | same | an abandoned record (writeback error), or a cache entry owned by a writer state, which the cut search skips | later bytes may publish past it |
 | `fsync()`, `close()` | a held round that ends busy inside its wait or flush | `EIO`, as before |
-| `fsync()` | a writer at lower offsets that never stops: each round may find a new byte below | `EIO` after 16 rounds (not reproduced: `twoends`, `backwards`) |
-| `stat()` | this mount's truncate racing a late reply of an older report (no path found by reading) | the published size too high |
-| `write()` | a chunk's store stalls longer than the call's deadline while held chunks fill the cache or the report room (section 6) | not measured; by reading `EBUSY` for the report room |
+| `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`: not reproduced. `ftruncate()`: by reading `EBUSY`, not run |
+| `write()` | a chunk's store stalls longer than the call's 30 s limit while held chunks fill the cache; any file of the mount (section 6) | `EIO` |
 
 The metadata cost of the per-file table was not measured on its own.
 
-## 11. Reproduce
+## 14. Reproduce
 
 Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro.py),
 [`scripts/evidence/k201/after_unmount.py`](../../../scripts/evidence/k201/after_unmount.py),
@@ -274,7 +408,11 @@ Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro
 [`scripts/evidence/k201/round_trace.py`](../../../scripts/evidence/k201/round_trace.py),
 [`scripts/evidence/k201/stall_timeline.py`](../../../scripts/evidence/k201/stall_timeline.py),
 [`scripts/evidence/k201/dropkick.py`](../../../scripts/evidence/k201/dropkick.py),
-[`scripts/evidence/k201/skip_chunk3.py`](../../../scripts/evidence/k201/skip_chunk3.py).
+[`scripts/evidence/k201/skip_chunk3.py`](../../../scripts/evidence/k201/skip_chunk3.py),
+[`scripts/evidence/k201/lost_kick.py`](../../../scripts/evidence/k201/lost_kick.py),
+[`scripts/evidence/k201/held_rounds.py`](../../../scripts/evidence/k201/held_rounds.py),
+[`scripts/evidence/k201/stick_chunk3.py`](../../../scripts/evidence/k201/stick_chunk3.py),
+[`scripts/evidence/k201/stall_long.py`](../../../scripts/evidence/k201/stall_long.py).
 
 From the repo root of the commit, Linux with libfuse 3 (`EFS_FUSE_PREFIX` names a private prefix). Members run on
 127.0.0.1; `K201_PORTS` / `EFS_EVIDENCE_PORTS` bound the listeners. Output stays outside Git.
@@ -301,6 +439,12 @@ EFS_DCACHE_TRACE=1 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/
 python3 scripts/evidence/k201/k017_inside.py <dir> ... $PWD/scripts/evidence/w125/w125_concurrent.py
 python3 scripts/evidence/s6/k17_ab_report.py <dir> <dir>.log fixed new 1 $PWD/scripts/evidence/w125/w125_concurrent.py > <dir>.report
 python3 scripts/evidence/k185/k17_past_end.py <parent of SRC-N dirs> $PWD/scripts/evidence/w125/w125_concurrent.py
+EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_k201_forced_unmount.py   # section 2
+TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/lost_kick.py $PWD 300 1 aligned     # section 11; also: 100 4 aligned, 40 1 unaligned
+TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/repro.py $PWD twoends64 twoends64-close   # section 12
+(cd <copy> && python3 <repo>/scripts/evidence/k201/held_rounds.py && make -j16 efs-fuse)             # section 12, round count
+(cd <copy> && python3 <repo>/scripts/evidence/k201/stick_chunk3.py long && make -j16 tests/faults/fullwait-client)   # section 6; without `long`: 8 s attempts
+(cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD chunk 40)          # and: member 40, on a plain build
 ```
 
 Host: fcstor004, Linux 5.14.0-687.39.1.el9_8, 24 CPUs, 250 GB, XFS `/tmp` (`/dev/md0`), `mlx5_0`. Members use the
@@ -328,6 +472,11 @@ and stop their members; delete the run directories.
 | branch `dd8dd2716` with the send trace | `567840e42958` | `97856498ae96`, faults `71a8b0072879` |
 | branch `dd8dd2716` fault build | `10d8e7a90089` | faults `a50da7d6f77a` |
 | branch `dd8dd2716`, `dropkick.py` / `skip_chunk3.py` | `4bd1ab07b326` / `f208f36dce0c` | - |
+| devel `510e9a496` | `6d2a6c3e9b97` | `3f5029d3a17e`, faults `6148f74448a2` |
+| devel `510e9a496`, `stick_chunk3.py` short / long (`fullwait-client`) | `b3c62609b7b7` / `139f19317d33` | - |
+| branch `26c048a73` | `4685f94ff52a` | `39f5e9713b78`, faults `7bd579afc113` |
+| branch `62034dc10` | `8447ca29b705` | `6fefff76f4e2`, faults `c65423f9451f` |
+| branch `62034dc10`, `stick_chunk3.py` short / long; `held_rounds.py` | `8c9015722725` / `1db9fd260a23`; `4ca35851d2e3` | - |
 
 The devel trees take the branch's `scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py` (devel
 `9265e5116` also `scripts/evidence/k185/{gate_ports,read_truncate}.py`). The runs of Nov 29 were one at a time except

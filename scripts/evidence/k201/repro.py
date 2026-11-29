@@ -26,7 +26,9 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      released (the fault ends it after 8 s): later chunks land while one stays unstored.
                      header: 100 bytes at offset 0 (a partial block, which stays in the cache), then 1 MiB write()s from
                      1 MiB for up to 1 GiB or 90 s, then a create() of another file. No fsync() thread.
-                     twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 1.5 GiB each or 30 s.
+                     twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 1.5 GiB each or 30 s
+                     (twoends64: the same with 64 KiB write()s; twoends64-close: with close() of a dup()ed
+                     descriptor instead of fsync(), which Linux FUSE does not keep write()s of the file out of).
                      backwards: 128 KiB write()s downwards from 3 GiB for 20 s.
                      Recorded: bytes accepted, write() errors, the longest write(), the writer's report-pressure,
                      report-admission timeout and report-sync-fail lines, st_size on the second mount before close().
@@ -350,7 +352,7 @@ def pattern(case):
             k33_daemons.FUSE = plain
         o = Mount(c, 1, 'mnt-o', env=c.env)
         fd = os.open(w.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        stats, done, syncs = [], threading.Event(), []
+        stats, done, syncs, landed = [], threading.Event(), [], []
 
         def writes(offsets, n, seconds):
             got = {'bytes': 0, 'error': None, 'longest_s': 0.0}
@@ -366,16 +368,18 @@ def pattern(case):
                     took = 0
                 got['longest_s'] = max(got['longest_s'], round(time.monotonic() - t, 2))
                 got['bytes'] += took
+                landed.append(time.monotonic())
                 if got['error']:
                     break
             got['seconds'] = round(time.monotonic() - end + seconds, 2)
             stats.append(got)
 
         def syncing():
-            while not done.wait(0.5):  # the application's own fsync() cadence; nothing is ordered by it
+            flush = (lambda: os.close(os.dup(fd))) if case == 'twoends64-close' else lambda: os.fsync(fd)
+            while not done.wait(0.5):  # the application's own fsync() or close() cadence; nothing is ordered by it
                 t = time.monotonic()
-                rc = result(os.fsync, fd)
-                syncs.append((rc, time.monotonic() - t))
+                rc = result(flush)
+                syncs.append((rc, time.monotonic() - t, t))
 
         if case == 'seq':
             ts = [threading.Thread(target=writes, args=(range(0, 1024 * MB, MB), MB, 90))]
@@ -384,8 +388,9 @@ def pattern(case):
         elif case == 'header':
             assert os.pwrite(fd, payload('h', 100), 0) == 100
             ts = [threading.Thread(target=writes, args=(range(MB, 1025 * MB, MB), MB, 90))]
-        elif case == 'twoends':
-            ts = [threading.Thread(target=writes, args=(range(a, a + 1536 * MB, MB), MB, 30)) for a in (0, 2048 * MB)]
+        elif case.startswith('twoends'):  # 64 KiB: single-chunk write()s, which no unit gate holds up
+            n = MB if case == 'twoends' else BLK // 2
+            ts = [threading.Thread(target=writes, args=(range(a, a + 1536 * MB, n), n, 30)) for a in (0, 2048 * MB)]
         else:
             assert case == 'backwards', case
             ts = [threading.Thread(target=writes, args=(range(3072 * MB - BLK, -1, -BLK), BLK, 20))]
@@ -402,8 +407,11 @@ def pattern(case):
             t = time.monotonic()
             out['create'] = [result(lambda: os.close(os.open(w.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644))),
                              round(time.monotonic() - t, 2)]
-        out['fsync'] = {'n': len(syncs), 'by_result': {r: sum(1 for x, _ in syncs if x == r) for r, _ in syncs},
-                        'longest_s': round(max((d for _, d in syncs), default=0), 2)}
+        out['fsync'] = {'n': len(syncs), 'by_result': {r: sum(1 for x, _, _ in syncs if x == r) for r, _, _ in syncs},
+                        'longest_s': round(max((d for _, d, _ in syncs), default=0), 2),
+                        # write()s that returned while one of these calls was out: 0 means the kernel held them back
+                        'writes_returned_inside': sum(1 for _, d, t in syncs for w in landed if t + 0.01 < w < t + d - 0.01),
+                        'seconds_inside': round(sum(d for _, d, _ in syncs), 2)}
         out['size_before_close'] = size_at(o, 'f')
         t = time.monotonic()
         out['close'] = [result(os.close, fd), round(time.monotonic() - t, 2)]
@@ -515,7 +523,7 @@ def run(case):
 
 
 CASES = ['full3', 'full4', 'full6', 'seqfar', 'farfirst', 'overwrite', 'slow', 'down']
-PATTERNS = ['seq', 'strand', 'stall', 'header', 'twoends', 'backwards']
+PATTERNS = ['seq', 'strand', 'stall', 'header', 'twoends', 'twoends64', 'twoends64-close', 'backwards']
 assert all(a in CASES + PATTERNS + ['late', 'late-timeout'] or re.fullmatch(r'multi\d-w\d(-nocap)?(-q\d+)?', a) for a in sys.argv[2:]), CASES
 for name in sys.argv[2:] or CASES:
     try:
