@@ -1778,6 +1778,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_make_test_recipe.py
 	python3 tests/test_stage_evict_lru.py
 	python3 tests/test_create_retry_ack.py
+	python3 tests/test_opid_refresh_ack.py
 	python3 tests/test_apply_ring.py
 	python3 tests/test_posix_phase_trace.py
 
