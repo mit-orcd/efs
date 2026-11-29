@@ -16,13 +16,27 @@ REPORT that write() asked for.
   mount's truncate).
 - rewrite (K190's shape): O_TRUNC on a stored file, written front to back with chunk 3 held. The second mount sees at
   most 3 chunks, all new. Without the rule: 1 MiB with zeros at chunk 3.
-Not covered: the cut of a chunk partly stored, the forced unmount (tests/test_k201_ordered_size.py and
-scripts/evidence/k201/repro.py), a granted append, a file written by several mounts at once, and publication while the
-writer makes no further call (it has none, with or without the rule: scripts/evidence/k201/repro.py late).
-Arguments: the cases to run (default all). On a tree without the rule new, killed and rewrite fail and overwrite and
+- dropped, five times: one write() over several chunks with one chunk's record given up (EFS_FAULT_GIVE_UP: what
+  report-stuck does, forced). Four rounds write chunks 1-6 of a file stored up to chunk 1 and give up chunk 2; the fifth
+  (below) overwrites chunks 1-2 of a file stored up to chunk 3 and gives up chunk 1. The next call, fsync() (a close() in
+  the O_TRUNC round), runs the REPORT that gives up and discards, and returns EIO; so do fsync() and close() on every
+  descriptor and write(). close() releases its descriptor although it returns EIO. The whole write() is discarded (the
+  drop's log line counts its chunks and finds none still cached) and both mounts read the bytes stored before it: chunk 1
+  keeps its old bytes, nothing past the old size appears. Then, per round: ftruncate() or O_TRUNC succeeds (after the
+  ftruncate(), part and then all of discarded chunk 1 are written again, before this mount has asked for its row),
+  write() and fsync() work, half of chunk 2 written again reads back alone on the other mount, and a descriptor open at
+  the drop that never asked gets EIO once; or unlink() of the file, or rename() over it, succeeds. below: nothing was lost past the
+  stored size, and the file's error is devel's: write() and fsync() stay EIO after an ftruncate() too (its result is
+  printed).
+Not covered: report-stuck and report-span-lost themselves, a record given up while newer bytes of its chunk wait, a
+chunk whose PUT is in flight at the discard, writes merged into one unit (all unit test only), the cut of a chunk partly
+stored, the forced unmount (tests/test_k201_ordered_size.py and scripts/evidence/k201/repro.py), a granted append, a file
+written by several mounts at once, and publication while the writer makes no further call (it has none, with or without
+the rule: scripts/evidence/k201/repro.py late).
+Arguments: the cases to run (default all but dropped). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
 """
-import os, re, signal, sys, tempfile, time
+import errno, os, re, signal, sys, tempfile, time
 from pathlib import Path
 
 import k33_daemons
@@ -32,8 +46,9 @@ from k33_daemons import Cluster, Mount, fuse_ok, payload
 if not fuse_ok():
     print('K201 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
-CASES = sys.argv[1:] or ['new', 'killed', 'overwrite', 'hole', 'rewrite']
-assert set(CASES) <= {'new', 'killed', 'overwrite', 'hole', 'rewrite'}, CASES
+ALL = ['new', 'killed', 'overwrite', 'hole', 'rewrite', 'dropped']
+CASES = sys.argv[1:] or ALL[:-1]  # dropped has its own gate row
+assert set(CASES) <= set(ALL), CASES
 BLK, N = 1 << 17, 8
 SIZE, TAIL = N * BLK, b'x'
 work = Path(tempfile.mkdtemp(prefix='efs-k201m-', dir=os.environ.get('TMPDIR')))
@@ -41,16 +56,27 @@ env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k201m', [1, 2, 3], env)
 
 
+def fault_writer(name, **fault):
+    k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+    try:
+        return Mount(c, 1, name, env=dict(env, EFS_DCACHE_TRACE='1', **fault))
+    finally:
+        k33_daemons.FUSE = plain
+
+
 def held_writer(name):
     hold, fifo = work / f'{name}.hold', work / f'{name}.release'
     os.mkfifo(fifo)
     release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-    k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+    return fault_writer(name, EFS_FAULT_U1_HOLD=str(hold)), hold, fifo, release
+
+
+def result(call, *args):
     try:
-        m = Mount(c, 1, name, env=dict(env, EFS_FAULT_U1_HOLD=str(hold), EFS_DCACHE_TRACE='1'))
-    finally:
-        k33_daemons.FUSE = plain
-    return m, hold, fifo, release
+        call(*args)
+        return 'OK'
+    except OSError as e:
+        return errno.errorcode[e.errno]
 
 
 def wait_flushed(m, fd, data, mark, lines):
@@ -181,6 +207,94 @@ try:
         os.close(fd)
         assert see(other, 'rewrite') == (SIZE + 1, new + TAIL), ('rewrite', 'after close')
         os.close(release)
+        w.close()
+    for how in ('ftruncate', 'otrunc', 'unlink', 'rename', 'below') if 'dropped' in CASES else ():
+        give = work / f'{how}.giveup'
+        w = fault_writer(f'w-{how}', EFS_FAULT_GIVE_UP=str(give))
+        path = w.path / how
+        if how == 'rename':
+            (w.path / 'source').write_bytes(old[:BLK])
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        # chunks stored before, the chunk given up, the chunk the write() ends before, the lost byte its drop logs
+        head, ci, end, lost = (4, 1, 3, -1) if how == 'below' else (2, 2, 7, 2 * BLK)
+        assert os.pwrite(fd, old[:head * BLK], 0) == head * BLK
+        os.fsync(fd)
+        asks, quiet = os.open(path, os.O_RDONLY), os.open(path, os.O_RDONLY)
+        ino = os.fstat(fd).st_ino
+        give.write_text(f'{ci}\n')
+        assert os.pwrite(fd, new[BLK:end * BLK], BLK) == (end - 1) * BLK
+        assert 'fault-give-up' not in w.text(), (how, 'given up before the first call')
+        first = os.dup(fd) if how == 'otrunc' else fd
+        ran = result(os.close if how == 'otrunc' else os.fsync, first)
+        assert ran == 'EIO' and re.search(rf'(?s)fault-give-up ino={ino} ci={ci}.*report-drop ino={ino} ', w.text()), (
+            how, 'the call that ran the REPORT', ran)
+        got = [result(os.fsync, fd), result(os.fsync, asks), result(os.pwrite, fd, TAIL, 0)]
+        gone = os.dup(fd)
+        late = os.open(path, os.O_WRONLY)
+        got += [result(os.close, gone), result(os.fsync, late), result(os.close, late)]
+        assert got == ['EIO'] * 6 and not give.exists(), (how, 'after the give-up', got)
+        released = [result(os.fstat, x) for x in (gone, late)]
+        assert released == ['EBADF'] * 2, (how, 'close() returned EIO', released)
+        drops = re.findall(rf'report-drop ino={ino} lost={lost} chunks=(\d+) bytes=(\d+) kept=(\d+)', w.text())
+        total = tuple(sum(int(d[i]) for d in drops) for i in range(3))
+        assert total == (end - 1, (end - 1) * BLK, 0), (how, 'the whole write() discarded, none cached', drops)
+        stored = old[:head * BLK]
+        # on the writer through a descriptor already open: closing one more would be one more EIO
+        if how != 'ftruncate':  # that round writes a discarded chunk before this mount has asked for its row again
+            got = (os.fstat(asks).st_size, os.pread(asks, SIZE, 0))
+            assert got == (head * BLK, stored), (how, 'writer after the drop', got[0], len(got[1]))
+        got = see(other, how)
+        assert got == (head * BLK, stored), (how, 'after the drop', got[0], len(got[1]))
+        t = time.monotonic()
+        if how == 'below':
+            cut = result(os.ftruncate, fd, BLK)
+            took = time.monotonic() - t
+            got = [result(os.pwrite, fd, TAIL, 0), result(os.fsync, fd), result(os.fsync, quiet)]
+            assert got == ['EIO'] * 3, (how, 'the error stands', cut, got)
+            want = (BLK, old[:BLK]) if cut == 'OK' else (head * BLK, stored)
+            assert see(other, how) == want, (how, 'after ftruncate()', cut)
+            closes = [result(os.close, x) for x in (fd, asks, quiet)]
+            assert [result(os.fstat, x) for x in (fd, asks, quiet)] == ['EBADF'] * 3, (how, closes)
+            print(f'K201 dropped: {how} ftruncate() {cut} in {took:.3f} s, write() {got[0]}, close() {closes}, '
+                  f'drop lines {len(drops)}')
+        elif how in ('unlink', 'rename'):
+            done = result(os.unlink, path) if how == 'unlink' else result(os.rename, w.path / 'source', path)
+            took = time.monotonic() - t
+            assert done == 'OK', (how, done)
+            if how == 'unlink':
+                assert result(os.stat, other.path / how) == 'ENOENT', (how, 'still there')
+            else:
+                assert see(other, how) == (BLK, old[:BLK]), (how, 'renamed over')
+            closes = [result(os.close, x) for x in (fd, asks, quiet)]
+            assert [result(os.fstat, x) for x in (fd, asks, quiet)] == ['EBADF'] * 3, (how, closes)
+            print(f'K201 dropped: {how} OK in {took:.3f} s, then close() {closes}, drop lines {len(drops)}')
+        else:
+            if how == 'ftruncate':
+                os.ftruncate(fd, 2 * BLK)
+            else:
+                os.close(os.open(path, os.O_WRONLY | os.O_TRUNC))
+                stored = bytes(2 * BLK)
+            took = time.monotonic() - t
+            got = see(other, how)
+            assert got == ((2 * BLK, stored) if how == 'ftruncate' else (0, b'')), (how, 'truncated', got[0])
+            # part of the discarded chunk 1, which was stored before the write(), then all of it
+            for at, part in ((BLK + 100, new[:1000]), (BLK, new[2 * BLK:3 * BLK])) if how == 'ftruncate' else ():
+                got = [result(os.pwrite, fd, part, at), result(os.fsync, fd)]
+                assert got == ['OK', 'OK'], (how, 'rewrite of a discarded chunk', at, got)
+                stored = stored[:at] + part + stored[at + len(part):]
+                for m in (w, other):
+                    got = see(m, how)
+                    assert got == (2 * BLK, stored), (how, m is w, 'discarded chunk rewritten', at, got[0])
+            half = old[4 * BLK:4 * BLK + BLK // 2]
+            assert os.pwrite(fd, half, 2 * BLK) == len(half)
+            got = [result(os.fsync, fd), result(os.fsync, asks), result(os.fsync, quiet), result(os.fsync, quiet)]
+            assert got == ['OK', 'OK', 'EIO', 'OK'], (how, 'after the truncate', got)
+            for m in (w, other):
+                got = see(m, how)
+                assert got == (2 * BLK + len(half), stored + half), (how, m is w, 'rewritten', got[0])
+            print(f'K201 dropped: {how} OK in {took:.3f} s, drop lines {len(drops)}')
+            for f in (fd, asks, quiet):
+                os.close(f)
         w.close()
     other.close()
     print('K201 mounted PASS:', ' '.join(CASES))

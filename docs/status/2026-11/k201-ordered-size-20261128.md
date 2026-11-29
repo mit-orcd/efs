@@ -18,7 +18,8 @@ section 6 and sections 11 to 14 on `62034dc10` against devel `510e9a496`; the re
 `580272043` against devel `08e7fd97e`; the first table of section 10 on
 `26c048a73`; the rest of sections 2, 8 and 9, the second table of section 4 and the 8 s stall of section 6 on
 `dd8dd2716` against devel `a1898c463`; sections 3, 5 and 7 and the first tables of sections 4 and 6 at `fa2d08e6d`
-(devel `4e872f068` merged) or the commit named there. No protocol change, no sleep, no bound or existing budget raised.
+(devel `4e872f068` merged) or the commit named there; section 15 and the trial merge of section 12 on the builds named
+there. No protocol change, no sleep, no bound or existing budget raised.
 
 ## 1. The defect and the change, in POSIX terms
 
@@ -363,7 +364,7 @@ An independent reading of `0586cc53b` found five things, fixed or answered as fo
 | a reply that arrived after this mount's truncate raised the published size again | later `REPORT`s of that file | the rule switched off below the old size | raised only if no truncate or new content epoch followed the send |
 | two per-chunk "stored up to" marks survived a rewrite of the cache slot | `REPORT` of a rewritten chunk | by reading, a claim over bytes not stored | reset with the slot |
 | a landed store below the cut asks for no `REPORT` | `stat()` on a second mount, writer idle | the shorter size until the writer's next `write()`, `fsync()`, `close()` or unmount; devel leaves its own unpublished records the same way (section 7) | **not changed** (needs a new kick in the report loop) |
-| a record dropped after a writeback error is not noted as lost | `stat()` on a second mount after the error | later bytes may publish past it; the writer gets `EIO` | **not changed**: noting it would hold the file's size until a truncate and fail every later `fsync()` behind it |
+| a record dropped after a writeback error is not noted as lost | `stat()` on a second mount after the error | later bytes may publish past it; the writer gets `EIO` | changed after this table: noted, and what lies past it discarded (section 15) |
 
 ## 11. Chunks a plain sequential write leaves unstored until a later call
 
@@ -430,6 +431,38 @@ Both failed runs' mount logs end the call `report-sync-fail stage=report-retry r
 Devel `08e7fd97e`, the same test, 6 copies at once, 3 rounds: 18 of 18 passed, 66.0 to 92.0 s per run.
 Budget row 115 s, 2 slots (1.25 times 90.6 s); the budgeted gate becomes 1715 of 1750 s. **With this test the branch's
 `make test-long` fails in some runs until the gate on new writes is called.**
+
+**`ftruncate()` beside a lower writer** ([`ftruncate_beside.py`](../../../scripts/evidence/k201/ftruncate_beside.py)):
+the same two writers, 64 MiB each, one `ftruncate()` after the other in place of `close()`; `580272043` against devel
+`08e7fd97e`, fcstor004, TCP, 3 runs per mode and build, one at a time. `ahead` sets the size 1 MiB past the lower
+writer's end, `behind` half way back into it, `zero` 0.
+
+| Mode | Calls per run, a2 / devel | Longest call s, a2 / devel | Result, both builds |
+|---|---|---|---|
+| `ahead` | 918–1,025 / 1,023–1,024 | 3.83–3.90 / 3.83–3.88 | every call 0, no `write()` error, `close()` 0; the 1,024 blocks per run that had to survive read back |
+| `behind` | 999–1,025 / 1,022–1,026 | 3.85–3.92 / 3.90–4.88 | every call 0, no error; almost no block had to survive (each call cuts the writer's range) |
+| `zero` | 1,016–1,024 / 1,008–1,025 | 0.01–0.35 / 0.01–1.56 | as `behind` |
+
+- 18 runs, no `EBUSY`. Runs this few do not show it cannot happen. Calls whose trace shows a one-file `REPORT`
+  claiming less than 1 GiB occur on devel too, so they do not show how often a2 held records during a call.
+- 768 MiB per writer was tried first and stopped: the lower writer was at about 280 MiB after 440 s on a2.
+
+**With K171's gate on new writes** (trial merge, not committed to this branch: `c721b52a2` with
+`claude/k171-close-deadline-75ee53` at `2ee514e14`, and the call `unit_gate_cut` in `report_cut_files` for a round that
+holds records of the file past a cut below its lost byte; local branch head `492f94578`, before section 15's discard of
+a whole `write()`; fcstor004, `mlx5_0`, against devel `08e7fd97e`):
+
+| Test | Trial merge | devel |
+|---|---|---|
+| `test_k201_mounted.py`, its rewrite of the unkicked chunk removed (K171 kicks an idle writer's chunk) | 20 of 20 alone, 5.2 to 8.2 s; 12 of 12 six at once, 6.7 to 8.6 s | - |
+| the same test on `580272043`, which has no such kick (control) | 0 of 5: size 0 after the release, writer idle, 13.2 to 14.8 s | - |
+| `test_k201_twoends.py` alone | 20 of 20, 16.9 to 26.1 s | 20 of 20, 18.0 to 23.8 s |
+| the same, 4 rounds of 6 copies at once | 24 of 24, 85.3 to 99.7 s | 24 of 24, 85.6 to 98.5 s |
+
+`ftruncate_beside.py` on the trial merge, TCP, 64 MiB, 3 runs per mode: 9 of 9 runs, every call 0, no `write()` error,
+`close()` 0, 0 wrong blocks; `ahead` 1,005 to 1,024 calls, longest 3.96 to 4.23 s; `behind` 1,001 to 1,029, 3.85 to
+4.07 s; `zero` 998 to 1,025, 0.01 to 0.76 s. `efs-fuse` `816371d69887`, `efsd` `e82d1f6b5ae7`, faults `52b819268c58`.
+These runs are to be repeated on a devel that holds K171; the slowest run is 15 s under the test's 115 s budget.
 
 ## 13. A real silent or slow member: what `write()` returns, a2 and devel (Nov 29)
 
@@ -516,7 +549,108 @@ devel `510e9a496`, `mlx5_0`, 3 runs per cell, 48 runs. In all of them every `wri
   In the two a2 runs whose mount logs were read, `g`'s own flush ended `dcache-flush-fail stage=put-window rc=-13`.
   Why a call waits was not traced.
 
-## 15. Not covered
+## 15. A chunk given up: its `write()` and the bytes past it are discarded (S4b)
+
+The mount **gives a chunk up** when it stops trying to store bytes it accepted: `report-stuck` (the servers refuse the
+record again and again), `report-span-lost` (no stored object the record can be rebuilt from), or the forced unmount's
+discard on a full store. Before this change `report-stuck` and `report-span-lost` recorded nothing, so a later chunk
+could be published past the lost one (section 10, last finding). Two earlier forms were not committed: holding what lies
+past the lost byte left cached bytes nothing could publish; discarding only those bytes published the lower part of a
+`write()` over several chunks whose rest never arrives. The coordinator ruled for neither.
+
+Rule: **a `write()` that holds a given-up chunk is discarded whole**, in every position. The **lost byte** is the start
+of the first chunk of that `write()` (a single-chunk `write()`: the given-up chunk's start; at the forced unmount, the
+end of that chunk's already stored part), but not below the published size; accepted bytes past it are discarded too. In POSIX terms: after a failed writeback the writer
+is told `EIO`; the failed `write()` and what it wrote past it and had not synced are discarded; `read()` on that mount
+then returns what the servers hold. A local file system may do that after a writeback error. "A `write()`" is one request
+to the mount: at most the `max_write` agreed at mount time; a longer system call arrives as several requests, each on its
+own. `write()`s that share a chunk and are not yet published count as one.
+
+| The given-up `write()` lies | What every mount reads | Size | `write()`, `fsync()`, `close()` afterwards |
+|---|---|---|---|
+| wholly past the published size | none of it | ends at or before its first byte | -1 `EIO` until a truncate to or below that byte |
+| across the published size | none of it: chunks below keep their old bytes, chunks past are absent | unchanged | -1 `EIO` until a truncate to or below the published size |
+| wholly at or below the published size | none of it: the old bytes | unchanged | -1 `EIO` **until unmount**, as devel; a truncate succeeds and does not end it |
+
+| Call | Condition | devel (by reading) | This build | Stored data |
+|---|---|---|---|---|
+| `write()` | any offset of the file, any descriptor, after the give-up | -1 `EIO` until unmount | -1 `EIO`, until the truncate above where there is one | nothing accepted |
+| `fsync()`, `close()` | every descriptor open at the give-up | `EIO` | `EIO`; none returns 0 while the error stands. After the truncate, a descriptor that was not yet told gets `EIO` once, one that was gets 0 | nothing of the discarded bytes |
+| `fsync()`, `close()` | of a `write()` that shares the dead `write()`'s unit, or that stored into one of its chunks before the discard | - | `EIO`; its `write()` had returned the count | discarded with the chunk |
+| `write()` that raced the give-up | accepted past the lost byte | published later | discarded by the next `REPORT`; the following `fsync()`/`close()` returns `EIO` | not stored |
+| `stat()`, `read()` | this mount and any other | size past the lost byte once later chunks are published: zeros at the lost chunk | as the first table | chunks of the dead `write()` and past the byte are not published |
+| `ftruncate()`, `truncate()`, `open(O_TRUNC)` | this mount, new size at or below the lost byte | 0; `write()` stays `EIO` | 0, and the error ends: `write()`, `fsync()`, `close()` work, another mount reads the new bytes | as truncated |
+| `ftruncate()` as above | while a chunk of the dead `write()` still has its `PUT` in flight | - | 0; the chunk is discarded when it lands, and one more `fsync()`/`close()` returns `EIO` (unit only) | never published |
+| `write()` into such a chunk's range, one chunk or several | after that truncate, before it landed | - | the mount publishes the file first and then accepts it; by reading `EBUSY` after 8 such rounds, or the errno of that publication (unit only) | as written |
+
+- **Nothing else clears the lost byte.** A rewrite of the lost chunk cannot happen (`write()` is refused). By reading:
+  a truncate to a larger size and a truncate by another mount do not clear it. Without one, the size and what `read()`
+  returns stay as above until unmount.
+- **devel's writeback error lasts until unmount** (by reading: it is resolved only when a stalled chunk later
+  publishes), on `write()` and on `fsync()`/`close()` of every descriptor, later ones included. A loss wholly at or
+  below the published size keeps exactly that; it also stays if a later loss in the same file is truncated away.
+- **Which cached chunks go:** every chunk of the dead `write()`'s unit, the ones the `REPORT` carried, and every other
+  cached chunk of the file that starts at or past the lost byte with accepted bytes (written but never put). One whose
+  `PUT` is in flight goes with the `REPORT` its landing asks for. The mount's record of each discarded chunk's place is
+  forgotten and asked for again, so its own `read()` returns the servers' bytes.
+- **Not discarded:** (a) a record given up while newer accepted bytes of the same chunk are still to be stored: no lost
+  byte is recorded and its `write()` stays whole; (b) no memory for the per-file note: nothing past it is discarded and
+  no file's size grows until unmount (as before, by reading, not run); (c) an entry owned by an append writer state (the
+  mounted client creates none, by reading).
+- **Case (a) in POSIX terms.** `write()` of bytes A to a chunk; while A's record is being refused, `write()` of bytes B
+  to the same chunk; A is given up. Every `fsync()`, `close()` and later `write()` of the file returns `EIO` until
+  unmount; no truncate ends it. Another mount sees a size that stops before B until B is stored and a `REPORT` of the
+  file follows (a landed store does not ask for one by itself, section 10); then it reads the chunk (by reading, B's `PUT` carries
+  the entry's written ranges, A's among them; not run on a mount). If B is given up too, the chunk is the given-up one.
+  Unit cases `abandoned-newer`, `abandoned-newer-flying`, `abandoned-newer-too`.
+- **Log:** one line per file and `REPORT` that discards:
+  `report-drop ino=… lost=… chunks=… bytes=… kept=…: of a given-up write, discarded; writeback error`; `lost=-1` when no
+  byte is recorded. A discarded chunk keeps no cached copy; `kept` counts entries still cached.
+
+**Mounted** (`tests/test_k201_mounted.py dropped`, new `test-long` row): one `write()` with one chunk given up by
+`EFS_FAULT_GIVE_UP` in `tests/faults/fullwait-client` (the same three calls as `report-stuck`; the servers' refusal
+itself is not forced). Four rounds write chunks 1 to 6 of a file stored up to chunk 1 and give up chunk 2 (the
+`write()` lies across the published size), ending in `ftruncate()`, `O_TRUNC`, `unlink()` and `rename()` over the file.
+The fifth, `below`, overwrites chunks 1 and 2 of a file stored up to chunk 3 and gives up chunk 1.
+
+| Call, in order | Returns |
+|---|---|
+| the first call after the `write()`, which runs the `REPORT` that gives up and discards: `fsync()`; in the `O_TRUNC` round `close()` | -1 `EIO` |
+| `fsync()` on the writing and on a second descriptor, `write()`, `close()`, `fsync()` and `close()` on a descriptor opened afterwards | -1 `EIO`, all six |
+| `fstat()` on a descriptor whose `close()` returned `EIO` | -1 `EBADF`: released |
+| `read()` on a second mount and, except in the `ftruncate()` round, on the writer's open descriptor | the bytes stored before the `write()`, old chunk 1 included; the old size; one `report-drop` line (6 chunks; `below`: 2), `kept=0` |
+| `ftruncate()` or `O_TRUNC`; then a half chunk `write()` and `fsync()` | 0; both mounts read it. A descriptor open at the drop that never asked gets `EIO` once |
+| `ftruncate()` round, before that: 1,000 bytes, then all 128 KiB, into discarded chunk 1, whose row the writer has not asked for since the drop; `fsync()` after each | 0 each; both mounts read the new bytes over the old chunk |
+| `unlink()` of the file; `rename()` of another file over it | 0; the second mount sees `ENOENT`, or the other file's bytes. The three old descriptors' `close()` returns `EIO` and releases them |
+| `below`: `ftruncate()` to one chunk; then `write()`, `fsync()` | 0, the second mount sees one old chunk; both -1 `EIO`; every `close()` `EIO` and releases |
+
+A `REPORT` that only discarded returns success to the report loop; the caller's `EIO` comes from the writeback error.
+
+**Unit** (`tests/test_k201_ordered_size.py`, plain, ThreadSanitizer and AddressSanitizer): the `write()` wholly past,
+across and wholly below the published size; two units merged by a later `write()` beside a separate one; one still being
+copied; one no record of the `REPORT` names; one given up after the `REPORT` was framed; a `PUT` in flight across a
+truncate; the forced unmount's discard of a unit; and the discard cases of single chunks (in flight, never put, no cached
+entry, newer bytes, below the published size). `tests/test_pub_units.py`: no `REPORT` carries or retires a dead unit, a
+`write()` of one chunk or several does not join one while a chunk of it is unpublished. Mutants
+([`drop_mutants.py`](../../../scripts/evidence/k201/drop_mutants.py), 41 changes in `write.c`, `ops.c` and
+`wb_recovery.h`): 41 of 41 caught.
+
+**The forced unmount inside a `write()` over several chunks** is the forced-unmount test (section 2: 1 MiB `write()`s).
+All 23 runs on the build of `f3737a89b` and all 23 on this build pass with a size of 1,048,576. The drop line of the
+mount log reads `lost=1048576`, the first byte of the `write()` that holds the held chunk, except in one run on this
+build: `lost=5242880`. The discard takes only chunks with no `PUT` in flight (in that run chunk 11's was in flight), so
+the held `write()` was not given up; its cached chunks held the claim below it until the process ended. By reading, not
+reproduced: a `REPORT` running beside the discard reads the lost byte before it walks the cache, so it could miss a
+chunk discarded in between and claim past it (the same order since a2's first form); **open**.
+
+On this build, fcstor004: `dropped` 20 of 20 alone (4.5 to 6.1 s) and 24 of 24 six at once (4.9 to 7.7 s);
+`test_k201_mounted.py` 5 of 5 (5.6 to 6.5 s); the forced-unmount test 5 alone and 18 six at once (34.2 to 37.0 s). The
+budget row of `dropped` is 10 s (budgeted gate 1716 of 1750 s). `close()` beside a writer (section 12) failed in 3 of 5
+runs on the build of `f3737a89b`, each `report-sync-fail stage=report-retry rc=-13`, no drop line.
+**Not covered mounted:** merged units, chunks no `REPORT` carried, a `PUT` in flight at the discard other than in that
+run, the newer-bytes case.
+
+## 16. Not covered
 
 | Call | Condition | What it can return |
 |---|---|---|
@@ -525,15 +659,15 @@ devel `510e9a496`, `mlx5_0`, 3 runs per cell, 48 runs. In all of them every `wri
 | same, and on a second mount | a file written by several mounts at once: one mount's cut does not bound another's claim | zeros |
 | `read()` by another client, and after a forced unmount | a `REPORT` the server takes in part: the size is applied, refused chunks are resent (section 8). Zeros until the resend is applied (seen, up to 3.1 s after a read); if the resend is lost on a full store, zeros that stay (by reading, not run) | zeros, no errno |
 | `read()` by another client | a chunk the background flusher does not store before a later call (section 11, devel too); with this rule the size stays before it. Not part of this change | the shorter file |
-| same | an abandoned record (writeback error), or a cache entry owned by a writer state, which the cut search skips | later bytes may publish past it |
+| same | a cache entry owned by a writer state, which the cut search skips; the cases not discarded in section 15 | later bytes may publish past it |
 | `fsync()`, `close()` | a held round that ends busy inside its wait or flush | `EIO`, as before |
-| `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`: not reproduced. `ftruncate()`: by reading `EBUSY`, not run |
+| `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`, `ftruncate()`: not reproduced; by reading `ftruncate()` can return `EBUSY` after the same 16 rounds |
 | `write()` | a chunk's store stalls longer than the call's 30 s limit while held chunks fill the cache; any file of the mount (section 6) | `EIO` |
 | `read()` after a later `ftruncate()` upward or far `pwrite()` | the claim ends inside a published chunk and the writer then dies (reading of the K184 session, not run) | the dead writer's bytes past the claim, where POSIX gives zeros |
 
 The metadata cost of the per-file table was not measured on its own.
 
-## 16. Reproduce
+## 17. Reproduce
 
 Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro.py),
 [`scripts/evidence/k201/after_unmount.py`](../../../scripts/evidence/k201/after_unmount.py),
@@ -586,6 +720,10 @@ TMPDIR=<dir> EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_p
 # section 13, plain build with tests/faults/efsd; <tr>: tcp or rdma; modes member, slowput, slowput2 (six members)
 EFS_TRANSPORT=<tr> TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD slowput 40
 python3 scripts/evidence/k201/stall_chunktime.py <dir>/efs-k201s-slowput-*          # section 13, chunk store times
+EFS_TRANSPORT=tcp K201_FT_MB=64 TMPDIR=<dir> EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k201/ftruncate_beside.py ahead   # section 12; behind, zero
+EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_k201_mounted.py dropped        # section 15
+python3 scripts/evidence/k201/drop_mutants.py                                         # section 15, from the repo root
+python3 tests/test_pub_units.py                                                       # section 15
 # section 14, in the stick_chunk3.py copies (short and long); release after 10 or 40 s; also: close
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 <repo>/scripts/evidence/k201/stall_sync.py $PWD fsync 40)
 ```
@@ -623,6 +761,8 @@ and stop their members; delete the run directories.
 | branch `a123c9478` | `b8cb94281f78` | `85d11e6c0886`, faults `7976a2aa0cbe` |
 | branch `580272043` | `2b8fb884e149` | `4f6e0ea8e36b`, faults `ef2abe7501a7` |
 | `580272043` with the send trace / fault build | `e6d8e61140c5` / `e0b62a85e972` | `259866888c3e`, faults `72dfbce31dca` / faults `650f160acd9b` |
+| section 15, `f3737a89b` with its mounted test | `b424ceea72d2` | `7f1faacbc651`, faults `1a9c42605532` |
+| section 15, the source of the commit that adds its walls | `84431578b65e` | `fe5b2d281be8`, faults `0d501ad8dc48` |
 | devel `08e7fd97e` with the send trace / fault build | `0bcd62b5322e` / `9c8aa6e358ed` | `96aeb35aadc6`, faults `5d10e34ce4c9` / faults `bc9ba05ea43d` |
 
 The devel trees take the branch's `scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py` (devel

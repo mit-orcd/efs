@@ -1592,6 +1592,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k201_mounted.py
+	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
 	python3 tests/test_bench_published.py

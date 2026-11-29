@@ -142,21 +142,26 @@ int main(void)
     assert(n == 1 && u->n == 0);
     /* K201: a dead unit (a chunk of it was given up). No shape carries it, whatever its records say, and a REPORT
      * that framed it before does not retire it. No write joins it while a chunk of it is unpublished: it is refused
-     * and publishes first. Another range is not held up. Once nothing is left of it, the write forms its own. */
+     * and publishes first; so is a one-chunk write into it. Another range is not held up. Once nothing is left of
+     * it, the write forms its own. */
     memset(g_has_ent, 0, sizeof(g_has_ent));
     assert(BEGIN(5, 0, 2 * CS) == EFS_OK); END(5, 0, 2 * CS);
     landed(0, 0x20); landed(1, 0x21);
     r[0] = rec(7, 0, 0x20); r[1] = rec(7, 1, 0x21);
     n = shape(r, seq, 2, &sent, &ns, &held, &nh);
     assert(n == 2 && ns == 1 && u->n == 1);
-    u->span[0].dead = 1;
+    u->span[0].dead = 1; g_unit_dead++; /* what unit_kill does */
     report_units_published(sent, ns); assert(u->n == 1);
     r[0] = rec(7, 0, 0x20); r[1] = rec(7, 1, 0x21);
     n = shape(r, seq, 2, &sent, &ns, &held, &nh);
     assert(n == 0 && ns == 0 && nh == 2 && u->n == 1); free(held); held = NULL; nh = 0;
     assert(BEGIN(5, CS + 5, CS) == EFS_ERR_AGAIN && u->n == 1 && u->span[0].hi == 1 && !g_unit_writers);
     assert(BEGIN(6, 8 * (uint64_t)CS, 2 * CS) == EFS_OK && u->n == 2); END(6, 8 * (uint64_t)CS, 2 * CS);
+    assert(BEGIN(5, CS + 5, 10) == EFS_ERR_AGAIN && u->n == 2 && !g_unit_writers);
+    assert(BEGIN(5, 20 * (uint64_t)CS, 10) == EFS_OK && !g_unit_writers);
+    assert(efs_client_unit_begin(8, 10, 10, &writers[5]) == EFS_OK && !unit_find(8, 0));
     memset(g_put, 0, sizeof(g_put));
+    assert(BEGIN(5, CS + 5, 10) == EFS_OK && u->n == 1 && !g_unit_dead && !g_unit_writers);
     assert(BEGIN(5, CS + 5, CS) == EFS_OK && u->n == 2);
     for (uint32_t k = 0; k < u->n; k++) assert(!u->span[k].dead && u->span[k].lo != 0);
     END(5, CS + 5, CS);

@@ -9234,6 +9234,8 @@ struct unit_ino {
     struct unit_span *span;
 };
 static struct unit_ino *g_units[UNIT_BUCKETS];
+/* K201: dead units, so that a one-chunk write looks for one only while there is one. Written under g_unit_mu. */
+static unsigned g_unit_dead;
 static pthread_mutex_t g_unit_mu = PTHREAD_MUTEX_INITIALIZER;
 /* K171: the REPORTs waiting for writers and the writers waiting at a gate,
  * all under g_unit_mu. */
@@ -9374,31 +9376,28 @@ static int unit_empty(efs_ino_t ino, const struct unit_span *sp)
 int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
                           struct efs_unit_writer *writer)
 {
-    uint32_t lo, hi, writers = 1, k;
+    uint32_t lo = UINT32_MAX, hi = 0, writers = 1, k; /* empty: overlaps nothing, unless unit_range sets it */
     struct unit_ino *u;
     int grew = 1;
     int unit = unit_range(offset, len, &lo, &hi);
 
-    /* A single-chunk write takes the lock only while some file is gated. One
-     * that misses a gate just raised is held by the next shape, and that gate
-     * stays up. */
-    if (!unit && !__atomic_load_n(&g_unit_gates, __ATOMIC_ACQUIRE))
+    /* A single-chunk write takes the lock only while some file is gated or a
+     * unit is dead. One that misses a gate just raised is held by the next
+     * shape, and that gate stays up. */
+    if (!unit && !__atomic_load_n(&g_unit_gates, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&g_unit_dead, __ATOMIC_ACQUIRE))
         return EFS_OK;
     pthread_mutex_lock(&g_unit_mu);
     if (unit_gated(ino, offset, len)) {
         pthread_mutex_unlock(&g_unit_mu);
         return EFS_ERR_BUSY;
     }
-    if (!unit) {
-        pthread_mutex_unlock(&g_unit_mu);
-        return EFS_OK;
-    }
-    u = unit_find(ino, 1);
+    u = unit_find(ino, unit);
     if (!u) {
         pthread_mutex_unlock(&g_unit_mu);
-        return EFS_ERR_NOMEM;
+        return unit ? EFS_ERR_NOMEM : EFS_OK;
     }
-    if (u->append_prepared) {
+    if (unit && u->append_prepared) {
         pthread_mutex_unlock(&g_unit_mu);
         return EFS_ERR_AGAIN;
     }
@@ -9407,11 +9406,16 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
         if (!u->span[k].dead || u->span[k].lo > hi || u->span[k].hi < lo) {
             k++;
         } else if (unit_empty(ino, &u->span[k])) {
+            __atomic_sub_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
             u->span[k] = u->span[--u->n];
         } else {
             pthread_mutex_unlock(&g_unit_mu);
             return EFS_ERR_AGAIN;
         }
+    }
+    if (!unit) {
+        pthread_mutex_unlock(&g_unit_mu);
+        return EFS_OK;
     }
     while (grew) { /* a widened interval can reach one more unit */
         grew = 0;
@@ -9905,14 +9909,10 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
      * REPORT has no chunk records with which to visit it. Retire only units
      * whose every chunk proves settled and has no unpublished object. */
     for (uint32_t k = 0; k < p->unit->n; ) {
-        struct unit_span *span = &p->unit->span[k];
-        int empty = !span->writers;
-        for (uint32_t ci = span->lo; empty && ci <= span->hi; ++ci) {
-            uint64_t object = 0;
-            empty = unit_chunk_state(p->ino, ci, &object) && !object;
-        }
-        if (empty) p->unit->span[k] = p->unit->span[--p->unit->n];
-        else ++k;
+        if (unit_empty(p->ino, &p->unit->span[k])) {
+            if (p->unit->span[k].dead) __atomic_sub_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
+            p->unit->span[k] = p->unit->span[--p->unit->n];
+        } else ++k;
     }
     int occupied = p->unit->n != 0 || p->unit->append_prepared;
     if (!occupied) p->unit->append_prepared = 1;
@@ -10237,6 +10237,8 @@ static int unit_kill(efs_ino_t ino, uint32_t ci, uint64_t *at, uint64_t *end)
     struct unit_ino *u = unit_find(ino, 0);
     for (uint32_t k = 0; u && !found && k < u->n; k++)
         if (u->span[k].lo <= ci && u->span[k].hi >= ci) {
+            if (!u->span[k].dead)
+                __atomic_add_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
             u->span[k].dead = 1;
             found = 1;
             lo = u->span[k].lo;
@@ -10268,8 +10270,10 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
         uint64_t lost = efs_client_lost_byte(ino), at = lost / data_chunk_size();
         for (uint32_t j = 0; j < u->n; j++) {
             struct unit_span *sp = &u->span[j];
-            if (lost != UINT64_MAX && sp->lo <= at && sp->hi >= at)
+            if (lost != UINT64_MAX && sp->lo <= at && sp->hi >= at && !sp->dead) {
+                __atomic_add_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
                 sp->dead = 1;
+            }
             if (!sp->dead)
                 continue;
             uint32_t out = 0, kept = 0;
@@ -10301,9 +10305,10 @@ static void unit_retire_dead(efs_ino_t ino)
     pthread_mutex_lock(&g_unit_mu);
     struct unit_ino *u = unit_find(ino, 0);
     for (uint32_t k = 0; u && k < u->n; ) {
-        if (u->span[k].dead && unit_empty(ino, &u->span[k]))
+        if (u->span[k].dead && unit_empty(ino, &u->span[k])) {
+            __atomic_sub_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
             u->span[k] = u->span[--u->n];
-        else
+        } else
             k++;
     }
     pthread_mutex_unlock(&g_unit_mu);

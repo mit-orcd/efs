@@ -71,6 +71,7 @@ def struct(name):
 unit_globals = ''.join(re.search(r'^static [^;=(]*\b' + n + r'\b[^;(]*;.*$', w, re.M)[0] + '\n' for n in (
     'g_units', 'g_unit_mu', 'g_unit_cv', 'g_unit_sleepers', 'g_unit_writers', 'g_unit_writer_seq',
     'g_unit_gates', 'g_unit_version'))
+unit_globals += (re.search(r'^static unsigned g_unit_dead;$', w, re.M) or [''])[0] + '\n'  # absent on a base tree
 units = (re.search(r'^#define UNIT_BUCKETS.*$', w, re.M)[0] + '\n' + struct('unit_span') + struct('unit_ino') +
          struct('unit_gate') + unit_globals +
          ''.join(fn(w, n) for n in ('unit_find', 'unit_range', 'unit_gated', 'unit_wake')) +
