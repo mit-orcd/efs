@@ -8,10 +8,10 @@ static inline void efs_record_put_be16(uint8_t *p, uint16_t v)
 {
     for (unsigned i = 2; i; ) { p[--i] = (uint8_t)v; v >>= 8; }
 }
-static inline uint16_t efs_record_get_be16(const uint8_t *p)
+static inline uint64_t efs_record_get_be16(const uint8_t *p)
 {
-    uint16_t v = 0;
-    for (unsigned i = 0; i < 2; i++) v = (uint16_t)((v << 8) | p[i]);
+    uint64_t v = 0;
+    for (unsigned i = 0; i < 2; i++) v = (v << 8) | p[i];
     return v;
 }
 
@@ -19,10 +19,10 @@ static inline void efs_record_put_be32(uint8_t *p, uint32_t v)
 {
     for (unsigned i = 4; i; ) { p[--i] = (uint8_t)v; v >>= 8; }
 }
-static inline uint32_t efs_record_get_be32(const uint8_t *p)
+static inline uint64_t efs_record_get_be32(const uint8_t *p)
 {
-    uint32_t v = 0;
-    for (unsigned i = 0; i < 4; i++) v = (uint32_t)((v << 8) | p[i]);
+    uint64_t v = 0;
+    for (unsigned i = 0; i < 4; i++) v = (v << 8) | p[i];
     return v;
 }
 

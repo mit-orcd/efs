@@ -50,7 +50,14 @@ int main(void) {
         assert(efs_record_get_be{bits}(out + offset) == UINT{bits}_MAX);
     }}
 '''
-        source += 'return 0; }\n'
+        source += r"""
+    memset(out, 0xff, sizeof(out));
+    /* Mapping sums decoded counters before assigning to a uint64_t. */
+    assert(efs_record_get_be32(out) + efs_record_get_be32(out + 4) ==
+           UINT64_C(8589934590));
+    return 0;
+}
+"""
         with tempfile.TemporaryDirectory(prefix='efs-record-endian-') as tmp:
             c = Path(tmp) / 'fixture.c'
             binary = Path(tmp) / 'fixture'

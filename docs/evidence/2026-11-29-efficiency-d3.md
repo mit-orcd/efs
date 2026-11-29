@@ -11,7 +11,7 @@ below; Linux integration and sanitizers remain NOTRUN here.
 Source base: `08e7fd97ef0e098b537223c1547d1f96cd27dc26`. Tested implementation is
 the commit introducing this page (resolve with `git log -1 --format=%H --
 docs/evidence/2026-11-29-efficiency-d3.md`). The private header SHA-256 is
-`3021af39ffce56efc5316e009d4e8847e849649a75fbea65a514118b37cd56c5`.
+`010bbc1fc2da1a6ed18806016fe7abda53c9e7b58ddbd444899e7ae800560c68`.
 Raw source hashes and exact compiler commands are retained with the logs below.
 No installed EFS binary was used.
 
@@ -67,3 +67,10 @@ candidate-alive and validate-once tests, full build/suite and ASan/TSan gates.
 The coordinator owns Makefile header dependencies, Python-test wiring,
 `tests/budgets.tsv`, navigation graph refresh and aggregate evidence. No limits,
 timeouts, attempts or sleeps were added or increased.
+
+Independent review found that narrowing getter return types changed promotion
+in mapping's sum of two decoded 32-bit counters. All getters now preserve the
+original `uint64_t` return type. A direct fixture requires two decoded maximum
+32-bit values to sum to 8,589,934,590 without casts. The narrowing-return mutant
+is rejected (exit 1); normal and ASan/UBSan regressions pass (exit 0). This
+correction supersedes the first implementation's narrower getter types.
