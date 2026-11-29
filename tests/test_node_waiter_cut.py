@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_counted|dial_answered|dial_answered_silent (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_silent|dial_thread|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_counted|dial_answered|dial_answered_silent|rdma (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -42,11 +42,16 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
           the same checkout dials once more past the mark, which stands until that redial's declaration is answered; then the
           mark is cleared and the connection is used (K106);
  dial_answered_silent  as dial_answered, but the redial's declaration is not answered: the mark stands unchanged, no other
-          checkout is let in while the redial waits, and the dial ends as cut (silent, no connection, no warning) (K106)."""
+          checkout is let in while the redial waits, and the dial ends as cut (silent, no connection, no warning) (K106).
+ rdma           a conn with an RDMA channel (stub: completion fd, control socket), the same wait (K205). In turn: a reply that lands
+          between the arm and the poll ends it at once by the completion fd; a socket shut there ends it by the control socket; with a
+          credit repost owed it looks again after efs_rdma_message_poll_ms; a live member's late reply is not cut; a completion wake
+          that is no reply does not end the wait, and a halted member is then cut, its conn not pooled again. Mutants:
+          scripts/evidence/k205b/mutants.py."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_counted','dial_answered','dial_answered_silent'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_counted','dial_answered','dial_answered_silent','rdma'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -156,6 +161,7 @@ code=r'''
 #include "efs/rdma.h"
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -202,7 +208,8 @@ int efs_conn_declare(struct efs_conn *c){
  silent_once=1;return EFS_ERR_NET;}
 static uint64_t rpc_dl;uint64_t efs_client_rpc_deadline_ms(void){return rpc_dl;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
-#define EFS_NODE_PROBE_MS 40
+static int probe_ms=40;
+#define EFS_NODE_PROBE_MS probe_ms
 #undef EFS_IO_TIMEOUT_MS
 #define EFS_IO_TIMEOUT_MS 300
 static void node_probe_maybe_start(int idx, int64_t now);
@@ -210,6 +217,24 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+/* An RDMA conn: cq is its completion fd, `reply` a whole frame in its ring, conn->fd the control socket. `act` is what
+ * happens between the first arm and the poll that follows it. */
+struct efs_rdma_conn{int cq[2],reply,looks,act;};
+enum{LAND=1,SHUT,REPOST,SPUR};
+int efs_conn_reply_watch(struct efs_conn *c){
+ struct efs_rdma_conn *r=c->rc;char x;
+ __atomic_fetch_add(&r->looks,1,__ATOMIC_SEQ_CST);
+ while(read(r->cq[0],&x,1)==1){}
+ if(__atomic_load_n(&r->reply,__ATOMIC_SEQ_CST))return EFS_CONN_REPLY_READY;
+ if(recv(c->fd,&x,1,MSG_PEEK|MSG_DONTWAIT)==0)return -1;                  /* retired */
+ if(__atomic_load_n(&r->looks,__ATOMIC_SEQ_CST)==1){
+  if(r->act==LAND||r->act==REPOST)__atomic_store_n(&r->reply,1,__ATOMIC_SEQ_CST);
+  if(r->act==LAND||r->act==SPUR)assert(write(r->cq[1],"c",1)==1);
+  if(r->act==SHUT)shutdown(c->fd,SHUT_RDWR);
+ }
+ return r->cq[0];
+}
+int efs_rdma_message_poll_ms(struct efs_rdma_conn *r){return r->act==REPOST?1:-1;}
 '''+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
@@ -231,6 +256,30 @@ int main(int argc,char **argv){
  for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);pthread_cond_init(&g_client.conn_cv[i],NULL);g_client.node_probe_fd[i]=-1;}
  strcpy(g_client.nodes[0].addr,"10.0.0.2");g_client.nodes[0].port=1234;g_client.nodes[0].id=3;g_client.node_count=1;
  char x;struct W w[2];reset();
+ if(!strcmp(which,"rdma")){
+  struct efs_rdma_conn r;
+  #define RDMA(a) do{reset();memset(&r,0,sizeof r);r.act=(a);assert(!pipe(r.cq)&&!fcntl(r.cq[0],F_SETFL,O_NONBLOCK));\
+   assert(!socketpair(AF_UNIX,SOCK_STREAM,0,w[0].sv));w[0].c=calloc(1,sizeof(*w[0].c));w[0].c->fd=w[0].sv[0];w[0].c->rc=&r;\
+   w[0].c->recv_timeout_ms=30000;w[0].done=0;g_client.conn[0][0]=w[0].c;g_client.conn_busy[0][0]=1;\
+   assert(!pthread_create(&w[0].t,NULL,waiter,&w[0]));}while(0)
+  #define JOINED() do{pthread_join(w[0].t,NULL);close(r.cq[0]);close(r.cq[1]);}while(0)
+  #define OPEN_AND_UNMARKED() (recv(w[0].sv[0],&x,1,MSG_DONTWAIT)<0&&errno==EAGAIN&&!g_client.node_down_until_ms[0]&&!g_client.node_mute[0]&&!g_client.conn_wait[0][0])
+  mode=ANSWER;probe_ms=500;      /* the three below end long before a probe step: an exchange means an event was missed */
+  RDMA(LAND);JOINED();assert(r.looks==2&&!DECLARES&&OPEN_AND_UNMARKED());finish(&w[0],0);
+  RDMA(SHUT);JOINED();assert(r.looks==2&&!DECLARES&&!g_client.conn_wait[0][0]&&!g_client.node_down_until_ms[0]);finish(&w[0],0);
+  RDMA(REPOST);JOINED();assert(r.looks==2&&!DECLARES&&OPEN_AND_UNMARKED());finish(&w[0],0);
+  probe_ms=40;gated=1;RDMA(0);   /* a live member: its declaration is answered, the reply lands later */
+  sem_wait(&entered);gated=0;sem_post(&go);
+  assert(!__atomic_load_n(&w[0].done,__ATOMIC_SEQ_CST));
+  __atomic_store_n(&r.reply,1,__ATOMIC_SEQ_CST);assert(write(r.cq[1],"c",1)==1);JOINED();
+  assert(DECLARES>=1&&OPEN_AND_UNMARKED());finish(&w[0],0);
+  mode=SILENT;destroyed=0;RDMA(SPUR);JOINED();   /* a wake that is no reply, then silence */
+  assert(DECLARES==1&&g_client.node_mute[0]&&g_client.node_down_until_ms[0]>monotonic_ms()+EFS_NODE_DOWN_MS-1000);
+  assert(recv(w[0].sv[0],&x,1,MSG_DONTWAIT)==0&&g_client.conn_wait[0][0]==CONN_WAIT_CUT);
+  efs_client_conn_release(3,w[0].c);assert(destroyed==1&&destroyed_conn==w[0].c&&!g_client.conn[0][0]&&!g_client.conn_wait[0][0]);
+  finish(&w[0],0);
+  puts("client waiter cut: scenario PASS");return 0;
+ }
  if(!strcmp(which,"drop_one")){
   /* Two idle conns and a busy one (the unanswered request) of one member: drop_one destroys the busy one only; drop flushes the idle ones too. */
   struct efs_conn *c[3];for(int i=0;i<3;i++){c[i]=calloc(1,sizeof(*c[i]));g_client.conn[0][i]=c[i];}
@@ -392,6 +441,6 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_counted':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
+want={'rdma':['conns=1 '],'drop_one':[],'dial_silent':[],'dial_thread':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_counted':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[]}[case]   # a live member's request is never cut
 assert case!='dial_answered_silent' or 'did not answer the protocol' not in err,err
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl

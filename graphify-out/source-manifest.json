@@ -2469,7 +2469,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "85d7a98ba63d63248a702c582af19fd91cd6189466e96b7c3aae4d36ee993ad2",
+    "Makefile": "1c93eefd84f30e7e84629f6d5f8ecb9abd073758b081befc48179576f817bf67",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -3612,7 +3612,7 @@
     "src/client/efs_fuse/writeback.h": "2200d8e0981af48f62e9cd79b54bc080e306f4874c6e47821092e4f8eb7a2e64",
     "src/client/inode_rpc.c": "2de6fa4a5b9a120f15f999da12e8fafebfdaf73bee05e8118192a7f34e2d30f2",
     "src/client/metadata_read_route.h": "14d742d17370d118877ebe32e63592c95c1943656713326eb62e75b9bcc5a013",
-    "src/client/node_cache.c": "cf80d437bd93bd7d1343f80e51d735a2d23095499fa26324812343d740e62cbf",
+    "src/client/node_cache.c": "37af14672a4664305fdb08503d05522ced0fc6c5496f46ed4f46d7d0f4a90a80",
     "src/client/ops.c": "65b7ae11dfd232ec5862e2c6f4871aeb393ff0d3335eb790913372cd9f830721",
     "src/client/progress.c": "77e00e66fa140fc1588f01e96740af864b1711d75519e468056a079378f8449e",
     "src/client/progress.h": "3756f84d17e42f5bae3ad04498d6ce4d52fc2d8f2892ccaa9bece8726f003583",
@@ -3809,7 +3809,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "af2c8db2a6d47636d73c76358341a9f9fdbd85375cc1b4833972073f593f51b1",
+    "tests/budgets.tsv": "f858adf446f77b6498d7d0dea88f5f1bc8ea582b69fef4fc4a111d6e455d3446",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4126,7 +4126,7 @@
     "tests/roll_efsd.sh": "53149dea4e78e4531cb6c0b7cc6ce23b720b4030c52f0da47662af78c8045315",
     "tests/run_tests.sh": "e7ba5228e799c168267dbc9c4d969c997656bda2de47ecd465c23166a4829e4c",
     "tests/sanitize_env.py": "023e3211b0d0836e50b94d36e4c4446f1e2748c74145acaa811aea434778f13b",
-    "tests/sanitizer_check.sh": "0baaade676619ca2a8ed20407994f5e6d3e7d938819250a9b7723744b36977a1",
+    "tests/sanitizer_check.sh": "7b38e6f5a8586a76fcbcbf0f333fcbead3e5045045a7093f9dd27bc06fbb5d17",
     "tests/stress/fio_honest_matrix.sh": "4e58d90f5946058422a67ee5260fc3b8d62f3a6261d01bbe6c32d91bda16bb31",
     "tests/stress/mkdir_hammer_worker.py": "dc35777698d78b44bf02121930578c1efb972b4e660f0f39cc2679ca8305dd9d",
     "tests/stress/n1_shared_pwrite.py": "adfe1d413da215461a731222a648245ac25377621cf638f8d1b36c4c32466628",
@@ -4582,7 +4582,7 @@
     "tests/test_node_left_refused.py": "24500b876dbc0a950004cb41ad1ac9093460c5ad378fd22707fbce25985d9a13",
     "tests/test_node_probe_exchange.py": "994d8bb2a223e9961c21800b2e0b45d5aeedba10fcf48116023d09d63768fc3e",
     "tests/test_node_reprobe.py": "158a8de7b172dcac42043c8bfe15fb52f47a302371276fd893e99a65dfad7c9e",
-    "tests/test_node_waiter_cut.py": "0f1a5ac46ae84159ccfc259ef3c89a2159db56a963bd3a669808cf8b9d38da05",
+    "tests/test_node_waiter_cut.py": "11e9441d434f275af757eca2b0efb31e1c2250a718b70a9732ddfd72748a3b1a",
     "tests/test_not_running_answer.py": "e7492bb6ebabdca7693871ba6e0582dfacaed6dde8cf592aa779b9eb3e04ced7",
     "tests/test_not_running_reply.py": "52029a1aac40c00a4ddb498c4bcc47c406b57d503439baec9bb5df8c5ba13fda",
     "tests/test_nuc_block_analysis.py": "2eaa725cfaa60896885a8a8d2da27e1c259cf274d2292a067605fdf90d51f393",
@@ -5004,5 +5004,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "587e15d2c0d55c4f1f5058209cb2f908eeaccfd5"
+  "source_commit": "5ec3693989295a24b49e492b0bf647ba2171d67d"
 }
