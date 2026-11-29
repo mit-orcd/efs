@@ -3067,8 +3067,8 @@ The probe shows the window; the mounted logs show the symptom; no trace line joi
 
   The other runs: 274 and 186 before (uploads 14 and 11 ms), 226 after (10 ms), 286 `report-next` (14 ms). Raft entries 1,800 to 1,803 and wall time 3.8 to 4.7 s in all trees. Dropping the ask made during `close()` puts the batch timing back to the old one, which supports the explanation above.
 - **`report-next` keeps the benefit where it was measured.** `report_rounds.py 25` twice: 0 of 50 slow files with a whole `write()` uploaded and unread (6 and 10 files left chunks out, 104 chunks, all split ones). Its default run: 19, 200 and 42 REPORTs for stream, paced and slow, none with a whole `write()` unread; the paced writer's cost stays. `test_k171_idle_kick.py`, 5 runs: 3 PASS (0.08 to 0.13 s), 2 stopped in setup with chunk 6 never taken (the lost upload above).
-- **As measured it is not a build.** When that flush fails no REPORT follows and nobody asks: a build has to ask then. When the flush succeeds and the REPORT that follows fails, `report_release` asks only for a file with a chunk landed since that REPORT took it, and re-marked records carry no such flag (read, not run); on this head an ask queued during the flush can still send them later, which the variant drops, so a build has to ask then too or give that up. It should also hold back only the flushed inode's ask, not every ask of the thread. **Not in this head** (the coordinator rules); no failure case has been written or run.
-- **Also not tried** (both change older code, the coordinator rules): a delay counted from each file's own ask instead of the batch's; the end-of-`write()` ask made only when no upload of the file is open, which must still publish a `write()` that a REPORT held.
+- **As measured it is not a build.** When that flush fails no REPORT follows and nobody asks: a build has to ask then. When the flush succeeds and the REPORT that follows fails, `report_release` asks only for a file with a chunk landed since that REPORT took it, and re-marked records carry no such flag (read, not run); on this head an ask queued during the flush can still send them later, which the variant drops, so a build has to ask then too or give that up. It should also hold back only the flushed inode's ask, not every ask of the thread. **Not built.** Ruled by the coordinator on Nov 29: the head's trigger stays and the +24 to +26 % REPORTs per small file are its measured cost; the variant is a possible later saving. No failure case has been written or run.
+- **Also not tried** (both change older code): a delay counted from each file's own ask instead of the batch's; the end-of-`write()` ask made only when no upload of the file is open, which must still publish a `write()` that a REPORT held.
 
 Without trace lines, 3 further runs per tree gave 61, 134, 129 background REPORTs before and 295, 166, 287 after, in the same two groups. An earlier variant for the cheaper condition flagged files by the low 16 bits of the inode number, which different files share; its numbers are discarded.
 
@@ -3189,4 +3189,30 @@ Text logs, outside Git, in `~/efs-artifacts/k171-kick-20261129/`: the host's log
 python3 scripts/evidence/k171/reclaim_mutants.py d623f15cb
 ```
 
+The review's three guarantees and their cases: a chunk counted after a walk began keeps its count (`behind`, `half-kicked`); the count never goes below zero (`last-count`; `claim` for the count a claim spends); a walk that finds nothing, with no kick since it began, empties the count, so the K176 re-send loop cannot return (`stale`).
+
 **Read, not changed.** A count is also gone, with its chunk still dirty, when (a) a sweep is refused as full: the K176 rule empties the whole count, including that of a chunk filled during the sweep; (b) the thread that claimed the chunk gets no buffer, finds the chunk owned by another publication, or its upload fails. In each the chunk waits for a later drain, `fsync()` or `close()`, unless a surplus count reaches it. All need a full cluster, a spent buffer budget or a failed upload.
+
+### The review of Nov 29 (`7a77fb889..d623f15cb`, merge after fixes)
+
+**A file that found every REPORT slot taken was not asked for again** (point 2). In POSIX terms: while 64 files were being published, or a call waited for a slot, a `write()` of a further idle file stayed unread on other mounts, without an errno, until a later call or upload for that file. Now the background REPORT records the file, and each slot release asks for one recorded file, the oldest first; with more than 64 recorded it asks for the whole set once. No timer. Unit case `a_report_without_a_slot_is_asked_for_by_a_release` in `test_k171_report_wait.py`; mutants:
+
+```bash
+python3 scripts/evidence/k171/pool_mutants.py 'K171: missed ask'
+```
+
+Limits (read, not run): an ask dropped because the file's own slot was held by an append stage is not made again by that release; if every call queued for a slot gives up without taking one, a recorded file waits for the next release.
+
+**The pace cases no longer depend on the wall clock** (point 5): `test_k191_owed_abandon.py` redefines the pause in its harness (the real ladder first, then an hour), checks only lower bounds on the first seven sends, and after that lets events alone cause sends. `pool_mutants.py 'K191: owed'` covers it.
+
+### Limits stated, not changed
+
+- **A failed background REPORT** (point 3, as before this branch's kick): `dirty_snap_remark_locked` puts the records back without the mark that a chunk landed, so no release asks for the file; `report_drain_again` asks only while a call waits for REPORT room. An idle writer's `write()` stays unread on other mounts, without an errno, until a later upload, `write()`, `fsync()`, `close()` or drain. **On the commit 5 list.**
+- **A leader forgotten and learned again** by another thread wakes the owed-abandon sender (point 4, `rpc_forget_leader`, `rpc_note_leader`): during an election storm its resends are paced by round trips, not by the ladder. Each is still one blocking send, so no CPU spin (by reading).
+- **An owed abandon without a sender**, two cases: in a fault build the K146 hold file returns from `efs_open_retry_pass` before the owed pass; and if the retry worker never started and no `write()` of the file or stop comes, nothing retries a sender whose thread did not start.
+- **From the review's notes:** an out-of-memory in a REPORT's snapshot of a record leaves it marked, and it is asked for again every 10 ms while memory stays short; a background REPORT can take the file's slot during `close()`, which then waits for one REPORT more.
+
+### An ask that races the unmount (by reading)
+
+An ask can be left in the flush queue; no byte depends on it. `efs_client_shutdown` first stops the reclaim threads and waits for them, then flushes the cache on its own thread (that flush can still ask), then `efs_client_stop_meta_flush` stops and joins the flush threads, dropping whatever is queued. A queued ask is a hint only: the file's records stay in the dirty table, and the stop sends the whole table in one synchronous REPORT when any record is left. Its result is discarded there. Before the shutdown, the FUSE client's drain (`efs_fuse/main.c`) already repeats flush and forced REPORT until they succeed, the store is full, the session is fenced or the drain deadline passes, and prints `UNMOUNT DATA LOSS` otherwise; a controlled stop is refused while records are pending. The read of `meta_flush_started` without the lock in the reclaim flush: at that point of an unmount the only thread that writes the flag is the one running the flush. Not observed, and not traced whether a failure of the last REPORT is reported anywhere else.
+

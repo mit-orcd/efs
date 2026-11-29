@@ -799,6 +799,20 @@ MUTANTS.update({
 })
 
 
+# A background REPORT that found no slot (review of the third hand-over, point 2).
+_M = 'K171: missed ask: '
+MUTANTS.update({
+    _M + 'nothing is recorded': (PUT, '        pub_miss_locked(ino);\n    return slot;', '        (void)ino;\n    return slot;', SLOTS),
+    _M + 'a held file is recorded too': (PUT, '    if (slot == PUB_FULL)\n        pub_miss_locked(ino);', '    if (slot < 0)\n        pub_miss_locked(ino);', SLOTS),
+    _M + 'a release asks nothing': (PUT, '    if (pub_missed_n)\n        pub_ask_missed_locked();\n', '', SLOTS),
+    _M + 'one release asks for all': (PUT, '            meta_flush_queue(ino, 10);\n            return;\n', '            meta_flush_queue(ino, 10);\n', SLOTS),
+    _M + 'a published file ends the chain': (PUT, 'if (!ino || idirty_find(ino)) {', 'if (1) {', SLOTS),
+    _M + 'the whole-set ask is lost': (PUT, 'if (!ino || idirty_find(ino)) {', 'if (idirty_find(ino)) {', SLOTS),
+    _M + 'a file is kept twice': (PUT, 'while (i < pub_missed_n && pub_missed[i] != ino)', 'while (i < pub_missed_n)', SLOTS),
+    _M + 'too many are dropped': (PUT, '    pub_missed_n++;\n}', '    pub_missed_n += i < PUB_SLOTS;\n}', SLOTS),
+    _M + 'queued with no pool': (PUT, '    if (!g_client.meta_flush_started)\n        return;\n    if (pub_missed_n > PUB_SLOTS)', '    if (pub_missed_n > PUB_SLOTS)', SLOTS),
+})
+
 def run(test, path=None, text=None):
     """(exit status or None for a hang, stderr)"""
     with tempfile.TemporaryDirectory(prefix='efs-k171-pool-mut-') as d:

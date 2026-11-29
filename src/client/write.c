@@ -1043,6 +1043,49 @@ static void pub_moved_locked(int slot)
             q->moved_ms = now;
 }
 
+/* K171: the files whose background REPORT found no slot, oldest first; each
+ * slot freed asks for one, as nobody else does for an idle writer. A count above
+ * PUB_SLOTS: too many to keep, ask for the whole set. Under dirty_mu. */
+static efs_ino_t pub_missed[PUB_SLOTS];
+static unsigned pub_missed_n;
+static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms);
+
+static void pub_miss_locked(efs_ino_t ino)
+{
+    unsigned i = 0;
+    if (pub_missed_n > PUB_SLOTS)
+        return;
+    while (i < pub_missed_n && pub_missed[i] != ino)
+        i++;
+    if (i < pub_missed_n)
+        return;
+    if (i < PUB_SLOTS)
+        pub_missed[i] = ino;
+    pub_missed_n++;
+}
+
+static void pub_ask_missed_locked(void)
+{
+    if (!g_client.meta_flush_started)
+        return;
+    if (pub_missed_n > PUB_SLOTS) {
+        pub_missed_n = 0;
+        meta_flush_queue(0, 10);
+        return;
+    }
+    while (pub_missed_n) {
+        efs_ino_t ino = pub_missed[0];
+        memmove(pub_missed, pub_missed + 1,
+                --pub_missed_n * sizeof(pub_missed[0]));
+        /* A file published since takes no slot, so no later release would
+         * follow from it: go on to the next. */
+        if (!ino || idirty_find(ino)) {
+            meta_flush_queue(ino, 10);
+            return;
+        }
+    }
+}
+
 static void pub_free_locked(int slot)
 {
     pub_moved_locked(slot);
@@ -1051,6 +1094,8 @@ static void pub_free_locked(int slot)
     efs_cv_broadcast(&pub_cv);
     efs_line_wake(&pub_room);
     efs_line_wake(&report_room);
+    if (pub_missed_n)
+        pub_ask_missed_locked();
 }
 
 /* Drop the alias. Must run before the snapshot array is freed or merged
@@ -1142,6 +1187,15 @@ static int pub_enter_locked(efs_ino_t ino, int report,
         pub_slots[slot].acceptors = 1;
     if (turn)
         efs_line_served(&pub_room);
+    return slot;
+}
+
+/* A background REPORT's slot: it waits for none. Caller holds dirty_mu. */
+static int pub_try_report_locked(efs_ino_t ino)
+{
+    int slot = pub_enter_locked(ino, 1, NULL, 0);
+    if (slot == PUB_FULL)
+        pub_miss_locked(ino);
     return slot;
 }
 
@@ -2833,7 +2887,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t slot_begin = report_clock_ms();
     pthread_mutex_lock(&g_client.dirty_mu);
     pub = sync ? pub_get_locked(only_ino, 1, 0)
-               : pub_enter_locked(only_ino, 1, NULL, 0);
+               : pub_try_report_locked(only_ino);
     pthread_mutex_unlock(&g_client.dirty_mu);
     if (pub < 0) {
         if (!sync)

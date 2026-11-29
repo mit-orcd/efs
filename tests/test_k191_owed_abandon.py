@@ -33,6 +33,19 @@ static __thread uint64_t deadline;
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
+/* The worker's pause for each attempt: the client's ladder, or, once
+ * long_rung is set, an hour, so that only an event can bring the next send. */
+static unsigned real_pace(unsigned attempt) { return EFS_BUSY_PACE_MS(attempt); }
+static int long_rung, long_pauses;
+static unsigned last_attempt;
+static unsigned test_pace(unsigned attempt) {
+    __atomic_store_n(&last_attempt, attempt, __ATOMIC_RELEASE);
+    if (!__atomic_load_n(&long_rung, __ATOMIC_ACQUIRE)) return real_pace(attempt);
+    __atomic_add_fetch(&long_pauses, 1, __ATOMIC_ACQ_REL);
+    return 3600000u;
+}
+#undef EFS_BUSY_PACE_MS
+#define EFS_BUSY_PACE_MS(attempt) test_pace(attempt)
 /* A thread's own clock runs ahead by skew: a stub send that "ran to its bound". */
 static __thread uint64_t skew;
 static uint64_t stats_now_ms(void) { return efs_wait_now_ms() + skew; }
@@ -50,7 +63,7 @@ static struct file { const int *script; int refusals, verdict, calls, slow; } fi
 /* The file whose next send sees the leader move, noted by another thread
  * (kick_in_send) or by the sending one itself (own_in_send). */
 static int kick_in_send, own_in_send;
-static uint64_t kicked_ms;
+static uint64_t sent_ms[8]; /* when file 55's first sends began; under rpc_mu */
 static void *note_leader(void *unused) { (void)unused; efs_client_leader_moved(); return NULL; }
 static int calls(efs_ino_t ino) { pthread_mutex_lock(&rpc_mu); int n = files[ino].calls; pthread_mutex_unlock(&rpc_mu); return n; }
 static void answer(efs_ino_t ino, int verdict) {
@@ -66,13 +79,13 @@ int efs_client_rpc_append_abandon(efs_export_id_t ex, efs_ino_t ino, uint64_t le
     pthread_mutex_lock(&rpc_mu);
     struct file *f = &files[ino];
     int rc = f->calls < f->refusals ? f->script[f->calls] : f->verdict;
+    if (ino == 55 && f->calls < 8) sent_ms[f->calls] = efs_wait_now_ms();
     f->calls++;
     if (f->slow) skew += 10001;
     int kick = kick_in_send == (int)ino, own = own_in_send == (int)ino;
     if (kick) kick_in_send = 0;
     if (own) own_in_send = 0;
     pthread_mutex_unlock(&rpc_mu);
-    if (kick || own) __atomic_store_n(&kicked_ms, efs_wait_now_ms(), __ATOMIC_RELEASE);
     if (own) efs_client_leader_moved();
     if (kick) {
         pthread_t other;
@@ -122,6 +135,13 @@ static void reaches(efs_ino_t ino, int n) {
     uint64_t end = stats_now_ms() + 5000;
     while (calls(ino) < n) { assert(stats_now_ms() < end); usleep(1000); }
 }
+/* The worker has begun its n-th hour-long pause. */
+static void paused(int n) {
+    uint64_t end = stats_now_ms() + 5000;
+    while (__atomic_load_n(&long_pauses, __ATOMIC_ACQUIRE) < n) { assert(stats_now_ms() < end); usleep(1000); }
+}
+static int pauses_now(void) { return __atomic_load_n(&long_pauses, __ATOMIC_ACQUIRE); }
+static unsigned attempt_now(void) { return __atomic_load_n(&last_attempt, __ATOMIC_ACQUIRE); }
 int main(void) {
     /* A hold: the file is that writer's, and nothing is owed (a lease CLOSE and a
      * controlled stop do not wait for it). Another file is free. */
@@ -240,66 +260,74 @@ int main(void) {
         assert(wait_ms(20 + i, 5000) == EFS_OK && ends(20 + i) == 1);
 
     /* After an answer without a verdict the worker paces on the client's BUSY
-     * ladder: sends at 0, 50, 150, 350, 750 ms, then every 800. */
+     * ladder: 50, 100, 200, 400, then 800 ms. Each send comes no sooner than its
+     * rung after the one before (a lower bound: load cannot break it). */
+    static const unsigned ladder[] = { 50, 100, 200, 400, 800, 800 };
+    for (int i = 0; i < 6; i++) assert(real_pace(i) == ladder[i]);
     answer(55, EFS_ERR_BUSY);
     append_owed_settle(owe(55, 55), 0);
-    usleep(1400000);
-    assert(calls(55) >= 2 && calls(55) <= 6);
-    /* At the 800 ms rung each event ends the pause at once. A new owed abandon: */
-    reaches(55, 6);
+    reaches(55, 7);
+    pthread_mutex_lock(&rpc_mu);
+    for (int i = 0; i < 6; i++) assert(sent_ms[i + 1] - sent_ms[i] >= ladder[i]);
+    pthread_mutex_unlock(&rpc_mu);
+    /* From here every pause lasts an hour: a send inside this test's time is
+     * brought by an event. A usleep before a count only gives a wrong send time
+     * to appear. */
+    __atomic_store_n(&long_rung, 1, __ATOMIC_RELEASE);
+    paused(1);
+    usleep(100000);
+    int n = calls(55), m = pauses_now();
+    unsigned rung = attempt_now();
+    assert(rung >= 6);
+    /* each event ends the pause. A new owed abandon: */
     answer(56, EFS_OK);
-    t0 = stats_now_ms();
     append_owed_settle(owe(56, 56), 0);
     reaches(56, 1);
-    reaches(55, 7);
-    assert(stats_now_ms() - t0 < 400);
+    reaches(55, n + 1);
+    paused(m + 1);
     /* a new group leader; the ladder is not started again by it: */
-    assert(efs_client_leader_moved);
-    usleep(50000);
-    t0 = stats_now_ms();
+    assert(attempt_now() == rung + 1 && efs_client_leader_moved);
     efs_client_leader_moved();
-    reaches(55, 8);
-    assert(stats_now_ms() - t0 < 400);
-    usleep(400000);
-    assert(calls(55) == 8);
+    reaches(55, n + 2);
+    paused(m + 2);
+    usleep(100000);
+    assert(calls(55) == n + 2 && attempt_now() == rung + 2);
     /* one that arrives while a round is being sent: */
     pthread_mutex_lock(&rpc_mu); kick_in_send = 55; pthread_mutex_unlock(&rpc_mu);
-    reaches(55, 10);
-    assert(stats_now_ms() - __atomic_load_n(&kicked_ms, __ATOMIC_ACQUIRE) < 400);
+    efs_client_leader_moved();
+    reaches(55, n + 4);
+    paused(m + 4);
     /* (a note the worker's own send makes ends no pause) */
     pthread_mutex_lock(&rpc_mu); own_in_send = 55; pthread_mutex_unlock(&rpc_mu);
-    reaches(55, 11);
-    usleep(400000);
-    assert(calls(55) == 11);
-    /* and a waiter for the file, early in a pause: */
-    reaches(55, 12);
-    usleep(50000);
+    efs_client_leader_moved();
+    reaches(55, n + 5);
+    paused(m + 5);
+    usleep(100000);
+    assert(calls(55) == n + 5 && attempt_now() == rung + 5);
+    /* and a waiter for the file: */
     pthread_mutex_lock(&rpc_mu); files[55].verdict = EFS_OK; pthread_mutex_unlock(&rpc_mu);
-    t0 = stats_now_ms();
-    assert(wait_ms(55, 5000) == EFS_OK && stats_now_ms() - t0 < 400 && ends(55) == 1);
+    assert(wait_ms(55, 5000) == EFS_OK && ends(55) == 1);
 
     /* A send that ran to its own bound has waited: the next follows at once. */
     answer(57, EFS_ERR_BUSY);
     pthread_mutex_lock(&rpc_mu); files[57].slow = 1; pthread_mutex_unlock(&rpc_mu);
-    t0 = stats_now_ms();
     append_owed_settle(owe(57, 57), 0);
     reaches(57, 20);
-    assert(stats_now_ms() - t0 < 2000);
     answer(57, EFS_OK);
     assert(wait_ms(57, 5000) == EFS_OK && ends(57) == 1);
 
-    /* Destroy: the worker is joined, out of its pause at once; what is owed is
-     * not ended (never ACKed) and none starts again. */
+    /* Destroy: the worker is joined out of its pause (else this test runs into
+     * its bound); what is owed is not ended (never ACKed) and none starts again. */
+    m = pauses_now();
     answer(40, EFS_ERR_BUSY);
     append_owed_settle(owe(40, 40), 0);
-    reaches(40, 5);
+    reaches(40, 1);
+    paused(m + 1);
     usleep(50000);
-    t0 = stats_now_ms();
     append_abandon_stop();
-    assert(stats_now_ms() - t0 < 400);
-    before = calls(40);
+    int before40 = calls(40);
     usleep(150000);
-    assert(calls(40) == before && !ends(40) && append_abandon_owed(40) && !g_owed.started);
+    assert(calls(40) == before40 && !ends(40) && append_abandon_owed(40) && !g_owed.started);
     answer(41, EFS_OK);
     append_owed_settle(owe(41, 41), 0);
     assert(!g_owed.started && append_abandon_owed(41) && !ends(41));

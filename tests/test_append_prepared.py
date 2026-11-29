@@ -37,6 +37,9 @@ void efs_client_unlock_dir(efs_ino_t ino){assert(ino==1);}
 int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *out){(void)ex;assert(ino==1);out->size=reflected;return EFS_OK;}
 int efs_export_set_size(struct efs_export *ex,efs_ino_t ino,uint64_t end){(void)ex;assert(ino==1);reflected=end;return EFS_OK;}
 void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
+struct ino_dirty; /* the slots' missed asks: no flush pool here */
+static struct ino_dirty *idirty_find(efs_ino_t ino){(void)ino;return NULL;}
+static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 '''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
 for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
