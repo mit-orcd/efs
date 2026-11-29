@@ -1,9 +1,10 @@
-"""report_trace_patch.py [sent-first]: run at the root of a THROWAWAY copy of the tree, never of a checkout to commit.
+"""report_trace_patch.py [sent-first | report-next]: run at the root of a THROWAWAY copy of the tree, never of a checkout to commit.
 
 Adds trace lines to the client: each ask for a REPORT (the line of the call in write.c), each snapshot's content,
 each file the flush thread takes, each close()'s flush. `sent-first` also applies a variant that is not product code:
-the idle ask only for a file this mount has already sent a REPORT for. Applies to 9c81ce0d3 (no sent-first) and
-d623f15cb; build with `make tests/faults/efsd efs-fuse efs-mgmt` and sum up with report_trace_sum.py."""
+the idle ask only for a file this mount has already sent a REPORT for. `report-next` applies another: no idle ask
+while a thread runs the data flush of efs_append_flush_report (close(), fsync() and the other calls that flush a file and
+then send its REPORT). As it stands it asks nobody when that flush fails: a measurement, not a build. Applies to 9c81ce0d3 (no variant) and d623f15cb; build with `make tests/faults/efsd efs-fuse efs-mgmt` and sum up with report_trace_sum.py."""
 import re, sys
 from pathlib import Path
 def sub(p, a, b):
@@ -37,3 +38,10 @@ if sys.argv[1:] == ['sent-first']:
     sub(w, 'if (g_client.meta_flush_started && !put_win_busy(ino))\n', 'if (g_client.meta_flush_started && !put_win_busy(ino) && k171_was_sent(ino))\n')
     sub(w, '    if (dcache_trace_on()) {\n        for (uint32_t k = 0; k < cn; k++)\n',
      '    for (uint32_t k = 0; k < in; k++)\n        __atomic_store_n(&k171_sent[K171_H(irecs[k].ino)], (uint64_t)irecs[k].ino, __ATOMIC_RELEASE);\n    if (dcache_trace_on()) {\n        for (uint32_t k = 0; k < cn; k++)\n')
+if sys.argv[1:] == ['report-next']:
+    sub(w, 'static void report_idle_ask(efs_ino_t ino)\n{\n',
+     '__thread int k171_report_next; /* this thread sends the file\'s REPORT when its flush ends */\n\n'
+     'static void report_idle_ask(efs_ino_t ino)\n{\n'
+     '    if (k171_report_next) { fprintf(stderr, "k171a-suppressed ino=%llu\\n", (unsigned long long)ino); return; }\n')
+    sub('src/client/efs_fuse/append.c', '    rc = efs_dcache_flush_ino(ino);\n    if(profile)t3=stats_now_ms();\n',
+     '    { extern __thread int k171_report_next; k171_report_next = 1; rc = efs_dcache_flush_ino(ino); k171_report_next = 0; }\n    if(profile)t3=stats_now_ms();\n')
