@@ -352,23 +352,38 @@ workspace retains `outputs/efficiency-coordination/PRUNED.txt` (SHA-256
 `54b550503d46d390480beae764c1eef7daadebc806a84c6fb7b119cd412cfcd9`),
 the exact cleanup plan/scripts, process observations and review receipts.
 
-Remote cleanup remains incomplete. The two fstor007 roots
-`/tmp/efs-eff-f01db61654a6-fstor007-attempt1` and
-`/tmp/efs-eff-f01db61654a6-fstor007-attempt2`, the node9900 roots
-`/tmp/efs-eff-f01n-k36r1` and
-`/tmp/efs-eff-f01db61654a6-node9900-attempt1`, and six reproducible files in
-the two `efficiency-20261128-transfer-*-attempt1` directories are retained.
-Automatic approval review rejected the node9900 deletion before execution,
-requiring explicit user authorization for those exact remote paths. Approval
-was requested; no rejected deletion was retried. Fstor007 also has an unrelated
-SSH controller whose restricted visibility remains unclassified.
+Remote cleanup completed on 2026-11-29 after the user explicitly approved the
+listed paths. The original automatic-review rejection remains recorded; that
+rejected command never ran. Fresh checks then admitted deletion of the two
+fstor007 roots, the two node9900 roots and all six reproducible transfer files
+listed in the original plan. Final checks independently confirm all seven
+scratch roots and all six transfer files are absent. All 723 original evidence
+files were verified again both remotely and in the retained local copies.
+
+The new sealed receipts are under `~/efs-artifacts/`:
+
+| Receipt directory | Deleted | SHA-256 of `SHA256SUMS` |
+| --- | --- | --- |
+| `efficiency-20261128-PRUNED-fstor007-1795940045036465821` | 2 scratch roots | `3dba32b661c2dcd9fc5264d770d3fc3a0273483ef48ac3681dc4321843500b84` |
+| `efficiency-20261128-PRUNED-node9900-1795940119477934599` | 2 scratch roots | `d50860875bf9017d6d95ed4da462bfda57a1c12ce5887734ffd9293f6e999500` |
+| `efficiency-20261128-PRUNED-bulk-1795940161907340204` | 6 transfer files | `86586633b5aea66c5c46b577177169b057bfceecc7f1dda784971085ab4ddb54` |
+
+Local copies, the user approval, fresh audits and the final `PRUNED.txt` are in
+`outputs/efficiency-cleanup-approved-20261129/` in the parent workspace.
+The final `PRUNED.txt` SHA-256 is
+`c761788dcd6ee2f4548d7a458c838176497e9a26b473b069a8a0b3151d3085fd`.
 
 Cleanup scans found zero observed readable references to the owned roots.
-The reviewed policy accepts only the cleanup's own SSH ancestor, verified
-systemd PAM helpers, pinned protected SCREEN identities and two precisely
-identified separate wave-157b controllers. Some controller descriptors remain
-unreadable; this is an explicit visibility limitation, not a claim of universal
-descriptor access. Unknown opacity and positive references still block
-deletion. Protected services, foreign work, shared dependencies, text evidence
-and its archives remain untouched. The retained plan must be freshly checked
-before completing remote disposal.
+The earlier unclassified fstor007 SSH controller was gone on the fresh check.
+A new node9900 wave-158 SCREEN controller was identified by its exact PID,
+start time, command, script hash and sole direct shell child, whose working
+directory and script descriptor pointed to the separate wave-158 run. That
+controller joined the narrow reviewed exceptions for the cleanup SSH ancestor,
+verified systemd PAM helpers and pinned protected/separate-run SCREEN identities.
+Some controller descriptors remained unreadable; this is an explicit visibility
+limitation, not a claim of universal descriptor access. Unknown opacity and
+positive references still blocked deletion. Node9900's protected processes and
+mount matched their pinned baseline after deletion. No process was stopped.
+Foreign work, shared dependencies, text evidence and its archives remain
+untouched. Broader qualification limits and all original run verdicts remain
+unchanged; this follow-up records disposal only.

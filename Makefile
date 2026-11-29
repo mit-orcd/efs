@@ -513,6 +513,7 @@ test-wb-runtime:
 	python3 tests/test_k122_flush_direct.py
 	python3 tests/test_k38_install_order.py
 	python3 tests/test_k38_swept_hint_live.py
+	python3 tests/test_k190_swept_base_live.py
 	python3 tests/test_k88_chunk_hints_live.py
 	python3 tests/test_inode_pending_eof.py
 	python3 tests/test_client_metadata_authority.py

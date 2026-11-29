@@ -152,7 +152,7 @@ State: `g_putid`, `g_putid_mask`/`live`/`used` and `g_cbase[]`, all under `g_put
 
 Entry points: `efs_client_putid_owns`, `efs_client_put_referenced`.
 
-Functions: `putid_hash` `putid_find` `putid_rehash` `putid_insert_slot` `putid_note` `rec_ticket` `putid_fill` `efs_client_putid_owns` `putid_drop` `putid_drop_snapshot` `putid_miss_note` `report_fill_owned` `cbase_slot` `cbase_note` `cbase_apply` `cbase_reconcile` `efs_client_put_referenced`
+Functions: `putid_hash` `putid_find` `putid_rehash` `putid_insert_slot` `putid_note` `rec_ticket` `putid_fill` `efs_client_putid_owns` `putid_drop` `putid_drop_snapshot` `putid_miss_note` `report_fill_owned` `cbase_slot` `cbase_note` `cbase_apply` `cbase_reconcile` `cbase_hint` `efs_client_put_referenced`
 
 Logs: `efs: putid table NOMEM`, `efs: report rec ... rejected unowned staging observation`.
 

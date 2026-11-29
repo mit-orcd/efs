@@ -202,6 +202,8 @@ mkfs_salt_race|tests/test_mkfs_salt_race.py
 k37_segment_rebuild|tests/test_k37_segment_rebuild.py
 d4_progress|EFS_D4_LOAD_S=60 EFS_D4_THREADS=4 tests/test_d4_progress.py
 k38_swept_hint_live|tests/test_k38_swept_hint_live.py
+# K190: no refused base after a truncate removed the row (real daemons).
+k190_swept_base_live|tests/test_k190_swept_base_live.py
 k88_chunk_hints_live|tests/test_k88_chunk_hints_live.py
 k96_status_slots_live|K96_ROUNDS=1 tests/test_k96_status_slots_live.py
 # K109: a clean unmount past a stalled member (detached fence workers in a live daemon).

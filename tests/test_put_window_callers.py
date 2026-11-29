@@ -127,7 +127,9 @@ static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
 '''
 # struct flush_pipe sits between its functions; assemble in source order
 source += function('dcache_snapshot_done_locked') + '\n'
-source += function('dcache_full_overwrite') + '\n' + function('dcache_fetch_merge_base') + '\n'
+source += function('dcache_full_overwrite') + '\n'
+source += 'static uint64_t cbase_hint(efs_ino_t i, uint32_t c, uint64_t d) { (void)i; (void)c; (void)d; return 0; }\n'
+source += function('dcache_fetch_merge_base') + '\n'
 source += function('dcache_steal_dirty_budgeted') + '\n' + function('dcache_flush_keep') + '\n'
 source += function('dcache_snapshot_committed_after') + '\n'
 source += function('dcache_retire_gone') + '\n'

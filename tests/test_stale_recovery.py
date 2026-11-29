@@ -68,7 +68,7 @@ static int replay_fan_run(struct stale_pair *rp,uint64_t n) {
 '''+put+r'''
 static struct put_id owner;
 static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
-'''+cbase+'\n'+function('cbase_slot')+'\n'+function('cbase_note')+'\n'+function('cbase_apply')+'\n'+function('cbase_reconcile',current)+r'''
+'''+cbase+'\n'+function('cbase_slot')+'\n'+function('cbase_note')+'\n'+function('cbase_apply')+'\n'+function('cbase_reconcile',current)+'\n'+function('cbase_hint',current)+r'''
 static struct efs_msg_inode_writer_view_reply authority;
 static int attr_error;static unsigned attr_reads;
 static int ticket_live=1;static unsigned ticket_checks;
@@ -104,6 +104,10 @@ static void cbase_check(void) {
     cbase_apply(&c3);cbase_apply(&c4);assert(c3.base_gen==40&&c4.base_gen==50);
     cbase_reconcile(&c3,0);c3.base_gen=c4.base_gen=0;
     cbase_apply(&c3);cbase_apply(&c4);assert(!c3.base_gen&&c4.base_gen==50);
+    /* K190: the absent-row retirement takes the hint read before the pull, and only that generation. */
+    assert(cbase_hint(5,4,0)==50&&!cbase_hint(5,5,0)&&!cbase_hint(ino,4,0));
+    assert(cbase_hint(5,4,49)==50&&cbase_hint(5,4,0)==50);
+    assert(cbase_hint(5,4,50)==50&&!cbase_hint(5,4,0));
     for(uint32_t ci=1;ci<CBASE_SLOTS;ci++)assert(cbase_slot(5,ci)!=cbase_slot(5,0));
     memset(g_cbase,0,sizeof(g_cbase));
 }
