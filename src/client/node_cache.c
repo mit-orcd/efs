@@ -1124,11 +1124,12 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
  * merely slow: keep waiting. Silence for the whole local bound marks the member
  * down and shuts down every conn whose owner waits here and every dial still in
  * its declaration, so those recv calls fail and take the callers' existing retry. The waiter's own deadline still
- * ends the wait as before. Only TCP conns (RDMA is left waiting as today). */
+ * ends the wait as before. Over RDMA (K205) conn->fd is the control socket: it carries no reply, and shutting it
+ * down retires the conn, so the same cut ends the owner's wait. */
 void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 {
     int idx = node_index_for_id(node_id);
-    if (idx < 0 || !conn || conn->rc || conn->fd < 0)
+    if (idx < 0 || !conn || conn->fd < 0)
         return;
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     int slot = slot_for_conn((uint32_t)idx, conn);
@@ -1210,9 +1211,19 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
             wait = start + bound - now;
         if (wait < 1)
             wait = 1;
-        struct pollfd pfd = {.fd = conn->fd, .events = POLLIN};
-        int ready = poll(&pfd, 1, (int)wait);
-        if (ready > 0 || (ready < 0 && errno != EINTR))
+        struct pollfd pfd[2] = {{.fd = conn->fd, .events = POLLIN}, {.fd = -1, .events = POLLIN}};
+        if (conn->rc) {
+            /* Leave only on a whole reply or a retired conn: the completion fd also wakes for credits and parts
+             * of a frame, and in recv no verdict is looked for. */
+            pfd[1].fd = efs_conn_reply_watch(conn);
+            if (pfd[1].fd < 0)
+                break;
+            int step = efs_rdma_message_poll_ms(conn->rc); /* credit repost, frame assembly */
+            if (step >= 0 && step < wait)
+                wait = step;
+        }
+        int ready = poll(pfd, 2, (int)wait);
+        if ((ready > 0 && !conn->rc) || (ready < 0 && errno != EINTR))
             break;
     }
     pthread_mutex_lock(&g_client.conn_lock[idx]);

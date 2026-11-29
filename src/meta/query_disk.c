@@ -1412,13 +1412,19 @@ int efs_query_disk_link(const struct efs_query_disk *cd,efs_ino_t ino,struct efs
 int efs_query_disk_path(const struct efs_query_disk *d,efs_ino_t dir,efs_ino_t root,char *out,size_t cap)
 {
     if(!out || !cap)return EFS_ERR_INVAL;
-    size_t len=0;out[0]=0;
+    size_t len=0;int rc=EFS_OK;out[0]=0;
+    /* Build a suffix in the caller's buffer, then publish it once, including
+     * on errors: callers retain the successfully resolved partial path. */
     for(uint64_t steps=0;dir!=root && steps<=d->count;steps++) {
-        struct efs_name_entry e;int rc=efs_query_disk_link(d,dir,&e);if(rc)return rc;
-        size_t nl=strlen(e.name),add=nl+(len?1:0);if(add>=cap-len)return EFS_ERR_NAMETOOLONG;
-        memmove(out+add,out,len+1);memcpy(out,e.name,nl);if(len)out[nl]='/';len+=add;dir=e.parent;
+        struct efs_name_entry e;rc=efs_query_disk_link(d,dir,&e);if(rc)break;
+        size_t nl=strlen(e.name),add=nl+(len?1:0);
+        if(add>=cap-len){rc=EFS_ERR_NAMETOOLONG;break;}
+        size_t start=cap-1-len-add;
+        memcpy(out+start,e.name,nl);if(len)out[start+nl]='/';len+=add;dir=e.parent;
     }
-    return dir==root?EFS_OK:EFS_ERR_PROTO;
+    if(!rc && dir!=root)rc=EFS_ERR_PROTO;
+    if(len){out[cap-1]=0;memmove(out,out+cap-1-len,len+1);}
+    return rc;
 }
 static int matches(const char *name,enum efs_name_match match,const char *term)
 {
