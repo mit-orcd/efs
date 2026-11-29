@@ -26,6 +26,7 @@ int efs_dcache_copy_unpub(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t *p,uint32_t
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t *p,uint32_t n) {(void)i;(void)ci;(void)o;(void)p;(void)n;return -1;}
 void efs_client_stage_touch(efs_ino_t i) {(void)i;}
 int efs_dcache_put_win_wait(efs_ino_t i) {(void)i;return window_rc;}
+static int size_rc;int efs_client_size_catch_up(efs_ino_t i,uint64_t at,int *grew) {(void)i;(void)at;*grew=0;return size_rc;}
 '''+f+r'''
 int main(void) {
  char buf[4];size_t got=77;pthread_mutex_init(&g_client.idx_mu,NULL);
@@ -33,6 +34,7 @@ int main(void) {
  stat_rc=EFS_ERR_NOT_FOUND;kept=1;assert(!efs_client_read(1,0,4,buf,&got)&&got==4&&buf[0]=='x');
  have_row=1;window_rc=EFS_ERR_BUSY;got=77;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_BUSY&&!got);
  window_rc=1;assert(!efs_client_read(1,0,4,buf,&got));
+ size_rc=EFS_ERR_NET;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_NET&&!got);size_rc=0; /* K187 */
  expired=1;got=77;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_BUSY&&!got);
  assert(efs_client_read(1,0,4,buf,NULL)==EFS_ERR_INVAL);
  assert(efs_client_read(1,0,4,NULL,&got)==EFS_ERR_INVAL);

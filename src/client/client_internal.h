@@ -330,6 +330,7 @@ int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *out);
 int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out);
 /* Path getattr: GETATTR RPC + adopt + overlay. Peer size/nlink growth. */
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out);
+int efs_client_size_catch_up(efs_ino_t ino, uint64_t at, int *grew); /* K187 */
 /* Local table only — no RPC. For parent-dir checks on a known nodeid. */
 int efs_client_stat_local(efs_ino_t ino, struct efs_inode *out);
 /* Adopt a LOOKUP/GETATTR reply and overlay this client's unflushed size. */

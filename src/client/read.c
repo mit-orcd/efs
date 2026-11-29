@@ -2692,13 +2692,31 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len)
 {
     EFS_METRIC_SCOPE(EM_READ);
-    for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS; round++) {
+    int asked = 0;
+    for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         int moved = 0;
         int rc = client_read_run(ino, offset, size, buf, out_len, &moved);
-        if (rc != EFS_OK || !moved)
+        if (rc != EFS_OK)
             return rc;
-        if (out_len)
+        if (moved) {
             *out_len = 0;
+            round++;
+            continue;
+        }
+        /* K187: a short answer ends at the cached size, which another client's write does not move. Ask once; the
+         * repeat is not a round. Without an answer a short read stands, but end of file is not claimed. */
+        if (*out_len < size && !asked) {
+            asked = 1;
+            int grew = 0;
+            rc = efs_client_size_catch_up(ino, offset + *out_len, &grew);
+            if (rc != EFS_OK)
+                return *out_len ? EFS_OK : rc;
+            if (grew) {
+                *out_len = 0;
+                continue;
+            }
+        }
+        return EFS_OK;
     }
     /* Never a splice of two states: the reader retries. */
     return EFS_ERR_BUSY;

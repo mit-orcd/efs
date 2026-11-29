@@ -85,6 +85,10 @@ int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){pulls++;if(p
  fresh=1;return EFS_OK;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode*r){refreshed++;if(refresh_rc)return refresh_rc;
  efs_client_epoch_note(i,srv.epoch);cli.size=srv.size;cli.epoch=srv.epoch-refresh_epoch_lag;(void)r;return EFS_OK;}
+/* K187: ask the size once; growth is adopted. keep: growth is reported and the row does not take it. */
+static int caught,catch_rc,catch_keep;
+int efs_client_size_catch_up(efs_ino_t i,uint64_t at,int*grew){(void)i;caught++;*grew=0;if(catch_rc)return catch_rc;
+ if(srv.size>cli.size&&!catch_keep){cli.size=srv.size;fresh=0;}*grew=srv.size>at;return EFS_OK;}
 int efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)i;memset(k,0,(b-a)*sizeof(*k));return EFS_OK;}
 int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;return 1;}
 static void*demand_read_alloc(uint32_t n){return malloc(n);}
@@ -100,7 +104,7 @@ static unsigned char buf[4*CS];static size_t got;
 static efs_ino_t ino=100;
 static void old_file(uint64_t e){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=e;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=1;map[c].fence=e;map[c].gen=10+c;}
- fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=0;(void)rows_local;efs_client_epoch_note(ino,e);}
+ fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=caught=catch_rc=catch_keep=0;(void)rows_local;efs_client_epoch_note(ino,e);}
 static void peer_shrinks(uint64_t size){srv.size=size;srv.epoch++;for(int c=0;c<4;c++)srv.gen[c]=20+c;}
 static int rd(uint64_t off,size_t n){memset(buf,0xee,sizeof(buf));got=999;return efs_client_read(ino,off,n,(char*)buf,&got);}
 static int all(size_t a,size_t b,int v){for(size_t i=a;i<b;i++)if(buf[i]!=v)return 0;return 1;}
@@ -136,6 +140,15 @@ int main(void){
  old_file(0);fresh=0;pull_rc=EFS_ERR_NET;assert(!rd(0,4*CS)&&got==4*CS);
  old_file(1);fresh=0;pull_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got);
  old_file(1);fresh=0;pull_rc=EFS_ERR_NOT_FOUND;assert(!rd(0,4*CS)&&got==4*CS);
+ /* K187: a full answer asks nothing; one that stops at the cached size asks once and reads on when the file grew */
+ old_file(0);assert(!rd(0,4*CS)&&!caught);
+ old_file(0);cli.size=2*CS;assert(!rd(2*CS,CS)&&got==CS&&all(0,CS,12)&&caught==1);
+ old_file(0);cli.size=CS;assert(!rd(0,3*CS)&&got==3*CS&&all(2*CS,3*CS,12)&&caught==1);
+ old_file(0);assert(!rd(4*CS,CS)&&!got&&caught==1);
+ old_file(0);cli.size=CS;catch_keep=1;assert(!rd(2*CS,CS)&&!got&&caught==1);
+ /* no answer: end of file is not claimed; the bytes already read are */
+ old_file(0);cli.size=CS;catch_rc=EFS_ERR_NET;assert(rd(CS,CS)==EFS_ERR_NET&&!got);
+ old_file(0);cli.size=CS;catch_rc=EFS_ERR_NET;assert(!rd(0,2*CS)&&got==CS);
  /* the writer's image takes only a row no server installed */
  old_file(1);puts_taken=0;assert(!efs_rdcache_put_owned(ino,0,buf,CS)&&!puts_taken);
  map[0].view=0;struct efs_chunk_entry own;assert(!efs_export_get_chunk(NULL,ino,0,&own));
