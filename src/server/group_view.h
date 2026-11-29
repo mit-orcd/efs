@@ -145,11 +145,15 @@ struct host_view {
 
 struct group_views; /* complete type in group_view_impl.h, included below */
 
-/* K205: one exchange with a group's leader. While armed, a publish that names another leader shuts the
- * exchange's socket, so its send or receive returns now instead of at the transport bound. Only for a
- * request that may be sent twice. "Another leader" is one that is known, is not the target, and was learned
- * after host_leader_wait_begin: a newer term, or the first leader of a term that had none then. Without a
- * local replica no view changes and nothing is shut. */
+/* K205: one exchange with another member. While armed, either of two events shuts the exchange's socket,
+ * so its send or receive returns now instead of at the transport bound: a publish that names another leader
+ * of the wait's group, or the heartbeat marking the target down (host_peers_heard). Only for a request that
+ * may be sent twice. "Another leader" is one that is known, is not the target, and was learned after
+ * host_leader_wait_begin: a newer term, or the first leader of a term that had none then. Without a local
+ * replica no view changes; group HOST_WAIT_NO_GROUP never matches one, so only the mark ends that wait. */
+#define HOST_WAIT_NO_GROUP 0xff
+#define HOST_CUT_LEADER 1
+#define HOST_CUT_MARK 2
 struct host_leader_wait {
     struct host_leader_wait *next; /* private while armed */
     struct group_views *gv;
@@ -157,15 +161,20 @@ struct host_leader_wait {
     int base_leader;
     int target; /* raft id the request goes to; set by the caller before arming */
     int fd;
-    int cut;    /* 1: the socket was shut, or arming was refused; read after disarm */
+    int cut;    /* HOST_CUT_*: the socket was shut, or arming was refused; read after disarm */
     uint8_t group;
 };
 /* Take the view the target is picked from. */
 void host_leader_wait_begin(struct host_leader_wait *w, struct group_views *gv, uint8_t group);
 /* struct server_peer_arm callbacks (ctx is the wait). arm returns 1, with cut set and nothing armed, when
- * the group has moved already. disarm must run before the fd is closed or handed back; it may run twice. */
+ * the group has moved already or the target is marked down. disarm must run before the fd is closed or
+ * handed back; it may run twice. */
 int host_leader_wait_arm(int fd, void *wait);
 void host_leader_wait_disarm(void *wait);
+/* The heartbeat's verdict on every member, bit = raft id: `missed` did not answer the last probe, `marked`
+ * is marked down. Each call replaces the last one and shuts every armed wait whose target is marked. */
+void host_peers_heard(struct group_views *gv, uint32_t missed, uint32_t marked);
+void host_peers_get(const struct group_views *gv, uint32_t *missed, uint32_t *marked);
 
 void group_view_init(struct group_views *gv);
 void group_view_destroy(struct group_views *gv);

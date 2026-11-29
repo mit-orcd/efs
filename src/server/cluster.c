@@ -523,6 +523,7 @@ static uint64_t hb_now_ms(void)
  * reset or drop them: EFS_HB_DOWN_FAILS missed heartbeats mark a member
  * down on every node within EFS_HB_DOWN_FAILS cycles of at most
  * EFS_HEARTBEAT_MS + EFS_HB_PROBE_MS each. */
+_Static_assert(EFS_MAX_NODES <= 32, "a member set is one 32-bit mask (server_raft_host_peers_heard)");
 #define EFS_HB_DOWN_FAILS 3
 #define EFS_HB_DOWN_MS    30000
 #define EFS_HB_PROBE_MS   EFS_HEARTBEAT_MS
@@ -668,6 +669,7 @@ static void *heartbeat_thread(void *arg)
             if (probe[k].ok)
                 server_peer_note_up(probe[k].addr, probe[k].port);
         now = hb_now_ms();
+        uint32_t missed = 0, marked = 0; /* bit = node id - 1 */
         pthread_mutex_lock(&s->lock);
         for (uint32_t k = 0; k < np; k++) {
             struct hb_peer *hp = &hb_peer[probe[k].id];
@@ -676,6 +678,7 @@ static void *heartbeat_thread(void *arg)
                 hp->down_until_ms = 0;
                 continue;
             }
+            missed |= 1u << (probe[k].id - 1u);
             if (hp->streak < 1000)
                 hp->streak++;
             if (hp->streak >= EFS_HB_DOWN_FAILS && hp->down_until_ms <= now) {
@@ -686,9 +689,12 @@ static void *heartbeat_thread(void *arg)
                         probe[k].id, probe[k].addr, probe[k].port,
                         EFS_HB_DOWN_MS / 1000);
             }
+            if (hp->down_until_ms)
+                marked |= 1u << (probe[k].id - 1u);
         }
         server_heartbeat_apply_locked(s);
         pthread_mutex_unlock(&s->lock);
+        server_raft_host_peers_heard(missed, marked); /* K205: outside s->lock, it takes leader_mu */
     }
     free(nodes);
     free(probe);
