@@ -21,7 +21,9 @@ def fn(name):
 claim=''
 if 'struct size_owed {' in s:
     i=s.index('struct size_owed {');claim=s[i:s.index('static struct size_owed **report_owed_find',i)]
-    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','report_hold_file','report_claim_sizes'))
+    if 'struct cut_carried {' in s:
+        i=s.index('struct cut_carried {');claim+=s[i:s.index('};',i)+3]
+    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','cut_carried_cmp','report_hold_file','report_cut_files','report_size_hash','report_claim_sizes'))
     claim+='\nstatic __attribute__((unused)) size_t *owed_n(void){return &g_size_owed_n;}\n'
 code=r'''
 #include "efs/protocol.h"
@@ -41,8 +43,9 @@ static int __attribute__((unused)) efs_client_stat_ino(efs_ino_t ino,struct efs_
 static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return 0;}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
- const struct efs_chunk_rec *r,uint32_t n){(void)i;(void)from;(void)upto;(void)r;(void)n;return UINT64_MAX;}
+ const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){assert(ino==42&&ci==64);return own_end;}
 ''' + claim + r'''
 #define NONE UINT64_MAX

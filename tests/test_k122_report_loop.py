@@ -36,9 +36,13 @@ claim = ''
 if 'report_claim_sizes(' in src:
     a = src.index('struct size_owed {')
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
+    if 'struct cut_carried {' in src:
+        a = src.index('struct cut_carried {')
+        claim += src[a:src.index('};', a) + 3]
     claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_under',
                                       'report_owed_published', 'report_owed_claim', 'report_written_end',
-                                      'report_hold_file', 'report_claim_sizes')
+                                      'cut_carried_cmp', 'report_hold_file', 'report_cut_files', 'report_size_hash',
+                                      'report_claim_sizes')
                       if n + '(' in src)
 a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_ino_run('))
 b = src.index('\n}\n', a)
@@ -127,8 +131,9 @@ static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
- const struct efs_chunk_rec *r,uint32_t n){(void)i;(void)from;(void)upto;(void)r;(void)n;return UINT64_MAX;}
+ const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
 static void dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);}

@@ -37,7 +37,7 @@ product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
-    'dcache_unpublished_from', 'report_claim_sizes', 'efs_dcache_discard_dirty'))
+    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty'))
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -165,12 +165,18 @@ int main(void){
  efs_dcache_discard_dirty("unit");report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld);
  /* More records than the stack holds, out of order, another file's between them: each landed chunk still counts as
   * carried, found by chunk, and the one the REPORT does not carry is the cut. */
- begin("many");{static struct efs_chunk_rec many[200];uint32_t n=0;
+ begin("many");{static struct efs_chunk_rec many[200];static uint64_t seqs[200];uint32_t nsent=0;
+  struct efs_ino_size_rec two[2];uint64_t cap[2];struct report_held *held=NULL;
   for(uint32_t ci=0;ci<100;ci++)landed(7,ci,CS);
-  for(uint32_t i=100;i--;){many[n].ino=9;many[n++].chunk_index=i;
-   many[n].ino=7;many[n].chunk_index=i;many[n++].chunk_generation=100+i;}
-  CHECK(dcache_unpublished_from(7,0,100*CS,many,n)==UINT64_MAX);
-  many[2*(99-90)+1].chunk_generation=0;CHECK(dcache_unpublished_from(7,0,100*CS,many,n)==90*CS);}
+  for(int gone=0;gone<2;gone++){uint32_t n=0,nheld=0;
+   for(uint32_t i=100;i--;){many[n].ino=9;many[n++].chunk_index=i;
+    many[n].ino=7;many[n].chunk_index=i;many[n++].chunk_generation=100+i;}
+   if(gone)many[2*(99-90)+1].chunk_generation=0;
+   two[0].ino=9;two[1].ino=7;cap[0]=cap[1]=100*CS;
+   CHECK(report_cut_files(many,seqs,&n,two,cap,2,NULL,&nsent,&held,&nheld)==2);
+   CHECK(two[0].size==UINT64_MAX&&two[1].size==(gone?90*CS:UINT64_MAX)); /* each file's cut, for its claim */
+   CHECK(nheld==(gone?10u:0u)&&n==200-nheld);}
+  free(held);}
  /* The published size: an applied claim raises it, a newer content epoch replaces it, an older reply is ignored. */
  begin("published");efs_client_published_note(8,1,500);efs_client_published_note(8,1,200);
  {uint64_t lost;CHECK(efs_client_published(8,&lost)==500&&lost==UINT64_MAX);

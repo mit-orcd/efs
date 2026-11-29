@@ -292,8 +292,6 @@ static int report_replay_stale(efs_ino_t ino);
 struct dirty_snap;
 static uint64_t report_snap_live(const struct dirty_snap *ds);
 static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
-static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto,
-                                        const struct efs_chunk_rec *crecs, uint32_t cn);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                     uint64_t seq);
@@ -2333,6 +2331,78 @@ static int report_hold_file(efs_ino_t ino, uint64_t from, struct efs_chunk_rec *
     return 1;
 }
 
+/* The chunk records of a REPORT by file and chunk, for the cut. */
+struct cut_carried {
+    efs_ino_t ino;
+    uint64_t gen;
+    uint32_t ci;
+};
+
+static int cut_carried_cmp(const void *a, const void *b)
+{
+    const struct cut_carried *x = a, *y = b;
+    if (x->ino != y->ino)
+        return x->ino < y->ino ? -1 : 1;
+    return x->ci < y->ci ? -1 : x->ci > y->ci;
+}
+
+static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto, const struct cut_carried *car,
+                                        uint32_t n);
+
+/* K201: no file is claimed at or past its cut, and its records from there wait. Run before the claims, so that they see
+ * only the records that stay. Each file's cut is left in its size record's size, which the claim reads and replaces.
+ * The records are indexed once: a file with nothing at or past its cut costs no pass over them. Without memory for the
+ * index no record counts as carried, so more is held. Returns the count of size records left. */
+static uint32_t report_cut_files(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
+                                 struct efs_ino_size_rec *irecs, uint64_t *cap, uint32_t in,
+                                 struct unit_sent *sent, uint32_t *nsent,
+                                 struct report_held **held, uint32_t *nheld)
+{
+    uint32_t n = *pcn, out = 0;
+    struct cut_carried *car = n ? malloc((size_t)n * sizeof(*car)) : NULL;
+    if (!car)
+        n = 0;
+    for (uint32_t c = 0; c < n; c++)
+        car[c] = (struct cut_carried){crecs[c].ino, crecs[c].chunk_generation, crecs[c].chunk_index};
+    if (n)
+        qsort(car, n, sizeof(*car), cut_carried_cmp);
+    for (uint32_t k = 0; k < in; k++) {
+        efs_ino_t ino = irecs[k].ino;
+        uint32_t lo = 0, hi = n;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (car[mid].ino < ino)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        for (hi = lo; hi < n && car[hi].ino == ino; hi++)
+            ;
+        uint64_t lost, published = efs_client_published(ino, &lost);
+        uint64_t cut = dcache_unpublished_from(ino, published, cap[k], car ? car + lo : NULL, hi - lo);
+        if (lost < cut)
+            cut = lost;
+        uint64_t cs = data_chunk_size(), from = cut / cs + !!(cut % cs);
+        if (cut != UINT64_MAX && (!car || (hi > lo && car[hi - 1].ci >= from)) &&
+            !report_hold_file(ino, from, crecs, cseq, pcn, sent, nsent, held, nheld))
+            continue;
+        irecs[out] = irecs[k];
+        cap[out] = cap[k];
+        irecs[out++].size = cut;
+    }
+    free(car);
+    return out;
+}
+
+/* Mix all inode bits before masking a power-of-two aggregation table. */
+static size_t report_size_hash(efs_ino_t ino)
+{
+    uint64_t h = ino;
+    h = (h ^ (h >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    h = (h ^ (h >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return (size_t)(h ^ (h >> 31));
+}
+
 /* K188: the size a REPORT claims for a file is that end, never the cached or a server-learned size, which may
  * predate another client's truncate. cap is the cached size (UINT64_MAX without a row): it only lowers it. An owed end
  * travels beside it with its epoch (K194), uncapped: the host judges it.
@@ -2343,29 +2413,65 @@ static int report_hold_file(efs_ino_t ino, uint64_t from, struct efs_chunk_rec *
  * A held file keeps its size record at 0, which the host reads only for a chunk record: a REPORT rebuilt after STALE
  * can send the file again. Without memory to hold them the size record goes, and the host rejects the batch, which
  * retains everything. Returns the count of size records left.
- * shortcut: files times records, as the host's own lookup; sort when a REPORT of thousands of files shows it.
  * shortcut: a file that never gets an end stays held, so its fsync fails EBUSY after the held-record passes. */
 static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                                    struct efs_ino_size_rec *irecs, uint64_t *cap, uint32_t in,
                                    struct unit_sent *sent, uint32_t *nsent,
                                    struct report_held **held, uint32_t *nheld)
 {
+    /* Rebuild on every claim, including STALE retries: cache ends and the carried
+     * record set may both have changed. Keep wire and held-record ordering intact.
+     * Allocation failure uses the allocation-free lookup below, retaining the
+     * existing fail-closed hold behavior. */
+    if (!in)
+        return 0;
+    /* K201 first: the ends below are of the records that stay. */
+    in = report_cut_files(crecs, cseq, pcn, irecs, cap, in, sent, nsent, held, nheld);
+    struct claim_end { efs_ino_t ino; uint64_t end; int carried, used; };
+    uint64_t demand = (uint64_t)in * 2;
+    size_t slots = 1;
+    while ((uint64_t)slots < demand && slots <= SIZE_MAX / 2)
+        slots *= 2;
+    struct claim_end *index = (uint64_t)slots >= demand && slots <= SIZE_MAX / sizeof(*index)
+                                  ? calloc(slots, sizeof(*index)) : NULL;
+    if (index) {
+        for (uint32_t k = 0; k < in; k++) {
+            size_t at = report_size_hash(irecs[k].ino) & (slots - 1);
+            while (index[at].used && index[at].ino != irecs[k].ino)
+                at = (at + 1) & (slots - 1);
+            index[at].ino = irecs[k].ino;
+            index[at].used = 1;
+        }
+        for (uint32_t c = 0; c < *pcn; c++) {
+            efs_ino_t ino = crecs[c].ino;
+            size_t at = report_size_hash(ino) & (slots - 1);
+            while (index[at].used && index[at].ino != ino)
+                at = (at + 1) & (slots - 1);
+            if (!index[at].used)
+                continue;
+            index[at].carried = 1;
+            uint64_t end = dcache_written_end(ino, crecs[c].chunk_index);
+            if (end > index[at].end)
+                index[at].end = end;
+        }
+    }
     uint32_t out = 0;
     for (uint32_t k = 0; k < in; k++) {
         int carried;
-        /* K201: nothing is claimed at or past the cut, and the records above it wait. */
-        uint64_t lost, published = efs_client_published(irecs[k].ino, &lost);
-        uint64_t cut = dcache_unpublished_from(irecs[k].ino, published, cap[k], crecs, *pcn);
-        if (lost < cut)
-            cut = lost;
-        uint64_t cs = data_chunk_size();
-        if (cut != UINT64_MAX && !report_hold_file(irecs[k].ino, cut / cs + !!(cut % cs), crecs, cseq, pcn,
-                                                   sent, nsent, held, nheld))
-            continue;
-        uint64_t end = report_written_end(crecs, *pcn, irecs[k].ino, &carried);
+        uint64_t end;
+        size_t at = 0;
+        if (index) {
+            at = report_size_hash(irecs[k].ino) & (slots - 1);
+            while (index[at].used && index[at].ino != irecs[k].ino)
+                at = (at + 1) & (slots - 1);
+            carried = index[at].carried;
+            end = index[at].end;
+        } else {
+            end = report_written_end(crecs, *pcn, irecs[k].ino, &carried);
+        }
         uint64_t epoch, size = end < cap[k] ? end : cap[k];
-        if (cut < size)
-            size = cut;
+        if (irecs[k].size < size)
+            size = irecs[k].size; /* K201: the cut */
         uint64_t owed = report_owed_claim(irecs[k].ino, size, &epoch);
         if (carried && !end && !owed) {
             static int logged;
@@ -2378,6 +2484,10 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
             }
             if (!report_hold_file(irecs[k].ino, 0, crecs, cseq, pcn, sent, nsent, held, nheld))
                 continue;
+            /* A duplicate size row now sees no carried records, just as a
+             * rescan would after the first row held this file. */
+            if (index)
+                index[at].carried = 0;
         }
         irecs[out] = irecs[k];
         cap[out] = cap[k];
@@ -2386,6 +2496,7 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
         irecs[out].owed_epoch = epoch;
         out++;
     }
+    free(index);
     return out;
 }
 
@@ -8822,18 +8933,6 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
     return hit;
 }
 
-/* One file's chunk records in a REPORT, by chunk, for the cut. */
-struct cut_carried {
-    uint64_t gen;
-    uint32_t ci;
-};
-
-static int cut_carried_cmp(const void *a, const void *b)
-{
-    uint32_t x = ((const struct cut_carried *)a)->ci, y = ((const struct cut_carried *)b)->ci;
-    return x < y ? -1 : x > y;
-}
-
 /* K201: the lowest byte of the cached chunk at or past `from` that was accepted and that a REPORT with these records
  * does not publish; UINT64_MAX none. A landed object this REPORT does not carry publishes nothing of its chunk; bytes
  * newer than the landed object begin at its written end. A chunk with neither was published or abandoned.
@@ -8849,7 +8948,7 @@ static uint64_t dcache_unpublished_at(const struct dcache_ent *e, uint64_t cs, u
                  (e->committed_object != e->object_gen || e->committed_seq != e->object_seq);
     int carried = 0;
     if (landed && n) {
-        struct cut_carried key = {0, e->ci};
+        struct cut_carried key = {e->ino, 0, e->ci};
         const struct cut_carried *c = bsearch(&key, car, n, sizeof(*car), cut_carried_cmp);
         carried = c && c->gen == e->object_gen;
     }
@@ -8862,27 +8961,14 @@ static uint64_t dcache_unpublished_at(const struct dcache_ent *e, uint64_t cs, u
     return at > from ? at : from;
 }
 
-/* The lowest such byte of ino in [from, upto). Looked up chunk by chunk upward; a longer span with nothing in its
- * first 64 chunks walks the table once. Without memory for a long file's records none of them counts as carried:
- * more is held for a later REPORT. */
-static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto,
-                                        const struct efs_chunk_rec *crecs, uint32_t cn)
+/* The lowest such byte of ino in [from, upto); car: the file's records in this REPORT, by chunk. Looked up chunk by
+ * chunk upward; a longer span with nothing in its first 64 chunks walks the table once. */
+static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto, const struct cut_carried *car,
+                                        uint32_t n)
 {
     uint64_t cs = data_chunk_size(), low = UINT64_MAX;
     if (upto <= from)
         return low;
-    struct cut_carried few[64], *car = few;
-    uint32_t mine = 0, n = 0;
-    for (uint32_t c = 0; c < cn; c++)
-        mine += crecs[c].ino == ino;
-    if (mine > 64 && !(car = malloc(mine * sizeof(*car)))) {
-        car = few;
-        mine = 0;
-    }
-    for (uint32_t c = 0; n < mine; c++)
-        if (crecs[c].ino == ino)
-            car[n++] = (struct cut_carried){crecs[c].chunk_generation, crecs[c].chunk_index};
-    qsort(car, n, sizeof(*car), cut_carried_cmp);
     dcache_ensure();
     uint64_t ci = from / cs, last = (upto - 1) / cs;
     for (unsigned k = 0; k < DCACHE_SHARDS && ci <= last && low == UINT64_MAX; ++k, ++ci) {
@@ -8910,8 +8996,6 @@ static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t u
         }
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
-    if (car != few)
-        free(car);
     return low;
 }
 
@@ -9384,6 +9468,25 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
     *nsent = 0;
     if (!cn)
         return EFS_OK;
+    /* Linearize the no-unit decision with unit creation and gate release.
+     * Empty prepared rows do not need shaping; unrelated inodes do not
+     * either. Keep all rows with spans on the full path, even when none
+     * overlaps a record: it also retires idle, already-published spans. */
+    pthread_mutex_lock(&g_unit_mu);
+    for (i = 0; i < cn; i++) {
+        struct unit_ino *u = unit_find(crecs[i].ino, 0);
+        if (u && u->n)
+            break;
+    }
+    if (i == cn) {
+        for (i = 0; i < cn; i++)
+            crecs[i].publish_flags &= ~EFS_CHUNK_REC_F_UNIT_NEXT;
+        if (t_unit_gate)
+            unit_gate_drop_locked(t_unit_gate);
+        pthread_mutex_unlock(&g_unit_mu);
+        return EFS_OK;
+    }
+    pthread_mutex_unlock(&g_unit_mu);
     ord = malloc((size_t)cn * sizeof(*ord));
     tag = calloc(cn, sizeof(*tag)); /* 0 outside, 1 held, 2+k unit k */
     if (!ord || !tag) {
