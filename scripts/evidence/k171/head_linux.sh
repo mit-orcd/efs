@@ -15,7 +15,7 @@ mounted() { local n=$1; shift; local s=$(date +%s)
     echo "$n rc=${rc:-notrun} seconds=$(($(date +%s) - s)) | $(grep -E 'PASS|FAIL|VERDICT' "$root/logs/mount/$tree-$n.out" 2>/dev/null | tail -1 | cut -c1-160)" >>"$S"; }
 case $part in
 unit)
-    step build make -j16 EFS_GIT_ID="$C" efs-fuse efs-mgmt efsd tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client libefs.a
+    step build make -j16 EFS_GIT_ID="$C" efs-fuse efs-mgmt efsd tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client tests/faults/mapttl-client libefs.a
     sha256sum efs-fuse efs-mgmt efsd tests/faults/efsd >"$L/binaries.sha256"
     for p in core tree rows k153; do step $p bash $K/progress_linux.sh "$L/$p" "$C" $p; done
     step progress_mutants python3 $K/progress_mutants.py
