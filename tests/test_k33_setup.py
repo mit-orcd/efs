@@ -75,6 +75,24 @@ with patch.object(k, 'mgmt', assigned_mgmt):
 assert all(a[1] == 'node1' and a[3] == '3' for a in calls), calls
 print('K33 pressure setup: assigned target identity, independent of process start order PASS')
 
+# A member that has not printed its readiness line refuses connections. wait_voters
+# asks it for status only after that line, however long the line takes.
+looks, asked = [], []
+def last_run(i):
+    looks.append(i)
+    return 'efsd, build=x: node 1 listening on 127.0.0.1:1, storage=x\n' if len(looks) > 5 else 'starting\n'
+def early_mgmt(env, *args):
+    asked.append(len(looks))
+    if len(looks) <= 5:
+        return 1, 'Cannot connect'
+    return 0, 'group 0 hosted=1 role=leader voters=0x7 joint=0 retired=0'
+w = object.__new__(k.Cluster)
+w.env, w.procs, w.ep, w.check_alive, w.last_run = {}, {}, str, lambda: None, last_run
+with patch.object(k, 'mgmt', early_mgmt), patch.object(k.time, 'sleep', lambda s: None):
+    assert w.wait_voters([1], lambda i, v: v == {0: (1, 7)}) == {1: {0: (1, 7)}}
+assert asked == [6], asked
+print('K33 voter wait: no status question before the member says it listens PASS')
+
 # A failed mount constructor cannot put itself in the caller's cleanup list.
 # Preserve diagnostics but stop its process on immediate exit and timeout.
 import tempfile

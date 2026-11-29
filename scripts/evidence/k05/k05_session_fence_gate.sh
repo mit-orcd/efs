@@ -16,7 +16,7 @@
 # Never point this at a shared cluster: it formats its own stores.
 #
 # Output: one "CHECK <name> PASS|FAIL <detail>" line per check and a final
-# "GATE PASS|FAIL". Raw daemon/client logs stay in DIR/logs until cleanup;
+# "GATE PASS|FAIL". A mount that is not an EFS mount ends the gate at once. Raw daemon/client logs stay in DIR/logs until cleanup;
 # set K05_KEEP=1 to keep DIR (e.g. to inspect a failure).
 set -u
 REL=$(cd "$1" && pwd); D=$2; PORT=${3:-18600}
@@ -56,6 +56,17 @@ trap cleanup EXIT
 for i in 1 2 3; do
     ss -ltnH "sport = :$((PORT+i))" | grep -q . && { echo "port $((PORT+i)) in use"; trap - EXIT; exit 1; }
 done
+# Without a mount the paths under mntA and mntB are ordinary local
+# directories: every file call would run, and could pass, without EFS.
+on_efs() { case $(findmnt -rn -o FSTYPE --mountpoint "$1" 2>/dev/null) in fuse*) return 0 ;; *) return 1 ;; esac; }
+need_efs() { # A|B ...: end the gate unless each is an EFS mount right now
+    local m
+    for m in "$@"; do
+        on_efs "$D/mnt$m" && continue
+        echo "GATE FAIL: $D/mnt$m is not an EFS mount; stopping before any more file calls"
+        exit 1
+    done
+}
 rm -f "$D"/.efs-mnt?.lock 2>/dev/null # client.sh lock files of an earlier run
 [ ! -e "$D" ] || [ -z "$(ls -A "$D")" ] || { echo "$D is not empty"; trap - EXIT; exit 1; }
 mkdir -p "$D"/{n1,n2,n3,logs,mntA,mntB}
@@ -76,7 +87,10 @@ done
 check formed $ok
 for m in A B; do
     (cd "$REL" && EFS_FUSE_LOG="$D/logs/fuse-$m.log" ./scripts/client.sh $ADDR:$((PORT+1)) "$D/mnt$m" > "$D/logs/client-$m.out" 2>&1)
-    findmnt -rn "$D/mnt$m" > /dev/null; check "mount-$m" $? "$D/mnt$m"
+    on_efs "$D/mnt$m"; rc=$?
+    check "mount-$m" $rc "$D/mnt$m"
+    [ $rc = 0 ] || tail -n 5 "$D/logs/client-$m.out"
+    need_efs $m
 done
 UA=$(grep -o 'session uuid=[0-9a-f]* epoch=[0-9]*' "$D/logs/fuse-A.log" | tail -1)
 UB=$(grep -o 'session uuid=[0-9a-f]* epoch=[0-9]*' "$D/logs/fuse-B.log" | tail -1)
@@ -98,6 +112,7 @@ check posix-core-A $rc "$((($(date +%s)-t0)))s $summary"
 # and a reader that opens g now and reads it through that descriptor after
 # the fence (an open lease taken before the fence; a new open() after it is
 # itself a session mutation and fails).
+need_efs A
 mkdir -p "$D/mntA/k05" && echo before > "$D/mntA/k05/f" && echo keep > "$D/mntA/k05/g" &&
     echo idle > "$D/mntA/k05/h"
 check fixtures-A $?
@@ -129,6 +144,7 @@ done
 check fence-A $fence_ok "attempts=$attempt $out"
 
 # Every mutation on A now fails EIO; reads still work.
+need_efs A
 python3 - "$D/mntA/k05" <<'EOP'
 import errno, fcntl, os, sys
 d = sys.argv[1]
@@ -185,6 +201,7 @@ grep -q "b'keep" "$D/logs/reader.out"; check fenced-read-open-fd $? "$(cat "$D/l
 grep -q "session $uuidA epoch 1 fenced" "$D/logs/fuse-A.log"; check fence-latched-in-client-log $? "$(grep -m1 'fenced' "$D/logs/fuse-A.log")"
 
 # B keeps working, and sees A's pre-fence state.
+need_efs B
 python3 - "$D/mntB/k05" <<'EOP'
 import os, sys
 d = sys.argv[1]
