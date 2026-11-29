@@ -23,7 +23,9 @@ from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, fuse_ok, place_leaders 
 # One silent member: discovery, protocol_check and the view each give it at most the 3 s declaration wait, and session
 # start has two 5 s waits. Any 30 s wait left in the path exceeds this, and so does the parent's 30 s window.
 BOUND = 25.0 * SLOW
-FAIL_BOUND = 60.0 * SLOW  # two silent members: the mount has failed by then
+# Two silent members: three steps pay both declaration waits (18 s), then session start gives up without a quorum after
+# about 47 s. In the background the launcher's 30 s window ends first.
+FAIL_BOUND = 80.0 * SLOW
 WATCH = 150.0 * SLOW  # how long a start is watched, so a slow one is timed and not only refused
 WAITED = 'did not start serving within 30s'
 ALL = [f'{how}-{n}' for n in (1, 2, 3) for how in ('background', 'foreground')] + \
@@ -104,7 +106,8 @@ def silent_case(c, work, case, env):
         verdict = f'{case}: mounted={up} after {secs:.1f} s, command exit {p.poll()}, ls of the mount rc={listed}'
         print(verdict, flush=True)
         if two:
-            errors = [ln for ln in text().splitlines() if ln.startswith(('ERROR', 'Could not', 'membership view: no'))]
+            # log lines carry a time stamp
+            errors = [m.group(0) for m in re.finditer(r'(ERROR: |Could not |membership view: no ).*', text())]
             print(f'{case}: ' + ' | '.join(errors), flush=True)
             good = not up and not mounted(mnt) and p.poll() not in (None, 0) and secs <= FAIL_BOUND and errors
         else:
