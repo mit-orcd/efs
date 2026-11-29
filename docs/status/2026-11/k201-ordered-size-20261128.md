@@ -1,15 +1,19 @@
 # K201: after a forced unmount, accepted bytes that were lost give a shorter file, not zeros (Nov 28 and 29 2026)
 
-Verdict: **FAIL for acceptance** (coordinator, Nov 29): while one chunk's store stalls longer than `write()`'s
-30 s limit, `write()` on a file that never touched that chunk returns `EIO` (section 6); `close()` can also return `EIO`
-beside a second writer (section 12). **PASS** on one host for the shapes in sections 2 to 4: where devel returned zeros
-below the file size, the branch's files end before the first lost byte; one shape still reads zeros (a lost write below
-a size already stored, `farfirst` in section 4). [K190](../k/K190.md) is not gone (section 8). Multi-host cluster:
-**NOTRUN**. Rule: [D70](../decisions.md), built as "hold the records past the cut" (a2 of the design), which is not to
-be merged in this form. Item: [K201](../k/K201.md), blocks alpha; the rows stay the coordinator's.
+Verdict: **not accepted; the construction is on hold** (coordinator, Nov 29). With one chunk's `PUT` attempt held to
+its caller's deadline (a fault), `write()` on a file that never touched that chunk returns `EIO` (section 6), and
+`fsync()` of such a file does too (section 14). With a stopped or slow member and an unmodified client, both builds
+return `EAGAIN` from `write()` in some runs, a2 alone in the TCP slow-member cell (section 13); no ruling on those yet.
+`close()` can return `EIO` beside a second writer (section 12, open). **PASS** on one host for the shapes in sections 2
+to 4: where devel returned zeros below the file size, the branch's files end before the first lost byte; one shape still
+reads zeros (a lost write below a size already stored, `farfirst` in section 4). [K190](../k/K190.md): zero-block reads
+seen on `62034dc10`, none in the rerun after wave 158 (section 8). Multi-host cluster: **NOTRUN**. Rule:
+[D70](../decisions.md), built as "hold the records past the cut" (a2 of the design). Item: [K201](../k/K201.md), blocks
+alpha; the rows stay the coordinator's.
 
 Tested source, branch `claude/k201-ordered-size`: the forced unmount in section 2, the stalls past the deadline in
-section 6 and sections 11 and 12 on `62034dc10` against devel `510e9a496`; the first table of section 10 on
+section 6 and sections 11 to 14 on `62034dc10` against devel `510e9a496`; the rerun at the end of section 8 on
+`580272043` against devel `08e7fd97e`; the first table of section 10 on
 `26c048a73`; the rest of sections 2, 8 and 9, the second table of section 4 and the 8 s stall of section 6 on
 `dd8dd2716` against devel `a1898c463`; sections 3, 5 and 7 and the first tables of sections 4 and 6 at `fa2d08e6d`
 (devel `4e872f068` merged) or the commit named there. No protocol change, no sleep, no bound or existing budget raised.
@@ -175,7 +179,7 @@ no `report-pressure`, `report-admission timeout` or `report-sync-fail` line.
 **A stall past `write()`'s 30 s limit** (`62034dc10` against devel `510e9a496`, `mlx5_0`, 32 GiB quota, one mount,
 two writers `f` and `g`, 1 MiB `write()`s, 40 s stall; [`stall_long.py`](../../../scripts/evidence/k201/stall_long.py)).
 After every stall all `fsync()`s and `close()`s returned 0 and a fresh mount read no wrong MiB (first 64 MiB and every
-16th). No run called `fsync()` or `close()` during a stall.
+16th). These runs called neither `fsync()` nor `close()` during a stall (section 14 does).
 
 One chunk of `f` never stored, `g` starting at 64 MiB so that it never touches it
 ([`stick_chunk3.py`](../../../scripts/evidence/k201/stick_chunk3.py); `long`: the held attempt ends only at its
@@ -286,6 +290,18 @@ rewrite cleanly). Why the client sends the old base was not examined.
 Earlier baselines, superseded: devel `9265e5116` and branch `757c2d8dd`, 6 runs each: 4 and 4 reads, all from a
 `REPORT` taken in part. Before that (devel `fea6134da`), untraced and then partly traced runs showed such reads on both
 builds.
+
+**Rerun on the merged tree** (branch `580272043`, devel `08e7fd97e`; both have `c48dfcaf7`, wave 158: the mount
+forgets a chunk's stale base after a pull finds no row). Same method and host, TCP, 150 s, 6 runs each, alternating,
+send trace: all 12 K017 verdicts PASS, and **no saved read of the new length held a zero block, on either build**
+(before: 9 reads per build). No member log holds a `pub-stale why=image-base` refusal (41 across the 12 runs before);
+0 to 3 `why=authority` refusals and 0 to 4 sends answered stale per run. Saved reads without a zero block, not counted
+by the analyzer: branch 36 shorter than the version being compared, 3 longer, 1 with no modification before it; devel
+32 shorter, 1 with none. The 3 longer reads (branch) hold the previous version's bytes, end at 512 KiB or 3 MiB and
+were taken within 11 ms of the change's start, which a read that overlaps the change can return; 12 runs do not say
+whether devel does this less often. The forced case is unchanged: zeros at chunk 8 in 9 of 9 files on both builds. Section 8 above
+this paragraph describes the tree without `c48dfcaf7`. The runs do not show that no other cause of a refused record
+remains.
 
 ## 9. Other checks
 
