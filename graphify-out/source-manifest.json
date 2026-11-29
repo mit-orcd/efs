@@ -261,6 +261,12 @@
     "scripts/evidence/ez/ez_soak.py": 14,
     "scripts/evidence/f4-oracle/baseline-retain.py": 2,
     "scripts/evidence/f4-oracle/run.py": 2,
+    "scripts/evidence/facts/dead_appender.py": 8,
+    "scripts/evidence/facts/late_put.py": 7,
+    "scripts/evidence/facts/lib.py": 10,
+    "scripts/evidence/facts/link_size.py": 4,
+    "scripts/evidence/facts/run_truncate.sh": 3,
+    "scripts/evidence/facts/truncate_beside.py": 6,
     "scripts/evidence/fb/gc_files_race.py": 2,
     "scripts/evidence/fb/io_start_compare.sh": 1,
     "scripts/evidence/fb/io_start_diag.py": 2,
@@ -2777,6 +2783,12 @@
     "scripts/evidence/ez/ez_soak.py": "d08aec6833aebb085f3250643f8aa7adbe13e8517e1e6a55d9385415aa03f616",
     "scripts/evidence/f4-oracle/baseline-retain.py": "0ca20620dd8b5be6b4104b95aafc9491d1283d2a1dea963e9553e8087b40ca69",
     "scripts/evidence/f4-oracle/run.py": "f39d0b1e7d2e2ba1477300e040d4623279a922ebfd93395b8b7019b2135bf089",
+    "scripts/evidence/facts/dead_appender.py": "be90949e0835ba606de74b36bcab469b099028f4fa20df3763aa78d207679348",
+    "scripts/evidence/facts/late_put.py": "facd8275b2b8243ce412ddcbf93ae93a28a8a7cbb71d8c8282ecf79244af9704",
+    "scripts/evidence/facts/lib.py": "d78b86fd04659fbefd331e31bc665a844a462f91e8d2e2f237be80d154b7ed19",
+    "scripts/evidence/facts/link_size.py": "1eec70642847f7eeb8c0c1983944e141b72fb14e7e15786fda15cd7857417fb1",
+    "scripts/evidence/facts/run_truncate.sh": "fbcd01f9939856834809eeff86f5549c77511bb4b2f5f19eefddac8a6f58c94f",
+    "scripts/evidence/facts/truncate_beside.py": "d7af5fb06aa072aacba38f5e9ea06ea0ab03fffa4f10a4a5bb37238edccb62b0",
     "scripts/evidence/fb/gc_files_race.py": "199c0d770109b53e86f122e992fc323813994ba41e95ca88034c2ed0fd2457f8",
     "scripts/evidence/fb/io_start_compare.sh": "cdef5b94f0d23bb3c124a716c38ce9fefb3141c6d7e8b43426d89fa8a6629238",
     "scripts/evidence/fb/io_start_diag.py": "75b454e190482fe22ee974a3217646112c7ab580b0676c4aa4e6779cd7ba04e5",
@@ -4999,10 +5011,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3840
+    "calls": 3843
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "587e15d2c0d55c4f1f5058209cb2f908eeaccfd5"
+  "source_commit": "71e63a9c3904ccc3f3c836883fcd182cfe3b930e"
 }

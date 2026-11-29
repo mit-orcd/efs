@@ -15,6 +15,9 @@ return 0 must read back at its offset; A's 8 fsync()ed records too.
   extend    far, then ftruncate(4 MiB)
   shrink    ftruncate(256 KiB)
   nosync    as `far`, but A fsync()ed nothing (all 16 records unpublished)
+  killb-X   cell X (far, inside, straddle) on a mount B of its own, which is SIGKILLed after its fsync() returned,
+            before the fence: what reads back then was stored without B's help
+`B_pread_own` = [length pread() returned, those bytes equal what B wrote there]; `under` likewise for a fresh mount.
 Prints one `FACTS appender {json}` line per run and one `FACTS appender-cell` line per cell. Calls are listed as
 [call, result, seconds].
 """
@@ -76,6 +79,9 @@ with lib.cluster('appender', mounts=('b',)) as (work, c, m):
             if err:
                 out['read_error'] = err
             out['present'] = {label: bytes(data[o:o + len(v)]) == v for label, o, v in ranges}
+            # how much of each range lies under the size, and whether that part reads as written
+            out['under'] = {label: [len(data[o:o + len(v)]), data[o:o + len(v)] == v[:len(data[o:o + len(v)])]]
+                            for label, o, v in ranges}
             out['zero_runs'] = zero_runs(bytes(data))
             return out
         finally:
@@ -107,12 +113,14 @@ with lib.cluster('appender', mounts=('b',)) as (work, c, m):
                 calls.append([label, rc if not isinstance(got, int) or rc != 'OK' else 'OK %d' % got, s])
                 return got, rc
 
-            bfd, rc, s = lib.call(os.open, B.path / name, os.O_RDWR | (os.O_APPEND if cell == 'append' else 0))
+            shape = cell.replace('killb-', '')
+            Bm = Mount(c, 2, 'b-' + name) if cell != shape else B
+            bfd, rc, s = lib.call(os.open, Bm.path / name, os.O_RDWR | (os.O_APPEND if cell == 'append' else 0))
             calls.append(['B open', rc, s])
             bdata = blob(name + 'B', 2 * R)
             plan = dict(far=(3 * MB - R, R), nosync=(3 * MB - R, R), extend=(3 * MB - R, R), just=(2 * MB, R),
                         below=(R // 2, 4096), inside=(10 * R + 4096, 4096), straddle=(7 * R + R // 2, 2 * R),
-                        append=(None, 4096)).get(cell)
+                        append=(None, 4096)).get(shape)
             bwrote = None
             if plan:
                 off, n = plan
@@ -125,18 +133,29 @@ with lib.cluster('appender', mounts=('b',)) as (work, c, m):
                     bwrote = (off, bdata[:n])
                     got, _ = do('B fstat size', lambda: os.fstat(bfd).st_size)
                     if off is not None:
-                        got, _ = do('B pread own', lambda: int(os.pread(bfd, n, off) == bdata[:n]))
+                        def own():
+                            b = os.pread(bfd, n, off)
+                            rec['B_pread_own'] = [len(b), b == bdata[:len(b)]]
+                            return int(b == bdata[:n])
+                        got, _ = do('B pread own', own)
             if bwrote and bwrote[0] is not None:
                 off = bwrote[0]
                 synced.append(('B-synced', off, bwrote[1]))
                 # A's synced bytes under B's overwrite are B's now
                 synced = [('A-synced-rest', 0, adata[:min(off, 8 * R)])] + synced[1:] \
-                    if cell in ('below', 'straddle') else synced
+                    if shape in ('below', 'straddle') else synced
             if cell == 'extend':
                 do('B ftruncate(4 MiB)', os.ftruncate, bfd, 4 * MB)
             if cell == 'shrink':
                 do('B ftruncate(256 KiB)', os.ftruncate, bfd, 2 * R)
-            do('B close', os.close, bfd)
+            if Bm is B:
+                do('B close', os.close, bfd)
+            else:
+                Bm.closing = True
+                Bm.p.kill()
+                Bm.p.wait()
+                lib.call(os.close, bfd)
+                Bm.close()
             rec['before_fence_calls'] = calls
             rec['C_before_fence'] = observe(name, synced)
             q = mgmt(c, 'raft-append-holders', c.ep(1), str(ino))[1]
