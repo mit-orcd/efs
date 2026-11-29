@@ -17,6 +17,14 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      (st_size, whether chunk 0 reads back) while held and for 40 s after; then, still before close(), whether the writer
                      logged an applied report of chunk 0 and what a fresh mount reads. Without the rule this is only the
                      baseline.
+  header twoends backwards  4 GiB quota, nothing fails; what holding records costs a live writer. A second thread
+                     calls fsync() every 0.5 s (`fsync`: calls by result, the longest).
+                     header: 100 bytes at offset 0 (a partial block, which stays in the cache), then 1 MiB write()s from
+                     1 MiB for up to 1 GiB or 90 s, then a create() of another file. No fsync() thread.
+                     twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 512 MiB each or 30 s.
+                     backwards: 128 KiB write()s downwards from 1 GiB for 20 s.
+                     Recorded: bytes accepted, write() errors, the longest write(), the writer's report-pressure,
+                     report-admission timeout and report-sync-fail lines, st_size on the second mount before close().
 One `K201 <case> {json}` line per case: the accepted end; st_size seen by the observer before close(), after close()
 and after the unmount; per 128 KiB block below the final size what read() gave on a fresh mount (stored = the bytes
 write() accepted; zeros; old = the bytes before the overwrite; hole = never written, zeros). `reached` is false when
@@ -318,6 +326,80 @@ def late(case):
             c.stop_all()
 
 
+def pattern(case):
+    work = Path(tempfile.mkdtemp(prefix=f'efs-k201-{case}-', dir=os.environ.get('TMPDIR')))
+    out = {'work': str(work)}
+    c = None
+    try:
+        c = cluster(work, case, 3, dict(base), '4G')
+        w = Mount(c, 1, 'mnt-w', env=c.env)
+        o = Mount(c, 1, 'mnt-o', env=c.env)
+        fd = os.open(w.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        stats, done, syncs = [], threading.Event(), []
+
+        def writes(offsets, n, seconds):
+            got = {'bytes': 0, 'error': None, 'longest_s': 0.0}
+            body, end = payload('p', n), time.monotonic() + seconds
+            for off in offsets:
+                t = time.monotonic()
+                if t >= end:
+                    break
+                try:
+                    took = os.pwrite(fd, body, off)
+                except OSError as e:
+                    got['error'] = errno.errorcode.get(e.errno, e.errno)
+                    took = 0
+                got['longest_s'] = max(got['longest_s'], round(time.monotonic() - t, 2))
+                got['bytes'] += took
+                if got['error']:
+                    break
+            got['seconds'] = round(time.monotonic() - end + seconds, 1)
+            stats.append(got)
+
+        def syncing():
+            while not done.wait(0.5):  # the application's own fsync() cadence; nothing is ordered by it
+                t = time.monotonic()
+                rc = result(os.fsync, fd)
+                syncs.append((rc, time.monotonic() - t))
+
+        if case == 'header':
+            assert os.pwrite(fd, payload('h', 100), 0) == 100
+            ts = [threading.Thread(target=writes, args=(range(MB, 1025 * MB, MB), MB, 90))]
+        elif case == 'twoends':
+            ts = [threading.Thread(target=writes, args=(range(a, a + 512 * MB, MB), MB, 30)) for a in (0, 2048 * MB)]
+        else:
+            assert case == 'backwards', case
+            ts = [threading.Thread(target=writes, args=(range(1024 * MB - BLK, -1, -BLK), BLK, 20))]
+        s = None if case == 'header' else threading.Thread(target=syncing)
+        for t in ts + ([s] if s else []):
+            t.start()
+        for t in ts:
+            t.join()
+        done.set()
+        if s:
+            s.join()
+        out['writes'] = stats
+        if case == 'header':
+            t = time.monotonic()
+            out['create'] = [result(lambda: os.close(os.open(w.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644))),
+                             round(time.monotonic() - t, 2)]
+        out['fsync'] = {'n': len(syncs), 'by_result': {r: sum(1 for x, _ in syncs if x == r) for r, _ in syncs},
+                        'longest_s': round(max((d for _, d in syncs), default=0), 2)}
+        out['size_before_close'] = size_at(o, 'f')
+        t = time.monotonic()
+        out['close'] = [result(os.close, fd), round(time.monotonic() - t, 2)]
+        out['size_after_close'] = size_at(o, 'f')
+        log = w.text()
+        peaks = [int(x) for x in re.findall(r'report-pressure records=(\d+)', log)]
+        out['log'] = {'report_pressure_lines': len(peaks), 'peak_records': max(peaks, default=0),
+                      'admission_timeouts': len(re.findall(r'report-admission timeout', log)),
+                      'sync_fail': sorted(set(re.findall(r'report-sync-fail .*?(stage=\S+) .*?(rc=-?\d+)', log)))}
+    finally:
+        print('K201', case, json.dumps(out), flush=True)
+        if c:
+            c.stop_all()
+
+
 def run(case):
     work = Path(tempfile.mkdtemp(prefix=f'efs-k201-{case}-', dir=os.environ.get('TMPDIR')))
     fault = work / 'slow-put'
@@ -413,9 +495,10 @@ def run(case):
 
 
 CASES = ['full3', 'full4', 'full6', 'seqfar', 'farfirst', 'overwrite', 'slow', 'down']
-assert all(a in CASES + ['late', 'late-timeout'] or re.fullmatch(r'multi\d-w\d(-nocap)?(-q\d+)?', a) for a in sys.argv[2:]), CASES
+PATTERNS = ['header', 'twoends', 'backwards']
+assert all(a in CASES + PATTERNS + ['late', 'late-timeout'] or re.fullmatch(r'multi\d-w\d(-nocap)?(-q\d+)?', a) for a in sys.argv[2:]), CASES
 for name in sys.argv[2:] or CASES:
     try:
-        (multi if name.startswith('multi') else late if name.startswith('late') else run)(name)
+        (multi if name.startswith('multi') else late if name.startswith('late') else pattern if name in PATTERNS else run)(name)
     except Exception as e:  # one broken case must not hide the others
         print('K201', name, 'HARNESS-ERROR', repr(e)[:1500], flush=True)
