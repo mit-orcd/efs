@@ -574,10 +574,10 @@ def recv_exact(sock,n):
         body+=part
     return body
 
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',7,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 7 (REPORT owed append end)
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',8,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 8 (PUT reply full fields)
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',recv_exact(sock,4))[0];reply=recv_exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,7),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,8),('declaration refused',reply)
 
 def put_reply(node,body):
     with socket.create_connection(('127.0.0.1',a.port+node),timeout=5) as sock:
@@ -600,8 +600,8 @@ def ticketed_put(ticket,fi):
     deadline=time.monotonic()+15
     while True:
         reply=put_reply(ticket.nodes[fi]-1,ticket.body(fi))
-        # PUT_REPLY: status, path, 64-bit verifier and ack (EFS_PUT_REPLY_LEN 18).
-        assert len(reply)==19 and reply[0]==7,(fi,reply)
+        # PUT_REPLY: status, path, 64-bit verifier and ack (EFS_PUT_REPLY_LEN 27).
+        assert len(reply)==28 and reply[0]==7,(fi,reply)
         if reply[1]!=ticket_put.BUSY or time.monotonic()>deadline:return reply[1]
         time.sleep(.1)
 
@@ -609,7 +609,7 @@ def unticketed_refused(ino):
     before=sorted(files(ino))
     for node in range(4):
         reply=put_reply(node,ticket_put.unticketed_body(ino))
-        assert len(reply)==19 and reply[:2]==bytes([7,ticket_put.ERROR]),('unticketed PUT not refused',node,reply)
+        assert len(reply)==28 and reply[:2]==bytes([7,ticket_put.ERROR]),('unticketed PUT not refused',node,reply)
     assert sorted(files(ino))==before,'a refused PUT stored a fragment'
 
 def create(name, body=None):

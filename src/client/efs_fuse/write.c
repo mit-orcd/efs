@@ -5,6 +5,7 @@
 #include "open.h"
 #include "writeback.h"
 #include "append.h"
+#include "../put_full.h"
 
 /* Reserve worst-case chunk capacity before any append range is accepted.
  * Capacity pressure drains bounded PUT/REPORT cohorts, never future writes
@@ -28,13 +29,15 @@ static int fuse_write_admission_error(const char *entry, const char *stage,
                                      int rc, size_t size, off_t offset,
                                      struct fuse_file_info *fi)
 {
-    fprintf(stderr, "write-admission-fail entry=%s stage=%s ino=%llu "
-            "size=%llu offset=%lld flags=%u rc=%d now_ms=%llu deadline_ms=%llu\n",
-            entry, stage, (unsigned long long)efs_file_ino(fi, 0),
-            (unsigned long long)size, (long long)offset,
-            fi ? (unsigned)fi->flags : 0, rc,
-            (unsigned long long)stats_now_ms(),
-            (unsigned long long)efs_client_rpc_deadline_ms());
+    /* K176: a full store fails every write(); its verdict has its own lines. */
+    if (rc != -ENOSPC)
+        fprintf(stderr, "write-admission-fail entry=%s stage=%s ino=%llu "
+                "size=%llu offset=%lld flags=%u rc=%d now_ms=%llu deadline_ms=%llu\n",
+                entry, stage, (unsigned long long)efs_file_ino(fi, 0),
+                (unsigned long long)size, (long long)offset,
+                fi ? (unsigned)fi->flags : 0, rc,
+                (unsigned long long)stats_now_ms(),
+                (unsigned long long)efs_client_rpc_deadline_ms());
     return rc;
 }
 
@@ -67,22 +70,34 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (admission != EFS_ERR_BUSY)
         return -ENOMEM;
     uint64_t live, reserved, backing, limit, meta, meta_reserved, meta_limit;
-    efs_buf_budget_stats(&live, &reserved, &backing, &limit);
-    efs_buf_metadata_stats(&meta, &meta_reserved, &meta_limit);
-    fprintf(stderr, "dcache-pressure live=%llu reserved=%llu backing=%llu "
-            "limit=%llu request=%llu metadata=%llu metadata_reserved=%llu "
-            "metadata_limit=%llu metadata_request=%llu failed=%s\n", (unsigned long long)live,
-            (unsigned long long)reserved, (unsigned long long)backing,
-            (unsigned long long)limit, (unsigned long long)bytes,
-            (unsigned long long)meta, (unsigned long long)meta_reserved,
-            (unsigned long long)meta_limit,
-            (unsigned long long)(chunks * EFS_DCACHE_ENTRY_BUDGET),
-            early_drain ? "high-water" :
-            meta + meta_reserved + chunks * EFS_DCACHE_ENTRY_BUDGET > meta_limit
-                ? "metadata" : "body");
+    /* K176: the store is full for good and another write() asks it. One that has
+     * no buffer room is answered here, before any log or cache work; one whose
+     * reservation succeeded goes on and is not logged. */
+    int remembered = efs_client_put_full_ask(0);
+    if (remembered && !early_drain)
+        return efs_client_session_fenced() ? -EIO : -ENOSPC;
+    if (!remembered) {
+        efs_buf_budget_stats(&live, &reserved, &backing, &limit);
+        efs_buf_metadata_stats(&meta, &meta_reserved, &meta_limit);
+        fprintf(stderr, "dcache-pressure live=%llu reserved=%llu backing=%llu "
+                "limit=%llu request=%llu metadata=%llu metadata_reserved=%llu "
+                "metadata_limit=%llu metadata_request=%llu failed=%s\n", (unsigned long long)live,
+                (unsigned long long)reserved, (unsigned long long)backing,
+                (unsigned long long)limit, (unsigned long long)bytes,
+                (unsigned long long)meta, (unsigned long long)meta_reserved,
+                (unsigned long long)meta_limit,
+                (unsigned long long)(chunks * EFS_DCACHE_ENTRY_BUDGET),
+                early_drain ? "high-water" :
+                meta + meta_reserved + chunks * EFS_DCACHE_ENTRY_BUDGET > meta_limit
+                    ? "metadata" : "body");
+    }
     efs_rdcache_trim();
     efs_dcache_trim_metadata();
     admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
+    /* K176: the store is full for good. One write() per resend interval runs the
+     * drain below and so asks the members; the others are told at once. */
+    if (admission == EFS_ERR_BUSY && efs_client_put_full_ask(1))
+        return efs_client_session_fenced() ? -EIO : -ENOSPC;
     if (admission == 0) {
         if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_ino(0))
             return 0;
@@ -164,7 +179,10 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
-                       rc == EFS_ERR_BUSY ? -EAGAIN : -EIO;
+                       rc == EFS_ERR_BUSY ? -EAGAIN :
+                       /* K176: NET once the time is out is an exchange this call's deadline cut.
+                        * -ETIMEDOUT tells fuse_write_admit so, and nobody else. */
+                       rc == EFS_ERR_NET && efs_client_rpc_past_deadline() ? -ETIMEDOUT : -EIO;
             drained++;
             first_held = 0; /* progress: a later return to it is not a full cycle */
             /* Releasing old work never authorizes a late acceptance. */
@@ -188,6 +206,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
             if (!admission) return 0;
             if (admission != EFS_ERR_BUSY) return -ENOMEM;
         }
+        efs_client_put_full_asked(); /* a waiting writer is not asking */
         int wait_rc = efs_buf_pressure_wait(wait_deadline);
         waits++;
         if (wait_rc == EFS_ERR_BUSY ||
@@ -215,12 +234,24 @@ static int fuse_write_admit(size_t size)
 {
     struct efs_buf_pressure_waiter waiter = { 0 };
     int rc;
+    uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
     rc = fuse_write_admit_run(size, &waiter);
+    efs_client_put_full_asked();
     if (!rc && efs_client_rpc_past_deadline()) {
         efs_buf_unreserve();
         rc = -EAGAIN;
     }
+    int cut = rc == -ETIMEDOUT;
+    if (cut)
+        rc = -EIO;
+    /* K176: no room because nothing can be stored is ENOSPC, for a call that ran
+     * out of time or room: EAGAIN, or an exchange its own deadline cut. Under a
+     * final verdict, or while the store refused during this call. Any other EIO
+     * keeps its name. */
+    if ((rc == -EAGAIN || cut) && !efs_client_session_fenced() &&
+        (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
+        rc = -ENOSPC;
     pthread_cleanup_pop(1);
     return rc;
 }

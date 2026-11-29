@@ -492,6 +492,7 @@ static void credit_record(struct rj_rec *r)
         if (payload > ln->used) payload = ln->used;
         ln->used -= payload;
         rj.s->reclaim_pending_bytes += payload;
+        server_quota_freed(rj.s, payload);
     }
     pthread_mutex_unlock(&rj.s->lock);
     r->credited = payload ? payload : 0;
@@ -633,8 +634,10 @@ static void settle_record(const struct rj_rec *r)
         if (r->removed > r->credited) {
             uint64_t extra = r->removed - r->credited;
             ln->used = ln->used >= extra ? ln->used - extra : 0;
+            server_quota_freed(rj.s, extra);
         } else {
             ln->used += r->credited - r->removed;
+            server_quota_freed(rj.s, 0 - (r->credited - r->removed));
         }
     }
     pthread_mutex_unlock(&rj.s->lock);
@@ -682,6 +685,7 @@ static void *deleter_main(void *arg)
                     pthread_mutex_lock(&rj.s->lock);
                     struct efs_node *ln = server_local_node(rj.s);
                     if (ln) ln->used = ln->used >= counted ? ln->used - counted : 0;
+                    server_quota_freed(rj.s, counted);
                     pthread_mutex_unlock(&rj.s->lock);
                     server_usage_mark_dirty(rj.s);
                     counted = 0;
@@ -841,6 +845,44 @@ static void *bg_main(void *arg)
  * planning keeps its own 20% reserve (storage_capacity.h); this floor is
  * smaller so a filesystem already past 80% (orcd-mini /data1) can still run,
  * and it keeps RJ_JOURNAL_MIN for journal segments and bitmap checkpoints. */
+static uint64_t disk_freed_total(struct efsd_server *s)
+{
+    return __atomic_load_n(&s->gc_removed_payload_bytes, __ATOMIC_RELAXED) +
+           __atomic_load_n(&s->full_disk_adj, __ATOMIC_RELAXED);
+}
+/* A journaled delete not carried out yet. */
+static int reclaim_undeleted(void)
+{
+    if (!rj.ready) return 0;
+    pthread_mutex_lock(&rj.mu);
+    uint64_t i = rj.delete_cursor < rj.head ? rj.head : rj.delete_cursor;
+    while (i < rj.tail && rec_at(i)->deleted) i++;
+    int pending = i < rj.tail;
+    pthread_mutex_unlock(&rj.mu);
+    return pending;
+}
+/* K176: a full refusal says whether room may come back by itself, and the
+ * freed total of the limit that refused (offset so net writes cannot wrap
+ * it). A quota refusal always may: a delete this member has not been told of
+ * yet credits it at acceptance. A full disk may only while a journaled delete
+ * is pending or bytes were unlinked since the last statvfs. */
+int server_full_answer(struct efsd_server *s, int rc, struct efs_put_full *full)
+{
+    *full = (struct efs_put_full){0};
+    uint64_t freed;
+    if (rc == SERVER_ERR_DISK_FULL) {
+        freed = disk_freed_total(s);
+        full->wait = reclaim_undeleted() ||
+            (int64_t)(freed - __atomic_load_n(&s->full_disk_at_sample, __ATOMIC_RELAXED)) > 0;
+    } else if (rc == EFS_ERR_QUOTA) {
+        freed = __atomic_load_n(&s->full_quota_freed, __ATOMIC_RELAXED);
+        full->wait = 1;
+    } else {
+        return rc;
+    }
+    full->reclaimed = (1ull << 62) + freed;
+    return EFS_ERR_QUOTA;
+}
 static uint64_t phys_floor(uint64_t total)
 {
     uint64_t floor = total / 20;
@@ -855,6 +897,8 @@ void server_phys_sample(struct efsd_server *s)
     uint64_t usable[EFS_MAX_STORAGE_PATHS];
     uint8_t slot[EFS_MAX_STORAGE_PATHS];
     uint32_t nfs = 0;
+    /* K176: read before statvfs: a later unlink counts as not yet sampled. */
+    uint64_t freed = disk_freed_total(s);
     for (uint32_t r = 0; r < nroot; r++) {
         struct stat st;
         struct statvfs fs;
@@ -872,6 +916,7 @@ void server_phys_sample(struct efsd_server *s)
         slot[r] = (uint8_t)(j + 1);
     }
     pthread_mutex_lock(&s->lock);
+    __atomic_store_n(&s->full_disk_at_sample, freed, __ATOMIC_RELAXED);
     for (uint32_t r = 0; r < nroot; r++) s->phys_fs[r] = slot[r];
     for (uint32_t j = 0; j < nfs; j++) {
         s->phys_avail[j] = usable[j];

@@ -24,7 +24,7 @@ ap.add_argument('--port', type=int, default=18900)
 a = ap.parse_args()
 work = a.work.resolve(); work.mkdir(parents=True, exist_ok=True)
 assert 1024 < a.port and a.port + 3 < 65536 and not 17000 <= a.port < 18000, 'never bind 17xxx (deployed clusters)'
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',7,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 7 (REPORT owed append end)
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',8,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 8 (PUT reply full fields)
 
 def exact(sock, n):
     b = b''
@@ -34,7 +34,7 @@ def exact(sock, n):
 
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,7),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,8),('declaration refused',reply)
 
 cluster = ticket_put.Cluster(a.source, work, members=4, base=a.port, extra=['--quota', '1G'], env=os.environ)
 
@@ -47,7 +47,7 @@ def ticketed_put(ticket, fi):
     deadline = time.monotonic() + 15
     while True:
         reply = put_reply(ticket.nodes[fi]-1, ticket.body(fi))
-        assert len(reply) == 19 and reply[0] == 7, (fi, reply)
+        assert len(reply) == 28 and reply[0] == 7, (fi, reply)
         if reply[1] != ticket_put.BUSY or time.monotonic() > deadline: return reply[1]
         time.sleep(.1)
 
@@ -58,7 +58,7 @@ def unticketed_refused(ino):
     before = stored()
     for node in range(4):
         reply = put_reply(node, ticket_put.unticketed_body(ino))
-        assert len(reply) == 19 and reply[:2] == bytes([7, ticket_put.ERROR]), ('unticketed PUT not refused', node, reply)
+        assert len(reply) == 28 and reply[:2] == bytes([7, ticket_put.ERROR]), ('unticketed PUT not refused', node, reply)
     assert stored() == before, 'a refused PUT stored a fragment'
 
 kw = dict(members=4, env=cluster.env)

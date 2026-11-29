@@ -469,7 +469,7 @@ static void *phys_writer(void *arg)
     for(uint32_t ci=0;ci<8;ci++){
         efs_tls_chunk_gen=1000+ci;efs_tls_write_root=w;efs_tls_path_hint=-1;
         int rc=server_write_fragment_with_sum_sync(&S,&EX,31000+w,ci,0,body,EFS_FRAGMENT_SIZE,sum);
-        assert(rc==EFS_OK||rc==EFS_ERR_QUOTA);
+        assert(rc==EFS_OK||rc==SERVER_ERR_DISK_FULL);
         if(rc==EFS_OK) phys_ok[w]++;
     }
     return NULL;
@@ -488,7 +488,7 @@ static void t_phys(void)
     pthread_mutex_lock(&S.lock);S.phys_avail[f]=EFS_FRAGMENT_SIZE;S.phys_charged[f]=0;pthread_mutex_unlock(&S.lock);
     last_sample_us=now_us(); /* hold the sample for this check */
     assert(!put(30000,0,0)); /* exactly the remaining budget */
-    assert(put(30000,1,1)==EFS_ERR_QUOTA); /* the other root shares the filesystem */
+    assert(put(30000,1,1)==SERVER_ERR_DISK_FULL); /* the other root shares the filesystem */
     assert(S.phys_refused>=1);
     char path[8192];fragment_path_at(&S,1,&EX,30000,1,0,path,sizeof(path));
     assert(access(path,F_OK)); /* a refused fragment leaves no file behind */
@@ -501,6 +501,43 @@ static void t_phys(void)
     assert(!pthread_create(&phys_t[0],NULL,phys_writer,(void*)0)&&!pthread_create(&phys_t[1],NULL,phys_writer,(void*)1));
     pthread_join(phys_t[0],NULL);pthread_join(phys_t[1],NULL);
     assert(phys_ok[0]+phys_ok[1]==5 && S.phys_refused-refused==11);
+}
+
+/* K176: what a full refusal tells the client. A quota refusal may always come
+ * back; a full disk only while a journaled delete is pending or bytes were
+ * unlinked since the last sample. Each total grows with what deletes give
+ * back to that limit, never with a client write. */
+static void t_full_answer(void)
+{
+    boot();
+    struct efs_put_full q, d;
+    assert(server_full_answer(&S,EFS_OK,&q)==EFS_OK && !q.wait && !q.reclaimed);
+    assert(server_full_answer(&S,EFS_ERR_BUSY,&q)==EFS_ERR_BUSY && !q.wait && !q.reclaimed);
+    rj.hold=1;
+    assert(!put(40000,0,0));assert(!put(40001,0,0));
+    assert(server_full_answer(&S,EFS_ERR_QUOTA,&q)==EFS_ERR_QUOTA && q.wait && q.reclaimed);
+    uint64_t q0=q.reclaimed;
+    assert(!put(40002,0,0));
+    server_full_answer(&S,EFS_ERR_QUOTA,&q);assert(q.reclaimed==q0);
+    /* accepted, not deleted: quota credited, disk pending */
+    accept_range(40000,1,EFS_OK);
+    server_full_answer(&S,EFS_ERR_QUOTA,&q);assert(q.reclaimed==q0+EFS_FRAGMENT_SIZE);
+    assert(server_full_answer(&S,SERVER_ERR_DISK_FULL,&d)==EFS_ERR_QUOTA && d.wait);
+    uint64_t d0=d.reclaimed;
+    pthread_mutex_lock(&rj.mu);rj.hold=0;pthread_cond_broadcast(&rj.work);pthread_mutex_unlock(&rj.mu);
+    wait_drained();
+    server_full_answer(&S,SERVER_ERR_DISK_FULL,&d);assert(d.reclaimed==d0+EFS_FRAGMENT_SIZE);
+    server_full_answer(&S,EFS_ERR_QUOTA,&q);assert(q.reclaimed==q0+EFS_FRAGMENT_SIZE);
+    server_reclaim_shutdown(&S); /* no background threads: the samples are the test's */
+    server_phys_sample(&S);
+    server_full_answer(&S,SERVER_ERR_DISK_FULL,&d);assert(!d.wait && d.reclaimed==d0+EFS_FRAGMENT_SIZE);
+    efs_tls_chunk_gen=1000;
+    assert(!server_delete_fragment_if_sum(&S,&EX,40001,0,0,sum));
+    server_full_answer(&S,SERVER_ERR_DISK_FULL,&d);assert(d.wait && d.reclaimed==d0+2ull*EFS_FRAGMENT_SIZE);
+    server_full_answer(&S,EFS_ERR_QUOTA,&q);assert(q.reclaimed==q0+2ull*EFS_FRAGMENT_SIZE);
+    server_phys_sample(&S);
+    server_full_answer(&S,SERVER_ERR_DISK_FULL,&d);assert(!d.wait);
+    assert(!server_delete_fragment_if_sum(&S,&EX,40002,0,0,sum));
 }
 
 /* W125 segments: authority-checked PUT, read back, idempotent retry, then
@@ -629,8 +666,11 @@ static void t_segment(void)
     boot();
     uint64_t base = used();
     seg_setup(0x5e60001);
+    uint64_t quota_freed = S.full_quota_freed, disk_freed = S.full_disk_adj;
     assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_OK);
     assert(used() == base + 8192 && seg_file(0x5e60001));
+    /* K176: a packer write counts against the freed totals (compaction is not progress). */
+    assert(S.full_quota_freed == quota_freed - 8192 && S.full_disk_adj == disk_freed - 8192);
     assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_OK); /* retry: no new charge */
     assert(used() == base + 8192);
     uint8_t out[8192], s2[EFS_HASH_SIZE];
@@ -655,6 +695,7 @@ static void t_segment(void)
     wait_drained();
     assert(!seg_file(0x5e60001) && used() == base && pending() == 0);
     assert(server_compute_local_usage(&S) == base);
+    assert(S.full_quota_freed == quota_freed && S.full_disk_adj == disk_freed);
 }
 /* K37: the local verdict on a placed fragment, the audit exchange and the
  * rebuild PUT: missing, torn (short) and corrupt (payload) copies are
@@ -1117,6 +1158,7 @@ int main(int argc, char **argv)
     run("journal cap BUSY",t_cap,0);
     run("PUT racing acceptance",t_race,0);
     run("physical guard",t_phys,0);
+    run("K176 full answer",t_full_answer,0);
     run("retirement excludes post-sync deletion",t_retire_cut,0);
     run("retired ring pages released",t_ring_release,0);
     run("segment PUT/accept/fence/delete",t_segment,0);
