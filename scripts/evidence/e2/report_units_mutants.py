@@ -18,4 +18,5 @@ with tempfile.TemporaryDirectory(prefix='efs-e2-mutants-') as d:
         run=subprocess.run(['python3','tests/test_report_units_fast.py',str(p)],cwd=root,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         print(name, 'KILLED' if run.returncode else 'SURVIVED')
         print(run.stdout)
-        assert run.returncode, name+' survived'
+        oracle = 'allocations==0 && sorts==0 && copies==0' if name == 'baseline' else '!before_lock && n==0 && ns==0 && nh==2'
+        assert run.returncode and 'SIGABRT' in run.stdout and oracle in run.stdout, (name, 'did not fail the intended runtime assertion', run.stdout)
