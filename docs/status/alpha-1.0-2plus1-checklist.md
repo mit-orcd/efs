@@ -310,7 +310,7 @@ Historical October 22 legend (retained):
 | K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | VERIFY | yes | [K184](k/K184.md) |
 | K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | VERIFY | yes | [K185](k/K185.md) |
 | K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | OPEN | no | [K186](k/K186.md) |
-| K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | OPEN | no | [K187](k/K187.md) |
+| K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | VERIFY | no | [K187](k/K187.md) |
 | K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFY | yes | [K188](k/K188.md) |
 | K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | VERIFY | yes | [K189](k/K189.md) |
 | K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | no | [K190](k/K190.md) |
@@ -318,16 +318,17 @@ Historical October 22 legend (retained):
 | K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
 | K193 | rename() onto a name that becomes a directory returns EINVAL, not EISDIR | server and client, errno of rename against a concurrent mkdir of the target name | OPEN | no | [K193](k/K193.md) |
 | K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | VERIFY | yes | [K194](k/K194.md) |
-| K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | OPEN | no | [K195](k/K195.md) |
+| K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | VERIFY | no | [K195](k/K195.md) |
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFY | yes | [K196](k/K196.md) |
 | K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | VERIFY | no | [K197](k/K197.md) |
 | K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
 | K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | OPEN | yes | [K201](k/K201.md) |
-| K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | OPEN | yes | [K202](k/K202.md) |
+| K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFY | yes | [K202](k/K202.md) |
+| K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 79 VERIFY / 4 CLOSED / 6 DECIDED / 13 OPEN (202 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 83 VERIFY / 4 CLOSED / 6 DECIDED / 10 OPEN (203 rows).
 <!-- K-REGISTER:END -->
 
 
