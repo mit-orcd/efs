@@ -48,6 +48,17 @@ product += '\n'.join(fn(n) for n in (
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead'))
+# Hooks around the cut's walk of the cache, for what happens beside a REPORT between its reads of the lost byte.
+walk = fn('report_cut_files')
+assert product.count(walk) == 1
+product = product.replace(walk, '''static void (*g_walk_before)(void),(*g_walk_after)(void);
+static uint64_t walk_hooked(efs_ino_t ino,uint64_t from,uint64_t upto,const struct cut_carried *car,uint32_t n){
+ if(ino==7&&g_walk_before)g_walk_before();
+ uint64_t cut=dcache_unpublished_from(ino,from,upto,car,n);
+ if(ino==7&&g_walk_after)g_walk_after();
+ return cut;}
+#define dcache_unpublished_from walk_hooked
+''' + walk + '\n#undef dcache_unpublished_from\n')
 # Publication units: the table, and the shape that frames and holds them.
 a = src.index('#define UNIT_BUCKETS')
 b = src.index('PTHREAD_MUTEX_INITIALIZER;\n', src.index('static pthread_mutex_t g_unit_mu = ', a))
@@ -147,7 +158,7 @@ struct round {struct efs_chunk_rec c[8];uint64_t seq[8],cap[2];uint32_t n,nsent,
 static void begin(const char *name){what=name;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;
  for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
- for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;
+ for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;g_walk_before=g_walk_after=NULL;
  efs_client_published_cut(7,0);efs_client_published_cut(9,0);efs_client_append_closed(7);}
 /* A REPORT carrying the landed chunks `ci` of file 7 (each its own unit, or one unit `joined`) and chunk 0 of file 9. */
 static int joined;
@@ -194,6 +205,10 @@ static unsigned cached(efs_ino_t ino){unsigned n=0;
  for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=&g_dcache.e[s];e;e=e->next)n+=e->ino==ino;
  return n;}
 static uint64_t pub(void){uint64_t lost;return efs_client_published(7,&lost);}
+/* Run beside the walk: the forced unmount's discard, a byte given up, this mount's truncate to it. */
+static void beside_discard(void){efs_dcache_discard_dirty("unit");}
+static void beside_note(void){CHECK(efs_client_lost_note(7,CS,2*CS));}
+static void beside_truncate(void){efs_client_published_cut(7,CS);}
 /* Beside report(): server replies, this mount's truncates and discards, for ThreadSanitizer. */
 static void *replies(void *arg){
  for(uint64_t k=1;k<=4000;k++){uint64_t lost;efs_client_published_round();efs_client_published_note(7,k/500,k*64);
@@ -427,6 +442,17 @@ int main(void){
   landed_end(e,first);CHECK(e->stored_end==100);
   e->wend=4096;uint64_t second=dcache_seq_next(e);CHECK(e->snap_end==4096&&e->stored_end==100);
   landed_end(e,first);CHECK(e->stored_end==100);landed_end(e,second);CHECK(e->stored_end==4096);}
+ /* The forced unmount discards chunk 1 after the REPORT read the lost byte (none) and before its walk gets there: the
+  * walk finds nothing to hold at it, and the claim still stops there. */
+ begin("discard-beside-walk");efs_client_published_note(7,0,CS);dirty(7,1,CS);landed(7,2,CS);g_walk_before=beside_discard;
+ {const uint32_t two[1]={2};report(&r,two,1);CHECK(r.ir[0].size<=CS&&!carries(&r,2)&&!entry(7,1)->dirty);}
+ /* A byte given up between the walk and the claim bounds the claim too. */
+ begin("noted-after-walk");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);g_walk_after=beside_note;
+ report(&r,high,2);CHECK(r.ir[0].size<=CS&&!carries(&r,2));
+ /* One that a truncate clears during the walk still bounds this claim, and nothing is marked to be discarded. */
+ begin("cleared-beside-walk");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);
+ CHECK(efs_client_lost_note(7,CS,2*CS));g_walk_before=beside_truncate;
+ report(&r,high,2);CHECK(r.ir[0].size<=CS&&!carries(&r,2)&&!gone(&r));
  begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */
  {pthread_t other[2];CHECK(!pthread_create(&other[0],NULL,replies,NULL));CHECK(!pthread_create(&other[1],NULL,discards,NULL));
   for(int k=0;k<2000;k++)report(&r,ends,2);

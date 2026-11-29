@@ -2435,6 +2435,11 @@ static uint32_t report_cut_files(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
         uint64_t cut = dcache_unpublished_from(ino, published, cap[k], car ? car + lo : NULL, hi - lo);
         if (lost < cut)
             cut = lost;
+        /* Again after the walk: a discard beside it notes its byte, under the entry's slot lock, before the walk can
+         * find that entry clean. The first read stays for a byte this mount's truncate clears meanwhile. */
+        (void)efs_client_published(ino, &lost);
+        if (lost < cut)
+            cut = lost;
         uint64_t cs = data_chunk_size(), from = cut / cs + !!(cut % cs);
         /* Cut at a given-up byte: nothing ever publishes what is past it, so it is marked to be discarded. A unit
          * that holds the byte's chunk left the REPORT in report_cut_units. */

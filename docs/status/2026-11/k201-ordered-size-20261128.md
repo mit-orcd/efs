@@ -632,21 +632,42 @@ copied; one no record of the `REPORT` names; one given up after the `REPORT` was
 truncate; the forced unmount's discard of a unit; and the discard cases of single chunks (in flight, never put, no cached
 entry, newer bytes, below the published size). `tests/test_pub_units.py`: no `REPORT` carries or retires a dead unit, a
 `write()` of one chunk or several does not join one while a chunk of it is unpublished. Mutants
-([`drop_mutants.py`](../../../scripts/evidence/k201/drop_mutants.py), 41 changes in `write.c`, `ops.c` and
-`wb_recovery.h`): 41 of 41 caught.
+([`drop_mutants.py`](../../../scripts/evidence/k201/drop_mutants.py), changes in `write.c`, `ops.c` and
+`wb_recovery.h`): 41 of 41 caught at `abfbc4757`.
 
 **The forced unmount inside a `write()` over several chunks** is the forced-unmount test (section 2: 1 MiB `write()`s).
-All 23 runs on the build of `f3737a89b` and all 23 on this build pass with a size of 1,048,576. The drop line of the
-mount log reads `lost=1048576`, the first byte of the `write()` that holds the held chunk, except in one run on this
-build: `lost=5242880`. The discard takes only chunks with no `PUT` in flight (in that run chunk 11's was in flight), so
-the held `write()` was not given up; its cached chunks held the claim below it until the process ended. By reading, not
-reproduced: a `REPORT` running beside the discard reads the lost byte before it walks the cache, so it could miss a
-chunk discarded in between and claim past it (the same order since a2's first form); **open**.
+All 23 runs on the build of `f3737a89b` and all 23 on the build of `abfbc4757` pass. The drop line of the mount log reads
+`lost=1048576`, the first byte of the `write()` that holds the held chunk, in all but one:
+
+| Call of the application, the one odd run (`abfbc4757`) | Returned |
+|---|---|
+| 1 MiB `write()`s forward | the count for 221,249,536 bytes in all, then -1 `ENOSPC` |
+| `close()` | -1 `ENOSPC` |
+| `fusermount3 -u` | 0 |
+| fresh mount: `stat()`, then `read()` of everything below the size | size 1,048,576; every byte as written |
+
+There the drop line reads `lost=5242880`: the discard takes only chunks with no `PUT` in flight (chunk 11's was in
+flight), so the held `write()` was not given up. Its cached chunks held the claim below it until the process ended.
+
+**A discard beside a `REPORT`** (found by reading while looking at that run; not reproduced on a mount). A `REPORT`
+read the lost byte before it walked the cache. A chunk discarded between the two was in neither: the walk found nothing
+to hold there, so the claim could pass it, and after a remount `read()` there would return zeros, which no local file
+system does. The order dates from a2's first form (`62034dc10`). Now the byte is read again after the walk and the
+claim is at or below both readings (`report_cut_files`), so no claim is higher than before. No lock is added or held
+longer: a discard records its byte while it holds the entry's slot lock and before that lock lets the walk see the
+entry as clean, and the walk reads each entry under the same lock, so a walk that finds the entry gone is followed by a
+reading that has the byte. The first reading stays for a byte that this mount's `ftruncate()` clears during the walk.
+Unit cases `discard-beside-walk` and `noted-after-walk` (both fail on the earlier order) and `cleared-beside-walk`;
+two more mutants, 43 of 43 caught.
 
 On this build, fcstor004: `dropped` 20 of 20 alone (4.5 to 6.1 s) and 24 of 24 six at once (4.9 to 7.7 s);
 `test_k201_mounted.py` 5 of 5 (5.6 to 6.5 s); the forced-unmount test 5 alone and 18 six at once (34.2 to 37.0 s). The
 budget row of `dropped` is 10 s (budgeted gate 1716 of 1750 s). `close()` beside a writer (section 12) failed in 3 of 5
 runs on the build of `f3737a89b`, each `report-sync-fail stage=report-retry rc=-13`, no drop line.
+`make test` on `abfbc4757` under a filter that refuses IP sockets: 735 run, 20 failed, 4 NOTRUN: 19 open IP sockets;
+`test_env_inventory.py` was a real failure (this section's fault hook had no entry in `settings.md`; added).
+`sanitizer_check.sh` ThreadSanitizer and AddressSanitizer entries `k122_report_loop` and `k171_unit_gate` PASS, and
+`test_k201_ordered_size.py` and `test_pub_units.py` report nothing under either.
 **Not covered mounted:** merged units, chunks no `REPORT` carried, a `PUT` in flight at the discard other than in that
 run, the newer-bytes case.
 
