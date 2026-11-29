@@ -74,6 +74,10 @@ Changed: a failed size request keeps the cached answer (it returned `EIO` or `EB
 mounted tests no longer sleep: mount B is `tests/faults/mapttl-client` with `EFS_FAULT_MAP_TTL_MS=0` (existing test
 client), so each case judges its first read. The 200 ms age itself is covered by `tests/test_k185_read.py`.
 
+Not changed: when K195 applies (another client truncated the file and this one holds unpublished data) and its size
+request fails, `read()` returns that errno (a removed file excepted) where devel returned old bytes. By code; not run on a
+mount.
+
 Same host and form of commands; devel `4e872f068` with the three new tests copied in, `b14840deb` (before the review
 fix), and `fddeb429f`. sha256 prefixes `efs-fuse` / `efsd` / `efs-mgmt` / `mapttl-client`: devel `8d5a455a` /
 `3c62b5f6` / `f0d551a7` / `85dc6ca1`, `b14840deb` `db930f3e` / `004d1b7d` / `70a68cb6` / `0ab1a652`, `fddeb429f`
