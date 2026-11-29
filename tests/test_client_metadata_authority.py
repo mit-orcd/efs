@@ -36,6 +36,7 @@ static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return pinned;}
 static void pull_file_layout(const struct efs_inode *in){(void)in;pulls++;}
 static void invalidate_file_layout(const struct efs_inode *in,int drop){(void)in;drops+=drop;}
 static int efs_client_rpc_getattr(unsigned ex,efs_ino_t ino,struct efs_inode *out){(void)ex;(void)ino;calls++;*out=reply;return rpc_rc;}
+static int asked_n;static uint64_t map_fresh_now_us(void){return 1;}static void size_asked(efs_ino_t ino,uint64_t us){(void)ino;(void)us;asked_n++;} /* K187 */
 int efs_client_stat_local(efs_ino_t ino,struct efs_inode *out);
 int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *out);
 void efs_client_adopt_lookup(const struct efs_inode *in,struct efs_inode *out);
@@ -91,6 +92,7 @@ int main(int argc,char **argv){struct efs_inode out;assert(argc==2);
  reset();assert(!efs_client_stat_refresh(42,&out));authority(&out);assert(out.size==8192 && calls==1);
  reset();assert(!efs_client_stat_open(42,&out));authority(&out);assert(out.size==8192 && calls==1 && !drops);
  reset();dirty=0;reply.mtime=11;assert(!efs_client_stat_open(42,&out));assert(out.size==0 && staged.size==0 && drops==1);
+ asked_n=0;reset();assert(!efs_client_stat_open(42,&out)&&!asked_n);reset();dirty=0;assert(!efs_client_stat_open(42,&out)&&asked_n==1); /* K187: stamped only when adopted */
  /* Open-handle data remains available on an unavailable authority; it is
   * explicitly NOT an authorization row. Fresh refresh must report errors. */
  int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_NET,EFS_ERR_ACCES};

@@ -1606,6 +1606,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
 	python3 tests/test_k185_read_truncate.py
+	python3 tests/test_k187_held_read_grow.py
+	python3 tests/test_k195_read_unflushed_truncate.py
+	python3 tests/test_read_own_bytes.py
 	python3 tests/test_k188_flush_after_truncate.py
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
@@ -1679,6 +1682,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k54_member2_unmount.py
 	python3 tests/test_k168_hint_down.py
 	python3 tests/test_k109_stalled_member_unmount.py
+	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py
