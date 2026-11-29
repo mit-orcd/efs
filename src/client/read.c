@@ -2727,10 +2727,8 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
         if (*out_len < size && !asked) {
             asked = 1;
             int grew = 0;
-            rc = efs_client_size_catch_up(ino, offset + *out_len, &grew);
-            if (rc != EFS_OK)
-                return *out_len ? EFS_OK : rc;
-            if (grew) {
+            /* A failed request keeps this answer, end of file included: no new error on a file nobody changed. */
+            if (efs_client_size_catch_up(ino, offset + *out_len, &grew) == EFS_OK && grew) {
                 *out_len = 0;
                 continue;
             }

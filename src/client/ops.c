@@ -1393,7 +1393,8 @@ int efs_client_size_unpublished(efs_ino_t ino, struct efs_inode *row)
 
 /* K187: a read stopped at byte `at`, short of its request, on the cached size. When that size was not asked within the
  * map freshness, ask. Only growth is adopted here (a shrink shows as a newer truncate epoch, read_round_check).
- * *grew: the file reaches past `at`. No inode (removed, held open) leaves the cached answer. */
+ * *grew: the file reaches past `at`. No inode (removed, held open) leaves the cached answer. A failed request
+ * leaves *grew 0 and no stamp, so the next such read asks again. */
 int efs_client_size_catch_up(efs_ino_t ino, uint64_t at, int *grew)
 {
     *grew = 0;

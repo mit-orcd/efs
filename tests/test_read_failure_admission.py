@@ -38,7 +38,7 @@ int main(void) {
  stat_rc=EFS_ERR_NOT_FOUND;kept=1;assert(!efs_client_read(1,0,4,buf,&got)&&got==4&&buf[0]=='x');
  have_row=1;window_rc=EFS_ERR_BUSY;got=77;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_BUSY&&!got);
  window_rc=1;assert(!efs_client_read(1,0,4,buf,&got));
- size_rc=EFS_ERR_NET;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_NET&&!got);size_rc=0; /* K187 */
+ size_rc=EFS_ERR_NET;got=77;assert(!efs_client_read(1,0,4,buf,&got)&&!got);size_rc=0; /* K187: cached answer kept */
  expired=1;got=77;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_BUSY&&!got);
  assert(efs_client_read(1,0,4,buf,NULL)==EFS_ERR_INVAL);
  assert(efs_client_read(1,0,4,NULL,&got)==EFS_ERR_INVAL);
