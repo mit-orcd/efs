@@ -277,7 +277,26 @@ three scoped changes therefore leaves the original failure, attribution and
 K190's alpha-blocking design/gates open. Hardware-RDMA qualification, live
 performance, separate LeakCheck and broader Stage 3 acceptance are also unclaimed.
 
-The final evidence/status/mirror edits do not change any tested product, build,
-harness or test file, and all 2,529 Graphify input hashes still match. The final
-summary commit is distinct from the tested build. Merge receipts identify both;
-cleanup receipts preserve exact removed paths and retained evidence.
+The evidence/status/mirror edits do not change any tested product, build,
+harness or test file. The final integration commit is distinct from the tested
+build; the concurrent devel boundary below explains its additional files.
+Merge receipts identify both; cleanup receipts preserve exact removed paths
+and retained evidence.
+
+Before merging, the exact-head guard stopped without changing devel because
+another coordinator had advanced it to
+`92a153d83b7033257bff7afa4b983c2c89ddf5fc`. That update was integrated intact.
+Outside documentation and generated graph files, its only additions are six
+independent scripts under `scripts/evidence/facts/`. Independent review found
+no registration or reference from the tested recipe or existing harness; all
+existing product, build, harness and test inputs remain byte-identical to the
+qualified candidate. These added scripts were not run by this qualification.
+The incoming K190 and K206–K208 dispositions remain OPEN and alpha-blocking.
+
+Graph conflicts were resolved by the canonical rebuild over the combined tree:
+27,433 nodes, 112,658 edges and 2,535 verified input hashes. Relative to the
+qualified graph, this adds the six evidence scripts and updates the incoming
+checklist document; the other 2,528 input hashes are unchanged. The original
+graph's counts above describe the tested candidate. Graph/navigation and
+documentation checks are rerun on the combined tree; no new runtime result
+is inferred for the incoming evidence scripts or defect findings.
