@@ -38,11 +38,25 @@ int efs_aq_state(struct efs_aq *q, efs_ino_t ino, const uint8_t *uuid)
     pthread_mutex_lock(&q->mu);
     uint64_t now = aq_now(q);
     if (q->n) {
-        aq_expire(q, ino, now);
-        struct efs_aq_entry *me = aq_find(q, ino, uuid), *head = NULL;
-        for (unsigned i = 0; i < EFS_AQ_MAX; i++)
-            if (q->e[i].used && q->e[i].ino == ino && (!head || q->e[i].arrival < head->arrival))
-                head = &q->e[i];
+        struct efs_aq_entry *me = NULL, *head = NULL;
+        /* Expire before considering a slot, so a stale head cannot hide its
+         * live successor. As in aq_expire, inode zero expires all inodes. */
+        for (unsigned i = 0; i < EFS_AQ_MAX; i++) {
+            struct efs_aq_entry *e = &q->e[i];
+            if (!e->used)
+                continue;
+            if ((!ino || e->ino == ino) && now > e->last_ms + EFS_AQ_LEASE_MS) {
+                e->used = 0;
+                q->n--;
+                continue;
+            }
+            if (e->ino != ino)
+                continue;
+            if (!me && !memcmp(e->uuid, uuid, EFS_AQ_UUID))
+                me = e;
+            if (!head || e->arrival < head->arrival)
+                head = e;
+        }
         st = !head ? EFS_AQ_NONE : !me ? EFS_AQ_ABSENT : me == head ? EFS_AQ_HEAD : EFS_AQ_BEHIND;
     }
     pthread_mutex_unlock(&q->mu);
