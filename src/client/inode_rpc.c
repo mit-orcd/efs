@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 
 /* EFS_RPC_PROF: split inode-RPC wall time into conn checkout vs send vs
@@ -73,6 +74,8 @@ static void rpc_note_slow_ok(uint8_t type, int attempt, int saw_busy,
  * timeout), i.e. sends whose outcome the client does not know. */
 static __thread uint64_t rpc_tl_sent;
 static __thread unsigned rpc_tl_lost;
+/* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
+static __thread efs_node_id_t rpc_tl_avoid;
 
 /* 1 for a directory mutation framed with its op-id suffix (I16). */
 static int rpc_identified(uint8_t type, uint32_t req_len)
@@ -4107,7 +4110,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             return ready;
     }
     efs_node_id_t target = 0;
-    efs_node_id_t skip = 0;
+    efs_node_id_t skip = rpc_tl_avoid;
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
@@ -4313,34 +4316,60 @@ uint64_t efs_client_rpc_last_sent(void)
     return rpc_tl_sent;
 }
 
+/* One member's turn in a lookup; then the next is asked. */
+#define EFS_RECEIPT_TURN_MS 2000
+
 /* W155: ask nid for its receipt of an earlier REPORT (EFS_REPORT_F_RECEIPT).
- * Runs nothing on the host. EFS_OK and *out filled when nid answered. */
+ * Runs nothing on the host. EFS_OK and *out filled when nid answered.
+ * K171: over TCP, an answer that has not begun within its turn leaves the
+ * connection in *held; a later call looks at it without waiting and sends
+ * nothing. The caller drops what is left.
+ * shortcut: over RDMA there is nothing to poll, so the connection is dropped and
+ * the next pass asks again: a member always slower than its turn is never
+ * heard there. */
 static int rpc_report_receipt_query(efs_node_id_t nid, const struct efs_opid *session,
                                     const struct efs_report_pubid *pubid,
-                                    struct efs_msg_report_receipt_reply *out)
+                                    struct efs_msg_report_receipt_reply *out,
+                                    struct efs_conn **held)
 {
     uint8_t buf[sizeof(struct efs_msg_report_chunks) + EFS_REPORT_PUBID_LEN +
                 EFS_REPORT_SESSION_LEN];
     struct efs_msg_report_chunks *hdr = (struct efs_msg_report_chunks *)buf;
-    struct efs_conn *conn;
+    struct efs_conn *conn = *held;
     uint8_t rtype = 0;
     void *payload = NULL;
     uint32_t plen = 0;
-    int rc;
+    int turn = 0, rc;
 
-    memset(buf, 0, sizeof(buf));
-    hdr->export_id = g_client.export_id;
-    hdr->sync = EFS_REPORT_F_SESSION | EFS_REPORT_F_PUBID | EFS_REPORT_F_RECEIPT;
-    efs_report_pubid_pack(buf + sizeof(*hdr), pubid);
-    efs_report_session_pack(buf + sizeof(*hdr) + EFS_REPORT_PUBID_LEN, session);
-    conn = efs_client_conn_get(nid);
-    if (!conn)
-        return EFS_ERR_NET;
-    if (efs_conn_send_msg(conn, EFS_MSG_REPORT_CHUNKS, buf, sizeof(buf)) != 0) {
-        efs_client_conn_drop(nid, conn);
-        return EFS_ERR_NET;
+    *held = NULL;
+    if (!conn) {
+        memset(buf, 0, sizeof(buf));
+        hdr->export_id = g_client.export_id;
+        hdr->sync = EFS_REPORT_F_SESSION | EFS_REPORT_F_PUBID | EFS_REPORT_F_RECEIPT;
+        efs_report_pubid_pack(buf + sizeof(*hdr), pubid);
+        efs_report_session_pack(buf + sizeof(*hdr) + EFS_REPORT_PUBID_LEN, session);
+        conn = efs_client_conn_get(nid);
+        if (!conn)
+            return EFS_ERR_NET;
+        if (efs_conn_send_msg(conn, EFS_MSG_REPORT_CHUNKS, buf, sizeof(buf)) != 0) {
+            efs_client_conn_drop(nid, conn);
+            return EFS_ERR_NET;
+        }
+        turn = EFS_RECEIPT_TURN_MS;
     }
-    efs_conn_set_recv_timeout(conn, 2000);
+    if (!conn->rc) {
+        /* Wait for the answer to begin: a receive that timed out inside a
+         * frame cannot be taken up again. */
+        struct pollfd p = {.fd = conn->fd, .events = POLLIN};
+        uint64_t deadline = efs_client_rpc_deadline_ms(), now = rpc_prof_now_us() / 1000ull;
+        if (turn && deadline && deadline < now + (uint64_t)turn)
+            turn = deadline > now ? (int)(deadline - now) : 0;
+        if (poll(&p, 1, turn) <= 0) {
+            *held = conn;
+            return EFS_ERR_NET;
+        }
+    }
+    efs_conn_set_recv_timeout(conn, EFS_RECEIPT_TURN_MS);
     rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);
     if (rc != 0) {
         free(payload);
@@ -4375,7 +4404,13 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
     struct efs_opid session;
     struct efs_receipt_key key;
     char ident[64];
-    uint64_t bound = rpc_resolve_ms(), previous, start, end;
+    /* K171: in a wait scope the lookup has its own bound B, cut by the
+     * caller's end; without one, the 8 s inside the caller's deadline. */
+    const int scoped = efs_wait_current() && efs_client_rpc_bounded();
+    uint64_t bound = scoped ? EFS_WAIT_B_MS : rpc_resolve_ms(), previous, start, end;
+    struct efs_wait w __attribute__((cleanup(efs_wait_done))) = {0};
+    struct efs_step step;
+    struct efs_conn *held[64] = {0}; /* queries not answered yet */
     unsigned queries = 0, resends = 0, pass = 0;
     const char *outcome = "unknown";
     efs_node_id_t from = 0;
@@ -4400,22 +4435,35 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
     end = start + bound;
     if (previous && previous < end)
         end = previous;
+    if (scoped) {
+        efs_wait_begin(&w);
+        end = efs_wait_until(&w, NULL);
+        /* Whoever waits behind this REPORT waits out the lookup. */
+        efs_step_begin(&step, EFS_WAIT_B_MS);
+    }
     fprintf(stderr, "report-resolve id=%s ino=%llu recs=%u rc=%d sent=%llx: outcome not "
             "known; same-identity lookup for %llu ms\n", ident, (unsigned long long)ino,
             count, rc, (unsigned long long)sent, (unsigned long long)bound);
-    efs_client_rpc_set_deadline_ms(end);
-    while (rpc_prof_now_us() / 1000ull < end) {
+    for (;;) {
         int pending = 0, none = 0, asked = 0;
+        /* Past the end only the queries still unanswered are looked at: an
+         * answer that has arrived counts. */
+        const int over = rpc_prof_now_us() / 1000ull >= end;
+        efs_node_id_t silent = 0;
+
+        efs_client_rpc_set_deadline_ms(over ? 0 : end);
 
         for (efs_node_id_t nid = 1; nid <= 64 && nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE); nid++) {
             struct efs_msg_report_receipt_reply rr;
 
-            if (!(sent & (1ull << (nid - 1))))
+            if (!(sent & (1ull << (nid - 1))) || (over && !held[nid - 1]))
                 continue;
             asked++;
-            queries++;
-            if (rpc_report_receipt_query(nid, &session, pubid, &rr) != EFS_OK)
+            queries += !held[nid - 1];
+            if (rpc_report_receipt_query(nid, &session, pubid, &rr, &held[nid - 1]) != EFS_OK) {
+                silent = nid;
                 continue;
+            }
             if (rr.state == EFS_RECEIPT_STATE_PENDING) {
                 pending = 1;
             } else if (rr.state == EFS_RECEIPT_STATE_DONE) {
@@ -4436,6 +4484,8 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
                     none++;
             }
         }
+        if (over)
+            break;
         last_asked = asked;
         last_none = none;
         if (!pending) {
@@ -4443,8 +4493,10 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
              * host that applied it answers from its receipt or skips the
              * committed records; one that did not runs it now. */
             resends++;
+            rpc_tl_avoid = silent;
             rc = efs_client_rpc_report_dirty_pub(export_id, recs, count, irecs, ino_count,
                                                  sync, pubid);
+            rpc_tl_avoid = 0;
             sent |= rpc_tl_sent;
             if (rc == EFS_OK) {
                 outcome = "resent";
@@ -4456,11 +4508,18 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
             }
         }
         if (rpc_writer_retry_pause(pass < 3 ? pass : 3) != EFS_OK)
-            break;
+            end = 0;
         pass++;
     }
 done:
+    for (unsigned i = 0; i < 64; i++)
+        if (held[i])
+            efs_client_conn_drop((efs_node_id_t)(i + 1), held[i]);
     efs_client_rpc_set_deadline_ms(previous);
+    if (scoped && rc == EFS_OK)
+        efs_step_progress(&step);
+    else if (scoped)
+        efs_step_end(&step);
     if (rc == EFS_OK)
         efs_client_stripes_published(recs, count);
     /* K38: name the record that stayed behind (the host's first CAS loser,

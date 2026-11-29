@@ -85,7 +85,6 @@ static struct efs_wait own_wait;
 uint64_t efs_wait_now_ms(void){return now;}
 uint64_t efs_net_deadline_ms(void){return deadline;}
 int efs_wait_sleep(pthread_cond_t *c,pthread_mutex_t *m,uint64_t u){(void)c;(void)m;(void)u;assert(0);return 0;}
-static uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
 static int expected_cn, reply_at, transient, lock_depth, replay_result;
 static int fake_clock_gettime(clockid_t c,struct timespec *t){(void)c;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
 #define clock_gettime fake_clock_gettime
@@ -171,7 +170,7 @@ static int run(void){asked=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100
 static int run_loop(void){
  efs_ino_t only_ino=7,inos[8]={7,7,7,7,7,7,7,7};uint32_t idxs[8]={0,1,2,3,4,5,6,7};
  int sync=!background,pub=0,resolved=0,*resolved_stale=&resolved;
- uint64_t completion_deadline=17000;
+ uint64_t completion_deadline=scoped?deadline:17000; /* as report_dirty_ino_complete passes it */
  struct efs_wait *applied=scoped?&own_wait:NULL;
  assert(expected_cn<=8);
  struct dirty_snap ds={.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
@@ -249,9 +248,10 @@ int main(void){
   * learned that way. Sends at 1000, 1401, 1802 and 2203 of an end at 2500. */
  reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;waited_ms=1000;deadline=caller_deadline=2500;
  assert(run()==EFS_ERR_IO && sends==4 && resolves==1);
- /* A resolve after a long loop has 8 s from where it starts ... */
- reset(3,1);send_ms=400;assert(run_scoped(0)==EFS_OK && sends==3 && resolves==1);
- assert(resolve_deadline==resolve_at+8000);
+ /* In a scope the lookup gets the caller's deadline as it is, here none: it
+  * bounds itself (test_w155_report_resolve.py, cases M and N) ... */
+ reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;assert(run_scoped(0)==EFS_ERR_IO);
+ assert(resolves==1 && resolve_at>1000 && !resolve_deadline);
  /* ... inside the caller's deadline. */
  reset(3,1);send_ms=400;assert(run_scoped(4000)==EFS_OK && resolves==1 && resolve_deadline==4000);
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */

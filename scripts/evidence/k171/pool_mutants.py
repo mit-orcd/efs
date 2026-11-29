@@ -36,6 +36,7 @@ OPEN, HANDOFF = 'src/client/efs_fuse/open.c', 'test_k171_append_handoff'
 TURN = 'src/client/inode_rpc.c'
 PREPARED, BATCH = 'test_append_prepared', 'test_meta_flush_batch'
 DC, PROOF, CUT = 'src/client/data_commit.c', 'test_k171_commit_wait', 'test_k106_commit_cut'
+LOOKUP = 'test_w155_report_resolve'
 PW, WIN, CALLERS = 'src/client/put_window.c', 'test_put_window_deadline', 'test_put_window_callers'
 NODES, CHECKOUT = 'src/client/node_cache.c', 'test_conn_checkout_budget'
 
@@ -414,9 +415,6 @@ MUTANTS = {
     'REPORT: inode records alone are progress': (
         PUT, '        if (cn)\n            report_applied(applied);\n', '        report_applied(applied);\n', LOOP),
     'REPORT: applied records stamp nothing': (PUT, '    efs_wait_event();\n    if (applied)', '    if (applied)', LOOP),
-    'REPORT: the resolve gets what is left': (
-        PUT, 'completion_deadline = outer && outer < end ? outer : end;', '(void)end;', LOOP),
-    'REPORT: the resolve passes the caller\'s end': (PUT, 'completion_deadline = outer && outer < end ? outer : end;', 'completion_deadline = end;', LOOP),
     'REPORT: a new publication keeps the old wait': (
         PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
     'REPORT: a recovery is sent after its wait is over': (
@@ -708,6 +706,31 @@ MUTANTS.update({
         TURN, 'if (scoped ? efs_wait_over(&w) :\n            now_ms', 'if (now_ms', OPID),
     'identity: an ended identity renews nothing': (
         TURN, 'efs_wait_moved(&w, now_ms);', '', OPID),
+    # Commit 4: the receipt lookup
+    'lookup: the re-send picks the silent member': (TURN, 'rpc_tl_avoid = silent;', '(void)silent;', LOOKUP),
+    'lookup: the dual loop forgets whom to try last': (
+        TURN, 'efs_node_id_t skip = rpc_tl_avoid;', 'efs_node_id_t skip = 0;', LOOKUP),
+    'lookup: a turn lasts as long as the lookup': (
+        TURN, 'turn = EFS_RECEIPT_TURN_MS;\n', 'turn = 600000;\n', LOOKUP),
+    'lookup: an unanswered query is dropped': (
+        TURN, '*held = conn;\n            return EFS_ERR_NET;',
+        'efs_client_conn_drop(nid, conn);\n            return EFS_ERR_NET;', LOOKUP),
+    'lookup: no last look': (
+        TURN, 'if (rpc_writer_retry_pause(pass < 3 ? pass : 3) != EFS_OK)\n            end = 0;',
+        'if (rpc_writer_retry_pause(pass < 3 ? pass : 3) != EFS_OK)\n            break;', LOOKUP),
+    'lookup: unanswered connections stay checked out': (
+        TURN, 'efs_client_conn_drop((efs_node_id_t)(i + 1), held[i]);', '(void)0;', LOOKUP),
+    'lookup: a scoped one ends after 8 s': (
+        TURN, 'end = efs_wait_until(&w, NULL);', 'end = efs_wait_until(&w, NULL);\n        end = start + 8000;',
+        LOOKUP),
+    'lookup: no step for the waiters behind it': (
+        TURN, 'efs_step_begin(&step, EFS_WAIT_B_MS);', '(void)0;', LOOKUP),
+    'lookup: a resolved one is no progress': (
+        TURN, 'efs_step_progress(&step);\n    else if', 'efs_step_end(&step);\n    else if', LOOKUP),
+    'lookup: a scoped one is clipped by the REPORT': (
+        PUT, '        efs_client_rpc_set_deadline_ms(completion_deadline);\n        rc = efs_client_rpc_report_resolve(',
+        '        if (applied)\n            completion_deadline = efs_wait_now_ms() + 8000;\n'
+        '        efs_client_rpc_set_deadline_ms(completion_deadline);\n        rc = efs_client_rpc_report_resolve(', LOOP),
     # Commit 4: the member connection wait on the monotonic clock
     'conn: the condition on the wall clock': (
         NODES, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||', '0 ||', CHECKOUT),

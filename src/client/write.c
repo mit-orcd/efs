@@ -3210,11 +3210,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     if (sync && report_sent && cn) {
         int sent_rc = rc;
         /* Resolution may outlive the 8 s send phase, as before, but every
-         * lookup/rebuild shares the caller's original completion deadline. */
-        if (applied) { /* its allowance from now, inside the caller's end */
-            uint64_t end = efs_wait_now_ms() + efs_client_rpc_resolve_budget_ms();
-            completion_deadline = outer && outer < end ? outer : end;
-        }
+         * lookup/rebuild shares the caller's original completion deadline.
+         * In a wait scope that is the caller's end: the lookup bounds itself
+         * and the rebuild follows the scope. */
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);

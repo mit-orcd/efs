@@ -23,6 +23,7 @@ code = r'''
 #include <string.h>
 static int past, nrecv, picked[8], npick, skips[8];
 static __thread uint64_t rpc_tl_sent; static __thread unsigned rpc_tl_lost;
+static __thread efs_node_id_t rpc_tl_avoid;
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}
