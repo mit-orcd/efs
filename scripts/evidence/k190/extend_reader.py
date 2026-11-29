@@ -5,8 +5,8 @@ extend_reader.py [SECONDS]: run from the root of a built tree (make efsd efs-fus
 member 1 writes, B on member 2 reads. Each file gets 8 pwrite()s of 1 MiB, each followed by fsync(): the first 8 MiB,
 so every write is the first use of its lanes. B stat()s the file and read()s what the size has grown by. The bytes are
 random, so a 4096-byte block of zeros under the size was never written. Prints the counts, the 128 KiB chunks that held
-zero blocks, and the pread() times (longest, and how many took 50 ms or more); SECONDS (default 100) is when no further
-file is started.
+zero blocks, and two times, each with how many reached 50 ms: pread() alone, and open() to the end of that pread()
+(the look). SECONDS (default 100) is when no further file is started.
 """
 import collections, errno, faulthandler, hashlib, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
@@ -30,7 +30,7 @@ def main():
     mounts = []
     n = collections.Counter()
     first = []
-    longest = [0.0]
+    longest = [0.0, 0.0]
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
@@ -50,6 +50,7 @@ def main():
                 while True:
                     last = done.is_set()
                     try:
+                        opened = time.monotonic()
                         with open(B.path / name, 'rb', buffering=0) as f:
                             size = os.fstat(f.fileno()).st_size
                             if size > off:
@@ -58,6 +59,9 @@ def main():
                                 took = time.monotonic() - began
                                 longest[0] = max(longest[0], took)
                                 n['reads of 50 ms or more'] += took >= 0.05
+                                look = time.monotonic() - opened
+                                longest[1] = max(longest[1], look)
+                                n['looks of 50 ms or more'] += look >= 0.05
                                 n['reads'] += 1
                                 zero = [i for i in range(0, len(got) - len(got) % BLOCK, BLOCK)
                                         if not any(got[i:i + BLOCK])]
@@ -99,7 +103,8 @@ def main():
             n['files'] += 1
     finally:
         print('extend_reader: ' + ', '.join(f'{k} {v}' for k, v in sorted(n.items())), flush=True)
-        print(f'extend_reader: longest pread() {longest[0] * 1000:.1f} ms', flush=True)
+        print(f'extend_reader: longest pread() {longest[0] * 1000:.1f} ms, longest look {longest[1] * 1000:.1f} ms',
+              flush=True)
         for line in first:
             print('extend_reader: ' + line, flush=True)
         for m in mounts:
