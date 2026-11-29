@@ -2,8 +2,9 @@
 """K201 mounted: while a lower chunk of a file is not stored, a second mount never sees the file's size pass it, and
 overwrites and holes below the published size are published as before.
 
-Three private daemons. The writing mount is tests/faults/fullwait-client, which holds chunk 0's flush
-(EFS_FAULT_U1_HOLD, at most 8 s) until the test releases it; chunks 1-7 are written meanwhile and their PUTs land.
+Three private daemons. The writing mount is tests/faults/fullwait-client, which holds one chunk's flush (chunk 0
+unless said; EFS_FAULT_U1_HOLD, at most 8 s) until the test releases it; the other chunks are written meanwhile and
+their PUTs land.
 Every look happens after the writer logged those PUTs and a later REPORT, inside the hold.
 - new: a new file. The second mount sees size 0. After the release, with no further call by the writer, it sees all
   of it. Without the rule: size 1 MiB with zeros below it.
@@ -12,6 +13,8 @@ Every look happens after the writer logged those PUTs and a later REPORT, inside
   same size (the published size comes from a server reply).
 - hole: ftruncate() to 1 MiB first. Chunk 0 reads zeros, chunks 1-7 the new bytes (the published size comes from this
   mount's truncate).
+- rewrite (K190's shape): O_TRUNC on a stored file, written front to back with chunk 3 held. The second mount sees at
+  most 3 chunks, all new. Without the rule: 1 MiB with zeros at chunk 3.
 Not covered: the cut of a chunk partly stored, the forced unmount (tests/test_k201_ordered_size.py and
 scripts/evidence/k201/repro.py), a granted append, a file written by several mounts at once.
 Skipped (NOTRUN) without FUSE.
@@ -45,17 +48,17 @@ def held_writer(name):
     return m, hold, fifo, release
 
 
-def write_held(m, hold, fifo, fd, data):
-    """Chunk 0's flush held, chunks 1-7 stored, and a REPORT sent after the last of them."""
+def write_held(m, hold, fifo, fd, data, k=0):
+    """Written front to back with chunk k's flush held: the others stored, and a REPORT sent after the last of them."""
     ino = os.fstat(fd).st_ino
-    hold.write_text(f'detached 0 {fifo}\n')
-    assert os.pwrite(fd, data[:BLK], 0) == BLK
-    m.wait_log(rf'u1-held phase=detached ino={ino} ci=0\n', 5)
+    hold.write_text(f'detached {k} {fifo}\n')
     mark = len(m.text())
-    for ci in range(1, N):
+    for ci in range(N):
         assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
-    # every higher PUT landed, then a REPORT of this file after the last landing
-    stored = ''.join(rf'(?=.*dcache ino={ino} ci={ci} put-record)' for ci in range(1, N))
+        if ci == k:
+            m.wait_log(rf'u1-held phase=detached ino={ino} ci={k}\n', 5)
+    # every other PUT landed, then a REPORT of this file after the last landing
+    stored = ''.join(rf'(?=.*dcache ino={ino} ci={ci} put-record)' for ci in range(N) if ci != k)
     m.wait_log(rf'(?s)\A.{{{mark}}}{stored}.*put-record.*report-irec ino={ino} ', 5)
     assert 'u1-released' not in m.text()[mark:], 'the hold ended before the look'
     return ino
@@ -132,6 +135,22 @@ try:
         assert see(other, name) == (SIZE, new), (name, 'after close')
         os.close(release)
         w.close()
+    # K190's shape: another mount reads while this one empties the file and writes it again, front to back
+    with open(other.path / 'rewrite', 'xb') as f:
+        f.write(old)
+    w, hold, fifo, release = held_writer('w-rewrite')
+    fd = os.open(w.path / 'rewrite', os.O_WRONLY | os.O_TRUNC)
+    write_held(w, hold, fifo, fd, new, 3)
+    got = see(other, 'rewrite')
+    still_held(w)
+    assert got[0] <= 3 * BLK and got[1] == new[:got[0]], (
+        'rewrite', got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
+    print(f'K201 rewrite: size {got[0]} while chunk 3 was held')
+    os.write(release, b'R')
+    os.close(fd)
+    assert see(other, 'rewrite') == (SIZE, new), ('rewrite', 'after close')
+    os.close(release)
+    w.close()
     other.close()
     print('K201 mounted PASS: no size past an unstored byte (new file, killed writer); all published after the '
           'release with no further call; overwrite and hole below the published size unchanged')
