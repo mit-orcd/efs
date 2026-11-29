@@ -92,3 +92,11 @@ Community-label tests: four tests PASS.
 Canonical graph regression: 13 tests PASS (79.580 seconds); recorded route wording
 finds the owner first. Paraphrase owner recall is only 4/24 within ten nodes
 (reported, not asserted). Manifest hashes match both changed source files.
+
+## Re-pin, 2026-11-29 (K158)
+
+One hunk since the previous pin `5d9fa56e87a5184ec1d151926d0abaa3c675c1dff6e9b423c864f6438cb29e1b`:
+`link_of_symlink` now reports inode, mode and link count of the three names inside its existing
+failure branch. The observed case, its workers, `wr`, the worker bootstrap guard, the 15 s watchdog
+and cleanup are untouched (`git diff fea6134da -- tests/posix/posix_suite.py`). New SHA-256:
+`2cb8a90addc2af781182441815332803e7cefa356c226df950d26b6400de8913`.
