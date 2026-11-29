@@ -2538,3 +2538,48 @@ The A/A medians differ by 1.0 %, inside the 3 % the criterion asks for. The chan
 Not part of the criterion, seen while sizing the rounds and **not investigated**: the old binary alone appended at 22 per second when one file took 2,400 appends (two mounts, then the script's 300 s limit ended it), against about 45 per second with 160. Each 4 KiB append takes about 22 to 25 ms of the queue on this host.
 
 Reproduce: in a tree of the change with `make efs-fuse efs-mgmt efsd tests/faults/efsd`, and the old `efs-fuse` built from a `git archive` of `2209c06cb`: `python3 scripts/evidence/k171/append_cost.py <old efs-fuse> <old efs-fuse> 10 10`, then `<old efs-fuse> $PWD/efs-fuse 10 10` (about 95 s each). Binaries, SHA-256 prefixes: old `efs-fuse 818f350a`; `94163e2c8`: `efs-fuse 1f4a12ba`, `efsd b80d8dbb`, `efs-mgmt 441ede88`, `tests/faults/efsd 467aecb9`. Logs: `xorinox-append-cost-94163e2c8.tar.gz`, SHA-256 `eb2d0669bb7ef7f2695f8bf1dd2b8245c3d786938bcdfdce8e97453a82ea8de2`, in the commit 4 artifact folder of section 32. NOTRUN: a second host, more than one mount, other record sizes, `O_DIRECT`, RDMA.
+
+## 34. K191: the identity window, accepted for commit 4 under three conditions (Nov 28)
+
+Ruling 2. [Section 28](#28-k191-the-client-half-of-the-release-nov-28) "The cost": an abandon that gets no answer keeps one of the mount's 16 operation identities, and once 15 later ones were issued the mount issues no more until the answer.
+
+### The limit, in calls
+
+One mount, one metadata group that does not answer the abandon of one failed `O_APPEND` `write()`. After 15 further identities (in the run: 5 creates):
+
+| Call on that mount | Result while pinned | Ends after |
+|---|---|---|
+| `open(O_CREAT)`, `mkdir`, `symlink`, `link`, `unlink`, `rmdir` | `-1 EBUSY` | 30 s |
+| `open()` of an existing file, **`O_RDONLY` included** | `-1 EBUSY` | 30 s |
+| `write()` on an `O_APPEND` file | `-1 EAGAIN`, nothing sent | 30 s |
+| `rename`, `truncate` | `-1 EBUSY` | 8 s |
+| `chmod`, `utime`, `setxattr`, `removexattr` | `-1 EBUSY` | 1 s |
+| `fcntl(F_SETLK)` | `-1 EAGAIN` | 1 s |
+| `pwrite` + `fsync` and `close` on a file opened before, `flock`, `stat`, `listdir` | succeed | at once |
+
+- No call that needs an identity succeeds, so **this is more than "mutations stop"**: no file of the mount can be opened.
+- Each call ends at its own deadline, counted from when the daemon receives it. The kernel hands the daemon one create, unlink or rename of a directory at a time, so calls waiting on **one directory** end one after another (three creates: 30, 60, 90 s). With N such calls queued the last waits N times its deadline.
+- The errnos are what a refused admission returns today; none was changed. `EBUSY` is not an errno POSIX lists for these calls.
+- Other mounts are not affected. An unmount ends it (session revoke). The unmount while pinned was not run.
+
+### The three conditions
+
+| Condition | Held by | Result |
+|---|---|---|
+| (a) every held call ends at its own deadline with its usual errno, none hangs | `test_opid_admission.py` (the real admission: refused at the caller's deadline or when a scope stalls, no identity used); `test_k171_append_identity.py` (the append's sleep); mounted run below | **PASS**, with the per-directory queue above |
+| (b) the abandon is retried, and when answered the held calls go on without a remount | `test_k191_owed_abandon.py` (the real worker: re-sent until a verdict, the identity ended then); `test_opid_admission.py` (an ended identity admits the waiters); mounted run | **PASS**: 813 sends in 90 s; with the drop removed 0.3 s into a second batch, all 21 calls succeeded, the waiting ones 0.34 to 0.40 s after they started |
+| (c) on a healthy cluster the abandon is answered in one round, so the window never fills | mounted run | **PASS**: 40 give-ups (more than the window), 40 sends for 40 identities, all answered 0, no owed line, 20 creates afterwards, the file's size 0 |
+
+The mounted run is also the first with the client half and [K191's server half](k191-append-release-20261128.md) together: every failed `write()` left the file at size 0, the owed one included (`append-abandon-answered ... retired=1 owed_ms=103418`).
+
+### Would a new identity for the retried abandon free the window? (by reading, not built)
+
+No, not without a wire and server change.
+
+- The abandon carries one identity, and that is its target: uuid, epoch, sequence and length of the reservation to give up (`append_flagged`; `abandon_inner`, `abandon_receipt` in `src/meta/append_plan.c`). There is no field for a second, sending identity.
+- It is a no-op when repeated only **while the identity is not acknowledged**: the second time its receipt reads `STALE` and the answer is OK. Freeing the position means ending the old identity, so the mount's next request acknowledges it; an abandon of an acknowledged identity is refused `EFS_ERR_PROTO`, which the client takes as a verdict. The reservation would then stay: NUL bytes for a live mount at the last close, the failure K191 is about.
+- It would cost: a second field in the abandon (protocol version), the server finding the reservation by identity once the receipt is gone (reservation rows carry uuid, epoch and sequence, so by a scan of the file's rows or a new index), and a new rule for a delayed reserve of an acknowledged sequence. The alternative in section 28, a window per metadata group, does not change the wire but changes the receipt cache on the server.
+
+### Run
+
+**Verdict: **PASS**.** [`window_probe.py`](../../../scripts/evidence/k171/window_probe.py) on `xorinox` (host of section 33), source `25501143a`, three members, one mount, TCP on loopback, buffered; 110 s. The script patches a throwaway tree: every abandon send is logged, and dropped (nothing sent) while a file exists; the mount is the client fault build, and each give-up is made by its lost reservation answer (`EFS_FAULT_APPEND_LOSE_EVERY=1`, 41 grants). Without a fault, a healthy cluster gives up a sent reservation only when a call fails after its send. Reproduce: in a `git archive` tree, `make efs-mgmt efsd tests/faults/efsd`, then `python3 scripts/evidence/k171/window_probe.py`. Binaries, SHA-256 prefixes: client fault build `3eeda2b1` (patched), `efsd 94a7524f`, `efs-mgmt 702c3839`, `tests/faults/efsd c4f9b70e`. Logs `xorinox-window-probe-25501143a.tar.gz`, SHA-256 `4f7310980d80869c05e61add8ff3a10ba8d0bc2e354ac251d4687d46ab5216f0`; it also holds two earlier runs of earlier script versions, which failed on the script (the first made no give-up; the second put every call in one directory and read the kernel's queue as calls that hang). NOTRUN: `mknod`, `fallocate`, unmount while pinned, two metadata groups, 6 members.
