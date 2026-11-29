@@ -11,6 +11,8 @@ root = Path(__file__).resolve().parents[3]
 W, O, H = 'src/client/write.c', 'src/client/ops.c', 'include/efs/wb_recovery.h'
 UNIT, RUNTIME, RECOVERY = 'tests/test_k201_ordered_size.py', 'tests/test_wb_runtime.py', 'tests/test_wb_recovery.c'
 PUB = 'tests/test_pub_units.py'
+STALE, FOLD, FLUSH = ('tests/test_k38_stale_span_replay.py', 'tests/test_fold_observation.py',
+                      'tests/test_put_window_callers.py')
 M = [
     ('never-gone', W, 'int gone = cut != UINT64_MAX && cut == efs_client_lost_byte(ino);', 'int gone = 0;', UNIT),
     ('gone-without-a-record', W, 'int gone = cut != UINT64_MAX && cut == efs_client_lost_byte(ino);',
@@ -72,6 +74,14 @@ M = [
     ('cleared-before-count-stays', W, 'wb_loss_settle(ino, n);\n    }\n    pthread_mutex_unlock',
      '}\n    pthread_mutex_unlock', RUNTIME),
     ('new-byte-ignored', W, 'if (!n->given_up || efs_client_lost_byte(ino) != UINT64_MAX)', 'if (!n->given_up || (efs_client_lost_byte(ino) != UINT64_MAX && 0))', RUNTIME),
+    ('settled-stays-busy', W, 'int busy = e && !settled && (', 'int busy = e && (', UNIT),
+    ('settled-loss-untold', W, 'if (e && (past || settled) && !held) {', 'if (e && past && !held) {', UNIT),
+    ('settled-despite-dirty', W, 'int settled = e && !e->dirty &&', 'int settled = e &&', UNIT),
+    ('settled-despite-uncommitted', W, 'e->committed_object == e->object_gen &&\n                  e->committed_seq == e->object_seq;', '1;', UNIT),
+    ('older-put-lands', W, 'if (de && (!snap_seq || snap_seq >= de->object_seq)) {', 'if (de) {', UNIT),
+    ('reput-end-lost', W, 'snap_seq, snap_end, 0, 0, obs);', 'snap_seq, 0 * snap_end, 0, 0, obs);', FOLD),
+    ('snapshot-end-lost', W, '*end_out = e->wend;\n', '*end_out = 0;\n', FLUSH),
+    ('replay-end-lost', W, 'end = e->stored_end; /*', 'end = 0; /*', STALE),
 ]
 
 

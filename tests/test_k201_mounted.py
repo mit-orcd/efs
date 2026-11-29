@@ -27,7 +27,9 @@ REPORT that write() asked for.
   write() and fsync() work, half of chunk 2 written again reads back alone on the other mount, and a descriptor open at
   the drop that never asked gets EIO once; or unlink() of the file, or rename() over it, succeeds. below: nothing was lost past the
   stored size, and the file's error is devel's: write() and fsync() stay EIO after an ftruncate() too (its result is
-  printed).
+  printed). That round's writer then does it with the published size inside a chunk (100 bytes stored, 200 written at 50
+  and their record given up): fsync() and close() return EIO, the other mount reads the 100 stored bytes, one drop line,
+  and ftruncate(100) ends the error.
 Not covered: report-stuck and report-span-lost themselves, a record given up while newer bytes of its chunk wait, a
 chunk whose PUT is in flight at the discard, writes merged into one unit (all unit test only), the cut of a chunk partly
 stored, the forced unmount (tests/test_k201_ordered_size.py and scripts/evidence/k201/repro.py), a granted append, a file
@@ -295,6 +297,31 @@ try:
             print(f'K201 dropped: {how} OK in {took:.3f} s, drop lines {len(drops)}')
             for f in (fd, asks, quiet):
                 os.close(f)
+        if how == 'below':
+            # A published size inside a chunk: the lost byte is there, and the given-up chunk's cached body keeps its pin.
+            path = w.path / 'mid'
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+            assert os.pwrite(fd, old[:100], 0) == 100
+            os.fsync(fd)
+            ino = os.fstat(fd).st_ino
+            give.write_text('0\n')
+            assert os.pwrite(fd, new[:200], 50) == 200
+            t = time.monotonic()
+            got = [result(os.fsync, fd), result(os.fsync, fd), result(os.close, os.dup(fd))]
+            seen = see(other, 'mid')
+            cut = result(os.ftruncate, fd, 100)
+            after = [result(os.pwrite, fd, TAIL, 100), result(os.fsync, fd), result(os.close, fd)]
+            end = see(other, 'mid')
+            drops = re.findall(rf'report-drop ino={ino} lost=(-?\d+) ', w.text())
+            print(f'K201 dropped: mid fsync()/fsync()/close() {got}, other mount size {seen[0]} old bytes '
+                  f'{seen[1] == old[:100]} (old[:50]+new[:50] {seen[1] == old[:50] + new[:50]}), ftruncate(100) {cut}, '
+                  f'pwrite()/fsync()/close() {after}, size {end[0]}, drop lines {len(drops)} '
+                  f'lost {sorted(set(drops))}, {time.monotonic() - t:.3f} s')
+            assert not give.exists() and got == ['EIO'] * 3, ('mid', 'after the give-up', got)
+            assert seen == (100, old[:100]), ('mid', 'none of the write() is seen', seen[0])
+            assert [cut] + after == ['OK'] * 4, ('mid', 'the truncate to the published size ends the error', cut, after)
+            assert end == (101, old[:100] + TAIL), ('mid', 'after the truncate', end[0])
+            assert drops == ['100'], ('mid', 'discarded once', drops)
         w.close()
     other.close()
     print('K201 mounted PASS:', ' '.join(CASES))

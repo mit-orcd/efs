@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "c0670824d0b72c3afbb7aec873f1fe2ceb86fc7e"
+      "source_commit": "f36583894183c3799925e0a7cad72ec11f8a0b6a"
     }
   },
   "links": [
@@ -220499,7 +220499,7 @@
       "source": "efs:file:tests/test_k201_mounted.py",
       "source_file": "tests/test_k201_mounted.py",
       "source_location": "L1",
-      "target": "tests_test_k201_mounted_rationale_103"
+      "target": "tests_test_k201_mounted_rationale_105"
     },
     {
       "confidence": "EXTRACTED",
@@ -220517,7 +220517,7 @@
       "source": "efs:file:tests/test_k201_mounted.py",
       "source_file": "tests/test_k201_mounted.py",
       "source_location": "L1",
-      "target": "tests_test_k201_mounted_rationale_83"
+      "target": "tests_test_k201_mounted_rationale_85"
     },
     {
       "confidence": "EXTRACTED",
@@ -448100,7 +448100,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k201_drop_mutants",
       "source_file": "scripts/evidence/k201/drop_mutants.py",
-      "source_location": "L78",
+      "source_location": "L88",
       "target": "scripts_evidence_k201_drop_mutants_run",
       "weight": 1.0
     },
@@ -596059,7 +596059,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11254",
+      "source_location": "L11258",
       "target": "src_client_write_chunk_put_worker",
       "weight": 1.0
     },
@@ -596070,7 +596070,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11316",
+      "source_location": "L11320",
       "target": "src_client_write_client_write_run",
       "weight": 1.0
     },
@@ -596488,7 +596488,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11001",
+      "source_location": "L11005",
       "target": "src_client_write_dcache_kick_complete",
       "weight": 1.0
     },
@@ -596730,7 +596730,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10771",
+      "source_location": "L10775",
       "target": "src_client_write_dcache_reclaim_limit",
       "weight": 1.0
     },
@@ -596741,7 +596741,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10799",
+      "source_location": "L10803",
       "target": "src_client_write_dcache_reclaim_main",
       "weight": 1.0
     },
@@ -596752,7 +596752,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10987",
+      "source_location": "L10991",
       "target": "src_client_write_dcache_reclaim_start",
       "weight": 1.0
     },
@@ -596763,7 +596763,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10716",
+      "source_location": "L10720",
       "target": "src_client_write_dcache_replay_stale_ex",
       "weight": 1.0
     },
@@ -596774,7 +596774,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10522",
+      "source_location": "L10526",
       "target": "src_client_write_dcache_replay_stale_ex_budgeted",
       "weight": 1.0
     },
@@ -597676,7 +597676,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11333",
+      "source_location": "L11337",
       "target": "src_client_write_efs_client_write",
       "weight": 1.0
     },
@@ -597687,7 +597687,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11357",
+      "source_location": "L11361",
       "target": "src_client_write_efs_client_write_no_replicate",
       "weight": 1.0
     },
@@ -597929,7 +597929,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11008",
+      "source_location": "L11012",
       "target": "src_client_write_efs_dcache_maybe_reclaim",
       "weight": 1.0
     },
@@ -598039,7 +598039,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11045",
+      "source_location": "L11049",
       "target": "src_client_write_efs_dcache_reclaim_stop",
       "weight": 1.0
     },
@@ -598831,7 +598831,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11128",
+      "source_location": "L11132",
       "target": "src_client_write_put_pool_ensure",
       "weight": 1.0
     },
@@ -598842,7 +598842,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11179",
+      "source_location": "L11183",
       "target": "src_client_write_put_pool_run",
       "weight": 1.0
     },
@@ -598853,7 +598853,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11077",
+      "source_location": "L11081",
       "target": "src_client_write_put_pool_thread",
       "weight": 1.0
     },
@@ -598908,7 +598908,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11172",
+      "source_location": "L11176",
       "target": "src_client_write_put_shard_has_room",
       "weight": 1.0
     },
@@ -599029,7 +599029,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10977",
+      "source_location": "L10981",
       "target": "src_client_write_reclaim_kick",
       "weight": 1.0
     },
@@ -599040,7 +599040,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10791",
+      "source_location": "L10795",
       "target": "src_client_write_reclaim_now_ns",
       "weight": 1.0
     },
@@ -599073,7 +599073,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10424",
+      "source_location": "L10428",
       "target": "src_client_write_replay_span_without_body",
       "weight": 1.0
     },
@@ -599183,7 +599183,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L10378",
+      "source_location": "L10382",
       "target": "src_client_write_report_drop_rest",
       "weight": 1.0
     },
@@ -599931,7 +599931,7 @@
       "relation": "contains",
       "source": "src_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11389",
+      "source_location": "L11393",
       "target": "src_client_write_write_chunks_no_replicate",
       "weight": 1.0
     },
@@ -600015,7 +600015,7 @@
       "relation": "calls",
       "source": "src_client_write_chunk_put_worker",
       "source_file": "src/client/write.c",
-      "source_location": "L11265",
+      "source_location": "L11269",
       "target": "src_client_write_data_chunk_size",
       "weight": 1.0
     },
@@ -600027,7 +600027,7 @@
       "relation": "calls",
       "source": "src_client_write_chunk_put_worker",
       "source_file": "src/client/write.c",
-      "source_location": "L11308",
+      "source_location": "L11312",
       "target": "src_client_write_dcache_flush_complete",
       "weight": 1.0
     },
@@ -600039,7 +600039,7 @@
       "relation": "calls",
       "source": "src_client_write_chunk_put_worker",
       "source_file": "src/client/write.c",
-      "source_location": "L11258",
+      "source_location": "L11262",
       "target": "src_client_write_dcache_put_now",
       "weight": 1.0
     },
@@ -600051,7 +600051,7 @@
       "relation": "calls",
       "source": "src_client_write_chunk_put_worker",
       "source_file": "src/client/write.c",
-      "source_location": "L11287",
+      "source_location": "L11291",
       "target": "src_client_write_dcache_steal_dirty",
       "weight": 1.0
     },
@@ -600063,7 +600063,7 @@
       "relation": "calls",
       "source": "src_client_write_chunk_put_worker",
       "source_file": "src/client/write.c",
-      "source_location": "L11270",
+      "source_location": "L11274",
       "target": "src_client_write_dcache_try_patch_run",
       "weight": 1.0
     },
@@ -600075,7 +600075,7 @@
       "relation": "calls",
       "source": "src_client_write_chunk_put_worker",
       "source_file": "src/client/write.c",
-      "source_location": "L11278",
+      "source_location": "L11282",
       "target": "src_client_write_wb_error_record_lost",
       "weight": 1.0
     },
@@ -600087,7 +600087,7 @@
       "relation": "references",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11316",
+      "source_location": "L11320",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -600100,7 +600100,7 @@
       "relation": "calls",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11319",
+      "source_location": "L11323",
       "target": "src_client_ops_efs_client_lock_dir",
       "weight": 1.0
     },
@@ -600113,7 +600113,7 @@
       "relation": "calls",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11324",
+      "source_location": "L11328",
       "target": "src_client_ops_efs_client_unlock_dir",
       "weight": 1.0
     },
@@ -600125,7 +600125,7 @@
       "relation": "calls",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11318",
+      "source_location": "L11322",
       "target": "src_client_write_efs_client_mtime_unpin",
       "weight": 1.0
     },
@@ -600137,7 +600137,7 @@
       "relation": "calls",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11329",
+      "source_location": "L11333",
       "target": "src_client_write_efs_client_note_meta_change",
       "weight": 1.0
     },
@@ -600149,7 +600149,7 @@
       "relation": "calls",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11327",
+      "source_location": "L11331",
       "target": "src_client_write_write_chunks_no_replicate",
       "weight": 1.0
     },
@@ -600162,7 +600162,7 @@
       "relation": "calls",
       "source": "src_client_write_client_write_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11322",
+      "source_location": "L11326",
       "target": "src_meta_metadata_efs_export_get_inode",
       "weight": 1.0
     },
@@ -601696,7 +601696,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_kick_complete",
       "source_file": "src/client/write.c",
-      "source_location": "L11005",
+      "source_location": "L11009",
       "target": "src_client_write_reclaim_kick",
       "weight": 1.0
     },
@@ -603444,7 +603444,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_limit",
       "source_file": "src/client/write.c",
-      "source_location": "L10785",
+      "source_location": "L10789",
       "target": "src_common_settings_efs_setting_u64",
       "weight": 1.0
     },
@@ -603456,7 +603456,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10895",
+      "source_location": "L10899",
       "target": "src_client_write_dcache_full_overwrite",
       "weight": 1.0
     },
@@ -603468,7 +603468,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10925",
+      "source_location": "L10929",
       "target": "src_client_write_dcache_mu",
       "weight": 1.0
     },
@@ -603480,7 +603480,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10934",
+      "source_location": "L10938",
       "target": "src_client_write_dcache_retire_gone",
       "weight": 1.0
     },
@@ -603492,7 +603492,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10924",
+      "source_location": "L10928",
       "target": "src_client_write_dcache_slot",
       "weight": 1.0
     },
@@ -603504,7 +603504,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10920",
+      "source_location": "L10924",
       "target": "src_client_write_dcache_steal_dirty",
       "weight": 1.0
     },
@@ -603516,7 +603516,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10941",
+      "source_location": "L10945",
       "target": "src_client_write_flush_pipe_add",
       "weight": 1.0
     },
@@ -603528,7 +603528,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10945",
+      "source_location": "L10949",
       "target": "src_client_write_flush_pipe_drain",
       "weight": 1.0
     },
@@ -603540,7 +603540,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10863",
+      "source_location": "L10867",
       "target": "src_client_write_flush_pipe_init",
       "weight": 1.0
     },
@@ -603552,7 +603552,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_main",
       "source_file": "src/client/write.c",
-      "source_location": "L10832",
+      "source_location": "L10836",
       "target": "src_client_write_reclaim_now_ns",
       "weight": 1.0
     },
@@ -603564,7 +603564,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_reclaim_start",
       "source_file": "src/client/write.c",
-      "source_location": "L10989",
+      "source_location": "L10993",
       "target": "src_client_write_dcache_reclaim_limit",
       "weight": 1.0
     },
@@ -603576,7 +603576,7 @@
       "relation": "references",
       "source": "src_client_write_dcache_replay_stale_ex",
       "source_file": "src/client/write.c",
-      "source_location": "L10716",
+      "source_location": "L10720",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -603589,7 +603589,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex",
       "source_file": "src/client/write.c",
-      "source_location": "L10719",
+      "source_location": "L10723",
       "target": "src_client_bufpool_efs_buf_drain_enter",
       "weight": 1.0
     },
@@ -603602,7 +603602,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex",
       "source_file": "src/client/write.c",
-      "source_location": "L10721",
+      "source_location": "L10725",
       "target": "src_client_bufpool_efs_buf_drain_leave",
       "weight": 1.0
     },
@@ -603614,7 +603614,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex",
       "source_file": "src/client/write.c",
-      "source_location": "L10720",
+      "source_location": "L10724",
       "target": "src_client_write_dcache_replay_stale_ex_budgeted",
       "weight": 1.0
     },
@@ -603626,7 +603626,7 @@
       "relation": "references",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10522",
+      "source_location": "L10526",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -603639,7 +603639,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10567",
+      "source_location": "L10571",
       "target": "src_client_bufpool_efs_buf_alloc_result",
       "weight": 1.0
     },
@@ -603652,7 +603652,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10589",
+      "source_location": "L10593",
       "target": "src_client_bufpool_efs_buf_free",
       "weight": 1.0
     },
@@ -603665,7 +603665,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10697",
+      "source_location": "L10701",
       "target": "src_client_ops_efs_client_epoch_get",
       "weight": 1.0
     },
@@ -603678,7 +603678,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10605",
+      "source_location": "L10609",
       "target": "src_client_read_efs_client_fetch_published_chunk_obs",
       "weight": 1.0
     },
@@ -603690,7 +603690,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10660",
+      "source_location": "L10664",
       "target": "src_client_write_chunk_obs_has_live_spans",
       "weight": 1.0
     },
@@ -603702,7 +603702,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10660",
+      "source_location": "L10664",
       "target": "src_client_write_chunk_obs_masked",
       "weight": 1.0
     },
@@ -603714,7 +603714,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10541",
+      "source_location": "L10545",
       "target": "src_client_write_dcache_ensure",
       "weight": 1.0
     },
@@ -603726,7 +603726,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10548",
+      "source_location": "L10552",
       "target": "src_client_write_dcache_find",
       "weight": 1.0
     },
@@ -603738,7 +603738,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10698",
+      "source_location": "L10702",
       "target": "src_client_write_dcache_install_image",
       "weight": 1.0
     },
@@ -603750,7 +603750,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10545",
+      "source_location": "L10549",
       "target": "src_client_write_dcache_io_mu",
       "weight": 1.0
     },
@@ -603762,7 +603762,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10547",
+      "source_location": "L10551",
       "target": "src_client_write_dcache_mu",
       "weight": 1.0
     },
@@ -603774,7 +603774,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10687",
+      "source_location": "L10691",
       "target": "src_client_write_dcache_put_now",
       "weight": 1.0
     },
@@ -603786,7 +603786,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10575",
+      "source_location": "L10579",
       "target": "src_client_write_dcache_seq_next",
       "weight": 1.0
     },
@@ -603798,7 +603798,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10544",
+      "source_location": "L10548",
       "target": "src_client_write_dcache_slot",
       "weight": 1.0
     },
@@ -603810,7 +603810,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10615",
+      "source_location": "L10619",
       "target": "src_client_write_dcache_trace_on",
       "weight": 1.0
     },
@@ -603822,7 +603822,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10584",
+      "source_location": "L10588",
       "target": "src_client_write_export_chunk_copy",
       "weight": 1.0
     },
@@ -603834,7 +603834,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10543",
+      "source_location": "L10547",
       "target": "src_client_write_export_forget_unreported",
       "weight": 1.0
     },
@@ -603846,7 +603846,7 @@
       "relation": "calls",
       "source": "src_client_write_dcache_replay_stale_ex_budgeted",
       "source_file": "src/client/write.c",
-      "source_location": "L10551",
+      "source_location": "L10555",
       "target": "src_client_write_replay_span_without_body",
       "weight": 1.0
     },
@@ -607414,7 +607414,7 @@
       "relation": "references",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11333",
+      "source_location": "L11337",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -607426,7 +607426,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11351",
+      "source_location": "L11355",
       "target": "src_client_write_client_write_run",
       "weight": 1.0
     },
@@ -607438,7 +607438,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11340",
+      "source_location": "L11344",
       "target": "src_client_write_data_chunk_size",
       "weight": 1.0
     },
@@ -607450,7 +607450,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11343",
+      "source_location": "L11347",
       "target": "src_client_write_efs_client_report_admit",
       "weight": 1.0
     },
@@ -607462,7 +607462,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11348",
+      "source_location": "L11352",
       "target": "src_client_write_efs_client_report_unreserve",
       "weight": 1.0
     },
@@ -607474,7 +607474,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11336",
+      "source_location": "L11340",
       "target": "src_client_write_efs_wb_inode_stalled",
       "weight": 1.0
     },
@@ -607486,7 +607486,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11346",
+      "source_location": "L11350",
       "target": "src_client_write_write_accept_begin",
       "weight": 1.0
     },
@@ -607498,7 +607498,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write",
       "source_file": "src/client/write.c",
-      "source_location": "L11352",
+      "source_location": "L11356",
       "target": "src_client_write_write_accept_end",
       "weight": 1.0
     },
@@ -607510,7 +607510,7 @@
       "relation": "references",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11357",
+      "source_location": "L11361",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -607523,7 +607523,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11367",
+      "source_location": "L11371",
       "target": "src_client_ops_efs_client_lock_dir",
       "weight": 1.0
     },
@@ -607536,7 +607536,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11372",
+      "source_location": "L11376",
       "target": "src_client_ops_efs_client_unlock_dir",
       "weight": 1.0
     },
@@ -607548,7 +607548,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11361",
+      "source_location": "L11365",
       "target": "src_client_write_efs_client_mtime_unpin",
       "weight": 1.0
     },
@@ -607560,7 +607560,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11359",
+      "source_location": "L11363",
       "target": "src_client_write_efs_wb_inode_stalled",
       "weight": 1.0
     },
@@ -607572,7 +607572,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11381",
+      "source_location": "L11385",
       "target": "src_client_write_write_accept_begin",
       "weight": 1.0
     },
@@ -607584,7 +607584,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11385",
+      "source_location": "L11389",
       "target": "src_client_write_write_accept_end",
       "weight": 1.0
     },
@@ -607596,7 +607596,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11384",
+      "source_location": "L11388",
       "target": "src_client_write_write_chunks_no_replicate",
       "weight": 1.0
     },
@@ -607609,7 +607609,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_client_write_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11370",
+      "source_location": "L11374",
       "target": "src_meta_metadata_efs_export_get_inode",
       "weight": 1.0
     },
@@ -609011,7 +609011,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_dcache_maybe_reclaim",
       "source_file": "src/client/write.c",
-      "source_location": "L11034",
+      "source_location": "L11038",
       "target": "src_client_write_dcache_flush_slot",
       "weight": 1.0
     },
@@ -609023,7 +609023,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_dcache_maybe_reclaim",
       "source_file": "src/client/write.c",
-      "source_location": "L11016",
+      "source_location": "L11020",
       "target": "src_client_write_dcache_reclaim_limit",
       "weight": 1.0
     },
@@ -609035,7 +609035,7 @@
       "relation": "calls",
       "source": "src_client_write_efs_dcache_maybe_reclaim",
       "source_file": "src/client/write.c",
-      "source_location": "L11024",
+      "source_location": "L11028",
       "target": "src_client_write_reclaim_kick",
       "weight": 1.0
     },
@@ -612594,73 +612594,8 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_ensure",
       "source_file": "src/client/write.c",
-      "source_location": "L11151",
+      "source_location": "L11155",
       "target": "src_client_progress_efs_line_wake",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_write_put_pool_run",
-      "source_file": "src/client/write.c",
-      "source_location": "L11211",
-      "target": "src_client_bufpool_efs_buf_pressure_alloc_active",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_write_put_pool_run",
-      "source_file": "src/client/write.c",
-      "source_location": "L11182",
-      "target": "src_client_inode_rpc_efs_client_rpc_deadline_ms",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_write_put_pool_run",
-      "source_file": "src/client/write.c",
-      "source_location": "L11192",
-      "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_write_put_pool_run",
-      "source_file": "src/client/write.c",
-      "source_location": "L11189",
-      "target": "src_client_inode_rpc_efs_client_rpc_set_deadline_ms",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "context": "call",
-      "evidence_method": "graphify-ast",
-      "relation": "calls",
-      "source": "src_client_write_put_pool_run",
-      "source_file": "src/client/write.c",
-      "source_location": "L11232",
-      "target": "src_client_progress_efs_line_served",
       "weight": 1.0
     },
     {
@@ -612673,6 +612608,71 @@
       "source": "src_client_write_put_pool_run",
       "source_file": "src/client/write.c",
       "source_location": "L11215",
+      "target": "src_client_bufpool_efs_buf_pressure_alloc_active",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_write_put_pool_run",
+      "source_file": "src/client/write.c",
+      "source_location": "L11186",
+      "target": "src_client_inode_rpc_efs_client_rpc_deadline_ms",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_write_put_pool_run",
+      "source_file": "src/client/write.c",
+      "source_location": "L11196",
+      "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_write_put_pool_run",
+      "source_file": "src/client/write.c",
+      "source_location": "L11193",
+      "target": "src_client_inode_rpc_efs_client_rpc_set_deadline_ms",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_write_put_pool_run",
+      "source_file": "src/client/write.c",
+      "source_location": "L11236",
+      "target": "src_client_progress_efs_line_served",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "evidence_method": "graphify-ast",
+      "relation": "calls",
+      "source": "src_client_write_put_pool_run",
+      "source_file": "src/client/write.c",
+      "source_location": "L11219",
       "target": "src_client_progress_efs_line_wait",
       "weight": 1.0
     },
@@ -612685,7 +612685,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11187",
+      "source_location": "L11191",
       "target": "src_client_progress_efs_wait_current",
       "weight": 1.0
     },
@@ -612698,7 +612698,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11209",
+      "source_location": "L11213",
       "target": "src_client_progress_efs_wait_record",
       "weight": 1.0
     },
@@ -612710,7 +612710,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11195",
+      "source_location": "L11199",
       "target": "src_client_write_chunk_put_worker",
       "weight": 1.0
     },
@@ -612722,7 +612722,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11190",
+      "source_location": "L11194",
       "target": "src_client_write_put_pool_ensure",
       "weight": 1.0
     },
@@ -612734,7 +612734,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_run",
       "source_file": "src/client/write.c",
-      "source_location": "L11188",
+      "source_location": "L11192",
       "target": "src_client_write_report_clock_ms",
       "weight": 1.0
     },
@@ -612747,7 +612747,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11107",
+      "source_location": "L11111",
       "target": "src_client_bufpool_efs_buf_pressure_alloc_scope",
       "weight": 1.0
     },
@@ -612760,7 +612760,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11101",
+      "source_location": "L11105",
       "target": "src_client_inode_rpc_efs_client_rpc_deadline_ms",
       "weight": 1.0
     },
@@ -612773,7 +612773,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11103",
+      "source_location": "L11107",
       "target": "src_client_inode_rpc_efs_client_rpc_past_deadline",
       "weight": 1.0
     },
@@ -612786,7 +612786,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11102",
+      "source_location": "L11106",
       "target": "src_client_inode_rpc_efs_client_rpc_set_deadline_ms",
       "weight": 1.0
     },
@@ -612799,7 +612799,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11093",
+      "source_location": "L11097",
       "target": "src_client_progress_efs_line_busy",
       "weight": 1.0
     },
@@ -612812,7 +612812,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11115",
+      "source_location": "L11119",
       "target": "src_client_progress_efs_line_idle",
       "weight": 1.0
     },
@@ -612825,7 +612825,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11094",
+      "source_location": "L11098",
       "target": "src_client_progress_efs_line_wake",
       "weight": 1.0
     },
@@ -612838,7 +612838,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11097",
+      "source_location": "L11101",
       "target": "src_client_progress_efs_wait_current",
       "weight": 1.0
     },
@@ -612851,7 +612851,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11099",
+      "source_location": "L11103",
       "target": "src_client_progress_efs_wait_scope_join",
       "weight": 1.0
     },
@@ -612864,7 +612864,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11113",
+      "source_location": "L11117",
       "target": "src_client_progress_efs_wait_scope_leave",
       "weight": 1.0
     },
@@ -612877,7 +612877,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11106",
+      "source_location": "L11110",
       "target": "src_client_put_ticket_owner_efs_client_put_cohort_enter",
       "weight": 1.0
     },
@@ -612890,7 +612890,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11110",
+      "source_location": "L11114",
       "target": "src_client_put_ticket_owner_efs_client_put_cohort_leave",
       "weight": 1.0
     },
@@ -612902,7 +612902,7 @@
       "relation": "calls",
       "source": "src_client_write_put_pool_thread",
       "source_file": "src/client/write.c",
-      "source_location": "L11108",
+      "source_location": "L11112",
       "target": "src_client_write_chunk_put_worker",
       "weight": 1.0
     },
@@ -613570,7 +613570,7 @@
       "relation": "references",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10424",
+      "source_location": "L10428",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -613583,7 +613583,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10459",
+      "source_location": "L10463",
       "target": "src_client_bufpool_efs_buf_alloc_result",
       "weight": 1.0
     },
@@ -613596,7 +613596,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10489",
+      "source_location": "L10493",
       "target": "src_client_bufpool_efs_buf_free",
       "weight": 1.0
     },
@@ -613609,7 +613609,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10468",
+      "source_location": "L10472",
       "target": "src_client_read_efs_client_fetch_published_chunk_obs",
       "weight": 1.0
     },
@@ -613622,7 +613622,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10478",
+      "source_location": "L10482",
       "target": "src_client_read_efs_client_overlay_span",
       "weight": 1.0
     },
@@ -613634,7 +613634,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10430",
+      "source_location": "L10434",
       "target": "src_client_write_data_chunk_size",
       "weight": 1.0
     },
@@ -613646,7 +613646,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10445",
+      "source_location": "L10449",
       "target": "src_client_write_dcache_find_meta",
       "weight": 1.0
     },
@@ -613658,7 +613658,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10487",
+      "source_location": "L10491",
       "target": "src_client_write_dcache_identity_abandon",
       "weight": 1.0
     },
@@ -613670,7 +613670,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10444",
+      "source_location": "L10448",
       "target": "src_client_write_dcache_mu",
       "weight": 1.0
     },
@@ -613682,7 +613682,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10512",
+      "source_location": "L10516",
       "target": "src_client_write_dcache_put_now",
       "weight": 1.0
     },
@@ -613694,7 +613694,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10502",
+      "source_location": "L10506",
       "target": "src_client_write_dcache_seq_next",
       "weight": 1.0
     },
@@ -613706,7 +613706,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10430",
+      "source_location": "L10434",
       "target": "src_client_write_dcache_slot",
       "weight": 1.0
     },
@@ -613718,7 +613718,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10506",
+      "source_location": "L10510",
       "target": "src_client_write_dcache_trace_on",
       "weight": 1.0
     },
@@ -613730,7 +613730,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10455",
+      "source_location": "L10459",
       "target": "src_client_write_putid_drop_snapshot",
       "weight": 1.0
     },
@@ -613742,7 +613742,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10436",
+      "source_location": "L10440",
       "target": "src_client_write_putid_find",
       "weight": 1.0
     },
@@ -613754,7 +613754,7 @@
       "relation": "calls",
       "source": "src_client_write_replay_span_without_body",
       "source_file": "src/client/write.c",
-      "source_location": "L10486",
+      "source_location": "L10490",
       "target": "src_client_write_wb_error_record_add",
       "weight": 1.0
     },
@@ -615022,7 +615022,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10365",
+      "source_location": "L10369",
       "target": "src_client_read_efs_rdcache_invalidate",
       "weight": 1.0
     },
@@ -615046,7 +615046,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10362",
+      "source_location": "L10366",
       "target": "src_client_write_dcache_drop_locked",
       "weight": 1.0
     },
@@ -615094,7 +615094,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10346",
+      "source_location": "L10350",
       "target": "src_client_write_dcache_unpublished",
       "weight": 1.0
     },
@@ -615106,7 +615106,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10364",
+      "source_location": "L10368",
       "target": "src_client_write_export_forget_unreported",
       "weight": 1.0
     },
@@ -615118,7 +615118,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10363",
+      "source_location": "L10367",
       "target": "src_client_write_putid_drop",
       "weight": 1.0
     },
@@ -615130,7 +615130,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10360",
+      "source_location": "L10364",
       "target": "src_client_write_wb_error_record_lost",
       "weight": 1.0
     },
@@ -615142,7 +615142,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_chunk",
       "source_file": "src/client/write.c",
-      "source_location": "L10351",
+      "source_location": "L10355",
       "target": "src_client_write_wb_error_record_resolve",
       "weight": 1.0
     },
@@ -615154,7 +615154,7 @@
       "relation": "references",
       "source": "src_client_write_report_drop_rest",
       "source_file": "src/client/write.c",
-      "source_location": "L10378",
+      "source_location": "L10382",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -615167,7 +615167,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_rest",
       "source_file": "src/client/write.c",
-      "source_location": "L10380",
+      "source_location": "L10384",
       "target": "src_client_ops_efs_client_lost_byte",
       "weight": 1.0
     },
@@ -615179,7 +615179,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_rest",
       "source_file": "src/client/write.c",
-      "source_location": "L10380",
+      "source_location": "L10384",
       "target": "src_client_write_data_chunk_size",
       "weight": 1.0
     },
@@ -615191,7 +615191,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_rest",
       "source_file": "src/client/write.c",
-      "source_location": "L10404",
+      "source_location": "L10408",
       "target": "src_client_write_report_drop_chunk",
       "weight": 1.0
     },
@@ -615203,7 +615203,7 @@
       "relation": "calls",
       "source": "src_client_write_report_drop_rest",
       "source_file": "src/client/write.c",
-      "source_location": "L10406",
+      "source_location": "L10410",
       "target": "src_client_write_unit_retire_dead",
       "weight": 1.0
     },
@@ -617301,7 +617301,7 @@
       "relation": "references",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11389",
+      "source_location": "L11393",
       "target": "include_efs_common_efs_ino_t",
       "weight": 1.0
     },
@@ -617314,7 +617314,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11431",
+      "source_location": "L11435",
       "target": "src_client_ops_efs_client_lock_dir",
       "weight": 1.0
     },
@@ -617327,7 +617327,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11449",
+      "source_location": "L11453",
       "target": "src_client_ops_efs_client_unlock_dir",
       "weight": 1.0
     },
@@ -617339,7 +617339,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11394",
+      "source_location": "L11398",
       "target": "src_client_write_data_chunk_size",
       "weight": 1.0
     },
@@ -617351,7 +617351,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11448",
+      "source_location": "L11452",
       "target": "src_client_write_efs_client_mark_ino_dirty",
       "weight": 1.0
     },
@@ -617363,7 +617363,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11444",
+      "source_location": "L11448",
       "target": "src_client_write_now_ns",
       "weight": 1.0
     },
@@ -617375,7 +617375,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11423",
+      "source_location": "L11427",
       "target": "src_client_write_put_pool_run",
       "weight": 1.0
     },
@@ -617388,7 +617388,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11439",
+      "source_location": "L11443",
       "target": "src_meta_metadata_efs_export_get_inode",
       "weight": 1.0
     },
@@ -617401,7 +617401,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11445",
+      "source_location": "L11449",
       "target": "src_meta_metadata_efs_export_set_mtime_ns_norollup",
       "weight": 1.0
     },
@@ -617414,7 +617414,7 @@
       "relation": "calls",
       "source": "src_client_write_write_chunks_no_replicate",
       "source_file": "src/client/write.c",
-      "source_location": "L11440",
+      "source_location": "L11444",
       "target": "src_meta_metadata_efs_export_set_size_norollup",
       "weight": 1.0
     },
@@ -1045871,7 +1045871,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:errno",
       "weight": 1.0
     },
@@ -1045883,7 +1045883,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -1045895,7 +1045895,7 @@
       "relation": "imports_from",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L40",
+      "source_location": "L42",
       "target": "efs:import-boundary:pathlib",
       "weight": 1.0
     },
@@ -1045907,7 +1045907,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:re",
       "weight": 1.0
     },
@@ -1045919,7 +1045919,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:signal",
       "weight": 1.0
     },
@@ -1045931,7 +1045931,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:sys",
       "weight": 1.0
     },
@@ -1045943,7 +1045943,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:tempfile",
       "weight": 1.0
     },
@@ -1045955,7 +1045955,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L39",
+      "source_location": "L41",
       "target": "efs:import-boundary:time",
       "weight": 1.0
     },
@@ -1045967,7 +1045967,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L42",
+      "source_location": "L44",
       "target": "tests_k33_daemons",
       "weight": 1.0
     },
@@ -1045979,7 +1045979,7 @@
       "relation": "imports_from",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L44",
+      "source_location": "L46",
       "target": "tests_k33_daemons",
       "weight": 1.0
     },
@@ -1045991,7 +1045991,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L44",
+      "source_location": "L46",
       "target": "tests_k33_daemons_cluster",
       "weight": 1.0
     },
@@ -1046003,7 +1046003,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L44",
+      "source_location": "L46",
       "target": "tests_k33_daemons_fuse_ok",
       "weight": 1.0
     },
@@ -1046015,7 +1046015,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L44",
+      "source_location": "L46",
       "target": "tests_k33_daemons_mount",
       "weight": 1.0
     },
@@ -1046027,7 +1046027,7 @@
       "relation": "imports",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L44",
+      "source_location": "L46",
       "target": "tests_k33_daemons_payload",
       "weight": 1.0
     },
@@ -1046038,7 +1046038,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L59",
+      "source_location": "L61",
       "target": "tests_test_k201_mounted_fault_writer",
       "weight": 1.0
     },
@@ -1046049,7 +1046049,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L67",
+      "source_location": "L69",
       "target": "tests_test_k201_mounted_held_writer",
       "weight": 1.0
     },
@@ -1046060,7 +1046060,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L74",
+      "source_location": "L76",
       "target": "tests_test_k201_mounted_result",
       "weight": 1.0
     },
@@ -1046071,7 +1046071,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L121",
+      "source_location": "L123",
       "target": "tests_test_k201_mounted_see",
       "weight": 1.0
     },
@@ -1046082,7 +1046082,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L130",
+      "source_location": "L132",
       "target": "tests_test_k201_mounted_still_held",
       "weight": 1.0
     },
@@ -1046093,7 +1046093,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L82",
+      "source_location": "L84",
       "target": "tests_test_k201_mounted_wait_flushed",
       "weight": 1.0
     },
@@ -1046104,7 +1046104,7 @@
       "relation": "contains",
       "source": "tests_test_k201_mounted",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L102",
+      "source_location": "L104",
       "target": "tests_test_k201_mounted_write_held",
       "weight": 1.0
     },
@@ -1046116,7 +1046116,7 @@
       "relation": "calls",
       "source": "tests_test_k201_mounted_fault_writer",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L62",
+      "source_location": "L64",
       "target": "tests_k33_daemons_mount",
       "weight": 1.0
     },
@@ -1046128,7 +1046128,7 @@
       "relation": "uses",
       "source": "tests_test_k201_mounted_fault_writer",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L62",
+      "source_location": "L64",
       "target": "tests_k33_daemons_mount",
       "weight": 0.8
     },
@@ -1046140,7 +1046140,7 @@
       "relation": "calls",
       "source": "tests_test_k201_mounted_held_writer",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L71",
+      "source_location": "L73",
       "target": "tests_test_k201_mounted_fault_writer",
       "weight": 1.0
     },
@@ -1046149,9 +1046149,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_test_k201_mounted_rationale_103",
+      "source": "tests_test_k201_mounted_rationale_105",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L103",
+      "source_location": "L105",
       "target": "tests_test_k201_mounted_write_held",
       "weight": 1.0
     },
@@ -1046171,9 +1046171,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_test_k201_mounted_rationale_83",
+      "source": "tests_test_k201_mounted_rationale_85",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L83",
+      "source_location": "L85",
       "target": "tests_test_k201_mounted_wait_flushed",
       "weight": 1.0
     },
@@ -1046185,7 +1046185,7 @@
       "relation": "calls",
       "source": "tests_test_k201_mounted_write_held",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L111",
+      "source_location": "L113",
       "target": "tests_test_k201_mounted_wait_flushed",
       "weight": 1.0
     },
@@ -1255789,7 +1255789,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/apply_wait",
       "kind": "component",
@@ -1255801,7 +1255801,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/cluster",
       "kind": "component",
@@ -1255825,7 +1255825,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/discovery",
       "kind": "component",
@@ -1255837,7 +1255837,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/efsd",
       "kind": "component",
@@ -1255909,7 +1255909,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/peer_pool",
       "kind": "component",
@@ -1255993,7 +1255993,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.command",
       "kind": "component",
@@ -1256005,7 +1256005,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.dir",
       "kind": "component",
@@ -1256017,7 +1256017,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.expiry",
       "kind": "component",
@@ -1256029,7 +1256029,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.fwd",
       "kind": "component",
@@ -1256053,7 +1256053,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.kv",
       "kind": "component",
@@ -1256077,7 +1256077,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.member",
       "kind": "component",
@@ -1256089,7 +1256089,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.namespace",
       "kind": "component",
@@ -1256101,7 +1256101,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.prep",
       "kind": "component",
@@ -1256113,7 +1256113,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.publish",
       "kind": "component",
@@ -1256173,7 +1256173,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.snap",
       "kind": "component",
@@ -1256197,7 +1256197,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.unpack",
       "kind": "component",
@@ -1256209,7 +1256209,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/raft_host.wait",
       "kind": "component",
@@ -1256221,7 +1256221,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/read_proof",
       "kind": "component",
@@ -1256245,7 +1256245,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/recovery",
       "kind": "component",
@@ -1256257,7 +1256257,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:component:server/segment_rebuild",
       "kind": "component",
@@ -1272061,7 +1272061,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:src/server/README.md",
       "kind": "file",
@@ -1272109,7 +1272109,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:src/server/apply_wait.h",
       "kind": "file",
@@ -1272169,7 +1272169,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:src/server/discovery.h",
       "kind": "file",
@@ -1272421,7 +1272421,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:src/server/read_proof.h",
       "kind": "file",
@@ -1275829,7 +1275829,7 @@
       "_origin": "semantic",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/measure/rdma_registry_probe.py",
       "kind": "file",
@@ -1277173,7 +1277173,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_apply_wait.c",
       "kind": "file",
@@ -1277989,7 +1277989,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_declaration_gate_handler.py",
       "kind": "file",
@@ -1278241,7 +1278241,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_faults_env_ignored.py",
       "kind": "file",
@@ -1278721,7 +1278721,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_heartbeat_shutdown.py",
       "kind": "file",
@@ -1282957,7 +1282957,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_pump_logging.py",
       "kind": "file",
@@ -1285129,7 +1285129,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_shutdown_bounded.py",
       "kind": "file",
@@ -1285717,7 +1285717,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_stop_blocked_stderr.py",
       "kind": "file",
@@ -1286617,7 +1286617,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:file:tests/test_w159_apply_wait.py",
       "kind": "file",
@@ -1288046,7 +1288046,7 @@
     {
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "id": "efs:import-boundary:pump_logging_profile",
       "kind": "unresolved_import_boundary",
       "label": "pump_logging_profile",
@@ -1288985,7 +1288985,7 @@
       },
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:route:009",
       "kind": "question_route",
@@ -1289019,7 +1289019,7 @@
       },
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:route:011",
       "kind": "question_route",
@@ -1289104,7 +1289104,7 @@
       },
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:route:016",
       "kind": "question_route",
@@ -1297477,7 +1297477,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:section:src/server/README.md:68",
       "kind": "document_section",
@@ -1297501,7 +1297501,7 @@
       "_origin": "semantic",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "extraction": "deterministic-source-index",
       "id": "efs:section:src/server/README.md:99",
       "kind": "document_section",
@@ -1361063,7 +1361063,7 @@
       "id": "scripts_evidence_k201_drop_mutants_run",
       "label": "run()",
       "source_file": "scripts/evidence/k201/drop_mutants.py",
-      "source_location": "L78"
+      "source_location": "L88"
     },
     {
       "_origin": "ast",
@@ -1413103,7 +1413103,7 @@
       "id": "src_client_write_chunk_put_worker",
       "label": "chunk_put_worker()",
       "source_file": "src/client/write.c",
-      "source_location": "L11254"
+      "source_location": "L11258"
     },
     {
       "_callable": true,
@@ -1413115,7 +1413115,7 @@
       "id": "src_client_write_client_write_run",
       "label": "client_write_run()",
       "source_file": "src/client/write.c",
-      "source_location": "L11316"
+      "source_location": "L11320"
     },
     {
       "_callable": true,
@@ -1413571,7 +1413571,7 @@
       "id": "src_client_write_dcache_kick_complete",
       "label": "dcache_kick_complete()",
       "source_file": "src/client/write.c",
-      "source_location": "L11001"
+      "source_location": "L11005"
     },
     {
       "_callable": true,
@@ -1413835,7 +1413835,7 @@
       "id": "src_client_write_dcache_reclaim_limit",
       "label": "dcache_reclaim_limit()",
       "source_file": "src/client/write.c",
-      "source_location": "L10771"
+      "source_location": "L10775"
     },
     {
       "_callable": true,
@@ -1413847,7 +1413847,7 @@
       "id": "src_client_write_dcache_reclaim_main",
       "label": "dcache_reclaim_main()",
       "source_file": "src/client/write.c",
-      "source_location": "L10799"
+      "source_location": "L10803"
     },
     {
       "_callable": true,
@@ -1413859,7 +1413859,7 @@
       "id": "src_client_write_dcache_reclaim_start",
       "label": "dcache_reclaim_start()",
       "source_file": "src/client/write.c",
-      "source_location": "L10987"
+      "source_location": "L10991"
     },
     {
       "_callable": true,
@@ -1413871,7 +1413871,7 @@
       "id": "src_client_write_dcache_replay_stale_ex",
       "label": "dcache_replay_stale_ex()",
       "source_file": "src/client/write.c",
-      "source_location": "L10716"
+      "source_location": "L10720"
     },
     {
       "_callable": true,
@@ -1413883,7 +1413883,7 @@
       "id": "src_client_write_dcache_replay_stale_ex_budgeted",
       "label": "dcache_replay_stale_ex_budgeted()",
       "source_file": "src/client/write.c",
-      "source_location": "L10522"
+      "source_location": "L10526"
     },
     {
       "_callable": true,
@@ -1414867,7 +1414867,7 @@
       "id": "src_client_write_efs_client_write",
       "label": "efs_client_write()",
       "source_file": "src/client/write.c",
-      "source_location": "L11333"
+      "source_location": "L11337"
     },
     {
       "_callable": true,
@@ -1414879,7 +1414879,7 @@
       "id": "src_client_write_efs_client_write_no_replicate",
       "label": "efs_client_write_no_replicate()",
       "source_file": "src/client/write.c",
-      "source_location": "L11357"
+      "source_location": "L11361"
     },
     {
       "_callable": true,
@@ -1415143,7 +1415143,7 @@
       "id": "src_client_write_efs_dcache_maybe_reclaim",
       "label": "efs_dcache_maybe_reclaim()",
       "source_file": "src/client/write.c",
-      "source_location": "L11008"
+      "source_location": "L11012"
     },
     {
       "_callable": true,
@@ -1415263,7 +1415263,7 @@
       "id": "src_client_write_efs_dcache_reclaim_stop",
       "label": "efs_dcache_reclaim_stop()",
       "source_file": "src/client/write.c",
-      "source_location": "L11045"
+      "source_location": "L11049"
     },
     {
       "_callable": true,
@@ -1416127,7 +1416127,7 @@
       "id": "src_client_write_put_pool_ensure",
       "label": "put_pool_ensure()",
       "source_file": "src/client/write.c",
-      "source_location": "L11128"
+      "source_location": "L11132"
     },
     {
       "_callable": true,
@@ -1416139,7 +1416139,7 @@
       "id": "src_client_write_put_pool_run",
       "label": "put_pool_run()",
       "source_file": "src/client/write.c",
-      "source_location": "L11179"
+      "source_location": "L11183"
     },
     {
       "_callable": true,
@@ -1416151,7 +1416151,7 @@
       "id": "src_client_write_put_pool_thread",
       "label": "put_pool_thread()",
       "source_file": "src/client/write.c",
-      "source_location": "L11077"
+      "source_location": "L11081"
     },
     {
       "_callable": true,
@@ -1416211,7 +1416211,7 @@
       "id": "src_client_write_put_shard_has_room",
       "label": "put_shard_has_room()",
       "source_file": "src/client/write.c",
-      "source_location": "L11172"
+      "source_location": "L11176"
     },
     {
       "_callable": true,
@@ -1416343,7 +1416343,7 @@
       "id": "src_client_write_reclaim_kick",
       "label": "reclaim_kick()",
       "source_file": "src/client/write.c",
-      "source_location": "L10977"
+      "source_location": "L10981"
     },
     {
       "_callable": true,
@@ -1416355,7 +1416355,7 @@
       "id": "src_client_write_reclaim_now_ns",
       "label": "reclaim_now_ns()",
       "source_file": "src/client/write.c",
-      "source_location": "L10791"
+      "source_location": "L10795"
     },
     {
       "_callable": true,
@@ -1416391,7 +1416391,7 @@
       "id": "src_client_write_replay_span_without_body",
       "label": "replay_span_without_body()",
       "source_file": "src/client/write.c",
-      "source_location": "L10424"
+      "source_location": "L10428"
     },
     {
       "_callable": true,
@@ -1416511,7 +1416511,7 @@
       "id": "src_client_write_report_drop_rest",
       "label": "report_drop_rest()",
       "source_file": "src/client/write.c",
-      "source_location": "L10378"
+      "source_location": "L10382"
     },
     {
       "_callable": true,
@@ -1417327,7 +1417327,7 @@
       "id": "src_client_write_write_chunks_no_replicate",
       "label": "write_chunks_no_replicate()",
       "source_file": "src/client/write.c",
-      "source_location": "L11389"
+      "source_location": "L11393"
     },
     {
       "_origin": "ast",
@@ -1444846,7 +1444846,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "src_server_apply_wait",
       "label": "apply_wait.h",
@@ -1444858,7 +1444858,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "src_server_apply_wait_efs_apply_wait_expired",
       "label": "efs_apply_wait_expired()",
@@ -1444870,7 +1444870,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "src_server_apply_wait_efs_apply_wait_remaining_us",
       "label": "efs_apply_wait_remaining_us()",
@@ -1444882,7 +1444882,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "src_server_apply_wait_efs_apply_wait_start",
       "label": "efs_apply_wait_start()",
@@ -1493313,7 +1493313,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_instrument",
       "label": "instrument()",
@@ -1493325,7 +1493325,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_instrument_lock",
       "label": "lock()",
@@ -1493337,7 +1493337,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_instrument_wake",
       "label": "instrument_wake()",
@@ -1493349,7 +1493349,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_main",
       "label": "main()",
@@ -1493361,7 +1493361,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_main_records",
       "label": "records()",
@@ -1493407,7 +1493407,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_py_tests_measure_rdma_registry_probe",
       "label": "rdma_registry_probe.py",
@@ -1493418,7 +1493418,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "rationale",
       "id": "tests_measure_rdma_registry_probe_rationale_2",
       "label": "Task AI: generate a disposable diagnostic source; summarize bounded records.\u2026",
@@ -1493430,7 +1493430,7 @@
       "_origin": "ast",
       "community": 542,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Rdma registry probe",
+      "community_name": "Tests \u00b7 Rdma registry probe \u00b7 tests/measure/rdma_registry_probe.py",
       "file_type": "code",
       "id": "tests_measure_rdma_registry_probe_summarize",
       "label": "summarize()",
@@ -1513032,7 +1513032,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_apply_wait",
       "label": "test_apply_wait.c",
@@ -1513044,7 +1513044,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_apply_wait_main",
       "label": "main()",
@@ -1515424,7 +1515424,7 @@
       "_origin": "ast",
       "community": 753,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture() \u00b7 70e9dc585c",
+      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture()",
       "file_type": "code",
       "id": "tests_test_candidate_run_driver_fixture",
       "label": ".fixture()",
@@ -1515748,7 +1515748,7 @@
       "_origin": "ast",
       "community": 753,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture() \u00b7 70e9dc585c",
+      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture()",
       "file_type": "code",
       "id": "tests_test_candidate_run_driver_test_g_that_did_not_finish_is_not_a_pass",
       "label": ".test_g_that_did_not_finish_is_not_a_pass()",
@@ -1515820,7 +1515820,7 @@
       "_origin": "ast",
       "community": 753,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture() \u00b7 70e9dc585c",
+      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture()",
       "file_type": "code",
       "id": "tests_test_candidate_run_driver_test_make_test_dir_needs_the_commit",
       "label": ".test_make_test_dir_needs_the_commit()",
@@ -1516024,7 +1516024,7 @@
       "_origin": "ast",
       "community": 753,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture() \u00b7 70e9dc585c",
+      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture()",
       "file_type": "code",
       "id": "tests_test_candidate_run_driver_test_stale_and_failed_g",
       "label": ".test_stale_and_failed_g()",
@@ -1516544,7 +1516544,7 @@
       "_origin": "ast",
       "community": 753,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture() \u00b7 70e9dc585c",
+      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture()",
       "file_type": "rationale",
       "id": "tests_test_candidate_run_rationale_543",
       "label": "A make test result: test_raft passes (test_raft_store is another test),\u2026",
@@ -1516566,7 +1516566,7 @@
       "_origin": "ast",
       "community": 753,
       "community_label_version": 1,
-      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture() \u00b7 70e9dc585c",
+      "community_name": "Tests \u00b7 Test candidate run \u00b7 .fixture()",
       "file_type": "rationale",
       "id": "tests_test_candidate_run_rationale_619",
       "label": "A failed G leaves the recipe rows NOTRUN; stale files in the tree never answer.",
@@ -1522020,7 +1522020,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_declaration_gate_handler",
       "label": "test_declaration_gate_handler.py",
@@ -1522031,7 +1522031,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_declaration_gate_handler_rationale_2",
       "label": "W133 (K4): the handler runs every frame through the declaration gate before\u2026",
@@ -1524061,7 +1524061,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_faults_env_ignored",
       "label": "test_faults_env_ignored.py",
@@ -1524072,7 +1524072,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_faults_env_ignored_rationale_2",
       "label": "W149: a build without EFS_FAULTS has no fault hooks. efsd and efs-fuse name\u2026",
@@ -1526649,7 +1526649,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_heartbeat_shutdown_rationale_2",
       "label": "Interrupt the real heartbeat wait, but join in-flight work before host free.",
@@ -1536371,7 +1536371,7 @@
       "id": "tests_test_k201_mounted_fault_writer",
       "label": "fault_writer()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L59"
+      "source_location": "L61"
     },
     {
       "_callable": true,
@@ -1536383,7 +1536383,7 @@
       "id": "tests_test_k201_mounted_held_writer",
       "label": "held_writer()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L67"
+      "source_location": "L69"
     },
     {
       "_origin": "ast",
@@ -1536391,10 +1536391,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Test k195 read unflushed truncate",
       "file_type": "rationale",
-      "id": "tests_test_k201_mounted_rationale_103",
+      "id": "tests_test_k201_mounted_rationale_105",
       "label": "Written front to back with chunk k's flush held, the others stored, then one\u2026",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L103"
+      "source_location": "L105"
     },
     {
       "_origin": "ast",
@@ -1536413,10 +1536413,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Test k195 read unflushed truncate",
       "file_type": "rationale",
-      "id": "tests_test_k201_mounted_rationale_83",
+      "id": "tests_test_k201_mounted_rationale_85",
       "label": "Wait for every awaited line in the log after mark, 5 s in all; lines maps a\u2026",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L83"
+      "source_location": "L85"
     },
     {
       "_callable": true,
@@ -1536428,7 +1536428,7 @@
       "id": "tests_test_k201_mounted_result",
       "label": "result()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L74"
+      "source_location": "L76"
     },
     {
       "_callable": true,
@@ -1536440,7 +1536440,7 @@
       "id": "tests_test_k201_mounted_see",
       "label": "see()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L121"
+      "source_location": "L123"
     },
     {
       "_callable": true,
@@ -1536452,7 +1536452,7 @@
       "id": "tests_test_k201_mounted_still_held",
       "label": "still_held()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L130"
+      "source_location": "L132"
     },
     {
       "_callable": true,
@@ -1536464,7 +1536464,7 @@
       "id": "tests_test_k201_mounted_wait_flushed",
       "label": "wait_flushed()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L82"
+      "source_location": "L84"
     },
     {
       "_callable": true,
@@ -1536476,7 +1536476,7 @@
       "id": "tests_test_k201_mounted_write_held",
       "label": "write_held()",
       "source_file": "tests/test_k201_mounted.py",
-      "source_location": "L102"
+      "source_location": "L104"
     },
     {
       "_origin": "ast",
@@ -1554175,7 +1554175,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_pump_logging",
       "label": "test_pump_logging.py",
@@ -1554186,7 +1554186,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_pump_logging_rationale_2",
       "label": "AE: real proposals progress with every daemon's stderr pipe blocked. Fresh\u2026",
@@ -1567285,7 +1567285,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_shutdown_bounded",
       "label": "test_shutdown_bounded.py",
@@ -1567297,7 +1567297,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_shutdown_bounded_fn",
       "label": "fn()",
@@ -1567308,7 +1567308,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_shutdown_bounded_rationale_2",
       "label": "K1/W145 part 4: an efsd stop is bounded. orcd-mini n2's shutdown waited minutes\u2026",
@@ -1575472,7 +1575472,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_stop_blocked_stderr",
       "label": "test_stop_blocked_stderr.py",
@@ -1575483,7 +1575483,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_stop_blocked_stderr_rationale_2",
       "label": "K79: SIGTERM'd efsd exits within its stop bound with stderr a full pipe. Three-\u2026",
@@ -1580741,7 +1580741,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_w159_apply_wait",
       "label": "test_w159_apply_wait.py",
@@ -1580753,7 +1580753,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_w159_apply_wait_obs",
       "label": "obs()",
@@ -1580764,7 +1580764,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_w159_apply_wait_rationale_2",
       "label": "W159: metadata operations on members with slow durable barriers. Real efsd\u2026",
@@ -1580775,7 +1580775,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "rationale",
       "id": "tests_test_w159_apply_wait_rationale_54",
       "label": "The last raft-obs value of `key` in member i's log (0 when none printed).",
@@ -1580787,7 +1580787,7 @@
       "_origin": "ast",
       "community": 95,
       "community_label_version": 1,
-      "community_name": "Server \u00b7 Readme \u00b7 src/server/README.md",
+      "community_name": "Server \u00b7 Readme",
       "file_type": "code",
       "id": "tests_test_w159_apply_wait_worker",
       "label": "worker()",

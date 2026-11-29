@@ -72,9 +72,11 @@ shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published'
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
 product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
-a = src.index('de->object_gen = obj;\n')
-product += ('\nstatic void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n' +
-            src[a:src.index('de->object_span_base_gen', a)] + '}\n')
+a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
+product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
+            'static void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n'
+            'uint64_t superseded = 0; uint32_t sl = dcache_slot(de->ino, de->ci);\n' +
+            src[a:src.index('de->object_span_base_gen', a)] + '}\n(void)superseded; (void)sl;\n}\n')
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -102,7 +104,7 @@ static void dcache_ensure(void){}
 static void dcache_log_discard(const struct dcache_ent *e,const char *c){(void)e;(void)c;}
 static void dcache_note_dirty_bytes(int64_t d){(void)d;}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)e;(void)s;}
-static void dcache_pin_release(struct dcache_ent *e){(void)e;}
+static void dcache_pin_release(struct dcache_ent *e){if(e->pin_held&&!e->stalled&&!e->snapshots)e->pin_held=0;}
 static pthread_mutex_t g_epoch_mu[64];
 struct put_id {uint64_t gen;};
 static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -453,7 +455,9 @@ int main(void){
   landed_end(e,101,second,4096);e->snapshots=1;CHECK(e->stored_end==4096);
   {const uint32_t zero[1]={0};report(&r,zero,1);CHECK(carries(&r,0)&&r.ir[0].size==4096&&!r.nheld);}
   e->dirty=1;efs_dcache_discard_dirty("unit");CHECK(efs_client_lost_byte(7)==4096);
-  landed_end(e,102,third,8192);CHECK(e->stored_end==8192);}
+  landed_end(e,102,third,8192);CHECK(e->stored_end==8192&&e->object_gen==102);
+  /* and the older PUT of the two, landing after it, changes neither */
+  e->snapshots=1;landed_end(e,101,second,4096);CHECK(e->stored_end==8192&&e->object_gen==102&&e->object_seq==third);}
  /* A unit formed after chunk 2 was given up, around it: it is lost from its first byte, so a truncate between that and
   * the old byte ends nothing. */
  begin("unit-formed-after");landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,2,102,1);
@@ -470,18 +474,41 @@ int main(void){
  report_cut_units(r.c,r.seq,&r.n,r.ir,1,&r.held,&r.nheld);
  CHECK(r.nheld==3&&r.held[0].ino==9&&dead(&r)==2);
  /* A held unit that reaches below the byte: its lower member, landed and not published, is marked again. */
- begin("held-below-byte");landed(7,0,CS);landed(7,2,CS);CHECK(efs_client_lost_note(7,2*CS,3*CS));
+ begin("held-below-byte");landed(7,0,CS)->pin_held=1;landed(7,2,CS);CHECK(efs_client_lost_note(7,2*CS,3*CS));
  joined=1;report(&r,ends,2);joined=0;CHECK(!carries(&r,0)&&gone(&r)==3);
  CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&!entry(7,2));
+ /* Epoch 2 from here: an earlier case raised the file's, and a note of an older epoch says nothing. */
+ /* report-stuck gives a chunk up while its body is cached, so the entry stays pinned. A published size inside the chunk
+  * puts the lost byte there, and the chunk is not past it: it is still discarded by that REPORT, and marked no more.
+  * Stalled too. With an older PUT of it in flight it is asked for again until that PUT ended. */
+ for(int k=0;k<3;k++){begin(k==0?"pinned-byte":k==1?"pinned-byte-stalled":"pinned-byte-held");
+  efs_client_published_note(7,2,100);
+  {struct dcache_ent *e=landed(7,0,200);static char body;e->data=&body;e->wend=200;e->pin_held=1;e->stalled=k==1;e->snapshots=k==2;}
+  dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==100);
+  report(&r,NULL,0);CHECK(!r.ir[0].size&&r.nheld==1&&gone(&r)==1);
+  if(k==2){CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&!losses);entry(7,0)->snapshots=0;marks=0;report(&r,NULL,0);}
+  CHECK(!remark(&r)&&!marks&&!entry(7,0)&&losses==1&&resolved==(unsigned)(k==1)&&forgot==1&&reopened);}
+ /* One given up wholly below the published size has no byte to its name and keeps its cached body, also when the
+  * drop of a later byte looks through the file's entries. */
+ begin("pinned-below");efs_client_published_note(7,2,CS+100);
+ {struct dcache_ent *e=landed(7,0,CS);static char body;e->data=&body;e->wend=CS;e->pin_held=1;}
+ dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX);
+ landed(7,2,CS);CHECK(efs_client_lost_note(7,2*CS,3*CS));report(&r,NULL,0);
+ CHECK(!remark(&r)&&!marks&&entry(7,0)&&!entry(7,2));
+ /* Newer bytes of that chunk, still to be stored or on their way, keep it and ask for it again. */
+ for(int k=0;k<2;k++){begin(k?"pinned-byte-newer-flying":"pinned-byte-newer");efs_client_published_note(7,2,100);
+  {struct dcache_ent *e=landed(7,0,200);e->pin_held=1;e->committed_object=e->object_gen;e->committed_seq=e->object_seq;
+   if(k){e->snapshots=1;e->snap_seq=2;}else e->dirty=1;}
+  CHECK(efs_client_lost_note(7,100,200));report(&r,NULL,0);CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&!losses);}
  /* The forced unmount discards chunk 1 after the REPORT read the lost byte (none) and before its walk gets there: the
   * walk finds nothing to hold at it, and the claim still stops there. */
- begin("discard-beside-walk");efs_client_published_note(7,0,CS);dirty(7,1,CS);landed(7,2,CS);g_walk_before=beside_discard;
+ begin("discard-beside-walk");efs_client_published_note(7,2,CS);dirty(7,1,CS);landed(7,2,CS);g_walk_before=beside_discard;
  {const uint32_t two[1]={2};report(&r,two,1);CHECK(r.ir[0].size<=CS&&!carries(&r,2)&&!entry(7,1)->dirty);}
  /* A byte given up between the walk and the claim bounds the claim too. */
- begin("noted-after-walk");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);g_walk_after=beside_note;
+ begin("noted-after-walk");efs_client_published_note(7,2,CS);landed(7,1,CS);landed(7,2,CS);g_walk_after=beside_note;
  report(&r,high,2);CHECK(r.ir[0].size<=CS&&!carries(&r,2));
  /* One that a truncate clears during the walk still bounds this claim, and nothing is marked to be discarded. */
- begin("cleared-beside-walk");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);
+ begin("cleared-beside-walk");efs_client_published_note(7,2,CS);landed(7,1,CS);landed(7,2,CS);
  CHECK(efs_client_lost_note(7,CS,2*CS));g_walk_before=beside_truncate;
  report(&r,high,2);CHECK(r.ir[0].size<=CS&&!carries(&r,2)&&!gone(&r));
  begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */

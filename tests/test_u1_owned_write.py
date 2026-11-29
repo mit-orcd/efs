@@ -106,7 +106,7 @@ int dcache_try_patch_run(efs_ino_t i,uint64_t off,uint32_t n,const uint8_t *p){
  return 0;
 }
 int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t end,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
- (void)end;(void)bg;(void)off;(void)len;(void)obs;assert(i==7&&!c&&n==CS);
+ (void)bg;(void)off;(void)len;(void)obs;assert(i==7&&!c&&n==CS&&end==CS);
  last_order=q;puts++;memcpy(sent,p,n);
  if(legacy_ack_race){struct dcache_ent *e=&g_dcache.e[0];pthread_mutex_lock(&mu);
   e->snap_seq=++g_dcache_seq;e->object_seq=e->snap_seq;e->img_seq=e->snap_seq;
@@ -140,7 +140,7 @@ int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uin
 ''' + fn(v, 'chunk_put_worker') + '\n' + fn(w, 'dcache_chain_has') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
  free(g_dcache.e[0].data);memset(&g_dcache,0,sizeof(g_dcache));
- g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1};
+ g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1,.wend=CS};
  assert(g_dcache.e[0].data);memset(g_dcache.e[0].data,'A',CS);
  memset(pin_keys,0,sizeof(pin_keys));memset(pin_counts,0,sizeof(pin_counts));pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;
  windows=put_error=refuse_patch=alloc_failure=another_owner=legacy_ack_race=puts=0;last_order=0;

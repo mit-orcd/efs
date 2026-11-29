@@ -10343,8 +10343,12 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     int had = e != NULL, held = e && (efs_writer_state_owned(e->writer) || e->snapshots);
-    int busy = e && (e->dirty || e->stalled || dcache_unpublished(e));
-    if (e && past && !held) {
+    /* K201: a given-up chunk with the byte inside it is not past the byte. Its cached body keeps it pinned, or it was
+     * stalled, with nothing left to publish (nothing newer, its object committed or given up): discarded here too. */
+    int settled = e && !e->dirty && e->object_gen && e->committed_object == e->object_gen &&
+                  e->committed_seq == e->object_seq;
+    int busy = e && !settled && (e->dirty || e->stalled || dcache_unpublished(e));
+    if (e && (past || settled) && !held) {
         wend = e->wend;
         if (e->stalled) { /* its pending error ends here: the loss is recorded by the caller */
             e->stalled = 0;

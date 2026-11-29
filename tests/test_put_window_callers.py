@@ -115,12 +115,13 @@ static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,const uint3
     (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
 }
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
-    (void)end;(void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
+    assert(end==504);(void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
     return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
+    for(uint32_t i=0;i<batch;i++)assert(jobs[i].flush_end==504);
     for(uint32_t i=0;i<batch;i++)jobs[i].rc=(i==0&&job0_rc)?job0_rc:put_rc;
     return EFS_OK;
 }
@@ -139,7 +140,7 @@ source += function('flush_pipe_init') + '\n' + function('flush_pipe_drain') + '\
 static void reset(void) {
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);
     *e=(struct dcache_ent){.ino=1,.ci=0,.len=CS,.have_base=1,.dirty=1,.on_dirty=1,
-      .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2};
+      .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2,.wend=504};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
     fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=open_fails=0;dirty_bytes=CS;
