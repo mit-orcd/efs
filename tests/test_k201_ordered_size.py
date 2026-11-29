@@ -5,9 +5,10 @@ size covers yet (rule a2, D70); the records past that byte wait.
 Runs the production claim, hold, cut walk and discard from write.c and the published-size table from ops.c over a
 small cache (2 shards, so a cut more than 2 chunks up takes the table walk). The listed checks: a chunk dirty, in
 flight, landed but not in the REPORT, or rewritten behind a landed object; overwrites below the published size; a
-unit held whole; this client's truncate; the forced unmount's discard; the epoch rule of the published size. Not
-covered here: a granted append's owed end (undecided), a file written by several clients, a partly applied REPORT,
-and anything mounted.
+unit held whole; this client's truncate; the forced unmount's discard; the epoch rule of the published size; a claim
+raising nothing after a cut; an owed O_APPEND end clamped to the cut; the ends a snapshot and its landing keep; the
+table, the walk and the discard from three threads at once (checked under EFS_TEST_TSAN=1). Not covered here: a file
+written by several clients, a partly applied REPORT, and anything mounted.
 """
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
@@ -39,6 +40,10 @@ product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty'))
+# The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
+product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
+a = src.index('de->object_seq = snap_seq;\n') + len('de->object_seq = snap_seq;\n')
+product += '\nstatic void landed_end(struct dcache_ent *de, uint64_t snap_seq)\n{\n' + src[a:src.index('de->object_span_base_gen', a)] + '}\n'
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -51,7 +56,7 @@ code = r'''
 #define DCACHE_SHARDS 2u
 struct report_held {efs_ino_t ino; uint32_t ci;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty; void *writer;
+struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snap_end, snapshots; int dirty; void *writer;
  uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq; struct dcache_ent *next;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
@@ -110,6 +115,16 @@ static int unit(const struct round *r,uint32_t ci){
  for(uint32_t i=0;i<r->nsent;i++)if(r->sent[i].ino==7&&r->sent[i].lo==ci)return 1;
  return 0;}
 static uint64_t pub(void){uint64_t lost;return efs_client_published(7,&lost);}
+/* Beside report(): server replies, this mount's truncates and discards, for ThreadSanitizer. */
+static void *replies(void *arg){
+ for(uint64_t k=1;k<=4000;k++){uint64_t lost;efs_client_published_round();efs_client_published_note(7,k/500,k*64);
+  efs_client_published_raise(7,k*32);if(!(k%97))efs_client_published_cut(7,k);efs_client_lost_note(8,k,k+1);
+  (void)efs_client_published(7,&lost);}
+ return arg;}
+static void *discards(void *arg){
+ for(int k=0;k<2000;k++){uint32_t s=dcache_slot(7,1);pthread_mutex_lock(dcache_mu(s));
+  dcache_find_meta(s,7,1)->dirty=1;pthread_mutex_unlock(dcache_mu(s));efs_dcache_discard_dirty("unit");}
+ return arg;}
 int main(void){
  for(int i=0;i<64;i++)pthread_mutex_init(&g_epoch_mu[i],NULL);
  for(uint32_t i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
@@ -200,6 +215,15 @@ int main(void){
  dirty(7,0,CS);landed(7,1,CS);report(&r,one,1);
  CHECK(r.ir[0].size==0&&r.ir[0].owed_end==0&&r.ir[0].owed_epoch==0);
  entry(7,0)->dirty=0;entry(7,0)->wend=0;report(&r,one,1);CHECK(r.ir[0].owed_end==5*CS&&r.ir[0].owed_epoch==2);
+ /* An older snapshot's landing leaves the stored end; the newest sets it to what that snapshot copied. */
+ begin("stored-end");{struct dcache_ent *e=add(7,0,100);uint64_t first=dcache_seq_next(e);CHECK(e->snap_end==100);
+  landed_end(e,first);CHECK(e->stored_end==100);
+  e->wend=4096;uint64_t second=dcache_seq_next(e);CHECK(e->snap_end==4096&&e->stored_end==100);
+  landed_end(e,first);CHECK(e->stored_end==100);landed_end(e,second);CHECK(e->stored_end==4096);}
+ begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */
+ {pthread_t other[2];CHECK(!pthread_create(&other[0],NULL,replies,NULL));CHECK(!pthread_create(&other[1],NULL,discards,NULL));
+  for(int k=0;k<2000;k++)report(&r,ends,2);
+  CHECK(!pthread_join(other[0],NULL));CHECK(!pthread_join(other[1],NULL));}
  free(r.held);begin("end");
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
