@@ -1,6 +1,7 @@
 /* Cross-shard namespace txns: LINK, UNLINK (when shards differ), RMDIR,
  * file and directory RENAME. MKDIR stays in sim_txn.c. */
 #include "sim_internal.h"
+#include "efs/byteorder.h"
 #include "efs/kv_key.h"
 #include "efs/txn.h"
 #include "efs/session.h"
@@ -21,18 +22,6 @@ struct ns_prep {
     uint32_t vlen;
     struct efs_txn_reduce red;
 };
-
-static void wr64(uint8_t *p, uint64_t v)
-{
-    p[0] = (uint8_t)(v >> 56);
-    p[1] = (uint8_t)(v >> 48);
-    p[2] = (uint8_t)(v >> 40);
-    p[3] = (uint8_t)(v >> 32);
-    p[4] = (uint8_t)(v >> 24);
-    p[5] = (uint8_t)(v >> 16);
-    p[6] = (uint8_t)(v >> 8);
-    p[7] = (uint8_t)v;
-}
 
 static int prep_add(struct ns_prep *pr, int *n, uint32_t shard, int kind,
                     const uint8_t *key, uint32_t klen, uint64_t expected, int op,
@@ -229,7 +218,7 @@ static int pver_bump(struct efs_sim *sim, efs_ino_t ino, uint64_t new_ver,
         rc = sim_txn_parts_add(p, sh);
     if (rc != EFS_OK)
         return rc;
-    wr64(v, new_ver);
+    efs_store_be64(v, new_ver);
     return prep_add(pr, n, sh, EFS_TXN_EXCL, k, kl, ever, EFS_TXN_PUT, v, 8,
                     NULL);
 }
