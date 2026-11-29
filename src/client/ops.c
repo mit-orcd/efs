@@ -1373,6 +1373,24 @@ int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out)
     return EFS_OK;
 }
 
+/* K195: the size stat() reports for a file this client holds unpublished data for, taken into the caller's copy of
+ * the row with the epoch it belongs to. The cached row is not touched: it caps what a REPORT may claim. */
+int efs_client_size_unpublished(efs_ino_t ino, struct efs_inode *row)
+{
+    /* Sampled before the question: a REPORT applied between the reply and the overlay takes its end out of the cache. */
+    uint64_t own = efs_client_ino_written_end(ino, 0, row->size);
+    struct efs_inode now;
+    int rc = efs_client_rpc_getattr(g_client.export_id, ino, &now);
+    if (rc != EFS_OK)
+        return rc;
+    overlay_local_size(&now, 0);
+    uint64_t size = own > now.size ? own : now.size;
+    if (size < row->size)
+        row->size = size;
+    row->content_epoch = now.content_epoch;
+    return EFS_OK;
+}
+
 /* K187: a read stopped at byte `at`, short of its request, on the cached size. When that size was not asked within the
  * map freshness, ask. Only growth is adopted here (a shrink shows as a newer truncate epoch, read_round_check).
  * *grew: the file reaches past `at`. No inode (removed, held open) leaves the cached answer. */

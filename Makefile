@@ -1604,6 +1604,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k38_protection_now.py
 	python3 tests/test_k185_read_truncate.py
 	python3 tests/test_k187_held_read_grow.py
+	python3 tests/test_k195_read_unflushed_truncate.py
 	python3 tests/test_k188_flush_after_truncate.py
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut

@@ -2268,7 +2268,8 @@ static uint32_t refresh_end(uint32_t ci0, uint32_t ci1, int sequential,
  * the old length), or if a server-installed mapping is older than the size
  * (it may name bytes the truncate discarded). Then fence the mappings, refresh
  * an old size, and set *moved so the read runs again. A client that holds
- * unpublished data for the file keeps its own view. */
+ * unpublished data for the file keeps its own mappings and row: the next round
+ * takes stat()'s size for an old one (K195). */
 static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
                             uint32_t ci1, int *moved)
 {
@@ -2286,10 +2287,13 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
         }
         pthread_mutex_unlock(&g_client.idx_mu);
     }
-    if ((!old_size && !old_map) || efs_client_ino_has_unpublished_data(ino))
+    if (!old_size && !old_map)
+        return EFS_OK;
+    int unpublished = efs_client_ino_has_unpublished_data(ino);
+    if (unpublished && !old_size)
         return EFS_OK;
     efs_client_map_opened(ino);
-    if (old_size) {
+    if (old_size && !unpublished) {
         struct efs_inode row;
         rc = efs_client_stat_refresh(ino, &row);
         if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
@@ -2438,6 +2442,19 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
     int window_rc = efs_dcache_put_win_wait(ino);
     if (window_rc < 0)
         return window_rc;
+    /* K195: unpublished data makes the row refuse a peer's shrink. Once a reply has shown a newer truncate, this
+     * round is bounded by the size stat() reports, with mappings pulled again.
+     * shortcut: one GETATTR a read until the data is published; keep the answer if that shows in a profile. */
+    uint64_t seen;
+    if (efs_client_epoch_seen(ino, &seen) == EFS_OK && seen > inode.content_epoch &&
+        efs_client_ino_has_unpublished_data(ino)) {
+        efs_client_map_opened(ino);
+        int urc = efs_client_size_unpublished(ino, &inode);
+        if (urc == EFS_ERR_NOT_FOUND)
+            inode.content_epoch = seen; /* removed and held open: its own row stands */
+        else if (urc != EFS_OK)
+            return urc;
+    }
     uint64_t file_size = inode.size;
 
     if (offset >= file_size) {

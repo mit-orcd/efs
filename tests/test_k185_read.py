@@ -89,6 +89,11 @@ int efs_client_stat_refresh(efs_ino_t i,struct efs_inode*r){refreshed++;if(refre
 static int caught,catch_rc,catch_keep;
 int efs_client_size_catch_up(efs_ino_t i,uint64_t at,int*grew){(void)i;caught++;*grew=0;if(catch_rc)return catch_rc;
  if(srv.size>cli.size&&!catch_keep){cli.size=srv.size;fresh=0;}*grew=srv.size>at;return EFS_OK;}
+/* K195: stat()'s size into the caller's row copy, with the reply's epoch. */
+static int bounded,bound_rc;static uint64_t own_end;
+int efs_client_size_unpublished(efs_ino_t i,struct efs_inode*r){bounded++;if(bound_rc)return bound_rc;
+ efs_client_epoch_note(i,srv.epoch);uint64_t n=own_end>srv.size?own_end:srv.size;if(n<r->size)r->size=n;
+ r->content_epoch=srv.epoch-refresh_epoch_lag;return EFS_OK;}
 int efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)i;memset(k,0,(b-a)*sizeof(*k));return EFS_OK;}
 int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;return 1;}
 static void*demand_read_alloc(uint32_t n){return malloc(n);}
@@ -104,7 +109,7 @@ static unsigned char buf[4*CS];static size_t got;
 static efs_ino_t ino=100;
 static void old_file(uint64_t e){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=e;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=1;map[c].fence=e;map[c].gen=10+c;}
- fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=caught=catch_rc=catch_keep=0;(void)rows_local;efs_client_epoch_note(ino,e);}
+ fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=caught=catch_rc=catch_keep=bounded=bound_rc=0;own_end=0;(void)rows_local;efs_client_epoch_note(ino,e);}
 static void peer_shrinks(uint64_t size){srv.size=size;srv.epoch++;for(int c=0;c<4;c++)srv.gen[c]=20+c;}
 static int rd(uint64_t off,size_t n){memset(buf,0xee,sizeof(buf));got=999;return efs_client_read(ino,off,n,(char*)buf,&got);}
 static int all(size_t a,size_t b,int v){for(size_t i=a;i<b;i++)if(buf[i]!=v)return 0;return 1;}
@@ -129,8 +134,20 @@ int main(void){
  assert(!rd(0,4*CS)&&got==4*CS&&all(0,CS,20)&&all(3*CS,4*CS,23)&&fenced==1&&!refreshed&&pulls==1);
  /* a local row (the writer's own, no view) is never "old" */
  old_file(2);for(int c=0;c<4;c++){map[c].view=0;map[c].fence=0;}assert(!rd(0,4*CS)&&!fenced);
- /* unpublished local data: this client keeps its own view */
- old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;assert(!rd(0,4*CS)&&got==4*CS&&!fenced&&!refreshed);
+ /* unpublished local data: its own mappings stand while no truncate is newer than the row */
+ old_file(2);unpub=1;map[0].fence=1;assert(!rd(0,4*CS)&&got==4*CS&&!fenced&&!bounded);
+ /* K195: a truncate seen before the read bounds it by stat()'s size; the row is neither refreshed nor lowered */
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;
+ assert(!rd(0,4*CS)&&got==CS&&all(0,CS,20)&&bounded==1&&fenced==1&&!refreshed&&cli.size==4*CS);
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;assert(!rd(2*CS,CS)&&!got&&bounded==1&&!refreshed);
+ /* first shown by this read's own pull: the round is repeated with the bound */
+ old_file(0);peer_shrinks(CS);unpub=1;fresh=0;assert(!rd(0,4*CS)&&got==CS&&all(0,CS,20)&&bounded==1&&!refreshed);
+ /* this client's own bytes past the server's end stay readable */
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;own_end=3*CS;assert(!rd(0,4*CS)&&got==3*CS);
+ /* no inode: its own view; any other failure is the read's; a reply that stays behind ends in EBUSY */
+ old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=EFS_ERR_NOT_FOUND;assert(!rd(0,4*CS)&&got==4*CS);
+ old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got);
+ old_file(0);srv.epoch=1;efs_client_epoch_note(ino,1);unpub=1;refresh_epoch_lag=1;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&bounded==4);
  /* the refresh finds nothing: EBUSY, not the old length; any other failure is the read's */
  old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NOT_FOUND;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&refreshed==4);
  old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got&&refreshed==1);
