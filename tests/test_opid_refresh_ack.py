@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Execute production ACK refresh in both independent receipt windows."""
 from pathlib import Path
-import os,re,subprocess,sys,tempfile
+import os,re,shlex,subprocess,sys,tempfile
+from sanitize_env import cflags,wrap,timeout
 root=Path(__file__).resolve().parents[1]
 s=Path(os.environ.get('EFS_ACK_SOURCE',root/'src/client/inode_rpc.c')).read_text()
 def fn(name):
@@ -49,8 +50,8 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-refresh-ack-') as d:
  p=Path(d)/'test.c';p.write_text(code);binary=p.with_suffix('')
- subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/sim/opid.c'),'-o',str(binary)],check=True)
- subprocess.run([str(binary)],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/sim/opid.c'),'-o',str(binary)],check=True,timeout=timeout(30))
+ subprocess.run(wrap()+[str(binary)],check=True,timeout=timeout(5))
 
 if '--mutants' in sys.argv:
  with tempfile.TemporaryDirectory(prefix='efs-refresh-mutants-') as d:
@@ -61,6 +62,6 @@ if '--mutants' in sys.argv:
    assert mutant != s,name
    path=Path(d)/(name+'.c');path.write_text(mutant)
    result=subprocess.run([sys.executable,__file__],env=dict(os.environ,EFS_ACK_SOURCE=str(path)),
-                         stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                         stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=timeout(40))
    assert result.returncode and 'SIGABRT' in result.stderr,(name,result.stderr)
    print(name+': KILLED by runtime semantic assertion')
