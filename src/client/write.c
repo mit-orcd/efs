@@ -693,8 +693,9 @@ static int report_fill_owned(efs_ino_t ino, uint32_t ci,
  * only forgets (the pre-K88 behaviour). A hint matters only between a commit
  * and the writer's next REPORT of that chunk. A recreate changes the FileID
  * and so ignores it; a truncate keeps the FileID and its sweep removes the
- * row, so a hint can outlive its base: cbase_reconcile retires that chunk's
- * hint on the first STALE repull that disproves it (K38). */
+ * row, so a hint can outlive its base: the pull of a partial image's merge
+ * base retires it when the row is absent (K190), and cbase_reconcile on the
+ * first STALE repull that disproves it (K38). */
 #define CBASE_SLOTS 4096
 static struct { efs_ino_t ino; uint32_t ci; uint64_t gen, file_gen; }
     g_cbase[CBASE_SLOTS];
@@ -742,6 +743,21 @@ static void cbase_reconcile(const struct efs_chunk_rec *sent, uint64_t observed)
         g_cbase[s].gen == sent->base_gen && g_cbase[s].gen != observed)
         memset(&g_cbase[s], 0, sizeof(g_cbase[s]));
     pthread_mutex_unlock(&g_putid_mu);
+}
+
+/* The hinted generation of (ino, ci), 0 none; a hint of generation `drop` is forgotten. */
+static uint64_t cbase_hint(efs_ino_t ino, uint32_t ci, uint64_t drop)
+{
+    uint32_t s = cbase_slot(ino, ci);
+    uint64_t gen = 0;
+    pthread_mutex_lock(&g_putid_mu);
+    if (g_cbase[s].ino == ino && g_cbase[s].ci == ci) {
+        gen = g_cbase[s].gen;
+        if (drop && gen == drop)
+            memset(&g_cbase[s], 0, sizeof(g_cbase[s]));
+    }
+    pthread_mutex_unlock(&g_putid_mu);
+    return gen;
 }
 
 static void now_ns(uint64_t *sec, uint32_t *nsec)
@@ -7850,12 +7866,14 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
                                     int *have_obs)
 {
     uint8_t absent = 0;
+    uint64_t hint = cbase_hint(ino, ci, 0); /* read first: a commit noted during the pull stays */
     int rc = efs_client_pull_chunks_range_absent(ino, ci, ci + 1, &absent);
     if (rc != EFS_OK)
         return rc;
     if (absent & 1) {
         /* An absent server row can leave our own unreported PUT in the
          * staging table. It is not a committed merge base. */
+        (void)cbase_hint(ino, ci, hint); /* K190: sent as this image's base it would be refused */
         memset(base, 0, len);
         memset(obs, 0, sizeof(*obs));
         *have_obs = 0;
