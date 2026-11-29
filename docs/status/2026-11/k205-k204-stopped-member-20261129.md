@@ -100,6 +100,34 @@ In the windows examined (runs 50 and 12 to 14) no running member waited 1 s or m
 
 The original K204 sighting (intel2) is **not attributed**: its mount log shows `EBUSY` after the 8 s bound (`retry-stop type=63 attempts=6 last_status=5 elapsed_ms=7997`, not "about 1 s"), group 2 changed leader 0.5 s before the call, and nothing records pending transactions. Its shape (`attempts` near 7, last answer `BUSY`) is that of the M2 rows, which is a resemblance only (inferred).
 
+## K204: what refuses a late shrink once newer bytes exist
+
+**A rule in the code, not timing.** Every publication changes the state a shrink compares, and the compare is made twice:
+
+| Where | Rule |
+|---|---|
+| Every publication | bumps its lane's `seq` (`chunk.c:476`, `publish.c:492`, `pack.c:182`); the first write to a lane sets `active_lanes` in the inode row (`lanes.c:44`, `:617`) |
+| Handler, before it proposes | `efs_meta_apply_truncate_precond` (`append.c:344`): the caller's observed revision (1 + sum of lane `seq`, `attr.c:208`), epoch and size must equal the current ones, else `EFS_ERR_STALE` |
+| Apply of the entry | `efs_meta_pin_compare` (`pins.c:104`, `:150`; called at `append.c:403`): inode row digest and the own-group lanes' `seq` must equal the handler's capture; lanes of the other group are pinned by the entry's transaction |
+
+**Forced, 24 of 24 PASS** (`scripts/evidence/k205/late_shrink.py`, intel1, TCP, three members, source of `4d05c4d6e` plus `trace_forward.py`). Per run: `ftruncate(fd, 4096)` held in one handler (before its first read, after the capture, or before the proposal; 8 runs each), that member `SIGSTOP`ped, the others refusing the shrink; `ftruncate()` returned -1 `EBUSY` at 8.0 s in 24 of 24; the same descriptor then `pwrite()` past byte 4096 (inside the old size, or a new chunk at 5 MiB; 2 MiB and 8 KiB files) and `fsync()` returned 0 in 24 of 24 (7.5 to 12.0 s); `SIGCONT` and the held request released and ended 24 of 24: `EFS_ERR_STALE` 22 (11 at the precondition without a proposal, 11 after one proposal), `EFS_ERR_NOT_PRIMARY` 2 (the proposal failed). A new mount read the exact old bytes with the newer ones on top: **0 wrong bytes, 0 runs with a lost byte.** Raw log: `item2/late-full.log`, sha256 `5ebcf212a1925d9a9fdd19b1820fcc8ef047bb6db65591c508d1d60fec80c6cd`.
+
+Not covered: `pwrite()` without `fsync()` before the late request applies; a late shrink that applies before any newer byte exists (the 3 of 9 above: the call fails and the file is cut); RDMA.
+
+```
+python3 scripts/evidence/k205/trace_forward.py <tree>
+make -C <tree> all tests/faults/efsd
+EFS_K205_PORTS=18700-18799 TMPDIR=<dir> python3 <tree>/scripts/evidence/k205/late_shrink.py <tree> 24
+```
+
+## K204 F2: nothing needs the retention pin between DECIDE and RETIRE (by reading)
+
+The only reader of the pin is `efs_meta_pub_pinned`, at the shrink (`append.c:384`), the content fence (`lanes.c:112`, `:227`) and the epoch fence (`attr.c:324`): they keep the content epoch still until every staged record has applied. `efs_meta_apply_txn_retire` removes it; the verdict stays in the retired tombstone. The publisher, the finisher and the sweep retire only after every RESOLVE answered OK, and RESOLVE does not read the decision. So a handler that drives the RESOLVEs and then TXN_RETIRE of a decided publication is safe beside a live publisher, provided it retires only after every RESOLVE answered OK.
+
+## K205: `shutdown()` ends a member-to-member receive over RDMA
+
+fcstor006, soft state as in the RDMA matrix, a copy of the tree with `scripts/evidence/k205/shutdown_probe.py <tree>` applied (it shuts the socket of a forwarded mutation older than a threshold; evidence only). Two cuts in 10 runs (threshold 3000 ms: 1 in 4 runs; 1000 ms: 1 in 6): both receives returned `EFS_ERR_NET` 0 ms after `shutdown()`, and the connection drop took 1 ms. The runs themselves still FAIL (path b). Raw: `rdma-probe/fcstor006-probe.tar.gz`.
+
 ## Not shown, limits
 
 * No fix built or tested. Replay safety below is from reading, not from a test.
