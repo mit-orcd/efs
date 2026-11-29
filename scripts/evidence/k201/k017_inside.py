@@ -75,7 +75,7 @@ def main(works, w125):
         if not saved:
             continue
         inos = {str(d['ino']) for d, _, _, _, _ in saved}
-        lines, sends = {}, {}
+        lines, sends, answers = {}, {}, {}
         with open(next(work.glob('*/a.log')), errors='replace') as log:
             for line in log:
                 m = re.search(r'Z dcache ino=(\d+) ci=(\d+) stale-class .*done=([01])', line)
@@ -83,9 +83,10 @@ def main(works, w125):
                 m = m or re.search(r'Z report ino=(\d+) ci=(\d+) only=\d+ sync=\d+ rc=0$', line.rstrip())
                 if m and m[1] in inos:
                     lines.setdefault(m[1], []).append((stamp(line), int(m[2]), what))
-                m = re.search(r'Z report-round ino=(\d+) size=(\d+) rc=-?\d+ ci=([\d,]*)', line)
+                m = re.search(r'Z report-round ino=(\d+) size=(\d+) rc=(-?\d+) ci=([\d,]*)', line)
                 if m and m[1] in inos:
-                    sends.setdefault(m[1], []).append((stamp(line), int(m[2]), {int(x) for x in m[3].split(',') if x}))
+                    sends.setdefault(m[1], []).append((stamp(line), int(m[2]), {int(x) for x in m[4].split(',') if x}))
+                    answers.setdefault(m[1], []).append((stamp(line), int(m[2]), int(m[3])))
         for d, k, began, size, chunks in saved:
             events = [e for e in lines.get(str(d['ino']), []) if began - 0.002 <= e[0] <= d['read_time'] + 8]
             rounds = [r for r in sends.get(str(d['ino']), []) if began - 0.002 <= r[0] <= d['read_time'] + 8]
@@ -93,6 +94,9 @@ def main(works, w125):
             total[verdict] = total.get(verdict, 0) + 1
             print(f'READ {work.name} {d["name"]} v{k} ino={d["ino"]} len={size} zero_chunks={chunks[0]}-{chunks[-1]}'
                   f'({len(chunks)}) read=+{d["read_time"] - began:.3f}s last_zero_applied=+{after}s: {verdict}')
+            # the answers of the sends that had claimed the length the reader got, before the read (-14 is STALE)
+            got = [rc for t, claim, rc in answers.get(str(d['ino']), []) if began - 0.002 <= t <= d['read_time'] and claim >= size]
+            print(f'  claimed_len_before_read answers={got}')
     print('TOTAL', json.dumps(total))
 
 

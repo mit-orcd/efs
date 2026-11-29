@@ -7,8 +7,9 @@ cluster: **NOTRUN**. Rule: [D70](../decisions.md), built as "hold the records pa
 [K201](../k/K201.md), blocks alpha; the rows stay the coordinator's. In the K190 runs the size passes unstored chunks
 by another way, which this change does not close: [a `REPORT` the server takes in part](#8-k190-not-gone).
 
-Tested source: branch `claude/k201-ordered-size` at `fa2d08e6d` (devel `4e872f068` merged). Runs made before that
-merge name their commit. No protocol change, no sleep, no bound or budget raised.
+Tested source, branch `claude/k201-ordered-size`: sections 2 and 8 and the second run of section 4 at `757c2d8dd`
+(devel `9265e5116` merged), compared with devel `9265e5116`; sections 3 to 7 at `fa2d08e6d` (devel `4e872f068` merged)
+or the commit named there, before that merge. No protocol change, no sleep, no bound or budget raised.
 
 ## 1. The defect and the change, in POSIX terms
 
@@ -131,28 +132,52 @@ change, K171's code).
 
 ## 8. K190: not gone
 
-`read()` by client B while client A has truncated the file and is rewriting it can still return the full new length
-with zero blocks inside.
+`read()` by client B while client A has truncated a file and is rewriting it can still return the full new length with
+zero blocks inside and no errno. A local file system returns the new bytes or a shorter file. In the runs below the
+zeros ended when A's resend was applied, 0.45 to 3.12 s after the read.
 
-| Reproducer (TCP) | devel `fea6134da` | Branch `fa2d08e6d` |
+| Reproducer | devel `9265e5116` | Branch `757c2d8dd` |
 |---|---|---|
-| Mounted `rewrite` case, one chunk's flush held (section 2, RDMA) | zeros 3/3 | none 43/43 |
+| Mounted `rewrite` case, one chunk's flush held (section 2, RDMA) | FAIL, see section 2 | PASS, see section 2 |
 | Forced: one chunk record dropped from the `REPORT` (`read_truncate.py --parts midwrite`), 3 runs | zeros at chunk 8 in 9/9 files | zeros at chunk 8 in 9/9 files. **Not exercised by the rule**: the fault drops the record after the size is chosen |
-| K017, 150 s runs: files with a read of the new length with zeros inside | 3, in 2 of 5 runs (a 6th did not start) | 6, in 4 of 6 runs |
+| K017, 150 s, TCP, 6 runs each, alternating, with the send trace: reads of the new length with a zero block | 4 reads of 4 files, in 4 runs | 4 reads of 3 files, in 2 runs |
 
-**What the bad reads show** (branch, 4 more K017 runs with `EFS_DCACHE_TRACE=1`, analyzed by `k017_inside.py`): 9 saved
-reads with at least 1 MiB of zeros, in 4 files of 3 runs, all of one pattern. Before the read, A's log has the server
-answering a `REPORT` stale for chunks inside the zeros (`stale-class ... done=0`) while other chunks of the same rewrite
-were taken (`done=1`). No successful `REPORT` before the read claimed the length B got, so that length came with a
-round the server took in part (inferred: such a round logs no size line). A sent the refused chunks again, and they
-were applied 0.1 to 3.2 s after the read.
+Cause of each of those 8 reads (`k017_inside.py` on the writer's log; every `REPORT` send is logged with its size
+claim, its chunk records and its answer by `round_trace.py`):
 
-Devel was not traced when this was written.
+| Cause | devel | Branch |
+|---|---|---|
+| the size B got covered an unpublished range: the only sends that had claimed that length before the read were answered stale (`-14`), and the server had refused chunks inside the zeros | 4 | 4 |
+| a send claimed past an unpublished chunk without carrying its record (the rule broken) | 0 | 0 |
+| every zero chunk was applied before the read (size right, rows missing for another reason, such as the read path) | 0 | 0 |
 
-So the size claim and the records go in one `REPORT`, and the size is applied although some records are refused. The
-rule of this change decides what a `REPORT` claims, not what the server keeps of it. Why the server refuses those
-records after the `ftruncate()` was not examined, and no second fix is in this change. A first version of the analyzer
-looked only at successful rounds and is not used.
+| Run, file | Zero chunks | Read, after the rewrite began | Last zero chunk applied, after the read |
+|---|---|---|---|
+| devel 1, `f002190` | 0-7 | 1.89 s | 1.36 s |
+| devel 3, `f001550` | 8-15 | 1.47 s | 1.78 s |
+| devel 4, `f001478` | 0-7 | 2.56 s | 0.67 s |
+| devel 5, `f001075` | 0-7 | 0.36 s | 2.87 s |
+| branch 3, `f001840` | 0-7 | 0.13 s | 3.12 s |
+| branch 3, `f001840` (a second read) | 0-7 | 2.44 s | 0.80 s |
+| branch 3, `f001075` | 0-7 | 1.07 s | 2.18 s |
+| branch 6, `f001550` | 0-15 | 2.85 s | 0.45 s |
+
+The other saved mismatches of the 12 runs (42 devel, 44 branch) hold no all-zero 128 KiB block: they are shorter (41
+and 43) or longer (1 and 1) than the version being written. They were not examined further.
+
+How the size gets out: the server packs each chunk record of a `REPORT` on its own and puts that `REPORT`'s size claim
+on each (`host_pub_pack_inner`, `src/server/raft_host.c`); applying a record raises the size to the claim
+(`publish_inner_as`, `src/meta/meta_apply/publish.c`); a record whose base no longer matches is refused alone and the
+others commit (`host_report_once`). A learns `-14`, fetches and sends the refused chunks again. A `REPORT` with a size
+and no chunk record changes nothing (`host_report_once`, `count == 0`), so the client cannot send the size by itself
+afterwards, and it cannot lower a claim for a refusal it does not know of yet. A fix belongs in the server (a `REPORT`
+raising no size past a record it refuses); none was designed or built. Why those records are refused after the
+`ftruncate()` was not examined.
+
+Before the merge of `9265e5116` (devel `fea6134da`, branch `fa2d08e6d`): untraced K017 runs gave such reads in 3 files
+in 2 of 5 devel runs and 6 files in 4 of 6 branch runs, cause not recorded; 4 later traced runs each gave 9 branch
+reads in 3 runs and 2 devel reads in 2 runs, all with chunks refused in a `REPORT` the server took in part. A first
+version of the analyzer looked only at successful sends and is not used.
 
 ## 9. Other checks (fcstor004, `fa2d08e6d`, gcc 11.5, Python 3.9.25)
 
@@ -174,7 +199,8 @@ looked only at successful rounds and is not used.
 | same | a lost write into a never-stored gap below the stored end inside one 128 KiB block | zeros |
 | same | a granted `O_APPEND` end that is still owed | not examined |
 | same, and on a second mount | a file written by several mounts at once: one mount's cut does not bound another's claim | zeros |
-| `read()` by another client, and after a forced unmount | a `REPORT` the server takes in part: the size is applied, refused chunks are resent (section 8). Zeros until the resend is applied (seen); if the resend is lost on a full store, zeros that stay (by reading, not run) | zeros, no errno |
+| `read()` by another client, and after a forced unmount | a `REPORT` the server takes in part: the size is applied, refused chunks are resent (section 8). Zeros until the resend is applied (seen, up to 3.12 s after a read); if the resend is lost on a full store, zeros that stay (by reading, not run) | zeros, no errno |
+| `read()` by another client | a full 128 KiB chunk whose flush kick is dropped (section 2): not sent until the next full-chunk `write()`, `fsync()` or `close()`; with this rule the size stays before it. Not part of this change | the shorter file |
 | same | an abandoned record (writeback error), or a cache entry owned by a writer state, which the cut search skips | later bytes may publish past it |
 | `fsync()`, `close()` | a held round that ends busy inside its wait or flush | `EIO`, as before |
 | `fsync()` | a writer at lower offsets that never stops: each round may find a new byte below | `EIO` after 16 rounds (not reproduced: `twoends`, `backwards`) |
@@ -188,7 +214,8 @@ The metadata cost of the per-file table was not measured on its own.
 Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro.py),
 [`scripts/evidence/k201/after_unmount.py`](../../../scripts/evidence/k201/after_unmount.py),
 [`scripts/evidence/k201/ior.sh`](../../../scripts/evidence/k201/ior.sh),
-[`scripts/evidence/k201/k017_inside.py`](../../../scripts/evidence/k201/k017_inside.py).
+[`scripts/evidence/k201/k017_inside.py`](../../../scripts/evidence/k201/k017_inside.py),
+[`scripts/evidence/k201/round_trace.py`](../../../scripts/evidence/k201/round_trace.py).
 
 From the repo root of the commit, Linux with libfuse 3 (`EFS_FUSE_PREFIX` names a private prefix). Members run on
 127.0.0.1; `K201_PORTS` / `EFS_EVIDENCE_PORTS` bound the listeners. Output stays outside Git.
@@ -205,7 +232,8 @@ cp -a $PWD <copy> && (cd <copy> && python3 <repo>/scripts/evidence/k201/after_un
 K201_RDMA= bash scripts/evidence/k201/ior.sh <copy> <run dir>     # ior 4.0.0 and mpiexec under $HOME, see the script
 make -j16 EFS_FAULTS=1 tests/faults/efsd efs-fuse efs-mgmt        # in a second copy, for the forced K190 case
 python3 scripts/evidence/k185/read_truncate.py --work <empty dir> --parts midwrite
-EFS_DCACHE_TRACE=1 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k17/c1_one_host.py --seconds 150 --work <empty dir>
+(cd <copy> && python3 <repo>/scripts/evidence/k201/round_trace.py && make -j16 all tests/faults/efsd)   # section 8: log every send
+EFS_DCACHE_TRACE=1 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k17/c1_one_host.py --seconds 150 --work <empty dir>   # in that copy
 python3 scripts/evidence/k201/k017_inside.py <dir> ... $PWD/scripts/evidence/w125/w125_concurrent.py
 python3 scripts/evidence/s6/k17_ab_report.py <dir> <dir>.log fixed new 1 $PWD/scripts/evidence/w125/w125_concurrent.py > <dir>.report
 python3 scripts/evidence/k185/k17_past_end.py <parent of SRC-N dirs> $PWD/scripts/evidence/w125/w125_concurrent.py
@@ -222,6 +250,16 @@ and stop their members; delete the run directories.
 | branch `42cb83e9d` | `939ab3debdf731f5` | `6b8d9e28…`, faults `091003ac619dbe3a` |
 | branch `fa2d08e6d` | `65d7308b2f7affcc` | `c837bd979430d5ef`, faults `f17102904640a695` |
 | branch `fa2d08e6d` fault build | `f6ceab40020e0a7a` | - |
+| devel `9265e5116` | `97532e43be19` | `1681ad670bba`, faults `52ba4f1ad2c5` |
+| devel `9265e5116` with the send trace | `19abe16a143b` | `cff63d7a9508`, faults `8e5888c31342` |
+| devel `9265e5116` fault build | `82228a31ae79` | faults `388a791908e6` |
+| branch `757c2d8dd` | `125d9dccddea` | `21c8e329c85f`, faults `866386bf51c1` |
+| branch `757c2d8dd` with the send trace | `d6ad92635158` | `70dcd48ac0fe`, faults `c4d3f391fd74` |
+| branch `757c2d8dd` fault build | `9d402320f1f5` | faults `385f3a1afcc1` |
+
+The trees of devel `9265e5116` take the branch's `scripts/evidence/k185/{gate_ports,read_truncate}.py`,
+`scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py`. A build with 8 jobs ran on the host during part of
+the section 8 K017 runs.
 
 Raw logs, outside Git on the author's Mac, listed in `/Users/mike/efs-artifacts/k176-20261128/SHA256SUMS`:
 `k201/round1-fea6134da.tar.gz` (`c438c2c2b622c68a…`), `k201/round2-fea6134da-and-branch-c0072acdd.tar.gz`

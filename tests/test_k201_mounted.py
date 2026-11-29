@@ -53,6 +53,24 @@ def held_writer(name):
     return m, hold, fifo, release
 
 
+def wait_kicked(m, fd, data, ci, mark, lines):
+    """Wait for every line in the log after mark, 5 s in all. The write-behind sweep can drop the kick of a full chunk
+    stored while it walks, and that chunk then waits for the next full-chunk write(): every 0.5 s chunk ci is written
+    again, and its own put-record, if awaited, must follow that last write()."""
+    again = mark
+    own = f' ci={ci} put-record'
+    for attempt in range(10):
+        want = ''.join(rf'(?=.{{{again if line.endswith(own) else mark}}}.*{line})' for line in lines)
+        try:
+            return m.wait_log(r'(?s)\A' + want, 0.5)
+        except AssertionError:
+            if attempt == 9:
+                raise
+        if ci >= 0:
+            again = len(m.text())
+            assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
+
+
 def write_held(m, hold, fifo, fd, data, k=0):
     """Written front to back with chunk k's flush held, the others stored, then one byte past the end: a landed PUT asks
     for no REPORT, the write() does, and that REPORT is sent while chunk k is held."""
@@ -61,11 +79,10 @@ def write_held(m, hold, fifo, fd, data, k=0):
     mark = len(m.text())
     for ci in range(N):
         assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
-        if ci == k:
-            m.wait_log(rf'u1-held phase=detached ino={ino} ci={k}\n', 5)
+        if ci == k:  # before any chunk above it exists: one the held thread had picked would wait with it
+            wait_kicked(m, fd, data, k - 1, mark, [rf'u1-held phase=detached ino={ino} ci={k}\n'])
     # every PUT above the held one landed (one below it can sit behind the held one in the writer's own queue)
-    stored = ''.join(rf'(?=.*dcache ino={ino} ci={ci} put-record)' for ci in range(k + 1, N))
-    m.wait_log(rf'(?s)\A.{{{mark}}}{stored}', 5)
+    wait_kicked(m, fd, data, N - 1, mark, [f'dcache ino={ino} ci={ci} put-record' for ci in range(k + 1, N)])
     mark2 = len(m.text())
     assert os.pwrite(fd, TAIL, SIZE) == 1  # stays in the writer's cache until close()
     m.wait_log(rf'(?s)\A.{{{mark2}}}.*report-irec ino={ino} ', 5)
