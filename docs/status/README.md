@@ -9,6 +9,8 @@ Latest G/H integration: [current devel and isolated xorinox checks PASS](2026-11
 
 Prior live G/H check: [isolated xorinox capture validation PASS](2026-11/stage3-gh-live-fixed-20261127.md); failed attempts preserved and performance acceptance gates remain NOTRUN.
 
+Historical [four-timeout baseline controls](../../results/soak/four-timeout-control-20261122.md): restored exact-source unloaded/short-loaded evidence; original distributed causes remain OPEN, with no current-source rerun claim.
+
 ## Start here
 
 [Launcher root follow-up](../../results/soak/launcher-root-followup-20261127.md): full 256-operation/300 MiB workload, persistent observed-input verification, root retirement and store cleanup PASS on combined devel candidate `18fd1b417` (predecessor `40df3588f` retained separately), with exact driver bytes and the explicitly approved systemd startup trust boundary. Prior root/limit/interruption controls and every failed run remain source-bound in the ledger. Local, graph and documentation validation completed; parent runtime and integration review accepted. Merged at `f4bfa71c4`; receipt-matched disposable cleanup complete and temporary qualification VM stopped. Activation still requires separate admission. Soak VMs remain stopped.
