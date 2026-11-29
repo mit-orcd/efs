@@ -19,7 +19,8 @@ section 6 and sections 11 to 14 on `62034dc10` against devel `510e9a496`; the re
 `26c048a73`; the rest of sections 2, 8 and 9, the second table of section 4 and the 8 s stall of section 6 on
 `dd8dd2716` against devel `a1898c463`; sections 3, 5 and 7 and the first tables of sections 4 and 6 at `fa2d08e6d`
 (devel `4e872f068` merged) or the commit named there; section 15 and the trial merge of section 12 on the builds named
-there. No protocol change, no sleep, no bound or existing budget raised.
+there; the fixes after the second review on `8069709ff`, devel `5ec369398` merged (section 15, last part). No protocol
+change, no sleep, no bound or existing budget raised.
 
 ## 1. The defect and the change, in POSIX terms
 
@@ -678,6 +679,64 @@ fresh mount in each, drop lines all `lost=1048576` (34.3 to 37.6 s); `test_k201_
 **Not covered mounted:** the discard beside a `REPORT`, merged units, chunks no `REPORT` carried, a `PUT` in flight at the discard other than in that
 run, the newer-bytes case.
 
+### After the second review (`c280e5bd9`, `9c2e508b5`; unit only, found by reading)
+
+An independent review by reading of `0586cc53b..24dabfb45` found no path on which `fsync()` or `close()` returns 0 for
+discarded bytes. Its four findings are fixed, and one path of this change's own cut that the K190 reading found. `L` is
+the lost byte; none of these was seen on a mount.
+
+| Call | Condition | Before | Now | Stored data |
+|---|---|---|---|---|
+| `ftruncate(T)`, then `fsync()` | a `write()` formed after the give-up covers `L`'s chunk and starts below it at `U`; `U < T <= L` | 0, the error ends, `fsync()` 0 although `[U, T)` of that `write()` was never stored: `read()` gives zeros or older bytes | `L` becomes `U` (not below the published size) when the `write()` is discarded: that truncate returns 0 and the error stands until one at or below `U` | the claim is at or below `U` |
+| `fsync()` | a chunk below `L` whose discard was ordered still has newer bytes or a `PUT` in flight | it lost its request to be published: a stored object nobody reported or discarded | asked for again; a sync may run one more `REPORT` round (by reading it ends) | published or discarded by a later round |
+| same | no memory while a dead `write()`'s chunks are collected | its held chunks were forgotten | kept and asked for again; the `write()` stays discarded | as above |
+| `ftruncate(T <= L)` | it runs between the recording of a lost byte and the counting of its error | `EIO` until unmount, no truncate ends it | the error ends at the count | none |
+| `read()` after a later `ftruncate()` upward or far `pwrite()`, writer dead | two stores of one chunk in flight and the older one lands last but one: small sequential `write()`s or appends with background flushing | a `REPORT` published a stored chunk reaching past the size it claimed: those bytes appear where D71 wants zeros | the claim covers the stored end of the chunk object the `REPORT` carries, never past it | the stored size may be higher than before, only up to that end |
+
+- The last row raises a claim. Each stored copy now carries its own written end to the landing, so the recorded stored
+  end always belongs to the recorded object. The forced unmount reads the same field: its lost byte is that end (unit
+  case `stored-end`: 4096, before 100), so it discards less.
+- New lock order: the writeback-error lock may take the epoch lock (`write-path-map.md`, items 5 and 9).
+- Unit cases `stored-end`, `unit-formed-after`, `unit-no-memory`, `held-below-byte` (and `discard-short`, whose expected
+  count changed); `tests/test_wb_runtime.py`: truncate before the count, and a byte noted after it.
+
+**A `PUT` that lands after the truncate** (the review's open question; by reading, not run, same on devel). This mount's
+`ftruncate()` flushes and reports first: it waits for the `PUT`s in flight (up to 8 s), its `REPORT` discards the
+chunks of a dead `write()` and those at or past `L`, and if either step fails the truncate returns the errno and the file
+is not cut. Two ways stay open: a store that the background flusher starts again after the flush's one wait, and, from
+kernel behaviour not checked here, a `write()` beside `open(O_TRUNC)`. Such a record landing after the truncate cleared
+`L` is an ordinary record. The server answers `STALE` only for a record that carries the content epoch it was built on;
+a partly written chunk merged over a place with no stored row carries none, and after `STALE` the client builds its own
+bytes onto the new base and publishes them again. So a stored chunk can hold bytes past the new size; the claim stops at
+this mount's cached size, and a later `ftruncate()` upward or far `pwrite()` would show them where D71 wants zeros. A
+chunk of a dead `write()` is discarded in either case.
+
+**Unit runs on `8069709ff`** (the head after devel `5ec369398` was merged; source sum `088b1591bfa53d76`; fcstor004,
+gcc 11.5, Python 3.9.25): `build.log` ends 0 with 10 compiler warnings, none in a file this branch changes. The 19
+harnesses this branch changes or that read the changed functions (`k201_ordered_size`, `pub_units`, `wb_runtime`,
+`k122_report_loop`, `k188_written_end`, `report_retry_eof`, `k171_unit_gate`, `report_units_fast`, `client_memory`,
+`fold_observation`, `k122_flush_direct`, `k170_open_flush`, `k176_flush_park`, `k38_stale_span_replay`,
+`pressure_cohort`, `put_window_callers`, `u1_owned_write`, `u1_refusal_error`, `writer_fence_merge`) PASS plain, under
+ThreadSanitizer and under AddressSanitizer with UndefinedBehaviorSanitizer, no report; the sanitizer flags were added
+by a compiler shim, so every harness binary was instrumented. `drop_mutants.py`: 49 of 49 caught (also on the Mac).
+
+**Mounted on the same build** (RDMA `mlx5_0`, no listener outside ports 18200 to 18299): the forced-unmount test 5
+alone and 18 six at once, 23 of 23, 33.6 to 38.1 s, size 1,048,576 after the fresh mount in each;
+`test_k201_mounted.py` 3 of 3 (5.8 to 7.0 s) and `dropped` 3 of 3 (4.5 to 5.9 s). The drop line reads `lost=1048576` in
+22 forced-unmount runs. In the other, the shape of the odd run in the table above again: the discard took no chunk
+below 79 (chunk 11's trace shows its `PUT` in flight), so the drop line reads `lost=9437184`, the first byte of chunk
+79's `write()`; the `force-discard` lines for chunks 8 to 71 are the pending listing printed after the discard, and
+those cached chunks held the claim below them until the process ended. `close()` returned `ENOSPC`; size and bytes after
+the fresh mount were as in the other runs.
+
+**`make test` on the same build** under a filter that refuses IP sockets (`socket(AF_INET)` and `AF_INET6` answer
+`EACCES`): 739 run, 20 failed, 4 NOTRUN, 3 of them host limits (8 jobs, 91 s wall with the 30 s build). 19 failures are
+tests that open IP sockets (one of them, `test_candidate_run.py`, shows only a failed script; it passes 54 of 54 on the
+Mac). One was real: `scripts/gen_settings.py --check`, because the count of fault hooks in `include/efs/settings.h` had
+not followed this section's new hook; fixed in `4a2aca99e` (one number printed by the settings listing). After it,
+`gen_settings.py --check` passes and `test_settings_listing.py` passes on ports 18200 to 18202. `make test` was not run
+again whole on `4a2aca99e`; the 19 socket tests did not run on this host.
+
 ## 16. Not covered
 
 | Call | Condition | What it can return |
@@ -691,7 +750,8 @@ run, the newer-bytes case.
 | `fsync()`, `close()` | a held round that ends busy inside its wait or flush | `EIO`, as before |
 | `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`, `ftruncate()`: not reproduced; by reading `ftruncate()` can return `EBUSY` after the same 16 rounds |
 | `write()` | a chunk's store stalls longer than the call's 30 s limit while held chunks fill the cache; any file of the mount (section 6) | `EIO` |
-| `read()` after a later `ftruncate()` upward or far `pwrite()` | the claim ends inside a published chunk and the writer then dies (reading of the K184 session, not run) | the dead writer's bytes past the claim, where POSIX gives zeros |
+| `read()` after a later `ftruncate()` upward or far `pwrite()` | the claim ends inside a published chunk and the writer then dies. The path through this change's cut is closed (section 15, last part). By reading, not run: the cached size set below unpublished bytes, by an `O_APPEND` after another mount shrank the file or by the fallback of `link()`; the late `PUT` of section 15 | the dead writer's bytes past the claim, where POSIX gives zeros |
+| `stat()` after `fsync()` | `link()` whose local step fails takes the server's row, which lags unpublished bytes (by reading, devel too, not run) | possibly a short size |
 
 The metadata cost of the per-file table was not measured on its own.
 
@@ -752,6 +812,11 @@ EFS_TRANSPORT=tcp K201_FT_MB=64 TMPDIR=<dir> EFS_EVIDENCE_PORTS=18200-18299 pyth
 EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_k201_mounted.py dropped        # section 15
 python3 scripts/evidence/k201/drop_mutants.py                                         # section 15, from the repo root
 python3 tests/test_pub_units.py                                                       # section 15
+# section 15, last part: the 19 harnesses named there as `python3 tests/test_<name>.py`; for the sanitizers put first on PATH,
+# and name in CC, a cc/gcc script that runs `/usr/bin/gcc "$@" -g -fsanitize=thread` (TSAN_OPTIONS=detect_deadlocks=0), or
+# `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`
+EFS_TEST_TARGET=test EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh                # the same, whole unit list
+EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_settings_listing.py
 # section 14, in the stick_chunk3.py copies (short and long); release after 10 or 40 s; also: close
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 <repo>/scripts/evidence/k201/stall_sync.py $PWD fsync 40)
 ```
@@ -792,6 +857,7 @@ and stop their members; delete the run directories.
 | section 15, `f3737a89b` with its mounted test | `b424ceea72d2` | `7f1faacbc651`, faults `1a9c42605532` |
 | section 15, the source of the commit that adds its walls | `84431578b65e` | `fe5b2d281be8`, faults `0d501ad8dc48` |
 | section 15, `99705f4c5` | `55a940134910` | `564a310b3fb5`, faults `4207f1fc8269` |
+| section 15, `8069709ff` (`fullwait-client` `a1212751f8e1`) | `ccc82ef37719` | `3487bdb203d9`, faults `c73738319a93` |
 | devel `08e7fd97e` with the send trace / fault build | `0bcd62b5322e` / `9c8aa6e358ed` | `96aeb35aadc6`, faults `5d10e34ce4c9` / faults `bc9ba05ea43d` |
 
 The devel trees take the branch's `scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py` (devel
@@ -805,5 +871,7 @@ Raw logs, outside Git on the author's Mac, listed in `/Users/mike/efs-artifacts/
 (`e32a78f8c1ce8ebf…`), `k201/k201-fcstor004-logs-20261129.tar.gz` (`76c8dd8ccccc1f88…`: the fcstor004 runs from
 `fa2d08e6d` up to Nov 29 02:37), `k201/k201-stopped-member-20261129.tar.gz` (`cb3e47c2b75822af…`: section 13),
 `k201/k201-fcstor004-logs-20261129b.tar.gz` (`99d4338617580214…`: logs, scripts and results of Nov 29, section 15's
-series on `99705f4c5` included; the unit runs above are not in it). Logs only, without member stores or built trees; the
-run tree on fcstor004 was deleted after archiving.
+series on `99705f4c5` included; the unit runs on it are not in it),
+`k201/k201-fcstor004-logs-20261129c.tar.gz` (`2e2568934698aa07…`: the run scripts, build, unit, sanitizer, mutant,
+mounted and `make test` outputs on `8069709ff`). Logs only, without member stores or built trees; the run tree on
+fcstor004 was deleted after archiving.
