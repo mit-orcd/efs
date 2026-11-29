@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""A mount of three members of which one accepts TCP connections and never answers (SIGSTOP).
+"""A mount of three members of which one or two accept TCP connections and never answer (SIGSTOP).
 
-The silent member is member 1, the first in the cluster's node order. Both groups are led by member 2, so the cluster
-itself serves. efs-fuse must have the mount up within BOUND seconds, in the background (the command returns 0 once the
-mount serves) and with -f. Cases (arguments; default all, one cluster):
+The endpoints are given in node order. With one silent member (first, second or third) both groups are led by a member
+that answers, so the cluster serves, and efs-fuse must have the mount up within BOUND seconds, in the background (the
+command returns 0 once the mount serves) and with -f. With two silent members there is no quorum: the mount must fail
+with the child's own error. Cases (arguments; default all, one cluster):
 
-  background             the three endpoints in node order, so discovery meets the silent member first
-  foreground             the same with -f
-  background-live-first  endpoint of member 2 first, so discovery answers at once and only the later start-up steps
-  foreground-live-first  meet the silent member
-  early-exit             no cluster at the endpoint: the background command fails at once with the child's own error and
-                         must not say that it waited 30 s
+  background-N, foreground-N    member N (1, 2 or 3) is silent
+  two-silent-background,
+  two-silent-foreground         members 1 and 2 are silent
+  early-exit                    no cluster at the endpoint: the background command fails at once with the child's own
+                                error and must not say that it waited 30 s
 
 Every case prints its time. Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
@@ -20,10 +20,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, fuse_ok, place_leaders  # noqa: E402
 
-BOUND = 15.0 * SLOW   # a silent member may cost a few seconds
+# One silent member: discovery, protocol_check and the view each give it at most the 3 s declaration wait, and session
+# start has two 5 s waits. Any 30 s wait left in the path exceeds this, and so does the parent's 30 s window.
+BOUND = 25.0 * SLOW
+FAIL_BOUND = 60.0 * SLOW  # two silent members: the mount has failed by then
 WATCH = 150.0 * SLOW  # how long a start is watched, so a slow one is timed and not only refused
 WAITED = 'did not start serving within 30s'
-ALL = ['background', 'foreground', 'background-live-first', 'foreground-live-first', 'early-exit']
+ALL = [f'{how}-{n}' for n in (1, 2, 3) for how in ('background', 'foreground')] + \
+      ['two-silent-background', 'two-silent-foreground', 'early-exit']
 
 
 def mounted(path):
@@ -71,15 +75,17 @@ def start(work, case, endpoints, env, foreground):
 
 
 def silent_case(c, work, case, env):
-    foreground = case.startswith('foreground')
-    order = (2, 1, 3) if case.endswith('live-first') else (1, 2, 3)
-    place_leaders(c, 2)
-    silent = c.procs[1]
-    silent.send_signal(signal.SIGSTOP)
+    two = case.startswith('two-silent-')
+    foreground = 'foreground' in case
+    silent = (1, 2) if two else (int(case[-1]),)
+    leader = next(i for i in (2, 3, 1) if i not in silent)
+    place_leaders(c, leader)
     p = None
     try:
+        for i in silent:
+            c.procs[i].send_signal(signal.SIGSTOP)
         t0 = time.monotonic()
-        p, mnt, text = start(work, case, [c.ep(i) for i in order], env, foreground)
+        p, mnt, text = start(work, case, [c.ep(i) for i in (1, 2, 3)], env, foreground)
         up = False
         while time.monotonic() - t0 < WATCH:
             rc = p.poll()
@@ -97,10 +103,17 @@ def silent_case(c, work, case, env):
             listed = subprocess.run(['ls', '-a', str(mnt)], capture_output=True, timeout=60 * SLOW).returncode
         verdict = f'{case}: mounted={up} after {secs:.1f} s, command exit {p.poll()}, ls of the mount rc={listed}'
         print(verdict, flush=True)
-        good = up and listed == 0 and secs <= BOUND
-        return None if good else f'{verdict} (bound {BOUND:.0f} s)\n{text()[-6000:]}'
+        if two:
+            errors = [ln for ln in text().splitlines() if ln.startswith(('ERROR', 'Could not', 'membership view: no'))]
+            print(f'{case}: ' + ' | '.join(errors), flush=True)
+            good = not up and not mounted(mnt) and p.poll() not in (None, 0) and secs <= FAIL_BOUND and errors
+        else:
+            good = up and listed == 0 and secs <= BOUND
+        bound = FAIL_BOUND if two else BOUND
+        return None if good else f'{verdict} (bound {bound:.0f} s)\n{text()[-6000:]}'
     finally:
-        silent.send_signal(signal.SIGCONT)
+        for i in silent:
+            c.procs[i].send_signal(signal.SIGCONT)
         if p:
             stop_mount(p, mnt, text)
 
@@ -145,7 +158,7 @@ def main():
                 c.start(i, join=1)
             for i in (1, 2, 3):
                 c.wait_log(i, r'raft-host: formed: 3 members')
-            assert c.node_id(1) == 1, 'SETUP: the silent member is not first in node order'
+            assert [c.node_id(i) for i in (1, 2, 3)] == [1, 2, 3], 'SETUP: the endpoints are not in node order'
         for case in cases:
             b = early_exit(work, env) if case == 'early-exit' else silent_case(c, work, case, env)
             if b:
