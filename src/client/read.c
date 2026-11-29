@@ -2723,7 +2723,7 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
             continue;
         }
         /* K187: a short answer ends at the cached size, which another client's write does not move. Ask once; the
-         * repeat is not a round. Without an answer a short read stands, but end of file is not claimed. */
+         * repeat is not a round. */
         if (*out_len < size && !asked) {
             asked = 1;
             int grew = 0;
