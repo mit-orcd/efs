@@ -594,6 +594,7 @@
     "scripts/evidence/k201/repro.py": 28,
     "scripts/evidence/k201/round_trace.py": 1,
     "scripts/evidence/k201/skip_chunk3.py": 1,
+    "scripts/evidence/k201/stall_chunktime.py": 2,
     "scripts/evidence/k201/stall_long.py": 3,
     "scripts/evidence/k201/stall_sync.py": 5,
     "scripts/evidence/k201/stall_timeline.py": 2,
@@ -3122,6 +3123,7 @@
     "scripts/evidence/k201/repro.py": "6e68f44908b7415f795f4159fddca9822cda65cdf8e3e19f69a2df1b35a4c0a5",
     "scripts/evidence/k201/round_trace.py": "ccf0db8d9a80088a5c340e819dbbeada270c1da7665e3684241ade37d4a2f370",
     "scripts/evidence/k201/skip_chunk3.py": "ed1e546b1e279fe7664bf3605122f22bf3ea564510d0c25ee1ef6a8eff8b856d",
+    "scripts/evidence/k201/stall_chunktime.py": "2ef2e08d50a9caec1de0ae60493dd153235fa503404468de4b92ff698b72a553",
     "scripts/evidence/k201/stall_long.py": "2131eb1e154ab75f65f282a533339c7de8b1f67dd400d44afa311add3eb2ddcd",
     "scripts/evidence/k201/stall_sync.py": "5fa964800f3ae08072b41c36341eccfc491f3746649f4557199fbe060f61e0a9",
     "scripts/evidence/k201/stall_timeline.py": "06b4c722244eef7efe6b9d892427fc04eb28dd0e0637d38fbd258f7b64b05e2c",
@@ -5023,10 +5025,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3893
+    "calls": 3895
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c64027b02b76f44970890f4963692f1ff9b05df6"
+  "source_commit": "a1c96dac1297801bd8d5c581dd7176d57ae63a15"
 }
