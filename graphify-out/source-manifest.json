@@ -488,6 +488,8 @@
     "scripts/evidence/k171/bgeo_keep.py": 0,
     "scripts/evidence/k171/clockwait_shim.c": 1,
     "scripts/evidence/k171/content_check.py": 18,
+    "scripts/evidence/k171/count_asks_patch.py": 2,
+    "scripts/evidence/k171/erased_count_patch.py": 2,
     "scripts/evidence/k171/fsync_close_gaps.py": 0,
     "scripts/evidence/k171/gcc11_run.sh": 7,
     "scripts/evidence/k171/halted_leader_mutants.py": 1,
@@ -508,8 +510,10 @@
     "scripts/evidence/k171/progress_linux.sh": 3,
     "scripts/evidence/k171/progress_mutants.py": 4,
     "scripts/evidence/k171/progress_wake_bench.py": 1,
+    "scripts/evidence/k171/reclaim_flush_fire.py": 1,
     "scripts/evidence/k171/reclaim_mutants.py": 2,
     "scripts/evidence/k171/report_rounds.py": 2,
+    "scripts/evidence/k171/report_slots_fire.py": 3,
     "scripts/evidence/k171/report_smallfiles.py": 3,
     "scripts/evidence/k171/report_trace_patch.py": 2,
     "scripts/evidence/k171/report_trace_sum.py": 2,
@@ -3027,6 +3031,8 @@
     "scripts/evidence/k171/bgeo_keep.py": "252ec0c04f6e327c11b9048256744797303b530aba9a0402b3102863bb00c063",
     "scripts/evidence/k171/clockwait_shim.c": "3616a1f1e3667e6f2d6f8255b7e87706579c29b32d7fc3cf15b024c8847c015a",
     "scripts/evidence/k171/content_check.py": "266e9967563e1070ff365a8f555c1d6055ceac57f2c60af1e957fa031a28e412",
+    "scripts/evidence/k171/count_asks_patch.py": "d7f68c981d833bdca9bd7a3a1aea88aeb74a9baefa0393420fa8b9b2f2480109",
+    "scripts/evidence/k171/erased_count_patch.py": "720624e3153251c4f42af89f70059070b428424f4e5e4ed05f8dc1f14d7d6410",
     "scripts/evidence/k171/fsync_close_gaps.py": "6900c908f0a1db393955e8c4fdd581ca5b31ff6fe519fdc7845a171a939d0903",
     "scripts/evidence/k171/gcc11_run.sh": "92cde5c21a721c372c8cdab5ef510843d2edbaa14cd61844a85fef76ec9d3a41",
     "scripts/evidence/k171/halted_leader_mutants.py": "d77741f93713b214da8b382b127ac4b8f703d8b5520a0b83388560762f5daf80",
@@ -3047,8 +3053,10 @@
     "scripts/evidence/k171/progress_linux.sh": "7ec53f0f13a239c59c7a572fd290845c4f9d199b96497ea7b6890d34bbba0f29",
     "scripts/evidence/k171/progress_mutants.py": "db3e6df2bb86685b2e3070b16dcd626b1aee07d0a3cbb1681ba2aa720157fb53",
     "scripts/evidence/k171/progress_wake_bench.py": "a4dc76cc07c01283543f4251255ae0d71676bc662864d198a49cd859b6b79507",
+    "scripts/evidence/k171/reclaim_flush_fire.py": "edcd513bd7eb7c33e051b2e3545b5ae6acfea3051aed38ef17db5fce0bc4b565",
     "scripts/evidence/k171/reclaim_mutants.py": "a00f87b2ef5326956138255e648f4016d7792fda92786ce920b1118a4a83324e",
     "scripts/evidence/k171/report_rounds.py": "046f30a4303b4a973a9e7f9bdda6e9729e14ae71448a4c1a810e6b909359ba99",
+    "scripts/evidence/k171/report_slots_fire.py": "2abaff1af39338c30dac26bfb8774922fa58f0945677bd6be5dc988c4417c8d7",
     "scripts/evidence/k171/report_smallfiles.py": "740d4bf424037a6e54ad6ee351224595b574076c21e22d7990824697b5066754",
     "scripts/evidence/k171/report_trace_patch.py": "7aeacf62b4f9630ad4342e2a570dea67bba9d77a7f73b654d8d6ada40390a830",
     "scripts/evidence/k171/report_trace_sum.py": "16262f644c48cf3299fd9716207eaa5c529b1dc66a2929003a9c549535a0e079",
@@ -5045,10 +5053,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3883
+    "calls": 3887
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "92b20265072ecb662474c730130687939a50ad10"
+  "source_commit": "67e12b506c9680f2b85083c242eaad84a63a7afe"
 }
