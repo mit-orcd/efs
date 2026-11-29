@@ -5,7 +5,7 @@
 connections and never answers fails; with the fix it comes up in 19.1 s.
 RDMA was not run. The full gate is NOTRUN.
 
-- **Purpose / gate:** a mount must come up with one member hung (blocks alpha).
+- **Purpose / gate:** K202, a mount must come up with one member hung (blocks alpha).
 - **Source:** before: devel `4e872f068` (bootstrap in the daemon child, K197) and
   `fea6134da` (before that change). After: `bfa10de37` (product code:
   [`main.c`](../../../src/client/efs_fuse/main.c),
@@ -85,6 +85,16 @@ test failure because the test matched error lines without their time stamp, and
 its bound for `-f` (60 s) was a guess; `cde30149a` corrects both from the
 measurement.
 
+## On the head merged with wave 155
+
+`f2e85ebf7` (devel `199f48cd0` merged, no conflict, no change to the two product
+files) on intel2, same configuration, `efs-fuse` `10e8f018…`: the whole new test
+PASS in 154 s (member 1 hung 19.1 s both ways; members 2 and 3 3.1 s; two hung
+30.3 s background, 62.3 s `-f`), the 33 unit and source runs, the four K109
+modes and `test_k106_inflight_live.py commit` all PASS; no build warning in the
+two files, no kernel error. One earlier attempt did not connect to the host and
+ran nothing. Logs: `merged-logs.tgz` `a46e1534…` in the same folder.
+
 ## Limits
 
 - TCP only. The declaration precedes the RDMA upgrade; not measured.
@@ -92,8 +102,16 @@ measurement.
   step that asks it.
 - A member that needs more than 3 s to answer the declaration is passed over by
   discovery and the view. `protocol_check` already counted such a member down.
-  New: if it is the only endpoint on the command line, the mount now fails with
-  `Could not discover cluster from any bootstrap node` where it waited up to 30 s.
+  New, from reading, not run: if it is the only endpoint on the command line
+  (how `scripts/client.sh` is used with one seed), the mount now fails with
+  `Could not discover cluster from any bootstrap node` where it waited up to
+  30 s. `efsd` listens before it starts its Raft host and accepts only after, so
+  a member that is restarting is in that state for as long as that start takes
+  (not measured). Discovery has one try; the view retries.
+- `efs-bench` and the other callers of the two functions get the same 3 s wait.
+- With the first member hung, a background mount spends 19 s of the launcher's
+  30 s in these waits. All timings are of one test at a time, none under a
+  loaded 8-job gate.
 - Session start's two 5 s waits remain when the first member is hung.
 - The member-2-first endpoint order was not rerun with the fix.
 
