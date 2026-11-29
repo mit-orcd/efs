@@ -206,7 +206,7 @@ Source `7f85eac15` (the F1 commits on devel `5ec369398`, which adds no `src/` ch
 | Mutants (`mutants.py`) | **35 of 35 killed** |
 | `sanitizer_check.sh` tsan and asan, `group_view_interface read_proof_interface read_proof_shutdown k205_forward_cut_live` | **4 of 4 PASS** each (the copy's `k33_daemons.free_port` limited to 18700-18799, not committed) |
 
-Identity (sha256, first 16 hex): before `tests/faults/efsd` `352fa6dfcd15afce`, `efs-fuse` `427b4641878e6cb5`; with F1 `eca0c968739181d4`, `430d215354b2f631`. Raw logs: `f1/intel1-f1-handover-head-logs.tar.gz` (`13bc65dda810d852`). The mounted test is in both sanitizer lists and **not in the Makefile or `tests/budgets.tsv`**.
+Identity (sha256, first 16 hex): before `tests/faults/efsd` `352fa6dfcd15afce`, `efs-fuse` `427b4641878e6cb5`; with F1 `eca0c968739181d4`, `430d215354b2f631`. Raw logs: `f1/intel1-f1-handover-head-logs.tar.gz` (`13bc65dda810d852`). The mounted test is in both sanitizer lists and in `make test-long` (budget 10 s, 1 slot, from these solo runs; one host, not measured at 8 jobs). `tests/test_make_test_recipe.py`: budgeted gate 1679 s on devel `5ec369398`, 1680 s with the row, of 1750 s.
 
 ### Limits
 
