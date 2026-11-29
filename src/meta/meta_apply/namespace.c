@@ -203,7 +203,7 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     if (rc != EFS_OK)
         return rc;
     if (S_ISDIR(row.mode))
-        return EFS_ERR_INVAL;
+        return expiry ? EFS_ERR_INVAL : EFS_ERR_ISDIR;
     if (expiry) {
         struct efs_expiry_record current;
         if (!S_ISREG(row.mode) || row.nlink != 1 ||

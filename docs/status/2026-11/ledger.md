@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 157 merge](ledger/20261129-002-wave-157.md): **merged into devel Nov 29 (gate `772e995ef`)**
 - [Wave 156 merge](ledger/20261129-001-wave-156.md): **merged into devel Nov 29 (gate `897ee745a`)**
 - [Wave 155 merge](ledger/20261128-018-wave-155.md): **merged into devel Nov 28 (gate `09ab12ba2`)**
 - [T1/T4 final qualification and codex branch review](ledger/20261128-017-t1-t4-final-qualification.md): **Nov 28 scoped merge gates complete**

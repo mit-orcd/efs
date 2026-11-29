@@ -22,6 +22,9 @@ int main(void){
  assert(rpc_status_to_efs(EFS_INODE_RPC_FOREIGN_OPEN)==EFS_ERR_FOREIGN_OPEN);
  assert(rpc_status_to_efs(EFS_INODE_RPC_BUSY)==EFS_ERR_BUSY);
  assert(rpc_status_to_efs(rc_to_inode_status(EFS_ERR_FOREIGN_OPEN))==EFS_ERR_FOREIGN_OPEN);
+ /* K193: the two kind refusals keep their errno across the wire, never INVAL and never the IO default */
+ assert(rc_to_inode_status(EFS_ERR_ISDIR)==EFS_INODE_RPC_ISDIR && rc_to_inode_status(EFS_ERR_NOTDIR)==EFS_INODE_RPC_NOTDIR);
+ assert(rpc_status_to_efs(EFS_INODE_RPC_ISDIR)==EFS_ERR_ISDIR && rpc_status_to_efs(EFS_INODE_RPC_NOTDIR)==EFS_ERR_NOTDIR);
  puts("k137 status map: FOREIGN_OPEN stays distinct from BUSY on the wire in both directions PASS");
  return 0;
 }

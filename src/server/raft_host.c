@@ -815,7 +815,7 @@ static int dirop_fail_on(int rc)
     int ok;
 
     if (rc == EFS_OK || rc == EFS_ERR_EXIST || rc == EFS_ERR_NOT_FOUND ||
-        rc == EFS_ERR_NOT_EMPTY)
+        rc == EFS_ERR_NOT_EMPTY || rc == EFS_ERR_ISDIR || rc == EFS_ERR_NOTDIR)
         return 0;
     if (raft_dbg_on())
         return 1;
@@ -6464,6 +6464,9 @@ static uint32_t host_fwd_opid(uint8_t *buf, uint32_t slen,
     return slen + EFS_OPID_WIRE_LEN;
 }
 
+/* noinline: its CREATE buffer would join the frame of every create handler
+ * (tests/test_txn_stack_frames.py, mkdir). */
+__attribute__((noinline))
 static void host_fwd_create(struct efs_raft_host *h, efs_ino_t parent,
                             const char *name, uint32_t mode, uint32_t uid,
                             uint32_t gid, uint32_t flags, uint64_t owner,
@@ -7739,6 +7742,10 @@ static uint8_t rc_to_inode_status(int rc)
         return EFS_INODE_RPC_INVAL;
     if (rc == EFS_ERR_NOT_EMPTY)
         return EFS_INODE_RPC_NOT_EMPTY;
+    if (rc == EFS_ERR_ISDIR)
+        return EFS_INODE_RPC_ISDIR;
+    if (rc == EFS_ERR_NOTDIR)
+        return EFS_INODE_RPC_NOTDIR;
     if (rc == EFS_ERR_NODATA)
         return EFS_INODE_RPC_NODATA;
     if (rc == EFS_ERR_OVERFLOW)
@@ -12733,8 +12740,8 @@ int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks)
 struct put_orphan_scan {
     uint8_t skip[EFS_PUT_ORPHAN_KEY_LEN], last[EFS_PUT_ORPHAN_KEY_LEN];
     uint32_t skip_len, last_len, n, bad, limit;
-    struct efs_put_ticket t[PUT_ORPHAN_PER_PASS];
-    uint32_t acked[PUT_ORPHAN_PER_PASS];
+    struct efs_put_ticket t[PUT_ORPHAN_PER_PASS], rev[PUT_ORPHAN_PER_PASS];
+    uint32_t acked[PUT_ORPHAN_PER_PASS], rev_acked[PUT_ORPHAN_PER_PASS];
 };
 static int put_orphan_scan_cb(void *user, const uint8_t *key, uint32_t kl,
                               const uint8_t *val, uint32_t vl)
@@ -12878,15 +12885,13 @@ static int host_put_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
     /* Highest seq first (K133): a member seals a stream's floor once, at the
      * highest seq of the call; the lower records find it already sealed. The
      * scan is ascending, so the batch is the scan reversed. */
-    struct efs_put_ticket rev[PUT_ORPHAN_PER_PASS];
-    uint32_t rev_acked[PUT_ORPHAN_PER_PASS];
     for (uint32_t i = 0; i < scan->n; i++) {
-        rev[i] = scan->t[scan->n - 1 - i];
-        rev_acked[i] = scan->acked[scan->n - 1 - i];
+        scan->rev[i] = scan->t[scan->n - 1 - i];
+        scan->rev_acked[i] = scan->acked[scan->n - 1 - i];
     }
     int crc = EFS_OK;
     if (scan->n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE))
-        crc = efs_put_orphan_collect(h->kv, rev, rev_acked, scan->n, &ops, &st);
+        crc = efs_put_orphan_collect(h->kv, scan->rev, scan->rev_acked, scan->n, &ops, &st);
     __atomic_fetch_add(&h->s->put_orphan_collected, st.collected, __ATOMIC_RELAXED);
     __atomic_fetch_add(&h->s->put_orphan_deleted, st.deleted, __ATOMIC_RELAXED);
     __atomic_fetch_add(&h->s->put_orphan_failures, st.failures + scan->bad, __ATOMIC_RELAXED);
@@ -19114,7 +19119,7 @@ static int host_namespace_session_admit(struct efs_raft_host *h,uint32_t shard,
 struct host_report_session_work {
     struct efs_raft_host *host;
     const struct efs_opid_req *request;
-    uint32_t shards[EFS_SESSION_BITS];
+    uint32_t *shards; /* EFS_SESSION_BITS entries, allocated at the first shard to admit */
     unsigned count;
     unsigned next;
     int ready;
@@ -19151,27 +19156,33 @@ static int host_report_session_admit(struct efs_raft_host *h,
     struct host_report_session_work work = {.host = h, .request = &request,
                                             .hint = -1};
     uint8_t seen[EFS_SESSION_BITS / 8] = {0};
+    int rc = EFS_OK;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t shards[2] = {efs_kv_inode_shard(recs[i].ino),
             efs_kv_lane_shard(recs[i].ino, recs[i].chunk_index % EFS_META_LANES)};
         for (unsigned k = 0; k < 2; ++k) {
             uint32_t shard = shards[k];
-            if (shard >= EFS_SESSION_BITS) return EFS_ERR_INVAL;
+            if (shard >= EFS_SESSION_BITS) { rc = EFS_ERR_INVAL; goto done; }
             if (seen[shard / 8] & (1u << (shard % 8))) continue;
             seen[shard / 8] |= (uint8_t)(1u << (shard % 8));
-            int rc = efs_session_accept(h->kv, shard, session->client_uuid,
-                                        session->session_epoch);
-            if (rc == EFS_ERR_UNREGISTERED)
+            rc = efs_session_accept(h->kv, shard, session->client_uuid,
+                                    session->session_epoch);
+            if (rc == EFS_ERR_UNREGISTERED) {
+                if (!work.shards && !(work.shards = malloc(EFS_SESSION_BITS * sizeof(*work.shards))))
+                    return EFS_ERR_NOMEM; /* nothing admitted yet */
                 work.shards[work.count++] = shard;
-            else if (rc != EFS_OK) return rc;
+                rc = EFS_OK;
+            } else if (rc != EFS_OK) goto done;
         }
     }
     pthread_t threads[3];
     unsigned started = 0;
     int parallel = 0;
     if (work.count > 1) {
-        if (pthread_mutex_trylock(&host_report_session_parallel) != 0)
-            return EFS_ERR_BUSY;
+        if (pthread_mutex_trylock(&host_report_session_parallel) != 0) {
+            rc = EFS_ERR_BUSY;
+            goto done;
+        }
         parallel = 1;
     }
     if (parallel) {
@@ -19183,7 +19194,8 @@ static int host_report_session_admit(struct efs_raft_host *h,
      * bounded client retry rather than falling back to a long serial batch. */
     if (parallel && !started) {
         pthread_mutex_unlock(&host_report_session_parallel);
-        return EFS_ERR_BUSY;
+        rc = EFS_ERR_BUSY;
+        goto done;
     }
     /* CREATE is idempotent global preparation, not shard admission. One
      * batch needs one durable owner record, rather than dozens of no-op
@@ -19193,7 +19205,7 @@ static int host_report_session_admit(struct efs_raft_host *h,
      * contention or complete worker-creation failure. */
     if (work.count) {
         int owner_hint = -1;
-        int rc = host_namespace_session_prepare_owner(h, &request, &owner_hint);
+        rc = host_namespace_session_prepare_owner(h, &request, &owner_hint);
         if (rc) {
             work.hint = owner_hint;
             __atomic_store_n(&work.rc, rc, __ATOMIC_RELEASE);
@@ -19204,7 +19216,10 @@ static int host_report_session_admit(struct efs_raft_host *h,
     for (unsigned i = 0; i < started; ++i) pthread_join(threads[i], NULL);
     if (parallel) pthread_mutex_unlock(&host_report_session_parallel);
     if (work.rc && work.hint >= 0) *hint = work.hint;
-    return work.rc;
+    rc = work.rc;
+done:
+    free(work.shards);
+    return rc;
 }
 
 
@@ -23491,7 +23506,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
     if (rc == EFS_OK && dent.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && (dent.type & S_IFMT) != S_IFDIR)
-        rc = EFS_ERR_INVAL;
+        rc = EFS_ERR_NOTDIR;
     if (rc == EFS_OK) {
         csh = efs_kv_inode_shard(dent.ino);
         if (!host_hosts(h, efs_raft_shard_group(csh))) {
@@ -23506,8 +23521,10 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
     }
     if (rc == EFS_OK)
         rc = efs_meta_apply_resolve_tx(h->kv, parent, name, host_txn_coord, h, &dent, &row);
-    if (rc == EFS_OK && (!S_ISDIR(row.mode) || row.ino == EFS_ROOT_INO))
+    if (rc == EFS_OK && row.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
+    if (rc == EFS_OK && !S_ISDIR(row.mode))
+        rc = EFS_ERR_NOTDIR;
     if (rc == EFS_OK)
         rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint, 0);
     if (rc == EFS_OK && row.layout == EFS_META_LAYOUT_SPLITTING)
@@ -23858,7 +23875,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     if (rc == EFS_OK)
         rc = efs_meta_apply_resolve_tx(h->kv, parent, name, host_txn_coord, h, &dent, &row);
     if (rc == EFS_OK && S_ISDIR(row.mode))
-        rc = EFS_ERR_INVAL;
+        rc = expiry ? EFS_ERR_INVAL : EFS_ERR_ISDIR;
     if (rc == EFS_OK && expiry) {
         struct efs_expiry_record record;
         if(!S_ISREG(row.mode) || row.nlink!=1 || row.ino!=expiry->ino ||
@@ -24272,10 +24289,8 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
          * hosting check below ever runs. Look the dentry up locally, bounce
          * to a host that has the inode's group, and only then resolve. */
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_coord, h, &dent);
-        if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR) {
-            server_raft_host_rmdir(parent, name, q, v, out);
-            return;
-        }
+        if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR)
+            rc = EFS_ERR_ISDIR; /* K193: unlink() never removes a directory; RMDIR sends is_dir */
         if (rc == EFS_OK) {
             ig = efs_raft_shard_group(efs_kv_inode_shard(dent.ino));
             if (!host_hosts(h, ig)) {
@@ -25601,7 +25616,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     uint32_t expiry_bytes=sizeof(expiry_before),expiry_anchor=0;
     struct efs_txid t;
     struct efs_txn_parts parts;
-    struct host_pver_guard gv[EFS_TXN_NAMESPACE_MAX_PART];
     struct efs_txn_ino_delta pd, dd, id, nd;
     uint8_t k_dst[EFS_KV_KEY_MAX], k_ino[EFS_KV_KEY_MAX];
     uint8_t k_par[EFS_KV_KEY_MAX], k_dseq[EFS_KV_KEY_MAX], k_pver[EFS_KV_KEY_MAX];
@@ -25623,7 +25637,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     int xist = 0, xdir = 0, xput = 0, same = 0;
     int touch_src = 0, stamp_src = 0, touch_dst = 0, stamp_dst = 0, two_dseq = 0;
     uint8_t s_lane = 0, d_lane = 0;
-    struct host_pver_guard xdseq[EFS_TXN_NAMESPACE_MAX_PART];
+    /* K182: EFS_TXN_NAMESPACE_MAX_PART guards each, 48 KB, allocated only by a directory rename that fills them;
+     * freed at rename_done (no return follows either allocation). */
+    struct host_pver_guard *gv = NULL, *xdseq = NULL;
     struct efs_meta_dentry_drop drop;
     uint8_t k_dloc[EFS_KV_KEY_MAX];
     uint32_t kdl = 0;
@@ -25792,9 +25808,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                 xdir = (ndent.type & S_IFMT) == S_IFDIR;
                 nsh = efs_kv_inode_shard(ndent.ino);
                 if (is_dir && !xdir)
-                    rc = EFS_ERR_INVAL; /* dir over non-dir: ENOTDIR */
+                    rc = EFS_ERR_NOTDIR; /* dir over non-dir */
                 else if (!is_dir && xdir)
-                    rc = EFS_ERR_INVAL; /* non-dir over dir: EISDIR */
+                    rc = EFS_ERR_ISDIR; /* non-dir over dir */
             }
         } else if (xrc != EFS_ERR_NOT_FOUND) {
             rc = xrc;
@@ -25964,6 +25980,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (rc == EFS_OK && hashed_xdir) {
             uint8_t lane;
 
+            xdseq = malloc(EFS_TXN_NAMESPACE_MAX_PART * sizeof(*xdseq));
+            if (!xdseq)
+                rc = EFS_ERR_NOMEM;
             for (lane = 0; lane < EFS_META_LANES && rc == EFS_OK; lane++) {
                 uint32_t lsh;
 
@@ -26121,7 +26140,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     for (i = 0; i < nxd && rc == EFS_OK; i++)
         rc = host_parts_add(&parts, xdseq[i].shard);
     if (rc == EFS_OK && is_dir) {
-        rc = host_pver_guard_chain(h, new_parent, row.ino, &parts, gv, &ngv,
+        gv = malloc(EFS_TXN_NAMESPACE_MAX_PART * sizeof(*gv));
+        rc = !gv ? EFS_ERR_NOMEM :
+             host_pver_guard_chain(h, new_parent, row.ino, &parts, gv, &ngv,
                                    &hint);
         if (rc == EFS_OK) {
             row.parent_version++;
@@ -26342,6 +26363,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         }
     }
 rename_done:
+    free(gv);
+    free(xdseq);
     host_ug_free(&ug);
     /* Only a commit that returned OK may be answered OK when the row is
      * gone. A NOT_FOUND from the commit itself is the loser of

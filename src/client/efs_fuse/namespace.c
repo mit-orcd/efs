@@ -16,6 +16,10 @@ static int fuse_unlink_errno(int urc)
         return -ENOENT;
     if (urc == EFS_ERR_NOT_EMPTY)
         return -ENOTEMPTY;
+    if (urc == EFS_ERR_ISDIR)
+        return -EISDIR;
+    if (urc == EFS_ERR_NOTDIR)
+        return -ENOTDIR;
     if (urc == EFS_ERR_BUSY || urc == EFS_ERR_AGAIN ||
         urc == EFS_ERR_NOT_PRIMARY)
         return -EBUSY;
@@ -413,6 +417,8 @@ int efs_rc_to_errno(int rc)
     case EFS_ERR_INVAL:     return -EINVAL;
     case EFS_ERR_QUOTA:     return -ENOSPC;
     case EFS_ERR_NOT_EMPTY: return -ENOTEMPTY;
+    case EFS_ERR_ISDIR:     return -EISDIR;
+    case EFS_ERR_NOTDIR:    return -ENOTDIR;
     case EFS_ERR_ACCES:     return -EACCES;
     case EFS_ERR_NAMETOOLONG: return -ENAMETOOLONG;
     case EFS_ERR_NODATA:    return -ENODATA;

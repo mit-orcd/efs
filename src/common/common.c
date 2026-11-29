@@ -43,6 +43,8 @@ const char *efs_strerror(int rc)
     case EFS_ERR_CHECKSUM: return "checksum mismatch";
     case EFS_ERR_QUOTA:  return "quota exceeded";
     case EFS_ERR_NOT_EMPTY: return "directory not empty";
+    case EFS_ERR_ISDIR:  return "is a directory";
+    case EFS_ERR_NOTDIR: return "not a directory";
     case EFS_ERR_BUSY:   return "resource busy";
     case EFS_ERR_STALE:  return "stale generation";
     case EFS_ERR_ACCES:  return "permission denied";
