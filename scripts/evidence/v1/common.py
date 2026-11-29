@@ -29,6 +29,7 @@ def parse(description, extra=lambda p: None):
     a.work.mkdir(parents=True, exist_ok=True)
     if any(a.work.iterdir()):
         p.error(f'{a.work} is not empty')
+    a.work = a.work.resolve()   # /proc/mounts names resolved paths (Mount.mounted)
     return a
 
 
