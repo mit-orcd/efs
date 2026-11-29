@@ -1,14 +1,15 @@
 # K191: a failed append's reservation is released, server part (Nov 28 2026)
 
-Verdict: **PASS on intel2 for the server part on `17f4f42d6` (merged with devel `5e3a28fbe`, wave 153): units, source
-tests, the append cluster tests, the live revoked-session case (64 reservations), the live append failover runs, and
-the listed ThreadSanitizer and AddressSanitizer entries. FAIL, as on the devel control `b530741b8`: the live
-deferred-close case (so the close step has no live evidence), six lock checks of the smoke fence section, and a leak in
-`test_pub_stage`'s own setup. NOTRUN: full gate, RDMA, the whole smoke script, protocol 8.
+Verdict: **PASS on intel2 for the server part on `e25e0fc7a` (merged with devel `fea6134da`, wave 154, protocol 8):
+units, source tests, the append cluster tests, the live revoked-session case (64 reservations), the live append failover
+runs, and the listed ThreadSanitizer and AddressSanitizer entries. FAIL, the same on devel `fea6134da` without this
+change: the live deferred-close case (so the close step has no live evidence), six lock checks of the smoke fence
+section, and a LeakSanitizer report from `test_pub_stage`'s own unfreed fixtures (not an entry of the gate's sanitizer
+list). NOTRUN: full gate, RDMA, the whole smoke script.
 The row is not closed: two cases need the client (below).**
 Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on `87d4188e7`, review
-runs on `c5871119d`, merged with devel `93be1366f` (wave 152) as `bd9bf04c7`, then with `5e3a28fbe` (wave 153) and the
-whole review set run again on `17f4f42d6`.
+runs on `c5871119d`, then with devel merged: `93be1366f` (wave 152) as `bd9bf04c7`, `5e3a28fbe` (wave 153) as
+`17f4f42d6`, `fea6134da` (wave 154) as `e25e0fc7a`.
 
 ## What an application sees
 
@@ -56,6 +57,60 @@ All keep the behaviour of devel.
 
 1 and 2 need the client to retry an abandon until it is answered and to send no later reservation and no lease CLOSE
 of that file before that. No client file is changed here.
+
+## Merged with wave 154 (`e25e0fc7a`): the review set again, with devel as the control
+
+Devel `fea6134da` (K176: client files and `handler.c`, protocol 8) merged without conflicts; generated architecture
+pages and code graph rebuilt. The live harness declares protocol 8 (`test_live_protocol_version.py`: 19 sites PASS; no
+hand-built older declaration under `tests/` or `scripts/`). Same host and rules as the review runs below, ports 18800 to
+18899, each step bounded at 295 s, 2,032 s in all, no kernel errors, no mount or listener left. `make -j8` with 5
+warnings, the `EFS_FAULTS=1` tree with 4. The control is `git archive fea6134da`, built on the same host.
+
+| binary | sha256, head | sha256, head `EFS_FAULTS=1` | sha256, devel `fea6134da` |
+|---|---|---|---|
+| `efsd` | `e192bd6636e20766cf50f306313f43d5288ea1531de44b6e26c7e62b776dc19a` | `60ed1d86287266afccd1aa318dea9ceaba8e07eef2df4467a7a57bc0761cb824` | `71a4e7a2960948f88610217c80ac7814cf49882b659770959f91627aa2fa6a1c` |
+| `efs-fuse` | `ca580fedf10caf5f86973e3f9bdf115afcc6b13d26167bd807258b8e27b7487a` | `8b92d701e307fc1d118d34839d5d0a2a99169c7ce83c778662e43ef897b4d132` | `eb3413934b464cddf1f0711399ef9d74ce52bb3c5f5a6294f63b3342228556a4` |
+| `efs-mgmt` | `bba5c41c1917e8d2d6cc1f150d3d0c9bf75e533475a7f78a20e6224043654fb8` | `a52595774e6a3100ff842da98a35a1ee3e06b1ed230bc982307ed09cf52a19a5` | `ec7ee5d5f14e449352a7b8b37974ce92fc67704338bd3a9bd978df3c43550478` |
+| `libefs.a` | `5c0ec091cba393d903b45524a2088ef8db22d1bf60f47c37e6eddc95675ec583` | `5787bf3fc92d6ccb9ff67499ed4061c1c865c9c155d778dd967e217e8def1a33` | `cd1523fd59ae025c88b58eb663f8ba90ebb46f56dc150a65431ebad514ab1947` |
+| `tests/faults/efsd` | `ca2be21b2314a7fbee685c02b508cbb8d2aeea3ccc39d22fe9e6d085db265c11` |  |  |
+| `tests/faults/symlink-replay-client` | `17ef266273f68601edbf02f883457af6abc4c0aee0732ee3ec27ac0926c2d6f6` |  |  |
+
+| set, on the head | result |
+|---|---|
+| the 13 C tests | 13 of 13 exit 0 |
+| Python tests that name `csrc`; other source readers | 241 of 241; 31 of 31 exit 0 (the same 3 cluster tests not run) |
+| the 14 append cluster test runs of the first run | 14 of 14 exit 0 |
+| `gc_reclamation.py --session-append` | PASS |
+| `append_failover.py` lost reserve replies, 2,000 records | PASS, 4 of 4 failed writes injected; server logs: 4 `append-abandon … retired=1`, 4 distinct `seq`; 0 holes |
+| the same with step-down, 4,000 records | PASS, 8 of 8 injected; server logs: 8 `retired=1`, 8 distinct `seq`; 0 holes |
+| `append_failover.py` step-down, 4,000 records; kill, 4,000 records | PASS, 0 failed writes, both |
+| ThreadSanitizer | PASS, the entries of the wave 153 table below |
+| AddressSanitizer + UBSan + LeakSanitizer | PASS, the same entries as below, except `test_pub_stage` |
+
+| failing set | head `e25e0fc7a` | devel `fea6134da` |
+|---|---|---|
+| `fence_smoke.sh`, the committed smoke script of each tree | 6 lock checks FAIL | the same 6 FAIL; with this branch's script against devel's daemons a seventh, "reservation not released" |
+| `gc_reclamation.py --deferred-close` (diagnostic size print added to each run's copy) | size 1,048,576, want 9,437,184 after 180 s | the same; the last record of each of the four stopped stores is equal |
+| `test_pub_stage` under AddressSanitizer, `detect_leaks=1` | 1,078,995 bytes in 37,056 allocations | the same totals; exit 0 with `detect_leaks=0` |
+
+### The `test_pub_stage` leak
+
+The first lines of the report on devel `fea6134da`:
+
+```text
+==1592261==ERROR: LeakSanitizer: detected memory leaks
+Direct leak of 16 byte(s) in 1 object(s) allocated from:
+    #1 efs_kv_mem_create src/kv/kv_mem.c:306
+    #2 setup tests/test_pub_stage.c:114
+    #3 test_late_under_other_stage tests/test_pub_stage.c:718
+```
+
+The other two direct leaks are the same allocation from `test_reason_reset` (line 688) and `test_k122_late_prepare`
+(line 661). Those three functions return without `efs_kv_mem_free(f.kv)`; the rest of the report is what those stores
+hold. In a scratch copy of devel's test with the three calls added, the binary exits 0 with leak detection and no
+report. A gate's AddressSanitizer pass says nothing about it, whatever the compiler: `tests/sanitizer_check.sh` names no
+`test_pub_stage` entry in either mode (node9900 and its compiler were not tried). Here it ran as an extra entry (`EFS_SAN_LIST`, or by
+hand for the control). `make test` runs it without a sanitizer. The test is not changed on this branch.
 
 ## Merged with wave 153 (`17f4f42d6`): the whole review set again
 
@@ -221,8 +276,12 @@ Raw logs, outside Git: `~/efs-artifacts/k191-append-release-20261128/` on the Ma
 `db4d66a36916702f3210468f41aa52ed78e44de0f665366b12cca31c86883c01`; `17f4f42d6` `k191-wave153.tgz`
 `f9a4aced40e4404503c190158d8bfc0d163958f0f2df303ecdfee478e43390fd`, its console `wave153-run.out`
 `ae3934556dfaceb41732978f381c4ba48f4c0dbcd57d5c73c345d7bf3d230cea`, the abandon lines of its failover runs
-`k191-wave153-abandon.tgz` `3e4064d2e70cdbee0d8e7e72ded63acbd6d758f89e0f8cfbf21053c5c406b391`; `SHA256SUMS` beside
-them). The work directory on intel2 is removed.
+`k191-wave153-abandon.tgz` `3e4064d2e70cdbee0d8e7e72ded63acbd6d758f89e0f8cfbf21053c5c406b391`; `e25e0fc7a`
+`k191-wave154.tgz` `1cdaa5378b044de640025d71132516b57d77fff2b33cb16bc946d127ecc9cb9d` (head and devel control, the
+three-call scratch copy and its log), `wave154-run.out`
+`8100c1aeb3f7fb6a8cc9fb378570e3a7727b3dd03f31cc49d5991b437f378dbe`, `k191-wave154-abandon.tgz`
+`f7b3bf05d0edf943c1b8104a95b7c7cbc0291cbb431a3a58d21cbcbf4912c5fb`, run scripts `wave154-drivers.tgz`
+`5fd1e06a7619147d3694965b724120af1f203a09f745b51e45b972a505cdfe9a`; `SHA256SUMS` beside them). The work directory on intel2 is removed.
 
 ## Baseline
 
@@ -290,7 +349,11 @@ EFS_SAN_ONLY="meta_apply append_transaction session" EFS_SAN_LOGDIR="$PWD/san" b
 ```
 
 Unlisted binaries and daemon tests run from the built tree (`san/build`) with `EFS_SAN_LIST=<file of name|command>`;
-`asan` the same.
+`asan` the same. The leak control, in a clean tree of the commit under test:
+
+```bash
+make -j8 CC=gcc EXTRA_DEFS="-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic" LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=address,undefined" tests/test_pub_stage && ASAN_OPTIONS=detect_leaks=1 ./tests/test_pub_stage
+```
 
 ## Open points of the review, not verified
 
@@ -305,5 +368,5 @@ Raised by the static review of `c3fb8b7d2`; neither traced nor run:
 
 NOTRUN: full gate, gcc 11 frames, RDMA, 6 and 9 member clusters, the whole of `tests/stress/raft_host_smoke.sh`, a live
 close step of any owner (the deferred-close case stops before it completes a row; `test_k191_close_step.py` covers only
-its routing), a run under Python 3.9, devel with protocol 8, a control run on devel `5e3a28fbe`, a failover run over 4,000
+its routing), a run under Python 3.9, K176's own C and cluster tests on this head, a failover run over 4,000
 records that finishes.
