@@ -1,10 +1,11 @@
 # K191: a failed append's reservation is released, server part (Nov 28 2026)
 
-Verdict: **PASS on intel2 for units, source tests, the append cluster tests, the live revoked-session case (64
-reservations), the live append failover runs and the ThreadSanitizer and AddressSanitizer runs listed below, but for two
-failures that devel `b530741b8` shows identically: the live deferred-close case, and a leak in `test_pub_stage`'s own
-setup. So the close step has no live evidence. NOTRUN: full gate, RDMA, the whole smoke script. The row is not closed:
-two cases need the client (below).** Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on
+Verdict: **PASS on intel2 for the server part: units, source tests, the append cluster tests, the live revoked-session
+case (64 reservations), the live append failover runs, and the listed ThreadSanitizer and AddressSanitizer entries. FAIL,
+identically on devel `b530741b8`: the live deferred-close case (so the close step has no live evidence), six lock checks
+of the smoke fence section, and a leak in `test_pub_stage`'s own setup. NOTRUN: full gate, RDMA, the whole smoke script.
+The row is not closed: two cases need the client (below).**
+Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on
 `87d4188e7`, review runs on `c5871119d`, then merged with devel `93be1366f` (wave 152) and rerun on
 `bd9bf04c7`.
 
