@@ -959,6 +959,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_kv_prefix_worker.py
 	python3 tests/test_host_retire.py
 	python3 tests/test_recv_overlap.py
+	python3 tests/test_store_mkdir.py
 	python3 tests/test_kv_mtab_batch.py
 	python3 tests/test_kv_key_prefix.py
 	./tests/faults/test_kv_compact_crash
