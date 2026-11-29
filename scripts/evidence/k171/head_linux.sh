@@ -38,8 +38,9 @@ unit)
     done
     # K170 (wave 152) sits on the reserve loop and the unit gate: its two sets the rows part does not run
     for m in open_flush replay_delta; do step k170_${m}_mutants python3 scripts/evidence/k170/${m}_mutants.py; done
-    # devel 9265e5116 (wave 156): the read path and the start-up waits beside this branch's changes
-    for t in k185_read get_integrity read_failure_admission read_refs_window client_metadata_authority; do
+    # devel 9265e5116 (wave 156) and a1898c463: the read path, the start-up waits and the efficiency changes beside this branch's changes
+    for t in k185_read get_integrity read_failure_admission read_refs_window client_metadata_authority \
+        opid_refresh_ack report_units_fast store_mkdir k188_written_end report_retry_eof mount_identity_rpc u4_xattr_receipt xattr_rpc_identity; do
         step merged-$t python3 tests/test_$t.py
     done
     # the member-view waits (monotonic clock) have no sliced harness: the unit binary builds the whole file
