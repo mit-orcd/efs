@@ -5,7 +5,8 @@ reservations), the live append failover runs and the ThreadSanitizer and Address
 failures that devel `b530741b8` shows identically: the live deferred-close case, and a leak in `test_pub_stage`'s own
 setup. So the close step has no live evidence. NOTRUN: full gate, RDMA, the whole smoke script. The row is not closed:
 two cases need the client (below).** Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on
-`87d4188e7`, review runs on `c5871119d`, then merged with devel `93be1366f` (wave 152).
+`87d4188e7`, review runs on `c5871119d`, then merged with devel `93be1366f` (wave 152) and rerun on
+`bd9bf04c7`.
 
 ## What an application sees
 
@@ -53,6 +54,23 @@ All keep the behaviour of devel.
 
 1 and 2 need the client to retry an abandon until it is answered and to send no later reservation and no lease CLOSE
 of that file before that. No client file is changed here.
+
+## Merged with wave 152 (`bd9bf04c7`)
+
+Devel `93be1366f` (K170) merged without conflicts; it changes client files and no server file. The generated
+architecture pages and the code graph were rebuilt. Same host, 446 s, no kernel errors, `make -j8` with 5 warnings.
+`efsd` `dc94ec82…d170c546ff2`, `efs-fuse` `297f3e11…010ef721ab`, `libefs.a` `550e4b4a…5455cf76d7`.
+
+| set | result |
+|---|---|
+| the 13 C tests | 13 of 13 exit 0 |
+| Python tests that name `csrc`; other source readers | 239 of 239; 30 of 30 exit 0 (the same 3 cluster tests not run) |
+| the 14 append cluster test runs of the first run | 14 of 14 exit 0 |
+| `gc_reclamation.py --session-append` | PASS |
+| `append_failover.py` lost reserve replies, 2,000 records | PASS, 4 server `retired=1`, 0 holes |
+
+The sanitizers, the other failover runs, the deferred-close case and the smoke functions were not repeated on the merged
+head.
 
 ## Review runs (`c5871119d`)
 
@@ -145,7 +163,9 @@ named `test_txn_batch_apply`, which is a Python test, and reported it as a build
 Raw logs, outside Git: `~/efs-artifacts/k191-append-release-20261128/` on the Mac (`k191-all.tgz`
 `e09302e2c1fca8a4c2539ab33e5666a0f815999598a25f624a849df3ae12510e`, `k191-logs.tgz`
 `827981ae3587f116ce51696fe9ec7b6fed930ac1e771ac048e1f447272395708`; review runs `k191-review.tgz`
-`06b39b1f8bcf64adbc99da4559bc3eb43982d3f5859cdfe9634f9ddb0ba85a52`). The work directory on intel2 is removed.
+`06b39b1f8bcf64adbc99da4559bc3eb43982d3f5859cdfe9634f9ddb0ba85a52`; merged head `k191-merged.tgz`
+`db4d66a36916702f3210468f41aa52ed78e44de0f665366b12cca31c86883c01`; `SHA256SUMS` beside them). The work directory on
+intel2 is removed.
 
 ## Baseline
 
