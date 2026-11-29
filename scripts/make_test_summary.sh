@@ -134,9 +134,13 @@ def run(c,env=None):
 # pool slots did not keep a new two-slot snapshot importer off its disk.
 # Stop-progress also asserts a five-second small-client stop and observes
 # a three-second stalled revoke; keep unrelated pooled I/O off those clocks.
+# Snapshot import, its pump and Raft log rotation each write 190-340 MiB within
+# seconds. Run together at the pool's tail they stalled other tests' fsync past
+# 5 s limits (docs/status/2026-11/gate-budget-20261129.md).
 # Their workloads, age windows and deadlines remain unchanged.
 EXCLUSIVE=re.compile(r"rdma|shutdown|client_processes|server_processes|cluster_stop|opid_admission|"
-                     r"tsan|leak|make_test|fork_oracle|stage_evict_lru|storage_root_inventory|"
+                     r"tsan|make_test_summary|fork_oracle|stage_evict_lru|"
+                     r"test_kv_snap_import$|test_snap_import_pump$|test_raft_rotate_stall|"
                      r"bench|test_soak\.py|test_pack_dup_candidate|test_w166_authority|test_report_stepdown|test_stop_progress")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0

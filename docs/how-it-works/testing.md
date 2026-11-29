@@ -135,8 +135,8 @@ binary and Python test, and that no command runs in both groups.
 `timings.tsv`, slowest first, to keep the split honest. With
 `EFS_TEST_JOBS=8` it runs tests in a bounded pool, each with its own
 `TMPDIR`. Tests that use real processes, shutdown, RDMA, timing,
-sanitizers, benchmarks or build introspection still run one at a time,
-after the pool.
+sanitizers or benchmarks, and three that write hundreds of MiB within
+seconds, still run one at a time, after the pool.
 
 Scratch goes through one helper (Task DI). C code in `src/` builds every
 scratch path with `efs_tmp_path()` from `include/efs/tmpdir.h` (`$TMPDIR`

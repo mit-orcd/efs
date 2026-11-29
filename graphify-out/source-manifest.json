@@ -2510,7 +2510,7 @@
     "docs/how-it-works/settings.md": "c1c22bab7cdc61b14ddfeb4e5581f039015484548c4cf4bdbf2997bbffefcdd3",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
-    "docs/how-it-works/testing.md": "db40c812288cc81bf8663ba8bb275e508a11aa277f0ad30232a2213f5399b36c",
+    "docs/how-it-works/testing.md": "3f7754afeb96cdbe24f6596fe6a453aef5372bf7b5c46eb7684d7e2e903d818b",
     "docs/how-it-works/verification.md": "f6903aae01af5eac47ef837a31544d2033f505803fc9066daadac5198ff9c270",
     "docs/how-it-works/write-path-map.md": "16cb8f5711b2061a5b7781973c61cd446d000cc22ebeaca6e0d8727872179eff",
     "docs/operations/runbooks.md": "0794184671348626a05380aeca58e9b26c64f4413cd9f6e6893e347b12a486e9",
@@ -3521,7 +3521,7 @@
     "scripts/graph-community-labels.py": "f06ed2e51fe653159b5fe9625e6731e2b86ffca1ef761fd4bfafee86f9021dd6",
     "scripts/install-code-graph-hooks.py": "76963083b38e009a044c6daf69fdc8d7e5af5c343a6cc927d8048515d62fe6f8",
     "scripts/leader_placement.py": "9ad991ac6d4b93dabe4caa207f1cec96ed3afe22cc039a4bb184ae1bab0acf35",
-    "scripts/make_test_summary.sh": "d982a98739ce3432b3c610b6375d5b2cbc61e372b642d247c3a635885a7a8790",
+    "scripts/make_test_summary.sh": "c94aa8107281bb787bd6ef4aa14c97d5f230434d9b5d293f973a274bb3355407",
     "scripts/measure_question_routes.py": "d1e46d424bf3df89d7eeba0614bdbf7d4521e2a5c4a7a2ddc13e1bf126f1c76a",
     "scripts/metrics_e2e_report.py": "fd4ae41a1884f4146a286f0bcdb6a34f54626c4e653173bc9b5ebdeaecfb8d6e",
     "scripts/metrics_report.py": "01e5c714c1865ba8d7f87feb18d4be23ef59e775f09e757b3ac142f281f13f76",
@@ -5030,5 +5030,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "1556c02cd65c1f4307302c4059fc6485f2dedcf8"
+  "source_commit": "2d9e799c4352d2790ce557898f01243be6ae3088"
 }
