@@ -315,6 +315,8 @@ test-report-pressure:
 	python3 tests/test_append_queue_scan.py
 	python3 tests/test_record_endian.py
 	python3 tests/test_kv_snap_growth.py
+	python3 tests/test_query_path_linear.py
+	python3 tests/test_sim_be64.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
 	python3 tests/test_pack_base_reads.py
