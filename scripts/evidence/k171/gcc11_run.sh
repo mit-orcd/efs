@@ -32,6 +32,10 @@ for t in k185_read get_integrity read_failure_admission read_refs_window client_
         opid_refresh_ack report_units_fast store_mkdir k188_written_end report_retry_eof mount_identity_rpc u4_xattr_receipt xattr_rpc_identity; do
     step merged-$t python3 tests/test_$t.py
 done
+# devel 510e9a496 (wave 157, protocol 9), the entries that open no socket
+for t in k137_status_map unlink_authority_errno report_session_admission declaration_gate_handler live_protocol_version; do
+        step merged-$t python3 tests/test_$t.py
+done
 export TSAN_OPTIONS="halt_on_error=1 detect_deadlocks=0 exitcode=66" # the TSan loop; other steps set their own
 # loaded rounds: 48 at a time on 24 cpus
 loop() { # name, runs, env, test names...

@@ -43,6 +43,11 @@ unit)
         opid_refresh_ack report_units_fast store_mkdir k188_written_end report_retry_eof mount_identity_rpc u4_xattr_receipt xattr_rpc_identity; do
         step merged-$t python3 tests/test_$t.py
     done
+    # devel 510e9a496 (wave 157, protocol 9): the status map, the errno of a changed name, the version pins
+    for t in k137_status_map unlink_authority_errno report_session_admission declaration_gate_handler live_protocol_version k163_stale_hint; do
+        step merged-$t python3 tests/test_$t.py
+    done
+    step merged-gc_status_expiry python3 tests/test_gc_status_expiry.py ./efs-mgmt
     # the member-view waits (monotonic clock) have no sliced harness: the unit binary builds the whole file
     step member_view bash -c 'make EFS_GIT_ID="$0" tests/test_member_view && ./tests/test_member_view' "$C"
     step append bash $K/append_linux.sh "$L/append"
@@ -86,6 +91,9 @@ mounted)
     mounted k106_halt_fsync python3 tests/test_k106_halt_fsync_live.py
     for p in grow-a grow-b full; do mounted b_geometry-$p env EFS_B_PHASES=$p python3 tests/test_b_geometry.py; done
     mounted k176_full_store python3 tests/test_k176_full_store.py
+    mounted k193_kind_errnos python3 tests/test_k193_kind_errnos.py
+    mounted k189_name_matrix python3 tests/test_k189_name_matrix.py root nested --families-ab
+    mounted decoder_refusal python3 tests/test_decoder_refusal.py
     for t in mount_silent_member k187_held_read_grow k195_read_unflushed_truncate read_own_bytes; do
         mounted $t python3 tests/test_$t.py
     done
