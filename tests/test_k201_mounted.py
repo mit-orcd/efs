@@ -4,7 +4,7 @@ overwrites and holes below the published size are published as before.
 
 Three private daemons. The writing mount is tests/faults/fullwait-client, which holds one chunk's flush (chunk 0
 unless said; EFS_FAULT_U1_HOLD, at most 8 s) until the test releases it; the other chunks are written meanwhile and
-their PUTs land.
+their PUTs land (waited for above the held chunk; one below it can queue behind the held one).
 Every look happens inside the hold, after the writer logged those PUTs, wrote one byte past the end and logged the
 REPORT that write() asked for.
 - new: a new file. The second mount sees size 0, and all of it after the release and close(). Without the rule: size
@@ -63,8 +63,8 @@ def write_held(m, hold, fifo, fd, data, k=0):
         assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
         if ci == k:
             m.wait_log(rf'u1-held phase=detached ino={ino} ci={k}\n', 5)
-    # every other PUT landed, then a REPORT of this file after the last landing
-    stored = ''.join(rf'(?=.*dcache ino={ino} ci={ci} put-record)' for ci in range(N) if ci != k)
+    # every PUT above the held one landed (one below it can sit behind the held one in the writer's own queue)
+    stored = ''.join(rf'(?=.*dcache ino={ino} ci={ci} put-record)' for ci in range(k + 1, N))
     m.wait_log(rf'(?s)\A.{{{mark}}}{stored}', 5)
     mark2 = len(m.text())
     assert os.pwrite(fd, TAIL, SIZE) == 1  # stays in the writer's cache until close()

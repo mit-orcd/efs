@@ -17,8 +17,9 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      (st_size, whether chunk 0 reads back) while held and for 40 s after; then, still before close(), whether the writer
                      logged an applied report of chunk 0 and what a fresh mount reads. Without the rule this is only the
                      baseline.
-  header twoends backwards  4 GiB quota, nothing fails; what holding records costs a live writer. A second thread
+  seq header twoends backwards  4 GiB quota, nothing fails; what holding records costs a live writer. A second thread
                      calls fsync() every 0.5 s (`fsync`: calls by result, the longest).
+                     seq: the control, 1 MiB write()s from 0 for 1 GiB or 90 s. No fsync() thread.
                      header: 100 bytes at offset 0 (a partial block, which stays in the cache), then 1 MiB write()s from
                      1 MiB for up to 1 GiB or 90 s, then a create() of another file. No fsync() thread.
                      twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 512 MiB each or 30 s.
@@ -353,7 +354,7 @@ def pattern(case):
                 got['bytes'] += took
                 if got['error']:
                     break
-            got['seconds'] = round(time.monotonic() - end + seconds, 1)
+            got['seconds'] = round(time.monotonic() - end + seconds, 2)
             stats.append(got)
 
         def syncing():
@@ -362,7 +363,9 @@ def pattern(case):
                 rc = result(os.fsync, fd)
                 syncs.append((rc, time.monotonic() - t))
 
-        if case == 'header':
+        if case == 'seq':
+            ts = [threading.Thread(target=writes, args=(range(0, 1024 * MB, MB), MB, 90))]
+        elif case == 'header':
             assert os.pwrite(fd, payload('h', 100), 0) == 100
             ts = [threading.Thread(target=writes, args=(range(MB, 1025 * MB, MB), MB, 90))]
         elif case == 'twoends':
@@ -370,7 +373,7 @@ def pattern(case):
         else:
             assert case == 'backwards', case
             ts = [threading.Thread(target=writes, args=(range(1024 * MB - BLK, -1, -BLK), BLK, 20))]
-        s = None if case == 'header' else threading.Thread(target=syncing)
+        s = None if case in ('seq', 'header') else threading.Thread(target=syncing)
         for t in ts + ([s] if s else []):
             t.start()
         for t in ts:
@@ -495,7 +498,7 @@ def run(case):
 
 
 CASES = ['full3', 'full4', 'full6', 'seqfar', 'farfirst', 'overwrite', 'slow', 'down']
-PATTERNS = ['header', 'twoends', 'backwards']
+PATTERNS = ['seq', 'header', 'twoends', 'backwards']
 assert all(a in CASES + PATTERNS + ['late', 'late-timeout'] or re.fullmatch(r'multi\d-w\d(-nocap)?(-q\d+)?', a) for a in sys.argv[2:]), CASES
 for name in sys.argv[2:] or CASES:
     try:
