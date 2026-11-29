@@ -167,9 +167,9 @@ static int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(vo
 static int copied;
 /* K176's view of the store: `heard` refusals during the call, a `final` verdict, a refused PUT of its own. */
 static uint64_t store_refusals;static int store_heard,store_final,put_fails,quiet_during,fence_in_pass;
-uint64_t efs_client_put_refused(void){return store_refusals;}
+uint64_t efs_client_put_refused(void){return __atomic_load_n(&store_refusals,__ATOMIC_RELAXED);} /* PUT threads bump it, as in the client */
 int efs_client_put_cluster_full(void){return store_final;}
-int efs_client_put_full_since(uint64_t mark){return store_heard&&store_refusals!=mark;}
+int efs_client_put_full_since(uint64_t mark){return store_heard&&__atomic_load_n(&store_refusals,__ATOMIC_RELAXED)!=mark;}
 static void flush_pipe_init(struct flush_pipe *p){p->rc=EFS_OK;}
 static int flush_pipe_add(struct flush_pipe *p,efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t o,uint32_t n,const struct efs_chunk_entry *obs){
  (void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;copied=1;efs_buf_free(b,l);
@@ -192,7 +192,7 @@ static int flush_pipe_drain(struct flush_pipe *p){
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
  (void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
  if(ndl<64)pass_dl[ndl++]=deadline;
- if(!quiet_during)store_refusals++; /* another drain's PUT is refused while this call runs */
+ if(!quiet_during)__atomic_fetch_add(&store_refusals,1,__ATOMIC_RELAXED); /* another drain's PUT is refused while this call runs */
  if(fence_in_pass&&ndl>=2)__atomic_store_n(&fenced,1,__ATOMIC_SEQ_CST); /* after the pass's own fence check */
  if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}
  *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
