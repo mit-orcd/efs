@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `1b27e33c576987ffd0a00bf7e6d68ccb563a067e`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 27,457 nodes, 112,612 directed typed edges, 1091 communities.
+Source base: `a9bd9dfb1a436f652a1015692cd0949333dfe3a7`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 27,462 nodes, 112,632 directed typed edges, 1114 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,16 +20,16 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 36327
+- `calls`: 36337
 - `case_of`: 124
-- `contains`: 38769
+- `contains`: 38776
 - `contract`: 50
 - `defines`: 2334
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 13725
+- `imports`: 13727
 - `imports_from`: 2011
 - `indirect_call`: 1403
 - `inherits`: 36
@@ -38,7 +38,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `method`: 1732
 - `rationale_for`: 2554
 - `references`: 2512
-- `references_path`: 1776
+- `references_path`: 1777
 - `regression_for`: 8
 - `tested_by`: 1842
 - `uses`: 227
@@ -46,7 +46,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Extraction warnings
 
 - warning: 1 file(s) had syntax errors and may be partially extracted: include/efs/protocol.h (error region at line 396, 927 symbol(s) extracted)
-- warning: 101 code file(s) yielded no symbols (0.31 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h, include/efs/frag_record.h (+96 more)
+- warning: 102 code file(s) yielded no symbols (0.32 MB) — a data file, or source this extractor models no symbols for: include/efs/batch_obs.h, include/efs/busy_pace.h, include/efs/checksum.h, include/efs/dir_layout.h, include/efs/erasure.h (+97 more)
 
 ## Limits
 
