@@ -160,3 +160,7 @@ K170	b	G	test_k170_drain_scratch,test_k170_open_flush,test_k170_replay_refusal	-
 K176	b	G	test_k176_full_store,test_k176_full_ask,test_pressure_admission,test_put_retry_budget	-	-	tcp	3	30
 K178	a	G,Q3R,Q6R,Q9R	test_soak_transport,test_qualify_standalone	*=identity+soak	-	rdma	9	80
 K197	a	G,Q3R,Q6R,Q9R	test_rdma_fork_poller	*=identity+soak	-	rdma	9	80
+K187	b	G	test_k187_held_read_grow,test_k185_read	-	-	tcp	3	30
+K195	b	G	test_k195_read_unflushed_truncate,test_k185_read	-	-	tcp	3	30
+K202	b	G	test_mount_silent_member	-	-	tcp	3	30
+K203	b	G	test_read_own_bytes	-	-	tcp	3	30

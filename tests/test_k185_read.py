@@ -17,11 +17,13 @@ def fn(s, head):
 
 
 epochs = ops[ops.index('#define EPOCH_SLOTS'):ops.index('/* Read keys of the local entries')]
+asked_ci = re.search(r'^#define SIZE_ASKED_CI .*$', ops, re.M).group(0) + '\n'
 job = read[read.index('struct chunk_get_job {'):]
 job = job[:job.index('\n};') + 4]
 run = fn(read, 'static int client_read_run(')
 wrap = read[read.index('#define READ_SNAPSHOT_ROUNDS'):]
 wrap = wrap[:wrap.index('\n}\n') + 3]
+catch_up = fn(ops, 'int efs_client_size_catch_up(')
 body = fn(read, 'static uint32_t refresh_end(') + fn(read, 'static int read_round_check(') + run + wrap
 put = fn(read, 'int efs_rdcache_put_owned(')
 
@@ -37,6 +39,10 @@ assert 'return read_round_check(ino, inode.content_epoch, 0, 0, moved);' in afte
 attr = (root / 'src/meta/meta_apply/attr.c').read_text()
 collect = attr[attr.index('int efs_meta_apply_getattr_rev('):]
 assert collect.index('load_append_cur(') < collect.index('&pend, &again);'), 'frontier read after the recheck'
+# A cache hit paints published spans first and this client's unpublished bytes over them, as a fetch does.
+hit = fn(read, 'static void *chunk_get_worker(')
+hit = hit[hit.index('if (acq == 0) {'):hit.index('efs_rdcache_invalidate(')]
+assert hit.index('overlay_chunk_deltas_ce(') < hit.index('efs_dcache_overlay('), 'own bytes painted under the spans'
 # The staging evictor's thread bounds the seen-epoch table.
 assert 'efs_client_epoch_sweep();' in fn((root / 'src/client/stage_evict.c').read_text(), 'static void *stage_evict_main(')
 
@@ -51,10 +57,11 @@ code = r'''
 #define CS 131072u
 int efs_chunk_size_valid(uint32_t cs){return cs==CS;}
 struct efs_client g_client;
-''' + epochs + r'''
+''' + asked_ci + epochs + r'''
 /* The model: a server file, and the client's one row and four chunk rows. A chunk's bytes are its generation. */
 static struct { uint64_t size, epoch; uint8_t gen[4]; } srv, cli;
 static struct { int have, view; uint8_t gen; uint64_t fence; } map[4];
+static int size_fresh; /* the size stamp (K187) */
 static int fresh, fenced, refreshed, pulls, pull_rc, refresh_rc, refresh_epoch_lag, unpub, hit_d, hit_r, rows_local;
 static __thread efs_ino_t t_seq_ino;static __thread uint64_t t_seq_next;static __thread int t_seq_run;
 static uint32_t data_chunk_size(void){return CS;}
@@ -73,8 +80,8 @@ int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_put_win_wait(efs_ino_t i){(void)i;return 0;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return unpub;}
-void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=0;}
-int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return fresh;}
+void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=size_fresh=0;}
+int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return a==SIZE_ASKED_CI?size_fresh:fresh;}
 /* A copy hit needs a fresh mapping to be asked for in production; here it serves the local row's bytes. */
 int efs_dcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!hit_d)return -1;memset(p,map[ci].gen,n);return 0;}
 int efs_rdcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!hit_r)return -1;memset(p,map[ci].gen,n);return 0;}
@@ -85,6 +92,21 @@ int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){pulls++;if(p
  fresh=1;return EFS_OK;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode*r){refreshed++;if(refresh_rc)return refresh_rc;
  efs_client_epoch_note(i,srv.epoch);cli.size=srv.size;cli.epoch=srv.epoch-refresh_epoch_lag;(void)r;return EFS_OK;}
+/* K187: the production size check. caught counts its requests; catch_rc fails the next one only; catch_keep: the row
+ * does not take the growth. */
+static int caught,catch_rc,catch_keep;
+static uint64_t map_fresh_now_us(void){return 1;}
+static void size_asked(efs_ino_t i,uint64_t us){(void)i;(void)us;size_fresh=1;}
+int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode*r){(void)e;caught++;
+ if(catch_rc){int rc=catch_rc;catch_rc=0;return rc;}memset(r,0,sizeof(*r));r->ino=i;r->size=srv.size;return EFS_OK;}
+int efs_client_stat_local(efs_ino_t i,struct efs_inode*r){(void)i;memset(r,0,sizeof(*r));r->size=cli.size;return EFS_OK;}
+static void adopt_rpc_inode(const struct efs_inode*r){if(!catch_keep){cli.size=r->size;fresh=0;}}
+''' + catch_up + r'''
+/* K195: stat()'s size into the caller's row copy, with the reply's epoch. */
+static int bounded,bound_rc;static uint64_t own_end;
+int efs_client_size_unpublished(efs_ino_t i,struct efs_inode*r){bounded++;if(bound_rc)return bound_rc;
+ efs_client_epoch_note(i,srv.epoch);uint64_t n=own_end>srv.size?own_end:srv.size;if(n<r->size)r->size=n;
+ r->content_epoch=srv.epoch-refresh_epoch_lag;return EFS_OK;}
 int efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)i;memset(k,0,(b-a)*sizeof(*k));return EFS_OK;}
 int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;return 1;}
 static void*demand_read_alloc(uint32_t n){return malloc(n);}
@@ -100,7 +122,7 @@ static unsigned char buf[4*CS];static size_t got;
 static efs_ino_t ino=100;
 static void old_file(uint64_t e){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=e;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=1;map[c].fence=e;map[c].gen=10+c;}
- fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=0;(void)rows_local;efs_client_epoch_note(ino,e);}
+ fresh=1;fenced=refreshed=pulls=pull_rc=refresh_rc=refresh_epoch_lag=unpub=hit_d=hit_r=caught=catch_rc=catch_keep=size_fresh=bounded=bound_rc=0;own_end=0;(void)rows_local;efs_client_epoch_note(ino,e);}
 static void peer_shrinks(uint64_t size){srv.size=size;srv.epoch++;for(int c=0;c<4;c++)srv.gen[c]=20+c;}
 static int rd(uint64_t off,size_t n){memset(buf,0xee,sizeof(buf));got=999;return efs_client_read(ino,off,n,(char*)buf,&got);}
 static int all(size_t a,size_t b,int v){for(size_t i=a;i<b;i++)if(buf[i]!=v)return 0;return 1;}
@@ -125,8 +147,20 @@ int main(void){
  assert(!rd(0,4*CS)&&got==4*CS&&all(0,CS,20)&&all(3*CS,4*CS,23)&&fenced==1&&!refreshed&&pulls==1);
  /* a local row (the writer's own, no view) is never "old" */
  old_file(2);for(int c=0;c<4;c++){map[c].view=0;map[c].fence=0;}assert(!rd(0,4*CS)&&!fenced);
- /* unpublished local data: this client keeps its own view */
- old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;assert(!rd(0,4*CS)&&got==4*CS&&!fenced&&!refreshed);
+ /* unpublished local data: its own mappings stand while no truncate is newer than the row */
+ old_file(2);unpub=1;map[0].fence=1;assert(!rd(0,4*CS)&&got==4*CS&&!fenced&&!bounded);
+ /* K195: a truncate seen before the read bounds it by stat()'s size; the row is neither refreshed nor lowered */
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;
+ assert(!rd(0,4*CS)&&got==CS&&all(0,CS,20)&&bounded==1&&fenced==1&&!refreshed&&cli.size==4*CS);
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;assert(!rd(2*CS,CS)&&!got&&bounded==1&&!refreshed);
+ /* first shown by this read's own pull: the round is repeated with the bound */
+ old_file(0);peer_shrinks(CS);unpub=1;fresh=0;assert(!rd(0,4*CS)&&got==CS&&all(0,CS,20)&&bounded==1&&!refreshed);
+ /* this client's own bytes past the server's end stay readable */
+ old_file(0);peer_shrinks(CS);efs_client_epoch_note(ino,1);unpub=1;own_end=3*CS;assert(!rd(0,4*CS)&&got==3*CS);
+ /* no inode: its own view; any other failure is the read's; a reply that stays behind ends in EBUSY */
+ old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=EFS_ERR_NOT_FOUND;assert(!rd(0,4*CS)&&got==4*CS);
+ old_file(0);efs_client_epoch_note(ino,1);unpub=1;bound_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got);
+ old_file(0);srv.epoch=1;efs_client_epoch_note(ino,1);unpub=1;refresh_epoch_lag=1;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&bounded==4);
  /* the refresh finds nothing: EBUSY, not the old length; any other failure is the read's */
  old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NOT_FOUND;assert(rd(0,4*CS)==EFS_ERR_BUSY&&!got&&refreshed==4);
  old_file(0);efs_client_epoch_note(ino,1);refresh_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got&&refreshed==1);
@@ -136,6 +170,20 @@ int main(void){
  old_file(0);fresh=0;pull_rc=EFS_ERR_NET;assert(!rd(0,4*CS)&&got==4*CS);
  old_file(1);fresh=0;pull_rc=EFS_ERR_NET;assert(rd(0,4*CS)==EFS_ERR_NET&&!got);
  old_file(1);fresh=0;pull_rc=EFS_ERR_NOT_FOUND;assert(!rd(0,4*CS)&&got==4*CS);
+ /* K187: a full answer asks nothing; one that stops at the cached size asks once and reads on when the file grew */
+ old_file(0);assert(!rd(0,4*CS)&&!caught);
+ old_file(0);cli.size=2*CS;assert(!rd(2*CS,CS)&&got==CS&&all(0,CS,12)&&caught==1);
+ old_file(0);cli.size=CS;assert(!rd(0,3*CS)&&got==3*CS&&all(2*CS,3*CS,12)&&caught==1);
+ old_file(0);assert(!rd(4*CS,CS)&&!got&&caught==1);
+ old_file(0);cli.size=CS;catch_keep=1;assert(!rd(2*CS,CS)&&!got&&caught==1);
+ /* a failed request keeps the cached answer, end of file included, and stamps nothing */
+ old_file(0);cli.size=CS;catch_rc=EFS_ERR_NET;assert(!rd(CS,CS)&&!got&&caught==1&&!size_fresh);
+ old_file(0);cli.size=CS;catch_rc=EFS_ERR_NET;assert(!rd(0,2*CS)&&got==CS&&caught==1);
+ /* the request answers BUSY once, then OK: the next read sees the growth */
+ old_file(0);cli.size=CS;catch_rc=EFS_ERR_BUSY;assert(!rd(CS,CS)&&!got);
+ assert(!rd(CS,CS)&&got==CS&&all(0,CS,11)&&caught==2);
+ /* an answered one is not repeated while its stamp is fresh */
+ old_file(0);assert(!rd(4*CS,CS)&&!got&&!rd(4*CS,CS)&&!got&&caught==1);
  /* the writer's image takes only a row no server installed */
  old_file(1);puts_taken=0;assert(!efs_rdcache_put_owned(ino,0,buf,CS)&&!puts_taken);
  map[0].view=0;struct efs_chunk_entry own;assert(!efs_export_get_chunk(NULL,ino,0,&own));

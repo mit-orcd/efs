@@ -1674,7 +1674,6 @@ static void *chunk_get_worker(void *arg)
         return NULL;
     }
     if (acq == 0) {
-        efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
         /* The cached image is the base. Spans published after it was
          * stored are not in it; paint them or the read hides a peer
          * (peer_overlap_pwrite_chunk_straddle). */
@@ -1682,8 +1681,11 @@ static void *chunk_get_worker(void *arg)
             ? overlay_chunk_deltas_ce(job->ino, job->ci, job->chunk,
                                        chunk_size, &cached_view)
             : EFS_ERR_STALE;
-        if (job->rc == EFS_OK)
+        if (job->rc == EFS_OK) {
+            /* Own unpublished bytes last, as after a fetch: a peer's span painted over them hid them. */
+            efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
             return NULL;
+        }
         /* A span this map names is gone (folded and reaped): the cached
          * base is stale too. Drop it and fetch against a fresh row. */
         efs_rdcache_invalidate(job->ino, job->ci);
@@ -2268,7 +2270,8 @@ static uint32_t refresh_end(uint32_t ci0, uint32_t ci1, int sequential,
  * the old length), or if a server-installed mapping is older than the size
  * (it may name bytes the truncate discarded). Then fence the mappings, refresh
  * an old size, and set *moved so the read runs again. A client that holds
- * unpublished data for the file keeps its own view. */
+ * unpublished data for the file keeps its own mappings and row: the next round
+ * takes stat()'s size for an old one (K195). */
 static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
                             uint32_t ci1, int *moved)
 {
@@ -2286,10 +2289,13 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
         }
         pthread_mutex_unlock(&g_client.idx_mu);
     }
-    if ((!old_size && !old_map) || efs_client_ino_has_unpublished_data(ino))
+    if (!old_size && !old_map)
+        return EFS_OK;
+    int unpublished = efs_client_ino_has_unpublished_data(ino);
+    if (unpublished && !old_size)
         return EFS_OK;
     efs_client_map_opened(ino);
-    if (old_size) {
+    if (old_size && !unpublished) {
         struct efs_inode row;
         rc = efs_client_stat_refresh(ino, &row);
         if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
@@ -2438,6 +2444,19 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
     int window_rc = efs_dcache_put_win_wait(ino);
     if (window_rc < 0)
         return window_rc;
+    /* K195: unpublished data makes the row refuse a peer's shrink. Once a reply has shown a newer truncate, this
+     * round is bounded by the size stat() reports, with mappings pulled again.
+     * shortcut: one GETATTR a read until the data is published; keep the answer if that shows in a profile. */
+    uint64_t seen;
+    if (efs_client_epoch_seen(ino, &seen) == EFS_OK && seen > inode.content_epoch &&
+        efs_client_ino_has_unpublished_data(ino)) {
+        efs_client_map_opened(ino);
+        int urc = efs_client_size_unpublished(ino, &inode);
+        if (urc == EFS_ERR_NOT_FOUND)
+            inode.content_epoch = seen; /* removed and held open: its own row stands */
+        else if (urc != EFS_OK)
+            return urc;
+    }
     uint64_t file_size = inode.size;
 
     if (offset >= file_size) {
@@ -2692,13 +2711,29 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len)
 {
     EFS_METRIC_SCOPE(EM_READ);
-    for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS; round++) {
+    int asked = 0;
+    for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         int moved = 0;
         int rc = client_read_run(ino, offset, size, buf, out_len, &moved);
-        if (rc != EFS_OK || !moved)
+        if (rc != EFS_OK)
             return rc;
-        if (out_len)
+        if (moved) {
             *out_len = 0;
+            round++;
+            continue;
+        }
+        /* K187: a short answer ends at the cached size, which another client's write does not move. Ask once; the
+         * repeat is not a round. */
+        if (*out_len < size && !asked) {
+            asked = 1;
+            int grew = 0;
+            /* A failed request keeps this answer, end of file included: no new error on a file nobody changed. */
+            if (efs_client_size_catch_up(ino, offset + *out_len, &grew) == EFS_OK && grew) {
+                *out_len = 0;
+                continue;
+            }
+        }
+        return EFS_OK;
     }
     /* Never a splice of two states: the reader retries. */
     return EFS_ERR_BUSY;

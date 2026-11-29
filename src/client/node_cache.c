@@ -284,9 +284,20 @@ int efs_client_view_mount(void)
         uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
         for (uint32_t i = 0; i < n; i++) {
             struct efs_membership m;
-            int fd = efs_connect_declared(g_client.nodes[i].addr, g_client.nodes[i].port);
+            int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
             if (fd < 0)
                 continue;
+            /* Start-up: a member that took the connection and stays silent gets the declaration
+             * wait of protocol_check (3 s), not the reply wait. */
+            efs_set_recv_timeout(fd, 3000);
+            efs_set_send_timeout(fd, 3000);
+            int drc = efs_fd_declare(fd);
+            if (drc != EFS_OK) {
+                fprintf(stderr, "membership view: node %u refused or did not answer the protocol "
+                        "%u declaration (rc=%d)\n", g_client.nodes[i].id, EFS_PROTOCOL_VERSION, drc);
+                close(fd);
+                continue;
+            }
             efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
             efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
             last = view_reply(fd, NULL, &m);
@@ -1343,13 +1354,17 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
     if (fd < 0)
         return -1;
 
-    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    /* A silent member gets the declaration wait of protocol_check (3 s), so that the next
+     * bootstrap address is tried soon; the reply keeps the I/O wait. */
+    efs_set_recv_timeout(fd, 3000);
+    efs_set_send_timeout(fd, 3000);
     /* W133: LIST_NODES is served only on a declared connection. */
     if (efs_fd_declare(fd) != EFS_OK) {
         close(fd);
         return -1;
     }
+    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
 
     uint8_t type;
     void *payload = NULL;
