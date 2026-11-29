@@ -3,6 +3,7 @@
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ def run(name, code, output):
         src.write_text(code)
         command = [*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', '-O0',
                    '-Wall', '-Wextra', '-Werror', '-I' + str(ROOT / 'include'),
+                   '-I' + str(ROOT / 'src/sim'),
                    str(src), '-pthread', '-o', str(binary)]
         compiled = subprocess.run(command, text=True, capture_output=True)
         (output / (name + '.compile.log')).write_text(compiled.stdout + compiled.stderr)
@@ -80,7 +82,7 @@ int main(void) {
         assert(efs_query_disk_path(&d,depth+1,1,storage+1,EFS_MAX_PATH)==EFS_OK);
         assert(strlen(storage+1)==2*depth-1 && storage[0]==0x5a && storage[EFS_MAX_PATH+1]==0x5a);
         for(unsigned i=0;i<2*depth-1;i++)assert(storage[i+1]==(i%2?'/':'a'));
-        assert(links==depth && moves==depth && moved==1ULL+depth*(depth-1ULL) && copied==depth);
+        assert(links==depth && moves==1 && moved==2ULL*depth && copied==depth);
         printf("%s{\"depth\":%u,\"output_bytes_with_nul\":%u,\"ancestor_lookups\":%llu,\"memmove_calls\":%llu,\"memmove_bytes\":%llu,\"memcpy_bytes\":%llu}",
                c?",":"",depth,2*depth,links,moves,moved,copied);
         assert(efs_query_disk_path(&d,depth+1,1,storage+1,2*depth-1)==EFS_ERR_NAMETOOLONG);
@@ -99,7 +101,7 @@ def inbox_probe():
     for statement in tree.body:
         if isinstance(statement, ast.With):
             break
-        if not isinstance(statement, (ast.Import, ast.ImportFrom, ast.Assign, ast.Expr)):
+        if not isinstance(statement, (ast.Import, ast.ImportFrom, ast.Assign, ast.Expr, ast.Assert)):
             raise RuntimeError('fixture setup changed; review before extracting')
         prefix.append(statement)
     namespace = {'__file__': str(test)}
@@ -111,17 +113,15 @@ def inbox_probe():
     code = namespace['code'].split('int main(void){', 1)[0]
     source = (ROOT / 'src/server/raft_host.c').read_text()
     limit = next(line.split()[-1] for line in source.splitlines() if line.startswith('#define HOST_INBOX_MAX '))
-    assert limit == '256' and code.count('#define HOST_INBOX_MAX 16') == 1
-    code = code.replace('#define HOST_INBOX_MAX 16', '#define HOST_INBOX_MAX ' + limit)
-    needle = 'if(frames[i].consume && item.buf==frames[i].identity &&'
-    assert code.count(needle) == 1
-    code = code.replace(needle, 'if((retire_checks++,frames[i].consume) && item.buf==frames[i].identity &&')
-    return '#include <stdio.h>\nstatic unsigned long long retire_checks;\n' + code + r'''
+    assert limit == '256' and code.count('#define HOST_INBOX_MAX 256') == 1
+    # The registered fixture counts evaluations in the production predicate.
+    assert '(++candidate_checks,frames[i].consume)' in code
+    return code + r'''
 #undef free
 static void trial(unsigned total,unsigned controls,int handled,int comma) {
     struct efs_raft_host h={0}; current=&h; h.g[1].group=2;
     assert(!pthread_mutex_init(&h.inbox_mu,NULL));
-    calls=decoded=published=woken=0; discarded=0;retire_checks=0;forced_result=handled;
+    calls=decoded=published=woken=0; discarded=0;candidate_checks=0;forced_result=handled;
     efs_batch_obs_on=0;append_race=0;
     for(unsigned i=0;i<total;i++) {
         uint8_t *p=calloc(1,EFS_WIRE_RAFT_HDR_LEN);assert(p);
@@ -132,11 +132,11 @@ static void trial(unsigned total,unsigned controls,int handled,int comma) {
     }
     host_pending_reads(&h);
     unsigned consumed=handled==1?controls:0;
-    unsigned long long expected=consumed?controls*(controls+1ULL)/2+(total-controls)*(unsigned long long)controls:0;
-    assert((unsigned)calls==controls && discarded==consumed && retire_checks==expected);
+    unsigned expected=consumed?controls:0;
+    assert((unsigned)calls==controls && discarded==consumed && candidate_checks==expected);
     assert((unsigned)h.inbox_n==total-consumed && h.inbox_bytes==(total-consumed)*EFS_WIRE_RAFT_HDR_LEN);
     printf("%s{\"inbox_entries\":%u,\"captured_controls\":%u,\"handled_result\":%d,\"retirement_tests\":%llu,\"consumed\":%u,\"retained\":%d}",
-           comma?",":"",total,controls,handled,retire_checks,discarded,h.inbox_n);
+           comma?",":"",total,controls,handled,(unsigned long long)candidate_checks,discarded,h.inbox_n);
     for(int i=0;i<h.inbox_n;i++)free(h.inbox[i].buf);
     pthread_mutex_destroy(&h.inbox_mu);
 }
@@ -149,27 +149,22 @@ int main(void) {
 
 
 def codecs_probe():
-    helpers = []
-    for i, name in enumerate(('sim_dir', 'sim_raft')):
-        text = (ROOT / ('src/sim/' + name + '.c')).read_text()
-        for fn, signature in [('wr64', 'static void wr64('), ('rd64', 'static uint64_t rd64(')]:
-            helpers.append(function(text, signature).replace(fn + '(', fn + '_' + str(i) + '('))
-    return r'''
-#include "efs/byteorder.h"
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
-''' + '\n'.join(helpers) + r'''
-int main(void) {
-    uint64_t values[]={0,1,UINT64_MAX,UINT64_C(0x8000000000000000),UINT64_C(0x0102030405060708)};
-    unsigned cases=0;
-    for(unsigned offset=0;offset<8;offset++)for(unsigned i=0;i<sizeof(values)/sizeof(values[0]);i++) {
-        uint8_t a[24],b[24],expected[24];memset(a,0xa5,sizeof(a));memset(b,0xa5,sizeof(b));memset(expected,0xa5,sizeof(expected));
-        wr64_0(a+offset,values[i]);wr64_1(b+offset,values[i]);efs_store_be64(expected+offset,values[i]);
-        assert(!memcmp(a,expected,sizeof(a))&&!memcmp(b,expected,sizeof(b)));
-        assert(rd64_0(a+offset)==values[i]&&rd64_1(b+offset)==values[i]&&efs_load_be64(expected+offset)==values[i]);cases++;
-    }
-    printf("{\"unaligned_width64_cases\":%u,\"existing_shared_helper_equivalent\":true}\n",cases);return 0;
+    # Exercise the actual simulator call sites against the regression's
+    # independent byte oracle after duplicate local codecs were removed.
+    path = ROOT / 'tests/test_sim_be64.py'
+    spec = importlib.util.spec_from_file_location('sim_be64_probe', path)
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(ROOT / 'tests'))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
+    code = module.build_source()
+    tail = '    return 0;\n}\n'
+    assert code.endswith(tail)
+    return '#include <stdio.h>\n' + code[:-len(tail)] + r'''
+    puts("{\"unaligned_width64_cases\":40,\"simulator_call_sites_and_shared_helpers\":true}");
+    return 0;
 }
 '''
 
@@ -179,7 +174,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(); output = args.output.resolve(); output.mkdir(parents=True, exist_ok=False)
     source_files = ['src/meta/query_disk.c', 'src/server/raft_host.c', 'src/sim/sim_dir.c',
-                    'src/sim/sim_raft.c', 'include/efs/byteorder.h', 'tests/test_raft_pending_reads.py']
+                    'src/sim/sim_raft.c', 'include/efs/byteorder.h', 'tests/test_raft_pending_reads.py', 'tests/test_sim_be64.py']
     report = {'source': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
               'platform': platform.platform(), 'python': platform.python_version(),
               'source_sha256': {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in source_files},
