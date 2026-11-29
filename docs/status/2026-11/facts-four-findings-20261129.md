@@ -10,7 +10,7 @@ measurements. No product code changed, nothing fixed. Related rows: [K129](../k/
 |---|---|---|
 | 1 | a shrinking `ftruncate()` beside multi-chunk writes is nearly always refused | **PASS** (refuted): `ftruncate()` returned 0 in 4741 of 4741 calls |
 | 1 | the writer beside another mount's truncates | **FAIL**: its next `fsync()` takes 2.4 to 3.2 s; with a truncate every 0.2 s and 1 MiB writes, one `fsync()` returned `EIO` after 30 s in 4 of 4 runs |
-| 2 | a late PUT leaves cut bytes that a later extend shows: `ftruncate()` | **PASS** (not reproduced; the exact window was not forced on its own) |
+| 2 | a late PUT leaves cut bytes that a later extend shows: `ftruncate()` | not reproduced in the rounds run; the claimed window (a flush restarted between the truncate's flush and its apply) **NOTRUN** |
 | 2 | the same with `write()` beside `open(O_TRUNC)` | **FAIL**: size 0, `fsync()` 0, and a later extend shows the written bytes (22 of 40 and 12 of 40 rounds, slow PUTs) |
 | 3 | `link()` can show a short file after `fsync()` | **FAIL**: unflushed writes are cut off the file, `fsync()` returns 0 (120 of 120), when the mount still holds the new name |
 | 4 | bytes another client synced beside a dead appender are lost | **PASS**: 70 of 70 present after the fence, 20 of them with that client killed too |
@@ -42,6 +42,7 @@ EFS_EVIDENCE_PORTS=19450-19499 $P scripts/evidence/facts/late_put.py
 EFS_EVIDENCE_PORTS=19450-19499 $P scripts/evidence/facts/link_size.py --rounds 20
 EFS_EVIDENCE_PORTS=19450-19499 $P scripts/evidence/facts/dead_appender.py --runs 5
 EFS_EVIDENCE_PORTS=19450-19499 $P scripts/evidence/facts/dead_appender.py --runs 5 --cells far,inside,straddle,nosync,killb-far,killb-inside,killb-straddle
+EFS_EVIDENCE_PORTS=19450-19499 $P scripts/evidence/facts/dead_appender.py --runs 5 --cells straddle,killb-straddle,below
 EFS_EVIDENCE_PORTS=19400-19499 $P scripts/evidence/facts/truncate_beside.py --seconds 60 --dbg --cells multi:same:0:above:1:8,multi:same:50:above,multi:other:0:above:1:8:ac,multi:other:20:burst,multi:other:20:burst,multi:other:20:burst
 ```
 
@@ -72,8 +73,10 @@ one-thread cells that `fsync()` every write, the 0.2 s cells aside; 15 to 33 wit
 - After each truncate **from another mount** the writer's next `fsync()` takes 2.4 to 3.2 s (client
   `report-stale ... pull_ms=3151`), against a median of 2 to 8 ms. Same mount: no stall (max 3 to 54 ms).
 - A call every 0.2 s, 1 MiB writes: one `fsync()` `EIO` after 29,995 ms (`report-sync-fail ... stage=report`) in each
-  of 4 runs (17 `fsync()` 0, 1 `EIO` per run); the 128 KiB twin, one run, 0 of 83. Cause of the stall not traced;
-  whether the failed bytes arrived later not checked.
+  of 4 runs (17 `fsync()` 0, 1 `EIO` per run); the 128 KiB twin, one run, 0 of 83. This breaks the invariant of
+  [K38](../k/K038.md) (no `EIO` for a write on a healthy cluster) with another trigger. Cause of the stall not traced.
+  The client log of one run shows the next report replaying 16 chunks, which suggests the failed 8 were kept; the bytes
+  were not checked.
 - No status command or log shows the age of the oldest publication mark or the retire latency. Polling pin keys with
   `efs-mgmt kvdigest` was too slow under load to measure a lifetime.
 
