@@ -10,14 +10,45 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis only: no `src/` chan
 | K205 over RDMA (fcstor006) | **10 of 12 FAIL** (`write()` `EAGAIN` or short count after about 30 s). 9 carry the client's lost PUT-ticket exchange to the stopped member (path b, session K171). **1 (`stall-3-2-3-3`) is path a alone.** 2 PASS. |
 | "A member forwarding a mutation waits 30 s and does not pick again after the election" | **Confirmed.** |
 | K204 forced | **FAIL**: `ftruncate()` (shrink) returned `EBUSY` after 8.0 s, **9 calls in 130 runs with a leader stopped** (9379 calls); **0 in 40 runs with a graceful leader transfer** (1765 calls). |
-| K204 = the K205 forward? | **1 of 9 yes; the others are leftover transaction records** (below). |
+| K204 = the K205 forward? | **1 of 9 yes; the other 8 are refusals on leftover transaction records** (below). |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
 
 ## What the application sees
 
 * `write()`, 1 MiB, one member of three stopped: -1 `EAGAIN`, or 1,048,528 of 1,048,576 bytes, after about 30 s. A healthy quorum should accept the full count; the descriptor is not `O_NONBLOCK`.
-* `ftruncate(fd, 4096)` on a 2 MiB file, one member stopped 10 s: -1 `EBUSY` after 8.0 s. POSIX has no `EBUSY` for `ftruncate()`, expects success once a quorum serves, and expects a failed call to leave the file unchanged. In **4 of the 9** a fresh mount then read 4096 bytes: the call failed and the file was cut.
+* `ftruncate(fd, 4096)` on a 2 MiB file, one member stopped 10 s: -1 `EBUSY` after 8.0 s. POSIX has no `EBUSY` for `ftruncate()`, expects success once a quorum serves, and expects a failed call to leave the file unchanged. In **4 of the 9** a fresh mount then read 4096 bytes: the call failed and the file was cut. One of the four is M3 (cut before the reply). The other three are calls whose first attempt sat on the stopped member (runs 5, 14 second, 50): the resumed member finished the request **after** `EBUSY` was returned. In the fourth call of that shape (run 13 second) the application's next `pwrite()`/`fsync()` had completed first and the late request was refused (`truncate-end rc=-14`), so no case showed a late cut over newer data; the refusal rests on the handler comparing the caller's observed state (by reading).
+
+## Every K205 run
+
+Run = `<leader group 0>-<leader group 2>-<stopped member>-<round>`. A cell is the one `write()` that did not return the full 1 MiB (errno or bytes, duration), else "full" and the longest call. `close()` returned 0 at once in every run.
+
+| Transport, run | file f `write()` | file g `write()` | `fsync()` f / g, all 0 |
+|---|---|---|---|
+| TCP 1-3-3-1 | full, longest 7.56 s | full, longest 7.7 s | 0.13 / 0.16 s |
+| TCP 1-3-3-2 | full, longest 29.95 s | full, longest 8.25 s | 0.17 / 0.2 s |
+| TCP 1-3-3-3 | full, longest 7.55 s | full, longest 7.67 s | 0.25 / 0.23 s |
+| TCP 2-3-3-1 | full, longest 7.37 s | full, longest 7.38 s | 0.21 / 0.12 s |
+| TCP 2-3-3-2 | full, longest 7.45 s | full, longest 7.64 s | 1.25 / 0.03 s |
+| TCP 2-3-3-3 | full, longest 29.95 s | full, longest 8.08 s | 0.1 / 0.14 s |
+| TCP 3-1-3-1 | full, longest 30.7 s | full, longest 7.91 s | 0.02 / 0.03 s |
+| TCP 3-1-3-2 | full, longest 6.29 s | full, longest 6.32 s | 0.09 / 0.12 s |
+| TCP 3-1-3-3 | full, longest 7.58 s | full, longest 7.74 s | 0.19 / 0.13 s |
+| TCP 3-2-3-1 | full, longest 7.08 s | full, longest 7.52 s | 0.19 / 0.16 s |
+| TCP 3-2-3-2 | full, longest 29.95 s | full, longest 7.58 s | 0.21 / 0.16 s |
+| TCP 3-2-3-3 | full, longest 7.21 s | full, longest 7.08 s | 0.13 / 0.3 s |
+| RDMA 1-3-3-1 | EAGAIN, 30.3 s | EAGAIN, 30.3 s | 0.07 / 0.06 s |
+| RDMA 1-3-3-2 | EAGAIN, 30.17 s | full, longest 30.23 s | 0.07 / 0.05 s |
+| RDMA 1-3-3-3 | EAGAIN, 30.5 s | EAGAIN, 30.48 s | 0.07 / 0.11 s |
+| RDMA 2-3-3-1 | 1048528 B, 30.16 s | EAGAIN, 30.03 s | 0.07 / 0.06 s |
+| RDMA 2-3-3-2 | full, longest 7.03 s | full, longest 3.91 s | 0.14 / 0.1 s |
+| RDMA 2-3-3-3 | 1048528 B, 30.17 s | 1048528 B, 30.21 s | 0.52 / 0.06 s |
+| RDMA 3-1-3-1 | full, longest 23.53 s | 1048528 B, 30.53 s | 0.12 / 0.07 s |
+| RDMA 3-1-3-2 | 1048528 B, 30.37 s | 1048528 B, 30.32 s | 0.07 / 0.07 s |
+| RDMA 3-1-3-3 | EAGAIN, 30.04 s | 1048528 B, 30.19 s | 0.05 / 0.07 s |
+| RDMA 3-2-3-1 | full, longest 9.11 s | full, longest 8.54 s | 0.09 / 0.13 s |
+| RDMA 3-2-3-2 | EAGAIN, 30.17 s | full, longest 30.22 s | 0.11 / 0.05 s |
+| RDMA 3-2-3-3 | EAGAIN, 30.05 s | 1048528 B, 31.04 s | 0.04 / 0.03 s |
 
 ## K205 path a
 
@@ -50,15 +81,24 @@ Counts per series (stop = SIGSTOP of the named group's leader for 10 s):
 | group 0 stop, traced | 20 | 1639 | 0 (longest 7.72 s) |
 | group 0 stop, traced | 70 | 5521 | 1 (run 50) |
 
-**M1, undecided pins of the stopped member's truncate (run 50, traced; run 5 by the same shape).** Member 1 stops while its truncate holds pins (a transaction with 9 parts, no decision). The mount waits 6 s for member 1, retries on member 2, and member 2's pin PREPARE is refused 16 times per attempt (`pin=16`, pending record `decision=0`, age 7.0 s). The mount gives up at 8.0 s. Recovery aborts the transaction at age 9.9 s (`HOST_REC_AGE_NS` 5 s plus a 5 s re-arm). 2.1 s after the failed call the resumed member 1 logs `truncate-end rc=0`: **its request ran on and cut the file**.
+| Cause | `EBUSY` calls | Which |
+|---|---|---|
+| M1 undecided truncate pins | 2 | run 50 (traced), run 5 (inferred: same shape, no trace) |
+| M2 retained publication pin | 4 | runs 12, 13 first and third, 14 first: `attempts=7`, every answer `BUSY` (inferred) |
+| M1 or M2, not separable | 2 | runs 13 second and 14 second: first attempt on the stopped member while the M2 pin stood |
+| M3 the K205 forward | 1 | group 2 stop run 10 (log) |
 
-**M2, the retained pin of a committed publication (shown by trace; 6 `EBUSY` of the first series attributed by signature).** A publication (`fsync()`) is decided COMMIT and its coordinator stops before TXN_RETIRE. `truncate_lazy_inner` refuses every shrink with `BUSY` while such a pin exists (`efs_meta_pub_pinned`, `src/meta/meta_apply/append.c:384`). Traced: `propose=16` with a pending record `pin_only=1 decision=1` on the inode's shard (calls of 4.4 and 2.3 s). The recovery pass skips that record (`raft_host.c:10907`) and leaves it to the decision sweep, which reads 256 decision keys, deleted ones included, per pass of at least 5 s: sweeps at age 23.9 s and 60.4 s were logged, with pages of 0 live records before them. In the first series, runs 12 to 14 are one episode on one cluster: `EBUSY` six times over about 50 s, also while all members were running, forwarded TRUNCATE entries answered `BUSY` in milliseconds, and the first success right after the 60.4 s sweep. That series did not record pending records, so the attribution is **inferred**.
+**M1, undecided pins of the stopped member's truncate.** Member 1 stops while its truncate holds pins (a transaction with 9 parts, no decision). The mount waits 6 s for member 1, retries on member 2, and member 2's pin PREPARE is refused 16 times per attempt (the loop at `src/server/raft_host.c:24774-24791`; traced `pin=16`, pending record `decision=0`, age 7.0 s). The mount gives up at 8.0 s (`src/client/inode_rpc.c:1470`). Recovery aborts the transaction at age 9.9 s: `HOST_REC_AGE_NS` is 5 s (`raft_host.c:10653`, tested at `:10901`) and a shard with something found is looked at again one age period later (`:10929`). 2.1 s after the failed call the resumed member 1 logs `truncate-end rc=0`: its request ran on and cut the file.
 
-**M3, the K205 forward (group 2 stop, run 10).** Member 1, running, applied the truncate, then forwarded the batched RESOLVE to group 2's stopped leader and waited 10013 ms, until that member resumed (reply `NOT_PRIMARY`, not sent again). `truncate-end rc=0 ms=10022`; the mount's single attempt ran out at 8.0 s: `EBUSY`, file already 4096 bytes.
+**M2, the retained pin of a committed publication.** A publication (`fsync()`) is decided COMMIT and its coordinator stops before TXN_RETIRE. `truncate_lazy_inner` refuses every shrink with `BUSY` while such a pin exists (`efs_meta_pub_pinned`, `src/meta/meta_apply/append.c:384`). Traced as stalls, not as an `EBUSY`: `propose=16` with a pending record `pin_only=1 decision=1` on the inode's shard (calls of 4.4 and 2.3 s). The recovery pass skips that record (`raft_host.c:10907`) and leaves it to the decision sweep, which reads 256 decision keys, deleted ones included, per pass (`efs_txn_scan_decisions`, `src/meta/txn.c:1613`) and passes again no sooner than 5 s. In a traced series, pages logged `visited=0 live=0 complete=0` preceded a sweep at age 23.9 s; the first series, which logged no pages, has a sweep at age 60.4 s. In the first series runs 12 to 14 are one episode on one cluster: `EBUSY` six times over about 50 s, also while all members were running, forwarded TRUNCATE entries answered `BUSY` in milliseconds, and the first success right after the 60.4 s sweep. That series recorded no pending records, so the attribution is **inferred**.
 
-In the windows examined for M1 and M2 (runs 50 and 12 to 14) no running member waited 1 s or more on a forward, so a forward cut does not fix them.
+Limits of M2: each K204 series reuses one cluster and moves a leader about every 12 s, the pages show different members sweeping the same shard and starting from the beginning again, so 23.9 s and 60.4 s are ages **under that churn**, and "9 in 130" is a count, not a rate.
 
-The original K204 sighting (intel2) is **not attributed**: its mount log shows `EBUSY` after the 8 s bound (`retry-stop type=63 attempts=6 last_status=5 elapsed_ms=7997`, not "about 1 s"), group 2 changed leader 0.5 s before the call, and nothing records pending transactions.
+**M3, the K205 forward (group 2 stop, run 10).** Member 1, running, applied the truncate, then forwarded the batched RESOLVE of its pins (`raft_host.c:24840-24841`) to group 2's stopped leader and waited 10013 ms (`:5417`), until that member resumed (reply `NOT_PRIMARY`, not sent again). `truncate-end rc=0 ms=10022`; the mount's single attempt ran out at 8.0 s (`attempts=1 last_status=255`): `EBUSY`, file already 4096 bytes.
+
+In the windows examined (runs 50 and 12 to 14) no running member waited 1 s or more on a forward, so a forward cut does not fix M1 or M2.
+
+The original K204 sighting (intel2) is **not attributed**: its mount log shows `EBUSY` after the 8 s bound (`retry-stop type=63 attempts=6 last_status=5 elapsed_ms=7997`, not "about 1 s"), group 2 changed leader 0.5 s before the call, and nothing records pending transactions. Its shape (`attempts` near 7, last answer `BUSY`) is that of the M2 rows, which is a resemblance only (inferred).
 
 ## Not shown, limits
 
@@ -72,8 +112,8 @@ The original K204 sighting (intel2) is **not attributed**: its mount log shows `
 | Command | Safe to send again | Ground |
 |---|---|---|
 | DECIDE 6 | yes | same decision answers OK, a different one `PROTO` (`txn.c:1367-1421`) |
-| RESOLVE 7, DROP 8, also batched in 88 | yes | a second apply finds no records and answers OK (`txn_resolve_acc`, `efs_txn_drop` `txn.c:1248`) |
-| TXN_RETIRE 83 | yes | already retired answers OK; after the 60 s retention `NOT_FOUND` (`txn.c:1470`) |
+| RESOLVE 7, DROP 8, also batched in 88 | yes | a second apply finds no records and answers OK (`txn_resolve_acc`, `efs_txn_drop` `txn.c:1248`); the per-record scan callbacks and the `efs_meta_apply_txn_*` wrappers were not read |
+| TXN_RETIRE 83 | yes | already retired answers OK; after the 60 s retention `NOT_FOUND` (`txn.c:1470`; the top of the function read, not its wrapper) |
 | PREPARE 5, also batched in 88 | only the exclusive and exact-value kinds | same transaction answers OK (`txn.c:416`, `:497`); guard, reduce and publication kinds **not verified** |
 | TRUNCATE 15 | not claimed | duplicate handled by decision and receipt, but the publication-pin refusal (`append.c:384`) comes before the receipt lookup (`:390`) |
 | all others (REPORT_PUBLISH 41, guards 97/98, ticket batch 91, ...) | not verified | |
