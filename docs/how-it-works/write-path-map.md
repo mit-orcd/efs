@@ -190,11 +190,11 @@ Tests: `tests/test_report_pressure.py`
 
 Does: Bounds the REPORT workload: a request reserves records/bytes (`efs_client_report_admit`, default 8192 records, 16 MiB, 8000 ms wait) and an inode takes one of 64 publication slots (`pub_take_locked`) before its marks are detached; `write_accept_begin/end` stop a write from installing a body while its inode is being published. All three waits are in order of arrival and end on events (K171): a held inode in `pub_get_locked`, a full slot table in `pub_room`, the record budget in `report_room`. A caller that waits for a held inode marks its holders (`pub_want_locked`): a background REPORT sends one receive bound at a time and, when a reply is lost and its slot is marked, gives the slot up (`report-yield`), its records still marked.
 
-State: `pub_slots[]`, `pub_cv`, `pub_queue`, `pub_room`, `pub_held[]`, `pub_work[]`, `report_room`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local.
+State: `pub_slots[]`, `pub_cv`, `pub_queue`, `pub_room`, `pub_held[]`, `pub_work[]`, `report_room`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local. A REPORT ends its slot through `report_release_held`: a file whose records it held is marked on its dirty record, and each chunk of it that lands from then on asks for its REPORT (`report_landed_note`), as does, at that end, one that landed while the REPORT had the slot; the file's next REPORT takes the record and the mark with it. A round that holds nothing marks nothing.
 
 Entry points: `efs_client_report_admit`, `efs_client_report_unreserve`, `efs_client_report_pressure_stats`. Also called from other files: `efs_client_report_admit` `efs_client_report_pressure_stats` `efs_client_report_unreserve` `report_landed_note`
 
-Functions: `pub_slot_holds` `pub_want_locked` `pub_wanted` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `pub_wait_end_ms` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note`
+Functions: `pub_slot_holds` `pub_want_locked` `pub_wanted` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `pub_wait_end_ms` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note` `report_release_held`
 
 Logs: `report-pressure`, `report-admission timeout`, `report-landed`.
 
@@ -258,7 +258,7 @@ Tests: `tests/test_fold_observation.py` `tests/test_writer_fence_merge.py` `test
 
 ## Meta flush batching
 
-Does: The flush pool: `efs_client_note_meta_change` counts dirty operations and, past the threshold (or when an inode crossed the landed-PUT count), `meta_flush_enqueue` queues the inode; `meta_flush_main` threads pop it and run the blocking REPORT off the FUSE worker threads. Duplicate kicks for one inode coalesce. While an admission waits for record room, drains are asked for by what leaves one something to do: a finished request, a landed PUT, a REPORT that applied records (at once) or kept them (after 100 ms), through `report_drain_again` or directly.
+Does: The flush pool: `efs_client_note_meta_change` counts dirty operations and, past the threshold (or when an inode crossed the landed-PUT count), `meta_flush_enqueue` queues the inode (so does a landing in a file whose REPORT held records); `meta_flush_main` threads pop it and run the blocking REPORT off the FUSE worker threads. Duplicate kicks for one inode coalesce. While an admission waits for record room, drains are asked for by what leaves one something to do: a finished request, a landed PUT, a REPORT that applied records (at once) or kept them (after 100 ms), through `report_drain_again` or directly.
 
 State: the queue and stop flag in `g_client` (`meta_flush_qn`, `meta_flush_stop`, `meta_flush_ready`) under `g_client.meta_flush_mu`/`meta_flush_cv`; `meta_dirty` and `meta_dirty_ops` under `g_client.dirty_mu`.
 
