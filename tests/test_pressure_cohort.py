@@ -31,6 +31,7 @@ static int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=
 #define EFS_ERR_IO -1
 #define EFS_ERR_NOMEM -2
 #define EFS_ERR_AGAIN -18
+#define EFS_ERR_QUOTA -11
 #define EFS_WRITE_PIPELINE 32
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
 struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
@@ -67,6 +68,10 @@ static void *efs_wait_current(void){return scope_now;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
 static void efs_wait_end(struct efs_wait *w,const void *s){assert(w&&!s);wait_ends++;}
 static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
+static __attribute__((unused)) int efs_client_session_fenced(void){return 0;}
 static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){assert(!applied==!scope_now);
 assert(ino==42&&sync);(void)end;*resolved=0;reports++;
 if(foreground && reports>1){held=0;return EFS_OK;}

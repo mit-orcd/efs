@@ -55,7 +55,7 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 ''' + helpers_k171 + r'''
-struct unit_sent {efs_ino_t ino;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
@@ -125,6 +125,11 @@ static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
+static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
+static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
+ const struct efs_chunk_rec *r,uint32_t n){(void)i;(void)from;(void)upto;(void)r;(void)n;return UINT64_MAX;}
+static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
 static void dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}

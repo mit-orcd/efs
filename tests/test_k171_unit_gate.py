@@ -65,6 +65,10 @@ static void (*flush_hook)(int);
 static int runs, flushes;
 int efs_dcache_flush_ino(efs_ino_t ino) { (void)ino; flushes++; if (flush_hook) flush_hook(flushes); return EFS_OK; }
 int efs_dcache_flush_all(void) { return efs_dcache_flush_ino(0); }
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
+int efs_client_session_fenced(void){return 0;}
 static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *resolved,
                                 struct efs_wait *applied)
 {

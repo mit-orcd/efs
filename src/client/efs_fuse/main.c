@@ -106,7 +106,8 @@ static void efs_fuse_destroy(void *userdata)
             (void)efs_client_note_meta_change(1);
             (void)efs_dcache_pending_records("unmount-enospc");
             fprintf(stderr, "efs-fuse: unmount: ENOSPC: a member is out of space; "
-                            "the chunks named by force-discard are gone\n");
+                            "the chunks named by force-discard are gone, and no "
+                            "file's size passes the first of them\n");
             unmount_unclean("ENOSPC: refused chunks given up");
         } else if (drc != EFS_OK || mrc != EFS_OK) {
             char why[96];

@@ -38,9 +38,13 @@ code = r'''
 #include <string.h>
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos;};
 struct report_held {efs_ino_t ino; uint32_t ci;};
-struct unit_sent {efs_ino_t ino;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};
 static uint64_t ends[2][8];
 static uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){assert((ino==7||ino==9)&&ci<8);return ends[ino==9][ci];}
+static unsigned data_chunk_size(void){return 131072;}
+static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
+ const struct efs_chunk_rec *r,uint32_t n){(void)i;(void)from;(void)upto;(void)r;(void)n;return UINT64_MAX;}
 static uint64_t report_snap_live(const struct dirty_snap *d){uint64_t n=0;for(uint64_t i=0;i<d->chunk_count;i++)n+=d->chunk_inos[i]!=0;return n;}
 static int report_replay_stale(efs_ino_t ino){(void)ino;return 0;}
 static int land=-1,replay_rc;
@@ -117,7 +121,7 @@ int main(void){
   * stay pending; the other files' records, units and sizes go. Its size record stays at 0 for a rebuilt REPORT. */
  ends[0][0]=ends[0][1]=0;ends[1][0]=4096;
  {struct efs_chunk_rec c[4]={{.ino=7,.chunk_index=0},{.ino=9},{.ino=7,.chunk_index=1},{.ino=9,.chunk_index=0}};
-  uint64_t cq[4]={70,90,71,91};struct unit_sent u[3]={{7},{9},{7}};uint32_t n=4,nu=3,nheld=1;
+  uint64_t cq[4]={70,90,71,91};struct unit_sent u[3]={{.ino=7},{.ino=9},{.ino=7}};uint32_t n=4,nu=3,nheld=1;
   struct report_held *held=calloc(1,sizeof(*held));held[0]=(struct report_held){11,3};
   struct efs_ino_size_rec three[3]={{.ino=7},{.ino=9},{.ino=11,.mtime=5}};uint64_t c3[3]={10,20,30};
   assert(report_claim_sizes(c,cq,&n,three,c3,3,u,&nu,&held,&nheld)==3);

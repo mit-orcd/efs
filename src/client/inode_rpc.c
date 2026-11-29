@@ -1632,6 +1632,8 @@ static void vic_note(const struct efs_inode *in)
 
     if (!in || !in->ino || !in->generation)
         return;
+    if (S_ISREG(in->mode))
+        efs_client_published_note(in->ino, in->content_epoch, in->size);
     slot = vic_slot(in->ino);
     pthread_mutex_lock(&g_vic_mu);
     g_vic[slot].ino = in->ino;
@@ -3680,6 +3682,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     if (mask & EFS_SETATTR_SIZE) {
         efs_client_epoch_note(ino, r.inode.content_epoch);
         vic_note(&r.inode);
+        efs_client_published_cut(ino, r.inode.size);
     }
     if (out)
         *out = r.inode;

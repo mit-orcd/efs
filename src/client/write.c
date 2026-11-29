@@ -292,6 +292,8 @@ static int report_replay_stale(efs_ino_t ino);
 struct dirty_snap;
 static uint64_t report_snap_live(const struct dirty_snap *ds);
 static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
+static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto,
+                                        const struct efs_chunk_rec *crecs, uint32_t cn);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                     uint64_t seq);
@@ -2298,20 +2300,25 @@ static uint64_t report_written_end(const struct efs_chunk_rec *crecs, uint32_t c
     return end;
 }
 
-/* Take ino's records out of the REPORT and hold them for a later one; the units they formed stay pending. Returns 0
- * without memory, with everything left in. */
-static int report_hold_file(efs_ino_t ino, struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
+/* Take ino's records from chunk `from` on out of the REPORT and hold them for a later one; the units they formed stay
+ * pending, and a unit goes whole. Returns 0 without memory, with everything left in. */
+static int report_hold_file(efs_ino_t ino, uint64_t from, struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                              struct unit_sent *sent, uint32_t *nsent, struct report_held **held, uint32_t *nheld)
 {
     uint32_t cn = *pcn, mine = 0, out = 0, units = 0;
+    for (uint32_t u = 0; u < *nsent; u++)
+        if (sent[u].ino == ino && sent[u].lo < from && sent[u].hi >= from)
+            from = sent[u].lo;
     for (uint32_t c = 0; c < cn; c++)
-        mine += crecs[c].ino == ino;
+        mine += crecs[c].ino == ino && crecs[c].chunk_index >= from;
+    if (!mine)
+        return 1;
     struct report_held *grown = realloc(*held, ((size_t)*nheld + mine) * sizeof(*grown));
     if (!grown)
         return 0;
     *held = grown;
     for (uint32_t c = 0; c < cn; c++) {
-        if (crecs[c].ino == ino) {
+        if (crecs[c].ino == ino && crecs[c].chunk_index >= from) {
             grown[(*nheld)++] = (struct report_held){ino, crecs[c].chunk_index};
             continue;
         }
@@ -2320,7 +2327,7 @@ static int report_hold_file(efs_ino_t ino, struct efs_chunk_rec *crecs, uint64_t
     }
     *pcn = out;
     for (uint32_t u = 0; u < *nsent; u++)
-        if (sent[u].ino != ino)
+        if (sent[u].ino != ino || sent[u].hi < from)
             sent[units++] = sent[u];
     *nsent = units;
     return 1;
@@ -2346,8 +2353,20 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
     uint32_t out = 0;
     for (uint32_t k = 0; k < in; k++) {
         int carried;
+        /* K201: nothing is claimed at or past the cut, and the records above it wait. */
+        uint64_t lost, published = efs_client_published(irecs[k].ino, &lost);
+        uint64_t cut = dcache_unpublished_from(irecs[k].ino, published, cap[k], crecs, *pcn);
+        if (lost < cut)
+            cut = lost;
+        uint64_t cs = data_chunk_size();
+        if (cut != UINT64_MAX && !report_hold_file(irecs[k].ino, cut / cs + !!(cut % cs), crecs, cseq, pcn,
+                                                   sent, nsent, held, nheld))
+            continue;
         uint64_t end = report_written_end(crecs, *pcn, irecs[k].ino, &carried);
-        uint64_t epoch, size = end < cap[k] ? end : cap[k], owed = report_owed_claim(irecs[k].ino, size, &epoch);
+        uint64_t epoch, size = end < cap[k] ? end : cap[k];
+        if (cut < size)
+            size = cut;
+        uint64_t owed = report_owed_claim(irecs[k].ino, size, &epoch);
         if (carried && !end && !owed) {
             static int logged;
             if (logged < 10) {
@@ -2357,7 +2376,7 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
                         "chunks; held for a later report\n",
                         (unsigned long long)irecs[k].ino);
             }
-            if (!report_hold_file(irecs[k].ino, crecs, cseq, pcn, sent, nsent, held, nheld))
+            if (!report_hold_file(irecs[k].ino, 0, crecs, cseq, pcn, sent, nsent, held, nheld))
                 continue;
         }
         irecs[out] = irecs[k];
@@ -3236,6 +3255,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                 crecs[k].chunk_generation, cseq[k]);
         }
         report_units_published(usent, nusent);
+        for (uint32_t k = 0; k < in; k++)
+            efs_client_published_raise(irecs[k].ino, irecs[k].size);
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */
         report_units_remark(uheld, nuheld);
@@ -3295,6 +3316,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     }
     int resolved_stale = 0;
     struct unit_gate gate = {0};
+    uint64_t refused = efs_client_put_refused();
     int rc = report_dirty_ino_run(only_ino, sync,
                                   completion_deadline, &resolved_stale, applied);
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
@@ -3361,8 +3383,12 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     unit_gate_drop(&gate);
     if (applied)
         efs_wait_end(applied, NULL);
-    if (rc == EFS_ERR_AGAIN)
-        rc = sync && wait_held ? EFS_ERR_BUSY : EFS_OK;
+    if (rc == EFS_ERR_AGAIN) {
+        rc = !(sync && wait_held) ? EFS_OK : EFS_ERR_BUSY;
+        if (rc == EFS_ERR_BUSY && !efs_client_session_fenced() &&
+            (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
+            rc = EFS_ERR_QUOTA; /* K201: held behind a refused byte */
+    }
     if (sync && rc != EFS_OK)
         fprintf(stderr, "report-sync-fail ino=%llu stage=%s total_ms=%llu wait_ms=%llu "
                 "flush_ms=%llu resolved_stale=%d rc=%d\n", (unsigned long long)only_ino,
@@ -5418,6 +5444,8 @@ struct dcache_ent {
     /* K188: end, within the chunk, of this client's own written bytes that no
      * applied REPORT has covered; 0 none. */
     uint32_t wend;
+    /* K201: wend as the newest snapshot copied it, and as the snapshot behind object_gen did. */
+    uint32_t snap_end, stored_end;
 };
 
 _Static_assert(sizeof(struct dcache_ent) <= EFS_DCACHE_ENTRY_BUDGET,
@@ -5445,6 +5473,7 @@ static uint64_t dcache_seq_next(struct dcache_ent *e)
     uint64_t s = __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
 
     e->snap_seq = s;
+    e->snap_end = e->wend;
     return s;
 }
 
@@ -6037,6 +6066,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             if (de->object_gen != obj) superseded = de->object_gen;
             de->object_gen = obj;
             de->object_seq = snap_seq;
+            if (snap_seq == de->snap_seq)
+                de->stored_end = de->snap_end;
             de->object_span_base_gen = base_gen;
             memcpy(de->object_nodes, nodes, sizeof(de->object_nodes));
             memcpy(de->object_cks, checksums, sizeof(de->object_cks));
@@ -8720,6 +8751,11 @@ void efs_dcache_discard_dirty(const char *cause)
             if (!e->ino || !e->dirty)
                 continue;
             dcache_log_discard(e, cause);
+            if (e->wend) { /* K201: no later REPORT claims past what is given up here */
+                uint64_t base = (uint64_t)e->ci * data_chunk_size();
+                uint32_t stored = e->stored_end < e->wend ? e->stored_end : e->wend;
+                efs_client_lost_note(e->ino, base + (e->object_gen ? stored : 0), base + e->wend);
+            }
             dcache_note_dirty_bytes(-(int64_t)e->len);
             dcache_dirty_unlink(e, s);
             e->dirty = 0;
@@ -8787,6 +8823,73 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
 }
 
 /* K188: this client's own written end in (ino, ci) as a file offset; 0 none. */
+/* K201: the lowest byte of the cached chunk at or past `from` that was accepted and that a REPORT with these records
+ * does not publish; UINT64_MAX none. A landed object this REPORT does not carry publishes nothing of its chunk; bytes
+ * newer than the landed object begin at its written end. A chunk with neither was published or abandoned.
+ * shortcut: a write into a gap below that end, inside one chunk, counts from the end. */
+static uint64_t dcache_unpublished_at(const struct dcache_ent *e, uint64_t cs, uint64_t from,
+                                      const struct efs_chunk_rec *crecs, uint32_t cn)
+{
+    uint64_t at = (uint64_t)e->ci * cs;
+    if (!e->wend || at + e->wend <= from || efs_writer_state_owned(e->writer))
+        return UINT64_MAX;
+    int newer = e->dirty || (e->snapshots && e->object_seq < e->snap_seq);
+    int landed = e->object_gen &&
+                 (e->committed_object != e->object_gen || e->committed_seq != e->object_seq);
+    int carried = 0;
+    for (uint32_t c = 0; landed && !carried && c < cn; c++)
+        carried = crecs[c].ino == e->ino && crecs[c].chunk_index == e->ci &&
+                  crecs[c].chunk_generation == e->object_gen;
+    if (!landed || carried) {
+        if (!newer)
+            return UINT64_MAX;
+        if (e->object_gen)
+            at += e->stored_end < e->wend ? e->stored_end : e->wend;
+    }
+    return at > from ? at : from;
+}
+
+/* The lowest such byte of ino in [from, upto). Looked up chunk by chunk upward; a longer span with nothing in its
+ * first 64 chunks walks the table once. */
+static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto,
+                                        const struct efs_chunk_rec *crecs, uint32_t cn)
+{
+    uint64_t cs = data_chunk_size(), low = UINT64_MAX;
+    if (upto <= from)
+        return low;
+    dcache_ensure();
+    uint64_t ci = from / cs, last = (upto - 1) / cs;
+    for (unsigned n = 0; n < DCACHE_SHARDS && ci <= last; ++n, ++ci) {
+        uint32_t s = dcache_slot(ino, (uint32_t)ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find_meta(s, ino, (uint32_t)ci);
+        if (e)
+            low = dcache_unpublished_at(e, cs, from, crecs, cn);
+        pthread_mutex_unlock(dcache_mu(s));
+        if (low != UINT64_MAX)
+            return low;
+    }
+    if (ci > last)
+        return low;
+    for (uint32_t sh = 0; sh < DCACHE_SHARDS; ++sh) {
+        pthread_mutex_lock(&g_dcache.shard[sh]);
+        for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64; ++w) {
+            for (uint64_t bits = g_dcache.pressure_slots[sh][w]; bits; bits &= bits - 1) {
+                uint32_t s = (w * 64 + (unsigned)__builtin_ctzll(bits)) * DCACHE_SHARDS + sh;
+                for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
+                    if (e->ino != ino || (uint64_t)e->ci * cs >= low)
+                        continue;
+                    uint64_t at = dcache_unpublished_at(e, cs, from, crecs, cn);
+                    if (at < low)
+                        low = at;
+                }
+            }
+        }
+        pthread_mutex_unlock(&g_dcache.shard[sh]);
+    }
+    return low;
+}
+
 static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci)
 {
     dcache_ensure();
@@ -9901,8 +10004,10 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
     seq = p.seq;
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
-    if (e)
+    if (e) {
         seq = dcache_seq_next(e);
+        e->snap_end = e->stored_end; /* a replay rebuilds older bytes: it stores nothing new */
+    }
     pthread_mutex_unlock(dcache_mu(s));
     if (dcache_trace_on())
         fprintf(stderr, "dcache ino=%llu ci=%u replay-span span=%llx+%u+%u base=%llx "

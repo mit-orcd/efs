@@ -350,10 +350,18 @@ static pthread_mutex_t g_epoch_mu[64] = {[0 ... 63] = PTHREAD_MUTEX_INITIALIZER}
  * inodes the client no longer caches. Chains are guarded by the same stripes. */
 #define EPOCH_BUCKETS 65536u
 #define EPOCH_SWEEP_MIN 4096u
-struct epoch_seen { struct epoch_seen *next; efs_ino_t ino; uint64_t epoch; };
+struct epoch_seen {
+    struct epoch_seen *next;
+    efs_ino_t ino;
+    uint64_t epoch;
+    /* K201: the largest size a server reply or an applied REPORT of this mount showed, the content epoch of the
+     * reply it came from, and 1 + the lowest byte past it this mount gave up (0 none). */
+    uint64_t pub, pub_epoch, lost;
+};
 static struct epoch_seen *g_epoch_seen[EPOCH_BUCKETS];
 static size_t g_epoch_seen_n;
 static int g_epoch_seen_lost; /* one could not be stored: no read can be judged */
+static int g_lost_byte_dropped; /* a given-up byte could not be recorded: no claim may extend a file */
 
 static struct epoch_seen *epoch_seen_find(uint32_t b, efs_ino_t ino)
 {
@@ -363,16 +371,23 @@ static struct epoch_seen *epoch_seen_find(uint32_t b, efs_ino_t ino)
     return e;
 }
 
+/* Find or add; the caller holds the bucket's stripe. */
+static struct epoch_seen *epoch_seen_get(uint32_t b, efs_ino_t ino)
+{
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    if (!e && (e = malloc(sizeof(*e))) != NULL) {
+        *e = (struct epoch_seen){.next = g_epoch_seen[b], .ino = ino};
+        g_epoch_seen[b] = e;
+        __atomic_add_fetch(&g_epoch_seen_n, 1, __ATOMIC_RELAXED);
+    }
+    return e;
+}
+
 static void epoch_seen_raise(efs_ino_t ino, uint64_t epoch)
 {
     uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
     pthread_mutex_lock(&g_epoch_mu[b & 63]);
-    struct epoch_seen *e = epoch_seen_find(b, ino);
-    if (!e && (e = malloc(sizeof(*e))) != NULL) {
-        *e = (struct epoch_seen){g_epoch_seen[b], ino, 0};
-        g_epoch_seen[b] = e;
-        __atomic_add_fetch(&g_epoch_seen_n, 1, __ATOMIC_RELAXED);
-    }
+    struct epoch_seen *e = epoch_seen_get(b, ino);
     if (!e)
         __atomic_store_n(&g_epoch_seen_lost, 1, __ATOMIC_RELEASE);
     else if (epoch > e->epoch)
@@ -390,6 +405,81 @@ int efs_client_epoch_seen(efs_ino_t ino, uint64_t *epoch)
     *epoch = e ? e->epoch : 0;
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
     return EFS_OK;
+}
+
+/* K201 (rule a2): a REPORT's size never passes a byte this client accepted and has not published, at or past the
+ * size already published. That size is known only from here; too low only holds more records back. Without memory
+ * it stays 0. A newer content epoch replaces it (a truncate), an older reply is ignored. */
+void efs_client_published_note(efs_ino_t ino, uint64_t epoch, uint64_t size)
+{
+    if (!size && !epoch)
+        return;
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_get(b, ino);
+    if (e && (epoch > e->pub_epoch || (epoch == e->pub_epoch && size > e->pub))) {
+        e->pub = size;
+        e->pub_epoch = epoch;
+    }
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+}
+
+/* An applied REPORT claimed `size`. */
+void efs_client_published_raise(efs_ino_t ino, uint64_t size)
+{
+    if (!size)
+        return;
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_get(b, ino);
+    if (e && size > e->pub)
+        e->pub = size;
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+}
+
+/* This mount's truncate: the file now ends at `size`, and a byte given up at or past it is gone with the rest. */
+void efs_client_published_cut(efs_ino_t ino, uint64_t size)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    if (e) {
+        e->pub = size;
+        if (e->lost > size)
+            e->lost = 0;
+    }
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+}
+
+/* The bytes [at, end) were accepted and are given up. Below the published size they change nothing. */
+void efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_get(b, ino);
+    if (!e) {
+        __atomic_store_n(&g_lost_byte_dropped, 1, __ATOMIC_RELEASE);
+    } else if (end > e->pub) {
+        if (at < e->pub)
+            at = e->pub;
+        if (!e->lost || at + 1 < e->lost)
+            e->lost = at + 1;
+    }
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+}
+
+/* The published size; *lost the lowest given-up byte past it, UINT64_MAX none. */
+uint64_t efs_client_published(efs_ino_t ino, uint64_t *lost)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    uint64_t pub = e ? e->pub : 0;
+    *lost = e && e->lost ? e->lost - 1 : UINT64_MAX;
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    if (__atomic_load_n(&g_lost_byte_dropped, __ATOMIC_ACQUIRE) && pub < *lost)
+        *lost = pub;
+    return pub;
 }
 
 /* K185: keep the table within the row cache, which EFS_CLIENT_META_MB bounds.

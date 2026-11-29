@@ -54,6 +54,10 @@ static void unit_gate_raise(struct unit_gate *g,uint64_t i){(void)i;g->up=1;}
 static void unit_gate_drop(struct unit_gate *g){g->up=0;(void)t_unit_gate;}
 int efs_dcache_flush_ino(efs_ino_t i){(void)i;flushes++;return EFS_OK;}
 int efs_dcache_flush_all(void){flushes++;return EFS_OK;}
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
+static __attribute__((unused)) int efs_client_session_fenced(void){return 0;}
 static int report_dirty_ino_run(efs_ino_t ino,int sync, REPAIR_SCOPE_ARGS){
  *resolved=0;
  (void)applied;
