@@ -5,9 +5,10 @@ overwrites and holes below the published size are published as before.
 Three private daemons. The writing mount is tests/faults/fullwait-client, which holds one chunk's flush (chunk 0
 unless said; EFS_FAULT_U1_HOLD, at most 8 s) until the test releases it; the other chunks are written meanwhile and
 their PUTs land.
-Every look happens after the writer logged those PUTs and a later REPORT, inside the hold.
-- new: a new file. The second mount sees size 0. After the release, with no further call by the writer, it sees all
-  of it. Without the rule: size 1 MiB with zeros below it.
+Every look happens inside the hold, after the writer logged those PUTs, wrote one byte past the end and logged the
+REPORT that write() asked for.
+- new: a new file. The second mount sees size 0, and all of it after the release and close(). Without the rule: size
+  1 MiB with zeros below it.
 - killed: the same, then the writer is killed. A fresh mount sees size 0.
 - overwrite: the file was stored by another mount. The second mount sees the new chunks 1-7, the old chunk 0 and the
   same size (the published size comes from a server reply).
@@ -16,7 +17,8 @@ Every look happens after the writer logged those PUTs and a later REPORT, inside
 - rewrite (K190's shape): O_TRUNC on a stored file, written front to back with chunk 3 held. The second mount sees at
   most 3 chunks, all new. Without the rule: 1 MiB with zeros at chunk 3.
 Not covered: the cut of a chunk partly stored, the forced unmount (tests/test_k201_ordered_size.py and
-scripts/evidence/k201/repro.py), a granted append, a file written by several mounts at once.
+scripts/evidence/k201/repro.py), a granted append, a file written by several mounts at once, and publication while the
+writer makes no further call (it has none, with or without the rule: scripts/evidence/k201/repro.py late).
 Skipped (NOTRUN) without FUSE.
 """
 import os, re, signal, tempfile, time
@@ -30,7 +32,7 @@ if not fuse_ok():
     print('K201 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
 BLK, N = 1 << 17, 8
-SIZE = N * BLK
+SIZE, TAIL = N * BLK, b'x'
 work = Path(tempfile.mkdtemp(prefix='efs-k201m-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k201m', [1, 2, 3], env)
@@ -49,7 +51,8 @@ def held_writer(name):
 
 
 def write_held(m, hold, fifo, fd, data, k=0):
-    """Written front to back with chunk k's flush held: the others stored, and a REPORT sent after the last of them."""
+    """Written front to back with chunk k's flush held, the others stored, then one byte past the end: a landed PUT asks
+    for no REPORT, the write() does, and that REPORT is sent while chunk k is held."""
     ino = os.fstat(fd).st_ino
     hold.write_text(f'detached {k} {fifo}\n')
     mark = len(m.text())
@@ -59,7 +62,10 @@ def write_held(m, hold, fifo, fd, data, k=0):
             m.wait_log(rf'u1-held phase=detached ino={ino} ci={k}\n', 5)
     # every other PUT landed, then a REPORT of this file after the last landing
     stored = ''.join(rf'(?=.*dcache ino={ino} ci={ci} put-record)' for ci in range(N) if ci != k)
-    m.wait_log(rf'(?s)\A.{{{mark}}}{stored}.*put-record.*report-irec ino={ino} ', 5)
+    m.wait_log(rf'(?s)\A.{{{mark}}}{stored}', 5)
+    mark2 = len(m.text())
+    assert os.pwrite(fd, TAIL, SIZE) == 1  # stays in the writer's cache until close()
+    m.wait_log(rf'(?s)\A.{{{mark2}}}.*report-irec ino={ino} ', 5)
     assert 'u1-released' not in m.text()[mark:], 'the hold ended before the look'
     return ino
 
@@ -68,7 +74,7 @@ def see(mount, name):
     fd = os.open(mount.path / name, os.O_RDONLY)
     try:
         size = os.fstat(fd).st_size
-        return size, os.pread(fd, SIZE + 1, 0)
+        return size, os.pread(fd, SIZE + 2, 0)
     finally:
         os.close(fd)
 
@@ -91,11 +97,9 @@ try:
     still_held(w)
     assert got == (0, b''), ('new, held', got[0])
     os.write(release, b'R')
-    end = time.monotonic() + 30  # no call by the writer: its own publication must get there
-    while see(other, 'new') != (SIZE, new):
-        assert time.monotonic() < end, ('new, released', see(other, 'new')[0], w.text()[-3000:])
-        time.sleep(0.05)
     os.close(fd)
+    got = see(other, 'new')
+    assert got == (SIZE + 1, new + TAIL), ('new, after close', got[0])
     os.close(release)
     w.close()
 
@@ -132,7 +136,7 @@ try:
             name, got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
         os.write(release, b'R')
         os.close(fd)
-        assert see(other, name) == (SIZE, new), (name, 'after close')
+        assert see(other, name) == (SIZE + 1, new + TAIL), (name, 'after close')
         os.close(release)
         w.close()
     # K190's shape: another mount reads while this one empties the file and writes it again, front to back
@@ -148,11 +152,11 @@ try:
     print(f'K201 rewrite: size {got[0]} while chunk 3 was held')
     os.write(release, b'R')
     os.close(fd)
-    assert see(other, 'rewrite') == (SIZE, new), ('rewrite', 'after close')
+    assert see(other, 'rewrite') == (SIZE + 1, new + TAIL), ('rewrite', 'after close')
     os.close(release)
     w.close()
     other.close()
-    print('K201 mounted PASS: no size past an unstored byte (new file, killed writer); all published after the '
-          'release with no further call; overwrite and hole below the published size unchanged')
+    print('K201 mounted PASS: no size past an unstored byte (new file, killed writer, rewrite); all published after '
+          'the release and close(); overwrite and hole below the published size unchanged')
 finally:
     c.stop_all()

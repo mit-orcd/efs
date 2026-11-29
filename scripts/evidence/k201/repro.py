@@ -304,7 +304,9 @@ def late(case):
         out['reports_ci0'] = re.findall(rf'report ino={ino} ci=0 [^\n]*', log)[:5]
         out['reports_higher'] = len(re.findall(rf'report ino={ino} ci=[1-7] [^\n]*rc=0', log))
         out['ci0_applied_before_close'] = bool(re.search(rf'report ino={ino} ci=0 [^\n]*rc=0', log))
-        out['fresh_before_close'] = look(c, 'f', [(0, 8 * BLK)])
+        # No process is started while fd is open: a child's exec closes its copy, which flushes fd (a REPORT).
+        out['reports_after_release'] = len(re.findall(rf'report ino={ino} ci=\d [^\n]*rc=0',
+                                                      log.partition('u1-released phase=detached')[2]))
         out['close'] = result(os.close, fd)
         out['after_close'] = seen()
         o.close()
