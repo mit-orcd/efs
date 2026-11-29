@@ -3,6 +3,7 @@
 Verdict: **PASS** for the branch's runs below on one host; gate, review and a combined run with K201 are **NOTRUN**.
 Items: [K187](../k/K187.md), [K195](../k/K195.md), [K200](../k/K200.md) (note only, one run), and one defect with no row
 yet. All are two mounts of one cluster.
+The split of one large `read()` ([K186](../k/K186.md)) is not changed: [options](k186-read-split-design-20261129.md).
 
 ## In POSIX terms
 
