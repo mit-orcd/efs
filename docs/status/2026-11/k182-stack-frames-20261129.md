@@ -41,11 +41,29 @@ The Ubuntu-like gcc 15 setup reproduces the row's rename_at figure (125,240) exa
 | `server_raft_host_rename_at` | 123,904 → 13,312 | 10,272 | 12,344 (gcc 15, Ubuntu-like) | 12,288 |
 | `cmd_status` | 73,728 → 10,240 | 6,992 | 9,104 (gcc 11.5, Ubuntu-like) | 8,192 |
 
-Both limits sit above the rule the file states (measured rounded up to 1 KB, plus 1 KB): the rule's values fail the frame test under hardened flags, `cmd_status` on all three compilers and `rename_at` on gcc 15, which is this row's failure. The measured column of the file holds the gcc 11.5 figures.
+The limits must hold under the hardened flags too, so both sit above the rule the file states (measured rounded up to 1 KB, plus 1 KB): the rule's values fail the frame test under those flags, `cmd_status` on all three compilers and `rename_at` on gcc 15, which is this row's failure. The measured column of the file holds the gcc 11.5 figures.
 
 Re-measured with the lower limits on `0a063dbdf` (this series merged with devel `199f48cd0`, wave 155): the frame test passes on all seven setups. The five frames are unchanged from the "after" figures above on every setup; `raft_host.c` changed with the merge (sha256 `de0c877b…`), `efs_mgmt.c` did not. The new limits refuse the old frames on gcc 11.5: on devel `199f48cd0` the new test fails on `rename_at` 107,040; with only that tree's `efs_mgmt.c` put into this one it fails on `cmd_status` 72,272.
 
 fcstor006 (gcc 11.5.0): `/tmp/efs-rename/src` is the base tarball of `6ede10a1e` plus `git diff --binary` to `730adf631`, then to `0a063dbdf` (two test files); run `python3 tests/test_txn_stack_frames.py`, again with `CC=` the Ubuntu-like wrapper. nuc (gcc 14.3.1, 15.2.1): `git archive 0a063dbdf Makefile include src tests`, same command per wrapper. Logs: `~/efs-artifacts/rename-errno-frames-20261129-fcstor006-b/` on the author's Mac, `SHA256SUMS` sha256 `567d3ff49e190b1cf69ea4ffdc915586c1d19f1cccc16ae9f1d4d8b889678e3e`.
+
+### Which flags produce the larger frames
+
+**`-fstack-protector-strong`, and for `rename_at` on gcc 15 also `-march=znver5`.** Project CFLAGS plus one flag at a time, `rename_at` / `cmd_status` in bytes, on `0a063dbdf`'s sources:
+
+| Added flag | gcc 11.5.0 | gcc 14.3.1 | gcc 15.2.1 |
+|---|---|---|---|
+| none | 10,272 / 6,992 | 10,328 / 6,992 | 10,552 / 6,992 |
+| `-fstack-protector-strong` | 11,472 / 9,088 | 11,544 / 9,072 | 11,832 / 9,072 |
+| `-fstack-clash-protection` | 10,272 / 6,992 | 10,328 / 6,992 | 10,552 / 6,992 |
+| `-fcf-protection=full` | 10,272 / 6,992 | 10,328 / 6,992 | 10,552 / 6,992 |
+| `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` | 10,272 / 7,008 | 10,328 / 6,992 | 10,552 / 7,008 |
+| `-march=znver5 -mtune=znver5` | not measured | 10,360 / 6,992 | 11,064 / 6,992 |
+| protector and `znver5` | not measured | 11,640 / 9,072 | **12,344** / 9,072 |
+
+The largest `cmd_status`, 9,104 on gcc 11.5 with the Ubuntu-like set, equals the protector's 9,088 plus the 16 bytes `_FORTIFY_SOURCE=3` adds alone.
+
+One run per compiler, from the tree root ([`frames_by_flag.sh`](../../../scripts/evidence/k182/frames_by_flag.sh)): `sh scripts/evidence/k182/frames_by_flag.sh gcc` on fcstor006 (11.5.0), and with the argument `znver5` after `gcc` and after `/opt/rh/gcc-toolset-15/root/usr/bin/gcc` on nuc. Logs: `~/efs-artifacts/rename-errno-frames-20261129-flags/` on the author's Mac, `SHA256SUMS` sha256 `177f8c0ea4fcb6c1d82f8e97de5a75a578764a43cb4e520d6be0d3a2d2e02a4d`.
 
 ## Reproduction
 
