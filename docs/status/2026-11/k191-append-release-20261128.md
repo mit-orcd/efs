@@ -60,7 +60,14 @@ of that file before that. No client file is changed here.
 
 Devel `93be1366f` (K170) merged without conflicts; it changes client files and no server file. The generated
 architecture pages and the code graph were rebuilt. Same host, 446 s, no kernel errors, `make -j8` with 5 warnings.
-`efsd` `dc94ec82…d170c546ff2`, `efs-fuse` `297f3e11…010ef721ab`, `libefs.a` `550e4b4a…5455cf76d7`.
+
+| binary | sha256 |
+|---|---|
+| `efsd` | `dc94ec822b01498f463e280c9b73da73f67320aa4b1b7bcfc20d37170c546ff2` |
+| `efs-fuse` | `297f3e1153763edd9b9f285c1e2eedcf8fe35e3ce5aaaff52cbf83010ef721ab` |
+| `libefs.a` | `550e4b4a9a49dc7a1c02c14bb0f675f7981c89fa2d41de9a77f0734455cf76d7` |
+| `tests/faults/efsd` | `21d5fbe3adca6ef05f3543104538dc1ecd249ecc3eb76042dd6af17c3792d5fa` |
+| `tests/faults/symlink-replay-client` | `656b6a976037a684eacc6e5b3f3a0727c40b1ba0fbaa5770fbdc29a950ef3e98` |
 
 | set | result |
 |---|---|
@@ -78,20 +85,24 @@ head.
 Same host, ports 18800 to 18899, each step under 300 s, no kernel errors. Build: `make -j8 efsd efs-fuse efs-mgmt
 libefs.a`, 3 warnings (devel `b530741b8`: 3); the `EFS_FAULTS=1` tree 4.
 
-| binary | `c5871119d` | `c5871119d` `EFS_FAULTS=1` | devel `b530741b8` |
-|---|---|---|---|
-| `efsd` | `3adb5ada…59786486` | `82c1678a…b6e7e4e2` | `3eecf60c…f07f9d4` |
-| `efs-fuse` | `c9aa3ee4…ddf989c4a` | `9419b53c…0b7f11b94` | `77a98f46…77790165` |
-| `libefs.a` | `2acccc02…17897b60` | `9f1388c5…bbad7d1bb` | `8b071a59…2b0e3a6c` |
-
-Full hashes are in the build logs of the archive.
+| build | binary | sha256 |
+|---|---|---|
+| `c5871119d` | `efsd` | `3adb5adac6954d9531bc0d809b1b5d517f95783aae237727b143ba1e59786486` |
+| `c5871119d` | `efs-fuse` | `c9aa3ee41e6eed70e01619876a5cfe3fda2819ec34584cd0fc14960ddf989c4a` |
+| `c5871119d` | `libefs.a` | `2acccc024b9af9f3af46ffee18b17e4b1c7d9c8c22901046d806aec417897b60` |
+| `c5871119d`, `EFS_FAULTS=1` | `efsd` | `82c1678aa9e08421783cfb69918cec12c269dfb654c0028056cae93bb6e7e4e2` |
+| `c5871119d`, `EFS_FAULTS=1` | `efs-fuse` | `9419b53c2c57e16054217bc5e398a17b4cfcc0d2be36e5ef49bc43b0b7f11b94` |
+| `c5871119d`, `EFS_FAULTS=1` | `libefs.a` | `9f1388c52c462f37cf984a2875670abfc5dc5e47f2b76b6ecacd5acbbad7d1bb` |
+| devel `b530741b8` | `efsd` | `3eecf60c00920192e2ac31b7e7efb92705e08f80603092ac39c2c0b7ef07f9d4` |
+| devel `b530741b8` | `efs-fuse` | `77a98f46223b7e3a52207576ddb11e8244d64732df683f4055870bd777790165` |
+| devel `b530741b8` | `libefs.a` | `8b071a59ebdea986919575e1a6f44340fc35d7e903ff3935d3d20ae12b0e3a6c` |
 
 ### Live cases
 
 | case | result |
 |---|---|
-| `gc_reclamation.py --session-append`: 64 reservations of a revoked session, completed in two cold halves of 32 | PASS, 65 s: size and bytes are the original ones, `open=0 reservations=0` in every store, physical reclaim |
-| `gc_reclamation.py --deferred-close`: a live owner's close with 64 open reservations, cold restart | **FAIL, devel identical**: after 180 s `stat()` size 1,048,576, want 9,437,184; stopped stores hold one close marker, 64 `OPEN` reservations, no lock. Cause not investigated |
+| `gc_reclamation.py --session-append`: 64 reservations of a revoked session, completed in two cold halves of 32 | PASS, 65 s: size and bytes are the original ones, `open=0 reservations=0` in every store, physical reclaim. The cleanup goes through a leader hosting group 0 only (the case asserts it); its output does not show whether a release transaction held rows of both groups |
+| `gc_reclamation.py --deferred-close`: a live owner's close with 64 open reservations, cold restart | **FAIL, devel identical** (whether the case is stale or the server wrong is not established): after 180 s `stat()` size 1,048,576, want 9,437,184; stopped stores hold one close marker, 64 `OPEN` reservations, no lock. Cause not investigated |
 | `append_failover.py`, lost reserve replies, 2,000 records | PASS, 4 of 4 failed writes are the injected ones; 4 server `append-abandon … retired=1`; **0 holes** in all three views, so each was released |
 | the same with step-down, 4,000 records | PASS, 8 of 8 injected, 8 `retired=1`, 0 holes |
 | `append_failover.py` step-down, 4,000 records | PASS, 0 failed writes |
@@ -104,8 +115,8 @@ with 5,600 to 6,100 records visible, without a verdict; the recorded 20,000-reco
 The smoke script cannot start a daemon on devel or here: it passes flags removed by K33 and names retired hosts. The
 two functions were extracted unchanged from the committed file and run against local daemons. With this branch's script
 against devel's daemons the changed line fails (`size=131072`, "reservation not released"), so it tells the two apart.
-The six other failures follow from every `raft-fcntl` there answering `INVAL` (6), with devel's script and daemons too:
-that section's waiter and old-epoch lock checks did not test anything.
+In the six other failures every `raft-fcntl` answers `INVAL` (6), with devel's script and daemons too. Cause not
+established (the script or this harness); that section's waiter and old-epoch lock checks showed nothing.
 
 ### Sanitizers
 
@@ -119,6 +130,8 @@ gcc 14.3.1, `tests/sanitizer_check.sh` builds, each unlisted binary checked for 
 | `test_append_receipt`, `test_txn` | PASS | (listed above) |
 | `test_pub_stage` | PASS | **FAIL, devel identical**: 1,078,995 bytes in 37,056 allocations leaked; the three direct leaks are `efs_kv_mem_create` in the test's `setup()` |
 | daemon tests `k191_failed_append`, `k129_dead_appender`, instrumented `efsd` and `efs-fuse` | PASS | PASS |
+
+`test_session` passes on intel2 under both; it crashes only in the Mac harness used for unit checks (not investigated).
 
 The Python source-slicing tests of this change build their own harness without a sanitizer and were not repeated here.
 
