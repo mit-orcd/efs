@@ -33,6 +33,13 @@ class Transport(unittest.TestCase):
         self.assertEqual(self.main('--transport', 'rdma', '--rdma-dev', 'mlx5_0'), 2)
         self.assertEqual(self.main('--rdma-dev', 'mlx5_0', '--rdma-ip', '10.0.0.1'), 2)  # tcp with rdma options
 
+    def test_private_port_ranges(self):
+        with mock.patch.object(soak, 'fuse_ok', return_value=False):
+            for base in (18600, 18693, 19000, 19993):
+                self.assertEqual(self.main('--port-base', str(base)), 77)
+            for base in (17432, 18599, 18694, 18999, 19994):
+                self.assertEqual(self.main('--port-base', str(base)), 2)
+
     def soak_with(self, transport, logs, mounts=()):
         s = object.__new__(soak.Soak)
         s.a = argparse.Namespace(transport=transport, rdma_dev='mlx5_0', rdma_ip='10.0.0.1')
@@ -67,6 +74,7 @@ class Transport(unittest.TestCase):
         seen = {}
 
         def cluster(work, name, ids, env, *a):
+            self.assertEqual(ids, [], 'reserve only the configured soak ports')
             seen.update(env)
             raise RuntimeError('stop')
         for transport, want in (('tcp', {'EFS_TRANSPORT': 'tcp'}), ('rdma', {'EFS_TRANSPORT': 'rdma', 'EFS_RDMA_DEV': 'mlx5_0'})):
