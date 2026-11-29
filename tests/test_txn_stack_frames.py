@@ -33,7 +33,8 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'efs_txn_prepare_excl': (9952, 11264),
     },
     'src/server/raft_host.c': {
-        'server_raft_host_rename_at': (122496, 123904),
+        # K182: hardened gcc 15 (Ubuntu default) measures 12,344, over this file's margin on 10,272
+        'server_raft_host_rename_at': (10272, 13312),
         'host_query_thread': (103920, 105472),
         'server_raft_host_rmdir': (80752, 81920),
         'server_raft_host_readdir': (72368, 73728),
@@ -82,7 +83,8 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'efs_client_rpc_xattr': (20992, 22528),
     },
     'src/mgmt/efs_mgmt.c': {
-        'cmd_status': (72256, 73728),
+        # K182: hardened gcc (-fstack-protector-strong) measures 9,104, over this file's margin on 6,992
+        'cmd_status': (6992, 10240),
         'cmd_settings': (16608, 18432),
         'cmd_raft_create': (8992, 10240),
     },
