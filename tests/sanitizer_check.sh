@@ -190,6 +190,7 @@ read_sites_bounded|tests/test_k114_read_sites.py bounded
 waiter_cut_ticket_halted|tests/test_node_waiter_cut.py ticket_halted
 waiter_cut_ticket_slow|tests/test_node_waiter_cut.py ticket_slow
 waiter_cut_ticket_src|tests/test_node_waiter_cut.py ticket_src
+waiter_cut_rdma|tests/test_node_waiter_cut.py rdma
 # Daemons: K36 recovery thread, K37 segment rebuild and audit, and the
 # client read and write paths through efs-fuse under load (D4, short), and
 # the K38 swept-hint STALE replay through efs-fuse, and the K88 per-chunk
