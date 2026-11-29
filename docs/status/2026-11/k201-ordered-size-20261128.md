@@ -314,9 +314,17 @@ remains.
 - Mac: the tests that compile parts of `write.c` PASS, except `test_meta_flush_batch`, which fails to compile on devel
   `a1898c463` too (`pthread_condattr_setclock` under `-std=c99`), and `test_u1_flush_direct_mounted`, which needs
   arguments and a built tree (not run). `make docs-check` and `tests/test_make_test_recipe.py` (budgeted gate 1674 s of 1750 s): PASS.
-- `make test`: **NOTRUN** on this head. Last run at `42cb83e9d`: 731 commands, 0 failures, 3 not run for host limits;
+- `make test`: not run on `dd8dd2716`. Run at `42cb83e9d`: 731 commands, 0 failures, 3 not run for host limits;
   that run had no socket filter, so its test daemons may have listened on ephemeral loopback ports outside the host's
   range (not checked).
+- `make test` at `a123c9478` (fcstor004, gcc 11, Python 3.9.25, no-IP-socket seccomp filter, 8 jobs): 734 commands, 18
+  failed and 4 not run for host limits, all 18 on refused sockets; `test_k201_ordered_size` PASS; the same 10 compiler
+  warnings as devel `510e9a496`. Reruns of the 18: 13 PASS in a private network namespace, 4 mounted PASS with
+  listeners 18200 to 18209; `test_declaration_gate` fails in the namespace at `server_accept` of its RDMA path 3 of 3
+  on the branch and on devel, **NOTRUN** outside it.
+- Merged tree `580272043` (devel `08e7fd97e`), fcstor004, Nov 29: build with 10 compiler warnings, as many as the
+  devel tree's traced build; the 15 report-path unit tests above PASS; `test_k201_mounted` (5 s),
+  `test_k201_forced_unmount` (35 s) and `test_k190_swept_base_live` (17 s) PASS. `make test`: **NOTRUN** on this tree.
 
 ## 10. After merging devel `510e9a496`, and the review fixes (Nov 29)
 
@@ -399,6 +407,26 @@ from 1.5 GiB; meanwhile the second thread's `fsync()` or `close()` (on a duplica
 - Not fixed here: the fix is a gate on new writes of the file while a round holds records (K171's code, not on devel
   at this head).
 
+**The gate test** [`tests/test_k201_twoends.py`](../../../tests/test_k201_twoends.py) (`test-long`): the same shape,
+768 MiB per writer, `close()` calls of a duplicate descriptor one after the other until the first writer ends, then a
+second mount reads every byte. It fails on this branch only in some runs, so **a pass is not proof**. Runs that failed,
+each with one `close()` returning `EIO` after 3.5 to 5.3 s; one at a time, fcstor004, auto transport, `a123c9478`
+against devel `510e9a496`:
+
+| Shape | Branch | devel |
+|---|---|---|
+| one writer from 0, no pause between `close()` calls (the test's default; 4 to 8 calls per run) | 2 of 5 | 0 of 5 |
+| the same, 0.05 s pause (3 to 7 calls) | 0 of 5 | 0 of 5 |
+| the same, 0.5 s pause (4 to 6 calls) | 2 of 5 | 0 of 5 |
+| 2, 4 or 8 writers below 1 GiB (256, 192, 96 MiB each, no pause; 2 to 5 calls per run) | 0 of 15 | 0 of 15 |
+
+The environment variables `K201_TWOENDS_MB`, `K201_TWOENDS_LOW` and `K201_TWOENDS_PERIOD` select the shapes.
+
+On the merged tree (`580272043`), default shape: alone 1 of 5 runs failed (`close()` `EIO` after 5.1 s; 17.3 to
+21.3 s per run, 6 to 8 calls); 6 copies at once, 3 rounds, 1 of 18 failed (`EIO` after 23.8 s; 72.2 to 90.6 s per run).
+Budget row 115 s, 2 slots (1.25 times 90.6 s); the budgeted gate becomes 1715 of 1750 s. **With this test the branch's
+`make test-long` fails in some runs until the gate on new writes is called.**
+
 ## 13. A real silent or slow member: what `write()` returns, a2 and devel (Nov 29)
 
 No fault in the client: the unmodified `efs-fuse` of `62034dc10` (a2) and of devel `510e9a496`, three members on one
@@ -430,6 +458,11 @@ no wrong MiB (first 64 MiB and every 16th) and no short size.
 - With one member's `PUT`s 40 s late, the writers made almost no progress during the window on either build, although
   two of three members answered: 0 to 1 MiB per file accepted during it (117 to 120 MiB in one devel run). With a
   stopped member on TCP, 3.0 to 3.4 GiB per file were accepted during the window.
+
+**Six members, two of them 40 s late** (`slowput2`: members 5 and 6, so some chunks have two of their three fragments
+on late members), TCP and RDMA, same builds, 3 runs per transport and build, 12 runs: **no errno on either build**,
+longest `write()` of a run 8.9 to 9.5 s, 1.0 to 1.5 GiB per file accepted during the window, later `fsync()` and
+`close()` 0, read-back correct. How the writes got past the late members was not traced.
 
 ## 14. `fsync()` and `close()` during a one-chunk stall, a2 and devel (Nov 29)
 
@@ -472,6 +505,7 @@ unfaulted run has produced, section 13). `stall_sync.py`, a2 `62034dc10` against
 | `fsync()`, `close()` | a held round that ends busy inside its wait or flush | `EIO`, as before |
 | `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`: not reproduced. `ftruncate()`: by reading `EBUSY`, not run |
 | `write()` | a chunk's store stalls longer than the call's 30 s limit while held chunks fill the cache; any file of the mount (section 6) | `EIO` |
+| `read()` after a later `ftruncate()` upward or far `pwrite()` | the claim ends inside a published chunk and the writer then dies (reading of the K184 session, not run) | the dead writer's bytes past the claim, where POSIX gives zeros |
 
 The metadata cost of the per-file table was not measured on its own.
 
@@ -520,6 +554,8 @@ EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests
 TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/lost_kick.py $PWD 300 1 aligned     # section 11; also: 100 4 aligned, 40 1 unaligned
 TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/repro.py $PWD twoends64 twoends64-close   # section 12
 (cd <copy> && python3 <repo>/scripts/evidence/k201/held_rounds.py && make -j16 efs-fuse)             # section 12, round count
+# section 12, the gate test; K201_TWOENDS_PERIOD=0.05 or 0.5, K201_TWOENDS_LOW=2 K201_TWOENDS_MB=256 for the other shapes
+TMPDIR=<dir> EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_ports.py tests/test_k201_twoends.py
 (cd <copy> && python3 <repo>/scripts/evidence/k201/stick_chunk3.py long && make -j16 tests/faults/fullwait-client)   # section 6; without `long`: 8 s attempts
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD chunk 40)          # and: member 40, on a plain build
 # section 13, plain build with tests/faults/efsd; <tr>: tcp or rdma; modes member, slowput, slowput2 (six members)
@@ -558,10 +594,16 @@ and stop their members; delete the run directories.
 | branch `26c048a73` | `4685f94ff52a` | `39f5e9713b78`, faults `7bd579afc113` |
 | branch `62034dc10` | `8447ca29b705` | `6fefff76f4e2`, faults `c65423f9451f` |
 | branch `62034dc10`, `stick_chunk3.py` short / long; `held_rounds.py` | `8c9015722725` / `1db9fd260a23`; `4ca35851d2e3` | - |
+| branch `a123c9478` | `b8cb94281f78` | `85d11e6c0886`, faults `7976a2aa0cbe` |
+| branch `580272043` | `2b8fb884e149` | `4f6e0ea8e36b`, faults `ef2abe7501a7` |
+| `580272043` with the send trace / fault build | `e6d8e61140c5` / `e0b62a85e972` | `259866888c3e`, faults `72dfbce31dca` / faults `650f160acd9b` |
+| devel `08e7fd97e` with the send trace / fault build | `0bcd62b5322e` / `9c8aa6e358ed` | `96aeb35aadc6`, faults `5d10e34ce4c9` / faults `bc9ba05ea43d` |
 
 The devel trees take the branch's `scripts/evidence/k201/repro.py` and `tests/test_k201_mounted.py` (devel
-`9265e5116` also `scripts/evidence/k185/{gate_ports,read_truncate}.py`). The runs of Nov 29 were one at a time except
-the mounted test's parallel runs; `repro.py` and the mounted test used RDMA (auto, `mlx5_0`), K017 TCP.
+`9265e5116` and `08e7fd97e` also `scripts/evidence/k185/{gate_ports,read_truncate}.py`, which bound the listeners; the
+devel stall copies take the branch's `stall_long.py` and `stall_sync.py`, devel `510e9a496` its
+`test_k201_twoends.py`). The runs of Nov 29 were one at a time except the parallel runs of the mounted test and of the
+`close()` test; `repro.py`, the mounted test and `stall_sync.py` used RDMA (auto, `mlx5_0`), K017 TCP.
 
 Raw logs, outside Git on the author's Mac, listed in `/Users/mike/efs-artifacts/k176-20261128/SHA256SUMS`:
 `k201/round1-fea6134da.tar.gz` (`c438c2c2b622c68a…`), `k201/round2-fea6134da-and-branch-c0072acdd.tar.gz`
