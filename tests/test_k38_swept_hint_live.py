@@ -16,16 +16,17 @@ For each of ROUNDS fresh files:
    and replace chunk 2's hint), and fsyncs. A full chunk is an unconditional image that
    never consults the hint; the partial chunk 2 finds its row gone (base 0).
 Round 1 loses `why=authority` on chunk 1; the repull finds chunk 2 absent and
-replays it without a captured view; the rebuild's cbase_apply turns base 0
-into the swept hint, and the host answers `why=image-base` (the trigger).
-Fixed: cbase_reconcile retires the hint, the next round publishes. Before the
-fix every round repeats the record: `publish-stalled` and EIO at fsync.
+replays it without a captured view. Until K190 the rebuild's cbase_apply turned
+base 0 into the swept hint and the host answered `why=image-base` once, before
+cbase_reconcile (619eceb30) retired the hint. Since K190 the pull that finds the
+row absent retires it, so that refusal must not happen at all.
 
-Pass: every round's fsync succeeds with no `publish-stalled` and the file
-reads back exact, and at least one round shows the trigger (else "trigger
-not met": proves nothing). A round can miss it (1 of 40 on fstor007: no
-STALE round at all, likely A's view caught up with the truncate's epoch
-before its REPORT, so chunk 1 did not lose `authority`). One summary line per round for evidence loops.
+Pass: every round's fsync succeeds with no `publish-stalled` and no
+`why=image-base` for chunk 2, the file reads back exact, and at least one round
+shows chunk 1 refused `why=authority` (else "trigger not met": the replay never
+ran, proves nothing). A round can miss it (1 of 40 on fstor007: no STALE round
+at all, likely A's view caught up with the truncate's epoch before its REPORT).
+One summary line per round for evidence loops.
 Skipped (NOTRUN) without FUSE.
 """
 import os, re, sys, tempfile, time
@@ -110,18 +111,19 @@ try:
             except OSError as e:
                 outcome = f'close-errno={e.errno}' if outcome == 'ok' else outcome
         image_base = len(re.findall(rf'pub-stale why=image-base ino={ino} ci=2 ', node_logs()))
+        refused = len(re.findall(rf'pub-stale why=authority ino={ino} ci=1 ', node_logs()))
         stalled = len(re.findall(rf'publish-stalled ino={ino} ', m.text()))
         data = (b.path / name).read_bytes() if outcome == 'ok' else b''
         end = 2 * CS + PART   # nothing of the truncated first image may come back
         exact = data[:end] == first[:CS] + whole + second and not any(data[end:])
-        print(f'K38 swept hint round={r} ino={ino} image_base={image_base} publish_stalled={stalled} '
+        print(f'K38 swept hint round={r} ino={ino} authority={refused} image_base={image_base} publish_stalled={stalled} '
               f'fsync={outcome} fsync_s={fsync_s:.2f} exact={int(exact)}', flush=True)
-        triggered += image_base > 0
-        if outcome != 'ok' or stalled or not exact:
+        triggered += refused > 0
+        if outcome != 'ok' or stalled or image_base or not exact:
             fails.append(f'round {r}: image-base={image_base} publish-stalled={stalled} fsync {outcome} '
                          f'exact={exact}')
     if not triggered:
-        fails.append(f'trigger not met: no round had why=image-base for chunk 2')
+        fails.append(f'trigger not met: no round had why=authority for chunk 1')
     assert not fails, '\n'.join(fails) + '\n' + m.text()[-3000:]
     print(f'K38 swept CAS hint on real daemons: {triggered} of {ROUNDS} rounds triggered, all published '
           f'exact: PASS ({time.time() - t0:.1f} s)')

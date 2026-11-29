@@ -61,6 +61,11 @@ void *efs_buf_alloc(uint32_t n) { return malloc(n); }
 static int alloc_fail_at,alloc_seen,alloc_error;
 void *efs_buf_alloc_result(uint32_t n,int *rc){if(++alloc_seen==alloc_fail_at){*rc=alloc_error;return NULL;}void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n) { (void)n;free(p); }
+/* K190: the base hint of the chunk is 9; an absent row retires exactly the one read before the pull. */
+static unsigned hint_drops;
+static uint64_t cbase_hint(efs_ino_t ino,uint32_t ci,uint64_t drop) {
+    assert(ino==1&&ci==0);if(drop){assert(drop==9&&pulls);hint_drops++;}else assert(!pulls);return 9;
+}
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *absent) {
     assert(ino==1&&lo==0&&hi==1);pulls++;*absent=no_row?1:0;return pull_error;
 }
@@ -114,7 +119,7 @@ static void reset(void) {
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
     e->roff[0]=20;e->rlen[0]=4;memset(e->data+20,'A',4);
     e->roff[1]=500;e->rlen[1]=4;memset(e->data+500,'B',4);
-    pulls=fetches=uploads=installs=0;pull_error=fetch_error=windows=no_row=0;dirty_bytes=CS;
+    pulls=fetches=uploads=installs=0;hint_drops=0;pull_error=fetch_error=windows=no_row=0;dirty_bytes=CS;
 }
 static void verify(const uint8_t *p) {
     for(unsigned i=0;i<CS;i++) {
@@ -148,6 +153,7 @@ int main(void) {
                 assert(uploads==1&&installs==1);
             }
             assert(pulls==1&&fetches==(unsigned)!absent&&!windows);
+            assert(hint_drops==(unsigned)absent);
         }
         for(int which=0;which<2;which++) {
             reset();if(which)fetch_error=EFS_ERR_NOMEM;else pull_error=EFS_ERR_BUSY;
