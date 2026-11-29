@@ -66,10 +66,12 @@ int main(int argc,char **argv)
  session(EFS_MD_SESS_BEGIN,owner,0,0,18,EFS_OK);
  session(EFS_MD_SESS_FENCE_LOC,group,2,shard,26,EFS_OK);
  next(EFS_ERR_BUSY);
- session(EFS_MD_SESS_ACK,owner,shard,0,22,EFS_OK);
- /* The captured APPEND/EOF participants, not only the inode shard, belong
-  * to the exact frozen revocation set. Preserve incomplete completion. */
+ /* An incomplete barrier does not finish: FINISH is BUSY while a touched shard has not acked (finish_fence), and
+  * answers OK as soon as every touched shard has. Only the inode shard is touched here, because a reservation
+  * registers no other shard: so this is asked before that shard's ACK, and the frozen set below is that one. */
  session(EFS_MD_SESS_FINISH,owner,2,0,22,EFS_ERR_BUSY);
+ session(EFS_MD_SESS_ACK,owner,shard,0,22,EFS_OK);
+ unsigned frozen=0;
  for(unsigned word=0;word<EFS_SESSION_BITMAP/8u;word++) {
   uint8_t query[23]={0};query[0]=owner;query[1]=EFS_MD_CMD_SESSION;
   memcpy(query+3,uuid,16);be(query+19,EFS_SESSION_BITS+word,4);
@@ -77,10 +79,12 @@ int main(int argc,char **argv)
   for(unsigned bit=0;bit<64;bit++)if(bits&(1ull<<bit)) {
    unsigned touched=word*64+bit;
    printf("append frozen touched shard=%u\n",touched);
+   assert(touched==shard);frozen++;
    session(EFS_MD_SESS_FENCE_LOC,efs_raft_shard_group(touched),2,touched,26,EFS_OK);
    session(EFS_MD_SESS_ACK,owner,touched,0,22,EFS_OK);
   }
  }
+ assert(frozen==1);
  session(EFS_MD_SESS_STORAGE_FENCE,owner,2,0,22,EFS_OK);
  session(EFS_MD_SESS_FINISH,owner,2,0,22,EFS_OK);
  session(EFS_MD_SESS_FINISH,owner,2,0,22,EFS_OK);

@@ -1070,7 +1070,9 @@ length is the length the client will attempt (it holds the whole request
 buffer before reserving), so a short append arises only from failure. Every
 reservation resolves: COMPLETED, ABORTED_HOLE (a live client's failed
 append, which it commits itself), or FENCED_HOLE (session fencing, the
-backstop). The visible frontier advances over contiguous *resolved*
+backstop). An unpublished tail reservation of an abandoned identity or a
+fenced session is released instead, so the file does not grow (K191, data
+protocol). The visible frontier advances over contiguous *resolved*
 reservations; data movement is parallel. A reservation resolves only when
 its owner publishes the bytes, and the server refuses another client's
 reserve while any OPEN row stands, so an owner must not keep unpublished
@@ -10971,7 +10973,8 @@ writes share an inode.
   request buffer before it reserves, and reserves exactly the length it will
   attempt. A shorter transfer therefore never arises from the usual cause
   (a partial device write); it can only arise from *failure*, and failure
-  resolves as a committed zero hole rather than as a silent short append.
+  takes the whole reservation back (release, below) or, where that cannot be
+  proved safe, commits a zero hole, never a silent short append.
   efs does not hand back an offset for `len` and then write less than `len`
   while leaving the difference undefined — B's offset depends on A's length
   being real.
@@ -11020,6 +11023,23 @@ writes share an inode.
                   commits the same zero hole on its behalf
   ```
 
+  **Release before a hole (K191).** A `write()` that failed must not lengthen
+  the file. An owner that abandons the identity, or whose session is revoked,
+  can never publish into the range, so the same transaction takes it back
+  instead of writing a hole: the row is deleted, the watermark returns to its
+  offset, the size does not grow, and the next reservation gets that offset.
+  Only the reservation that ends at the watermark is released, with nothing
+  published past its offset (the inode row and every active lane row are
+  images of the transaction) and no staged publication of anyone reaching past
+  it. Staged publications are scanned for the plan and again once every row is
+  prepared, when no further one can be staged; one found only then answers
+  BUSY, and the next attempt writes a hole. Revoked rows are finished from the
+  highest down, so each is the tail in turn. Any other OPEN row becomes one of
+  the holes above. The last-close step does the
+  same for a revoked owner, answers BUSY while the revoke runs, and writes a
+  hole for a live one: a mount whose flush failed still holds those bytes and
+  may publish them.
+
   **Retirement after a lost reply is decided once (K15/W64).** A reserve
   whose reply never arrives leaves a committed OPEN reservation that its
   owner cannot complete, because the owner never learned the offset. Only
@@ -11028,19 +11048,21 @@ writes share an inode.
 
   ```text
   owner fenced     global revocation done and the shard's local rejection
-                   floor is above the epoch -> cleanup-appends resolves its
-                   OPEN rows as FENCED_HOLE (session cleanup)
+                   floor is above the epoch -> cleanup-appends releases or
+                   resolves as FENCED_HOLE its OPEN rows (session cleanup)
   owner abandons   the live owner gives up on the write and sends an
                    abandon for that exact identity (uuid, epoch, seq, len)
                    under its established session -> the receipt result
-                   becomes STALE and an OPEN row resolves as ABORTED_HOLE
+                   becomes STALE and its OPEN row is released or resolves as
+                   ABORTED_HOLE
   ```
 
   Both run as one exact-image transaction over the owner's session row,
   inode, receipt, reservation, cursor and lane barriers. The resolved row
   records its outcome (completed, aborted hole or fenced hole). The first
   resolution in the log wins. A retirement over a completed row is a no-op.
-  A completion over a hole-retired row is refused STALE and never applied.
+  A completion over a hole-retired or released row is refused and never
+  applied.
   A completion that is decided but not yet resolved holds its intents, so
   a concurrent retirement aborts and retries rather than overtaking it.
   Because the abandon retires the receipt, a delayed reserve or replay of

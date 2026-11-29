@@ -53,29 +53,32 @@ ok, acct, view = judge(base[:3] + [HOLE] + base[3:], acked, failed, log)
 assert ok, (acct, view)
 assert acct['accounted_failures'] == 3 and acct['injected_losses'] == 0, acct
 assert acct['accounted_abandons']['retired'] == 1 and acct['accounted_without_abandon'] == 1, acct
-assert (acct['holes_min'], acct['holes_max']) == (1, 2) and view['holes'] == 1, (acct, view)
+assert (acct['holes_min'], acct['holes_max']) == (0, 2) and view['holes'] == 1, (acct, view)
 # The abandon that retired nothing may still leave a hole (cleanup resolved it).
 ok, acct, view = judge(base[:3] + [HOLE] + base[3:5] + [HOLE] + base[5:], acked, failed, log)
 assert ok and view['holes'] == 2, (acct, view)
 
 # 2. The intel2 lost-1 shape: injected losses plus real timeouts, one BUSY
-# abandon (rc=-13) that did not complete. Injected: one hole each.
+# abandon (rc=-13) that did not complete. Injected: at most one hole each.
 log = (lost_line(101) + abandon_line(101, 0, 1) + lost_line(198) + abandon_line(198, 0, 1) +
        abandon_line(1271, -13, 0))
 ok, acct, view = judge([HOLE] + base[:4] + [HOLE] + base[4:], acked, failed, log)
 assert ok, (acct, view)
 assert acct['injected_losses'] == 2 and acct['accounted_failures'] == 1, acct
-assert acct['accounted_abandons']['not_completed'] == 1 and (acct['holes_min'], acct['holes_max']) == (2, 3), acct
+assert acct['accounted_abandons']['not_completed'] == 1 and (acct['holes_min'], acct['holes_max']) == (0, 3), acct
 # The BUSY abandon's reservation later resolved as a hole by cleanup: still PASS.
 ok, acct, view = judge([HOLE] + base[:4] + [HOLE, HOLE] + base[4:], acked, failed, log)
 assert ok and view['holes'] == 3, (acct, view)
 # A retry of the same identity logs twice; the last line decides.
 log2 = log + abandon_line(1271, 0, 1)
 ok, acct, view = judge([HOLE] + base[:4] + [HOLE, HOLE] + base[4:], acked, failed, log2)
-assert ok and (acct['holes_min'], acct['holes_max']) == (3, 3), (acct, view)
+assert ok and acct['accounted_abandons']['retired'] == 1 and not acct['accounted_abandons']['not_completed'], (acct, view)
 # Abandons on the peer mount (a second session) count the same way.
 ok, acct, view = judge(base[:3] + [HOLE] + base[3:], acked, failed, '', abandon_line(5, 0, 1))
 assert ok, (acct, view)
+# A retired reservation at the end of the file is released: no hole (K191).
+ok, acct, view = judge(base, acked, failed, abandon_line(11, 0, 1) + abandon_line(12, 0, 0))
+assert ok and view['holes'] == 0, (acct, view)
 
 # Negative controls: each must be a mismatch.
 log = abandon_line(11, 0, 1) + abandon_line(12, 0, 0)
@@ -91,9 +94,9 @@ assert not ok and view['missing'] == 1, (acct, view)
 # 5. A hole without any abandon (no abandon lines at all).
 ok, acct, view = judge(base[:3] + [HOLE] + base[3:], acked, failed, '')
 assert not ok and view['holes'] == 1 and acct['holes_max'] == 0, (acct, view)
-# 6. A retiring abandon whose hole vanished (fewer holes than retirements).
-ok, acct, view = judge(base, acked, failed, log)
-assert not ok and acct['holes_min'] == 1 and view['holes'] == 0, (acct, view)
+# 6. More holes than the abandons explain.
+ok, acct, view = judge([HOLE] + base[:3] + [HOLE, HOLE] + base[3:], acked, failed, log)
+assert not ok and view['holes'] == 3 and acct['holes_max'] == 2, (acct, view)
 # 7. A failed write's record visible.
 ok, acct, view = judge(base[:3] + [HOLE, R(0, 2)] + base[3:], acked, failed, log)
 assert not ok and view['unacknowledged_visible'] == 1, (acct, view)
