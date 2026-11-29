@@ -53,21 +53,23 @@ def held_writer(name):
     return m, hold, fifo, release
 
 
-def wait_kicked(m, fd, data, ci, mark, lines):
-    """Wait for every line in the log after mark, 5 s in all. The write-behind sweep can drop the kick of a full chunk
-    stored while it walks, and that chunk then waits for the next full-chunk write(): every 0.5 s chunk ci is written
-    again, and its own put-record, if awaited, must follow that last write()."""
-    again = mark
-    own = f' ci={ci} put-record'
+def wait_flushed(m, fd, data, mark, lines):
+    """Wait for every awaited line in the log after mark, 5 s in all; lines maps a chunk to the line its flush logs.
+    The write-behind sweep can drop the kick of a full chunk stored while it walks (devel does so too). That chunk
+    then waits for a later full-chunk write(), and each later kick flushes one chunk, the first in table order. So
+    every 0.5 s the first chunk whose line is missing is written again; a put-record must then follow that write()."""
+    since = dict.fromkeys(lines, mark)
     for attempt in range(10):
-        want = ''.join(rf'(?=.{{{again if line.endswith(own) else mark}}}.*{line})' for line in lines)
         try:
-            return m.wait_log(r'(?s)\A' + want, 0.5)
+            return m.wait_log(r'(?s)\A' + ''.join(rf'(?=.{{{since[c]}}}.*{lines[c]})' for c in lines), 0.5)
         except AssertionError:
             if attempt == 9:
                 raise
-        if ci >= 0:
-            again = len(m.text())
+        log = m.text()
+        ci = next((c for c in lines if not re.search(lines[c], log[since[c]:])), None)
+        if ci is not None:
+            if 'put-record' in lines[ci]:
+                since[ci] = len(log)
             assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
 
 
@@ -80,9 +82,9 @@ def write_held(m, hold, fifo, fd, data, k=0):
     for ci in range(N):
         assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
         if ci == k:  # before any chunk above it exists: one the held thread had picked would wait with it
-            wait_kicked(m, fd, data, k - 1, mark, [rf'u1-held phase=detached ino={ino} ci={k}\n'])
+            wait_flushed(m, fd, data, mark, {k: rf'u1-held phase=detached ino={ino} ci={k}\n'})
     # every PUT above the held one landed (one below it can sit behind the held one in the writer's own queue)
-    wait_kicked(m, fd, data, N - 1, mark, [f'dcache ino={ino} ci={ci} put-record' for ci in range(k + 1, N)])
+    wait_flushed(m, fd, data, mark, {ci: f'dcache ino={ino} ci={ci} put-record' for ci in range(k + 1, N)})
     mark2 = len(m.text())
     assert os.pwrite(fd, TAIL, SIZE) == 1  # stays in the writer's cache until close()
     m.wait_log(rf'(?s)\A.{{{mark2}}}.*report-irec ino={ino} ', 5)
