@@ -10,7 +10,7 @@ small cache (2 shards, so a cut more than 2 chunks up takes the table walk). The
 flight, landed but not in the REPORT, or rewritten behind a landed object; overwrites below the published size; a
 unit held whole; a unit with a given-up chunk (wholly past the published size, straddling it, wholly below it, merged
 with a later write's, still being copied, with a PUT in flight across a truncate, given up by the forced unmount, marked
-before or after the shape); this client's truncate; the forced unmount's discard; a record given up with a writeback error; what a
+before or after the shape, formed after the give-up, marked without memory); a held record below the byte; this client's truncate; the forced unmount's discard; a record given up with a writeback error; what a
 drop discards and what it leaves (nothing counted as held, no entry left cached); the epoch rule of the published size;
 a claim raising nothing after a cut; an owed O_APPEND end clamped to the cut; the ends a snapshot and its landing keep; the
 table, the walk and the discard from three threads at once (checked under EFS_TEST_TSAN=1). Not covered here: a file
@@ -48,6 +48,9 @@ product += '\n'.join(fn(n) for n in (
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead'))
+cut_units = fn('report_cut_units')
+assert cut_units.count('realloc(*held') == 1
+product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
 # Hooks around the cut's walk of the cache, for what happens beside a REPORT between its reads of the lost byte.
 walk = fn('report_cut_files')
 assert product.count(walk) == 1
@@ -127,6 +130,8 @@ static void putid_drop(efs_ino_t i,uint32_t ci,uint64_t gen){(void)i;(void)ci;(v
 static void export_forget_unreported(efs_ino_t i,uint32_t ci){(void)i;(void)ci;forgot++;}
 static void efs_rdcache_invalidate(efs_ino_t i,uint32_t ci){(void)i;(void)ci;invalid++;}
 static void efs_client_map_opened(efs_ino_t i){(void)i;reopened++;}
+static int no_memory;
+static void *cut_realloc(void *p,size_t n){return no_memory?NULL:realloc(p,n);}
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
  uint32_t s=dcache_slot(ino,ci);struct dcache_ent *head=&g_dcache.e[s],*prev=NULL;
  pthread_mutex_lock(dcache_mu(s));
@@ -270,8 +275,8 @@ int main(void){
  /* The part of a chunk that landed before the lost rewrite still counts. */
  begin("discard-short");{struct dcache_ent *e=landed(7,0,100);e->wend=4096;e->dirty=1;}landed(7,1,CS);
  efs_dcache_discard_dirty("unit");report(&r,both,2);CHECK(r.ir[0].size==100&&carries(&r,0)&&!carries(&r,1));
- /* its chunk keeps the part that is still to be published; only what lies past the byte is discarded */
- CHECK(r.nheld==2&&gone(&r)==2&&!remark(&r)&&entry(7,0)&&!entry(7,1)&&!marks&&losses==1&&putids==1&&forgot==1);
+ /* its chunk, still to be published, keeps its entry and is marked again; only what lies past the byte is discarded */
+ CHECK(r.nheld==2&&gone(&r)==2&&remark(&r)==1&&entry(7,0)&&!entry(7,1)&&marks==1&&losses==1&&putids==1&&forgot==1);
  /* A given-up overwrite below the published size changes nothing. */
  begin("discard-below");efs_client_published_note(7,0,4*CS);dirty(7,0,CS);landed(7,1,CS);landed(7,2,CS);
  efs_dcache_discard_dirty("unit");report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld);
@@ -442,6 +447,25 @@ int main(void){
   landed_end(e,first);CHECK(e->stored_end==100);
   e->wend=4096;uint64_t second=dcache_seq_next(e);CHECK(e->snap_end==4096&&e->stored_end==100);
   landed_end(e,first);CHECK(e->stored_end==100);landed_end(e,second);CHECK(e->stored_end==4096);}
+ /* A unit formed after chunk 2 was given up, around it: it is lost from its first byte, so a truncate between that and
+  * the old byte ends nothing. */
+ begin("unit-formed-after");landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,2,102,1);
+ CHECK(efs_client_lost_byte(7)==2*CS);span(1,2);{const uint32_t c[1]={1};shaped(&r,c,1);}
+ CHECK(!carries(&r,1)&&dead(&r)==2&&efs_client_lost_byte(7)==CS);
+ cleared=0;efs_client_published_cut(7,CS+1);CHECK(!cleared&&efs_client_lost_byte(7)==CS);
+ efs_client_published_cut(7,CS);CHECK(cleared&&efs_client_lost_byte(7)==UINT64_MAX);
+ /* Without memory to mark a dead unit's members, what was already held of them stays held. */
+ begin("unit-no-memory");landed(7,1,CS);landed(7,2,CS);span(1,2)->dead=1;g_unit_dead=1;
+ free(r.held);memset(&r,0,sizeof(r));r.ir[0].ino=7;r.held=calloc(2,sizeof(*r.held));assert(r.held);
+ r.held[0]=(struct report_held){7,1,0};r.held[1]=(struct report_held){9,3,0};r.nheld=2;
+ no_memory=1;report_cut_units(r.c,r.seq,&r.n,r.ir,1,&r.held,&r.nheld);no_memory=0;
+ CHECK(r.nheld==2&&r.held[0].ino==7&&r.held[0].ci==1&&r.held[1].ino==9);
+ report_cut_units(r.c,r.seq,&r.n,r.ir,1,&r.held,&r.nheld);
+ CHECK(r.nheld==3&&r.held[0].ino==9&&dead(&r)==2);
+ /* A held unit that reaches below the byte: its lower member, landed and not published, is marked again. */
+ begin("held-below-byte");landed(7,0,CS);landed(7,2,CS);CHECK(efs_client_lost_note(7,2*CS,3*CS));
+ joined=1;report(&r,ends,2);joined=0;CHECK(!carries(&r,0)&&gone(&r)==3);
+ CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&!entry(7,2));
  /* The forced unmount discards chunk 1 after the REPORT read the lost byte (none) and before its walk gets there: the
   * walk finds nothing to hold at it, and the claim still stops there. */
  begin("discard-beside-walk");efs_client_published_note(7,0,CS);dirty(7,1,CS);landed(7,2,CS);g_walk_before=beside_discard;

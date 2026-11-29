@@ -239,6 +239,18 @@ static void wb_error_record_lost(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
+/* Ends the given-up errors once no lost byte stands: a truncate removed it, possibly before the error was counted
+ * here; a byte noted since keeps them for the next truncate. Caller holds g_wb_error_mu; n may be freed. */
+static void wb_loss_settle(efs_ino_t ino, struct wb_inode_error *n)
+{
+    if (!n->given_up || efs_client_lost_byte(ino) != UINT64_MAX)
+        return;
+    while (n->given_up && efs_wb_error_resolve(&n->state))
+        --n->given_up;
+    n->given_up = 0;
+    wb_error_retire(n);
+}
+
 /* The record just given up (its error is recorded) sits behind a lost byte a truncate can clear. */
 static void wb_error_given_up(efs_ino_t ino)
 {
@@ -247,6 +259,7 @@ static void wb_error_given_up(efs_ino_t ino)
     if (n && n->given_up < n->state.unresolved) {
         ++n->given_up;
         n->state.lost = n->state.sequence; /* no call that ends the error may hide it */
+        wb_loss_settle(ino, n);
     }
     pthread_mutex_unlock(&g_wb_error_mu);
 }
@@ -257,12 +270,8 @@ void efs_wb_loss_cleared(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
-    if (n && n->given_up) {
-        while (n->given_up && efs_wb_error_resolve(&n->state))
-            --n->given_up;
-        n->given_up = 0;
-        wb_error_retire(n);
-    }
+    if (n)
+        wb_loss_settle(ino, n);
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
@@ -10261,7 +10270,7 @@ static int unit_kill(efs_ino_t ino, uint32_t ci, uint64_t *at, uint64_t *end)
 }
 
 /* A dead unit's records leave the REPORT and every member is marked to be discarded. A unit that holds the lost byte's
- * chunk is dead too: its write() was still copying when the byte was given up. */
+ * chunk is dead too (its write() was still copying when the byte was given up), and is lost from its first byte. */
 static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                              const struct efs_ino_size_rec *irecs, uint32_t in,
                              struct report_held **held, uint32_t *nheld)
@@ -10272,13 +10281,11 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
         struct unit_ino *u = unit_find(ino, 0);
         if (!u || !u->n)
             continue;
-        uint64_t lost = efs_client_lost_byte(ino), at = lost / data_chunk_size();
+        uint64_t lost = efs_client_lost_byte(ino), from = 0, end = 0;
+        if (lost != UINT64_MAX && unit_kill(ino, (uint32_t)(lost / data_chunk_size()), &from, &end) && end)
+            (void)efs_client_lost_note(ino, from, end); /* or a truncate below `lost` would end the error */
         for (uint32_t j = 0; j < u->n; j++) {
             struct unit_span *sp = &u->span[j];
-            if (lost != UINT64_MAX && sp->lo <= at && sp->hi >= at && !sp->dead) {
-                __atomic_add_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
-                sp->dead = 1;
-            }
             if (!sp->dead)
                 continue;
             uint32_t out = 0, kept = 0;
@@ -10289,14 +10296,14 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
                 cseq[out++] = cseq[c];
             }
             *pcn = out;
-            for (uint32_t h = 0; h < *nheld; h++)
-                if ((*held)[h].ino != ino || (*held)[h].ci < sp->lo || (*held)[h].ci > sp->hi)
-                    (*held)[kept++] = (*held)[h];
-            *nheld = kept;
-            struct report_held *grown = realloc(*held, ((size_t)kept + sp->hi - sp->lo + 1) * sizeof(*grown));
+            struct report_held *grown = realloc(*held, ((size_t)*nheld + sp->hi - sp->lo + 1) * sizeof(*grown));
             if (!grown)
-                continue; /* the unit stays dead: the file's next REPORT marks it again */
+                continue; /* held entries stay, to be marked again; the unit stays dead */
             *held = grown;
+            for (uint32_t h = 0; h < *nheld; h++)
+                if (grown[h].ino != ino || grown[h].ci < sp->lo || grown[h].ci > sp->hi)
+                    grown[kept++] = grown[h];
+            *nheld = kept;
             for (uint32_t ci = sp->lo; ci <= sp->hi; ci++)
                 grown[(*nheld)++] = (struct report_held){ino, ci, 2};
         }
@@ -10321,8 +10328,8 @@ static void unit_retire_dead(efs_ino_t ino)
 
 /* K201: discard what is cached of a chunk marked gone: all of it from the lost byte on, and all of a dead unit's
  * member; of the chunk that holds the byte in its middle only a copy with nothing left to publish. A read then takes the
- * servers' row. 0: left as it is, to be marked again (neither holds any more, an append owns the entry, or a PUT of it
- * is in flight). *chunks,
+ * servers' row. 0: left as it is, to be marked again (neither holds any more, an append owns the entry, a PUT of it
+ * is in flight, or it lies below the byte with something left to publish). *chunks,
  * *bytes: entries discarded and their written extent; *kept: entries still cached afterwards. */
 static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chunks, uint64_t *bytes, uint32_t *kept)
 {
@@ -10346,7 +10353,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     if (past && held)
         return 0;
     if (!past && (!had || held || busy))
-        return 1; /* bytes below the lost one wait for their own REPORT */
+        return !(held || busy); /* bytes below the lost one wait for their own REPORT */
     if (wend) /* told before they go: no fsync() in between answers success */
         wb_error_record_lost(ino);
     if (had)

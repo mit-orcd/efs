@@ -292,11 +292,11 @@ Outer lock first. Only pairs held together in this file are listed; each is show
 2. `g_client.dirty_mu`, then `g_dcache_pin_mu`: `efs_client_ino_has_unpublished_data` (via `efs_dcache_ino_pinned`).
 3. `dcache_io_mu` (`shard_io`), then `dcache_mu` (`shard`): `dcache_flush_slot_inner_budgeted`. Both are dropped before a fragment GET or PUT; `dcache_replay_stale_ex_budgeted` takes them in the same order.
 4. `dcache_mu`, then `g_dcache_pin_mu`: `dcache_pin_add` and `dcache_pin_release` run with the slot lock held; nothing takes them in reverse.
-5. `dcache_mu`, then the per-file epoch lock of `ops.c`: `dcache_identity_abandon` and `efs_dcache_discard_dirty` (K201); `g_unit_mu`, then the same lock: those two and `report_cut_units`. The epoch lock takes neither.
+5. `dcache_mu`, then the per-file epoch lock of `ops.c`: `dcache_identity_abandon` and `efs_dcache_discard_dirty` (K201); `g_unit_mu`, then the same lock: those two and `report_cut_units`; `g_wb_error_mu`, then the same lock: `wb_loss_settle`. The epoch lock takes none of the three.
 6. `g_client.idx_mu` is never taken under `dcache_mu`: `export_chunk_gen_of` is called before the slot lock for that reason.
 7. `g_putid_mu` is released before `dcache_mu` is taken: `efs_client_put_referenced`.
 8. `g_unit_mu`, then `g_putid_mu` or `dcache_mu`: `unit_chunk_state` (from `report_units_shape`, `unit_empty`), `dcache_identity_abandon` and `efs_dcache_discard_dirty`; none is taken in reverse. `g_unit_mu` is taken under the REPORT snapshot lock (`report_units_shape`, `dcache_identity_abandon`) and under a slot's `dcache_io_mu` (`replay_span_without_body`); no holder of `g_unit_mu` takes either.
-9. `put_win_mu` (a leaf in `put_window.c`; its operations take no other lock; `put_win_open` is called with `dcache_io_mu` then `dcache_mu` held, `put_win_close` with both held or with neither, see the lock text in `put_window.h`), `g_dgobj_mu`, `g_wb_error_mu`, `g_reclaim.mu` and the `g_put_sh[]` queue mutexes are taken alone: none of their functions takes a second mutex while holding one.
+9. `put_win_mu` (a leaf in `put_window.c`; its operations take no other lock; `put_win_open` is called with `dcache_io_mu` then `dcache_mu` held, `put_win_close` with both held or with neither, see the lock text in `put_window.h`), `g_dgobj_mu`, `g_reclaim.mu` and the `g_put_sh[]` queue mutexes are taken alone: none of their functions takes a second mutex while holding one. `g_wb_error_mu` takes only the epoch lock (item 5).
 
 
 ## Prepared append admission

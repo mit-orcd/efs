@@ -28,6 +28,9 @@ source=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
+/* The lost byte the published-size table holds (ops.c), set by hand here. */
+static uint64_t standing=UINT64_MAX;
+static uint64_t efs_client_lost_byte(efs_ino_t ino) {(void)ino;return standing;}
 static int allocation_failure;
 static void *test_calloc(size_t n,size_t z) {
     if(allocation_failure) return NULL;
@@ -146,20 +149,30 @@ int main(void) {
     /* K201: the truncate that removes the lost byte ends the given-up errors, no other one; a descriptor that has
      * not seen the loss gets it once, even from a call that looks like it recovered by itself. */
     assert(!efs_file_open(&d1,42)&&!efs_file_open(&d2,42));
+    standing=100;
     assert(wb_error_record_add(42));wb_error_given_up(42);
     assert(wb_error_record_add(42)); /* one that nothing here clears */
     assert(efs_file_sync_error(&d1,42,1,EFS_OK)==EFS_ERR_IO);
-    efs_wb_loss_cleared(42);assert(efs_wb_inode_stalled(42));
+    standing=UINT64_MAX;efs_wb_loss_cleared(42);assert(efs_wb_inode_stalled(42));
     wb_error_record_resolve(42);assert(!efs_wb_inode_stalled(42));
     assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
     assert(efs_file_sync_error(&d2,42,1,EFS_OK)==EFS_ERR_IO);
     assert(efs_file_sync_error(&d2,42,0,EFS_OK)==EFS_OK);
-    assert(wb_error_record_add(42));wb_error_given_up(42);efs_wb_loss_cleared(42);
+    standing=100;assert(wb_error_record_add(42));wb_error_given_up(42);
+    standing=UINT64_MAX;efs_wb_loss_cleared(42);
     assert(!efs_wb_inode_stalled(42));
     assert(efs_file_sync_error(&d1,42,1,EFS_OK)==EFS_ERR_IO);
+    /* The truncate removes the byte, and tells this registry, before the give-up is counted: nothing stays. */
+    assert(wb_error_record_add(42));efs_wb_loss_cleared(42);wb_error_given_up(42);
+    assert(!efs_wb_inode_stalled(42));
+    assert(efs_file_sync_error(&d1,42,1,EFS_OK)==EFS_ERR_IO);
+    /* A byte noted after a truncate's clear and before the truncate's call here: its error stays for the next one. */
+    standing=200;assert(wb_error_record_add(42));wb_error_given_up(42);efs_wb_loss_cleared(42);
+    assert(efs_wb_inode_stalled(42));
+    standing=UINT64_MAX;efs_wb_loss_cleared(42);assert(!efs_wb_inode_stalled(42));
     efs_file_close(&d1);efs_file_close(&d2);
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]);
-    assert(wb_error_record_add(42));wb_error_given_up(42);efs_wb_loss_cleared(42);
+    standing=100;assert(wb_error_record_add(42));wb_error_given_up(42);standing=UINT64_MAX;efs_wb_loss_cleared(42);
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]); /* nothing open: nothing kept */
     puts("D27 runtime: sent snapshots, contention, mutations, sticky descriptions and partial recovery PASS");
 }
