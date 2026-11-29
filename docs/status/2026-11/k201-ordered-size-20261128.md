@@ -845,9 +845,10 @@ The unit shows the same:
   that, an object given up wholly below the published size (by reading: `report-span-lost` on a rebuild) would keep its
   entry pinned and be marked again at every `REPORT`, with nothing to end it (unit case `pinned-below`). The assertion in
   `test_report_orphan` that such a pin keeps the mark is changed.
-- **Not closed (by reading, not run):** a new `write()` to that chunk after the give-up and before the discard makes the
-  entry dirty again. Its recorded ranges still include the given-up `write()`'s, so the next `PUT` stores them, and with
-  the lost byte inside the chunk its record is carried.
+- **Not closed (by reading, not run):** a `write()` called after the give-up is refused with `EIO`, but one already
+  past that check when the give-up happens can still store into the chunk before the discard, which makes the entry
+  dirty again. Its recorded ranges still include the given-up `write()`'s, so the next `PUT` stores them, and with the
+  lost byte inside the chunk and no publication unit holding that chunk, its record is carried.
 - Unit cases `window`, `committed-flying`, `committed-dirty`, `uncommitted`, `unit-published-pinned`,
   `pinned-no-object`, and the marked half of `pinned-below`; `window`, `committed-flying`, `unit-published-pinned` and
   `pinned-below` fail on `b8bee811b`'s `write.c`. Eight mutants added (66 in `drop_mutants.py`).
@@ -867,7 +868,10 @@ and on a client built from `b8bee811b`'s `write.c` FAIL 2 of 2 at the look insid
 first series, before two faults of the case itself were fixed, showed the same two old-source results). In that first
 series the case failed 3 of 3 on the new source for its own reasons: it waited for a `REPORT` that sends nothing
 (2 runs), and its patterns for the log lines did not allow for the time stamp (1 run, which reached the end with the
-results of the table).
+results of the table). In the 3 new-source logs the `REPORT` of the `fsync()` after the truncate claims size 300
+(`report-irec ... size=300 ... rc=0`). `test_k201_ordered_size.py` as committed in `af5a02f0d`: PASS on fcstor004
+plain, under ThreadSanitizer, under AddressSanitizer with UndefinedBehaviorSanitizer and with `EFS_TEST_TSAN=1`, no
+report; `drop_mutants.py` 66 of 66.
 
 ## 16. Not covered
 
@@ -1023,5 +1027,5 @@ mounted and `make test` outputs on `8069709ff`),
 `k201/k201-fcstor004-logs-20261129d.tar.gz` (`429acaa40f9cd819…`: the six mounted client tests on `c0670824d`),
 `k201/k201-fcstor004-logs-20261129e.tar.gz` (`323a4725bb2f3703…`: the old-source mid case, and all runs on
 `5050de19c`), `k201/k201-fcstor004-logs-20261129f.tar.gz` (`9097992eb60613a4…`: all runs on `8268056ed`, both
-series of the held window). Logs only, without member stores or built trees; the run tree on
-fcstor004 was deleted after archiving.
+series of the held window), `k201/k201-fcstor004-logs-af5a-20261129g.tar.gz` (`c35a3a2e73fffb74…`: the unit file of
+`af5a02f0d`). Logs only, without member stores or built trees; the run tree on fcstor004 was deleted after archiving.
