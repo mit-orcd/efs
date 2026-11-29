@@ -14,7 +14,8 @@ Verdict per saved read:
       record-refused          the claiming REPORTs carried the record and the server refused it (`done=0`)
       record-unanswered       they carried it and no refusal is logged before the read (applied in parts, or lost)
       no-claim-seen           no `report-round` line carries such a size (or the build has no such lines)
-  undecided, ...          the last zero chunk's apply was logged within 50 ms after the read
+  undecided, ...          the last zero chunk's apply was logged within 50 ms after the read, and no earlier send had
+                          claimed past it without its record
 """
 import calendar, importlib.util, json, re, sys, time
 from pathlib import Path
@@ -37,12 +38,15 @@ def judge(events, rounds, zeros, read):
     if not late:
         return 'applied-before-read', None
     after = round(max(first[ci] for ci in late) - read, 3) if late <= set(first) else None
-    if after is not None and after <= 0.05:  # the client logs the reply after the server applied
-        return 'undecided, applied-within-50ms', after
     claims = [(t, size, chunks) for t, size, chunks in rounds if t <= read and size > min(late) * CS]
+    bare = any(ci * CS < size and ci not in chunks for _, size, chunks in claims for ci in late)
+    # The client logs a reply after the server applied, so 50 ms decides nothing about when the rows appeared. A send
+    # already answered before the read that claimed past a chunk it did not carry is the rule broken either way.
+    if not bare and after is not None and after <= 0.05:
+        return 'undecided, applied-within-50ms', after
     if not claims:
         how = 'no-claim-seen'
-    elif any(ci * CS < size and ci not in chunks for _, size, chunks in claims for ci in late):
+    elif bare:
         how = 'claimed-without-record'
     elif any(what == 'rejected' and ci in late and t <= read for t, ci, what in events):
         how = 'record-refused'
@@ -110,4 +114,6 @@ if __name__ == '__main__':
     assert judge(ev, [], {0, 8}, 5) == ('applied-before-read', None)
     assert judge([(1, 0, 'applied')], [], {0, 1}, 2) == ('unpublished, no-claim-seen', None)
     assert judge([(2.01, 0, 'applied')], [], {0}, 2)[0] == 'undecided, applied-within-50ms'
+    assert judge([(2.01, 0, 'applied')], [(1, 9 * CS, {0})], {0}, 2)[0] == 'undecided, applied-within-50ms'
+    assert judge([(2.01, 0, 'applied')], [(1, 9 * CS, {8})], {0}, 2) == ('unpublished, claimed-without-record', 0.01)
     main(sys.argv[1:-1], sys.argv[-1])

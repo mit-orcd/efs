@@ -18,10 +18,12 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      logged an applied report of chunk 0 and how many records it reported after the release. No process
                      is started meanwhile (its exec would flush the writer's descriptor). Without the rule this is only
                      the baseline.
-  seq strand header twoends backwards  4 GiB quota, nothing fails; what holding records costs a live writer. A second thread
+  seq strand stall header twoends backwards  4 GiB quota, nothing fails; what holding records costs a live writer. A second thread
                      calls fsync() every 0.5 s (`fsync`: calls by result, the longest).
                      seq: the control, 1 MiB write()s from 0 for 1 GiB or 90 s. No fsync() thread.
                      strand: as seq for 2 GiB or 120 s, past the 8192 records a mount may owe a REPORT at once.
+                     stall: as strand, from tests/faults/fullwait-client with chunk 3's flush held and never
+                     released (the fault ends it after 8 s): later chunks land while one stays unstored.
                      header: 100 bytes at offset 0 (a partial block, which stays in the cache), then 1 MiB write()s from
                      1 MiB for up to 1 GiB or 90 s, then a create() of another file. No fsync() thread.
                      twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 1.5 GiB each or 30 s.
@@ -335,7 +337,17 @@ def pattern(case):
     c = None
     try:
         c = cluster(work, case, 3, dict(base), '4G')
-        w = Mount(c, 1, 'mnt-w', env=c.env)
+        writer_env, plain = c.env, k33_daemons.FUSE
+        if case == 'stall':  # chunk 3's flush is held and never released: the fault ends it after 8 s
+            hold, fifo = work / 'hold', work / 'release'
+            os.mkfifo(fifo)
+            release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)  # keeps the fifo open; nothing is written
+            hold.write_text(f'detached 3 {fifo}\n')
+            k33_daemons.FUSE, writer_env = tree / 'tests/faults/fullwait-client', dict(c.env, EFS_FAULT_U1_HOLD=str(hold))
+        try:
+            w = Mount(c, 1, 'mnt-w', env=writer_env)
+        finally:
+            k33_daemons.FUSE = plain
         o = Mount(c, 1, 'mnt-o', env=c.env)
         fd = os.open(w.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         stats, done, syncs = [], threading.Event(), []
@@ -367,7 +379,7 @@ def pattern(case):
 
         if case == 'seq':
             ts = [threading.Thread(target=writes, args=(range(0, 1024 * MB, MB), MB, 90))]
-        elif case == 'strand':  # past the 8192 records a mount may owe a REPORT at once
+        elif case in ('strand', 'stall'):  # past the 8192 records a mount may owe a REPORT at once
             ts = [threading.Thread(target=writes, args=(range(0, 2048 * MB, MB), MB, 120))]
         elif case == 'header':
             assert os.pwrite(fd, payload('h', 100), 0) == 100
@@ -377,7 +389,7 @@ def pattern(case):
         else:
             assert case == 'backwards', case
             ts = [threading.Thread(target=writes, args=(range(3072 * MB - BLK, -1, -BLK), BLK, 20))]
-        s = None if case in ('seq', 'strand', 'header') else threading.Thread(target=syncing)
+        s = None if case in ('seq', 'strand', 'stall', 'header') else threading.Thread(target=syncing)
         for t in ts + ([s] if s else []):
             t.start()
         for t in ts:
@@ -400,6 +412,7 @@ def pattern(case):
         peaks = [int(x) for x in re.findall(r'report-pressure records=(\d+)', log)]
         out['log'] = {'report_pressure_lines': len(peaks), 'peak_records': max(peaks, default=0),
                       'admission_timeouts': len(re.findall(r'report-admission timeout', log)),
+                      'held': re.findall(r'(u1-(?:held|released))[^\n]*? ci=3\b', log),
                       'sync_fail': sorted(set(re.findall(r'report-sync-fail .*?(stage=\S+) .*?(rc=-?\d+)', log)))}
     finally:
         print('K201', case, json.dumps(out), flush=True)
@@ -502,7 +515,7 @@ def run(case):
 
 
 CASES = ['full3', 'full4', 'full6', 'seqfar', 'farfirst', 'overwrite', 'slow', 'down']
-PATTERNS = ['seq', 'strand', 'header', 'twoends', 'backwards']
+PATTERNS = ['seq', 'strand', 'stall', 'header', 'twoends', 'backwards']
 assert all(a in CASES + PATTERNS + ['late', 'late-timeout'] or re.fullmatch(r'multi\d-w\d(-nocap)?(-q\d+)?', a) for a in sys.argv[2:]), CASES
 for name in sys.argv[2:] or CASES:
     try:
