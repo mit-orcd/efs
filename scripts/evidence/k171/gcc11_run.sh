@@ -27,6 +27,10 @@ step pool_mutants python3 $K/pool_mutants.py
 for m in open_flush replay_delta drain_scratch; do step k170_${m}_mutants python3 scripts/evidence/k170/${m}_mutants.py; done
 step held_unit_mutants python3 $K/held_unit_mutants.py
 step k153_mutants python3 -u scripts/evidence/k153/pressure_mutants.py
+# devel 9265e5116 (wave 156): the read path and start-up waits' tests that need no daemon
+for t in k185_read get_integrity read_failure_admission read_refs_window client_metadata_authority; do
+    step merged-$t python3 tests/test_$t.py
+done
 export TSAN_OPTIONS="halt_on_error=1 detect_deadlocks=0 exitcode=66" # the TSan loop; other steps set their own
 # loaded rounds: 48 at a time on 24 cpus
 loop() { # name, runs, env, test names...
