@@ -88,6 +88,17 @@ static int pool_size(void)
     return n;
 }
 
+/* The timed waits of this file's conditions are on the monotonic clock: on the
+ * wall clock a step back stretches one. */
+static void cv_init_monotonic(pthread_cond_t *cv)
+{
+    pthread_condattr_t attr; /* on a realtime condition the deadline would read as past: fail closed */
+    if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
+        pthread_cond_init(cv, &attr))
+        abort();
+    pthread_condattr_destroy(&attr);
+}
+
 void efs_client_conn_init(void)
 {
     /* 64, built in (A8; was EFS_CLIENT_CONNS_PER_NODE): a test that needs
@@ -192,17 +203,6 @@ unsigned efs_client_view_poll_ms = EFS_VIEW_POLL_MS;
 #define EFS_VIEW_AWAIT_MS  2000
 #define EFS_VIEW_MISS_MS   1000
 #define EFS_VIEW_REFUSE_LOG_MS 30000
-
-/* The timed waits of this file's conditions are on the monotonic clock: on the
- * wall clock a step back stretches one. */
-static void cv_init_monotonic(pthread_cond_t *cv)
-{
-    pthread_condattr_t attr; /* on a realtime condition the deadline would read as past: fail closed */
-    if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
-        pthread_cond_init(cv, &attr))
-        abort();
-    pthread_condattr_destroy(&attr);
-}
 
 static struct {
     pthread_mutex_t mu;
