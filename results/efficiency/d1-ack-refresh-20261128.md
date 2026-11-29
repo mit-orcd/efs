@@ -51,3 +51,11 @@ source/binaries are automatically removed. No raw evidence is committed.
 list was minimally updated, but that test remains NOTRUN here. Full native
 Linux, sanitizers, canonical graph regeneration/validation, remote gates and
 merge are owned by the integration task.
+
+Follow-up harness integration tested commit
+`34498675767b6d1005632d9b68817cc6f8754f35`: the new test now honors
+`sanitize_env.cflags`, `wrap`, scaled `timeout`, and shell-split `CC`.
+Both `python3 tests/test_opid_refresh_ack.py --mutants` and
+`EFS_TEST_SANITIZE=1 python3 tests/test_opid_refresh_ack.py --mutants` PASS on
+this Darwin/clang host, including both runtime assertion mutant kills.
+This local ASan/UBSan result does not replace the full Linux/SAN gate.
