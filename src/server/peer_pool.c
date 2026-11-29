@@ -359,10 +359,13 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
             if (!nc) {
                 pthread_mutex_lock(&p->lock);
                 p->busy[free_s] = 0;
-                if (p->fail_streak < 1000)
-                    p->fail_streak++;
-                if (p->fail_streak >= EFS_PEER_DOWN_FAILS)
-                    p->down_until_ms = peer_now_ms() + EFS_PEER_DOWN_MS;
+                /* K205: a dial its own caller cut says nothing about the peer. */
+                if (!(ar && ar->cut && *ar->cut)) {
+                    if (p->fail_streak < 1000)
+                        p->fail_streak++;
+                    if (p->fail_streak >= EFS_PEER_DOWN_FAILS)
+                        p->down_until_ms = peer_now_ms() + EFS_PEER_DOWN_MS;
+                }
                 pthread_cond_signal(cv);
                 pthread_mutex_unlock(&p->lock);
                 return NULL;

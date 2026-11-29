@@ -35,6 +35,9 @@ M = [
     (RH, 'armed before send', 'if (f && host_leader_wait_arm(pc->fd, &f->lw)) {', 'if (0) {', HOST),
     (RH, 'disarmed before the conn leaves', 'if (f)\n        host_leader_wait_disarm(&f->lw);', '', HOST),
     (RH, 'a cut conn is dropped', 'if (f && f->lw.cut)\n        server_peer_conn_drop', 'if (0)\n        server_peer_conn_drop', HOST),
+    (RH, 'a cut dial that connected is not used', 'if (f && f->lw.cut) {\n        server_peer_conn_drop', 'if (0) {\n        server_peer_conn_drop', HOST),
+    (RH, 'a refused connection is dropped', 'if (f && host_leader_wait_arm(pc->fd, &f->lw)) {\n        server_peer_conn_drop', 'if (f && host_leader_wait_arm(pc->fd, &f->lw)) {\n        server_peer_conn_release', HOST),
+    (RH, 'the pool is given the cut flag', '&f->lw, &f->lw.cut};', '&f->lw, NULL};', HOST),
     (RH, 'an answered copy is not lost', 'f->lost = rc != EFS_OK && f->lw.cut;', 'f->lost = f->lw.cut;', HOST),
     (RH, 'a plain failure is not lost', 'f->lost = rc != EFS_OK && f->lw.cut;', 'f->lost = rc != EFS_OK;', HOST),
     (RH, 'the cut is remembered', 'f->cut |= f->lost;', '', HOST),
@@ -49,6 +52,10 @@ M = [
     (RH, 'no reply after a cut is IO', '(!f.replied || rc == EFS_ERR_NOT_PRIMARY)', '(rc == EFS_ERR_NOT_PRIMARY)', HOST),
     (RH, 'NOT_PRIMARY after a cut is IO', '(!f.replied || rc == EFS_ERR_NOT_PRIMARY)', '(!f.replied)', HOST),
     (RH, 'the wait is scoped to the call', '        host_submit_fwd = NULL;\n', '', HOST),
+    (PP, 'a cut dial is not counted', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (1) {', POOL),
+    (PP, 'an uncut armed dial counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (!(ar && ar->cut)) {', POOL),
+    (PP, 'a caller without a flag counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (!(ar && (!ar->cut || *ar->cut))) {', POOL),
+    (PP, 'an unarmed dial counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (ar && !(ar->cut && *ar->cut)) {', POOL),
     (PP, 'the dial is armed', 'struct efs_conn *nc = peer_connect(h, pt, ar);', 'struct efs_conn *nc = peer_connect(h, pt, NULL);', POOL),
 ]
 

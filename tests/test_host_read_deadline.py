@@ -97,7 +97,7 @@ int efs_net_remaining_ms(int cap){return rpc_spent?0:cap;}
 '''+csrc.forward_decls()+r'''
 /* K205: the leader wait. `armed` mirrors the real list membership, `move_*` make the leader move while the
  * call dials, before it sends, or during the receive. */
-static uint64_t now_us=1000000;static int armed,arms,disarms,armed_gets,dial_fail,move_dial,move_arm,move_recv;
+static uint64_t now_us=1000000;static int armed,arms,disarms,armed_gets,dial_fail,move_dial,move_dialled,move_arm,move_recv;
 uint64_t efs_iostats_now_us(void){return now_us;}
 int host_leader_wait_arm(int fd,void *wait){struct host_leader_wait *w=wait;assert(fd==42 && !armed && w->target==2);arms++;
  if(move_arm){w->cut=1;return 1;}armed=1;return 0;}
@@ -105,12 +105,13 @@ void host_leader_wait_disarm(void *wait){(void)wait;disarms++;armed=0;}
 static void not_armed(void){assert(!armed);}
 struct efs_conn *server_peer_conn_get_armed(const char *host,uint16_t port,const struct server_peer_arm *ar)
 {assert(!strcmp(host,"peer") && port==17432 && ar->arm==host_leader_wait_arm && ar->disarm==host_leader_wait_disarm);
- armed_gets++;if(move_dial){((struct host_leader_wait *)ar->ctx)->cut=1;return NULL;}return dial_fail?NULL:&peer;}
+ struct host_leader_wait *w=ar->ctx;assert(ar->cut==&w->cut);
+ armed_gets++;if(move_dial){w->cut=1;return NULL;}if(move_dialled)w->cut=1;return dial_fail?NULL:&peer;}
 '''+function('host_submit_read_only')+function('host_rpc_submit')+r'''
 static void during_recv(void){if(move_recv){assert(armed && host_submit_fwd);host_submit_fwd->lw.cut=1;}}
 static struct host_fwd fw;
 static void reset(int kind){peer=(struct efs_conn){.kind=kind,.fd=42,.recv_timeout_ms=17};setters=drops=releases=sends=recvs=fail_send=fail_recv=bad_type=short_reply=ordinary_gets=read_gets=status_gets=rpc_spent=0;expected_timeout=400;
- armed=arms=disarms=armed_gets=dial_fail=move_dial=move_arm=move_recv=0;host_submit_fwd=NULL;}
+ armed=arms=disarms=armed_gets=dial_fail=move_dial=move_dialled=move_arm=move_recv=0;host_submit_fwd=NULL;}
 /* K205: one exchange of a re-sending forward, with the 30 s transport budget `left_ms` still open. */
 static int fwd(struct efs_raft_host *h,struct efs_msg_raft_mkfs_reply *r,int left_ms)
 {uint8_t body[22]={EFS_MD_CMD_DECIDE};fw=(struct host_fwd){.end_us=now_us+(uint64_t)left_ms*1000};fw.lw.cut=1; /* stale */
@@ -135,7 +136,10 @@ int main(void){struct efs_raft_host h={.raft_id=0};struct efs_msg_raft_mkfs_repl
   reset(kind);assert(fwd(&h,&reply,0)==EFS_ERR_BUSY && !armed_gets && !sends && !fw.lost && !fw.cut);
   reset(kind);dial_fail=1;assert(fwd(&h,&reply,1000) && !fw.lost && !fw.cut && !sends && !releases && !drops);
   reset(kind);move_dial=1;assert(fwd(&h,&reply,1000) && fw.lost && fw.cut && !sends && !releases && !drops);
-  reset(kind);move_arm=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && fw.cut && releases==1 && !drops && !sends && !setters);
+  reset(kind);move_arm=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && fw.cut && drops==1 && !releases && !sends && !setters);
+  /* The dial's handshake finished before the shutdown: that connection never goes back to the pool. */
+  reset(kind);move_dialled=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && fw.cut && drops==1 && !releases && !arms && !sends && !setters);
+  reset(kind);move_dialled=rpc_spent=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && drops==1 && !releases && !sends);
   reset(kind);move_recv=fail_recv=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && drops==1 && !releases && disarms==1 && fw.lost && fw.cut && !fw.replied);
   reset(kind);fail_recv=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && drops==1 && disarms==1 && !fw.lost && !fw.cut);
   reset(kind);fail_send=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && drops==1 && disarms==1 && !fw.lost);

@@ -5332,7 +5332,7 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
         if (left < io_ms)
             io_ms = left;
         f->lw.target = rid;
-        const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, &f->lw};
+        const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, &f->lw, &f->lw.cut};
         pc = server_peer_conn_get_armed(host, port, &ar);
     } else {
         pc = !clen ? server_peer_read_conn_get(host, port) :
@@ -5341,6 +5341,12 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
     }
     if (!pc) {
         rc = EFS_ERR_BUSY;
+        goto out;
+    }
+    /* K205: a dial this call cut can still hand back its connection, shut after the handshake. */
+    if (f && f->lw.cut) {
+        server_peer_conn_drop(host, port, pc);
+        rc = EFS_ERR_IO;
         goto out;
     }
     /* K94: a budget spent in pool admission or connection setup fails this
@@ -5352,7 +5358,7 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
     }
     /* The leader may have moved while this call waited for a connection. Nothing is sent. */
     if (f && host_leader_wait_arm(pc->fd, &f->lw)) {
-        server_peer_conn_release(host, port, pc);
+        server_peer_conn_drop(host, port, pc);
         rc = EFS_ERR_IO;
         goto out;
     }
@@ -5490,7 +5496,7 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
 
 
 /* K205: the commands a forwarder may send again while an earlier copy may still apply, in either order:
- * each applies as a no-op on its own done state (tests/test_pub_stage.c). A TXN_BATCH holds one inner
+ * each applies as a no-op on its own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner
  * tag only (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
@@ -15870,7 +15876,7 @@ static void host_fence_disarm(void *ctx)
 static int host_fence_rpc(const char *host,uint16_t port,const void *req,uint32_t reqlen,void *out,uint32_t outlen)
 {
     struct host_fence_conn reg={-1,0,NULL};
-    const struct server_peer_arm ar={host_fence_arm,host_fence_disarm,&reg};
+    const struct server_peer_arm ar={host_fence_arm,host_fence_disarm,&reg,NULL};
     uint8_t rtype=0;void *reply=NULL;uint32_t rlen=0;int rc=-1;
     pthread_mutex_lock(&g_fence_mu);
     if(g_fence_stopping){pthread_mutex_unlock(&g_fence_mu);return -1;}

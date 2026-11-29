@@ -35,6 +35,7 @@ struct server_peer_arm {
     int (*arm)(int fd, void *ctx);   /* nonzero: abandon the connection */
     void (*disarm)(void *ctx);
     void *ctx;
+    const int *cut; /* NULL, or nonzero once the caller refused or shut this socket; read after disarm */
 };
 struct efs_conn *server_peer_conn_new_armed(const char *host, uint16_t port, const struct server_peer_arm *ar);
 struct efs_conn *server_peer_conn_get_armed(const char *host, uint16_t port, const struct server_peer_arm *ar);
