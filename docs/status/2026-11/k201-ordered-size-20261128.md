@@ -1,11 +1,11 @@
 # K201: after a forced unmount, accepted bytes that were lost give a shorter file, not zeros (Nov 28 and 29 2026)
 
-Verdict: **not accepted; the construction is on hold** (coordinator, Nov 29). With one chunk's `PUT` attempt held to
+Verdict: **not accepted yet; a2 goes forward** (coordinator's ruling, Nov 29: the options A and B are not built, C is
+a later answer to held bodies), and it is not mergeable until the findings below are closed. With one chunk's `PUT` attempt held to
 its caller's deadline (a client fault), `write()` on a file that never touched that chunk returns `EIO` on a2 and not
 on devel (section 6); `fsync()` and `close()` of such a file return `EIO` on both builds when they wait behind the held
 attempt (section 14). With a stopped or slow member and an unmodified client, both builds return `EAGAIN` from
-`write()` in some runs, a2 in 7 of 20 and devel in 11 of 20, a2 in no cell more often (section 13); no ruling on
-those yet.
+`write()` in some runs, a2 in 9 of 25 and devel in 13 of 25, a2 in no cell more often (section 13).
 `close()` can return `EIO` beside a second writer (section 12, open). **PASS** on one host for the shapes in sections 2
 to 4: where devel returned zeros below the file size, the branch's files end before the first lost byte; one shape still
 reads zeros (a lost write below a size already stored, `farfirst` in section 4). [K190](../k/K190.md): zero-block reads
@@ -427,6 +427,7 @@ The environment variables `K201_TWOENDS_MB`, `K201_TWOENDS_LOW` and `K201_TWOEND
 On the merged tree (`580272043`), default shape: alone 1 of 5 runs failed (`close()` `EIO` after 5.1 s; 17.3 to
 21.3 s per run, 6 to 8 calls); 6 copies at once, 3 rounds, 1 of 18 failed (`EIO` after 23.8 s; 72.2 to 90.6 s per run).
 Both failed runs' mount logs end the call `report-sync-fail stage=report-retry rc=-13` (after 5.1 and 23.8 s).
+Devel `08e7fd97e`, the same test, 6 copies at once, 3 rounds: 18 of 18 passed, 66.0 to 92.0 s per run.
 Budget row 115 s, 2 slots (1.25 times 90.6 s); the budgeted gate becomes 1715 of 1750 s. **With this test the branch's
 `make test-long` fails in some runs until the gate on new writes is called.**
 
@@ -437,7 +438,7 @@ host, one mount, writers `f` (from offset 0) and `g` (from 64 MiB), 1 MiB `write
 the writers start. `member`: member 3 is stopped (`SIGSTOP`). `slowput`: member 3 sleeps 40 s before it serves any
 fragment `PUT` received in the window (`EFS_FAULT_DEST_FILE`, fault `efsd`; each run logged the delayed requests).
 `stall_long.py`; RDMA is `mlx5_0` over 127.0.0.1; transport confirmed in the mount and member logs. 3 runs per cell,
-then more in the `slowput` cells (TCP 10 per build, RDMA 4), builds alternating. In all 40 runs the later `fsync()` and
+then more in the `slowput` cells (TCP 10 per build, RDMA 9), builds alternating. In all 50 runs the later `fsync()` and
 `close()` of both files returned 0 and a fresh mount read no wrong MiB (first 64 MiB and every 16th) and no short
 size. (One devel TCP run, its 5th, lost its exit status when its driver was stopped; its result line is complete.)
 
@@ -449,20 +450,20 @@ size. (One devel TCP run, its 5th, lost its exit status when its driver was stop
 | RDMA `member` | devel | **3 of 3** | run 1: `g` `EAGAIN` 30.0; runs 2 and 3: `f` and `g` `EAGAIN` 30.0 to 30.2 | 30.1, 30.1, 30.2 |
 | TCP `slowput` | a2 | 4 of 10 | runs 1, 2, 7: `g` `EAGAIN` 30.0 to 30.5; run 9: `f` 30.0, `g` 40.2 | 40.3, 30.0, 40.7, 24.0, 38.7, 40.4, 40.7, 30.7, 40.2, 41.1 |
 | TCP `slowput` | devel | 4 of 10 | run 4: `f` `EAGAIN` 30.0; run 5: `g` 30.0; runs 6, 9: `f` and `g` 30.0 to 30.6 | 29.0, 29.1, 36.4, 37.9, 40.1, 30.6, 40.8, 30.5, 30.2, 32.3 |
-| RDMA `slowput` | a2 | 2 of 4 | run 1: `f` `EAGAIN` 30.0; run 3: `f` `EAGAIN` 30.0, `g` `EAGAIN` 38.4 | 38.2, 38.3, 38.4, 20.7 |
-| RDMA `slowput` | devel | 4 of 4 | run 1: `f` `EAGAIN` 30.1; runs 2 to 4: `g` `EAGAIN` 30.0 to 30.1 | 30.1, 42.2, 30.0, 40.4 |
+| RDMA `slowput` | a2 | 4 of 9 | run 1: `f` `EAGAIN` 30.0; run 3: `f` 30.0, `g` 38.4; run 6: `f` and `g` 32.7; run 9: `g` 34.5 | 38.2, 38.3, 38.4, 20.7, 34.9, 32.7, 30.6, 30.1, 34.5 |
+| RDMA `slowput` | devel | 6 of 9 | run 1: `f` `EAGAIN` 30.1; runs 2 to 4: `g` 30.0 to 30.1; run 8: `f` and `g` 30.0 to 30.1; run 9: `f` 40.3, `g` 30.0 | 30.1, 42.2, 30.0, 40.4, 30.7, 40.4, 34.6, 30.1, 40.3 |
 
 - POSIX: a blocking `write()` on a regular file does not return `EAGAIN`; a local file system returns the count. The
   failed call stored nothing that was read back wrong.
 - Some `write()`s lasted longer than 30 s (up to 42.2 s) and returned the full count, on both builds.
-- Over all three-member runs, 20 per build: a2 had an errno in 7, devel in 11. **In no cell did a2 fail more often than
+- Over all three-member runs, 25 per build: a2 had an errno in 9, devel in 13. **In no cell did a2 fail more often than
   devel.** After 3 runs TCP `slowput` read 2 of 3 against 0 of 3; with 10 runs it is 4 against 4. Runs this few give no
   rate.
 - The mount logs of the failing runs among the first 3 per cell show `dcache-pressure ... failed=body`,
   `write-pressure-exhausted` and `write-admission-fail stage=buffer rc=-11`: the cache's body budget, on both builds.
 - With one member's `PUT`s 40 s late, the writers usually made almost no progress during the window on either build,
-  although two of three members answered: 0 to 2 MiB per file accepted during it (about 120 MiB in one run of each
-  build). With a stopped member on TCP, 3.0 to 3.4 GiB per file were accepted during the window.
+  although two of three members answered: 0 to 2 MiB per file accepted during it (about 120 MiB in a few runs, seen on
+  both builds). With a stopped member on TCP, 3.0 to 3.4 GiB per file were accepted during the window.
 
 **Six members, two of them 40 s late** (`slowput2`: members 5 and 6 both logged delayed `PUT`s), TCP and RDMA, same
 builds, 3 runs per transport and build, 12 runs: **no errno on either build**, longest `write()` of a run 8.9 to 9.5 s,
@@ -479,7 +480,7 @@ from the first snapshot of a chunk to its stored record, in the mount's trace; l
 | TCP `member` | 6.4, 7.3, 7.6 | 6.4, 7.4, 7.3 |
 | RDMA `member` | 7.1, 7.0, 30.2 | 30.4, 30.3, 30.2 |
 | TCP `slowput` | 40.3, 30.0, 40.2, 16.0, 40.2, 40.4, 40.3, 30.0, 40.4, 36.1 | 24.1, 20.1, 37.7, 30.0, 40.4, 40.2, 40.1, 41.8, 40.3, 20.2 |
-| RDMA `slowput` | 41.0, 40.6, 40.5, 20.3 | 40.5, 37.9, 40.5, 40.6 |
+| RDMA `slowput` | 41.0, 40.6, 40.5, 20.3, 36.4, 28.5, 40.7, 40.8, 40.6 | 40.5, 37.9, 40.5, 40.6, 42.1, 41.0, 34.0, 41.1, 40.6 |
 | six members, both transports | 8.5 to 9.3 | 8.4 to 8.9 |
 
 With an unmodified client a chunk can so stay unstored for the whole 40 s window, on TCP too.
