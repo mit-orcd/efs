@@ -1,12 +1,9 @@
+#include "record_endian.h"
 #include "efs/pack_ledger.h"
 #include "efs/checksum.h"
 #include <string.h>
 #include <stdlib.h>
 
-static void put(uint8_t *p, uint64_t n, unsigned bytes)
-{ while (bytes) { p[--bytes]=(uint8_t)n; n>>=8; } }
-static uint64_t get(const uint8_t *p, unsigned bytes)
-{ uint64_t n=0;while(bytes--)n=(n<<8)|*p++;return n; }
 static int valid(const struct efs_pack_ledger *s)
 {
     if(!s || !s->segment_id || !s->segment_generation ||
@@ -58,8 +55,8 @@ int efs_pack_ledger_init(const uint8_t *image,size_t geometry,
     if(!refs || !owner || !out || !count || count>EFS_PACK_MAX_RECORDS ||
        efs_pack_view_open(image,geometry,&view)!=EFS_OK || view.count!=count)return EFS_ERR_INVAL;
     struct efs_pack_ledger s={0};
-    s.segment_id=get(image+32,8);s.segment_generation=get(image+40,8);
-    s.publication_group=(uint32_t)get(image+48,4);s.geometry=(uint32_t)geometry;
+    s.segment_id=efs_record_get_be64(image+32);s.segment_generation=efs_record_get_be64(image+40);
+    s.publication_group=(uint32_t)efs_record_get_be32(image+48);s.geometry=(uint32_t)geometry;
     s.count=count;s.member_mask=members;s.phase=EFS_PACK_ACTIVE;s.owner=*owner;s.flags=flags;
     efs_hash(image,geometry,s.body_digest);
     for(unsigned i=0;i<count;i++) {
@@ -82,18 +79,18 @@ int efs_pack_ledger_encode(const struct efs_pack_ledger *s,uint8_t *out,size_t c
     struct efs_pack_ledger_usage u;
     if(capacity<n)return EFS_ERR_OVERFLOW;
     efs_pack_ledger_usage(s,&u);
-    memset(out,0,n);memcpy(out,"EFSLIFE2",8);put(out+8,EFS_PACK_LEDGER_VERSION,4);put(out+12,n,4);
-    put(out+16,s->segment_id,8);put(out+24,s->segment_generation,8);
-    put(out+32,s->geometry,4);put(out+36,s->publication_group,4);
-    put(out+40,s->count,4);put(out+44,s->member_mask,4);put(out+48,s->phase,4);
-    put(out+52,s->fence_acks,4);put(out+56,s->delete_acks,4);
-    memcpy(out+64,s->owner.client_uuid,16);put(out+80,s->owner.session_epoch,4);
-    put(out+84,s->owner.seq,8);memcpy(out+92,s->body_digest,EFS_HASH_SIZE);
-    put(out+124,s->flags,4);put(out+128,u.live,4);put(out+132,u.live_bytes,8);
-    put(out+140,u.dead,4);put(out+144,u.dead_bytes,8);
+    memset(out,0,n);memcpy(out,"EFSLIFE2",8);efs_record_put_be32(out+8, EFS_PACK_LEDGER_VERSION);efs_record_put_be32(out+12, n);
+    efs_record_put_be64(out+16, s->segment_id);efs_record_put_be64(out+24, s->segment_generation);
+    efs_record_put_be32(out+32, s->geometry);efs_record_put_be32(out+36, s->publication_group);
+    efs_record_put_be32(out+40, s->count);efs_record_put_be32(out+44, s->member_mask);efs_record_put_be32(out+48, s->phase);
+    efs_record_put_be32(out+52, s->fence_acks);efs_record_put_be32(out+56, s->delete_acks);
+    memcpy(out+64,s->owner.client_uuid,16);efs_record_put_be32(out+80, s->owner.session_epoch);
+    efs_record_put_be64(out+84, s->owner.seq);memcpy(out+92,s->body_digest,EFS_HASH_SIZE);
+    efs_record_put_be32(out+124, s->flags);efs_record_put_be32(out+128, u.live);efs_record_put_be64(out+132, u.live_bytes);
+    efs_record_put_be32(out+140, u.dead);efs_record_put_be64(out+144, u.dead_bytes);
     for(unsigned i=0;i<s->count;i++) {
         uint8_t *r=out+EFS_PACK_LEDGER_HEADER+EFS_PACK_LEDGER_RECORD*i;
-        memcpy(r,s->reference_digest[i],EFS_HASH_SIZE);r[32]=s->state[i];put(r+33,s->len[i],4);
+        memcpy(r,s->reference_digest[i],EFS_HASH_SIZE);r[32]=s->state[i];efs_record_put_be32(r+33, s->len[i]);
     }
     efs_hash(out,n-EFS_HASH_SIZE,out+n-EFS_HASH_SIZE);*bytes=n;return EFS_OK;
 }
@@ -101,29 +98,29 @@ int efs_pack_ledger_decode(const uint8_t *in,size_t bytes,struct efs_pack_ledger
 {
     if(!in || !out || bytes<EFS_PACK_LEDGER_HEADER+EFS_PACK_LEDGER_RECORD+EFS_HASH_SIZE ||
        bytes>EFS_PACK_LEDGER_MAX_BYTES || memcmp(in,"EFSLIFE2",8) ||
-       get(in+8,4)!=EFS_PACK_LEDGER_VERSION || get(in+12,4)!=bytes || get(in+60,4))return EFS_ERR_PROTO;
+       efs_record_get_be32(in+8)!=EFS_PACK_LEDGER_VERSION || efs_record_get_be32(in+12)!=bytes || efs_record_get_be32(in+60))return EFS_ERR_PROTO;
     for(unsigned i=152;i<EFS_PACK_LEDGER_HEADER;i++)if(in[i])return EFS_ERR_PROTO;
-    uint32_t count=(uint32_t)get(in+40,4);uint8_t sum[EFS_HASH_SIZE];
+    uint32_t count=(uint32_t)efs_record_get_be32(in+40);uint8_t sum[EFS_HASH_SIZE];
     if(!count || count>EFS_PACK_MAX_RECORDS || bytes!=EFS_PACK_LEDGER_HEADER+EFS_PACK_LEDGER_RECORD*count+EFS_HASH_SIZE)return EFS_ERR_PROTO;
     efs_hash(in,bytes-EFS_HASH_SIZE,sum);
     if(memcmp(sum,in+bytes-EFS_HASH_SIZE,EFS_HASH_SIZE))return EFS_ERR_CHECKSUM;
     struct efs_pack_ledger s={0};
-    s.segment_id=get(in+16,8);s.segment_generation=get(in+24,8);
-    s.geometry=(uint32_t)get(in+32,4);s.publication_group=(uint32_t)get(in+36,4);
-    s.count=count;s.member_mask=(uint32_t)get(in+44,4);s.phase=(uint32_t)get(in+48,4);
-    s.fence_acks=(uint32_t)get(in+52,4);s.delete_acks=(uint32_t)get(in+56,4);
-    memcpy(s.owner.client_uuid,in+64,16);s.owner.session_epoch=(uint32_t)get(in+80,4);
-    s.owner.seq=get(in+84,8);memcpy(s.body_digest,in+92,EFS_HASH_SIZE);
-    s.flags=(uint32_t)get(in+124,4);
+    s.segment_id=efs_record_get_be64(in+16);s.segment_generation=efs_record_get_be64(in+24);
+    s.geometry=(uint32_t)efs_record_get_be32(in+32);s.publication_group=(uint32_t)efs_record_get_be32(in+36);
+    s.count=count;s.member_mask=(uint32_t)efs_record_get_be32(in+44);s.phase=(uint32_t)efs_record_get_be32(in+48);
+    s.fence_acks=(uint32_t)efs_record_get_be32(in+52);s.delete_acks=(uint32_t)efs_record_get_be32(in+56);
+    memcpy(s.owner.client_uuid,in+64,16);s.owner.session_epoch=(uint32_t)efs_record_get_be32(in+80);
+    s.owner.seq=efs_record_get_be64(in+84);memcpy(s.body_digest,in+92,EFS_HASH_SIZE);
+    s.flags=(uint32_t)efs_record_get_be32(in+124);
     for(unsigned i=0;i<count;i++) {
         const uint8_t *r=in+EFS_PACK_LEDGER_HEADER+EFS_PACK_LEDGER_RECORD*i;
-        memcpy(s.reference_digest[i],r,EFS_HASH_SIZE);s.state[i]=r[32];s.len[i]=(uint32_t)get(r+33,4);
+        memcpy(s.reference_digest[i],r,EFS_HASH_SIZE);s.state[i]=r[32];s.len[i]=(uint32_t)efs_record_get_be32(r+33);
     }
     if(!valid(&s) || !unique(&s))return EFS_ERR_PROTO;
     /* The stored totals are redundant with the states: a mismatch is corruption. */
     struct efs_pack_ledger_usage u;efs_pack_ledger_usage(&s,&u);
-    if(get(in+128,4)!=u.live || get(in+132,8)!=u.live_bytes ||
-       get(in+140,4)!=u.dead || get(in+144,8)!=u.dead_bytes)return EFS_ERR_PROTO;
+    if(efs_record_get_be32(in+128)!=u.live || efs_record_get_be64(in+132)!=u.live_bytes ||
+       efs_record_get_be32(in+140)!=u.dead || efs_record_get_be64(in+144)!=u.dead_bytes)return EFS_ERR_PROTO;
     *out=s;return EFS_OK;
 }
 void efs_pack_ledger_usage(const struct efs_pack_ledger *s,struct efs_pack_ledger_usage *u)

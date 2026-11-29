@@ -1,3 +1,4 @@
+#include "../common/record_endian.h"
 #include "efs/pack_mapping.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
@@ -7,10 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void put(uint8_t *p, uint64_t n, unsigned bytes)
-{ while (bytes) { p[--bytes] = (uint8_t)n; n >>= 8; } }
-static uint64_t get(const uint8_t *p, unsigned bytes)
-{ uint64_t n = 0; while (bytes--) n = (n << 8) | *p++; return n; }
 uint32_t efs_pack_group_anchor(uint32_t group)
 {
     if (group == EFS_RAFT_GROUP_SHARD) return 1;
@@ -22,8 +19,8 @@ int efs_pack_object_key(uint32_t group, uint64_t id, uint64_t generation,
 {
     uint32_t shard = efs_pack_group_anchor(group);
     if (!out || !shard || !id || !generation) return EFS_ERR_INVAL;
-    put(out, shard, 2); out[2] = EFS_KV_KIND_PACK_SEGMENT;
-    put(out + 3, id, 8); put(out + 11, generation, 8);
+    efs_record_put_be16(out, shard); out[2] = EFS_KV_KIND_PACK_SEGMENT;
+    efs_record_put_be64(out + 3, id); efs_record_put_be64(out + 11, generation);
     return EFS_OK;
 }
 int efs_pack_degraded_key(uint32_t group, uint64_t id, uint64_t generation,
@@ -69,8 +66,8 @@ int efs_pack_object_encode(const struct efs_pack_object *o, uint8_t *out,
     if (rc != EFS_OK) return rc;
     size_t total = EFS_PACK_OBJECT_HEADER + len + EFS_HASH_SIZE;
     if (cap < total) return EFS_ERR_OVERFLOW;
-    memcpy(image, "EFSPMAP2", 8); put(image + 8, total, 4);
-    for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) put(image + 12 + i * 4, o->nodes[i], 4);
+    memcpy(image, "EFSPMAP2", 8); efs_record_put_be32(image + 8, total);
+    for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) efs_record_put_be32(image + 12 + i * 4, o->nodes[i]);
     memcpy(image + 24, o->checksums, sizeof(o->checksums));
     efs_hash(image, total - EFS_HASH_SIZE, image + total - EFS_HASH_SIZE);
     memcpy(out, image, total); *bytes = total;
@@ -81,7 +78,7 @@ int efs_pack_object_decode(const uint8_t *in, size_t bytes, struct efs_pack_obje
     if (!in || !out || bytes < EFS_PACK_OBJECT_HEADER + EFS_PACK_LEDGER_HEADER +
             EFS_PACK_LEDGER_RECORD + 2 * EFS_HASH_SIZE ||
         bytes > EFS_PACK_OBJECT_MAX_BYTES || memcmp(in, "EFSPMAP2", 8) ||
-        get(in + 8, 4) != bytes || get(in + 120, 8)) return EFS_ERR_PROTO;
+        efs_record_get_be32(in + 8) != bytes || efs_record_get_be64(in + 120)) return EFS_ERR_PROTO;
     uint8_t sum[EFS_HASH_SIZE];
     efs_hash(in, bytes - EFS_HASH_SIZE, sum);
     if (memcmp(sum, in + bytes - EFS_HASH_SIZE, sizeof(sum))) return EFS_ERR_CHECKSUM;
@@ -90,7 +87,7 @@ int efs_pack_object_decode(const uint8_t *in, size_t bytes, struct efs_pack_obje
     int rc = efs_pack_ledger_decode(in + EFS_PACK_OBJECT_HEADER,
         bytes - EFS_PACK_OBJECT_HEADER - EFS_HASH_SIZE, &o->ledger);
     if (rc == EFS_OK) {
-        for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) o->nodes[i] = (uint32_t)get(in + 12 + i * 4, 4);
+        for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) o->nodes[i] = (uint32_t)efs_record_get_be32(in + 12 + i * 4);
         memcpy(o->checksums, in + 24, sizeof(o->checksums));
         if (!placement_valid(o)) rc = EFS_ERR_PROTO;
     }
@@ -136,11 +133,11 @@ struct abandon {
 static int abandon_maybe(const struct abandon *a, const uint8_t *v, uint32_t vl)
 {
     if (vl < PO_DEAD + 4 || memcmp(v, "EFSPMAP2", 8) || memcmp(v + PO_LEDGER, "EFSLIFE2", 8)) return 1;
-    if (get(v + PO_PHASE, 4) != EFS_PACK_ACTIVE) return 0;
-    uint64_t count = get(v + PO_COUNT, 4), settled = get(v + PO_LIVE, 4) + get(v + PO_DEAD, 4);
+    if (efs_record_get_be32(v + PO_PHASE) != EFS_PACK_ACTIVE) return 0;
+    uint64_t count = efs_record_get_be32(v + PO_COUNT), settled = efs_record_get_be32(v + PO_LIVE) + efs_record_get_be32(v + PO_DEAD);
     if (settled == count) return 0; /* nothing pending */
     return memcmp(v + PO_OWNER, a->me->client_uuid, EFS_OPID_UUID_LEN) ||
-           get(v + PO_EPOCH, 4) != a->me->session_epoch;
+           efs_record_get_be32(v + PO_EPOCH) != a->me->session_epoch;
 }
 static int abandon_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {
@@ -148,7 +145,7 @@ static int abandon_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, 
     memcpy(a->last, k, kl); a->last_len = kl;
     a->seen++;
     if (kl == EFS_PACK_OBJECT_KEY_BYTES && k[2] == EFS_KV_KIND_PACK_SEGMENT && abandon_maybe(a, v, vl)) {
-        a->ids[a->n] = get(k + 3, 8); a->gens[a->n] = get(k + 11, 8);
+        a->ids[a->n] = efs_record_get_be64(k + 3); a->gens[a->n] = efs_record_get_be64(k + 11);
         a->n++;
     }
     return a->seen >= a->limit || a->n >= a->max;
@@ -312,11 +309,11 @@ int efs_pack_switch_encode(const struct efs_pack_switch *s, uint8_t *out, size_t
     uint8_t refs[EFS_PACK_SWITCH_MAX][EFS_PACK_REF_BYTES];
     for (uint32_t i = 0; i < s->count; i++)
         if (efs_pack_ref_encode(&s->members[i].ref, refs[i]) != EFS_OK) return EFS_ERR_INVAL;
-    out[0] = (uint8_t)s->group; put(out + 1, s->segment_id, 8); put(out + 9, s->segment_generation, 8);
-    put(out + 17, s->count, 2);
+    out[0] = (uint8_t)s->group; efs_record_put_be64(out + 1, s->segment_id); efs_record_put_be64(out + 9, s->segment_generation);
+    efs_record_put_be16(out + 17, s->count);
     for (uint32_t i = 0; i < s->count; i++) {
         uint8_t *m = out + 19 + (size_t)i * EFS_MD_PACK_SWITCH_MEMBER_BYTES;
-        put(m, s->members[i].ino, 8); put(m + 8, s->members[i].inode_generation, 8);
+        efs_record_put_be64(m, s->members[i].ino); efs_record_put_be64(m + 8, s->members[i].inode_generation);
         memcpy(m + 16, s->members[i].source_digest, EFS_HASH_SIZE);
         memcpy(m + 16 + EFS_HASH_SIZE, refs[i], EFS_PACK_REF_BYTES);
     }
@@ -326,16 +323,16 @@ int efs_pack_switch_encode(const struct efs_pack_switch *s, uint8_t *out, size_t
 int efs_pack_switch_decode(const uint8_t *in, size_t len, struct efs_pack_switch *out)
 {
     if (!in || !out || len < 19) return EFS_ERR_PROTO;
-    uint32_t count = (uint32_t)get(in + 17, 2);
+    uint32_t count = (uint32_t)efs_record_get_be16(in + 17);
     if (!efs_pack_group_anchor(in[0]) || !count || count > EFS_PACK_SWITCH_MAX ||
         len != 19u + (size_t)count * EFS_MD_PACK_SWITCH_MEMBER_BYTES) return EFS_ERR_PROTO;
-    out->group = in[0]; out->segment_id = get(in + 1, 8); out->segment_generation = get(in + 9, 8);
+    out->group = in[0]; out->segment_id = efs_record_get_be64(in + 1); out->segment_generation = efs_record_get_be64(in + 9);
     out->count = count;
     if (!out->segment_id || !out->segment_generation) return EFS_ERR_PROTO;
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *m = in + 19 + (size_t)i * EFS_MD_PACK_SWITCH_MEMBER_BYTES;
         struct efs_pack_switch_member *x = &out->members[i];
-        x->ino = get(m, 8); x->inode_generation = get(m + 8, 8);
+        x->ino = efs_record_get_be64(m); x->inode_generation = efs_record_get_be64(m + 8);
         memcpy(x->source_digest, m + 16, EFS_HASH_SIZE);
         if (efs_pack_ref_decode(m + 16 + EFS_HASH_SIZE, EFS_PACK_REF_BYTES, &x->ref) != EFS_OK)
             return EFS_ERR_PROTO;
@@ -346,7 +343,7 @@ int efs_pack_candidate_key(uint32_t anchor, uint64_t epoch, efs_ino_t ino,
     uint8_t out[EFS_PACK_CANDIDATE_KEY_BYTES])
 {
     if (!out || (anchor != 1 && anchor != 2) || !ino) return EFS_ERR_INVAL;
-    put(out, anchor, 2); out[2] = EFS_KV_KIND_PACK_CANDIDATE;
-    put(out + 3, epoch, 8); put(out + 11, ino, 8);
+    efs_record_put_be16(out, anchor); out[2] = EFS_KV_KIND_PACK_CANDIDATE;
+    efs_record_put_be64(out + 3, epoch); efs_record_put_be64(out + 11, ino);
     return EFS_OK;
 }
