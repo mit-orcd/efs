@@ -5,19 +5,22 @@ Three members on loopback (tests/k33_daemons.py), mounts A (node 1) and B (node 
 it open, reads it, writes 4 KiB at offset 0 or at 500 KiB without fsync and is stopped (SIGSTOP) while A truncates
 the file to 100 KiB, or to 0 and writes 100 KiB, and closes. B then reads the descriptor, after an fstat() or
 without one. Its view is A's new file with its own 4 KiB at their offset: 100 KiB, or 504 KiB with zeros from
-100 KiB to 500 KiB. After the fstat() every read must return that view at once. Without it the read learns of the
-truncate from the mappings it pulls, within BOUND seconds, and answers the old view until then. B then writes 4 KiB
-more at 600 KiB, which every read must include, and fsync()s: the same bytes. A reads A's file all the while,
-which shows that B's bytes were unpublished when B read them. Before the fix B reads 1 MiB.
+100 KiB to 500 KiB. Every read must return that view, the first one too: without an fstat() it learns of the
+truncate from the mappings it pulls. B is tests/faults/mapttl-client with a freshness of 0 ms, so the 200 ms the
+product trusts a pulled mapping is not waited for. B then writes 4 KiB more at 600 KiB, which every read must
+include, and fsync()s: the same bytes. A reads A's file all the while, which shows that B's bytes were unpublished
+when B read them. Before the fix B reads 1 MiB.
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
-import hashlib, os, shutil, signal, sys, tempfile, time
+import hashlib, os, shutil, signal, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons  # noqa: E402
 from k33_daemons import Cluster, Mount, EFSD, MGMT, fuse_ok  # noqa: E402
 
-for binary in (EFSD, MGMT):
+TTL_CLIENT = Path(__file__).resolve().parents[1] / 'tests/faults/mapttl-client'
+for binary in (EFSD, MGMT, TTL_CLIENT):
     if not binary.exists():
         sys.exit(f'{binary} missing: build it with make')
 if not fuse_ok():
@@ -25,7 +28,6 @@ if not fuse_ok():
     sys.exit(0)
 
 K = 1024
-BOUND = 5.0
 OLD, NEW, MINE, FAR, LATE = 1024 * K, 100 * K, 4 * K, 500 * K, 600 * K
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = 'tcp'
@@ -90,14 +92,8 @@ def one(A, B, name, ask, at, cut):
         seen = os.fstat(fd).st_size
         assert seen == len(view), f'{name}: B stat={seen}, want {len(view)}'
     else:
-        before, start = laid(old, mine, at), time.monotonic()
-        while (got := os.pread(fd, OLD, 0)) != view:
-            assert got == before, (f'{name}: B read {len(got)} bytes that are neither the old view nor the new'
-                                   f'{diff(got, view, old)}')
-            assert time.monotonic() - start < BOUND, \
-                f'{name}: after {BOUND} s B still reads {len(got)} bytes, want {len(view)}'
-            time.sleep(0.02)
-        print(f'{name}: read alone saw the truncate after {time.monotonic() - start:.2f} s', flush=True)
+        got = os.pread(fd, OLD, 0)
+        assert got == view, f'{name}: first read of B returned {len(got)} bytes, want {len(view)}{diff(got, view, old)}'
     check(name, fd, view, old)
     seen = os.fstat(fd).st_size
     assert seen == len(view), f'{name}: B stat={seen} beside a read of {len(view)}'
@@ -125,7 +121,11 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     A = Mount(c, 1, 'a')
-    B = Mount(c, 2, 'b')
+    k33_daemons.FUSE, normal = TTL_CLIENT, k33_daemons.FUSE
+    try:
+        B = Mount(c, 2, 'b', env=dict(env, EFS_FAULT_MAP_TTL_MS='0'))
+    finally:
+        k33_daemons.FUSE = normal
     cases = [(ask, at, cut) for ask in ('stat', 'read') for at in (0, FAR) for cut in ('rewrite', 'shrink')]
     for n, case in enumerate(cases):
         try:
