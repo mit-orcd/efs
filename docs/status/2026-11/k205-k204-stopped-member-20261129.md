@@ -12,6 +12,8 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fi
 | K204 forced | **FAIL**: `ftruncate()` (shrink) returned `EBUSY` after 8.0 s, **9 calls in 130 runs with a leader stopped** (9379 calls); **0 in 40 runs with a graceful leader transfer** (1765 calls). |
 | K204 = the K205 forward? | **1 of 9 yes; the other 8 are refusals on leftover transaction records** (below). |
 | F1 (cut and send again; DECIDE, RESOLVE, DROP, TXN_RETIRE) forced over TCP | **PASS**: the `ftruncate()` case of M3 below failed 5 of 5 before (`EBUSY` at 8.00 s) and passed 20 of 20 after (0.58 to 1.00 s). |
+| F1 forced over RDMA (fcstor006) | **PASS** for `ftruncate()`: 0 of 3 before (`EBUSY` at 8.01 s), 10 of 10 after (0.52 to 0.85 s). |
+| F1 and `write()` over RDMA (K205 matrix) | **NOTRUN** for path a alone: no run with F1 was free of path b; 12 of 12 FAIL with F1 (10 of 12 without). Forward waits of 30 s on the four commands: 3 runs before, 0 after. |
 | F1 in the TCP K205 matrix | **Not shown**: the fix never acted in 12 runs (0 cuts), and the same merged tree without it already had 0 of 12 runs with a 30 s wait for the four commands. |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
@@ -167,6 +169,30 @@ Same 12 placements, `forward-slow` trace, merged tree `4d05c4d6e` without and wi
 | Merged, with F1 | 0 of 12 | 1 batched PREPARE (30154 ms, leader had moved) | **0** | 0; **30.45 s** (that PREPARE) |
 
 All 24 runs of the last two series PASS. No running member's forward of the four commands took 1 s or failed in either, so there was nothing to cut. Why the merged tree stopped showing the wait is not determined. The "6 of 12" of the diagnosis counts all forwarded mutations; at most 3 of those runs are known to be the four commands. The PREPARE wait shows that a 30 s forward wait stays possible on this path.
+
+### RDMA, before and after (fcstor006)
+
+`mlx5_0`, ports 18400-18499; trees = base `6ede10a1e` plus the diff to `4d05c4d6e` (without F1) and to `d119ad37c` (with F1), both with `trace_forward.py`.
+
+Forced mounted test with `EFS_TRANSPORT=rdma`: without F1 **0 of 3** (`ftruncate()` errno 16 after 8.01 s); with F1 **10 of 10** (0.52 to 0.85 s; new leader the third member 7, the forwarder 3).
+
+K205 matrix (the `write()` workload, 12 runs each; `count_forwards.py`, running members' logs):
+
+| | Without F1 | With F1 |
+|---|---|---|
+| Runs FAIL (`write()` errno or short count) | 10 | **12** |
+| Runs with a PUT-ticket call ending in NET on the stopped member (path b) | 8 | **12** |
+| Runs with such a call on a running member | 0 | 3 (13 lines) |
+| Runs with such a call and no connection obtained (`nid=0`) | 0 | 3 (14 lines) |
+| Runs with a 30 s forward wait on the four commands | 3 (RESOLVE 3, DECIDE 2) | 0 |
+| Longest forward of the four commands | 30002 ms | 905 ms |
+| `forward-cut` lines | none (no fix) | 3 (RESOLVE 2, DECIDE 1) |
+| Other 30 s forward waits | none | 1 batched PREPARE |
+| Runs with path a alone (30 s wait, no lost ticket) | 2 (`3-2-3-1`, `3-2-3-2`), both FAIL | **no run without path b**, so the case was not observed |
+
+A line counts only when it ends `-> NET`: the call's deadline had passed (every such line is `attempt=0`, so one attempt used it up); retried lines (`; another voter`) are not counted. The lines on a running member and without a connection are new with F1 (5 runs together; none in either matrix without it). They fall 29.7 to 30.9 s after the stop, when those calls' budgets end and the `write-admission-fail` lines appear; 4 of the 5 runs had no `forward-cut` line. The line does not say why the attempt failed, and the cause of the difference is **not determined**.
+
+The forward waits the fix covers are gone; the application result is not shown better. In the three runs with a cut the mount's lost exchanges were logged about 30 s later, which is path b. Whether 12 against 10 failures is chance is not determined. Raw logs: `f1/fcstor006-f1-rdma-logs.tar.gz` (`eacd63f503b84535`), binaries `f1/fcstor006-f1-binaries.sha256`.
 
 ### Limits
 
