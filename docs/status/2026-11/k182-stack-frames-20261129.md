@@ -1,0 +1,63 @@
+# K182: the stack frames over their limits (gcc 14, gcc 15)
+
+**Verdict: PASS on gcc 14.3.1 and gcc 15.2.1, five compiler setups; gcc 11.5 (the gate compiler) NOTRUN here. No limit changed.** Row: [K182](../k/K182.md). Question: which frames exceed `tests/test_txn_stack_frames.py`, why, and what keeps them inside. efsd threads have a 1 MiB stack.
+
+## Cause
+
+Two frames were large on every compiler: `server_raft_host_rename_at` held two arrays of 144 guards (48 KB each), `cmd_status` a second copy of the member table (67 KB).
+
+The other three overs (`host_report_once`, `server_raft_host_mkdir`, `host_put_orphan_pass`) are not a gcc 15 effect. They appear with `-fstack-protector-strong` (Ubuntu's gcc default), on gcc 15 and, for the first two, on gcc 14: with it, arrays of inlined helpers stop sharing stack slots. One flag at a time on gcc 15: `-fstack-clash-protection`, `-fcf-protection=full` and `_FORTIFY_SOURCE=3` stay within the limits; the protector alone gives 30,360 / 28,488 / 8,208. Plain gcc 15 and gcc 15 with `-march=znver5` were within every limit before the change.
+
+## Change
+
+| Function | Change |
+|---|---|
+| `server_raft_host_rename_at` | the two guard arrays are allocated only by a directory rename that fills them; failure is `EFS_ERR_NOMEM` before any PREPARE (the application's rename() returns EIO), nothing stored |
+| `cmd_status` | reads the decoded member list in place and frees it after its last use; no new allocation |
+| `host_report_once` | its inlined `host_report_session_admit` held 4,096 shard numbers (16 KB). Now allocated at the first shard that needs admission; failure is `EFS_ERR_NOMEM` before any admission. `noinline` was the wrong fix: the helper's own frame was 17,232, over the 8,192 default |
+| `server_raft_host_mkdir` | `noinline` on `host_fwd_create` (own frame 4,592). Of the other inlined helpers none changed the frame |
+| `host_put_orphan_pass` | no large helper: its reversed batch moved into the heap scan record it already allocates |
+
+## Frames in bytes, devel `fea6134da` before / this change after
+
+Each cell: before / after. Limits: rename_at 123,904, report_once 26,624, mkdir 25,600, cmd_status 73,728, orphan_pass 8,192 (default).
+
+| Compiler setup | rename_at | report_once | mkdir | put_orphan_pass | cmd_status | test before, after |
+|---|---|---|---|---|---|---|
+| gcc 14.3.1 | 107,096 / 10,328 | 24,568 / 17,240 | 23,816 / 23,816 | 7,856 / < 4,096 | 72,272 / 6,992 | PASS, PASS |
+| gcc 15.2.1 | 107,320 / 10,552 | 24,568 / 17,240 | 24,136 / 24,136 | 7,856 / < 4,096 | 72,272 / 6,992 | PASS, PASS |
+| gcc 15 `-march=znver5` | 107,832 / 11,064 | 24,664 / 17,368 | 24,648 / 24,648 | 7,872 / < 4,096 | 72,256 / 6,992 | PASS, PASS |
+| gcc 15, Ubuntu-like flags | 109,112 / 12,344 | 30,552 / 18,968 | 29,000 / 24,904 | 8,208 / < 4,096 | 76,416 / 9,088 | FAIL, PASS |
+| gcc 14, Ubuntu-like flags | 108,312 / 11,544 | 30,360 / 18,808 | 28,264 / 24,360 | 8,192 / < 4,096 | 76,416 / 9,072 | FAIL, PASS |
+
+The Ubuntu-like gcc 15 setup reproduces the row's rename_at figure (125,240) exactly at `5360d98ee`. The smallest margin left is mkdir under it: 696 bytes.
+
+## Reproduction
+
+Environment: nuc, x86_64, 8 threads, RHEL gcc 14.3.1 and gcc-toolset-15 15.2.1; project CFLAGS; trees copied with `git archive`.
+
+```sh
+python3 tests/test_txn_stack_frames.py --print            # gcc 14, frames over 4,096 bytes
+python3 tests/test_txn_stack_frames.py
+CC=/opt/rh/gcc-toolset-15/root/usr/bin/gcc python3 tests/test_txn_stack_frames.py
+```
+
+The other setups are `CC=` a two-line `sh` wrapper that execs the compiler with the extra flags, `"$@"` in the middle:
+
+- `-march=znver5`: `gcc15 "$@" -march=znver5 -mtune=znver5`
+- Ubuntu-like gcc 15: `gcc15 -fstack-protector-strong -fstack-clash-protection -fcf-protection=full "$@" -march=znver5 -mtune=znver5 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3`
+- Ubuntu-like gcc 14: `gcc "$@" -fstack-protector-strong -fstack-clash-protection -fcf-protection=full -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3`
+
+Which helper matters for one caller: [`frame_what_if.py`](../../../scripts/evidence/k182/frame_what_if.py) `. noinline server_raft_host_mkdir host_fwd_create`.
+
+`efs-mgmt status` before and after, and the directory renames that now allocate, on 3 members on one host (TCP, 1 GiB quota each, about 30 s, needs FUSE and `tests/faults/efsd`): build `efs-mgmt` once with the parent's `src/mgmt/efs_mgmt.c`, then run [`status_and_rename.py`](../../../scripts/evidence/k182/status_and_rename.py) `. PATH-TO-THAT-BINARY`. On a shared host set `PYTHONPATH=$PWD/scripts/evidence/k182/portrange` for listener ports 18900 to 18999. The script removes its cluster on PASS and keeps it on failure.
+
+## Results
+
+`status_and_rename.py`: PASS. `status` text is identical from both binaries on all 3 members with every member up (1,626 bytes) and on members 1 and 2 with member 3 stopped (1,430 bytes). rename() of a directory to another parent and over an empty directory: success; over a non-empty split directory: ENOTEMPTY; over an empty split directory: success; contents as expected on a new mount, replicas identical.
+
+`test_report_session_admission.py` gained the refused-allocation case (nothing admitted) and passes plain, under `-fsanitize=thread` and under `-fsanitize=address,undefined`.
+
+## Limits
+
+No allocation failure was injected into rename_at; that path is verified by reading. gcc 11.5 frames are not measured here.

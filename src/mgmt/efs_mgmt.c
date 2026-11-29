@@ -462,11 +462,9 @@ static int cmd_status(int argc, char **argv)
     uint32_t ncopy = list->node_count;
     if (ncopy > EFS_MAX_NODES)
         ncopy = EFS_MAX_NODES;
-    struct efs_node nodes_copy[EFS_MAX_NODES];
-    memcpy(nodes_copy, list->nodes, ncopy * sizeof(nodes_copy[0]));
-
-    free(reply);
-    reply = NULL;
+    /* K182: the node list is used in place (16 rows are 67 KB); it is freed after its last use. */
+    const struct efs_node *nodes = list->nodes;
+    reply = NULL; /* `list` owns that buffer now */
 
     /* Build identity across the cluster: probe VERSION on every node.
      * Identical everywhere is the norm; after a partial deploy a mismatch
@@ -477,7 +475,7 @@ static int cmd_status(int argc, char **argv)
         int have[EFS_MAX_NODES] = {0};
         uint32_t nprobed = 0, nsame = 0, first = UINT32_MAX;
         for (uint32_t i = 0; i < ncopy; i++) {
-            int vfd = efs_connect_declared(nodes_copy[i].addr, nodes_copy[i].port);
+            int vfd = efs_connect_declared(nodes[i].addr, nodes[i].port);
             if (vfd < 0)
                 continue;
             efs_set_recv_timeout(vfd, EFS_STATUS_PROBE_MS);
@@ -521,12 +519,13 @@ static int cmd_status(int argc, char **argv)
         } else {
             printf("Versions: MISMATCH (%u/%u probed)\n", nprobed, ncopy);
             for (uint32_t i = 0; i < ncopy; i++)
-                printf("  node %u: %s\n", nodes_copy[i].id,
+                printf("  node %u: %s\n", nodes[i].id,
                        have[i] ? vers[i] : "unreachable");
         }
     }
 
-    status_leader_placement(nodes_copy, node_up, ncopy);
+    status_leader_placement(nodes, node_up, ncopy);
+    free(list);
 
     /* Operational state of the contacted node (always active today). */
     if (send_recv(fd, EFS_MSG_STATUS, NULL, 0, &reply_type, &reply, &reply_len) == 0 &&
