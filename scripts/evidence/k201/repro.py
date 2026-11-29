@@ -22,8 +22,8 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      seq: the control, 1 MiB write()s from 0 for 1 GiB or 90 s. No fsync() thread.
                      header: 100 bytes at offset 0 (a partial block, which stays in the cache), then 1 MiB write()s from
                      1 MiB for up to 1 GiB or 90 s, then a create() of another file. No fsync() thread.
-                     twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 512 MiB each or 30 s.
-                     backwards: 128 KiB write()s downwards from 1 GiB for 20 s.
+                     twoends: two threads, 1 MiB write()s forward from 0 and from 2 GiB, 1.5 GiB each or 30 s.
+                     backwards: 128 KiB write()s downwards from 3 GiB for 20 s.
                      Recorded: bytes accepted, write() errors, the longest write(), the writer's report-pressure,
                      report-admission timeout and report-sync-fail lines, st_size on the second mount before close().
 One `K201 <case> {json}` line per case: the accepted end; st_size seen by the observer before close(), after close()
@@ -369,10 +369,10 @@ def pattern(case):
             assert os.pwrite(fd, payload('h', 100), 0) == 100
             ts = [threading.Thread(target=writes, args=(range(MB, 1025 * MB, MB), MB, 90))]
         elif case == 'twoends':
-            ts = [threading.Thread(target=writes, args=(range(a, a + 512 * MB, MB), MB, 30)) for a in (0, 2048 * MB)]
+            ts = [threading.Thread(target=writes, args=(range(a, a + 1536 * MB, MB), MB, 30)) for a in (0, 2048 * MB)]
         else:
             assert case == 'backwards', case
-            ts = [threading.Thread(target=writes, args=(range(1024 * MB - BLK, -1, -BLK), BLK, 20))]
+            ts = [threading.Thread(target=writes, args=(range(3072 * MB - BLK, -1, -BLK), BLK, 20))]
         s = None if case in ('seq', 'header') else threading.Thread(target=syncing)
         for t in ts + ([s] if s else []):
             t.start()
