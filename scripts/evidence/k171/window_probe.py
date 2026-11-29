@@ -13,6 +13,9 @@ held:    one with the sends dropped; creates until one no longer returns (the wi
          the same time, each in a directory of its own: its errno and time are printed, none may take longer than its
          30 s. queue: three creates of one directory beside them, each ending within 30 s of the one before.
 released: the same calls on other files while still pinned, the drop removed 0.3 s in: all must succeed, no remount.
+readback: a second mount of the fault build: a record, then a write() whose answer and abandon are lost (EIO), then a
+         second thread appends: it must still be waiting 2 s later; the drop removed, it succeeds,
+         and a mount without faults reads the first record and the second with nothing between them.
 
 usage (after make efs-mgmt efsd tests/faults/efsd): python3 scripts/evidence/k171/window_probe.py
 """
@@ -210,6 +213,35 @@ try:
     m.close()
     for line in sorted(set(re.sub(r'\d+', 'N', x) for x in re.findall(r'opid-admission: .*', m.text()))):
         print('log:', line)
+
+    a = k.Mount(c, 1, 'r', env=dict(mount_env, EFS_FAULT_APPEND_LOSE_EVERY='2', EFS_FAULT_APPEND_LOSE_MAX='1'))
+    first_rec, lost_rec, second_rec = b'1' * 131072, b'x' * 131072, b'2' * 131072
+    ap = [os.open(a.path / 'readback', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644) for _ in range(2)]
+    assert os.write(ap[0], first_rec) == len(first_rec)
+    os.fsync(ap[0])
+    drop.touch()
+    got = call(lambda: os.write(ap[0], lost_rec))
+    out = []
+    t = Running('second appender', lambda: out.append(os.write(ap[1], second_rec)))
+    t.join(2)
+    waited = t.is_alive()
+    drop.unlink()
+    t.join(40)
+    for fd in ap:
+        os.close(fd)
+    k.FUSE = k.root / 'efs-fuse'
+    b = k.Mount(c, 2, 'b', env=env)
+    data = (b.path / 'readback').read_bytes()
+    answered = re.findall(r'append-abandon-answered .*', a.text())
+    print('readback: lost write() %s; second appender waiting after 2 s: %s, then %s %.2f s, %s bytes; another mount '
+          'reads %d bytes, first+second: %s, NUL bytes: %d; %s'
+          % (got[0], waited, t.got[0] if t.got else 'STILL RUNNING', t.got[1] if t.got else 0, out, len(data),
+             data == first_rec + second_rec, data.count(0), answered or 'no answered line'), flush=True)
+    if not (got[0] == 'EIO' and waited and t.got and t.got[0] == 'ok' and out == [len(second_rec)]
+            and data == first_rec + second_rec and answered):
+        bad.append('readback')
+    b.close()
+    a.close()
     ok = not bad
 finally:
     c.stop_all()
