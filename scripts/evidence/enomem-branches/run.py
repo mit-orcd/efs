@@ -37,6 +37,7 @@ code=r'''
 #include <pthread.h>
 #include <errno.h>
 #include "src/client/progress.c"
+#include "src/client/put_full.h"
 static int fail_calloc, fail_setspecific;
 static void *test_calloc(size_t n,size_t z){return fail_calloc?NULL:calloc(n,z);}
 static int test_setspecific(pthread_key_t k,const void *v){return fail_setspecific?ENOMEM:pthread_setspecific(k,v);}
@@ -62,6 +63,13 @@ uint64_t efs_net_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_session_fenced(void){return 0;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
+/* These pool/TLS/flush controls have no member reporting a full store. K176's
+ * remembered-full verdict must stay absent, so it cannot mask their errno. */
+int efs_client_put_cluster_full(void){return 0;}
+uint64_t efs_client_put_refused(void){return 0;}
+int efs_client_put_full_since(uint64_t mark){assert(mark==0);return 0;}
+int efs_client_put_full_ask(int claim){assert(claim==0 || claim==1);return 0;}
+void efs_client_put_full_asked(void){}
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
