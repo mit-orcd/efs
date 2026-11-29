@@ -67,15 +67,56 @@ def orphan_scripts():
     return [f for f in git_files("scripts/evidence") if f not in cited]
 
 
+def status_index_errors(text):
+    """Enforce W171 phase 1a's established landing-page bounds."""
+    lines = text.splitlines()
+    errors = []
+    if len(lines) >= 120:
+        errors.append(f"status index has {len(lines)} lines (must be under 120)")
+    current = False
+    table = False
+    fence = None
+    efforts = 0
+    for line in lines:
+        m = re.match(r"\s*(`{3,}|~{3,})", line)
+        if m and (fence is None or (m[1][0] == fence[0] and len(m[1]) >= len(fence))):
+            fence = None if fence else m[1]
+            continue
+        if fence:
+            continue
+        if line.startswith("## "):
+            current = line.strip() == "## Current"
+            table = False
+            continue
+        if not current:
+            continue
+        # Inline code may contain pipes, but still belongs to one Markdown row.
+        cells = [c.strip() for c in CODE.sub("", line).strip().strip("|").split("|")]
+        if line.lstrip().startswith("|") and cells[0] == "Effort":
+            table = True
+            continue
+        if table:
+            if not line.lstrip().startswith("|"):
+                table = False
+            elif not all(re.fullmatch(r":?-+:?", c) for c in cells):
+                efforts += 1
+    if efforts > 10:
+        errors.append(f"Current table has {efforts} efforts (maximum 10)")
+    return errors
+
+
 def main():
     bad = [(p, n, t) for p in md_files() for n, t in dangling(p)]
     for p, n, t in bad:
         print(f"{p.relative_to(ROOT)}:{n}: dangling link {t}")
+    bounds = status_index_errors((ROOT / "docs/status/README.md").read_text())
+    for error in bounds:
+        print(f"docs/status/README.md: {error}")
     orphans = orphan_scripts()
     for f in orphans:
         print(f"{f}: orphan script (no docs/ page names it)")
     print(f"check_doc_links: {len(bad)} dangling link(s), {len(orphans)} orphan script(s)")
-    return 1 if bad or orphans else 0
+    return 1 if bad or orphans or bounds else 0
 
 
 if __name__ == "__main__":

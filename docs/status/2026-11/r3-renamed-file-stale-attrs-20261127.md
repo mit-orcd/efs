@@ -1,5 +1,12 @@
 # A mount that renamed a file kept its old size and mtime (Nov 27 2026)
 
+Current disposition: [K174](../k/K174.md) is **VERIFY**, **blocks alpha: yes**;
+the fix is on devel since wave 130 (gate `31cc06b36`). The **candidate run
+is still owed**. The checkpoint below records the original pre-merge results;
+its “not merged, no gate run” statement is historical.
+
+## Historical pre-merge checkpoint (November 27, 2026)
+
 Verdict: **data-affecting defect, reproduced on devel `19bdc27db` (FAIL): after another mount truncated a file, a
 1-byte write on the mount that had renamed it put the old length back on disk, zeros past the new end. Fixed by
 `acc5047f0` on branch `claude/r3-stale-attrs` (PASS: the byte check, the same table after it and a new two-mount test).
