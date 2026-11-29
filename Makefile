@@ -1790,6 +1790,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	./tests/test_kv_insertion_buffer
 	python3 tests/test_make_test_summary_runner.py
 	./tests/test_query_disk_io
+	./tests/test_query_disk_io dirty-ascending
+	./tests/test_query_disk_io dirty-descending
+	./tests/test_query_disk_io dirty-mixed
+	./tests/test_query_disk_io dirty-deep
 	./tests/test_raft_store
 	./tests/test_meta_apply
 	python3 tests/test_put_retry_budget.py

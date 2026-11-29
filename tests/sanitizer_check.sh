@@ -117,6 +117,10 @@ append_transaction|tests/test_append_transaction
 session|tests/test_session
 reclaim|tests/test_reclaim
 query_disk_io|tests/test_query_disk_io
+query_dirty_ascending|tests/test_query_disk_io dirty-ascending
+query_dirty_descending|tests/test_query_disk_io dirty-descending
+query_dirty_mixed|tests/test_query_disk_io dirty-mixed
+query_dirty_deep|tests/test_query_disk_io dirty-deep
 query_delta|EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1 tests/test_query_delta
 # Client write path (data commit workers) and the member view readers.
 data_commit|tests/test_data_commit
@@ -221,6 +225,11 @@ LEOF
 
 default_list_asan() {
 cat <<'LEOF'
+# E7: every full-size dirty topology on the instrumented query builder.
+query_dirty_ascending|tests/test_query_disk_io dirty-ascending
+query_dirty_descending|tests/test_query_disk_io dirty-descending
+query_dirty_mixed|tests/test_query_disk_io dirty-mixed
+query_dirty_deep|tests/test_query_disk_io dirty-deep
 # The four tests that always built an ASan binary of their own.
 readindex_pair|tests/test_readindex_pair.py
 raft_ack_window|tests/test_raft_ack_window.py

@@ -102,7 +102,7 @@ in the source returned by `fixture()`, then invoke review3 `run()` and require
 `CalledProcessError`. Their assertion stderr is preserved. These are controls
 on the source-extracted diagnostic, not product qualification.
 
-## Native budget discovery and fixture correction history
+## Native budget failure and correction
 
 The first integrated frozen candidate `fa8f5b7a277079f35f7ba52d19ca792c2c6a40a6`
 on fstor007 completed the native recipe but reported original OVERBUDGET results:
@@ -115,30 +115,9 @@ identified repeated execution of the new real dirty fixture: both existing
 negative controls ran the entire IO main, including all three new large stars.
 The runtime difference is a fixture cost observation, not product speedup.
 
-Provisional test-only change `88c3ffdfa480d0fe6c0a43a122c2c3d3fff2ed77` kept the
-reverse-order star at 1,100 directories to cross inline capacity with real
-incremental disk builds. Ascending and mixed stars use 32 directories each;
-the 80-deep leaf-change case is unchanged. Every duplicate-invalidation,
-retained-generation, fresh-fold comparison and real-incremental `refolded`
-assertion remains. Mixed multiplication by 501 is still a permutation at 32.
-The separate helper diagnostic still covers all four 4,096-entry orders,
-duplicates, deep closure, allocator/error and exact admission boundaries.
-That provisional size reduction was not qualified and was superseded before
-integration by the full-size selector correction below. The parent separately
-owns isolating the two negative controls to their relevant fixtures.
-
-Local full-translation syntax and `git diff --check` PASS on this correction;
-`syntax-a4.log` is retained under the raw E7 path above. Linux runtime/budget
-qualification of the corrected combined candidate remains NOTRUN here and
-must demonstrate the unchanged five-second budgets. Original fa8 runs are
-not changed or silently retried. Its AMD full run also continues unchanged
-under separate parent qualification orchestration; no concurrent diagnostic
-or source mutation is introduced into that running tree.
-
-
 ## Final full-size selector correction
 
-`3d656e68aa17c239c1d59f3a6fb94b1d561fd61e` restores all original fixture
+`3d656e68aa17c239c1d59f3a6fb94b1d561fd61e` keeps all original fixture
 sizes, and splits their execution into four independently registered commands:
 
 | Command argument to `tests/test_query_disk_io` | Fixture |

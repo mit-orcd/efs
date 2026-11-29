@@ -43,6 +43,29 @@ ordinary recipe, and N1 controls also run in `make docs-check`. New budget rows
 are 10, 10 and 5 seconds respectively; existing budgets, selector lists,
 timeouts, attempt counts and gate bounds are unchanged.
 
+The original Linux candidate `fa8f5b7a2770` exposed a strict GCC array-parameter
+mismatch in the new D5 fixture; matching its declaration to the public header
+corrected it without changing warnings, assertions or product source. Both
+original default sanitizer suites passed (84 TSan / 96 ASan), while the separate
+D5 checks failed compilation. The first native fstor007 run retained K190's
+zero-read failure and three overbudget query checks. These are original failures,
+not passing gates. Its external observations were a waiting wave 160 controller;
+raw monitor flags remain unchanged. AMD's original run also reported a K171
+stepped-harness timeout. Full attempt identities and final counts will be sealed
+in this qualification record.
+
+The next candidate also includes devel wave 159 `3244243f0`. D5's correction
+passed native, TSan and ASan focused checks on `ba019afff`; the latter's native
+run was subsequently disturbed by another session's K201 workload. The new E7
+fixtures had increased the ordinary IO test's cost from the earlier same-host
+1.1–1.2 seconds to 6.4 seconds, and both negative controls repeated that work.
+[Focused isolation](2026-11-29-query-negative-test-cost.md) retains each original
+1,100/1,100/1,100/80-directory fixture as a separate five-second command and
+runs only the relevant fixture in each negative control. Four explicit dirty
+cases are added to both default sanitizer lists (89 TSan / 100 ASan selections).
+No existing budget, deadline or assertion is relaxed. Fresh focused cost checks
+and full qualification of this corrected source remain owed before merge.
+
 Original local failures are retained: E7's macOS build lacks the existing
 Linux `fopencookie` API; the first combined diagnostic had a C-string escaping
 compile error, corrected without changing product source; the first recipe

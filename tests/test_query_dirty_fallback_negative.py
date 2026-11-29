@@ -10,6 +10,7 @@ call = 'if(!rc && old)rc=incremental_build(d,(struct efs_query_disk *)old);'
 assert source.count(call) == 1
 mutant = source.replace(call, 'if(!rc && old)rc=INCREMENTAL_FULL;')
 test_source = (root/'tests/test_query_disk_io.c').read_text()
+assert test_source.count('int main(') == 1
 test_source = test_source[:test_source.index('int main(')] + '''int main(void)
 {
     dirty_incremental_test(1);

@@ -19,8 +19,8 @@ with tempfile.TemporaryDirectory(prefix='efs-sort-unaccounted-') as directory:
     test = work/'tests/test_query_disk_io.c'
     test_source = (root/'tests/test_query_disk_io.c').read_text()
     # Exercise only this mutant's operation oracle, rather than every IO fixture.
-    assert test_source.count('int main(void)') == 1
-    test_source = test_source[:test_source.index('int main(void)')] + '''int main(void)
+    assert test_source.count('int main(') == 1
+    test_source = test_source[:test_source.index('int main(')] + '''int main(void)
 {
     sort_budget_test();
     return failures?1:0;
