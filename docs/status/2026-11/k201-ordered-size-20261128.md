@@ -1,13 +1,14 @@
 # K201: after a forced unmount, accepted bytes that were lost give a shorter file, not zeros (Nov 28 and 29 2026)
 
 Verdict: **not accepted; the construction is on hold** (coordinator, Nov 29). With one chunk's `PUT` attempt held to
-its caller's deadline (a fault), `write()` on a file that never touched that chunk returns `EIO` (section 6), and
-`fsync()` of such a file does too (section 14). With a stopped or slow member and an unmodified client, both builds
-return `EAGAIN` from `write()` in some runs, a2 alone in the TCP slow-member cell (section 13); no ruling on those yet.
+its caller's deadline (a client fault), `write()` on a file that never touched that chunk returns `EIO` on a2 and not
+on devel (section 6); `fsync()` and `close()` of such a file return `EIO` on both builds when they wait behind the held
+attempt (section 14). With a stopped or slow member and an unmodified client, both builds return `EAGAIN` from
+`write()` in some runs, a2 alone in the TCP slow-member cell (section 13); no ruling on those yet.
 `close()` can return `EIO` beside a second writer (section 12, open). **PASS** on one host for the shapes in sections 2
 to 4: where devel returned zeros below the file size, the branch's files end before the first lost byte; one shape still
 reads zeros (a lost write below a size already stored, `farfirst` in section 4). [K190](../k/K190.md): zero-block reads
-seen on `62034dc10`, none in the rerun after wave 158 (section 8). Multi-host cluster: **NOTRUN**. Rule:
+seen on `dd8dd2716`, none in the rerun after wave 158 (section 8). Multi-host cluster: **NOTRUN**. Rule:
 [D70](../decisions.md), built as "hold the records past the cut" (a2 of the design). Item: [K201](../k/K201.md), blocks
 alpha; the rows stay the coordinator's.
 
@@ -415,7 +416,7 @@ against devel `510e9a496`:
 
 | Shape | Branch | devel |
 |---|---|---|
-| one writer from 0, no pause between `close()` calls (the test's default; 4 to 8 calls per run) | 2 of 5 | 0 of 5 |
+| one writer from 0, no pause between `close()` calls (the test's default; 7 or 8 calls per run) | 2 of 5 | 0 of 5 |
 | the same, 0.05 s pause (3 to 7 calls) | 0 of 5 | 0 of 5 |
 | the same, 0.5 s pause (4 to 6 calls) | 2 of 5 | 0 of 5 |
 | 2, 4 or 8 writers below 1 GiB (256, 192, 96 MiB each, no pause; 2 to 5 calls per run) | 0 of 15 | 0 of 15 |
@@ -459,19 +460,34 @@ no wrong MiB (first 64 MiB and every 16th) and no short size.
   two of three members answered: 0 to 1 MiB per file accepted during it (117 to 120 MiB in one devel run). With a
   stopped member on TCP, 3.0 to 3.4 GiB per file were accepted during the window.
 
-**Six members, two of them 40 s late** (`slowput2`: members 5 and 6, so some chunks have two of their three fragments
-on late members), TCP and RDMA, same builds, 3 runs per transport and build, 12 runs: **no errno on either build**,
-longest `write()` of a run 8.9 to 9.5 s, 1.0 to 1.5 GiB per file accepted during the window, later `fsync()` and
-`close()` 0, read-back correct. How the writes got past the late members was not traced.
+**Six members, two of them 40 s late** (`slowput2`: members 5 and 6 both logged delayed `PUT`s), TCP and RDMA, same
+builds, 3 runs per transport and build, 12 runs: **no errno on either build**, longest `write()` of a run 8.9 to 9.5 s,
+1.0 to 1.5 GiB per file accepted during the window, later `fsync()` and `close()` 0, read-back correct. No chunk took
+longer than 9.3 s to be stored (below), so these runs show no chunk held by two late members; how the writes got
+past them (placement or retry) was not traced.
+
+**How long a chunk stayed unstored in these runs** ([`stall_chunktime.py`](../../../scripts/evidence/k201/stall_chunktime.py):
+from the first snapshot of a chunk to its stored record, in the mount's trace; longest per run, s). It includes every
+`PUT` attempt and the waits between them, so **how long one attempt lasted is not measured**.
+
+| Cell | a2 | devel |
+|---|---|---|
+| TCP `member` | 6.4, 7.3, 7.6 | 6.4, 7.4, 7.3 |
+| RDMA `member` | 7.1, 7.0, 30.2 | 30.4, 30.3, 30.2 |
+| TCP `slowput` | 40.3, 30.0, 40.2 | 24.1, 20.1, 37.7 |
+| RDMA `slowput` | 41.0, 40.6, 40.5 | 40.5, 37.9, 40.5 |
+| six members, both transports | 8.5 to 9.3 | 8.4 to 8.9 |
+
+With an unmodified client a chunk can so stay unstored for the whole 40 s window, on TCP too.
 
 ## 14. `fsync()` and `close()` during a one-chunk stall, a2 and devel (Nov 29)
 
 The two writers of section 6 each write 128 MiB (`f` from offset 0, `g` from 64 MiB, so `g` never touches the held
 chunk) and then make no further `write()`. One second after the first attempt to store `f`'s chunk 400 is held, two
 threads call the same operation at once, one on `f` and one on `g`; the hold ends 10 s or 40 s after it began.
-`short`: the held attempt ends after 8 s and is retried; `long`: it ends only at its caller's deadline (a fault no
-unfaulted run has produced, section 13). `stall_sync.py`, a2 `62034dc10` against devel `510e9a496`, `mlx5_0`,
-3 runs per cell, 48 runs. In all of them every `write()` returned the full count (longest 2.6 s), every `fsync()` and
+`short`: the held attempt ends after 8 s and is retried; `long`: it ends only at its caller's deadline (whether an
+unmodified client holds one attempt that long is not measured, section 13). `stall_sync.py`, a2 `62034dc10` against
+devel `510e9a496`, `mlx5_0`, 3 runs per cell, 48 runs. In all of them every `write()` returned the full count (longest 2.6 s), every `fsync()` and
 `close()` made after the release returned 0, and a fresh mount read every MiB and the full size.
 
 | Attempt, release | Call | `f`: a2 / devel | `g`: a2 / devel |
@@ -487,10 +503,13 @@ unfaulted run has produced, section 13). `stall_sync.py`, a2 `62034dc10` against
 
 - `f`: a file with a chunk that cannot be stored fails `fsync()` and `close()` with `EIO` on both builds once the stall
   outlasts the call. A local file system has no such wait; the data was stored after the release.
-- `g`, short attempts: no errno on either build.
-- `g`, long attempt: `EIO` from a call on a file that has no stalled chunk, **on devel too** (`close()`, 2 of 3). a2
-  added it for `fsync()` (3 of 3 against 0 of 3); in the two a2 runs whose mount logs were read, `g`'s own flush ended
-  `dcache-flush-fail stage=put-window rc=-13` at 30 s. Why was not traced.
+- `g`'s call either returns within 0.5 s or waits behind the held attempt, on both builds: it waited in 12 of 24 runs
+  on a2 and 17 of 24 on devel (long: 6 of 12 and 8 of 12). With short attempts every one of them returned 0. With the
+  long attempt and the 40 s release **every one that waited returned `EIO` at 30 s, on both builds** (a2 4 of 6 calls,
+  all three `fsync()`s and one `close()`; devel 2 of 6, both `close()`s). So the `fsync()` 3-against-0 and `close()`
+  1-against-2 in the table are which calls happened to wait; these runs show no difference between the builds for `g`.
+  In the two a2 runs whose mount logs were read, `g`'s own flush ended `dcache-flush-fail stage=put-window rc=-13`.
+  Why a call waits was not traced.
 
 ## 15. Not covered
 
@@ -523,7 +542,8 @@ Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro
 [`scripts/evidence/k201/held_rounds.py`](../../../scripts/evidence/k201/held_rounds.py),
 [`scripts/evidence/k201/stick_chunk3.py`](../../../scripts/evidence/k201/stick_chunk3.py),
 [`scripts/evidence/k201/stall_long.py`](../../../scripts/evidence/k201/stall_long.py),
-[`scripts/evidence/k201/stall_sync.py`](../../../scripts/evidence/k201/stall_sync.py).
+[`scripts/evidence/k201/stall_sync.py`](../../../scripts/evidence/k201/stall_sync.py),
+[`scripts/evidence/k201/stall_chunktime.py`](../../../scripts/evidence/k201/stall_chunktime.py).
 
 From the repo root of the commit, Linux with libfuse 3 (`EFS_FUSE_PREFIX` names a private prefix). Members run on
 127.0.0.1; `K201_PORTS` / `EFS_EVIDENCE_PORTS` bound the listeners. Output stays outside Git.
@@ -560,6 +580,7 @@ TMPDIR=<dir> EFS_EVIDENCE_PORTS=18200-18299 python3 scripts/evidence/k185/gate_p
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD chunk 40)          # and: member 40, on a plain build
 # section 13, plain build with tests/faults/efsd; <tr>: tcp or rdma; modes member, slowput, slowput2 (six members)
 EFS_TRANSPORT=<tr> TMPDIR=<dir> K201_PORTS=18200-18299 python3 scripts/evidence/k201/stall_long.py $PWD slowput 40
+python3 scripts/evidence/k201/stall_chunktime.py <dir>/efs-k201s-slowput-*          # section 13, chunk store times
 # section 14, in the stick_chunk3.py copies (short and long); release after 10 or 40 s; also: close
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 <repo>/scripts/evidence/k201/stall_sync.py $PWD fsync 40)
 ```
