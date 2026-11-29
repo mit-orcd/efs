@@ -2825,6 +2825,8 @@ Not fixed, same cause, seen by reading and in the log: after a foreign-open refu
 
 The new test failed no unit or mount run above. Without the fix, `test_append_reserve_budget.py` fails its new case (a send past the scope's end). The control mode of the new test was changed after the runs with a 39 s outage: it now stops the members for 30 s, as long as the fixed `write()` takes; its gated path is unchanged. NOTRUN here: gcc 11, `make test-all`, RDMA, other hosts.
 
+**Missed by those runs:** at `db5750838` the C test `tests/test_open_interface`, which links the real `open.c`, does not link (`append_abandon_pass` undefined), so `make test` and both sanitizer gates fail to build it. Found by the sanitizer build of the whole-file gate's tree; the stub is in the commit that adds this paragraph. With it, on `xorinox`: `make -k test-bins` builds every test binary and `./tests/test_open_interface` passes.
+
 ### Reproduce
 
 A Linux host with FUSE, from a tree of the commit that carries this section; each step under 300 s.
