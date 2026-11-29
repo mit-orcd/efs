@@ -19,9 +19,10 @@ REPORT that write() asked for.
 Not covered: the cut of a chunk partly stored, the forced unmount (tests/test_k201_ordered_size.py and
 scripts/evidence/k201/repro.py), a granted append, a file written by several mounts at once, and publication while the
 writer makes no further call (it has none, with or without the rule: scripts/evidence/k201/repro.py late).
-Skipped (NOTRUN) without FUSE.
+Arguments: the cases to run (default all). On a tree without the rule new, killed and rewrite fail and overwrite and
+hole pass. Skipped (NOTRUN) without FUSE.
 """
-import os, re, signal, tempfile, time
+import os, re, signal, sys, tempfile, time
 from pathlib import Path
 
 import k33_daemons
@@ -31,6 +32,8 @@ from k33_daemons import Cluster, Mount, fuse_ok, payload
 if not fuse_ok():
     print('K201 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
+CASES = sys.argv[1:] or ['new', 'killed', 'overwrite', 'hole', 'rewrite']
+assert set(CASES) <= {'new', 'killed', 'overwrite', 'hole', 'rewrite'}, CASES
 BLK, N = 1 << 17, 8
 SIZE, TAIL = N * BLK, b'x'
 work = Path(tempfile.mkdtemp(prefix='efs-k201m-', dir=os.environ.get('TMPDIR')))
@@ -90,39 +93,43 @@ try:
     other = Mount(c, 1, 'other', env=env)
     new = payload('new', SIZE)
 
-    w, hold, fifo, release = held_writer('w-new')
-    fd = os.open(w.path / 'new', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    write_held(w, hold, fifo, fd, new)
-    got = see(other, 'new')
-    still_held(w)
-    assert got == (0, b''), ('new, held', got[0])
-    os.write(release, b'R')
-    os.close(fd)
-    got = see(other, 'new')
-    assert got == (SIZE + 1, new + TAIL), ('new, after close', got[0])
-    os.close(release)
-    w.close()
-
-    w, hold, fifo, release = held_writer('w-killed')
-    fd = os.open(w.path / 'killed', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    write_held(w, hold, fifo, fd, new)
-    w.p.send_signal(signal.SIGKILL)
-    w.p.wait()
-    try:
+    if 'new' in CASES:
+        w, hold, fifo, release = held_writer('w-new')
+        fd = os.open(w.path / 'new', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        write_held(w, hold, fifo, fd, new)
+        got = see(other, 'new')
+        still_held(w)
+        assert got == (0, b''), ('new, held', got[0])
+        os.write(release, b'R')
         os.close(fd)
-    except OSError:
-        pass  # the mount is gone
-    os.close(release)
-    w.close()
-    fresh = Mount(c, 1, 'fresh', env=env)
-    got = see(fresh, 'killed')
-    assert got == (0, b''), ('killed', got[0])
-    fresh.close()
+        got = see(other, 'new')
+        assert got == (SIZE + 1, new + TAIL), ('new, after close', got[0])
+        os.close(release)
+        w.close()
+
+    if 'killed' in CASES:
+        w, hold, fifo, release = held_writer('w-killed')
+        fd = os.open(w.path / 'killed', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        write_held(w, hold, fifo, fd, new)
+        w.p.send_signal(signal.SIGKILL)
+        w.p.wait()
+        try:
+            os.close(fd)
+        except OSError:
+            pass  # the mount is gone
+        os.close(release)
+        w.close()
+        fresh = Mount(c, 1, 'fresh', env=env)
+        got = see(fresh, 'killed')
+        assert got == (0, b''), ('killed', got[0])
+        fresh.close()
 
     old = payload('old', SIZE)
     with open(other.path / 'overwrite', 'xb') as f:
         f.write(old)
     for name, want_first in (('overwrite', old[:BLK]), ('hole', bytes(BLK))):
+        if name not in CASES:
+            continue
         w, hold, fifo, release = held_writer(f'w-{name}')
         if name == 'hole':
             fd = os.open(w.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -139,24 +146,24 @@ try:
         assert see(other, name) == (SIZE + 1, new + TAIL), (name, 'after close')
         os.close(release)
         w.close()
-    # K190's shape: another mount reads while this one empties the file and writes it again, front to back
-    with open(other.path / 'rewrite', 'xb') as f:
-        f.write(old)
-    w, hold, fifo, release = held_writer('w-rewrite')
-    fd = os.open(w.path / 'rewrite', os.O_WRONLY | os.O_TRUNC)
-    write_held(w, hold, fifo, fd, new, 3)
-    got = see(other, 'rewrite')
-    still_held(w)
-    assert got[0] <= 3 * BLK and got[1] == new[:got[0]], (
-        'rewrite', got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
-    print(f'K201 rewrite: size {got[0]} while chunk 3 was held')
-    os.write(release, b'R')
-    os.close(fd)
-    assert see(other, 'rewrite') == (SIZE + 1, new + TAIL), ('rewrite', 'after close')
-    os.close(release)
-    w.close()
+    if 'rewrite' in CASES:
+        # K190's shape: another mount reads while this one empties the file and writes it again, front to back
+        with open(other.path / 'rewrite', 'xb') as f:
+            f.write(old)
+        w, hold, fifo, release = held_writer('w-rewrite')
+        fd = os.open(w.path / 'rewrite', os.O_WRONLY | os.O_TRUNC)
+        write_held(w, hold, fifo, fd, new, 3)
+        got = see(other, 'rewrite')
+        still_held(w)
+        assert got[0] <= 3 * BLK and got[1] == new[:got[0]], (
+            'rewrite', got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
+        print(f'K201 rewrite: size {got[0]} while chunk 3 was held')
+        os.write(release, b'R')
+        os.close(fd)
+        assert see(other, 'rewrite') == (SIZE + 1, new + TAIL), ('rewrite', 'after close')
+        os.close(release)
+        w.close()
     other.close()
-    print('K201 mounted PASS: no size past an unstored byte (new file, killed writer, rewrite); all published after '
-          'the release and close(); overwrite and hole below the published size unchanged')
+    print('K201 mounted PASS:', ' '.join(CASES))
 finally:
     c.stop_all()
