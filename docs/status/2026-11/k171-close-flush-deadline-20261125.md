@@ -12,7 +12,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The one-mount stress stalls a metadata group on devel too (section 20): FAIL, a server defect that this branch does not fix** (two transactions under one node-issued id; [K196](../k/K196.md), blocking, owned by another session).
 - **Change 1, commit 3, with devel `b3efcf2b8` merged and the COMMIT wait as on devel (sections 20 to 22): PASS on `xorinox`** (unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. K171/K172 stay open until commit 5.
 - **Commit 3 did not land: a K122 run on fstor007 ran 15 minutes instead of 45 s (section 23).** A background REPORT without an answer kept the file from its writers, and the test's own wait stopped finishing. Both fixed; PASS on `xorinox`; NOTRUN on the gate, gcc 11, fstor007, across hosts and RDMA. In the order that triggered it the first `close()` still fails with `EIO`.
-- **Commit 4 and K191's client half (sections 26 to 28, Nov 28): PASS on `xorinox`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP, [runs](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered)); NOTRUN on the gate, gcc 11, across hosts, RDMA, and with the K191 server branch. The K172 end-of-call errno item is not built; three questions need a ruling.
+- **Commit 4 and K191's client half (sections 26 to 28, Nov 28): PASS on `xorinox`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP, [runs](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered)); NOTRUN on the gate, gcc 11, across hosts, RDMA, and with the K191 server branch. At that head the K172 item was not built (built since, [section 32](#32-commit-4-write-errno-at-the-unit-gate-on-a-full-store-k172-nov-28)) and three questions were open (ruled Nov 28, [section 35](#35-commit-4-the-rulings-of-nov-28-and-the-receipt-lookup)).
 - **Devel `93be1366f` (wave 152, K170) merged (section 29, Nov 28): PASS on `xorinox` at `d0e25a021`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. The merged head failed one ASan unit test, a K191 ordering defect of this branch, fixed there. Not merged into devel.
 - **Commit 4, the clock of the member connection and view waits (section 30, Nov 28): PASS on `xorinox` at `29bafeaaf`**, same parts and the same NOTRUN list; two earlier heads of the change failed (a build error, then a test harness). Two rows are not built: session start (by reading not reachable in a mount; proposed to drop) and the shared identity predicate.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
@@ -2193,9 +2193,9 @@ Question (section 20): is the slower stress mode's longer wait caused by the wok
 
 | Item | Why not |
 |---|---|
-| Receipt lookup with its own bound B, and asking the next member after 2 s while still listening (sections 13 and 14) | It raises the 8 s `rpc_resolve_ms` to 30 s, against the standing rule never to raise a bound. **Needs a ruling**, together with the changes of the same kind built above (identity sleep 1 s to B, attempt caps removed in a scope). |
-| Member connection pool wait (`node_cache.c`, 5 s) in arrival order | not started |
-| Session start's wait (own 30 s end, 1 ms poll) | not started |
+| Receipt lookup with its own bound B, and asking the next member after 2 s while still listening (sections 13 and 14) | Ruled Nov 28 and built: [section 35](#35-commit-4-the-rulings-of-nov-28-and-the-receipt-lookup) |
+| Member connection pool wait (`node_cache.c`, 5 s) in arrival order | Ruled Nov 28: commit 5. First the two lost wake-ups behind the 50 ms slices (`shortcut:` in `node_cache.c`): arrival order, measured before and after against a criterion stated first; only then may the 5 s bound follow the scope. Commit 4 changes neither |
+| Session start's wait (own 30 s end, 1 ms poll) | Dropped by ruling, Nov 28: in a mount no application call reaches it ([section 30](#session-starts-wait-not-built-by-reading)) |
 | Untimed `writeback.c` waits without a deadline | left: each ends with the jobs it waits for |
 | The 400-attempt reservation loop of `O_APPEND` | unchanged |
 | Append stripe per file or released across the wait; the queued stage keeping its stripe, and the walk of that case on the K170 tree | not built, not walked again |
@@ -2369,7 +2369,7 @@ A system call that needs a connection to a member while all 64 are in use waits 
 
 ### Session start's wait: not built (by reading)
 
-Section 13's row replaces a 30 s wait with a 1 ms poll in `efs_client_session_start`. In `efs-fuse` no application call can reach it: the mount establishes its session before it serves requests (`main.c`, `efs_client_session_start()` ahead of the loop) and exits if that fails, nothing sets `session_started` back to 0, and the only thread the serving process starts before that line, the metrics reporter, sends no RPC. The poll can run only in a program that uses the client library and lets several threads start the session. Proposed: take the row out of commit 4.
+Section 13's row replaces a 30 s wait with a 1 ms poll in `efs_client_session_start`. In `efs-fuse` no application call can reach it: the mount establishes its session before it serves requests (`main.c`, `efs_client_session_start()` ahead of the loop) and exits if that fails, nothing sets `session_started` back to 0, and the only thread the serving process starts before that line, the metrics reporter, sends no RPC. The poll can run only in a program that uses the client library and lets several threads start the session. Proposed: take the row out of commit 4. (Ruled Nov 28: dropped.)
 
 ### One predicate for `opid_room_locked` and `opid_take_locked`: not built
 
@@ -2583,3 +2583,61 @@ No, not without a wire and server change.
 ### Run
 
 **Verdict: **PASS**.** [`window_probe.py`](../../../scripts/evidence/k171/window_probe.py) on `xorinox` (host of section 33), source `25501143a`, three members, one mount, TCP on loopback, buffered; 110 s. The script patches a throwaway tree: every abandon send is logged, and dropped (nothing sent) while a file exists; the mount is the client fault build, and each give-up is made by its lost reservation answer (`EFS_FAULT_APPEND_LOSE_EVERY=1`, 41 grants). Without a fault, a healthy cluster gives up a sent reservation only when a call fails after its send. Reproduce: in a `git archive` tree, `make efs-mgmt efsd tests/faults/efsd`, then `python3 scripts/evidence/k171/window_probe.py`. Binaries, SHA-256 prefixes: client fault build `3eeda2b1` (patched), `efsd 94a7524f`, `efs-mgmt 702c3839`, `tests/faults/efsd c4f9b70e`. Logs `xorinox-window-probe-25501143a.tar.gz`, SHA-256 `4f7310980d80869c05e61add8ff3a10ba8d0bc2e354ac251d4687d46ab5216f0`; it also holds two earlier runs of earlier script versions, which failed on the script (the first made no give-up; the second put every call in one directory and read the kernel's queue as calls that hang). NOTRUN: `mknod`, `fallocate`, unmount while pinned, two metadata groups, 6 members.
+
+## 35. Commit 4: the rulings of Nov 28, and the receipt lookup
+
+**Verdict for the lookup: PASS in the unit harness on macOS at `ef65dafec` (clang; cases K to N and 10 mutants; the ASan/UBSan switch of the test gave no report). Linux: the runs of this head. NOTRUN: a mount with a halted member, RDMA, a cluster across hosts, `make test-all`.** Purpose: K171 (stays open). Code: `ef65dafec`.
+
+### The rulings
+
+| Question | Ruling (coordinator, Nov 28) | State |
+|---|---|---|
+| Bounds raised against the standing rule | Replacing an inner fixed deadline by the wait scope of the design (D64) is not raising a number: the identity sleep in a scope and the removed attempt caps of scoped loops stay | kept |
+| The receipt lookup | build it: the next member after 2 s, the call bound as the overall end; one silent member costs seconds | below |
+| The member connection pool's 5 s | not raised in commit 4 | commit 5, [section 27](#commit-4-not-built) |
+| Session start's wait | dropped | [section 30](#session-starts-wait-not-built-by-reading) |
+| The identity window under an unanswered abandon | accepted on three conditions | [section 34](#34-k191-the-identity-window-accepted-for-commit-4-under-three-conditions-nov-28) |
+| A second write of a file behind an unresolved one | not accepted: hold the file | [section 33](#33-k191-c2-a-write-holds-its-file-from-its-first-send-nov-28) |
+| The lease CLOSE after a failed flush | unchanged in commit 4, looked at again with K201 | [below](#a-close-that-failed-unchanged) |
+
+### The lookup: what an application sees
+
+When the answer to a synchronous `REPORT` is lost (`close()`, `fsync()`, a `write()` that has to publish first), the client asks the members that received it whether it applied, and sends it again, under the same identity, when none says it is still running. A record already committed is skipped, so a re-send on another member applies nothing twice.
+
+| One of these calls, when | Before | Now |
+|---|---|---|
+| one member that got the `REPORT` stops answering, the others are healthy | the re-send went to that member again. It ended at the member's down verdict (about 6 s on TCP by the code's comment, none on RDMA) or at the lookup's 8 s with -1 `EIO` (the harness has no verdict: `EIO`) | the query waits 2 s and the re-send tries another member first: returns 0 after about 2 s and one exchange (case K) |
+| in a data wait scope, no answer for more than 8 s | -1 `EIO` at 8 s | the lookup goes on for 30 s (B), inside the caller's end |
+| nobody answers, in a scope | -1 `EIO` after 8 s | -1 `EIO` after 30 s: the same error, later |
+| a member answers each query later than 2 s and re-sends stay unanswered | -1 `EIO` | TCP: the late answer is read, at the latest when the lookup ends, and the call returns what it says. RDMA: unchanged |
+| a caller without a wait scope (drains of a stop or unmount) | 8 s inside its deadline | 8 s inside its deadline, with the same turns |
+
+`close()` keeps its 30 s total until commit 5, so its lookup gets at most what is left of that.
+
+### The change
+
+- `efs_client_rpc_report_resolve` (`inode_rpc.c`): in a scope the end is a wait of its own, begun with the lookup and renewed by nothing (B, cut by the caller's end and the thread deadline); without a scope as before. The scoped lookup is a step of B, so a write waiting for this `REPORT`'s publication slot waits to the step's end, once, as for the base-chunk fetch.
+- `rpc_report_receipt_query`: a member has `EFS_RECEIPT_TURN_MS` (2 s) for its answer to begin. Over TCP the connection of an unanswered query is kept, looked at on later rounds and once more after the end, without waiting, and dropped when the lookup ends. Over RDMA it is dropped at once and the member asked anew, as before.
+- The re-send takes the last unanswered member as the one to try last (`rpc_tl_avoid`).
+- `write.c`: a scoped `REPORT` no longer clips its lookup and the replay after a `PARTIAL` answer to an 8 s allowance; both get the caller's end, and the replay follows the scope.
+
+### Limits
+
+- A re-send that has started holds the thread until it is answered or the lookup ends; a late answer is read only then (case L: at 8 s, not at 3 s).
+- Only one member is tried last. A `NOT_PRIMARY` answer naming a silent member is still followed: on TCP the down verdict cuts that wait, on RDMA it can take the rest of the lookup.
+- An unanswered query holds one of the 64 connections to that member until the lookup ends, and up to 64 `REPORT`s can be looking up at once; before, each held one for 2 s of every round. Not measured.
+
+### Tests
+
+`test_w155_report_resolve.py` (criteria stated before the first run), on its own clock, with a pool of distinct fake connections, a receive that costs the timeout set on it, and no connection left checked out after any case: K silent member, answered 2,000 to 2,600 ms after the lookup began, the re-send run on member 2; L answers 3 s late with re-sends unanswered, success; M in a scope, nobody for 12 s, success between 12 and 15 s; N nobody ever, `EIO` between 30 and 31 s, one step, ended. Against `inode_rpc.c` of `57f12c392` case K fails (`rc=-1` at 8,000 ms). Ten `lookup:` mutants in `pool_mutants.py`, all killed on macOS. `test_k122_report_loop.py` and `test_report_resolved_retry.py` asserted the scoped 8 s allowance and now assert the caller's end; five harnesses that slice the report loop declare `rpc_tl_avoid`; two mutants of the removed clip are gone. The clock rules of the real wait are `test_k171_progress.py`'s.
+
+### A `close()` that failed: unchanged
+
+`close()` returned -1 `EIO` because its flush failed. By reading; not run for this section; looked at again with [K201](../k/K201.md), which changes what a failed flush leaves behind.
+
+- **The descriptor is gone** (Linux frees it whatever `close()` returns). A second `close()` of the same number gives `EBADF` and flushes nothing. Another descriptor of the file, a `dup()` included, flushes again at its own `close()` or `fsync()` and returns that attempt's result.
+- **The lease CLOSE is still sent** when the mount's last open of the file ends: `efs_fuse_release_ino` does not look at the flush's result.
+- **The mount keeps the bytes and publishes them later.** `read()` on this mount returns them. Another mount sees the old size and content until a flush and a `REPORT` succeed here, which can be long after the `EIO`. What happens without a further call, and what waits for one, is in [section 2](#2-state-after-a-failed-close) (of its base).
+- **No error is remembered** for the file (section 2; whether the K176 merge changed that for a full store was not checked): a later `fsync()` or `close()` can return 0.
+- **A controlled stop** is refused while the bytes cannot be flushed (`stop-refused`, the mount is kept). **A forced unmount** retries for 60 s (a full-store refusal ends it at once); then `efs-fuse` exits 1, and what it names as given up is lost, as are the bytes of a client that dies first. The `EIO` of `close()` was then the application's only notice, and the file's size can still cover lost bytes, which read as zeros ([K201](../k/K201.md)).
+- **`O_APPEND`:** a last `close()` by a live owner makes the server resolve a reservation not yet published as a range that reads NUL bytes ([K191](k191-append-release-20261128.md), "a live owner's last close keeps the hole"). Whether the bytes published later are accepted into that range was not checked.
