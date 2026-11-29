@@ -710,6 +710,8 @@
     "scripts/evidence/r3/trace_of.py": 1,
     "scripts/evidence/r3/trace_patch.py": 2,
     "scripts/evidence/rdma/qualify_rdma.py": 4,
+    "scripts/evidence/read-two-clients/lock_order.py": 3,
+    "scripts/evidence/read-two-clients/posix2_local.py": 1,
     "scripts/evidence/s6/copy_attempt.sh": 1,
     "scripts/evidence/s6/copy_decoder.sh": 1,
     "scripts/evidence/s6/dry_run_host.sh": 7,
@@ -3197,6 +3199,8 @@
     "scripts/evidence/r3/trace_of.py": "4f2a832136664f1586613a5b7cc49ad1ef6c4dfc3e17775e9c788a311bbb1202",
     "scripts/evidence/r3/trace_patch.py": "be2646909a567e91d3ba5da6af16cb1e00ee12057eb6c3f89509f7f426031c21",
     "scripts/evidence/rdma/qualify_rdma.py": "9e0d464cb90e8cf200e907a4c909608eb19186ec578ad5517996ff27a98bdf62",
+    "scripts/evidence/read-two-clients/lock_order.py": "7b9704c581821acfeb8dda3458c74fbb5a04ab1b8e9cb3c142b7a6ca24894946",
+    "scripts/evidence/read-two-clients/posix2_local.py": "6882d380afc15c794688eeeb4efb3a0e1fdb68ffd9386feb670d0b4217158720",
     "scripts/evidence/s6/copy_attempt.sh": "0befc09234e67b8d45f2794b2b3dd50d52d886b4d4ffcf170de62fcb2fdf6d52",
     "scripts/evidence/s6/copy_decoder.sh": "03a17ebe2ef952629a4c779eaf9f7984355fa7d5cd718fef2dd78f8783ad523c",
     "scripts/evidence/s6/dry_run_host.sh": "d1d7080ec47cc90718bb549054e1ba5b8c73f5433669f725186d4386345cfa64",
@@ -4941,10 +4945,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3871
+    "calls": 3872
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "e2756bf3927582347a3dc78a3aa9c5ca90b77c44"
+  "source_commit": "1ece7b0ca9d72eabf6650ffc76613cfd686149cd"
 }
