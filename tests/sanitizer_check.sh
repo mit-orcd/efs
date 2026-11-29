@@ -241,6 +241,7 @@ checkpoint_worker|tests/test_checkpoint_worker.py
 cursor_checkpoint|tests/test_cursor_checkpoint.py
 host_inbox|tests/test_host_inbox.py
 inode_lock_stripes|tests/test_inode_lock_stripes.py
+k206_namespace_size|tests/test_k206_namespace_size.py
 opendir_authority_errno|tests/test_opendir_authority_errno.py
 permission_groups|tests/test_permission_groups.py
 recorder_start|tests/test_recorder_start.py
