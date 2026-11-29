@@ -85,6 +85,16 @@ test failure because the test matched error lines without their time stamp, and
 its bound for `-f` (60 s) was a guess; `cde30149a` corrects both from the
 measurement.
 
+## On the head merged with wave 155
+
+`f2e85ebf7` (devel `199f48cd0` merged, no conflict, no change to the two product
+files) on intel2, same configuration, `efs-fuse` `10e8f018…`: the whole new test
+PASS in 154 s (member 1 hung 19.1 s both ways; members 2 and 3 3.1 s; two hung
+30.3 s background, 62.3 s `-f`), the 33 unit and source runs, the four K109
+modes and `test_k106_inflight_live.py commit` all PASS; no build warning in the
+two files, no kernel error. One earlier attempt did not connect to the host and
+ran nothing. Logs: `merged-logs.tgz` `a46e1534…` in the same folder.
+
 ## Limits
 
 - TCP only. The declaration precedes the RDMA upgrade; not measured.
