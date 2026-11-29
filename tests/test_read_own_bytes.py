@@ -5,16 +5,19 @@ Three members on loopback (tests/k33_daemons.py), mounts A (node 1) and B (node 
 open and writes 4 KiB at offset 0 without fsync. While B is stopped (SIGSTOP), A overwrites the first 8 KiB or 100 KiB
 and closes. B then reads: its own 4 KiB, then A's bytes, then the old ones. Reads longer than B's own write are
 repeated, because the first is answered from a fetch and later ones from the read cache. Before the fix the later ones
-returned A's bytes where B's pwrite() had returned.
+returned A's bytes where B's pwrite() had returned. B is tests/faults/mapttl-client with a freshness of 0 ms, so its
+first read already sees A's write and the 200 ms the product trusts a pulled mapping is not waited for.
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
-import os, shutil, signal, sys, tempfile, time
+import os, shutil, signal, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons  # noqa: E402
 from k33_daemons import Cluster, Mount, EFSD, MGMT, fuse_ok  # noqa: E402
 
-for binary in (EFSD, MGMT):
+TTL_CLIENT = Path(__file__).resolve().parents[1] / 'tests/faults/mapttl-client'
+for binary in (EFSD, MGMT, TTL_CLIENT):
     if not binary.exists():
         sys.exit(f'{binary} missing: build it with make')
 if not fuse_ok():
@@ -22,7 +25,6 @@ if not fuse_ok():
     sys.exit(0)
 
 K = 1024
-BOUND = 5.0
 SIZE, MINE = 1024 * K, 4 * K
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = 'tcp'
@@ -45,11 +47,8 @@ def one(A, B, name, read_first, n):
         os.close(w)
     finally:
         B.p.send_signal(signal.SIGCONT)
-    start = time.monotonic()
-    while (got := os.pread(fd, 2 * MINE, 0)) != view[:2 * MINE]:  # until B has seen A's write
-        assert got == mine + old[:MINE], f'{name}: B pread({2 * MINE}, 0) lost its own bytes (byte 0 is {got[0]})'
-        assert time.monotonic() - start < BOUND, f'{name}: after {BOUND} s B does not read the write of A'
-        time.sleep(0.02)
+    got = os.pread(fd, 2 * MINE, 0)
+    assert got == view[:2 * MINE], f'{name}: first read of B after the write of A: byte 0 is {got[0]}'
     for off, length in ((0, 2 * MINE), (0, 2 * MINE), (0, SIZE), (0, SIZE), (0, 2 * MINE), (MINE // 2, MINE),
                         (0, 128 * K), (0, MINE)):
         got = os.pread(fd, length, off)
@@ -71,7 +70,11 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     A = Mount(c, 1, 'a')
-    B = Mount(c, 2, 'b')
+    k33_daemons.FUSE, normal = TTL_CLIENT, k33_daemons.FUSE
+    try:
+        B = Mount(c, 2, 'b', env=dict(env, EFS_FAULT_MAP_TTL_MS='0'))
+    finally:
+        k33_daemons.FUSE = normal
     cases = [(read_first, n) for read_first in (True, False) for n in (2 * MINE, 100 * K)]
     for i, case in enumerate(cases):
         try:
