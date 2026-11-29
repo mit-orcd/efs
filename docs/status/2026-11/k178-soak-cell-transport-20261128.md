@@ -497,3 +497,35 @@ the build/run. Retained `commands.jsonl`, identity files and binary-identities
 file carry complete argv/build identities. `PRUNED`, cleanup and lock-release
 receipts record removal of the owned amd tree after verified transfer and
 clean final mount/process checks. Prior source results remain unchanged.
+
+## Wave 153 integration and final native proof
+
+Devel advanced again to `5e3a28fbe39eacce3d7370d13b084ce15ba5240b`:
+wave 153 adds the server formation-salt/copy-count atomic race fix and the
+coordinator's test follow-ups. Combined candidate
+`567fb5dbe06e30e66755db63fd9039f5157c8b1b`, tree
+`d67bcaf6f7a6cf58b51402632e5085f7f7e4d7ef`, includes that devel plus the
+reviewed T1 fix and T4 evidence. Earlier gates retain their earlier source
+identities. Local graph tests pass 13/13 (118.355 seconds), docs-check and
+focused fork/standalone/soak checks pass.
+
+The final native rerun on exact `567fb5dbe` is **PASS**, exit 0, with
+`identity`, `soak`, `_identity-end` = 3 PASS/0 FAIL/0 NOTRUN. Reproduce with
+the same command above, substituting the full 567 commit for `--candidate`,
+`EFS_GIT_ID` and `EFS_GIT_DESCRIBE`, keeping the integration branch identity
+and the unchanged 900-second rehearsal. All nine events complete and 512
+current files verify. Thirteen member and five client starts plus ten parent
+initial/resumed starts reconcile to RDMA logs. Child total is 1085.774 seconds;
+qualify total is 1089.226 seconds. The four initial/final binary hashes and
+build keys match; all 4589 archive entries verify before and after the run.
+RSS remains NOTRUN, with no full-cell, hardware-performance or endurance claim.
+
+Evidence: `/Users/mike/efs-artifacts/agent-T1-20261128-567fb5db/`;
+124-file `SHA256SUMS` SHA256
+`b551b6e2f98ac67fe3983aae3aba59d6b61a504f576864f1a1fe2a7f89d3a533`.
+The parent independently verified every manifest entry, raw gate verdicts,
+initial/final source keys, binary hashes, nine events and 512 files. Complete
+commands, source manifest, startup proofs and binary identities remain external.
+`PRUNED` and cleanup/lock-release receipts record verified removal of the
+owned amd root and a clean final preflight; earlier 78/be1 evidence is unchanged.
+The refreshed Linux full-suite and sanitizer gates are pending at this checkpoint.
