@@ -22,6 +22,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The whole-file gate for K201's cut (section 38, Nov 29): PASS on macOS and `xorinox` (units, mutants, TSan, ASan/UBSan, mounted runs that never raise it). Nothing on this branch calls it. NOTRUN: gcc 11, `make test-all`, a mount in which it goes up.**
 - **The owed abandon's pace and the halted leader over RDMA ([section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29)), `a9bd9dfb1`: the worker's sleep backoff is replaced by a paced wait that events end, PASS on `xorinox` for the runs listed. Over RDMA on `fcstor005` an owed abandon was answered 15.0 s after the quorum returned, and `open()` and `mkdir()` begun then succeeded only after 30.1 s, with the change and without it: the test's 20 s bound FAILS there. NOTRUN: `make test`, `make test-all`, a cluster across hosts.**
 - **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries; a measured condition that is not in this head cuts that to about 5 % (its counts overlap the old range). NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
+- **Sections 41 and 42 (Nov 29), `bdd897d43`:** of the review's five should-fix points, 1 (a flush thread erased or wrapped the count of waiting chunks, which made section 40's mounted test fail about 1 run in 10), 2 and 5 are fixed; 3 (a failed background REPORT) and 4 are stated limits. **PASS on `xorinox`** for the runs of section 42 (units, mounted over loopback TCP, idle test 30 of 30; TSan, ASan/UBSan and the capture on `0d2191025`; mutants on `67e12b506`). NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts; the missed-REPORT-slot ask mounted at 64 slots. Not merged into devel.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -3285,3 +3286,78 @@ python3 scripts/evidence/k171/count_asks_patch.py --slots 4 && make -j16 tests/f
 
 The control adds `--no-slot-ask` to the patch of a fresh copy; the delayed run passes `50` for the `0`.
 
+
+## 42. The runs on the heads of the commit 4 hand-over (`xorinox`, Nov 29)
+
+Purpose: the runs behind the hand-over of commit 4 ([K171](../k/K171.md), [K172](../k/K172.md), [K191](../k/K191.md)). **PASS for what ran on `xorinox`; NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts.**
+
+`xorinox`: Rocky 10, gcc 14.3.1, Python 3.12, 16 CPUs. Mounted tests: three members and the mounts on one host, TCP on loopback, buffered I/O, quota and features as each script sets them. Each head: `git archive` into an empty directory, built as under "Reproduce". An ordinary build printed 4 compiler warnings on `0d2191025` and `bdd897d43`, in `src/server/` and `include/efs/kv.h`.
+
+| Head | What it adds | `src/` and `include/` against the head above |
+|---|---|---|
+| `67e12b506` | section 41's fix; contains devel `5ec369398` | |
+| `be86d4dc7` | devel `d7529ac5a` | `meta/`, `server/` and `sim/` only |
+| `0d2191025` | devel `3244243f0` (wave 159, K205 path b) | `src/client/node_cache.c` only |
+| `bdd897d43` | devel `22d7a1f73` (wave 160) | `server/` only |
+
+| Step | `67e12b506` | `be86d4dc7` | `0d2191025` | `bdd897d43` |
+|---|---|---|---|---|
+| `make test-bins`, `test_open_interface` | PASS | PASS | PASS | PASS |
+| `handover_units.txt`, 271 commands, 6 at a time, 150 s each | 267 PASS, 4 FAIL | 267 PASS, 4 FAIL | 267 PASS, 4 FAIL | 267 PASS, 4 FAIL |
+| those 4, alone | NOTRUN | 4 PASS | 4 PASS | 4 PASS |
+| `test_node_waiter_cut.py`, 22 cases | NOTRUN | NOTRUN | 22 PASS | 22 PASS |
+| 19 mounted tests, one at a time | 19 PASS | 19 PASS | 19 PASS | 19 PASS |
+| `test_k171_idle_kick.py` | 60 of 60 | 15 of 15 | 30 of 30 | 30 of 30 |
+| `test_k191_owed_abandon.py`, 20 runs, 6 at a time | 20 of 20 | 20 of 20 | 20 of 20 | NOTRUN |
+| the same, TSan, one at a time | 7 of 7 | 10 of 10 | 10 of 10 | NOTRUN |
+| the same, ASan/UBSan, one at a time | NOTRUN (the step passed the runner's 297 s cap) | 1 of 1 | 10 of 10 | NOTRUN |
+| 11 K171, K191, K122 and PUT-window sanitizer entries, TSan and ASan/UBSan | PASS | NOTRUN | PASS | NOTRUN |
+| 11 `waiter_cut_*` entries, TSan | NOTRUN | NOTRUN | PASS | NOTRUN |
+| mutants | pool 340 of 340 killed, reclaim count 8 of 8, halted leader 2 of 2 | NOTRUN | NOTRUN | NOTRUN |
+
+- **The 4 parallel failures** are the same on all four heads: `test_k35_fsync_degraded.py`, `test_k131_rename_open.py` and `test_mount_silent_member.py` need 151 to 179 s alone and were cut at 150 s; `test_k122_same_chunk.py 4k-same` missed its latency bound under load with the content check passing (longest call 3.26, 4.20 and 4.41 s on the last three heads, bound 1.00 s; alone 0.20, 0.18 and 0.17 s).
+- **`test_k205_forward_cut.py`** (wave 160's new test), alone on `bdd897d43`: PASS.
+- **Devel `0908af396` (wave 161, K206: client change in `ops.c`, which this branch does not touch) is not merged into these heads.** On a trial merge of it (`git merge-tree`; conflicts only in `tests/budgets.tsv` and `graphify-out/graph.json`), `xorinox`: build, both K206 tests, `test_k131_rename_open.py`, `test_k171_idle_kick.py` 5 of 5, `test_k171_close_slow_put.py` and `test_k188_held_append.py` PASS; nothing else ran on it. `test_make_test_recipe.py` with the conflict markers removed (macOS): 1,714 of 1,750 s (1,712 on `bdd897d43`).
+- **The `waiter_cut_*` entries have no ASan counterpart,** here or on devel: all 11 are in the TSan list only. The ASan step written for them selected nothing and printed `FAIL (no entries selected)`.
+- **The 19 mounted tests:** `k171_halted_leader_abandon`, `k191_failed_append`, `k191_late_reserve`, `k129_idle_appender`, `k129_dead_appender`, `k137_shared_append`, `k137_foreign_hold`, `k188_held_append` (cases `open closed stale-cut lost relen held`), `k190_swept_base_live`, `k171_close_slow_put`, `k188_flush_after_truncate`, `k38_swept_hint_live`, `k38_shared_chunk_pressure`, `pub_unit_forward_abort`, `k122_late_report`, `k176_full_store`, `k102_removed_inode_flush`, `k130_rewrite_after_span`, `k146_flock_release_retry`.
+
+**TSan mounted, `0d2191025`** (a copy patched by `count_asks_patch.py`, so each ask is counted). No ThreadSanitizer report in any step; the TSan build's compiler warnings were not read.
+
+| Run | Result | Asks counted |
+|---|---|---|
+| `test_k171_idle_kick.py`, 3 runs | 3 PASS | 1 idle ask each |
+| `report_rounds.py`; again with `EFS_DCACHE_BYTES=1048576` | both completed, no file with a whole `write()` unread at the script's quiet | 109 and 111 idle asks |
+| `test_k38_shared_chunk_pressure.py` | PASS | 187 idle asks |
+| `reclaim_flush_fire.py 100` | 0 files wrong after `close()` | 2 reclaim-flush asks |
+| `report_slots_fire.py`, 64 slots, 20 s | 0 of 297 held files unread, 0 wrong | 4,708 idle asks, no missed ask |
+| the same, `PUB_SLOTS` 4, 32 callers | 0 of 243 unread, 0 wrong | 2,406 missed-file and 224 whole-set asks |
+
+**Capture, `0d2191025`** (section 41's script, PUTs 600 ms late, 10 files): at the quiet all 10 had a whole `write()` uploaded and unread; 5 s later the other mount read every chunk that had been uploaded and unread, all 320 chunks of each were uploaded and its largest published size was 41,943,040 bytes (those uploaded after the quiet were not read by the check). In each trace some upload was in flight without a break; no REPORT returned other than 0; the last REPORT line followed the last upload by 36 to 83 ms. In two files read line by line that last line publishes less than the file's size and follows one that publishes all of it by about 45 ms.
+
+Binaries (SHA-256 prefixes, `efs-fuse`, `efs-mgmt`, `tests/faults/efsd`): `67e12b506` `16e33fe2`, `79d207de`, `998e3b6c`; `be86d4dc7` `4568f3dd`, `86a753ef`, `c8c4d54c`; `0d2191025` `7b09b4ae`, `a48bc513`, `43be828f`; `bdd897d43` `4a68de9e`, `a49e1e16`, `e0510dfb`. `src/client/write.c` is the same on all four heads (SHA-256 prefix `43912987`).
+
+Text logs, outside Git, in `~/efs-artifacts/k171-kick-20261129/`: `xorinox-logs-67e12b506.tar.gz` (SHA-256 `8cd3deaac0b306f5d256547cdb2f2efdf03c67daeadf50f7ac853482058a3789`), `xorinox-logs-0d2191025.tar.gz` (`f4170313aed755e2e80e46c7ed0c7e4959bf293bfae1796bd62201ceeca0ce3c`), `xorinox-logs-bdd897d43.tar.gz` (`b425384a3730a79573406d5d8d8ad1fefebc0f19d4bf845a97fcd2888bb799a7`), `xorinox-logs-trial-0908af396.tar.gz` (`614c190c1d46fc2cfa1efaa6a8ebc00f6b4b828f502be2b1f6682cd4ec8e1f15`), the step summaries `full_out-<head>.txt` and `trial_out-0908af396.txt`, and `SHA256SUMS`. **Not kept:** the raw logs of the `be86d4dc7` run and the per-run logs of the 60 idle runs on `67e12b506` (deleted on the host before they were copied); their step summaries are.
+
+Reproduce, from a fresh copy of the head (Linux with FUSE):
+
+```bash
+make -j16 tests/faults/efsd efs-fuse efs-mgmt tests/faults/fullwait-client && make -k -j16 test-bins && ./tests/test_open_interface
+```
+
+```bash
+tr '\n' '\0' < scripts/evidence/k171/handover_units.txt | xargs -0 -P6 -I{} sh -c 'timeout -k 5 150 {} >/dev/null 2>&1 || echo "BAD {}"'
+```
+
+```bash
+for c in $(grep -o 'test_node_waiter_cut.py [a-z_]*' Makefile | awk '{print $2}'); do python3 tests/test_node_waiter_cut.py $c || echo BAD $c; done
+```
+
+```bash
+seq 20 | xargs -P6 -I{} sh -c 'timeout -k 5 150 python3 tests/test_k191_owed_abandon.py >/dev/null 2>&1 || echo BAD {}'
+```
+
+```bash
+EFS_SAN_ONLY='k171_reclaim_count k191_owed_abandon k171_report_wait k122_report_loop put_window_callers_ok put_window_callers_fail put_window_callers_retired put_window_callers_drain put_window_callers_nomem put_window_callers_fetch put_window_callers_fetch_retired' bash tests/sanitizer_check.sh tsan
+```
+
+The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated owed-abandon runs add `EFS_SAN_ONLY=k191_owed_abandon`; `asan` replaces `tsan` for the other sanitizer; the waiter entries are `EFS_SAN_ONLY` with the `waiter_cut_*` names. TSan mounted: patch a copy with `count_asks_patch.py` (`--slots 4`, or edit `PUB_SLOTS` after the first build), build with `EXTRA_DEFS=-fsanitize=thread LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=thread"`, and run each script with `EFS_TEST_TSAN=1`, `K171_FIRES=<file>` and `TSAN_OPTIONS="log_path=<file> halt_on_error=0 die_after_fork=0 detect_deadlocks=0 exitcode=66"`. Mutants: `pool_mutants.py` (no argument: all), `reclaim_mutants.py d623f15cb`, `halted_leader_mutants.py`, all in `scripts/evidence/k171/`. Cleanup: remove the copied tree.
