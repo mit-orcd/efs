@@ -1,0 +1,3 @@
+# T1/T4 final qualification and codex branch review
+
+[T1/T4 final qualification and codex branch review](../t1-t4-final-qualification-20261128.md): **Nov 28 scoped merge gates complete** on exact source `5c89750620aaa7f03485f772bcbd67fb9804c62e`: both Linux hosts complete 923 commands with no failures or over-budget results, full TSan 83/83 and ASan 96/96 pass, and native software-RDMA identity/soak/end identity pass. K178/K197 are VERIFY with candidate-plan obligations retained. Original failed/incomplete runs, hardware-RDMA limitations and remaining endurance/memory gates stay explicit. Six old codex branches were reviewed; useful evidence and diagnostic fixture repairs are retained, while dirty original work is preserved.
