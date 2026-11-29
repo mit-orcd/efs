@@ -507,6 +507,11 @@
     "scripts/evidence/k171/progress_linux.sh": 3,
     "scripts/evidence/k171/progress_mutants.py": 4,
     "scripts/evidence/k171/progress_wake_bench.py": 1,
+    "scripts/evidence/k171/reclaim_lost_kick_probe.py": 2,
+    "scripts/evidence/k171/report_rounds.py": 2,
+    "scripts/evidence/k171/report_smallfiles.py": 3,
+    "scripts/evidence/k171/report_trace_patch.py": 2,
+    "scripts/evidence/k171/report_trace_sum.py": 2,
     "scripts/evidence/k171/resolve_overflow.c": 3,
     "scripts/evidence/k171/shim_run.sh": 1,
     "scripts/evidence/k171/sliced_run.py": 2,
@@ -3035,6 +3040,11 @@
     "scripts/evidence/k171/progress_linux.sh": "7ec53f0f13a239c59c7a572fd290845c4f9d199b96497ea7b6890d34bbba0f29",
     "scripts/evidence/k171/progress_mutants.py": "db3e6df2bb86685b2e3070b16dcd626b1aee07d0a3cbb1681ba2aa720157fb53",
     "scripts/evidence/k171/progress_wake_bench.py": "a4dc76cc07c01283543f4251255ae0d71676bc662864d198a49cd859b6b79507",
+    "scripts/evidence/k171/reclaim_lost_kick_probe.py": "c7deef51a5d503afd2e65af4e7b12de716e30c38c3f9b9db86c3f532143a77ad",
+    "scripts/evidence/k171/report_rounds.py": "046f30a4303b4a973a9e7f9bdda6e9729e14ae71448a4c1a810e6b909359ba99",
+    "scripts/evidence/k171/report_smallfiles.py": "740d4bf424037a6e54ad6ee351224595b574076c21e22d7990824697b5066754",
+    "scripts/evidence/k171/report_trace_patch.py": "7aeacf62b4f9630ad4342e2a570dea67bba9d77a7f73b654d8d6ada40390a830",
+    "scripts/evidence/k171/report_trace_sum.py": "16262f644c48cf3299fd9716207eaa5c529b1dc66a2929003a9c549535a0e079",
     "scripts/evidence/k171/resolve_overflow.c": "9efca82c71d937a08dd7e1e3361f02a64af0f7ebdd8556bbff9f851615bc8d15",
     "scripts/evidence/k171/shim_run.sh": "d55df39b8d561c77e379fa97a00334666ded263d69e377c3b18b59decbe6c478",
     "scripts/evidence/k171/sliced_run.py": "3b490699e2240d2379d5da681a0326bcb9bd88842bd0752621a48aa8e4df4e75",
@@ -5023,10 +5033,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3872
+    "calls": 3877
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d623f15cbd056fae6b1d14cf588e21501170aa54"
+  "source_commit": "ca495426592375171354fc32d402d54596422018"
 }
