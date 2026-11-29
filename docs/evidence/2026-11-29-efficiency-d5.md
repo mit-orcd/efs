@@ -39,7 +39,16 @@ negative controls too. Its extraction regex now accepts `uint32_t` return
 values so D5 can share the existing compiler runner and extraction method.
 All four complete changed translation units pass syntax checking.
 
-Original D5 attempt passed with no compile/test failure. A baseline comparison
+Original local D5 attempt passed. The parent Linux GCC 11 focused run
+then **FAIL**ed compiling the D5 harness: `-Werror=array-parameter` rejected
+the stub pointer parameter for `efs_txn_encode_reduce`, whose public
+declaration uses `uint8_t out[EFS_TXN_REDUCE_WIRE]`. The stub now uses the
+identical array bound; product code, warnings and assertions are unchanged.
+Corrected local D5 operation checks and five negative controls **PASS**;
+corrected strict syntax check **PASS**. Parent Linux corrective focused
+execution remains **NOTRUN here**. The original remote failure is retained
+in the parent fcstor003 sanitizer evidence `01.log`; it is not rewritten as
+a pass. A baseline comparison
 also passed by importing the D5 harness, replacing each `SOURCES` entry with
 `git show d7529ac5aac908da18fec46b11508f4c4463978d:src/sim/sim_<name>.c`,
 and appending that revision's lock `wr64` and `rd64` bodies to `HEADER` before

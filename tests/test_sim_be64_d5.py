@@ -39,7 +39,7 @@ int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *k, uint32_t n, uint64_t *v
 int sim_txn_parts_add(struct efs_txn_parts *p, uint32_t sh) {
     p->n=1; p->shard[0]=sh; return EFS_OK;
 }
-void efs_txn_encode_reduce(uint8_t *p, const struct efs_txn_reduce *r) { (void)p; (void)r; }
+void efs_txn_encode_reduce(uint8_t p[EFS_TXN_REDUCE_WIRE], const struct efs_txn_reduce *r) { (void)p; (void)r; }
 static void oracle(uint8_t *p, uint64_t v) {
     for (unsigned i=0;i<8;i++) p[i]=(uint8_t)(v>>(56-8*i));
 }
