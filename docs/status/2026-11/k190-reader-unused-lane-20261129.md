@@ -59,6 +59,15 @@ The last row is recovery's retry timing: chunk 9 runs the same code on both tree
 - Each devel read had two whole chunks of zeros out of eight, even-numbered (lanes of the inode's group): series 3 prints them, `f78`: `pread(1048576, 2097152)`, 64 zero blocks in chunks 16 and 18, returned in 10.8 ms. The four of series 1 had the same byte count between the first and last block of a three-chunk span (chunks 56 to 58 in three files, 40 to 42 in one).
 - What a reader pays in the window: on the fix the longest look took 113.3 ms (devel 91.1 ms); 26 looks of 3520 reached 50 ms (devel 13 of 3616, 12 of them in one run). The fix runs often made a few fewer reads than `fsync()`s (devel never), which fits reads held past the next write; no single wait was attributed to the window.
 
+## Re-check after the wave 160 merge (`72625e3af`)
+
+Devel `22d7a1f73` merged: it changes `raft_host.c` in the forwarded-command path (`host_rpc_submit`, new functions before `host_remote_cmd`, `host_fence_rpc`) and `group_view.c`; no overlap with the collector or `server_raft_host_getchunks`. It now cuts a forwarded `DECIDE`, `RESOLVE`, `DROP` or `TXN_RETIRE` at a leader change and sends it again; by reading that does not move `TXN_RETIRE` ahead of a `RESOLVE`, which the pin gate depends on (the apply side was not traced again).
+
+- Unit cases and the five mutants on the Mac: PASS. `make test` on VM efs1: rc 0 (472 s), `test_txn_stack_frames.py` PASS.
+- `stuck_stage.py stuck-extend` on the merged tree with hooks (intel2), fix only, one run a chunk: chunk 8 and chunk 9 alike, B and D `read()` `EBUSY` after 9.68 to 9.70 s (every attempt for 75 s), C `ftruncate()` `EBUSY` 8.00 s, C write `EIO` 19.37 and 19.38 s, A `fsync()` `EIO` 17.73 s, `close()` `EIO` 30.00 s; refusal removed, new bytes after 4.83 and 2.41 s.
+- Binaries (`efsd`, `efs-fuse`, `tests/faults/efsd`, with hooks): `23564bbc5fb7680c` `8b774566ef589f33` `7752b54a91af70fd`. Captures: `~/efs-artifacts/k190-reader-merged-20261129/` (`SHA256SUMS` sha256 `79c7cb7161b3b63929d826b0fab1d67b019ba52bb2e042f9039f8898fb9300cb`; `intel2-logs.tar.gz` sha256 `516961fffcafe4a9acdcabfdfe3f6cbc0c75f16775d7c3d83f2d48b205f5908d`).
+- Not rerun on this head: the zeros check without injection and the small-file read times.
+
 ## Cost to a small file
 
 `small_read.py 1500 3`: 1500 files of 4 KiB, then three fresh mounts each open, read and close every file once. Three runs a tree, alternating.
