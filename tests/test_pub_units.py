@@ -33,7 +33,7 @@ static uint64_t deadline;
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 /* Mocked chunk state: newest landed object, settledness. */
 struct put_id { efs_ino_t ino; uint32_t ci; uint64_t gen; };
-struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen; int unpub; };
+struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen, committed_object, committed_seq; };
 static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER, g_dmu = PTHREAD_MUTEX_INITIALIZER;
 static struct put_id g_put[128];
 static struct dcache_ent g_ent[128];
@@ -45,7 +45,6 @@ static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; return ci; 
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &g_dmu; }
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci)
 { (void)s; return ino == 7 && ci < 128 && g_has_ent[ci] ? &g_ent[ci] : NULL; }
-static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
 static unsigned marks;
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; marks++; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }

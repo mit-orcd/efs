@@ -47,10 +47,14 @@ int main(void) {
     report_retry_without_identity(1, 0); assert(!marks);
     entry.dirty = 1; report_retry_without_identity(1, 0); assert(marks == 1);
     entry.dirty = 0; entry.stalled = 1; report_retry_without_identity(1, 0); assert(marks == 2);
-    entry.stalled = 0; entry.pin_held = 1; report_retry_without_identity(1, 0); assert(marks == 3);
-    entry.pin_held = 0; entry.object_seq = 8; report_retry_without_identity(1, 0); assert(marks == 4);
-    entry.committed_seq = 8; report_retry_without_identity(1, 0); assert(marks == 4);
-    puts("span-only report marks: phantom cleared, dirty/stalled/pinned/unreported ownership retained PASS");
+    /* K201: a pin over a settled object alone has nothing to publish; a PUT in flight, or no object, still has. */
+    entry.stalled = 0; entry.pin_held = 1; report_retry_without_identity(1, 0); assert(marks == 2);
+    entry.snapshots = 1; report_retry_without_identity(1, 0); assert(marks == 3);
+    entry.snapshots = 0; entry.object_gen = entry.committed_object = 0; report_retry_without_identity(1, 0); assert(marks == 4);
+    entry.object_gen = entry.committed_object = 9;
+    entry.pin_held = 0; entry.object_seq = 8; report_retry_without_identity(1, 0); assert(marks == 5);
+    entry.committed_seq = 8; report_retry_without_identity(1, 0); assert(marks == 5);
+    puts("span-only report marks: phantom and pin-only settled cleared, dirty/stalled/in-flight/unreported ownership retained PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-orphan-') as d:

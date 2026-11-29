@@ -7107,7 +7107,10 @@ static int dcache_pending_of(efs_ino_t ino, uint32_t ci)
     uint32_t slot = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(slot));
     struct dcache_ent *e = dcache_find_meta(slot, ino, ci);
-    pending = e && dcache_keep_on_drop(e);
+    /* K201: a settled object pinned only by its cached body has nothing to publish, and no event would end a mark. */
+    int body_only = e && !e->dirty && !e->stalled && !e->snapshots && !efs_writer_state_owned(e->writer) &&
+                    e->object_gen && e->committed_object == e->object_gen && e->committed_seq == e->object_seq;
+    pending = e && !body_only && dcache_keep_on_drop(e);
     pthread_mutex_unlock(dcache_mu(slot));
     return pending;
 }
@@ -9049,7 +9052,9 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
     s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
-    if (e && e->object_gen && dcache_unpublished(e)) {
+    /* K201: a clean entry's published or given-up object is never named again, whatever still pins the entry. */
+    if (e && e->object_gen &&
+        (e->dirty || e->committed_object != e->object_gen || e->committed_seq != e->object_seq)) {
         memcpy(rec->nodes, e->object_nodes, sizeof(rec->nodes));
         memcpy(rec->checksums, e->object_cks, sizeof(rec->checksums));
         rec->chunk_generation = e->object_gen;
@@ -9580,7 +9585,8 @@ static int unit_chunk_state(efs_ino_t ino, uint32_t ci, uint64_t *object)
     if (e) {
         if (e->dirty || e->stalled || e->snap_seq > e->object_seq)
             settled = 0;
-        if (!gen && e->object_gen && dcache_unpublished(e))
+        if (!gen && e->object_gen &&
+            (e->dirty || e->committed_object != e->object_gen || e->committed_seq != e->object_seq))
             gen = e->object_gen;
     }
     pthread_mutex_unlock(dcache_mu(s));

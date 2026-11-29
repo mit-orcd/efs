@@ -47,7 +47,10 @@ product += '\n'.join(fn(n) for n in (
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
-    'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead'))
+    'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead',
+    # how a REPORT takes a dirty chunk's record, and what ends an older PUT's hold on the entry
+    'dcache_keep_on_drop', 'dcache_pending_of', 'report_retry_without_identity', 'dcache_object_of', 'report_fill_owned',
+    'dcache_snapshot_done_locked'))
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
@@ -90,7 +93,10 @@ code = r'''
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer, *data;
- uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq; struct dcache_ent *next;};
+ uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq; struct dcache_ent *next;
+ efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+ uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
+ uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
@@ -130,6 +136,10 @@ static void wb_error_record_resolve(efs_ino_t i){(void)i;resolved++;}
 static void efs_client_mark_chunk_dirty(efs_ino_t i,uint32_t ci){(void)i;(void)ci;marks++;}
 static void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
 static void putid_drop(efs_ino_t i,uint32_t ci,uint64_t gen){(void)i;(void)ci;(void)gen;putids++;}
+/* The identity table has dropped what a verdict settled: the cache entry is the builder's only source. */
+static int putid_fill(efs_ino_t i,uint32_t ci,struct efs_chunk_rec *r,uint64_t *q){(void)i;(void)ci;(void)r;(void)q;return 0;}
+static void putid_miss_note(efs_ino_t i,uint32_t ci,const efs_node_id_t *n){(void)i;(void)ci;(void)n;}
+#define rec_ticket(r,a,b,c,d) ((void)(r))
 static void export_forget_unreported(efs_ino_t i,uint32_t ci){(void)i;(void)ci;forgot++;}
 static void efs_rdcache_invalidate(efs_ino_t i,uint32_t ci){(void)i;(void)ci;invalid++;}
 static void efs_client_map_opened(efs_ino_t i){(void)i;reopened++;}
@@ -213,6 +223,14 @@ static unsigned cached(efs_ino_t ino){unsigned n=0;
  for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=&g_dcache.e[s];e;e=e->next)n+=e->ino==ino;
  return n;}
 static uint64_t pub(void){uint64_t lost;return efs_client_published(7,&lost);}
+/* A REPORT of chunk 0 of file 7, marked dirty: its record, if the builder takes one, then the claim. */
+static void filled(struct round *r){
+ free(r->held);memset(r,0,sizeof(*r));r->c[0].ino=7;r->n=(uint32_t)report_fill_owned(7,0,&r->c[0],&r->seq[0],r->c[0].nodes);
+ r->ir[0].ino=7;r->cap[0]=1ull<<30;
+ CHECK(report_claim_sizes(r->c,r->seq,&r->n,r->ir,r->cap,1,r->sent,&r->nsent,&r->held,&r->nheld)==1);}
+/* A landed object of 200 bytes in a pinned entry, as report-stuck finds it, over 100 published bytes. */
+static struct dcache_ent *stuck(void){static char body;efs_client_published_note(7,2,100);
+ struct dcache_ent *e=landed(7,0,200);e->data=&body;e->pin_held=1;return e;}
 /* Run beside the walk: the forced unmount's discard, a byte given up, this mount's truncate to it. */
 static void beside_discard(void){efs_dcache_discard_dirty("unit");}
 static void beside_note(void){CHECK(efs_client_lost_note(7,CS,2*CS));}
@@ -495,6 +513,31 @@ int main(void){
  dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX);
  landed(7,2,CS);CHECK(efs_client_lost_note(7,2*CS,3*CS));report(&r,NULL,0);
  CHECK(!remark(&r)&&!marks&&entry(7,0)&&!entry(7,2));
+ /* Marked dirty nevertheless, its object is not named and, with nothing to publish, it is not marked again. */
+ for(int k=0;k<2;k++){filled(&r);CHECK(!r.n&&!marks&&!remark(&r)&&entry(7,0));}
+ /* The window: report-stuck gives the newer object up while an older PUT of the chunk is in flight. The REPORT of that
+  * time names no object and claims nothing; chunk and file are marked again. Once that PUT ended, the next REPORT
+  * discards the chunk and nothing is marked: one more REPORT, which a sync call makes after it waited for the PUT. */
+ begin("window");{struct dcache_ent *e=stuck();e->snapshots=1;dcache_identity_abandon(7,0,100,1);
+  CHECK(efs_client_lost_byte(7)==100);
+  filled(&r);CHECK(!r.n&&!r.ir[0].size&&marks==1&&gone(&r)==1);CHECK(remark(&r)==1&&marks==2&&entry(7,0)&&!losses);
+  dcache_snapshot_done_locked(e);CHECK(!e->snapshots&&!e->pin_held);marks=0;
+  filled(&r);CHECK(!r.n&&!marks&&gone(&r)==1);CHECK(!remark(&r)&&!marks&&!entry(7,0)&&losses==1&&forgot==1);}
+ /* The same hold over an object a REPORT has applied, a newer snapshot in flight: not named again, asked for again. */
+ begin("committed-flying");{struct dcache_ent *e=stuck();e->committed_object=100;e->committed_seq=1;e->snapshots=1;e->snap_seq=2;
+  filled(&r);CHECK(!r.n&&marks==1&&!r.nheld);uint64_t obj;CHECK(!unit_chunk_state(7,0,&obj)&&!obj);}
+ /* An object still to be published is named, and so is one under newer bytes. */
+ for(int k=0;k<2;k++){begin(k?"committed-dirty":"uncommitted");struct dcache_ent *e=stuck();uint64_t obj=0;
+  if(k){e->committed_object=100;e->committed_seq=1;e->dirty=1;}
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.seq[0]==1&&!marks);
+  CHECK(unit_chunk_state(7,0,&obj)==!k&&obj==100);}
+ /* A unit around a chunk whose object is published, its entry still pinned: nothing of it is awaited. */
+ begin("unit-published-pinned");{struct dcache_ent *e=landed(7,1,CS);e->committed_object=101;e->committed_seq=1;e->pin_held=1;
+  landed(7,2,CS);span(1,2);const uint32_t c[1]={2};shaped(&r,c,1);CHECK(carries(&r,2)&&!r.nheld);}
+ /* A pinned entry with no object at all is not a published one: kept at the byte's chunk, and asked for again. */
+ begin("pinned-no-object");efs_client_published_note(7,2,100);{struct dcache_ent *e=add(7,0,200);e->pin_held=1;}
+ CHECK(efs_client_lost_note(7,100,200));filled(&r);CHECK(!r.n&&marks==1&&gone(&r)==1);
+ CHECK(remark(&r)==1&&marks==2&&entry(7,0)&&!losses);
  /* Newer bytes of that chunk, still to be stored or on their way, keep it and ask for it again. */
  for(int k=0;k<2;k++){begin(k?"pinned-byte-newer-flying":"pinned-byte-newer");efs_client_published_note(7,2,100);
   {struct dcache_ent *e=landed(7,0,200);e->pin_held=1;e->committed_object=e->object_gen;e->committed_seq=e->object_seq;

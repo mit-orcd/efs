@@ -45,7 +45,7 @@ void efs_buf_pressure_progress(void) {}
 static uint32_t data_chunk_size(void) { return CS; }
 /* Chunk state: every chunk has landed object ci+1; dirty[ci] unsettles it. */
 struct put_id { efs_ino_t ino; uint32_t ci; uint64_t gen; };
-struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen; int unpub; };
+struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen, committed_object, committed_seq; };
 static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER, g_dmu = PTHREAD_MUTEX_INITIALIZER;
 static struct put_id g_put[16];
 static struct dcache_ent g_ent[16];
@@ -56,7 +56,6 @@ static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; return ci; 
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &g_dmu; }
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci)
 { (void)s; (void)ino; return &g_ent[ci % 16]; }
-static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
 static __attribute__((unused)) int report_drop_chunk(efs_ino_t i, uint32_t c, int d, uint32_t *n, uint64_t *b, uint32_t *k)
