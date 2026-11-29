@@ -6,8 +6,10 @@ syntax checks **PASS**. Real incremental fixture execution, ordinary full
 Linux, full sanitizer and independent integration review are **NOTRUN here**;
 these remain parent integration gates. No live latency improvement is claimed.
 
-Tested product/test/probe source: `62ce7b3afc4ba3d6b0ab2f45ff60b91f8c997f94`,
-based on `d7529ac5aac908da18fec46b11508f4c4463978d`. The evidence-only
+Tested product/probe source: `62ce7b3afc4ba3d6b0ab2f45ff60b91f8c997f94`,
+based on `d7529ac5aac908da18fec46b11508f4c4463978d`. Real-path assertion and
+forced-fallback negative control are at `ac063c7b5` (syntax PASS, execution
+NOTRUN locally); this follow-up changes tests only. The evidence-only
 commit does not change that source. No product binary was linked locally.
 
 ## Change and admission
@@ -54,6 +56,7 @@ CC='clang -fsanitize=address,undefined -fno-omit-frame-pointer' python3 scripts/
 cc -fsyntax-only -std=gnu11 -D_GNU_SOURCE -Iinclude -Isrc/meta -Isrc/common -Ideps/blake3 -I. -Itests tests/test_query_disk_io.c
 make tests/test_query_disk_io
 ./tests/test_query_disk_io
+python3 tests/test_query_dirty_fallback_negative.py
 ```
 
 The [probe](../../scripts/evidence/efficiency/e7_dirty_probe.py) uses the
@@ -77,8 +80,13 @@ parent order, duplicated directory/file invalidation and heap growth; a fourth
 80-deep snapshot changes only the leaf file to require online ancestor closure.
 It compares every resulting directory rollup to an independent fresh full disk
 fold and checks that the retained old generation keeps its previous totals.
-It is registered by the existing IO test main, so no new build/budget row is
-needed. Its execution and the existing subtree/sort-peak/retained-orphan
+It is registered by the existing IO test main. An unchanged regular-file
+sentinel proves that `0 < refolded < inode count`: full fallback refolds every
+inode, whereas incremental build must reuse the sentinel. The
+[negative control](../../tests/test_query_dirty_fallback_negative.py) forces
+the real builder call to FULL, runs only this fixture and requires rejection
+by that assertion. Its Linux-only execution is NOTRUN locally. Parent owns
+registration of the new negative-control script. Fixture execution and the existing subtree/sort-peak/retained-orphan
 negative controls remain Linux integration work.
 
 Raw logs and extracted sources live outside Git at
