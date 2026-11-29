@@ -14,6 +14,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Commit 3 did not land: a K122 run on fstor007 ran 15 minutes instead of 45 s (section 23).** A background REPORT without an answer kept the file from its writers, and the test's own wait stopped finishing. Both fixed; PASS on `xorinox`; NOTRUN on the gate, gcc 11, fstor007, across hosts and RDMA. In the order that triggered it the first `close()` still fails with `EIO`.
 - **Commit 4 and K191's client half (sections 26 to 28, Nov 28): PASS on `xorinox`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP, [runs](#runs-of-sections-27-and-28-xorinox-gcc-1431-python-31215-16-cpus-three-members-on-one-host-tcp-on-loopback-buffered)); NOTRUN on the gate, gcc 11, across hosts, RDMA, and with the K191 server branch. The K172 end-of-call errno item is not built; three questions need a ruling.
 - **Devel `93be1366f` (wave 152, K170) merged (section 29, Nov 28): PASS on `xorinox` at `d0e25a021`** (build, unit parts, mutants, sanitizer entries, mount tests over loopback TCP); NOTRUN on the gate, gcc 11, across hosts and RDMA. The merged head failed one ASan unit test, a K191 ordering defect of this branch, fixed there. Not merged into devel.
+- **Commit 4, the clock of the member connection and view waits (section 30, Nov 28): PASS on `xorinox` at `29bafeaaf`**, same parts and the same NOTRUN list; two earlier heads of the change failed (a build error, then a test harness). Two rows are not built: session start (by reading not reachable in a mount; proposed to drop) and the shared identity predicate.
 - **Identity sleepers in arrival order, one-mount stress (section 20): FAIL by the criterion stated before the run** on one of four figures (most calls over 2 s in a run, 15 against the previous head's 8), measured before the merge; accepted by the coordinator for commit 3, the cause owed to commit 4.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -2347,3 +2348,52 @@ Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA
 - `xorinox-head12-logs.tar.gz` `7f5c3d054b24f936e4d00dfae8b34fca8392445c8c663b745bbeac63ebe71b4d` (`d0e25a021`)
 
 Limits: as for section 28. No mounted run holds a publisher in the cache-room wait with appenders behind it, and none forces an owed abandon. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11.
+
+## 30. Commit 4: the clock of the member waits; two rows not built (Nov 28)
+
+### What an application sees
+
+A system call that needs a connection to a member while all 64 are in use waits for one, at most 5 s or until its own deadline. The wait slept on the wall clock in slices of at most 50 ms: a step backward during a slice stretched it by the step, and with no release the call passed its end by that much. The slice now ends on the monotonic clock. No errno, byte count or on-disk effect changes. Found by reading; not reproduced.
+
+### The change (`9470590e6`, `d3fd8f2d1`)
+
+`conn_cv` and the member-view condition of `node_cache.c` are monotonic conditions (the process aborts at start if one cannot be made); their three timed waits use that clock. This extends the Nov 28 ruling on the older wall-clock sleeps, which named `inode_rpc.c`.
+
+| Left as it was | Why |
+|---|---|
+| The 5 s bound | a longer one waits for the ruling on raised bounds |
+| Arrival order (section 14, "Connections to a member") | not built: every RPC of the mount passes through this wait, and the identity arrival order failed its own stress criterion with the cause still open. It needs a before and after measurement against a criterion stated first |
+| The 50 ms slices | marked `shortcut:`. By reading they cover two lost wakes: a signalled waiter already past its end returns without passing the signal on, and `node_probes_stop` (shutdown) sleeps on the same condition |
+| Other wall-clock timed waits of the client: `put_ticket_owner.c` (`admit_deadline`), `efs_fuse/writeback.c` (idle wait), `read.c`, `stage_evict.c`, the reclaim thread of `write.c` | found by search, not examined |
+
+### Session start's wait: not built (by reading)
+
+Section 13's row replaces a 30 s wait with a 1 ms poll in `efs_client_session_start`. In `efs-fuse` no application call can reach it: the mount establishes its session before it serves requests (`main.c`, `efs_client_session_start()` ahead of the loop) and exits if that fails, nothing sets `session_started` back to 0, and the only thread the serving process starts before that line, the metrics reporter, sends no RPC. The poll can run only in a program that uses the client library and lets several threads start the session. Proposed: take the row out of commit 4.
+
+### One predicate for `opid_room_locked` and `opid_take_locked`: not built
+
+The two agree today. A shared helper has to reach ten tests that compile `opid_take_locked` alone.
+
+### Tests
+
+`test_conn_checkout_budget.py`: each sleep of a waiting checkout ends within one slice on the monotonic clock, and a 200 ms wait sleeps at most 20 times (a condition left on the wall clock returns at once). Two mutants (`conn:`); the condition's clock can only be seen on Linux. The three member-view waits have no sliced harness: a source check that `node_cache.c` has no `CLOCK_REALTIME`, and the unit binary `test_member_view`.
+
+### Runs of this section (`xorinox` as in section 28)
+
+| Source | Run | Result |
+|---|---|---|
+| `9470590e6` | unit (stopped) | **build FAIL**: `cv_init_monotonic` stood below its first use, which the sliced harnesses could not see; fixed in `d3fd8f2d1` |
+| `d3fd8f2d1` | unit (stopped after `core`, `tree`, `rows`, `k153`) | **`tree` FAIL, 164 of 183**: 19 of the 21 cases of `test_node_waiter_cut.py` (those that take the pool slice) defined the helper twice; test fixed in `29bafeaaf` (`src/` unchanged) |
+| `29bafeaaf` | unit | every step rc=0: `progress_mutants.py` 137 of 137; `pool_mutants.py` 108, 41, 29 (`K191:`) and 106 (with the two `conn:`) killed; edited and listed unit tests, `test_member_view`, append step, TSan 32 of 32, ASan/UBSan 34 of 34, identity loops 400, 80, 80 |
+| `29bafeaaf` | mounted | 37 test steps and the fault-hook build rc=0 (6 to 153 s each); no kept mount log has `checkout deadline reached`, `stop-refused` or `unmount-unclean` (the append tests keep none) |
+
+Binaries, SHA-256 prefixes: `29bafeaaf` `efs-fuse ab055be2`, `efs-mgmt 860b7dd1`, `efsd bfd1dc40`, `tests/faults/efsd 8e9bf42d` (U1 rebuild: `efs-fuse f05ad3cc`, `efs-mgmt 80f2ba56`, `tests/faults/efsd e3eea490`).
+
+Text logs, outside Git, in `~/efs-artifacts/k171-change1-20261127/commit4/` (SHA-256; the trees and sanitizer builds were removed from the host, listed in `PRUNED.txt` there):
+
+- `xorinox-head13-logs.tar.gz` `ce110e932d5b5f7e1a441a5d8bc0bb82c1b9e41de255e34fe3229e65d1ccd07b` (`9470590e6`)
+- `xorinox-head14-logs.tar.gz` `761cfcbe453a81edac17039ea06eeafb7f8adbdc1ae3629a02540a1f8e72e319` (`d3fd8f2d1`)
+- `xorinox-head15-logs.tar.gz` `9005e33122611683bb45e745573328af520053ec65e6f670fc2ba4f8bd8a5378` (`29bafeaaf`)
+
+Limits: one host, loopback TCP; no run steps the wall clock or fills a member's pool on a mount. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, gcc 11.
+
