@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Execute actual read scope and forwarded RPC with controlled transport waits."""
+"""Execute actual read scope, forwarded RPC and K205 re-send with controlled transport waits."""
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
-def function(name):
-    a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
+def function(name,kind='int'):
+    a=s.index('static '+kind+' '+name+'(');return s[a:s.index('\n}',a)+2]+'\n'
 scope=r'''
 #include "efs/protocol.h"
 #include "efs/meta_cmd.h"
@@ -25,8 +25,11 @@ static int controlled_clock(clockid_t id,struct timespec *out)
 {assert(id==CLOCK_MONOTONIC);out->tv_sec=now_ms/1000;out->tv_nsec=(long)(now_ms%1000)*1000000;return 0;}
 static int host_remote_cmd_impl(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
 {(void)h;assert(g==2 && rid==3 && (n==0 || cmd));(void)r;observed=deadline;if(expire)now_ms=deadline;return status;}
+static unsigned resends;
+static int host_remote_cmd_resend(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
+{(void)h;(void)r;assert(g==2 && rid==3 && n && cmd);resends++;return status;}
 #define clock_gettime controlled_clock
-'''+function('host_submit_read_only')+function('host_remote_cmd')+r'''
+'''+function('host_submit_read_only')+function('host_cmd_resendable')+function('host_remote_cmd')+r'''
 #undef clock_gettime
 int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8_t cmd=1;
  assert(!host_remote_cmd(&h,2,NULL,0,&reply,3) && observed==10400 && !deadline);
@@ -46,6 +49,17 @@ int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8
  assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && observed==10400 && deadline==15000);
  now_ms=10000;deadline=15000;expire=1;status=EFS_ERR_IO;
  assert(host_remote_cmd(&h,2,&cmd,1,&reply,3)==EFS_ERR_BUSY && deadline==15000);
+ /* K205: the four replay-safe commands, single or batched, take the re-sending path; nothing else does. */
+ assert(!resends);status=EFS_OK;expire=0;now_ms=10000;deadline=15000;
+ for(unsigned tag=1;tag<256;tag++) for(unsigned sub=0;sub<256;sub++) {
+  uint8_t c[2]={(uint8_t)tag,(uint8_t)sub};unsigned before=resends;
+  if(host_submit_read_only(c,2))continue;
+  assert(!host_remote_cmd(&h,2,c,2,&reply,3));
+  int want=tag==EFS_MD_CMD_DECIDE||tag==EFS_MD_CMD_RESOLVE||tag==EFS_MD_CMD_DROP||tag==EFS_MD_CMD_TXN_RETIRE||
+   (tag==EFS_MD_CMD_TXN_BATCH&&(sub==EFS_MD_CMD_RESOLVE||sub==EFS_MD_CMD_DROP));
+  assert(resends==before+(unsigned)want);
+ }
+ {uint8_t c=EFS_MD_CMD_TXN_BATCH;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before);}
  puts("read scope: one absolute400ms budget, shorter inherited/expired budgets, restoration, semantic/hard refusal and unchanged mutation uncertainty PASS");}
 '''
 rpc=r'''
@@ -66,20 +80,43 @@ static int peer_addr(struct efs_raft_host *h,int rid,char *a,size_t n,uint16_t *
 struct efs_conn *server_peer_conn_get(const char *host,uint16_t port){assert(!strcmp(host,"peer") && port==17432);ordinary_gets++;return &peer;}
 struct efs_conn *server_peer_read_conn_get(const char *host,uint16_t port){assert(!strcmp(host,"peer") && port==17432);read_gets++;return &peer; }
 struct efs_conn *server_peer_status_conn_get(const char *host,uint16_t port){assert(!strcmp(host,"peer") && port==17432);status_gets++;return &peer; }
-void server_peer_conn_drop(const char *h,uint16_t port,struct efs_conn *c){(void)h;(void)port;assert(c==&peer);drops++;}
-void server_peer_conn_release(const char *h,uint16_t port,struct efs_conn *c){(void)h;(void)port;assert(c==&peer && c->recv_timeout_ms==17);releases++;}
+static void not_armed(void);
+void server_peer_conn_drop(const char *h,uint16_t port,struct efs_conn *c){(void)h;(void)port;assert(c==&peer);not_armed();drops++;}
+void server_peer_conn_release(const char *h,uint16_t port,struct efs_conn *c){(void)h;(void)port;assert(c==&peer && c->recv_timeout_ms==17);not_armed();releases++;}
 void efs_conn_set_recv_timeout(struct efs_conn *c,int value){assert(c==&peer);setters++;c->recv_timeout_ms=value;}
 int efs_set_send_timeout(int fd,int ms){assert(fd==42 && (ms==expected_timeout || ms==EFS_IO_TIMEOUT_MS));return 0;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *p,uint32_t n)
 {assert(c==&peer && type==EFS_MSG_RAFT_MKFS && ((const uint8_t *)p)[0]==(2|HOST_SUBMIT_FORWARDED) && n>=1 && c->recv_timeout_ms==expected_timeout);sends++;return fail_send;}
+static void during_recv(void);
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
-{assert(c==&peer && c->recv_timeout_ms==expected_timeout);recvs++;if(fail_recv)return -1;
+{assert(c==&peer && c->recv_timeout_ms==expected_timeout);recvs++;during_recv();if(fail_recv)return -1;
  *type=bad_type?0:EFS_MSG_RAFT_MKFS_REPLY;*n=sizeof(struct efs_msg_raft_mkfs_reply)-(short_reply?1:0);
  *out=calloc(1,sizeof(struct efs_msg_raft_mkfs_reply));return 0;}
 static int rpc_spent;
 int efs_net_remaining_ms(int cap){return rpc_spent?0:cap;}
+'''+csrc.forward_decls()+r'''
+/* K205: the leader wait. `armed` mirrors the real list membership, `move_*` make the leader move while the
+ * call dials, before it sends, or during the receive. */
+static uint64_t now_us=1000000;static int armed,arms,disarms,armed_gets,dial_fail,move_dial,move_dialled,move_arm,move_recv;
+uint64_t efs_iostats_now_us(void){return now_us;}
+int host_leader_wait_arm(int fd,void *wait){struct host_leader_wait *w=wait;assert(fd==42 && !armed && w->target==2);arms++;
+ if(move_arm){w->cut=1;return 1;}armed=1;return 0;}
+void host_leader_wait_disarm(void *wait){(void)wait;disarms++;armed=0;}
+static void not_armed(void){assert(!armed);}
+struct efs_conn *server_peer_conn_get_armed(const char *host,uint16_t port,const struct server_peer_arm *ar)
+{assert(!strcmp(host,"peer") && port==17432 && ar->arm==host_leader_wait_arm && ar->disarm==host_leader_wait_disarm);
+ struct host_leader_wait *w=ar->ctx;assert(ar->cut==&w->cut);
+ armed_gets++;if(move_dial){w->cut=1;return NULL;}if(move_dialled)w->cut=1;return dial_fail?NULL:&peer;}
 '''+function('host_submit_read_only')+function('host_rpc_submit')+r'''
-static void reset(int kind){peer=(struct efs_conn){.kind=kind,.fd=42,.recv_timeout_ms=17};setters=drops=releases=sends=recvs=fail_send=fail_recv=bad_type=short_reply=ordinary_gets=read_gets=status_gets=rpc_spent=0;expected_timeout=400;}
+static void during_recv(void){if(move_recv){assert(armed && host_submit_fwd);host_submit_fwd->lw.cut=1;}}
+static struct host_fwd fw;
+static void reset(int kind){peer=(struct efs_conn){.kind=kind,.fd=42,.recv_timeout_ms=17};setters=drops=releases=sends=recvs=fail_send=fail_recv=bad_type=short_reply=ordinary_gets=read_gets=status_gets=rpc_spent=0;expected_timeout=400;
+ armed=arms=disarms=armed_gets=dial_fail=move_dial=move_dialled=move_arm=move_recv=0;host_submit_fwd=NULL;}
+/* K205: one exchange of a re-sending forward, with the 30 s transport budget `left_ms` still open. */
+static int fwd(struct efs_raft_host *h,struct efs_msg_raft_mkfs_reply *r,int left_ms)
+{uint8_t body[22]={EFS_MD_CMD_DECIDE};fw=(struct host_fwd){.end_us=now_us+(uint64_t)left_ms*1000};fw.lw.cut=1; /* stale */
+ expected_timeout=left_ms<EFS_IO_TIMEOUT_MS?left_ms:EFS_IO_TIMEOUT_MS;peer.recv_timeout_ms=17;host_submit_fwd=&fw;
+ return host_rpc_submit(h,2,2,body,sizeof(body),r,EFS_IO_TIMEOUT_MS);}
 int main(void){struct efs_raft_host h={.raft_id=0};struct efs_msg_raft_mkfs_reply reply;uint8_t body[900]={0};
  for(int kind=EFS_CONN_TCP;kind<=EFS_CONN_RDMA;kind++) {
   reset(kind);assert(!host_rpc_submit(&h,2,2,NULL,0,&reply,400));assert(setters==2 && releases==1 && !drops && read_gets==1 && !ordinary_gets && !status_gets);
@@ -94,12 +131,95 @@ int main(void){struct efs_raft_host h={.raft_id=0};struct efs_msg_raft_mkfs_repl
   reset(kind);assert(host_rpc_submit(&h,0,2,NULL,0,&reply,400)==EFS_ERR_INVAL && !setters && !sends);
   /* K94: a budget spent in pool admission or setup returns the connection unsent. */
   reset(kind);rpc_spent=1;assert(host_rpc_submit(&h,2,2,NULL,0,&reply,400)==EFS_ERR_BUSY && releases==1 && !sends && !drops && !setters);
+  reset(kind);assert(!fwd(&h,&reply,EFS_IO_TIMEOUT_MS) && armed_gets==1 && !ordinary_gets && arms==1 && disarms==1 && releases==1 && !drops && fw.replied && !fw.lost && !fw.cut);
+  reset(kind);assert(!fwd(&h,&reply,1234) && releases==1 && setters==2);
+  reset(kind);assert(fwd(&h,&reply,0)==EFS_ERR_BUSY && !armed_gets && !sends && !fw.lost && !fw.cut);
+  reset(kind);dial_fail=1;assert(fwd(&h,&reply,1000) && !fw.lost && !fw.cut && !sends && !releases && !drops);
+  reset(kind);move_dial=1;assert(fwd(&h,&reply,1000) && fw.lost && fw.cut && !sends && !releases && !drops);
+  reset(kind);move_arm=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && fw.cut && drops==1 && !releases && !sends && !setters);
+  /* The dial's handshake finished before the shutdown: that connection never goes back to the pool. */
+  reset(kind);move_dialled=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && fw.cut && drops==1 && !releases && !arms && !sends && !setters);
+  reset(kind);move_dialled=rpc_spent=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && fw.lost && drops==1 && !releases && !sends);
+  reset(kind);move_recv=fail_recv=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && drops==1 && !releases && disarms==1 && fw.lost && fw.cut && !fw.replied);
+  reset(kind);fail_recv=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && drops==1 && disarms==1 && !fw.lost && !fw.cut);
+  reset(kind);fail_send=1;assert(fwd(&h,&reply,1000)==EFS_ERR_IO && drops==1 && disarms==1 && !fw.lost);
+  reset(kind);move_recv=1;assert(!fwd(&h,&reply,1000) && drops==1 && !releases && disarms==1 && fw.replied && !fw.lost && !fw.cut);
+  reset(kind);rpc_spent=1;assert(fwd(&h,&reply,1000)==EFS_ERR_BUSY && releases==1 && !arms && !sends && !fw.lost);
  }
  puts("forwarded RPC: proof/STATUS/mutation slot classes (DQ), TCP/RDMA receive limits, previous timeout restoration, large-frame ownership, lost/short/wrong replies drop connections and refuse authority, a spent budget releases the connection unsent (K94) PASS");}
 '''
+resend=r'''
+#include "efs/protocol.h"
+#include "efs/meta_cmd.h"
+#include "efs/network.h"
+#include "efs/wire.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#define HOST_CMD_MAX 512
+#define HOST_SUBMIT_FORWARDED 0x80u
+struct group_views {int unused;};
+struct efs_raft_host {int raft_id;struct group_views gv;};
+'''+csrc.forward_decls()+r'''
+/* K205: the re-sending loop over a scripted routing call. */
+struct step {int rc,lost,replied,cut_before,leader_after;};
+static const struct step *script;static unsigned calls,begins,selfs,logs;static int leader,self_rc,self_leader_after,incompatible,prefers[8];
+static uint64_t now_us=5000,budget;static uint32_t cmd_len;static uint8_t cmd[900];
+uint64_t efs_iostats_now_us(void){return now_us+=1000;}
+void host_leader_wait_begin(struct host_leader_wait *w,struct group_views *gv,uint8_t g){assert(gv && g==2);*w=(struct host_leader_wait){.group=g,.fd=-1,.target=-1};begins++;}
+static int host_local_leader(struct efs_raft_host *h,uint8_t g){(void)h;assert(g==2);return leader;}
+static int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return incompatible;}
+#define efs_telemetry_log(level,...) (logs++)
+void server_raft_host_submit(const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs_reply *out)
+{assert(!host_submit_fwd && n==cmd_len+1 && p[0]==(2|HOST_SUBMIT_FORWARDED) && !memcmp(p+1,cmd,cmd_len));selfs++;memset(out,0,sizeof(*out));out->rc=self_rc;out->index=77;leader=self_leader_after;}
+static int host_remote_cmd_impl(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
+{(void)h;const struct step *s=&script[calls];assert(g==2 && c==cmd && n==cmd_len && host_submit_fwd && calls<8);
+ if(!calls)budget=host_submit_fwd->end_us;
+ assert(host_submit_fwd->end_us==budget && !host_submit_fwd->lost && !host_submit_fwd->replied);
+ prefers[calls++]=rid;host_submit_fwd->lost=s->lost;host_submit_fwd->cut|=s->lost|s->cut_before;host_submit_fwd->replied=s->replied;
+ memset(r,0,sizeof(*r));r->rc=s->rc;leader=s->leader_after;return s->rc;}
+'''+function('host_submit_self','void')+function('host_remote_cmd_resend')+r'''
+static struct efs_raft_host h={.raft_id=0};static struct efs_msg_raft_mkfs_reply rep;
+static int run(int first_leader,int prefer,const struct step *s)
+{script=s;calls=begins=selfs=logs=0;leader=first_leader;int rc=host_remote_cmd_resend(&h,2,cmd,cmd_len,&rep,prefer);assert(!host_submit_fwd);return rc;}
+#define RUN(l,p,...) run(l,p,(const struct step[]){__VA_ARGS__})
+#define CUT(next) {EFS_ERR_IO,1,0,0,next}
+int main(void)
+{
+ cmd[0]=EFS_MD_CMD_DECIDE;cmd_len=27;
+ assert(!RUN(1,2,{EFS_OK,0,1,0,1}) && calls==1 && prefers[0]==1 && !selfs && begins==1 && !logs);
+ assert(!RUN(-1,2,{EFS_OK,0,1,0,-1}) && prefers[0]==2);
+ /* never cut: every answer passes through unchanged, one routing call */
+ int errs[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_NOT_PRIMARY,EFS_ERR_STALE};
+ for(int i=0;i<4;i++)for(int replied=0;replied<2;replied++)assert(RUN(1,1,{errs[i],0,replied,0,1})==errs[i] && calls==1);
+ assert(!RUN(1,1,CUT(2),{EFS_OK,0,1,0,2}) && calls==2 && begins==2 && logs==1 && prefers[1]==2);
+ assert(!RUN(1,1,CUT(-1),{EFS_OK,0,1,0,2}) && prefers[1]==-1);
+ assert(!RUN(1,1,CUT(2),CUT(1),{EFS_OK,0,1,0,1}) && calls==3 && prefers[2]==1 && logs==2);
+ /* after a cut copy the outcome is unknown: only a replica's verdict is reported as one */
+ assert(RUN(1,1,CUT(2),{EFS_ERR_NOT_PRIMARY,0,1,0,2})==EFS_ERR_IO);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_NOT_PRIMARY,0,0,0,2})==EFS_ERR_IO);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,0,0,2})==EFS_ERR_IO);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_STALE,0,1,0,2})==EFS_ERR_STALE);
+ assert(RUN(1,1,{EFS_ERR_NOT_PRIMARY,0,1,1,2})==EFS_ERR_IO && calls==1); /* cut inside one routing call */
+ /* this member leads: the command is submitted here, no exchange */
+ self_rc=EFS_OK;self_leader_after=0;
+ assert(!RUN(0,1,{0}) && !calls && selfs==1 && rep.index==77);
+ self_rc=EFS_ERR_STALE;assert(RUN(0,1,{0})==EFS_ERR_STALE && !calls);
+ self_rc=EFS_ERR_NOT_PRIMARY;self_leader_after=2;assert(!RUN(0,1,{EFS_OK,0,1,0,2}) && selfs==1 && calls==1 && prefers[0]==2);
+ incompatible=1;self_leader_after=0;assert(!RUN(0,1,{EFS_OK,0,1,0,0}) && !selfs && calls==1);incompatible=0;
+ /* the K205 case: cut, and the forwarder is the new leader */
+ self_rc=EFS_OK;assert(!RUN(1,1,CUT(0)) && calls==1 && selfs==1);
+ self_rc=EFS_ERR_NOT_PRIMARY;self_leader_after=-1;assert(RUN(1,1,CUT(0),{EFS_ERR_NOT_PRIMARY,0,0,0,-1})==EFS_ERR_IO && selfs==1 && calls==2);
+ /* a command larger than the stack buffer */
+ cmd_len=sizeof(cmd);self_rc=EFS_OK;self_leader_after=0;assert(!RUN(0,1,{0}) && selfs==1);
+ puts("K205 re-send: one transport budget, new leader preferred, self-leader submitted locally, unknown outcome after a cut PASS");
+ return 0;
+}
+'''
 with tempfile.TemporaryDirectory(prefix='efs-read-deadline-') as t:
     p=Path(t)
-    for name,code in [('scope',scope),('rpc',rpc)]:
+    for name,code in [('scope',scope),('rpc',rpc),('resend',resend)]:
         (p/(name+'.c')).write_text(code)
         subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p/(name+'.c')),'-o',str(p/name)],check=True)
         subprocess.run([str(p/name)],check=True,timeout=10)

@@ -12,6 +12,12 @@ attempted (the host then drops the entry's scope and retries it); malformed
 frames are UNSUPPORTED and a command for another group's shard is refused,
 both with nothing applied. Not covered here: the apply scope and the Raft
 core (test_apply_unsupported.py, test_txn_apply_retry.py).
+
+K205, a second program on tests/test_pub_stage.c's fixtures: the commands a forwarder may send twice
+(DECIDE, RESOLVE, DROP, TXN_RETIRE, batched RESOLVE and DROP) go through the same two apply functions
+as encoded commands. A second copy, also after the transaction's later commands, leaves the key space as
+it was and answers what the sender takes as done; a batched RESOLVE whose first copy is refused answers
+the same again and changes nothing more.
 """
 from pathlib import Path
 import os, shlex, subprocess, tempfile
@@ -162,9 +168,230 @@ int main(void){
     return 0;
 }
 '''
+replay = r'''
+#define main pub_stage_suite_main /* its fixtures only */
+#include "test_pub_stage.c"
+#undef main
+#include "efs/meta_cmd.h"
+#define APPLY_LOG(...) ((void)0)
+#define HOST_RETIRE_LEN 29u
+struct efs_raft_host {struct efs_kv *kv;uint32_t full_shard;struct efs_txid full_txid;};
+static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
+static uint64_t now_ns(void){return T0+1000;}
+static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
+static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
+static void wr32be(uint8_t *p,uint32_t v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}
+static void wr64be(uint8_t *p,uint64_t v){wr32be(p,(uint32_t)(v>>32));wr32be(p+4,(uint32_t)v);}
+''' + function('static uint32_t pack_decide(') + function('static void pack_retire(') \
+    + function('static void pack_resolve(') + function('static void pack_drop(') \
+    + function('static int apply_txn_cmd(') + function('static uint32_t txn_batch_shard(') \
+    + function('static int txn_batch_frame_check(') + function('static int apply_txn_batch_cmd(') + r'''
+#define SAME(kv, call, want, what)                                                          \
+    do {                                                                                    \
+        struct dump a_ = {0, 0}, b_ = {0, 0};                                               \
+        CHECK(efs_kv_scan(kv, dump_cb, &a_) == EFS_OK, "dump");                             \
+        CHECK((call) == (want), what);                                                      \
+        CHECK(efs_kv_scan(kv, dump_cb, &b_) == EFS_OK && a_.h == b_.h && a_.n == b_.n,      \
+              what ": the store is unchanged");                                             \
+    } while (0)
+
+/* One transaction on three shards: the inode shard, the other lane's shard and `x`, a shard of the inode
+ * shard's group, so that one batched command can name two participants. */
+struct unit {
+    struct fixture f;
+    struct efs_raft_host h;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    uint32_t x;
+    uint8_t cmd[256];
+};
+
+static void unit_mint(struct unit *u, uint64_t n)
+{
+    mint(&u->t, n);
+    uint32_t at = efs_txn_hash(&u->t) % 3;
+    u->parts = (struct efs_txn_parts){.n = 3};
+    u->parts.shard[at] = u->f.ish;
+    u->parts.shard[(at + 1) % 3] = u->f.lsh1;
+    u->parts.shard[(at + 2) % 3] = u->x;
+}
+
+static void unit_setup(struct unit *u, uint64_t n)
+{
+    setup(&u->f);
+    u->h = (struct efs_raft_host){.kv = u->f.kv};
+    u->x = 0;
+    while (u->x == u->f.ish || u->x == u->f.lsh1 ||
+           efs_raft_shard_group(u->x) != efs_raft_shard_group(u->f.ish))
+        u->x++;
+    unit_mint(u, n);
+}
+
+/* An exclusive PUT on shard x. */
+static int prep_x(struct unit *u, unsigned id)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    if (efs_kv_key_lane(u->x, 4200 + id, 1, 0, key, &kl) != EFS_OK)
+        return EFS_ERR_INVAL;
+    return efs_txn_prepare_excl(u->f.kv, &u->t, &u->parts, key, kl, 0, EFS_TXN_PUT, (const uint8_t *)"v", 1);
+}
+
+static int x_applied(struct unit *u, unsigned id)
+{
+    uint8_t key[EFS_KV_KEY_MAX], v[4];
+    uint32_t kl = 0, vl = sizeof(v);
+    return efs_kv_key_lane(u->x, 4200 + id, 1, 0, key, &kl) == EFS_OK &&
+           efs_kv_get(u->f.kv, key, kl, v, &vl) == EFS_OK && vl == 1 && v[0] == 'v';
+}
+
+static int decide(struct unit *u, int dec)
+{
+    return apply_txn_cmd(&u->h, u->cmd, pack_decide(u->cmd, &u->t, u->f.ish, dec, &u->parts));
+}
+
+static int resolve(struct unit *u, uint32_t shard, int dec)
+{
+    pack_resolve(u->cmd, &u->t, shard, dec);
+    return apply_txn_cmd(&u->h, u->cmd, 22);
+}
+
+static int drop(struct unit *u, uint32_t shard)
+{
+    pack_drop(u->cmd, &u->t, shard);
+    return apply_txn_cmd(&u->h, u->cmd, 21);
+}
+
+static int retire(struct unit *u)
+{
+    pack_retire(u->cmd, &u->t, u->f.ish);
+    return apply_txn_cmd(&u->h, u->cmd, HOST_RETIRE_LEN);
+}
+
+/* TXN_BATCH of RESOLVE or DROP for the inode shard and x. */
+static int batched(struct unit *u, uint8_t sub, int dec)
+{
+    uint8_t *c = u->cmd;
+    uint32_t at = 4, len = sub == EFS_MD_CMD_RESOLVE ? 22 : 21;
+    uint32_t shards[2] = {u->f.ish, u->x};
+    c[0] = EFS_MD_CMD_TXN_BATCH;
+    c[1] = sub;
+    c[2] = 0;
+    c[3] = 2;
+    for (int i = 0; i < 2; i++, at += len) {
+        c[at++] = 0;
+        c[at++] = (uint8_t)len;
+        if (sub == EFS_MD_CMD_RESOLVE)
+            pack_resolve(c + at, &u->t, shards[i], dec);
+        else
+            pack_drop(c + at, &u->t, shards[i]);
+    }
+    return apply_txn_batch_cmd(&u->h, c, at, efs_raft_shard_group(u->f.ish));
+}
+
+static void test_k205_replay(void)
+{
+    for (int commit = 0; commit < 2; commit++) {
+        int dec = commit ? EFS_TXN_COMMIT : EFS_TXN_ABORT;
+        int opposite = commit ? EFS_TXN_ABORT : EFS_TXN_COMMIT;
+        struct unit u;
+        struct efs_meta_pub p0, p1;
+        uint8_t dk[EFS_KV_KEY_MAX], nk[EFS_KV_KEY_MAX];
+        uint32_t dl = 0, nl = 0;
+        uint64_t seq = 0;
+
+        unit_setup(&u, 20);
+        struct fixture *f = &u.f;
+        p0 = pub_of(f, 0, 0xA0, 0xD0);
+        p1 = pub_of(f, 1, 0xB0, 0xD1);
+        CHECK(efs_kv_key_dseq(f->lsh1, f->ino, 0, dk, &dl) == EFS_OK &&
+              efs_kv_key_dentry(f->ish, EFS_ROOT_INO, "k205", nk, &nl) == EFS_OK, "keys");
+        /* Staged chunks in both groups, the pin, plain intents, and a reduce, which a second apply
+         * would count twice. */
+        CHECK(prep_chunk(f, &u.t, &u.parts, &p0) == EFS_OK && prep_chunk(f, &u.t, &u.parts, &p1) == EFS_OK &&
+              prep_pin(f, &u.t, &u.parts, f->row.content_epoch) == EFS_OK && prep_x(&u, 1) == EFS_OK &&
+              efs_txn_prepare_excl(f->kv, &u.t, &u.parts, nk, nl, 0, EFS_TXN_DEL, NULL, 0) == EFS_OK &&
+              efs_txn_prepare_add(f->kv, &u.t, &u.parts, dk, dl, 1) == EFS_OK, "prepare");
+
+        CHECK(decide(&u, dec) == EFS_OK, "decide");
+        SAME(f->kv, decide(&u, dec), EFS_OK, "DECIDE again");
+        SAME(f->kv, decide(&u, opposite), EFS_ERR_PROTO, "the opposite DECIDE");
+        CHECK(resolve(&u, f->lsh1, dec) == EFS_OK, "resolve lane");
+        SAME(f->kv, resolve(&u, f->lsh1, dec), EFS_OK, "RESOLVE lane again");
+        CHECK(batched(&u, EFS_MD_CMD_RESOLVE, dec) == EFS_OK, "batched resolve");
+        SAME(f->kv, batched(&u, EFS_MD_CMD_RESOLVE, dec), EFS_OK, "batched RESOLVE again");
+        SAME(f->kv, resolve(&u, f->ish, dec), EFS_OK, "RESOLVE inode shard after the batch");
+        SAME(f->kv, decide(&u, dec), EFS_OK, "DECIDE after RESOLVE");
+        CHECK(efs_txn_dseq_observe(f->kv, dk, dl, &seq) == EFS_OK && seq == (uint64_t)commit,
+              "the reduce counted once");
+        CHECK(gen_of(f, 0) == G(0, commit ? 0xD0 : 0xA0) && gen_of(f, 1) == G(1, commit ? 0xD1 : 0xB0) &&
+              x_applied(&u, 1) == commit, "mappings");
+
+        CHECK(retire(&u) == EFS_OK, "retire");
+        SAME(f->kv, retire(&u), EFS_OK, "TXN_RETIRE again");
+        SAME(f->kv, decide(&u, dec), EFS_OK, "DECIDE after RETIRE");
+        SAME(f->kv, decide(&u, opposite), EFS_ERR_PROTO, "the opposite DECIDE after RETIRE");
+        SAME(f->kv, resolve(&u, f->ish, dec), EFS_OK, "RESOLVE after RETIRE");
+        SAME(f->kv, batched(&u, EFS_MD_CMD_RESOLVE, dec), EFS_OK, "batched RESOLVE after RETIRE");
+        SAME(f->kv, drop(&u, f->ish), EFS_OK, "DROP after RETIRE");
+        SAME(f->kv, batched(&u, EFS_MD_CMD_DROP, dec), EFS_OK, "batched DROP after RETIRE");
+        CHECK(efs_meta_pub_pinned(f->kv, f->ino, f->row.generation) == EFS_OK, "no pin came back");
+
+        /* DROP of prepared records, twice, single and batched. */
+        CHECK(efs_meta_apply_get_inode(f->kv, f->ino, &f->row) == EFS_OK, "row");
+        unit_mint(&u, 21);
+        p1 = pub_of(f, 1, commit ? 0xD1 : 0xB0, 0xE1);
+        CHECK(prep_chunk(f, &u.t, &u.parts, &p1) == EFS_OK &&
+              prep_pin(f, &u.t, &u.parts, f->row.content_epoch) == EFS_OK && prep_x(&u, 2) == EFS_OK,
+              "prepare to drop");
+        CHECK(drop(&u, f->lsh1) == EFS_OK, "drop lane");
+        SAME(f->kv, drop(&u, f->lsh1), EFS_OK, "DROP lane again");
+        CHECK(batched(&u, EFS_MD_CMD_DROP, dec) == EFS_OK, "batched drop");
+        SAME(f->kv, batched(&u, EFS_MD_CMD_DROP, dec), EFS_OK, "batched DROP again");
+        CHECK(efs_meta_apply_check(f->kv) == EFS_OK, "check");
+        efs_kv_mem_free(f->kv);
+    }
+}
+
+/* A first copy that answers non-OK: a committed stage that can no longer be applied (its mapping is removed
+ * here by hand) refuses the batched RESOLVE, the other shard still resolves, and the second copy repeats the
+ * verdict without another write. */
+static int test_k205_replay_refused(void)
+{
+    struct unit u;
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+
+    unit_setup(&u, 22);
+    struct fixture *f = &u.f;
+    struct efs_meta_pub p0 = pub_of(f, 0, 0xA0, 0xC0);
+    CHECK(prep_chunk(f, &u.t, &u.parts, &p0) == EFS_OK && prep_x(&u, 3) == EFS_OK &&
+          decide(&u, EFS_TXN_COMMIT) == EFS_OK, "prepare and decide");
+    CHECK(efs_kv_key_chunk(f->ish, f->ino, f->row.generation, 0, 0, key, &kl) == EFS_OK &&
+          efs_kv_del(f->kv, key, kl) == EFS_OK && !gen_of(f, 0), "remove the mapping");
+    int first = batched(&u, EFS_MD_CMD_RESOLVE, EFS_TXN_COMMIT);
+    CHECK(first != EFS_OK && first != EFS_ERR_IO && x_applied(&u, 3), "refused, the other shard resolved");
+    SAME(f->kv, batched(&u, EFS_MD_CMD_RESOLVE, EFS_TXN_COMMIT), first, "refused batched RESOLVE again");
+    SAME(f->kv, resolve(&u, f->ish, EFS_TXN_COMMIT), first, "the refused shard alone");
+    efs_kv_mem_free(f->kv);
+    return first;
+}
+
+int main(void)
+{
+    test_k205_replay();
+    int refused = test_k205_replay_refused();
+    if (failures)
+        return 1;
+    printf("txn replay through apply (K205): second copies of DECIDE, RESOLVE, DROP, TXN_RETIRE and batched "
+           "RESOLVE/DROP change nothing; a refused RESOLVE repeats its verdict %d PASS\n", refused);
+    return 0;
+}
+'''
 with tempfile.TemporaryDirectory(prefix='efs-txn-batch-apply-') as d:
-    p = Path(d)/'t.c'; p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
-                   '-I' + str(root/'include'), str(p), str(root/'libefs.a'), '-pthread', '-lm', '-ldl',
-                   '-o', str(p.with_suffix(''))], check=True)
-    subprocess.run([str(p.with_suffix(''))], check=True)
+    for name, text in (('t', code), ('replay', replay)):
+        p = Path(d)/(name + '.c'); p.write_text(text)
+        subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
+                       '-I' + str(root/'include'), '-I' + str(root/'tests'), str(p), str(root/'libefs.a'),
+                       '-pthread', '-lm', '-ldl', '-o', str(p.with_suffix(''))], check=True)
+        subprocess.run([str(p.with_suffix(''))], check=True)
