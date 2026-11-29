@@ -59,7 +59,7 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 ''' + helpers_k171 + r'''
-struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
@@ -131,7 +131,11 @@ static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) void efs_client_published_round(void){}
+static __attribute__((unused)) uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
 static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+struct report_held;
+static __attribute__((unused)) void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,const struct efs_ino_size_rec *ir,uint32_t in,struct report_held **h,uint32_t *nh)
+{(void)c;(void)s;(void)n;(void)ir;(void)in;(void)h;(void)nh;} /* no publication unit here */
 struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
@@ -152,7 +156,7 @@ static int dcache_trace_on(void){return 0;}
 static void cbase_note(struct efs_chunk_rec *r){(void)r;commits++;}
 static int dcache_note_committed(efs_ino_t i,uint32_t c,uint64_t b,uint64_t g,uint64_t s){(void)i;(void)c;(void)b;(void)g;(void)s;return 0;}
 static void report_units_published(struct unit_sent *u,uint32_t n){(void)u;(void)n;}
-static void report_units_remark(struct report_held *h,uint32_t n){(void)h;(void)n;}
+static uint32_t report_units_remark(struct report_held *h,uint32_t n){(void)h;return n;}
 static void pub_release(int p){(void)p;releases++;}
 static __attribute__((unused)) int pub_wanted(int p){(void)p;return wanted_from && sends>=wanted_from;}
 static void dirty_snap_free(struct dirty_snap *d){(void)d;freed++;}

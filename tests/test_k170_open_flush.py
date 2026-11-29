@@ -73,7 +73,8 @@ unit_globals = ''.join(re.search(r'^static [^;=(]*\b' + n + r'\b[^;(]*;.*$', w, 
     'g_unit_gates', 'g_unit_version'))
 units = (re.search(r'^#define UNIT_BUCKETS.*$', w, re.M)[0] + '\n' + struct('unit_span') + struct('unit_ino') +
          struct('unit_gate') + unit_globals +
-         ''.join(fn(w, n) for n in ('unit_find', 'unit_range', 'unit_gated', 'unit_wake')))
+         ''.join(fn(w, n) for n in ('unit_find', 'unit_range', 'unit_gated', 'unit_wake')) +
+         'static int unit_empty(efs_ino_t i,const struct unit_span *p){(void)i;(void)p;assert(0);return 0;} /* no dead unit */\n')
 
 # the real identity window every mutation on the mount shares, and the append's take from it
 admission = ''.join(fn(r, n) for n in ('opid_seed_locked', 'opid_take_locked', 'opid_begin', 'opid_end',

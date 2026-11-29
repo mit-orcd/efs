@@ -49,6 +49,12 @@ static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
 static unsigned marks;
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; marks++; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
+static __attribute__((unused)) int report_drop_chunk(efs_ino_t i, uint32_t c, int d, uint32_t *n, uint64_t *b, uint32_t *k)
+{ (void)i; (void)c; (void)d; (void)n; (void)b; (void)k; assert(0); return 0; } /* no byte is lost here */
+static __attribute__((unused)) void report_drop_rest(efs_ino_t i, uint32_t *n, uint64_t *b, uint32_t *k)
+{ (void)i; (void)n; (void)b; (void)k; assert(0); }
+void efs_client_map_opened(efs_ino_t i) { (void)i; }
+uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
 ''' + unit_block.gate(s) + block + r'''
 static struct efs_unit_writer writers[8];
 #define BEGIN(n, off, len) efs_client_unit_begin(7, off, len, &writers[n])
@@ -134,8 +140,28 @@ int main(void)
     r[0] = rec(7, 5, 0x5);
     n = shape(r, seq, 1, &sent, &ns, &held, &nh);
     assert(n == 1 && u->n == 0);
+    /* K201: a dead unit (a chunk of it was given up). No shape carries it, whatever its records say, and a REPORT
+     * that framed it before does not retire it. No write joins it while a chunk of it is unpublished: it is refused
+     * and publishes first. Another range is not held up. Once nothing is left of it, the write forms its own. */
+    memset(g_has_ent, 0, sizeof(g_has_ent));
+    assert(BEGIN(5, 0, 2 * CS) == EFS_OK); END(5, 0, 2 * CS);
+    landed(0, 0x20); landed(1, 0x21);
+    r[0] = rec(7, 0, 0x20); r[1] = rec(7, 1, 0x21);
+    n = shape(r, seq, 2, &sent, &ns, &held, &nh);
+    assert(n == 2 && ns == 1 && u->n == 1);
+    u->span[0].dead = 1;
+    report_units_published(sent, ns); assert(u->n == 1);
+    r[0] = rec(7, 0, 0x20); r[1] = rec(7, 1, 0x21);
+    n = shape(r, seq, 2, &sent, &ns, &held, &nh);
+    assert(n == 0 && ns == 0 && nh == 2 && u->n == 1); free(held); held = NULL; nh = 0;
+    assert(BEGIN(5, CS + 5, CS) == EFS_ERR_AGAIN && u->n == 1 && u->span[0].hi == 1 && !g_unit_writers);
+    assert(BEGIN(6, 8 * (uint64_t)CS, 2 * CS) == EFS_OK && u->n == 2); END(6, 8 * (uint64_t)CS, 2 * CS);
+    memset(g_put, 0, sizeof(g_put));
+    assert(BEGIN(5, CS + 5, CS) == EFS_OK && u->n == 2);
+    for (uint32_t k = 0; k < u->n; k++) assert(!u->span[k].dead && u->span[k].lo != 0);
+    END(5, CS + 5, CS);
     free(sent);
-    puts("publication units: merge, cap, hold, whole-unit framing and retirement PASS");
+    puts("publication units: merge, cap, hold, whole-unit framing, retirement and dead units PASS");
     return 0;
 }
 '''

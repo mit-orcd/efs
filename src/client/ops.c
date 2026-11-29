@@ -453,32 +453,51 @@ void efs_client_published_raise(efs_ino_t ino, uint64_t size)
 void efs_client_published_cut(efs_ino_t ino, uint64_t size)
 {
     uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    int cleared = 0;
     pthread_mutex_lock(&g_epoch_mu[b & 63]);
     struct epoch_seen *e = epoch_seen_get(b, ino);
     if (e) {
         e->cut_at = __atomic_add_fetch(&g_pub_cuts, 1, __ATOMIC_ACQ_REL);
         e->pub = size;
-        if (e->lost > size)
+        if (e->lost > size) {
             e->lost = 0;
+            cleared = 1;
+        }
     }
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    if (cleared)
+        efs_wb_loss_cleared(ino);
+}
+
+/* The recorded given-up byte of ino, UINT64_MAX none. Not the fallback below: nothing is discarded for that one. */
+uint64_t efs_client_lost_byte(efs_ino_t ino)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    uint64_t lost = e && e->lost ? e->lost - 1 : UINT64_MAX;
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    return lost;
 }
 
 /* The bytes [at, end) were accepted and are given up. Below the published size they change nothing. */
-void efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end)
+int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end)
 {
     uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    int noted = 0;
     pthread_mutex_lock(&g_epoch_mu[b & 63]);
     struct epoch_seen *e = epoch_seen_get(b, ino);
     if (!e) {
         __atomic_store_n(&g_lost_byte_dropped, 1, __ATOMIC_RELEASE);
     } else if (end > e->pub) {
+        noted = 1;
         if (at < e->pub)
             at = e->pub;
         if (!e->lost || at + 1 < e->lost)
             e->lost = at + 1;
     }
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    return noted;
 }
 
 /* The published size; *lost the lowest given-up byte past it, UINT64_MAX none. */

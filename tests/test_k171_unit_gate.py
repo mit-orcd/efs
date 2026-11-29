@@ -59,6 +59,12 @@ static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t c
 static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
+static __attribute__((unused)) int report_drop_chunk(efs_ino_t i, uint32_t c, int d, uint32_t *n, uint64_t *b, uint32_t *k)
+{ (void)i; (void)c; (void)d; (void)n; (void)b; (void)k; assert(0); return 0; } /* no byte is lost here */
+static __attribute__((unused)) void report_drop_rest(efs_ino_t i, uint32_t *n, uint64_t *b, uint32_t *k)
+{ (void)i; (void)n; (void)b; (void)k; assert(0); }
+void efs_client_map_opened(efs_ino_t i) { (void)i; }
+uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
 static int unit_wait_idle(efs_ino_t ino);
 ''' + unit_block.gate(w) + unit_block.block(w) + function('own_wait_expired') + r'''
 static void (*flush_hook)(int);

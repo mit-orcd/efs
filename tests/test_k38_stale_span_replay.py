@@ -86,6 +86,11 @@ static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci)
 static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci)
 {struct dcache_ent *e=dcache_find_meta(s,ino,ci);return e&&e->data?e:NULL;}
 static void dcache_pin_release(struct dcache_ent *e){e->pin_held=0;}
+static uint64_t loss_at,loss_end;
+static void wb_error_given_up(efs_ino_t ino){(void)ino;}
+static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
+static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end){(void)ino;(void)ci;(void)at;(void)end;return 0;} /* no unit */
+int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end){assert(ino==INO);loss_at=at;loss_end=end;return 1;}
 void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
 void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
@@ -235,12 +240,14 @@ int main(void)
  /* lost: A's own object is gone. Fail closed, release the identity. */
  reset();slot.ino=INO;slot.ci=CI;slot.object_gen=SPAN_A;slot.object_seq=5;slot.snap_seq=5;
  slot.object_delta_off=SPAN_OFF;slot.object_delta_len=SPAN_LEN;slot.object_span_base_gen=OLD_BASE;
- land_span_a();overlay_rc=EFS_ERR_NOT_FOUND;
+ slot.wend=SPAN_OFF+SPAN_LEN;land_span_a();overlay_rc=EFS_ERR_NOT_FOUND;
  built=round_after_stale(&rc,&rec);
  no_stale_resend(built,&rec,"lost");
  assert(rc==EFS_OK&&!built&&!nput&&wb_errors==1);
  assert(slot.committed_object==SPAN_A&&slot.committed_seq==5&&!dcache_unpublished(&slot));
  assert(settled==1);
+ /* K201: and the chunk's written bytes are noted as given up, so no claim passes them */
+ assert(loss_at==(uint64_t)CI*LEN&&loss_end==loss_at+SPAN_OFF+SPAN_LEN);
 
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;

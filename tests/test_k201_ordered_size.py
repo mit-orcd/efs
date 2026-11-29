@@ -2,11 +2,17 @@
 """K201 unit: a REPORT's claimed size never covers a byte this client accepted, has not published, and no published
 size covers yet (rule a2, D70); the records past that byte wait.
 
-Runs the production claim, hold, cut walk and discard from write.c and the published-size table from ops.c over a
+Where that byte was given up, the records past it are marked to be discarded instead, and a write() unit with a given-up
+chunk is discarded whole.
+
+Runs the production claim, unit shape, hold, drop, cut walk and discard from write.c and the published-size table from ops.c over a
 small cache (2 shards, so a cut more than 2 chunks up takes the table walk). The listed checks: a chunk dirty, in
 flight, landed but not in the REPORT, or rewritten behind a landed object; overwrites below the published size; a
-unit held whole; this client's truncate; the forced unmount's discard; the epoch rule of the published size; a claim
-raising nothing after a cut; an owed O_APPEND end clamped to the cut; the ends a snapshot and its landing keep; the
+unit held whole; a unit with a given-up chunk (wholly past the published size, straddling it, wholly below it, merged
+with a later write's, still being copied, with a PUT in flight across a truncate, given up by the forced unmount, marked
+before or after the shape); this client's truncate; the forced unmount's discard; a record given up with a writeback error; what a
+drop discards and what it leaves (nothing counted as held, no entry left cached); the epoch rule of the published size;
+a claim raising nothing after a cut; an owed O_APPEND end clamped to the cut; the ends a snapshot and its landing keep; the
 table, the walk and the discard from three threads at once (checked under EFS_TEST_TSAN=1). Not covered here: a file
 written by several clients, a partly applied REPORT, and anything mounted.
 """
@@ -30,7 +36,7 @@ a = ops.index('#define EPOCH_BUCKETS')
 table = ops[a:ops.index('static void epoch_seen_raise', a)].replace('static int g_epoch_seen_lost;', 'static int g_epoch_seen_lost __attribute__((unused));')
 table += '\n'.join(fn(n, ops) for n in (
     'efs_client_published_note', 'efs_client_published_round', 'efs_client_published_raise', 'efs_client_published_cut',
-    'efs_client_lost_note',
+    'efs_client_lost_note', 'efs_client_lost_byte',
     'efs_client_published'))
 a = src.index('struct size_owed {')
 product = src[a:src.index('static struct size_owed **report_owed_find', a)]
@@ -39,7 +45,17 @@ product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
-    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty'))
+    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'dcache_identity_abandon',
+    'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
+    'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead'))
+# Publication units: the table, and the shape that frames and holds them.
+a = src.index('#define UNIT_BUCKETS')
+b = src.index('PTHREAD_MUTEX_INITIALIZER;\n', src.index('static pthread_mutex_t g_unit_mu = ', a))
+units = src[a:b] + 'PTHREAD_MUTEX_INITIALIZER;\nstatic uint64_t g_unit_version;\n'
+units += 'static __thread const struct efs_chunk_rec *unit_sort_recs;\n'
+units += '\n'.join(fn(n) for n in ('unit_ord_cmp', 'unit_rec_find'))
+shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published'))
+product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
 product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
 a = src.index('de->object_seq = snap_seq;\n') + len('de->object_seq = snap_seq;\n')
@@ -54,9 +70,9 @@ code = r'''
 #define CS 131072ull
 #define DCACHE_SLOTS 128u
 #define DCACHE_SHARDS 2u
-struct report_held {efs_ino_t ino; uint32_t ci;};
+struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snap_end, snapshots; int dirty; void *writer;
+struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snap_end, snapshots; int dirty, pin_held, stalled; void *writer, *data;
  uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq; struct dcache_ent *next;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
@@ -73,6 +89,44 @@ static void dcache_note_dirty_bytes(int64_t d){(void)d;}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)e;(void)s;}
 static void dcache_pin_release(struct dcache_ent *e){(void)e;}
 static pthread_mutex_t g_epoch_mu[64];
+struct put_id {uint64_t gen;};
+static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
+static struct put_id *putid_find(efs_ino_t i,uint32_t ci){(void)i;(void)ci;return NULL;}
+struct unit_gate {efs_ino_t ino;};
+static __thread struct unit_gate *t_unit_gate;
+static void unit_gate_drop_locked(struct unit_gate *g){(void)g;}
+struct unit_span;
+struct unit_ino;
+static struct unit_ino *unit_find(efs_ino_t ino,int create);
+static int unit_chunk_state(efs_ino_t ino,uint32_t ci,uint64_t *object);
+static int unit_empty(efs_ino_t ino,const struct unit_span *sp);
+static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end);
+static void unit_retire_dead(efs_ino_t ino);
+static void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,const struct efs_ino_size_rec *ir,uint32_t in,
+ struct report_held **h,uint32_t *nh);
+/* What a drop asks of the rest of the client, counted. */
+static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reopened;
+static void efs_wb_loss_cleared(efs_ino_t i){(void)i;__atomic_add_fetch(&cleared,1,__ATOMIC_RELAXED);}
+static void wb_error_given_up(efs_ino_t i){(void)i;given_up++;}
+static void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
+static void wb_error_record_resolve(efs_ino_t i){(void)i;resolved++;}
+static void efs_client_mark_chunk_dirty(efs_ino_t i,uint32_t ci){(void)i;(void)ci;marks++;}
+static void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
+static void putid_drop(efs_ino_t i,uint32_t ci,uint64_t gen){(void)i;(void)ci;(void)gen;putids++;}
+static void export_forget_unreported(efs_ino_t i,uint32_t ci){(void)i;(void)ci;forgot++;}
+static void efs_rdcache_invalidate(efs_ino_t i,uint32_t ci){(void)i;(void)ci;invalid++;}
+static void efs_client_map_opened(efs_ino_t i){(void)i;reopened++;}
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
+ uint32_t s=dcache_slot(ino,ci);struct dcache_ent *head=&g_dcache.e[s],*prev=NULL;
+ pthread_mutex_lock(dcache_mu(s));
+ for(struct dcache_ent *e=head;e;prev=e,e=e->next){
+  if(e->ino!=ino||e->ci!=ci)continue;
+  if(e->writer||e->stalled||(skip_dirty>=0&&e->snapshots))break;
+  if(prev){prev->next=e->next;free(e);}
+  else if(e->next){struct dcache_ent *n=e->next;*e=*n;free(n);}
+  else memset(e,0,sizeof(*e));
+  break;}
+ pthread_mutex_unlock(dcache_mu(s));}
 ''' + table + product + r'''
 static const char *what;static unsigned failures;
 #define CHECK(x) do{if(!(x)){printf("K201 FAIL %s: %s\n",what,#x);failures++;}}while(0)
@@ -90,9 +144,10 @@ static struct dcache_ent *landed(efs_ino_t ino,uint32_t ci,uint32_t n){struct dc
  e->object_gen=100+ci;e->object_seq=e->snap_seq=1;e->stored_end=n;return e;}
 struct round {struct efs_chunk_rec c[8];uint64_t seq[8],cap[2];uint32_t n,nsent,nheld;struct efs_ino_size_rec ir[2];
  struct unit_sent sent[8];struct report_held *held;};
-static void begin(const char *name){what=name;
+static void begin(const char *name){what=name;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;
  for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
+ for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}
  efs_client_published_cut(7,0);efs_client_published_cut(9,0);efs_client_append_closed(7);}
 /* A REPORT carrying the landed chunks `ci` of file 7 (each its own unit, or one unit `joined`) and chunk 0 of file 9. */
 static int joined;
@@ -114,6 +169,30 @@ static int carries(const struct round *r,uint32_t ci){
 static int unit(const struct round *r,uint32_t ci){
  for(uint32_t i=0;i<r->nsent;i++)if(r->sent[i].ino==7&&r->sent[i].lo==ci)return 1;
  return 0;}
+static uint32_t remark(const struct round *r){return report_units_remark(r->held,r->nheld);}
+static int gone(const struct round *r){int n=0;for(uint32_t i=0;i<r->nheld;i++)n+=!!r->held[i].gone;return n;}
+static int dead(const struct round *r){int n=0;for(uint32_t i=0;i<r->nheld;i++)n+=r->held[i].gone==2;return n;}
+/* A publication unit of file 7, as unit_begin leaves one. */
+static struct unit_span *span(uint32_t lo,uint32_t hi){
+ struct unit_ino *u=unit_find(7,1);assert(u);
+ if(!u->cap){u->cap=8;u->span=calloc(u->cap,sizeof(*u->span));assert(u->span);}
+ assert(u->n<u->cap);u->span[u->n]=(struct unit_span){lo,hi,0,++g_unit_version,0};return &u->span[u->n++];}
+static unsigned spans(void){struct unit_ino *u=unit_find(7,0);return u?u->n:0;}
+/* A built REPORT in the production order, shape then claim, of the landed chunks `ci` of file 7 and chunk 0 of file 9. */
+static struct unit_sent *us;static uint32_t nus;
+static void shape(struct round *r,const uint32_t *ci,uint32_t n){
+ free(r->held);memset(r,0,sizeof(*r));nus=0;
+ if(!entry(9,0))landed(9,0,4096);
+ for(uint32_t i=0;i<n;i++)r->c[i]=(struct efs_chunk_rec){.ino=7,.chunk_index=ci[i],.chunk_generation=entry(7,ci[i])->object_gen};
+ r->c[n]=(struct efs_chunk_rec){.ino=9,.chunk_generation=entry(9,0)->object_gen};r->n=n+1;
+ r->ir[0].ino=7;r->ir[1].ino=9;r->cap[0]=r->cap[1]=1ull<<30;
+ CHECK(report_units_shape(r->c,r->seq,&r->n,&us,&nus,&r->held,&r->nheld)==EFS_OK);}
+static void claim(struct round *r){
+ CHECK(report_claim_sizes(r->c,r->seq,&r->n,r->ir,r->cap,2,us,&nus,&r->held,&r->nheld)==2);}
+static void shaped(struct round *r,const uint32_t *ci,uint32_t n){shape(r,ci,n);claim(r);}
+static unsigned cached(efs_ino_t ino){unsigned n=0;
+ for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=&g_dcache.e[s];e;e=e->next)n+=e->ino==ino;
+ return n;}
 static uint64_t pub(void){uint64_t lost;return efs_client_published(7,&lost);}
 /* Beside report(): server replies, this mount's truncates and discards, for ThreadSanitizer. */
 static void *replies(void *arg){
@@ -170,15 +249,143 @@ int main(void){
  /* The forced unmount gives chunk 0 up, then reports once more: still nothing past byte 0. */
  begin("discard");dirty(7,0,CS);landed(7,1,CS);landed(7,2,CS);
  efs_dcache_discard_dirty("unit");CHECK(!entry(7,0)->dirty);memset(&r.cap,0,sizeof(r.cap));
- report(&r,high,2);CHECK(r.ir[0].size==0&&r.nheld==2);
+ report(&r,high,2);CHECK(r.ir[0].size==0&&r.nheld==3&&gone(&r)==3); /* 1, 2 and the byte's own chunk */
  report(&r,high,2);CHECK(r.ir[0].size==0); /* and it stays so */
- efs_client_published_cut(7,0);report(&r,high,2);CHECK(r.ir[0].size==3*CS); /* truncated away: no longer lost */
+ efs_client_published_cut(7,0);CHECK(cleared);report(&r,high,2);CHECK(r.ir[0].size==3*CS); /* truncated away: no longer lost */
  /* The part of a chunk that landed before the lost rewrite still counts. */
  begin("discard-short");{struct dcache_ent *e=landed(7,0,100);e->wend=4096;e->dirty=1;}landed(7,1,CS);
  efs_dcache_discard_dirty("unit");report(&r,both,2);CHECK(r.ir[0].size==100&&carries(&r,0)&&!carries(&r,1));
+ /* its chunk keeps the part that is still to be published; only what lies past the byte is discarded */
+ CHECK(r.nheld==2&&gone(&r)==2&&!remark(&r)&&entry(7,0)&&!entry(7,1)&&!marks&&losses==1&&putids==1&&forgot==1);
  /* A given-up overwrite below the published size changes nothing. */
  begin("discard-below");efs_client_published_note(7,0,4*CS);dirty(7,0,CS);landed(7,1,CS);landed(7,2,CS);
  efs_dcache_discard_dirty("unit");report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld);
+ /* A record given up with a writeback error (report-stuck, report-span-lost): its bytes are published by nobody, so
+  * the claim stops before them, in every later round, until a truncate takes them away. */
+ begin("abandoned");landed(7,0,CS);landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,0,100,1);
+ entry(7,1)->snapshots=1; /* a PUT of chunk 1 is in flight: it publishes nothing either */
+ CHECK(given_up==1);memset(&r.cap,0,sizeof(r.cap));report(&r,high,2);
+ CHECK(r.ir[0].size==0&&!carries(&r,1)&&!carries(&r,2)&&r.nheld==3&&gone(&r)==3);
+ /* discarded, but for the chunk whose PUT is in flight: that one is marked again and goes once the PUT ended */
+ CHECK(remark(&r)==1&&marks==1&&!entry(7,0)&&entry(7,1)&&!entry(7,2));
+ entry(7,1)->snapshots=0;report(&r,one,1);
+ /* nothing is held for a later REPORT, no entry of the three stays cached, the loss is told for each */
+ CHECK(!remark(&r)&&!entry(7,1)&&entry(9,0)&&marks==1);
+ CHECK(losses==3&&putids==4&&forgot==4&&invalid==4&&reopened==2);
+ CHECK(!remark(&r)&&losses==3); /* marked again by a later round: nothing left to lose */
+ /* A truncate that removes the byte before the discard: the records are marked again and nothing is discarded. */
+ begin("abandoned-truncated");landed(7,0,CS);landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,0,100,1);
+ report(&r,high,2);efs_client_published_cut(7,0);CHECK(remark(&r)==3&&marks==3&&entry(7,1)&&entry(7,2)&&!losses);
+ report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld);
+ /* A write() over chunks 1 and 2 past the published size, its upper chunk given up: both are discarded and the claim
+  * stops where the write() began. Another mount sees none of it. */
+ begin("unit-past");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
+ dcache_identity_abandon(7,2,102,1);CHECK(efs_client_lost_byte(7)==CS&&given_up==1);
+ {const uint32_t c[1]={1};shaped(&r,c,1);}
+ CHECK(r.ir[0].size<=CS&&!carries(&r,1)&&!nus&&dead(&r)==2);
+ CHECK(!remark(&r)&&!cached(7)&&losses==2&&forgot>=2&&reopened&&!spans()&&!marks);
+ /* The unit straddles the published size: chunk 1 is stored and overwritten, chunk 2 is new and given up. Chunk 1's
+  * new bytes are discarded too (every mount keeps reading the old ones), chunk 2 stays absent, the size stays. */
+ begin("unit-straddle");efs_client_published_note(7,0,2*CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
+ dcache_identity_abandon(7,2,102,1);CHECK(efs_client_lost_byte(7)==2*CS&&given_up==1);
+ {const uint32_t c[1]={1};shaped(&r,c,1);}
+ CHECK(r.ir[0].size<=2*CS&&!carries(&r,1)&&!nus&&dead(&r)==2);
+ CHECK(!remark(&r)&&!cached(7)&&losses==2&&forgot>=2&&reopened&&!spans()&&pub()==2*CS);
+ /* The same with the lower chunk given up: the byte is the published size all the same. */
+ begin("unit-straddle-low");efs_client_published_note(7,0,2*CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
+ dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==2*CS&&given_up==1);
+ {const uint32_t c[1]={2};shaped(&r,c,1);}CHECK(!carries(&r,2)&&!remark(&r)&&!cached(7)&&losses==2);
+ /* Wholly below the published size: both are discarded, no byte is recorded, nothing counts as one a truncate ends, and
+  * the file's other records go on. The row of each member is forgotten and asked for again, cached (chunk 1) or not
+  * (chunk 2). */
+ begin("unit-below");efs_client_published_note(7,0,4*CS);landed(7,1,CS);landed(7,3,CS);span(1,2);
+ dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX&&!given_up);
+ {const uint32_t c[1]={3};shaped(&r,c,1);}
+ CHECK(r.ir[0].size==4*CS&&carries(&r,3)&&dead(&r)==2);
+ CHECK(!remark(&r)&&cached(7)==1&&entry(7,3)&&forgot==2&&reopened==1&&!spans()&&losses==1);
+ /* A dead unit merged with a later write()'s: units 1-2 and 2-3 became 1-3. All three go, each with the writeback error
+  * its writer's fsync() reports; the separate unit 5-6 is published. */
+ begin("unit-merged");efs_client_published_note(7,0,8*CS);for(uint32_t ci=1;ci<=6;ci++)if(ci!=4)landed(7,ci,CS);
+ span(1,3);span(5,6);dcache_identity_abandon(7,1,101,1);
+ {const uint32_t c[4]={2,3,5,6};shaped(&r,c,4);}
+ CHECK(!carries(&r,2)&&!carries(&r,3)&&carries(&r,5)&&carries(&r,6)&&nus==1&&us[0].lo==5&&dead(&r)==3);
+ CHECK(!remark(&r)&&cached(7)==2&&entry(7,5)&&entry(7,6)&&losses==3&&spans()==1);
+ /* A write() still copying when its chunk was given up elsewhere: the unit that holds the lost byte's chunk is dead,
+  * its records leave, and it is retired once its writer left. */
+ begin("unit-copying");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);
+ dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==CS);span(1,2)->writers=1;
+ {const uint32_t c[1]={2};shaped(&r,c,1);}CHECK(!carries(&r,2)&&dead(&r)==2&&!remark(&r)&&!cached(7)&&spans()==1);
+ unit_find(7,0)->span[0].writers=0;report_units_remark(&(struct report_held){7,1,2},1);CHECK(!spans());
+ /* A dead unit that no record of this REPORT names is neither retired by the shape nor forgotten. */
+ begin("unit-unnamed");efs_client_published_note(7,0,8*CS);landed(7,1,CS);landed(7,5,CS);span(1,2);
+ dcache_identity_abandon(7,1,101,1);{const uint32_t c[1]={5};shape(&r,c,1);}CHECK(spans()==1);
+ claim(&r);CHECK(dead(&r)==2&&carries(&r,5)&&!remark(&r)&&!spans()&&!entry(7,1));
+ /* Given up after the shape framed the unit: the records leave all the same, and the success of this REPORT does not
+  * retire it. */
+ begin("unit-after-shape");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
+ {const uint32_t c[2]={1,2};shape(&r,c,2);}CHECK(nus==1);dcache_identity_abandon(7,1,101,1);
+ claim(&r);CHECK(!carries(&r,1)&&!carries(&r,2)&&r.n==1&&dead(&r)==2);
+ report_units_published(us,nus);CHECK(spans()==1&&!remark(&r)&&!spans()&&!cached(7));
+ /* A PUT of the lower chunk is in flight while the unit is discarded, and ftruncate() to the byte clears the loss
+  * before it lands: the chunk still goes, it is never published, and one more writeback error says so. */
+ begin("unit-flying-truncate");efs_client_published_note(7,0,2*CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
+ entry(7,1)->snapshots=1;dcache_identity_abandon(7,2,102,1);shaped(&r,NULL,0);
+ CHECK(dead(&r)==2&&remark(&r)==1&&marks==1&&entry(7,1)&&!entry(7,2)&&spans()==1&&losses==1);
+ efs_client_published_cut(7,2*CS);CHECK(cleared&&efs_client_lost_byte(7)==UINT64_MAX);
+ entry(7,1)->snapshots=0;{const uint32_t c[1]={1};shaped(&r,c,1);}
+ CHECK(!carries(&r,1)&&!remark(&r)&&!entry(7,1)&&!spans()&&losses==2);
+ /* The forced unmount gives up one chunk of a unit: the unit goes from its first byte, past the published size ... */
+ begin("unit-unmount");efs_client_published_note(7,0,CS);landed(7,1,CS);dirty(7,2,CS);span(1,2);
+ efs_dcache_discard_dirty("unit");CHECK(efs_client_lost_byte(7)==CS);
+ {const uint32_t c[1]={1};shaped(&r,c,1);}CHECK(!carries(&r,1)&&r.ir[0].size<=CS&&!remark(&r)&&!cached(7)&&!spans());
+ /* ... and when the dirty chunk lies below it and a landed one past it, the byte is the published size. */
+ begin("unit-unmount-straddle");efs_client_published_note(7,0,2*CS);dirty(7,1,CS);landed(7,2,CS);span(1,2);
+ efs_dcache_discard_dirty("unit");CHECK(efs_client_lost_byte(7)==2*CS);
+ {const uint32_t c[1]={2};shaped(&r,c,1);}CHECK(!carries(&r,2)&&!remark(&r)&&!cached(7));
+ /* Behind an accepted byte that is not stored yet, below the given-up one, the records wait: nothing is discarded. */
+ begin("abandoned-behind-unstored");dirty(7,0,CS);landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,1,101,1);
+ {const uint32_t two[1]={2};report(&r,two,1);CHECK(r.ir[0].size==0&&r.nheld==1&&!gone(&r)&&remark(&r)==1&&entry(7,2));}
+ /* An append's own entry is left and marked again; a stalled one is discarded and its pending error ends there. */
+ begin("abandoned-owned");landed(7,0,CS);landed(7,1,CS);landed(7,2,CS);entry(7,1)->writer=&g_dcache;
+ entry(7,2)->stalled=1;dcache_identity_abandon(7,0,100,1);report(&r,high,2);
+ CHECK(remark(&r)==1&&marks==1&&entry(7,1)&&resolved==1);
+ /* Without the memory to record a given-up byte every claim stops at the published size, and nothing is discarded. */
+ begin("byte-not-recorded");landed(7,1,CS);landed(7,2,CS);efs_client_published_note(9,1,4096);
+ g_lost_byte_dropped=1;report(&r,high,2);g_lost_byte_dropped=0;
+ CHECK(r.ir[0].size==0&&r.nheld==2&&!gone(&r)&&remark(&r)==2&&entry(7,1)&&entry(7,2));
+ /* A record given up with no cache entry left: its whole chunk counts as lost. */
+ begin("abandoned-no-entry");landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,0,100,1);
+ CHECK(given_up==1&&efs_client_lost_byte(7)==0);
+ /* Chunks past the byte that no REPORT carried (written one by one, not put yet; one with its first PUT in flight)
+  * are discarded with the carried ones: afterwards the file has one cached entry left, the one in flight. A clean copy
+  * with nothing written stays, and so does another file's entry. */
+ begin("uncarried");efs_client_published_note(7,0,CS);
+ {struct dcache_ent *e=landed(7,0,CS);e->committed_object=e->object_gen;e->committed_seq=e->object_seq;}
+ landed(7,1,CS);landed(7,2,CS);dirty(7,3,CS);dirty(7,70,CS);flying(7,6,CS);add(7,4,0);dirty(9,5,CS);
+ dcache_identity_abandon(7,1,101,1);{const uint32_t two[1]={2};report(&r,two,1);}CHECK(cached(7)==7&&r.nheld==2);
+ CHECK(!remark(&r)&&cached(7)==3&&entry(7,0)&&entry(7,6)&&entry(7,4)&&entry(9,5)&&!marks&&losses==4);
+ /* A loss that records no byte (an overwrite below the published size) is not one a truncate ends. */
+ begin("given-up-below");efs_client_published_note(7,0,CS);landed(7,0,CS);landed(7,1,CS);
+ dcache_identity_abandon(7,0,100,1);CHECK(!given_up);dcache_identity_abandon(7,1,101,1);CHECK(given_up==1);
+ dcache_identity_abandon(7,9,1,1);CHECK(given_up==2);
+ /* Newer bytes of the chunk still to be published carry it: no loss is noted, and the size follows them. */
+ begin("abandoned-newer");{struct dcache_ent *e=landed(7,0,CS);e->dirty=1;landed(7,1,CS);landed(7,2,CS);
+  dcache_identity_abandon(7,0,100,1);memset(&r.cap,0,sizeof(r.cap));report(&r,high,2);CHECK(r.ir[0].size<=CS&&r.nheld==2);
+  e->dirty=0;report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld&&efs_client_lost_byte(7)==UINT64_MAX&&!given_up);}
+ /* The newer bytes are given up too: now nothing publishes the chunk, and it is the lost one. */
+ begin("abandoned-newer-too");{struct dcache_ent *e=landed(7,0,CS);e->dirty=1;landed(7,1,CS);landed(7,2,CS);
+  dcache_identity_abandon(7,0,100,1);e->dirty=0;e->object_gen=200;e->object_seq=e->snap_seq=2;
+  dcache_identity_abandon(7,0,200,2);memset(&r.cap,0,sizeof(r.cap));report(&r,high,2);
+  CHECK(r.ir[0].size==0&&gone(&r)==3&&given_up==1&&!remark(&r)&&!entry(7,0)&&!entry(7,2));}
+ /* The same while only the newer snapshot's PUT is in flight. */
+ begin("abandoned-newer-flying");{struct dcache_ent *e=landed(7,0,CS);e->snapshots=1;e->snap_seq=2;landed(7,1,CS);
+  landed(7,2,CS);dcache_identity_abandon(7,0,100,1);e->snapshots=0;memset(&r.cap,0,sizeof(r.cap));report(&r,high,2);
+  CHECK(r.ir[0].size==3*CS&&!r.nheld);}
+ /* Given up below the published size, or not the object the chunk has now: nothing changes. */
+ begin("abandoned-below");efs_client_published_note(7,0,4*CS);landed(7,0,CS);landed(7,1,CS);landed(7,2,CS);
+ dcache_identity_abandon(7,0,100,1);memset(&r.cap,0,sizeof(r.cap));report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld);
+ begin("abandoned-other");landed(7,0,CS);dcache_identity_abandon(7,0,100,2);
+ {uint64_t lost;(void)efs_client_published(7,&lost);CHECK(entry(7,0)->committed_object!=100&&lost==UINT64_MAX);}
  /* More records than the stack holds, out of order, another file's between them: each landed chunk still counts as
   * carried, found by chunk, and the one the REPORT does not carry is the cut. */
  begin("many");{static struct efs_chunk_rec many[200];static uint64_t seqs[200];uint32_t nsent=0;

@@ -32,7 +32,7 @@ code=r'''
 #include <stdio.h>
 #include <stdlib.h>
 struct {struct efs_export export;efs_export_id_t export_id;} g_client;
-struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 static int present,rpc_error;
 static uint64_t server_eof,own_end;
 static struct efs_inode staged;
@@ -43,7 +43,11 @@ static int __attribute__((unused)) efs_client_stat_ino(efs_ino_t ino,struct efs_
 static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return 0;}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) void efs_client_published_round(void){}
+static __attribute__((unused)) uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
 static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+struct report_held;
+static __attribute__((unused)) void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,const struct efs_ino_size_rec *ir,uint32_t in,struct report_held **h,uint32_t *nh)
+{(void)c;(void)s;(void)n;(void)ir;(void)in;(void)h;(void)nh;} /* no publication unit here */
 struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}

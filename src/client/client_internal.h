@@ -764,7 +764,9 @@ void efs_client_published_note(efs_ino_t ino, uint64_t epoch, uint64_t size);
 void efs_client_published_round(void);
 void efs_client_published_raise(efs_ino_t ino, uint64_t size);
 void efs_client_published_cut(efs_ino_t ino, uint64_t size);
-void efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end);
+int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end);
+uint64_t efs_client_lost_byte(efs_ino_t ino);
+void efs_wb_loss_cleared(efs_ino_t ino);
 uint64_t efs_client_published(efs_ino_t ino, uint64_t *lost);
 /* This client's own unreported PUT is the staging entry for (ino, ci). */
 int efs_client_putid_owns(efs_ino_t ino, uint32_t ci, uint64_t gen);
