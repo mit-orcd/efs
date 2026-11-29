@@ -670,13 +670,13 @@ static uint32_t opid_suffix(uint8_t *buf, uint32_t slen, const struct efs_opid_r
 
 /* The identity is immutable, but its contiguous ACK may advance while a
  * retry waits behind older operations. Never ACK this operation itself. */
-static void opid_refresh_ack(struct efs_opid_req *q)
+static void opid_refresh_window_ack(struct efs_opid_req *q, const uint64_t *window)
 {
     if (!efs_opid_req_valid(q)) return;
     uint64_t low=0;int owned=0;
     pthread_mutex_lock(&opid_mu);
     for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
-        uint64_t seq=g_client.opid_inflight[i];
+        uint64_t seq=window[i];
         if (seq==q->id.seq) owned=1;
         if (seq && (!low || seq<low)) low=seq;
     }
@@ -685,6 +685,10 @@ static void opid_refresh_ack(struct efs_opid_req *q)
         !memcmp(q->id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN))
         q->ack=low-1;
     pthread_mutex_unlock(&opid_mu);
+}
+static void opid_refresh_ack(struct efs_opid_req *q)
+{
+    opid_refresh_window_ack(q, g_client.opid_inflight);
 }
 static void opid_retry_ack(void *packet, uint32_t length)
 {
@@ -698,19 +702,7 @@ static void opid_retry_ack(void *packet, uint32_t length)
 /* The blocking-WAIT window acks only its own sequence space. */
 static void opid_refresh_wait_ack(struct efs_opid_req *q)
 {
-    if (!efs_opid_req_valid(q)) return;
-    uint64_t low=0;int owned=0;
-    pthread_mutex_lock(&opid_mu);
-    for (unsigned i=0;i<EFS_OPID_INFLIGHT;i++) {
-        uint64_t seq=g_client.wait_inflight[i];
-        if (seq==q->id.seq) owned=1;
-        if (seq && (!low || seq<low)) low=seq;
-    }
-    if (owned && low && low-1>q->ack && low<=q->id.seq &&
-        q->id.session_epoch==g_client.opid_epoch &&
-        !memcmp(q->id.client_uuid,g_client.opid_uuid,EFS_OPID_UUID_LEN))
-        q->ack=low-1;
-    pthread_mutex_unlock(&opid_mu);
+    opid_refresh_window_ack(q, g_client.wait_inflight);
 }
 /* Phase 2b: the metadata primary is the lowest-id live node. Mutations must
  * reach it (the meta-flush thread is primary-only). */
