@@ -59,7 +59,7 @@ Cleanup: remove `~/efs-read2`.
 | `test_k187_held_read_grow` | FAIL: after 5 s still 0 bytes, want 100000 | PASS, 3 of 3 (5.6 to 6.9 s) |
 | `test_k195_read_unflushed_truncate` | FAIL 8 of 8 (1048576 bytes read) | PASS 8 of 8, 3 runs (6.3 to 7.3 s); 6 of 8 without `748aba1af` |
 | `test_read_own_bytes` | FAIL 4 of 4 | PASS 4 of 4, 3 runs (5.5 to 6.6 s) |
-| lock run | A's bytes, B read old under its lock | not changed |
+| lock run | A's bytes, B read old under its lock | not run (no change touches unlock) |
 | `posix_2client.py --local` | 72/72 | 72/72 |
 | `test_k185_read_truncate`, two mounted `test_k188_*`, `test_k188_written_end` | not run | PASS |
 | `read_truncate.py --parts grow,held,own` | not rerun | grow: old at +0 s, current from +1 s; K185 verdict PASS |
