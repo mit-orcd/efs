@@ -1372,7 +1372,7 @@
     "tests/live/gate_k28_workload.py": 2,
     "tests/live/gate_k9_append_load.sh": 5,
     "tests/live/gate_rounds.py": 2,
-    "tests/live/gc_reclamation.py": 103,
+    "tests/live/gc_reclamation.py": 104,
     "tests/live/gc_retained_table.py": 5,
     "tests/live/get_pair_deadline.py": 2,
     "tests/live/inspect_reap_retention.c": 1,
@@ -3916,7 +3916,7 @@
     "tests/live/gate_k28_workload.py": "067b67821b71924eab62ee0a4d8ee8a6b1b3a584f350f8f6ee86778414c1f32e",
     "tests/live/gate_k9_append_load.sh": "501085a0d93fde57fb45d1ad25f85eae596d66dbb61c9f94bed1734c5d7948e7",
     "tests/live/gate_rounds.py": "4612a8f3881eb9733e4bd8278b806d89dac6436a2dab46623833fac7f09deb32",
-    "tests/live/gc_reclamation.py": "6ed42900a735ac621b60c46276e530b37a0b0ccd689fa4074c3b961a3eec9198",
+    "tests/live/gc_reclamation.py": "46bca3887cc1eb5dbfc111e042610ac5d1efe7a5bbe6502867542982fe458087",
     "tests/live/gc_retained_table.py": "888669b93fc2f3e1b8acdd0e9aad7e2775e28229b9abd0de46f39d8389d7a900",
     "tests/live/get_pair_deadline.py": "61330bfb8db86e0e24443949f69a905242d8a735636cb0790722c367bb44a216",
     "tests/live/inspect_reap_retention.c": "818053743fdf04b2d1aab00e81528e9422bb9e97d883438c237e9c68e70ac947",
@@ -5030,5 +5030,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "fde922e9bff4f222fc84e2360e16a8c9b1d171e3"
+  "source_commit": "9394da490ec342135881004aeadcb1265fc54859"
 }
