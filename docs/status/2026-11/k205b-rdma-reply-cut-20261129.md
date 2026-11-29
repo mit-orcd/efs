@@ -5,7 +5,10 @@ without [K205](../k/K205.md) path a (a server forward to the frozen member),
 every `write()` returned the full count and no errno, longest 9.67 s. Devel
 failed 7 of 12. Only 2 of those 10 runs caught a request waiting on the frozen
 member (a cut). One of the other 2 fixed runs returned `EIO` with path a
-in it. Full gate: NOTRUN.
+in it. With [K205's server fix](#combined-with-k205s-server-fix) added, 11 of
+11 runs without a 30 s forward wait passed and the one run with such a wait, on a
+command that fix does not cover, returned `EIO`. Full gate by this session:
+NOTRUN.
 
 - **Purpose / rows:** K205 path b and the open RDMA part of
   [K106](../k/K106.md) (`open()` and `mkdir()` held 30 s). Design: session
@@ -155,8 +158,53 @@ The 30.1 s `open()` and `mkdir()` after a **leader** halt (K106, session K171,
 fcstor005) was not reproduced here. The nearest measured case is the K114 create
 scenario over RDMA: no cut within 40 s on devel, success in about 6 s fixed.
 
-**Unit and sanitizers** (fcstor011): 40 of 40 affected unit tests PASS on the
-sources of `2fab5241c`. The new `rdma` scenario fails on devel's `node_cache.c`, takes
+## Combined with K205's server fix
+
+Same host, same day, both builds traced with K205's `trace_forward.py`. "Both" is
+the merge of `217198be1` and `bbfea4bfc` (K205 server fix, called F1 here; tree
+`71a4ec2851f8`, not a commit, no conflict): `efs-fuse` `8e1abf5ca024`,
+`tests/faults/efsd` `661b1aea28bd`. "Path b only" is `217198be1`:
+`eafcc33e0066`, `58e2dce8257b`. Driver: K205's matrix
+(`scripts/evidence/k205/run_matrix.sh` and `stopped_forward.py` at `bbfea4bfc`):
+two writers with 1 MiB `pwrite()`, leaders of groups 0 and 2 placed as
+`1:3`, `3:1`, `2:3`, `3:2`, member 3 stopped 40 s, 32 GiB quota, ports 19200 to
+19299, RDMA on `mlx5_0`. Three rounds, 12 runs each build, alternating.
+
+```sh
+export EFS_RDMA_DEV=mlx5_0 EFS_K205_RM="$HOME/bin/edelete --force --delete"
+sh <scripts>/run_combined.sh <out> $BOTH $BONLY 19200-19299
+```
+
+[`run_combined.sh`](../../../scripts/evidence/k205b/run_combined.sh) is the
+run's wrapper with its paths turned into arguments;
+[`matrix_table.py`](../../../scripts/evidence/k205b/matrix_table.py) prints the
+per-run lines.
+
+| 12 runs each, all valid | Both fixes | Path b only |
+|---|---|---|
+| Runs without a forward wait of 29 s or more | 11: **0 failed**, longest `write()` 9.86 s, 10 with a `node-waiter-cut` | 12: **0 failed**, longest 7.64 s, 10 with a cut |
+| Runs with such a wait | 1, batched **PREPARE**: one `write()` -1 `EIO` after 30.03 s, the other file's longest 30.03 s, full | 0 |
+| Such waits on the four commands F1 covers | 0 | 0 |
+| Runs in which F1 cut a forward | 1 (batched RESOLVE; passed, longest 9.86 s) | not in this build |
+| Lost PUT-ticket calls that ended in a network error | 0 | 0 |
+
+`fsync()`, `close()` and the sampled read-back were good in all 24 runs.
+
+- **Path b:** 23 of 23 runs without a 30 s forward wait returned full counts, 20
+  of them with a cut. K205's page reports the same driver on fcstor006 failing 10
+  of 12 without either fix and 12 of 12 with F1 alone; no build without the path b
+  fix was run here.
+- **F1:** this series does not show its effect. Neither build had a 30 s wait on
+  a covered command; F1 fired once.
+- **"Path a alone returns no errno from `write()`" is not shown.** The one run
+  with a 30 s forward wait was PREPARE, which F1 does not cover: member 1 waited
+  30,001 ms on stopped member 3 (and led that group itself when the wait ended),
+  the mount's `REPORT` to member 1 reached its bound, and `write()` returned
+  `EIO`, outcome unknown.
+
+## Unit and sanitizers
+
+On fcstor011, 40 of 40 affected unit tests PASS on the sources of `2fab5241c`. The new `rdma` scenario fails on devel's `node_cache.c`, takes
 0.25 s alone (3 runs) and kills 5 of 5 mutants. TSan list entries for
 `node_cache.c` 18 of 18; the ASan list has one such entry (`member_view`, PASS),
 so all 22 waiter scenarios were also run with `EFS_TEST_SANITIZE=1`: 22 of 22.
@@ -173,16 +221,36 @@ TSan `rdma` 10 of 10.
   dial's 5 s. None was seen as a 30 s wait on the stopped member after the fix.
 - A waiter running the 5 s exchange does not service its own ring or credits
   meanwhile. Harmless towards a frozen member, brief towards a live one.
-- Path a is open for batched PREPARE (round 12) and, without session K205's
-  unmerged branch, for RESOLVE (round 9).
+- **Accepted difference from TCP** (found by the independent review, confirmed by
+  reading, not reproduced): over TCP a reply already queued on the socket is not
+  cut. The same guard (`node_cut_slot_locked`) polls the control socket, which
+  cannot see a reply that landed in the RDMA ring. After the cut a one-frame
+  reply is still delivered; a reply with two or more unconsumed frames is lost:
+  `efs_rdma_message_ready` takes one frame, finds the control socket closed and
+  retires the connection, the receive returns `EFS_ERR_NET` and the caller sends
+  the request again (only requests that may be sent twice are cut). It needs a
+  member that answers just as its 5 s of silence ends, and that member is marked
+  down anyway. Draining the ring before retiring would change `rdma.c`, outside
+  this change.
+- A resumed member may still execute a request it had received (over RDMA the
+  server reads its ring before it looks at the closed socket). By reading, the
+  mutation dedupe does not depend on the transport: the operation id (client
+  UUID, session epoch, sequence) travels in the request body, its verdict is kept
+  in replicated KV and checked at apply, and a sequence at or below the
+  acknowledged floor is answered `STALE` with no effect. Requests without an
+  operation id and the full-window path were not traced.
+- Path a is open for batched PREPARE (acceptance round 12 and one combined run)
+  and, without session K205's unmerged branch, for RESOLVE (round 9).
 - NOTRUN: `test_k171_halted_leader_abandon.py` (not on devel); `make test` and
-  `make test-all`; full sanitizer lists; valgrind; members on distinct hosts; a
-  run combined with K205's server fix; K114 live over TCP.
+  `make test-all`; full sanitizer lists; valgrind; members on distinct hosts;
+  K114 live over TCP; the K205 matrix without the path b fix on fcstor011.
 
 ## Raw logs
 
 Outside Git, ORCD home: `~/efs-artifacts/k205b-20261129/`, `SHA256SUMS` sha256
-`4cda90d83d4ddd01dfac71ee27fc65a67c427ee11379fe2c55dc4f49b9b3f51a`. Daemon logs
+`226989d8138dfef51670e925ba772795773f6ca9a968243387cac82e2a922246` (8 of 8
+files verified; it was `4cda90d8…` before the combined run's
+`combined-matrix.tar.gz`, `81c4b3dbd3c6962b…`, was added). Daemon logs
 of the successful live runs and the member logs of the metadata runs were not
 kept. The unit rerun at `c9a460190` kept no logs. fcstor011 was left with no
 directory, process, mount or listener of this work.
