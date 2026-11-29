@@ -55,6 +55,9 @@ static void dcache_snapshot_done_locked(struct dcache_ent *e) { (void)e; }
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
 static int put_win_open(efs_ino_t ino) { (void)ino;windows++;return 0; }
 static void put_win_close(efs_ino_t ino) { (void)ino;windows--; }
+static __attribute__((unused)) void report_idle_ask(efs_ino_t ino) { (void)ino; }
+int put_win_busy(efs_ino_t ino) { (void)ino;return windows!=0; }
+static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t ino) { (void)ino; }
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;(void)rc;return 0; }
 static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }
 void *efs_buf_alloc(uint32_t n) { return malloc(n); }

@@ -4,6 +4,7 @@
 The flusher functions are cut out of src/client/write.c and compiled with the
 REAL src/client/put_window.c; the cache, the PUT and the RPCs are stubs.
 put_win_open/put_win_close are counted by wrappers around the real ones.
+Each close also asks for the file's REPORT (K201), but a gone inode's direct flush.
 Usage: test_put_window_callers.py [scenario ...]   (default: all)
 Scenarios: ok fail retired drain nomem fetch fetch_retired mixed retry
 After each: put_win_wait(ino, 0) == 0 (no window left) and opens == closes.
@@ -74,6 +75,10 @@ static void t_close(efs_ino_t i) {
 }
 #define put_win_open t_open
 #define put_win_close t_close
+/* K201 kick: each close asks for the file's REPORT, with no window left to wait for; a K102 inode that is gone needs none. */
+static unsigned asks, silent;
+static void report_idle_ask(efs_ino_t i) { (void)i; asks++; }
+static void meta_flush_enqueue(efs_ino_t i) { assert(!put_win_busy(i)); asks++; }
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 uint64_t efs_net_deadline_ms(void) { return 0; } /* progress.c */
 static int fetch_error, no_row, put_rc, job0_rc, gone, alloc_fail_at, allocs, concurrent_dirty;
@@ -162,7 +167,8 @@ static void check(const char *what) {
     }
     assert(efs_dcache_put_win_wait(1)==0);
     assert(!g_dcache.e[0].snapshots);
-    opens=closes=0;
+    if(asks+silent!=closes) { fprintf(stderr,"FAIL %s: asks=%u silent=%u closes=%u\n",what,asks,silent,closes); exit(1); }
+    opens=closes=asks=silent=0;
 }
 static void pipe_one(int rc0) { /* steal, queue, drain */
     struct flush_pipe p;int added;flush_pipe_init(&p);
@@ -274,7 +280,7 @@ int main(int argc,char **argv) {
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_BUSY);check("fetch direct");
     } else if(!strcmp(sc,"fetch_retired")) {
         fetch_error=EFS_ERR_NOT_FOUND;gone=1;
-        (void)dcache_flush_slot_inner_budgeted(0,1,1);check("fetch retired direct");
+        (void)dcache_flush_slot_inner_budgeted(0,1,1);silent=1;check("fetch retired direct");
     } else {
         fprintf(stderr,"unknown scenario '%s'\n",sc);return 2;
     }

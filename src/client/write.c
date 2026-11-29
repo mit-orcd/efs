@@ -856,10 +856,9 @@ struct ino_dirty {
     int ino_marked;   /* the row (size/mtime) needs an irec */
     uint64_t since_ms; /* oldest unpublished mark, monotonic */
     unsigned landed;  /* D24: landed PUTs since this inode's last kick */
-    /* held: a REPORT held records of this file (report_release_held). arrived:
-     * a chunk landed while this record existed; a REPORT takes the record, so
-     * after one that means: since that REPORT began. */
-    unsigned char held, arrived;
+    /* A chunk landed while this record existed (report_idle_ask). A REPORT
+     * takes the record, so after one began that means: since then. */
+    unsigned char arrived;
     struct ino_dirty *next;
 };
 #define IDIRTY_BUCKETS 4096
@@ -1603,6 +1602,22 @@ out:
 
 static void meta_flush_enqueue(efs_ino_t ino);
 
+/* Asks for ino's REPORT when a chunk of it has landed that none has taken and
+ * no PUT window of it is open: nobody else does once its writer is idle. Called
+ * after a landing, after a window closes and when a REPORT leaves its slot, so
+ * the last of these asks. A stream keeps windows open and asks seldom. */
+static void report_idle_ask(efs_ino_t ino)
+{
+    if (put_win_busy(ino))
+        return;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    struct ino_dirty *r = idirty_find(ino);
+    int ask = r && r->arrived;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (ask)
+        meta_flush_enqueue(ino);
+}
+
 /* Called right after efs_client_mark_chunk_dirty(ino, ci) for a landed
  * PUT. The record exists unless a REPORT detached it between the two
  * calls; then this PUT rides in that REPORT's successor. */
@@ -1610,13 +1625,11 @@ static void report_landed_note(efs_ino_t ino)
 {
     struct ino_dirty *r;
     unsigned n = 0;
-    int held = 0;
 
     pthread_mutex_lock(&g_client.dirty_mu);
     r = idirty_find(ino);
     if (r) {
         r->arrived = 1;
-        held = r->held;
         if (++r->landed >= REPORT_LANDED_CHUNKS) {
             n = r->landed;
             r->landed = 0;
@@ -1629,35 +1642,9 @@ static void report_landed_note(efs_ino_t ino)
     if (n) {
         fprintf(stderr, "report-landed: ino=%llu %u chunks landed, kicking REPORT\n",
                 (unsigned long long)ino, n);
-    }
-    if (n || held)
         meta_flush_enqueue(ino);
-}
-
-/* The end of a REPORT that may have held records, marked dirty again by now:
- * releases its slot and marks their files, so that each chunk of theirs that
- * lands from here asks for their REPORT (report_landed_note). Nobody else does
- * once a file's writer is idle. One that landed while this REPORT had the slot
- * asks here: a REPORT asked for before this release would have found it taken. */
-static void report_release_held(int pub, const struct report_held *held, uint32_t nheld)
-{
-    pthread_mutex_lock(&g_client.dirty_mu);
-    for (uint32_t i = 0; i < nheld; i++) {
-        struct ino_dirty *r = idirty_find(held[i].ino);
-        if (r)
-            r->held = 1;
-    }
-    pub_free_locked(pub);
-    pthread_mutex_unlock(&g_client.dirty_mu);
-    for (uint32_t i = 0; i < nheld; i++) {
-        if (i && held[i].ino == held[i - 1].ino)
-            continue;
-        pthread_mutex_lock(&g_client.dirty_mu);
-        struct ino_dirty *r = idirty_find(held[i].ino);
-        int arrived = r && r->arrived;
-        pthread_mutex_unlock(&g_client.dirty_mu);
-        if (arrived)
-            meta_flush_enqueue(held[i].ino);
+    } else {
+        report_idle_ask(ino);
     }
 }
 
@@ -1763,6 +1750,21 @@ static void dirty_snap_free(struct dirty_snap *ds)
     free(ds->chunk_inos);
     free(ds->chunk_idxs);
     memset(ds, 0, sizeof(*ds));
+}
+
+/* A REPORT leaves its slot, its marks applied or put back. An ask for one of
+ * its files that found the slot taken was dropped, so each is asked for here.
+ * Before ds is freed. */
+static void report_release(int pub, efs_ino_t only_ino, const struct dirty_snap *ds)
+{
+    pub_release(pub);
+    if (only_ino) {
+        report_idle_ask(only_ino);
+        return;
+    }
+    for (uint64_t i = 0; ds->ino_keys && i <= ds->ino_mask; i++)
+        if (ds->ino_keys[i])
+            report_idle_ask(ds->ino_keys[i]);
 }
 
 /* Flush failed: re-mark everything the snapshot covered so the next flush
@@ -2904,7 +2906,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         /* table lock held (not dirty_mu — the marks take it internally).
          * Re-mark, then release the slot, then free (see the tail). */
         dirty_snap_remark_locked(&ds);
-        pub_release(pub);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
@@ -2956,7 +2958,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         free(usent);
         free(uheld);
         dirty_snap_remark_locked(&ds);
-        pub_release(pub);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
@@ -3045,7 +3047,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         free(irecs);
         free(usent);
         report_units_remark(uheld, nuheld);
-        report_release_held(pub, uheld, nuheld);
+        report_release(pub, only_ino, &ds);
         free(uheld);
         dirty_snap_free(&ds);
         return nuheld ? EFS_ERR_AGAIN : EFS_OK;
@@ -3390,7 +3392,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     if (rc == EFS_OK || rc == EFS_ERR_AGAIN) {
         /* The owner now has these sizes: stop reporting them as
          * in-flight. */
-        report_release_held(pub, uheld, nuheld);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
          * for their writer, whose end asks. */
@@ -3403,7 +3405,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * dropped before the snapshot is freed. */
         report_snapshot_lock(only_ino);
         dirty_snap_remark_locked(&ds);
-        report_release_held(pub, uheld, nuheld);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
@@ -8093,6 +8095,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
+            report_idle_ask(ino);
             return alloc_rc;
         }
         struct efs_chunk_entry obs;
@@ -8113,6 +8116,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
+            report_idle_ask(ino);
             return fetch_rc;
         }
         for (i = 0; i < nrange; i++) {
@@ -8166,6 +8170,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         *copy_out = NULL;
         dcache_snapshot_done(ino, ci);
         put_win_close(ino);
+        report_idle_ask(ino);
         return held;
     }
 #endif
@@ -8273,6 +8278,7 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
     *copy = NULL;
     dcache_snapshot_done(job->ino, job->ci);
     put_win_close(job->ino);
+    report_idle_ask(job->ino);
     return rc;
 }
 
@@ -8325,6 +8331,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
             efs_buf_free(copy, len);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
+            report_idle_ask(ino);
             p->rc = drc;
             return drc;
         }
@@ -8481,6 +8488,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
                 put_win_close(ino);
+                report_idle_ask(ino);
                 return EFS_ERR_NOMEM;
             }
             int rrc = dcache_fetch_merge_base(ino, ci, base, len,
@@ -8506,6 +8514,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
                 put_win_close(ino);
+                report_idle_ask(ino);
                 return rrc;
             }
             for (uint8_t i = 0; i < nrange; i++) {
@@ -8538,6 +8547,9 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * locks before any snapshot can run. */
         dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
         put_win_close(ino);
+        /* As report_idle_ask, but under the cache locks: leaf mutexes only. */
+        if (!put_win_busy(ino))
+            meta_flush_enqueue(ino);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
             e = &g_dcache.e[s];

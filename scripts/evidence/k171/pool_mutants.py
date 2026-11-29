@@ -632,22 +632,32 @@ MUTANTS.update({
     'K191: owed: pace: no pause': (APPEND, 'early += !answered && now < until;', '(void)until;', OWED),
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
-    'K201: kick: a landing asks for no held file': (
-        'src/client/write.c', 'if (n || held)\n        meta_flush_enqueue(ino);', 'if (n || (0 && held))\n        meta_flush_enqueue(ino);', SLOTS),
-    'K201: kick: a held round marks nothing': (
-        'src/client/write.c', '            r->held = 1;\n', '            (void)0;\n', SLOTS),
-    'K201: kick: a landing during a round is lost': (
-        'src/client/write.c', '        if (arrived)\n            meta_flush_enqueue', '        if (0 && arrived)\n            meta_flush_enqueue', SLOTS),
+    'K201: kick: asks while another upload is under way': (
+        'src/client/write.c', '    if (put_win_busy(ino))\n        return;\n    pthread_mutex_lock', '    if (0 && put_win_busy(ino))\n        return;\n    pthread_mutex_lock', SLOTS),
     'K201: kick: a landing is not noted': (
         'src/client/write.c', '        r->arrived = 1;\n', '', SLOTS),
-    'K201: kick: every held file asks at once': (
-        'src/client/write.c', 'int arrived = r && r->arrived;', 'int arrived = r != NULL;', SLOTS),
-    'K201: kick: a round with nothing to send marks nothing': (
-        'src/client/write.c', 'report_release_held(pub, uheld, nuheld);\n        free(uheld);', 'pub_release(pub);\n        free(uheld);', SLOTS),
-    'K201: kick: an applied round marks nothing': (
-        'src/client/write.c', '         * in-flight. */\n        report_release_held(pub, uheld, nuheld);', '         * in-flight. */\n        pub_release(pub);', SLOTS),
-    'K201: kick: a failed round marks nothing': (
-        'src/client/write.c', 'dirty_snap_remark_locked(&ds);\n        report_release_held(pub, uheld, nuheld);', 'dirty_snap_remark_locked(&ds);\n        pub_release(pub);', SLOTS),
+    'K201: kick: every record asks': (
+        'src/client/write.c', 'int ask = r && r->arrived;', 'int ask = r != NULL;', SLOTS),
+    'K201: kick: a landing asks for nothing': (
+        'src/client/write.c', '    } else {\n        report_idle_ask(ino);\n    }', '    }', SLOTS),
+    'K201: kick: a file REPORT leaving asks nobody': (
+        'src/client/write.c', '        report_idle_ask(only_ino);\n        return;', '        return;', SLOTS),
+    'K201: kick: a whole-set REPORT leaving asks nobody': (
+        'src/client/write.c', '            report_idle_ask(ds->ino_keys[i]);', '            (void)0;', SLOTS),
+    'K201: kick: a round with nothing to send asks nobody': (
+        'src/client/write.c', 'report_units_remark(uheld, nuheld);\n        report_release(pub, only_ino, &ds);', 'report_units_remark(uheld, nuheld);\n        pub_release(pub);', SLOTS),
+    'K201: kick: an applied round asks nobody': (
+        'src/client/write.c', '         * in-flight. */\n        report_release(pub, only_ino, &ds);', '         * in-flight. */\n        pub_release(pub);', SLOTS),
+    'K201: kick: a failed round asks nobody': (
+        'src/client/write.c', '        report_snapshot_lock(only_ino);\n        dirty_snap_remark_locked(&ds);\n        report_release(pub, only_ino, &ds);', '        report_snapshot_lock(only_ino);\n        dirty_snap_remark_locked(&ds);\n        pub_release(pub);', SLOTS),
+    'K201: kick: a completed upload asks nobody': (
+        'src/client/write.c', '    put_win_close(job->ino);\n    report_idle_ask(job->ino);', '    put_win_close(job->ino);', CALLERS),
+    'K201: kick: a failed steal asks nobody': (
+        'src/client/write.c', '            report_idle_ask(ino);\n            return fetch_rc;', '            return fetch_rc;', CALLERS),
+    'K201: kick: a reclaim upload asks nobody': (
+        'src/client/write.c', '            meta_flush_enqueue(ino);\n        if (retired)', '            if (0) meta_flush_enqueue(ino);\n        if (retired)', CALLERS),
+    'K201: kick: no window is ever open': (
+        PW, '    return w != NULL;\n', '    return w == NULL && 0;\n', SLOTS),
     'K191: the send gate is open': (
         APPEND, OGATE, '            if (0 && !file && append_file_taken(ino)) {', RESERVE),
     'K191: the gate counts an attempt': (
