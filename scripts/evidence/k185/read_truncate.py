@@ -24,7 +24,7 @@ length and runs of o (the old version's bytes), n (the new one's), z (zeros), x 
   midwrite  B reads while A is part way through a rewrite whose report goes without one chunk's record (fault client),
           then after the record follows. Each of B's reads is printed between two member queries of size and rows.
 
-Daemons listen on 18900 to 18999 only.
+Daemons listen on 18900 to 18999 only (EFS_EVIDENCE_PORTS=LOW-HIGH: another range).
 
 A BAD read: longer than the new version, with zeros at or past the new end (D65). VERDICT K185 FAIL if any was seen.
 EFS_K185=1 is set on mount B, for a client built with the trace patch (trace.py).
@@ -37,12 +37,13 @@ import common as h  # noqa: E402
 import k33_daemons  # noqa: E402
 from k33_daemons import MGMT  # noqa: E402
 
-PORTS = itertools.count(18900)
+LOW, HIGH = map(int, os.environ.get('EFS_EVIDENCE_PORTS', '18900-18999').split('-'))
+PORTS = itertools.count(LOW)
 
 
 def free_port(host=k33_daemons.HOST, udp=False):
     for port in PORTS:
-        assert port <= 18999, 'no free port left in 18900..18999'
+        assert port <= HIGH, f'no free port left in {LOW}..{HIGH}'
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
             try:
                 s.bind((host, port))
@@ -60,7 +61,7 @@ v = h.Verdicts()
 env = h.base_env(a)
 env['EFS_FAULT_REPORT_FILE'] = str(Path(a.work).resolve() / 'report-fault')  # absent except in midwrite
 c = h.cluster(a, 'k185', [1, 2, 3], env)
-assert all(18900 <= p <= 18999 for p in c.ports.values()), c.ports
+assert all(LOW <= p <= HIGH for p in c.ports.values()), c.ports
 K = 1024
 SIZES = (('1chunk', 100000, 35114), ('s6', 198604, 35114), ('over512k', 600000, 250000),
          ('over1m', 1300000, 290000))
