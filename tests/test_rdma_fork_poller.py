@@ -27,7 +27,8 @@ def body(src, sig):
 # 1. Exactly one session start, inside the serving function, after the fork.
 calls = [m.start() for m in re.finditer(r'efs_client_session_start\(\)', fuse)]
 assert len(calls) == 1, 'expected one efs_client_session_start() call, found %d' % len(calls)
-main_mt = body(fuse, 'static int efs_fuse_main_mt(int argc, char *argv[])')
+signature = re.search(r'static int efs_fuse_main_mt\([^;]+?\)\n\{', fuse).group(0)[:-2]
+main_mt = body(fuse, signature)
 assert 'efs_client_session_start()' in main_mt, 'session start must be in efs_fuse_main_mt (the serving process)'
 fork_at = main_mt.index('pid_t child = fork();')
 sess_at = main_mt.index('efs_client_session_start()')
@@ -38,6 +39,20 @@ assert sess_at < main_mt.index('fuse_session_new'), 'session start must precede 
 # The failure path leaves through the cleanup label, never returns from the middle.
 tail = main_mt[sess_at:sess_at + 400]
 assert 'goto out;' in tail and 'return 1;' not in tail, 'session failure must take the cleanup path'
+
+# K197: transport/device initialization and bootstrap connections belong to
+# the serving process too, not just the session's completion-poller start.
+main = body(fuse, 'int main(int argc, char **argv)')
+assert 'efs_transport_startup(' not in main, 'launcher must not open the RDMA device'
+bootstrap = body(fuse, 'static int efs_fuse_bootstrap(const char **nodes, uint32_t node_count)')
+assert 'efs_transport_startup("efs-fuse")' in bootstrap
+boot_at = main_mt.index('efs_fuse_bootstrap(nodes, node_count)')
+assert main_mt.index('setsid();') < boot_at < sess_at
+for call in ('efs_client_discover_nodes(', 'protocol_check()',
+             'raft_bootstrap_metadata()', 'efs_client_view_mount()'):
+    assert call not in main, 'bootstrap connection before fork: ' + call
+    assert call in bootstrap, 'missing serving-process bootstrap: ' + call
+assert 'goto out;' in main_mt[boot_at:boot_at + 160]
 
 # 2. The RDMA device records its poller's owner and refuses another process.
 assert re.search(r'pid_t\s+poller_pid;', rdma), 'struct efs_rdma_dev needs poller_pid'

@@ -489,7 +489,7 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
     return config;
 }
 
-static int efs_fuse_main_mt(int argc, char *argv[]);
+static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t node_count);
 
 /* Mount bootstrap. The Raft+KV host does not serve GET_META (there is no
  * serialized table), so a fetch path cannot work. The client already has the shard->group->voter mapping compiled in
@@ -590,6 +590,96 @@ ready:
     return EFS_OK;
 }
 
+/* Only the serving process may open transport devices or make bootstrap
+ * connections. In particular, rxe rejects a verbs descriptor opened before
+ * fork/setsid even when no completion poller has started yet (K197). */
+static int efs_fuse_bootstrap(const char **nodes, uint32_t node_count)
+{
+    if (efs_transport_startup("efs-fuse") != EFS_OK)
+        return 1;
+    /* argv addresses are bootstrap only. init_nodes assigns 1..N, which
+     * will not match a cluster started with --node-id 3,4,5. Always take
+     * membership and real ids from LIST_NODES. */
+    {
+        char host[64];
+        uint16_t port = 0;
+        int discovered = 0;
+        for (uint32_t i = 0; i < node_count; i++) {
+            if (parse_addr(nodes[i], host, sizeof(host), &port) != 0)
+                continue;
+            if (efs_client_discover_nodes(&g_client, host, port) == 0) {
+                printf("Discovered %u cluster nodes from %s\n",
+                       g_client.node_count, nodes[i]);
+                for (uint32_t n = 0; n < g_client.node_count; n++)
+                    printf("  node id=%u %s:%u\n", g_client.nodes[n].id,
+                           g_client.nodes[n].addr, g_client.nodes[n].port);
+                discovered = 1;
+                break;
+            }
+        }
+        if (!discovered) {
+            fprintf(stderr, "Could not discover cluster from any bootstrap node\n");
+            return 1;
+        }
+    }
+
+    /* Bootstrap metadata from the Raft+KV host: a thin RAFT_STATUS poll
+     * for kv_has_root, then a local shell export — the client has the
+     * shard->group->voter mapping compiled in (include/efs/kv_key.h,
+     * include/efs/raft.h) and routes by it. No table is fetched. */
+    if (protocol_check() != EFS_OK)
+        return 1;
+    printf("fetching metadata...\n");
+    fflush(stdout);
+    int rc = raft_bootstrap_metadata();
+    if (rc != 0) {
+        fprintf(stderr, "Could not establish the single Raft export root (%s). "
+                "Check cluster health with efs-mgmt raft-status; initialize "
+                "an unformatted cluster with efs-mgmt raft-mkfs.\n",
+                efs_strerror(rc));
+        return 1;
+    }
+    /* K33: the committed record this mount starts from; the serving process
+     * installs later revisions without a remount (efs_client_view_start). */
+    if (efs_client_view_mount() != EFS_OK)
+        return 1;
+    /* PUTs carry export_id; do not leave the hardcoded 1 if meta says otherwise. */
+    g_client.export_id = g_client.export.id ? g_client.export.id : 1;
+    if (g_client.export.name[0] &&
+        strcmp(g_client.export.name, g_client.export_name) != 0) {
+        /* Hard fail: writing into the wrong export used to be possible when
+         * the server minted an empty export for an unknown name — the
+         * client's flushes then lost every generation check against the real
+         * export and looped STALE forever. Refuse instead. */
+        fprintf(stderr,
+                "ERROR: requested export '%s' but the cluster serves '%s' "
+                "(id=%u). Refusing to mount the wrong export.\n",
+                g_client.export_name, g_client.export.name, g_client.export_id);
+        return 1;
+    }
+    printf("export id=%u name=%s\n", g_client.export_id,
+           g_client.export.name[0] ? g_client.export.name : g_client.export_name);
+    {
+        /* Post-step-11 there is no bootstrap table fetch: the staging table
+         * starts empty and fills on demand (client-cache Part A bounds it
+         * to EFS_CLIENT_META_MB). Print cache occupancy, not a table scan. */
+        struct efs_inode root;
+        int rrc = efs_export_get_inode(&g_client.export, EFS_ROOT_INO, &root);
+        printf("meta ready staged_rows=%llu staged_chunks=%llu "
+               "staged_bytes=%llu root_get=%d mode=%o\n",
+               (unsigned long long)g_client.export.inode_count,
+               (unsigned long long)g_client.export.chunk_count,
+               (unsigned long long)efs_export_staged_bytes(&g_client.export),
+               rrc, rrc == 0 ? root.mode : 0);
+    }
+    fflush(stdout);
+    /* The server is the sole metadata writer: no client write lease, no
+     * client-side root flush. The background REPORT thread starts in .init
+     * (efs_client_enable_meta_batch). */
+
+    return 0;
+}
+
 /* A6/F1: libfuse and RPC workers share four malloc arenas, independently
  * of CPU count and whether the launcher was used. Per-core glibc defaults
  * retained tens of MiB of free holes across 74+ arenas under fixed-set
@@ -665,8 +755,6 @@ int main(int argc, char **argv)
     efs_log_timestamps_install();
     efs_fuse_install_crash_handlers();
     efs_settings_init(EFS_SETTINGS_CLIENT);
-    if (efs_transport_startup("efs-fuse") != EFS_OK)
-        return 1;
 
     int perf = 0, strace_opt = 0;
     for (int i = 1; i < argc; i++) {
@@ -743,90 +831,6 @@ int main(int argc, char **argv)
     efs_export_init(&g_client.export, g_client.export_id, g_client.export_name);
     efs_client_setup_mount_token();
 
-    /* argv addresses are bootstrap only. init_nodes assigns 1..N, which
-     * will not match a cluster started with --node-id 3,4,5. Always take
-     * membership and real ids from LIST_NODES. */
-    {
-        char host[64];
-        uint16_t port = 0;
-        int discovered = 0;
-        for (uint32_t i = 0; i < node_count; i++) {
-            if (parse_addr(nodes[i], host, sizeof(host), &port) != 0)
-                continue;
-            if (efs_client_discover_nodes(&g_client, host, port) == 0) {
-                printf("Discovered %u cluster nodes from %s\n",
-                       g_client.node_count, nodes[i]);
-                for (uint32_t n = 0; n < g_client.node_count; n++)
-                    printf("  node id=%u %s:%u\n", g_client.nodes[n].id,
-                           g_client.nodes[n].addr, g_client.nodes[n].port);
-                discovered = 1;
-                break;
-            }
-        }
-        if (!discovered) {
-            fprintf(stderr, "Could not discover cluster from any bootstrap node\n");
-            return 1;
-        }
-    }
-
-    /* Bootstrap metadata from the Raft+KV host: a thin RAFT_STATUS poll
-     * for kv_has_root, then a local shell export — the client has the
-     * shard->group->voter mapping compiled in (include/efs/kv_key.h,
-     * include/efs/raft.h) and routes by it. No table is fetched. */
-    if (protocol_check() != EFS_OK)
-        return 1;
-    printf("fetching metadata...\n");
-    fflush(stdout);
-    int rc = raft_bootstrap_metadata();
-    if (rc != 0) {
-        fprintf(stderr, "Could not establish the single Raft export root (%s). "
-                "Check cluster health with efs-mgmt raft-status; initialize "
-                "an unformatted cluster with efs-mgmt raft-mkfs.\n",
-                efs_strerror(rc));
-        return 1;
-    }
-    /* K33: the committed record this mount starts from; the serving process
-     * installs later revisions without a remount (efs_client_view_start). */
-    if (efs_client_view_mount() != EFS_OK)
-        return 1;
-    /* PUTs carry export_id; do not leave the hardcoded 1 if meta says otherwise. */
-    g_client.export_id = g_client.export.id ? g_client.export.id : 1;
-    if (g_client.export.name[0] &&
-        strcmp(g_client.export.name, g_client.export_name) != 0) {
-        /* Hard fail: writing into the wrong export used to be possible when
-         * the server minted an empty export for an unknown name — the
-         * client's flushes then lost every generation check against the real
-         * export and looped STALE forever. Refuse instead. */
-        fprintf(stderr,
-                "ERROR: requested export '%s' but the cluster serves '%s' "
-                "(id=%u). Refusing to mount the wrong export.\n",
-                g_client.export_name, g_client.export.name, g_client.export_id);
-        return 1;
-    }
-    printf("export id=%u name=%s\n", g_client.export_id,
-           g_client.export.name[0] ? g_client.export.name : g_client.export_name);
-    /* K5/I23: the mount session is established after the daemon fork, in
-     * the process that serves the mount (K31): over RDMA the session RPC
-     * starts the device's completion poller thread, and fork() would leave
-     * the serving daemon without it. */
-    {
-        /* Post-step-11 there is no bootstrap table fetch: the staging table
-         * starts empty and fills on demand (client-cache Part A bounds it
-         * to EFS_CLIENT_META_MB). Print cache occupancy, not a table scan. */
-        struct efs_inode root;
-        int rrc = efs_export_get_inode(&g_client.export, EFS_ROOT_INO, &root);
-        printf("meta ready staged_rows=%llu staged_chunks=%llu "
-               "staged_bytes=%llu root_get=%d mode=%o\n",
-               (unsigned long long)g_client.export.inode_count,
-               (unsigned long long)g_client.export.chunk_count,
-               (unsigned long long)efs_export_staged_bytes(&g_client.export),
-               rrc, rrc == 0 ? root.mode : 0);
-    }
-    fflush(stdout);
-    /* The server is the sole metadata writer: no client write lease, no
-     * client-side root flush. The background REPORT thread starts in .init
-     * (efs_client_enable_meta_batch). */
-
     char *fuse_argv[64];
     int fuse_argc = 0;
     fuse_argv[fuse_argc++] = argv[0];
@@ -865,7 +869,7 @@ int main(int argc, char **argv)
         g_strace_want = 1;
     }
 
-    int ret = efs_fuse_main_mt(fuse_argc, fuse_argv);
+    int ret = efs_fuse_main_mt(fuse_argc, fuse_argv, nodes, node_count);
     stop_perf_recorder();
     /* destroy() already shut down on clean unmount; a repeat returns its
      * result. A failed flush, settle or revoke is not a clean exit. */
@@ -911,7 +915,7 @@ failed:
     return -1;
 }
 
-static int efs_fuse_main_mt(int argc, char *argv[])
+static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t node_count)
 {
     struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
     struct fuse_cmdline_opts opts;
@@ -963,10 +967,8 @@ static int efs_fuse_main_mt(int argc, char *argv[])
             if (ok != 0)
                 fprintf(stderr,
                         "ERROR: efs-fuse did not start serving within 30s\n");
-            /* Do not return through efs_client_shutdown: that would close the
-             * child's dup'd server sockets. Freeing the bootstrap metadata
-             * table is heap-only and safe — and keeps the parent's exit
-             * leak-clean under valgrind. */
+            /* Only the child bootstraps connections. Free the launcher's
+             * heap-only export shell without running client shutdown. */
             efs_export_free(&g_client.export);
             fflush(stderr);
             _exit(ok == 0 ? 0 : 1);
@@ -976,6 +978,10 @@ static int efs_fuse_main_mt(int argc, char *argv[])
         (void)setsid();
         fprintf(stderr, "efs-fuse daemon pid=%d\n", (int)getpid());
         fflush(stderr);
+    }
+    if (efs_fuse_bootstrap(nodes, node_count) != 0) {
+        ret = 1;
+        goto out;
     }
     /* K5/I23: one session per mount, committed on its owner shard before
      * the first mutation. Without it every mutation would be refused, so

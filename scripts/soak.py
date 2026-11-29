@@ -657,10 +657,8 @@ class Soak:
         self.env['EFS_TRANSPORT'] = self.a.transport
         if self.a.transport == 'rdma':
             self.env['EFS_RDMA_DEV'] = self.a.rdma_dev
-        self.c = Cluster(self.work, 'cluster', list(range(1,8)), self.env)
-        for held in self.c.held:
-            held.close()
-        self.c.held = []
+        # Reserve only the declared ports, never temporary random listeners.
+        self.c = Cluster(self.work, 'cluster', [], self.env)
         self.c.ports = {i: self.a.port_base+i-1 for i in range(1,8)}
         for port in self.c.ports.values():
             held = hold_port('127.0.0.1', port)
@@ -849,8 +847,8 @@ def main(argv=None):
         p.error('--transport rdma needs --rdma-dev and --rdma-ip')
     if a.transport == 'tcp' and (a.rdma_dev or a.rdma_ip):
         p.error('--rdma-dev and --rdma-ip need --transport rdma')
-    if not 19000 <= a.port_base <= 19993:
-        p.error('private port base must be 19000..19993')
+    if not (18600 <= a.port_base <= 18693 or 19000 <= a.port_base <= 19993):
+        p.error('private port base must be 18600..18693 or 19000..19993')
     if not fuse_ok():
         print('NOTRUN: requires /dev/fuse, fusermount3 and efs-fuse')
         return 77
