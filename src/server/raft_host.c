@@ -28983,8 +28983,9 @@ static int host_getchunks_collect(struct efs_raft_host *h, efs_ino_t ino, uint32
          * an inactive one has nothing; skipping it also keeps this RPC off
          * groups this node does not host. A lane in the inode's group gets
          * its bit only from the commit, so a stage can sit on an inactive
-         * one. Every stage's set pins the inode until all RESOLVEs applied:
-         * no pin, no stage. */
+         * one. Its set cannot be decided before the inode's pin applied,
+         * and the pin goes only after every RESOLVE: no pin, no committed
+         * stage. */
         if ((row->active_lanes & (1ULL << lane)) == 0) {
             if (lg != ig)
                 continue;

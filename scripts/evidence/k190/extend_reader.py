@@ -4,8 +4,9 @@
 extend_reader.py [SECONDS]: run from the root of a built tree (make efsd efs-fuse efs-mgmt). Three members, A on
 member 1 writes, B on member 2 reads. Each file gets 8 pwrite()s of 1 MiB, each followed by fsync(): the first 8 MiB,
 so every write is the first use of its lanes. B stat()s the file and read()s what the size has grown by. The bytes are
-random, so a 4096-byte block of zeros under the size was never written. Prints the counts; SECONDS (default 100) is
-when no further file is started.
+random, so a 4096-byte block of zeros under the size was never written. Prints the counts, the 128 KiB chunks that held
+zero blocks, and the pread() times (longest, and how many took 50 ms or more); SECONDS (default 100) is when no further
+file is started.
 """
 import collections, errno, faulthandler, hashlib, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
@@ -15,6 +16,7 @@ from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
 
 MIB = 1024 * 1024
 BLOCK = 4096
+CHUNK = 128 * 1024
 
 
 def main():
@@ -28,6 +30,7 @@ def main():
     mounts = []
     n = collections.Counter()
     first = []
+    longest = [0.0]
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
@@ -50,16 +53,22 @@ def main():
                         with open(B.path / name, 'rb', buffering=0) as f:
                             size = os.fstat(f.fileno()).st_size
                             if size > off:
+                                began = time.monotonic()
                                 got = os.pread(f.fileno(), size - off, off)
+                                took = time.monotonic() - began
+                                longest[0] = max(longest[0], took)
+                                n['reads of 50 ms or more'] += took >= 0.05
                                 n['reads'] += 1
                                 zero = [i for i in range(0, len(got) - len(got) % BLOCK, BLOCK)
                                         if not any(got[i:i + BLOCK])]
                                 if zero:
                                     n['reads with zeros'] += 1
                                     n['zero bytes'] += BLOCK * len(zero)
-                                    if len(first) < 5:
-                                        first.append(f'{name}: pread({size - off}, {off}) -> {len(got)} bytes, zero '
-                                                     f'blocks at {off + zero[0]}..{off + zero[-1]}, size {size}')
+                                    if len(first) < 20:
+                                        chunks = sorted({(off + i) // CHUNK for i in zero})
+                                        first.append(f'{name}: pread({size - off}, {off}) -> {len(got)} bytes in '
+                                                     f'{took * 1000:.1f} ms, {len(zero)} zero blocks in chunks '
+                                                     f'{chunks}, size {size}')
                                 elif got != data[off:off + len(got)]:
                                     n['reads with other wrong bytes'] += 1
                                 off += len(got)
@@ -90,6 +99,7 @@ def main():
             n['files'] += 1
     finally:
         print('extend_reader: ' + ', '.join(f'{k} {v}' for k, v in sorted(n.items())), flush=True)
+        print(f'extend_reader: longest pread() {longest[0] * 1000:.1f} ms', flush=True)
         for line in first:
             print('extend_reader: ' + line, flush=True)
         for m in mounts:
