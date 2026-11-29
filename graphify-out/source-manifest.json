@@ -1886,6 +1886,7 @@
     "tests/test_k192_mknod_burst.py": 8,
     "tests/test_k194_report_resolve.py": 3,
     "tests/test_k196_txid_unique.py": 1,
+    "tests/test_k201_ordered_size.py": 2,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
     "tests/test_k22_leader_admission.py": 13,
@@ -3748,7 +3749,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "08b4ee519058a267628c46a56e6930731f112957fd61b68ee542024a9e4574d2",
+    "tests/budgets.tsv": "2db0d4668e2ad56d028663b74515421e0e3924e9987c930a051def74faa6c9d3",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4377,6 +4378,7 @@
     "tests/test_k192_mknod_burst.py": "2e8f9f4b1be9dbebbe9fde2df9c4adebe933ea67db2f3dd7c1608aacb3d1b8cb",
     "tests/test_k194_report_resolve.py": "39408b3a6714090476523ba1b5cd1fd6949b1c320ace87f01562d0a2530d9810",
     "tests/test_k196_txid_unique.py": "02f5f8ebb6820dde8620e83561009bd4b541a85f561a5fb89d16ea56d631b141",
+    "tests/test_k201_ordered_size.py": "5958404404d562abe0f7cd8164723170471c68ead1fdd97922c006e28b8f8cbc",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "a0cc01d3f520f2765732c4d4eb385f847c17074d2e9d6e78da326d2e48de8ce6",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -4919,10 +4921,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3846
+    "calls": 3847
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5e3a28fbe39eacce3d7370d13b084ce15ba5240b"
+  "source_commit": "04034d27363c8dc9817112f47f5be49d41a61111"
 }
