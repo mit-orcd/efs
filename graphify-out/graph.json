@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "f36583894183c3799925e0a7cad72ec11f8a0b6a"
+      "source_commit": "aab44ac3117642bc27a98856972033ca8c99cde1"
     }
   },
   "links": [
@@ -302463,6 +302463,15 @@
       "source_file": "docs/how-it-works/write-path-map.md",
       "source_location": "L281",
       "target": "src_client_write_wb_error_retire"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:273",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L281",
+      "target": "src_client_write_wb_loss_settle"
     },
     {
       "confidence": "EXTRACTED",
