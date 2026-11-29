@@ -389,6 +389,13 @@ static void sent_at_least(int n) {
 static void join_sleepers(unsigned n) {
  for(unsigned i=0;i<n;i++) {assert(!pthread_join(sleeper_t[i],NULL));assert(!sleeper_a[i].rc && sleeper_a[i].reserves==1);}
 }
+/* Every sleeper still asleep looks at the present state and sleeps again. Without this the next end can overtake
+ * one of them: a sleeper that left under a shut window would find room by the time it asks. */
+static void all_look(unsigned asleep) {
+ pthread_mutex_lock(&opid_mu);unsigned before=__atomic_load_n(&turn_waits,__ATOMIC_ACQUIRE);
+ pthread_cond_broadcast(&opid_turn_cv);pthread_mutex_unlock(&opid_mu);
+ while(__atomic_load_n(&turn_waits,__ATOMIC_ACQUIRE)-before<asleep)sched_yield();
+}
 static void in_order(void) {
  fill();
  for(unsigned i=0;i<SLEEPERS;i++)start_sleeper(i,0,0);
@@ -396,6 +403,7 @@ static void in_order(void) {
  for(unsigned i=0;i<SLEEPERS;i++) {
   opid_end(others[i]);sent_at_least(i+1);
   while(held()!=EFS_OPID_INFLIGHT-i-1)sched_yield(); /* that sender has ended its identity */
+  all_look(SLEEPERS-i-1);
  }
  join_sleepers(SLEEPERS);
  /* Nobody left a sleep to find no identity: not on a take, nor on an end under a shut window. */
