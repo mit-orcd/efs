@@ -47,13 +47,22 @@ def whole(path):
         return f.read()
 
 
-def check(name, fd, view):
+def diff(got, want, old):
+    """Where two reads of one length differ, and what stands there instead."""
+    bad = [i for i, (x, y) in enumerate(zip(got, want)) if x != y]
+    if not bad:
+        return ''
+    return (f' ({len(bad)} bytes differ in [{bad[0]}, {bad[-1]}]: {sum(got[i] == 0 for i in bad)} zeros, '
+            f'{sum(got[i] == old[i] for i in bad)} from before the truncate)')
+
+
+def check(name, fd, view, old):
     """Every shape of read against view: the whole file, past its end, a small and a chunk-sized piece."""
     for off, n in ((0, OLD), (0, MINE), (200 * K, MINE), (128 * K, 128 * K), (0, 256 * K), (len(view), MINE),
                    (len(view) - MINE, 2 * MINE)):
         got, want = os.pread(fd, n, off), view[off:off + n]
         assert got == want, (f'{name}: pread({n}, {off}) returned {len(got)} bytes, want {len(want)}'
-                             f'{"" if len(got) != len(want) else " (other bytes)"}')
+                             f'{diff(got, want, old)}')
 
 
 def one(A, B, name, ask, at, cut):
@@ -83,12 +92,13 @@ def one(A, B, name, ask, at, cut):
     else:
         before, start = laid(old, mine, at), time.monotonic()
         while (got := os.pread(fd, OLD, 0)) != view:
-            assert got == before, f'{name}: B read {len(got)} bytes that are neither the old view nor the new'
+            assert got == before, (f'{name}: B read {len(got)} bytes that are neither the old view nor the new'
+                                   f'{diff(got, view, old)}')
             assert time.monotonic() - start < BOUND, \
                 f'{name}: after {BOUND} s B still reads {len(got)} bytes, want {len(view)}'
             time.sleep(0.02)
         print(f'{name}: read alone saw the truncate after {time.monotonic() - start:.2f} s', flush=True)
-    check(name, fd, view)
+    check(name, fd, view, old)
     seen = os.fstat(fd).st_size
     assert seen == len(view), f'{name}: B stat={seen} beside a read of {len(view)}'
     assert whole(A.path / name) == new, f'SETUP {name}: B published its data before it read'
@@ -96,9 +106,9 @@ def one(A, B, name, ask, at, cut):
     view = laid(view, late, LATE)
     assert os.pwrite(fd, late, LATE) == MINE, f'SETUP {name}: B second write'
     assert os.fstat(fd).st_size == len(view), f'{name}: B stat after its second write'
-    check(name + ' own', fd, view)
+    check(name + ' own', fd, view, old)
     os.fsync(fd)
-    check(name + ' fsynced', fd, view)
+    check(name + ' fsynced', fd, view, old)
     os.close(fd)
     got = whole(A.path / name)
     assert got == view, f'{name}: A after B fsync reads {len(got)} bytes, want {len(view)}'
