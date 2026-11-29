@@ -605,10 +605,12 @@ void server_handle_conn(struct efs_conn *conn)
             uint64_t start=efs_iostats_measure_us();
             uint8_t reply[EFS_PUT_REPLY_LEN],path=0xff;
             int result=server_put_upload(g_server,payload,payload_len,&path);
+            struct efs_put_full full;
+            result=server_full_answer(g_server,result,&full);
             /* Read after the store: the open epoch is never earlier than the
              * fragment's own, so the position can only over-state it. */
             efs_put_reply_encode(result,path,g_server->put_boot_epoch,
-                                 result==EFS_OK?server_put_sync_position(g_server,path):0,reply);
+                                 result==EFS_OK?server_put_sync_position(g_server,path):0,&full,reply);
             efs_conn_send_msg(conn,EFS_MSG_PUT_CHUNK_REPLY,reply,sizeof(reply));
             efs_iostats_add(EFS_IOSTAT_PUT,result==EFS_OK?payload_len-EFS_PUT_UPLOAD_HEADER_LEN:0,
                 efs_iostats_measure_us()-start,result!=EFS_OK);
@@ -621,7 +623,9 @@ void server_handle_conn(struct efs_conn *conn)
             uint8_t reply[EFS_PUT_REPLY_LEN],path=0xff;
             int result=server_test_dest_fault("rebuild");
             if(result==EFS_OK)result=server_rebuild_put(g_server,payload,payload_len,&path);
-            efs_put_reply_encode(result,path,g_server->put_boot_epoch,0,reply);
+            struct efs_put_full full;
+            result=server_full_answer(g_server,result,&full);
+            efs_put_reply_encode(result,path,g_server->put_boot_epoch,0,&full,reply);
             efs_conn_send_msg(conn,EFS_MSG_REBUILD_PUT_REPLY,reply,sizeof(reply));
             break;
         }

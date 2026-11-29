@@ -13,6 +13,8 @@ how many fragments the barrier history proved.
 A second file is written while node 3 is down (Task EY's DML stripes: one
 member's fragment missing, one covered by a barrier, one durable) and node 2
 is killed after the barrier: its fsync, and a later one, succeed too.
+Node 1 leads both metadata groups before any data is written (the operator
+transfer), so no restart here is a metadata leader crash during the history case.
 A fragment acknowledged after the barrier stays lost; that rule is checked on
 the units (tests/test_data_commit.c, tests/test_store_durability.c) and with a
 daemon crash in tests/test_k36_recovery.py step 4.
@@ -21,7 +23,7 @@ Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 import os, re, signal, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, mgmt, payload  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, mgmt, payload, place_leaders  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -65,10 +67,22 @@ def up(c, i, timeout=90):
 c = Cluster(work, 'k110', [1, 2, 3], env)
 try:
     c.start(1)
+    # Avoid spending the join retry interval racing the seed's first listen.
+    c.wait_log(1, r'node 1 listening on ')
     c.start(2, join=1)
     c.start(3, join=1)
+    # The topology is fixed. Once both joiners registered, request the normal
+    # operator form-now path rather than waiting the seed's quiet second.
+    for i in (2, 3):
+        c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
+    rc, reply = mgmt(c.env, 'raft-mkfs', c.ep(1))
+    print(reply, flush=True)
+    # NOT_PRIMARY is expected before the first election; the formed logs
+    # below are the hand-off. Every other command failure is an error.
+    assert rc == 0 or re.search(r'raft-mkfs rc=-15\b', reply), reply
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
+    place_leaders(c, 1)  # node 1 is never killed
     a = Mount(c, 1, 'mnt-a')
     data = payload('W', SIZE)
     with open(a.path / 'W', 'wb') as f:

@@ -1,7 +1,70 @@
 # K41 test step 1: one batch can miss node 6 (Nov 26 2026)
 
-Verdict: **test defect in the step-1 assertion; not fixed.** A retry was tried, failed when forced and is backed out.
+Verdict: **test defect in the step-1 assertion; fixed Nov 28** (next section; 40 of 40 on amd over `rxe0`). The slower
+step-2 runs seen there are fixed too (the section after it): a forced miss proves the new path; 20 further runs show
+no regression but none of them took it.
 The packer's ring keeps node 6, and placement is not skewed. K41's status is unchanged. Blocks alpha: no.
+
+## Fix: spare batches written before the faults (Nov 28 2026)
+
+Purpose: step 1 of the packer placement test must not fail only because no segment happened to be placed on the
+silent member. Test change only (`tests/test_k41_packer_placement.py`, commit `617d19104`); no product change.
+
+- Nothing more can be written once two members are gone (below), so four spare batches of 24 files (16 KiB) are
+  written before the faults and held open. The packer skips a file with an open handle.
+- Step 1 waits for its first batch. While placement has never chosen node 6 (no failed placement probe), it closes
+  one spare batch and waits for that one, at most four times. The bound is a count, not a time.
+- Every step-1 check (three fragments on running members, nothing degraded) covers the segments of the released
+  batches, and step 3 reads their files back.
+
+This is not strictly deterministic: segment ids are time-based. A miss now needs every segment of five batches to
+miss node 6; with 21 segments at a 0.4 miss chance each that is about 4 in 10^9.
+
+Proof, amd (Ubuntu 26.04, Linux 7.0.0-43, gcc 15.2.0, 32 CPUs, NVMe ext4), software RDMA `rxe0`, mount in the
+foreground as the test does it, source `git archive 617d19104`, `make -j16 all tests/faults/efsd`:
+
+- 40 serial runs: **40 of 40 PASS**, each with eight member and mount lines `transport rdma: rdma on rxe0`. Run 2
+  needed one spare batch (the old failure, met by chance). 37 runs took 49.8 to 52.4 s. Runs 23, 32 and 36 took
+  70.7 to 71.4 s, over the 65 s line in `tests/budgets.tsv` (the runner lists such a run `OVERBUDGET`; its status
+  does not change): step 2, which that commit did not touch, needed a second batch there (changed next section). The
+  unchanged test showed the same before: 71 s in repetitions 2 and 7 of the ten in the [T4 OR series](t4-or-rerun-20261128.md).
+- Forced miss (scratch copy of the test that treats the first two waits as a miss,
+  `if (probes and released >= 2) or released == SPARES:`): PASS, 13 segments, 2 spare batches, 52.7 s.
+- Product mutation (scratch copy only): in `src/server/packer.c`, `while (!pk_probe(nodes, count, dest[i])) {`
+  made `while (0 && !pk_probe(nodes, count, dest[i])) {`, so the packer no longer replaces a destination that fails
+  its placement probe. The test FAILS: `placement never chose node 6 in 21 segments, 4 spare batches`.
+- Binaries (SHA-256): `tests/faults/efsd` `775702998d28ca02210c00f2b3456e7b3fd902ea3a80272bd48315228cd31392`,
+  `efs-fuse` `b2b55342f960245399452d7481fa6ea0e6b3aac5e9bc0e7b1ed9b87ab59e721b`.
+- Logs: `/Users/mike/efs-artifacts/test-followups-20261128/k41-40/` and `mut-probe.log` beside it (`SHA256SUMS`
+  in that folder).
+
+Reproduce (ports are chosen by the kernel; remove OUT afterwards):
+
+```sh
+bash scripts/evidence/fb/k41_repeat.sh . OUT 40
+```
+
+## Step 2 releases the spare batches step 1 left (Nov 28 2026)
+
+Step 2 needs a segment that node 6 refuses. Without one it wrote another batch and waited the 20 s pack age again.
+It now first closes a spare batch step 1 still holds (already old enough to pack) and writes a new batch only when
+none is left. It still stops after four written batches, and every step-2 check covers the released segments too.
+Test change only (commit `a15f902f7`); `k41_repeat.sh` now records the spare batches of both steps.
+
+Same host and build recipe, source `git archive c092d1693` (devel `af91becf4` merged), over `rxe0`:
+
+- 20 serial runs: **20 of 20 PASS**, 49.8 to 52.2 s, eight transport lines each. No run missed in step 1 or step 2,
+  so these runs did not exercise the new path.
+- Forced step-2 miss (scratch copy with `if (refused and spare2 >= 2) or rounds == 4:` for the step-2 loop's exit):
+  PASS, 13 segments in 1 written batch and 2 spare batches released, 51.4 s. Transport set to `rxe0` by environment;
+  this run logged no per-member transport lines.
+- Binaries (SHA-256): `tests/faults/efsd` `0e760ae3c9c8292d82aae18f40bb632160ac4810b0faa1eb42ef9b87e8bb97f8`,
+  `efs-fuse` `cc988a7736cbcb4c4aaf3ca3efafa8b3efa338478e0df60b042a841deccbc331`.
+- Logs: `/Users/mike/efs-artifacts/test-followups-20261128/round3-wave149/out/` (`k41-20/`, `k41-forced-step2.log`).
+
+Reproduce: `bash scripts/evidence/fb/k41_repeat.sh . OUT 20`.
+
+## The failure and why placement was not the cause
 
 **Failure** (another session's RDMA dry run, fstor007, devel `6ede10a1e`, build `dade73e1d`, 10 reps): rep 2 failed
 `assert probes >= 1` in `tests/test_k41_packer_placement.py` after step 1a passed; reps 1 and 3 to 10 passed.
@@ -33,7 +96,7 @@ of a higher rate. The nine passing reps logged 25 failed probes over 44 segments
 
 **Retry tried, backed out.** Step 1 packing further batches until node 6 failed a probe, forced to write a second
 batch, failed 4 of 4 with EIO (chunk placed on nodes 6, 2, 4 with 4 stopped and 6 silent: no quorum). It is backed
-out; the test still fails on a rare miss, as before. The 4 unforced runs of the retry tree passed.
+out; the test went on failing on a rare miss until the Nov 28 fix above. The 4 unforced runs of the retry tree passed.
 
 Forced runs: fstor007, Nov 26, base `6ede10a1e` plus the diff to `a40ac6f97` (its test and `k41_forced_miss.py`),
 2 runs with `EFS_TRANSPORT` unset and 2 with `rdma` on `mlx5_0`; `python3 scripts/evidence/fb/k41_forced_miss.py . 10 4

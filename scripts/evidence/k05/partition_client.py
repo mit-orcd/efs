@@ -122,6 +122,12 @@ def expect_eio(why, name, fn):
     why.append(f'{name}: succeeded after the fence')
 
 
+def need_efs(*mounts):
+    """No file call on a path that is not on its EFS mount: without one it is a local directory."""
+    for m in mounts:
+        assert m.mounted(), f'{m.path} is not an EFS mount; no file call made on it'
+
+
 def variant(name):
     why = []
     if NETNS:   # mount A's efs-fuse runs inside the child network namespace
@@ -137,6 +143,7 @@ def variant(name):
     else:
         A = h.Mount(c, 1, f'a-{name}')
     B = h.Mount(c, 2, f'b-{name}')
+    need_efs(A, B)
     A_PID[0] = A.p.pid
     uuid = re.search(r'session uuid=([0-9a-f]+) epoch=(\d+)', A.text())
     assert uuid, A.text()[-1500:]
@@ -192,6 +199,7 @@ def variant(name):
         A.p.wait()
     A.close()
     C = h.Mount(c, 3, f'c-{name}')
+    need_efs(C)
     dc = C.path / f'k5-{name}'
     if (dc / 'f').read_bytes() != b'b-after':
         why.append(f'f = {(dc / "f").read_bytes()[:40]!r}, want B\'s bytes only')

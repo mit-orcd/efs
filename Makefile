@@ -183,6 +183,7 @@ TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_fi
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
+TEST_BINS += tests/test_k176_full_verdict
 
 SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orphan.c src/server/efsd.c src/server/store.c src/server/store_nvme.c src/server/storage_roots.c \
               src/server/handler.c \
@@ -539,7 +540,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -606,6 +607,9 @@ test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait
 # under a second; about a minute in all). Slow tests belong in test-long.
 test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_telemetry
+	./tests/test_k176_full_verdict
+	python3 tests/test_k176_full_ask.py
+	python3 tests/test_k176_flush_park.py
 	python3 tests/test_b6_log_accounting.py
 	python3 tests/test_b6_full_oracle.py
 	python3 tests/test_decoder_inputs.py
@@ -800,6 +804,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_ticket_rpc.py
 	python3 tests/test_forward_once.py
 	python3 tests/test_k33_setup.py
+	python3 tests/test_own_run_lanes.py
+	python3 tests/test_k05_mount_gate.py
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_put_ticket_compact.py
@@ -1250,6 +1256,9 @@ tests/test_find_res_interface: tests/test_find_res_interface.c src/client/efs_fu
 
 # Task U1: the real PUT window through put_window.h; the test defines the two
 # symbols the module takes from elsewhere (RPC deadline, pressure notify), so no $(LIB).
+tests/test_k176_full_verdict: tests/test_k176_full_verdict.c src/client/put_full.h include/efs/protocol.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $<
+
 tests/test_put_window_interface: tests/test_put_window_interface.c src/client/put_window.c src/client/put_window.h src/client/client_internal.h src/client/progress.c src/client/progress.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< src/client/put_window.c src/client/progress.c $(LDFLAGS)
 
@@ -1341,7 +1350,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
-	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1515,6 +1524,13 @@ tests/faults/mapttl_ops.o: src/client/ops.c $(wildcard src/client/*.h) $(wildcar
 tests/faults/mapttl-client: tests/faults/mapttl_ops.o $(filter-out src/client/ops.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
+# K176: write.c's fault hooks, all off without their variables; EFS_FAULT_FULL_WAIT_MS shortens the full verdict wait.
+tests/faults/fullwait_write.o: src/client/write.c $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -Isrc/client -c -o $@ $<
+tests/faults/fullwait-client: tests/faults/fullwait_write.o $(filter-out src/client/write.o,$(CLIENT_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
+
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose
@@ -1570,11 +1586,13 @@ test: test-apply-wait
 .PHONY: test-long test-all
 test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
+	python3 tests/test_k176_full_store.py
 	python3 tests/test_bench_published.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py
 	python3 tests/test_shutdown_blocked_io.py
 	python3 tests/test_w153_formation.py
+	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
