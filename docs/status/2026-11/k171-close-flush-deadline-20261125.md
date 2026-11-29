@@ -20,6 +20,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Commit 4's last head, with devel `510e9a496` merged (sections 33 to 36, Nov 28 and 29): PASS for what ran, product code of `b35c5b6c7`, on `xorinox` (units, mutants, TSan, ASan, 47 mounted steps over loopback TCP, the window probe) and on `fcstor005` with gcc 11 (units, mutants, loaded rounds, no TCP). One test was fixed after those runs and its parts rerun at `28b6e6723`. NOTRUN: `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts, any mount on gcc 11, a mount with a halted member.**
 - **The review of commit 4 (section 37, Nov 29), `db5750838`: the blocking finding (a halted leader keeps an owed abandon unanswered) is not confirmed on TCP, RDMA live NOTRUN; an `O_APPEND` `write()` that returned about 9 s past its 30 s is fixed. PASS on `xorinox` for the runs listed; the worker's sleep backoff is unchanged, a question open. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **The whole-file gate for K201's cut (section 38, Nov 29): PASS on macOS and `xorinox` (units, mutants, TSan, ASan/UBSan, mounted runs that never raise it). Nothing on this branch calls it. NOTRUN: gcc 11, `make test-all`, a mount in which it goes up.**
+- **The owed abandon's pace and the halted leader over RDMA ([section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29)), `a9bd9dfb1`: the worker's sleep backoff is replaced by a paced wait that events end, PASS on `xorinox` for the runs listed. Over RDMA on `fcstor005` an owed abandon was answered 15.0 s after the quorum returned, and `open()` and `mkdir()` begun then succeeded only after 30.1 s, with the change and without it: the test's 20 s bound FAILS there. NOTRUN: `make test`, `make test-all`, a cluster across hosts.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -2805,7 +2806,7 @@ Not fixed, same cause, seen by reading and in the log: after a foreign-open refu
 |---|---|
 | S1, a refused `pthread_create` of the owed worker | Fixed. Before: the reservation was never cancelled until unmount, and later `write()`s of that file returned -1 `EAGAIN`. The open retry worker's pass now calls `append_abandon_pass`, which starts the worker if something is owed. `efs_fuse_init` cannot fail the mount (it returns `void`), so the mount is not failed. Unit case in `test_k191_owed_abandon.py` |
 | S2, `append.h` | The contract states the file hold and the owed abandons as built |
-| S3, the worker's `usleep` backoff (2 to 100 ms) | **Not changed.** An abandon can be answered early with no later client event: the server's `BUSY` (a member not running; a stale exact-image conflict, which `host_append_abandon` maps to it). A wait on events only would leave it owed for ever on a quiet mount. Two more early answers, a session the owner reports `FENCING` and a second `UNREGISTERED`, were not traced to any client event either. The older loop in `append_abandon_identity` (devel code) is listed for commit 5 |
+| S3, the worker's `usleep` backoff (2 to 100 ms) | **Not changed at this commit; changed in [section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29).** An abandon can be answered early with no later client event: the server's `BUSY` (a member not running; a stale exact-image conflict, which `host_append_abandon` maps to it). A wait on events only would leave it owed for ever on a quiet mount. Two more early answers, a session the owner reports `FENCING` and a second `UNREGISTERED`, were not traced to any client event either. The older loop in `append_abandon_identity` (devel code) is listed for commit 5 |
 | S4, `follow_only` and the wait stubs | No change. On macOS, removing `own.follow_only = 1` in `put_ticket_owner.c` fails `test_put_ticket_owner.py` and `test_put_ticket_compact.py`; dropping the `follow_only` test in `efs_client_rpc_bounded` or `efs_wait_over` (`progress.c`) fails `test_k171_progress.py`. `test_k171_ticket_wait.py`, which uses the stubs, passes each of those three |
 
 ### Two notes of the review, answered by reading
@@ -2892,3 +2893,99 @@ Binaries, SHA-256 prefixes: after, `efs-fuse 0cfb624e`, `efs-mgmt ecdbb8d3`, `te
 Binaries, SHA-256 prefixes: `efs-fuse be016cd9`, `efs-mgmt 67ffd801`, `tests/faults/efsd 4aae059f`. Text logs, outside Git: `~/efs-artifacts/k171-commit4b-20261129/xorinox/logs-gate.tar.gz`, SHA-256 `6529d7440ac525ddea01e688fd73ce727eb234d40f874e149659d9c343656186`.
 
 **Reproduce:** from a tree of this section's commit, `python3 tests/test_k171_unit_gate.py` (`EFS_TEST_TSAN=1` or `EFS_TEST_SANITIZE=1` for the sanitizer builds), `python3 tests/test_k171_held_unit_deadline.py`, `python3 scripts/evidence/k171/held_unit_mutants.py`, `python3 scripts/evidence/e2/report_units_mutants.py`, and the commands of the table. `sanitizer_check.sh` needs a tree that has not been built. `k122/report_loop_mutants.py <output directory>` takes its baseline from Git, or from `K122_BASELINE_SOURCE`: a file with `src/client/write.c` of `ac1862cc5`. Cleanup: remove the tree and the output directory.
+
+## 39. S3: the owed abandon's pace, and the halted leader over RDMA (Nov 29)
+
+**Verdict: S3 is built: PASS on `xorinox` (gcc 14.3.1) for the build, unit tests, mutants, TSan, ASan/UBSan and mounted runs over loopback TCP listed. The halted-leader case ran over RDMA on `fcstor005` (gcc 11.5.0): the owed abandon is answered, and `open()` and `mkdir()` do not fail, but with an abandon owed they took 30.1 s, so the test's 20 s probe bound FAILS there, with this change and without it.** NOTRUN: `make test`, `make test-all`, the unit tests and mutants on gcc 11, a cluster across hosts, `node9900`, `fstor007`. Purpose: K171 and K191 (neither closes); the coordinator's rulings on S3 and B1 of [section 37](#37-commit-4-the-review-of-nov-29-a-halted-leader-while-an-abandon-is-owed). Code: `a9bd9dfb1` (parent `7a77fb889`); the tree tested is `faad56e0b`, which adds the code graph only.
+
+### The change
+
+In POSIX terms: after an `O_APPEND` `write()` fails, the mount cancels its reservation in the background. Until that is answered a further `write()` of the file waits (-1 `EAGAIN` at its end). No call returns anything new.
+
+Before, the worker slept 2 to 100 ms (`usleep`) before every round. Now:
+
+- A send that ends **before its own 10 s bound** without a verdict is followed by a wait on a condition, on the client's `BUSY` ladder: 50, 100, 200, 400, then 800 ms. The ladder has one definition (`include/efs/busy_pace.h`), shared with `rpc_writer_retry_pause`. This covers the server's `BUSY` and every other early answer: a session reported `FENCING`, a second `UNREGISTERED`, a local failure.
+- Why timed: the server answers `BUSY` for a member that is not running and for a conflict with another transaction on the file's row, and no client event says that either has passed.
+- A new owed abandon, a `write()` that starts to wait for the file, a change of a group leader noted by another thread, and unmount end the wait at once. Such an event gives one immediate round; the ladder is not started again. A leader noted by the worker's own send is no event: that send already went on to it, and a note that changed on every send would remove the pause.
+- A send that **ran to its bound** is followed by the next at once. It spent its 10 s waiting for the reply or a connection. This is the reading taken of "every other outcome waits on an event": a further wait for some event would leave the reservation uncancelled on a mount with nothing else to do.
+
+Against the old head, a lasting `BUSY` is now asked at most 1.25 times a second for each round instead of 10, and the first repeat comes after 50 ms instead of 2 ms. The writer's own loop (`append_abandon_identity`, devel code) is unchanged.
+
+Code: `append.c` (the worker), `inode_rpc.c` (a hook, `efs_client_leader_moved`, called when the noted leader of a group changes). Tests: `test_k191_owed_abandon.py` gains the ladder's call count, each wake-up within 400 ms on the 800 ms step, the ignored own note, the immediate resend after a send at its bound, and unmount during a wait; its first new assertion fails on the old `append.c`. `test_client_leader_forget.py` checks that the hook runs once per change. Twelve other test harnesses gain the new header or the hook's declaration.
+
+### Runs on `xorinox` (Rocky 10, gcc 14.3.1, Python 3.12, 16 CPUs; mounts: three members and the mounts on one host, 1 GiB quota each, TCP on loopback, buffered)
+
+| Run | Result |
+|---|---|
+| `make -j16 tests/faults/efsd efs-fuse efs-mgmt`; `make -k -j16 test-bins` | built, no warning in `append.c` or `inode_rpc.c`; every test binary links |
+| the 154 test commands that read `inode_rpc.c`, `efs_fuse/append.c` or `client_internal.h` and start no daemon, 6 at a time | 154 pass, 21 s |
+| `pool_mutants.py 'K191: owed'` | 27 of 27 killed, 71 s (macOS also 27 of 27) |
+| `sanitizer_check.sh` `tsan` and `asan`, `EFS_SAN_ONLY='k191_owed_abandon k191_one_file'` | PASS, 2 of 2 each |
+| `test_k191_owed_abandon.py` repeated about 60 s each: plain, TSan, ASan/UBSan, plain beside 32 busy loops | 8, 8, 8 and 7 runs, no failure (row 30 s; one run with its compile about 8 s) |
+| `halted_leader_mutants.py` | 2 of 2 killed, 160 s |
+| mounted: `k171_halted_leader_abandon` (abandon answered 6.2 s, `open()` and `mkdir()` longest 6.1 s), `k191_failed_append`, `k191_late_reserve`, `k129_idle_appender`, `k129_dead_appender`, `k137_shared_append`, `k137_foreign_hold`, `k188_held_append` (open, closed, stale-cut, lost, relen, held), `k42_peer_stop_open` | PASS; no mount or process left |
+| `k137_foreign_hold`, six runs in all | PASS. In the first, one waiting mount sent 9 cancel requests for its one acknowledged cancel, the test's upper bound; the other mounts of that run and all mounts of the five repeats sent 1. These come from the writer's own loop, not from the worker |
+
+Binaries, SHA-256 prefixes: `efs-fuse 034ca5c0`, `efs-mgmt 00526203`, `tests/faults/efsd 99c49dfe`.
+
+### The halted leader over RDMA (`fcstor005`)
+
+Host: gcc 11.5.0, Python 3.9.25, 24 CPUs, `mlx5_0` with an Ethernet link layer (RoCE), port active; `EFS_TRANSPORT=rdma`, `EFS_RDMA_DEV=mlx5_0`; three members and the mounts on this one host, set up over TCP on 127.0.0.1 (listeners seen: ports 18300 to 18306), 1 GiB quota each, buffered. Every member and mount of every run logged `transport rdma` (`transport tcp` in the TCP run). Test and steps as in [section 37](#b1-does-one-silent-member-keep-the-abandon-unanswered); "without the change" is the product code of `7a77fb889` built on the same host. Times from the return of the quorum.
+
+| Run (count) | Abandon answered | `open()` / `mkdir()` | Test |
+|---|---|---|---|
+| RDMA, abandon owed, probes at once (2) | 15.0 s | one call each, success, **30.1 / 30.1 s** | FAIL (20 s bound) |
+| the same without the change (2) | 15.0 s | one call each, success, **30.1 / 30.1 s** | FAIL (20 s bound) |
+| RDMA, abandon owed, probes once it is answered (1) | 15.0 s | one call each, success, 5.0 / 5.0 s | PASS |
+| RDMA, **nothing owed**, 30 s outage (2) | none owed | 133 and 134 / 125 calls, none failed, longest 5.0 / 10.0 s | PASS |
+| TCP, abandon owed, probes at once (1) | 6.1 s | 16 / 15 calls, none failed, longest 6.1 / 6.1 s | PASS |
+
+In every run that had the failing `write()` it returned -1 `EIO` at 30.3 s, and another mount read the first append's 131,072 bytes and no NUL byte.
+
+- **The abandon's 15 s:** its first send, to the halted member, ends at its own 10 s; the next dials that member, gives up after 5 s and is answered by another voter (`slow-ok type=71`, 5.0 s). No run over RDMA logged `node-waiter-cut`: there is no reply-wait cut.
+- **The 30.1 s calls:** two `LOOKUP`s (type 43) sent to the halted member when the probes start. Each receive fails with a network error 30 s later (`why=recv rc=-6`) and the call then succeeds on another member. A program sees `open()` and `mkdir()` succeed, 30 s late, close to the 30 s at which a call gives up.
+- **Not explained:** why the first calls meet the halted member for 30 s with an abandon owed and for at most 10 s with nothing owed. [Section 37](#b1-does-one-silent-member-keep-the-abandon-unanswered)'s stand-in showed 30 s calls with nothing owed too; this run did not repeat that over real RDMA. The wait is a `LOOKUP`'s, which this branch does not change (K106's subject).
+
+Limits: one host, loopback addresses through one adapter, one halted member, three members; no InfiniBand link, no cross-host run.
+
+Binaries, SHA-256 prefixes: with the change `efs-fuse 553aed9a`, `efs-mgmt f6a96282`, `tests/faults/efsd cd28fbdc`; without it `efs-fuse 49d3b61a`, `tests/faults/efsd 4a7063e8`.
+
+### Added to the commit 5 list
+
+- **A server that holds the abandon until it can answer** (S3, option b; server code, not designed): on a conflict with another transaction on the file's row, `host_append_abandon` waits for that transaction to resolve and runs again; while the member is not running it parks the request until the member runs or can name the leader. Both end at the sender's deadline, and the client's pace for these two answers then goes.
+- **errno:** an `fsync()`, `close()` or `O_SYNC` `write()` whose sync `REPORT` was not sent for lack of time returns -1 `EIO` also on a full store, where the K176 rule says `ENOSPC` ([section 37](#two-notes-of-the-review-answered-by-reading)).
+- **A 3.2 s resend wait** reported by the K190 client work: its five refusals on devel each show 3.15 to 3.22 s between two `stale-class` lines of one unit's records, which the writer-view `BUSY` pauses (3,150 ms) would fit. Not looked at here.
+- The `REPORT` re-send in `write.c` keeps its own copy of the ladder (50 ms doubling to 400 ms).
+- Listed before: the `usleep` of `append_abandon_identity`; the cache wait and the report-room wait do not follow the PUT; a pressure pass that applied nothing counts as a drain.
+
+### Reproduce
+
+Linux with FUSE, a tree of this section's commit; each step under 300 s.
+
+```bash
+make -j16 tests/faults/efsd efs-fuse efs-mgmt
+```
+
+```bash
+python3 tests/test_k191_owed_abandon.py && python3 tests/test_client_leader_forget.py
+```
+
+```bash
+python3 scripts/evidence/k171/pool_mutants.py 'K191: owed'
+```
+
+```bash
+EFS_SAN_ONLY='k191_owed_abandon k191_one_file' bash tests/sanitizer_check.sh tsan
+```
+
+(`asan` likewise; the script wants a tree that has not been built.) The mounted tests of the table are `python3 tests/test_<name>.py`. The 154 commands are those of `tests/budgets.tsv` and the remaining files of `tests/` whose source names one of the three files and does not use `k33_daemons`; the list as run is in the log archive.
+
+RDMA, on a host with an active RDMA device (build with `EFS_FUSE_PREFIX` set if the system's libfuse is too old):
+
+```bash
+EFS_TEST_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 MEMBER_PROOF=1 python3 scripts/evidence/k171/ports_run.py 18300-18399 tests/test_k171_halted_leader_abandon.py
+```
+
+Add `K171H_QUIET=1` or `K171H_CONTROL=1` for the other two modes, and `EFS_TEST_TRANSPORT=tcp` for the TCP run. Without the change: the same in a tree with `git diff a9bd9dfb1 7a77fb889 -- src include Makefile` applied. Expected with an abandon owed and probes at once: FAIL on the probe bound. Cleanup: remove the tree and `TMPDIR`; a failed run keeps its directory there and says where.
+
+Text logs, outside Git, in `~/efs-artifacts/k171-s3-20261129/` (SHA-256): `xorinox/logs.tar.gz` `950ee3dffe1fc21a279e9d1265a1d57c9dd9356477e89c9692d3f5588eb7212d`, `fcstor005/logs.tar.gz` `dc37f4aacb7035fc8ccd4d92014ded942214c8e69e26e4aebf65dd4602046e20`. The remote trees were deleted.
