@@ -1674,7 +1674,6 @@ static void *chunk_get_worker(void *arg)
         return NULL;
     }
     if (acq == 0) {
-        efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
         /* The cached image is the base. Spans published after it was
          * stored are not in it; paint them or the read hides a peer
          * (peer_overlap_pwrite_chunk_straddle). */
@@ -1682,8 +1681,11 @@ static void *chunk_get_worker(void *arg)
             ? overlay_chunk_deltas_ce(job->ino, job->ci, job->chunk,
                                        chunk_size, &cached_view)
             : EFS_ERR_STALE;
-        if (job->rc == EFS_OK)
+        if (job->rc == EFS_OK) {
+            /* Own unpublished bytes last, as after a fetch: a peer's span painted over them hid them. */
+            efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
             return NULL;
+        }
         /* A span this map names is gone (folded and reaped): the cached
          * base is stale too. Drop it and fetch against a fresh row. */
         efs_rdcache_invalidate(job->ino, job->ci);

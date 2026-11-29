@@ -37,6 +37,10 @@ assert 'return read_round_check(ino, inode.content_epoch, 0, 0, moved);' in afte
 attr = (root / 'src/meta/meta_apply/attr.c').read_text()
 collect = attr[attr.index('int efs_meta_apply_getattr_rev('):]
 assert collect.index('load_append_cur(') < collect.index('&pend, &again);'), 'frontier read after the recheck'
+# A cache hit paints published spans first and this client's unpublished bytes over them, as a fetch does.
+hit = fn(read, 'static void *chunk_get_worker(')
+hit = hit[hit.index('if (acq == 0) {'):hit.index('efs_rdcache_invalidate(')]
+assert hit.index('overlay_chunk_deltas_ce(') < hit.index('efs_dcache_overlay('), 'own bytes painted under the spans'
 # The staging evictor's thread bounds the seen-epoch table.
 assert 'efs_client_epoch_sweep();' in fn((root / 'src/client/stage_evict.c').read_text(), 'static void *stage_evict_main(')
 
