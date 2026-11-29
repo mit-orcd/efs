@@ -815,7 +815,7 @@ static int dirop_fail_on(int rc)
     int ok;
 
     if (rc == EFS_OK || rc == EFS_ERR_EXIST || rc == EFS_ERR_NOT_FOUND ||
-        rc == EFS_ERR_NOT_EMPTY)
+        rc == EFS_ERR_NOT_EMPTY || rc == EFS_ERR_ISDIR || rc == EFS_ERR_NOTDIR)
         return 0;
     if (raft_dbg_on())
         return 1;
@@ -7739,6 +7739,10 @@ static uint8_t rc_to_inode_status(int rc)
         return EFS_INODE_RPC_INVAL;
     if (rc == EFS_ERR_NOT_EMPTY)
         return EFS_INODE_RPC_NOT_EMPTY;
+    if (rc == EFS_ERR_ISDIR)
+        return EFS_INODE_RPC_ISDIR;
+    if (rc == EFS_ERR_NOTDIR)
+        return EFS_INODE_RPC_NOTDIR;
     if (rc == EFS_ERR_NODATA)
         return EFS_INODE_RPC_NODATA;
     if (rc == EFS_ERR_OVERFLOW)
@@ -23463,7 +23467,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
     if (rc == EFS_OK && dent.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && (dent.type & S_IFMT) != S_IFDIR)
-        rc = EFS_ERR_INVAL;
+        rc = EFS_ERR_NOTDIR;
     if (rc == EFS_OK) {
         csh = efs_kv_inode_shard(dent.ino);
         if (!host_hosts(h, efs_raft_shard_group(csh))) {
@@ -23478,8 +23482,10 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
     }
     if (rc == EFS_OK)
         rc = efs_meta_apply_resolve_tx(h->kv, parent, name, host_txn_coord, h, &dent, &row);
-    if (rc == EFS_OK && (!S_ISDIR(row.mode) || row.ino == EFS_ROOT_INO))
+    if (rc == EFS_OK && row.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
+    if (rc == EFS_OK && !S_ISDIR(row.mode))
+        rc = EFS_ERR_NOTDIR;
     if (rc == EFS_OK)
         rc = host_victim_check(h, v, row.ino, row.generation, &row, &hint, 0);
     if (rc == EFS_OK && row.layout == EFS_META_LAYOUT_SPLITTING)
@@ -25764,9 +25770,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                 xdir = (ndent.type & S_IFMT) == S_IFDIR;
                 nsh = efs_kv_inode_shard(ndent.ino);
                 if (is_dir && !xdir)
-                    rc = EFS_ERR_INVAL; /* dir over non-dir: ENOTDIR */
+                    rc = EFS_ERR_NOTDIR; /* dir over non-dir */
                 else if (!is_dir && xdir)
-                    rc = EFS_ERR_INVAL; /* non-dir over dir: EISDIR */
+                    rc = EFS_ERR_ISDIR; /* non-dir over dir */
             }
         } else if (xrc != EFS_ERR_NOT_FOUND) {
             rc = xrc;
