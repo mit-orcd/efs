@@ -1,15 +1,136 @@
 # Merge gate: room, and two unit tests over 5 s under load (2026-11-29)
 
-Purpose: before-data and a proposal for the merge gate (waves 155 to 158). Release gate: every merge into devel.
-Verdict: **analysis only. Nothing is changed in the gate, the product or a test; no budget row is touched.**
-Reproduction of the over-limit run: **PASS** (1 whole gate).
-Proposed runner change (three heavy writers run alone) in gate position: **PASS** for the two targets, 2.0 and
-2.3 s, no new over-limit command (1 whole gate). It frees only 7 s of budget; 70 s needs rows lowered (ruling).
-Sanitizers: **NOTRUN** (no product file changed). RDMA tests: **NOTRUN** (they fail in the private namespaces used here).
+Purpose: before-data, a proposal and the released changes for the merge gate (waves 155 to 158). Release gate:
+every merge into devel.
+
+Verdict of the released changes, seven whole gates in private namespaces on fcstor007 ([results](#measured-released-changes)):
+
+| Criterion | Verdict |
+|---|---|
+| Lower budgeted total, no row touched | **PASS** (modelled): 1679 to 1604 s of 1750; 1614 s if the RDMA commands that did not run here stay alone |
+| `read_proof_shutdown` and `opid_admission` pass in the second lane | **PASS**, 3 of 3 full-change gates; the RDMA hardware tests beside them: **NOTRUN** |
+| No command over its limit in 3 of 3 gates | **FAIL**. Every gate of both trees has the same 10 namespace over-limit commands. Change gate 5 had 3 more, among them `query_delta` DIRS 5.4 s and `test_kv_lsm` 5.1 s; devel was over for those two in 0 of 3 |
+| Running the three writers alone stops those two overruns | **Not shown**: 3 gates per tree here; with the same-day analysis gates (devel `0f0a1c05b`), over in 1 of 5 gates with that change and 1 of 4 devel gates |
+| `posix_expiry` readiness waits, outside the namespaces | **PASS**, 3 of 3 |
+| Whole gates | **FAIL**: 18 failures, the same set in devel and in the change (one devel gate had a 19th, [K144](../k/K144.md)) |
+
+Analysis (before the release): reproduction of the over-limit run **PASS** (1 whole gate); three heavy writers alone
+**PASS** for the two targets in that one gate. Sanitizers: **NOTRUN** (no product file changed). RDMA tests:
+**NOTRUN** (they fail in the private namespaces used here). Gate hosts: **NOTRUN**.
+
+## Released changes (rulings of the same day)
+
+| Change | Commit | Budgeted total |
+|---|---|---|
+| Three heavy writers run alone; `leak_gate`, `storage_root_inventory`, `make_test_recipe` pooled | `ff55cb928` (tested as `10688edce`) | 1679 to 1672 s |
+| Second lane in the exclusive phase | `d97634949` (tested as `3ab637dc0`) | 1672 to **1604 s** of 1750 |
+| `posix_expiry`: readiness waits for two `sleep(3)` | `970435378` (tested as `ed0c0e597`) | unchanged (row untouched) |
+
+No budget row, limit, test assertion or product file changes. The gates ran before the branch was rebased onto devel
+`5ec369398`, which added documents, the graph and one evidence script; outside `graphify-out` the rebased tree differs
+from the tested one only by those and by this work's page and evidence scripts. The rebased tree itself: **NOTRUN** in a
+whole gate (recipe check at 1604 s, runner self-test, docs check and code-graph tests pass on the Mac).
+
+**Second lane.** Commands in neither list still run alone, first. Then `read_proof_shutdown` and `opid_admission` run
+one after the other (`LANE`) beside the series of the `BESIDE` list: the RDMA binaries and harnesses, the six
+shutdown tests not in `LANE` that were exclusive, `bench_latency`, `bench_lookup_walk`, `bench_published`,
+`session_latch_tsan`, `direct_read_fork_oracle`. The list names each command, so a new test starts alone. Kept
+alone: process discovery (`client_processes`, `server_processes`, `cluster_stop`); prefill and fault clocks
+(`pack_dup_candidate`, `w166_authority`, `report_stepdown`, `stop_progress`); the three writers; timing assertions
+(`stage_evict_lru`, `make_test_summary_runner`, `bench_profile` with a 0.15 s deadline case); `bench_cli` (it timed
+out in the pool, commit `6a8a95bab`). The two series declare 70 and 68 s, so the model counts 70.
+`scripts/refit_test_budgets.py` does not model the lane and reads 68 s higher.
+Remaining risk: `shutdown_stuck_worker` and `shutdown_blocked_io` pick a port and release it before their daemon
+binds, while the lane's clusters pick ports; a collision is possible, as it is in the pool.
+
+**Readiness waits.** With `--expiry`, `start()` of `tests/live/gc_reclamation.py` polls `efs-mgmt status` until every
+group has a leader and every member has reported to that node (a first start waits only for the join and
+`raft-mkfs` that follow it); the member rejoin waits the same way. Every other mode keeps its `sleep(3)`: **NOTRUN**.
+
+## Measured: released changes
+
+Devel `587e15d2c` against the branch at `ed0c0e597`, same host, same namespaces, order of gates: change, devel,
+devel, change, change, devel, change. Gate 1 held the first change only; the lane and readiness-wait files were
+copied into the change tree during gate 2, which ran devel. So gates 4, 5 and 7 are the full change. On the host `compare.sh` ran gates 1 to 6 and a one-off script, not kept in
+the repository, chained gate 7; the committed `compare.sh` runs all seven.
+
+| Gate (s, limit 5) | Tree | `query_delta` DIRS | `test_kv_lsm` | Wall | FAIL | Over-limit beyond the common 10 |
+|---|---|---|---|---|---|---|
+| 1 | first change only | 1.9 | 2.2 | 1129 | 18 | none |
+| 2 | devel | 2.0 | 2.2 | 1132 | 18 | none |
+| 3 | devel | 2.2 | 2.3 | 1116 | 19 | none |
+| 4 | change | 1.9 | 2.2 | 1106 | 18 | none |
+| 5 | change | **5.4** | **5.1** | 1103 | 18 | `query_delta` DIRS, `test_kv_lsm`, `k96_status_slots_live` 11.2 of 10 |
+| 6 | devel | 4.2 | 3.6 | 1138 | 18 | `append_transaction` 5.5, `snap_import_pump` 5.4 |
+| 7 | change | 2.0 | 2.6 | 1102 | 18 | none |
+
+- The common 10: `bench_profile`, `d39_model` shards 0 to 2, `own_run_lanes`, `runtime_exe_identity`,
+  `server_processes`, `soak_deep_phase_only`, `txn_retire` (10.0 to 12.3 of 10), `valgrind_verdict`.
+- Wall median: devel 1132 s, change 1103 s (3 gates each).
+- `query_sort_peak_negative`: devel 3.9, 4.2, 3.8; change 3.0, 3.3, 3.3 s. `query_subtree_negative`: devel 3.8,
+  4.1, 3.4; change 2.8, 3.3, 3.4 s. Still near the limit in every gate: `memory_rule` 4.8 to 4.9 s, both trees.
+- Alone, 3 runs per tree, the eight commands whose pool position changes differ by at most 0.1 s; `query_delta`
+  DIRS 1.84 to 1.90 s, `test_kv_lsm` 1.97 to 1.98 s.
+
+**Second lane** (seconds, 3 gates per tree; devel runs both tests alone):
+
+| Command | Budget | Devel in gate | Change in gate | Alone, devel / change |
+|---|---|---|---|---|
+| `read_proof_shutdown` | 45 | 24.1 24.5 26.3 | 24.3 25.8 **26.3** | 26.40 26.16 26.03 / 27.35 26.23 26.45 |
+| `opid_admission` | 25 | 17.0 17.0 17.0 | 17.0 17.0 **17.0** | 17.03 x3 / 17.03 x3 |
+| `shutdown_blocked_io` (beside) | 15 | 11.3 11.3 11.3 | 11.3 11.3 11.3 | not run |
+| `shutdown_stuck_worker` (beside) | 10 | 6.7 6.7 6.7 | 6.7 6.7 6.7 | not run |
+| `bench_published` (beside) | 10 | 4.2 4.3 5.4 | 3.3 4.4 4.8 | not run |
+
+Every other command of the lane's neighbour list passed 3 of 3 change gates, except these ten, which did **NOTRUN**
+as real tests in either tree: `test_rdma_xprt` and `test_rdma_segmented` (7 modes) fail at once without the device,
+`rdma_memcheck` and `qualify_rdma_live` report NOTRUN. With those ten back in the alone series the model gives
+1614 s. Each assertion's own deadline was not timed separately; the table gives whole-test time against the budget.
+
+**Readiness waits.** The namespaces run tests as root, so `posix_expiry --private` fails at its authorization check,
+before any restart, in all seven gates. The flow was therefore run directly (ports 18510 to 18513, `--no-posix`,
+`expiry-run.sh`), 3 runs per tree after the gates: devel 110.87, 111.11, 110.73 s; change 99.90, 102.10, 101.96 s
+(medians 110.87 and 101.96, -8.9 s). All six passed and left no mount; the change runs logged 3 restart waits and 3
+rejoin waits each. One earlier direct run of the change (115.1 s, passed) ran beside gate 2. The row (145 s) is
+unchanged. `test_qualify_driver` and `test_gate_rounds_cancel` read the changed file and fail in the gates on both
+trees; both passed on both trees in a network namespace without the process namespace (`slicers.sh`). The ten other
+tests that read it passed in every gate.
+
+**What the stall in gate 5 was, and what it corrects.** Samples every 2 s while the two tests ran:
+
+| Window | `md0` write | write await, `sda` / `sdb` | `query_delta` DIRS |
+|---|---|---|---|
+| Change gate 4, +818 s | 91 MB/s, 5,599 writes/s | 0.11 / 0.09 ms | 1.9 s |
+| Change gate 5, +815 s | 20 MB/s, 1,629 writes/s | **5.19** / 0.07 ms | 5.4 s |
+| Devel gate 6, +819 s | 40 MB/s, 440 writes/s | **17.32** / 0.70 ms | 4.2 s |
+
+- A stall does not need a large write burst: in gate 5, with the three writers out of the pool, the mirror member
+  `sda` answered 5 ms late at 20 MB/s while `sdb` answered at once, and `md0` waited for it. The write burst of the
+  section below is one trigger at most. The earlier gate with the two victims alone also shows `sda` slower (36.7
+  against 5.0 ms); other slow samples show both members equal. Over whole gates each member has only 1 to 6 samples
+  above 2 ms, `sda` up to 17.3 ms, `sdb` up to 9.0 ms.
+- Why `sda` is slow at those moments: **NOTRUN** (drive health needs root). Whether the gate host `fstor007` behaves
+  the same: **NOTRUN** (no samples there).
+- The sampled per-case writer list is partial (processes under 2 s are missed), so it does not rule a writer in or out.
+
+**Found beside this work, on devel.** Gate 3 (devel `587e15d2c`): `test_e3_catchup.py 4`, round 2. After a SIGTERM
+restart returning member 1 served `r2/w2-00000` with the right length (47,831 bytes) and different, non-zero bytes
+from offset 0, 0.46 s into the probe, while its applied index (17,417) was behind the leader's (17,449). In POSIX
+terms: `read()` of an acknowledged file returned success with wrong bytes. 1 of 7 gates. This is the case row
+[K144](../k/K144.md) waits for. Log `dev/gate-3/fail-853.log`, sha256
+`24c9e15427bef25eff0c3a8ad4376de5df61a8978237e485c8e037fb7b12b412`; the cluster's stores were deleted by the gate
+script's cleanup, so the log is all that remains.
+
+Raw output: `~/efs-artifacts/gate-budget-release-20261129/` on ORCD (324 files; sha256 of `SHA256SUMS`
+`11575db070304f06cee490d03f6cfd5b5454dd3efeee417003d761c5c5ca9a95`). Its `final/` directory holds the report scripts and outputs cited here; they replace the
+`report-*` files and report scripts at its root (the root disk report lists the gate runner as a writer, which is
+counter accumulation, not its own writes). Not kept: built trees and the stores of the direct expiry runs. Build identity (sha256 prefixes): `efsd` devel `695146ab`, change `179925a7`; `efs-fuse` devel
+`0c1d0bf1`, change `11441e88` (full values in `identity.txt` there). Tree transfer: base archive `6ede10a1e` plus
+`git diff --binary`; the change diff `full.diff.gz` is sha256 `fd89638a`.
 
 ## Source, environment, method
 
-- Tested source: devel `0f0a1c05b`, built with `make -j24 test-bins` against `$HOME/efs-deps/libfuse`.
+- Tested source of the analysis: devel `0f0a1c05b`, built with `make -j24 test-bins` against `$HOME/efs-deps/libfuse`.
   Model totals are also given for devel `35329a2ce` (16 commits later, 4 new rows). Its `src/kv/kv_snap.c` change adds an overflow refusal only;
   `src/kv/kv_lsm.c` is unchanged.
 - Host `fcstor007`: 24 cores, `/tmp` on `md0` (xfs, md RAID1 of two SATA SSDs, MR000480GXBGH).
@@ -33,8 +154,14 @@ tree `W/tree`; each script's header names its namespace wrapper):
 | Pause change, writer progress | `scripts/evidence/gate-budget/tomb.py` with 100 runs and 48 loops, in the tree |
 | Long tests, timestamped | `scripts/evidence/gate-budget/phases.sh` |
 | `raft-mkfs` wait | `scripts/evidence/gate-budget/mkfs_probe.py`, in the tree |
+| Released change against devel | `scripts/evidence/gate-budget/compare.sh W` with `W/dev/tree` and `W/new/tree` built and `gate-sampled.sh` in `W` |
+| Quiet-host runs of the lane, runner and expiry tests | `scripts/evidence/gate-budget/after.sh W` (uses `scripts/evidence/gate-budget/expiry-run.sh`) |
+| Tables of both | `scripts/evidence/gate-budget/compare-report.py W 4` |
+| Disk and CPU while the two tests ran | `scripts/evidence/gate-budget/windows-report.py W/dev/gate-2 ...` (every gate directory) |
+| Mirror members in a window | `scripts/evidence/gate-budget/stall.py W/new/gate-5 808 822 W/new/gate-4 810 822 W/dev/gate-6 815 825` |
+| The two tests that fail only in the process namespace | `scripts/evidence/gate-budget/slicers.sh W` |
 
-For the later gates the only change is the scratch tree's runner (below).
+For the analysis gates A and B the only change is the scratch tree's runner (below).
 Cleanup: `~/bin/edelete --force --delete` of the work directory.
 
 ## Gate time
@@ -67,6 +194,9 @@ waves 60 to 65, when 1.25 times that set the 5 s rows: both have slowed since.
 | `query_subtree_negative`, `raft_rotate_stall`, `snap_import_pump` | up to 3.9 |
 
 ## Cause
+
+The analysis as it stood before the release; the seven gates [above](#measured-released-changes) show that a write
+burst is not needed for a stall.
 
 Medians in seconds, `query DIRS` / `kv_lsm`.
 
@@ -191,16 +321,20 @@ With rows untouched these shorten the wall only, not the budgeted total.
 | `test_k109_stalled_member_unmount` | four drivers side by side | about 25 | about 3 |
 | `test_read_proof_shutdown` (exclusive) | three clusters side by side; asserts stop times | 10 to 15 | 10 to 15 |
 
-## `raft-mkfs`
+## `raft-mkfs` during formation (finding, no row yet)
 
-20 of 20 sequential trials formed 3 members in 2.1 to 2.95 s. With one request to each member every 20 ms during
-formation, 4 of 10 trials had requests that waited 20.0 s and returned -29 although formation succeeded
-(`server_raft_host_mkfs` in `src/server/raft_host.c` polls only `host_formation_ready` and never rechecks that the
-cluster has formed). The 8 calls of 3 gate tests took at most 0.46 s. It is a product race, worth about 0 s in a
-typical gate.
+| | |
+|---|---|
+| Operation | The operator or a test runs `efs-mgmt raft-mkfs <member>`. A management command: no mount exists yet, so no file-system call is involved. |
+| Condition | Several requests while the three members form (the probe's storm: one request to each member every 20 ms). |
+| Seen | Requests block 20.0 s and print `raft-mkfs rc=-29` (UNFORMED) although the seed logged the formation. 4 of 10 storm trials had at least one. With one request at a time, 20 of 20 trials formed 3 members in 2.1 to 2.95 s. |
+| Expected | The request returns when the cluster has formed, with success or an "already formed" answer. POSIX does not govern this command. |
+| On disk | Formation completes; no file data is involved. |
+| Cause | `server_raft_host_mkfs` in `src/server/raft_host.c` polls only `host_formation_ready`, 100 times 200 ms, and never rechecks that the cluster has formed. |
+| In the gate | The 8 calls of 3 gate tests took at most 0.46 s. `tests/live/raft_form.py` retries only -15, so a test that met -29 would fail. |
 
 ## Limits
 
-One host, one gate per variant. The namespace gate of devel reported FAIL 18, NOTRUN 3, OVERBUDGET 12 (RDMA,
+One host. Analysis: one gate per variant. The namespace gate of devel reported FAIL 18, NOTRUN 3, OVERBUDGET 12 (RDMA,
 process-discovery and valgrind tests among the failures; causes not investigated), so it is a timing sample, not a
 verdict. Savings inside long tests were estimated by reading them, not measured. Nothing ran on a gate host.
