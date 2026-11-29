@@ -15,8 +15,9 @@ Private members on loopback, one writing mount, one observing mount, one file un
                      late: the hold is released once a second mount sees the higher chunks' size (or after 6 s).
                      late-timeout: never released, the flush ends BUSY after 8 s. Recorded: what the second mount sees
                      (st_size, whether chunk 0 reads back) while held and for 40 s after; then, still before close(), whether the writer
-                     logged an applied report of chunk 0 and what a fresh mount reads. Without the rule this is only the
-                     baseline.
+                     logged an applied report of chunk 0 and how many records it reported after the release. No process
+                     is started meanwhile (its exec would flush the writer's descriptor). Without the rule this is only
+                     the baseline.
   seq header twoends backwards  4 GiB quota, nothing fails; what holding records costs a live writer. A second thread
                      calls fsync() every 0.5 s (`fsync`: calls by result, the longest).
                      seq: the control, 1 MiB write()s from 0 for 1 GiB or 90 s. No fsync() thread.

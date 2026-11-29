@@ -1587,6 +1587,7 @@ test: test-apply-wait
 test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k201_mounted.py
 	python3 tests/test_bench_published.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py

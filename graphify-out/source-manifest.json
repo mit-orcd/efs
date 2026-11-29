@@ -578,6 +578,7 @@
     "scripts/evidence/k199/resolve_bench.c": 2,
     "scripts/evidence/k201/after_unmount.py": 1,
     "scripts/evidence/k201/ior.sh": 4,
+    "scripts/evidence/k201/k017_inside.py": 5,
     "scripts/evidence/k201/repro.py": 28,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
@@ -2446,7 +2447,7 @@
   "extractor_sha256": "355f470579b44c0442ef38101e52bf2f075fdff4c6cfee8b1ef27d3508974fa5",
   "graphify_version": "0.9.97",
   "input_sha256": {
-    "Makefile": "f3483062b96acadfb610b8a5b66e9198cbfe66e9b70fc4c9cf3ec66c546e4e3d",
+    "Makefile": "7b983aa2623ffb1dc324acea8ce003dc3d533f7fcacc3ec4f105f227dbf8c423",
     "README.md": "5a134bb9f64bef644ab02062caf8385e3437ffeb7a1c92eb9115acb047a7440a",
     "docs/backlog/crash-safe-durable-versions.md": "56f71dccb2a2111c5802e181015069baa9c01e6cd03731c54ee717bb618b14ec",
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
@@ -2476,7 +2477,7 @@
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "db40c812288cc81bf8663ba8bb275e508a11aa277f0ad30232a2213f5399b36c",
     "docs/how-it-works/verification.md": "f6903aae01af5eac47ef837a31544d2033f505803fc9066daadac5198ff9c270",
-    "docs/how-it-works/write-path-map.md": "c77db566f18d870854ef88333d337f1c7599a09118d7baea2ba18f7e029dcc08",
+    "docs/how-it-works/write-path-map.md": "0e6709c7acee4eb19c151800a14c1f5050159d24e38096b33f261ef3d1ad4a28",
     "docs/operations/runbooks.md": "0794184671348626a05380aeca58e9b26c64f4413cd9f6e6893e347b12a486e9",
     "docs/status/2026-10/alpha-1.0-node-addition-20261023.md": "c76ddd28ebefa81863b586dd6b4e49bcefd1b7e09765044bed38a78bdd3c48fb",
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
@@ -3071,7 +3072,8 @@
     "scripts/evidence/k199/resolve_bench.c": "b339b2f1859f856fe95c2c8b658c3778e177ca8350c49b07767b38445c041b7f",
     "scripts/evidence/k201/after_unmount.py": "9a832bcd659a1b848a89eb5b70f6165bc54951dd2293d85dbf9be31e5c3cec9a",
     "scripts/evidence/k201/ior.sh": "95b0cac035d15a4b2974c761beb3f773769a93e79ce6cfff3232ca1d2503a308",
-    "scripts/evidence/k201/repro.py": "68a6e1537f7a9cdf27e58dec009a8332138104cc680c1ac789e459c998b13ce8",
+    "scripts/evidence/k201/k017_inside.py": "da3ec9f3e1b162319813a3efc18365ff6bdb6905b5ca050ef6161a8a67caa252",
+    "scripts/evidence/k201/repro.py": "443653162f87a46392983ac73178f80d68d49e9cf47622958f75d79b7fe27be0",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
@@ -3776,7 +3778,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "1ebb862f49e6d269fc432fa0ac926c10b745aad1fa8bed4b2ca78ef71b6c160b",
+    "tests/budgets.tsv": "e88746c27234bdfb4b0c5c915232012d85598dc3ccfd586663b4184494eb1865",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "5fba896edf5c6dc37ea68e4208867d12b319fd20619a491da5bb6be5a2a39b6c",
@@ -4953,10 +4955,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3906
+    "calls": 3910
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "46d6463975876fc341a50810994505647ec1ae40"
+  "source_commit": "fa2d08e6decd02a11a55c6fb91f77b01c1fec408"
 }
