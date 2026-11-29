@@ -825,7 +825,7 @@ The unit shows the same:
 - **The lower claim cannot shorten the file** (by reading). A `REPORT` raises a size and never lowers it: a lane's end
   is the larger of the stored and the claimed one (`src/meta/meta_apply/publish.c` 473), the inode row's base size is
   only raised (575), and `stat()` takes the largest (`attr.c` 125). A `REPORT` that carries no chunk record applies no
-  size at all (`src/server/raft_host.c` 27830, `count == 0`).
+  size at all (`src/server/raft_host.c` 27837, `count == 0`).
 - **Nothing stays short.** The mount remembers no lower claim: every `REPORT` computes its claims from the records it
   carries, and its record of the published size is only raised by an applied one. After this give-up `write()` is
   refused on every descriptor and every descriptor open at the give-up gets `EIO` from `fsync()` and `close()` until a
@@ -837,18 +837,33 @@ The unit shows the same:
   flush's 8 s wait fails them as it did before. The flush of a whole-mount sync, which only the unmount uses, does not
   wait for another flusher's `PUT`: by reading it can use up its rounds and return `EBUSY` to the unmount's drain, which
   tries again within its own limit. Not changed here.
-- The change: a clean entry's published or given-up object is neither named by the record builder
-  (`dcache_object_of`) nor awaited by its publication unit (`unit_chunk_state`). This also holds for a published object
-  with a newer snapshot in flight, which was sent again before; `efs_client_putid_owns` now answers that this client no
-  longer owns it, so a row the servers no longer have is dropped from the local table.
+- The change: a published or given-up object is neither named by the record builder (`dcache_object_of`) nor awaited by
+  its publication unit (`unit_chunk_state`). This also holds for a published object with a newer snapshot in flight,
+  which was sent again before, and for a chunk made dirty again (below, after the fifth review);
+  `efs_client_putid_owns` then answers that this client no longer owns it, so a row the servers no longer have is
+  dropped from the local table.
 - `dcache_pending_of`: an entry pinned only by its cached body is no longer marked dirty for want of a record. Without
   that, an object given up wholly below the published size (by reading: `report-span-lost` on a rebuild) would keep its
   entry pinned and be marked again at every `REPORT`, with nothing to end it (unit case `pinned-below`). The assertion in
   `test_report_orphan` that such a pin keeps the mark is changed.
-- **Not closed (by reading, not run):** a `write()` called after the give-up is refused with `EIO`, but one already
-  past that check when the give-up happens can still store into the chunk before the discard, which makes the entry
-  dirty again. Its recorded ranges still include the given-up `write()`'s, so the next `PUT` stores them, and with the
-  lost byte inside the chunk and no publication unit holding that chunk, its record is carried.
+- **Known limit, outside K201 (coordinator, Nov 29, after the fifth review; by reading, not run).**
+  - *Calls and condition:* a `write()` returned its count and its stored object is then given up, so `fsync()` and
+    `close()` return `EIO`, while the same chunk also holds newer bytes: a later `write()` into it returned success
+    after that object's `PUT` and before the give-up (the rounds in which `report-stuck` decides leave that time), or a
+    `write()` already past the refusal check stores into it before the discard. A `write()` called after the give-up is
+    refused with `EIO`.
+  - *Effect:* the next `PUT` of the chunk stores and publishes the given-up bytes together with the newer ones. The
+    bytes of a `write()` whose `fsync()` returned `EIO` become readable later, on every mount, because a later write
+    into the same chunk was published. POSIX leaves the data unspecified after a failed `fsync()`. The bytes are stored,
+    the size covers only stored bytes and no chunk row lies above the size, so D70 and D71 of
+    [the decisions](../decisions.md) hold.
+  - *Why no small change closes it:* counting the given-up bytes as lost while newer ones exist would discard
+    `write()`s that returned success. Avoiding that needs the cached image of the chunk rolled back to what it held
+    before the given-up `write()`, which the cache does not keep. A check of the recorded error before a running
+    `write()` stores would close only the second way in.
+  - Internals: with newer bytes cached or in flight the abandon notes no lost byte; a running `write()`'s store makes a
+    discardable entry dirty again, and with the lost byte inside the chunk and no publication unit holding it the record
+    is carried.
 - Unit cases `window`, `committed-flying`, `committed-dirty`, `uncommitted`, `unit-published-pinned`,
   `pinned-no-object`, and the marked half of `pinned-below`; `window`, `committed-flying`, `unit-published-pinned` and
   `pinned-below` fail on `b8bee811b`'s `write.c`. Eight mutants added (66 in `drop_mutants.py`).
@@ -873,6 +888,34 @@ results of the table). In the 3 new-source logs the `REPORT` of the `fsync()` af
 plain, under ThreadSanitizer, under AddressSanitizer with UndefinedBehaviorSanitizer and with `EFS_TEST_TSAN=1`, no
 report; `drop_mutants.py` 66 of 66.
 
+### After the fifth review: a chunk made dirty again
+
+A `write()` whose stored object is given up while newer bytes of the chunk are on their way, and the `PUT` of those
+newer bytes then fails once: the chunk is dirty again over the given-up object, and the next metadata update named
+that object. Had the servers accepted it, other mounts would read bytes of a `write()` whose `fsync()` returned `EIO`
+while the newer bytes were still unstored. Found by reading in the review, not run mounted. The naming rule now looks
+only at whether the object was published or given up, dirty or not; newer bytes wait for their own `PUT`.
+
+No consumer needs the object sent again (by reading). The first and the rebuilt `REPORT` take a record from
+`report_fill_owned`; without one a dirty chunk is marked again (`dcache_pending_of`). A sync call stores dirty chunks
+before it reports. A publication unit with a dirty member is not whole either way. `map_snap_keys` asks the cache for
+the chunk before it asks who owns the row; `map_drop_absent` may drop a local row the servers no longer have, which the
+chunk's own `PUT` brings back.
+
+What changes in a size claim: such a chunk no longer puts its written end into it. For a published object the servers
+took that size when they applied its record; for a given-up one the claim was wrong. If it was the only chunk record,
+the servers apply no size from that update (`count == 0`). A claim comes only from the records an update carries, so
+none reaches into a chunk that has no record. Once the chunk's own `PUT` landed, the next update carries it and claims
+its written end, so the file does not stay short (unit).
+
+Not examined: the owed end of an `O_APPEND` ([K171](../k/K171.md)'s note). By reading, this change can only lower it:
+it is the largest size an earlier update of this mount claimed, cut like any claim, and the change only takes a record
+out of an update. The cut does not depend on that record (an entry whose object is published or given up is judged the
+same with or without it), and the written end claimed is the largest among the records carried.
+
+Unit cases `committed-dirty` (reversed, with the landed `PUT`) and `given-up-redirtied` fail on `8268056ed`'s
+`write.c`; mutant `dirty-reopens-published` puts the old term back.
+
 ## 16. Not covered
 
 | Call | Condition | What it can return |
@@ -887,7 +930,7 @@ report; `drop_mutants.py` 66 of 66.
 | `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`, `ftruncate()`: not reproduced; by reading `ftruncate()` can return `EBUSY` after the same 16 rounds |
 | `write()` | a chunk's store stalls longer than the call's 30 s limit while held chunks fill the cache; any file of the mount (section 6) | `EIO` |
 | `read()` after a later `ftruncate()` upward or far `pwrite()` | the claim ends inside a published chunk and the writer then dies. The path through this change's cut is closed (section 15, last part). By reading, not run: the cached size set below unpublished bytes, by an `O_APPEND` after another mount shrank the file; the late `PUT` of section 15 | the dead writer's bytes past the claim, where POSIX gives zeros |
-| `read()` on another mount | a new `write()` to a given-up chunk before it is discarded (section 15, held window). By reading, not run | bytes of the failed `write()` |
+| `read()` on any mount | a chunk holds newer bytes when a stored `write()` in it is given up, or a running `write()` adds them before the discard (section 15, held window, the known limit). By reading, not run | bytes of the `write()` reported lost, once the chunk is stored again |
 | unmount | a whole-mount sync beside a discarded chunk whose older `PUT` is in flight (section 15, held window). By reading | `EBUSY` to the unmount's drain, which repeats |
 | `stat()`, `read()` on every mount, after `fsync()` returned 0 | `link()` onto a name the mount's own table still holds, with unflushed bytes: [K206](../k/K206.md), run on devel (120 of 120). This branch does not change that path | the file without those bytes |
 

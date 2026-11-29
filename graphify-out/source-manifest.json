@@ -3150,7 +3150,7 @@
     "scripts/evidence/k199/deep_rename.py": "3671562652abcd7ca56bb53bd2b710c000fb832b490c5f2fbb65eeea9940f56a",
     "scripts/evidence/k199/resolve_bench.c": "b339b2f1859f856fe95c2c8b658c3778e177ca8350c49b07767b38445c041b7f",
     "scripts/evidence/k201/after_unmount.py": "9a832bcd659a1b848a89eb5b70f6165bc54951dd2293d85dbf9be31e5c3cec9a",
-    "scripts/evidence/k201/drop_mutants.py": "8da1b3dc6b891f78d446a0756b7583445480a25706b17f4497349e199584b689",
+    "scripts/evidence/k201/drop_mutants.py": "d8e88c46a685c86b9c021add5133166c72ac3e9b430a2372dbde68eb7bbd81a3",
     "scripts/evidence/k201/dropkick.py": "beb295d01152918868e7be592debc93afb6af7267fb95e10edb75ceb24e3278e",
     "scripts/evidence/k201/ftruncate_beside.py": "87e3b2be15fac0dc8a2648651d3b22620fd05ce86a0bb695310153d9a3b32e7c",
     "scripts/evidence/k201/held_rounds.py": "3288dd9ba08eaa5249cfefd627dc82485809ded356e26069bbe56d27eb270103",
@@ -3707,7 +3707,7 @@
     "src/client/stage_evict.c": "b2270935027abfc1dcd66de54aa0620e378ef1199d63b06d7e0fa6a0c036efe5",
     "src/client/stop_control.h": "5bbb6f9a054611f2a3d676b50e44c8a938411220456884ae8b3a08435ee0d2f0",
     "src/client/stop_phase.c": "ff693f481ac8a0ca7c30c0d75cbf6c32508dc2aa6d1248f15172888173d6bed1",
-    "src/client/write.c": "84ec646a4bd1c974467cb342c5ad29abb0cb808b0ca3faefa48bbc2008092e20",
+    "src/client/write.c": "a95ef9d71d5f207e9ed2869991ca4636c97e172a574d9c14acdfba8dd19139b0",
     "src/client/writer_state.c": "ada9b17026996ddebd4179e71fb5d698920f6a57b998688c3cd6856f8d57df1e",
     "src/common/README.md": "4702151bcc1b67b74e9971a1a484b2747f9ddc4724fb0a360d921551aadc23fb",
     "src/common/batch_obs.c": "e72017dfec6c94e04e039bf95b4502104039c7285785b0b33bfe8c3756a195b3",
@@ -4525,7 +4525,7 @@
     "tests/test_k196_txid_unique.py": "02f5f8ebb6820dde8620e83561009bd4b541a85f561a5fb89d16ea56d631b141",
     "tests/test_k201_forced_unmount.py": "4d3c9a0d383b45eab607efb92afa2acdd37c8f5c8080cc9d18eca2491140b2e2",
     "tests/test_k201_mounted.py": "0666ab4540b7ffb5871800660a8b645fec47165b30c6c8e5a3bda69f190be46d",
-    "tests/test_k201_ordered_size.py": "7bc9b2ea1c01a9579f05def1403615e1c69ac33110ade0da79df8dca0cbcdf5e",
+    "tests/test_k201_ordered_size.py": "f433e895a85b875bc16c1d0518b95b9aff29fc662ce36808a19147a4d76a3ba0",
     "tests/test_k201_twoends.py": "5f2072e835524e6ed4ac2b740c07e77de4cdef11e6e944fd11d7332a4e6e92d0",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "a0cc01d3f520f2765732c4d4eb385f847c17074d2e9d6e78da326d2e48de8ce6",
@@ -5084,5 +5084,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f560120ee30783ef2e3e11f3a384ea40b018f60a"
+  "source_commit": "860cf423a937c7239c8e5814fc4f75f119019893"
 }

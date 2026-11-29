@@ -9052,9 +9052,10 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
     s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
-    /* K201: a clean entry's published or given-up object is never named again, whatever still pins the entry. */
+    /* K201: a published or given-up object is never named again, whatever pins the entry; newer bytes of the chunk
+     * wait for their own PUT. */
     if (e && e->object_gen &&
-        (e->dirty || e->committed_object != e->object_gen || e->committed_seq != e->object_seq)) {
+        (e->committed_object != e->object_gen || e->committed_seq != e->object_seq)) {
         memcpy(rec->nodes, e->object_nodes, sizeof(rec->nodes));
         memcpy(rec->checksums, e->object_cks, sizeof(rec->checksums));
         rec->chunk_generation = e->object_gen;
@@ -9586,7 +9587,7 @@ static int unit_chunk_state(efs_ino_t ino, uint32_t ci, uint64_t *object)
         if (e->dirty || e->stalled || e->snap_seq > e->object_seq)
             settled = 0;
         if (!gen && e->object_gen &&
-            (e->dirty || e->committed_object != e->object_gen || e->committed_seq != e->object_seq))
+            (e->committed_object != e->object_gen || e->committed_seq != e->object_seq))
             gen = e->object_gen;
     }
     pthread_mutex_unlock(dcache_mu(s));

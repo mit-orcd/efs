@@ -529,11 +529,21 @@ int main(void){
   /* No lower claim stays behind: once the newer PUT landed, the next REPORT names it and claims its written end. */
   e->object_gen=101;e->object_seq=2;e->snapshots=0;e->wend=300;
   filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==300);}
- /* An object still to be published is named, and so is one under newer bytes. */
- for(int k=0;k<2;k++){begin(k?"committed-dirty":"uncommitted");struct dcache_ent *e=stuck();uint64_t obj=0;
-  if(k){e->committed_object=100;e->committed_seq=1;e->dirty=1;}
-  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.seq[0]==1&&!marks);
-  CHECK(unit_chunk_state(7,0,&obj)==!k&&obj==100);}
+ /* An object still to be published is named, also under newer bytes. */
+ begin("uncommitted");{struct dcache_ent *e=stuck();uint64_t obj=0;
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.seq[0]==1&&!marks);CHECK(unit_chunk_state(7,0,&obj)&&obj==100);
+  e->dirty=1;filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&!marks);}
+ /* A published one is not, under newer bytes either: the chunk is asked for again and waits for their PUT. */
+ begin("committed-dirty");{struct dcache_ent *e=stuck();uint64_t obj=0;e->committed_object=100;e->committed_seq=1;e->dirty=1;
+  filled(&r);CHECK(!r.n&&marks==1&&!r.nheld);CHECK(!unit_chunk_state(7,0,&obj));
+  /* The file does not stay short: once that PUT landed, the next REPORT carries it and claims its written end. */
+  e->dirty=0;e->object_gen=101;e->object_seq=2;e->wend=300;marks=0;
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.seq[0]==2&&r.ir[0].size==300&&!marks);}
+ /* Given up beside a newer PUT that then fails, the entry is dirty again over the given-up object: not named. The retry
+  * lands and the next REPORT names its object. */
+ begin("given-up-redirtied");{struct dcache_ent *e=stuck();e->snapshots=1;e->snap_seq=2;dcache_identity_abandon(7,0,100,1);
+  CHECK(efs_client_lost_byte(7)==UINT64_MAX);e->snapshots=0;e->dirty=1;filled(&r);CHECK(!r.n&&marks==1);
+  e->dirty=0;e->object_gen=101;e->object_seq=2;e->wend=300;filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==300);}
  /* A unit around a chunk whose object is published, its entry still pinned: nothing of it is awaited. */
  begin("unit-published-pinned");{struct dcache_ent *e=landed(7,1,CS);e->committed_object=101;e->committed_seq=1;e->pin_held=1;
   landed(7,2,CS);span(1,2);const uint32_t c[1]={2};shaped(&r,c,1);CHECK(carries(&r,2)&&!r.nheld);}

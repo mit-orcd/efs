@@ -14,9 +14,9 @@ PUB = 'tests/test_pub_units.py'
 STALE, FOLD, FLUSH = ('tests/test_k38_stale_span_replay.py', 'tests/test_fold_observation.py',
                       'tests/test_put_window_callers.py')
 OBJECT_OF = ('    if (e && e->object_gen &&\n'
-             '        (e->dirty || e->committed_object != e->object_gen || e->committed_seq != e->object_seq)) {')
+             '        (e->committed_object != e->object_gen || e->committed_seq != e->object_seq)) {')
 UNIT_OF = ('        if (!gen && e->object_gen &&\n'
-           '            (e->dirty || e->committed_object != e->object_gen || e->committed_seq != e->object_seq))\n')
+           '            (e->committed_object != e->object_gen || e->committed_seq != e->object_seq))\n')
 M = [
     ('never-gone', W, 'int gone = cut != UINT64_MAX && cut == efs_client_lost_byte(ino);', 'int gone = 0;', UNIT),
     ('gone-without-a-record', W, 'int gone = cut != UINT64_MAX && cut == efs_client_lost_byte(ino);',
@@ -88,9 +88,9 @@ M = [
     ('body-replay-end-lost', W, 'uint32_t end = e->wend;', 'uint32_t end = 0 * e->wend;', FOLD),
     # which object a REPORT may name, what is marked again for it, and what counts as settled
     ('given-up-named', W, OBJECT_OF, '    if (e && e->object_gen && dcache_unpublished(e)) {', UNIT),
-    ('dirty-object-unnamed', W, OBJECT_OF, OBJECT_OF.replace('e->dirty || ', ''), UNIT),
+    ('dirty-reopens-published', W, OBJECT_OF, OBJECT_OF.replace('(e->committed', '(e->dirty || e->committed'), UNIT),
+    ('dirty-object-unnamed', W, OBJECT_OF, OBJECT_OF.replace('(e->committed', '!e->dirty && (e->committed'), UNIT),
     ('unit-awaits-published', W, UNIT_OF, '        if (!gen && e->object_gen && dcache_unpublished(e))\n', UNIT),
-    ('unit-dirty-object-unnamed', W, UNIT_OF, UNIT_OF.replace('e->dirty || ', ''), UNIT),
     ('body-pin-marked', W, 'pending = e && !body_only && dcache_keep_on_drop(e);',
      'pending = e && body_only >= 0 && dcache_keep_on_drop(e);', UNIT),
     ('flying-pin-unmarked', W, 'int body_only = e && !e->dirty && !e->stalled && !e->snapshots &&',
