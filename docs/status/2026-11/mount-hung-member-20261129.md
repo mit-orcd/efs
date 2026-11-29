@@ -5,7 +5,7 @@
 connections and never answers fails; with the fix it comes up in 19.1 s.
 RDMA was not run. The full gate is NOTRUN.
 
-- **Purpose / gate:** a mount must come up with one member hung (blocks alpha).
+- **Purpose / gate:** K202, a mount must come up with one member hung (blocks alpha).
 - **Source:** before: devel `4e872f068` (bootstrap in the daemon child, K197) and
   `fea6134da` (before that change). After: `bfa10de37` (product code:
   [`main.c`](../../../src/client/efs_fuse/main.c),
@@ -92,8 +92,16 @@ measurement.
   step that asks it.
 - A member that needs more than 3 s to answer the declaration is passed over by
   discovery and the view. `protocol_check` already counted such a member down.
-  New: if it is the only endpoint on the command line, the mount now fails with
-  `Could not discover cluster from any bootstrap node` where it waited up to 30 s.
+  New, from reading, not run: if it is the only endpoint on the command line
+  (how `scripts/client.sh` is used with one seed), the mount now fails with
+  `Could not discover cluster from any bootstrap node` where it waited up to
+  30 s. `efsd` listens before it starts its Raft host and accepts only after, so
+  a member that is restarting is in that state for as long as that start takes
+  (not measured). Discovery has one try; the view retries.
+- `efs-bench` and the other callers of the two functions get the same 3 s wait.
+- With the first member hung, a background mount spends 19 s of the launcher's
+  30 s in these waits. All timings are of one test at a time, none under a
+  loaded 8-job gate.
 - Session start's two 5 s waits remain when the first member is hung.
 - The member-2-first endpoint order was not rerun with the fix.
 
