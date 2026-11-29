@@ -1097,6 +1097,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_fixture_drain.py
 	python3 tests/test_gc_files_vanish.py
 	python3 tests/test_rename_budget.py
+	python3 tests/test_k206_namespace_size.py
 	./tests/test_namespace_session
 	./tests/test_session
 	./tests/test_erasure
@@ -1679,6 +1680,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_renamed_truncate_live.py
+	python3 tests/test_k206_namespace_live.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir

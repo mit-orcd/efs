@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 161 merge](ledger/20261129-009-wave-161.md): **merged into devel Nov 29 (gate `ee5464f46`)**
 - [Wave 160 merge](ledger/20261129-008-wave-160.md): **merged into devel Nov 29 (gate `8f254c884`)**
 - [Status-index checkpoint before N1 restoration — Nov 29](ledger/20261129-007-status-index-checkpoint.md): **HISTORICAL CHECKPOINT, no new gate verdict**
 - [Wave 159 merge](ledger/20261129-007-wave-159.md): **merged into devel Nov 29 (gate `981f9c2a0`)**
