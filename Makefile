@@ -493,6 +493,7 @@ test-wb-runtime:
 	python3 tests/test_u4_utimens_receipt.py
 	python3 tests/test_report_frame_boundary.py
 	python3 tests/test_pub_units.py
+	python3 tests/test_report_units_fast.py
 	python3 tests/test_report_forward.py
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py

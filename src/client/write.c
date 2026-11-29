@@ -9303,6 +9303,25 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
     *nsent = 0;
     if (!cn)
         return EFS_OK;
+    /* Linearize the no-unit decision with unit creation and gate release.
+     * Empty prepared rows do not need shaping; unrelated inodes do not
+     * either. Keep all rows with spans on the full path, even when none
+     * overlaps a record: it also retires idle, already-published spans. */
+    pthread_mutex_lock(&g_unit_mu);
+    for (i = 0; i < cn; i++) {
+        struct unit_ino *u = unit_find(crecs[i].ino, 0);
+        if (u && u->n)
+            break;
+    }
+    if (i == cn) {
+        for (i = 0; i < cn; i++)
+            crecs[i].publish_flags &= ~EFS_CHUNK_REC_F_UNIT_NEXT;
+        if (t_unit_gate)
+            unit_gate_drop_locked(t_unit_gate);
+        pthread_mutex_unlock(&g_unit_mu);
+        return EFS_OK;
+    }
+    pthread_mutex_unlock(&g_unit_mu);
     ord = malloc((size_t)cn * sizeof(*ord));
     tag = calloc(cn, sizeof(*tag)); /* 0 outside, 1 held, 2+k unit k */
     if (!ord || !tag) {
