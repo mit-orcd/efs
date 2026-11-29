@@ -53,11 +53,13 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  snap_rc=EFS_ERR_BUSY;assert(!efs_client_read_refs(42,0,262144,refs,2)&&snapshots==s0+1&&pins==p0);snap_rc=EFS_OK;
  snap_same=0;assert(!efs_client_read_refs(42,0,262144,refs,2)&&pins==p0+2&&unpins==u0+2);snap_same=1;
  /* K185: a size older than the newest epoch seen, or a mapping older than
-  * the size, releases the pins; the copy path judges and retries. */
+  * the size, releases the pins; the copy path judges and retries. With
+  * unpublished data (K195) an old size still releases them, without a refresh;
+  * its own older mapping (i==3) stands. */
  for(int i=0;i<4;i++){row_epoch=i<2?0:3;seen=i<2?2:3;map_epoch=i<2?0:2;unpub=i&1;opened=refreshed=0;p0=pins;u0=unpins;
   int got=efs_client_read_refs(42,0,262144,refs,2);
-  if(unpub){assert(got==2&&!opened&&!refreshed);for(int j=0;j<2;j++)efs_rdcache_unpin(refs[j].pin);}
-  else assert(!got&&pins==p0+2&&unpins==u0+2&&opened==1&&refreshed==(i<2));}
+  if(i==3){assert(got==2&&!opened&&!refreshed);for(int j=0;j<2;j++)efs_rdcache_unpin(refs[j].pin);}
+  else assert(!got&&pins==p0+2&&unpins==u0+2&&opened==1&&refreshed==(i==0));}
  unpub=0;row_epoch=seen=map_epoch=3;opened=0;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&!opened);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);
  return 0;
 }
