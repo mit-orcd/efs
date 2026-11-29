@@ -233,6 +233,12 @@ int efs_meta_collect_append_completion(struct efs_kv *kv, efs_ino_t ino,
                                         uint64_t offset, int outcome,
                                         int (*emit)(void *, const struct efs_kv_item *, uint32_t),
                                         void *ctx);
+/* K191: as a hole completion (outcome ABORTED_HOLE or FENCED_HOLE), but an unpublished tail reservation is
+ * released instead (*released 1). Only for an owner that can never publish into it: an abandoned identity or a
+ * revoked session. `stored` is the KV behind a recording reader: its staged publications are scanned, never
+ * recorded. A caller that commits a release must check efs_meta_pub_staged_past again after its PREPAREs. */
+int efs_meta_collect_append_discard(struct efs_kv *, struct efs_kv *stored, efs_ino_t, uint64_t offset, int outcome,
+    int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released);
 int efs_meta_collect_append_barrier_retirement(struct efs_kv *, efs_ino_t,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx);
 
@@ -1167,6 +1173,8 @@ int efs_meta_pub_stage_peek(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             struct efs_txn_parts *parts);
 /* BUSY while any publication pins this FileID. */
 int efs_meta_pub_pinned(struct efs_kv *kv, efs_ino_t ino, uint64_t gen);
+/* BUSY while a staged publication of this FileID, on any lane, publishes a size past off (K191). */
+int efs_meta_pub_staged_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t off);
 /* Read validation of one chunk's stored mapping: OK when it is the visible
  * one (no stage, an aborted stage, or an undecided one, which `pend`
  * records for the collect's recheck); BUSY while a committed stage is not
@@ -1541,12 +1549,16 @@ int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino,
 /* OPEN reservations only. *n is capacity in, count out (capped). */
 int efs_meta_apply_append_open(struct efs_kv *kv, efs_ino_t ino, uint64_t *offs,
                                uint64_t *lens, uint32_t *n);
+/* The highest OPEN reservation of ino and its owner; *found 0: none. */
+int efs_meta_append_last_open(struct efs_kv *, efs_ino_t, uint64_t *generation, uint64_t *offset,
+    struct efs_opid *owner, unsigned *found);
 /* K155: the distinct sessions with OPEN rows, at most *n (capacity in, count
  * out); *more=1 when others exist; *nopen = all OPEN rows. Read-only. */
 int efs_meta_apply_append_holders(struct efs_kv *kv, efs_ino_t ino,
                                   struct efs_append_holder *out, uint32_t *n,
                                   uint8_t *more, uint32_t *nopen);
-/* Select one exact old-session OPEN reservation; requires durable local floor.
+/* Select one exact old-session OPEN reservation (the highest of the first file that has one); requires durable
+ * local floor.
  * Caller must prove global revocation and hold fresh authoritative views.
  * Fixed memory, streaming scan; not a whole-shard CPU deadline guarantee. */
 int efs_meta_append_session_next(struct efs_kv *, uint32_t shard,

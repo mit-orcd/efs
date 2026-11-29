@@ -15,7 +15,8 @@
  *   - a live owner's completion of an acknowledged write never fails, and
  *     the row then says COMPLETED (never a hole);
  *   - a hole only ever comes from an abandon of a write that failed, or from
- *     a fence (that owner's later fsync fails: accounted, not silent);
+ *     a fence (that owner's later fsync fails: accounted, not silent), and only
+ *     below another reservation: at the tail the range is released (K191);
  *   - per owner, offsets grow in issue order;
  *   - once settled, every applied reservation tiles [200, size) exactly,
  *     with no overlap and no gap, and nopen is 0.
@@ -65,6 +66,7 @@ enum { IDLE, LOST, DECIDED, PREPARED, GRANTED, COMPLETED, ABANDONED, FENCED };
 #define BASE 200
 struct wr {
  int owner, state, applied;      /* applied: the server holds a reservation */
+ int released;                   /* the reservation was taken back (K191) */
  uint32_t epoch; unsigned seq;   /* identity once issued */
  uint64_t len, off;              /* off: server's grant, once applied */
  struct efs_txid tx; struct efs_txn_parts parts;
@@ -120,6 +122,16 @@ static void note_applied(struct wr *x,uint64_t off)
   if(y->owner==x->owner && y->epoch==x->epoch && y->seq<x->seq)assert(y->off<off);
  }
  x->applied=1;x->off=off;
+}
+/* K191: an abandon or a fence takes x's reservation back (the row goes) exactly
+ * when nothing is reserved above it; else the row is that hole. */
+static void expect_discarded(struct wr *x,uint8_t hole)
+{
+ int present,tail=1;uint8_t got=row_outcome(x->off,&present);
+ for(unsigned i=0;i<OWNERS*WRITES;i++)if(w[i].applied && w[i].off>x->off)tail=0;
+ assert(present==!tail);
+ if(present){assert(got==hole);stats[13]++;}
+ else {x->applied=0;x->released=1;stats[12]++;}
 }
 static int pending_any(void)
 {for(unsigned i=0;i<OWNERS*WRITES;i++)if(w[i].state==DECIDED||w[i].state==PREPARED)return 1;return 0;}
@@ -199,7 +211,7 @@ static void resolve_lost(struct wr *x,int abandon_it)
  if(rc==EFS_ERR_BUSY){stats[0]++;return;}
  assert(rc==EFS_OK);
  assert(retired==(unsigned)x->applied); /* a granted reservation is always OPEN here */
- if(x->applied)expect_outcome(x->off,EFS_META_APPEND_ABORTED_HOLE);
+ if(x->applied)expect_discarded(x,EFS_META_APPEND_ABORTED_HOLE);
  x->state=ABANDONED;stats[4]++;
  /* Never learnable afterwards. */
  uint64_t off=7;assert(efs_meta_append_result(kv,ino,x->len,&q,&off)==EFS_ERR_STALE && off==7);
@@ -244,22 +256,26 @@ static void fence(int o)
  uint32_t shard=efs_kv_inode_shard(ino),old=own[o].epoch;uint8_t uuid[16]={own[o].uuid};
  TR("fence o=%d epoch=%u\n",o,old);
  assert(efs_session_fence_local(kv,shard,uuid,old+1)==EFS_OK);
+ uint64_t above=UINT64_MAX;
  for(unsigned guard=0;;guard++) {
   assert(guard<64);
   efs_ino_t sel;uint64_t sgen,soff;unsigned found=0;
   assert(efs_meta_append_session_next(kv,shard,uuid,old,&sel,&sgen,&soff,&found)==EFS_OK);
   if(!found)break;
   struct efs_txid t=next_tx();
-  assert(sel==ino && sgen==gen);
+  assert(sel==ino && sgen==gen && soff<above);above=soff; /* highest first */
   assert(efs_meta_finish_append_fenced(kv,ino,gen,soff,uuid,old,&t,&ops,kv,&append_wait)==EFS_OK);
-  expect_outcome(soff,EFS_META_APPEND_FENCED_HOLE);
+  unsigned hit=0;
+  for(unsigned i=0;i<OWNERS*WRITES;i++)
+   if(w[i].applied && w[i].off==soff){expect_discarded(&w[i],EFS_META_APPEND_FENCED_HOLE);hit++;break;}
+  assert(hit);
  }
  for(unsigned i=0;i<OWNERS*WRITES;i++) {
   struct wr *x=&w[i];
   if(x->owner!=o || x->epoch!=old)continue;
   if(x->state==GRANTED || x->state==LOST){x->state=FENCED;stats[9]++;}
   /* A late completion from the fenced epoch is refused. */
-  if(x->state==FENCED && x->applied) {
+  if(x->state==FENCED && (x->applied || x->released)) {
    struct efs_opid id;memset(&id,0,sizeof(id));id.client_uuid[0]=own[o].uuid;id.session_epoch=old;
    struct efs_txid t=next_tx();
    assert(efs_meta_finish_append_owned(kv,ino,x->off,EFS_META_APPEND_COMPLETED,&id,&t,&ops,kv)==EFS_ERR_FENCED);
@@ -373,9 +389,10 @@ int main(int argc,char **argv)
  for(unsigned s=first;s<first+seeds;s++){TR("== seed %u\n",s);run(s);}
  printf("append interleave (K9/W87): %u seeds, busy=%lu granted=%lu lost=%lu replayed=%lu "
         "abandoned=%lu decided-inflight=%lu prepared-only=%lu recovered=%lu completed=%lu "
-        "fenced=%lu pruned=%lu negative-controls=%lu PASS\n",seeds,stats[0],stats[1],stats[2],
-        stats[3],stats[4],stats[5],stats[6],stats[7],stats[8],stats[9],stats[10],stats[11]);
+        "fenced=%lu pruned=%lu negative-controls=%lu released=%lu holes=%lu PASS\n",seeds,stats[0],stats[1],stats[2],
+        stats[3],stats[4],stats[5],stats[6],stats[7],stats[8],stats[9],stats[10],stats[11],
+        stats[12],stats[13]);
  if(seeds>=100)assert(stats[1] && stats[2] && stats[3] && stats[4] && stats[5] && stats[6] && stats[8] &&
-        stats[9] && stats[10] && stats[11]);
+        stats[9] && stats[10] && stats[11] && stats[12] && stats[13]);
  return 0;
 }
