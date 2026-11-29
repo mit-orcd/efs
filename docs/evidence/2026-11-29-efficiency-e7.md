@@ -137,8 +137,45 @@ assertion, existing budget or deadline changes. The parent registers all four
 commands separately under the unchanged five-second ceiling and both default
 sanitizer lists; the final integrated inventory must include those registrations.
 
-Local full IO translation-unit syntax (`syntax-a5.log`), negative-control Python
-AST parse and `git diff --check` PASS. Native default/selector execution,
+The initial local syntax PASS claim for `syntax-a5.log` was incorrect: that
+log contains two compiler errors, and later shell commands masked the compiler
+exit status before the claim was made. Negative-control Python AST parse and
+`git diff --check` passed; neither establishes C compilation. See the correction
+and explicit checked compiler run below. Native default/selector execution,
 strict-argument exit checks, per-selector budget qualification and forced-FULL
 rejection remain Linux integration gates on the new combined source. The
 original overbudget results above remain unchanged and discoverable.
+
+
+## Selector compilation failure and checked correction
+
+Final-source attempt `445786ddec59830f09b855f5984907706ed8e024` failed its
+first IO preflight row on both fcstor003 and fcstor008. Each
+`make -j16 tests/test_query_disk_io` returned 2, after 6.410/6.375 seconds.
+The selector refactor removed the outer order loop but left two early-failure
+`continue` statements at lines 817/820. GCC rejected both as outside a loop.
+The driver correctly stopped: only build row 1/11 ran; old IO, four selected
+fixtures, three negative controls and two strict-argument checks are NOTRUN
+for this attempt. No remote source was changed or failed command retried.
+
+The earlier local `syntax-a5.log` PASS report was wrong. Its captured compiler
+errors were not inspected, and subsequent Git commands in the same shell
+masked the failed exit status. The original failed log remains retained; it
+is not a passing check or superseded by a later success.
+
+`0c69eb277d51e88ab45edb08d47aefcc85a12968` changes only those two early
+setup-failure `continue` statements to `return`. `CHECK` has already incremented
+the failure count, so the selected main returns failure; failed allocation
+still frees either allocated array and closes KV. Successful fixture paths,
+sizes, duplicate/retained/fresh-fold/refolded oracles, selectors and budgets
+are unchanged. Full selected-function inspection found no other residual
+`continue` or `break` statements after the removed outer loop.
+
+The corrected whole IO translation unit was compiled with the exact
+`cc -fsyntax-only` command above through Python
+`subprocess.run(..., check=True, capture_output=True, text=True)`: **PASS**, rc0,
+empty stdout/stderr. `syntax-a7-check-true.json` records the exact commit,
+command, check mode and result under the E7 raw evidence directory. This is
+local syntax validation only; independent C review and renewed Linux runtime,
+budget, negative and strict-argument qualification on the corrected combined
+source remain owed.

@@ -814,10 +814,10 @@ static void dirty_incremental_test(unsigned order)
         efs_test_path(cache,sizeof(cache),"efs-dirty-cache-XXXXXX");
         CHECK(efs_test_mkdtemp(store));CHECK(efs_test_mkdtemp(cache));
         struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_NOSYNC,0,4,0};
-        struct efs_kv *kv=efs_kv_lsm_open(store,&cfg);CHECK(kv);if(!kv)continue;
+        struct efs_kv *kv=efs_kv_lsm_open(store,&cfg);CHECK(kv);if(!kv)return;
         struct efs_meta_attrs attrs={1000,1000,100};
         efs_ino_t *dirs=calloc(count,sizeof(*dirs)),*files=calloc(count,sizeof(*files));
-        CHECK(dirs && files);if(!dirs || !files){free(dirs);free(files);efs_kv_lsm_close(kv);continue;}
+        CHECK(dirs && files);if(!dirs || !files){free(dirs);free(files);efs_kv_lsm_close(kv);return;}
         CHECK(!efs_meta_apply_init(kv,100));
         for(unsigned i=0;i<count;i++){
             char name[32];snprintf(name,sizeof(name),"dir-%u",i);
