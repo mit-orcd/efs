@@ -133,6 +133,8 @@ u1_owned_write|tests/test_u1_owned_write.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
+# K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
+k205_forward_cut_live|tests/test_k205_forward_cut.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
@@ -187,6 +189,7 @@ read_sites_bounded|tests/test_k114_read_sites.py bounded
 waiter_cut_ticket_halted|tests/test_node_waiter_cut.py ticket_halted
 waiter_cut_ticket_slow|tests/test_node_waiter_cut.py ticket_slow
 waiter_cut_ticket_src|tests/test_node_waiter_cut.py ticket_src
+waiter_cut_rdma|tests/test_node_waiter_cut.py rdma
 # Daemons: K36 recovery thread, K37 segment rebuild and audit, and the
 # client read and write paths through efs-fuse under load (D4, short), and
 # the K38 swept-hint STALE replay through efs-fuse, and the K88 per-chunk
@@ -238,6 +241,7 @@ checkpoint_worker|tests/test_checkpoint_worker.py
 cursor_checkpoint|tests/test_cursor_checkpoint.py
 host_inbox|tests/test_host_inbox.py
 inode_lock_stripes|tests/test_inode_lock_stripes.py
+k206_namespace_size|tests/test_k206_namespace_size.py
 opendir_authority_errno|tests/test_opendir_authority_errno.py
 permission_groups|tests/test_permission_groups.py
 recorder_start|tests/test_recorder_start.py
@@ -285,6 +289,8 @@ k171_buffer_admission|tests/test_k171_buffer_admission.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
+# K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
+k205_forward_cut_live|tests/test_k205_forward_cut.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py

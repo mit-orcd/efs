@@ -395,7 +395,7 @@ def serving(node=0):
     text=subprocess.run([str(source/'efs-mgmt'),'status',f'127.0.0.1:{a.port+node}'],env=env,
                         capture_output=True,text=True,timeout=10).stdout
     m=re.search(r'leaders: (\d+)/(\d+) groups on \d+ distinct node\(s\); (\d+)/(\d+) members reported',text)
-    return bool(m) and m[1]==m[2] and m[3]==m[4]==str(len(roots))
+    return bool(m) and m[1]==m[2]!='0' and m[3]==m[4]==str(len(roots))
 
 def form_cluster():
     form(source/'efs-mgmt',f'127.0.0.1:{a.port}',env=env)

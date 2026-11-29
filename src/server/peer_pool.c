@@ -286,7 +286,8 @@ struct efs_conn *server_peer_conn_new(const char *host, uint16_t port)
     return server_peer_conn_new_armed(host, port, NULL);
 }
 
-static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls)
+static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
+                                      const struct server_peer_arm *ar)
 {
     struct peer_slot *p = peer_slot_for(host, port);
     if (!p)
@@ -353,15 +354,18 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls)
             uint64_t setup_dl = peer_now_ms() + EFS_CONNECT_TIMEOUT_SEC * 1000;
             if (caller_dl && caller_dl < setup_dl)
                 efs_net_set_deadline_ms(setup_dl);
-            struct efs_conn *nc = peer_connect(h, pt, NULL);
+            struct efs_conn *nc = peer_connect(h, pt, ar);
             efs_net_set_deadline_ms(caller_dl);
             if (!nc) {
                 pthread_mutex_lock(&p->lock);
                 p->busy[free_s] = 0;
-                if (p->fail_streak < 1000)
-                    p->fail_streak++;
-                if (p->fail_streak >= EFS_PEER_DOWN_FAILS)
-                    p->down_until_ms = peer_now_ms() + EFS_PEER_DOWN_MS;
+                /* K205: a dial its own caller cut says nothing about the peer. */
+                if (!(ar && ar->cut && *ar->cut)) {
+                    if (p->fail_streak < 1000)
+                        p->fail_streak++;
+                    if (p->fail_streak >= EFS_PEER_DOWN_FAILS)
+                        p->down_until_ms = peer_now_ms() + EFS_PEER_DOWN_MS;
+                }
                 pthread_cond_signal(cv);
                 pthread_mutex_unlock(&p->lock);
                 return NULL;
@@ -399,17 +403,24 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls)
 
 struct efs_conn *server_peer_conn_get(const char *host, uint16_t port)
 {
-    return peer_conn_get(host, port, PEER_DATA);
+    return peer_conn_get(host, port, PEER_DATA, NULL);
+}
+
+/* As server_peer_conn_get; a connection this call dials is armed for the handshake (peer_connect). The
+ * returned one is not armed. */
+struct efs_conn *server_peer_conn_get_armed(const char *host, uint16_t port, const struct server_peer_arm *ar)
+{
+    return peer_conn_get(host, port, PEER_DATA, ar);
 }
 
 struct efs_conn *server_peer_read_conn_get(const char *host, uint16_t port)
 {
-    return peer_conn_get(host, port, PEER_READ);
+    return peer_conn_get(host, port, PEER_READ, NULL);
 }
 
 struct efs_conn *server_peer_status_conn_get(const char *host, uint16_t port)
 {
-    return peer_conn_get(host, port, PEER_STATUS);
+    return peer_conn_get(host, port, PEER_STATUS, NULL);
 }
 
 void server_peer_conn_release(const char *host, uint16_t port,

@@ -363,6 +363,8 @@ efs_ino_t efs_export_create_with_ino(struct efs_export *ex, efs_ino_t ino_num,
  * callers re-add chunks and recompute rollups. Used by the client rebase
  * that preserves uncommitted dirty state across a STALE resync. */
 int efs_export_upsert_inode(struct efs_export *ex, const struct efs_inode *rec);
+/* A namespace reply: upsert that keeps a held regular file's size, mtime and content epoch (K206). */
+int efs_export_upsert_namespace(struct efs_export *ex, const struct efs_inode *reply);
 
 /* Remove an inode and all of its chunk entries. */
 int efs_export_unlink(struct efs_export *ex, efs_ino_t ino);

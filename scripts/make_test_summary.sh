@@ -144,16 +144,18 @@ EXCLUSIVE=re.compile(r"rdma|shutdown|client_processes|server_processes|cluster_s
                      r"bench|test_soak\.py|test_pack_dup_candidate|test_w166_authority|test_report_stepdown|test_stop_progress")
 # A second lane inside the exclusive phase: the LANE commands run one after the
 # other while the BESIDE commands run one after the other. BESIDE names each
-# command (a new test stays alone until it is added): no process discovery, and
-# none of the prefill, REPORT or stop-progress clocks above. Every other
-# exclusive command still runs alone, before both.
+# command, and every alternative is anchored at the command's start, so a new
+# test or a command that only mentions one of these paths stays alone: no
+# process discovery, and none of the prefill, REPORT or stop-progress clocks
+# above. Every other exclusive command still runs alone, before both.
 # tests/test_make_test_recipe.py models the same split.
-LANE=re.compile(r"test_read_proof_shutdown|test_opid_admission")
-BESIDE=re.compile(r"test_rdma_(arena|fork_poller|gid|handler_alignment|handoff|memcheck|progress_ready|registry_probe|"
-                  r"reply_budget|segmented|setup_reentry|trace|xprt)\b|efs-rdma-message|test_qualify_rdma_live|"
-                  r"test_shutdown_(blocked_io|bounded|stuck_worker)|test_bench_(latency|lookup_walk|published)|"
-                  r"test_session_latch_tsan|test_direct_read_fork_oracle|test_heartbeat_shutdown|test_gc_reap_shutdown|"
-                  r"test_soak_monitor_shutdown")
+LANE=re.compile(r"^python3 tests/test_(read_proof_shutdown|opid_admission)\.py( |$)")
+BESIDE=re.compile(r"^python3 tests/test_(rdma_(arena|fork_poller|gid|handler_alignment|handoff|memcheck|progress_ready|"
+                  r"registry_probe|reply_budget|setup_reentry|trace)|qualify_rdma_live|"
+                  r"shutdown_(blocked_io|bounded|stuck_worker)|bench_(lookup_walk|published)|session_latch_tsan|"
+                  r"direct_read_fork_oracle|heartbeat_shutdown|gc_reap_shutdown|soak_monitor_shutdown)\.py( |$)|"
+                  r"^\./tests/test_(rdma_(segmented|xprt)|bench_latency)( |$)|"
+                  r"^bin=\$\(mktemp .\$\{TMPDIR:-/tmp\}/efs-rdma-message\.")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
 import threading

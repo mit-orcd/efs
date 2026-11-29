@@ -17,12 +17,16 @@ source = Path(os.environ.get('EFS_SUMMARY_RUNNER_SOURCE', root / 'scripts/make_t
 runner = source.split('python3 - <<"EOP"\n', 1)[1].rsplit('\nEOP', 1)[0]
 
 
-def run(cmds, timeout=None, jobs=None, budget_rows=None):
-    """Run the runner on cmds; return (status, summary lines, directory)."""
+def run(cmds, timeout=None, jobs=None, budget_rows=None, stubs=None):
+    """Run the runner on cmds; return (status, summary lines, directory).
+    stubs: {test name: source} written as tests/<name>.py."""
     d = tempfile.mkdtemp(prefix='efs-summary-runner-')
     Path(d, 'cmds.txt').write_text(cmds)
+    for name, body in (stubs or {}).items():
+        Path(d, 'tests').mkdir(exist_ok=True)
+        Path(d, 'tests', name + '.py').write_text(body)
     if budget_rows:
-        Path(d,'tests').mkdir()
+        Path(d,'tests').mkdir(exist_ok=True)
         Path(d,'tests/budgets.tsv').write_text(budget_rows)
     env = dict(os.environ, TMPDIR=str(Path(d,"tmp")))
     if timeout is not None:
@@ -204,19 +208,46 @@ try:
         'pooled','test_pack_dup_candidate','test_w166_authority','test_report_stepdown','test_stop_progress']
 
     # The second lane: a command that is neither LANE nor BESIDE runs first,
-    # wherever the recipe lists it; then the lane's commands run in series, in
-    # their own TMPDIR, while the BESIDE series runs. The fifo only completes
-    # when a LANE and a BESIDE command are alive together.
-    cmds = ('cat meet >> ran.log; echo "test_read_proof_shutdown $TMPDIR" >> ran.log\n'
-            'echo "test_opid_admission $TMPDIR" >> ran.log\n'
-            'echo "test_shutdown_blocked_io $TMPDIR" > meet\n'
-            'mkfifo meet; echo "test_stop_progress $TMPDIR" >> ran.log\n')
-    rc,s,d=run(cmds,timeout=10,jobs=4);dirs.append(d)
+    # wherever the recipe lists it, and so does one that only mentions a lane
+    # path or extends its name (the patterns are anchored). Then the lane's
+    # commands run in series, in their own TMPDIR, while the BESIDE series
+    # runs. The fifo only completes when a LANE and a BESIDE command are alive
+    # together.
+    def stub(name, body=''):
+        return ('import os, sys, time\n' + body +
+                'open("ran.log", "a").write("%s %%s\\n" %% os.environ["TMPDIR"])\n' % name)
+    lane_cmds = ('python3 tests/test_read_proof_shutdown.py\n'
+                 'python3 tests/test_opid_admission.py\n'
+                 'python3 tests/test_shutdown_blocked_io.py\n')
+    stubs = {'test_read_proof_shutdown': stub('test_read_proof_shutdown',
+                                              'open("ran.log", "a").write(open("meet").read())\n'),
+             'test_opid_admission': stub('test_opid_admission'),
+             'test_shutdown_blocked_io': 'import os\nopen("meet", "w").write("test_shutdown_blocked_io %s\\n" % os.environ["TMPDIR"])\n',
+             'test_opid_admission_x': stub('test_opid_admission_x')}
+    cmds = (lane_cmds + 'python3 tests/test_opid_admission_x.py\n'
+            'mkfifo meet; : tests/test_opid_admission.py; echo "test_stop_progress $TMPDIR" >> ran.log\n')
+    rc,s,d=run(cmds,timeout=10,jobs=4,stubs=stubs);dirs.append(d)
     assert rc==0,(rc,s)
     rows=[l.split() for l in Path(d,'ran.log').read_text().splitlines()]
-    assert [r[0] for r in rows]==['test_stop_progress','test_shutdown_blocked_io',
+    assert [r[0] for r in rows]==['test_opid_admission_x','test_stop_progress','test_shutdown_blocked_io',
                                   'test_read_proof_shutdown','test_opid_admission'],rows
-    assert [r[1].rpartition('/')[2] for r in rows]==['tmp','tmp','case-0','case-1'],rows
+    assert [r[1].rpartition('/')[2] for r in rows]==['tmp','tmp','tmp','case-0','case-1'],rows
+
+    # A lane command that fails, or times out, is a FAIL with its log, and the
+    # commands after it and beside it still run.
+    for body,code,mark,limit in (('print("lane broke"); sys.exit(1)\n','1','lane broke',10),
+                                 ('time.sleep(30)\n','124','TIMEOUT after',1)):
+        broken={'test_read_proof_shutdown':'import sys, time\n'+body,
+                'test_opid_admission':stub('test_opid_admission'),
+                'test_shutdown_blocked_io':stub('test_shutdown_blocked_io')}
+        rc,s,d=run(lane_cmds,timeout=limit,jobs=4,stubs=broken);dirs.append(d)
+        assert rc==1,(rc,s)
+        head(s[0],3,1,0,'FAIL')
+        f=s[1].split('\t')
+        assert f[:2]==['0',code] and f[4]=='tmp/fail-0.log',f
+        assert mark in Path(d,f[4]).read_text(),f
+        assert sorted(l.split()[0] for l in Path(d,'ran.log').read_text().splitlines())==[
+            'test_opid_admission','test_shutdown_blocked_io'],s
 
     # Explicit external scratch must stay external, including pool children.
     with tempfile.TemporaryDirectory(prefix='efs-summary-external-') as external:

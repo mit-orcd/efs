@@ -3778,6 +3778,24 @@ int efs_export_upsert_inode(struct efs_export *ex, const struct efs_inode *rec)
     return EFS_OK;
 }
 
+/* K206: the reply of a rename() or link() that the mirror could not replay. Its data attributes are the published
+ * ones, which can be older than this mount's own writes: a regular file already held keeps size, mtime and the size's
+ * content epoch, as on a replayed call. Authority reads move them later (another client's cut has a newer epoch, which
+ * wins there and refuses an older claim at REPORT). Binding, link count, ctime and the rest come from the reply. */
+int efs_export_upsert_namespace(struct efs_export *ex, const struct efs_inode *reply)
+{
+    if (!ex || !reply)
+        return EFS_ERR_INVAL;
+    struct efs_inode row = *reply, held;
+    if (S_ISREG(row.mode) && efs_export_get_inode(ex, row.ino, &held) == EFS_OK) {
+        row.size = held.size;
+        row.mtime = held.mtime;
+        row.mtime_nsec = held.mtime_nsec;
+        row.content_epoch = held.content_epoch;
+    }
+    return efs_export_upsert_inode(ex, &row);
+}
+
 int efs_export_inode_slot(struct efs_export *ex, efs_ino_t ino, uint64_t *slot)
 {
     if (!ex || !slot || ino == 0)
