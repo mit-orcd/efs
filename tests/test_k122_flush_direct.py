@@ -120,8 +120,8 @@ static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 ''' + fn('src/client/write.c','dcache_steal_dirty') + r'''
 static __attribute__((unused)) void keep_unused(void);
-static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t seq,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
- (void)bg;(void)off;(void)len;(void)obs;
+static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
+ (void)end;(void)bg;(void)off;(void)len;(void)obs;
  /* the replacement chunk enters through the cache owner: a new snapshot with a byte order above the old one, old window still open */
  assert(i==7 && c==0 && n==CS && p[0]=='B' && windows==2 && old_snapshot[0]=='A' && seq>old_seq);
  puts_done++;return EFS_OK;
@@ -145,8 +145,8 @@ static int efs_wb_enqueue_owned(efs_ino_t i,uint64_t off,size_t n,char *p,char *
 ''' + fn('src/client/efs_fuse/write.c','efs_fuse_write_store') + r'''
 int main(void){char *p=malloc(2*CS);assert(p);memset(p,'B',CS);memset(p+CS,'C',CS);
  memset(cached,'A',CS);g_dcache.e[0]=(struct dcache_ent){.ino=7,.ci=0,.data=cached,.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND};
- uint32_t n,off,len;uint64_t bg,seq;struct efs_chunk_entry obs;int have;
- assert(dcache_steal_dirty_budgeted(7,0,&old_snapshot,&n,&bg,&seq,&off,&len,&obs,&have)==1);
+ uint32_t n,end,off,len;uint64_t bg,seq;struct efs_chunk_entry obs;int have;
+ assert(dcache_steal_dirty_budgeted(7,0,&old_snapshot,&n,&bg,&seq,&end,&off,&len,&obs,&have)==1);
  old_seq=seq;
  assert(n==CS && old_snapshot[0]=='A' && windows==1 && !g_dcache.e[0].dirty);
  assert(!pthread_mutex_trylock(&cache_mu));pthread_mutex_unlock(&cache_mu);

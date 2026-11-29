@@ -88,8 +88,8 @@ static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,
     (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
 }
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,
-        uint64_t bg,uint64_t seq,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
-    (void)seq;assert(ino==1&&ci==0&&len==CS&&!off&&!span);uploads++;
+        uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
+    (void)end;(void)seq;assert(ino==1&&ci==0&&len==CS&&!off&&!span);uploads++;
     memcpy(sent,body,len);sent_bg=bg;
     memset(&sent_obs,0,sizeof(sent_obs));if(obs)sent_obs=*obs;
     return EFS_OK;
@@ -129,8 +129,8 @@ static void verify(const uint8_t *p) {
     }
 }
 static int steal(uint8_t **copy,uint64_t *bg,struct efs_chunk_entry *obs,int *have) {
-    uint32_t len,off,span;uint64_t seq;
-    return dcache_steal_dirty_budgeted(1,0,copy,&len,bg,&seq,&off,&span,obs,have);
+    uint32_t len,end,off,span;uint64_t seq;
+    return dcache_steal_dirty_budgeted(1,0,copy,&len,bg,&seq,&end,&off,&span,obs,have);
 }
 int main(void) {
     uint8_t *copy;uint64_t bg;struct efs_chunk_entry obs;int have;

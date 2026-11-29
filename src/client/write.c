@@ -5550,6 +5550,7 @@ struct chunk_put_job {
     uint32_t flush_len;
     uint64_t flush_base_gen;
     uint64_t flush_seq;
+    uint32_t flush_end; /* the snapshot's written end, for the landing */
     uint32_t flush_delta_off;
     uint32_t flush_delta_len;
     int flush_have_obs;
@@ -5566,8 +5567,8 @@ static void *chunk_put_worker(void *arg);
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch);
 static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
-                          uint64_t snap_seq, uint32_t delta_off,
-                          uint32_t delta_len,
+                          uint64_t snap_seq, uint32_t snap_end,
+                          uint32_t delta_off, uint32_t delta_len,
                           const struct efs_chunk_entry *obs);
 
 /* Dirty assembled-chunk cache. Partial writes (4k randwrite) used to GET+encode
@@ -5675,8 +5676,7 @@ struct dcache_ent {
     /* K188: end, within the chunk, of this client's own written bytes that no
      * applied REPORT has covered; 0 none. */
     uint32_t wend;
-    /* K201: wend as the newest snapshot copied it, and as the snapshot behind object_gen did. */
-    uint32_t snap_end, stored_end;
+    uint32_t stored_end; /* K201: wend as the snapshot behind object_gen copied it; each PUT carries its own */
 };
 
 _Static_assert(sizeof(struct dcache_ent) <= EFS_DCACHE_ENTRY_BUDGET,
@@ -5704,7 +5704,6 @@ static uint64_t dcache_seq_next(struct dcache_ent *e)
     uint64_t s = __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
 
     e->snap_seq = s;
-    e->snap_end = e->wend;
     return s;
 }
 
@@ -6127,8 +6126,8 @@ static int chunk_obs_masked(const struct efs_chunk_entry *obs)
 
 static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
-                          uint64_t snap_seq, uint32_t delta_off,
-                          uint32_t delta_len,
+                          uint64_t snap_seq, uint32_t snap_end,
+                          uint32_t delta_off, uint32_t delta_len,
                           const struct efs_chunk_entry *obs)
 {
     uint32_t stripe = chunk_size;
@@ -6269,7 +6268,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                  * The byte-backed observation lets the same body publish as
                  * a full image, but only under its own full-image ticket. */
                 return dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
-                                               snap_seq, 0, 0, obs);
+                                               snap_seq, snap_end, 0, 0, obs);
             }
         } else {
             efs_client_set_chunk(&g_client.export, ino, ci, nodes, checksums);
@@ -6297,8 +6296,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             if (de->object_gen != obj) superseded = de->object_gen;
             de->object_gen = obj;
             de->object_seq = snap_seq;
-            if (snap_seq == de->snap_seq)
-                de->stored_end = de->snap_end;
+            de->stored_end = snap_end;
             de->object_span_base_gen = base_gen;
             memcpy(de->object_nodes, nodes, sizeof(de->object_nodes));
             memcpy(de->object_cks, checksums, sizeof(de->object_cks));
@@ -6336,13 +6334,14 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
 
 static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
-                          uint64_t snap_seq, uint32_t delta_off,
-                          uint32_t delta_len, const struct efs_chunk_entry *obs)
+                          uint64_t snap_seq, uint32_t snap_end,
+                          uint32_t delta_off, uint32_t delta_len,
+                          const struct efs_chunk_entry *obs)
 {
     int rc;
     efs_buf_drain_enter();
     rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
-                                  snap_seq, delta_off, delta_len, obs);
+                                  snap_seq, snap_end, delta_off, delta_len, obs);
     efs_buf_drain_leave();
     return rc;
 }
@@ -7695,7 +7694,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     e->data = chunk;
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci)
-        e->wend = e->snap_end = 0;
+        e->wend = 0;
     e->ino = ino;
     e->ci = ci;
     dcache_set_dirty(e, dcache_slot(ino, ci));
@@ -8124,8 +8123,8 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nrange,
  * is set, 0 if that ci is clean, <0 on error. */
 static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **copy_out,
                               uint32_t *len_out, uint64_t *bg_out,
-                              uint64_t *seq_out, uint32_t *doff,
-                              uint32_t *dlen,
+                              uint64_t *seq_out, uint32_t *end_out,
+                              uint32_t *doff, uint32_t *dlen,
                               struct efs_chunk_entry *obs_out,
                               int *have_obs_out)
 {
@@ -8171,6 +8170,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         memcpy(rlen, e->rlen, (size_t)nrange * sizeof(uint32_t));
     }
     *seq_out = dcache_seq_next(e);
+    *end_out = e->wend;
     /* Keep the authoritative local bytes until REPORT, including full
      * overwrites. The allocator hard bound covers these retained bodies. */
     /* The pool tells a drain copy from a parity fragment by length (bufpool.c BUF_PARITY_RESERVE):
@@ -8297,15 +8297,15 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
 
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy_out,
                               uint32_t *len_out, uint64_t *bg_out,
-                              uint64_t *seq_out, uint32_t *doff,
-                              uint32_t *dlen,
+                              uint64_t *seq_out, uint32_t *end_out,
+                              uint32_t *doff, uint32_t *dlen,
                               struct efs_chunk_entry *obs_out,
                               int *have_obs_out)
 {
     int rc;
     efs_buf_drain_enter();
     rc = dcache_steal_dirty_budgeted(ino, ci, copy_out, len_out, bg_out,
-                                      seq_out, doff, dlen,
+                                      seq_out, end_out, doff, dlen,
                                       obs_out, have_obs_out);
     efs_buf_drain_leave();
     return rc;
@@ -8433,7 +8433,7 @@ static int flush_pipe_drain(struct flush_pipe *p)
 
 static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
                           uint8_t *copy, uint32_t len, uint64_t bg,
-                          uint64_t seq, uint32_t doff, uint32_t dlen,
+                          uint64_t seq, uint32_t end, uint32_t doff, uint32_t dlen,
                           const struct efs_chunk_entry *obs)
 {
     struct chunk_put_job *j;
@@ -8461,6 +8461,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     j->flush_len = len;
     j->flush_base_gen = bg;
     j->flush_seq = seq;
+    j->flush_end = end;
     j->flush_delta_off = doff;
     j->flush_delta_len = dlen;
     j->flush_have_obs = obs != NULL;
@@ -8563,6 +8564,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             memcpy(rlen, e->rlen, (size_t)nrange * sizeof(uint32_t));
         }
         uint64_t seq = dcache_seq_next(e);
+        uint32_t send = e->wend;
         int full = dcache_full_overwrite(have_base, slot_bg, nrange);
         uint8_t *copy;
         copy = efs_buf_alloc(len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
@@ -8648,7 +8650,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             doff = dlen = 0;
         else
             span_of(ino, ci, slot_bg, nrange, roff, rlen, len, &doff, &dlen);
-        int prc = dcache_put_now(ino, ci, copy, len, slot_bg, seq, doff,
+        int prc = dcache_put_now(ino, ci, copy, len, slot_bg, seq, send, doff,
                                  dlen, merge_have_obs ? &merge_obs : NULL);
         if (prc != EFS_OK && dcache_snapshot_committed_after(ino, ci, seq))
             prc = EFS_OK;
@@ -8856,10 +8858,10 @@ static int dcache_flush_ino_pass(efs_ino_t ino, uint32_t max_chunks)
         uint8_t *copy = NULL;
         uint32_t len = 0;
         uint64_t bg = 0, seq = 0;
-        uint32_t doff = 0, dlen = 0;
+        uint32_t end = 0, doff = 0, dlen = 0;
         struct efs_chunk_entry obs;
         int have_obs = 0;
-        int st = dcache_steal_dirty(ino, ci, &copy, &len, &bg, &seq, &doff,
+        int st = dcache_steal_dirty(ino, ci, &copy, &len, &bg, &seq, &end, &doff,
                                     &dlen, &obs, &have_obs);
 
         if (st < 0 && dcache_retire_gone(ino, ci, st))
@@ -8867,7 +8869,7 @@ static int dcache_flush_ino_pass(efs_ino_t ino, uint32_t max_chunks)
         if (st < 0)
             pipe.rc = st;
         else if (st > 0 &&
-                 flush_pipe_add(&pipe, ino, ci, copy, len, bg, seq, doff,
+                 flush_pipe_add(&pipe, ino, ci, copy, len, bg, seq, end, doff,
                                 dlen, have_obs ? &obs : NULL) != EFS_OK)
             break;
     }
@@ -10094,7 +10096,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                         !efs_writer_state_owned(e->writer);
         if (owns_body) {
             e->nrange = 0;
-            e->wend = e->snap_end = e->stored_end = 0;
+            e->wend = e->stored_end = 0;
             dcache_pin_release(e);
         }
         /* D23: the committed full image is the slot's whole content now
@@ -10493,11 +10495,12 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
         return rc;
     }
     seq = p.seq;
+    uint32_t end = 0;
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
     if (e) {
         seq = dcache_seq_next(e);
-        e->snap_end = e->stored_end; /* a replay rebuilds older bytes: it stores nothing new */
+        end = e->stored_end; /* a replay rebuilds older bytes: it stores nothing new */
     }
     pthread_mutex_unlock(dcache_mu(s));
     if (dcache_trace_on())
@@ -10506,7 +10509,7 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
                 (unsigned long long)p.gen, p.delta_off, p.delta_len,
                 (unsigned long long)p.span_base_gen, (unsigned long long)committed,
                 (unsigned long long)seq);
-    rc = dcache_put_now(ino, ci, img, len, committed, seq, p.delta_off, p.delta_len,
+    rc = dcache_put_now(ino, ci, img, len, committed, seq, end, p.delta_off, p.delta_len,
                         have_obs ? &obs : NULL);
     efs_buf_free(img, len);
     return rc;
@@ -10570,6 +10573,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     memcpy(copy, e->data, len);
     mutation = e->mutation;
     seq = dcache_seq_next(e);
+    uint32_t end = e->wend;
     DTRACE(e, "snap-replay");
     pthread_mutex_unlock(dcache_mu(s));
 
@@ -10680,7 +10684,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         }
         bg = committed;
     }
-    rc = dcache_put_now(ino, ci, base, len, bg, seq, 0, 0,
+    rc = dcache_put_now(ino, ci, base, len, bg, seq, end, 0, 0,
                         have_obs ? &obs : NULL);
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find(s, ino, ci);
@@ -10871,7 +10875,7 @@ static void *dcache_reclaim_main(void *arg)
                 uint8_t *copy = NULL;
                 uint32_t len = 0;
                 uint64_t bg = 0, seq = 0;
-                uint32_t doff = 0, dlen = 0;
+                uint32_t end = 0, doff = 0, dlen = 0;
                 struct efs_chunk_entry obs;
                 int have_obs = 0;
                 int st;
@@ -10914,7 +10918,7 @@ static void *dcache_reclaim_main(void *arg)
                                            __ATOMIC_RELAXED);
                 }
                 st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
-                                        &doff, &dlen, &obs,
+                                        &end, &doff, &dlen, &obs,
                                         &have_obs);
                 if (st <= 0) {
                     uint32_t s = dcache_slot(pino, pci);
@@ -10934,7 +10938,7 @@ static void *dcache_reclaim_main(void *arg)
                     continue;
                 }
                 npopped++;
-                if (flush_pipe_add(&pipe, pino, pci, copy, len, bg, seq, doff,
+                if (flush_pipe_add(&pipe, pino, pci, copy, len, bg, seq, end, doff,
                                    dlen, have_obs ? &obs : NULL) != EFS_OK)
                     break;
             }
@@ -11253,7 +11257,7 @@ static void *chunk_put_worker(void *arg)
     if (job->flush_put) {
         job->rc = dcache_put_now(job->ino, job->ci, job->flush_buf,
                                  job->flush_len, job->flush_base_gen,
-                                 job->flush_seq, job->flush_delta_off,
+                                 job->flush_seq, job->flush_end, job->flush_delta_off,
                                  job->flush_delta_len,
                                  job->flush_have_obs ? &job->flush_obs : NULL);
         return NULL;
@@ -11282,7 +11286,8 @@ static void *chunk_put_worker(void *arg)
     snapshot.ci = job->ci;
     int st = dcache_steal_dirty(job->ino, job->ci, &copy,
                                &snapshot.flush_len, &snapshot.flush_base_gen,
-                               &snapshot.flush_seq, &snapshot.flush_delta_off,
+                               &snapshot.flush_seq, &snapshot.flush_end,
+                               &snapshot.flush_delta_off,
                                &snapshot.flush_delta_len, &snapshot.flush_obs,
                                &have_obs);
     if (st <= 0) {
@@ -11296,7 +11301,8 @@ static void *chunk_put_worker(void *arg)
     }
     snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
                                   snapshot.flush_len, snapshot.flush_base_gen,
-                                  snapshot.flush_seq, snapshot.flush_delta_off,
+                                  snapshot.flush_seq, snapshot.flush_end,
+                                  snapshot.flush_delta_off,
                                   snapshot.flush_delta_len,
                                   have_obs ? &snapshot.flush_obs : NULL);
     job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);

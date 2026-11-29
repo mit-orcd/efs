@@ -114,8 +114,8 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
 static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,const uint32_t *off,const uint32_t *len,uint32_t cs,uint32_t *o,uint32_t *l) {
     (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
 }
-static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
-    (void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
+static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
+    (void)end;(void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
     return put_rc;
@@ -148,11 +148,11 @@ static void reset(void) {
 }
 /* steal one snapshot and queue it; returns steal's rc, or add's when stolen */
 static int steal_add(struct flush_pipe *p,int *added) {
-    uint8_t *copy;uint32_t len,doff,dlen;uint64_t bg,seq;struct efs_chunk_entry obs;int have;
+    uint8_t *copy;uint32_t len,end,doff,dlen;uint64_t bg,seq;struct efs_chunk_entry obs;int have;
     g_dcache.e[0].dirty=1;
-    int rc=dcache_steal_dirty_budgeted(1,0,&copy,&len,&bg,&seq,&doff,&dlen,&obs,&have);
+    int rc=dcache_steal_dirty_budgeted(1,0,&copy,&len,&bg,&seq,&end,&doff,&dlen,&obs,&have);
     *added=0;if(rc!=1)return rc;
-    *added=1;return flush_pipe_add(p,1,0,copy,len,bg,seq,doff,dlen,have?&obs:NULL);
+    *added=1;return flush_pipe_add(p,1,0,copy,len,bg,seq,end,doff,dlen,have?&obs:NULL);
 }
 static void check(const char *what) {
     /* no window left, and every open was closed exactly once */
@@ -248,9 +248,9 @@ int main(int argc,char **argv) {
             check("existing inode retry");
         }
     } else if(!strcmp(sc,"nomem")) {
-        uint8_t *c;uint32_t l,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
+        uint8_t *c;uint32_t l,en,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
         alloc_fail_at=2; /* the base buffer, after the copy */
-        assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&d,&dl,&o,&h)==EFS_ERR_NOMEM);
+        assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&en,&d,&dl,&o,&h)==EFS_ERR_NOMEM);
         check("nomem steal");assert(g_dcache.e[0].dirty);
         reset();alloc_fail_at=2;
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_NOMEM);check("nomem direct");
@@ -258,7 +258,7 @@ int main(int argc,char **argv) {
         for(int direct=0;direct<2;direct++) {
             reset();open_fails=1;
             int rc=direct?dcache_flush_slot_inner_budgeted(0,1,1)
-                         :dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&d,&dl,&o,&h);
+                         :dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&en,&d,&dl,&o,&h);
             assert(rc==EFS_ERR_NOMEM&&releases==1&&!opens&&!closes);
             assert(g_dcache.e[0].dirty&&g_dcache.e[0].on_dirty&&dirty_bytes==CS);
             assert(!g_dcache.e[0].snapshots);
@@ -266,9 +266,9 @@ int main(int argc,char **argv) {
             pthread_mutex_unlock(&mu);pthread_mutex_unlock(&io);
         }
     } else if(!strcmp(sc,"fetch")) {
-        uint8_t *c;uint32_t l,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
+        uint8_t *c;uint32_t l,en,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
         fetch_error=EFS_ERR_BUSY;
-        assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&d,&dl,&o,&h)==EFS_ERR_BUSY);
+        assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&en,&d,&dl,&o,&h)==EFS_ERR_BUSY);
         check("fetch steal");
         reset();fetch_error=EFS_ERR_BUSY;
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_BUSY);check("fetch direct");

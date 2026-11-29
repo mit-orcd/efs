@@ -12,7 +12,7 @@ unit held whole; a unit with a given-up chunk (wholly past the published size, s
 with a later write's, still being copied, with a PUT in flight across a truncate, given up by the forced unmount, marked
 before or after the shape, formed after the give-up, marked without memory); a held record below the byte; this client's truncate; the forced unmount's discard; a record given up with a writeback error; what a
 drop discards and what it leaves (nothing counted as held, no entry left cached); the epoch rule of the published size;
-a claim raising nothing after a cut; an owed O_APPEND end clamped to the cut; the ends a snapshot and its landing keep; the
+a claim raising nothing after a cut; an owed O_APPEND end clamped to the cut; the stored end a landing keeps for its object; the
 table, the walk and the discard from three threads at once (checked under EFS_TEST_TSAN=1). Not covered here: a file
 written by several clients, a partly applied REPORT, and anything mounted.
 """
@@ -72,8 +72,9 @@ shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published'
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
 product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
-a = src.index('de->object_seq = snap_seq;\n') + len('de->object_seq = snap_seq;\n')
-product += '\nstatic void landed_end(struct dcache_ent *de, uint64_t snap_seq)\n{\n' + src[a:src.index('de->object_span_base_gen', a)] + '}\n'
+a = src.index('de->object_gen = obj;\n')
+product += ('\nstatic void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n' +
+            src[a:src.index('de->object_span_base_gen', a)] + '}\n')
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -86,7 +87,7 @@ code = r'''
 #define DCACHE_SHARDS 2u
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snap_end, snapshots; int dirty, pin_held, stalled; void *writer, *data;
+struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer, *data;
  uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq; struct dcache_ent *next;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
@@ -442,11 +443,17 @@ int main(void){
  dirty(7,0,CS);landed(7,1,CS);report(&r,one,1);
  CHECK(r.ir[0].size==0&&r.ir[0].owed_end==0&&r.ir[0].owed_epoch==0);
  entry(7,0)->dirty=0;entry(7,0)->wend=0;report(&r,one,1);CHECK(r.ir[0].owed_end==5*CS&&r.ir[0].owed_epoch==2);
- /* An older snapshot's landing leaves the stored end; the newest sets it to what that snapshot copied. */
- begin("stored-end");{struct dcache_ent *e=add(7,0,100);uint64_t first=dcache_seq_next(e);CHECK(e->snap_end==100);
-  landed_end(e,first);CHECK(e->stored_end==100);
-  e->wend=4096;uint64_t second=dcache_seq_next(e);CHECK(e->snap_end==4096&&e->stored_end==100);
-  landed_end(e,first);CHECK(e->stored_end==100);landed_end(e,second);CHECK(e->stored_end==4096);}
+ /* The stored end is that of the object the chunk has now: written to 100 and put; to 4096 and snapshot; to 8192 and
+  * snapshot; then the PUT of the middle one lands. The claim covers what its object holds and nothing past it, and the
+  * forced unmount, with newer bytes still dirty, notes its byte at the same place. */
+ begin("stored-end");{struct dcache_ent *e=add(7,0,100);uint64_t first=dcache_seq_next(e);
+  landed_end(e,100,first,100);CHECK(e->stored_end==100);
+  e->wend=4096;uint64_t second=dcache_seq_next(e);e->snapshots=1;
+  e->wend=8192;uint64_t third=dcache_seq_next(e);e->snapshots=2;
+  landed_end(e,101,second,4096);e->snapshots=1;CHECK(e->stored_end==4096);
+  {const uint32_t zero[1]={0};report(&r,zero,1);CHECK(carries(&r,0)&&r.ir[0].size==4096&&!r.nheld);}
+  e->dirty=1;efs_dcache_discard_dirty("unit");CHECK(efs_client_lost_byte(7)==4096);
+  landed_end(e,102,third,8192);CHECK(e->stored_end==8192);}
  /* A unit formed after chunk 2 was given up, around it: it is lost from its first byte, so a truncate between that and
   * the old byte ends nothing. */
  begin("unit-formed-after");landed(7,1,CS);landed(7,2,CS);dcache_identity_abandon(7,2,102,1);

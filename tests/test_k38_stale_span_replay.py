@@ -137,9 +137,9 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
                       const struct efs_put_ticket *ticket);
 /* The PUT lands: putid_note and the slot record, as dcache_put_now_budgeted. */
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_t len,uint64_t bg,
-                          uint64_t seq,uint32_t doff,uint32_t dlen,const struct efs_chunk_entry *obs)
+                          uint64_t seq,uint32_t end,uint32_t doff,uint32_t dlen,const struct efs_chunk_entry *obs)
 {
- assert(len==LEN);nput++;put_bg=bg;put_seq=seq;put_off=doff;put_len=dlen;memcpy(put_img,chunk,len);
+ (void)end;assert(len==LEN);nput++;put_bg=bg;put_seq=seq;put_off=doff;put_len=dlen;memcpy(put_img,chunk,len);
  uint64_t object=++next_object;
  struct efs_put_ticket t={.object=object,.id={.seq=object},.inode_gen=1,.fragment_len=LEN/2,.member_mask=7};
  putid_note(ino,ci,object,seq,nodes,cks,doff,dlen,0,0,obs,bg,&t);
