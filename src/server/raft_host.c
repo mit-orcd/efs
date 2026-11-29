@@ -23836,7 +23836,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     if (rc == EFS_OK)
         rc = efs_meta_apply_resolve_tx(h->kv, parent, name, host_txn_coord, h, &dent, &row);
     if (rc == EFS_OK && S_ISDIR(row.mode))
-        rc = EFS_ERR_INVAL;
+        rc = expiry ? EFS_ERR_INVAL : EFS_ERR_ISDIR;
     if (rc == EFS_OK && expiry) {
         struct efs_expiry_record record;
         if(!S_ISREG(row.mode) || row.nlink!=1 || row.ino!=expiry->ino ||
@@ -24250,10 +24250,8 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
          * hosting check below ever runs. Look the dentry up locally, bounce
          * to a host that has the inode's group, and only then resolve. */
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_coord, h, &dent);
-        if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR) {
-            server_raft_host_rmdir(parent, name, q, v, out);
-            return;
-        }
+        if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR)
+            rc = EFS_ERR_ISDIR; /* K193: unlink() never removes a directory; RMDIR sends is_dir */
         if (rc == EFS_OK) {
             ig = efs_raft_shard_group(efs_kv_inode_shard(dent.ino));
             if (!host_hosts(h, ig)) {
