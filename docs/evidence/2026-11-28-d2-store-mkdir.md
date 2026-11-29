@@ -46,7 +46,8 @@ integration review remain with the parent gate. Raw local command logs are
 in `/tmp/d2-build.log` and `/tmp/d2-docs-check-verified.log`; reproduction does
 not depend on them.
 
-Review follow-up: the driver now uses `sanitize_env.cflags()`, `wrap()` and
+Review follow-up at `285a2f42d6f5306925ad85a0c2bb6c5144f10de5`:
+the driver now uses `sanitize_env.cflags()`, `wrap()` and
 `timeout()` so sanitizer and memcheck gates instrument and wrap all six
 binaries. Compilation must succeed, positive binaries must pass, and each
 negative binary must print its specific assertion oracle without sanitizer
