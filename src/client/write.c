@@ -8822,13 +8822,24 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
     return hit;
 }
 
-/* K188: this client's own written end in (ino, ci) as a file offset; 0 none. */
+/* One file's chunk records in a REPORT, by chunk, for the cut. */
+struct cut_carried {
+    uint64_t gen;
+    uint32_t ci;
+};
+
+static int cut_carried_cmp(const void *a, const void *b)
+{
+    uint32_t x = ((const struct cut_carried *)a)->ci, y = ((const struct cut_carried *)b)->ci;
+    return x < y ? -1 : x > y;
+}
+
 /* K201: the lowest byte of the cached chunk at or past `from` that was accepted and that a REPORT with these records
  * does not publish; UINT64_MAX none. A landed object this REPORT does not carry publishes nothing of its chunk; bytes
  * newer than the landed object begin at its written end. A chunk with neither was published or abandoned.
  * shortcut: a write into a gap below that end, inside one chunk, counts from the end. */
 static uint64_t dcache_unpublished_at(const struct dcache_ent *e, uint64_t cs, uint64_t from,
-                                      const struct efs_chunk_rec *crecs, uint32_t cn)
+                                      const struct cut_carried *car, uint32_t n)
 {
     uint64_t at = (uint64_t)e->ci * cs;
     if (!e->wend || at + e->wend <= from || efs_writer_state_owned(e->writer))
@@ -8837,9 +8848,11 @@ static uint64_t dcache_unpublished_at(const struct dcache_ent *e, uint64_t cs, u
     int landed = e->object_gen &&
                  (e->committed_object != e->object_gen || e->committed_seq != e->object_seq);
     int carried = 0;
-    for (uint32_t c = 0; landed && !carried && c < cn; c++)
-        carried = crecs[c].ino == e->ino && crecs[c].chunk_index == e->ci &&
-                  crecs[c].chunk_generation == e->object_gen;
+    if (landed && n) {
+        struct cut_carried key = {0, e->ci};
+        const struct cut_carried *c = bsearch(&key, car, n, sizeof(*car), cut_carried_cmp);
+        carried = c && c->gen == e->object_gen;
+    }
     if (!landed || carried) {
         if (!newer)
             return UINT64_MAX;
@@ -8850,28 +8863,38 @@ static uint64_t dcache_unpublished_at(const struct dcache_ent *e, uint64_t cs, u
 }
 
 /* The lowest such byte of ino in [from, upto). Looked up chunk by chunk upward; a longer span with nothing in its
- * first 64 chunks walks the table once. */
+ * first 64 chunks walks the table once. Without memory for a long file's records none of them counts as carried:
+ * more is held for a later REPORT. */
 static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t upto,
                                         const struct efs_chunk_rec *crecs, uint32_t cn)
 {
     uint64_t cs = data_chunk_size(), low = UINT64_MAX;
     if (upto <= from)
         return low;
+    struct cut_carried few[64], *car = few;
+    uint32_t mine = 0, n = 0;
+    for (uint32_t c = 0; c < cn; c++)
+        mine += crecs[c].ino == ino;
+    if (mine > 64 && !(car = malloc(mine * sizeof(*car)))) {
+        car = few;
+        mine = 0;
+    }
+    for (uint32_t c = 0; n < mine; c++)
+        if (crecs[c].ino == ino)
+            car[n++] = (struct cut_carried){crecs[c].chunk_generation, crecs[c].chunk_index};
+    qsort(car, n, sizeof(*car), cut_carried_cmp);
     dcache_ensure();
     uint64_t ci = from / cs, last = (upto - 1) / cs;
-    for (unsigned n = 0; n < DCACHE_SHARDS && ci <= last; ++n, ++ci) {
+    for (unsigned k = 0; k < DCACHE_SHARDS && ci <= last && low == UINT64_MAX; ++k, ++ci) {
         uint32_t s = dcache_slot(ino, (uint32_t)ci);
         pthread_mutex_lock(dcache_mu(s));
         struct dcache_ent *e = dcache_find_meta(s, ino, (uint32_t)ci);
         if (e)
-            low = dcache_unpublished_at(e, cs, from, crecs, cn);
+            low = dcache_unpublished_at(e, cs, from, car, n);
         pthread_mutex_unlock(dcache_mu(s));
-        if (low != UINT64_MAX)
-            return low;
     }
-    if (ci > last)
-        return low;
-    for (uint32_t sh = 0; sh < DCACHE_SHARDS; ++sh) {
+    int walk = low == UINT64_MAX && ci <= last;
+    for (uint32_t sh = 0; walk && sh < DCACHE_SHARDS; ++sh) {
         pthread_mutex_lock(&g_dcache.shard[sh]);
         for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64; ++w) {
             for (uint64_t bits = g_dcache.pressure_slots[sh][w]; bits; bits &= bits - 1) {
@@ -8879,7 +8902,7 @@ static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t u
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
                     if (e->ino != ino || (uint64_t)e->ci * cs >= low)
                         continue;
-                    uint64_t at = dcache_unpublished_at(e, cs, from, crecs, cn);
+                    uint64_t at = dcache_unpublished_at(e, cs, from, car, n);
                     if (at < low)
                         low = at;
                 }
@@ -8887,9 +8910,12 @@ static uint64_t dcache_unpublished_from(efs_ino_t ino, uint64_t from, uint64_t u
         }
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
+    if (car != few)
+        free(car);
     return low;
 }
 
+/* K188: this client's own written end in (ino, ci) as a file offset; 0 none. */
 static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci)
 {
     dcache_ensure();

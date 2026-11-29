@@ -32,6 +32,8 @@ table += '\n'.join(fn(n, ops) for n in (
     'efs_client_published'))
 a = src.index('struct size_owed {')
 product = src[a:src.index('static struct size_owed **report_owed_find', a)]
+a = src.index('struct cut_carried {')
+product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
@@ -161,6 +163,14 @@ int main(void){
  /* A given-up overwrite below the published size changes nothing. */
  begin("discard-below");efs_client_published_note(7,0,4*CS);dirty(7,0,CS);landed(7,1,CS);landed(7,2,CS);
  efs_dcache_discard_dirty("unit");report(&r,high,2);CHECK(r.ir[0].size==3*CS&&!r.nheld);
+ /* More records than the stack holds, out of order, another file's between them: each landed chunk still counts as
+  * carried, found by chunk, and the one the REPORT does not carry is the cut. */
+ begin("many");{static struct efs_chunk_rec many[200];uint32_t n=0;
+  for(uint32_t ci=0;ci<100;ci++)landed(7,ci,CS);
+  for(uint32_t i=100;i--;){many[n].ino=9;many[n++].chunk_index=i;
+   many[n].ino=7;many[n].chunk_index=i;many[n++].chunk_generation=100+i;}
+  CHECK(dcache_unpublished_from(7,0,100*CS,many,n)==UINT64_MAX);
+  many[2*(99-90)+1].chunk_generation=0;CHECK(dcache_unpublished_from(7,0,100*CS,many,n)==90*CS);}
  /* The published size: an applied claim raises it, a newer content epoch replaces it, an older reply is ignored. */
  begin("published");efs_client_published_note(8,1,500);efs_client_published_note(8,1,200);
  {uint64_t lost;CHECK(efs_client_published(8,&lost)==500&&lost==UINT64_MAX);
