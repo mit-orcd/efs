@@ -1,6 +1,6 @@
 # K182: the stack frames over their limits (gcc 14, gcc 15)
 
-**Verdict: PASS on gcc 11.5.0 (the gate compiler), 14.3.1 and 15.2.1, seven compiler setups. No limit changed.** Row: [K182](../k/K182.md). Question: which frames exceed `tests/test_txn_stack_frames.py`, why, and what keeps them inside. efsd threads have a 1 MiB stack.
+**Verdict: PASS on gcc 11.5.0 (the gate compiler), 14.3.1 and 15.2.1, seven compiler setups. Two stale limits lowered, none raised.** Row: [K182](../k/K182.md). Question: which frames exceed `tests/test_txn_stack_frames.py`, why, and what keeps them inside. efsd threads have a 1 MiB stack.
 
 ## Cause
 
@@ -20,7 +20,7 @@ The other three overs (`host_report_once`, `server_raft_host_mkdir`, `host_put_o
 
 ## Frames in bytes, devel `fea6134da` before / this change after
 
-Each cell: before / after. Limits: rename_at 123,904, report_once 26,624, mkdir 25,600, cmd_status 73,728, orphan_pass 8,192 (default).
+Each cell: before / after. Limits at the time of the change: rename_at 123,904, report_once 26,624, mkdir 25,600, cmd_status 73,728, orphan_pass 8,192 (default).
 
 | Compiler setup | rename_at | report_once | mkdir | put_orphan_pass | cmd_status | test before, after |
 |---|---|---|---|---|---|---|
@@ -33,6 +33,19 @@ Each cell: before / after. Limits: rename_at 123,904, report_once 26,624, mkdir 
 | gcc 14, Ubuntu-like flags | 108,312 / 11,544 | 30,360 / 18,808 | 28,264 / 24,360 | 8,192 / < 4,096 | 76,416 / 9,072 | FAIL, PASS |
 
 The Ubuntu-like gcc 15 setup reproduces the row's rename_at figure (125,240) exactly at `5360d98ee`. The smallest margin left is mkdir under it: 696 bytes.
+
+## The two lowered limits
+
+| Function | Limit | gcc 11.5 project flags | Largest of the seven setups | File's margin rule on gcc 11.5 |
+|---|---|---|---|---|
+| `server_raft_host_rename_at` | 123,904 → 13,312 | 10,272 | 12,344 (gcc 15, Ubuntu-like) | 12,288 |
+| `cmd_status` | 73,728 → 10,240 | 6,992 | 9,104 (gcc 11.5, Ubuntu-like) | 8,192 |
+
+Both limits sit above the rule the file states (measured rounded up to 1 KB, plus 1 KB): the rule's values fail the frame test under hardened flags, `cmd_status` on all three compilers and `rename_at` on gcc 15, which is this row's failure. The measured column of the file holds the gcc 11.5 figures.
+
+Re-measured with the lower limits on `0a063dbdf` (this series merged with devel `199f48cd0`, wave 155): the frame test passes on all seven setups. The five frames are unchanged from the "after" figures above on every setup; `raft_host.c` changed with the merge (sha256 `de0c877b…`), `efs_mgmt.c` did not. The new limits refuse the old frames on gcc 11.5: on devel `199f48cd0` the new test fails on `rename_at` 107,040; with only that tree's `efs_mgmt.c` put into this one it fails on `cmd_status` 72,272.
+
+fcstor006 (gcc 11.5.0): `/tmp/efs-rename/src` is the base tarball of `6ede10a1e` plus `git diff --binary` to `730adf631`, then to `0a063dbdf` (two test files); run `python3 tests/test_txn_stack_frames.py`, again with `CC=` the Ubuntu-like wrapper. nuc (gcc 14.3.1, 15.2.1): `git archive 0a063dbdf Makefile include src tests`, same command per wrapper. Logs: `~/efs-artifacts/rename-errno-frames-20261129-fcstor006-b/` on the author's Mac, `SHA256SUMS` sha256 `567d3ff49e190b1cf69ea4ffdc915586c1d19f1cccc16ae9f1d4d8b889678e3e`.
 
 ## Reproduction
 
