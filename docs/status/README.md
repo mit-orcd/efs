@@ -13,7 +13,9 @@ Historical [four-timeout baseline controls](../../results/soak/four-timeout-cont
 
 ## Start here
 
-[Third efficiency review](../evidence/2026-11-29-efficiency-review3.md): E5 ReadIndex retirement search, E6 disk-query path copying and D4 simulator codec duplication remain OPEN. Source-extracted operation counts and byte-equivalence checks PASS on macOS; no product change, live performance result or new Linux qualification is claimed.
+[Third efficiency fixes](../evidence/2026-11-29-efficiency-fixes3.md): E5/E6/D4 merged into devel at `97fdf39c0` after independent review and scoped qualification; cleanup complete. Fresh fstor007 native: 940 completed, FAIL 0, no overbudget, one hardware-RDMA host-limit NOTRUN; focused/mutant checks, TSan 84/84, ASan/UBSan 96/96 and six focused instrumented runs PASS. Original native K190 FAIL and second-host INCOMPLETE (four timing overruns, also seen serially) remain recorded. Six candidate/control invocations pass, leaving K190 attribution inconclusive. K190 remains OPEN and blocks alpha; no aggregate all-attempt PASS, live performance or broader Stage 3 acceptance is claimed.
+
+[Third efficiency review](../evidence/2026-11-29-efficiency-review3.md): historical finding report for E5 ReadIndex retirement search, E6 disk-query path copying and D4 simulator codec duplication. The [implementation and qualification](../evidence/2026-11-29-efficiency-fixes3.md) now records their fixes, Linux gates and remaining limitations; the original review itself made no product or live-performance claim.
 
 [Second efficiency fixes](../evidence/2026-11-29-efficiency-fixes2.md): E3/E4/D3/H1 qualified after independent review. Corrected Linux run completes all 938 commands with FAIL 0, no budget overruns and one explicit hardware-RDMA host-limit NOTRUN; original-source TSan 84/84, ASan/UBSan 96/96 and eight focused instrumented runs pass with unchanged product/build inputs. Original failures are retained. No live performance or broader Stage 3 acceptance is claimed.
 

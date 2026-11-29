@@ -9026,18 +9026,25 @@ static void host_pending_reads(struct efs_raft_host *h)
      * the network fast path. After its queued equivalent has sent its vote,
      * remove only the exact unchanged frame: no receive or durable work is
      * owed. Flow-controlled admission/retirement stays entirely unchanged.
-     * Compact once, preserving every retained tail and raced arrival. */
+     * The pump is the sole consumer: host_inbox_take runs only outside this
+     * call (including batch handoffs), and teardown joins the pump first.
+     * While h->mu stays held here, producers only append under inbox_mu;
+     * captured slots therefore stay fixed until this compaction. Match the
+     * ordered snapshot and inbox with one cursor, preserving retained FIFO
+     * and any arrivals beyond the captured slots. */
     if(consume_n){
         pthread_mutex_lock(&h->inbox_mu);
-        int out=0;
+        int out=0;unsigned i=0;
         for(int j=0;j<h->inbox_n;j++){
             struct host_inbox_item item=h->inbox[j];int consume=0;
-            for(unsigned i=0;i<n;i++)
+            if(i<n && frames[i].slot==j){
                 if(frames[i].consume && item.buf==frames[i].identity &&
                    item.len==EFS_WIRE_RAFT_HDR_LEN &&
                    !memcmp(item.buf,frames[i].p,EFS_WIRE_RAFT_HDR_LEN)){
-                    consume=1;break;
+                    consume=1;
                 }
+                i++;
+            }
             if(consume){h->inbox_bytes-=item.len;free(item.buf);BO_COUNT(BO_INBOX_READ_CONSUMED);}
             else h->inbox[out++]=item;
         }
