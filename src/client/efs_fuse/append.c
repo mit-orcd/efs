@@ -479,9 +479,10 @@ static int append_identity_take(efs_ino_t ino, struct efs_opid_req *q,
  * identity is released. The server retires the receipt, so the offset can
  * never be learned later, and a reservation that did apply resolves so that
  * the file's frontier advances.
- * K191: the abandon is retried until it is answered. The write waits for its
- * first EFS_APPEND_ABANDON_MS; after that the owed table below holds the
- * identity and its worker sends it, the same bound per send. */
+ * K191: the abandon is retried until it is answered. The write sends it itself
+ * for at most EFS_APPEND_ABANDON_MS and not past the end of its wait scope,
+ * where an RPC sends nothing; then the owed table below holds the identity and
+ * its worker sends it, EFS_APPEND_ABANDON_MS per send. */
 #define EFS_APPEND_ABANDON_MS 10000u
 /* K155: the holder query for the cause line is a diagnostic; its own bound, never the write's. */
 #define EFS_APPEND_HOLDER_MS 1000u
@@ -597,6 +598,22 @@ static int append_abandon_answered(int rc)
 
 static void *append_owed_main(void *unused);
 
+/* g_owed.mu held. A failed start leaves the file owed with no sender; the next
+ * unanswered send and each pass of the open retry worker try again. */
+static void append_owed_start_locked(void)
+{
+    if (!g_owed.started && !g_owed.stop)
+        g_owed.started = pthread_create(&g_owed.thread, NULL, append_owed_main, NULL) == 0;
+}
+
+void append_abandon_pass(void)
+{
+    pthread_mutex_lock(&g_owed.mu);
+    if (append_owed_locked(0, 0))
+        append_owed_start_locked();
+    pthread_mutex_unlock(&g_owed.mu);
+}
+
 /* The caller's send is over. Answered: the identity ends and the waiters look.
  * Else the worker sends it again. */
 static void append_owed_settle(struct append_owed *o, int answered)
@@ -610,10 +627,7 @@ static void append_owed_settle(struct append_owed *o, int answered)
         efs_client_append_end(o->slot);
         o->used = 0;
     } else {
-        /* A failed start is tried again by the next unanswered send; until one
-         * runs the file stays owed. */
-        if (!g_owed.started && !g_owed.stop)
-            g_owed.started = pthread_create(&g_owed.thread, NULL, append_owed_main, NULL) == 0;
+        append_owed_start_locked();
         pthread_cond_signal(&g_owed.work);
     }
     pthread_mutex_unlock(&g_owed.mu);
@@ -716,7 +730,11 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
     efs_client_rpc_set_deadline_ms(until);
     unsigned delay_us = 2000;
     int rc = EFS_ERR_BUSY, retired = 0;
-    while (stats_now_ms() < until) {
+    struct efs_wait w __attribute__((cleanup(efs_wait_done)));
+    efs_wait_begin(&w);
+    /* Past the end of the call's wait scope an RPC here sends nothing: stop, and
+     * an abandon still owed is the worker's, which has no scope. */
+    while (stats_now_ms() < until && !efs_wait_over(&w)) {
         rc = bounded ? efs_client_rpc_append_fence(g_client.export_id, ino, len, q,
                                                    &retired)
                      : efs_client_rpc_append_abandon(g_client.export_id, ino, len, q,

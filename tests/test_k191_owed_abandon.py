@@ -18,6 +18,7 @@ table = s[s.index('/* K191: the files with an unresolved reservation'):s.index('
 bound = re.search(r'^#define EFS_APPEND_ABANDON_MS .*$', s, re.M)[0]
 code = r'''
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +62,13 @@ int efs_client_rpc_append_abandon(efs_export_id_t ex, efs_ino_t ino, uint64_t le
     *retired = 0;
     return rc;
 }
+/* The worker's start, refused while fail_create is set. */
+static int fail_create;
+static int test_create(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg) {
+    if (fail_create) { fail_create--; return EAGAIN; }
+    return pthread_create(t, a, fn, arg);
+}
+#define pthread_create test_create
 ''' + bound + '\n' + table + r'''
 /* An owed identity is ended while its entry still holds the file (the caller
  * has mu): whoever finds the file free finds the identity ended. */
@@ -120,6 +128,20 @@ int main(void) {
     assert(append_abandon_owed(1) && append_abandon_owed(0) && !append_abandon_owed(2) && !ends(1));
     append_owed_settle(o, 1);
     assert(!append_abandon_owed(0) && ends(1) == 1 && !g_owed.started);
+
+    /* A refused start leaves the file owed with no sender: the open retry
+     * worker's pass starts one. With nothing owed (a hold counts as nothing) it
+     * starts none. */
+    h = hold(15, 15);
+    append_abandon_pass();
+    assert(!g_owed.started);
+    append_owed_settle(h, 1);
+    answer(14, EFS_OK);
+    fail_create = 1;
+    append_owed_settle(owe(14, 14), 0);
+    assert(!fail_create && !g_owed.started && append_abandon_owed(14) && !calls(14));
+    append_abandon_pass();
+    assert(g_owed.started && wait_ms(14, 5000) == EFS_OK && calls(14) == 1 && ends(14) == 1);
 
     /* Unanswered: sent again whatever else comes back, until a verdict. */
     static const int again[] = { EFS_ERR_BUSY, EFS_ERR_NOT_PRIMARY, EFS_ERR_UNREGISTERED, EFS_ERR_NET };

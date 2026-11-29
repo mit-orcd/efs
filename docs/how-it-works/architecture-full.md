@@ -11073,8 +11073,9 @@ writes share an inode.
   On the wire, the abandon is the ordinary APPEND request with
   `EFS_APPEND_ABANDON` set in `len`. The client sends it until it is answered
   (K191): applied or nothing to do, fenced, a defect verdict, or no such file.
-  The write waits for the first 10 s; after that the identity stays owed, not
-  ACKed, and a worker of its own sends it again. A write holds its file from
+  The write sends it itself for at most 10 s, and not past the end of its own
+  call; then the identity stays owed, not ACKed, and a worker of its own sends
+  it again. A write holds its file from
   its reservation's first send until that is granted, proven not applied, or
   answered by this abandon: its mount sends no other reservation of the file
   meanwhile (`write()` waits, then `EAGAIN`), so none of this mount lands

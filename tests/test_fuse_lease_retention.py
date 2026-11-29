@@ -76,6 +76,7 @@ static void append_publish_idle(void) {}
 static efs_ino_t owed_ino; /* K191: the file whose abandon is owed */
 int append_abandon_owed(efs_ino_t ino) {return owed_ino && (!ino || ino==owed_ino);}
 void append_abandon_stop(void) {}
+void append_abandon_pass(void) {}
 static void lookup_pin_expire(void) {}
 void efs_client_receipt_collector_start(void) {}
 void efs_client_receipt_collector_stop(void) {}

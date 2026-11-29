@@ -461,6 +461,7 @@ static uint64_t now,deadline,seen_deadline;static int rpc_rc,rpc_calls,retired_o
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static __attribute__((unused)) int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int efs_client_session_fenced(void){return fenced;}
 static void usleep(unsigned us){now+=(us+999)/1000;}
 static int fence_calls;
@@ -470,7 +471,7 @@ static int efs_client_rpc_append_fence(uint32_t e,efs_ino_t ino,uint64_t len,con
  fence_calls++;return efs_client_rpc_append_abandon(e,ino,len,q,retired);}
 #define EFS_APPEND_ABANDON_MS 10000u
 '''+fn('append_abandon_answered')+fn('append_abandon_identity')+r'''
-static void r2(void){now=1000;deadline=0;rpc_rc=EFS_OK;rpc_calls=0;retired_out=0;fenced=0;seen_deadline=0;}
+static void r2(void){now=1000;deadline=0;rpc_rc=EFS_OK;rpc_calls=0;retired_out=0;fenced=0;seen_deadline=0;fake_scope=fake_stall=0;}
 int main(void){
  struct efs_opid_req q={.id={42}};
  /* K191: the final abandon answers 1 when a verdict ended it, 0 when it is
@@ -494,6 +495,13 @@ int main(void){
   * final abandon is not (it retires, answer 1 whatever the copy was). */
  r2();fence_calls=0;retired_out=2;assert(append_abandon_identity(1,8,&q,1)==2 && fence_calls==1);
  r2();fence_calls=0;retired_out=2;assert(append_abandon_identity(1,8,&q,0)==1 && !fence_calls);
+ /* Past the end of the call's wait scope an RPC sends nothing: the abandon is
+  * owed at once, with no send, no sleep and the deadline restored. */
+ r2();deadline=900;fake_scope=fake_stall=1;
+ assert(append_abandon_identity(1,8,&q,0)==0 && !rpc_calls && now==1000 && deadline==900);
+ /* A scope that ends after a send ends the loop there. */
+ r2();rpc_rc=EFS_ERR_BUSY;fake_scope=1;fake_stall=2;
+ assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls==1 && now<1100);
  return 0;
 }
 '''

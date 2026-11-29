@@ -1096,6 +1096,7 @@ static void *efs_open_retry_worker(void *unused)
         lookup_pin_expire();
         d2=stats_now_ms();
         append_publish_idle();
+        append_abandon_pass();
         d3=stats_now_ms();
         uint64_t pass_ms=d3-pass0;
         g_pass_n++;

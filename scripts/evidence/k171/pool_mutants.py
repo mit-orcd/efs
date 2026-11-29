@@ -578,6 +578,12 @@ MUTANTS.update({
         '        o->used = 0;\n        efs_client_append_end(o->slot);\n', OWED),
     'K191: owed: no worker is started': (
         APPEND, 'g_owed.started = pthread_create(', 'g_owed.started = 0 && pthread_create(', OWED),
+    'K191: owed: the pass starts no worker': (
+        APPEND, 'if (append_owed_locked(0, 0))\n        append_owed_start_locked();',
+        '(void)append_owed_locked(0, 0);', OWED),
+    'K191: owed: the writer abandons past its scope end': (
+        APPEND, 'while (stats_now_ms() < until && !efs_wait_over(&w)) {', 'while (stats_now_ms() < until) {',
+        RESERVE),
     'K191: owed: a send has no bound of its own': (
         APPEND, '        efs_client_rpc_set_deadline_ms(stats_now_ms() + EFS_APPEND_ABANDON_MS);\n        int rc =',
         '        int rc =', OWED),
