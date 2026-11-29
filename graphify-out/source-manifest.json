@@ -2506,7 +2506,7 @@
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
     "docs/status/alpha-1.0-2plus1-checklist.md": "03fd04ee4ede4eea5c3289de9d2487b43a1879a764d6be5223f696373d896af2",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
-    "docs/status/decisions.md": "d93c0436f87e457f35f74b432f96912ed3b3573aad8fb7d9dc169c36dbdd9d26",
+    "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
     "docs/using/alpha-1.0-posix.md": "825a3c3d7051dcad9ac2994efc9fd8b1b22adabfeda3bf489570a5fe0cc5bd7b",
     "docs/using/alpha-1.0-surface.md": "eb903386f5b12ac8209a6224912cd8d5a500b391fad28207c716af105d58620e",
@@ -3066,12 +3066,12 @@
     "scripts/evidence/k184/split_stress.py": "baf9f1400bf067134be9ede3a26405dc198e980024156aa705f4f97408dacec1",
     "scripts/evidence/k185/count_puts.py": "97e9a61d3abc029a5ff1e8bdae30f4f761c8a4fd9d2f9fa8b7e39382cc32e4c1",
     "scripts/evidence/k185/epoch_bound.py": "dfae5f63a19c8ef8b7d2d6e79c5c9ec68b5c0c9232b4bed45134ee28d2aa8df3",
-    "scripts/evidence/k185/gate_ports.py": "fb607bbc57492e2d023167340c7055693a4bdcfb5b9d9eacd4b9280cd5e2dcb0",
+    "scripts/evidence/k185/gate_ports.py": "3e9bb49b94fe83ed140cf2e5104aa308e03798336afc812a7e53d83be3e89e9e",
     "scripts/evidence/k185/k17_past_end.py": "7872aa8e4240b2d5ead45344dc85eb650ed7beb7ccb0508d65240bd406d031a5",
     "scripts/evidence/k185/match.py": "74b6aee5c277dacac44ec6ca5f73bff19f87654656f8d4a21d4f3d4c331abe44",
     "scripts/evidence/k185/read_back.py": "869f0034211a5464e04f7d0837ec2a2382dd0641d93af20e75a999951495dfb6",
     "scripts/evidence/k185/read_cost.py": "be55dd33eaa1ca8a69e08153c9fbd3855c53386142057bd4ff4c34f6360d7ab6",
-    "scripts/evidence/k185/read_truncate.py": "1b6296c2a83527783bedae2a25b5ceffc66e2af76da28334189d7707eaf29b4d",
+    "scripts/evidence/k185/read_truncate.py": "af7c4b178620ad94c181729d9e2d1fbd90e2a6e4dc24053e92f3e60141fc35ba",
     "scripts/evidence/k185/sweep_floors.py": "d2cc7832985cb0bf0d48f99e3fa636675d835bf64fa2130d1245aaad7a4552a6",
     "scripts/evidence/k185/trace.py": "3cf799bbadd43ec21a037313723fab5135a12eb38dd2883f99ceb01c836929f6",
     "scripts/evidence/k186/patch.py": "613d9b904e76b0221a3815537fa49ed8ea41b088a6c4711ca4b937f8f2baf49b",
@@ -5002,5 +5002,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "68d40f36ddd9f44f20e9e64649e4090d97e2f89b"
+  "source_commit": "b5cf192a984d49787c495699bb1373cc1d415c33"
 }
