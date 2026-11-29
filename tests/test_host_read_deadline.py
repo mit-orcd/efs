@@ -286,7 +286,8 @@ static void server_peer_conn_drop(const char *h,uint16_t p,struct efs_conn *c){(
 static void server_peer_conn_release(const char *h,uint16_t p,struct efs_conn *c){(void)h;(void)p;assert(c==&peer && !armed);releases++;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;sends++;return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **b,uint32_t *n){(void)c;if(cut_recv){assert(armed);armed->cut=HOST_CUT_MARK;}
- if(fail_recv)return -1;*t=EFS_MSG_INODE_SETATTR_REPLY;*n=sizeof(struct efs_msg_inode_reply);*b=calloc(1,*n);return 0;}
+ if(fail_recv)return -1;
+ *t=EFS_MSG_INODE_SETATTR_REPLY;*n=sizeof(struct efs_msg_inode_reply);*b=calloc(1,*n);return 0;}
 '''+function('host_inode_resendable')+function('host_inode_peer_done','void')+function('host_inode_rpc_peer')+r'''
 static struct efs_raft_host h={.raft_id=0};static struct efs_msg_inode_reply out;static uint8_t body[8192];
 static void reset(void){pooled=armed_gets=arms=drops=releases=sends=logs=dial_cut=dial_cut_conn=arm_refuses=cut_recv=fail_recv=0;t_marked=0;armed=NULL;}
