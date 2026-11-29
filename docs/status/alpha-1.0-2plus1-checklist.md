@@ -305,7 +305,7 @@ Historical October 22 legend (retained):
 | K179 | Pack compaction starves behind 64 candidates it cannot move | server, pack compaction scheduling | VERIFY | no | [K179](k/K179.md) |
 | K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFY | no | [K180](k/K180.md) |
 | K181 | Pack compaction copies sources in part, so dead bytes rise before they fall | server, pack compaction (space during compaction) | VERIFY | no | [K181](k/K181.md) |
-| K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | OPEN | no | [K182](k/K182.md) |
+| K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | VERIFY | no | [K182](k/K182.md) |
 | K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | VERIFY | yes | [K183](k/K183.md) |
 | K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | VERIFY | yes | [K184](k/K184.md) |
 | K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | VERIFY | yes | [K185](k/K185.md) |
@@ -316,7 +316,7 @@ Historical October 22 legend (retained):
 | K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | no | [K190](k/K190.md) |
 | K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | OPEN | yes | [K191](k/K191.md) |
 | K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
-| K193 | rename() onto a name that becomes a directory returns EINVAL, not EISDIR | server and client, errno of rename against a concurrent mkdir of the target name | OPEN | no | [K193](k/K193.md) |
+| K193 | rename(), rmdir() and unlink() against a concurrent change of kind: EINVAL, and unlink() could remove a new directory | server and client, errno of rename against a concurrent mkdir of the target name | VERIFY | no | [K193](k/K193.md) |
 | K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | VERIFY | yes | [K194](k/K194.md) |
 | K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | VERIFY | no | [K195](k/K195.md) |
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFY | yes | [K196](k/K196.md) |
@@ -328,7 +328,7 @@ Historical October 22 legend (retained):
 | K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFY | yes | [K202](k/K202.md) |
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 83 VERIFY / 4 CLOSED / 6 DECIDED / 10 OPEN (203 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 85 VERIFY / 4 CLOSED / 6 DECIDED / 8 OPEN (203 rows).
 <!-- K-REGISTER:END -->
 
 
