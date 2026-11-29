@@ -31,6 +31,7 @@ def timed(name, call):
 def run(down):
     work = Path(tempfile.mkdtemp(prefix='efs-eof-', dir=os.environ.get('TMPDIR')))
     c = Cluster(work, 'eof', [1, 2, 3], env)
+    fd = -1
     try:
         c.start(1)
         for i in (2, 3):
@@ -56,6 +57,8 @@ def run(down):
     finally:
         for p in c.procs.values():
             p.send_signal(signal.SIGCONT)
+        if fd >= 0:
+            os.close(fd)
         c.stop_all()
         shutil.rmtree(work, ignore_errors=True)
 
