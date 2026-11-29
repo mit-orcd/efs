@@ -436,19 +436,28 @@ static int pk_order_cmp(const void *a, const void *b)
     const struct pk_file *x = a, *y = b;
     return x->order < y->order ? -1 : x->order > y->order;
 }
-/* Segments the greedy layout of f[0..n) takes, in the order given (the loop pk_group runs). */
-static uint32_t pk_segcount(const struct pk_file *f, uint32_t n)
+/* References retain cursor-order positions while sorting only pointers, not candidate rows. */
+static int pk_file_ref_cmp(const void *a, const void *b)
 {
-    uint32_t segs = 0, i = 0;
-    while (i < n) {
-        uint32_t j = i, used = EFS_PACK_HEADER_BYTES + EFS_HASH_SIZE;
-        while (j < n && j - i < EFS_PACK_MAX_RECORDS &&
-               used + EFS_PACK_RECORD_BYTES + f[j].c.size <= EFS_SEGMENT_MAX_SIZE) {
-            used += EFS_PACK_RECORD_BYTES + (uint32_t)f[j].c.size;
-            j++;
+    const struct pk_file *const *x = a, *const *y = b;
+    return pk_file_cmp(*x, *y);
+}
+/* Count the layout of the original prefix, skipping references outside that prefix. */
+static uint32_t pk_segcount(const struct pk_file *const *refs, uint32_t n,
+                            const struct pk_file *files, uint32_t prefix)
+{
+    uint32_t segs = 0, records = 0, used = EFS_PACK_HEADER_BYTES + EFS_HASH_SIZE;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct pk_file *f = refs[i];
+        if ((size_t)(f - files) >= prefix) continue;
+        if (!records || records == EFS_PACK_MAX_RECORDS ||
+            used + EFS_PACK_RECORD_BYTES + f->c.size > EFS_SEGMENT_MAX_SIZE) {
+            segs++;
+            records = 0;
+            used = EFS_PACK_HEADER_BYTES + EFS_HASH_SIZE;
         }
-        i = j > i ? j : i + 1;
-        segs++;
+        used += EFS_PACK_RECORD_BYTES + (uint32_t)f->c.size;
+        records++;
     }
     return segs;
 }
@@ -462,15 +471,22 @@ static uint32_t pk_segcount(const struct pk_file *f, uint32_t n)
  * UINT32_MAX when it holds them all. */
 static uint32_t pk_attempt(struct pk_file *files, uint32_t n, uint32_t maxsegs, struct pk_file *tmp, uint32_t *after)
 {
+    if (!n) { *after = UINT32_MAX; return 0; }
+    /* n <= PK_SCAN_MAX at the caller: bounded 32 KiB pointer workspace, no allocation
+     * failure after selection. tmp is the caller's existing checked row allocation. */
+    const struct pk_file *refs[PK_SCAN_MAX];
+    for (uint32_t i = 0; i < n; i++) refs[i] = &files[i];
+    qsort(refs, n, sizeof(*refs), pk_file_ref_cmp);
     uint32_t lo = 0, hi = n, mid = n;
     while (lo < hi) {
-        memcpy(tmp, files, (size_t)mid * sizeof(*tmp));
-        qsort(tmp, mid, sizeof(*tmp), pk_file_cmp);
-        if (pk_segcount(tmp, mid) <= maxsegs) lo = mid; else hi = mid - 1;
+        if (pk_segcount(refs, n, files, mid) <= maxsegs) lo = mid; else hi = mid - 1;
         mid = lo + (hi - lo + 1) / 2;
     }
     *after = lo < n ? files[lo].order : UINT32_MAX;
-    qsort(files, lo, sizeof(*files), pk_file_cmp);
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < n; i++)
+        if ((size_t)(refs[i] - files) < lo) tmp[kept++] = *refs[i];
+    if (lo) memcpy(files, tmp, (size_t)lo * sizeof(*files));
     return lo;
 }
 /* The key a pass goes on from: the first key never attempted. files[i..n) are the files of the
