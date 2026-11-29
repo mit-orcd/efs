@@ -100,8 +100,8 @@ result['source_hashes']={p:hashlib.sha256((repo/p).read_bytes()).hexdigest() for
 (out/'probe-results.json').write_text(json.dumps(result,indent=2)+'\n')
 print(json.dumps(result,indent=2))
 
-# The four formats now use a shared private integer-codec header.
-header = 'src/common/record_endian.h'
+# The four formats now use a established shared byte-order header.
+header = 'include/efs/byteorder.h'
 consumers = ['src/common/frag_record.c','src/common/packed_segment.c',
              'src/common/pack_ledger.c','src/meta/pack_mapping.c']
 shared = {'helper':header, 'sha256':hashlib.sha256((repo/header).read_bytes()).hexdigest(),
@@ -110,8 +110,8 @@ for path in consumers:
     source = (repo/path).read_text()
     shared['consumers'].append({'source':path,
         'sha256':hashlib.sha256(source.encode()).hexdigest(),
-        'includes_shared_helper':'record_endian.h"' in source,
+        'includes_shared_helper':'efs/byteorder.h"' in source,
         'local_put_get_remaining':bool(re.search(r'\b(?:put|get)\s*\(',source)),
-        'used_helpers':sorted(set(re.findall(r'efs_record_(?:put|get)_be(?:16|32|64)',source)))})
+        'used_helpers':sorted(set(re.findall(r'efs_(?:store|load)_be(?:16|32|64)',source)))})
 (out/'shared-codecs.json').write_text(json.dumps(shared,indent=2)+'\n')
 print('Shared codec consumers:', len(shared['consumers']))
