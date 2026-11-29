@@ -1,13 +1,14 @@
 # K191: a failed append's reservation is released, server part (Nov 28 2026)
 
-Verdict: **PASS on intel2 for the server part: units, source tests, the append cluster tests, the live revoked-session
-case (64 reservations), the live append failover runs, and the listed ThreadSanitizer and AddressSanitizer entries. FAIL,
-identically on devel `b530741b8`: the live deferred-close case (so the close step has no live evidence), six lock checks
-of the smoke fence section, and a leak in `test_pub_stage`'s own setup. NOTRUN: full gate, RDMA, the whole smoke script.
+Verdict: **PASS on intel2 for the server part on `17f4f42d6` (merged with devel `5e3a28fbe`, wave 153): units, source
+tests, the append cluster tests, the live revoked-session case (64 reservations), the live append failover runs, and
+the listed ThreadSanitizer and AddressSanitizer entries. FAIL, as on the devel control `b530741b8`: the live
+deferred-close case (so the close step has no live evidence), six lock checks of the smoke fence section, and a leak in
+`test_pub_stage`'s own setup. NOTRUN: full gate, RDMA, the whole smoke script, protocol 8.
 The row is not closed: two cases need the client (below).**
-Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on
-`87d4188e7`, review runs on `c5871119d`, then merged with devel `93be1366f` (wave 152) and rerun on
-`bd9bf04c7`.
+Row [K191](../k/K191.md). Branch `claude/k191-append-release` from devel `b530741b8`; first run on `87d4188e7`, review
+runs on `c5871119d`, merged with devel `93be1366f` (wave 152) as `bd9bf04c7`, then with `5e3a28fbe` (wave 153) and the
+whole review set run again on `17f4f42d6`.
 
 ## What an application sees
 
@@ -56,6 +57,40 @@ All keep the behaviour of devel.
 1 and 2 need the client to retry an abandon until it is answered and to send no later reservation and no lease CLOSE
 of that file before that. No client file is changed here.
 
+## Merged with wave 153 (`17f4f42d6`): the whole review set again
+
+Devel `5e3a28fbe` (the formation salt race, in `raft_host.c`, and test follow-ups) merged; one conflict in
+`tests/budgets.tsv`, where both sides appended rows (all kept unchanged). Generated architecture pages and code graph
+rebuilt. Same host and rules as the review runs below (intel2, kernel 6.12.0-211.67.1.el10_2, gcc 14.3.1, Python
+3.12.15, 8 cores, ports 18800 to 18899, each step bounded at 295 s), 1,741 s in all, no kernel errors, no process,
+mount or listener left. `make -j8` with 5 warnings, the `EFS_FAULTS=1` tree with 4.
+
+| binary | sha256, plain build | sha256, `EFS_FAULTS=1` |
+|---|---|---|
+| `efsd` | `6e68a6a61c3db3b5348b6d70119ebedcd40d989d5cc843af28c01527801749fa` | `9e480c961cfe9eef2499aeff743a21451a8782718944dff27405d8aaee020f64` |
+| `efs-fuse` | `f84f37471a1da8c6e97d25274e1b7faf2b04b805cc7d6dccbcf16096e9e13229` | `9a1fb2dcd30ad8f45c3ec5c4cc1beb31c399efa1d4e52dc15f16cda584e62efc` |
+| `efs-mgmt` | `480f44a109f48c556c765856151d6d8b771183e784ae4ae949dd2e32f1a0be99` | `3650e113e9da671ca8df71dd4b2806242182f6a2c9afc475ae48081fcacb1cea` |
+| `libefs.a` | `b52a34585f64a414deeae35e5db0cf0936c1379690471034f7424834d3893e14` | `9326adf0fb7ca7a9a9ae7b191bc391fd8e52511eea8cd639770cce76a18e8079` |
+| `tests/faults/efsd` | `23cf8844347bc59441a9e977dbcda40e1877ba718d236da1918e2250fce0f1af` | |
+| `tests/faults/symlink-replay-client` | `7f0d8194280691b475ed14652100c6cb0125ca9f6af61d3bcdcee96c85d8f849` | |
+
+| set | result |
+|---|---|
+| the 13 C tests | 13 of 13 exit 0 |
+| Python tests that name `csrc`; other source readers | 239 of 239; 30 of 30 exit 0 (the same 3 cluster tests not run) |
+| the 14 append cluster test runs of the first run | 14 of 14 exit 0 |
+| `gc_reclamation.py --session-append` | PASS |
+| `append_failover.py` lost reserve replies, 2,000 records | PASS, 4 of 4 failed writes injected; server logs: 4 `append-abandon … retired=1`, 4 distinct `seq`; 0 holes |
+| the same with step-down, 4,000 records | PASS, 8 of 8 injected; server logs: 8 `retired=1`, 8 distinct `seq`; 0 holes |
+| `append_failover.py` step-down, 4,000 records; kill, 4,000 records | PASS, 0 failed writes, both |
+| `fence_smoke.sh` (the two smoke functions) | the changed line PASS; the six lock checks FAIL (cause below) |
+| `gc_reclamation.py --deferred-close` | **FAIL**: after 180 s size 1,048,576, want 9,437,184; the last record of each of the four stopped stores equals that of the devel `b530741b8` control. The sizes are printed by a diagnostic line added to this run's copy of the case; the committed case prints only the timeout |
+| ThreadSanitizer | PASS: `raft_store`, `meta_apply`, `append_transaction`, `session`, `mkfs_salt_race` (new from devel); `test_append_cleanup`, `test_append_interleave`, `test_pub_stage`, `test_txn_retire`, `test_append_receipt`, `test_txn`; `k191_failed_append`, `k129_dead_appender` with instrumented daemons |
+| AddressSanitizer + UBSan + LeakSanitizer | PASS: `raft_store`, `meta_apply`, `append_transaction`, `session`, `append_receipt`, `txn`, `sim`; `test_append_cleanup`, `test_append_interleave`, `test_txn_retire`; both daemon tests. **FAIL** `test_pub_stage`: 1,078,995 bytes in 37,056 allocations, the totals of the devel `b530741b8` control |
+
+The server's `append-abandon` lines have no `rc=` field; the mount logs one line with `rc=0` for each. Devel
+`5e3a28fbe` itself was not run as a control.
+
 ## Merged with wave 152 (`bd9bf04c7`)
 
 Devel `93be1366f` (K170) merged without conflicts; it changes client files and no server file. The generated
@@ -77,10 +112,10 @@ architecture pages and the code graph were rebuilt. Same host, 446 s, no kernel 
 | `gc_reclamation.py --session-append` | PASS |
 | `append_failover.py` lost reserve replies, 2,000 records | PASS, 4 server `retired=1`, 0 holes |
 
-The sanitizers, the other failover runs, the deferred-close case and the smoke functions were not repeated on the merged
-head.
+The sanitizers, the other failover runs, the deferred-close case and the smoke functions were not repeated on that head;
+they were on `17f4f42d6` (above).
 
-## Review runs (`c5871119d`)
+## Review runs on the earlier head (`c5871119d`)
 
 Same host, ports 18800 to 18899, each step under 300 s, no kernel errors. Build: `make -j8 efsd efs-fuse efs-mgmt
 libefs.a`, 3 warnings (devel `b530741b8`: 3); the `EFS_FAULTS=1` tree 4.
@@ -115,8 +150,13 @@ with 5,600 to 6,100 records visible, without a verdict; the recorded 20,000-reco
 The smoke script cannot start a daemon on devel or here: it passes flags removed by K33 and names retired hosts. The
 two functions were extracted unchanged from the committed file and run against local daemons. With this branch's script
 against devel's daemons the changed line fails (`size=131072`, "reservation not released"), so it tells the two apart.
-In the six other failures every `raft-fcntl` answers `INVAL` (6), with devel's script and daemons too. Cause not
-established (the script or this harness); that section's waiter and old-epoch lock checks showed nothing.
+In the six other failures every `raft-fcntl` answers `INVAL` (6), with devel's script and daemons too, so that
+section's waiter and old-epoch lock checks show nothing. Cause, read from the code and not run with a fix: `efs-mgmt`
+(`cmd_raft_lock_op`, `src/mgmt/efs_mgmt.c`) ends a lock or unlock request with the 20-byte session suffix, while
+`src/server/handler.c` has required the range and the 36-byte operation identity since `caea7c3d5`, and answers `INVAL`
+before the host is reached (the replies carry `primary=0 ino=0`). The section's `wex` waiter would need more than that:
+`server_raft_host_flock` refuses `WAIT` outside the retained-wait framing. A defect of the tool on devel, which
+`raft-flock` shares by the same function; not fixed here.
 
 ### Sanitizers
 
@@ -178,8 +218,11 @@ Raw logs, outside Git: `~/efs-artifacts/k191-append-release-20261128/` on the Ma
 `e09302e2c1fca8a4c2539ab33e5666a0f815999598a25f624a849df3ae12510e`, `k191-logs.tgz`
 `827981ae3587f116ce51696fe9ec7b6fed930ac1e771ac048e1f447272395708`; review runs `k191-review.tgz`
 `06b39b1f8bcf64adbc99da4559bc3eb43982d3f5859cdfe9634f9ddb0ba85a52`; merged head `k191-merged.tgz`
-`db4d66a36916702f3210468f41aa52ed78e44de0f665366b12cca31c86883c01`; `SHA256SUMS` beside them). The work directory on
-intel2 is removed.
+`db4d66a36916702f3210468f41aa52ed78e44de0f665366b12cca31c86883c01`; `17f4f42d6` `k191-wave153.tgz`
+`f9a4aced40e4404503c190158d8bfc0d163958f0f2df303ecdfee478e43390fd`, its console `wave153-run.out`
+`ae3934556dfaceb41732978f381c4ba48f4c0dbcd57d5c73c345d7bf3d230cea`, the abandon lines of its failover runs
+`k191-wave153-abandon.tgz` `3e4064d2e70cdbee0d8e7e72ded63acbd6d758f89e0f8cfbf21053c5c406b391`; `SHA256SUMS` beside
+them). The work directory on intel2 is removed.
 
 ## Baseline
 
@@ -262,4 +305,5 @@ Raised by the static review of `c3fb8b7d2`; neither traced nor run:
 
 NOTRUN: full gate, gcc 11 frames, RDMA, 6 and 9 member clusters, the whole of `tests/stress/raft_host_smoke.sh`, a live
 close step of any owner (the deferred-close case stops before it completes a row; `test_k191_close_step.py` covers only
-its routing), a run under Python 3.9, devel with protocol 8.
+its routing), a run under Python 3.9, devel with protocol 8, a control run on devel `5e3a28fbe`, a failover run over 4,000
+records that finishes.
