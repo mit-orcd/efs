@@ -1,3 +1,4 @@
+#include "efs/mkdir.h"
 #include "kv_lsm_internal.h"
 #include "efs/telemetry.h"
 #include "efs/kv_key.h"
@@ -77,22 +78,7 @@ void kv_seg_path(const struct kv_lsm *l, int level, uint64_t seq, char *out,
 static int mkdir_p(const char *path)
 {
     char buf[KV_LSM_PATH_MAX];
-    size_t i, n = strlen(path);
-
-    if (n == 0 || n >= sizeof(buf))
-        return EFS_ERR_INVAL;
-    memcpy(buf, path, n + 1);
-    for (i = 1; i <= n; i++) {
-        char c = buf[i];
-
-        if (c != '/' && c != '\0')
-            continue;
-        buf[i] = '\0';
-        if (mkdir(buf, 0755) != 0 && errno != EEXIST)
-            return EFS_ERR_IO;
-        buf[i] = c;
-    }
-    return EFS_OK;
+    return efs_mkdir_p(path, buf, sizeof(buf));
 }
 
 int kv_sync_dir(const char *dir)

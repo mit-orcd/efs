@@ -1,3 +1,4 @@
+#include "efs/mkdir.h"
 /* Durable efs_raft_store: per-group state in RAM, authority on disk.
  *
  * Every mutating callback logs the record FIRST and installs it into RAM
@@ -683,22 +684,7 @@ struct efs_raft_store *efs_raft_disk_group(struct efs_raft_disk *d,
 static int mkdir_p(const char *path)
 {
     char buf[RAFT_DISK_PATH_MAX];
-    size_t i, n = strlen(path);
-
-    if (n == 0 || n >= sizeof(buf))
-        return EFS_ERR_INVAL;
-    memcpy(buf, path, n + 1);
-    for (i = 1; i <= n; i++) {
-        char c = buf[i];
-
-        if (c != '/' && c != '\0')
-            continue;
-        buf[i] = '\0';
-        if (mkdir(buf, 0755) != 0 && errno != EEXIST)
-            return EFS_ERR_IO;
-        buf[i] = c;
-    }
-    return EFS_OK;
+    return efs_mkdir_p(path, buf, sizeof(buf));
 }
 
 struct efs_raft_disk *efs_raft_disk_open(const char *dir, int sync_mode)

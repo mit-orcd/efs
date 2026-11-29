@@ -47,7 +47,7 @@ if 'report_claim_sizes(' in src:
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
     claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_under',
                                       'report_owed_published', 'report_owed_claim', 'report_written_end',
-                                      'report_hold_file', 'report_claim_sizes')
+                                      'report_hold_file', 'report_size_hash', 'report_claim_sizes')
                       if n + '(' in src)
 # After the adapters: it reads pub_wanted.
 yields = fn('report_yields') if 'report_yields(' in src else ''

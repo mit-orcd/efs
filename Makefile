@@ -495,6 +495,7 @@ test-wb-runtime:
 	python3 tests/test_u4_utimens_receipt.py
 	python3 tests/test_report_frame_boundary.py
 	python3 tests/test_pub_units.py
+	python3 tests/test_report_units_fast.py
 	python3 tests/test_report_forward.py
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
@@ -960,6 +961,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_kv_prefix_worker.py
 	python3 tests/test_host_retire.py
 	python3 tests/test_recv_overlap.py
+	python3 tests/test_store_mkdir.py
 	python3 tests/test_kv_mtab_batch.py
 	python3 tests/test_kv_key_prefix.py
 	./tests/faults/test_kv_compact_crash
@@ -1784,6 +1786,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_make_test_recipe.py
 	python3 tests/test_stage_evict_lru.py
 	python3 tests/test_create_retry_ack.py
+	python3 tests/test_opid_refresh_ack.py
 	python3 tests/test_apply_ring.py
 	python3 tests/test_posix_phase_trace.py
 
