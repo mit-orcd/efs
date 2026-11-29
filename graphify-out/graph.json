@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "a8454a453724469ad0578140d37c8b08ed0447da"
+      "source_commit": "4cff04d323854ae81721d1f28954648f9e23cc5c"
     }
   },
   "links": [
@@ -447378,7 +447378,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k190_extend_reader_main",
       "source_file": "scripts/evidence/k190/extend_reader.py",
-      "source_location": "L82",
+      "source_location": "L86",
       "target": "scripts_evidence_k190_extend_reader_main_reader",
       "weight": 1.0
     },
