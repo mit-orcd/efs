@@ -902,8 +902,87 @@ static void test_utimens_own_group(void)
     efs_kv_mem_free(b.kv);
 }
 
+/* K205: a forwarder sends DECIDE, RESOLVE, DROP or TXN_RETIRE again after it cut an exchange, so a second
+ * copy applies after the first, and after the transaction's later commands in the DECIDE case. Each must leave
+ * the whole key space as it was and answer what the sender takes as done. */
+#define SAME(kv, call, want, what)                                                          \
+    do {                                                                                    \
+        struct dump a_ = {0, 0}, b_ = {0, 0};                                               \
+        CHECK(efs_kv_scan(kv, dump_cb, &a_) == EFS_OK, "dump");                             \
+        CHECK((call) == (want), what);                                                      \
+        CHECK(efs_kv_scan(kv, dump_cb, &b_) == EFS_OK && a_.h == b_.h && a_.n == b_.n,      \
+              what ": the store is unchanged");                                             \
+    } while (0)
+
+static void test_k205_replay(void)
+{
+    for (int commit = 0; commit < 2; commit++) {
+        int dec = commit ? EFS_TXN_COMMIT : EFS_TXN_ABORT;
+        int opposite = commit ? EFS_TXN_ABORT : EFS_TXN_COMMIT;
+        struct fixture f;
+        struct efs_txid t, t2;
+        struct efs_txn_parts parts, parts2;
+        struct efs_meta_pub p0, p1;
+        uint8_t dk[EFS_KV_KEY_MAX], nk[EFS_KV_KEY_MAX];
+        uint32_t dl = 0, nl = 0;
+        uint64_t seq = 0;
+
+        setup(&f);
+        mint(&t, 20);
+        parts = parts_for(&f, &t);
+        p0 = pub_of(&f, 0, 0xA0, 0xD0);
+        p1 = pub_of(&f, 1, 0xB0, 0xD1);
+        CHECK(efs_kv_key_dseq(f.lsh1, f.ino, 0, dk, &dl) == EFS_OK &&
+              efs_kv_key_dentry(f.ish, EFS_ROOT_INO, "k205", nk, &nl) == EFS_OK, "keys");
+        /* Staged chunks in both groups, the pin, a plain intent, and a reduce, which a second apply
+         * would count twice. */
+        CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK && prep_chunk(&f, &t, &parts, &p1) == EFS_OK &&
+              prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+              efs_txn_prepare_excl(f.kv, &t, &parts, nk, nl, 0, EFS_TXN_DEL, NULL, 0) == EFS_OK &&
+              efs_txn_prepare_add(f.kv, &t, &parts, dk, dl, 1) == EFS_OK, "prepare");
+
+        CHECK(efs_txn_decide_parts(f.kv, f.ish, &t, &parts, dec) == EFS_OK, "decide");
+        SAME(f.kv, efs_txn_decide_parts(f.kv, f.ish, &t, &parts, dec), EFS_OK, "DECIDE again");
+        SAME(f.kv, efs_txn_decide_parts(f.kv, f.ish, &t, &parts, opposite), EFS_ERR_PROTO,
+             "the opposite DECIDE");
+        CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, dec) == EFS_OK, "resolve lane");
+        SAME(f.kv, efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, dec), EFS_OK, "RESOLVE lane again");
+        CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.ish, dec) == EFS_OK, "resolve inode shard");
+        SAME(f.kv, efs_meta_apply_txn_resolve(f.kv, &t, f.ish, dec), EFS_OK, "RESOLVE inode shard again");
+        SAME(f.kv, efs_txn_decide_parts(f.kv, f.ish, &t, &parts, dec), EFS_OK, "DECIDE after RESOLVE");
+        CHECK(efs_txn_dseq_observe(f.kv, dk, dl, &seq) == EFS_OK && seq == (uint64_t)commit,
+              "the reduce counted once");
+        CHECK(gen_of(&f, 0) == G(0, commit ? 0xD0 : 0xA0) && gen_of(&f, 1) == G(1, commit ? 0xD1 : 0xB0),
+              "mappings");
+
+        CHECK(efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000) == EFS_OK, "retire");
+        SAME(f.kv, efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000), EFS_OK, "TXN_RETIRE again");
+        SAME(f.kv, efs_txn_decide_parts(f.kv, f.ish, &t, &parts, dec), EFS_OK, "DECIDE after RETIRE");
+        SAME(f.kv, efs_txn_decide_parts(f.kv, f.ish, &t, &parts, opposite), EFS_ERR_PROTO,
+             "the opposite DECIDE after RETIRE");
+        SAME(f.kv, efs_meta_apply_txn_resolve(f.kv, &t, f.ish, dec), EFS_OK, "RESOLVE after RETIRE");
+        SAME(f.kv, efs_txn_drop(f.kv, &t, f.ish), EFS_OK, "DROP after RETIRE");
+        CHECK(efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_OK, "no pin came back");
+
+        /* DROP of prepared records, twice, on both shards. */
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "row");
+        mint(&t2, 21);
+        parts2 = parts_for(&f, &t2);
+        p1 = pub_of(&f, 1, commit ? 0xD1 : 0xB0, 0xE1);
+        CHECK(prep_chunk(&f, &t2, &parts2, &p1) == EFS_OK &&
+              prep_pin(&f, &t2, &parts2, f.row.content_epoch) == EFS_OK, "prepare to drop");
+        CHECK(efs_txn_drop(f.kv, &t2, f.lsh1) == EFS_OK, "drop lane");
+        SAME(f.kv, efs_txn_drop(f.kv, &t2, f.lsh1), EFS_OK, "DROP lane again");
+        CHECK(efs_txn_drop(f.kv, &t2, f.ish) == EFS_OK, "drop inode shard");
+        SAME(f.kv, efs_txn_drop(f.kv, &t2, f.ish), EFS_OK, "DROP inode shard again");
+        CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+        efs_kv_mem_free(f.kv);
+    }
+}
+
 int main(void)
 {
+    test_k205_replay();
     test_encoding();
     test_commit();
     test_abort_and_refusals();

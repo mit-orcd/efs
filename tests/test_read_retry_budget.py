@@ -4,6 +4,13 @@ import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 a=s.index('static int host_remote_cmd_impl(');b=s.index('\nstatic int host_wait_applied(',a)
+# K205: its mutation is not resendable; the re-sending path itself is in test_host_read_deadline.py.
+def one(name):
+    i=s.index('static int '+name+'(');return s[i:s.index('\n}',i)+2]
+body=(one('host_remote_cmd_impl')+'\n'+one('host_cmd_resendable')+'\n'
+      'static int host_remote_cmd_resend(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,'
+      'struct efs_msg_raft_mkfs_reply *r,int rid){(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}\n'
+      +one('host_remote_cmd'))
 c=s.index('static int host_submit_read_only(');helper=s[c:s.index('\n}',c)+2]
 code=r'''
 #include "efs/protocol.h"
@@ -33,7 +40,7 @@ static int controlled_sleep(unsigned us){now_ms+=us/1000;return 0;}
 static int controlled_clock(clockid_t id,struct timespec *out){assert(id==CLOCK_MONOTONIC);out->tv_sec=now_ms/1000;out->tv_nsec=(now_ms%1000)*1000000;return 0;}
 #define usleep controlled_sleep
 #define clock_gettime controlled_clock
-'''+helper+s[a:b]+r'''
+'''+helper+body+r'''
 int main(void){struct efs_raft_host h={0};struct efs_msg_raft_mkfs_reply reply;
  deadline=10100;int rc=host_remote_cmd(&h,2,NULL,0,&reply,-1);
  printf("inherited100ms: elapsed=%llu expired_RPC_attempts=%u status=%d\n",(unsigned long long)(now_ms-10000),expired_calls,rc);

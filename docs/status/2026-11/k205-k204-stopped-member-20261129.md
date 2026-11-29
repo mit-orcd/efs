@@ -1,6 +1,6 @@
 # K205 path a and K204: one member stopped, forwarded commands and leftover transaction records (2026-11-29)
 
-Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis only: no `src/` change, no fix built.
+Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fix F1 for four commands (section "F1").
 
 ## Verdicts
 
@@ -11,6 +11,8 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis only: no `src/` chan
 | "A member forwarding a mutation waits 30 s and does not pick again after the election" | **Confirmed.** |
 | K204 forced | **FAIL**: `ftruncate()` (shrink) returned `EBUSY` after 8.0 s, **9 calls in 130 runs with a leader stopped** (9379 calls); **0 in 40 runs with a graceful leader transfer** (1765 calls). |
 | K204 = the K205 forward? | **1 of 9 yes; the other 8 are refusals on leftover transaction records** (below). |
+| F1 (cut and send again; DECIDE, RESOLVE, DROP, TXN_RETIRE) forced over TCP | **PASS**: the `ftruncate()` case of M3 below failed 5 of 5 before (`EBUSY` at 8.00 s) and passed 20 of 20 after (0.58 to 1.00 s). |
+| F1 in the TCP K205 matrix | **Not shown**: the fix never acted in 12 runs (0 cuts), and the same merged tree without it already had 0 of 12 runs with a 30 s wait for the four commands. |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
 
@@ -128,9 +130,69 @@ The only reader of the pin is `efs_meta_pub_pinned`, at the shrink (`append.c:38
 
 fcstor006, soft state as in the RDMA matrix, a copy of the tree with `scripts/evidence/k205/shutdown_probe.py <tree>` applied (it shuts the socket of a forwarded mutation older than a threshold; evidence only). Two cuts in 10 runs (threshold 3000 ms: 1 in 4 runs; 1000 ms: 1 in 6): both receives returned `EFS_ERR_NET` 0 ms after `shutdown()`, and the connection drop took 1 ms. The runs themselves still FAIL (path b). Raw: `rdma-probe/fcstor006-probe.tar.gz`.
 
+## F1: cut the forward at the election and send the command again
+
+### What the application sees
+
+One member of three stops (TCP stays open) after another member committed a shrink and before its RESOLVE reaches the stopped member, which leads the other group. Before: `ftruncate()` returns -1 `EBUSY` after 8.0 s (in the M3 run below the file was cut anyway; the forced test stops at the errno). After: `ftruncate()` returns 0 within 1.0 s, once that group has a new leader, and another mount reads the new size and bytes. POSIX expects the second.
+
+Only **DECIDE, RESOLVE, DROP and TXN_RETIRE** (RESOLVE and DROP also batched) are cut and sent again. PREPARE, TRUNCATE and every other forwarded command keep the 30 s wait.
+
+### Mechanism
+
+While such a forward waits, a published view naming another leader of that group calls `shutdown()` on the exchange's socket (RDMA: the control socket), including a connection still being dialed through the peer pool. The command is then sent to the new leader, or submitted locally when the forwarder itself leads. The 400 ms routing window starts again; all copies share one 30 s budget. No timer, thread or changed bound. If no reply was obtained and a copy was cut, the caller gets `EFS_ERR_IO` (outcome unknown), as before. Code: `host_remote_cmd_resend` and `host_rpc_submit` (`raft_host.c`), `host_leader_wait_*` (`group_view.c`), `server_peer_conn_get_armed` (`peer_pool.c`). Log: `raft-host: forward-cut cmd= sub= group= to= leader=`.
+
+### Tests (intel1, source `4d05c4d6e` plus the F1 change)
+
+| Check | Result |
+|---|---|
+| `make test` (units) | fix tree `UNITS rc=0`; merged tree without the fix `UNITS rc=0` |
+| Second apply of each of the four commands (`tests/test_pub_stage.c` `test_k205_replay`: twice and out of order) | store hash unchanged, the opposite DECIDE refused `PROTO`, reduce counted once, no pin returns: PASS |
+| Mounted `tests/test_k205_forward_cut.py`, with the fix | **20 of 20 PASS**, wall 5.0 to 6.9 s, `ftruncate()` 0.58 to 1.00 s; new leader the forwarder 13, the third member 7 |
+| Same test, without the fix | **0 of 5 PASS**: `ftruncate()` errno 16 after 8.00 s each, wall 12.1 to 14.0 s |
+| Mutants (`scripts/evidence/k205/mutants.py`) | **35 of 35 killed** (a compile refusal does not count) |
+| TSan: `group_view_interface`, `read_proof_interface`, `read_proof_shutdown`; `test_pub_stage`, `test_txn_retire`, `test_host_read_deadline`, `test_k168_hint_unit`, `test_read_retry_budget`, `test_peer_pool_deadline`; mounted test | all PASS, mounted 3 of 3 (8 to 9 s), 0 report files |
+| ASan/UBSan: the same list | PASS, mounted 3 of 3 (5 to 7 s), except `test_pub_stage` rc=66: LeakSanitizer, leaks from three older cases that never free their store (`test_k122_late_prepare`, `test_late_under_other_stage`, `test_reason_reset`); rc=0 with `detect_leaks=0` |
+
+The mounted test is in the sanitizer lists and **not yet in the Makefile or `tests/budgets.tsv`**. The unit suite may bind ephemeral loopback ports.
+
+### TCP K205 matrix, before and after (does not show F1)
+
+Same 12 placements, `forward-slow` trace, merged tree `4d05c4d6e` without and with the fix. Counted by `scripts/evidence/k205/count_forwards.py` from the logs of the **running** members (the stopped member's own lines measure its freeze).
+
+| Series | Runs with a 30 s wait, four commands | Other 30 s waits | `forward-cut` lines | Writes short or errno; longest `write()` |
+|---|---|---|---|---|
+| First series (`08e7fd97e`, no sub-command in the trace) | 3 of 12 (DECIDE 1, TXN_RETIRE 2) | 3 batched, sub-command not traced | no fix | 0; 30.7 s |
+| Merged, without F1 | 0 of 12 | none | no fix | 0; 8.45 s |
+| Merged, with F1 | 0 of 12 | 1 batched PREPARE (30154 ms, leader had moved) | **0** | 0; **30.45 s** (that PREPARE) |
+
+All 24 runs of the last two series PASS. No running member's forward of the four commands took 1 s or failed in either, so there was nothing to cut. Why the merged tree stopped showing the wait is not determined. The "6 of 12" of the diagnosis counts all forwarded mutations; at most 3 of those runs are known to be the four commands. The PREPARE wait shows that a 30 s forward wait stays possible on this path.
+
+### Limits
+
+* Not covered: a member with no replica of the command's group (6 and 9 members) has no view to cut on; a forward to a hinted member is cut only by a newer view; the dial before the peer pool (`efs_connect_tcp` itself) is not shut down.
+* A cut dial counts toward the peer pool's failure streak. A second TXN_RETIRE runs the bounded tombstone reclaim again.
+* Does not address K204 causes M1 and M2, or K205 path b (client side).
+
+### Reproduce F1
+
+```
+make -C <tree> -j16 efsd efs-fuse efs-mgmt tests/faults/efsd tests/test_group_view tests/test_pub_stage
+make -C <tree> test
+python3 <tree>/tests/test_k205_forward_cut.py            # three loopback daemons, Linux, FUSE; about 6 s
+python3 scripts/evidence/k205/mutants.py <tree>
+EFS_SAN_ONLY="group_view_interface read_proof_interface read_proof_shutdown k205_forward_cut_live" bash tests/sanitizer_check.sh tsan   # and asan
+sh <tree>/scripts/evidence/k205/run_matrix.sh <traced tree> <out> 18700-18799 3 "1:3:3 3:1:3 2:3:3 3:2:3"
+python3 scripts/evidence/k205/count_forwards.py <out>
+```
+
+"Before" is the same test file run in a tree without the `src/` change. The runs above bound listeners to 18700-18799 with a wrapper that replaces `k33_daemons.free_port`.
+
+Identity (sha256, first 16 hex): without F1 `tests/faults/efsd` `b9051b59094907ca`, `efs-fuse` `e18d5d0ce87dc7b6`; with F1 `6a5ae87c38cb217b`, `9a79ad1e372505f2`; matrix builds with trace, before `65ecff6605484a98`, `6a0d15d9fe695057`, after `981178950338d528`, `abdb789f64abcaf8`. Raw logs: `f1/intel1-f1-logs.tar.gz` (`6b6e3d93849e550d`).
+
 ## Not shown, limits
 
-* No fix built or tested. Replay safety below is from reading, not from a test.
+* The diagnosis series ran before the fix existed; its replay table below is from reading (the unit case in section "F1" covers the four commands of F1).
 * The traced series add a scan of all 4096 shards' pending records after a failed truncate (at most once per 5 s per member) and a line per incomplete decision page. The first and traced series' rates are therefore not comparable.
 * One host per cluster (three members and the mounts on the same machine); application I/O buffered; RDMA only on fcstor006.
 * The RDMA path-b failures were classified by their log lines, not analyzed further.
@@ -145,7 +207,7 @@ fcstor006, soft state as in the RDMA matrix, a copy of the tree with `scripts/ev
 | PREPARE 5, also batched in 88 | only the exclusive and exact-value kinds | same transaction answers OK (`txn.c:416`, `:497`); guard, reduce and publication kinds **not verified** |
 | TRUNCATE 15 | not claimed | duplicate handled by decision and receipt, but the publication-pin refusal (`append.c:384`) comes before the receipt lookup (`:390`) |
 | all others (REPORT_PUBLISH 41, guards 97/98, ticket batch 91, ...) | not verified | |
-| empty command (ReadIndex), 40 | read-only | already bounded |
+| empty command (ReadIndex), 40 | read-only | 400 ms routing bound |
 
 ## Environment and identity
 

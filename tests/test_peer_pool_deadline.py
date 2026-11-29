@@ -43,6 +43,9 @@ int efs_rdma_available(void){return rdma_on;}
 int efs_rdma_client_upgrade(struct efs_conn *conn){(void)conn;return upgrade_rc;}
 int efs_conn_declare(struct efs_conn *c){(void)c;return 0;}
 int efs_rdma_transport(void){return EFS_TRANSPORT_AUTO;}
+static int armed_fd,arms,disarms,arm_refuses;
+static int test_arm(int fd,void *ctx){assert(ctx==&armed_fd);armed_fd=fd;arms++;return arm_refuses;}
+static void test_disarm(void *ctx){assert(ctx==&armed_fd);disarms++;}
 int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  struct peer_slot *p=peer_slot_for("127.0.0.1",17432);assert(p);
  for(int i=0;i<EFS_PEER_CONNS_PER_NODE;i++){p->conn[i]=&owners[i];p->busy[i]=1;}
@@ -111,6 +114,15 @@ int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  assert(server_peer_conn_new("127.0.0.1",17432)==&live_conn && destroys==before);
  upgrade_rc=EFS_RDMA_UPGRADE_BROKEN;
  assert(!server_peer_conn_new("127.0.0.1",17432) && destroys==before+1);
+ /* K205: a checkout that dials arms the handshake with the caller's socket watch and disarms it; a pooled
+  * connection is returned unarmed; a refused arm abandons the dial and frees the slot. */
+ const struct server_peer_arm ar={test_arm,test_disarm,&armed_fd};
+ rdma_on=0;live_fd=1000;p->fail_streak=0;p->down_until_ms=0;p->busy[0]=0;p->conn[0]=NULL;
+ assert(server_peer_conn_get_armed("127.0.0.1",17432,&ar)==&live_conn && armed_fd==1000 && arms==1 && disarms==1);
+ server_peer_conn_release("127.0.0.1",17432,&live_conn);
+ assert(server_peer_conn_get_armed("127.0.0.1",17432,&ar)==&live_conn && arms==1);
+ p->conn[0]=NULL;p->busy[0]=0;arm_refuses=1;
+ assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && arms==2 && !p->busy[0]);
  puts("peer pool: auto-mode upgrade broken after its send destroys the connection, an unsent or refused one stays tcp (K100) PASS");
  puts("peer pool: heartbeat ends a connect cooldown without creating slots PASS");
  puts("peer pool: pooled setup on at least the connect bound, a longer caller budget kept, caller deadline restored (K94) PASS");

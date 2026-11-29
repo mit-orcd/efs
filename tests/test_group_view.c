@@ -17,7 +17,9 @@
  * bracket with a predicate that is already true; a publish before the
  * bracket is seen by the re-read, so no sleep (lost wakeup); a sleep whose
  * deadline has passed leaves no slot occupied and the floor as it was; a
- * wake with no sleeper changes nothing.
+ * wake with no sleeper changes nothing; the K205 leader wait shuts the armed
+ * socket of its own group on another leader only, refuses to arm after such a
+ * move, and never touches a disarmed one.
  *
  * A blocked mode-0 sleeper is counted by group_view_waiting and woken by a
  * publish that satisfies it (the main thread knows the sleeper is inside its
@@ -34,6 +36,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 struct efs_raft {
     uint64_t commit, applied, term, read_index, read_round, read_context;
@@ -364,6 +368,105 @@ static void test_blocked_sleeper_is_counted_and_woken(void)
     free_views(gv);
 }
 
+/* K205. A socket pair stands for the exchange: `open_socket` is 1 until the wait shut its end, which the
+ * other end reads as EOF. Nothing blocks: MSG_DONTWAIT. */
+static int open_socket(int peer)
+{
+    char c;
+
+    return recv(peer, &c, 1, MSG_DONTWAIT) != 0;
+}
+
+static void publish_leader(struct group_views *gv, int gi, int leader, uint64_t term)
+{
+    struct efs_raft c = leader_core(term);
+
+    c.role = EFS_RAFT_FOLLOWER;
+    c.leader = leader;
+    host_publish_view(gv, gi, &c);
+}
+
+static void test_leader_wait_cuts_on_another_leader_only(void)
+{
+    struct group_views *gv = new_views();
+    struct host_leader_wait w, other;
+    int s[2], o[2];
+
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, s) && !socketpair(AF_UNIX, SOCK_STREAM, 0, o));
+    publish_leader(gv, 1, 1, 4);
+    publish_leader(gv, 0, 1, 4);
+    host_leader_wait_begin(&w, gv, GROUP);
+    host_leader_wait_begin(&other, gv, 0);
+    w.target = other.target = 1;
+    assert(!host_leader_wait_arm(s[0], &w) && !host_leader_wait_arm(o[0], &other) && !w.cut);
+    publish_leader(gv, 1, 1, 4);  /* nothing new */
+    publish_leader(gv, 1, 1, 5);  /* the target leads again, a later term */
+    publish_leader(gv, 1, -1, 6); /* an election: nobody to send to */
+    assert(!w.cut && open_socket(s[1]));
+    publish_leader(gv, 1, 2, 6);
+    assert(w.cut && !open_socket(s[1]));
+    assert(!other.cut && open_socket(o[1])); /* the other group did not move */
+    host_leader_wait_disarm(&w);
+    host_leader_wait_disarm(&w); /* a second disarm is harmless */
+    publish_leader(gv, 0, 2, 7);
+    assert(other.cut && !open_socket(o[1]));
+    host_leader_wait_disarm(&other);
+    close(s[0]); close(s[1]); close(o[0]); close(o[1]);
+    free_views(gv);
+}
+
+static void test_leader_wait_arm_refuses_and_disarm_releases(void)
+{
+    struct group_views *gv = new_views();
+    struct host_leader_wait w, kept;
+    int s[2], k[2];
+
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, s) && !socketpair(AF_UNIX, SOCK_STREAM, 0, k));
+    publish_leader(gv, 1, 1, 4);
+    host_leader_wait_begin(&w, gv, GROUP);
+    w.target = 1;
+    publish_leader(gv, 1, 2, 5); /* moved while the caller was getting a connection */
+    assert(host_leader_wait_arm(s[0], &w) && w.cut);
+    publish_leader(gv, 1, 0, 6);
+    assert(open_socket(s[1])); /* refused: never linked */
+    /* a disarmed wait is never touched; one armed beside it still is (unlink from the middle) */
+    host_leader_wait_begin(&w, gv, GROUP);
+    host_leader_wait_begin(&kept, gv, GROUP);
+    w.target = kept.target = 0;
+    assert(!host_leader_wait_arm(k[0], &kept) && !host_leader_wait_arm(s[0], &w));
+    host_leader_wait_disarm(&w);
+    publish_leader(gv, 1, 2, 7);
+    assert(!w.cut && open_socket(s[1]) && kept.cut && !open_socket(k[1]));
+    host_leader_wait_disarm(&kept);
+    /* the target is a hint ahead of this view: the old leader published again is not a move */
+    host_leader_wait_begin(&w, gv, GROUP);
+    w.target = 0;
+    assert(!host_leader_wait_arm(s[0], &w));
+    publish_leader(gv, 1, -1, 7);
+    publish_leader(gv, 1, 2, 7);
+    assert(!w.cut && open_socket(s[1]));
+    host_leader_wait_disarm(&w);
+    /* no leader known when the call began: the first one that is not the target is a move */
+    publish_leader(gv, 1, -1, 8);
+    host_leader_wait_begin(&w, gv, GROUP);
+    w.target = 0;
+    assert(!host_leader_wait_arm(s[0], &w));
+    publish_leader(gv, 1, 2, 8);
+    assert(w.cut && !open_socket(s[1]));
+    host_leader_wait_disarm(&w);
+    /* the same leader at a newer term, still not the target, is a move too */
+    close(s[0]); close(s[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, s));
+    host_leader_wait_begin(&w, gv, GROUP);
+    w.target = 0;
+    assert(!host_leader_wait_arm(s[0], &w));
+    publish_leader(gv, 1, 2, 9);
+    assert(w.cut && !open_socket(s[1]));
+    host_leader_wait_disarm(&w);
+    close(s[0]); close(s[1]); close(k[0]); close(k[1]);
+    free_views(gv);
+}
+
 static int g_argc, g_list;
 static char **g_argv;
 static char *g_used;
@@ -405,6 +508,8 @@ int main(int argc, char **argv)
     RUN(test_passed_deadline_sleep_leaves_no_slot);
     RUN(test_wake_without_sleeper_changes_nothing);
     RUN(test_blocked_sleeper_is_counted_and_woken);
+    RUN(test_leader_wait_cuts_on_another_leader_only);
+    RUN(test_leader_wait_arm_refuses_and_disarm_releases);
     if (g_list)
         return 0;
     for (int i = 1; i < argc; i++)
@@ -416,6 +521,6 @@ int main(int argc, char **argv)
         return 2;
     puts("group_view interface: unchanged/changed publish, absent replica, unknown group, "
          "coherent reader race, predicates, floor modes, wait bracket, lost wakeup, "
-         "passed deadline, idle wake PASS");
+         "passed deadline, idle wake, K205 leader wait PASS");
     return 0;
 }
