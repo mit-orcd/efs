@@ -30,7 +30,7 @@ static int scenario,collects,authorities,scalars,pairs,proofs,phase;
 static unsigned observed, fresh;
 enum { NORMAL, STAMP, EPOCH, PENDING, FIRST_FAIL, ONLY0, HISTORY,
        SECOND_FAIL, COUNT, GENERATION, OVERFLOW, ALWAYS_MOVED, ONE, ONLY2,
-       FIRST_BUSY, SECOND_BUSY, SECOND_PENDING, LAST_CASE };
+       FIRST_BUSY, SECOND_BUSY, SECOND_PENDING, LANES, LAST_CASE };
 #define host_accepting(h) ((h)->running)
 static void set_inode_rc(struct efs_msg_inode_reply*out,int rc,int hint){
  (void)rc;out->status=EFS_INODE_RPC_NOT_PRIMARY;out->primary_id=hint;
@@ -66,6 +66,7 @@ static int __attribute__((unused)) host_read_index_pair(struct efs_raft_host*h,u
 int efs_meta_get_inode_authority_tx(struct efs_kv*kv,efs_ino_t ino,efs_txn_coord_fn fn,void*ctx,struct efs_meta_row*r,struct efs_fence_history*hist){
  (void)kv;(void)ino;(void)fn;(void)ctx;authorities++;memset(r,0,sizeof(*r));memset(hist,0,sizeof(*hist));r->generation=7;r->content_epoch=1;
  if(scenario==EPOCH&&authorities>=2)r->content_epoch=2;
+ if(scenario==LANES&&authorities>=2)r->active_lanes=1; /* a lane first used meanwhile */
  if(scenario==HISTORY&&authorities>=2)memset(hist,1,sizeof(*hist));
  if(scenario==GENERATION&&authorities>=2)r->generation=8;
  return EFS_OK;
@@ -110,7 +111,7 @@ int main(void){
   assert(out.status==EFS_INODE_RPC_OK);
   if(scenario==NORMAL||scenario==ONLY0||scenario==ONLY2||scenario==SECOND_PENDING)assert(collects==2);
   if(scenario==NORMAL&&EXPECT_PAIR)assert(pairs==1&&scalars==2);
-  if(scenario==STAMP||scenario==EPOCH||scenario==HISTORY||scenario==COUNT)assert(collects==4);
+  if(scenario==STAMP||scenario==EPOCH||scenario==HISTORY||scenario==COUNT||scenario==LANES)assert(collects==4);
   if(scenario==PENDING||scenario==OVERFLOW)assert(collects==3);
   if(scenario==ONLY0||scenario==ONLY2)assert(!pairs&&scalars==2);
   if(scenario==ONE)assert(collects==1&&!pairs&&scalars==2);
