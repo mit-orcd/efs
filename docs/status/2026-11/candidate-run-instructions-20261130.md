@@ -40,7 +40,7 @@ EFS_GIT_ID=SHA EFS_GIT_DESCRIBE=SHA EFS_GIT_BRANCH=candidate make -j16 all efsd 
 ```
 
 `efsd --version` in both trees must name `SHA`; the driver refuses otherwise. Without `tests/faults/fullwait-client` in
-`FAULTS` the `K102` repetitions of `OT` print `NOTRUN (FUSE unavailable)` and exit 0.
+`FAULTS` the `K102` repetitions of `OT` end `SETUP: <path> is not built` with exit 1 (a FAIL).
 
 ## 3. Start
 
