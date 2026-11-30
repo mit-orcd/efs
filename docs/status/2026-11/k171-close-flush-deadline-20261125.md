@@ -3481,3 +3481,16 @@ python3 scripts/evidence/k171/pool_mutants.py 'K171: drain:' 'K171: claim' 'K171
 Sanitizers: each harness as `CC="gcc -fsanitize=thread -g" EFS_TEST_TSAN=1 TSAN_OPTIONS="detect_deadlocks=0 exitcode=66" python3 tests/<name>.py`, with `EXTRA_CFLAGS=-Wno-tsan` added for the three named above (ASan: `CC="gcc -fsanitize=address,undefined -g" EFS_TEST_SANITIZE=1`; `test_client_memory.py` runs as `CC=gcc python3 tests/test_client_memory.py --sanitize`). The mounted tests are section 42's 19 and `test_k171_idle_kick.py`, run as `python3 tests/test_<name>.py` (`k188_held_append` with `open closed stale-cut lost relen held`). Cleanup: remove the copy and `/tmp/efs-k171-units`.
 
 Binaries (`sha256`, first 16 digits): head `efs-fuse` `867f79e6aa4591d1`, `efsd` `f105ee333d03c99b`, `tests/faults/efsd` `d5216944b05ae944`, `tests/faults/fullwait-client` `556eeabb9f0231a9`; devel `efs-fuse` `1fe32f2eb957e64a`, `tests/faults/efsd` `c7e165255815a511`, `tests/faults/fullwait-client` `d168be7fa4883cb1`. Raw logs are on the Mac in `/Users/mike/efs-artifacts/k171-commit5-20261130/` with `SHA256SUMS` (its own sha256 `6b0c7bba806bd63d221020918121158466a82b0fa36c8cb13adfdb1308cdc318`); directories named `*-4137015a5` hold the runs on the earlier head.
+
+### Pieces B and A on devel `442c86344` (Nov 30): the criterion, written before its host runs
+
+Head `3a1b50d71`: devel (K201 in `write.c`, K204 F2 and F3) merged; the one source conflict was in `tests/test_k171_reclaim_count.py`. Before this was written, on macOS: that harness and five neighbours PASS, mutants 42 of 42 (`pool_mutants.py`) and 8 of 8 (`reclaim_mutants.py`) killed. Host `xorinox`.
+
+| Run | PASS means |
+|---|---|
+| The sliced unit list at 8 jobs, 5 times | every command passes or fails the same way on devel; `test_client_memory.py`'s longest time of the 5 is **under 4.0 s** (its row stays 5 s). At 4.0 s or more, what it waits for is fixed |
+| TSan and ASan/UBSan harness lists of section 44 | no report that devel does not show |
+| Section 42's mounted series and `test_k171_idle_kick.py` | 20 of 20 |
+| `lost_take.py`, `lost_report.py`, 3 runs each | head PASS, devel FAIL |
+| `unknown_drain.py`, 3 runs per build | head: as the table above (room: all 16 `write()`s return 1 MiB; stuck: `EIO` after 30 s; freed: the count after the release; lifted: the stated limit, `EIO` after 30 s) |
+
