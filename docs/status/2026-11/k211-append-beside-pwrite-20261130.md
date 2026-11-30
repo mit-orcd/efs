@@ -203,12 +203,14 @@ rebased onto the K209 fix.
 
 In the 10 failed runs no call of B failed, mount C's first two and last `read()` of the file succeeded within 0.2 s
 (39 to 45 reads in 45 s), and the members logged no refused `RESOLVE` of a commit: no sign of the
-[stuck state](#the-stuck-state). File content was not compared.
+[stuck state](#the-stuck-state). File content was not compared. As a first look at append counts: the `one` runs made
+1427 to 1550 appends unpatched (`442c86344`) and 1446 to 1611 with piece 1; the bases differ, so this is not the
+before-and-after figure.
 
 Run: intel2, as the [edge table](#edges) (same driver, 60 s, shape order turning), source `0595201d9` (before the pin
 change `ea9260818` and before K209), `make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client`,
 `efsd` `510c7af9f9b2e68b`, `efs-fuse` `133e30ea49db8933`. Logs `~/efs-artifacts/k211-edge-20261130/`, `SHA256SUMS`
-sha256 `541717e80f8e79b974bab0e73938e0d85a21f6adb94883534352188d5b5009d1`.
+sha256 `d8627868bbba1555a221ecf80f7498f62728f58301b2d8429f6993328b0e2207`.
 
 ## Limit (a), measured
 
@@ -277,6 +279,12 @@ Logs (with the unit logs below): `~/efs-artifacts/k211-lima-20261130/`, `SHA256S
   runs above. fcstor008, `0595201d9` plus the change committed as `ea9260818`; `make -j8 tests/NAME`, then
   `./tests/NAME`. Logs `~/efs-artifacts/k211-pinmove-20261130/`, `SHA256SUMS` sha256
   `29e8b3eb961e158dfc8d216132e3674fe7c43fc0ef7877aeb5ac4d5ea73cf061`.
+
+- Forced case after the pin change `ea9260818`: fcstor008, `0d645e7d1` plus the test's own clean-up (it removes its
+  work directory after a pass), 3 runs one at a time, each with an empty `TMPDIR`: 3 pass in 4.5 to 4.9 s, nothing left
+  in `TMPDIR`. `tests/faults/efsd` `873bd163debed763`, `efs-fuse` `36350e01c2f6c2e8`. Logs
+  `~/efs-artifacts/k211-forced-20261130/`, `SHA256SUMS` sha256
+  `143877d1b103fe2b7269fa586e541e9e46fcd406edac70ea89f121183460337d`.
 
 ## A resend under one transaction id (pin claim)
 

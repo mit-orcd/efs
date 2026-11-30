@@ -14,7 +14,7 @@ Without the rule B's write() returns while the publication is held, and the test
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
-import os, re, sys, tempfile, threading, time, traceback
+import os, re, shutil, sys, tempfile, threading, time, traceback
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, Mount, fuse_ok  # noqa: E402
@@ -130,3 +130,4 @@ finally:
         m.close()
     if c:
         c.stop_all()
+shutil.rmtree(work, ignore_errors=True)  # reached on a pass only: a failed run keeps its logs
