@@ -64,7 +64,14 @@ static int host_wait_applied(struct efs_raft_host *h, uint8_t g, uint64_t idx, i
         if (race == 3 || race == 4) { race_blocked = 0; race_applied[g]++; }
         return race_applied[g] >= idx ? EFS_OK : EFS_ERR_BUSY;
     }
-    if (n_wait == wait_fail_at) return EFS_ERR_BUSY; assert(n_wait < 64); waits_group[n_wait++] = g; clock_us += (uint64_t)tick_us; return EFS_OK; }
+    if (n_wait == wait_fail_at) {
+        return EFS_ERR_BUSY;
+    }
+    assert(n_wait < 64);
+    waits_group[n_wait++] = g;
+    clock_us += (uint64_t)tick_us;
+    return EFS_OK;
+}
 static int busy_runs = 1;
 static void host_report_once(const struct efs_chunk_rec *r, uint32_t c, const struct efs_ino_size_rec *ir, uint32_t ic, uint32_t f, const struct efs_opid *se, const struct efs_report_pubid *pu, struct efs_msg_inode_reply *out)
 { (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
