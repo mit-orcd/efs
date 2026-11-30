@@ -1,37 +1,41 @@
 # K218: `utimens()` returns `EBUSY` on a healthy cluster, traced (Nov 30)
 
-Facts for [K218](../k/K218.md): its rate cell on devel `524fd35d3`, and one failed call followed through the mount and
-the members. No product change.
+Facts for [K218](../k/K218.md): its rate cell on devel `524fd35d3` and on devel `c87f9eeff` (wave 182, which changes
+the `utimens()` transaction), and failed calls followed through the mount and the members. No product change.
 
-**Verdict: FAIL.** With every member running and nothing injected, `utimens()` returned -1 `EBUSY` in 32 of 32 rounds
-(POSIX expects 0): 693 calls of about 5,450 over RDMA and 644 of about 5,820 over TCP in the unmodified rounds.
+**Verdict: FAIL.** With every member running and nothing injected, `utimens()` returned -1 `EBUSY` in 48 of 48 rounds
+(POSIX expects 0). Unmodified build on `c87f9eeff`, TCP: 598 calls of about 5,750 (10.4%). On `524fd35d3`: 693 of about
+5,450 over RDMA, 644 of about 5,820 over TCP.
 
 ## In POSIX terms
 
 Eight processes each call `utimens()` in a loop on their own file; the eight files are in one directory and share one
-mount. About one call in eight returns -1 `EBUSY` after 1.0 s, and the file's times are not changed by it: the mount
+mount. One call in seven to ten returns -1 `EBUSY` after 1.0 s, and the file's times are not changed by it: the mount
 sends no request for it. The other calls return 0. In the traced rounds the failures had one cause: older `utimens()`
 calls of the same mount were still being answered busy and retried.
 
 ## The cell
 
-The K205 piece's script as it stands (`scripts/evidence/k205/rates.py` at `ca401ff2f`, branch `claude/k205-utimens-a`,
-SHA-256 `18b8c5de3124…`), cell `utimens x8`, 30 s a round: six members on one host, group 0 led by member 2, group 2 by
-member 3, one mount through member 1, one new cluster per round.
+The script that first showed it, [rates.py](../../../scripts/evidence/k205/rates.py) (SHA-256 `18b8c5de3124…`; on
+devel since wave 182, the same bytes as at `ca401ff2f` used for `524fd35d3`), cell `utimens x8`, 30 s a round: six
+members on one host, group 0 led by member 2, group 2 by member 3, one mount through member 1, one new cluster per round.
 
-| Transport | Build | Rounds with `EBUSY` | Calls that returned 0 | Calls that returned `EBUSY` (per round) | Share |
-|---|---|---|---|---|---|
-| RDMA | unmodified | 10 of 10 | about 4,755 | 693 (51 to 86) | 12.7% |
-| TCP | unmodified | 10 of 10 | about 5,175 | 644 (44 to 84) | 11.1% |
-| RDMA | with trace lines | 6 of 6 | about 2,721 | 450 (43 to 97) | 14.2% |
-| TCP | with trace lines | 6 of 6 | about 2,937 | 413 (59 to 79) | 12.3% |
+| Head | Transport | Build | Rounds with `EBUSY` | Calls that returned 0 | Calls that returned `EBUSY` (per round) | Share |
+|---|---|---|---|---|---|---|
+| `c87f9eeff` | TCP | unmodified | 10 of 10 | about 5,151 | 598 (40 to 66) | 10.4% |
+| `c87f9eeff` | TCP | with trace lines | 6 of 6 | about 3,273 | 361 (37 to 76) | 9.9% |
+| `524fd35d3` | RDMA | unmodified | 10 of 10 | about 4,755 | 693 (51 to 86) | 12.7% |
+| `524fd35d3` | TCP | unmodified | 10 of 10 | about 5,175 | 644 (44 to 84) | 11.1% |
+| `524fd35d3` | RDMA | with trace lines | 6 of 6 | about 2,721 | 450 (43 to 97) | 14.2% |
+| `524fd35d3` | TCP | with trace lines | 6 of 6 | about 2,937 | 413 (59 to 79) | 12.3% |
 
 Calls that returned 0 are the script's calls per second times 30. In every round the mount logged one
-`opid-admission: BUSY ... window=16` line per failed call (2,200 of 2,200). The first series was meant to be TCP: with
-`EFS_TRANSPORT` unset the mount chose RDMA (`transport auto: rdma on mlx5_0`), so the cell was run again with
-`EFS_TRANSPORT=tcp`.
+`opid-admission: BUSY ... window=16` line per failed call (3,159 of 3,159). The per-round counts of the two heads
+overlap and the heads were not run in turn, so no difference between them is shown. The first series on `524fd35d3` was
+meant to be TCP: with `EFS_TRANSPORT` unset the mount chose RDMA (`transport auto: rdma on mlx5_0`), so the cell was
+run again with `EFS_TRANSPORT=tcp`. `c87f9eeff` was run over TCP only.
 
-## One failed call (TCP, traced round 1)
+## One failed call (`524fd35d3`, TCP, traced round 1)
 
 Times are in ms after one `utimens()`, on inode 16385, took the mount's operation id 40 (mount's monotonic clock). The
 mount gives out no id more than 15 past the oldest unanswered one.
@@ -52,22 +56,29 @@ was refused when applied (members 1, 2 and 3 log the refusal); the last three ti
 transaction's intent and the member refused before starting. The trace line of a refused call carries no inode, so which
 file it was for is not recorded.
 
+On `c87f9eeff` (TCP, traced round 1) the first refused call has the same shape: when it gave up after 1,000 ms the
+oldest unanswered id was 38 and the next 54. Id 38 was answered busy by member 2 five times (the `PREPARE` of the
+operation-id record refused three times, the record held by an intent twice), with pauses of about 50, 100, 200, 400 and
+800 ms, and returned 0 after 1,555 ms.
+
 ## All traced failures
 
-| | RDMA | TCP |
-|---|---|---|
-| Refused calls; each waited 1,000 to 1,099 ms for an id | 450 | 413 |
-| The oldest unanswered id named when they gave up later returned 0 | 449 (1 line printed after that id had ended) | 413 |
-| Window shown full (next id = oldest + 16) when refused | 448 | 413 |
-| Busy replies to the mount, all from member 2 | 2,849 | 3,025 |
-| of them: the operation-id record held by an intent, seen before the transaction | 1,273 | 1,197 |
-| of them: the `PREPARE` of that record refused when applied (`EBUSY`) | 1,576 | 1,828 |
-| Distinct ids so named; busy replies each; how long they ran | 90; 5 to 7, one 2; 1.55 to 3.16 s, one 0.15 s | 82; 5 or 6; 1.56 to 2.36 s |
+| | `c87f9eeff` TCP | `524fd35d3` RDMA | `524fd35d3` TCP |
+|---|---|---|---|
+| Refused calls; each waited 1,000 to 1,099 ms for an id | 361 | 450 | 413 |
+| The oldest unanswered id named when they gave up later returned 0 | 361 | 449 (1 line printed after that id had ended) | 413 |
+| Window shown full (next id = oldest + 16) when refused | 361 | 448 | 413 |
+| Busy replies to the mount, all from member 2 | 3,272 | 2,849 | 3,025 |
+| of them: the operation-id record held by an intent, seen before the transaction | 1,241 | 1,273 | 1,197 |
+| of them: the `PREPARE` of that record refused when applied (`EBUSY`) | 2,031 | 1,576 | 1,828 |
+| Distinct ids so named; busy replies each | 75; 5 or 6 | 90; 5 to 7, one 2 | 82; 5 or 6 |
+| How long those ids ran | 1.55 to 2.36 s | 1.55 to 3.16 s, one 0.15 s | 1.56 to 2.36 s |
 
-The two causes add up to the busy replies in both columns: no other busy answer and no other refused key kind was
-logged for these attempts. Three further attempts (2 RDMA, 1 TCP) met `STALE` on the same record and were run again by
-the member at once; two of those second runs were busy (counted above), one succeeded. Every `SETATTR` that got an id
-returned 0.
+The two causes add up to the busy replies in all three columns: no other busy answer and no other refused key kind was
+logged for these attempts. On `524fd35d3` three further attempts (2 RDMA, 1 TCP) met `STALE` on the same record and were
+run again by the member at once; two of those second runs were busy (counted above), one succeeded. On `c87f9eeff` no
+`STALE` was logged and the check wave 182 adds before the record's `PREPARE` refused nothing. Every `SETATTR` that got
+an id returned 0.
 
 ## Why (from the trace, then the source)
 
@@ -84,20 +95,24 @@ returned 0.
 
 ## Setup and reproduction
 
-| Item | Value |
-|---|---|
-| Head | `524fd35d3`; `make -j20 all tests/faults/efsd` (the script starts the `EFS_FAULTS` build with no fault armed) |
-| Binaries, unmodified | `tests/faults/efsd` `0c9a480b73a9…`, `efs-fuse` `2bdab65a32a7…` |
-| Binaries, traced | `tests/faults/efsd` `961040cce928…`, `efs-fuse` `d648226dc6db…` |
-| Host | fcstor010, 24 cores, 250 GB, kernel 5.14.0-687.39.1.el9_8, stores on `/tmp` (XFS), `--writers 2 --quota 8G`; no other run of mine at the same time; Nov 30 16:31 to 16:55 EST |
-| Trace | [trace_patch.py](../../../scripts/evidence/k218/trace_patch.py) `2bbcf47d0534…` adds print lines to a copy of the tree (mount and members); it changes no decision |
-| Scripts | [run_cell.sh](../../../scripts/evidence/k218/run_cell.sh) `2f1699050d05…`, [analyze.py](../../../scripts/evidence/k218/analyze.py) |
+| Item | `c87f9eeff` | `524fd35d3` |
+|---|---|---|
+| Build | `make -j20 all tests/faults/efsd` (the script starts the `EFS_FAULTS` build with no fault armed) | the same |
+| Unmodified: `tests/faults/efsd`, `efs-fuse` | `13b0f4cf933b…`, `3cb0a3d94cc1…` | `0c9a480b73a9…`, `2bdab65a32a7…` |
+| Traced: `tests/faults/efsd`, `efs-fuse` | `225cf8cc6307…`, `c2ab58af8245…` | `961040cce928…`, `d648226dc6db…` |
+| Trace script | [trace_patch.py](../../../scripts/evidence/k218/trace_patch.py) `d684dbc3c863…` | the same file at commit `049ab6e61`, `2bbcf47d0534…` |
+| Run on Nov 30 (EST) | 17:04 to 17:15 | 16:31 to 16:55 |
+
+Host: fcstor010, 24 cores, 250 GB, kernel 5.14.0-687.39.1.el9_8, stores on `/tmp` (XFS), `--writers 2 --quota 8G`; no
+other run of mine at the same time. The trace script adds print lines to a copy of the tree (mount and members); it
+changes no decision. [run_cell.sh](../../../scripts/evidence/k218/run_cell.sh) `2f1699050d05…`,
+[analyze.py](../../../scripts/evidence/k218/analyze.py).
 
 ```
 export EFS_EVIDENCE_PORTS=19400-19499 EFS_TRANSPORT=tcp
-sh scripts/evidence/k218/run_cell.sh <built tree> <rates.py> <out>/plain 10
+sh scripts/evidence/k218/run_cell.sh <built tree> scripts/evidence/k205/rates.py <out>/plain 10
 python3 scripts/evidence/k218/trace_patch.py <copy of the tree>   # then build the copy
-sh scripts/evidence/k218/run_cell.sh <built copy> <rates.py> <out>/trace 6
+sh scripts/evidence/k218/run_cell.sh <built copy> scripts/evidence/k205/rates.py <out>/trace 6
 python3 scripts/evidence/k218/analyze.py <out>/trace --example 1
 ```
 
@@ -107,14 +122,18 @@ About 7 minutes for ten rounds. Each round keeps the mount and member logs and d
 ## Not measured
 
 One process alone; files in directories on different metadata shards (the id window is per mount, the record per shard);
-`chmod()`, `chown()` and `truncate()`, which take ids from the same window; two mounts; the K205 `utimens()` change on
-`claude/k205-utimens-a`, whose script this is; any fix.
+`chmod()`, `chown()` and `truncate()`, which take ids from the same window; two mounts; RDMA on `c87f9eeff`; any fix.
 
 ## Proposed K218 text (the coordinator edits the row)
 
-Replace "Why the server answers busy: not traced" and Owed's first two items: "Traced on `524fd35d3` (Nov 30,
-[page](../2026-11/k218-utimens-ebusy-trace-20261130.md)): `EBUSY` in 32 of 32 rounds, TCP and RDMA, 11 to 14% of calls
-with eight processes. Member 2 (leader of the files' group) answers busy because every `utimens()` of one mount on one
-shard writes the same operation-id record (held by another's intent, 1,197 of 3,025 TCP replies, or its `PREPARE`
-refused, 1,828); the oldest call's retries with doubling pauses run past 1 s, and callers waiting for one of the 16 ids
-give up. Owed: the fix and a mounted test."
+- Kind: "the server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then
+  refuses other calls".
+- Cause: "Traced on `524fd35d3` and `c87f9eeff` ([page](../2026-11/k218-utimens-ebusy-trace-20261130.md)): every
+  `utimens()` of one mount on one shard writes the same operation-id record, so concurrent calls are answered busy by the
+  leader (record held by another transaction's intent, or its `PREPARE` refused at apply; 1,241 and 2,031 of 3,272 on
+  `c87f9eeff`). The mount resends with doubling pauses (1.5 s and more), issues no id more than 15 past the oldest
+  unanswered one, and a call without a deadline returns `EBUSY` after waiting 1 s, having sent nothing."
+- Reproducer: "`scripts/evidence/k218/run_cell.sh` with `scripts/evidence/k205/rates.py`, cell `utimens x8`."
+- Owed: "The fix, with a mounted test."
+- Finding on devel: "OPEN, blocks alpha: yes (Nov 30): on `c87f9eeff` over TCP, `EBUSY` in 10 of 10 rounds, 598 of about
+  5,750 calls (10.4%)."

@@ -7,7 +7,9 @@ covers it.
 
 **Verdict: measured, 28 of 28 runs completed, every `write()` returned its full count.** On this one host a non-root
 process writing 4 KiB at a time makes **1/8 as many calls per second as before with one process and 1/7 with eight**.
-uid 0 is unchanged for 4 KiB. For 1 MiB writes no difference shows above the spread between runs.
+uid 0 is unchanged for 4 KiB. For 1 MiB writes the before and after ranges overlap in every cell but one: non-root with
+one process, 159 to 214 calls/s before and 150 to 156 after. uid 0, which sends no attribute read, fell in that cell
+too, so the fall is not put down to the read (see below the rate table).
 
 ## In POSIX terms
 
@@ -41,9 +43,9 @@ MB is 10^6 bytes.
 
 - The 4 KiB cells write 98 to 156 MiB, so their `write()`-only rates are mostly the client taking bytes into its cache;
   the "to close()" column includes getting them stored. Longer writes than these were not run.
-- 1 MiB with one process: uid 0, which sends no attribute read, also fell from 196 to 156 calls/s in the median, with
-  overlapping ranges. The two heads differ in 19 source files, and the cause of that fall was not looked for. On
-  `524fd35d3` itself non-root and uid 0 are 152 and 156.
+- 1 MiB with one process: every non-root run after is below every non-root run before. uid 0 also fell, from 196 to
+  156 calls/s in the median, with overlapping ranges (159 to 213, then 147 to 170). The two heads differ in 19 source
+  files, and the cause of the fall was not looked for. On `524fd35d3` itself non-root and uid 0 are 152 and 156.
 
 ## Attribute reads per `write()`
 
