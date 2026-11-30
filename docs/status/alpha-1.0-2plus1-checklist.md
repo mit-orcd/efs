@@ -271,7 +271,7 @@ Historical October 22 legend (retained):
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFY | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
-| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | FIXED | yes | [K148](k/K148.md) |
+| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | OPEN | yes | [K148](k/K148.md) |
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | FIXED | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | VERIFY | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | DECIDED | no | [K151](k/K151.md) |
@@ -339,7 +339,7 @@ Historical October 22 legend (retained):
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 87 VERIFY / 5 CLOSED / 6 DECIDED / 16 OPEN (214 rows).
+Current counts: 78 FIXED / 21 VERIFIED / 87 VERIFY / 5 CLOSED / 6 DECIDED / 17 OPEN (214 rows).
 <!-- K-REGISTER:END -->
 
 
