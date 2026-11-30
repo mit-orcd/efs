@@ -38,7 +38,7 @@ def main():
         jobs=a.jobs,phase=a.phase,uptime=subprocess.check_output(['uptime'],text=True),
         environment={k:v for k,v in env.items() if k in ('TMPDIR','EFS_TEST_JOBS','EFS_FUSE_PREFIX','EFS_CLUSTER_SCRIPTS','CPATH','PKG_CONFIG_PATH','LD_LIBRARY_PATH')})
     (out/'identity.json').write_text(json.dumps(manifest,indent=2)+'\n')
-    tests=['tests/test_d39_shard_coverage.py','tests/test_gc_start_readiness.py','tests/test_k121_log_counts.py','tests/test_applied_checkpoint_processes.py','tests/test_d39_parallel.py']
+    tests=['tests/test_d39_shard_coverage.py','tests/test_gc_start_readiness.py','tests/test_k121_log_counts.py','tests/test_applied_checkpoint_processes.py','tests/test_d39_parallel.py','tests/test_applied_checkpoint_oracle.py']
     commands=[]
     if a.phase=='build':commands=[['make','-j16','all'],['make','-j16','efsd'],['make','-j16','test-bins']]
     if a.phase=='focused':
@@ -50,7 +50,7 @@ def main():
     if a.phase=='live':
         for name in ('a','b'):(scratch/name).mkdir(exist_ok=True)
         modes=[[],['--wal-tail-recovery'],['--kv-wal-persistence-only'],['--applied-checkpoint-replay-only'],
-               ['--expiry','--expiry-only','--disable-efs-commands'],['--session-append'],['--deferred-close']]
+               ['--expiry','--expiry-only','--disable-efs-commands'],['--session-append'],['--deferred-close'],['--applied-checkpoint-replay-only']]
         for i,mode in enumerate(modes):
             cmd=['python3','tests/live/gc_reclamation.py','--root',str(scratch/'a'),'--root',str(scratch/'b'),'--port',str(22500+i*20)]+mode
             commands.append(cmd)
@@ -60,12 +60,14 @@ def main():
     for i,cmd in enumerate(commands):
         assert tracked()==before,'tracked source changed during qualification'
         started=time.monotonic();rc=None;limit=9000 if cmd==['bash','scripts/make_test_summary.sh'] else 3600
+        command_env=dict(env)
+        if a.phase=='live' and i==7:command_env['EFS_TEST_CURSOR_CHECKPOINT']='1'
         with (out/('%02d.log'%i)).open('wb') as log:
-            proc=subprocess.Popen(cmd,cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+            proc=subprocess.Popen(cmd,cwd=ROOT,env=command_env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             try:rc=proc.wait(timeout=limit)
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid,signal.SIGKILL);proc.wait();rc=124
-        row=dict(index=i,command=cmd,rc=rc,seconds=time.monotonic()-started,log='%02d.log'%i)
+        row=dict(index=i,command=cmd,rc=rc,seconds=time.monotonic()-started,log='%02d.log'%i,cursor_mode_requested=command_env.get('EFS_TEST_CURSOR_CHECKPOINT')=='1')
         rows.append(row);(out/'commands.json').write_text(json.dumps(rows,indent=2)+'\n');print(json.dumps(row),flush=True)
         if cmd==['bash','scripts/make_test_summary.sh']:
             for name in ('summary.txt','timings.tsv','cmds.txt','cmds.raw','build.log','enum.log','progress.txt'):

@@ -1,7 +1,8 @@
 # D39 coverage and test efficiency qualification
 
 Purpose: preserve the complete native gate while restoring D39 random coverage,
-ending retained-store GC restart grace early only after reported formation, and
+ending retained-store GC restart grace early only after reported formation and
+verified storage recovery, and
 reading K121 node logs once per paired polling observation.
 
 Status: **qualification in progress; not a PASS verdict**. Tested source and
@@ -31,7 +32,8 @@ The live phase creates four loopback TCP daemons, two private parent directories
 and buffered FUSE mounts per mode. It preserves each mode's default fixture
 size, per-daemon quota and internal deadlines. Modes are ordinary GC, WAL-tail
 recovery, KV-WAL persistence, applied-checkpoint replay, expiry, session append
-and deferred close. The full native recipe includes all nine K121 scenarios.
+and deferred close, plus an explicit cursor-mode replay. The full native recipe
+includes all nine K121 scenarios.
 The focused phase runs the dispatcher/worker regressions and real D39
 three-shard model with three bounded workers per shard, plus the unsharded
 serial model. Each native D39 shard reserves three outer-pool CPU slots; its
