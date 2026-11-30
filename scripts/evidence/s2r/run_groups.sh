@@ -2,8 +2,9 @@
 # Stage 2 readiness runs on one ORCD host: one candidate_run.py attempt per group, in order. Run in screen after build.sh.
 # Usage: run_groups.sh SHA9 GROUP... Nothing is qualified. Environment: RDMA_DEV, RDMA_IP (rdma groups).
 # The groups file is a private copy of the candidate tree's, with only port options added (diff saved beside the logs).
-# Groups with a port option are confined to 19300-19399; the others (no such option) listen on ephemeral ports.
-# portwatch.py stops an attempt on a forbidden listener. G, SANA, SANT, OT, OR and Hb are not run by this script.
+# Groups with a port option are confined to 19300-19399; the others listen on ephemeral ports (Q3T, Q3R: one gate has
+# no port option) or on their own literal 19500-19699 (OT, OR). portwatch.py stops an attempt on a forbidden listener.
+# G, SANA and SANT are not run by this script. Hh and Hi get the OpenMPI IOR of build_ior.sh if the tree passes none.
 set -u
 SHA=$1; shift
 W=/tmp/efs-stage2-work D=/tmp/efs-stage2-work/fuse S=/tmp/efs-stage2-src
@@ -27,9 +28,14 @@ for line in open(src).read().split('\n'):
         new = line.replace('--port 19600', '--port 19300').replace('--port 19650', '--port 19350')
     elif g in ('Q6T', 'Q6R', 'Q9T', 'Q9R'):
         new = line.replace(' --candidate ', f' {q} --candidate ')
+    elif g in ('Q3T', 'Q3R'):
+        new = line.replace(' --candidate ', f' {q} --fixture soak_port_base=19380 --fixture ao_base_port=19390 --candidate ')
+    elif g in ('Hh', 'Hi') and ' --ior ' not in line:
+        new = line.replace(' --work ', ' --ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior --work ')
     elif g in ('SK', 'SR'):
         new = line.replace(' --source {SHA}', ' --port-base 19300 --source {SHA}')
-    assert (new != line) == (g in ('K125', 'K111', 'Q6T', 'Q6R', 'Q9T', 'Q9R', 'SK', 'SR')), g
+    changed = g in ('K125', 'K111', 'Q3T', 'Q3R', 'Q6T', 'Q6R', 'Q9T', 'Q9R', 'SK', 'SR') or g in ('Hh', 'Hi') and ' --ior ' not in line
+    assert (new != line) == changed, g
     out.append(new)
 open(dst, 'w').write('\n'.join(out))
 EOF
@@ -40,8 +46,8 @@ for G in "$@"; do
     DC) X="--copy-to $A/dc-copy" ;;
     K125|K111|Q6T|Q9T|SK) ;;
     Q6R|Q9R|SR) T=rdma ;;
-    Ha|Hc|He|Hd|PN|RH|SC|E3|RN|Hh|Hi|ML|K106|LF|Hg|SIT) CONF= ;;
-    SIR) T=rdma CONF= ;;
+    Ha|Hb|Hc|He|Hd|PN|RH|SC|E3|RN|Hh|Hi|ML|K106|LF|Hg|SIT|OT|Q3T) CONF= ;;
+    SIR|OR|Q3R) T=rdma CONF= ;;
     *) echo "$G: not a group this script runs" | tee -a $A/runs.log; continue ;;
   esac
   [ $T = tcp ] || X="--rdma-dev ${RDMA_DEV:?} --rdma-ip ${RDMA_IP:?}"

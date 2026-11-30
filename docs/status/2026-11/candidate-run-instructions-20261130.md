@@ -21,9 +21,11 @@ Both, before the start:
   and K087 NOTRUN without XFS.
 - `/dev/fuse`, `fusermount3`, Python 3.9 or newer.
 - **One attempt per host at a time.** Several groups use the same literal ports (`K125` and `OT` both use 19500).
-- `Hh` and `Hi`: `scripts/evidence/k18/ior_hard.py` defaults to `--ior $HOME/orcd/scratch/efs-io500/io500/bin/ior` (an
-  OpenMPI build) and `--mpivars /usr/mpi/gcc/openmpi-5.0.10rc2.2605121430/bin/mpivars.sh`. Both paths must exist; the
-  groups file passes neither. The IOR of section 5 is a different (MPICH) build.
+- `Hh` and `Hi`: `scripts/evidence/k18/ior_hard.py` drives OpenMPI. The groups pass
+  `--ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior`; build it once with `scripts/evidence/ior/build_ior.sh` (see its header,
+  tarball hash on the [Nov 24 baseline](ior-scaling-baseline-20261124.md)). They keep the default
+  `--mpivars /usr/mpi/gcc/openmpi-5.0.10rc2.2605121430/bin/mpivars.sh`. Both paths must exist. The IOR of section 5 is a
+  different (MPICH) build.
 - `Hb` needs no namespace. The groups file (and the `k05-partition` own run) passes no `--partition`, so
   `partition_client.py` partitions by SIGSTOP. Only a hand run with `--partition netns`, which no group makes, re-executes
   itself under `unshare -rnm` and needs unprivileged user, network and mount namespaces with veth and FUSE (TCP only).
