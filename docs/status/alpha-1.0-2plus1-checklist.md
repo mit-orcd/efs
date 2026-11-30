@@ -340,8 +340,9 @@ Historical October 22 legend (retained):
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 | K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
 | K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | OPEN | no | [K216](k/K216.md) |
+| K217 | After fsync() fails with EIO, the writer's mount keeps returning the dropped bytes from read(), also over another mount's later write | client, read cache after a given-up publication (one mount shows bytes that are not in the file) | OPEN | yes | [K217](k/K217.md) |
 
-Current counts: 78 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 16 OPEN (216 rows).
+Current counts: 78 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 17 OPEN (217 rows).
 <!-- K-REGISTER:END -->
 
 

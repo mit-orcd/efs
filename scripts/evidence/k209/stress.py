@@ -4,7 +4,7 @@
 From the root of the built tree to measure:  python3 <this file> [seconds] [files]   (K208_GAP_S as there)
 Printed after the members stop: order.py's census of each member's raft.log (log order, not apply verdicts: a late
 PREPARE that apply answers without a stage still counts there); the `k209ev` lines of restage_hooks.py, if the tree
-has them; and, with K209_STATE=<stuck_state binary>, the stages left in a copy of each member's store, with those
+has them; the recovery lines that say a RESOLVE was not answered OK; and, with K209_STATE=<stuck_state binary>, the stages left in a copy of each member's store, with those
 whose PUT ticket is PUBLISHED or RETIRED (a stage over an applied record: it can only be a stranded or a not yet
 resolved re-stage). Exit status is stuck_resolve.py's.
 """
@@ -32,6 +32,15 @@ def count_all(where):
         word = line.split()[0]
         kinds[word + (' ' + line.split()[-1] if word == 'restaged' else '')] += n
     print(f'k209ev (summed over the members): {dict(sorted(kinds.items()))}', flush=True)
+    drive = collections.Counter(recover_resolve_failed=0, finish_resolve_failed=0, sweep_takes=0, sweep_repeats=0)
+    for log in where.glob('n[0-9].log'):
+        text = log.read_bytes()
+        drive['recover_resolve_failed'] += len(re.findall(rb'txn-recover shard=\d+ resolve ', text))
+        drive['finish_resolve_failed'] += len(re.findall(rb'txn-finish coord=\d+ resolve ', text))
+        swept = collections.Counter(re.findall(rb'txn-sweep shard=\d+ .*tx=([0-9a-f]+)', text))
+        drive['sweep_takes'] += sum(swept.values())
+        drive['sweep_repeats'] += sum(n - 1 for n in swept.values()) # taken again by one member: its drive failed
+    print(f'recovery drives (summed over the members): {dict(drive)}', flush=True)
     state = os.environ.get('K209_STATE')
     for kv in sorted(where.glob('n[0-9]/mdraft/kv')) if state else []:
         with tempfile.TemporaryDirectory(prefix='efs-k209-kv-') as tmp:

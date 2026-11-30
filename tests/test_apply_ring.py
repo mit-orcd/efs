@@ -116,6 +116,7 @@ struct efs_raft_host { pthread_mutex_t mu; struct host_group g[2];
     uint64_t obs_arc_miss, obs_arc_term_miss, obs_pub_ring[64], obs_pub_n, obs_pub_max_us; };
 struct host_pub_batch { uint8_t group; uint64_t last_idx, t0; uint64_t *idxs, *terms; uint32_t nidx; int overflow; };
 static uint64_t g_wprof_arc_fallback;
+static __thread int host_verdict_read;
 static int fast_path, locked;
 #define HOST_ARC_READ_TRIES 64
 static struct host_group *group_slot(struct efs_raft_host *h, uint8_t group) {
@@ -178,6 +179,11 @@ int main(void) {
     assert(host_apply_rc(&h, 0, 19, 7) == EFS_OK && host_apply_rc(&h, 0, 27, 7) == EFS_ERR_BUSY);
     assert(host_wait_verdict(&h, 2, 11, 7, NULL) == EFS_OK);          /* not hosted */
     assert(host_wait_verdict(&h, 4, 11, 7, NULL) == EFS_OK);          /* no slot */
+    /* K209: only our own entry's verdict counts as the shard's answer, never a miss or a stranger's. */
+    put(13, 7, EFS_ERR_BUSY, 0);
+    host_verdict_read = 0; assert(host_wait_verdict(&h, 0, 13, 7, NULL) == EFS_ERR_BUSY && host_verdict_read);
+    host_verdict_read = 0; assert(host_wait_verdict(&h, 0, 13, 8, NULL) == EFS_ERR_NOT_PRIMARY && !host_verdict_read);
+    host_verdict_read = 0; assert(host_wait_verdict(&h, 0, 21, 7, NULL) == EFS_ERR_BUSY && !host_verdict_read);
     /* host_wait_settled: only a term mismatch on our own index is an error. */
     assert(host_wait_settled(&h, 0, 19, 7, NULL) == EFS_OK);
     assert(host_wait_settled(&h, 0, 19, 6, NULL) == EFS_ERR_NOT_PRIMARY);
