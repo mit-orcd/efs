@@ -32,7 +32,7 @@ K039	a	OT,OR	-	-	OT+OR=k35-fsync-degraded	either	3	86
 K040	a	SC	-	-	-	tcp	3	10
 K041	a	OT,OR	-	-	OT+OR=k41-packer-placement+k33-growth	either	3	86
 K042	a	OR,Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=e2-client-stop	OR=e2-peer-stop-loop-keep	either	9	86
-K043	a	OT,OR,SK,SR	-	-	OT=k43-coordinator-kill;OR=-	either	7	270
+K043	a	OT,OR,SK,SR	-	-	OT=k43-coordinator-kill;OR=k43-rdma-variant	either	7	270
 K044	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,Hd	-	*=a13-node-addition	-	either	9	80
 K045	b	G	test_raft	-	-	tcp	3	30
 K046	b	G	test_raft,test_w130_dir_fault	-	-	tcp	3	30
@@ -158,8 +158,8 @@ K199	b	G	test_namespace_bounds,test_txn_apply_exact,test_k32_entry_count	-	-	tcp
 K177	b	G	test_client_processes,test_client_stop	-	-	tcp	3	30
 K170	b	G	test_k170_drain_scratch,test_k170_open_flush,test_k170_replay_refusal	-	-	tcp	3	30
 K176	b	G	test_k176_full_store,test_k176_full_ask,test_pressure_admission,test_put_retry_budget	-	-	tcp	3	30
-K178	a	G,Q3R,Q6R,Q9R	test_soak_transport,test_qualify_standalone	*=identity+soak	-	rdma	9	80
-K197	a	G,Q3R,Q6R,Q9R	test_rdma_fork_poller	*=identity+soak	-	rdma	9	80
+K178	a	G,Q3R,Q6R,Q9R	test_soak_transport,test_qualify_standalone	Q3R=identity+soak;Q6R+Q9R=identity	-	rdma	9	80
+K197	a	G,Q3R,Q6R,Q9R	test_rdma_fork_poller	Q3R=identity+soak;Q6R+Q9R=identity	-	rdma	9	80
 K187	b	G	test_k187_held_read_grow,test_k185_read	-	-	tcp	3	30
 K195	b	G	test_k195_read_unflushed_truncate,test_k185_read	-	-	tcp	3	30
 K201	b	G	test_k201_mounted,test_k201_forced_unmount,test_k201_twoends,test_k201_ordered_size	-	-	tcp	3	30

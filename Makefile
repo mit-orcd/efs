@@ -636,6 +636,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
 	python3 tests/test_k_register.py
+	python3 tests/faults/harness.py --self-test
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py

@@ -15,7 +15,7 @@ source built with EFS_FAULTS, so the tests can interrupt a handoff
 (EFS_FAULT_MEMBER_EXIT) and stop GC (EFS_FAULT_GC_DISABLE). ./efsd carries
 neither hook.
 """
-import _thread, os, re, signal, socket, subprocess, sys, threading, time
+import _thread, errno, os, re, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -23,10 +23,28 @@ EFSD, MGMT, FUSE = root / 'tests/faults/efsd', root / 'efs-mgmt', root / 'efs-fu
 HOST = '127.0.0.1'
 
 
+# EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports of a test, and of the drivers it starts, in that range (shared hosts).
+# shortcut: one test at a time per range, since two processes can pick the same port; unset, the kernel picks.
+# EFS_EVIDENCE_REUSE=1 also takes a port of the range that only has TIME_WAIT connections.
+LOW, HIGH = map(int, os.environ.get('EFS_EVIDENCE_PORTS', '0-0').split('-'))
+if 'EFS_EVIDENCE_PORTS' in os.environ and LOW < 1:
+    raise ValueError(f"EFS_EVIDENCE_PORTS={os.environ['EFS_EVIDENCE_PORTS']}: LOW must be at least 1")
+PORTS = iter(range(LOW, HIGH + 1) if LOW else ())
+
+
 def free_port(host=HOST, udp=False):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
-        s.bind((host, 0))
-        return s.getsockname()[1]
+    for port in PORTS if LOW else (0,):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
+            if LOW and os.environ.get('EFS_EVIDENCE_REUSE'):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((host, port))
+            except OSError as e:
+                if not LOW or e.errno != errno.EADDRINUSE:
+                    raise
+                continue
+            return s.getsockname()[1]
+    raise AssertionError(f'no free port left in {LOW}..{HIGH}')
 
 
 def free_ports(n):
@@ -398,8 +416,11 @@ def voters_ok(nid, v, count):
 
 def fuse_ok():
     import shutil
-    return FUSE.exists() and os.access('/dev/fuse', os.R_OK | os.W_OK) and \
-        bool(shutil.which('fusermount3'))
+    if not (os.access('/dev/fuse', os.R_OK | os.W_OK) and shutil.which('fusermount3')):
+        return False
+    if not FUSE.exists() and FUSE != root / 'efs-fuse':  # a client the test named: left out of the build, not missing FUSE
+        sys.exit(f'SETUP: {FUSE} is not built')
+    return FUSE.exists()
 
 
 # Sanitizer builds (make tsan-check / asan-check) start and answer several

@@ -1709,18 +1709,18 @@ static void *chunk_get_worker(void *arg)
          * Legit for sparse files; on an IOR file it is a lost row.
          * Count it, one line per second (Sep 30 IO-500 easy-read 1869
          * wrong 1 MiB reads with no client error line at all). */
-        static uint64_t holes, last_us;
+        static uint64_t holes, last_us; /* shared by the pool's workers: atomics only */
         struct timespec ts;
-        uint64_t now;
+        uint64_t now, seen = __atomic_load_n(&last_us, __ATOMIC_RELAXED);
 
         clock_gettime(CLOCK_MONOTONIC, &ts);
         now = (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000;
-        __sync_fetch_and_add(&holes, 1);
-        if (now - last_us > 1000000ull) {
-            last_us = now;
+        uint64_t total = __atomic_add_fetch(&holes, 1, __ATOMIC_RELAXED);
+        if (now > seen + 1000000ull &&
+            __atomic_compare_exchange_n(&last_us, &seen, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
             fprintf(stderr, "efs: read hole ino=%llu ci=%u holes=%llu\n",
                     (unsigned long long)job->ino, job->ci,
-                    (unsigned long long)holes);
+                    (unsigned long long)total);
         }
         memset(job->chunk, 0, chunk_size);
         efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
