@@ -291,6 +291,8 @@ int efs_fuse_truncate_ino(fuse_ino_t i,off_t s,struct fuse_file_info *fi);
 struct fuse_ctx {unsigned uid,gid;};
 static const struct fuse_ctx *ll_ctx(void){return NULL;}
 static int check_access(const struct efs_inode *r,unsigned u,unsigned g,int m){(void)r;(void)u;(void)g;(void)m;return 0;}
+/* Permission policy is covered separately; this fixture isolates flush admission. */
+static int fuse_kill_privileges(fuse_ino_t i){(void)i;return 0;}
 static unsigned truncates;
 int efs_client_truncate(efs_ino_t i,uint64_t s){(void)i;(void)s;truncates++;return EFS_OK;}
 int efs_fuse_fsync_ino(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi);

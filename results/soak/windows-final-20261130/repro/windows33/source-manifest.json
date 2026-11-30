@@ -1,0 +1,194 @@
+{
+  "actual_source_files": {
+    "build/prepare.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-build03/prepare.py",
+      "sha256": "117babdebf460d3fe8cda29abacec84136525aee1967e44caec1fea7a49f73f2",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "build/prepare-stage.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-build03/prepare-stage.py",
+      "sha256": "4d70d7bef0681e971a0a24a9f3426f7f53079a05b90105be06e6c34e92047af8",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "build/build.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-build03/build.py",
+      "sha256": "6c1d9297b93a9db8ecab0858c6cc7b5dac3053eca73f0d4c0409b5450db307e7",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "build/stage.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-build03/stage.py",
+      "sha256": "5ba0d814426156affc36e03660369d5d761e06b8ae3736baf4c9a774b9105e55",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "build/launch.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-build03/launch.py",
+      "sha256": "a16b0b80e8273803a14f0edc6beb4f9c5829a47fa9e35c608dbf1f7f7fb720a5",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "build/collect.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-build03/collect.py",
+      "sha256": "4c34afa3687959d3fc5b1b088b5ff6235c9adfc959773c33552b0ae38f035c78",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/windows_controller.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/windows_controller.py",
+      "sha256": "7efe8d44ec47a9d3079f0baac85014116046fc809db9da24db6ae9cc7e13643d",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/control.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/control.py",
+      "sha256": "3c86ccf6d1c9bd6a16109f13c405ed44d4a81ba0fcc2ec1494d8961c9e4fc659",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/cases.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/cases.py",
+      "sha256": "1229e8c92ec363510cf5e3c8ff25cf187fc90befd59727004897f6d9fcbbf639",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/mtime.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/mtime.py",
+      "sha256": "403182422efaba57649c8be551256729f9949bf37f080e227b8e9fa8b9f75edc",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/admission_counts.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/admission_counts.py",
+      "sha256": "0adaaccf16dc9af4e0ccbba3becf1d5d49ab75810fc8137905042f7c601d16a0",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/port_admission.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/port_admission.py",
+      "sha256": "258a64923d9cf60c90c58f4abc86d5376873cddb29d15f300b1b305899fecf83",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/stage.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/stage.py",
+      "sha256": "e80a8ebb197b533943537be604b3c0619d7f356752c326da84b82aabb9e141d7",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/start.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/start.py",
+      "sha256": "630e36ac0f8067ac4314b034fe17ff254c7f42f23f43474eb91d3e2b0f6a59df",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/collect.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/collect.py",
+      "sha256": "78bf8c155a88741527dcec5b1933a266d617762a38670ff1be4a3e7e963cc367",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/terminal.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/terminal.py",
+      "sha256": "fbb0d938193107cceb6812d913661e2f4cc236fffcc05c4bc274df61825b8674",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/check-local.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/check-local.py",
+      "sha256": "9c6dddaf6a7a48b962121b028d0c4def07878948fdbdf1c99ab928a20cf4d71e",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/overlay/posix_persist.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/overlay/posix_persist.py",
+      "sha256": "ffc297a2a17735259d0c2e515b1a16e5e6d4e9dfec1158c6ae6a3a73cbc00ef5",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/overlay/posix_suite.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/overlay/posix_suite.py",
+      "sha256": "2cb8a90addc2af781182441815332803e7cefa356c226df950d26b6400de8913",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "gate/overlay/timing500.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-gate03/overlay/timing500.py",
+      "sha256": "fbad91f4862c56836d2fdbbce42fe1501ee6553a8499438fe75d1905867596a7",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "checks/check-dispatch.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-composition/check-dispatch.py",
+      "sha256": "990a41d7a950f266226a62944e8cfc0e80546021c6e51df90bbe7a30d1f7a303",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "checks/bind-plan.py": {
+      "original_actual_local_source": "/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/work/w176-composition/bind-plan.py",
+      "sha256": "e14499b1c2309fc5d5d211552a0f7996ba4360f2bf874885b6bfb8d39a0c79e4",
+      "role": "source adapter/generator; not generated SSH runtime payload"
+    },
+    "historical/expanded_controller.py": {
+      "original_git_source": "4cae68b76fc0f4faeedf8708ab1f9f75de5b0fbc:scripts/evidence/windows/expanded_controller.py",
+      "sha256": "7efe8d44ec47a9d3079f0baac85014116046fc809db9da24db6ae9cc7e13643d"
+    }
+  },
+  "historical_bindings": {
+    "scripts/evidence/windows/expanded_controller.py": {
+      "commit": "4cae68b76fc0f4faeedf8708ab1f9f75de5b0fbc",
+      "git_blob": "b2489abecddc325fc5309bd3d697129d694c8fa4",
+      "sha256": "7efe8d44ec47a9d3079f0baac85014116046fc809db9da24db6ae9cc7e13643d",
+      "role": "historical lifecycle ancestor; expanded_controller changed solelyadmissionhelperprobe; focusedcontrol overrides prepare/start_main/loop; extended_coverage NOT EXECUTED byfinal33"
+    },
+    "scripts/soak/extended_coverage.py": {
+      "commit": "4cae68b76fc0f4faeedf8708ab1f9f75de5b0fbc",
+      "git_blob": "b74ee6a40a168ace4238168370c3f1b92c861907",
+      "sha256": "b053635667a64566994c8265c35a673b9c1f756afaaf36cc43fcf470b6e62144",
+      "role": "historical lifecycle ancestor; expanded_controller changed solelyadmissionhelperprobe; focusedcontrol overrides prepare/start_main/loop; extended_coverage NOT EXECUTED byfinal33"
+    }
+  },
+  "candidate_asset_bindings": {
+    "scripts/soak/service.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "08d713b206c64c0bb29c47fb27e3706f41657ff4c4bf0fd365f229fdbca632b7",
+      "git_blob": "1f4d61045cafd0421eaf8700900b5f73308f61e1",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "scripts/soak/workload.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "057fed38f5d6ef1055d32da7d1781380455c6727432eede4acd9cff0fd886710",
+      "git_blob": "ed0c20769a1ee0f9b0924854496655ef64182a7e",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "scripts/soak/retry_tracker.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "ac139d03df00470d7e1f86059496dc2985f7e96e66fffc7b885488b67064d6f9",
+      "git_blob": "fbe4674b83dbdeec689d81392b913953cde8fdc3",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "scripts/soak/continuous_coverage.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "7ef7d064abc3177ac76d2cc6aae7696d52ff577aef192bfe268770829e95d0b2",
+      "git_blob": "fd441e48634a5376b72d0a0c832a963ae143f8f1",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "scripts/soak/store_usage.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "a75726537969f2af5d50693fe1f37e96af83f1cf74181308016ecf7849a5242b",
+      "git_blob": "d7136769929f9c1f679714e4a4664af71cbf16ea",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "tests/posix/posix_identity.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "237869068b4f49b348dc7804952b9d814c73640f6473437aae56d9dd30d557fd",
+      "git_blob": "b9703073f2182797b6398c613a2059106d009da9",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "tests/posix/identity_probe.c": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "9f2d17cba3545c345183206148aa70b3bff0652ab1c9e4725144c0dfcda512b3",
+      "git_blob": "7f69af7cb51c9933493178ec44a9a5b4cf79f45a",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "tests/posix/posix_suite.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "2cb8a90addc2af781182441815332803e7cefa356c226df950d26b6400de8913",
+      "git_blob": "840227b3cb531343d59073887cde7703d8e40df7",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    },
+    "tests/posix/posix_persist.py": {
+      "source": "3fdce1ddb9d44f0496484e509d740a6465beddcd",
+      "sha256": "5a12bb1dfc9280ca73c4fc13926499e9cb15927bcec219714dd7ad17510bb154",
+      "git_blob": "8491a58ec2ea4d532f7cb78b21571aaf36ccfa5b",
+      "role": "exact candidate tracked source, copiedbyadapter or directlyexecuted;guardfromcandidate"
+    }
+  },
+  "notes": [
+    "No stores/logs/fixtures/rawobservations/generatedSSHshellstrings orruntimepayloadmanifests included.",
+    "build/stage.py andgate/stage.py are adapter source that constructs SSHstdin at invocation, not a savedgeneratedSSHruntimepayload.",
+    "build/prepare-stage.py regenerates buildstage/launch adapters; gate/stage.py constructs source-bound payload from gate/*.py andoverlay/*.py.",
+    "checks/bind-plan.py andcheck-dispatch.py are provenance/check generators withhistoricalworkspacepaths; not runtimeentrypoints."
+  ]
+}
