@@ -5,6 +5,7 @@ with stub commands. Nothing waits out the wall clock: a group with a 1 s ceiling
 (Driver.go), and the efsd stub is written once per commit (macOS assesses every new executable at its first run)."""
 import argparse
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -72,6 +73,7 @@ def test_exists(name, root, makefile):
         or re.search(rf'tests/{re.escape(name)}(?![\w.])', makefile) is not None
 
 
+@functools.lru_cache(maxsize=None)  # this and recorded_heads: one tree per run, several callers, a 30 s budget row
 def qualify_gates(root):
     """{cell: gate names of its loopback topology}, from `qualify.py plan`."""
     out = {}
@@ -83,6 +85,7 @@ def qualify_gates(root):
     return out
 
 
+@functools.lru_cache(maxsize=None)
 def recorded_heads(root):
     """The first lines make_test_summary.sh would keep in timings.tsv: `make -n test-all`, commands joined over a final
     backslash, first line cut at 150. Only lines that run a test: a build line of an unbuilt binary cannot stand for it."""

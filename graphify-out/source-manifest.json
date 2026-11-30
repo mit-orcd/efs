@@ -4420,7 +4420,7 @@
     "tests/test_buf_memory_limit.c": "5e8d85c5edda890cecef548874131b6d0d233d0a4c675e26d2520f01d5430e10",
     "tests/test_bufpool.c": "a421aa19d55601799bd4364caecbfd28db54eadbae7521e565ea52ec352c9edb",
     "tests/test_bufpool_cgroup.c": "2e5a093b982a8b4106015d99848e4a82a8156c72113c07049bbac19ba3ca76d6",
-    "tests/test_candidate_run.py": "ff4d4633f140d98051b1528d0604d8a38275aa43708d4cac0a9d0766609a4f4d",
+    "tests/test_candidate_run.py": "e61588477162d0678b919caec92b9938b38b0ed4b1b366885a9fd996ff4fcd4e",
     "tests/test_cgroup_store_inspection.py": "4f0f01b84d7fcaea41294cb109f75025f36133221447ef36c5819ecf08078fde",
     "tests/test_checkpoint_worker.py": "9438abfa3ab4ef3a282d55dc5358c739e2292dbe1a7de09b4313c04b892793dd",
     "tests/test_child_vec_index.c": "0e094c1a5ff1cb652730dfb60732bf6d5f581c430e2ee41c58248015ef37e251",
@@ -5242,5 +5242,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7391bba28da21a0804124227b004f41f920930d9"
+  "source_commit": "1d7d83c4759776a9a10eb65933005e751580b311"
 }
