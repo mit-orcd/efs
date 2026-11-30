@@ -181,6 +181,17 @@ and `assert_replicas_identical` in `tests/k33_daemons.py`; unit test
 `test_two_kvs_decide_positions` in `tests/test_pub_stage.c`. See
 [K136](../status/k/K136.md).
 
+A stage PREPARE can apply after its record was published (an older attempt's,
+applied late). It must write no stage: `TXN_RETIRE` would remove the mark over
+it, a shrink would apply, and the stage's `RESOLVE` would be refused, leaving
+`open()` and `read()` `EBUSY` until a later `TXN_RETIRE` on the inode's shard,
+60 s or more on, reclaims the decision and recovery drops the stage; on a shard
+with no such traffic that never happens. Before its dry run
+`efs_meta_apply_publication_stage` reads the record's PUT ticket, a row of the
+same lane shard: PUBLISHED answers OK; retired answers OK while the chunk row
+holds the record (`efs_meta_apply_chunk_holds`, a folded span included), else
+STALE. Unit test `test_k209_late_prepare`. See [K209](../status/k/K209.md).
+
 ### U2 incremental group guards
 
 The single-entry RMDIR apply uses `efs_meta_apply_rmdir_group`: the current

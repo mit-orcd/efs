@@ -14,13 +14,14 @@ forced   a private anonymous buffer filled with random bytes the file system nev
          hold the old bytes (the stored byte excepted).
 natural  one thread loops Path.read_bytes() over the two files and compares, as the E3 prober does; THREADS (env, 3)
          threads allocate and drop heap buffers (the E3 writers' role); the main thread runs the E3 test's own
-         efs-mgmt raft-status call in a loop (subprocess.run, as its wait_until does) for SECONDS (default 60), then
+         efs-mgmt raft-status command in a loop (subprocess.run, copying the process as it does for the test on
+         Python 3.9) for SECONDS (default 60), then
          the same command by os.posix_spawn for SECONDS (0 skips this part). A wrong read is cut at the page
          boundaries of the returned buffer and counted by which pieces differ (first, middle, last) and whether each of
          them holds the other file's bytes.
 
 Prints one JSON line per variant. Exit 0 when it ran (wrong reads are its result); the work directory is removed."""
-import collections, ctypes, json, mmap, os, random, shutil, signal, sys, tempfile, threading, time
+import collections, ctypes, json, mmap, os, random, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 PAGE, AT = 4096, 1200
@@ -101,9 +102,9 @@ def thread_in(tid, calls):
         return False
 
 
-def forced(path, daemon, want, variant, at=AT, flags=0, in_flight=None):
-    """One trial. daemon: the pid to stop while the read is in flight, or None (the read's own duration holds it open;
-    in_flight then counts the trials whose read had not returned after the child and the store)."""
+def forced(path, daemon, want, variant, at=AT, flags=0, look=None):
+    """One trial. daemon: the pid to stop while the read is in flight, or None (the read's own duration holds it open).
+    look(buffer) is called after the child and the store, before the stopped process goes on."""
     n = len(want)
     room = n if not flags else (n + 511) // 512 * 512  # O_DIRECT reads whole blocks
     buf = mmap.mmap(-1, (at + room) // PAGE * PAGE + 2 * PAGE, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
@@ -156,8 +157,8 @@ def forced(path, daemon, want, variant, at=AT, flags=0, in_flight=None):
             else:
                 stored = 5 * PAGE - at + 10
                 buf[at + stored] = old[stored] ^ 255
-        if in_flight is not None:
-            in_flight.append(not res)
+        if look:
+            look(buf)
     finally:
         if daemon:
             os.kill(daemon, signal.SIGCONT)
@@ -207,6 +208,9 @@ def natural(k, c, m, names, want, seconds, spawn):
     threads += [threading.Thread(target=allocator) for _ in range(int(os.environ.get('THREADS', '3')))]
     [t.start() for t in threads]
     argv = [str(k.MGMT), 'raft-status', c.ep(1)]
+    # a copying fork() in either case: Python 3.9 does that by itself, from 3.10 subprocess vforks unless given a
+    # preexec_fn. Not k33_daemons.mgmt, which no longer copies the process.
+    copy = {} if sys.version_info < (3, 10) else {'preexec_fn': lambda: None}
     null = [(os.POSIX_SPAWN_OPEN, fd, '/dev/null', os.O_WRONLY, 0) for fd in (1, 2)]
     end = time.monotonic() + seconds
     try:
@@ -214,7 +218,7 @@ def natural(k, c, m, names, want, seconds, spawn):
             if spawn:
                 os.waitpid(os.posix_spawn(argv[0], argv, c.env, file_actions=null), 0)
             else:
-                k.mgmt(c.env, *argv[1:])
+                subprocess.run(argv, env=c.env, capture_output=True, timeout=60, **copy)
             counts['children'] += 1
     finally:
         stop.set()
