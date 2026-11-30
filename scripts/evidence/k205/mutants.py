@@ -2,7 +2,7 @@
 """python3 mutants.py <tree>
 
 K205: every branch condition of the forward cut and of the pick order, broken one at a time in a copy of <tree>, must fail the unit test
-named for it. The tree needs `make libefs.a` first only if a test does. Linux or any host where the five tests pass
+named for it. The tree needs `make libefs.a` first only if a test does. Linux or any host where those tests pass
 unmodified (that is checked first). Output: one line per mutant, `killed`, `SURVIVED` or `NOCOMPILE` (which proves nothing); exit 1 unless every mutant is
 killed and every mutation text is found exactly once.
 """
@@ -11,12 +11,15 @@ from pathlib import Path
 
 GV, RH, PP = 'src/server/group_view.c', 'src/server/raft_host.c', 'src/server/peer_pool.c'
 CL = 'src/server/cluster.c'
+SESS, LOCK = 'src/meta/session.c', 'src/meta/lock.c'
 VIEW = ('{cc} -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function -Wno-deprecated-declarations -pthread -Iinclude '
         '-Isrc/server tests/test_group_view.c src/server/group_view.c -o gv.bin && ./gv.bin test_leader_wait')
 HOST = 'python3 tests/test_host_read_deadline.py'
 POOL = 'python3 tests/test_peer_pool_deadline.py'
 PICK = 'python3 tests/test_query_target_route.py'
 BEAT = 'python3 tests/test_heartbeat_shutdown.py'
+HOLD = 'python3 tests/test_u4_hold_receipt.py'
+FLOCK = 'python3 tests/test_u4_flock_receipt.py'
 M = [
     (GV, 'an election is not a move', 'return leader >= 0 && leader != w->target', 'return leader != w->target', VIEW),
     (GV, 'the target leading is not a move', 'leader >= 0 && leader != w->target &&', 'leader >= 0 &&', VIEW),
@@ -72,10 +75,11 @@ M = [
     (RH, 'only the session lookup', 'return clen > 1 && cmd[1] == HOST_SESS_GET;', 'return clen > 1;', HOST),
     (RH, 'only the one-byte policy read', 'return clen == 1;', 'return 1;', HOST),
     (RH, 'forwarded reads are listed', 'case EFS_MSG_INODE_APPEND_HOLDERS:\n        return 1;', 'case EFS_MSG_INODE_APPEND_HOLDERS:\n        return 0;', HOST),
-    (RH, 'a create without identity keeps the wait', 'return reqlen == sizeof(struct efs_msg_inode_create) + EFS_OPID_WIRE_LEN;', 'return 1;', HOST),
-    (RH, 'a setattr without identity keeps the wait', 'return reqlen == sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN;', 'return reqlen >= sizeof(struct efs_msg_inode_setattr);', HOST),
-    (RH, 'a waiting flock carries its identity', ' || reqlen == flock + EFS_FLOCK_WAIT_EXTRA_LEN;', ';', HOST),
-    (RH, 'an append without session keeps the wait', 'sizeof(struct efs_msg_inode_append) + EFS_SESS_WIRE_LEN + 8u;', 'sizeof(struct efs_msg_inode_append);', HOST),
+    (RH, 'a hold without identity keeps the wait', 'return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;', 'return 1;', HOST),
+    (RH, 'only the identified nonblocking flock', 'return reqlen == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;', 'return reqlen >= sizeof(struct efs_msg_inode_flock);', HOST),
+    (RH, 'a change with no two-copy case keeps the wait', '    case EFS_MSG_INODE_APPEND_HOLDERS:\n        return 1;', '    case EFS_MSG_INODE_APPEND_HOLDERS: case EFS_MSG_INODE_SETATTR:\n        return 1;', HOST),
+    (SESS, 'a second hold copy answers its receipt', '    if(rc)return result.rc;\n    if(!gen)', '    if(!gen)', HOLD),
+    (LOCK, 'a second lock copy reads its receipt', '    if(!r->request.id.seq)return 0; /* trusted internal apply / unchanged WAIT */\n', '    (void)reply;(void)wait;(void)kv;return 0;\n', FLOCK),
     (RH, 'other requests keep the wait', '    }\n    return 0;\n}\n\n/* The exchange of one forward', '    }\n    return 1;\n}\n\n/* The exchange of one forward', HOST),
     (RH, 'an inode dial is armed', 'w, &w->cut};\n        pc = server_peer_conn_get_armed(host, port, &ar);', 'w, &w->cut};\n        pc = server_peer_conn_get(host, port);', HOST),
     (RH, 'a cut inode dial is not used', 'if (w && (w->cut || host_leader_wait_arm(pc->fd, w))) {', 'if (w && host_leader_wait_arm(pc->fd, w)) {', HOST),
@@ -122,7 +126,7 @@ def main():
             return -1, False
         return r.returncode, bool(re.search(r'\.[ch]:\d+:\d+: (fatal )?error:', r.stdout))
 
-    for cmd in (VIEW, HOST, POOL, PICK, BEAT):
+    for cmd in (VIEW, HOST, POOL, PICK, BEAT, HOLD, FLOCK):
         assert run(cmd)[0] == 0, 'the unmodified tree fails: ' + cmd
     bad = 0
     for path, what, old, new, cmd in M:

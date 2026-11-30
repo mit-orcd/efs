@@ -6517,28 +6517,23 @@ static int host_propose_wait(struct efs_raft_host *h, uint8_t group,
     return host_propose_wait_idx(h, group, cmd, clen, hint, NULL);
 }
 
-/* K205: the inode requests a down mark may end, because the caller then asks the next member while the
- * first copy may still be served: reads, and mutations that carry the identity the serving member records
- * and replays (told by the length: host_fwd_*). Each type listed has one sender, which tries the next member
- * after a failed exchange. REPORT, publication and the other member RPCs keep the full wait. */
+/* K205: the inode requests a down mark may end, because the caller then asks the next member while the first
+ * copy may still be served: reads, and the two changes for which a second copy in flight is shown to apply
+ * once and answer the stored verdict, since the apply reads the receipt first (tests/test_u4_hold_receipt.py,
+ * test_u4_flock_receipt.py). A change is told to carry that identity by its length (host_fwd_*). Each type
+ * listed has one sender, which tries the next member after a failed exchange. Every other request keeps the
+ * full wait. */
 static int host_inode_resendable(uint8_t req_type, uint32_t reqlen)
 {
-    const uint32_t flock = sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
-
     switch (req_type) {
     case EFS_MSG_INODE_GETATTR: case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_LOOKUP_PATH:
     case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_GETCHUNKS:
     case EFS_MSG_INODE_APPEND_HOLDERS:
         return 1;
-    case EFS_MSG_INODE_CREATE: return reqlen == sizeof(struct efs_msg_inode_create) + EFS_OPID_WIRE_LEN;
-    case EFS_MSG_INODE_UNLINK: return reqlen == sizeof(struct efs_msg_inode_unlink) + EFS_OPID_WIRE_LEN;
-    case EFS_MSG_INODE_LINK: return reqlen == sizeof(struct efs_msg_inode_link) + EFS_OPID_WIRE_LEN;
-    case EFS_MSG_INODE_RENAME_AT: return reqlen == sizeof(struct efs_msg_inode_rename_at) + EFS_OPID_WIRE_LEN;
-    case EFS_MSG_INODE_SETATTR: return reqlen == sizeof(struct efs_msg_inode_setattr) + EFS_OPID_WIRE_LEN;
     case EFS_MSG_INODE_HOLD: return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
-    case EFS_MSG_INODE_FLOCK: return reqlen == flock || reqlen == flock + EFS_FLOCK_WAIT_EXTRA_LEN;
-    /* session, then the op sequence, then possibly an acknowledgement */
-    case EFS_MSG_INODE_APPEND: return reqlen >= sizeof(struct efs_msg_inode_append) + EFS_SESS_WIRE_LEN + 8u;
+    /* the nonblocking lock; the longer, retained form is not covered */
+    case EFS_MSG_INODE_FLOCK:
+        return reqlen == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
     }
     return 0;
 }

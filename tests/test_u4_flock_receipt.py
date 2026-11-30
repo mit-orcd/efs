@@ -50,7 +50,7 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  struct efs_lock_req cap=request(33,32,33);cap.domain=EFS_LOCK_FCNTL;cap.start=330;cap.end=331;assert(efs_lock_grant(kv,&cap)==EFS_ERR_NOLCK);
  struct efs_lock_req unlock=request(34,32,1);unlock.domain=EFS_LOCK_FCNTL;unlock.start=10;unlock.end=11;assert(!efs_lock_release(kv,&unlock));
  kv=restart(kv);assert(efs_lock_grant(kv,&cap)==EFS_ERR_NOLCK);assert(efs_lock_count(kv,42,1)==EFS_LOCK_CAP-1);
- efs_kv_mem_free(kv);puts("FLOCK nonblocking: delayed grants/unlocks, durable conflict/no-op/limit refusals, byte-restart, atomic failure and bounded windows PASS");}
+ efs_kv_mem_free(kv);puts("FLOCK nonblocking: two copies in flight, delayed grants/unlocks, durable conflict/no-op/limit refusals, byte-restart, atomic failure and bounded windows PASS");}
 '''
 import test_u4_hold_receipt as hold_fixture
 host_path=Path(os.environ.get('EFS_U4_FLOCK_HOST_SOURCE',root/'src/server/raft_host.c'));host=host_path.read_text()
@@ -62,7 +62,11 @@ extra=r'''
 static int queued,signals,after_grant,allow_wait;
 static int pack_lock_cmd(uint8_t*,uint32_t*,uint8_t,const struct efs_lock_req*);
 static int host_propose_wait(struct efs_raft_host*,uint8_t,const uint8_t*,uint32_t,int*);
-static int lock_wait_queued_locked(struct efs_raft_host*h,const struct efs_lock_req*r){(void)h;(void)r;return queued;}
+/* K205: the log of two copies in flight (see the propose stub). queued_late: while the second copy is between its
+ * probe and its own record, the first is applied and a waiter appears. */
+static void (*second_copy)(void),(*between)(void);static uint8_t held[HOST_LOCK_IDENT_LEN];static uint32_t held_len;static int held_rc,queued_late;
+static void apply_held(struct efs_raft_host*);
+static int lock_wait_queued_locked(struct efs_raft_host*h,const struct efs_lock_req*r){(void)r;if(queued_late&&held_len){apply_held(h);return 1;}return queued;}
 static void lock_wait_signal_locked(struct efs_raft_host*h,efs_ino_t ino){(void)h;(void)ino;signals++;}
 static int host_lock_wait(struct efs_raft_host*h,uint8_t g,const struct efs_lock_req*r,int*hint){assert(allow_wait);uint8_t cmd[HOST_LOCK_IDENT_LEN];uint32_t n=0;
  int rc=pack_lock_cmd(cmd,&n,EFS_MD_LOCK_WAIT_GRANT,r);return rc?rc:host_propose_wait(h,g,cmd,n,hint);}
@@ -73,15 +77,44 @@ propose=r'''
 static int host_propose_wait(struct efs_raft_host*h,uint8_t group,const uint8_t*cmd,uint32_t clen,int*hint){(void)hint;
 '''
 start=host.index('    if(cmd[0]==EFS_MD_CMD_LOCK && clen>=2 &&');end=host.index('    if(cmd[0]==EFS_MD_CMD_SESSION',start)
-propose+=host[start:end]+r'''proposals++;int rc=apply_lock_cmd(h,cmd,clen,1);
+propose+=host[start:end]+r'''proposals++;
+ if(second_copy){void(*run)(void)=second_copy;second_copy=NULL;assert(clen<=sizeof(held));memcpy(held,cmd,clen);held_len=clen;run();assert(!held_len);return held_rc;}
+ apply_held(h);int rc=apply_lock_cmd(h,cmd,clen,1);
 if(!rc && after_grant && cmd[1]==EFS_MD_LOCK_IDENT_GRANT){after_grant=0;struct efs_lock_req old=request(0,0,500),next=request(0,0,600);memset(&old.request,0,sizeof(old.request));memset(&next.request,0,sizeof(next.request));assert(!efs_lock_release(h->kv,&old));assert(!efs_lock_grant(h->kv,&next));}
 return rc;}
+static void apply_held(struct efs_raft_host*h){if(!held_len)return;held_rc=apply_lock_cmd(h,held,held_len,1);held_len=0;if(between){between();between=NULL;}}
 '''
 a_case=handler.index('                } else if (type == EFS_MSG_INODE_FLOCK &&');b_case=handler.index('                } else {\n                    r.status',a_case)
 dispatch='static struct efs_msg_inode_reply dispatch(void*payload,uint32_t payload_len){struct efs_msg_inode_reply r={0};uint8_t rtype=0;int type=EFS_MSG_INODE_FLOCK;if(0){'+handler[a_case:b_case]+'}assert(rtype==EFS_MSG_INODE_FLOCK_REPLY);return r;}\n'
 cases=r'''
-static struct efs_msg_inode_reply wire(uint8_t*packet,uint64_t seq,uint32_t op){struct efs_msg_inode_flock req={.export_id=1,.ino=42,.op=op,.owner=500};memcpy(packet,&req,sizeof(req));uint64_t start=0,end=UINT64_MAX;memcpy(packet+sizeof(req),&start,8);memcpy(packet+sizeof(req)+8,&end,8);struct efs_lock_req r=request(seq,0,500);efs_opid_req_pack(&r.request,packet+sizeof(req)+EFS_FLOCK_RANGE_LEN);return dispatch(packet,sizeof(req)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN);}
+#define WIRE_LEN (sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN)
+static void build(uint8_t*packet,uint64_t seq,uint32_t op){struct efs_msg_inode_flock req={.export_id=1,.ino=42,.op=op,.owner=500};memcpy(packet,&req,sizeof(req));uint64_t start=0,end=UINT64_MAX;memcpy(packet+sizeof(req),&start,8);memcpy(packet+sizeof(req)+8,&end,8);struct efs_lock_req r=request(seq,0,500);efs_opid_req_pack(&r.request,packet+sizeof(req)+EFS_FLOCK_RANGE_LEN);}
+static struct efs_msg_inode_reply wire(uint8_t*packet,uint64_t seq,uint32_t op){build(packet,seq,op);return dispatch(packet,WIRE_LEN);}
+/* K205: two copies of one identified flock, as after a forward cut by a down mark. The second probes before the first
+ * is applied and its entry follows: it must answer the stored verdict and change nothing. */
+static uint8_t twice[WIRE_LEN];static struct efs_msg_inode_reply twice_reply;
+static void send_copy(void){twice_reply=dispatch(twice,sizeof(twice));}
+static void unlock_between(void){assert(!release(g_host->kv,2,0,500));}
+static void lock_between(void){assert(!grant(g_host->kv,5,0,500));}
+static void two_copies(uint64_t seq,uint32_t op,void(*then)(void),int locks){
+ struct efs_msg_inode_reply first;memset(&twice_reply,0xff,sizeof(twice_reply));build(twice,seq,op);second_copy=send_copy;between=then;
+ int before=proposals;first=dispatch(twice,sizeof(twice));
+ assert(proposals==before+2&&first.status==EFS_INODE_RPC_OK&&twice_reply.status==EFS_INODE_RPC_OK&&!between);
+ assert(efs_lock_count(g_host->kv,42,1)==locks);
+ /* and after both finished: the probe answers, nothing is proposed */
+ send_copy();assert(twice_reply.status==EFS_INODE_RPC_OK&&proposals==before+2&&efs_lock_count(g_host->kv,42,1)==locks);
+}
+static void two_copies_in_flight(void){
+ struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1,.wait_mu=PTHREAD_MUTEX_INITIALIZER};g_host=&h;seed(h.kv,42);
+ two_copies(1,EFS_FLOCK_EX|EFS_FLOCK_NB,unlock_between,0); /* a later unlock stays */
+ assert(!grant(h.kv,3,0,500));
+ two_copies(4,EFS_FLOCK_UN,lock_between,1);                /* a later lock stays */
+ assert(!release(h.kv,6,0,500));
+ queued_late=1;two_copies(7,EFS_FLOCK_EX|EFS_FLOCK_NB,NULL,1);queued_late=0; /* the second copy sends a refusal */
+ efs_kv_mem_free(h.kv);pthread_mutex_destroy(&h.wait_mu);g_host=NULL;
+}
 static void host_cases(void){
+ two_copies_in_flight();proposals=0;signals=0;
  struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1,.wait_mu=PTHREAD_MUTEX_INITIALIZER};g_host=&h;seed(h.kv,42);
  uint8_t first[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN],other[sizeof(first)];struct efs_msg_inode_reply reply=wire(first,1,EFS_FLOCK_EX|EFS_FLOCK_NB);assert(reply.status==EFS_INODE_RPC_OK&&proposals==1);
  reply=wire(other,2,EFS_FLOCK_UN);assert(reply.status==EFS_INODE_RPC_OK&&proposals==2&&signals==1);

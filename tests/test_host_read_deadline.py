@@ -339,39 +339,32 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **b,uint32_t *n){(void)
 static struct efs_raft_host h={.raft_id=0};static struct efs_msg_inode_reply out;static uint8_t body[8192];
 static void reset(void){pooled=armed_gets=arms=drops=releases=sends=logs=dial_cut=dial_cut_conn=arm_refuses=cut_recv=fail_recv=0;armed=NULL;}
 static int fwd(uint8_t type,uint32_t n){return host_inode_rpc_peer(&h,2,type,body,n,EFS_MSG_INODE_SETATTR_REPLY,&out,sizeof(out));}
-#define SET EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)+EFS_OPID_WIRE_LEN
+#define HELD EFS_MSG_INODE_HOLD,sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN
 int main(void)
 {
- /* Which requests may be sent twice: reads at any length, mutations only with their replay identity. */
+ /* Which requests may be sent twice: reads at any length; HOLD and the nonblocking flock with their replay
+  * identity; no other request at any length. */
  const uint8_t reads[]={EFS_MSG_INODE_GETATTR,EFS_MSG_INODE_LOOKUP,EFS_MSG_INODE_LOOKUP_PATH,EFS_MSG_INODE_READLINK,
   EFS_MSG_INODE_READDIR,EFS_MSG_INODE_GETCHUNKS,EFS_MSG_INODE_APPEND_HOLDERS};
- const struct {uint8_t type;uint32_t base;} named[]={{EFS_MSG_INODE_CREATE,sizeof(struct efs_msg_inode_create)},
-  {EFS_MSG_INODE_UNLINK,sizeof(struct efs_msg_inode_unlink)},{EFS_MSG_INODE_LINK,sizeof(struct efs_msg_inode_link)},
-  {EFS_MSG_INODE_RENAME_AT,sizeof(struct efs_msg_inode_rename_at)},{EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)},
-  {EFS_MSG_INODE_HOLD,sizeof(struct efs_msg_inode_hold)},
-  {EFS_MSG_INODE_FLOCK,sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN}};
  for(unsigned type=0;type<256;type++) {
-  int read=0,is_named=type==EFS_MSG_INODE_APPEND;for(unsigned i=0;i<sizeof(reads);i++)read|=reads[i]==type;
-  for(unsigned i=0;i<sizeof(named)/sizeof(*named);i++)is_named|=named[i].type==type;
-  if(!is_named)for(uint32_t n=0;n<5000;n++)assert(host_inode_resendable((uint8_t)type,n)==read);
+  int read=0;for(unsigned i=0;i<sizeof(reads);i++)read|=reads[i]==type;
+  for(uint32_t n=0;n<5000;n++) {
+   int want=read || (type==EFS_MSG_INODE_HOLD && n==sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN) ||
+    (type==EFS_MSG_INODE_FLOCK && n==sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN);
+   assert(host_inode_resendable((uint8_t)type,n)==want);
+  }
  }
- for(unsigned i=0;i<sizeof(named)/sizeof(*named);i++) for(uint32_t n=0;n<named[i].base+200;n++) {
-  int want=n==named[i].base+EFS_OPID_WIRE_LEN ||
-   (named[i].type==EFS_MSG_INODE_FLOCK && n==named[i].base+EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN);
-  assert(host_inode_resendable(named[i].type,n)==want);
- }
- for(uint32_t n=0;n<sizeof(struct efs_msg_inode_append)+100;n++)
-  assert(host_inode_resendable(EFS_MSG_INODE_APPEND,n)==(n>=sizeof(struct efs_msg_inode_append)+EFS_SESS_WIRE_LEN+8));
- reset();assert(!fwd(SET) && armed_gets==1 && !pooled && arms==1 && releases==1 && !drops && !logs);
- reset();dial_cut=1;assert(fwd(SET)==-1 && !sends && !drops && !releases && logs==1);
- reset();dial_cut_conn=1;assert(fwd(SET)==-1 && !sends && drops==1 && !releases && !arms && logs==1);
- reset();arm_refuses=1;assert(fwd(SET)==-1 && !sends && drops==1 && !releases && logs==1);
- reset();cut_recv=fail_recv=1;assert(fwd(SET)==-1 && drops==1 && !releases && !armed && logs==1);
- reset();fail_recv=1;assert(fwd(SET)==-1 && drops==1 && !armed && !logs);
- reset();cut_recv=1;assert(!fwd(SET) && drops==1 && !releases && !armed && !logs); /* the reply won */
+ reset();assert(!fwd(HELD) && armed_gets==1 && !pooled && arms==1 && releases==1 && !drops && !logs);
+ reset();dial_cut=1;assert(fwd(HELD)==-1 && !sends && !drops && !releases && logs==1);
+ reset();dial_cut_conn=1;assert(fwd(HELD)==-1 && !sends && drops==1 && !releases && !arms && logs==1);
+ reset();arm_refuses=1;assert(fwd(HELD)==-1 && !sends && drops==1 && !releases && logs==1);
+ reset();cut_recv=fail_recv=1;assert(fwd(HELD)==-1 && drops==1 && !releases && !armed && logs==1);
+ reset();fail_recv=1;assert(fwd(HELD)==-1 && drops==1 && !armed && !logs);
+ reset();cut_recv=1;assert(!fwd(HELD) && drops==1 && !releases && !armed && !logs); /* the reply won */
  /* a request that may not be sent twice: pooled, never armed */
- reset();assert(!fwd(EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)) && pooled==1 && !armed_gets && !arms && releases==1);
- puts("K205 inode forward: identified requests only, cut dial or exchange dropped and reported PASS");
+ reset();assert(!fwd(EFS_MSG_INODE_HOLD,sizeof(struct efs_msg_inode_hold)) && pooled==1 && !armed_gets && !arms && releases==1);
+ reset();assert(!fwd(EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)+EFS_OPID_WIRE_LEN) && pooled==1 && !armed_gets && releases==1);
+ puts("K205 inode forward: reads, identified HOLD and flock only, cut dial or exchange dropped and reported PASS");
  return 0;
 }
 '''
