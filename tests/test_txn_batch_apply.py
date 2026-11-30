@@ -20,7 +20,8 @@ it was and answers what the sender takes as done; a batched RESOLVE whose first 
 the same again and changes nothing more.
 
 The PREPAREs a forwarder may send twice: which commands host_cmd_resendable takes (publication images, the
-truncate request guard, a lane row's exact-value write of the bytes it expects), that a late copy of each,
+truncate request guard, a lane row's exact-value write of the bytes it expects, a utimens() image of the "once"
+kinds, whose late copy apply refuses: tests/test_txn.c), that a late copy of each,
 after COMMIT or ABORT and RETIRE, leaves the key space as it was once recovery has driven it (a lane mark of a
 committed transaction counts that row's version up by one, its bytes unchanged), a late chunk stage with a
 shrink between it and recovery (nothing staged for a published record, K209; removed after ABORT),
@@ -632,7 +633,9 @@ static void test_k205_prepare_rule(void)
             int want = (kind == EFS_TXN_PUBLISH &&
                         (rows[r] == EFS_KV_KIND_INODE || rows[r] == EFS_KV_KIND_CHUNK)) ||
                        (kind == EFS_TXN_GUARD && rows[r] == EFS_KV_KIND_TRUNC_REQ) ||
-                       (kind == EFS_TXN_EXCL_VALUE && rows[r] == EFS_KV_KIND_LANE);
+                       (kind == EFS_TXN_EXCL_VALUE && rows[r] == EFS_KV_KIND_LANE) ||
+                       /* K205: apply refuses or cannot match a late copy, whatever the row */
+                       kind == EFS_TXN_EXCL_VALUE_ONCE || kind == EFS_TXN_GUARD_VALUE_ONCE;
             n = raw(cmd, kind, rows[r], 2, 8, pay, pn);
             CHECK(host_cmd_resendable(cmd, n) == want, "kind and row");
         }

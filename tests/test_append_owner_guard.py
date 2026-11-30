@@ -70,6 +70,8 @@ mcode = r'''
 #define EFS_ERR_INVAL -1
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_GUARD_VALUE 13
+#define EFS_TXN_EXCL_VALUE_ONCE 14
+#define EFS_TXN_GUARD_VALUE_ONCE 15
 #define EFS_TXN_PUT 0
 #define EFS_TXN_DEL 1
 #define EFS_TXN_ABSENT UINT32_MAX
@@ -103,6 +105,9 @@ int main(void){
  assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_GUARD_VALUE && last_pn==12 && !enc_calls && ctx.images==1 && ctx.batch.n==1); /* utimens owner image: guard, in the batch */
  im.value[3]^=1;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE && enc_calls==1 && ctx.batch.n==2);
  im.value[3]^=1;im.key[2]=EFS_KV_KIND_INODE;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE && enc_calls==2 && ctx.batch.n==3);
+ ctx.once=1; /* K205: the same choice, in the kinds that may be sent twice */
+ assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE_ONCE);
+ im.key[2]=EFS_KV_KIND_SESS_LOCAL;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_GUARD_VALUE_ONCE);
  return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-owner-guard-') as d:
