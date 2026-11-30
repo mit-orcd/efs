@@ -663,9 +663,12 @@
     "scripts/evidence/k189/split_rate.py": 7,
     "scripts/evidence/k189/step2.sh": 7,
     "scripts/evidence/k190/append_beside.py": 6,
+    "scripts/evidence/k190/append_self.py": 4,
     "scripts/evidence/k190/extend_reader.py": 3,
     "scripts/evidence/k190/late_loss_hooks.py": 5,
+    "scripts/evidence/k190/noexempt.py": 1,
     "scripts/evidence/k190/reader_mutants.py": 2,
+    "scripts/evidence/k190/rule3_run.sh": 6,
     "scripts/evidence/k190/small_read.py": 2,
     "scripts/evidence/k190/stuck_stage.py": 9,
     "scripts/evidence/k190/trace_hooks.py": 4,
@@ -3423,9 +3426,12 @@
     "scripts/evidence/k189/split_rate.py": "e84dbeaa67d0421553ceaddcdbaba6b268cb2d89ae4e9e4c30c866dd55f7e02b",
     "scripts/evidence/k189/step2.sh": "5e1cfcc37d4fdf3161d56046d7cbf1ebaab85d90c0fdde22cf7064de7670ae47",
     "scripts/evidence/k190/append_beside.py": "fdde1ff5b9d21815c3e7baef8bd40fa9b1d90e149083c9e95d970d1be81d587f",
+    "scripts/evidence/k190/append_self.py": "80cf1c80ae1afc3fbd4efffa6c71dcf6c6f6756d77b82cea8513dc1ddcfc72b5",
     "scripts/evidence/k190/extend_reader.py": "58c679d52ba66377d96fe59381b41eeef406bb2dbb1419a39f2c1f32a9b79185",
     "scripts/evidence/k190/late_loss_hooks.py": "3fdb94f8055f3818d03881faade03ef5f5efd812930240f0cb3b380aa0cad928",
+    "scripts/evidence/k190/noexempt.py": "7b34009c937ca66dfcb4552b30d5cfafaefc36053ada4e3a894f0419cd9d335d",
     "scripts/evidence/k190/reader_mutants.py": "5c35e83c2740bbada0ef4b12d2a5fbf288440f1d42ae508f2074b4b6942f4691",
+    "scripts/evidence/k190/rule3_run.sh": "4bd8845b8e83e06edca23e2ddaa2251346a42fb6d0e6f43e6f9e4da3f77527bf",
     "scripts/evidence/k190/small_read.py": "b389eee17ae5dc42464999a98297acc10e81c17b25a4557de9f4d9829086dde1",
     "scripts/evidence/k190/stuck_stage.py": "eb7d46c46d94391b8ba7d4f6c92779692fa7c4e29975c5b8fe744035cab21684",
     "scripts/evidence/k190/trace_hooks.py": "ea132104087369ce417d83e2257becd056b5c699348aa2a09eee1a00455927d9",
@@ -5487,10 +5493,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4354
+    "calls": 4362
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "9ba34fd3176e230010cfa66393f61845829bad7e"
+  "source_commit": "c87f9eeff5c0064aa1098ab6d33f066eaa3b636a"
 }
