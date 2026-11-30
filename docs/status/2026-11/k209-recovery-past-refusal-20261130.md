@@ -124,8 +124,8 @@ of the file is out of date" (`STALE`), the mount looks again and resends, until 
 | attempts inside one request | one: none of these calls shows a retried attempt |
 | refused requests, third stalled run | 231; median 0.71 s, p90 0.88 s; 156 finished 4 publication marks first |
 | accepted requests, same run | 32; median 0.034 s; 26 found no mark |
-| the caller's tuple, refused requests of the third run | matched the member's state before the pin finish and not after it: **220 of 232**; already moved: 12; size unchanged in all |
-| marks the pin finish met in a failed call | about 40 to 47, nearly all decided `COMMIT`, each drive ending OK |
+| the caller's tuple, refused requests of the third run | matched the member's state before the pin finish and not after it: **220 of 232** refusal lines (one more than the 231 requests answered `STALE`); already moved: 12; size unchanged in all |
+| marks the pin finish met in a failed call | 40 to 48, nearly all decided `COMMIT`; every drive in the three runs (2,375) ended OK |
 | mark age at that point, one run (member 1) | median 0.6 s in the first 30 s, 2.2 s afterwards, up to 12.9 s |
 
 So the request reads the file's state, spends about 0.7 s finishing up to four decided publications that still hold a
