@@ -3782,7 +3782,7 @@
     "src/meta/dir_spread.c": "00d269227fc1245845be38762208b0fbb2c17ebd6a10a83939085ccc33b3cd9f",
     "src/meta/expiry.c": "cad7f4708247f4521cc2d0e15a4129260d2392acb38e50871dfa0806ec570941",
     "src/meta/lock.c": "30869e9fd71ac4ea8eb511d7f5514d3e3376febe54cae439e8bec4397d5cc599",
-    "src/meta/meta_apply/README.md": "b259b640c97289966c5f4df89b999bb45b07f302013856e9100080c5dcdfd60a",
+    "src/meta/meta_apply/README.md": "0d417cdd71216e7f242ed086b6b2161bf35456890ea216f4317728c6e2edbb38",
     "src/meta/meta_apply/append.c": "f6c3aad18751740494717443f46e63ccd531e8e0638678f0c8b67a7d5dbd7e84",
     "src/meta/meta_apply/append.h": "fd850b4eebfcb6b42c4491b1fa772faba6ef560d56b2646ea9c6882e1a6f3c7e",
     "src/meta/meta_apply/apply_internal.h": "7ce744a7cd8fda3fbe539d0680718b07aa4dfb722e82cc1610a83a002ca17340",
@@ -5102,5 +5102,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "9eb85f0cd0eddf76dc5bb6fdf2bf543b232aef97"
+  "source_commit": "a2953e57d1d7c015ea0b3aa8fbb3bcb78822834c"
 }

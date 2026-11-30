@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "9eb85f0cd0eddf76dc5bb6fdf2bf543b232aef97"
+      "source_commit": "a2953e57d1d7c015ea0b3aa8fbb3bcb78822834c"
     }
   },
   "links": [
@@ -317474,6 +317474,15 @@
       "source": "efs:section:src/meta/meta_apply/README.md:192",
       "source_file": "src/meta/meta_apply/README.md",
       "source_location": "L196",
+      "target": "src_common_pack_ledger_member"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:src/meta/meta_apply/README.md:192",
+      "source_file": "src/meta/meta_apply/README.md",
+      "source_location": "L198",
       "target": "src_common_pack_ledger_member"
     },
     {
