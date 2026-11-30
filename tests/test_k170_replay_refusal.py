@@ -40,6 +40,7 @@ static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 #define malloc test_malloc
 #include "src/client/progress.c"
 #include "src/client/bufpool.c"
+#define BASE_STEP(rc, call) ((rc) = (call)) /* K171: its deadline is not looked at here */
 #undef malloc
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
@@ -61,6 +62,7 @@ a = code.index('static int replay_fan_run(struct stale_pair *rp,uint64_t n)\n{in
 b = code.index('static uint64_t report_mono_ms', a)
 stub = code[a:b]
 code = (code[:a] + 'static int dcache_replay_stale_ex(efs_ino_t ino,uint32_t ci,int absent);\n' +
+        fn('own_wait_expired') + '\n' +
         block('struct replay_fan {', '\n};') + '\n' + fn('replay_fan_thread') + '\n' + fn('replay_fan_run') + '\n' + code[b:])
 # the wrapper's definition, not the forward declaration the source has first
 wrapper = src.index('static int dcache_replay_stale_ex(efs_ino_t ino, uint32_t ci, int absent)\n{')

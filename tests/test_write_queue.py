@@ -109,6 +109,7 @@ static void filled_by(uint64_t ino) {
     }
     /* with its submitter's record, watched, and numbered as it entered */
     assert(newest.ino==ino && newest.rec);
+    assert(!newest.deadline && !newest.absolute_ms); /* a scope with no end: the job gets no total */
     pthread_mutex_lock(&g_wb.mu);
     unsigned at=(g_wb.tail+EFS_WB_DEPTH-1)%EFS_WB_DEPTH;
     assert(g_wb.queued[at].rec==newest.rec && g_wb.queued[at].cv==&g_wb.left);
@@ -197,8 +198,12 @@ static void *worker(void *arg) {
     --g_wb.count; g_wb.queued_bytes-=job.size;
     room_made();
     pthread_mutex_unlock(&g_wb.mu);
-    UNTIL(stats_now_ms()>job.deadline); /* it outlives the admission deadline */
-    assert(job.buf[0]=='X' && job.deadline==deadline);
+    if (deadline) {
+        UNTIL(stats_now_ms()>job.deadline); /* it outlives the admission deadline */
+        assert(job.deadline==deadline);
+    } else /* no deadline and no scope: the job's own 30 s */
+        assert(job.deadline>stats_now_ms()+29000 && job.deadline<=stats_now_ms()+30000);
+    assert(job.buf[0]=='X');
     wb_job_release_buf(job.buf,job.free_base,job.buf_cap);
     pthread_mutex_lock(&g_wb.mu);
     *job.done_rc=EFS_OK; *job.done=1;
@@ -227,6 +232,12 @@ int main(void) {
     assert(efs_wb_enqueue_owned(1,0,1,copy,NULL,0)==EFS_OK);
     assert(!pthread_join(t,NULL));
     assert(!g_wb.count && !g_wb.queued_bytes && freed==4);
+    copy=malloc(1); copy[0]='X'; deadline=0; g_wb.head=g_wb.tail;
+    assert(!pthread_create(&t,NULL,worker,NULL));
+    assert(efs_wb_enqueue_owned(1,0,1,copy,NULL,0)==EFS_OK);
+    assert(!pthread_join(t,NULL));
+    assert(!g_wb.count && !g_wb.queued_bytes && freed==5);
+    freed=4;
     scoped_cases();
     puts("write queue: timeout/shutdown ownership, accepted-job completion and the scoped line PASS");
 }

@@ -46,6 +46,7 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define BASE_STEP(rc, call) ((rc) = (call)) /* K171: its deadline is not looked at here */
 #define DCACHE_NR 32
 #define DTRACE(e, ...) do { (void)(e); } while (0)
 ''' + block('struct put_id {', 'static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER;') + '\n' + \

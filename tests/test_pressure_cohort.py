@@ -62,7 +62,8 @@ static int wait_ends;
 /* K171: the entry installs a wait scope; here only whether one is installed. */
 struct efs_wait_scope { struct efs_wait_scope *prev; int mine; };
 static struct efs_wait_scope *scope_now;
-static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){assert(end);s->prev=scope_now;s->mine=mine;scope_now=s;}
+static uint64_t scope_end;
+static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){scope_end=end;s->prev=scope_now;s->mine=mine;scope_now=s;}
 static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(scope_now==s&&mine==s->mine);scope_now=s->prev;}
 static void *efs_wait_current(void){return scope_now;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
@@ -72,7 +73,8 @@ static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
 static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
 static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
 static __attribute__((unused)) int efs_client_session_fenced(void){return 0;}
-static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){assert(!applied==!scope_now);
+static uint64_t run_deadline;
+static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){assert(!applied==!scope_now);run_deadline=deadline;
 assert(ino==42&&sync);(void)end;*resolved=0;reports++;
 if(foreground && reports>1){held=0;return EFS_OK;}
 /* Carried records committed, but other units remain held by writers. */
@@ -95,6 +97,11 @@ static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreg
 int main(void){
 reset();assert(!fuse_pressure_flush(42));assert(stolen==32&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
 assert(!scope_now&&wait_ends==1); /* its REPORT ran in the scope, which is left */
+assert(scope_end==200&&run_deadline==200);
+/* A drain with no deadline (the background worker) ends 30 s from its start, as it holds the file's append
+ * stripe; a later one of the caller's does not extend it. */
+reset();deadline=0;assert(!fuse_pressure_flush(42)&&reports==1&&scope_end==30010&&run_deadline==30010&&!deadline&&!scope_now);
+reset();deadline=99999;assert(!fuse_pressure_flush(42)&&scope_end==30010&&run_deadline==30010&&deadline==99999);
 reset();assert(!dcache_flush_ino_pass(42,0)&&stolen==100&&drained==1);
 reset();fail_at=7;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&stolen==7&&drained==1&&!reports&&deadline==200);
 assert(!pthread_mutex_trylock(&mu.m));pthread_mutex_unlock(&mu.m);

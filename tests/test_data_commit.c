@@ -40,6 +40,7 @@ static int expire_commit[NN];
 static struct efs_data_commit_history hist[NN][2]; /* a restarted node's barrier history (K110) */
 static uint32_t hist_n[NN];
 static int bad_len[NN];       /* reply length not header plus entries (truncated or padded) */
+static int end_late[NN];      /* the COMMIT ends unanswered 60 s later, at its own end */
 static uint64_t mono_ms(void)
 {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -71,6 +72,10 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
     while (__atomic_load_n(&hold[id], __ATOMIC_ACQUIRE))
         usleep(1000);
     while (mono_ms() < reply_at[id]) usleep(1000);
+    if (end_late[id]) {
+        __atomic_store_n(&test_clock_jump_ms, 60001, __ATOMIC_RELEASE);
+        return -1;
+    }
     if (expire_commit[id]) return -1;
     if (die_in_commit[id]) { /* the member died after the request arrived */
         down[id] = 1;
@@ -108,6 +113,7 @@ int efs_client_put_terminal(efs_ino_t ino, uint64_t gen, uint32_t ci, uint64_t o
     return terminal_rc;
 }
 static int marks, mark_rc = EFS_OK, publish_during_mark, expire_during_mark;
+static uint64_t mark_takes_ms; /* each mark call moves the sweep's clock on */
 static efs_ino_t mark_ino; static uint32_t mark_ci, mark_fi; static efs_node_id_t mark_node;
 int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t object,
                                  uint32_t ci, uint32_t fi, efs_node_id_t node)
@@ -115,6 +121,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
     assert(inode_gen == 5 && object == ino * 1000 + ci);
     __atomic_store_n(&metadata_deadline, efs_client_rpc_deadline_ms(), __ATOMIC_RELEASE);
     if (expire_during_mark) __atomic_store_n(&test_clock_jump_ms, 60001, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&test_clock_jump_ms, mark_takes_ms, __ATOMIC_ACQ_REL);
     mark_at = mono_ms();
     marks++; mark_ino = ino; mark_ci = ci; mark_fi = fi; mark_node = node;
     if (publish_during_mark) {
@@ -133,6 +140,7 @@ static void heal(void)
     memset(die_in_commit, 0, sizeof(die_in_commit)); memset(down, 0, sizeof(down));
     memset(reply_at, 0, sizeof(reply_at)); memset(expire_commit, 0, sizeof(expire_commit));
     memset(hist_n, 0, sizeof(hist_n)); memset(bad_len, 0, sizeof(bad_len));
+    memset(end_late, 0, sizeof(end_late));
 }
 /* One acknowledged PUT object: ack bit i set = fragment i acknowledged. */
 static int put_unpublished(efs_ino_t ino, uint32_t ci, efs_node_id_t a, efs_node_id_t b, efs_node_id_t c,
@@ -260,6 +268,40 @@ static void test_sweep_deadline(void)
     expire_during_mark=0; test_clock_jump_ms=0;
     reset(); assert(efs_client_data_commit(962)==EFS_OK && marks==2 && !live());
     heal();
+}
+
+/* K171: a plain fsync runs in a scope with no end. Its proof has no total: B
+ * after its start or the last call that settled a stripe. */
+static void test_sweep_progress(void)
+{
+    /* Without a scope the sweep keeps its 60 s: the third mark is too late. */
+    for (uint32_t ci = 0; ci < 3; ci++) assert(put(967, ci, 1, 2, 3, 7) == EFS_OK);
+    down[3] = 1; mark_takes_ms = 25000; reset();
+    assert(efs_client_data_commit(967) == EFS_ERR_IO && marks == 3 && live() == 1 && !deadline);
+    mark_takes_ms = 0; test_clock_jump_ms = 0;
+    reset(); assert(efs_client_data_commit(967) == EFS_OK && marks == 1 && !live());
+    heal();
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    /* Three marks 25 s apart, 75 s together. */
+    for (uint32_t ci = 0; ci < 3; ci++) assert(put(967, ci, 1, 2, 3, 7) == EFS_OK);
+    down[3] = 1; mark_takes_ms = 25000; reset();
+    assert(efs_client_data_commit(967) == EFS_OK && marks == 3 && !live() && !deadline);
+    test_clock_jump_ms = 0;
+    /* A call that fails after B ends the sweep: the second stripe gets none. */
+    for (uint32_t ci = 0; ci < 2; ci++) assert(put(968, ci, 1, 2, 3, 7) == EFS_OK);
+    mark_takes_ms = 31000; mark_rc = EFS_ERR_NET; reset();
+    assert(efs_client_data_commit(968) == EFS_ERR_IO && marks == 1 && live() == 2 && !deadline);
+    mark_takes_ms = 0; mark_rc = EFS_OK; test_clock_jump_ms = 0;
+    reset(); assert(efs_client_data_commit(968) == EFS_OK && marks == 2 && !live());
+    /* One member hung: its COMMIT ends at its own end, then the mark. */
+    heal();
+    assert(put(969, 0, 1, 2, 3, 7) == EFS_OK);
+    end_late[3] = 1; reset();
+    assert(efs_client_data_commit(969) == EFS_OK && marks == 1 && mark_fi == 2 && !live() && !deadline);
+    test_clock_jump_ms = 0; heal();
+    efs_wait_scope_leave(&scope);
+    puts("K171 proof of a plain fsync: bounded by progress, a hung member's COMMIT leaves time to mark PASS");
 }
 
 static void test_retired_objects(void)
@@ -427,6 +469,7 @@ static void test_slow_member(void)
         deadline = parent; reply_at[3] = parent + 2; expire_commit[3] = 1; reset();
         assert(efs_client_data_commit(982) == EFS_OK);
         assert(marks == 1 && !live() && mark_at >= parent - 250 && mark_at < parent);
+        assert(metadata_deadline == parent); /* a deadline stays the proof's end */
         deadline = 0; heal();
         efs_wait_scope_leave(&scope);
     }
@@ -442,10 +485,12 @@ int main(int argc, char **argv)
     return 0;
 #endif
     assert(argc == 1 || (argc == 2 &&
-           (!strcmp(argv[1], "deadline") || !strcmp(argv[1], "retirement") || !strcmp(argv[1], "slow-proof"))));
+           (!strcmp(argv[1], "deadline") || !strcmp(argv[1], "retirement") || !strcmp(argv[1], "slow-proof") ||
+            !strcmp(argv[1], "progress"))));
     for (int i = 1; i < NN; i++) epochs[i] = 101;
     if (argc == 1 || !strcmp(argv[1], "slow-proof")) test_slow_commit_proof();
     if (argc == 1 || !strcmp(argv[1], "deadline")) test_sweep_deadline();
+    if (argc == 1 || !strcmp(argv[1], "progress")) test_sweep_progress();
     if (argc == 1 || !strcmp(argv[1], "retirement")) test_retired_objects();
     if (argc > 1) return 0;
     /* Full-table pressure before REPORT: NOT_FOUND is not a retirement

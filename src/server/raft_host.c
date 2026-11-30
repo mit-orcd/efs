@@ -11098,7 +11098,7 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     uint32_t coord, i, nsh, shards[EFS_TXN_MAX_PART + 1], n;
     int dec = EFS_TXN_ABORT, rc, j;
 
-    h->rec_found++;
+    __atomic_fetch_add(&h->rec_found, 1, __ATOMIC_RELAXED);
     coord = efs_txn_coordinator(&rec->t, &rec->parts);
     n = pack_decide(cmd, &rec->t, coord, EFS_TXN_ABORT, &rec->parts);
     rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, n, 1);
@@ -11112,9 +11112,9 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
         pack_drop(drop, &rec->t, shard);
         rc = host_bg_propose(h, efs_raft_shard_group(shard), drop, 21, 1);
         if (rc == EFS_OK)
-            h->rec_unknown++;
+            __atomic_fetch_add(&h->rec_unknown, 1, __ATOMIC_RELAXED);
         else
-            h->rec_fail++;
+            __atomic_fetch_add(&h->rec_fail, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u "
                 "unknown decision (reclaimed) -> drop rc=%d\n", shard, coord, rc);
         return;
@@ -11122,13 +11122,13 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     if (rc == EFS_ERR_PROTO) {
         dec = EFS_TXN_COMMIT; /* committed; only its RESOLVEs were lost */
     } else if (rc != EFS_OK) {
-        h->rec_fail++;
+        __atomic_fetch_add(&h->rec_fail, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u age=%.1fs "
                 "decide-abort rc=%d (retry next pass)\n", shard, coord,
                 (double)(now_ns() - txid_ns(&rec->t)) / 1e9, rc);
         return;
     } else {
-        h->rec_aborted++;
+        __atomic_fetch_add(&h->rec_aborted, 1, __ATOMIC_RELAXED);
     }
     /* Every participant the record names, plus the shard we found it on
      * (a record's part list always includes its own shard, but do not
@@ -11149,13 +11149,13 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     struct host_resolve_miss miss;
     rc = host_resolve_shards(h, &rec->t, shards, nsh, dec, 0, &miss);
     if (rc != EFS_OK) {
-        h->rec_fail++;
+        __atomic_fetch_add(&h->rec_fail, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u resolve sh=%u "
                 "dec=%d rc=%d refused=%u unanswered=%u (retry next pass)\n", shard, miss.sh, dec, rc,
                 miss.refused, miss.unanswered);
         return;
     }
-    h->rec_resolved++;
+    __atomic_fetch_add(&h->rec_resolved, 1, __ATOMIC_RELAXED);
     efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u parts=%u "
             "age=%.1fs -> %s pin_only=%u tx=%016llx%016llx\n", shard, coord, rec->parts.n,
             (double)(now_ns() - txid_ns(&rec->t)) / 1e9,
@@ -11245,7 +11245,8 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         free(recs);
         return 1; /* retried next pass */
     }
-    for (i = 0; i < n && h->gc_running && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
+    for (i = 0; i < n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
         uint64_t born = txid_ns(&recs[i].t);
         uint32_t coord = efs_txn_coordinator(&recs[i].t, &recs[i].parts);
 
@@ -11308,7 +11309,7 @@ static void host_txn_recover_pass(struct efs_raft_host *h)
             seen[shard] = 1;
             *cursor = (shard + 1) & EFS_KV_SHARD_MASK;
             done++;
-            h->rec_scans++;
+            __atomic_fetch_add(&h->rec_scans, 1, __ATOMIC_RELAXED);
             n = 0;
             if (efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK)
                 continue; /* mark stays; retried next pass */
@@ -12364,7 +12365,7 @@ static int host_gc_expiry_pass(struct efs_raft_host *h,uint8_t group,uint32_t an
     /* Spread the previous eight-file burst across short fair yields. The
      * existing 50ms ceiling still bounds a slow operation between checks. */
     unsigned processed=0,attempts=0;int progress=0,skipped=0;
-    for(unsigned i=0;i<page.count && attempts<2 && h->gc_running;i++) {
+    for(unsigned i=0;i<page.count && attempts<2 && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE);i++) {
         if(!host_expiry_due_covered(h,&page.rows[i])) {
             efs_expiry_index_key(page.rows[i].ino,page.rows[i].generation,
                                 page.rows[i].deadline_ns,h->expiry_resume[slot]);
@@ -12394,7 +12395,7 @@ static int host_gc_expiry_pass(struct efs_raft_host *h,uint8_t group,uint32_t an
 static int host_gc_expiry_groups(struct efs_raft_host *h)
 {
     int progress = 0;
-    for (int g = 0; g < HOST_NGROUPS && h->gc_running; g++) {
+    for (int g = 0; g < HOST_NGROUPS && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); g++) {
         if (!__atomic_load_n(&h->g[g].hosted, __ATOMIC_ACQUIRE)) continue;
         pthread_mutex_lock(&h->mu);
         int leader = h->g[g].r && efs_raft_role(h->g[g].r) == EFS_RAFT_LEADER;

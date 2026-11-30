@@ -367,11 +367,16 @@ struct unit_gate {
     int up;
     int cut;
     uint64_t floor;
+    uint64_t raised; /* order of raising */
     struct efs_watch watch;
 };
 static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino);
 static void unit_gate_drop(struct unit_gate *g);
 static void unit_gate_cut(uint64_t floor);
+static uint64_t g_unit_raised; /* gates raised so far, under g_unit_mu */
+/* 0, or this thread's write() waits at a gate: only the gates raised before it
+ * first waited hold it, so a stream of fsync()s cannot keep it out. */
+static __thread uint64_t t_gate_seen;
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
@@ -1998,12 +2003,25 @@ static uint64_t report_mono_ms(void)
  * second round could send (Sep 30). Different chunks take different
  * slot locks; two chunks on one slot serialize on the slot's io lock. */
 #define REPLAY_THREADS 16
+/* K171: B has passed since the start of this wait and since its last movement:
+ * a PUT's own new acknowledgements, a REPORT's own applied records, a replay
+ * fan's replays done. The operation's record also carries other work, so it is
+ * not asked. */
+static int own_wait_expired(struct efs_wait *own)
+{
+    uint64_t until = efs_wait_until(own, NULL);
+    return until && efs_wait_now_ms() >= until;
+}
+
 struct replay_fan {
     struct stale_pair *pp;
     uint64_t n;
     uint64_t next; /* under mu */
     pthread_mutex_t mu;
     uint64_t deadline;
+    struct efs_progress *rec; /* K171: the submitter's wait scope, if any: its record and end */
+    uint64_t absolute_ms;
+    struct efs_wait over;     /* under mu: B without a replay done ends the claims */
     int pressure_alloc; /* the submitter's pressure scope */
     struct efs_buf_pressure_waiter *owner; /* the submitter's waiter: replay frees are its own */
     int error;
@@ -2014,6 +2032,8 @@ static void *replay_fan_thread(void *arg)
     struct replay_fan *f = arg;
     uint64_t previous = efs_client_rpc_deadline_ms();
     efs_client_rpc_set_deadline_ms(f->deadline);
+    struct efs_wait_scope joined; /* the replays' waits and progress are the submitter's */
+    efs_wait_scope_join(&joined, f->rec, f->absolute_ms);
     int outer_alloc = efs_buf_pressure_alloc_scope(f->pressure_alloc);
     struct efs_buf_pressure_waiter *outer = efs_buf_pressure_behalf(f->owner);
 
@@ -2025,7 +2045,9 @@ static void *replay_fan_thread(void *arg)
             pthread_mutex_unlock(&f->mu);
             break;
         }
-        if (efs_client_rpc_past_deadline()) {
+        /* Not the operation's record: a refused PUT's reclaim stamp (K176) or
+         * one PUT's acknowledgements there would renew this wait for ever. */
+        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over)) {
             if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
@@ -2035,8 +2057,10 @@ static void *replay_fan_thread(void *arg)
         pthread_mutex_unlock(&f->mu);
         int rc = dcache_replay_stale_ex(f->pp[k].ino, f->pp[k].ci,
                                         f->pp[k].absent);
-        if (rc != EFS_OK) {
-            pthread_mutex_lock(&f->mu);
+        pthread_mutex_lock(&f->mu);
+        if (rc == EFS_OK) {
+            efs_wait_moved(&f->over, efs_wait_now_ms());
+        } else {
             /* One order for a round, here and at the deadline above: a real error,
              * then a budget cut, then BUSY; the first of a rank stays. A cut returns
              * unchanged and the writer waits within its own deadline. BUSY goes to
@@ -2046,11 +2070,17 @@ static void *replay_fan_thread(void *arg)
                 (f->error == EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_DRAIN_BUDGET &&
                  rc != EFS_ERR_BUSY))
                 f->error = rc;
-            pthread_mutex_unlock(&f->mu);
+            /* In a wait scope with no deadline, a full store or a hard failure
+             * ends the claims; a retry verdict leaves them to the wait above. */
+            if (f->rec && !f->deadline && rc != EFS_ERR_BUSY &&
+                rc != EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_STALE)
+                f->next = f->n;
         }
+        pthread_mutex_unlock(&f->mu);
     }
     efs_buf_pressure_behalf(outer);
     efs_buf_pressure_alloc_scope(outer_alloc);
+    efs_wait_scope_leave(&joined);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
 }
@@ -2066,6 +2096,9 @@ static int replay_fan_run(struct stale_pair *rp, uint64_t n)
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     f.deadline = efs_client_rpc_deadline_ms();
+    f.rec = efs_wait_record();
+    f.absolute_ms = efs_wait_current() ? efs_wait_current()->absolute_ms : 0;
+    efs_wait_begin(&f.over);
     f.pressure_alloc = efs_buf_pressure_alloc_active();
     f.owner = efs_buf_pressure_self();
     f.error = EFS_OK;
@@ -2081,6 +2114,7 @@ static int replay_fan_run(struct stale_pair *rp, uint64_t n)
     replay_fan_thread(&f); /* the caller is one of the workers */
     for (i = 0; i < nt; i++)
         pthread_join(tid[i], NULL);
+    efs_wait_done(&f.over);
     pthread_mutex_destroy(&f.mu);
     return f.error;
 }
@@ -2819,15 +2853,6 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
         for (uint32_t k=0;k<in;k++)
             report_owed_keep(irecs[k].ino);
     return rc;
-}
-
-/* K171: B has passed since the start of this wait and since its last movement:
- * a PUT's own new acknowledgements, a REPORT's own applied records. The
- * operation's record also carries other work, so it is not asked. */
-static int own_wait_expired(struct efs_wait *own)
-{
-    uint64_t until = efs_wait_until(own, NULL);
-    return until && efs_wait_now_ms() >= until;
 }
 
 /* Records of the snapshot still to publish. */
@@ -5339,8 +5364,9 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
-    /* In a wait scope a BUSY member does not use up the 128 attempts: those
-     * resends end when own_wait_expired does. Everything else counts as before. */
+    /* In a wait scope a BUSY member does not use up the 128 attempts, nor does a
+     * full one: those resends end when own_wait_expired does (a full member's
+     * earlier, on the members' verdict). Everything else counts as before. */
     const int scoped = efs_wait_current() != NULL;
     for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
         int had = acked[0] + acked[1] + acked[2];
@@ -5406,9 +5432,12 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
                 if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                    (scoped && own_wait_expired(own)) ||
                     EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
-                /* K176: resends after an answered "full" end on the verdict above; unanswered ones count */
+                /* K176: resends after an answered "full" end on the verdict above, unanswered ones also count.
+                 * K171: either way none after the PUT's own wait: room reclaimed and refilled by others would
+                 * keep the verdict open for ever. */
                 counted -= !unanswered;
                 continue;
             }
@@ -5447,6 +5476,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
             if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                (scoped && own_wait_expired(own)) ||
                 EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                 return rc;
             counted--;
@@ -5500,15 +5530,17 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             fflush(stderr);
             return EFS_ERR_NO_QUORUM;
         }
+        /* K171: four attempts, and in a wait scope none after the PUT's own wait: each may take 30 s. */
+        const int give_up = hard_attempts >= 4 || (scoped && own_wait_expired(own));
         fprintf(stderr,
                 "put_fragments ino=%llu chunk=%u nodes=%u,%u,%u "
                 "attempt %d failed: %s (efs_rc=%d)%s\n",
                 (unsigned long long)ino, chunk_index,
                 (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2],
                 attempt, efs_strerror(rc), rc,
-                hard_attempts < 4 ? " — retrying" : " — giving up");
+                give_up ? " — giving up" : " — retrying");
         fflush(stderr);
-        if (hard_attempts >= 4) return rc;
+        if (give_up) return rc;
         /* Exponential backoff + jitter instead of a fixed linear sleep. */
         if (hard_attempts < 4) {
             useconds_t base = 100000u << (hard_attempts - 1); /* 100,200,400ms */
@@ -7594,6 +7626,35 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
  * GET+PUT — that is what capped fio rw-4k at ~100 MiB/s. Reading the base
  * once here turns later 4k patches into pure memcpy and the flush into a
  * PUT-only. */
+/* K171: read.c's own waits know only the thread deadline (with none: 30 s then
+ * ENOMEM, or an untimed wait). A writer in a wait scope that has none runs each
+ * read of an old chunk as one step ending B from here, cut by the scope's end.
+ * The step's end renews nothing: a replay that keeps reading is not progress. */
+struct base_step { uint64_t previous; struct efs_step step; };
+
+static void base_step_begin(struct base_step *b)
+{
+    const struct efs_wait_scope *sc = efs_wait_current();
+    b->previous = efs_client_rpc_deadline_ms();
+    b->step.rec = NULL;
+    if (!sc || b->previous)
+        return;
+    uint64_t end = efs_wait_now_ms() + EFS_WAIT_B_MS;
+    if (sc->absolute_ms && sc->absolute_ms < end)
+        end = sc->absolute_ms;
+    efs_client_rpc_set_deadline_ms(end);
+    efs_step_begin(&b->step, EFS_WAIT_B_MS);
+}
+
+static void base_step_end(struct base_step *b)
+{
+    efs_step_end(&b->step);
+    efs_client_rpc_set_deadline_ms(b->previous);
+}
+
+#define BASE_STEP(rc, call) do { struct base_step bs_; base_step_begin(&bs_); \
+    (rc) = (call); base_step_end(&bs_); } while (0)
+
 static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
                                  const uint8_t *src, uint32_t len, uint32_t cs)
 {
@@ -7612,9 +7673,11 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     if (efs_rdcache_get(ino, ci, chunk, cs) == 0) {
         have_base = 1;
     } else {
-        if (bg &&
-            efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK)
-            have_base = 1;
+        if (bg) {
+            int frc;
+            BASE_STEP(frc, efs_client_fetch_published_chunk(ino, ci, chunk, cs));
+            have_base = frc == EFS_OK;
+        }
         if (!have_base)
             memset(chunk, 0, cs);
     }
@@ -7816,8 +7879,12 @@ static int dcache_load_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
      * peer leftover name is the W1 first-fsync DECODE. */
     if (export_chunk_copy(ino, ci, &ce) == 0) {
         bg = ce.generation;
-        if (efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ||
-            efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK)
+        int frc;
+        BASE_STEP(frc, /* twice, in one step */
+                  efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ||
+                  efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ?
+                  EFS_OK : EFS_ERR_IO);
+        if (frc == EFS_OK)
             have_base = 1;
         else {
             /* A published chunk we could not read. Zeros plus this range
@@ -8277,8 +8344,9 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
         *have_obs = 0;
         return EFS_OK;
     }
-    return efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
-                                                have_obs);
+    BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
+                                                       have_obs));
+    return rc;
 }
 
 /* One disjoint owned range can append a span. Any overlap with a committed
@@ -9528,7 +9596,7 @@ static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
 
     /* Two REPORTs of one file each have a gate: any cut one refuses. */
     for (struct unit_gate *g = g_unit_gates; g; g = g->next) {
-        if (g->ino != ino)
+        if (g->ino != ino || (t_gate_seen && g->raised > t_gate_seen))
             continue;
         if (g->cut && len && (offset >= g->floor || len > g->floor - offset))
             return 1;
@@ -9557,6 +9625,7 @@ static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino)
 {
     pthread_mutex_lock(&g_unit_mu);
     g->ino = ino;
+    g->raised = ++g_unit_raised;
     efs_watch_set(&g->watch, efs_wait_record(), &g_unit_cv);
     g->next = g_unit_gates;
     __atomic_store_n(&g_unit_gates, g, __ATOMIC_RELEASE);
@@ -9614,19 +9683,28 @@ int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
 
     pthread_mutex_lock(&g_unit_mu);
     while (rc == EFS_OK && unit_gated(ino, offset, len)) {
+        if (!w->since_ms) {
+            efs_wait_begin(w);
+            t_gate_seen = g_unit_raised;
+        }
         struct efs_progress reports;
         efs_progress_set(&reports, &g_unit_cv);
         for (struct unit_gate *g = g_unit_gates; g; g = g->next)
-            if (g->ino == ino && g->watch.rec)
+            if (g->ino == ino && g->raised <= t_gate_seen && g->watch.rec)
                 efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);
-        if (!w->since_ms)
-            efs_wait_begin(w);
         g_unit_sleepers++;
         rc = efs_wait_cond(w, &g_unit_cv, &g_unit_mu, &reports, 0);
         g_unit_sleepers--;
     }
     pthread_mutex_unlock(&g_unit_mu);
     return rc;
+}
+
+void efs_client_unit_gate_end(struct efs_wait *w)
+{
+    if (w->since_ms)
+        efs_wait_end(w, NULL);
+    t_gate_seen = 0;
 }
 
 static int unit_chunk_state(efs_ino_t ino, uint32_t ci, uint64_t *object);
@@ -10731,7 +10809,8 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
         have_obs = 1;
         rc = EFS_OK;
     } else {
-        rc = efs_client_fetch_published_chunk_obs(ino, ci, img, len, &obs, &have_obs);
+        BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, img, len, &obs,
+                                                           &have_obs));
         committed = rc == EFS_OK && have_obs ? obs.generation : 0;
     }
     if (rc == EFS_OK) {
@@ -10741,7 +10820,7 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
         d.generation = p.gen;
         memcpy(d.nodes, p.nodes, sizeof(d.nodes));
         memcpy(d.checksums, p.cks, sizeof(d.checksums));
-        rc = efs_client_overlay_span(ino, ci, img, len, &d);
+        BASE_STEP(rc, efs_client_overlay_span(ino, ci, img, len, &d));
         if (rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM ||
             rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_INVAL) {
             fprintf(stderr, "report-span-lost ino=%llu ci=%u span=%llx+%u+%u base=%llx "
@@ -10868,8 +10947,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         struct efs_chunk_entry fobs;
         int have_fobs = 0;
 
-        rc = efs_client_fetch_published_chunk_obs(ino, ci, base, len, &fobs,
-                                                  &have_fobs);
+        BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, &fobs,
+                                                           &have_fobs));
         /* The row the image was built on, not the pre-fetch table read.
          * No row = zero base = empty observation (dcache_steal_dirty). */
         if (rc == EFS_OK) {

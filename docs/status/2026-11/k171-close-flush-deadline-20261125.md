@@ -24,6 +24,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries; a measured condition that is not in this head cuts that to about 5 % (its counts overlap the old range). NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
 - **Sections 41 and 42 (Nov 29), `bdd897d43`:** of the review's five should-fix points, 1 (a flush thread erased or wrapped the count of waiting chunks, which made section 40's mounted test fail about 1 run in 10), 2 and 5 are fixed; 3 (a failed background REPORT) and 4 are stated limits. **PASS on `xorinox`** for the runs of section 42 (units, mounted over loopback TCP, idle test 30 of 30; TSan, ASan/UBSan and the capture on `0d2191025`; mutants on `67e12b506`). NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts; the missed-REPORT-slot ask mounted at 64 slots. Not merged into devel.
 - **K208, `fsync()` beside another mount's shrinks ([section 43](#43-k208-fsync-beside-another-mounts-shrinks-nov-29)), `1c9c186ce` on `xorinox`: FAIL (not green).** On that head alone, the new test and the facts burst cell pass; 6 of 18 runs 6 at a time exceed the latency bound without an errno. A committed publication that a shard goes on refusing for as long as watched (about 2 minutes) was hit once on devel `3c8386d72` too (a build with logging hooks; no hit on an unhooked devel build): server code, open. **Rerun on devel `442c86344` (Nov 30, [results](#rerun-on-devel-442c86344-results-and-recommendation)), merged tree `328b3aee6`: PASS against the rerun's criterion, merge recommended. The test still FAILs 10 of 18 runs 6 at a time (no errno), so it stays out of the gate.** The change is merged (wave 169).
+- **Piece C, step 1 ([section 45](#45-piece-c-step-1-the-waits-only-the-calls-30-s-ended-nov-30)), source of `517085596`: PASS on `xorinox` for units (two stale test stubs fixed and rerun), TSan, ASan/UBSan entries, 48 selected test commands and the mounted slow-member run. The calls keep their 30 s, so K171/K172 stay open. Change 2 (quota end), built after those runs (`daf5ece7c`): units 985 of 985, four mounted full-store tests and the `PUT` harness under ASan/UBSan PASS; no mounted case reaches the new end. NOTRUN: new mounted cases, `make test-all`, gcc 11, RDMA, across hosts.**
 - **Commit 5, pieces B and A, with the review fixes and the second drain of a failed file ([results](#results-of-the-second-drain-aedf50cf9)), `aedf50cf9` on devel `d6f4aee8e`: PASS on `xorinox` for units, TSan, ASan/UBSan, mounted and lost-write runs; one lost reply no longer costs a waiting `write()` 30 s and `EIO`. The full-store test time: no stable difference from devel, devel itself 104 s once against the 100 s row. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Commit 5, pieces B and A before that review ([section 44](#pieces-b-and-a-on-devel-003062e13-the-final-head)), `0e1473122` on devel `003062e13`, and again at `b62dc2229` with devel `21bcc61cf` ([wave 170](#with-devel-21bcc61cf-wave-170-tooling-merged)): PASS on `xorinox` for every row of its criterion (units, mutants, TSan, ASan/UBSan, mounted over loopback TCP). The 30 s cap of a call is not lifted (piece C, not built). NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
@@ -3865,3 +3866,145 @@ Head `8e2b57d45`. From devel: server changes for K205 and K211 (pin format 3), t
 **Results: PASS.** The built tree was `4de00790f` (`8e2b57d45` and this criterion's two page commits). Sliced list 190 of 194 on the head and on devel `e0d74a62a`, the same four; `test_client_memory.py` 2.9 s on both. Mounted: 23 of 23 in three parts, 5 to 77 s, no `NOTRUN` (`test_k176_full_store.py` 77 s). A first start of part 1 ran no test (a syntax error in the host script). On the Mac, on `8e2b57d45`: docs check, code graph tests, recipe (1,691 of 1,750 s), six changed or touched harnesses PASS.
 
 Binaries (`sha256`, first 16 digits): head `efs-fuse` `84bfdb536a13eb41`, `efsd` `561f59b9b088077d`, `tests/faults/efsd` `9275bebbb461bb13`, `tests/faults/fullwait-client` `7fa84f9dd868d091`; devel `a498743770967cc9`, `72d4de4c33884537`, `347aad07e3144f35`, `300e58384acdda6c`. Logs: `logs-8e2b57d45.tar.gz` in `/Users/mike/efs-artifacts/k171c5r-20261130/` (`sha256` `6d440018d9c58ca148ccb08d5fdd7f107ea678d4d66ed756e9b644e154440f25`). **Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts.
+
+## 45. Piece C step 1: the waits only the call's 30 s ended (Nov 30)
+
+Purpose: K171/K172, D64. Piece C removes the 30 s cap of `write()`, `close()` and the flush of `fsync()`. Step 1 changes, **with the cap still on**, the waits that only the cap ends today or that go wrong without it. Step 2 is the interrupt (`SIGKILL`), step 3 removes the cap. The plan and rulings are a session note; what is built is here.
+
+### What an application sees now
+
+| Change | Commit | POSIX effect with the 30 s still on |
+|---|---|---|
+| 6, `fsync()` proof | `f047594e7` | A plain `fsync()` whose proof calls keep succeeding after the COMMITs is no longer cut with `-1 EIO` at 60 s in all: the proof ends 30 s after its last successful answer. Each COMMIT keeps its 60 s attempt, so no member is marked for repair earlier than before. `O_SYNC` `write()` and the full-table sweep are unchanged |
+| 1, 3, admission drains and `PUT` hard failures | `1ad068e81` | None expected: both ends are the caller's own 30 s of no progress, never before its deadline today |
+| 2, over-quota resend | `daf5ece7c` | A `PUT` that members keep refusing as over quota while they report reclaimed room ends 30 s after its own last fragment acknowledgement (or its start): `ENOSPC`, as today. None expected with the cap on devel, whose `PUT`s all have a deadline no later than start + 30 s; the background pressure drain keeps its 30 s total (below). For step 3: this ends one of its `PUT`s, not the drain around it (review finding 1) |
+| 4, unit gate | `39cb32430` | A waiting `write()` is held only by the `fsync()` gates raised by its first wait; a stream of later `fsync()`s no longer holds it until its deadline |
+| 5, append publication | `820569f4f` | None with the cap: failed publications of the file no longer restart a waiting `O_APPEND` `write()`'s 30 s |
+| 7, read of an old chunk | `442d873c0` | None with the cap: a writer with no deadline runs each such read as one step ending 30 s from its start, instead of `read.c`'s `ENOMEM` at 30 s or an untimed wait |
+| 8, `STALE` replay threads | `a8a660e48`, `9c090f049` | They work in the caller's wait scope, and claim no further chunk after 30 s without a replay done (until `9c090f049`: without progress of the operation) |
+| Review finding 1 | `9c090f049`, `31662a9a6` | None with the cap. In a wait scope with no deadline the replay threads claim nothing after a failed replay; by reading, every scoped caller that reaches them has a deadline today |
+| Inner totals | `861550b1b`, `203f0c4c0` | None with the cap: a write-back job whose submitter has a scope and no deadline gets none (every submitter has one today). The pressure drain's 30 s total was removed and, by ruling, restored (`fuse_pressure_flush` is devel's); step 3 removes it |
+
+Change 2 followed once the K176 session agreed in writing (below).
+
+### Limits
+
+- Change 2: no mounted case reaches the new end (a store that others refill as fast as it is freed); the mounted full-store tests end on the members' verdict or the call. It bounds one `PUT`: a call whose later `PUT`s keep being acknowledged goes on. The test is at every pass of both resend loops, also passes the full member leaves unanswered (K176's condition). The `PUT` harness builds with plain `cc`, so the sanitizer lists do not run it.
+- Devel's `ll_run.c` (merged with `93154ed25`) puts its own 30 s deadline around `write()` and `write_buf()`, for the privilege removal before the write: step 3 has to remove it too. `test_k171_halted_leader_abandon.py` requires a quorum-less `O_APPEND` `write()` to end within 35 s, so step 3 must keep the abandon and holder query inside the write's wait.
+- By reading, not measured: with all members hung (probes answered, requests never finished) after a good flush, `fsync()` returns `-1 EIO` after about 90 s. The ruling for step 3 asked for 60 s in that shape; ruled after the review: 90 s is accepted if the mounted case measures it (three bounded waits with nothing progressing, no unbounded call). One hung member: 0 after about 60 s plus the marks.
+- No new mounted case. The figures of the design note's "never answers" table are unmeasured; step 3 needs them first.
+- Change 5: progress made while waiting for the append lock between two publications is not counted, only a publication's hand-off and what is seen while following one.
+- Change 7: one site (`dcache_fetch_merge_base`) has a behavioural case; the other reads are checked by source (every call stands in `BASE_STEP`). Its step ends without progress, so repeated replay reads renew nothing.
+- Change 6, read by the review and accepted (D64): a single proof step that takes 30 to 60 s (one degraded-mark RPC, or close-for-absence with the object-live check) now gives `fsync()` `-1 EIO` where the old 60 s total gave 0; the stripe stays owed and no data is lost. `fsync()` can also last past 60 s while stripes keep settling.
+- Change 6's code was written before its cases; they were then shown to fail on the devel code.
+- On macOS, `test_k170_open_flush.py` under TSan reports 6 races on the unit tracker, on devel too: the harness declares `g_unit_mu` without an initializer. Linux passes.
+
+### Cases
+
+Each behaviour change has a case that failed on the code before it: `test_k171_commit_wait.py`, `test_data_commit.c` (`progress`), `test_k171_buffer_admission.py`, `test_pressure_admission.py`, `test_put_retry_budget.py`, `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_replay_fan_budget.py`, `test_pressure_cohort.py`, `test_write_queue.py`. Source mutants by hand, all killed: change 6, 7; change 4, 5; change 5, 2; change 7, 7; change 8, 3; changes 1 and 3, all but one that is equivalent (`any_scope`). The inner totals have no mutant run. Change 2: `test_put_retry_budget.py`, which failed on the code before it, with cases that a `PUT` succeeding under a 30 s call still succeeds (with that deadline and with none) and that one past 30 s from its start but not from its last acknowledgement succeeds; 6 of 6 source mutants killed (no end at either loop, the operation's wait, a total from the start, at once, only on passes that heard a refusal; and the old code).
+
+### Runs (`xorinox`, Rocky 10.2, gcc 14.3.1, Python 3.12.15, 16 CPUs, loopback TCP, buffered)
+
+Tree: `git archive` of `517085596` with four test files as of `a4c11e188`; `src/` and `include/` equal those of the branch head `f6d91d034`, which also holds later devel test and `Makefile` changes (run below on the merged head). `efsd` `20ffc5f0085f3bd6`, `efs-fuse` `a3e8b9641ded6158`, `tests/faults/efsd` `ff69ba5581ea0863` (`sha256`, first 16 digits).
+
+| What | Command | Result |
+|---|---|---|
+| Build | `make -j16` | exit 0 |
+| Units | the commands of `make -n test`, 8 at a time | 975 of 977 exit 0; `test_put_phase.py` and `test_wb_interface` failed on stubs this change had outdated, fixed in `6bed428a3`, rerun exit 0 |
+| Selected `test-long` | 48 commands: K38, K106, K114, K122, K129, K130, K137, K149, K152, K171, K176, K184, K188, K191, K201, K211, K35, append sequence, quota reclaim, retry budget; 3 or 4 at a time | 48 of 48 exit 0 |
+| Slow member, mounted | `EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py` | PASS in 214 s: `fsync()` ok with 3 chunks marked, 22 acknowledged files exact, also after a restart |
+| TSan | `EFS_SAN_ONLY=... bash tests/sanitizer_check.sh tsan` | PASS, 14 entries (`append_cohort` is not in this list) |
+| ASan/UBSan | the same with `asan` | PASS, 15 entries |
+
+`EFS_SAN_ONLY` was `k171_append_handoff k171_unit_gate replay_fan_budget k171_commit_wait k171_buffer_admission k171_progress k171_append_identity k170_replay_refusal k170_open_flush k170_drain_scratch wb_interface data_commit k122_flush_direct k122_report_loop append_cohort`. The unit and selected lists were run in slices under 300 s. Logs and lists: `/Users/mike/efs-artifacts/k171-piece-c-step1-20261130/` (`SHA256SUMS` `e4322097983dd77a`). The tree on `xorinox` was deleted.
+
+### Merged head `eb819ee2e` (same host)
+
+`git archive` of the head (devel `a102e2b78` merged; `src/`, `include/`, `tests/`, `Makefile` equal `f6d91d034`), `make -j16`; baseline devel `a102e2b78` built the same way. `efsd` `4104300dbb404e8e`, `efs-fuse` `fdd45095f7fc2aab`; baseline `35f1ddff344bc318`, `ddaf20bd615f0bde`.
+
+| What | Command | Result |
+|---|---|---|
+| Write, close, unmount, member-down tests not in the runs above | 28 `test-long` commands, 6 at a time: K207, K177, K157, K34, K42, K54 (2), K168, K185, K187, K195, K128, K121 late truncate (4), K142, K136 utimens, B6 `down` and `refuse`, three stop/shutdown tests, `test_stop_progress`, `test_read_own_bytes`, `test_d4_progress`, client processes and memory | 26 pass. `test_k54_member_down_fence.py` (assert: returned member did not seal the epoch) and `test_stop_progress.py` (cut at 120 s) fail; **devel fails the same two under the same load**; alone both pass, head twice (27 s, 55 s) and devel once |
+| Long mounted | `test_k109_stalled_member_unmount.py`, `test_mount_silent_member.py`, `EFS_B6_MODES=full test_b6_unavailable.py`, together | pass: 128 s, 157 s, 123 s |
+| `write()` waiting for cache room held by a file whose `REPORT` is never answered | `scripts/evidence/k171/report_lost_patch.py` on a copy, then `unknown_drain.py` | `room` 16 of 16 full; `stuck` -1 `EIO` at 30.001 s; `freed` 1 MiB after 5.171 s; `once` after 0.218 s; `lifted` (recorded) -1 `EIO` at 30.002 s |
+| Devel's later tests and the changed harnesses | 11 commands, and `test_node_waiter_cut.py` with 8 of its cases | pass (run without a case argument, `test_node_waiter_cut.py` exits 1) |
+
+The two stale mounts left by the cut `test_stop_progress.py` runs were unmounted and the tree deleted. Logs: `merged-head/` beside the logs above (`SHA256SUMS` `7a23d5173ec9f727`).
+
+### Change 2 (`daf5ece7c`, same host)
+
+`git archive` of `daf5ece7c`, `make -j16`; `efsd` `e176211d9afa0ecb`, `efs-fuse` `8263c32d3be06992`, `tests/faults/efsd` `6615afed1081ddef`.
+
+| What | Command | Result |
+|---|---|---|
+| Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 142 s |
+| Mounted, full store | `test_put_quota_reclaim.py`, `test_k176_full_store.py`, `EFS_B_PHASES=full test_b_geometry.py`, `EFS_B6_MODES=full test_b6_unavailable.py`, 2 at a time | pass: 13 s, 84 s, 46 s, 94 s |
+| The `PUT` harnesses (`test_put_retry_budget.py` is a `test-long` command, not in `make test`), on `3f83e79cd`, alone, 3 times each | `time python3 tests/<name>.py` | pass: `test_put_retry_budget.py` 3.55 to 3.57 s (row 5 s; the file and `write.c` of `8aa1305bf` 3.55 s), `test_put_phase.py` 1.65 to 1.68 s (row 30 s); logs `change2-timing/` (`SHA256SUMS` `ccba7e1b6c99a029`) |
+| ASan/UBSan | a copy of `test_put_retry_budget.py` with `-fsanitize=address,undefined -fno-sanitize-recover=all` and a 60 s run limit | PASS |
+
+The other `test-long` commands above ran before this change, not after. The tree was deleted. Logs: `change2/` beside the logs above (`SHA256SUMS` `c0aa7fb4af8fcf22`).
+
+
+### Review of `aaed9705e`, finding 1: the end of the background drain (Nov 30)
+
+**What an application saw (by reading).** On devel the background pressure thread stops a file's drain 30 s after it started. On `aaed9705e` the drain had no end of its own while it holds the file's append stripe, so on a store that is freed and refilled it could hold it for about (chunks / 16) x 30 s or longer: `write()` on that file `-1 EAGAIN`, `fsync()` and `close()` `-1 EIO` at their own 30 s. Change 2 ends each single `PUT`, not the loop of replays around it.
+
+**The drain reaches that loop** (lines of `31662a9a6`): `append.c:229` → `efs_client_report_pressure_ino` (`write.c:3865`, `:3869`) → `report_dirty_ino_complete` (`:3770`) → `report_dirty_ino_run` (`:3506`) → `report_replay_snapshot` (`:2848`) → `stale_repull_replay` (`:2455`) → `replay_fan_run`. The fan asked the operation's record, which every `PUT` acknowledgement and the reclaimed-room stamp of K176 renew, and went on claiming chunks after an error.
+
+**Now** (`replay_fan_thread`): the fan's own wait is renewed only by a replay that returned success, one of a set fixed when it began; nothing on the operation's record renews it. In a wait scope with no deadline, a replay that ends in anything but `BUSY`, a scratch budget cut or `STALE` (so: over quota, `EIO`, `ENOMEM`, network, quorum, fence) ends the claims. A caller with a deadline claims after a failure as before, and so does one outside any wait scope (an asynchronous `REPORT`). No new constant.
+
+**Where each loop of a background drain without a total ends** (step 3; today its 30 s ends it first):
+
+| Loop | End |
+|---|---|
+| `fuse_pressure_main` (`append.c:289`) | at most 16 drains a wakeup, none after a failed one |
+| Dirty flush (`dcache_flush_ino_pass`, `write.c:9137`) | one cohort of at most 32 chunks in one pool batch, taken no further after a chunk it cannot take; each job is one `PUT` with its own end, and a queued job waits for the jobs ahead of it |
+| `REPORT` attempts (`write.c:3424`) | 30 s after the last records of a fixed snapshot that were found applied; a failed replay leaves the loop |
+| Recovery rounds (`write.c:3786`) | at most 16, only after a `PARTIAL` receipt, sharing that wait |
+| Replay fan | as above; after the last claim, the replays in flight end on their own |
+| One replay (`dcache_replay_stale_ex_budgeted`) | no retry loop: at most two reads of old objects (each 30 s from its start), then one `PUT` (30 s after its last acknowledgement), submitted once more at most as a full image |
+
+So such a drain ends after a finite number of steps, not after 30 s. A stopped drain loses nothing: the `REPORT` merges its snapshot back and the bodies stay held.
+
+**Cases** (`test_replay_fan_budget.py`): over quota, `EIO` and `ENOMEM` stop the claims, alone and with 16 threads; `BUSY`, a budget cut and `STALE` do not; a replay that stamps the operation's record and fails `BUSY` after 30 s is the last claimed; replays that succeed after 30 s each keep it claiming; a caller with a deadline claims on, as does one outside a wait scope. On `aaed9705e` (its fan is byte-identical on `7a1523885`) the first of these, the threaded one, the stamp one and the succeeding one fail; the others are behaviour it already had. 11 of 11 source mutants killed. `test_k170_replay_refusal.py` takes the moved helper.
+
+**Runs.** Tree: merged head `92ed6be67` (`31662a9a6` with devel `fd1841340`, which adds documents and scripts only since the last merge with source). `xorinox`, as above; `efsd` `4b565df963a6af56`, `efs-fuse` `af28a8d3d6b68d25`. An earlier pass on `5f2a7e928`, before the stop was limited to wait scopes, gave the same results.
+
+| What | Command | Result |
+|---|---|---|
+| Build | `make -j16` | exit 0, no warning in `write.c` |
+| Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 141 s |
+| TSan, ASan/UBSan | `EFS_SAN_ONLY="replay_fan_budget k170_replay_refusal" bash tests/sanitizer_check.sh tsan` and `asan` | PASS |
+| Mounted and long | `test_put_retry_budget.py`, `test_put_quota_reclaim.py`, `test_k176_full_store.py`, `test_k38_shared_chunk_pressure.py`, `test_k152_double_stale.py`, `test_k149_rename_stale_victim.py`, `test_k184_create_stale.py`, `test_client_memory.py`, `EFS_B_PHASES=full test_b_geometry.py`, one at a time | 9 of 9 PASS |
+| Tests that read `write.c` (Mac) | 63 files | 60 pass; `test_meta_flush_batch.py`, `test_node_waiter_cut.py` and `test_u1_flush_direct_mounted.py` need Linux or arguments |
+| `make docs-check` (Mac) | | exit 0 on the head that holds this section |
+
+No mounted case reaches the new end: it needs a store refilled as fast as it is freed. Logs: `finding1/` beside the logs above, the final runs in its `final/` (`SHA256SUMS` `e3d0d3b35f3a08bf`). The tree on `xorinox` was deleted.
+
+### The drain's total restored (`203f0c4c0`)
+
+Ruling after `c40c44132`: with the cap on, a background drain must not hold a file's append stripe longer than devel does. `203f0c4c0` gives `fuse_pressure_flush` devel's lines again; the replay fan's commits stay for step 3. `test_pressure_cohort.py` (a drain with no deadline, or a later one, ends 30 s from its start) and `test_write_budget.py` failed on `c40c44132`'s source and pass.
+
+Why finding 1's stop is not reached with the cap on (read on this head): wait scopes are entered at `efs_fuse/append.c:202`, `:244` and `:1141` (1 s) and at `efs_fuse/write.c:559` and `:880`, each ending at a deadline it has just set; `efs_fuse/write.c:910` may have none but holds only `efs_client_data_commit` (`data_commit.c` sends no `REPORT`); `put_ticket_owner.c:498` (follow-only) may have none but holds one ticket admission RPC. Write-back and pool jobs join their submitter's scope, and every submitter that has one is one of these. So no thread runs the replay threads in a scope without a deadline, or in the follow-only scope.
+
+Tree: merged head `a2c036323` (devel `c87f9eeff`, wave 182, no client file changed). `xorinox`, as above; `efsd` `4f5f21601eaab58c`, `efs-fuse` `b1fb0b2a9c969fb2`.
+
+| What | Command | Result |
+|---|---|---|
+| Build | `make -j16` | exit 0, no warning in `write.c` or `append.c` |
+| Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 141 s |
+| Mounted and long | the nine of the table above, one at a time | 9 of 9 PASS |
+| TSan, ASan/UBSan | the two replay fan entries | PASS |
+| Tests that read the append sources (Mac) | 8 files | 8 pass |
+| `make docs-check` (Mac) | | exit 0 on the head that holds this section |
+
+Logs: `finding1/drain-total/` (`SHA256SUMS` `97212d02bafc8c6f`). The tree on `xorinox` was deleted.
+
+### Owed by the later steps (from the review)
+
+- Step 3: with deadline 0 these waits have no end, and each needs one in the step that removes the cap: `wb_wait_idle_budget` (`writeback.c:237`, untimed condition wait; the job's deadline is 0 in a scope), `wb_lock_budget` (`open.c:618`), `get_wait_budget` (`read.c:1632`, K176's file: ask first).
+- Step 3: remove the 30 s total of `fuse_pressure_flush` (devel's lines, restored in `203f0c4c0`, with the asserts in `test_pressure_cohort.py` and `test_write_budget.py`). A drain that keeps finishing replays then holds the file's append stripe past 30 s; what a `write()`, `fsync()` or `close()` waiting for that stripe returns must be settled with the call's own end. A controlled unmount waits at most 60 s.
+- Step 3, to solve (it contradicts D64, wait while data is being acknowledged): a replay counts only when it is done, so if each replay in flight takes over 30 s while its fragments are still acknowledged, the fan claims no more (`BUSY`).
+- Step 2: with no end, a cancel makes `commit_group_wait` (`data_commit.c:383`) return before every `COMMIT` has ended; the proof could then mark degraded a fragment whose `COMMIT` is still running. Handle it there.
+
+**Not run:** `make test-all` and the other `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client.
