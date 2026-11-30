@@ -201,8 +201,8 @@ rebased onto the K209 fix.
 | `closed` | 0 of 5 | 0 of 5 | 116 to 132 | 116 to 132 |
 | `below-idle` | 0 of 5 | 0 of 5 | 92 to 95 | 92 to 95 |
 
-In the 10 failed runs no call of B failed, mount C read the whole file within 0.2 s from the first `read()` on (about 40
-reads in 45 s), and the members logged no refused `RESOLVE` of a commit, so none showed the
+In the 10 failed runs no call of B failed, mount C's first two and last `read()` of the file succeeded within 0.2 s
+(39 to 45 reads in 45 s), and the members logged no refused `RESOLVE` of a commit: no sign of the
 [stuck state](#the-stuck-state). File content was not compared.
 
 Run: intel2, as the [edge table](#edges) (same driver, 60 s, shape order turning), source `0595201d9` (before the pin
