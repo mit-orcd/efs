@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""late_put.py [--cells NAME,...] [--rounds N] [--no-delay]
+"""late_put.py [--cells NAME,...] [--rounds N] [--no-delay] [--hold-trunc-fd]
 
 A chunk PUT in flight (or still to come) when the file is truncated: can the cut bytes come back? (D71) 3 members,
 mounts a (writer, member 1), b (member 2), c (member 3, reader). PUTs are slowed by the members' EFS_FAULT_DEST_FILE
@@ -24,6 +24,7 @@ Cells (writes per round; who truncates; what starts the PUT):
   otrunc-close as otrunc-bg, with a thread that close()s a second descriptor in a loop instead of the small cache
   otrunc-plain as otrunc-bg with the writer's default cache and no closing thread
 --no-delay: no PUT delay and no fault variable at all, members run ./efsd (not the fault build).
+--hold-trunc-fd: the descriptor open(O_TRUNC) returned is closed only after the final fsync() of the writer's.
 Prints one `FACTS lateput {json}` line per round with a finding and one `FACTS lateput-cell {json}` per cell.
 """
 import argparse, collections, hashlib, json, os, random, threading, time
@@ -35,6 +36,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--cells', default='other-held,other-dirty,same-held,same-long,same-bg,other-bg,otrunc-bg,otrunc-close')
 ap.add_argument('--rounds', type=int, default=0, help='rounds per cell (default: 20; same-long 5; -bg and -close 40)')
 ap.add_argument('--no-delay', action='store_true')
+ap.add_argument('--hold-trunc-fd', action='store_true')
 a = ap.parse_args()
 if a.no_delay:
     k33_daemons.EFSD = k33_daemons.root / 'efsd'
@@ -82,6 +84,7 @@ for small in (False, True):
                 fd = os.open(pa, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
                 base = blob(name + 'base', 2 * CS)
                 os.pwrite(fd, base, 0)
+                ino = os.fstat(fd).st_ino
                 os.fsync(fd)
                 bfd = os.open(pb, os.O_WRONLY)
                 T = 0 if cell.startswith('otrunc') else N4
@@ -105,7 +108,10 @@ for small in (False, True):
                     if cell.startswith('otrunc'):
                         got, rc, s = lib.call(os.open, pa, os.O_WRONLY | os.O_TRUNC)
                         if got is not None:
-                            os.close(got)
+                            if a.hold_trunc_fd:
+                                extra['held'] = got
+                            else:
+                                os.close(got)
                     else:
                         _, rc, s = lib.call(os.ftruncate, bfd if cell.startswith('other') else fd, T)
                     trunc.update(rc=rc, s=s, ended=time.monotonic())
@@ -154,6 +160,8 @@ for small in (False, True):
                     pass
                 _, fsync_rc, _ = lib.call(os.fsync, fd)
                 _, close_rc, _ = lib.call(os.close, fd)
+                if 'held' in extra:
+                    os.close(extra.pop('held'))
                 size, first = read_file(pc)
                 top = max(w['off'] for w in writes) + CS
                 _, ext_rc, _ = lib.call(os.ftruncate, bfd, top)
@@ -197,5 +205,8 @@ for small in (False, True):
                     print('FACTS lateput ' + json.dumps(dict(
                         cell=cell, round=r, T=T, truncate=[trunc['rc'], trunc['s']], fsync=fsync_rc, close=close_rc,
                         size=size, extend=ext_rc, size_after_extend=size2, write_offsets=[w['off'] for w in writes][:3],
+                        ino=ino, trunc_times=[trunc['began'], trunc['ended']],
+                        came=[[w['off'], w['began'], w['ended']] for w in writes
+                              if w['off'] >= size and second[w['off']:w['off'] + N4] == w['data']],
                         found={k: v[:4] for k, v in found.items()}, **extra)), flush=True)
             print('FACTS lateput-cell ' + json.dumps(dict(cell=cell, **total)), flush=True)
