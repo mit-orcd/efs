@@ -63,10 +63,13 @@ static int dcache_cycle_verdict(efs_ino_t ino,uint32_t ci,const struct efs_chunk
 }
 static int replay_fan_run(struct stale_pair *rp,uint64_t n) {
     if(!n)return EFS_OK;
-    assert(n==1&&rp[0].absent==absent);replays++;return replay_error;
+    assert(n<=2&&rp[0].absent==absent);replays+=(unsigned)n;return replay_error;
 }
 '''+put+r'''
 static struct put_id owner;
+/* K208: the newest epoch a reply showed this mount, for inode 1 and inode 2; 0 = none. */
+static int seen_rc;static uint64_t seen_epoch,seen_two;
+static int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e) {assert(ino==1||ino==2);*e=ino==1?seen_epoch:seen_two;return seen_rc;}
 static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
 '''+cbase+'\n'+function('cbase_slot')+'\n'+function('cbase_note')+'\n'+function('cbase_apply')+'\n'+function('cbase_reconcile',current)+'\n'+function('cbase_hint',current)+r'''
 static struct efs_msg_inode_writer_view_reply authority;
@@ -76,7 +79,7 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
 {assert(ino==1&&((ci==0&&object==10&&seq==81)||(ci==1&&object==11&&seq==82)));ticket_checks++;return ticket_live;}
 static struct put_id *putid_find(efs_ino_t ino,uint32_t ci) {return owner.ino==ino&&owner.ci==ci?&owner:NULL;}
 static int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
-{assert(ino==1&&gen==22&&ci==0);attr_reads++;*out=authority;return attr_error;}
+{assert((ino==1||ino==2)&&ci<2&&gen==22);attr_reads++;*out=authority;return attr_error;}
 '''+(function('span_refused',current)+'\n' if 'static int span_refused(' in current else '')+function('stale_retry_owned',current)+'\n'+function('stale_pair_cmp')+'\n'+function('stale_sent_cmp')+'\n'+function('stale_repull_replay')+r'''
 static void reset(void) {
     memset(&map,0,sizeof(map));map.generation=7;
@@ -149,6 +152,45 @@ static void swept_hint_check(struct dirty_snap *ds) {
     assert(!stale_repull_replay(ds,1,sent,sent_seq,nsent));
     retry.base_gen=0;cbase_apply(&retry);assert(retry.base_gen==8);
     memset(g_cbase,0,sizeof(g_cbase));sent[0]=clean;
+}
+/* K208: two records, the first one the host would keep (its put_id stands, the view matches). A record of the same
+ * file older than a shown epoch, in either order, replays both without the view; no such record (none shown, equal,
+ * older, an incomplete table, another file's) asks the view once as before. */
+/* `bare` names the records (bit 0, bit 1) that captured no epoch: they carry 0. */
+static void k208_bare(unsigned bare,efs_ino_t other,uint64_t first,uint64_t second,uint64_t shown,uint64_t shown_two,
+                      int rc,unsigned asks,unsigned replayed_want) {
+    efs_ino_t inos[2]={1,other};uint32_t cis[2]={0,1};struct dirty_snap ds={2,inos,cis};
+    for(unsigned i=0;i<2;i++){
+        sent[i]=(struct efs_chunk_rec){.ino=i?other:1,.chunk_index=i,.chunk_generation=10+i,.base_gen=EFS_CHUNK_BASE_UNCOND,
+          .put_seq=81+i,.file_generation=22,.publish_epoch=i?second:first,
+          .publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT|EFS_CHUNK_REC_F_CAPTURED_EPOCH};
+        if(bare&(1u<<i)){sent[i].publish_epoch=0;sent[i].publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;}
+        sent_seq[i]=11;
+    }
+    owner=(struct put_id){.ino=1,.ci=0,.gen=10,.seq=11,.put_seq=81,.file_generation=22,.publish_epoch=first};
+    authority=(struct efs_msg_inode_writer_view_reply){.generation=22,.authority_epoch=first};
+    reset();attr_reads=0;attr_error=0;ticket_live=1;seen_epoch=shown;seen_two=shown_two;seen_rc=rc;
+    assert(!stale_repull_replay(&ds,0,sent,sent_seq,2)&&!commits);
+    assert(attr_reads==asks&&replays==replayed_want);
+    seen_epoch=seen_two=0;seen_rc=EFS_OK;
+}
+static void k208_round(efs_ino_t other,uint64_t first,uint64_t second,uint64_t shown,uint64_t shown_two,int rc,
+                       unsigned asks,unsigned replayed_want) {
+    k208_bare(0,other,first,second,shown,shown_two,rc,asks,replayed_want);
+}
+static void k208_check(void) {
+    k208_bare(2,1,4,0,4,0,EFS_OK,1,1); /* a record with no captured epoch replays, its sibling is asked and kept */
+    k208_bare(1,1,0,4,4,0,EFS_OK,1,2); /* the same, first in the round */
+    k208_bare(3,1,0,0,4,0,EFS_OK,0,2); /* only such records: nobody is asked */
+    k208_round(1,4,3,4,0,EFS_OK,0,2); /* the older record second: the first is not asked about either */
+    k208_round(1,3,4,4,0,EFS_OK,0,2); /* the older record first */
+    k208_round(1,3,3,4,0,EFS_OK,0,2); /* both older */
+    k208_round(1,4,4,4,0,EFS_OK,1,1); /* all at the shown epoch: asked, the owned one kept */
+    k208_round(1,4,4,3,0,EFS_OK,1,1);
+    k208_round(1,4,3,0,0,EFS_OK,1,1); /* nothing shown: the view decides */
+    k208_round(1,4,3,5,0,EFS_ERR_NOMEM,1,1);
+    k208_round(2,4,3,4,4,EFS_OK,1,1); /* another file's older record leaves this one asked and kept */
+    k208_round(2,3,4,4,4,EFS_OK,1,2); /* and this file's older record does not pass to the next, which is asked */
 }
 int main(void) {
     cbase_check();
@@ -333,6 +375,7 @@ int main(void) {
     owner.ci=1;owner.gen=11;owner.put_seq=82;
     sent[0].chunk_index=1;sent[0].chunk_generation=11;sent[0].put_seq=82;
     assert(stale_retry_owned(sent,11,&map,0,&cached)&&attr_reads==1);
+    k208_check();
     puts("K88 cbase: committed generation becomes base only for the same FileID; collisions forget PASS");
     puts("STALE recovery: authoritative pull, sent-object identity, owned unchanged-view reuse with fresh ADMITTED-ticket proof; changed epochs/mappings/identities replay and unknown authority refuses PASS");
 }
