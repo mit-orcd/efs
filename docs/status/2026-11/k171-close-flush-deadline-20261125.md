@@ -3575,7 +3575,7 @@ Create `/tmp/efs-k208-view` first and remove it afterwards.
 
 ## 44. Commit 5, pieces B and A: another file's drain, and uploads and REPORTs nobody asked for again (Nov 30)
 
-**Verdict (current head: [review fixes, `123bcee77`](#results-of-the-review-fixes-123bcee77), PASS for every row of their criterion; before them [wave 170 merged](#with-devel-21bcc61cf-wave-170-tooling-merged), the same). Earlier, PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B's [mounted run](#piece-b-mounted-nov-30) PASSes where devel FAILs; `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
+**Verdict (current head: [devel `d6f4aee8e` merged](#with-devel-d6f4aee8e-waves-173-and-174-k207-merged-the-criterion-written-before-its-host-runs), `30838889b`, PASS for units and mounted runs; [review fixes, `123bcee77`](#results-of-the-review-fixes-123bcee77), PASS for every row of their criterion; before them [wave 170 merged](#with-devel-21bcc61cf-wave-170-tooling-merged), the same). Earlier, PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B's [mounted run](#piece-b-mounted-nov-30) PASSes where devel FAILs; `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
 
 ### In POSIX terms
 
@@ -3800,3 +3800,9 @@ The paired runs' logs: `k176ab.tar.gz` beside that archive (`sha256` `9c0c1e62d5
 ### With devel `d6f4aee8e` (waves 173 and 174, K207) merged: the criterion, written before its host runs
 
 Head `30838889b`. Client product change from devel: `efs_fuse/plock_init.c` (the mount declines atomic `O_TRUNC`, so the kernel truncates under the file lock). `xorinox`. PASS means: the sliced unit list at 8 jobs passes or fails as on devel `d6f4aee8e`; section 42's mounted series, `test_k171_idle_kick.py` and devel's new `test_k207_otrunc_writer.py` pass, 21 of 21. The sanitizer, lost-write and `unknown_drain.py` runs are not repeated: no file they compile or fault changed.
+
+**Results: PASS.** Sliced list 190 of 194 on the head and on devel `d6f4aee8e`, the same four; `test_client_memory.py` 2.9 s on both. Mounted: 21 of 21, in two parts, 4 to 106 s, no `NOTRUN`. On the Mac: docs check, code graph tests, recipe (1,687 of 1,750 s) and the changed harnesses PASS.
+
+`test_k176_full_store.py` took 106 s in that series, over its 100 s row (93 s in the series above). Head and devel `d6f4aee8e` at the same time, 4 pairs, all PASS: head 74, 89, 79, 78 s; devel 85, 74, 87, 91 s. No difference from devel is shown. Both vary with the length of the writer phase (47 to 66 s in these runs); its cause was not examined.
+
+Binaries (`sha256`, first 16 digits): head `efs-fuse` `bb3452f3914546d7`, `efsd` `e61f2513e701df5f`, `tests/faults/efsd` `4e4a6f28a22c1091`, `tests/faults/fullwait-client` `db77f23889400dc6`; devel `df97a655b1a812a7`, `21cb2e2e19a8c341`, `a8e7f6421a3ed4b3`, `8cd17d2ec66e5bc3`. Logs: `logs-30838889b.tar.gz` in `/Users/mike/efs-artifacts/k171c5r-20261130/` (`sha256` `5d611b8905010995b60a7c4bc495507a85a6cef6ebb8196f72175e231072496d`). **Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts.
