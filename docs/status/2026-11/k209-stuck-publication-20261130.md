@@ -1,7 +1,10 @@
 # K209: a committed write refused beside `ftruncate()`: cause and fix (Nov 30)
 
-Row: K209 (blocks alpha: yes). **Verdict: VERDICT_PENDING.** Cause reproduced on devel `6a0621528` (with hooks) and
-`442c86344` (without, with the K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`.
+Row: K209 (blocks alpha: yes). Cause reproduced on devel `6a0621528` (with hooks) and `442c86344` (without, with the
+K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`. **Verdict on the fix: PASS**
+for the unit orders, the forced mounted test, and no stranded stage in 24 series runs without hooks and 12 with
+(fcstor011, 3 members on one host, TCP). RDMA, 6 or more members, separate hosts: NOTRUN. The `ftruncate()` `EBUSY` and
+`fsync()` `EIO` that the same series show stay open ([K204](../k/K204.md)).
 
 ## In POSIX terms
 
@@ -235,6 +238,11 @@ cannot connect inside such a namespace, so every RDMA path reports NOTRUN), TCP.
 | ASan + UBSan, the same 7 | 6 PASS; `pub_stage` FAIL: LeakSanitizer, stores of three older cases not freed. With `67686e6ab` (branch `claude/gate-small-items-20261129`, test only) applied: PASS |
 | 48 publication, shrink and recovery commands of `test-long` (names matched from `tests/budgets.tsv`), 4 at once | 48 of 48 exit 0 |
 
+After the later merges of devel (`b409240be`, devel `de6538f3d`): build exit 0 (10 warnings), `tests/test_pub_stage` PASS,
+the forced test below 3 of 3, in the same namespace, while the control series ran on the host. `make test` and the
+sanitizer entries were not repeated on that head. Binaries, sha256 prefixes: `efsd` `259ff9d9fd90e362`, `efs-fuse`
+`88f3a51536dfb497`, `tests/faults/efsd` `aa3c8fc83b303b9f`.
+
 ## Forced mounted test
 
 `tests/test_k209_late_prepare.py` (3 members, 2 mounts, `EFS_FAULTS` daemon; `test-long`, budget 10 s, 1 slot). New one-shot hook
@@ -252,6 +260,52 @@ the cause (between `RESOLVE` and `TXN_RETIRE`) leaves the same state in the appl
 Time on `aa19fbb05`: alone 20 of 20 PASS, 3.4 to 5.4 s; 8 copies at once, 5 rounds, 40 of 40, 3.4 to 5.5 s. The shrink
 ended at most 0.09 s after the write began (the test fails as inconclusive from 5 s).
 
+## Series with the fix
+
+fcstor011, Nov 30, commit `aa19fbb05`, two series at once (ports 19200-19249 and 19250-19299), 150 s a run, 16 files,
+`K208_GAP_S=0.3`, `scripts/evidence/k209/stress.py`. "Devel rule" is the same tree with `pub_stage.c` of devel
+`003062e13` (sha256 `1017374a7e12c192`). Hooked is `refuse_hooks.py`, then `restage_hooks.py`. `tests/faults/efsd`,
+`efs-fuse`, sha256 prefixes: fix `4fb3d48c6a071b8f`, `f541e76f16fb4bae`; devel rule `344f5a70443014fb`,
+`83270c08131526bc`; hooked fix `aaf2c3010630953d`, `13fbffb0877bfe5d`; hooked devel rule `28ebf6931be0a616`,
+`d9f0f588dccc03af`.
+
+| | fix, 24 runs | fix hooked, 12 runs | devel rule hooked, 12 runs |
+|---|---|---|---|
+| runs with a stranded stage | 0 | 0 | **1** (run 3) |
+| member stores with a stage left at the end | 0 of 72 | 0 of 36 | 3 of 36 |
+| shrinks that returned 0 | 5,637 | 3,002 | 2,011 |
+| `fsync()` that returned 0 | 192,119 | 106,081 | 104,908 |
+| `ftruncate()` `EBUSY`, calls (runs) | 79 (9) | 44 (4) | 66 (7) |
+| `fsync()` `EIO`, calls (runs) | 6 (5) | 4 (3) | 7 (5) |
+| census: marks removed over a re-staged record | 185 | 118 | 40 |
+
+The census reads the order of the Raft log, not what apply did: with the fix a late `PREPARE` still stands in the log and
+writes no stage, so there a census entry is no exposure.
+
+**Apply-level counts** (`restage_hooks.py`). In these hooked runs `stress.py` printed none: its pattern missed the time
+at the start of a member's line. They are read from the member logs of the runs that kept them, those with a failed
+call; the other 8 fix and 4 devel-rule runs deleted theirs. Per member:
+
+| kept runs | `PREPARE` applied after its shard's `RESOLVE` | of those, a stage written | `RESOLVE` refused `STALE` |
+|---|---|---|---|
+| fix, 4 | 110 | **0** | 0 |
+| devel rule, 8 | 310 | 54, all with the ticket `PUBLISHED` | 40, in the stranded run |
+
+A recount of the hooked fix series, and a control without hooks (devel rule, 24 runs), were still running when this was
+written: their results are NOTRUN here until added.
+
+One `TXN_RETIRE` applied while a stage of its transaction stood on the coordinator shard: once in the 4 kept fix runs,
+twice in the 8 devel-rule ones. The line names no transaction; in the fix run it comes 2 ms after `txn-commit ...
+decide rc=-7 (finisher abort)`, a `DECIDE COMMIT` answered by a recorded `ABORT`. That run has no `STALE` refusal and
+ends with no stage.
+
+**The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** leave no stage in any of the 36 fix runs, and in the hooked pair
+the devel rule has them in more runs (`EBUSY` 7 of 12 against 4). Without hooks the fix tree shows `EBUSY` in 9 of 24
+runs, more than `442c86344` did (2 of 24); those trees also differ by what devel merged between them, the K208 client
+change included, and the same-tree control for that comparison is the one still running. In the one member log read
+(fix run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run;
+cause not examined (K204).
+
 ## Environment and reproduction
 
 fcstor011 (24 cores, `/tmp` on local md RAID), 3 members and 2 FUSE mounts on 127.0.0.1, TCP (members and mounts log
@@ -266,7 +320,8 @@ Stress, in a built tree (the runs above passed the then-separate script as `stre
 `scripts/evidence/k208/stuck_resolve.py`, on devel since wave 169). With hooks:
 first `python3 -I scripts/evidence/k208/refuse_hooks.py TREE`, then, for the apply-level counts of the fix series,
 `python3 -I scripts/evidence/k209/restage_hooks.py TREE`, then `make tests/faults/efsd`. `K209_STATE` names a built
-`stuck_state` and makes the run scan a copy of each member's store.
+`stuck_state` and makes the run scan a copy of each member's store. For the devel-rule trees, put
+`git show 003062e13:src/meta/meta_apply/pub_stage.c` in place before building.
 
 ```bash
 K208_GAP_S=0.3 EFS_EVIDENCE_PORTS=19200-19249 K209_STATE=/path/to/stuck_state timeout -k 30 420 python3 -u scripts/evidence/k185/gate_ports.py $PWD/scripts/evidence/k209/stress.py 150 16
@@ -313,10 +368,15 @@ Raw captures: fcstor011 `~/efs-artifacts/k209-20261130/` (`SHA256SUMS`, sha256
 the K171 stress and hook scripts as run, stores and logs of the three stranded runs (devel runs 1 and 10, unhooked series
 A run 11), logs of the other kept runs. The run tree `/tmp/efs-k204-9` was deleted.
 
+Captures of the fix: fcstor011 `~/efs-artifacts/k209-fix-20261130/` (`SHA256SUMS`, sha256
+`83a7eded0d7b2ac3be5618bbecae706f7bb5791de38280c81b1ae30ac11f399e`): unit, mutant, forced and timing logs, the output of
+every series run above, the run scripts, and the member and mount logs of the kept fix and hooked runs.
+
 ## Not done, limits
 
 Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
-separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
+separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. The apply-level counts cover 4 of the 12 hooked fix runs and none without hooks; the stage scan covers every run, at its
+end only. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
 restage` is the exposure that a shrink can then hit. It counts only stages in the coordinator's group (the group that
 logs the `TXN_RETIRE`), so a stranded span on the other group's lane would not show in it, and it reads only the entries
 a log still holds.
