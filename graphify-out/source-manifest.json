@@ -704,6 +704,10 @@
     "scripts/evidence/k206/posix_run.py": 1,
     "scripts/evidence/k206/readdir_after.py": 5,
     "scripts/evidence/k207/timeline.py": 2,
+    "scripts/evidence/k209/apply_probe.py": 1,
+    "scripts/evidence/k209/order.py": 8,
+    "scripts/evidence/k209/stress.py": 2,
+    "scripts/evidence/k209/stuck_state.c": 3,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
     "scripts/evidence/k29/k29_append_entry_count.py": 1,
@@ -3363,6 +3367,10 @@
     "scripts/evidence/k206/posix_run.py": "a2cbb1cf96b92365a28c482943e28e74670d1b213a284705506b8921935e3446",
     "scripts/evidence/k206/readdir_after.py": "d175e6b778e028067a78d49824ef66f511bafffe3551a47eb4dc75d55229c53f",
     "scripts/evidence/k207/timeline.py": "70ba30f3e0454ce766195b46bf4587ff8659be74e2ad986c9cb3510d30565e94",
+    "scripts/evidence/k209/apply_probe.py": "8b09a2f3d9ca5689f10d2bbca247e5b06d1830a33282c6e73f9ffdc391d204a3",
+    "scripts/evidence/k209/order.py": "12f279d5280cf4ac471a52bfc2f6ae119ab4100203f7f93e6a3cad2089b73945",
+    "scripts/evidence/k209/stress.py": "46861c6ad8c8722e380e5e532794c937b91e532e08faf5deea39434f3e6636ef",
+    "scripts/evidence/k209/stuck_state.c": "341c4861fbb9c70875261c06500975481a35c4ea51cc533aabba058218917605",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
@@ -3909,7 +3917,7 @@
     "src/common/member_view.c": "3e643fff14f7edc9bf588bf9d7122327b7a4f1f29b8c8535fb5fa0f6c91b7342",
     "src/common/membership.c": "c4dd1ffd20d8f1e35308b942721c4d728878efac1010de9c071a1eb21ab31bb1",
     "src/common/metrics.c": "294b51125fd58f52da2b595a9449b98cf613957d40cb1aee1e62ea84ce2414db",
-    "src/common/network.c": "cbf6924ba2f734eacf8adeb3d2e77c8a0dd8fec762f4f2fd9ed5c9facb703aa0",
+    "src/common/network.c": "cac460c474e5d8e66b761bf945d0ddb85d54280ab50b9e73cf81e8310d1566f5",
     "src/common/pack_ledger.c": "84aa18970f06bfcf9fcd1bb7f9774b6e6766015b2b8eee6d25bd6e2fee4b1d25",
     "src/common/packed_reader.c": "6bafac6c134b3e3af4b0ece64c6d9eba49b9befaa2b6ee2c0aa1732e00376eb8",
     "src/common/packed_segment.c": "b808849f6a79620314be426dbe1eacb6e7d7369af7ac9c622621eb20dfdcbe87",
@@ -5285,10 +5293,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4067
+    "calls": 4071
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "6cd3ef800439729dc6321e33e983c788aa9ebc82"
+  "source_commit": "a4af5e0e4172055a868cdb7c83849d76423ce0dd"
 }
