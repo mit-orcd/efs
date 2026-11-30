@@ -10889,6 +10889,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         pthread_mutex_unlock(io);
         return rc;
     }
+    /* K208: read before the PUT, so a truncate a reply first shows during it counts as movement after the rebase. */
+    uint64_t rebased_at = dcache_cycle_epoch(ino, obs.read_view.fence_epoch);
     /* A matching base object does not make our body the complete current
      * image: newer spans can hang off that same base (W38). Preserve the
      * fetched span bytes and overlay only our owned ranges in that case.
@@ -10963,7 +10965,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             e->mutation == mutation && e->object_seq == seq) {
             e->pending_cycle = (struct efs_wb_cycle_state){
                 .operation = mutation, .generation = obs.generation,
-                .epoch = dcache_cycle_epoch(ino, obs.read_view.fence_epoch), .spans = obs.ndelta,
+                .epoch = rebased_at, .spans = obs.ndelta,
                 .valid = 1};
             e->pending_seq = seq;
             e->pending_sent = 0;
