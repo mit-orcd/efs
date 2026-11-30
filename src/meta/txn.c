@@ -1108,6 +1108,12 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
             plen != 9u + bytes + vn || (op != EFS_TXN_PUT && op != EFS_TXN_DEL) ||
             (op == EFS_TXN_DEL && vn))
             return EFS_ERR_PROTO;
+        /* K211: a new APPEND reservation is refused under a publication that claims past its start. */
+        if (klen > 2 && key[2] == EFS_KV_KIND_APPEND_RSV && op == EFS_TXN_PUT && en == EFS_TXN_ABSENT) {
+            int rc = efs_meta_apply_append_new_check(kv, key, klen, pay + 9 + bytes, vn);
+            if (rc != EFS_OK)
+                return rc;
+        }
         return efs_txn_prepare_excl_value(kv, t, p, key, klen, pay + 9,
                                           en, op, pay + 9 + bytes, vn);
     }

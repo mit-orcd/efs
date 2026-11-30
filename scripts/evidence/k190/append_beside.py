@@ -47,6 +47,10 @@ def main():
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
         mounts = [Mount(c, i, f'a-{i}', env=env) for i in (1, 2, 3)]
+        want = (k33_daemons.EFSD, k33_daemons.FUSE)  # the run names what it started
+        ran = [{os.readlink(f'/proc/{p.pid}/exe') for p in ps} for ps in (c.procs.values(), [m.p for m in mounts])]
+        assert ran == [{str(x.resolve())} for x in want], ran
+        print('append_beside: efsd %s efs-fuse %s' % tuple(hashlib.sha256(x.read_bytes()).hexdigest()[:16] for x in want))
         A, B, C = mounts
         end = time.monotonic() + seconds
         name = ''

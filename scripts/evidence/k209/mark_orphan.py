@@ -13,7 +13,7 @@ from pathlib import Path
 HOOK = r'''            if (frc == EFS_OK) {
                 uint8_t pin[EFS_PUB_PIN_LEN];
                 host_txn_retire(h, &t, ish);
-                efs_meta_pub_pin_encode(row.generation, p.content_epoch, pin);
+                efs_meta_pub_pin_encode(row.generation, p.content_epoch, p.new_size, pin);
                 frc = efs_kv_key_inode(ish, u->ino, key, &klen);
                 if (frc == EFS_OK)
                     frc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen, pin, sizeof(pin));

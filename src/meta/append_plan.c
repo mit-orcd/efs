@@ -990,6 +990,11 @@ static int append_atomic_prepare(void *user,const struct efs_txid *tx,
         if(rc!=EFS_OK)return rc;
         if(n!=im->expected_len || memcmp(current,im->expected,n))return EFS_ERR_STALE;
     }
+    /* K211: the check a new reservation's PREPARE makes on the transaction path (txn.c). */
+    if(im->key[2]==EFS_KV_KIND_APPEND_RSV && im->expected_len==EFS_TXN_ABSENT) {
+        rc=efs_meta_apply_append_new_check(c->kv,im->key,im->klen,im->value,im->new_len);
+        if(rc!=EFS_OK)return rc;
+    }
     if(guarded)return EFS_OK; /* unchanged bytes under a standing guard: no write, no version bump */
     /* Preserve transaction predicate versions in the same physical batch.
      * A later GUARD observed before this entry must fail after it applies. */
