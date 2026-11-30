@@ -667,8 +667,8 @@ static void test_apply_prepare_wire(void)
                                 sizeof(pay) - 1) == EFS_ERR_PROTO,
           "short payload is PROTO");
     CHECK(efs_txn_apply_prepare(kv, 99, &a, &p, key, klen, pay, sizeof(pay)) ==
-              EFS_ERR_PROTO,
-          "unknown kind is PROTO");
+              EFS_ERR_UNSUPPORTED,
+          "an unknown kind stops the group, it is not a verdict");
     CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_COMMIT) ==
               EFS_OK,
           "decide");
@@ -1291,6 +1291,73 @@ static void test_guard_value_prepare(void)
     efs_kv_mem_free(kv);
 }
 
+/* K205: a PREPARE that may be sent twice. In the coordinator's group a verdict refuses a later copy; the other group
+ * takes only a lane row whose sequence rises, so a copy after COMMIT no longer matches. */
+static void test_once_value_prepare(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid a, b;
+    struct efs_txn_parts p = two(1, 2);
+    uint8_t mine[EFS_KV_KEY_MAX], held[EFS_KV_KEY_MAX], far[EFS_KV_KEY_MAX], absent[EFS_KV_KEY_MAX], ino[EFS_KV_KEY_MAX];
+    uint8_t row[EFS_META_LANE_BYTES] = {0}, next[EFS_META_LANE_BYTES] = {0}, none[EFS_META_LANE_BYTES] = {0};
+    uint8_t up[9 + 2 * EFS_META_LANE_BYTES], same[sizeof(up)], fresh[sizeof(up)], zero[sizeof(up)];
+    uint8_t guard[4 + EFS_META_LANE_BYTES] = {0};
+    uint32_t ml = 0, hl = 0, fl = 0, al = 0, il = 0, un = 0, sn = 0, rn = 0, zn = 0, coord, other, n;
+
+    tid(&a, 80);
+    coord = efs_txn_coordinator(&a, &p);
+    other = 3 - coord;
+    for (n = 81, tid(&b, (uint8_t)n); n < 255 && efs_txn_coordinator(&b, &p) != coord; )
+        tid(&b, (uint8_t)++n);
+    row[31] = 1; next[31] = 2; /* seq, big-endian at byte 24 */
+    CHECK(efs_txn_coordinator(&b, &p) == coord &&
+              efs_kv_key_lane(coord, 6161, 1, 0, mine, &ml) == EFS_OK &&
+              efs_kv_key_lane(coord, 6161, 1, 1, held, &hl) == EFS_OK &&
+              efs_kv_key_lane(other, 6161, 1, 2, far, &fl) == EFS_OK &&
+              efs_kv_key_lane(other, 6161, 1, 3, absent, &al) == EFS_OK &&
+              efs_kv_key_inode(other, 6161, ino, &il) == EFS_OK, "once keys");
+    CHECK(efs_kv_put(kv, mine, ml, row, sizeof(row)) == EFS_OK && efs_kv_put(kv, held, hl, row, sizeof(row)) == EFS_OK &&
+              efs_kv_put(kv, far, fl, row, sizeof(row)) == EFS_OK && efs_kv_put(kv, ino, il, row, sizeof(row)) == EFS_OK,
+          "once rows");
+    CHECK(efs_txn_encode_excl_value(up, sizeof(up), &un, row, sizeof(row), EFS_TXN_PUT, next, sizeof(next)) == EFS_OK &&
+              efs_txn_encode_excl_value(same, sizeof(same), &sn, row, sizeof(row), EFS_TXN_PUT, row, sizeof(row)) == EFS_OK &&
+              efs_txn_encode_excl_value(fresh, sizeof(fresh), &rn, NULL, EFS_TXN_ABSENT, EFS_TXN_PUT, next, sizeof(next)) == EFS_OK &&
+              efs_txn_encode_excl_value(zero, sizeof(zero), &zn, NULL, EFS_TXN_ABSENT, EFS_TXN_PUT, none, sizeof(none)) == EFS_OK,
+          "once payloads");
+    guard[3] = sizeof(row); memcpy(guard + 4, row, sizeof(row));
+#define ONCE(t, k, kl, pay, len) efs_txn_apply_prepare(kv, EFS_TXN_EXCL_VALUE_ONCE, t, &p, k, kl, pay, len)
+#define HOLD(t, k, kl) efs_txn_apply_prepare(kv, EFS_TXN_GUARD_VALUE_ONCE, t, &p, k, kl, guard, sizeof(guard))
+    CHECK(ONCE(&a, mine, ml, up, un) == EFS_OK && ONCE(&a, mine, ml, up, un) == EFS_OK,
+          "once: both copies before the verdict");
+    CHECK(HOLD(&a, held, hl) == EFS_OK && HOLD(&a, held, hl) == EFS_OK, "once guard: both copies");
+    CHECK(ONCE(&a, far, fl, up, un) == EFS_OK && ONCE(&a, far, fl, up, un) == EFS_OK, "once: other group's lane");
+    CHECK(ONCE(&a, absent, al, fresh, rn) == EFS_OK, "once: other group's lane with no row yet");
+    CHECK(ONCE(&b, far, fl, same, sn) == EFS_ERR_PROTO, "once: other group, sequence does not rise");
+    CHECK(ONCE(&b, absent, al, zero, zn) == EFS_ERR_PROTO, "once: other group, new row with sequence 0");
+    CHECK(ONCE(&b, ino, il, up, un) == EFS_ERR_PROTO, "once: other group, not a lane row");
+    CHECK(HOLD(&b, far, fl) == EFS_ERR_PROTO, "once guard: other group");
+    CHECK(efs_txn_decide(kv, coord, &a, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(kv, &a, coord, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(kv, &a, other, EFS_TXN_ABORT) == EFS_OK, "once: abort");
+    CHECK(ONCE(&a, mine, ml, up, un) == EFS_ERR_STALE && HOLD(&a, held, hl) == EFS_ERR_STALE,
+          "once: a late copy after ABORT is refused");
+    CHECK(efs_txn_key_busy(kv, mine, ml) == EFS_OK && efs_txn_key_busy(kv, held, hl) == EFS_OK,
+          "once: the refused copy leaves no intent");
+    /* The other group cannot read the verdict: this copy writes an intent that its coordinator or recovery drops. */
+    CHECK(ONCE(&a, far, fl, up, un) == EFS_OK && efs_txn_resolve(kv, &a, other, EFS_TXN_ABORT) == EFS_OK,
+          "once: late copy in the other group");
+    CHECK(ONCE(&b, mine, ml, up, un) == EFS_OK && ONCE(&b, far, fl, up, un) == EFS_OK &&
+              efs_txn_decide(kv, coord, &b, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_resolve(kv, &b, coord, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_resolve(kv, &b, other, EFS_TXN_COMMIT) == EFS_OK, "once: commit");
+    CHECK(ONCE(&b, mine, ml, up, un) == EFS_ERR_STALE && ONCE(&b, far, fl, up, un) == EFS_ERR_STALE &&
+              efs_txn_key_busy(kv, mine, ml) == EFS_OK && efs_txn_key_busy(kv, far, fl) == EFS_OK,
+          "once: a late copy after COMMIT is refused in both groups");
+#undef ONCE
+#undef HOLD
+    efs_kv_mem_free(kv);
+}
+
 static void test_full_fence_transaction(void)
 {
     enum { AUTHORITIES = EFS_TXN_MAX_PART + 1, KEYS = AUTHORITIES * 2 };
@@ -1672,6 +1739,7 @@ int main(int argc, char **argv)
     RUN(test_full_fence_transaction);
     RUN(test_exact_value_prepare);
     RUN(test_guard_value_prepare);
+    RUN(test_once_value_prepare);
     RUN(test_decision_item);
     RUN(test_exact_prepare_bounds);
     RUN(test_extended_guard_reduce_envelopes);

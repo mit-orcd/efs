@@ -17,7 +17,11 @@ Negative controls: EFS_MTIME_BATCH_PER_IMAGE=1 (one proposal and wait per image)
 EFS_MTIME_NO_ABORT=1 (a COMMIT goes ahead after a refused member) must fail the abort case;
 EFS_MTIME_OWNER_EXCL=1 (owner row exclusive again) and EFS_MTIME_OWNER_SKIP=1 (owner row left out of the batch)
 must fail the owner-guard case; EFS_MTIME_STALE_UNMAPPED=1 (the STALE-to-BUSY return dead-coded, text kept) must fail the
-host_regular_mtime case, which calls the real function with a stubbed executor that returns STALE."""
+host_regular_mtime case, which calls the real function with a stubbed executor that returns STALE.
+
+K205: a regular-file utimens prepares "once" images (kinds 14 and 15), its txid is drawn until the coordinator is the
+inode shard (BUSY after 4096 tries), and a COMMIT answered PROTO with ABORT recorded drops the intents and answers
+STALE. Any other answer, no record, or a transaction that is not "once" resolves nothing."""
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
@@ -34,6 +38,7 @@ oa=s.index('static int host_owner_row_unchanged(');owner=s[oa:s.index('\n}',oa)+
 ma=s.index('struct host_mtime_ctx {');mb=s.index('static int host_regular_mtime(',ma)
 me=s.index('\n}',mb)+2
 mtime=owner+'\n'+s[ma:me]
+KIND='int kind = ctx->once ? EFS_TXN_EXCL_VALUE_ONCE : EFS_TXN_EXCL_VALUE, rc;'
 if os.environ.get('EFS_MTIME_BATCH_PER_IMAGE')=='1':
  a=mtime.index('static int host_mtime_prepare(');b=mtime.index('\n}',a)+2
  mtime=mtime[:a]+'''static int host_mtime_prepare(void *user,const struct efs_txid *t,
@@ -53,24 +58,28 @@ if os.environ.get('EFS_MTIME_OWNER_EXCL')=='1':
  assert 'if (host_owner_row_unchanged(image->key, image->klen,' in mtime
  mtime=mtime.replace('if (host_owner_row_unchanged(image->key, image->klen,','if (0 && host_owner_row_unchanged(image->key, image->klen,',1)
 if os.environ.get('EFS_MTIME_OWNER_SKIP')=='1':
- assert 'int kind = EFS_TXN_EXCL_VALUE, rc;' in mtime
- mtime=mtime.replace('int kind = EFS_TXN_EXCL_VALUE, rc;','int kind = EFS_TXN_EXCL_VALUE, rc;\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
+ assert KIND in mtime
+ mtime=mtime.replace(KIND,KIND+'\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
 rstubs=r'''typedef uint64_t efs_ino_t;
 struct efs_opid_req {int x;};
 struct efs_kv {int x;};
 struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
-struct efs_meta_mtime_plan {int x;};
+struct efs_meta_mtime_plan {struct efs_txn_parts parts;};
 typedef int (*efs_txn_coord_fn)(void);
 static int host_txn_coord(void){return 0;}
 static int exec_rc,exec_calls,capture_rc,read_rc;
 static uint64_t now_ns(void){return 1;}
 static void host_need_both(uint8_t *g){g[0]=0;g[1]=2;}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)g;(void)hint;return read_rc;}
-static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;t->id=19;}
+static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset(t,0,sizeof(*t));t->id=19;}
+static uint32_t efs_kv_inode_shard(efs_ino_t ino){(void)ino;return INODE_SHARD;}
+static int once_seen,txid_tries;
+static void note_once(void *ctx);
 static int efs_meta_capture_mtime(struct efs_kv *kv,efs_ino_t ino,uint64_t now,uint32_t mask,uint64_t mtime,uint64_t atime,efs_txn_coord_fn coord,void *ctx,struct efs_meta_mtime_plan *out){
  (void)kv;(void)ino;(void)now;(void)mask;(void)mtime;(void)atime;(void)coord;(void)ctx;(void)out;return capture_rc;}
 static int efs_meta_execute_mtime_identified(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,const struct efs_opid_req *id,const struct efs_txid *t,const struct efs_meta_mtime_ops *ops,void *ctx){
- (void)kv;(void)plan;(void)id;(void)t;(void)ops;(void)ctx;exec_calls++;return exec_rc;}
+ (void)kv;(void)id;(void)ops;exec_calls++;note_once(ctx);
+ assert(efs_txn_coordinator(t,&plan->parts)==INODE_SHARD);txid_tries=t->bytes[8]|t->bytes[9]<<8;return exec_rc;}
 '''
 code=r'''
 #include <stdint.h>
@@ -97,15 +106,20 @@ code=r'''
 #define EFS_TXN_MAX_PART 64
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_GUARD_VALUE 13
+#define EFS_TXN_EXCL_VALUE_ONCE 14
+#define EFS_TXN_GUARD_VALUE_ONCE 15
+#define EFS_ERR_PROTO -7
+#define INODE_SHARD 5u
 #define EFS_TXN_ABSENT UINT32_MAX
 #define EFS_KV_KIND_SESS_LOCAL 200
 #define EFS_TXN_PUT 0
 #define EFS_TXN_DEL 1
 #define EFS_TXN_COMMIT 1
 #define EFS_TXN_ABORT 2
+#define EFS_TXN_UNDECIDED 0
 #define HOST_NGROUPS 2
 #define EFS_RAFT_LEADER 1
-struct efs_txid {uint64_t id;};
+struct efs_txid {uint64_t id;uint8_t bytes[16];};
 struct efs_txn_parts {unsigned n;};
 struct host_idx_ref {uint8_t group;uint64_t idx,term;};
 struct efs_raft {int role;unsigned voters;};
@@ -120,7 +134,7 @@ struct efs_meta_mtime_ops {
 };
 /* syncs: PREPAREs proposed one by one (wait each); proposals: log entries; images: PREPAREs in those entries;
  * cmds: every PREPARE (group, key bytes) seen, to compare with the reference. */
-static unsigned guards_packed,syncs,proposals,images,checks,waits,decisions,resolutions,per_group[3];
+static unsigned once_packed,guards_packed,syncs,proposals,images,checks,waits,decisions,resolutions,per_group[3];
 static unsigned cmd_count[3][256];
 static int encode_error,proposal_error,wait_error,decide_error,resolve_error;
 static int applied_error[256],last_decision,last_resolve;
@@ -131,7 +145,9 @@ static int efs_txn_encode_excl_value(uint8_t *pay,uint32_t cap,uint32_t *pn,
 }
 static uint32_t pack_prep_raw(uint8_t *cmd,int kind,const struct efs_txid *t,
  const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn) {
- assert((kind==7||kind==13)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==(kind==7?4u:5u));if(kind==13)guards_packed++;cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
+ assert((kind==7||kind==13||kind==14||kind==15)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==(kind==7||kind==14?4u:5u));
+ guards_packed+=kind==13||kind==15;once_packed+=kind>=14;
+cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
 }
 static uint8_t efs_raft_shard_group(uint32_t shard) {return shard%2?2:0;}
 static void image_seen(const uint8_t *cmd,uint32_t n,uint8_t g){
@@ -163,22 +179,30 @@ static int host_resize_decide(void *user,const struct efs_txid *t,const struct e
 static int host_resize_resolve(void *user,const struct efs_txid *t,const struct efs_txn_parts *p,int d) {
  struct host_resize_ctx *ctx=user;assert(ctx->host&&ctx->hint&&t->id==19&&p->n==2);resolutions++;last_resolve=d;return resolve_error;
 }
+/* the coordinator shard: the inode shard when the txid's tries byte equals coord_at */
+static int coord_at,recorded_rc,recorded=EFS_TXN_ABORT;
+static uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *p){(void)p;
+ return (int)(t->bytes[8]|t->bytes[9]<<8)==coord_at?INODE_SHARD:INODE_SHARD+1;}
+static int efs_txn_decision_get(void *kv,uint32_t coord,const struct efs_txid *t,int *decision){(void)kv;(void)t;
+ assert(coord==INODE_SHARD);*decision=recorded;return recorded_rc;}
 static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t group){return &h->r[group];}
 static int efs_raft_role(const struct efs_raft *r){return r->role;}
 static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+staged+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
+'''+cohort+'\n'+builder+'\n'+staged+function('host_aborted_busy')+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
+static void note_once(void *ctx){once_seen=((struct host_mtime_ctx *)ctx)->once;}
 
 static struct efs_raft_disk disk;
 static struct efs_raft_host host={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&disk,.r={{.role=EFS_RAFT_LEADER,.voters=7},{0},{.role=EFS_RAFT_LEADER,.voters=7}}};
-static struct efs_txid tx={19};static struct efs_txn_parts parts={2};static int hint;
+static struct efs_txid tx={.id=19};static struct efs_txn_parts parts={2};static int hint;
 static struct efs_meta_mtime_image image={.klen=4,.expected_len=1,.new_len=1};
 static const struct efs_meta_mtime_ops ops={host_mtime_prepare,host_mtime_decide,host_mtime_resolve};
 static void reset(struct host_mtime_ctx *c) {
  memset(c,0,sizeof(*c));c->base=(struct host_resize_ctx){&host,&hint};
- guards_packed=syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
+ recorded_rc=EFS_OK;recorded=EFS_TXN_ABORT;coord_at=0;
+ once_packed=guards_packed=syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
  encode_error=proposal_error=wait_error=decide_error=resolve_error=0;
  memset(applied_error,0,sizeof(applied_error));memset(per_group,0,sizeof(per_group));memset(cmd_count,0,sizeof(cmd_count));
 }
@@ -272,6 +296,25 @@ int main(void) {
  assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&!guards_packed&&images==1);
  host_txn_batch_drop(&c.batch);
 
+ /* K205: "once" images, and a COMMIT that meets a recorded ABORT */
+ reset(&c);c.once=1;{struct efs_meta_mtime_image im=image;im.key[2]=1;assert(!ops.prepare(&c,&tx,&parts,&im));
+  im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.expected[0]=im.value[0]=5;assert(!ops.prepare(&c,&tx,&parts,&im));}
+ assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&once_packed==2&&guards_packed==1&&!resolutions);
+ static const struct {int once,decide,rec_rc,rec,want;unsigned resolved;} cells[]={
+  {1,EFS_ERR_PROTO,EFS_OK,EFS_TXN_ABORT,EFS_ERR_STALE,1},
+  {1,EFS_ERR_BUSY,EFS_OK,EFS_TXN_ABORT,EFS_ERR_BUSY,0},     /* an ambiguous COMMIT resolves nothing */
+  {1,EFS_ERR_PROTO,EFS_ERR_STALE,EFS_TXN_ABORT,EFS_ERR_PROTO,0},
+  {1,EFS_ERR_PROTO,EFS_OK,EFS_TXN_COMMIT,EFS_ERR_PROTO,0},
+  {0,EFS_ERR_PROTO,EFS_OK,EFS_TXN_ABORT,EFS_ERR_PROTO,0}};
+ for(unsigned i=0;i<sizeof(cells)/sizeof(cells[0]);i++){
+  prepare_n(&c,2,0);c.once=cells[i].once;decide_error=cells[i].decide;recorded_rc=cells[i].rec_rc;recorded=cells[i].rec;
+  coord_at=0;tx.bytes[8]=0;
+  assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==cells[i].want&&resolutions==cells[i].resolved);
+  assert(!resolutions||last_resolve==EFS_TXN_ABORT);
+ }
+ /* the RESOLVE of that ABORT failing is the answer */
+ prepare_n(&c,2,0);c.once=1;decide_error=EFS_ERR_PROTO;resolve_error=EFS_ERR_IO;
+ assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_IO&&resolutions==1);
  /* host_regular_mtime itself: a refused member (the executor returns STALE) is run again once (K134), then BUSY to the caller, never EIO */
  {struct efs_meta_utimens u={0,0,0};struct efs_opid_req id={0};int h2=-1;
   exec_rc=EFS_ERR_STALE;exec_calls=0;capture_rc=read_rc=0;
@@ -280,6 +323,11 @@ int main(void) {
   exec_rc=EFS_ERR_IO;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_IO);
   exec_rc=EFS_ERR_BUSY;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY);
   exec_rc=EFS_OK;capture_rc=EFS_ERR_STALE;exec_calls=0;   /* a capture that is stale is not an executed transaction */
+  assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&!exec_calls);
+  /* K205: the txid is drawn until its coordinator is the inode shard */
+  exec_rc=EFS_OK;capture_rc=EFS_OK;coord_at=300;exec_calls=0;
+  assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK&&exec_calls==1&&once_seen==1&&txid_tries==300);
+  coord_at=4096;exec_calls=0;
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&!exec_calls);
  }
  puts("utimens PREPARE batch: same commands as one-per-image, one entry and one wait per group, owner row is a guard inside the batch, STALE in a batch ends in a durable ABORT, ABORT proposes nothing PASS");
