@@ -1,6 +1,6 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); [piece 1b](#piece-1b-two-review-findings) (a release under a claim) is built on `claude/k211-1b` with [its checks](#checks-of-piece-1b); piece 2 is a note. On `50e48ec1a` the stuck shape passes 5 of 5 and `below` and `past` still fail 5 of 5, so the verdict stays FAIL. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) is built on `claude/k211-2`, not merged; piece 2 is a note. On `50e48ec1a` the stuck shape passes 5 of 5 and `below` and `past` still fail 5 of 5, so the verdict stays FAIL. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
 NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs.
 
@@ -124,7 +124,7 @@ intel2, on copies of both trees patched by `trace_hooks.py` and [`k211/hooks.py`
 
 ## Fix, two pieces
 
-**Piece 1** (the stuck state; built on `claude/k211-reserve`, not merged): a publication's pin carries the highest size
+**Piece 1** (the stuck state): a publication's pin carries the highest size
 claim of its stages (pin format 3, fresh cluster). A new `O_APPEND` reservation is refused `EBUSY` while a pin of the
 file at the current content epoch claims past its start and its transaction is undecided, or committed and not retired;
 a pin claiming past an open reservation's bound is refused while its transaction is undecided, or aborted and not
@@ -205,17 +205,21 @@ intent**. No run forced the order; there is no hold between a reservation's `PRE
 **2. A release under a claim: real, fixed.** With two reservations open, taking the tail one back
 ([K191](../k/K191.md): the abandon of a reservation whose reply was lost, or the cleanup of a revoked session) lowers the
 watermark and the lane bars. A pin admitted earlier with a claim between the new and the old watermark then lay past the
-bound: its decided commit was `EBUSY` at every apply. The release now asks `efs_meta_pub_claimed_past` too, where the
-plan is made and again after its `PREPARE`s, and leaves a **hole** instead (the watermark stays; the range reads as
+bound: its decided commit was `EBUSY` at every apply. While a lower reservation stays OPEN, the release now asks
+`efs_meta_pub_claimed_past` too, where the plan is made and again after its `PREPARE`s, and leaves a **hole** instead (the watermark stays; the range reads as
 zeros, as a hole completion does). A pin that claims up to the reservation's start, or of a transaction decided `ABORT`,
 keeps nothing.
 
-**The cost.** With the tail as the **only** open reservation, a release deletes the cursor and the bars, so nothing would
-be left stuck, and the fix leaves a hole there too: the size ends at the failed append's end where K191 took it back (to
-the pin's claim, once published). Unit case `test_release_of_the_only_reservation_under_a_pin`; with both claim checks
-removed its publication commits and only that size check fails. Asking only while another reservation is open would keep
-K191's size there (not built). Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a
-release under a [late pin](#late-pins) whose stage has not applied still lowers the watermark.
+**The only open reservation is released** (narrowed on `claude/k211-2`, a coordinator ruling). With no lower reservation
+OPEN a release deletes the cursor and the bars, so nothing bounds the publication and nothing would be left stuck. 1b as
+landed asked about claims there too and left a hole: a failed `O_APPEND` `write()` grew `st_size`, which
+[K191](../k/K191.md) did not. Now `st_size` does not grow; once the other publication applies, it is that publication's
+claim. Until then a new `O_APPEND` reservation is `EBUSY`, as under any claim past its start (the mount asks again; how
+long a mounted writer waits there was not measured). Where an earlier reservation ended while the tail was open, the tail
+is still the only open one and is released the same way.
+
+Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a release under a
+[late pin](#late-pins) whose stage has not applied still lowers the watermark.
 
 ### Fairness, measured
 
@@ -580,7 +584,7 @@ them. Not run under the sanitizers. Command: `make -j8 libefs.a tests/test_k211_
 `nonet`.
 
 Evidence `~/efs-artifacts/k211-1b-20261130/` (`intel2.tar.gz`: every log of both runs; `mutants.out`, `before-fix.txt`,
-run scripts), `SHA256SUMS` sha256 `5f71507abab4fe5a8b2d44864c63121ef56a523b7852ce8dfd00b1054eb1731a`. The stores,
+run scripts); the hash of its `SHA256SUMS` is at the end of the next paragraph. The stores,
 trees and builds on intel2 were deleted; they come from the commits and the scripts. The scripts: `run.sh` (head
 `286937bf1`, units, mounted, then the fairness runs on the probe copy), `m.sh` (the merged head), `mut.sh`.
 
@@ -594,7 +598,7 @@ Python under `nonet` (the 24 above; the added case is in `test_k211_pin_claim`; 
 Shapes, 5 runs each: `beside`, `one`, `idle`, `closed`, `below-idle` no failed call (writer `fsync()` per run 56 to 80,
 120 to 200, and 126 to 132, 127 to 131, 93 to 97 files); `below` writer `fsync()` `EIO` 5 of 5 after 0.4 to 2.1 s, `past`
 5 of 5 after 0.3 to 4.1 s. Not repeated on this head: sanitizers, fairness. Script `m2.sh`, logs `intel2-w176.tar.gz`
-in the evidence directory below; `SHA256SUMS` there now has sha256
+in the evidence directory above; `SHA256SUMS` there has sha256
 `41b8e48a3892d0711738cb95ba4b67a2883dfac9835e8638bf8ea9598f3a3344`.
 
 ## A resend under one transaction id (pin claim)

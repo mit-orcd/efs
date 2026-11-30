@@ -818,18 +818,19 @@ writes share an inode.
   deleted, the watermark returns to its offset, the size does not grow, and the
   next reservation gets that offset. Only the reservation that ends at the
   watermark is released, with nothing published past its offset (the inode row
-  and every active lane row are images of the transaction), no staged
-  publication of anyone reaching past it, and no publication pin claiming past
-  it (K211; also when it is the only OPEN reservation; not a pin of another
-  content epoch, or of a transaction decided ABORT, retired or reclaimed).
-  Stages and pins are scanned for the plan and again once every row is
-  prepared; one found only then answers BUSY, and the next attempt writes a
-  hole. Revoked rows are finished from the
-  highest down, so each is the tail in turn. Any other OPEN row becomes one of
-  the holes above. The last-close step does the
-  same for a revoked owner, answers BUSY while the revoke runs, and writes a
-  hole for a live one: a mount whose flush failed still holds those bytes and
-  may publish them.
+  and every active lane row are images of the transaction) and no staged
+  publication of anyone reaching past it. While a lower reservation stays OPEN,
+  a publication pin claiming past the offset keeps the range too (K211; not a
+  pin of another content epoch, or of a transaction decided ABORT, retired or
+  reclaimed): the watermark would end below that claim and its commit could
+  never apply. With no other OPEN reservation nothing bounds the publication,
+  and the range is released. Stages and pins are scanned for the plan and again
+  once every row is prepared; one found only then answers BUSY, and the next
+  attempt writes a hole. Revoked rows are finished from the highest down, so
+  each is the tail in turn. Any other OPEN row becomes one of the holes above.
+  The last-close step does the same for a revoked owner, answers BUSY while the
+  revoke runs, and writes a hole for a live one: a mount whose flush failed
+  still holds those bytes and may publish them.
 
   **Retirement after a lost reply is decided once (K15/W64).** A reserve
   whose reply never arrives leaves a committed OPEN reservation that its
