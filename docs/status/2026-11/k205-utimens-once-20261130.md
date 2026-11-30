@@ -335,21 +335,30 @@ One decoder, `efs_txn_prepare_decode` (`include/efs/txn.h`), now serves apply (`
 
 A payload that another kind rejects passes: it is a verdict (`PROTO`) that the log advances past.
 
-Still able to stop a group, **by reading**: a well-formed `ALLOC_INODE` `PREPARE` that meets stored rows it cannot use
-(`efs_meta_apply_alloc_prepare` answers `PROTO`, which `src/meta/txn.c` turns into `UNSUPPORTED`; other raw requests
-could write such rows), malformed commands of other tags, and the `EFS_MSG_RAFT` entry above. All under L22.
+Still able to stop a group, **by reading** `src/meta` and `src/kv`:
+
+* a well-formed `ALLOC_INODE` `PREPARE` that meets stored rows it cannot use (`efs_meta_apply_alloc_prepare` answers
+  `PROTO`, which `src/meta/txn.c` turns into `UNSUPPORTED`; other raw requests could write such rows);
+* any command whose apply meets a stored value that does not decode (`lsm_decode_error`, `src/kv/kv_lsm.c`);
+* malformed commands of other tags, and the `EFS_MSG_RAFT` entry above.
+
+The first two depend on stored rows, which the proposal check does not see. The symlink and long-value gate of a
+`PREPARE` (`efs_kv_lsm_require_reader`) answers OK, `INVAL` or an I/O error, none of which stops a group. Raw
+requests that reach any of these are under L22.
 
 ### Checks
 
 **PASS** on `intel1` (as above), source `1d0c30fee`; `tests/faults/efsd` `dc15ca3ef41b…`, `efs-fuse` `3d03f8dd1e8e…`.
 
-* 19 C unit tests and 45 Python harnesses (every harness found that compiles the changed code or includes its header):
-  rc=0. One of them, `tests/faults/test_reduce_scan_unlocked`, first failed to build because the script named the
+* 19 C unit tests and 45 Python harnesses: rc=0. They are the harnesses a search found to slice the changed functions
+  or to include `efs/txn.h` directly; includes through another header were not followed. `make all` built. One of them, `tests/faults/test_reduce_scan_unlocked`, first failed to build because the script named the
   wrong target; it passed when built under its own name.
 * Live: the three `K205` gate tests PASS. In `rates.py` (healthy cluster, 10 s a cell) no daemon log has a `refused
-  proposal` line; the only failed calls were 31 `EBUSY` in `utimens()` x8 ([K218](../k/K218.md)). Those runs do no
-  `mkdir()`, so `test_k189_mkdir_exclusive.py` (three members, five cases, a separate build of the same source: efsd
-  `a8811b82ada0…`) was run too: PASS. `mkdir()` sends the only correct `ALLOC_INODE` `PREPARE`.
+  proposal` line; the only failed calls were 31 `EBUSY` in `utimens()` x8 ([K218](../k/K218.md)). A search of those
+  three tests and `rates.py` finds no `mkdir`, so `test_k189_mkdir_exclusive.py` (three members, five cases, a separate
+  build of the same source: efsd `a8811b82ada0…`) was run too: PASS. The one place in `src` that sends an
+  `ALLOC_INODE` `PREPARE` is `host_mkdir_alloc_reserve` (`raft_host.c:21291`), called by the `mkdir()` transaction
+  (`:23375`); which of the live calls went through it is not logged.
 * Mutants: 38 of 38 killed, each by a failing check or an abort of the compiled test; the restored tree passed. In the
   first round the two mutants that remove the proposal check and the batch check stopped on a compiler warning, which
   tests nothing; they were rewritten to compile and all 38 run again.
