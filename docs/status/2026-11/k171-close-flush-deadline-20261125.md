@@ -23,7 +23,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The owed abandon's pace and the halted leader over RDMA ([section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29)), `a9bd9dfb1`: the worker's sleep backoff is replaced by a paced wait that events end, PASS on `xorinox` for the runs listed. Over RDMA on `fcstor005` an owed abandon was answered 15.0 s after the quorum returned, and `open()` and `mkdir()` begun then succeeded only after 30.1 s, with the change and without it: the test's 20 s bound FAILS there. NOTRUN: `make test`, `make test-all`, a cluster across hosts.**
 - **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries; a measured condition that is not in this head cuts that to about 5 % (its counts overlap the old range). NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
 - **Sections 41 and 42 (Nov 29), `bdd897d43`:** of the review's five should-fix points, 1 (a flush thread erased or wrapped the count of waiting chunks, which made section 40's mounted test fail about 1 run in 10), 2 and 5 are fixed; 3 (a failed background REPORT) and 4 are stated limits. **PASS on `xorinox`** for the runs of section 42 (units, mounted over loopback TCP, idle test 30 of 30; TSan, ASan/UBSan and the capture on `0d2191025`; mutants on `67e12b506`). NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts; the missed-REPORT-slot ask mounted at 64 slots. Not merged into devel.
-- **K208, `fsync()` beside another mount's shrinks ([section 43](#43-k208-fsync-beside-another-mounts-shrinks-nov-29)), `1c9c186ce` on `xorinox`: FAIL (not green).** On that head alone, the new test and the facts burst cell pass; 6 of 18 runs 6 at a time exceed the latency bound without an errno. A committed publication that a shard goes on refusing for as long as watched (about 2 minutes) was hit once on devel `3c8386d72` too (a build with logging hooks; no hit on an unhooked devel build): server code, open.
+- **K208, `fsync()` beside another mount's shrinks ([section 43](#43-k208-fsync-beside-another-mounts-shrinks-nov-29)), `1c9c186ce` on `xorinox`: FAIL (not green).** On that head alone, the new test and the facts burst cell pass; 6 of 18 runs 6 at a time exceed the latency bound without an errno. A committed publication that a shard goes on refusing for as long as watched (about 2 minutes) was hit once on devel `3c8386d72` too (a build with logging hooks; no hit on an unhooked devel build): server code, open. **Rerun on devel `442c86344` (Nov 30, [results](#rerun-on-devel-442c86344-results-and-recommendation)), merged tree `328b3aee6`: PASS against the rerun's criterion, merge recommended. The test still FAILs 10 of 18 runs 6 at a time (no errno), so it stays out of the gate.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -3499,3 +3499,39 @@ Raw logs (and the stopped stores of the devel hit, kept while the refusal above 
 | 3 | K209, pooled over (2) and (3): M's runs with a refusal line are at most D's plus 1, and M's precursors per 1,000 publication transactions are at most twice D's |
 
 Drop if 1 fails, or if 2 shows an errno kind of M's without a refusal line. If only 3 fails: merge after K209's fix.
+
+### Rerun on devel `442c86344`: results and recommendation
+
+**Recommendation: merge.** All three rows PASS. Merging does not make `fsync()` beside shrinks free of 3 s waits, and does not close K209.
+
+| # | Merged tree M | Devel D | Row |
+|---|---|---|---|
+| 1 Burst cell, 4 of 4 | no errno; 592 to 614 `fsync()` in 60 s, longest 0.45 s; longest stale round 5 ms | `fsync()` -1 `EIO` after 30.0 s, 4 of 4; 16 or 17 `fsync()` before it; stale rounds 3.16 to 3.18 s | PASS |
+| 2 K208 test, 18 runs 6 at a time: application errnos; wrong bytes or size on B | 0; none | 0; none | |
+| runs with a stale round of 2,000 ms or more (such rounds); runs that pass | 10 of 18 (26); 8 of 18 | 18 of 18 (363); 0 of 18 | PASS |
+| longest `fsync()`; `fsync()` calls in all 18 runs | 8.46 s; 1,294 | 12.03 s; 687 | |
+| 3 K209, loaded and stress pooled: runs with a refusal line | 0 of 24 | 0 of 24 | |
+| precursors per 1,000 publication transactions | 6.1 (102 of 16,674) | 7.0 (103 of 14,800) | PASS |
+
+M alone, 6 runs one after another: 6 PASS, longest `fsync()` 2.28 s.
+
+**Row 3 per workload.** The pool is dominated by the stress runs.
+
+| Workload | M | D |
+|---|---|---|
+| Loaded test: precursors per 1,000 transactions (count; runs with one) | **72.6** (50 of 689; 16 of 18), 3.7 times D: this workload alone would fail the row | 19.7 (10 of 508; 7 of 18) |
+| Stress | 3.3 (52 of 15,985) | 6.5 (93 of 14,292) |
+| Stress, only the runs whose shrinks went through (below) | 6.5 (51 of 7,832) | 10.3 (91 of 8,867) |
+| Burst cell (not in the row) | 5.8 (16 of 2,769) | 0 of 77: devel stalls and publishes little |
+
+**What the count is** (diagnosis, run after the criterion and not part of it). `order.py` counts a stage written again after any `RESOLVE`; a new attempt after an abort writes its stage again by design. [`census_split.py`](../../../scripts/evidence/k208/census_split.py) splits by that `RESOLVE`'s decision. In 14 further clusters (6 loaded runs and 1 stress run per tree) every counted `TXN_RETIRE` was the abort kind: M 51, D 3; after a commit, which is K209's case, **0 on both**. In their saved Raft logs, each of the 145 shard cases was followed by an abort `RESOLVE`. The criterion runs' Raft logs were not kept, so the kinds of their counts are unknown. A stage written again after a **commit** (with no retire over it) was more frequent on M: 118 in 223 transactions against 14 in 166 under the loaded test, 81 in 2,631 against 12 in 2,639 in the stress run (D's shrinks did not go through in that one). That is K209's first ingredient; its fix is still needed on either tree.
+
+**The 3 s rounds that remain on M.** All 26 follow a finisher abort and a `partial` receipt in the member logs, within the round or 0.5 s before it ([`rerun_slow.py`](../../../scripts/evidence/k208/rerun_slow.py)); on devel 12 of 363 do, the rest are the writer-view wait the change removes. A bound is not raised for this: the test stays out of `make test-all` (listed in `tests/test_make_test_recipe.py` as run by hand) until that server path is changed.
+
+**New or old, not K208's: every later `ftruncate()` -1 `EBUSY`.** Stress, 7 pairs: in 3 runs of M and 3 of D, 1 to 4 shrinks went through and then each `ftruncate()` returned -1 `EBUSY`, about 8.3 s apart, until the run ended (17 or 18 calls), while `fsync()` kept returning 0. Expected: 0. Nov 29 runs on `xorinox` of trees without waves 167 and 168 (logging hooks) show the like, after 5 to 17 shrinks. Cause not traced; server and shrink path, which this change does not touch. Mount and member logs kept (stores removed).
+
+**Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts, `fcstor005`, mounted tests other than those above. Units on the merged tree: 54 of 56 client harnesses PASS on `xorinox` (one needs `graphify-out`, left out of the copy; one is a tool that needs arguments); on macOS 54 of 56 (one does not compile there, on devel either; the same tool); the four changed harnesses PASS under TSan and ASan/UBSan, no report; mutants 11 of 11.
+
+**Reproduce.** Trees: `git archive 328b3aee6` and `git archive 442c86344` (without `graphify-out` and `results`), each into `~/efs-k171/<k208m|k208d>`; into D also `census_run.py`, `stuck_resolve.py` and the test. `order.py`: `git show f11d2855b:scripts/evidence/k209/order.py` (branch `claude/k204-truncate-pins-8bdca0`; sha256 `12f279d5280cf4ac471a52bfc2f6ae119ab4100203f7f93e6a3cad2089b73945`). Then [`rerun.sh`](../../../scripts/evidence/k208/rerun.sh): `build`; `facts <tree> a|b`; `load <tree> 1 6`, `7 12`, `13 18`; `test k208m 1 6`; `stress <tree> 1`..`6`, both trees at once. Totals: [`rerun_sum.py`](../../../scripts/evidence/k208/rerun_sum.py). Binaries (sha256 prefixes): M `efs-fuse` `99fb7600de252430`, `tests/faults/efsd` `03e268a089eea07d`; D `54b261aebebea1eb`, `32a9b82d9b47ba88`. Rocky 10, gcc 14.3, Python 3.12, 16 cores, buffered I/O; run directories on `/`, 11 GB free, no run stopped for space. Every call ended within 300 s; no mount or process left; trees and run directories removed.
+
+Raw logs, kept cluster logs and the diagnosis Raft logs: `/Users/mike/efs-artifacts/k208r-20261130/` on the Mac, `SHA256SUMS` sha256 `e307ccf4630cbde60627f763f2d74cc4a964b01c1e344ba79ff7a7518f47270b`.
