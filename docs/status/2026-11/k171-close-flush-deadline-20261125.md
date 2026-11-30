@@ -3581,7 +3581,7 @@ Create `/tmp/efs-k208-view` first and remove it afterwards.
 
 | | Before | Now |
 |---|---|---|
-| **B.** The cache is full; a `write()` on file A publishes file B to make room, and that REPORT ends with no known outcome | A's `write()` returned -1 `EIO` at once, nothing stored; B's data and B's verdict stayed with B | A's `write()` sends B once, tries other files and waits for room. It returns its count when room appears. Ending without room: -1 `EIO` if it met such a file since the last drain that worked, else -1 `EAGAIN` |
+| **B.** The cache is full; a `write()` on file A publishes file B to make room, and that REPORT ends with no known outcome | A's `write()` returned -1 `EIO` at once, nothing stored; B's data and B's verdict stayed with B | A's `write()` sends B once, tries other files and waits for room. It returns its count when room appears. Ending without room: -1 `EIO` if it met such a file since the last drain that worked, else -1 `EAGAIN` (`ENOSPC` when the store refuses as full, K176) |
 | **A.** A `write()` returned its count, the process makes no further call, and one upload or one REPORT fails | Other mounts kept reading the old size and content, without an errno, until a later `write()`, `fsync()`, `close()` or a cache drain | It is asked for again after the next flush-thread upload of a whole chunk that is stored, or the next REPORT that applies, in this client |
 
 Expected by POSIX: another file's writeback error is not the errno of this `write()`; B's loss, if any, is B's `fsync()` or `close()`.
@@ -3777,6 +3777,7 @@ Static review: merge after fixes, nothing blocking. **In POSIX terms:** a `write
 | ASan/UBSan, 19 harnesses | no report; `test_client_memory.py` through its `--sanitize` form (it cannot take a compiler command with options) |
 | Section 42's mounted series and `test_k171_idle_kick.py` | 20 of 20 PASS, in two parts, 5 to 93 s each, no `NOTRUN` |
 | `lost_take.py`, `lost_report.py` | head PASS 3 of 3 each, devel FAIL 3 of 3 each |
+| `test_k176_full_store.py` took 93 s in the series (74 to 83 s on the earlier heads): head and reviewed head at the same time, 2 pairs | all 4 PASS; head 75 and 82 s, reviewed head 105 and 79 s; writer phase 50.4 and 58.6 s against 79.5 and 55.6 s, refused `PUT`s logged 478 and 644 against 1,087 and 634. The long shape occurs without the fixes; its cause was not examined |
 | Mutants (macOS) | `pool_mutants.py` `K171: drain:`, `K171: claim`, `K171: failed report`, `K201: kick`, `K171: missed ask` 47 of 47 (its other groups not run), `reclaim_mutants.py` 8 of 8, `scripts/evidence/k208/mutants.py` 13 of 13 killed |
 | Changed unit cases on the reviewed head's sources (macOS) | `pressure_admission`, `client_memory`, `k171_reclaim_count` (`gone`) FAIL as intended. The changed case of `pressure_wait_budget` passes on both: it does not tell them apart |
 
@@ -3791,5 +3792,7 @@ Static review: merge after fixes, nothing blocking. **In POSIX terms:** a `write
 | B's own `write()`s that returned -1 `EIO` while it was filled | none | none |
 
 Binaries (`sha256`, first 16 digits): head `efs-fuse` `017a43b3bb47d33b`, `efsd` `effb1c7a0c7ca322`, `tests/faults/efsd` `75cdb1bba998ebca`, `tests/faults/fullwait-client` `2ae609d9e56eb32b`; devel `a292a3383618bde6`, `7f9190b82f2615b6`, `d9c3af97f134c14c`, `6f2ad0b640962a58`; fault clients of `unknown_drain.py`: head `b1bc5d6e16ed8a95`, devel `be04b1c380a87992`, reviewed head `310848faf289895d`. Logs and the host scripts: `/Users/mike/efs-artifacts/k171c5r-20261130/logs-123bcee77.tar.gz` (`sha256` `28c63dee7a3b9818b935b759ed59b7b73b8f364ee4bcf14716d9f167bd158f1c`). Reproduce with this section's commands under *Reproduce*, plus the two `unknown_drain.py` commands under *Piece B, mounted*; the sliced list here ran at 8 jobs.
+
+The paired runs' logs: `k176ab.tar.gz` beside that archive (`sha256` `9c0c1e62d51a6fa27459dcd5c49b0e0d8db7df3905d1196ca753a601ac8f0e24`). `test_client_memory.py` under TSan ran as `CC=<script> python3 tests/test_client_memory.py`, the script being `exec gcc -fsanitize=thread -g -Wno-tsan "$@"`.
 
 **Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, `unknown_drain.py` on devel (last run on `21bcc61cf`), `stream_cpu.py`, the K208 mounted test.
