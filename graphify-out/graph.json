@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "66bd153765c64b746863a5f585740d778b23eeaf"
+      "source_commit": "5fae772906631a7339d6b678099c07ff18a6aa6d"
     }
   },
   "links": [
@@ -20617,7 +20617,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1846",
+      "source_location": "L1847",
       "target": "efs:file:include/efs/byteorder.h"
     },
     {
@@ -20626,7 +20626,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1896",
+      "source_location": "L1897",
       "target": "efs:file:include/efs/byteorder.h"
     },
     {
@@ -20662,7 +20662,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1844",
+      "source_location": "L1845",
       "target": "efs:file:include/efs/erasure.h"
     },
     {
@@ -20671,7 +20671,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1849",
+      "source_location": "L1850",
       "target": "efs:file:include/efs/erasure.h"
     },
     {
@@ -20689,7 +20689,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1847",
+      "source_location": "L1848",
       "target": "efs:file:include/efs/frag_record.h"
     },
     {
@@ -20698,7 +20698,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1848",
+      "source_location": "L1849",
       "target": "efs:file:include/efs/frag_record.h"
     },
     {
@@ -20770,7 +20770,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1851",
+      "source_location": "L1852",
       "target": "efs:file:include/efs/kv_key.h"
     },
     {
@@ -20788,7 +20788,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1851",
+      "source_location": "L1852",
       "target": "efs:file:include/efs/kv_lsm.h"
     },
     {
@@ -20833,7 +20833,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1851",
+      "source_location": "L1852",
       "target": "efs:file:include/efs/meta_apply.h"
     },
     {
@@ -20851,7 +20851,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1897",
+      "source_location": "L1898",
       "target": "efs:file:include/efs/meta_setattr_command.h"
     },
     {
@@ -20860,7 +20860,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1907",
+      "source_location": "L1908",
       "target": "efs:file:include/efs/metrics.h"
     },
     {
@@ -20887,15 +20887,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1850",
-      "target": "efs:file:include/efs/pack_ledger.h"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1851",
       "target": "efs:file:include/efs/pack_ledger.h"
     },
@@ -20905,7 +20896,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1851",
+      "source_location": "L1852",
+      "target": "efs:file:include/efs/pack_ledger.h"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1852",
       "target": "efs:file:include/efs/pack_mapping.h"
     },
     {
@@ -20914,7 +20914,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1849",
+      "source_location": "L1850",
       "target": "efs:file:include/efs/packed_segment.h"
     },
     {
@@ -20923,7 +20923,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1850",
+      "source_location": "L1851",
       "target": "efs:file:include/efs/packed_segment.h"
     },
     {
@@ -21337,7 +21337,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1881",
+      "source_location": "L1882",
       "target": "efs:file:scripts/decoder_check.py"
     },
     {
@@ -21355,7 +21355,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1920",
+      "source_location": "L1921",
       "target": "efs:file:scripts/evidence/enomem-admission/test_campaign_contract.py"
     },
     {
@@ -21364,7 +21364,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1921",
+      "source_location": "L1922",
       "target": "efs:file:scripts/evidence/enomem-admission/test_namespace_proof.py"
     },
     {
@@ -21373,7 +21373,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1919",
+      "source_location": "L1920",
       "target": "efs:file:scripts/evidence/enomem-admission/test_readiness.py"
     },
     {
@@ -21382,7 +21382,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1922",
+      "source_location": "L1923",
       "target": "efs:file:scripts/evidence/enomem-admission/test_retirement.py"
     },
     {
@@ -21391,17 +21391,8 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1923",
+      "source_location": "L1924",
       "target": "efs:file:scripts/evidence/enomem-admission/test_workload_result.py"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
-      "source_location": "L1912",
-      "target": "efs:file:scripts/evidence/unlock-refusal/check.py"
     },
     {
       "confidence": "EXTRACTED",
@@ -21419,7 +21410,7 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L1914",
-      "target": "efs:file:scripts/evidence/unlock-refusal/test_classification.py"
+      "target": "efs:file:scripts/evidence/unlock-refusal/check.py"
     },
     {
       "confidence": "EXTRACTED",
@@ -21428,6 +21419,15 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L1915",
+      "target": "efs:file:scripts/evidence/unlock-refusal/test_classification.py"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1916",
       "target": "efs:file:scripts/evidence/unlock-refusal/test_classification.py"
     },
     {
@@ -22390,7 +22390,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1832",
+      "source_location": "L1833",
       "target": "efs:file:src/client/read_peer_order.h"
     },
     {
@@ -22597,7 +22597,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1901",
+      "source_location": "L1902",
       "target": "efs:file:src/common/tcp_counts.h"
     },
     {
@@ -22633,7 +22633,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1844",
+      "source_location": "L1845",
       "target": "efs:file:src/data/erasure.c"
     },
     {
@@ -22642,7 +22642,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1845",
+      "source_location": "L1846",
       "target": "efs:file:src/data/erasure.c"
     },
     {
@@ -22804,15 +22804,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1834",
-      "target": "efs:file:src/kv/kv_lsm_internal.h"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1835",
       "target": "efs:file:src/kv/kv_lsm_internal.h"
     },
@@ -22822,7 +22813,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1869",
+      "source_location": "L1836",
+      "target": "efs:file:src/kv/kv_lsm_internal.h"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1870",
       "target": "efs:file:src/kv/kv_lsm_internal.h"
     },
     {
@@ -22840,7 +22840,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1898",
+      "source_location": "L1899",
       "target": "efs:file:src/kv/kv_order.h"
     },
     {
@@ -22867,7 +22867,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1834",
+      "source_location": "L1835",
       "target": "efs:file:src/kv/kv_seg.c"
     },
     {
@@ -22876,7 +22876,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1835",
+      "source_location": "L1836",
       "target": "efs:file:src/kv/kv_seg.c"
     },
     {
@@ -23425,7 +23425,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1842",
+      "source_location": "L1843",
       "target": "efs:file:src/server/directory_sync_group.h"
     },
     {
@@ -23434,7 +23434,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1871",
+      "source_location": "L1872",
       "target": "efs:file:src/server/directory_sync_group.h"
     },
     {
@@ -23461,7 +23461,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1878",
+      "source_location": "L1879",
       "target": "efs:file:src/server/discovery.c"
     },
     {
@@ -23470,7 +23470,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1879",
+      "source_location": "L1880",
       "target": "efs:file:src/server/discovery.c"
     },
     {
@@ -23506,7 +23506,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1890",
+      "source_location": "L1891",
       "target": "efs:file:src/server/efsd.c"
     },
     {
@@ -23695,7 +23695,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1878",
+      "source_location": "L1879",
       "target": "efs:file:src/server/member_store.c"
     },
     {
@@ -23704,7 +23704,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1879",
+      "source_location": "L1880",
       "target": "efs:file:src/server/member_store.c"
     },
     {
@@ -23884,7 +23884,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1861",
+      "source_location": "L1862",
       "target": "efs:file:src/server/raft_host.c"
     },
     {
@@ -23893,7 +23893,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1864",
+      "source_location": "L1865",
       "target": "efs:file:src/server/raft_host.c"
     },
     {
@@ -23902,7 +23902,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1892",
+      "source_location": "L1893",
       "target": "efs:file:src/server/raft_host.c"
     },
     {
@@ -24352,7 +24352,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1890",
+      "source_location": "L1891",
       "target": "efs:file:src/server/server_internal.h"
     },
     {
@@ -24406,7 +24406,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1848",
+      "source_location": "L1849",
       "target": "efs:file:src/server/storage_roots.h"
     },
     {
@@ -24766,7 +24766,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1858",
+      "source_location": "L1859",
       "target": "efs:file:tests/decoders/apply.c"
     },
     {
@@ -24775,16 +24775,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1889",
-      "target": "efs:file:tests/decoders/apply.c"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
-      "source_location": "L1892",
+      "source_location": "L1890",
       "target": "efs:file:tests/decoders/apply.c"
     },
     {
@@ -24802,8 +24793,8 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1877",
-      "target": "efs:file:tests/decoders/check.c"
+      "source_location": "L1894",
+      "target": "efs:file:tests/decoders/apply.c"
     },
     {
       "confidence": "EXTRACTED",
@@ -24821,6 +24812,15 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L1879",
+      "target": "efs:file:tests/decoders/check.c"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1880",
       "target": "efs:file:tests/decoders/check.c"
     },
     {
@@ -24946,7 +24946,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1904",
+      "source_location": "L1905",
       "target": "efs:file:tests/live/read_proof_shutdown_client.c"
     },
     {
@@ -25018,7 +25018,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1838",
+      "source_location": "L1839",
       "target": "efs:file:tests/measure/kv_block_hash_smoke.c"
     },
     {
@@ -25054,7 +25054,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1828",
+      "source_location": "L1829",
       "target": "efs:file:tests/nodirect_fs.c"
     },
     {
@@ -25081,7 +25081,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1764",
+      "source_location": "L1765",
       "target": "efs:file:tests/posix/posix_expiry.py"
     },
     {
@@ -25180,7 +25180,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1778",
+      "source_location": "L1779",
       "target": "efs:file:tests/test_ao_readdir_live.py"
     },
     {
@@ -25468,7 +25468,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1800",
+      "source_location": "L1801",
       "target": "efs:file:tests/test_append_sequence.py"
     },
     {
@@ -25540,7 +25540,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1784",
+      "source_location": "L1785",
       "target": "efs:file:tests/test_append_transaction.c"
     },
     {
@@ -25567,7 +25567,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1821",
+      "source_location": "L1822",
       "target": "efs:file:tests/test_apply_ring.py"
     },
     {
@@ -25666,15 +25666,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1718",
-      "target": "efs:file:tests/test_b6_unavailable.py"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1719",
       "target": "efs:file:tests/test_b6_unavailable.py"
     },
@@ -25694,6 +25685,15 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L1721",
+      "target": "efs:file:tests/test_b6_unavailable.py"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1722",
       "target": "efs:file:tests/test_b6_unavailable.py"
     },
     {
@@ -25738,7 +25738,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_b_geometry.c"
     },
     {
@@ -25792,7 +25792,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_b_geometry.py"
     },
     {
@@ -25828,7 +25828,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1767",
+      "source_location": "L1768",
       "target": "efs:file:tests/test_ba_delete_accounting.c"
     },
     {
@@ -25864,15 +25864,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1768",
-      "target": "efs:file:tests/test_ba_upload_retire.c"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1769",
       "target": "efs:file:tests/test_ba_upload_retire.c"
     },
@@ -25891,6 +25882,15 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
+      "source_location": "L1771",
+      "target": "efs:file:tests/test_ba_upload_retire.c"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
       "source_location": "L557",
       "target": "efs:file:tests/test_ba_upload_retire.c"
     },
@@ -25900,7 +25900,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1791",
+      "source_location": "L1792",
       "target": "efs:file:tests/test_bench_cli.py"
     },
     {
@@ -25954,7 +25954,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1792",
+      "source_location": "L1793",
       "target": "efs:file:tests/test_bench_profile.py"
     },
     {
@@ -26152,7 +26152,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1855",
+      "source_location": "L1856",
       "target": "efs:file:tests/test_child_vec_index.c"
     },
     {
@@ -26233,7 +26233,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1804",
+      "source_location": "L1805",
       "target": "efs:file:tests/test_client_memory.py"
     },
     {
@@ -26251,7 +26251,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1755",
+      "source_location": "L1756",
       "target": "efs:file:tests/test_client_processes.py"
     },
     {
@@ -26440,7 +26440,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1749",
+      "source_location": "L1750",
       "target": "efs:file:tests/test_conn_idle_reap.py"
     },
     {
@@ -26530,7 +26530,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1819",
+      "source_location": "L1820",
       "target": "efs:file:tests/test_create_retry_ack.py"
     },
     {
@@ -26557,15 +26557,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1788",
-      "target": "efs:file:tests/test_d39_model.py"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1789",
       "target": "efs:file:tests/test_d39_model.py"
     },
@@ -26584,6 +26575,15 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
+      "source_location": "L1791",
+      "target": "efs:file:tests/test_d39_model.py"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
       "source_location": "L857",
       "target": "efs:file:tests/test_d4_driver.py"
     },
@@ -26593,7 +26593,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1725",
+      "source_location": "L1726",
       "target": "efs:file:tests/test_d4_plateau.py"
     },
     {
@@ -26602,7 +26602,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1722",
+      "source_location": "L1723",
       "target": "efs:file:tests/test_d4_progress.py"
     },
     {
@@ -26809,7 +26809,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1753",
+      "source_location": "L1754",
       "target": "efs:file:tests/test_dir_ops_busy.py"
     },
     {
@@ -26854,7 +26854,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1871",
+      "source_location": "L1872",
       "target": "efs:file:tests/test_directory_sync_group.c"
     },
     {
@@ -26890,15 +26890,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1732",
-      "target": "efs:file:tests/test_e3_catchup.py"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1733",
       "target": "efs:file:tests/test_e3_catchup.py"
     },
@@ -26917,7 +26908,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1803",
+      "source_location": "L1735",
+      "target": "efs:file:tests/test_e3_catchup.py"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1804",
       "target": "efs:file:tests/test_efs_commands.py"
     },
     {
@@ -27007,7 +27007,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1762",
+      "source_location": "L1763",
       "target": "efs:file:tests/test_expiry_policy_live.py"
     },
     {
@@ -27277,7 +27277,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_frag_record.c"
     },
     {
@@ -27844,7 +27844,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1712",
+      "source_location": "L1713",
       "target": "efs:file:tests/test_k109_stalled_member_unmount.py"
     },
     {
@@ -27853,7 +27853,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1761",
+      "source_location": "L1762",
       "target": "efs:file:tests/test_k110_barrier_history.py"
     },
     {
@@ -28510,7 +28510,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1735",
+      "source_location": "L1736",
       "target": "efs:file:tests/test_k136_removed_parent.py"
     },
     {
@@ -28519,7 +28519,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1731",
+      "source_location": "L1732",
       "target": "efs:file:tests/test_k136_replica_digest.py"
     },
     {
@@ -28537,7 +28537,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1730",
+      "source_location": "L1731",
       "target": "efs:file:tests/test_k136_utimens_lanes.py"
     },
     {
@@ -28582,7 +28582,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1736",
+      "source_location": "L1737",
       "target": "efs:file:tests/test_k138_split_admission.py"
     },
     {
@@ -28609,7 +28609,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1751",
+      "source_location": "L1752",
       "target": "efs:file:tests/test_k148_dead_coordinator.py"
     },
     {
@@ -28699,17 +28699,8 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1728",
+      "source_location": "L1729",
       "target": "efs:file:tests/test_k152_double_stale.py"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
-      "source_location": "L1737",
-      "target": "efs:file:tests/test_k154_foreign_retry.py"
     },
     {
       "confidence": "EXTRACTED",
@@ -28736,7 +28727,7 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L1740",
-      "target": "efs:file:tests/test_k154_prepared_retry.py"
+      "target": "efs:file:tests/test_k154_foreign_retry.py"
     },
     {
       "confidence": "EXTRACTED",
@@ -28753,7 +28744,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1757",
+      "source_location": "L1742",
+      "target": "efs:file:tests/test_k154_prepared_retry.py"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1758",
       "target": "efs:file:tests/test_k157_stop_lock.py"
     },
     {
@@ -29131,7 +29131,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1756",
+      "source_location": "L1757",
       "target": "efs:file:tests/test_k177_stop_window.py"
     },
     {
@@ -29149,7 +29149,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1742",
+      "source_location": "L1743",
       "target": "efs:file:tests/test_k184_create_stale.py"
     },
     {
@@ -29239,7 +29239,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1746",
+      "source_location": "L1747",
       "target": "efs:file:tests/test_k189_commit_aborted.py"
     },
     {
@@ -29248,7 +29248,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1743",
+      "source_location": "L1744",
       "target": "efs:file:tests/test_k189_mkdir_exclusive.py"
     },
     {
@@ -29257,7 +29257,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1744",
+      "source_location": "L1745",
       "target": "efs:file:tests/test_k189_name_matrix.py"
     },
     {
@@ -29266,7 +29266,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1745",
+      "source_location": "L1746",
       "target": "efs:file:tests/test_k189_split_existing.py"
     },
     {
@@ -29338,7 +29338,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1748",
+      "source_location": "L1749",
       "target": "efs:file:tests/test_k192_mknod_burst.py"
     },
     {
@@ -29347,7 +29347,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1747",
+      "source_location": "L1748",
       "target": "efs:file:tests/test_k193_kind_errnos.py"
     },
     {
@@ -29428,7 +29428,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1711",
+      "source_location": "L1712",
       "target": "efs:file:tests/test_k204_own_marks.py"
     },
     {
@@ -29437,7 +29437,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1710",
+      "source_location": "L1711",
       "target": "efs:file:tests/test_k204_pin_finish.py"
     },
     {
@@ -29500,7 +29500,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1775",
+      "source_location": "L1776",
       "target": "efs:file:tests/test_k22_leader_admission.py"
     },
     {
@@ -29509,7 +29509,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1774",
+      "source_location": "L1775",
       "target": "efs:file:tests/test_k22_snapshot_import.py"
     },
     {
@@ -29635,7 +29635,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1760",
+      "source_location": "L1761",
       "target": "efs:file:tests/test_k36_recovery.py"
     },
     {
@@ -29644,7 +29644,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1765",
+      "source_location": "L1766",
       "target": "efs:file:tests/test_k36_segment_recovery.py"
     },
     {
@@ -29698,7 +29698,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1714",
+      "source_location": "L1715",
       "target": "efs:file:tests/test_k38_shared_chunk_pressure.py"
     },
     {
@@ -29761,7 +29761,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1729",
+      "source_location": "L1730",
       "target": "efs:file:tests/test_k43_coordinator_kill.py"
     },
     {
@@ -29770,7 +29770,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1777",
+      "source_location": "L1778",
       "target": "efs:file:tests/test_k48_readdir.py"
     },
     {
@@ -29842,7 +29842,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1780",
+      "source_location": "L1781",
       "target": "efs:file:tests/test_k96_status_slots_live.py"
     },
     {
@@ -29914,7 +29914,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1834",
+      "source_location": "L1835",
       "target": "efs:file:tests/test_kv_block_hash.c"
     },
     {
@@ -29950,7 +29950,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1866",
+      "source_location": "L1867",
       "target": "efs:file:tests/test_kv_compact_manifest_view.c"
     },
     {
@@ -29995,7 +29995,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1868",
+      "source_location": "L1869",
       "target": "efs:file:tests/test_kv_fold_reopen.c"
     },
     {
@@ -30004,7 +30004,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1869",
+      "source_location": "L1870",
       "target": "efs:file:tests/test_kv_fold_reopen.c"
     },
     {
@@ -30031,7 +30031,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1807",
+      "source_location": "L1808",
       "target": "efs:file:tests/test_kv_insertion_buffer.c"
     },
     {
@@ -30085,7 +30085,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1781",
+      "source_location": "L1782",
       "target": "efs:file:tests/test_kv_lsm.c"
     },
     {
@@ -30112,7 +30112,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1786",
+      "source_location": "L1787",
       "target": "efs:file:tests/test_kv_lsm_concurrent.c"
     },
     {
@@ -30148,7 +30148,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1869",
+      "source_location": "L1870",
       "target": "efs:file:tests/test_kv_manifest_order.c"
     },
     {
@@ -30238,7 +30238,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1835",
+      "source_location": "L1836",
       "target": "efs:file:tests/test_kv_seg_bloom.c"
     },
     {
@@ -30301,7 +30301,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1856",
+      "source_location": "L1857",
       "target": "efs:file:tests/test_kv_seg_stdio.c"
     },
     {
@@ -30346,7 +30346,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1857",
+      "source_location": "L1858",
       "target": "efs:file:tests/test_kv_snap_import.c"
     },
     {
@@ -30490,7 +30490,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1798",
+      "source_location": "L1799",
       "target": "efs:file:tests/test_leak_gate.py"
     },
     {
@@ -30697,7 +30697,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1817",
+      "source_location": "L1818",
       "target": "efs:file:tests/test_make_test_recipe.py"
     },
     {
@@ -30706,7 +30706,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1808",
+      "source_location": "L1809",
       "target": "efs:file:tests/test_make_test_summary_runner.py"
     },
     {
@@ -30724,7 +30724,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1717",
+      "source_location": "L1718",
       "target": "efs:file:tests/test_member_limit.py"
     },
     {
@@ -30859,7 +30859,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1815",
+      "source_location": "L1816",
       "target": "efs:file:tests/test_meta_apply.c"
     },
     {
@@ -31003,7 +31003,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1713",
+      "source_location": "L1714",
       "target": "efs:file:tests/test_mount_silent_member.py"
     },
     {
@@ -31534,7 +31534,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1716",
+      "source_location": "L1717",
       "target": "efs:file:tests/test_operator_workflows.py"
     },
     {
@@ -31543,7 +31543,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1771",
+      "source_location": "L1772",
       "target": "efs:file:tests/test_opid_admission.py"
     },
     {
@@ -31552,7 +31552,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1820",
+      "source_location": "L1821",
       "target": "efs:file:tests/test_opid_refresh_ack.py"
     },
     {
@@ -31588,7 +31588,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1785",
+      "source_location": "L1786",
       "target": "efs:file:tests/test_orcd_verify_resume.py"
     },
     {
@@ -31669,7 +31669,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_pack_candidate_alive.c"
     },
     {
@@ -31696,7 +31696,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1726",
+      "source_location": "L1727",
       "target": "efs:file:tests/test_pack_dup_candidate.py"
     },
     {
@@ -31732,7 +31732,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_pack_ledger.c"
     },
     {
@@ -31768,7 +31768,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_pack_ledger_recovery.c"
     },
     {
@@ -31822,7 +31822,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_pack_switch.c"
     },
     {
@@ -31858,7 +31858,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_pack_validate_once.c"
     },
     {
@@ -31894,7 +31894,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_packed_reader.c"
     },
     {
@@ -31930,7 +31930,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_packed_segment.c"
     },
     {
@@ -32020,7 +32020,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1822",
+      "source_location": "L1823",
       "target": "efs:file:tests/test_posix_phase_trace.py"
     },
     {
@@ -32182,7 +32182,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1727",
+      "source_location": "L1728",
       "target": "efs:file:tests/test_pub_unit_forward_abort.py"
     },
     {
@@ -32380,7 +32380,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1723",
+      "source_location": "L1724",
       "target": "efs:file:tests/test_pump_logging.py"
     },
     {
@@ -32533,7 +32533,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1816",
+      "source_location": "L1817",
       "target": "efs:file:tests/test_put_retry_budget.py"
     },
     {
@@ -33019,7 +33019,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1772",
+      "source_location": "L1773",
+      "target": "efs:file:tests/test_query_delta.c"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1797",
       "target": "efs:file:tests/test_query_delta.c"
     },
     {
@@ -33029,15 +33038,6 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L1796",
-      "target": "efs:file:tests/test_query_delta.c"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
-      "source_location": "L1795",
       "target": "efs:file:tests/test_query_dirty_fallback_negative.py"
     },
     {
@@ -33118,15 +33118,6 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1809",
-      "target": "efs:file:tests/test_query_disk_io.c"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
       "source_location": "L1810",
       "target": "efs:file:tests/test_query_disk_io.c"
     },
@@ -33163,7 +33154,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1754",
+      "source_location": "L1814",
+      "target": "efs:file:tests/test_query_disk_io.c"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1755",
       "target": "efs:file:tests/test_query_first_catalog.py"
     },
     {
@@ -33334,7 +33334,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1794",
+      "source_location": "L1795",
       "target": "efs:file:tests/test_query_sort_peak_negative.py"
     },
     {
@@ -33352,7 +33352,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1793",
+      "source_location": "L1794",
       "target": "efs:file:tests/test_query_subtree_negative.py"
     },
     {
@@ -33424,7 +33424,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1773",
+      "source_location": "L1774",
       "target": "efs:file:tests/test_raft_ack_window.py"
     },
     {
@@ -33487,7 +33487,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1797",
+      "source_location": "L1798",
       "target": "efs:file:tests/test_raft_rotate_stall.py"
     },
     {
@@ -33523,7 +33523,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1814",
+      "source_location": "L1815",
       "target": "efs:file:tests/test_raft_store.c"
     },
     {
@@ -33901,7 +33901,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1759",
+      "source_location": "L1760",
       "target": "efs:file:tests/test_read_proof_shutdown.py"
     },
     {
@@ -34162,7 +34162,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1766",
+      "source_location": "L1767",
       "target": "efs:file:tests/test_reclaim.c"
     },
     {
@@ -34540,7 +34540,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1750",
+      "source_location": "L1751",
       "target": "efs:file:tests/test_report_stepdown.py"
     },
     {
@@ -34702,7 +34702,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1799",
+      "source_location": "L1800",
       "target": "efs:file:tests/test_sanitizer_gate.py"
     },
     {
@@ -34738,7 +34738,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1852",
+      "source_location": "L1853",
       "target": "efs:file:tests/test_segment_reply.c"
     },
     {
@@ -34747,7 +34747,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1782",
+      "source_location": "L1783",
       "target": "efs:file:tests/test_server_processes.py"
     },
     {
@@ -34855,7 +34855,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1806",
+      "source_location": "L1807",
       "target": "efs:file:tests/test_session_latch_tsan.py"
     },
     {
@@ -34918,7 +34918,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1763",
+      "source_location": "L1764",
       "target": "efs:file:tests/test_settings_listing.py"
     },
     {
@@ -34972,7 +34972,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1758",
+      "source_location": "L1759",
       "target": "efs:file:tests/test_shutdown_stuck_worker.py"
     },
     {
@@ -35080,7 +35080,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1844",
+      "source_location": "L1845",
       "target": "efs:file:tests/test_small_segment.c"
     },
     {
@@ -35089,7 +35089,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1845",
+      "source_location": "L1846",
       "target": "efs:file:tests/test_small_segment.c"
     },
     {
@@ -35125,16 +35125,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1861",
-      "target": "efs:file:tests/test_snap_import_host.c"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
-      "source_location": "L1863",
+      "source_location": "L1862",
       "target": "efs:file:tests/test_snap_import_host.c"
     },
     {
@@ -35161,6 +35152,15 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
+      "source_location": "L1866",
+      "target": "efs:file:tests/test_snap_import_host.c"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
       "source_location": "L1122",
       "target": "efs:file:tests/test_snap_import_pump.c"
     },
@@ -35171,15 +35171,6 @@
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
       "source_location": "L185",
-      "target": "efs:file:tests/test_snap_import_pump.c"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "references_path",
-      "source": "efs:file:Makefile",
-      "source_file": "Makefile",
-      "source_location": "L1860",
       "target": "efs:file:tests/test_snap_import_pump.c"
     },
     {
@@ -35206,7 +35197,16 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1887",
+      "source_location": "L1863",
+      "target": "efs:file:tests/test_snap_import_pump.c"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "references_path",
+      "source": "efs:file:Makefile",
+      "source_file": "Makefile",
+      "source_location": "L1888",
       "target": "efs:file:tests/test_soak.py"
     },
     {
@@ -35566,7 +35566,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1818",
+      "source_location": "L1819",
       "target": "efs:file:tests/test_stage_evict_lru.py"
     },
     {
@@ -35611,7 +35611,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1724",
+      "source_location": "L1725",
       "target": "efs:file:tests/test_stop_blocked_stderr.py"
     },
     {
@@ -35647,7 +35647,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1715",
+      "source_location": "L1716",
       "target": "efs:file:tests/test_stop_progress.py"
     },
     {
@@ -35683,7 +35683,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1805",
+      "source_location": "L1806",
       "target": "efs:file:tests/test_storage_principles.py"
     },
     {
@@ -35692,7 +35692,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1802",
+      "source_location": "L1803",
       "target": "efs:file:tests/test_storage_root_inventory.py"
     },
     {
@@ -35728,7 +35728,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1801",
+      "source_location": "L1802",
       "target": "efs:file:tests/test_store_durability.c"
     },
     {
@@ -35737,7 +35737,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1842",
+      "source_location": "L1843",
       "target": "efs:file:tests/test_store_durability.c"
     },
     {
@@ -35917,7 +35917,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1901",
+      "source_location": "L1902",
       "target": "efs:file:tests/test_tcp_counts.c"
     },
     {
@@ -36286,7 +36286,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1787",
+      "source_location": "L1788",
       "target": "efs:file:tests/test_txn_retire.c"
     },
     {
@@ -36493,7 +36493,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1842",
+      "source_location": "L1843",
       "target": "efs:file:tests/test_verification_matrix.c"
     },
     {
@@ -36511,7 +36511,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1783",
+      "source_location": "L1784",
       "target": "efs:file:tests/test_w125_harness.py"
     },
     {
@@ -36520,7 +36520,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1776",
+      "source_location": "L1777",
       "target": "efs:file:tests/test_w130_dir_fault.py"
     },
     {
@@ -36565,7 +36565,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1752",
+      "source_location": "L1753",
       "target": "efs:file:tests/test_w159_apply_wait.py"
     },
     {
@@ -36574,7 +36574,7 @@
       "relation": "references_path",
       "source": "efs:file:Makefile",
       "source_file": "Makefile",
-      "source_location": "L1779",
+      "source_location": "L1780",
       "target": "efs:file:tests/test_w166_authority.py"
     },
     {
@@ -94031,7 +94031,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_124"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_125"
     },
     {
       "confidence": "EXTRACTED",
@@ -94040,7 +94040,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_170"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_171"
     },
     {
       "confidence": "EXTRACTED",
@@ -94049,7 +94049,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_195"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_196"
     },
     {
       "confidence": "EXTRACTED",
@@ -94067,7 +94067,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_205"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_206"
     },
     {
       "confidence": "EXTRACTED",
@@ -94076,7 +94076,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_213"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_214"
     },
     {
       "confidence": "EXTRACTED",
@@ -94085,7 +94085,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_68"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_69"
     },
     {
       "confidence": "EXTRACTED",
@@ -94094,7 +94094,7 @@
       "source": "efs:file:scripts/evidence/k205/forced_prepare.py",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
       "source_location": "L1",
-      "target": "scripts_evidence_k205_forced_prepare_rationale_83"
+      "target": "scripts_evidence_k205_forced_prepare_rationale_84"
     },
     {
       "confidence": "EXTRACTED",
@@ -468553,7 +468553,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:faulthandler",
       "weight": 1.0
     },
@@ -468565,7 +468565,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:json",
       "weight": 1.0
     },
@@ -468577,7 +468577,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L35",
+      "source_location": "L36",
       "target": "efs:import-boundary:k33_daemons",
       "weight": 1.0
     },
@@ -468589,7 +468589,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -468601,7 +468601,7 @@
       "relation": "imports_from",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L29",
+      "source_location": "L30",
       "target": "efs:import-boundary:pathlib",
       "weight": 1.0
     },
@@ -468613,7 +468613,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:re",
       "weight": 1.0
     },
@@ -468625,7 +468625,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:signal",
       "weight": 1.0
     },
@@ -468637,7 +468637,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:subprocess",
       "weight": 1.0
     },
@@ -468649,7 +468649,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:sys",
       "weight": 1.0
     },
@@ -468661,7 +468661,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:tempfile",
       "weight": 1.0
     },
@@ -468673,7 +468673,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "efs:import-boundary:time",
       "weight": 1.0
     },
@@ -468684,7 +468684,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L104",
+      "source_location": "L105",
       "target": "scripts_evidence_k205_forced_prepare_anywhere",
       "weight": 1.0
     },
@@ -468695,7 +468695,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L77",
+      "source_location": "L78",
       "target": "scripts_evidence_k205_forced_prepare_arm",
       "weight": 1.0
     },
@@ -468706,7 +468706,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L169",
+      "source_location": "L170",
       "target": "scripts_evidence_k205_forced_prepare_call",
       "weight": 1.0
     },
@@ -468717,7 +468717,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L194",
+      "source_location": "L195",
       "target": "scripts_evidence_k205_forced_prepare_caught_up",
       "weight": 1.0
     },
@@ -468728,7 +468728,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L224",
+      "source_location": "L225",
       "target": "scripts_evidence_k205_forced_prepare_changed",
       "weight": 1.0
     },
@@ -468739,7 +468739,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L179",
+      "source_location": "L180",
       "target": "scripts_evidence_k205_forced_prepare_done",
       "weight": 1.0
     },
@@ -468750,7 +468750,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L41",
+      "source_location": "L42",
       "target": "scripts_evidence_k205_forced_prepare_free_port",
       "weight": 1.0
     },
@@ -468763,7 +468763,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L52",
+      "source_location": "L53",
       "target": "scripts_evidence_k205_forced_prepare_free_port",
       "weight": 1.0
     },
@@ -468774,7 +468774,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L186",
+      "source_location": "L187",
       "target": "scripts_evidence_k205_forced_prepare_full",
       "weight": 1.0
     },
@@ -468785,7 +468785,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L99",
+      "source_location": "L100",
       "target": "scripts_evidence_k205_forced_prepare_held_tx",
       "weight": 1.0
     },
@@ -468796,7 +468796,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L123",
+      "source_location": "L124",
       "target": "scripts_evidence_k205_forced_prepare_lead",
       "weight": 1.0
     },
@@ -468807,7 +468807,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L116",
+      "source_location": "L117",
       "target": "scripts_evidence_k205_forced_prepare_leader",
       "weight": 1.0
     },
@@ -468818,7 +468818,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L93",
+      "source_location": "L94",
       "target": "scripts_evidence_k205_forced_prepare_line",
       "weight": 1.0
     },
@@ -468829,7 +468829,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L73",
+      "source_location": "L74",
       "target": "scripts_evidence_k205_forced_prepare_path",
       "weight": 1.0
     },
@@ -468840,7 +468840,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L82",
+      "source_location": "L83",
       "target": "scripts_evidence_k205_forced_prepare_release",
       "weight": 1.0
     },
@@ -468851,7 +468851,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L204",
+      "source_location": "L205",
       "target": "scripts_evidence_k205_forced_prepare_rows",
       "weight": 1.0
     },
@@ -468862,7 +468862,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L212",
+      "source_location": "L213",
       "target": "scripts_evidence_k205_forced_prepare_settled",
       "weight": 1.0
     },
@@ -468873,7 +468873,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L67",
+      "source_location": "L68",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -468885,7 +468885,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k205_forced_prepare",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L28",
+      "source_location": "L29",
       "target": "socket",
       "weight": 1.0
     },
@@ -468897,7 +468897,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_anywhere",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L105",
+      "source_location": "L106",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -468909,7 +468909,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_arm",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L78",
+      "source_location": "L79",
       "target": "scripts_evidence_k205_forced_prepare_path",
       "weight": 1.0
     },
@@ -468921,7 +468921,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_call",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L172",
+      "source_location": "L173",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -468933,7 +468933,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_caught_up",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L198",
+      "source_location": "L199",
       "target": "scripts_evidence_k205_forced_prepare_leader",
       "weight": 1.0
     },
@@ -468945,7 +468945,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_done",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L180",
+      "source_location": "L181",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -468957,7 +468957,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_held_tx",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L100",
+      "source_location": "L101",
       "target": "scripts_evidence_k205_forced_prepare_line",
       "weight": 1.0
     },
@@ -468969,7 +468969,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_lead",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L128",
+      "source_location": "L129",
       "target": "scripts_evidence_k205_forced_prepare_leader",
       "weight": 1.0
     },
@@ -468981,7 +468981,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_lead",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L127",
+      "source_location": "L128",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -468993,7 +468993,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_line",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L94",
+      "source_location": "L95",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -469002,9 +469002,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_124",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_125",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L124",
+      "source_location": "L125",
       "target": "scripts_evidence_k205_forced_prepare_lead",
       "weight": 1.0
     },
@@ -469013,9 +469013,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_170",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_171",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L170",
+      "source_location": "L171",
       "target": "scripts_evidence_k205_forced_prepare_call",
       "weight": 1.0
     },
@@ -469024,9 +469024,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_195",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_196",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L195",
+      "source_location": "L196",
       "target": "scripts_evidence_k205_forced_prepare_caught_up",
       "weight": 1.0
     },
@@ -469046,9 +469046,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_205",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_206",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L205",
+      "source_location": "L206",
       "target": "scripts_evidence_k205_forced_prepare_rows",
       "weight": 1.0
     },
@@ -469057,9 +469057,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_213",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_214",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L213",
+      "source_location": "L214",
       "target": "scripts_evidence_k205_forced_prepare_settled",
       "weight": 1.0
     },
@@ -469068,9 +469068,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_68",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_69",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L68",
+      "source_location": "L69",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -469079,9 +469079,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "scripts_evidence_k205_forced_prepare_rationale_83",
+      "source": "scripts_evidence_k205_forced_prepare_rationale_84",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L83",
+      "source_location": "L84",
       "target": "scripts_evidence_k205_forced_prepare_release",
       "weight": 1.0
     },
@@ -469093,7 +469093,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_release",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L85",
+      "source_location": "L86",
       "target": "scripts_evidence_k205_forced_prepare_step",
       "weight": 1.0
     },
@@ -469105,7 +469105,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k205_forced_prepare_settled",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L216",
+      "source_location": "L217",
       "target": "scripts_evidence_k205_forced_prepare_rows",
       "weight": 1.0
     },
@@ -1269018,7 +1269018,7 @@
       "relation": "imports",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L30",
+      "source_location": "L31",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -1269030,7 +1269030,7 @@
       "relation": "imports_from",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L29",
+      "source_location": "L30",
       "target": "efs:import-boundary:pathlib",
       "weight": 1.0
     },
@@ -1269042,7 +1269042,7 @@
       "relation": "imports",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L30",
+      "source_location": "L31",
       "target": "efs:import-boundary:shlex",
       "weight": 1.0
     },
@@ -1269054,7 +1269054,7 @@
       "relation": "imports",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L30",
+      "source_location": "L31",
       "target": "efs:import-boundary:subprocess",
       "weight": 1.0
     },
@@ -1269066,7 +1269066,7 @@
       "relation": "imports",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L30",
+      "source_location": "L31",
       "target": "efs:import-boundary:tempfile",
       "weight": 1.0
     },
@@ -1269078,7 +1269078,7 @@
       "relation": "imports",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L31",
+      "source_location": "L32",
       "target": "tests_csrc",
       "weight": 1.0
     },
@@ -1269089,7 +1269089,7 @@
       "relation": "contains",
       "source": "tests_test_txn_batch_apply",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L34",
+      "source_location": "L35",
       "target": "tests_test_txn_batch_apply_function",
       "weight": 1.0
     },
@@ -1403455,7 +1403455,7 @@
       "id": "scripts_evidence_k205_forced_prepare_anywhere",
       "label": "anywhere()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L104"
+      "source_location": "L105"
     },
     {
       "_callable": true,
@@ -1403467,7 +1403467,7 @@
       "id": "scripts_evidence_k205_forced_prepare_arm",
       "label": "arm()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L77"
+      "source_location": "L78"
     },
     {
       "_callable": true,
@@ -1403479,7 +1403479,7 @@
       "id": "scripts_evidence_k205_forced_prepare_call",
       "label": "call()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L169"
+      "source_location": "L170"
     },
     {
       "_callable": true,
@@ -1403491,7 +1403491,7 @@
       "id": "scripts_evidence_k205_forced_prepare_caught_up",
       "label": "caught_up()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L194"
+      "source_location": "L195"
     },
     {
       "_callable": true,
@@ -1403503,7 +1403503,7 @@
       "id": "scripts_evidence_k205_forced_prepare_changed",
       "label": "changed()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L224"
+      "source_location": "L225"
     },
     {
       "_callable": true,
@@ -1403515,7 +1403515,7 @@
       "id": "scripts_evidence_k205_forced_prepare_done",
       "label": "done()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L179"
+      "source_location": "L180"
     },
     {
       "_callable": true,
@@ -1403527,7 +1403527,7 @@
       "id": "scripts_evidence_k205_forced_prepare_free_port",
       "label": "free_port()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L41"
+      "source_location": "L42"
     },
     {
       "_callable": true,
@@ -1403539,7 +1403539,7 @@
       "id": "scripts_evidence_k205_forced_prepare_full",
       "label": "full()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L186"
+      "source_location": "L187"
     },
     {
       "_callable": true,
@@ -1403551,7 +1403551,7 @@
       "id": "scripts_evidence_k205_forced_prepare_held_tx",
       "label": "held_tx()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L99"
+      "source_location": "L100"
     },
     {
       "_callable": true,
@@ -1403563,7 +1403563,7 @@
       "id": "scripts_evidence_k205_forced_prepare_lead",
       "label": "lead()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L123"
+      "source_location": "L124"
     },
     {
       "_callable": true,
@@ -1403575,7 +1403575,7 @@
       "id": "scripts_evidence_k205_forced_prepare_leader",
       "label": "leader()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L116"
+      "source_location": "L117"
     },
     {
       "_callable": true,
@@ -1403587,7 +1403587,7 @@
       "id": "scripts_evidence_k205_forced_prepare_line",
       "label": "line()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L93"
+      "source_location": "L94"
     },
     {
       "_callable": true,
@@ -1403599,7 +1403599,7 @@
       "id": "scripts_evidence_k205_forced_prepare_path",
       "label": "path()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L73"
+      "source_location": "L74"
     },
     {
       "_origin": "ast",
@@ -1403607,10 +1403607,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_124",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_125",
       "label": "Move group g to `node` with a member stopped: `status` needs every member, so\u2026",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L124"
+      "source_location": "L125"
     },
     {
       "_origin": "ast",
@@ -1403618,10 +1403618,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_170",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_171",
       "label": "One write()+fsync() of payload `arg`, or one ftruncate() to `arg`, on f from\u2026",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L170"
+      "source_location": "L171"
     },
     {
       "_origin": "ast",
@@ -1403629,10 +1403629,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_195",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_196",
       "label": "Member i has applied all that the group's leader, as the coordinator names it,\u2026",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L195"
+      "source_location": "L196"
     },
     {
       "_origin": "ast",
@@ -1403651,10 +1403651,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_205",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_206",
       "label": "{kind: 'count=.. digest=..'} of group g on member i, without kind 46: the\u2026",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L205"
+      "source_location": "L206"
     },
     {
       "_origin": "ast",
@@ -1403662,10 +1403662,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_213",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_214",
       "label": "rows() once four samples a second apart agree (the recovery pass runs once a\u2026",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L213"
+      "source_location": "L214"
     },
     {
       "_origin": "ast",
@@ -1403673,10 +1403673,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_68",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_69",
       "label": "Progress on stderr, so a run that stops short says where.",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L68"
+      "source_location": "L69"
     },
     {
       "_origin": "ast",
@@ -1403684,10 +1403684,10 @@
       "community_label_version": 1,
       "community_name": "Tools \u00b7 Forced prepare",
       "file_type": "rationale",
-      "id": "scripts_evidence_k205_forced_prepare_rationale_83",
+      "id": "scripts_evidence_k205_forced_prepare_rationale_84",
       "label": "The writer's open returns once the held thread has the fifo open (it logs\u2026",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L83"
+      "source_location": "L84"
     },
     {
       "_callable": true,
@@ -1403699,7 +1403699,7 @@
       "id": "scripts_evidence_k205_forced_prepare_release",
       "label": "release()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L82"
+      "source_location": "L83"
     },
     {
       "_callable": true,
@@ -1403711,7 +1403711,7 @@
       "id": "scripts_evidence_k205_forced_prepare_rows",
       "label": "rows()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L204"
+      "source_location": "L205"
     },
     {
       "_callable": true,
@@ -1403723,7 +1403723,7 @@
       "id": "scripts_evidence_k205_forced_prepare_settled",
       "label": "settled()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L212"
+      "source_location": "L213"
     },
     {
       "_callable": true,
@@ -1403735,7 +1403735,7 @@
       "id": "scripts_evidence_k205_forced_prepare_step",
       "label": "step()",
       "source_file": "scripts/evidence/k205/forced_prepare.py",
-      "source_location": "L67"
+      "source_location": "L68"
     },
     {
       "_origin": "ast",
@@ -1624114,7 +1624114,7 @@
       "id": "tests_test_txn_batch_apply_function",
       "label": "function()",
       "source_file": "tests/test_txn_batch_apply.py",
-      "source_location": "L34"
+      "source_location": "L35"
     },
     {
       "_origin": "ast",

@@ -1,6 +1,6 @@
 # K205 path a: a forwarded PREPARE is sent again after a leader change (2026-11-30)
 
-Rows: [K205](../k/K205.md) (path a), [K204](../k/K204.md) (its open `EBUSY`). Release gate: alpha blockers. Before it: [F1 and the diagnosis](k205-k204-stopped-member-20261129.md), [K204 F3](k204-f3-20261129.md).
+Rows: [K205](../k/K205.md) (path a), [K204](../k/K204.md) (its open `EBUSY`). **Lands after [K209](../k/K209.md)'s fix, or with it** ([why](#the-price-a-late-first-copy)). Release gate: alpha blockers. Before it: [F1 and the diagnosis](k205-k204-stopped-member-20261129.md), [K204 F3](k204-f3-20261129.md).
 
 ## Verdicts
 
@@ -13,6 +13,8 @@ Rows: [K205](../k/K205.md) (path a), [K204](../k/K204.md) (its open `EBUSY`). Re
 | The first copy runs after the resent one committed ("A after COMMIT") | **PASS** (TCP 2 of 2, RDMA 2 of 2): refused at dispatch, no row changed. Without the refusal (mutant) it writes 32 chunk-stage rows (TCP 2 of 2, RDMA 1 of 1). |
 | Healthy RDMA writes, six members | **PASS**: 221 forwarded PREPARE exchanges, all answered OK, 0 refused. |
 | Truncate stop series, RDMA, three members | **PASS** as a regression check: 220 runs with a leader stopped, no errno from 57,642 `ftruncate()`, 57,842 `pwrite()`, 57,833 `fsync()`. |
+| A late chunk stage, then a shrink, then recovery (unit, added after review) | After ABORT **PASS**: removed. After COMMIT **FAIL without K209's fix** (stage refused for ever, chunk `BUSY`), **PASS** on a trial merge with it. |
+| Gate test `tests/test_k205_prepare_stopped.py` (added after review) | **PASS** 37 of 37 (fcstor006, TCP): `ftruncate()` 0 after 0.55 to 1.00 s; on devel's `src/` it fails 3 of 3, `EBUSY` at 8.00 s. |
 | `utimens()` and `O_APPEND` `write()` with a member stopped | **Not fixed**: their PREPAREs are not sent again; they keep the 30 s wait. |
 
 ## What the application sees
@@ -38,9 +40,10 @@ A forwarded PREPARE whose sender has closed the connection is not dispatched (`h
 
 ## The price: a late first copy
 
-Sending the PREPARE twice lets the transaction commit while the first copy is still somewhere. Should that copy run later on a member that leads again, and pass the closed-sender test, it writes records that only the recovery pass removes:
+Sending the PREPARE twice lets the transaction commit while the first copy is still somewhere (before this change a forwarder never sent a PREPARE a second time, so a late forwarded copy had no committed twin). Should that copy run later on a member that leads again, and pass the closed-sender test, it writes records that the recovery pass removes, with one case it cannot remove:
 
-* **POSIX:** a `write()`, `fsync()` or `close()` publishing that chunk is held (retried on busy) until recovery removes the record. Measured in the mutant, where the record was already 12 s old by transaction age: removed 0.10, 0.10 and 1.55 s after it was written; the second mount's `write()`+`fsync()` took 0.14, 0.10 and 1.62 s (0.09 to 0.13 s with the refusal). Recovery counts its 5 s from the **transaction's** birth and runs once a second, so a copy that lands while the transaction is young holds the call up to about 6 s, and under a recovery backlog the call can end `EIO` at its 8 s budget (both by reading, not measured).
+* **A chunk stage with a shrink before recovery, on a tree without K209's fix.** The late copy stages the committed record again; an `ftruncate()` that shrinks the file before the recovery pass reaches the stage (about 0.1 to 6 s) makes every later attempt to finish it fail. The application then gets `read()` -1 `EBUSY` and cannot publish that chunk again (`fsync()` -1 `EIO`), where POSIX expects the bytes and 0; the written bytes are in the file's chunk row, hidden by the leftover copy. This is [K209](../k/K209.md)'s state: it ends only when a later transaction retires on the file's metadata shard 60 s or more afterwards, or with `unlink()` (K209's page, on its branch). K209's fix writes no stage for a published record. Unit case `test_k205_late_stage_then_shrink`: without the fix the stage of the shrunk file's own shard is refused (`STALE`) every time and its chunk stays `BUSY`; on a trial merge with the fix (`a0dba2685`) nothing is staged. After ABORT, on either tree, the late copy stages, the shrink applies and recovery's ABORT RESOLVE **removes** the stage (it deletes without testing the truncate epoch). The forced mounted form of the stranded case was not run.
+* **A chunk stage with no shrink:** a `write()`, `fsync()` or `close()` publishing that chunk is held (retried on busy) until recovery removes the record. Measured in the mutant, where the record was already 12 s old by transaction age: removed 0.10, 0.10 and 1.55 s after it was written; the second mount's `write()`+`fsync()` took 0.14, 0.10 and 1.62 s (0.09 to 0.13 s with the refusal). Recovery counts its 5 s from the **transaction's** birth and runs once a second, so a copy that lands while the transaction is young holds the call up to about 6 s, and under a recovery backlog the call can end `EIO` at its 8 s budget (both by reading, not measured).
 * **A lane row (truncate mark):** the late copy writes the same bytes, but recovery's commit raises that row's **version counter by 1**. No version guard or exclusive PREPARE in `src/` reads a lane row's version (all `efs_txn_ver_get` users read, by reading), so nothing refuses on it. Unit case asserts exactly that difference.
 * **An inode pin alone** can stay until a shrink or the decision's reclaim (60 s or longer); only a shrink waits on it and finishes it (by reading).
 
@@ -98,7 +101,16 @@ The earlier `EBUSY` ([F3 page](k204-f3-20261129.md): 1 in 220 stop runs over RDM
 | `sanitizer_check.sh` asan (`rdma_handler_alignment`, `k205_forward_cut_live`) and tsan (`k205_forward_cut_live`) | PASS, 2 of 2 and 1 of 1 |
 | `mutants.py` | 131 mutants, 0 not killed |
 
-No new test file, so no new `tests/budgets.tsv` row; `test_txn_batch_apply.py`'s row is tagged `server/raft_host.txn`, which may not select it for a change in `handler.c` alone.
+## Added after review (2026-11-30, fcstor006, devel `fdea83805` merged)
+
+intel1 refused ssh (`Connection reset by peer`, three attempts), so these ran on fcstor006, TCP over loopback unless said. Trees: "head" = this branch with the additions; "K209" = a trial merge of head with `claude/k209-stuck-publication-8bdca0` `a0dba2685` (never committed; the one source conflict, the generated count `EFS_SETTINGS_FAULT_HOOKS`, regenerated: 122); "devel" = head with `src/` and `include/` of `fdea83805`.
+
+* **Unit** (`test_txn_batch_apply.py`, `test_k205_late_stage_then_shrink`): the late copy of two chunk stages after COMMIT and after ABORT, before and after `TXN_RETIRE`, then the fixture's shrink (it stamps the shrunk file's own shard only), then recovery's RESOLVE twice. With `K209_FIX 0` (committed): head PASS, K209 tree FAIL. With `1`: head FAIL, K209 tree PASS. **The commit that merges K209's fix must set it to 1**, or this test fails there. The existing replay cases pass on the K209 tree too. PASS on head also with the harness built `-fsanitize=address,undefined`, no report.
+* **Gate test**, row in `tests/budgets.tsv` (20 s, 1 slot, tags `server/raft_host,server/handler`; the recipe model reads 1,686 of 1,750 s). Whole command, wall time: alone 8.2 to 12.0 s (10 runs); three rounds of 8 copies at once, 12 listeners each, 7.9 to 12.2 s (24 runs, 24 cores); K209 tree 8.7 to 12.0 s (3 runs); devel 15.3 to 16.2 s (3 runs, FAIL). Without FUSE it prints `NOTRUN:` and exits 0.
+* **Read-back made strict:** the `stopped-*` cases accepted the old bytes after a call that had succeeded. Now a successful call's bytes or size must be read back. Reruns with that rule: `stopped-write` over TCP 2 and over RDMA 2, `stopped-truncate` over RDMA 2, `stopped-write` TCP 1 on the K209 tree: all PASS.
+* **One of those runs showed nothing, and the driver now fails such a run.** The second RDMA `stopped-write` passed with no `forward-cut` on any member: `write()` took 5.0 s and `fsync()` returned 0, 11.5 s in all; the others marked the stopped member down 10.4 s after the hold, and the call returned about 1 s later with the held copy still held and nothing cut or sent again, so it did not depend on that copy. The hold takes the first forwarded PREPARE batch to arrive; which sender and transaction that was is not determined. The driver now requires member 2's cut of a batch to member 3. With it: gate test 5 of 5 on head and 1 of 1 on the K209 tree PASS, devel FAIL (`EBUSY` 8.00 s); `stopped-write` 12 of 12 PASS with one cut each (RDMA 6.63 to 7.00 s, TCP 6.62 to 6.98 s). The 37 gate-test runs above each had exactly one such cut (counted in their logs).
+
+`test_txn_batch_apply.py`'s budget row is tagged `server/raft_host.txn`, which may not select it for a change in `handler.c` alone; the new gate test's row carries `server/handler`.
 
 ## Limits
 
@@ -106,7 +118,8 @@ No new test file, so no new `tests/budgets.tsv` row; `test_txn_batch_apply.py`'s
 * From four members up the leader cut works only where the forwarder holds a replica of the target group (as F1); elsewhere the down mark ends the wait later.
 * The closed-sender test narrows only: a lost FIN, or a close between the test and the proposal, gets through. Each forwarded PREPARE pays up to five system calls for it. Its cost was not measured.
 * The receive side drops the connection after a refusal.
-* No gate test and no sanitizer entry runs the resend or the refusal against live daemons. `forced_prepare.py <tree> stopped-truncate` fails on devel in 8 s without any hook this change adds: a candidate for a gate test.
+* The gate test runs the resend only through `ftruncate()` over TCP; no gate test runs the refusal against live daemons, and no sanitizer entry runs either.
+* With K209's fix a late copy of a published chunk record writes no stage, so on that tree the mutant of "A after COMMIT" is expected to change no chunk-stage row, and the first bullet of the price no longer applies to a published record (by reading; both forced cases are to be run again on that tree).
 * One host per cluster, buffered I/O; RDMA on fcstor006 only. Not run: nine members, separate hosts.
 
 ## Reproduce
@@ -117,6 +130,7 @@ Linux, FUSE, a copy of the checkout.
 make -C <tree> -j16 all tests/faults/efsd libefs.a
 make -C <tree> test
 python3 <tree>/tests/test_txn_batch_apply.py
+python3 <tree>/tests/test_k205_prepare_stopped.py   # the gate test; the same on a devel tree fails
 python3 <tree>/scripts/evidence/k205/mutants.py <tree>
 EFS_SAN_ONLY="rdma_handler_alignment k205_forward_cut_live" bash tests/sanitizer_check.sh asan
 EFS_SAN_ONLY="k205_forward_cut_live" bash tests/sanitizer_check.sh tsan
@@ -147,5 +161,7 @@ Source: `src/` of `51a648c17` in every "change" build (the commit adding this pa
 | fcstor006, devel / mutant / traced (`efsd` only differs) | `3f20293bfc29d34a` / `a2149905dc8897a1` / `02d4857fecf7546b` |
 | intel1 (8 cores, kernel 6.12, TCP loopback), change | `fd870c7f8b531f4b`, `3f4b3bb904915a80`, `e463818de930b535` |
 | intel1, devel (`efsd` only differs) | `e7ff09c5a5d8cfcc` |
+| fcstor006, after review (kernel 5.14.0-687.39.1), head | `25ecbdf66ec7616d`, `ed5d241d1d9f072a`, `b1934c7d09d4bf28` |
+| fcstor006, after review, K209 tree / devel | `c77aa71f240aaa10`, `d1b4636693e9d540`, `54b49d56fa1ef00f` / `980fc957d8678f71`, `f9827c6685a3aba5`, `ee43a2eb1bf0d8e9` |
 
-Listeners: the cluster runs used 18400-18499 on fcstor006 and 18700-18799 on intel1. In the units and sanitizer entries on intel1 only the tests that start daemons through `k33_daemons.py` drew from 18700-18799 (a copy with that `free_port`, not committed); the rest of `make test` was not confined. Raw logs outside Git under `/Users/mike/efs-artifacts/k205-20261129/prepare/` (`SHA256SUMS` one level up): `fcstor006-prepare-resend-logs.tar.gz` `1ac5475a3122b25f` (forced runs, pair, healthy run, series, member logs, binary hashes), `intel1-prepare-pair-units-logs.tar.gz` `d2f2345c96713053` (pair, units, `make test`, sanitizer entries, mutants). Where a cell was run twice on fcstor006, the second run's result file replaced the first's (the first's figures were read from the runner's output; its member logs are kept). Both hosts' run trees were removed; no process, listener or mount of these runs remained.
+Listeners: the cluster runs used 18400-18499 on fcstor006 and 18700-18799 on intel1. In the units and sanitizer entries on intel1 only the tests that start daemons through `k33_daemons.py` drew from 18700-18799 (a copy with that `free_port`, not committed); the rest of `make test` was not confined. Raw logs outside Git under `/Users/mike/efs-artifacts/k205-20261129/prepare/` (`SHA256SUMS` one level up): `fcstor006-prepare-resend-logs.tar.gz` `1ac5475a3122b25f` (forced runs, pair, healthy run, series, member logs, binary hashes), `intel1-prepare-pair-units-logs.tar.gz` `d2f2345c96713053` (pair, units, `make test`, sanitizer entries, mutants). Where a cell was run twice on fcstor006, the second run's result file replaced the first's (the first's figures were read from the runner's output; its member logs are kept). Both hosts' run trees were removed; no process, listener or mount of these runs remained. The runs after review used ports 18400-18499; their logs (with the member logs of the run that showed nothing) are `fcstor006-w170-review-logs.tar.gz` `5b925d1e57595732`. The "after review" builds take `src/` and `include/` of this branch with devel `fdea83805` merged.
