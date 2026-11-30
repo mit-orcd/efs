@@ -632,9 +632,25 @@ reporting every release as the only one; the "ask again" flag dropped, by each o
 restart, which has no case.
 
 Evidence `~/efs-artifacts/k211-2-20261130/` (`narrow-intel2.tar.gz`: every log; `mutants-intel2.tar.gz`: the mutant
-logs and `mut.sh`; `m.sh`, the run script), `SHA256SUMS` sha256
-`25e7723fd8df41ad200248b6e3c180ecb75a8611c0a81b4bac40082ce6c3b222`. Reproduce: `bash m.sh TREE` from the directory
+logs and `mut.sh`; `m.sh`, the run script), `SHA256SUMS` sha256 as
+[below](#checks-of-the-release-fix). Reproduce: `bash m.sh TREE` from the directory
 holding a tree of the commit (without `graphify-out/`), then `bash mut.sh TREE`.
+
+### Checks of the release fix
+
+**`9699ac41c` (the narrowing and the release fix, devel `c87f9eeff` merged): units and mounted tests pass; `beside` has
+no failed or slow call in 5 of 5 runs; `below` and `past` still fail the writer's `fsync()` with `EIO` (after 3.5 and
+0.8 s, one run each).** intel2, same configuration as above; `efsd` `a055431a4f6e1eb7`, `efs-fuse` `94959461869fc0c3`,
+`efs-mgmt` `6aa1df7381524c48`, `tests/faults/efsd` `2ae7d07327d52e29`. Unit list: 253 steps (build, the 9 C units, and
+Python units under `nonet`), 233 exit 0; the other 20 are mounted tests that the list holds too, which `nonet` refuses at
+`socket()` (`PermissionError`), and all 20 exit 0 in the mounted run. Mounted: 25 of 25 (`report_stepdown` 75 s, over its
+65 s budget as before). Shapes: `beside` writer `fsync()` 56 to 80 per run, the appender 761 to 919; `one`, `idle`,
+`closed`, `below-idle` one run each, no failed or slow call. Build warnings: seven kinds, one of them in a test on
+devel (`test_k211_pin_claim.c:604`, unused `parts`). Not run: sanitizers, fairness, a mounted run that forces either
+early return. Evidence: the same directory (`c1-logs.tar.gz`: every log; `m4.sh`, the run script), `SHA256SUMS` now
+sha256
+`e5cd534a39d04876f97f5c39dcae34b5a7f47bc29859d023b3eb6e6a143d5183`.
+Reproduce: `bash m4.sh TREE units`, then `bash m4.sh TREE mounted control`.
 
 ## A resend under one transaction id (pin claim)
 
