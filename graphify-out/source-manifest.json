@@ -2080,7 +2080,7 @@
     "tests/test_k206_namespace_size.py": 2,
     "tests/test_k208_shrink_beside_fsync.py": 14,
     "tests/test_k211_append_beside.py": 8,
-    "tests/test_k211_pin_claim.c": 24,
+    "tests/test_k211_pin_claim.c": 25,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
     "tests/test_k22_leader_admission.py": 13,
@@ -4023,7 +4023,7 @@
     "src/meta/meta_apply/namespace.h": "4af90dca70a1a1d0e858e890d1c04b9651026f75179d5c9457fb323b644959fe",
     "src/meta/meta_apply/pack.c": "2eace491c552f6f6bc05bdef6810c7eee3f1f1629c44a1aa288007ad23ea4866",
     "src/meta/meta_apply/pins.c": "e18f8a3eb66cd5879c4f9c933a8c29c6849841cab2a25aa0161748519c8dded2",
-    "src/meta/meta_apply/pub_stage.c": "a00a2ba9d521aaa289c6de32c12ff45c352e329a7ea5ebedbdbb3a66911ef20d",
+    "src/meta/meta_apply/pub_stage.c": "5d5417d103a3acbc2cb0de955ffcccc7954bac46ec1c5a85071662b4ea28cebe",
     "src/meta/meta_apply/pub_stage.h": "b9176eef2ccd8e27e43a823a3b80da07dc493a510c230c7743b5d53e85c7714b",
     "src/meta/meta_apply/publish.c": "1545263384bcf1a3e1db187771d4524c37c4b9389b80c9de21c293d85909e806",
     "src/meta/meta_apply/publish.h": "29c39ffb2100090cefbfc12eb00136813d375ee5d67beb267f9f9a674c559dbd",
@@ -4121,7 +4121,7 @@
     "src/wire/README.md": "26ee1152e7099e9c2979aa7c9c7c8ba541cc7b5f11dec76317d99a7196825baf",
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "23927e86d1d9fc4fadc2e2af90c0777555e9cf9def0c48a2a18543983192c864",
+    "tests/budgets.tsv": "a02b8daf8613d52a474faefcf5e68f8756e8c70570d8ce01d12201847f012caa",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "2a5346d53122bd62af5ccf40a98cabde83e65831f0301f69eb809f6b142dde92",
@@ -4779,7 +4779,7 @@
     "tests/test_k206_namespace_size.py": "35b2e466be866ac95e809e4a06b05ea377f2d7a3c311630c3165170de7606e4a",
     "tests/test_k208_shrink_beside_fsync.py": "15fb98ed18a14d7e60bd31ac77285e13307a7173f5a05a7fa503aba987b7a894",
     "tests/test_k211_append_beside.py": "ea431150682265d2f2b0adfdacac9cc41593ddf2f21ca40f97ec1f797190cdeb",
-    "tests/test_k211_pin_claim.c": "fb2e7cae71bbd03ffa63b1091b7b776b8c23f4885da014d64a5e41b3352f6b24",
+    "tests/test_k211_pin_claim.c": "0fcba20ef6bf59441d3b7ad16a09867c0e740b55962db220dd4ae8c46f423421",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "3c569753641555b3735ae315e60c2388d6962c550811ef13234b85048601255a",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -5340,5 +5340,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d8b945b26993c68ae7f4d6ab7cfdaf715afbbcb0"
+  "source_commit": "ea92608185442156356f038107db8a4bb4008ea3"
 }
