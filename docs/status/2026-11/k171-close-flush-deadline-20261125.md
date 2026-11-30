@@ -3378,7 +3378,7 @@ Cost: while shrinks continue, the rounds are not paced. In the 2 s storm cells A
 
 **Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: it needs a budget row. Unit cases in `tests/test_stale_recovery.py`, `tests/test_wb_runtime.py` and `tests/test_k38_stale_span_replay.py`; `scripts/evidence/k208/mutants.py` kills 11 of 11 mutants (macOS).
 
-**Stress** `scripts/evidence/k208/stuck_resolve.py`: several files written and `fsync()`ed on one mount while another shrinks them in turn. It looks for a committed publication that a shard refuses at `RESOLVE` (`resolve sh=N dec=1 rc=-14`), seen in mounted runs of the fixed builds (results below).
+**Stress** `scripts/evidence/k208/stuck_resolve.py`: several files written and `fsync()`ed on one mount while another shrinks them in turn. It looks for a committed publication that a shard refuses at `RESOLVE` (`resolve sh=N dec=1 rc=-14`), seen in mounted runs of the fixed builds (results below). `scripts/evidence/k208/refuse_hooks.py` (evidence only, never merged) makes a scratch tree's members log the reason and the order of pins, stages, shrinks and retires at such a refusal.
 
 ### Criterion, written before any run of the fixed head
 

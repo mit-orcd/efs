@@ -5,7 +5,7 @@ Run from the root of the built tree to measure: python3 <this file> [seconds] [f
 Three members on loopback. Mount A runs one thread per file: pwrite() 1 MiB at one of 8 places, fsync(). Mount B
 ftruncate()s 4 KiB off the far end of one file after the other, cutting none of A's bytes. The run ends early at the
 first server log line "resolve sh=N dec=1 rc=-14" (a decided commit that a shard answers STALE); B then reads every
-file. Exit 1 when that line appeared, else 0. Always prints the counts both builds are compared by. A writer goes on
+file, waits 40 s with no load and reads that chunk again. Exit 1 when that line appeared, else 0. Always prints the counts both builds are compared by. A writer goes on
 after a failed call (counted), so both builds stay loaded; the logs are kept after a failure or the line.
 """
 import collections, errno, glob, os, re, shutil, sys, tempfile, threading, time
@@ -104,10 +104,22 @@ def main(c, work):
                 except OSError as e:
                     bad.append(f'chunk {n} {errno.errorcode[e.errno]} after {time.monotonic() - t:.1f} s')
                     break
-            os.close(fd)
             if bad:
                 print(f'  read() on B of f{i}: {bad[0]}')
+                time.sleep(40)  # nothing writes or shrinks now: is the chunk still refused?
+                t = time.monotonic()
+                try:
+                    os.pread(fd, CHUNK, n * CHUNK)
+                    again = 'returned bytes'
+                except OSError as e:
+                    again = errno.errorcode[e.errno]
+                print(f'  the same read() 40 s later, no load: {again} after {time.monotonic() - t:.1f} s')
+                lines = sum(len(STUCK.findall(Path(p).read_bytes())) for p in logs)
+                print(f'  refusal lines in the member logs by then: {lines}, {time.monotonic() - t0 - seen[0][0]:.0f} s '
+                      'after the first')
+                os.close(fd)
                 break
+            os.close(fd)
         else:
             print('  read() on B: every chunk returned')
     return bool(seen), bool(errors)
@@ -129,6 +141,9 @@ try:
 finally:
     c.stop_all()
     if keep:
+        if not stuck:  # a failed call alone: the logs say why, the three stores are bulk
+            for i in (1, 2, 3):
+                shutil.rmtree(c.dir / f'n{i}', ignore_errors=True)
         print(f'logs kept in {work}', flush=True)
     else:
         shutil.rmtree(work, ignore_errors=True)
