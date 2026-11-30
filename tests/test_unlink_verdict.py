@@ -31,6 +31,7 @@ static int write_prof_on(void) { return 0; }
 static uint64_t wprof_now(void) { return 0; }
 static void wprof_verdict(uint64_t t0, uint64_t seen, uint64_t apply_us) { (void)t0; (void)seen; (void)apply_us; }
 static uint64_t g_wprof_arc_fallback;
+static __thread int host_verdict_read;
 #define HOST_ARC_READ_TRIES 64
 ''' + function('host_arc_read') + '\n' + function('host_arc_verdict') + '\n' + function('host_arc_apply_us') + '\n' + function(wait) + r'''
 int main(void) {
