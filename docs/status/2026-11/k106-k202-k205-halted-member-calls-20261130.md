@@ -5,14 +5,14 @@ release gate.
 
 **Verdict: FAIL, by one call.** On `19229fbd3` one `ftruncate()` with a member stopped returned -1 `EBUSY` after 8.0 s
 (section 2; POSIX has no `EBUSY` for it). Every other timed call returned the right result: no errno, wrong byte or
-wrong name in any run on `4e655404b`, and the forced runs of section 1 passed their read-back 24 of 24. Many calls
+wrong name in any run on `4e655404b`, and the forced runs of section 1 passed their read-back 48 of 48. Many calls
 took 5 to 20 s; POSIX sets no time limit for them, so those findings are delay.
 
-**Two trees.** Sections 1 and 2 are devel `19229fbd3`; sections 3 to 5 are devel `4e655404b`. Devel has moved on (`a102e2b78` when this page was written; it includes
-`93154ed25`, lookup and permission checks and the `REPORT` intent wait) and nothing here was run on it: a result that involves `open()`, a name lookup
-or a `REPORT` wait holds for the head it names only.
+**Three trees.** Section 1 was run on devel `19229fbd3` and again on `9a5b886d7`; section 2 is `19229fbd3`; sections
+3 to 5 are `4e655404b`. `9a5b886d7` changes name lookup, permission checks at `open()` and the `REPORT` wait: only
+section 1 was measured again on it, and the other results that involve those hold for the head they name.
 
-## 1. The second mount's `open()`: 15.0 s in 11 of 24 runs, TCP and RDMA (`19229fbd3`)
+## 1. The second mount's `open()`: 15.0 s in 11 of 24 runs, then 10 of 24 on a later head, TCP and RDMA
 
 Setup: `scripts/evidence/k205/forced_prepare.py`, cases `after-abort-write` and `after-abort-truncate`, run unchanged
 but for timing and stack sampling. Six members (the `EFS_FAULTS` build), group 0 led by member 2, group 2 by member 3;
@@ -20,16 +20,19 @@ two mounts through member 1; the second mount has `stat()`ed the file before the
 forwarded `PREPARE`, group 2's leadership is moved to member 4, and the second mount calls `open(O_WRONLY)` 5.7 to
 7.8 s after the stop.
 
-| Transport | Case | Runs | `open()` 15.007 to 15.012 s | `open()` 0.001 s | then, same descriptor |
-|---|---|---|---|---|---|
-| TCP | write | 6 | 3 | 3 | `write()`+`fsync()` full, 0: 5.0 to 5.1 s (one fast-open run 7.6 s) |
-| TCP | truncate | 6 | 2 | 4 | `ftruncate()` 0 in 0.004 s |
-| RDMA | write | 6 | 2 | 4 | `write()`+`fsync()` full, 0: 5.1 s |
-| RDMA | truncate | 6 | 4 | 2 | `ftruncate()` 0 in 0.004 s |
+| Transport | Case | `19229fbd3`: runs, of them 15 s | `9a5b886d7`: runs, of them 15 s |
+|---|---|---|---|
+| TCP | write | 6, 3 | 6, 3 |
+| TCP | truncate | 6, 2 | 6, 4 |
+| RDMA | write | 6, 2 | 6, 2 |
+| RDMA | truncate | 6, 4 | 6, 1 |
 
-(Each row is one first run that doubled as the start check, then 5.) Every `open()` returned a descriptor.
+(Each row is one first run that doubled as the start check, then 5.) A slow `open()` took 15.005 to 15.012 s, a fast
+one 0.001 to 0.005 s; every one returned a descriptor, on both heads. The call that followed on that descriptor
+returned the full count and 0: `write()`+`fsync()` in 5.0 to 5.1 s (7.5 to 7.6 s in some fast-`open()` runs),
+`ftruncate()` in 0.005 s or less.
 
-The 15 s, the same in all 11 slow runs by the mount's log, with stacks 3, 8 and 13 s into the call:
+The 15 s, the same in all 21 slow runs by the mount's log, with stacks 3, 8 and 13 s into the call:
 
 | From the call's start | Waiting for | Log line at its end | Stack of the waiting thread |
 |---|---|---|---|
@@ -40,12 +43,12 @@ The 15 s, the same in all 11 slow runs by the mount's log, with stacks 3, 8 and 
 Three 5 s waits in a row for a stopped member that no longer leads the group; the mount dials it again each time,
 and after the third the call goes on elsewhere and returns at once.
 
-| Runs | First line about member 3 |
-|---|---|
-| 11 slow | the call's own first hello, 5.0 s into the `open()`; **nothing about member 3 before the call** |
-| 4 fast | a failed hello logged 0.07 to 1.1 s **before** the call |
-| 7 fast (all `write`) | a failed hello logged 0.1 to 2.0 s **after** the `open()` returned, so it was under way during it; the following `write()`+`fsync()` took the 5 s |
-| 2 fast (`truncate`) | none at all |
+| First line about member 3 in the mount's log, from the stop on | `19229fbd3` | `9a5b886d7` |
+|---|---|---|
+| slow: the call's own first hello, 5.0 s into the `open()`; **nothing about member 3 before the call** | 11 | 10 |
+| fast: a failed hello logged 0.07 to 1.1 s **before** the call | 4 | 5 |
+| fast, `write` case: a failed hello logged 0.1 to 2.0 s **after** the `open()` returned, so under way during it | 7 | 7 |
+| fast, `truncate` case: no such line | 2 | 2 |
 
 In a fast run the `open()` itself did not wait for member 3, whether or not other activity on the mount was dialing
 it. **Why one `open()` needs member 3 and another does not is not established**: the logs do not say where a request
@@ -184,7 +187,7 @@ the tech lead's rulings (Nov 30).
 
 | # | Cells (both transports unless said) | s | What the mount waited on, by its log and stacks | Row | On `4e655404b` |
 |---|---|---|---|---|---|
-| A | `open`, `open_creat`, `stat`, `readdir`, `unlink`, `rename` at `O1`, `O2`, `O3`; `ftruncate` at `3: I1`, `I2` and `6: N2`, `I2`, `O2`; `read_cold`, `read_cached` at `I1`, `I2`; `fsync` at `3: I1`, `I2`, `O1`, `O2` and `6: I1`, `I2` (at 3 members also `PUT degraded`) | 6.0 to 6.1 | Its own request in flight to the halted member: `node-waiter-cut` (1 s silence, then a 5 s probe), then `retry LOOKUP` / `GETATTR` / `REPORT` or `put-ticket: lost exchange`, answered elsewhere | K106 (a) | The cut is in; about 6 s is what it leaves |
+| A | `open`, `open_creat`, `stat`, `readdir`, `unlink`, `rename` at `O1`, `O2`, `O3`; `ftruncate` at `3: I1`, `I2` and `6: N2`, `I2`, `O2`; `read_cold`, `read_cached` at `I1`, `I2`; `fsync` at `3: I1`, `I2`, `O1`, `O2` and `6: I1`, `I2` (at 3 members also `PUT degraded`) | 6.0 to 6.1 | Its own request, sent to the halted member after the stop: `node-waiter-cut` (1 s silence, then a 5 s probe), then `retry LOOKUP` / `GETATTR` / `REPORT` or `put-ticket: lost exchange`, answered elsewhere | K106 (a) | The cut is in; about 6 s is what it leaves |
 | B | `read_cold` at `N`, `O` (3 members), `6: N1`, `D5`, `O3` | 5.0 | A data-fragment GET to the halted member, fixed 5000 ms bound (`get_two_parallel`, `src/client/read.c`), then the parity fragment and correct bytes. **Nothing is logged**: a gap in the log | K106, a fact of the class of (a) | No change |
 | C | `6: N2`, `I2`: `unlink`, `rename`; and `open`/`stat` of the 1 MiB file | 9 to 11 | A `LOOKUP` that member 1 (no vote in group 2) forwards to the halted member until member 1 marks it down (`forward-cut rpc=43 to=1 why=mark`); the mount logs `slow-ok LOOKUP attempts=1`. In all 20 ten-mount runs of `6: N2` and `I2`, `unlink`/`rename` were slow exactly when member 1 logged these cuts; the same for the 1 MiB `open`/`stat` in all ten `I2` runs timed alone | K205 | The 30 s wait is gone; the wait until the mark remains |
 | C2 | `6: N2`, `O2`: `read_cached` | 9 to 11 | `read()` of a cached file: `GETCHUNKS` forwarded the same way (`forward-cut rpc=69 to=1 why=mark`), mount stack in `efs_client_rpc_getchunks_fileid` (read in two `N2` single-call runs; `O2` by the same cell times, its stack not read) | as C | as C |
@@ -245,13 +248,14 @@ is [K205](../k/K205.md)'s owed `open()`; its waits, D2 and G are [K106](../k/K10
 
 * One host, loopback (TCP) or the host's own RoCE port (RDMA); the halted member is resumed only after all calls.
 * A call in flight at the instant of the stop was not measured: in sections 2 to 5 calls begin 1 s, 7 s or 20 s after
-  it, and a 20 s call is always the mount's second.
+  it (section 1: 5.7 to 7.8 s), and a 20 s call is always the mount's second.
 * Section 2's `EBUSY` is one run. The truncate failed in its `GETATTR` (stack and code), so no size change was sent;
   the file's size was **not read back**, and the run's stores are deleted.
 * Foreground mounts only, through member 1 (at six members member 2 votes in both groups); every test inode odd.
 * `eu-stack` pauses a process briefly for each sample.
-* Not run: separate hosts, nine members, a killed (not stopped) member, two halted members, load. Section 1 was not
-  run on a tree after `19229fbd3`.
+* Not run: separate hosts, nine members, a killed (not stopped) member, two halted members, load. On `9a5b886d7`
+  only section 1 was run, and two single runs that check the section 3 harness there (`3: O2` TCP, `6: O3` RDMA;
+  `open()`, `write()`+`fsync()`, `ftruncate()`: no errno, `open()` 6.1 s, `fsync()` 6.1 and 12.6 s).
 
 ## 8. Reproduce
 
@@ -264,7 +268,7 @@ EFS_RDMA_DEV=mlx5_0`; a cell is `<tcp|rdma>:<3|6>:<condition>`. The harness is
 `scripts/evidence/k205/forced_prepare.py`, devel from `19229fbd3`); `scripts/evidence/halted-member/summarize.py` prints the tables.
 
 ```sh
-sh $H/run_open_after_abort.sh <tree> <out>/open 5 19400-19499                       # section 1
+sh $H/run_open_after_abort.sh <tree> <out>/open 6 19400-19499                       # section 1, 24 runs
 EFS_HALT_TAG=new sh $H/run_halted.sh <tree> <out>/dev 5 "<3:I1 I2 O1 O2, 6:I1 I2 O2 O3, both>" write_fsync ftruncate   # section 2
 EFS_HALT_FIRST_AT=7 EFS_HALT_TAG=solo-at7 sh $H/run_halted.sh <tree> <out>/at7 5 "tcp:6:O3 rdma:6:O3 tcp:6:O2 rdma:6:O2" open stat
 sh $H/run_halted.sh <tree> <out>/m3 5 "<cells: 3 members, N1 N2 I1 I2 O1 O2, both transports>"
@@ -291,10 +295,13 @@ Runs, all verdict RUN: 10-mount calls 130 (`m3` 60, `m6` 60, `o3` 10); new mount
 |---|---|---|
 | `4e655404b` (base `6ede10a1e` + `git diff --binary`; 4,907 files blob-checked, 0 differ; 9 warnings) | `efsd`, `efs-fuse`, `efs-mgmt` | `50d9308571325e20`, `2afce10786cfe0f3`, `52704f05557ffec1` |
 | `19229fbd3` (same method; 4,942 files, 0 differ; 10 warnings) | `efsd`, `tests/faults/efsd`, `efs-fuse`, `efs-mgmt` | `ef219747d156ebb8`, `4983183d558bfba1`, `c216d7e727d8c281`, `341a09bd744c1118` |
+| `9a5b886d7` (same method; 5,023 files, 0 differ; 11 warnings) | `efsd`, `tests/faults/efsd`, `efs-fuse`, `efs-mgmt` | `873153fbd20b28e6`, `7fbc0d968d33c839`, `fd6b2dfb1de3ab60`, `4389e9e46388503d` |
 
 Script commits per series: 10-mount calls `b2b933b36`; single-call controls `9f4699efc`; 1 MiB, election, mounts
 `3e8bd7615`; `O3` and `fsync` stacks `196809009`; section 1 `cca076c4e` with `forced_prepare.py` of `19229fbd3`
-(SHA-256 `353a47b3877e2e0c`); section 2 `cca076c4e` (`write()`+`fsync()`, `ftruncate()`) and `b8b40910a` (the 7 s series).
+(SHA-256 `353a47b3877e2e0c`); section 2 `cca076c4e` (`write()`+`fsync()`, `ftruncate()`) and `b8b40910a` (the 7 s series); section 1 on
+`9a5b886d7`: `7ca22c912` (`open_after_abort.py` follows that head's `forced_prepare.py`, SHA-256
+`b79866604b7c8f62`, and still matches the older one).
 
 Host `fcstor010`: kernel 5.14.0-687.39.1.el9_8, 24 CPUs, 250 GB, Python 3.9.25, all members on the one host, TCP on
 loopback and RDMA on `mlx5_0` (RoCE), ports 19400 to 19499, stores on `/tmp` (local md RAID), buffered I/O, quota per
@@ -309,5 +316,6 @@ Evidence (outside Git): `~/efs-artifacts/halted-member-20261130/fcstor010/`, lis
 | `series-4e655404b.tar.gz` | section 3: 395 runs and 5 start checks | `2c034360b2d2ed71` |
 | `method.tar.gz` | series scripts and logs, summaries, the diffs and blob lists of both trees, build logs | `3a35f3ab5b01df41` |
 | `run-diag.tar.gz` | early diagnostic runs; nothing here is cited | `5f753255fb40f80b` |
+| `series-9a5b886d7.tar.gz` | section 1 on `9a5b886d7`: the 24 runs, the two harness check runs, scripts, diff, build log | `39ffa91bfc8eb1c6` |
 
 Stores are not kept.
