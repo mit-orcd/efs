@@ -346,6 +346,14 @@ them, the K208 client change included, and which of it raised the rate was not e
 run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run; cause
 not examined (K204).
 
+**Pin finish in a run with `EBUSY`.** The members log `truncate-pin-finish` only with `EFS_RAFT_DBG=1`, off in every
+series above (so no count from them). One more series of the fix tree with it on, 12 runs of 150 s, 6 + 6, `export
+EFS_RAFT_DBG=1` before the stress: 0 stranded, 0 stages in 36 stores, 3,435 shrinks and 95,429 `fsync()` returned 0;
+`ftruncate()` `EBUSY` in 1 run (1 call), `fsync()` `EIO` in 1 run (4 calls). In the `EBUSY` run the three member logs
+hold 722 `truncate-pin-finish` lines, **0 with a non-zero rc** (709 decided `COMMIT`, 13 `ABORT`), and no
+`truncate-own-marks` line; in the `EIO` run 712, all rc 0. That is one `EBUSY` call, with logging that changes timing:
+it shows that this one did not come with a failed finish, not that none does.
+
 ## Environment and reproduction
 
 fcstor011 (24 cores, `/tmp` on local md RAID), 3 members and 2 FUSE mounts on 127.0.0.1, TCP (members and mounts log
@@ -398,6 +406,12 @@ python3 -I scripts/evidence/k209/order.py <member>/mdraft/log/raft.log
 
 ```bash
 python3 -I scripts/evidence/k209/apply_probe.py $PWD /tmp/probe.c   # compile as the Makefile compiles tests/test_pub_stage
+```
+
+The refused late mark (compile and run the written file as above; two `probe other_intent=` lines come first):
+
+```bash
+python3 -I scripts/evidence/k209/row_intent.py $PWD /tmp/row_intent.c
 ```
 
 `scripts/evidence/k209/stuck_state.c` links against `libefs.a`; give it a **copy** of a stopped member's `mdraft/kv` (opening writes).
