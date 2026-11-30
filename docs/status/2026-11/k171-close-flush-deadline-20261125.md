@@ -3421,7 +3421,7 @@ They belong to **K208**, not to commit 5: on devel every stale round already wai
 
 ### Piece C, not built
 
-The 30 s cap and the list gathered on this page. Outside this task's files: the "write path's reads" row, which has to come first and runs through `efs_fuse/read.c`, and the S3 option and K205's server path, which are server code.
+The 30 s cap and the list gathered on this page. Outside this task's files: the "write path's reads" row, which has to come first and runs through `src/client/read.c`, and the S3 option and K205's server path, which are server code.
 
 ### Reproduce
 
