@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-commit-write | stopped-write |
-stopped-truncate
+stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second]
 
 K205: the two orders of a PREPARE sent twice, forced on six members (group 0 votes on 1,2,3 and group 2 on 2,3,4),
 on one host, two mounts through member 1. Group 0 is led by member 2, which coordinates a REPORT and a truncate of
@@ -19,6 +19,14 @@ stopped-*       The pair for before and after: member 3 holds the forwarded PREP
                 count or 0, a new mount reads what that call wrote or cut, and member 2 cut a forwarded batch to member 3
                 (without that cut the run proves nothing and fails); the duration is recorded.
 
+stopped-utimens, stopped-append: the same pair for utimens() and for one 1 MiB write() on an O_APPEND descriptor
+followed by fsync(). No cut is required (devel resends neither): what the call waited on is read from the
+forward-slow lines (a tree patched by trace_forward.py). With `second` as third argument the second mount makes the
+same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apart, from the stop until the first call
+has returned; every sample's start, errno and duration is printed. list-*: the same call with no member stopped.
+With EFS_K205_ALL_FORWARD=1 in the environment of a traced build, `forwards` lists every command a member forwarded
+from the start of the measured call.
+
 Every hold is a fifo; every wait is for a log line, a status answer or a returned call, except one: after-commit
 takes the rows "before" the release once four samples a second apart agree. Prints one JSON line
 `K205 forced {...}`: each call's count or errno and duration, the held and recovery lines, and for after-commit the
@@ -31,7 +39,10 @@ from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 case = sys.argv[2]
-assert case in ('after-abort-write', 'after-abort-truncate', 'after-commit-write', 'stopped-write', 'stopped-truncate')
+assert case in ('after-abort-write', 'after-abort-truncate', 'after-commit-write', 'stopped-write', 'stopped-truncate',
+                'stopped-utimens', 'stopped-append', 'list-utimens', 'list-append')
+SECOND = sys.argv[3:] == ['second']
+assert not sys.argv[3:] or SECOND and case in ('stopped-utimens', 'stopped-append')
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
@@ -58,6 +69,7 @@ COORD, TARGET, THIRD = 2, 3, 4
 MB, SIZE = 1 << 20, 8 << 20
 REPLY, RESEND = 'EFS_FAULT_PREPARE_HOLD_REPLY_FILE', 'EFS_FAULT_FWD_HOLD_RESEND_FILE'
 MKFS_TYPE = 95  # EFS_MSG_RAFT_MKFS
+SET_NS, SAMPLE_NS, REC = 1700000000000000001, 1600000000000000000, 4096
 work = Path(tempfile.mkdtemp(prefix='efs-k205f-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 c = k.Cluster(work, 'c', IDS, env)
@@ -141,18 +153,22 @@ def lead(g, node, running):
 CHILD = r'''
 import errno, hashlib, json, os, sys, time
 path, op, arg = sys.argv[1], sys.argv[2], sys.argv[3]
-body = hashlib.shake_256(arg.encode()).digest(SIZE) if op == 'write' else b''
+data = op in ('write', 'append')
+body = hashlib.shake_256(arg.encode()).digest(SIZE if op == 'write' else 1 << 20) if data else b''
 r = {}
 t = time.monotonic()
-fd = os.open(path, os.O_WRONLY)
+fd = -1 if op == 'utimens' else os.open(path, os.O_WRONLY | (os.O_APPEND if op == 'append' else 0))
 r['open_s'] = round(time.monotonic() - t, 3)
 t = time.monotonic()
 try:
-    if op == 'write':
-        r['write'] = os.pwrite(fd, body, 0)
+    if data:
+        r['write'] = os.write(fd, body) if op == 'append' else os.pwrite(fd, body, 0)
         r['write_s'] = round(time.monotonic() - t, 3)
         os.fsync(fd)
         r['fsync'] = 0
+    elif op == 'utimens':
+        os.utime(path, ns=(int(arg), int(arg)))
+        r['utimens'] = 0
     else:
         os.ftruncate(fd, int(arg))
         r['ftruncate'] = 0
@@ -160,15 +176,44 @@ except OSError as e:
     r['errno'] = errno.errorcode.get(e.errno, e.errno)
 r['seconds'] = round(time.monotonic() - t, 3)
 try:
-    os.close(fd)
+    if fd >= 0:
+        os.close(fd)
 except OSError as e:
     r['close_errno'] = errno.errorcode.get(e.errno, e.errno)
 print(json.dumps(r))
 '''.replace('SIZE', str(SIZE))
 
+# The second mount's calls while the first one waits, until `stop` exists; one JSON line each.
+SAMPLER = r'''
+import errno, hashlib, json, os, sys, time
+path, op, stop = sys.argv[1:4]
+start, n = time.monotonic(), 0
+while not os.path.exists(stop):
+    n += 1
+    t = time.monotonic()
+    r = {'n': n, 'at': round(t - start, 3)}
+    try:
+        if op == 'utimens':
+            os.utime(path, ns=(SAMPLE_NS + n, SAMPLE_NS + n))
+        else:
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+            r['open_s'] = round(time.monotonic() - t, 3)
+            try:
+                r['write'] = os.write(fd, hashlib.shake_256(b's%d' % n).digest(REC))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    except OSError as e:
+        r['errno'] = errno.errorcode.get(e.errno, e.errno)
+    r['seconds'] = round(time.monotonic() - t, 3)
+    print(json.dumps(r), flush=True)
+    time.sleep(.25)
+'''.replace('SAMPLE_NS', str(SAMPLE_NS)).replace('REC', str(REC))
+
 
 def call(name, mount, op, arg):
-    """One write()+fsync() of payload `arg`, or one ftruncate() to `arg`, on f from `mount`."""
+    """One write()+fsync() of payload `arg` (append: on an O_APPEND descriptor), utimens() to `arg` ns, or
+    ftruncate() to `arg`, on f from `mount`."""
     out[name] = {'returned': False}
     step(f'start {name}: {op} {arg}')
     p = subprocess.Popen([sys.executable, '-c', CHILD, str(mount.path / 'f'), op, str(arg)],
@@ -184,10 +229,14 @@ def done(p, name, timeout=90):
     out[name] = dict(json.loads(text), returned=True)
 
 
+op_key = {'truncate': 'ftruncate', 'utimens': 'utimens'}
+
+
 def full(name, op, want):
     r = out[name]
-    ok = 'errno' not in r and 'close_errno' not in r and (r.get('write') == want and r.get('fsync') == 0
-                                                          if op == 'write' else r.get('ftruncate') == 0)
+    ok = 'errno' not in r and 'close_errno' not in r and (r.get('write') == (want if op == 'write' else MB)
+                                                          and r.get('fsync') == 0
+                                                          if op in ('write', 'append') else r.get(op_key[op]) == 0)
     if not ok:
         bad.append(f'{name}: {r}')
 
@@ -252,7 +301,10 @@ try:
     os.stat(b.path / 'f')
     placed = c.leader_placement(1)
     assert placed == {0: COORD, 2: TARGET}, placed
-    op = 'truncate' if case.endswith('truncate') else 'write'
+    op = case.rsplit('-', 1)[1]
+    first_arg = {'write': 'a', 'append': 'a', 'truncate': 100, 'utimens': SET_NS}[op]
+    base_mtime = os.stat(a.path / 'f').st_mtime_ns
+    seen = {i: len(c.last_run(i)) for i in IDS}
 
     if case.startswith('after-abort'):
         arm(REPLY, TARGET)
@@ -281,28 +333,43 @@ try:
         out['holds'] = {i: len(re.findall(r'host-fault: EFS_FAULT_\w+ held', c.last_run(i))) for i in IDS}
         out['recovery_lines'] = [anywhere_line[:300] for i in IDS for anywhere_line in
                                  re.findall(rf'[^\n]*txn-recover [^\n]*{tx}[^\n]*', c.last_run(i))]
+    elif case.startswith('list'):
+        t1 = call('first', a, op, first_arg)
+        done(t1, 'first')
+        full('first', op, SIZE)
     else:
         gate_fifo = work / 'first-copy'
         os.mkfifo(gate_fifo)
         # Byte 1 is the command tag, 88 for a batch. Not byte 2 (the inner tag 5): in a mount's own PUT-ticket
         # admission to this member it is the first byte of the session id, so one mount in 128 was held there.
         (work / 'gate').write_text(f'{MKFS_TYPE} 1 88 {gate_fifo}\n')
-        t1 = call('first', a, op, 'a' if op == 'write' else 100)
+        t1 = call('first', a, op, first_arg)
         line(TARGET, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE)
         armed.append(gate_fifo)
         c.procs[TARGET].send_signal(signal.SIGSTOP)
+        if SECOND:
+            stop = work / 'second-stop'
+            sampler = subprocess.Popen([sys.executable, '-c', SAMPLER, str(b.path / 'f'), op, str(stop)],
+                                       stdout=subprocess.PIPE, text=True)
+            procs.append(sampler)
         if case.startswith('after-commit'):
             out['cut'] = line(COORD, r'forward-cut cmd=88 sub=5 group=2 to=%d .*why=\w+' % (TARGET - 1))
         done(t1, 'first')
         full('first', op, SIZE)
+        if SECOND:
+            stop.touch()  # the sample in flight may wait on the stopped member: it ends after SIGCONT
         if case.startswith('stopped'):
             out['cuts'] = [x[:200] for x in re.findall(r'[^\n]*forward-cut [^\n]*', c.last_run(COORD))]
             # The hold takes the first batch of any inner tag: only a cut PREPARE batch shows the call waited on it.
-            if not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
+            if op in ('write', 'truncate') and not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
                 bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
     if case.startswith('stopped'):
         release(gate_fifo)
+        if SECOND:
+            text, _ = sampler.communicate(timeout=90)
+            assert sampler.returncode == 0, f'second mount sampler: exit {sampler.returncode}'
+            out['samples'] = [json.loads(x) for x in text.splitlines()]
     elif case.startswith('after-commit'):
         caught_up(TARGET)
         lead(2, TARGET, (COORD, TARGET, THIRD))
@@ -339,14 +406,42 @@ try:
             out['new_recovery_lines'] = [x[:300] for x in set(recovered(tx)) - earlier]
             bad.append('the held copy was dispatched: no refusal')
         full('second', op, SIZE)
+    out['forwards'] = [f'n{i} {x}'[:200] for i in IDS for x in
+                       re.findall(r'[^\n]*forward-any [^\n]*', c.last_run(i)[seen[i]:])]
     step('read back')
-    if case.startswith('stopped'):
+    if case.startswith('stopped') and op in ('write', 'truncate'):
         # no second call: a call that failed may leave the old bytes, one that succeeded may not
         second_body = first_body if out['first'].get('fsync') == 0 else base
     check = k.Mount(c, 1, 'fresh')
     data = (check.path / 'f').read_bytes()
     out['size'] = len(data)
-    if op == 'write':
+    samples = out.get('samples', [])
+    if op == 'utimens':
+        out['mtime_ns'], out['base_mtime_ns'] = os.stat(check.path / 'f').st_mtime_ns, base_mtime
+        asked = {SAMPLE_NS + x['n'] for x in samples} | {SET_NS, base_mtime}
+        done_ok = 'errno' not in out['first'] or any('errno' not in x for x in samples)
+        if data != base or out['mtime_ns'] not in asked or done_ok and out['mtime_ns'] == base_mtime:
+            bad.append(f'read-back: size {len(data)}, mtime {out["mtime_ns"]}')
+    elif op == 'append':
+        records = {k.payload('a', MB): 'first'}
+        records.update({k.payload(f's{x["n"]}', REC): x['n'] for x in samples})
+        at, found = SIZE, []
+        while at < len(data):
+            for rec, name in records.items():
+                if data[at:at + len(rec)] == rec:
+                    found.append(name)
+                    at += len(rec)
+                    break
+            else:
+                zeros = len(data) - at - len(data[at:].lstrip(b'\0'))
+                found.append(f'zeros:{zeros}' if zeros else f'unknown@{at}')
+                at += zeros or len(data)
+        out['appended'] = found
+        must = [x['n'] for x in samples if 'errno' not in x] + (['first'] if out['first'].get('fsync') == 0 else [])
+        if data[:SIZE] != base or any(found.count(x) != 1 for x in must) or \
+                any(str(x).startswith(('zeros', 'unknown')) or found.count(x) > 1 for x in found):
+            bad.append(f'read-back: size {len(data)}, appended {found}, acknowledged {must}')
+    elif op == 'write':
         wrong = [n for n in range(len(data) // MB) if data[n * MB:(n + 1) * MB] not in
                  (first_body[n * MB:(n + 1) * MB], second_body[n * MB:(n + 1) * MB])]
         if len(data) != SIZE or wrong:
