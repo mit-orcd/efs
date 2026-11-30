@@ -9,8 +9,15 @@ member's raft-status, every mount's `inode-rpc: retry` and `why=recv` log lines 
 bytes they are (classify.py against every name noted). The test then fails as before and keeps its work directory
 (stores, member and mount logs). While reads are right only names are noted and nothing is printed.
 To prove the capture works (the run then fails): K144_FORCE=1 flips one byte of the first read compared;
-K144_FORCE=other instead answers a read with the bytes of the file read before it, which classify.py must name."""
-import collections, json, os, sys, threading, time, traceback
+K144_FORCE=other instead answers a read with the bytes of the file read before it, which classify.py must name.
+
+Aimed at the Nov 30 hit's shape, all off unless set:
+K144_SHAPE=N        after each restart, before the test's own prober, N fresh mounts one after another on the restarted
+                    member, each reading the newest 20 and the first 10 acknowledged files two at a time, each pair
+                    twice (a, b, a, b); a wrong read fails the run as in the test.
+K144_PROBE_FUSE=P   those mounts and the test's probe mount run program P instead of ./efs-fuse (a sanitizer build, or a
+                    script that traces it)."""
+import collections, errno, json, os, sys, threading, time, traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,6 +30,9 @@ assert source.count(anchor) == 1, 'read_check() changed: update the anchor'
 source = source.replace(anchor, '    want = k.payload(name, sz(name))\n    got = k144_force(got)\n'
                                 '    recent = k144_seen(m.path.name, name)\n    if got == want:\n        return None\n'
                                 '    k144_capture(m, name, got, want, recent)\n')
+anchor = "        probe = k.Mount(c, victim, f'mp{r}')\n"
+assert source.count(anchor) == 1, 'round_() changed: update the anchor'
+source = source.replace(anchor, "        k144_shape(c, victim, r, load)\n        probe = k144_mount(c, victim, f'mp{r}')\n")
 anchor = "            name = f'{self.rnd}/w{w}-{n:05d}'\n"
 assert source.count(anchor) == 1, 'Load.run() changed: update the anchor'
 source = source.replace(anchor, anchor + '            k144_names.append(name)\n')
@@ -74,6 +84,45 @@ def ranges(a, b):
     if len(a) != len(b):
         out.append([n, max(len(a), len(b))])
     return out[:65]
+
+
+def k144_mount(c, node, name):
+    """k.Mount with K144_PROBE_FUSE as the program, if set; only the main thread mounts."""
+    k = G['k']
+    real, other = k.FUSE, os.environ.get('K144_PROBE_FUSE')
+    if other:
+        k.FUSE = Path(other)
+    try:
+        return k.Mount(c, node, name)
+    finally:
+        k.FUSE = real
+
+
+def pairs(names):
+    """a, b, a, b, c, d, c, d, ...; a last odd name twice"""
+    out = []
+    for i in range(0, len(names), 2):
+        out += names[i:i + 2] * 2
+    return out
+
+
+assert pairs(['a', 'b', 'c']) == ['a', 'b', 'a', 'b', 'c', 'c']
+
+
+def k144_shape(c, victim, r, load):
+    for i in range(int(os.environ.get('K144_SHAPE') or 0)):
+        m = k144_mount(c, victim, 'mx%d-%d' % (r, i))
+        try:
+            plan = pairs(load.newest(20) + load.acked[:10])
+            seen = collections.Counter()
+            for name in plan:
+                e = G['read_check'](m, name)
+                seen['ok' if e is None else str(e)] += 1
+                assert e is None or e in (errno.EBUSY, errno.EAGAIN, errno.ETIMEDOUT, errno.EIO), \
+                    'round %d: returning member %d served wrong reads: %s %s on %s' % (r, victim, name, e, m.path.name)
+            print('K144 SHAPE', r, i, dict(seen), flush=True)
+        finally:
+            m.close()
 
 
 def k144_capture(m, name, got, want, recent):
@@ -139,7 +188,7 @@ def k144_capture(m, name, got, want, recent):
 
 
 G = dict(__name__='__main__', __file__=str(test), k144_force=k144_force, k144_capture=k144_capture,
-         k144_seen=k144_seen, k144_names=names)
+         k144_seen=k144_seen, k144_names=names, k144_mount=k144_mount, k144_shape=k144_shape)
 sys.argv = [str(test)] + sys.argv[1:]
 sys.path.insert(0, str(test.parent))
 exec(compile(source, str(test), 'exec'), G)

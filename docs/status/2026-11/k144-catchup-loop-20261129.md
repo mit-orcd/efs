@@ -20,8 +20,9 @@ Run 55 of the first E3 loop of series 6 (`fcstor013`, `587e15d2c`), round 3, 08:
 - Returned: success, 47,831 bytes. **Bytes 0 to 2,895 are bytes 0 to 2,895 of `r3/w2-00000`** (another file, 55,750
   bytes); bytes 2,896 to the end are the written ones. No errno.
 - Expected: the written bytes, or a wait or an error.
-- `r3/w2-00000` is the file the same mount had read immediately before.
-- A second read on the same mount, made right afterwards, was right; so was a read through the surviving member's mount.
+- `r3/w2-00000` is the file the same mount had read immediately before. The wrong `read()` was the mount's **second**
+  read of `r3/w0-00001`: the first, among its 28 earlier successful reads, returned the written bytes.
+- A further read on the same mount, made right afterwards, was right; so was a read through the surviving member's mount.
   Both mounts gave inode 16885, the size 47,831 and the same mtime.
 - The probe mount's log holds no line between `fuse serving` and its unmount: no retry, timeout or error.
 - In the stores, each of the two files has its fragment 0 on node 4, fragment 1 on node 1 and fragment 2 on node 2 (the
@@ -32,6 +33,34 @@ late into a reused buffer, or a server), which fragment replies the mount used, 
 member's read gate saw (Raft indices were sampled after the read: member 2, group 0, applied 12,809 of a leader's commit
 12,828), and whether the Nov 29 sighting was the same thing. That one read a file of the same size, also got the full
 length, wrong from offset 0, and a right second read; its bytes were not kept.
+
+### What the kept bytes, stores and logs show
+
+- **Bytes.** The wrong range starts at 0 and ends at exactly 2,896: no byte on either side agrees by chance. Probes of
+  24 bytes at offsets 0, 1,436, 1,448 and 2,872 of the wrong range were looked up at any offset of all 45,000 payloads
+  of the run's name space (the wanted file's included): each occurs only in `r3/w2-00000` at the same offset. No XOR of
+  two payloads explains the start, there is no zero run (6 zero bytes) and no header in front. Neither 2,896, 1,448 nor
+  1,200 occurs as a word in `src/` or `include/` of `587e15d2c`, and no log of the run contains 2,896 or 1,448
+  (loopback MTU 65,536).
+- **Stores.** All three fragments of inode 16885 (nodes 4, 1 and 2) and of inode 12789 are byte-exact (D1 the file
+  padded with zeros, D2 zeros, P equal to D1), one generation each, written at 08:20:23.451 and .482, before member 2's stop
+  (it relinquished leadership at .643), and not modified since (mtime equals ctime). So the stored data is right; the
+  wrong bytes arose while serving or receiving that one read.
+- **Member logs.** After the restart no member log names either inode or generation. Member 2: started 28.867,
+  `raft-host: up` 28.925, catch-up applies to 29.128, query restore to 29.243, the read at 29.320, a rebuild of another
+  file's fragment onto it at 29.655, no `BUSY`, `NOT_PRIMARY` or closed-connection line. The packer's minimum age is
+  60 s and the garbage collector removed nothing.
+- **Not recorded:** which fragment requests the read made and who answered, bytes and timing of replies, whether parity
+  was asked, new connections between the two reads, FUSE `READ` offsets and sizes, which client path answered. The mount
+  log has no `read reply zero-copy active` line, so no read on it took that path.
+- **Against the passing rounds of the run** (all `SIGTERM`, membership fetched from node 1): the probe mount started 128,
+  42 and 72 ms after `raft-host: up` in rounds 1 to 3 and was serving after 132, 97 and 128 ms; rounds 1 and 2 had 30
+  and 15 probe reads, all right; round 3 had 28 right ones, then the wrong one 395 ms after the member was up.
+- **A reading tried and refuted:** the client's reply buffer and the decode scratch both take slot 0 of
+  `reply_buffer_get`, but [`reply_buffers.h`](../../../src/client/reply_buffers.h) keeps its state `static`, so the two
+  files have separate buffers (the tested `efs-fuse` has two `reply_buffers_key` symbols). A probe on the tested
+  binaries with one member down and back returned 672 of 672 reads right
+  (`fcstor013:~/efs-artifacts/k144-20261130/probe/`, script, output and `SHA256SUMS`).
 
 ## The sighting, in POSIX terms
 
@@ -198,6 +227,20 @@ same method, 1,514 files checked with 0 differences, 10 warnings), so its hashes
 `efs-fuse` `25fc1a2c7790635bce13283c48f8e1a31242136df470375bdb842494906c6a75`,
 `efs-mgmt` `7bf7342be066d542ccfd830ecba2ea76fbbdc20b1034e21639513d95395202fb`,
 `tests/faults/efsd` `b7fc2de46c6db163e4dd914a5192e345c7a75fda592d83ea2d603be8b1709859`.
+
+Since Nov 30 about 04:00 EST three loops run on `fcstor013` (not yet in the tables): series 7, the series 6 parameters in
+a new directory, and two aimed at the hit's shape, one E3 loop each and no neighbours, with `K144_SHAPE=6` (after every
+restart six fresh mounts on the restarted member, each reading the newest 20 and first 10 acknowledged files two at a
+time, each pair twice) and `K144_PROBE_FUSE` set for those mounts and the test's probe mount to
+[`strace-fuse.sh`](../../../scripts/evidence/k144/strace-fuse.sh) (records every FUSE request and reply and every socket
+receive with its count) or to an AddressSanitizer build of the same tree's `efs-fuse` (`make CC=WRAPPER efs-fuse`, the
+wrapper adding `-fsanitize=address -march=x86-64-v3 -fno-omit-frame-pointer` to `gcc`; sha256
+`8967897c097b743a3d41e4ebc9d0689c95b709c2b0ff0943a69cb003ab1d11f7`; `ASAN_OPTIONS=detect_leaks=0`). One full run of
+each variant passed first. Tracing and the sanitizer change timing.
+
+```bash
+K144_SHAPE=6 K144_PROBE_FUSE=$PWD/scripts/evidence/k144/strace-fuse.sh NEIGHBOURS= sh scripts/evidence/k144/loop.sh /tmp/k144-out-strace /tmp/k144-run-strace 1 43200
+```
 
 From the root of a built tree (for series 2 to 6, copy `scripts/evidence/k144/` into the `587e15d2c` tree, and for the
 port mode `scripts/evidence/k185/gate_ports.py`):

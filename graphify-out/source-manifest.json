@@ -453,7 +453,7 @@
     "scripts/evidence/k141/metrics_mutants.py": 1,
     "scripts/evidence/k142/mutants.py": 2,
     "scripts/evidence/k144/classify.py": 13,
-    "scripts/evidence/k144/e3_capture.py": 9,
+    "scripts/evidence/k144/e3_capture.py": 14,
     "scripts/evidence/k144/loop.sh": 5,
     "scripts/evidence/k144/summary.py": 1,
     "scripts/evidence/k149/mutant.py": 2,
@@ -3089,7 +3089,7 @@
     "scripts/evidence/k141/metrics_mutants.py": "c62e094edfab32c04831485e3446a00620dc58e3016163dc1e448ccbe95e4a55",
     "scripts/evidence/k142/mutants.py": "c7a5274b7c6aa19717eb86399f502273e3c1e155265e40da97d14afd48aefd54",
     "scripts/evidence/k144/classify.py": "536a48061d0e6a90c9d91fecb2515ef0d6914ea06667b2320490d3ea8d8eadc9",
-    "scripts/evidence/k144/e3_capture.py": "21ebb5d9940f99e6f16001f6042fe324685add7179c45497140961f8121d7849",
+    "scripts/evidence/k144/e3_capture.py": "6e12a6f089b9c2bf90c0d9fa19c61a6141fee452623182e52195b2b5183cedad",
     "scripts/evidence/k144/loop.sh": "345280af714190c96e18ff7102410f70280b47814d9d0dbbecf906b04d5e7a36",
     "scripts/evidence/k144/summary.py": "ceb83addf394dd0f14c47c60e46c5b8a6849cd7c19d71154b20ada5bebd1ffb8",
     "scripts/evidence/k149/mutant.py": "91e40922092e93e16f2b9103c93a99d4aee885aa4cac70cbaf2c8e63909e16b4",
@@ -5244,5 +5244,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2d82eae1ad1b1e2e8458b3afe0aeb734c2a8a149"
+  "source_commit": "f9c866ba4547ecd61652c578f7db02c0d0f24edc"
 }
