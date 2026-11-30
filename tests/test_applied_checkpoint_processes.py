@@ -63,6 +63,8 @@ class ProcessIdentity(unittest.TestCase):
         call_args = [args,self.root,[self.root]*4,self.root,None,None,None,None,None,None,None]
         if any(arg.arg=='servers' for arg in exercise.args.args):
             call_args.append(self.processes)
+        if any(arg.arg=='env' for arg in exercise.args.args):
+            call_args.append({'fixture_environment':'explicit'})
         with patch.object(replay.subprocess, 'check_output', side_effect=AssertionError('must not discover processes')):
             identities = namespace['exercise'](*call_args)
         self.assertEqual(len(identities), 4)
@@ -102,7 +104,7 @@ class ProcessIdentity(unittest.TestCase):
                               for x in ast.walk(node)))
         calls = [node for node in ast.walk(branch) if isinstance(node, ast.Call)
                  and isinstance(node.func, ast.Name) and node.func.id=='exercise']
-        self.assertEqual(ast.unparse(calls[0].args[-1]), 'servers')
+        self.assertEqual([ast.unparse(arg) for arg in calls[0].args[-2:]], ['servers','env'])
 
 
 if __name__=='__main__':

@@ -142,7 +142,7 @@ def place_follower(mgmt,endpoints,target,env,report,seconds=60):
     raise AssertionError('dual-group follower admission timed out')
 
 
-def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers):
+def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers,env):
     cursor_mode=os.environ.get('EFS_TEST_CURSOR_CHECKPOINT')=='1'
     target=TARGET;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
     identities=daemon_identities(servers)

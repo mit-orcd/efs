@@ -1058,7 +1058,7 @@ try:
         raise SystemExit(0)
     if a.applied_checkpoint_replay_only:
         from applied_checkpoint_replay import exercise
-        exercise(a,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers)
+        exercise(a,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers,env)
         raise SystemExit(0)
     if a.kv_wal_persistence_only:
         from kv_wal_persistence import exercise

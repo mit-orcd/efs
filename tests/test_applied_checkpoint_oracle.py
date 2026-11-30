@@ -135,6 +135,31 @@ class Oracle(unittest.TestCase):
                  and n.func.value.id=='gate' and n.func.attr=='touch')
         self.assertLess(admission,arm)
 
+    def test_actual_exercise_passes_explicit_environment_to_placement(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        tree=ast.parse(SOURCE.read_text())
+        exercise=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='exercise')
+        first=next(i for i,n in enumerate(exercise.body) if isinstance(n,ast.Assign)
+                   and any(isinstance(t,ast.Name) and t.id=='endpoints' for t in n.targets))
+        last=next(i for i,n in enumerate(exercise.body[first:],first) if isinstance(n,ast.Assert)
+                  and isinstance(n.test,ast.Subscript))
+        exercise.body=exercise.body[first:last+1]
+        selected=ast.fix_missing_locations(ast.Module(body=[exercise],type_ignores=[]))
+        with tempfile.TemporaryDirectory() as directory:
+            work=Path(directory)
+            environment={'EFS_TEST_FIXTURE_TOKEN':'inherited-by-owned-daemons'}
+            placement=Mock(return_value={'ready':True})
+            ns=dict(vars(replay),place_follower=placement,selected_identity={},
+                    mgmt=Path('/fixture/efs-mgmt'),target=replay.TARGET)
+            self.assertNotIn('env',ns)
+            exec(compile(selected,str(SOURCE),'exec'),ns)
+            args=SimpleNamespace(port=22500)
+            processes=[SimpleNamespace(args=['/fixture/efsd','127.0.0.1:'+str(22500+i),'/fixture/n'+str(i)]) for i in range(4)]
+            ns['exercise'](args,work,[work]*4,work,None,None,None,None,None,None,None,processes,environment)
+            self.assertEqual(placement.call_count,1)
+            self.assertIs(placement.call_args.args[3],environment)
+
     def test_placement_timeout_and_unknown_transfer_fail_closed(self):
         from types import SimpleNamespace
         from unittest.mock import patch
