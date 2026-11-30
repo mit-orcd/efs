@@ -1,6 +1,6 @@
 # W173 / W171 — fourth efficiency fixes and qualification
 
-**Final qualification PENDING; final review, merge and cleanup PENDING.**
+**Frozen-source qualification PASS; newer devel integration validation, final review, merge and cleanup PENDING.**
 Purpose: close E7/D5 in W173 and the N1 portion of W171 from the
 [fourth review](2026-11-29-efficiency-review4.md). Three Sol light agents
 implemented and cross-reviewed [E7](2026-11-29-efficiency-e7.md),
@@ -18,20 +18,25 @@ No live speedup, whole Stage 3, hardware-RDMA or alpha acceptance is claimed.
 | Intermediate corrected candidate | `ba019afffb387298aa96a5265540adff7a4103ee`; tree `744c276b0dafce92f51900f8120ce802fb9f3ea2`; D5 declaration corrected, wave 159 incorporated |
 | Failed selector candidate | `445786ddec59830f09b855f5984907706ed8e024`; tree `79bf8e269e83509cfbc9773d0fa2ab29cc546ab7` |
 | Corrected early exits | `0c69eb277d51e88ab45edb08d47aefcc85a12968`; evidence retraction `07bb973fe75bfdaa060afc9a51d2002e9a76b5a1`; merged at `05f0c06726189d975b28aa295d86b5f157b37710` |
-| Latest devel integration | `e17d627b9` (wave 160), incorporated by `07d310890135a92e233d421d44aca427bc65f9f9` before final freeze |
-| Final tested candidate | `fbd7a628924813130dd298c2cd998ae39a23a021`; tree `04641fdb4658cf5d252ca728efe43a4c33397bf6` |
-| Later integration head | `9e241a06204f583b203e2c079098cd1d9e538d24`, incorporating devel `22d7a1f730bbba9e32d565070995b33bab8bb450`; three evidence/helper additions only |
+| Wave 160 devel integration | `e17d627b9` (wave 160), incorporated by `07d310890135a92e233d421d44aca427bc65f9f9` before final freeze |
+| Wave 160 tested candidate | `fbd7a628924813130dd298c2cd998ae39a23a021`; tree `04641fdb4658cf5d252ca728efe43a4c33397bf6` |
+| Evidence-only integration | `9e241a06204f583b203e2c079098cd1d9e538d24`, incorporating devel `22d7a1f730bbba9e32d565070995b33bab8bb450`; three evidence/helper additions only |
+| Wave 161 full-suite tested freeze | `5ea4cfef69c58d89c5bde27d81b7a528f71eb75e`; tree `9d28d642360b7864826aa9c01b24734917f254c7`; incorporates canonical `0908af396baab1ae51f50920fbfb8f0c14ee84a5` (K206), integration `c2289b95ba3052bbf4e5b4a480014c75c17d1f73` and checked generated graph/architecture |
 
-Final pinned inventory: **949 native commands, 90 default TSan selections,
-101 default ASan/UBSan selections**. Counts alone are not execution results.
-Wave 159/160 include other product changes: results from fa8, ba019 and 445786
-must not be promoted to the final source or treated as identical-product runs.
-`devel-evidence-delta.json` confirms the integration delta consists only of the
+Current frozen inventory: **951 native commands, 90 default TSan selections,
+102 default ASan/UBSan selections**. The earlier fbd inventory was 949/90/101.
+Counts alone are not execution results.
+Waves 159/160/161 include other product changes: earlier results
+must not be promoted to the current source or treated as identical-product runs.
+`devel-evidence-delta.json` covers only fbd→9e241: that delta consists of the
 K205 dated evidence page and `matrix_table.py`/`run_combined.sh`; product/build/test
 paths remain identical. Helpers passed separate Python3.9 AST / `bash -n` checks.
-The full gates remain bound to **fbd**, never relabeled as runs of **9e241**.
+Those earlier full gates remain bound to **fbd**, never relabeled as runs of
+**9e241** or **5ea4**.
 Final2 receipts retain the passing sanitizer and incomplete native attempts;
-accepted combined qualification remains **PENDING**.
+full-suite qualification is accepted only on **5ea4cfef** as recorded below.
+The newer wave 162 integration is reviewed and validated separately; it is not
+a full-suite rerun of the eventual merge head.
 
 ## Changes and retained constraints
 
@@ -149,7 +154,7 @@ immutable fa8 archive plus full-index patch, exact target tree/commit verificati
 fresh EFS build, then all eleven IO preflight rows with unchanged budgets/markers.
 Bounded preflight commands own new process groups; timeout kills only that group,
 records FAIL and permits no retry/limit increase. Preserve the D5 triple preflight.
-Run all 949 ordinary commands and unchanged default 90/101 sanitizer selections;
+Run all current 951 ordinary commands and full default 90/102 sanitizer selections;
 record every source ID, command index, NOTRUN reason, overbudget and diagnostic.
 
 The first fbd native attempt on **fcstor008 is INCOMPLETE**: 949/949 commands,
@@ -180,16 +185,77 @@ on EPYC 9274F fstor007; this supports a host-capacity mismatch, not a test-code
 regression. Transaction retirement has existing quadratic fixture/backend work;
 its test, KV memory backend and transaction source are unchanged fa8→fbd, but
 that alone is not a product-wide attribution. No budget or workload is reduced.
-A new exact-fbd native run on user-authorized EPYC 9474F node9901 is being
-prepared, with four explicit capacity checks (10/45/25/10s) before the full
-recipe. Its standing cluster processes must remain identity-protected. Final
-native acceptance and combined evidence review remain **PENDING**.
+The exact-fbd final3 node9901 plan was prepared and independently reviewed,
+but was **SUPERSEDED UNLAUNCHED** when wave 161 landed; no remote setup or
+attempt occurred. Its manifest/bundle remain recorded, not counted as a run.
 
-Later-head docs/architecture/graph/manifest validation and explicit allowed-delta
-checks remain **PENDING**. The frozen fbd graph had 13 tests PASS, 2,562 input
-hashes verified, 27,593 nodes and 113,191 edges. Retain partial `protocol.h`
-parsing, symbol-less files, unresolved calls and 4/26 paraphrase-navigation
-coverage gaps. Catalogue edges are not runtime coverage; HTML is an overview.
+The current final4 plan uses fresh native node9901 and sanitizer fcstor003
+builds of **5ea4cfef**, including wave 161's metadata/client K206 fix, two new
+ordinary tests and one new ASan selection. Historical fbd sanitizer passes are
+not reused as combined-source acceptance. Parent and independent N1 source,
+path/identity and manifest reviews PASS. Transfer manifest SHA256 is
+`4ed9711206bd601e441f9a9b5cbe72c2bb7d0c2bcb115dc02aa5d803c5eafb2d`;
+bundle SHA256 is
+`0717ef181d9fb8c909bd7d1b19d41f139ac7d1ae8525a729d46c0f8f70b446ed`;
+uncompressed full-index source patch SHA256 is
+`bd2a2f5dab262665f44a615de7cc06cc43410c97cca1750425b015f6031dbe57`.
+
+Node9901 (EPYC 9474F, XFS) has four standing orcd-mini servers and a FUSE client.
+Their exact PID/starttime/argv/executable/cwd and executable hashes are protected
+at every sample; no stop, reconfiguration or remount is performed. It is a shared
+host, not an exclusive one. Four fixed capacity commands (10/45/25/10s) precede
+IO/D5 preflights and the full native suite. Both hosts refuse observed external
+workload, monitor failure or protected-service changes before the main suites.
+Final4 is **PASS** on exact source **5ea4cfef / tree 9d28d642**:
+
+| Gate | Result |
+| --- | --- |
+| node9901 native | **951/951, FAIL 0, OVERBUDGET 0, STATUS COMPLETE**; sole NOTRUN is hardware RDMA (index 278). Summary 1,834s; outer 1,846.89s. |
+| fcstor003 TSan | **90/90 PASS**, summary 986s; outer 1,014.76s. |
+| fcstor003 ASan/UBSan | **102/102 PASS**, summary 613s; outer 731.26s. |
+| Capacity | 6.825/10s, 34.163/45s, 18.893/25s, 6.375/10s; original limits, no retry. |
+| Supplementary | Both IO eleven-row preflights, D5 native/TSan/ASan, query-path and D4 controls PASS; source and monitor guards PASS. |
+
+Node9901 has 192 logical CPUs / EPYC 9474F, Linux 5.14.0-503.38.1.el9_5;
+fcstor003 has EPYC 7402P / Linux 5.14.0-687.39.1.el9_8. Both use GCC 11.5.0,
+Python 3.9.25 and glibc 2.34; full topology, build, dependency and binary hashes
+are in `final4-receipt-summary-d5.json`. All five standing node9901 services
+were state S in all 190 samples, with unchanged identity/hash and no T/Z/missing
+observations. CPU tick deltas are retained, not interpreted as inactivity.
+No external-workload or observer errors were observed; sampled same-UID scope
+is not an exclusive-host or universal service-health proof.
+
+Sealed and fetched evidence is under `linux-final4/`: 133 native and 307 sanitizer
+files verified. Native archive SHA256
+`5794056830c95920e4528ddbd11884108df5170a7d3a67c747d2b06c3527aa36`,
+seal `89ac1495611a5092a50f8cc52db2a4d464dd222d98c6b588d69badec8b228108`;
+san archive `c08cb05bd8d61158958b521dce8ccf64633498c0a97b2ca105b631925ec61085`,
+seal `d80b5c52106cc9f816d56e15e28d0931b0fe7c96abe554d5e4880c84ba39a2fa`.
+`final4-independent-audit-d5.json` is **AUDIT_CHECKS_PASS**, blockers `[]`,
+SHA256 `d99f0b77f619f40f3ff51e7c153abf3eecca4d81834ba7e6d2d332054528d7c1`.
+
+### Concurrent wave 162 integration — separate validation pending
+
+Canonical devel advanced to `bcea02e01014b77f33d84416209ba8a301a8fbae`
+while final4 ran. Its K190 reader change touches `src/server/raft_host.c`, two
+GETCHUNKS tests, evidence helpers and documents/graph; it does not change E7/D5
+implementation or native/sanitizer selection counts. Full final4 results above
+remain bound to **5ea4cfef**. Combined-source review and focused checks must be
+recorded with their own exact source/build identities before merge.
+Wave 162 retains **K190 OPEN** for size beyond a lost record and **reopens K144**.
+Its fstor native records include two distinct overruns: original K131
+rename-open 30.7/30s, and second-run K96 status-slots 10.6/10s. Neither disappears
+because another check passed on rerun; there is no aggregate clean-budget PASS.
+
+The frozen 5ea4 graph passes 13 graph tests and four label tests; recipe and docs
+checks pass, with all **2,569** input hashes verified. Initial stale architecture
+mirrors failed docs-check and were regenerated before the checked PASS/freeze.
+Graph: 27,621 nodes / 113,281 edges, eight curated navigation checks, partial
+`protocol.h` parsing, 100 symbol-less files, 3,880 unresolved calls and 4/26
+paraphrase-owner routes. These are navigation limits, not runtime coverage.
+Closing status/docs/graph validation and independent final evidence review
+remain pending after runtime completion. K206 remains VERIFY/blocks alpha with
+candidate run owed; K174 and K190 also retain their separate open obligations.
 
 Raw evidence home (outside Git):
 `/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/efficiency-fixes4-20261129/`.
@@ -200,10 +266,10 @@ process visibility; preserve opaque/external records and their audit limitations
 Final acceptance cannot follow from driver rc0, source review or missing records.
 
 Merge/final canonical reachability: **PENDING**. Cleanup: **PENDING**; the read-only
-`cleanup-local-plan.json` authorizes no deletion. Keep active AMD/ORCD scratch,
+`cleanup-local-plan.json` authorizes no deletion. Keep owned scratch,
 shared dependencies, unrelated work and retained evidence until completion,
 sealing/audit and explicit owned-path cleanup receipts. No push, deployment or
-soak restart is claimed. K174/K190 and unrelated candidate/hardware/performance,
+soak restart is claimed. K174/K190/K206 and unrelated candidate/hardware/performance,
 endurance/memory and broader release gates remain separately owed.
 
 ## Reproduction
@@ -232,6 +298,13 @@ bash tests/sanitizer_check.sh asan
 python3 scripts/evidence/efficiency/status_index_preservation.py
 python3 scripts/evidence/efficiency/review4_cost_probe.py --output /tmp/efs-efficiency4-new-output
 ```
+
+Before the native suite, build `make -j16 tests/test_txn_retire`, then run
+`./tests/test_txn_retire` (10s), and
+`python3 tests/test_d39_model.py --shard 0/3` (45s), `--shard 1/3` (25s) and
+`--shard 2/3` (10s). Record wall and child CPU time; a nonzero return, missing
+PASS oracle or exceeded limit refuses admission. These capacity controls run
+only on the native host, once, with no retry.
 
 In each sanitizer mode, also run `tests/test_sim_be64_d5.py`,
 `tests/test_query_path_linear.py` and `tests/test_sim_be64.py` with the mode's
