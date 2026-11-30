@@ -1863,7 +1863,7 @@
     "tests/test_fence_view.c": 7,
     "tests/test_fin_abort_handoff.py": 2,
     "tests/test_find_res_interface.c": 33,
-    "tests/test_fixture_interrupt.py": 1,
+    "tests/test_fixture_interrupt.py": 2,
     "tests/test_flock_description_release.py": 3,
     "tests/test_fold_observation.py": 2,
     "tests/test_follower_bound.c": 25,
@@ -3504,7 +3504,7 @@
     "scripts/evidence/read-two-clients/eof_noquorum.py": "727298a7ad4cff9dee78d13255e88604a239aecc2f3b1bc27828db09da19b29e",
     "scripts/evidence/read-two-clients/lock_order.py": "7b9704c581821acfeb8dda3458c74fbb5a04ab1b8e9cb3c142b7a6ca24894946",
     "scripts/evidence/read-two-clients/posix2_local.py": "6882d380afc15c794688eeeb4efb3a0e1fdb68ffd9386feb670d0b4217158720",
-    "scripts/evidence/s2r/build.sh": "64710bac5de41372fbb74ade57da6239948f5449742e99733d11dc0fa7f3b5aa",
+    "scripts/evidence/s2r/build.sh": "2b5cf32700ecdd8bfd8d2c2cebc4e4165bd43f8b1acbbf96dfb11afea6f0834c",
     "scripts/evidence/s2r/plan_static.py": "e7ff228da5d4cd431fe2f7a27c5b79610825df74e323ba68bc62080ba81edf0c",
     "scripts/evidence/s2r/portwatch.py": "902eeffa13265222a90fbf0f24118c3dd61787a102b328953af6133a3ec2cd8d",
     "scripts/evidence/s2r/run_groups.sh": "72d7369cf14bee0f74697818ed05fc1b8f29eeaf3f5fda027466c1b9a73b7293",
@@ -4094,7 +4094,7 @@
     "tests/fuse_client_remount.sh": "8e93bf94b5e55242a304ebd3680d671c7634941685544eb472ae01d7f704c367",
     "tests/k120_flock_resend.c": "5433698a67d8edba2f5fd34aec3158cc7ded0d3940591652df929844b3251737",
     "tests/k171_wait_stubs.h": "f6b6db2222ea33a01f99102487e40ce36cde93d6ee6940d4c398fb61f7dc6eec",
-    "tests/k33_daemons.py": "26c1ba747564ac2bfe7a28080034db1571ad51f189762f0bce7af8d1ea48c688",
+    "tests/k33_daemons.py": "8b5d22ebbe4bd67824f64b056ae7e963b4e29473d0bdd2e7467d8032b1ea205e",
     "tests/k37_events.py": "6be9379f663470bc08d060bf5489130fc118549464ae9e18501cae4973eee119",
     "tests/leak_check.sh": "f6f34c2db655d5a8ccea505281615f800090c4a8437aa85c47e16b7a33646add",
     "tests/linehooks.py": "6911dcb1ba546dc4862b8cf09adc233b9e7c76db6b20b69d15870c0031797a4f",
@@ -4537,7 +4537,7 @@
     "tests/test_fence_view.c": "1f4c76ce0cc732df0da3d16cd69542daceb42416fda3d343a3ee66140e55bbf6",
     "tests/test_fin_abort_handoff.py": "3846154dade71f4e22a6e112447dc769f1617a166d8647eb7fe42ea8146b0c3e",
     "tests/test_find_res_interface.c": "dff3e5b2d3f3c9bf78dde59c4da476915e3ea8f239e755472fabdf071490c724",
-    "tests/test_fixture_interrupt.py": "a72d4232b33d432082f4b2ca7475577397ee1cc141b074a392ebaf57d5d15b56",
+    "tests/test_fixture_interrupt.py": "5d69938c315dfe8584931cfa008ed5c35f8b41844a8a7c65f1ed45c071946e7b",
     "tests/test_flock_description_release.py": "c195cb750fb741e96671b76c6dd01f852b33d8382b78ae6a1921487cd6c2a0ab",
     "tests/test_fold_observation.py": "0ad595fbe9ed81397441d3e301ae3b7911a7a7517089474b41c13882ac3ccf89",
     "tests/test_follower_bound.c": "5099c587809b7946fe1197e4a23ab727e1be792da587406fd5b2b40b687a6a94",
@@ -5290,5 +5290,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c5f705ddcc87f180fa5b699608fec1ef977df19c"
+  "source_commit": "48f6b92de2c1e287f2ddb08f7d4f628faf29e75a"
 }
