@@ -416,8 +416,11 @@ def voters_ok(nid, v, count):
 
 def fuse_ok():
     import shutil
-    return FUSE.exists() and os.access('/dev/fuse', os.R_OK | os.W_OK) and \
-        bool(shutil.which('fusermount3'))
+    if not (os.access('/dev/fuse', os.R_OK | os.W_OK) and shutil.which('fusermount3')):
+        return False
+    if not FUSE.exists() and FUSE != root / 'efs-fuse':  # a client the test named: left out of the build, not missing FUSE
+        sys.exit(f'SETUP: {FUSE} is not built')
+    return FUSE.exists()
 
 
 # Sanitizer builds (make tsan-check / asan-check) start and answer several

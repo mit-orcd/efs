@@ -22,6 +22,8 @@ A line for a row that is no longer FIXED or VERIFY may stay; a new FIXED or VERI
 
 ## Run a candidate
 
+Host preconditions, exports, partial attempts, the K183/K198 disposition and the ior scaling step (D48): [operator instructions](candidate-run-instructions-20261130.md).
+
 Build `SRC` and the `EFS_FAULTS=1` tree `FAULTS` from `git archive SHA` (both must report the candidate in `efsd --version`; the driver refuses otherwise). `DIR` is an **empty or absent** directory outside Git, for example `$HOME/efs-artifacts/s6-20261124/<host>-1`. One `DIR` is one attempt on one host: there is no resume, rerun or merge. A second attempt gets a new `DIR`.
 
 ```bash
