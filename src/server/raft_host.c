@@ -20889,6 +20889,39 @@ static void host_fault_hold_file(const char *env)
     fprintf(stderr, "host-fault: %s released\n", env);
 }
 
+
+/* K171 test-only delivery barrier. The selector is armed after the first
+ * write/fsync and names one mount's raw reserve, never a probe or abandon.
+ * The fixture owns an O_RDWR FIFO descriptor so disarm/release is safe even
+ * before this handler opens it. No production branch or environment read. */
+static void host_fault_append_reserve(efs_ino_t ino, uint64_t len,
+                                      const struct efs_opid_req *q)
+{
+    const char *gate = getenv("EFS_FAULT_APPEND_RESERVE_HOLD_FILE");
+    char path[PATH_MAX], uuid[33], selected_uuid[33];
+    unsigned long long selected_ino, selected_len;
+    unsigned selected_epoch;
+    if (!gate || snprintf(path, sizeof(path), "%s.select", gate) >= (int)sizeof(path))
+        return;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    int matched = fscanf(f, "%llu %llu %32s %u", &selected_ino, &selected_len,
+                         selected_uuid, &selected_epoch) == 4;
+    fclose(f);
+    for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
+        snprintf(uuid + 2 * i, 3, "%02x", q->id.client_uuid[i]);
+    if (!matched || selected_ino != ino || selected_len != len ||
+        selected_epoch != q->id.session_epoch || strcmp(selected_uuid, uuid) ||
+        access(gate, F_OK) != 0)
+        return;
+    fprintf(stderr, "host-fault: append-reserve selected ino=%llu len=%llu uuid=%s epoch=%u seq=%llu\n",
+            (unsigned long long)ino, (unsigned long long)len, uuid,
+            q->id.session_epoch, (unsigned long long)q->id.seq);
+    fflush(stderr);
+    host_fault_hold_file("EFS_FAULT_APPEND_RESERVE_HOLD_FILE");
+}
+
 /* K121 test hook: a begin and a done line for every truncate and unlink request on a member whose hold hooks are
  * armed (tests/test_k121_late_entry.py waits until every request that began is done, instead of for a time). */
 static void host_fault_mark(const char *op, const char *what)
@@ -25719,6 +25752,9 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
         if(rc==EFS_OK)out->inode.nlink=retired;
         return;
     }
+#if EFS_FAULTS
+    host_fault_append_reserve(ino, len, &q);
+#endif
     rc=host_append_gate(h,ino,len,&q,&hint);
     if(rc==EFS_OK) {
         rc=host_append_transaction(h,ino,len,&q,&reserved,&hint);
@@ -28899,10 +28935,18 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
 
             if (now_us_() >= end)
                 return;
+            again = 1;
             host_view_get(&h->gv, g, &v);
+            /* Capture the apply floor before the final blocked predicate.
+             * A RESOLVE between the first check and this view may already
+             * have cleared the intent; waiting for a later apply would then
+             * spend a grant with no work left to wake us. A different blocked
+             * authority needs its own floor, not this group's. */
+            uint8_t blocked_group = 0;
+            if (!host_report_blocked(h, recs, count, &blocked_group) || blocked_group != g)
+                continue;
             if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
                 return;
-            again = 1;
         }
         if (!again)
             return;

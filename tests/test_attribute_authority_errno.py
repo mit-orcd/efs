@@ -56,7 +56,7 @@ static int efs_file_open(struct fuse_file_info *fi,uint64_t ino){eviction_bounda
 static __thread uint64_t t_open_read_size;
 static int efs_open_acquire(uint64_t ino){(void)ino;eviction_boundary();lease_opens++;if(!lease_rc)open_refs++;return lease_rc;}
 static void efs_file_close(struct fuse_file_info *fi){fi->fh=0;file_closes++;}
-'''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('open_gone_errno')+function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
+'''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('fuse_open_access_mask') if 'int fuse_open_access_mask(' in s else '')+(function('open_gone_errno')+function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
 int main(void){
  int cases[][2]={{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_ERR_BUSY,-EBUSY},{EFS_ERR_NOT_PRIMARY,-EBUSY},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOT_FOUND,-ENOENT}};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
