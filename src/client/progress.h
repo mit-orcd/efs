@@ -160,6 +160,9 @@ struct efs_wait_scope {
     struct efs_wait_scope *prev;
     unsigned qlocks; /* held by the thread on entry */
     int joined, borrowed;
+    /* Set by a caller that took the scope only so that others can follow its
+     * record: this thread's RPCs keep the bounds of a caller without one. */
+    int follow_only;
 };
 
 /* Install s. A nested scope reports into the same record and can only narrow
@@ -175,7 +178,8 @@ void efs_wait_scope_join(struct efs_wait_scope *s, struct efs_progress *rec,
 void efs_wait_scope_leave(struct efs_wait_scope *s);
 struct efs_wait_scope *efs_wait_current(void);
 struct efs_progress *efs_wait_record(void); /* NULL without a scope */
-/* Is a client RPC of this thread bounded: a scope or a thread deadline? */
+/* Is a client RPC of this thread bounded: a scope (not a follow_only one) or a
+ * thread deadline? Such a retry loop has no attempt cap. */
 int efs_client_rpc_bounded(void);
 
 /* The current operation advanced. No-op without a scope. */
@@ -217,6 +221,13 @@ struct efs_wait {
 };
 
 void efs_wait_begin(struct efs_wait *w);
+/* Is the retry loop that began w over? Past the thread deadline; in a scope
+ * (not a follow_only one) also at the scope's end, or B after the later of w's
+ * begin and the operation's last event. Never without either. A reply that has
+ * arrived is judged by the thread deadline alone. */
+int efs_wait_over(struct efs_wait *w);
+/* For __attribute__((cleanup)): efs_wait_end(w, NULL). */
+void efs_wait_done(struct efs_wait *w);
 /* The quantity this wait alone depends on moved at at_ms: its queue position,
  * a new best of what the head needs, a member of its fixed set leaving. Renews
  * this wait, never a record. Only movement toward a target fixed when the wait

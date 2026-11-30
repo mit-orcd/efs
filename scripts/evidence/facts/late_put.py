@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""late_put.py [--cells NAME,...] [--rounds N]
+"""late_put.py [--cells NAME,...] [--rounds N] [--no-delay]
 
 A chunk PUT in flight (or still to come) when the file is truncated: can the cut bytes come back? (D71) 3 members,
 mounts a (writer, member 1), b (member 2), c (member 3, reader). PUTs are slowed by the members' EFS_FAULT_DEST_FILE
@@ -22,16 +22,22 @@ Cells (writes per round; who truncates; what starts the PUT):
   other-bg     as same-bg, ftruncate() on b
   otrunc-bg    as same-bg, open(O_TRUNC) on a beside the writer (T = 0)
   otrunc-close as otrunc-bg, with a thread that close()s a second descriptor in a loop instead of the small cache
+  otrunc-plain as otrunc-bg with the writer's default cache and no closing thread
+--no-delay: no PUT delay and no fault variable at all, members run ./efsd (not the fault build).
 Prints one `FACTS lateput {json}` line per round with a finding and one `FACTS lateput-cell {json}` per cell.
 """
 import argparse, collections, hashlib, json, os, random, threading, time
 
 import lib
+import k33_daemons  # noqa: E402  (lib puts tests/ on the path)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--cells', default='other-held,other-dirty,same-held,same-long,same-bg,other-bg,otrunc-bg,otrunc-close')
 ap.add_argument('--rounds', type=int, default=0, help='rounds per cell (default: 20; same-long 5; -bg and -close 40)')
+ap.add_argument('--no-delay', action='store_true')
 a = ap.parse_args()
+if a.no_delay:
+    k33_daemons.EFSD = k33_daemons.root / 'efsd'
 CS, N4 = lib.CHUNK, 4096
 NZ = bytes([1] + list(range(1, 256)))
 
@@ -64,10 +70,10 @@ for small in (False, True):
     todo = [x for x in cells if x.endswith('-bg') == small]
     if not todo:
         continue
-    with lib.cluster('lateput', member_env={'EFS_FAULT_DEST_FILE': fault},
+    with lib.cluster('lateput', member_env=None if a.no_delay else {'EFS_FAULT_DEST_FILE': fault},
                      mount_env={'a': SMALL} if small else None) as (work, c, m):
         for cell in todo:
-            bg = cell.endswith('-bg') or cell.endswith('-close')
+            bg = cell.endswith(('-bg', '-close', '-plain'))
             rounds = a.rounds or (40 if bg else 5 if cell == 'same-long' else 20)
             total = collections.Counter()
             for r in range(rounds):
@@ -80,6 +86,8 @@ for small in (False, True):
                 bfd = os.open(pb, os.O_WRONLY)
                 T = 0 if cell.startswith('otrunc') else N4
                 delay = {'same-long': 12000, 'other-dirty': 0}.get(cell, 200 if bg else 3000)
+                if a.no_delay:
+                    delay = 0
                 if delay:
                     with open(fault, 'w') as f:
                         f.write('slow:%d put\n' % delay)

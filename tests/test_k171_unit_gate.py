@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """K171: a sync REPORT's wait for held publication units follows their writers,
-and its gate keeps later writes from holding them again.
+and its gate keeps later writes from holding them again. A run that holds records
+behind a cut (K201) makes the gate refuse every write ending past the floor.
 
 The real unit tracker, REPORT shaping and report_dirty_ino_complete of write.c
 over the real progress.c with a stopped clock; the REPORT run and the flush are
@@ -68,6 +69,11 @@ static int unit_wait_idle(efs_ino_t ino);
 ''' + unit_block.gate(w) + unit_block.block(w) + function('own_wait_expired') + r'''
 static void (*flush_hook)(int);
 static int runs, flushes;
+/* The first cut_runs runs hold records behind a cut at cut_floor[run], as
+ * K201's claim would, after the shape. gated_report: a per-file REPORT of a
+ * caller in a wait scope. */
+static int cut_runs, gated_report;
+static uint64_t cut_floor[4];
 int efs_dcache_flush_ino(efs_ino_t ino) { (void)ino; flushes++; if (flush_hook) flush_hook(flushes); return EFS_OK; }
 int efs_dcache_flush_all(void) { return efs_dcache_flush_ino(0); }
 static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
@@ -92,16 +98,19 @@ static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *reso
     }
     assert(report_units_shape(r, seq, &n, &sent, &nsent, &held, &nheld) == EFS_OK);
     *resolved = 0;
-    if (runs > 1) { /* the gate stays up while a unit is held, and no longer */
+    if (runs > 1) { /* the gate stays up while a unit is held or it is cut, and no longer */
         pthread_mutex_lock(&g_unit_mu);
-        assert(nheld ? g_unit_gates != NULL : !g_unit_gates);
+        assert(nheld || (cut_runs && gated_report) ? g_unit_gates != NULL : !g_unit_gates);
         pthread_mutex_unlock(&g_unit_mu);
     }
-    if (!nheld)
+    int cut = runs <= cut_runs;
+    if (cut)
+        unit_gate_cut(cut_floor[runs - 1]);
+    if (!nheld && !cut_runs)
         report_units_published(sent, nsent);
     free(sent);
     free(held);
-    return nheld ? EFS_ERR_AGAIN : EFS_OK;
+    return nheld || cut ? EFS_ERR_AGAIN : EFS_OK;
 }
 ''' + function('report_dirty_ino_complete') + r'''
 #define B EFS_WAIT_B_MS
@@ -346,6 +355,83 @@ static void close_finishes_under_a_stream(int dirty)
     assert(!g_unit_writers);
 }
 
+/* Whether a write is accepted; one that is ends at once. */
+static int begins(efs_ino_t ino, uint64_t off, uint64_t len)
+{
+    struct efs_unit_writer u = {0};
+    int rc = efs_client_unit_begin(ino, off, len, &u);
+    assert(rc == EFS_OK || rc == EFS_ERR_BUSY);
+    if (rc == EFS_OK)
+        efs_client_unit_end(ino, off, len, &u);
+    return rc == EFS_OK;
+}
+static struct actor at_cut = {.kind = GATED, .scoped = 1, .ino = 7, .off = 6 * (uint64_t)CS, .len = 20};
+/* Between the runs of a cut REPORT: floors inside chunk 5, then chunk 3, then a
+ * higher one that must not replace it. */
+static void cut_step(int n)
+{
+    uint64_t f = (n == 1 ? 5 : 3) * (uint64_t)CS + 1000;
+    assert(!begins(7, f, 20) && !begins(7, f + 9 * CS, 20));
+    assert(!begins(7, f - 20, 21)); /* ends one byte past the floor */
+    assert(begins(7, f - 20, 20) && begins(8, f, 20));
+    if (n > 1)
+        return;
+    /* A second REPORT's plain gate, now first in the list, hides nothing. */
+    struct actor g = {.kind = GATE, .scoped = 1, .ino = 7};
+    start(&g);
+    assert(!begins(7, f, 20) && begins(7, f - 20, 20));
+    finish(&g);
+    start(&at_cut); asleep(&at_cut);
+}
+static void no_gate_step(int n)
+{
+    (void)n;
+    assert(!g_unit_gates && begins(7, 6 * (uint64_t)CS, 20));
+}
+/* units: the shape takes its full path over a whole unit, else its early one. */
+static void cut_gates_every_write_past_the_floor(int units)
+{
+    struct efs_wait_scope scope;
+    struct efs_unit_writer u = {0};
+    unit_gate_cut(0); /* outside a REPORT: nothing */
+    pthread_mutex_lock(&g_unit_mu);
+    assert(!g_unit_writers);
+    unit_find(7, 1)->n = 0; /* none of the earlier cases' units */
+    pthread_mutex_unlock(&g_unit_mu);
+    if (units) {
+        assert(efs_client_unit_begin(7, 0, 2 * CS, &u) == EFS_OK);
+        efs_client_unit_end(7, 0, 2 * CS, &u);
+    }
+    cut_floor[0] = 5 * (uint64_t)CS + 1000;
+    cut_floor[1] = 3 * (uint64_t)CS + 1000;
+    cut_floor[2] = 9 * (uint64_t)CS + 1000;
+    cut_runs = 3;
+    runs = flushes = 0;
+    gated_report = 1;
+    flush_hook = cut_step;
+    at_cut.started = at_cut.done = 0;
+    at_cut.sleeps = 0;
+    efs_wait_scope_enter(&scope, 0);
+    assert(report_dirty_ino_complete(7, 1, 1) == EFS_OK && runs == 4 && !g_unit_gates);
+    efs_wait_scope_leave(&scope);
+    SOON(LOAD(at_cut.done)); /* the REPORT's end woke it */
+    assert(at_cut.rc == EFS_OK);
+    pthread_join(at_cut.th, NULL);
+    assert(begins(7, 6 * (uint64_t)CS, 20));
+    /* A caller without a wait scope, and a whole-mount REPORT, gate nothing. */
+    gated_report = 0;
+    flush_hook = no_gate_step;
+    runs = 0;
+    assert(report_dirty_ino_complete(7, 1, 1) == EFS_OK && runs == 4);
+    efs_wait_scope_enter(&scope, 0);
+    runs = 0;
+    assert(report_dirty_ino_complete(0, 1, 1) == EFS_OK && runs == 4 && !g_unit_gates);
+    efs_wait_scope_leave(&scope);
+    cut_runs = 0;
+    flush_hook = NULL;
+    assert(!g_unit_writers && unit_find(7, 0)->n == (uint32_t)units);
+}
+
 int main(void)
 {
     fake_now = 1000000;
@@ -355,8 +441,11 @@ int main(void)
     gate_refuses_and_releases();
     close_finishes_under_a_stream(0);
     close_finishes_under_a_stream(1);
+    cut_gates_every_write_past_the_floor(0);
+    cut_gates_every_write_past_the_floor(1);
     puts("K171 held units: the wait follows the writers it found, each departure moves it; the gate refuses "
-         "what could hold a unit again, lifts when the units are whole, and close finishes under a stream PASS");
+         "what could hold a unit again, lifts when the units are whole, and close finishes under a stream; a cut gate "
+         "refuses every write past its floor until the REPORT ends PASS");
     return 0;
 }
 '''

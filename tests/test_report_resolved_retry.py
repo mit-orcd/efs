@@ -136,8 +136,6 @@ struct efs_wait {int unused;};
 static struct efs_wait *scope_wait;
 static uint64_t live_records;
 static int lands,renewed;
-static uint64_t efs_wait_now_ms(void){return now;}
-static uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
 static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
 static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
 /* K188: a replay that finds a record applied keeps what was claimed. */
@@ -164,7 +162,8 @@ static int efs_client_rpc_report_resolve(int export_id,const struct efs_chunk_re
 }
 '''+helper+r'''
 static int run(int *resolved_stale){
- int sync=1,rc=EFS_ERR_NET;uint64_t report_sent=1,completion_deadline=17000,outer=run_outer,t_replay_ms=0;
+ int sync=1,rc=EFS_ERR_NET;uint64_t report_sent=1,outer=run_outer,t_replay_ms=0;
+ uint64_t completion_deadline=scope_wait?outer:17000; /* as report_dirty_ino_complete passes it */
  struct efs_wait *applied=scope_wait;
  uint32_t cn=2,in=1;efs_ino_t only_ino=7;int pubid=0;
  struct dirty_snap ds=expected_ds;
@@ -190,16 +189,17 @@ int main(void){
  now=12000;replay_rc=-1000;resolved=1;
  assert(run(&resolved)==-1000&&!resolved&&replayed==1&&expected_ds.owned);
  assert(!renewed && !owed);
- /* K171, wait scope: the resolve and its replay have 8 s from here, not what
-  * is left of the first completion allowance, inside the caller's end; a
-  * replay that finds records applied renews the REPORT's wait. */
+ /* K171, wait scope: the lookup and its replay get the caller's end as it is
+  * (0 none), no allowance of their own: the lookup bounds itself and the replay
+  * follows the scope. A replay that finds records applied renews the REPORT's
+  * wait. */
  struct efs_wait mine;scope_wait=&mine;resolved_rc=EFS_ERR_STALE;replay_rc=0;
- now=40000;run_outer=0;expect_deadline=48000;replayed=0;live_records=2;lands=1;
+ now=40000;run_outer=0;expect_deadline=0;replayed=0;live_records=2;lands=1;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
  assert(owed==1||!HAS_OWED);
  now=40000;run_outer=42000;expect_deadline=42000;live_records=2;lands=0;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
- now=40000;run_outer=90000;expect_deadline=48000;replayed=0;
+ now=40000;run_outer=90000;expect_deadline=90000;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&replayed==1);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }

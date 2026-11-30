@@ -267,7 +267,7 @@ Historical October 22 legend (retained):
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
 | K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | FIXED | no | [K142](k/K142.md) |
 | K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | FIXED | no | [K143](k/K143.md) |
-| K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | VERIFY | yes | [K144](k/K144.md) |
+| K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | OPEN | yes | [K144](k/K144.md) |
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFY | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
@@ -314,7 +314,7 @@ Historical October 22 legend (retained):
 | K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFY | yes | [K188](k/K188.md) |
 | K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | VERIFY | yes | [K189](k/K189.md) |
 | K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | yes | [K190](k/K190.md) |
-| K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | OPEN | yes | [K191](k/K191.md) |
+| K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | VERIFY | yes | [K191](k/K191.md) |
 | K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
 | K193 | rename(), rmdir() and unlink() against a concurrent change of kind: EINVAL, and unlink() could remove a new directory | server and client, errno of rename against a concurrent mkdir of the target name | VERIFY | no | [K193](k/K193.md) |
 | K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | VERIFY | yes | [K194](k/K194.md) |
@@ -329,11 +329,11 @@ Historical October 22 legend (retained):
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
 | K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | OPEN | yes | [K204](k/K204.md) |
 | K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | OPEN | yes | [K205](k/K205.md) |
-| K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | OPEN | yes | [K206](k/K206.md) |
+| K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFY | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | OPEN | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 85 VERIFY / 4 CLOSED / 6 DECIDED / 13 OPEN (208 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 86 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (208 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/inode_rpc.c').read_text()
-a=s.index('static int opid_take_locked(');b=s.index('/* A reservation identity',a)
+a=s.index('static int opid_take_locked(');b=s.index('void efs_client_append_end(int slot)',a)
 c=s.index('static int opid_try_begin(');d=s.index('static int rpc_put_ticket(',c)
 e=s.index('static void opid_refresh_window_ack(');f=s.index('static void opid_retry_ack(',e)
 h=s.index('int efs_client_session_admit(uint32_t shard,const struct efs_opid *identity)\n{');j=s.index('\n}',h)+2
@@ -90,5 +90,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lease-request-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/sim/opid.c'),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11', '-include', str(root/'src/client/progress.h'),'-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/sim/opid.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)

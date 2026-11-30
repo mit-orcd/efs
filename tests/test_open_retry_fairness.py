@@ -21,12 +21,16 @@ static void efs_client_rpc_set_deadline_ms(uint64_t v){budget=v;}
 #define OPEN_DRAIN_PER_PASS 4096u
 static int efs_client_rpc_past_deadline(void){return budget && now>=budget;}
 static int efs_open_drain_pending(void){leases++;if(unadmitted)return EFS_ERR_AGAIN;if(consume){now=budget;return EFS_ERR_BUSY;}if(backlog){backlog--;return EFS_ERR_BUSY;}return EFS_OK;}
+static int append_abandon_owed(unsigned long long ino){(void)ino;return 0;}
+static int sender_passes;static void append_abandon_pass(void){sender_passes++;}
 static int efs_pending_create_drain(void){creates++;assert(now<budget);return create_rc;}
 '''+s[a:b]+r'''
 int main(void) {
  now=100;budget=0;consume=1;
  assert(efs_open_retry_pass(1100)==EFS_ERR_BUSY);
  assert(now==600 && creates==1 && leases==1 && budget==0);
+ /* K191: every pass starts a refused owed sender, also one already past its deadline. */
+ assert(sender_passes==1 && efs_open_retry_pass(now)==EFS_ERR_BUSY && sender_passes==2);
  now=100;budget=900;consume=1;
  assert(efs_open_retry_pass(2000)==EFS_ERR_BUSY && budget==900 && now==500);
  now=100;budget=200;consume=1;

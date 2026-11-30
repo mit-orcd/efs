@@ -413,7 +413,7 @@ def build_run(d, name, src, defs, args_list, libs):
     p = Path(d) / (name + '.c')
     p.write_text(src)
     exe = p.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-function', '-I' + str(root / 'include'), '-I' + str(root / 'src/client')] + defs +
                    [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     out = []

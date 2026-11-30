@@ -115,7 +115,7 @@ static pthread_mutex_t g_epoch_mu[64];
 struct put_id {uint64_t gen;};
 static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct put_id *putid_find(efs_ino_t i,uint32_t ci){(void)i;(void)ci;return NULL;}
-struct unit_gate {efs_ino_t ino;};
+struct unit_gate {efs_ino_t ino; int cut; uint64_t floor;};
 static __thread struct unit_gate *t_unit_gate;
 static void unit_gate_drop_locked(struct unit_gate *g){(void)g;}
 struct unit_span;

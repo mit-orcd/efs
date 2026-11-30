@@ -638,7 +638,7 @@ with tempfile.TemporaryDirectory(prefix='efs-put-drain-') as d:
     p = Path(d) / 'test.c'
     p.write_text(code)
     exe = p.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
                    '-I' + str(root / 'include'), str(p), str(root / 'libefs.a'), '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     kv = Path(d) / 'kv'
     kv.mkdir()

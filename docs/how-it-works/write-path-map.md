@@ -62,13 +62,13 @@ Tests: `tests/test_pressure_cohort.py` `tests/test_client_memory.py` `tests/test
 
 ## PUT window
 
-Does: Counts, per inode, the PUTs that have already marked a slot clean but not yet recorded the chunk in a dirty set. During that gap a REPORT snapshot sees nothing dirty. The flusher waits for the inode's windows to close (`put_win_wait`: in a wait scope until the windows open at entry stop closing and advancing for `EFS_WAIT_B_MS`, K171; without one 8 s or the RPC deadline) and readers wait via `efs_dcache_put_win_wait` so a stolen body is never read as a hole. Owned by `src/client/put_window.c` behind [`put_window.h`](../../src/client/put_window.h), which carries the contract; `write.c` calls `put_win_open`, `put_win_close` and `put_win_wait` and never reads the state. What bounds the PUT itself (deadline, retries, quorum, completion) is in [put-lifecycle.md](put-lifecycle.md).
+Does: Counts, per inode, the PUTs that have already marked a slot clean but not yet recorded the chunk in a dirty set. During that gap a REPORT snapshot sees nothing dirty. The flusher waits for the inode's windows to close (`put_win_wait`: in a wait scope until the windows open at entry stop closing and advancing for `EFS_WAIT_B_MS`, K171; without one 8 s or the RPC deadline) and readers wait via `efs_dcache_put_win_wait` so a stolen body is never read as a hole. Owned by `src/client/put_window.c` behind [`put_window.h`](../../src/client/put_window.h), which carries the contract; `write.c` calls `put_win_open`, `put_win_close`, `put_win_busy` and `put_win_wait` and never reads the state. What bounds the PUT itself (deadline, retries, quorum, completion) is in [put-lifecycle.md](put-lifecycle.md).
 
 State: the list of open windows (inode, opening order, watch of the opener's wait record) under `put_win_mu`/`put_win_cv` (all private to `put_window.c`); `put_win_total` atomic (lock-free fast path for readers).
 
-Entry points: `put_win_open` `put_win_close` `put_win_wait` `efs_dcache_put_win_wait` (header `put_window.h`).
+Entry points: `put_win_open` `put_win_close` `put_win_busy` `put_win_wait` `efs_dcache_put_win_wait` (header `put_window.h`).
 
-Functions: `put_win_open` `put_win_close` `put_win_look_locked` `put_win_wait` `efs_dcache_put_win_wait`
+Functions: `put_win_open` `put_win_close` `put_win_busy` `put_win_look_locked` `put_win_wait` `efs_dcache_put_win_wait`
 
 Logs: none.
 
@@ -190,11 +190,11 @@ Tests: `tests/test_report_pressure.py`
 
 Does: Bounds the REPORT workload: a request reserves records/bytes (`efs_client_report_admit`, default 8192 records, 16 MiB, 8000 ms wait) and an inode takes one of 64 publication slots (`pub_take_locked`) before its marks are detached; `write_accept_begin/end` stop a write from installing a body while its inode is being published. All three waits are in order of arrival and end on events (K171): a held inode in `pub_get_locked`, a full slot table in `pub_room`, the record budget in `report_room`. A caller that waits for a held inode marks its holders (`pub_want_locked`): a background REPORT sends one receive bound at a time and, when a reply is lost and its slot is marked, gives the slot up (`report-yield`), its records still marked.
 
-State: `pub_slots[]`, `pub_cv`, `pub_queue`, `pub_room`, `pub_held[]`, `pub_work[]`, `report_room`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local.
+State: `pub_slots[]`, `pub_cv`, `pub_queue`, `pub_room`, `pub_held[]`, `pub_work[]`, `report_room`, `report_reserved`, `report_waits`, `report_timeouts`, `report_limit_*` under `g_client.dirty_mu`; `report_request_records` is thread-local. A background REPORT that finds every slot taken records its file (`pub_try_report_locked`, `pub_miss_locked`), and each slot release asks for one recorded file (`pub_ask_missed_locked`). Nobody else publishes an idle writer's landed chunks, so `report_idle_ask` queues a file's REPORT when a chunk of it has landed that no REPORT has taken (`arrived` on its dirty record) and no PUT window of it is open (`put_win_busy`). It runs after a landing (`report_landed_note`; for a windowed PUT the window is still open), after each window close, and when a REPORT leaves its slot through `report_release`, because a REPORT asked for while the slot was taken is dropped. A file's last upload therefore asks, not each one. The reclaim flush closes its window under the cache locks and queues the REPORT there without reading `arrived`. A chunk that no one flushes never lands and is not asked for.
 
 Entry points: `efs_client_report_admit`, `efs_client_report_unreserve`, `efs_client_report_pressure_stats`. Also called from other files: `efs_client_report_admit` `efs_client_report_pressure_stats` `efs_client_report_unreserve` `report_landed_note`
 
-Functions: `pub_slot_holds` `pub_want_locked` `pub_wanted` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `pub_wait_end_ms` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note`
+Functions: `pub_slot_holds` `pub_want_locked` `pub_wanted` `pub_has_locked` `pub_full_locked` `pub_has_room` `pub_take_locked` `pub_unfollow_locked` `pub_moved_locked` `pub_free_locked` `pub_miss_locked` `pub_ask_missed_locked` `pub_try_report_locked` `pub_release` `pub_behind_locked` `pub_holders_locked` `pub_enter_locked` `pub_get_locked` `pub_wait_end_ms` `report_fits` `report_drain_again` `write_accept_begin` `write_accept_end` `report_clock_ms` `report_pressure_locked` `efs_client_report_pressure_stats` `efs_client_report_admit` `efs_client_report_unreserve` `report_landed_note` `report_idle_ask` `report_release`
 
 Logs: `report-pressure`, `report-admission timeout`, `report-landed`.
 
@@ -208,7 +208,7 @@ State: none at file scope (`report_streak` is per call); the table lock, directo
 
 Entry points: `efs_client_report_dirty`, `efs_client_report_dirty_ino`, `efs_client_report_pressure_ino`.
 
-Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_records` `report_retry_pause` `report_pubid_mint` `report_snapshot_lock` `report_snapshot_unlock` `report_streak_cmp` `report_streak_find` `report_streak_same` `report_streak_note` `report_rec_stuck` `report_round_sig` `report_view_mix` `report_no_progress` `own_wait_expired` `report_snap_live` `report_applied` `report_owed_find` `report_owed_unlink` `efs_client_append_reserved` `efs_client_append_closed` `report_owed_keep` `report_owed_claim` `report_written_end` `report_hold_file` `cut_carried_cmp` `report_fault_give_up` `report_cut_files` `dcache_unpublished_at` `dcache_unpublished_from` `report_size_hash` `report_claim_sizes` `report_dirty_ino_run` `report_dirty_ino_complete` `efs_client_report_dirty_ino` `efs_client_report_pressure_ino`
+Functions: `efs_client_report_dirty` `report_fault_withhold` `report_send_records` `report_retry_pause` `report_yields` `report_pubid_mint` `report_snapshot_lock` `report_snapshot_unlock` `report_streak_cmp` `report_streak_find` `report_streak_same` `report_streak_note` `report_rec_stuck` `report_round_sig` `report_view_mix` `report_no_progress` `own_wait_expired` `report_snap_live` `report_applied` `report_owed_find` `report_owed_unlink` `efs_client_append_reserved` `efs_client_append_closed` `report_owed_keep` `report_owed_claim` `report_written_end` `report_hold_file` `cut_carried_cmp` `report_fault_give_up` `report_cut_files` `dcache_unpublished_at` `dcache_unpublished_from` `report_size_hash` `report_claim_sizes` `report_dirty_ino_run` `report_dirty_ino_complete` `efs_client_report_dirty_ino` `efs_client_report_pressure_ino`
 
 Logs: `report ino= ci=`, `report-irec`, `report-loop`, `report-stuck`, `report-slot-timeout`, `report-sync-fail ino= stage=`, `report-drop`, `fault-give-up` (fault build), `efs: report ino= has no written end for its dirty chunks`.
 
@@ -230,13 +230,13 @@ Tests: `tests/test_k38_stale_span_replay.py` `tests/test_stale_recovery.py` `tes
 
 ## Publication units
 
-Does: A unit is the closed interval of chunk indices one multi-chunk write touched, merged with older unpublished units it overlaps, so the whole write becomes visible in one REPORT. This concern also holds the per-chunk publication-cycle verdict (`dcache_cycle_verdict`: contention, stalled), identity abandon and committed-object bookkeeping. A REPORT that held units back waits for the file's registered writers on their progress (`unit_wait_idle`); while a one-file REPORT in a wait scope waits, its unit gate refuses writes that could hold a unit again (`efs_client_unit_gate_wait`; K171). A unit with a given-up chunk is dead (`unit_kill`, K201): a write() is seen whole or not at all, so no REPORT carries it, every member is discarded and a lost byte is recorded at its first byte, not below the published size; a write that would join it publishes first until nothing of it is left (`unit_empty`, `unit_retire_dead`).
+Does: A unit is the closed interval of chunk indices one multi-chunk write touched, merged with older unpublished units it overlaps, so the whole write becomes visible in one REPORT. This concern also holds the per-chunk publication-cycle verdict (`dcache_cycle_verdict`: contention, stalled), identity abandon and committed-object bookkeeping. A REPORT that held units back waits for the file's registered writers on their progress (`unit_wait_idle`); while a one-file REPORT in a wait scope waits, its unit gate refuses writes that could hold a unit again (`efs_client_unit_gate_wait`; K171). A run of that REPORT may flag its gate (`unit_gate_cut`, for K201's cut), which then refuses every write ending past the floor until the REPORT ends. A unit with a given-up chunk is dead (`unit_kill`, K201): a write() is seen whole or not at all, so no REPORT carries it, every member is discarded and a lost byte is recorded at its first byte, not below the published size; a write that would join it publishes first until nothing of it is left (`unit_empty`, `unit_retire_dead`).
 
 State: `g_units[]`, `g_unit_version`, `g_unit_writers`, `g_unit_writer_seq`, `g_unit_gates`, `g_unit_sleepers` under `g_unit_mu` and `g_unit_cv`; `unit_sort_recs` is thread-local.
 
 Entry points: `efs_client_unit_begin`, `efs_client_unit_end`, `efs_client_unit_gate_wait`, `efs_client_unit_wait_writers`.
 
-Functions: `dcache_cycle_verdict` `dcache_object_of` `dcache_note_committed` `dcache_identity_abandon` `report_units_shape` `report_retry_without_identity` `dcache_pending_of` `dcache_base_gen_of` `dcache_object_seq_of` `unit_find` `unit_range` `efs_client_unit_begin` `efs_client_unit_end` `unit_wait_idle` `unit_gated` `unit_wake` `unit_gate_raise` `unit_gate_drop_locked` `unit_gate_drop` `efs_client_unit_gate_wait` `efs_client_unit_wait_writers` `unit_chunk_state` `unit_ord_cmp` `unit_rec_find` `report_units_published` `report_units_remark` `report_drop_chunk` `report_drop_rest` `unit_empty` `unit_kill` `report_cut_units` `unit_retire_dead` `dcache_cycle_sent`
+Functions: `dcache_cycle_verdict` `dcache_object_of` `dcache_note_committed` `dcache_identity_abandon` `report_units_shape` `report_retry_without_identity` `dcache_pending_of` `dcache_base_gen_of` `dcache_object_seq_of` `unit_find` `unit_range` `efs_client_unit_begin` `efs_client_unit_end` `unit_wait_idle` `unit_gated` `unit_wake` `unit_gate_raise` `unit_gate_cut` `unit_gate_drop_locked` `unit_gate_drop` `efs_client_unit_gate_wait` `efs_client_unit_wait_writers` `unit_chunk_state` `unit_ord_cmp` `unit_rec_find` `report_units_published` `report_units_remark` `report_drop_chunk` `report_drop_rest` `unit_empty` `unit_kill` `report_cut_units` `unit_retire_dead` `dcache_cycle_sent`
 
 Logs: `publish-contention`, `publish-stalled` (records a write-back error).
 
@@ -258,13 +258,13 @@ Tests: `tests/test_fold_observation.py` `tests/test_writer_fence_merge.py` `test
 
 ## Meta flush batching
 
-Does: The flush pool: `efs_client_note_meta_change` counts dirty operations and, past the threshold (or when an inode crossed the landed-PUT count), `meta_flush_enqueue` queues the inode; `meta_flush_main` threads pop it and run the blocking REPORT off the FUSE worker threads. Duplicate kicks for one inode coalesce. While an admission waits for record room, drains are asked for by what leaves one something to do: a finished request, a landed PUT, a REPORT that applied records (at once) or kept them (after 100 ms), through `report_drain_again` or directly.
+Does: The flush pool: `efs_client_note_meta_change` counts dirty operations and, past the threshold (or when an inode crossed the landed-PUT count), `meta_flush_enqueue` queues the inode (so does a landing in a file whose REPORT held records); `meta_flush_main` threads pop it and run the blocking REPORT off the FUSE worker threads. Duplicate kicks for one inode coalesce. While an admission waits for record room, drains are asked for by what leaves one something to do: a finished request, a landed PUT, a REPORT that applied records (at once) or kept them (after 100 ms), through `report_drain_again` or directly.
 
 State: the queue and stop flag in `g_client` (`meta_flush_qn`, `meta_flush_stop`, `meta_flush_ready`) under `g_client.meta_flush_mu`/`meta_flush_cv`; `meta_dirty` and `meta_dirty_ops` under `g_client.dirty_mu`.
 
 Entry points: `efs_client_enable_meta_batch`, `efs_client_stop_meta_flush`, `efs_client_note_meta_change`.
 
-Functions: `meta_flush_enqueue_in` `meta_flush_enqueue` `meta_flush_main` `efs_client_enable_meta_batch` `efs_client_stop_meta_flush` `efs_client_note_meta_change`
+Functions: `meta_flush_queue` `meta_flush_enqueue_in` `meta_flush_enqueue` `meta_flush_main` `efs_client_enable_meta_batch` `efs_client_stop_meta_flush` `efs_client_note_meta_change`
 
 Logs: none.
 
@@ -295,8 +295,8 @@ Outer lock first. Only pairs held together in this file are listed; each is show
 5. `dcache_mu`, then the per-file epoch lock of `ops.c`: `dcache_identity_abandon` and `efs_dcache_discard_dirty` (K201); `g_unit_mu`, then the same lock: those two and `report_cut_units`; `g_wb_error_mu`, then the same lock: `wb_loss_settle`. The epoch lock takes none of the three.
 6. `g_client.idx_mu` is never taken under `dcache_mu`: `export_chunk_gen_of` is called before the slot lock for that reason.
 7. `g_putid_mu` is released before `dcache_mu` is taken: `efs_client_put_referenced`.
-8. `g_unit_mu`, then `g_putid_mu` or `dcache_mu`: `unit_chunk_state` (from `report_units_shape`, `unit_empty`), `dcache_identity_abandon` and `efs_dcache_discard_dirty`; none is taken in reverse. `g_unit_mu` is taken under the REPORT snapshot lock (`report_units_shape`, `dcache_identity_abandon`) and under a slot's `dcache_io_mu` (`replay_span_without_body`); no holder of `g_unit_mu` takes either.
-9. `put_win_mu` (a leaf in `put_window.c`; its operations take no other lock; `put_win_open` is called with `dcache_io_mu` then `dcache_mu` held, `put_win_close` with both held or with neither, see the lock text in `put_window.h`), `g_dgobj_mu`, `g_reclaim.mu` and the `g_put_sh[]` queue mutexes are taken alone: none of their functions takes a second mutex while holding one. `g_wb_error_mu` takes only the epoch lock (item 5).
+8. `g_unit_mu`, then `g_putid_mu` or `dcache_mu`: `unit_chunk_state` (from `report_units_shape`, `unit_empty`), `dcache_identity_abandon` and `efs_dcache_discard_dirty`; none is taken in reverse. `g_unit_mu` is taken under the REPORT snapshot lock (`report_units_shape`, `dcache_identity_abandon`, `unit_gate_cut`) and under a slot's `dcache_io_mu` (`replay_span_without_body`); no holder of `g_unit_mu` takes either.
+9. `put_win_mu` (a leaf in `put_window.c`; its operations take no other lock; `put_win_open` is called with `dcache_io_mu` then `dcache_mu` held, `put_win_close` with both held or with neither, `put_win_busy` under any lock, see the lock text in `put_window.h`; `dcache_flush_slot_inner_budgeted` takes it, then `g_client.meta_flush_mu`, also a leaf, under both cache mutexes), `g_dgobj_mu`, `g_reclaim.mu` and the `g_put_sh[]` queue mutexes are taken alone: none of their functions takes a second mutex while holding one. `g_wb_error_mu` takes only the epoch lock (item 5).
 
 
 ## Prepared append admission

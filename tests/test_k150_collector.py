@@ -186,6 +186,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k150-col-') as td:
         path = Path(td)/(name + '.c'); path.write_text(code)
         binary = path.with_suffix('')
         subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
-                       ['-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
+                       ['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
                         '-I' + str(root/'src/client'), str(path), '-o', str(binary), '-lpthread'], check=True)
         subprocess.run([str(binary)], check=True, timeout=60, cwd=td)

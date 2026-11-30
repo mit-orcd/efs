@@ -41,8 +41,12 @@ void efs_conn_destroy(struct efs_conn *conn){(void)conn;destroys++;}
 int efs_conn_peer_closed(const struct efs_conn *conn){(void)conn;return 0;}
 int efs_rdma_available(void){return rdma_on;}
 int efs_rdma_client_upgrade(struct efs_conn *conn){(void)conn;return upgrade_rc;}
-int efs_conn_declare(struct efs_conn *c){(void)c;return 0;}
+static int test_cut,cut_in_declare,declare_rc;
+int efs_conn_declare(struct efs_conn *c){(void)c;if(cut_in_declare)test_cut=1;return declare_rc;}
 int efs_rdma_transport(void){return EFS_TRANSPORT_AUTO;}
+static int armed_fd,arms,disarms,arm_refuses;
+static int test_arm(int fd,void *ctx){assert(ctx==&armed_fd);armed_fd=fd;arms++;if(arm_refuses)test_cut=1;return arm_refuses;}
+static void test_disarm(void *ctx){assert(ctx==&armed_fd);disarms++;}
 int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  struct peer_slot *p=peer_slot_for("127.0.0.1",17432);assert(p);
  for(int i=0;i<EFS_PEER_CONNS_PER_NODE;i++){p->conn[i]=&owners[i];p->busy[i]=1;}
@@ -111,7 +115,33 @@ int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  assert(server_peer_conn_new("127.0.0.1",17432)==&live_conn && destroys==before);
  upgrade_rc=EFS_RDMA_UPGRADE_BROKEN;
  assert(!server_peer_conn_new("127.0.0.1",17432) && destroys==before+1);
+ /* K205: a checkout that dials arms the handshake with the caller's socket watch and disarms it; a pooled
+  * connection is returned unarmed; a refused arm abandons the dial and frees the slot. */
+ const struct server_peer_arm ar={test_arm,test_disarm,&armed_fd,&test_cut};
+ rdma_on=0;live_fd=1000;p->fail_streak=0;p->down_until_ms=0;p->busy[0]=0;p->conn[0]=NULL;
+ assert(server_peer_conn_get_armed("127.0.0.1",17432,&ar)==&live_conn && armed_fd==1000 && arms==1 && disarms==1);
+ server_peer_conn_release("127.0.0.1",17432,&live_conn);
+ assert(server_peer_conn_get_armed("127.0.0.1",17432,&ar)==&live_conn && arms==1);
+ p->conn[0]=NULL;p->busy[0]=0;arm_refuses=1;
+ assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && arms==2 && !p->busy[0]);
+ /* K205: a dial the caller refused or shut is no failure of the peer, however often it happens. */
+ assert(!p->fail_streak && !p->down_until_ms);
+ arm_refuses=0;cut_in_declare=1;declare_rc=-1;p->fail_streak=EFS_PEER_DOWN_FAILS-1;
+ for(int i=0;i<EFS_PEER_DOWN_FAILS;i++){test_cut=0;assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && !p->busy[0]);}
+ assert(p->fail_streak==EFS_PEER_DOWN_FAILS-1 && !p->down_until_ms && disarms==1+EFS_PEER_DOWN_FAILS);
+ arm_refuses=1;test_cut=0;assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar));
+ assert(p->fail_streak==EFS_PEER_DOWN_FAILS-1 && !p->down_until_ms);
+ /* An armed dial that fails on its own counts, as does one whose caller keeps no cut flag, a dial that never
+  * got a socket, and an unarmed one. */
+ arm_refuses=0;cut_in_declare=0;test_cut=0;p->fail_streak=0;
+ assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && p->fail_streak==1);
+ const struct server_peer_arm flagless={test_arm,test_disarm,&armed_fd,NULL};
+ assert(!server_peer_conn_get_armed("127.0.0.1",17432,&flagless) && p->fail_streak==2);
+ live_fd=-1;assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && p->fail_streak==3 && p->down_until_ms);
+ live_fd=1000;p->fail_streak=0;p->down_until_ms=0;
+ assert(!server_peer_conn_get("127.0.0.1",17432) && p->fail_streak==1 && !p->busy[0]);
  puts("peer pool: auto-mode upgrade broken after its send destroys the connection, an unsent or refused one stays tcp (K100) PASS");
+ puts("peer pool: a dial its caller cut or refused does not count toward the down cooldown, every other failed dial does (K205) PASS");
  puts("peer pool: heartbeat ends a connect cooldown without creating slots PASS");
  puts("peer pool: pooled setup on at least the connect bound, a longer caller budget kept, caller deadline restored (K94) PASS");
  puts("peer pool: scoped wait12ms, unchanged unscoped5s, expired refusal, retained slot ownership and live checkout/release, saturated mutation pool, two isolated proof slots, STATUS slots apart from proofs (DQ) and class wakes PASS");}

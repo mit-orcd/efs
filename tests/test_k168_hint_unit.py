@@ -46,6 +46,13 @@ static struct efs_conn *server_peer_status_conn_get(const char *h, uint16_t p) {
 static struct efs_conn *server_peer_conn_get(const char *h, uint16_t p) { return server_peer_read_conn_get(h, p); }
 static void server_peer_conn_release(const char *h, uint16_t p, struct efs_conn *c) { (void)h; (void)p; (void)c; }
 static void server_peer_conn_drop(const char *h, uint16_t p, struct efs_conn *c) { (void)h; (void)p; (void)c; }
+''' + csrc.forward_decls() + r'''
+/* K205: no forward here is armed (host_submit_fwd stays NULL). */
+static uint64_t efs_iostats_now_us(void) { assert(0); return 0; }
+static int host_leader_wait_arm(int fd, void *w) { (void)fd; (void)w; assert(0); return 0; }
+static void host_leader_wait_disarm(void *w) { (void)w; assert(0); }
+static struct efs_conn *server_peer_conn_get_armed(const char *h, uint16_t p, const struct server_peer_arm *ar)
+{ (void)h; (void)p; (void)ar; assert(0); return NULL; }
 int efs_net_remaining_ms(int cap) { return cap; }
 void efs_conn_set_recv_timeout(struct efs_conn *c, int ms) { c->recv_timeout_ms = ms; }
 int efs_set_send_timeout(int fd, int ms) { (void)fd; (void)ms; return 0; }

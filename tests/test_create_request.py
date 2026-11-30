@@ -3,7 +3,7 @@
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/inode_rpc.c').read_text()
-a=s.index('static int opid_take_locked(');b=s.index('/* A reservation identity',a)
+a=s.index('static int opid_take_locked(');b=s.index('void efs_client_append_end(int slot)',a)
 c=s.index('static void opid_refresh_window_ack(');d=s.index('static void opid_retry_ack(',c)
 e=s.index('int efs_client_session_admit(');f=s.index('int efs_client_rpc_getattr(',e)
 code=r'''
@@ -102,5 +102,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-request-') as directory:
  p=Path(directory)/'t.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/sim/opid.c'),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11', '-include', str(root/'src/client/progress.h'),'-include', str(root/'tests/k171_wait_stubs.h'),'-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/sim/opid.c'),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)

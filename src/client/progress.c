@@ -403,7 +403,7 @@ struct efs_progress *efs_wait_record(void)
 
 int efs_client_rpc_bounded(void)
 {
-    return t_scope || efs_net_deadline_ms() != 0;
+    return (t_scope && !t_scope->follow_only) || efs_net_deadline_ms() != 0;
 }
 
 void efs_wait_event(void)
@@ -585,6 +585,18 @@ uint64_t efs_wait_until(struct efs_wait *w, const struct efs_progress *source)
     require(!source || (t_scope && source == t_scope->rec),
             "a look at another record without a condition it wakes");
     return look(w, source);
+}
+
+int efs_wait_over(struct efs_wait *w)
+{
+    uint64_t until = t_scope && !t_scope->follow_only ?
+        efs_wait_until(w, t_scope->rec) : efs_net_deadline_ms();
+    return until && efs_wait_now_ms() >= until;
+}
+
+void efs_wait_done(struct efs_wait *w)
+{
+    efs_wait_end(w, NULL);
 }
 
 #ifdef EFS_WAIT_HOOKS

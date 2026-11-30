@@ -426,7 +426,7 @@ void efs_client_opid_notify(void);
 void efs_client_opid_wait_changed(uint64_t sig,unsigned max_ms);
 /* K171: one append's place among those asleep for an identity; zero it before its first sleep. */
 struct efs_append_turn { struct efs_append_turn *next; uint64_t order; };
-void efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms);
+int efs_client_append_turn_wait(struct efs_append_turn *me, unsigned max_ms);
 int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
                              const char *,uint32_t,uid_t,gid_t);
 int efs_client_create_resume(struct efs_client_create_request *,int probe_only);
@@ -554,7 +554,6 @@ int efs_client_rpc_link(efs_export_id_t export_id, efs_ino_t src_ino,
                         struct efs_inode *out);
 /* Cross-client O_APPEND reservation. end = reserved+len (reply size);
  * start is reply atime when the host stamped this reservation. */
-int efs_client_append_begin(struct efs_opid_req *);
 int efs_client_append_try_begin(struct efs_opid_req *);
 void efs_client_append_end(int slot);
 /* K15/W64: abandon identity q (same len) whose reserve outcome stayed
@@ -596,6 +595,15 @@ struct efs_ino_size_rec;
 void efs_client_rpc_set_deadline_ms(uint64_t mono_ms);
 uint64_t efs_client_rpc_deadline_ms(void);
 int efs_client_rpc_past_deadline(void);
+/* NULL, or called when the noted leader of a metadata group changes, from the
+ * thread that read the reply: it must not block. */
+extern void (*efs_client_leader_moved)(void);
+/* K191: nonzero when the thread's deadline leaves less than one answer time
+ * (never without a deadline). A request that changes the cluster is then not
+ * sent: its answer would be cut, and what it did could not be told from
+ * nothing. *left_ms is the time left. */
+#define EFS_RPC_ANSWER_MS 1000u
+int efs_client_rpc_too_late(uint64_t *left_ms);
 int efs_client_rpc_report_dirty_raft(efs_export_id_t export_id,
                                      const struct efs_chunk_rec *recs,
                                      uint32_t count,

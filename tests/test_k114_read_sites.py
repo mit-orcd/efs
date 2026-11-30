@@ -62,7 +62,7 @@ CC=shlex.split(os.environ.get('CC','cc'))
 def build2(code):
  with tempfile.TemporaryDirectory(prefix='efs-k106-views-') as d:
   p=Path(d)/'t.c';p.write_text(code)
-  subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+  subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
   q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
 if case in('view','lane_view','publication'):
@@ -128,7 +128,7 @@ DUAL=case in('report','mkdir','bounded')
 def build(code):
  with tempfile.TemporaryDirectory(prefix='efs-k114-read-sites-') as d:
   p=Path(d)/'t.c';p.write_text(code)
-  subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+  subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
   q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
 if DUAL:
@@ -176,6 +176,7 @@ if DUAL:
 static int hook_calls, order[64], on, past, deadline_after=4, picked[8], npick, down[3], nsent;
 static uint32_t sent_len[8];static uint8_t sent[8][sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost;
+static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}
@@ -236,6 +237,7 @@ static void rpc_prof_add(int t,unsigned long long a,unsigned long long b,unsigne
 static int rpc_writer_retry_pause(unsigned a){(void)a;return EFS_OK;}
 static int rpc_status_to_efs(int s){return s;}
 int efs_client_rpc_past_deadline(void){return ++past>deadline_after;}
+uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;skips[nskip++]=skip;*n=skip==1?2:1;return skip==1?&c2:&c1;}
 static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *n,efs_node_id_t skip){return raft_voter_conn_skip(0,n,skip);}
@@ -270,6 +272,6 @@ if case=='getchunks':
 if case=='query':code=code.replace('expect("shrdshrd");assert(nskip','expect("shrdshrd");assert(calls==2&&nskip')
 with tempfile.TemporaryDirectory(prefix='efs-k114-read-sites-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(CC+['-std=gnu11','-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
  q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
  print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)

@@ -266,6 +266,8 @@ test-report-pressure:
 	python3 tests/test_k171_unit_gate.py
 	python3 tests/test_k171_append_handoff.py
 	python3 tests/test_k171_append_identity.py
+	python3 tests/test_k191_owed_abandon.py
+	python3 tests/test_k191_one_file.py
 	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
@@ -317,6 +319,8 @@ test-report-pressure:
 	python3 tests/test_kv_snap_growth.py
 	python3 tests/test_query_path_linear.py
 	python3 tests/test_sim_be64.py
+	python3 tests/test_sim_be64_d5.py
+	python3 tests/test_status_index_bounds.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
 	python3 tests/test_pack_base_reads.py
@@ -565,6 +569,7 @@ docs-check:
 	python3 docs/check-architecture.py
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
+	python3 tests/test_status_index_bounds.py
 	python3 scripts/gen_ledger.py
 	python3 scripts/check_guide_counts.py
 	python3 scripts/check_concern_map.py docs/how-it-works/write-path-map.md src/client/write.c src/client/put_window.c
@@ -620,6 +625,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
 	python3 tests/test_k176_flush_park.py
+	python3 tests/test_k171_reclaim_count.py
 	python3 tests/test_b6_log_accounting.py
 	python3 tests/test_b6_full_oracle.py
 	python3 tests/test_decoder_inputs.py
@@ -1095,6 +1101,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_fixture_drain.py
 	python3 tests/test_gc_files_vanish.py
 	python3 tests/test_rename_budget.py
+	python3 tests/test_k206_namespace_size.py
 	./tests/test_namespace_session
 	./tests/test_session
 	./tests/test_erasure
@@ -1336,6 +1343,7 @@ tests/faults/fault_sim: tests/faults/fault_sim.c src/sim/sim.o src/sim/sim_raft.
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
 src/client/inode_rpc.o: src/client/metadata_read_route.h
+src/client/inode_rpc.o src/client/efs_fuse/append.o: include/efs/busy_pace.h
 
 tests/measure/metadata_route_smoke: tests/measure/metadata_route_smoke.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
@@ -1626,7 +1634,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
+	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
+	python3 tests/test_k171_halted_leader_abandon.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
@@ -1679,8 +1689,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k149_rename_stale_victim.py
 	python3 tests/test_k131_rename_open.py
+	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_renamed_truncate_live.py
+	python3 tests/test_k206_namespace_live.py
 	python3 tests/test_k114_read_sites_live.py getchunks
 	python3 tests/test_k114_read_sites_live.py query
 	python3 tests/test_k114_read_sites_live.py mkdir
@@ -1694,6 +1706,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py
 	python3 tests/test_k168_hint_down.py
+	python3 tests/test_k205_forward_cut.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py
@@ -1777,6 +1790,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_bench_profile.py
 	python3 tests/test_query_subtree_negative.py
 	python3 tests/test_query_sort_peak_negative.py
+	python3 tests/test_query_dirty_fallback_negative.py
 	EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1 ./tests/test_query_delta
 	python3 tests/test_raft_rotate_stall.py
 	python3 tests/test_leak_gate.py
@@ -1791,6 +1805,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	./tests/test_kv_insertion_buffer
 	python3 tests/test_make_test_summary_runner.py
 	./tests/test_query_disk_io
+	./tests/test_query_disk_io dirty-ascending
+	./tests/test_query_disk_io dirty-descending
+	./tests/test_query_disk_io dirty-mixed
+	./tests/test_query_disk_io dirty-deep
 	./tests/test_raft_store
 	./tests/test_meta_apply
 	python3 tests/test_put_retry_budget.py

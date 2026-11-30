@@ -22,7 +22,9 @@
  *   dcache_flush_slot_inner_budgeted, the re-lock after the PUT and the
  *   retired-inode branch of the base fetch). put_win_wait is called
  *   with no cache lock held, and a waiter must hold none that a flusher
- *   needs to reach its close (dcache_io_mu, dcache_mu).
+ *   needs to reach its close (dcache_io_mu, dcache_mu). put_win_busy runs
+ *   with no cache lock held (report_idle_ask) and, in
+ *   dcache_flush_slot_inner_budgeted, with both.
  *   The total is also read atomically without the mutex (the reader fast
  *   path).
  * Guarantees:
@@ -35,6 +37,9 @@
  *   put_win_close    ends one window of the inode opened in the caller's wait
  *                    scope and wakes every waiter. A close that matches no
  *                    open window does nothing.
+ *   put_win_busy     1 while a window of the inode is open, whoever opened it.
+ *                    Takes only put_win_mu, so it may be called under any
+ *                    lock.
  *   put_win_wait     returns 0 when no window of the inode is open, 1 after
  *                    it waited and they closed, EFS_ERR_IO when the wait
  *                    itself fails, EFS_ERR_BUSY when one is still open at its
@@ -55,6 +60,7 @@
 
 int put_win_open(efs_ino_t ino);
 void put_win_close(efs_ino_t ino);
+int put_win_busy(efs_ino_t ino);
 int put_win_wait(efs_ino_t ino, unsigned max_ms);
 /* The only declaration; read.c includes this header. client_internal.h does
  * not, so a test that stubs the name does not clash. */

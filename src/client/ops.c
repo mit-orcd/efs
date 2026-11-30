@@ -2150,7 +2150,7 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
         /* mode 0 is a committed rename whose inode was unlinked before
          * the reply (zero stat). Do not plant that over a real row. */
         efs_client_map_opened(out.ino); /* K185 */
-        efs_export_upsert_inode(&g_client.export, &out);
+        efs_export_upsert_namespace(&g_client.export, &out);
     }
     if (efs_mode_is_dir(out.mode) &&
         (old_parent != new_parent || strcmp(old_name, new_name) != 0))
@@ -2309,11 +2309,11 @@ int efs_client_link(efs_ino_t src_ino, efs_ino_t new_parent, const char *new_nam
     /* Dual-apply by linking the local table too: efs_export_link only bumps
      * nlink + binds the new name, preserving the local data-path state (size,
      * pack fields, chunk mappings) which the server may not have yet (batched
-     * flush). Upserting the returned inode would wipe that fresher local state.
-     * Fall back to upsert only if the local table lacks the inode. */
+     * flush). The replay fails when the table lacks the inode or holds a stale
+     * binding of new_name: then only the reply's namespace fields are taken. */
     if (efs_export_link(&g_client.export, src_ino, new_parent, new_name) != EFS_OK) {
         efs_client_map_opened(out.ino); /* K185 */
-        efs_export_upsert_inode(&g_client.export, &out);
+        efs_export_upsert_namespace(&g_client.export, &out);
     }
     efs_client_stage_touch(src_ino);
     pthread_mutex_unlock(&g_client.idx_mu);

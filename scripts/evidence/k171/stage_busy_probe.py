@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-stage-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
-                   ['-std=gnu11', '-Wall', '-pthread', str(p), '-o', str(p.with_suffix(''))],
+                   ['-std=gnu11', '-include', str(root / 'tests/k171_wait_stubs.h'), '-Wall', '-pthread',
+                    str(p), '-o', str(p.with_suffix(''))],
                    check=True, timeout=60)
     sys.exit(subprocess.run([str(p.with_suffix(''))], timeout=10).returncode)
