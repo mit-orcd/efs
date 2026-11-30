@@ -1707,6 +1707,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k54_member2_unmount.py
 	python3 tests/test_k168_hint_down.py
 	python3 tests/test_k205_forward_cut.py
+	python3 tests/test_k205_prepare_stopped.py
 	python3 tests/test_k204_pin_finish.py
 	python3 tests/test_k204_own_marks.py
 	python3 tests/test_k109_stalled_member_unmount.py

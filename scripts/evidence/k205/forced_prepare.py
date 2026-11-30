@@ -16,7 +16,8 @@ after-commit-*  A after COMMIT. Member 3 holds the forwarded PREPARE before disp
 
 stopped-*       The pair for before and after: member 3 holds the forwarded PREPARE before dispatch and is stopped until
                 the call has returned. Needs no hook this change adds, so it runs on the tree without it. PASS: full
-                count or 0; the duration is recorded.
+                count or 0, a new mount reads what that call wrote or cut, and member 2 cut a forwarded batch to member 3
+                (without that cut the run proves nothing and fails); the duration is recorded.
 
 Every hold is a fifo; every wait is for a log line, a status answer or a returned call, except one: after-commit
 takes the rows "before" the release once four samples a second apart agree. Prints one JSON line
@@ -295,6 +296,9 @@ try:
         full('first', op, SIZE)
         if case.startswith('stopped'):
             out['cuts'] = [x[:200] for x in re.findall(r'[^\n]*forward-cut [^\n]*', c.last_run(COORD))]
+            # The hold takes the first forwarded batch to arrive, which can be one the call never waits on.
+            if not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
+                bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
     if case.startswith('stopped'):
         release(gate_fifo)
@@ -341,7 +345,8 @@ try:
         full('second', op, SIZE)
     step('read back')
     if case.startswith('stopped'):
-        second_body = base  # no second call: a call that failed may leave the old bytes
+        # no second call: a call that failed may leave the old bytes, one that succeeded may not
+        second_body = first_body if out['first'].get('fsync') == 0 else base
     check = k.Mount(c, 1, 'fresh')
     data = (check.path / 'f').read_bytes()
     out['size'] = len(data)
@@ -350,7 +355,8 @@ try:
                  (first_body[n * MB:(n + 1) * MB], second_body[n * MB:(n + 1) * MB])]
         if len(data) != SIZE or wrong:
             bad.append(f'read-back: size {len(data)}, MiB neither writer wrote: {wrong}')
-    elif data not in ((base[:100], base) if case.startswith('stopped') else (base[:50], base[:100])):
+    elif data not in (((base[:100],) if out['first'].get('ftruncate') == 0 else (base[:100], base))
+                      if case.startswith('stopped') else (base[:50], base[:100])):
         bad.append(f'read-back: size {len(data)}')
 finally:
     for p in c.procs.values():
