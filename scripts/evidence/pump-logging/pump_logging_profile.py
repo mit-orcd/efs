@@ -295,6 +295,10 @@ def run(a):
             rc, info = k.mgmt(env, 'io-stats', c.ep(i))
             (a.output / ('io-n%d.txt' % i)).write_text(info)
             assert rc == 0, ('io-stats', i, rc)
+            # K216: a member logs its iostats line at the first pump period (5 s) after its
+            # first data op, and stopping it before then loses the line. Wait for the line.
+            if getattr(a, 'await_iostats', False) and any(map(int, re.findall(r'\bops=(\d+)', info))):
+                c.wait_log(i, r'iostats: ')
         result.update(verdict='PASS' if not errors and not any(x[1] > 10 for x in writes) else 'FAIL', errors=errors,
                       writes=len(writes), write_ops_s=len([x for x in writes if x[0] <= total_seconds])/total_seconds,
                       write_p50_s=pct([x[1] for x in writes], .5), write_p99_s=pct([x[1] for x in writes], .99),
