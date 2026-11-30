@@ -341,6 +341,11 @@
     "scripts/evidence/gate-budget/timings.py": 5,
     "scripts/evidence/gate-budget/tomb.py": 1,
     "scripts/evidence/gate-budget/windows-report.py": 1,
+    "scripts/evidence/halted-member/halted_calls.py": 27,
+    "scripts/evidence/halted-member/open_after_abort.py": 2,
+    "scripts/evidence/halted-member/run_halted.sh": 1,
+    "scripts/evidence/halted-member/run_open_after_abort.sh": 3,
+    "scripts/evidence/halted-member/summarize.py": 6,
     "scripts/evidence/hc/put_refused_full_retry.py": 1,
     "scripts/evidence/hd/hd_gate.sh": 3,
     "scripts/evidence/hd/hd_hook.py": 0,
@@ -2739,7 +2744,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "f079c48a6c0b2d2e15b90d215054a979a7aaeea70f13c8b415cf823e72f57818",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "5c8df0ed9a7654799a74b86957de289de38c3bfe914709f6fd5b0f84c221fca8",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -3091,6 +3096,11 @@
     "scripts/evidence/gate-budget/timings.py": "fe199e3dcb45b1e60ec6f1c1dcf89266d29890f18c66d93d3c6b7af0467ae3be",
     "scripts/evidence/gate-budget/tomb.py": "d3afd4979f7e802b126b82a6722ef7c90c38714c79648af839b36bf49deaea47",
     "scripts/evidence/gate-budget/windows-report.py": "d0126d97ec100852e5e2d81fe1e98ce1ad2261a5b6899bcba81b9f8c25c4dac9",
+    "scripts/evidence/halted-member/halted_calls.py": "9a78bcfbf1a794b5a6f5992ca80a408f731fa03bb46260623b3ebcea9678ff4d",
+    "scripts/evidence/halted-member/open_after_abort.py": "b172da110d2e9d18aa7e523daa3f29eb139c9fa0f34beb8d1c779c6585bfc3eb",
+    "scripts/evidence/halted-member/run_halted.sh": "c32ce65a4fd2fd14f02ca18d44ceb3b79ddf180a1e8fb07e33864b748410e2ca",
+    "scripts/evidence/halted-member/run_open_after_abort.sh": "ecf592de0aa4795f0c52f35cdb4d9f7214f7bd09e610e147af16d14e361a3919",
+    "scripts/evidence/halted-member/summarize.py": "8202a0b392fdc7a9015d21a0034096fd7f26734c68cdcfbfcfc4c27cad780e88",
     "scripts/evidence/hc/put_refused_full_retry.py": "a9036386cd250b014962f955b21e5a65b106627dea099a10be8306ea7f222e8c",
     "scripts/evidence/hd/hd_gate.sh": "264372d17a10298d84f501dfebbc2d513661c515bf0669ee0b705602ee16730b",
     "scripts/evidence/hd/hd_hook.py": "6497619887abeea78f90222303ed3d77b58a74404329279a6d7784c4b215f3d5",
@@ -5467,10 +5477,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4350
+    "calls": 4354
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c6fe9a9536640deeaf34d6b3e8531c4048ce674e"
+  "source_commit": "4f02d0ac70583e6d6ddbd3beb9d2f4f53d5f6ea5"
 }
