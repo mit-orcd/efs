@@ -206,16 +206,38 @@ refused, `TXN_RETIRE`, the shrink, then the abort `RESOLVE`) is another path: th
 ticket is `ADMITTED`, so the rule does not apply and the stage is written as before. The probe's `re-prepare` line
 ends the same on both sources: commit `DECIDE` -7, the abort `RESOLVE`s remove both stages, reads and the next writer 0.
 
+**A mark written again after the last `TXN_RETIRE`.** The rule holds back stages, not the mark: a late set of `PREPARE`s
+that applies after the transaction's last `TXN_RETIRE` writes the mark alone. Recovery skips a mark whose decision it
+can still read (before the fix the stage written beside it brought recovery to it). The next shrinking `ftruncate()`
+finishes such a mark itself (`host_pins_finish`, K204 F2). Forced with `mark_orphan.py`, 3 of 3: recovery did nothing
+for 20 s, then `ftruncate()` 0 after 0.02 to 0.03 s with `truncate-pin-finish ... rc=0`. Until a shrink, or the
+decision's reclaim, the mark stands. Besides the shrink, the content fences (`lanes.c`, `attr.c`) refuse on a mark and
+the chunk-map collect reads one lane more for it; which calls reach the fences without a shrink was not read.
+
 Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
 skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
 
 ## Tests of the fix
 
-TESTS_PENDING
+fcstor011, commit `aa19fbb05` (devel `003062e13` merged in; later commits on the branch change documentation, evidence
+scripts, the graph and the test registration only). Binaries, sha256 prefixes: `efsd` `8196723e1877f63a`, `efs-fuse`
+`f541e76f16fb4bae`, `tests/faults/efsd` `4fb3d48c6a071b8f`; 10 compiler warnings, none in `pub_stage.c`. Every command ran
+in its own network and mount namespace (`unshare -rnm`, `lo` up, an empty tmpfs over `/dev/infiniband`: the verbs
+cannot connect inside such a namespace, so every RDMA path reports NOTRUN), TCP.
+
+| What | Result |
+|---|---|
+| unit cases `test_k209_late_prepare` in `tests/test_pub_stage.c` | pass; on the unfixed `pub_stage.c` 36 failures (macOS) |
+| `mutants.py`, the rule | 13 of 13 killed (macOS, and fcstor011 at `e665c8db7`) |
+| `apply_probe.py`, every order, whole chunk and span | no stage left, reads 0 (fcstor011 at `e665c8db7`; K171's order on macOS) |
+| `make -j16 test` | exit 0. NOTRUN: the RDMA tests and paths, the RDMA Memcheck gate (no valgrind header), the cluster stop/remount scripts |
+| TSan: `pub_stage txn put_ticket k122_late_report put_orphan txn_retire txn_resolve_faults` | 7 of 7 PASS |
+| ASan + UBSan, the same 7 | 6 PASS; `pub_stage` FAIL: LeakSanitizer, stores of three older cases not freed. With `67686e6ab` (branch `claude/gate-small-items-20261129`, test only) applied: PASS |
+| 48 publication, shrink and recovery commands of `test-long` (names matched from `tests/budgets.tsv`), 4 at once | 48 of 48 exit 0 |
 
 ## Forced mounted test
 
-`tests/test_k209_late_prepare.py` (3 members, 2 mounts, `EFS_FAULTS` daemon). New one-shot hook
+`tests/test_k209_late_prepare.py` (3 members, 2 mounts, `EFS_FAULTS` daemon; `test-long`, budget 10 s, 1 slot). New one-shot hook
 `EFS_FAULT_PUB_REPREPARE_FILE` in `host_pub_unit_commit`: after a unit's commit, its first record's `PREPARE` is
 proposed once more. Mount B opens the file before A writes; a chunk-map request after the repeat waits until recovery
 resolves the stage (about 8 s), before the shrink, and the state is then gone (first try on devel's rule: the test
@@ -224,10 +246,11 @@ the cause (between `RESOLVE` and `TXN_RETIRE`) leaves the same state in the appl
 
 | Tree | Result |
 |---|---|
-| fix | FORCED_FIX |
-| the same with devel's `pub_stage.c` | `ftruncate()` 0, then `read()` -1 `EBUSY` after 9.65 s; members log `resolve sh=1 dec=1 rc=-14` |
+| fix (`aa19fbb05`) | `ftruncate()` 0, `read()` returns the 1 MiB: 3 of 3 |
+| `48188bd35` with devel's `pub_stage.c` and the test of `e789bfe54` | `ftruncate()` 0, then `read()` -1 `EBUSY` after 9.65 s; members log `resolve sh=1 dec=1 rc=-14` |
 
-FORCED_TIMING
+Time on `aa19fbb05`: alone 20 of 20 PASS, 3.4 to 5.4 s; 8 copies at once, 5 rounds, 40 of 40, 3.4 to 5.5 s. The shrink
+ended at most 0.09 s after the write began (the test fails as inconclusive from 5 s).
 
 ## Environment and reproduction
 
@@ -262,6 +285,16 @@ unshare -rnm sh -c 'ip link set lo up && exec python3 tests/test_k209_late_prepa
 
 ```bash
 unshare -rnm sh -c 'ip link set lo up && exec python3 scripts/evidence/k209/after_busy.py'
+```
+
+The orphan-mark order, in a scratch copy of a built tree (patch, rebuild `tests/faults/efsd`, run):
+
+```bash
+python3 -I scripts/evidence/k209/mark_orphan.py patch $PWD
+```
+
+```bash
+unshare -rnm sh -c 'ip link set lo up && exec python3 scripts/evidence/k209/mark_orphan.py run'
 ```
 
 ```bash
