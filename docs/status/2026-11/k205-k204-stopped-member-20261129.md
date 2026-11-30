@@ -15,7 +15,7 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fi
 | F1 forced over RDMA (fcstor006) | **PASS** for `ftruncate()`: 0 of 3 before (`EBUSY` at 8.01 s), 10 of 10 after (0.52 to 0.85 s). |
 | F1 and `write()` over RDMA (K205 matrix) | **NOTRUN** for path a alone: no run with F1 was free of path b; 12 of 12 FAIL with F1 (10 of 12 without). Forward waits of 30 s on the four commands: 3 runs before, 0 after. |
 | F2 (a shrink finishes a decided publication) forced over TCP | **PASS** ([page](k204-f2-20261129.md)): without it `ftruncate()` returned `EBUSY` after 8.00 s in 20 of 20, with it 0 in 20 of 20. |
-| F3 (a repeat ends its own truncate marks; a gone caller's handler does not cut) | **PASS** forced, with limits ([page](k204-f3-20261129.md)): the cut after `EBUSY` in 18 of 24 without it, 0 of 24 with it; the stop series still has 1 `EBUSY` in 130 runs from a forwarded PREPARE. |
+| F3 (a repeat ends its own truncate marks; a gone caller's handler does not cut) | **PASS** forced, with limits ([page](k204-f3-20261129.md)): the cut after `EBUSY` in 18 of 24 without it, 0 of 24 with it; stop series: 0 of 130 runs failed over TCP, 1 `EBUSY` in 220 over RDMA from a forwarded PREPARE. |
 | F1 in the TCP K205 matrix | **Not shown**: no `forward-cut` line in 12 runs, and the same merged tree without it already had 0 of 12 runs with a 30 s wait for the four commands. |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
