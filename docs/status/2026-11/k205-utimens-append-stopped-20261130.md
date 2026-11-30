@@ -91,12 +91,14 @@ to 8 rounds. `EBUSY` would need more than about 76 s of busy answers. Used here:
 5.8 to 6.6 s. The abort that ended the wait came 5.2 to 6.4 s after the transaction began, on idle hosts; **no run was
 under load**.
 
-One recovery line is outside that range. In `rdma-stopped-utimens-1-second`, member 3, 0.3 s after `SIGCONT`, logs
-`txn-recover shard=2602 coord=240 parts=64 age=27.8s -> ABORT` for a second transaction, which by its id began 2.6 s
-after the first, while member 3 was stopped. It is not the held one: member 3 refused that copy (`forwarded PREPARE
-refused, sender closed`). Member 3's `DECIDE` and 64 `RESOLVE`s went to member 2 and were answered OK, so by reading it
-had not been retired. Who issued it, why it was still unretired, and how it was pending in member 3's state that soon
-after the resume were **not traced**.
+Recovery lines, counted in the raw member logs of all runs: all 36 of member 2's are `ABORT` at 5.2 to 6.4 s. The six
+outside that range are member 3's, the resumed one: three `ABORT` at 27.8 to 27.9 s (3 of the 12 second-mount
+`utimens()` runs), two `COMMIT` at 6.7 and 12.7 s and one refused abort at 6.7 s (held-command runs). A 27.8 s line is
+**not** a transaction that stayed pending that long. In the TCP run member 2 sent that transaction's `DECIDE` 8 ms after
+it began and its `TXN_RETIRE` 35 ms after (both matched by the first byte of its id), all answered OK; it began 2.6 s
+after the first one, while member 3 was stopped. Member 3 sent `DECIDE`, 64 `RESOLVE`s and `TXN_RETIRE` for it again
+within 0.5 s of `SIGCONT`, by reading from a state it had not finished catching up. The two RDMA runs have the same
+timing; member 2's own `DECIDE` there is in no forward log. The other three of the six lines were not traced.
 
 ### Which forwarded command waits (member 3 stopped while holding it)
 
