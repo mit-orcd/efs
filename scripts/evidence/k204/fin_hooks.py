@@ -5,10 +5,13 @@ fin_hooks.py TREE, after trunc_hooks.py TREE, then build tests/faults/efsd. Ever
 unless it is there once. Lines go to stderr with fprintf, not the telemetry queue (which drops records under load), and
 carry their own clock (t=, epoch seconds):
   k204fin decided  the DECIDE answered: rc, and the transaction id's age (a publication id's age starts at the mount)
-  k204fin item     one finisher item, when it ends: kind (host_fin_add's retire_only: 0 read the decision, 1 retire
-                   only, 2 abort), items left queued when it was taken, time queued, time worked, polls in its three
-                   retry loops, the last RESOLVE rc, and whether the finisher counted it done or dropped
-  k204fin retire   one TXN_RETIRE proposal: who (fin, recover, shrink, sweep), leader here or forwarded, rc, time
+  k204fin item     one finisher take, when its work ends: kind (host_fin_add's retire_only: 0 read the decision, 1
+                   retire only, 2 abort), items queued when the thread came free (those it takes among them), how many
+                   it took, the head item's time queued, time worked, polls in the three retry loops, the last RESOLVE
+                   rc, and whether the finisher counted it done or dropped
+  k204fin retire   one TXN_RETIRE of a proposal: group, retires in the proposal's entry, who (fin, recover, shrink,
+                   sweep), leader here or forwarded, rc and time of the proposal
+The tree may be one whose finisher proposes a TXN_RETIRE per item or one TXN_BATCH per group (K204's batch).
   k204fin full     the finisher's ring was full: the item is left to the recovery pass and the sweeper
 The per-failed-call dump of trunc_hooks.py is switched off: its volume is what filled the log queue.
 """
@@ -45,15 +48,24 @@ s = edit(s, '''        __atomic_fetch_add(&h->fin_full, 1, __ATOMIC_RELAXED);
                 retire_only);
         return;
 ''')
-s = edit(s, '''    pack_retire(cmd, t, coord);
-    rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);
-''', '''    pack_retire(cmd, t, coord);
-    int k204l = host_leads(h, efs_raft_shard_group(coord));
+batched = 'static void host_retire_send(' in s
+call = '    rc = host_bg_propose(h, group, cmd, clen, 0);\n' if batched else \
+    '    rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);\n'
+if not batched:
+    s = edit(s, '    pack_retire(cmd, t, coord);\n' + call, '''    pack_retire(cmd, t, coord);
+    uint8_t group = efs_raft_shard_group(coord);
+    uint32_t clen = HOST_RETIRE_LEN, n = 1;
+''' + call)
+s = edit(s, call, '''    int k204l = host_leads(h, group);
     uint64_t k204s = now_ns();
-    rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);
-    uint64_t k204e = now_ns();
-    fprintf(stderr, "k204fin retire t=%.6f tx=%016llx%016llx who=%s lead=%d rc=%d us=%llu\\n", (double)k204e / 1e9,
-            K204_T(t), k204who, k204l, rc, (unsigned long long)((k204e - k204s) / 1000));
+''' + call + '''    uint64_t k204e = now_ns();
+    for (uint32_t k204i = 0; k204i < n; k204i++) {
+        const uint8_t *k204c = n == 1 ? cmd : cmd + 6 + k204i * (2 + HOST_RETIRE_LEN);
+        fprintf(stderr, "k204fin retire t=%.6f tx=%016llx%016llx g=%u n=%u who=%s lead=%d rc=%d us=%llu\\n",
+                (double)k204e / 1e9, (unsigned long long)rd64be(k204c + 1), (unsigned long long)rd64be(k204c + 9),
+                group, n, k204who, k204l, rc, (unsigned long long)((k204e - k204s) / 1000));
+    }
+    (void)clen;
 ''')
 s = edit(s, '''    n = 0;
 #if EFS_FAULTS
@@ -74,27 +86,55 @@ s = edit(s, '            usleep(HOST_FIN_POLL_US);\n        }\n    }\n    if (mi
          '            k204p_res++;\n            usleep(HOST_FIN_POLL_US);\n        }\n    }\n    if (missed) {\n')
 s = edit(s, 'rc = host_resolve_send(h, &it->t, sh, dec, &refused);',
          'rc = host_resolve_send(h, &it->t, sh, dec, &refused);\n            k204rrc = rc;')
-s = edit(s, '''        h->fin_n--;
-        pthread_mutex_unlock(&h->fin_mu);
-        host_fin_one(h, &it);
-''', '''        h->fin_n--;
-        int k204q = (int)h->fin_n;
-        pthread_mutex_unlock(&h->fin_mu);
-        uint64_t k204s = now_ns();
+BEFORE = '''        uint64_t k204s = now_ns();
         uint64_t k204done = __atomic_load_n(&h->fin_done, __ATOMIC_RELAXED);
         uint64_t k204drop = __atomic_load_n(&h->fin_dropped, __ATOMIC_RELAXED);
         k204who = "fin";
         k204p_dec = k204p_ab = k204p_res = 0;
         k204rrc = 0;
-        host_fin_one(h, &it);
-        uint64_t k204e = now_ns();
-        fprintf(stderr, "k204fin item t=%.6f tx=%016llx%016llx kind=%d qlen=%d qwait_us=%llu run_us=%llu "
-                "polls=%u,%u,%u rrc=%d done=%d drop=%d\\n", (double)k204e / 1e9, K204_T(&it.t), (int)it.retire_only,
-                k204q, (unsigned long long)((k204s - it.born_ns) / 1000), (unsigned long long)((k204e - k204s) / 1000),
+'''
+AFTER = '''        uint64_t k204e = now_ns();
+        fprintf(stderr, "k204fin item t=%.6f kind=%d qlen=%d took=%u qwait_us=%llu run_us=%llu "
+                "polls=%u,%u,%u rrc=%d done=%d drop=%d\\n", (double)k204e / 1e9, k204kind, k204q, k204n,
+                (unsigned long long)((k204s - k204born) / 1000), (unsigned long long)((k204e - k204s) / 1000),
                 k204p_dec, k204p_ab, k204p_res, k204rrc,
                 (int)(__atomic_load_n(&h->fin_done, __ATOMIC_RELAXED) - k204done),
                 (int)(__atomic_load_n(&h->fin_dropped, __ATOMIC_RELAXED) - k204drop));
-''')
+'''
+HEAD = '''        int k204q = (int)h->fin_n, k204kind = (int)h->fin[h->fin_head].retire_only;
+        uint64_t k204born = h->fin[h->fin_head].born_ns;
+'''
+if batched:
+    old = '''        uint32_t n = host_fin_take(h, &it, r);
+        pthread_mutex_unlock(&h->fin_mu);
+        if (n)
+            host_txn_retire_many(h, r, n);
+        else
+            host_fin_one(h, &it);
+'''
+    new = (HEAD + '''        uint32_t n = host_fin_take(h, &it, r);
+        unsigned k204n = n ? n : 1;
+        pthread_mutex_unlock(&h->fin_mu);
+''' + BEFORE + '''        if (n)
+            host_txn_retire_many(h, r, n);
+        else
+            host_fin_one(h, &it);
+''' + AFTER)
+else:
+    old = '''        it = h->fin[h->fin_head];
+        h->fin_head = (h->fin_head + 1) % HOST_FIN_MAX;
+        h->fin_n--;
+        pthread_mutex_unlock(&h->fin_mu);
+        host_fin_one(h, &it);
+'''
+    new = (HEAD + '''        it = h->fin[h->fin_head];
+        h->fin_head = (h->fin_head + 1) % HOST_FIN_MAX;
+        h->fin_n--;
+        unsigned k204n = 1;
+        pthread_mutex_unlock(&h->fin_mu);
+''' + BEFORE + '''        host_fin_one(h, &it);
+''' + AFTER)
+s = edit(s, old, new)
 s = edit(s, 'host_txn_retire(h, &rec->t, coord);', '(k204who = "recover", host_txn_retire(h, &rec->t, coord));')
 s = edit(s, 'host_txn_retire(h, t, coord);', '(k204who = stop ? "shrink" : "sweep", host_txn_retire(h, t, coord));')
 path.write_text(s)

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """K208: can a publication committed beside another mount's shrinks stay refused by one shard for good?
 
-Run from the root of the built tree to measure: python3 <this file> [seconds] [files]   (K208_GAP_S, default 0.02)
+Run from the root of the built tree to measure: python3 <this file> [seconds] [files]   (K208_GAP_S, default 0.02;
+K204_LEADERS=M0,M2: member M0 leads metadata group 0 and M2 group 2, placed by leadership transfer before the mounts,
+and the leaders at the end and the changes during the load are printed)
 Three members on loopback. Mount A runs one thread per file: pwrite() 1 MiB at one of 8 places, fsync(). Mount B
 ftruncate()s 4 KiB off the far end of one file after the other, cutting none of A's bytes. The run ends early at the
 first server log line "resolve sh=N dec=1 rc=-14" (a decided commit that a shard answers STALE); B then reads every
@@ -12,7 +14,7 @@ import collections, errno, glob, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd() / 'tests'))
-from k33_daemons import Cluster, Mount  # noqa: E402
+from k33_daemons import Cluster, Mount, mgmt  # noqa: E402
 
 SECONDS = float(sys.argv[1]) if len(sys.argv) > 1 else 200
 FILES = int(sys.argv[2]) if len(sys.argv) > 2 else 8
@@ -21,11 +23,34 @@ CHUNK, MIB, TOP, CUT, SPOTS = 128 * 1024, 1 << 20, 1 << 30, 4096, 8
 STUCK = re.compile(rb'txn-(?:finish|recover)[^\n]*resolve sh=\d+ dec=1 rc=-14')
 
 
+def leaders(c):
+    """{group: member of the highest term that logged it became leader}, and how many such lines there are."""
+    out, lines = {}, 0
+    for g in (0, 2):
+        seen = [(int(t), i) for i in (1, 2, 3)
+                for t in re.findall(rf'raft: group={g} became leader term=(\d+)', c.log(i))]
+        out[g], lines = max(seen)[1], lines + len(seen)
+    return out, lines
+
+
+def place(c, want):
+    end = time.monotonic() + 60
+    for g, to in want.items():
+        while leaders(c)[0][g] != to:
+            assert time.monotonic() < end, f'group {g} would not move to member {to}'
+            mgmt(c.env, 'raft-step-down', c.addr(leaders(c)[0][g]), str(g), str(to))  # BUSY: asked again
+            time.sleep(0.5)  # the new leader's log line is the only sign
+
+
 def main(c, work):
+    want = os.environ.get('K204_LEADERS')
+    if want:
+        place(c, dict(zip((0, 2), map(int, want.split(',')))))
+    start, lines = leaders(c)
     A = Mount(c, 1, 'a', env=dict(c.env, EFS_REPORT_DBG='1'))
     B = Mount(c, 2, 'b')
     stop, seen = threading.Event(), []
-    done, shrinks, errors = [0] * FILES, [0], []
+    done, shrinks, errors, synced = [0] * FILES, [0], [], []
     fds, cuts = [], []
     for i in range(FILES):
         (A.path / f'f{i}').touch()
@@ -40,8 +65,9 @@ def main(c, work):
             t, call = time.monotonic(), 'pwrite'
             try:
                 os.pwrite(fds[i], bytes([k % 251]) * MIB, k % SPOTS * MIB)
-                call = 'fsync'
+                call, s = 'fsync', time.monotonic()
                 os.fsync(fds[i])
+                synced.append(time.monotonic() - s)
                 done[i] += 1
             except OSError as e:
                 errors.append(f'{call}() on f{i}: {errno.errorcode[e.errno]} after {time.monotonic() - t:.1f} s, '
@@ -87,6 +113,13 @@ def main(c, work):
     busy = sum(len(re.findall(rb'report-receipt [^\n]*rc=-13 [^\n]*phase=unit', Path(p).read_bytes())) for p in logs)
     print(f'ran {ran:.1f} s; {sum(done)} fsync() 0, {shrinks[0]} shrinks, {rounds} stale rounds, {redone} chunks '
           f'replayed, {busy} unit-BUSY receipts; stuck lines {len(seen)}')
+    end_at, now = leaders(c)
+    print(f'leaders g0=n{start[0]} g2=n{start[2]} at the start, g0=n{end_at[0]} g2=n{end_at[2]} at the end, '
+          f'{now - lines} changes during the load')
+    synced.sort()
+    if synced:
+        at_ms = lambda p: synced[min(len(synced) - 1, int(p * len(synced)))] * 1000
+        print(f'fsync() ms p50 {at_ms(.5):.0f}, p90 {at_ms(.9):.0f}, p99 {at_ms(.99):.0f}, max {synced[-1] * 1000:.0f}')
     kinds = collections.Counter(re.sub(r' on f\d+| after [0-9.]+ s|,? at [0-9.]+ s', '', e) for e in errors)
     for kind, n in sorted(kinds.items()):
         print(f'  {n} x {kind}')
