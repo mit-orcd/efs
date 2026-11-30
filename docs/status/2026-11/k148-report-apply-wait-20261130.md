@@ -1,0 +1,84 @@
+# K148: a size report blocked by a dead member's transaction finishes it before waiting (Nov 30)
+
+Row: [K148](../k/K148.md), first gap (K125 group, run 4). Release gate: NOTRUN (the lead gates the landing).
+**Verdict: PASS for the change's tests. The measured delay is not reproduced or re-measured: no mounted case forces it.**
+
+## In POSIX terms
+
+A mount publishes what it wrote with a size report (the request behind `fsync()` and the background flush). After one
+of three members was killed with `SIGKILL`, one report was answered OK only after 4.83 s against the 3 s bound: no
+errno, data intact, and it was not inside an `fsync()`. A running member answered it busy six times, about 400 ms each,
+because a transaction the dead member had issued still held what the report had to write. That transaction was already
+decided COMMIT; only its `RESOLVE`s were missing on disk, and nobody sent them until the recovery scan's 5 s age.
+
+## Change (`src/server/raft_host.c`; `1ff287f39`, stack fix `62c62d1e0`)
+
+The wait a report does when its publication is refused busy (K165) now hands the blocking shard to the early recovery
+of a dead issuer's transactions (wave 109) before its first wait on that shard, and looks again if that recovery
+attempted anything. Before, only the append-barrier retirement called it.
+
+* Which transactions it touches is unchanged: issued by a member (not by a client), not a bare mark, at least
+  `HOST_DEAD_AGE_NS` old, and its issuer silent in every group this member leads and the issuer votes in. At most
+  `HOST_REC_MAX` (32) pending records of the shard are looked at. The shard's decision row stays the only arbiter.
+* New: a report may now trigger that abort-or-finish, so an undecided transaction of a silent member can be aborted
+  from this path too, under the same predicate.
+* Once per shard in a row; no bound, timer or budget changed. The recovery's own proposals are not under the report's
+  wait bound (below).
+* `host_recover_dead_issuers` takes its 19 KB record array from the heap: with a second caller the compiler stopped
+  inlining it and `tests/test_txn_stack_frames.py` failed (frame 19,488 > 8,192 bytes, measured on `1ff287f39`).
+
+**Does it reach the measured shape? By reading, yes; not forced.** The report was refused in the publication's apply
+wait, which this loop handles; the loop acts when the inode row or the record's lane key is under an exclusive intent
+(`efs_report_blocked`), and an intent stands until that shard's `RESOLVE` is applied, decided or not. The run's logs do
+not name the blocking record: that it was this transaction is inferred (the only recovery logged in the window).
+
+## What it does not do
+
+* It still needs a **silent** issuer. It does not help a request that waits on a live member's transaction, a `SETATTR`
+  included (the K205 session's reading of this change).
+* The second shape on [K148](../k/K148.md) (5.60 s, ten busy answers at the finish phase, no recovery line) is a
+  different phase: not targeted, holder not determined.
+* The first attempts after a leader change are still refused by design (a leader younger than one election timeout
+  cannot call a peer silent).
+
+## Cost, not measured
+
+The report that finds such a transaction pays its recovery: up to 32 records, one after the other, on the report's
+thread. With [K209's recovery change](k209-recovery-past-refusal-20261130.md) (in the tested tree) a record costs at
+most one unanswered wait per group: 400 ms to 2 s where this member leads, and where it does not, the forward's
+transport bound (30 s) plus a 400 ms routing window. A stopped (not killed) leader of the other group is the case that
+could reach it. **Neither the forced delay nor this cost was measured (NOTRUN)**; the lead asked for the cost with the
+forced case, which is not built.
+
+## Tests
+
+fcstor011 (24 cores, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25), three members on one host, TCP, FUSE,
+Nov 30. Tree: `efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> | git apply --binary -p1`, private
+copy of the shared libfuse, `make -j20 all tests/faults/efsd libefs.a`. Tested commit **`e1013b204`** (`62c62d1e0`
+with devel `19229fbd3` merged). Binaries, sha256 prefixes: RESULT_BINARIES
+
+| Run | Result |
+|---|---|
+RESULT_TABLE
+| Mac, `e1013b204`: the ten harnesses that name the touched functions, `test_unlink_verdict.py`, `test_fin_abort_handoff.py` | 12 of 12 PASS; 9 of 9 mutants of the report wait killed |
+| Mac, `1ff287f39`: the new cases against devel's `raft_host.c` of `0ab43251a` | the harness fails |
+
+Commands, from the tree's root, each in `unshare -rn` (loopback up; the unit and sanitizer runs as the user's own id):
+`make -j16 test` in `unshare -rnm` with an empty `/dev/infiniband` mounted over it;
+`EFS_SAN_ONLY=apply_ring bash tests/sanitizer_check.sh tsan`;
+`CC="gcc -g -fsanitize=address,undefined -fno-sanitize-recover=all" python3 tests/<harness>.py` and
+`CC="gcc -g -fsanitize=thread" python3 tests/<harness>.py` for `test_k165_report_wait`, `test_append_catchup_host`,
+`test_txn_decision_sweep`, `test_fin_abort_handoff`, `test_unlink_verdict`; `python3 tests/test_txn_stack_frames.py`;
+and the 90 mounted commands of `scripts/evidence/k148/mounted.txt`, one at a time in `unshare -rnm` with
+`/dev/infiniband` masked.
+
+**RDMA is NOTRUN:** the private network namespace cannot set up an RDMA connection (`test_declaration_gate` failed at
+`server_accept` there until the devices were hidden), so every RDMA path of these runs was skipped. Skipped in
+`make test`: RESULT_NOTRUN
+
+NOTRUN also: the mounted forced case (a decided transaction of a killed member under a report), RDMA, 6 or more
+members, separate hosts.
+
+## Evidence
+
+RESULT_EVIDENCE Runtime stores and build trees were not kept: the commit and the method rebuild them.
