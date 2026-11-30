@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Actual private fixture signal setup permits cleanup after background exec.
-Also fuse_ok(): no FUSE reads False (NOTRUN), a test-named client that is not built exits with its path."""
-import ast, os, shutil, signal, subprocess, sys, tempfile, time
+Also fuse_ok(): no FUSE reads False (NOTRUN), a test-named client that is not built exits with its path.
+Also the transport of the tests RDMA batches name: TCP only when the run sets none, and a member on TCP refuses an
+RDMA repetition."""
+import ast, contextlib, io, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('EFS_FIXTURE_SOURCE', root / 'tests/live/gc_reclamation.py')).read_text()
@@ -39,8 +41,33 @@ with tempfile.TemporaryDirectory(prefix='efs-fixture-interrupt-') as directory:
                 proc.kill(); proc.wait()
 print('background fixture SIGINT/SIGTERM finally cleanup PASS')
 
-sys.path.insert(0, str(root / 'tests'))
+sys.path[:0] = [str(root / 'tests'), str(root / 'scripts')]
+import candidate_run as cr  # noqa: E402
 import k33_daemons as k  # noqa: E402
+
+assert [k.run_transport(e) for e in ({}, {'EFS_TRANSPORT': ''}, {'EFS_TRANSPORT': 'rdma'})] == ['tcp', 'tcp', 'rdma']
+for name in ('ao_readdir_live', 'dir_ops_busy', 'k22_leader_admission', 'k22_snapshot_import', 'w130_dir_fault'):
+    text = (root / 'tests' / f'test_{name}.py').read_text()
+    assert 'run_transport(' in text and not re.search(r'''(EFS_TRANSPORT['"\]]*|transport)\s*=\s*['"](tcp|rdma)''', text), name
+
+def proof(*said):
+    """What the fixture's own stop_all() prints for members whose logs say these lines."""
+    with tempfile.TemporaryDirectory(prefix='efs-proof-') as d:
+        c = object.__new__(k.Cluster)  # no daemon: only what stop_all() reads
+        c.dir, c.ports, c.mount_logs, c.procs, c.held, c.notes = Path(d), dict.fromkeys(range(1, len(said) + 1)), [], {}, [], []
+        c._wd_stop, c._cleanup_mounts = threading.Event(), lambda: None
+        for i, line in enumerate(said, 1):
+            (c.dir / f'n{i}.log').write_text(line + '\n')
+        os.environ['MEMBER_PROOF'], err = '1', io.StringIO()
+        with contextlib.redirect_stderr(err):
+            c.stop_all()
+        del os.environ['MEMBER_PROOF']
+    return err.getvalue()
+
+rdma, tcp = 'efsd: transport rdma: rdma on mlx5_0 (TCP carries setup)', 'efsd: transport tcp (EFS_TRANSPORT=tcp)'
+assert cr.rep_unshown(proof(rdma, rdma), 'mlx5_0') == ''
+assert 'transport tcp' in cr.rep_unshown(proof(rdma, tcp), 'mlx5_0')
+print('test transport: TCP by default, the run\'s when set, a TCP member refuses an RDMA repetition PASS')
 
 def answer(fuse, client):
     os.access, shutil.which, k.FUSE = (lambda *a: fuse), (lambda name: name if fuse else None), client

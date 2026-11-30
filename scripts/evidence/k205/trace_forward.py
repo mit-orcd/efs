@@ -10,6 +10,8 @@ Evidence runs only; not for a commit to src/ (the unit tests that slice these tw
       (prepare kind: include/efs/txn.h EFS_TXN_*; key kind: include/efs/kv_key.h EFS_KV_KIND_*).
   raft-host: forward-prepare group= to= ms= rc= reply= kinds=
       only with EFS_K205_ALL_PREPARE set in the daemon's environment: every forwarded PREPARE exchange, slow or not.
+  raft-host: forward-any cmd=  sub=  group= to= ms= rc= reply= kinds=   /   forward-any rpc= to= ms= rc=
+      only with EFS_K205_ALL_FORWARD set: every forwarded command exchange (cmd 0 left out) and inode RPC.
   raft-host: forward-slow rpc=  to= ms= rc=
       one forwarded inode RPC (host_inode_rpc_peer) that took 1 s or more.
   raft-host: forward-mark-end cmd=  sub=  group= asks= refused= ms= rc=
@@ -50,6 +52,10 @@ replace_once('''        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_m
         if (getenv("EFS_K205_ALL_PREPARE") && k205_kinds(cmd, clen, k205_k, sizeof(k205_k))[0] != '-')
             efs_telemetry_log(0, "raft-host: forward-prepare group=%u to=%d ms=%llu rc=%d reply=%d kinds=%s\\n", group, rid,
                     (unsigned long long)(us / 1000ull), rc, rc == EFS_OK ? rep->rc : 0, k205_k);
+        if (getenv("EFS_K205_ALL_FORWARD") && clen && cmd[0])
+            efs_telemetry_log(0, "raft-host: forward-any cmd=%u sub=%u group=%u to=%d ms=%llu rc=%d reply=%d kinds=%s\\n",
+                    cmd[0], clen > 1 ? cmd[1] : 0u, group, rid, (unsigned long long)(us / 1000ull), rc,
+                    rc == EFS_OK ? rep->rc : 0, k205_kinds(cmd, clen, k205_k, sizeof(k205_k)));
         if (!refused && (us >= 1000000ull || rc != EFS_OK || rep->rc != EFS_OK))
             efs_telemetry_log(0,
                     "raft-host: forward-slow cmd=%u sub=%u group=%u to=%d ms=%llu rc=%d reply=%d leader_sent=%d leader_now=%d resend=%d kinds=%s\\n",
@@ -65,6 +71,9 @@ replace_once('''    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
     int io = efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
              efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0;
     uint64_t us = now_us_() - t0;
+    if (getenv("EFS_K205_ALL_FORWARD"))
+        efs_telemetry_log(0, "raft-host: forward-any rpc=%u to=%d ms=%llu rc=%d\\n",
+                req_type, rid, (unsigned long long)(us / 1000ull), -io);
     if (us >= 1000000ull)
         efs_telemetry_log(0, "raft-host: forward-slow rpc=%u to=%d ms=%llu rc=%d\\n",
                 req_type, rid, (unsigned long long)(us / 1000ull), -io);
