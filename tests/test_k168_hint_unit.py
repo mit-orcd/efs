@@ -34,7 +34,8 @@ code = r'''
 #define HOST_NGROUPS 2
 static int g_fwd_leader[HOST_NGROUPS] = {-1, -1};
 struct efs_server { pthread_mutex_t lock; uint32_t node_count; struct efs_node nodes[4]; };
-struct efs_raft_host { int raft_id; int n; struct efs_server *s; };
+struct group_views { int unused; };
+struct efs_raft_host { int raft_id; int n; struct efs_server *s; struct group_views gv; };
 static int addr_fail, conn_null, send_fail, recv_fail, pool_down_port, fwd_leader = -1;
 static uint64_t now_us;
 static int peer_addr(struct efs_raft_host *h, int rid, char *host, size_t n, uint16_t *port)
@@ -48,6 +49,7 @@ static void server_peer_conn_release(const char *h, uint16_t p, struct efs_conn 
 static void server_peer_conn_drop(const char *h, uint16_t p, struct efs_conn *c) { (void)h; (void)p; (void)c; }
 ''' + csrc.forward_decls() + r'''
 /* K205: no forward here is armed (host_submit_fwd stays NULL). */
+static void host_peers_get(const struct group_views *gv, uint32_t *a, uint32_t *b) { (void)gv; *a = *b = 0; }
 static uint64_t efs_iostats_now_us(void) { assert(0); return 0; }
 static int host_leader_wait_arm(int fd, void *w) { (void)fd; (void)w; assert(0); return 0; }
 static void host_leader_wait_disarm(void *w) { (void)w; assert(0); }

@@ -940,6 +940,14 @@ uint64_t server_member_identity(uint64_t *cluster, int *formed)
 }
 
 
+void server_raft_host_peers_heard(uint32_t missed, uint32_t marked)
+{
+    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+
+    if (h)
+        host_peers_heard(&h->gv, missed, marked);
+}
+
 static int hosts_group(int raft_id, uint32_t voters)
 {
     if (raft_id < 0 || raft_id >= EFS_RAFT_MAX_PEERS)
@@ -5101,23 +5109,42 @@ static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *grou
     return 1;
 }
 
+/* K205: members that answered the last heartbeat probe come first, then those that missed it, then those
+ * marked down: a preference, so a mistaken verdict never leaves a request without a peer. A leader that did
+ * not answer, or is marked, is passed over only on a first try (skip < 0); a marked remembered one is also
+ * forgotten. Named again after another member answered, it is picked. */
 static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng,
                           int skip)
 {
-    int rid;
+    uint32_t missed, marked;
+    int rid, best = -1, rank = 3;
 
+    host_peers_get(&h->gv, &missed, &marked);
     if (ng == 1) {
         rid = host_fwd_leader_pick(h, groups[0], skip);
-        if (rid >= 0)
-            return rid;
+        if (rid >= 0) {
+            if (skip >= 0 || !((missed | marked) >> rid & 1u))
+                return rid;
+            if (marked >> rid & 1u) {
+                int old = rid;
+                (void)__atomic_compare_exchange_n(&g_fwd_leader[groups[0] >> 1], &old, -1, 0,
+                                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+            } else {
+                best = rid;
+                rank = 1;
+            }
+        }
     }
     for (rid = 0; rid < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); rid++) {
         if (rid == h->raft_id || rid == skip)
             continue;
-        if (host_peer_hosts(h, rid, groups, ng))
-            return rid;
+        int r = marked >> rid & 1u ? 2 : missed >> rid & 1u ? 1 : 0;
+        if (r < rank && host_peer_hosts(h, rid, groups, ng)) {
+            best = rid;
+            rank = r;
+        }
     }
-    return -1;
+    return best;
 }
 
 /* K168: what this member knows about a peer's liveness, as the packer's placement
@@ -5267,7 +5294,8 @@ static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 }
 
 /* K205: set by host_remote_cmd_resend around its host_remote_cmd_impl call; this thread's exchanges then
- * end when the group has another leader (group_view.h), and share one transport budget. */
+ * end when the group has another leader or the target is marked down (group_view.h), and share one
+ * transport budget. */
 struct host_fwd {
     struct host_leader_wait lw;
     uint64_t end_us; /* efs_iostats_now_us(): the 30 s transport budget of all copies together */
@@ -5437,6 +5465,11 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
      * rather than failing the client's op or parking on a chain of
      * forwards. Each retry re-reads the local replica's leader view. */
     host_deadline_us(&end, (long)HOST_READ_TRIES * HOST_TICK_US);
+    /* K205: the caller read this earlier; a member marked since then is not asked on its word alone. */
+    uint32_t missed, marked;
+    host_peers_get(&h->gv, &missed, &marked);
+    if (prefer_rid >= 0 && prefer_rid < 32 && marked >> prefer_rid & 1u)
+        prefer_rid = -1;
     for (;;) {
         /* Inherited read scope bounds routing retries; mutations keep their
          * existing uncertainty handling. */
@@ -5466,7 +5499,9 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
         int io_ms=host_submit_read_only(cmd,clen)?HOST_READ_TRIES*HOST_TICK_US/1000:EFS_IO_TIMEOUT_MS;
         rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);
         if (rc != EFS_OK) {
-            if (host_past_deadline(&end))
+            /* K205: a new mark ends this routing call: the next copy starts after it. */
+            if (host_past_deadline(&end) ||
+                (host_submit_fwd && host_submit_fwd->lw.cut == HOST_CUT_MARK))
                 return rc;
             usleep(HOST_TICK_US);
             skip = rid;
@@ -5496,14 +5531,19 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
 
 
 /* K205: the commands a forwarder may send again while an earlier copy may still apply, in either order:
- * each applies as a no-op on its own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner
- * tag only (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
+ * the two reads (session owner lookup, expiry policy), which write nothing, and four that apply as a no-op
+ * on their own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner tag only
+ * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
         return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);
+    if (cmd[0] == EFS_MD_CMD_SESSION)
+        return clen > 1 && cmd[1] == HOST_SESS_GET;
+    if (cmd[0] == EFS_MD_REQ_EXPIRY_SWITCH)
+        return clen == 1;
     return cmd[0] == EFS_MD_CMD_DECIDE || cmd[0] == EFS_MD_CMD_RESOLVE || cmd[0] == EFS_MD_CMD_DROP ||
            cmd[0] == EFS_MD_CMD_TXN_RETIRE;
 }
@@ -5528,11 +5568,12 @@ static void host_submit_self(uint8_t group, const uint8_t *cmd, uint32_t clen,
         free(payload);
 }
 
-/* K205: a resendable command does not wait out the transport bound on a member that stopped leading. The
- * exchange ends when the local replica learns another leader, and the command goes to that leader, which
- * may be this member. host_remote_cmd_impl runs once per copy, so its routing window starts again after
- * a cut; the transport bound is one budget for all copies. Once a copy was cut its outcome is unknown, so
- * anything but a verdict ends as the transport failure it would have been. */
+/* K205: a resendable command does not wait out the transport bound on a member that stopped leading or is
+ * newly marked down. The exchange ends when the local replica learns another leader, or at the mark, and the
+ * command goes to whoever the next answer names, which may be this member or the marked one again.
+ * host_remote_cmd_impl runs once per copy, so its routing window starts again after a cut; the transport
+ * bound is one budget for all copies. Once a copy was cut its outcome is unknown, so anything but a verdict
+ * ends as the transport failure it would have been. */
 static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
                                   const uint8_t *cmd, uint32_t clen,
                                   struct efs_msg_raft_mkfs_reply *rep, int prefer_rid)
@@ -5555,11 +5596,13 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
         host_submit_fwd = &f;
         int rc = host_remote_cmd_impl(h, group, cmd, clen, rep, prefer_rid);
         host_submit_fwd = NULL;
+        int none = rc != EFS_OK && (!f.replied || rc == EFS_ERR_NOT_PRIMARY); /* no verdict */
         if (!f.lost)
-            return f.cut && rc != EFS_OK && (!f.replied || rc == EFS_ERR_NOT_PRIMARY) ? EFS_ERR_IO : rc;
+            return f.cut && none ? EFS_ERR_IO : rc;
         prefer_rid = -1;
-        efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d\n",
-                cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group));
+        efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d why=%s\n",
+                cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group),
+                f.lw.cut == HOST_CUT_MARK ? "mark" : "leader");
     }
 }
 
@@ -6474,6 +6517,40 @@ static int host_propose_wait(struct efs_raft_host *h, uint8_t group,
     return host_propose_wait_idx(h, group, cmd, clen, hint, NULL);
 }
 
+/* K205: the inode requests a down mark may end, because the caller then asks the next member while the first
+ * copy may still be served: reads, and the two changes for which a second copy in flight is shown to apply
+ * once and answer the stored verdict, since the apply reads the receipt first (tests/test_u4_hold_receipt.py,
+ * test_u4_flock_receipt.py). A change is told to carry that identity by its length (host_fwd_*). Each type
+ * listed has one sender, which tries the next member after a failed exchange. Every other request keeps the
+ * full wait. */
+static int host_inode_resendable(uint8_t req_type, uint32_t reqlen)
+{
+    switch (req_type) {
+    case EFS_MSG_INODE_GETATTR: case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_LOOKUP_PATH:
+    case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_GETCHUNKS:
+    case EFS_MSG_INODE_APPEND_HOLDERS:
+        return 1;
+    case EFS_MSG_INODE_HOLD: return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
+    /* the nonblocking lock; the longer, retained form is not covered */
+    case EFS_MSG_INODE_FLOCK:
+        return reqlen == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
+    }
+    return 0;
+}
+
+/* The exchange of one forward is over. A wait is disarmed before its connection leaves this call, and a
+ * connection that was cut, even after its reply arrived, is not pooled. */
+static void host_inode_peer_done(const char *host, uint16_t port, struct efs_conn *pc,
+                                 struct host_leader_wait *w, int ok)
+{
+    if (w)
+        host_leader_wait_disarm(w);
+    if (ok && !(w && w->cut))
+        server_peer_conn_release(host, port, pc);
+    else
+        server_peer_conn_drop(host, port, pc);
+}
+
 static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_type,
                                const void *req, uint32_t reqlen,
                                uint8_t reply_type, void *out, uint32_t outlen)
@@ -6489,29 +6566,40 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         return -1;
     if (peer_addr(h, rid, host, sizeof(host), &port) != 0)
         return -1;
-    pc = server_peer_conn_get(host, port);
-    if (!pc)
-        return -1;
-    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0) {
-        server_peer_conn_drop(host, port, pc);
-        return -1;
+    struct host_leader_wait wait, *w = NULL;
+    if (host_inode_resendable(req_type, reqlen)) {
+        w = &wait;
+        host_leader_wait_begin(w, &h->gv, HOST_WAIT_NO_GROUP);
+        w->target = rid;
+        const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, w, &w->cut};
+        pc = server_peer_conn_get_armed(host, port, &ar);
+    } else {
+        pc = server_peer_conn_get(host, port);
     }
-    if (efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
+    if (!pc)
+        goto cut_log;
+    /* A dial that was cut can still hand back its connection; a pooled one is armed here. */
+    if (w && (w->cut || host_leader_wait_arm(pc->fd, w))) {
         server_peer_conn_drop(host, port, pc);
-        return -1;
+        goto cut_log;
+    }
+    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+        efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
+        host_inode_peer_done(host, port, pc, w, 0);
+        goto cut_log;
     }
     if (rtype == reply_type && reply_type == EFS_MSG_INODE_READDIR_REPLY &&
         outlen == sizeof(struct efs_msg_inode_readdir_reply)) {
         if (reqlen != sizeof(struct efs_msg_inode_readdir) ||
             efs_readdir_reply_for_req_ok(req, reply, rlen) != EFS_OK) {
             free(reply);
-            server_peer_conn_drop(host, port, pc);
+            host_inode_peer_done(host, port, pc, w, 0);
             return -1;
         }
         memset(out, 0, outlen);
         memcpy(out, reply, rlen);
         free(reply);
-        server_peer_conn_release(host, port, pc);
+        host_inode_peer_done(host, port, pc, w, 1);
         return 0;
     }
     /* GETCHUNKS replies are variable length (header + count records);
@@ -6522,19 +6610,23 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         memset(out, 0, outlen);
         memcpy(out, reply, rlen);
         free(reply);
-        server_peer_conn_release(host, port, pc);
+        host_inode_peer_done(host, port, pc, w, 1);
         return 0;
     }
     if (rtype != reply_type || rlen < outlen ||
         (reply_type == EFS_MSG_INODE_LOOKUP_REPLY && rlen != sizeof(struct efs_msg_inode_lookup_reply))) {
         free(reply);
-        server_peer_conn_drop(host, port, pc);
+        host_inode_peer_done(host, port, pc, w, 0);
         return -1;
     }
     memcpy(out, reply, outlen);
     free(reply);
-    server_peer_conn_release(host, port, pc);
+    host_inode_peer_done(host, port, pc, w, 1);
     return 0;
+cut_log:
+    if (w && w->cut)
+        efs_telemetry_log(0, "raft-host: forward-cut rpc=%u to=%d why=mark\n", req_type, rid);
+    return -1;
 }
 
 /* Bounce an inode RPC to a peer that hosts every listed group. Never
@@ -10545,12 +10637,26 @@ static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
 /* RETIRE at the coordinator once every RESOLVE verdict is in. Best effort:
  * a lost RETIRE leaves a live decision the sweeper retires after
  * HOST_REC_AGE_NS (host_txn_decision_sweep). */
+#if EFS_FAULTS
+static __thread int host_retire_by_shrink; /* the RETIRE_DROP hook below spares a shrink's own drive */
+#endif
 static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
                             uint32_t coord)
 {
     uint8_t cmd[HOST_RETIRE_LEN];
     int rc;
 
+#if EFS_FAULTS
+    /* Test hook (tests/test_k204_pin_finish.py): while EFS_FAULT_RETIRE_DROP_FILE names an existing file the finisher,
+     * the recovery pass and the decision sweep propose no TXN_RETIRE: a decided record stands, as when its coordinator
+     * stopped and no sweep has reached it. */
+    const char *drop = getenv("EFS_FAULT_RETIRE_DROP_FILE");
+    if (drop && !host_retire_by_shrink && access(drop, F_OK) == 0) {
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: fault: TXN_RETIRE not proposed\n");
+        return;
+    }
+#endif
     pack_retire(cmd, t, coord);
     rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);
     /* Finisher and recovery threads both retire: statistics, relaxed. */
@@ -10909,6 +11015,56 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     host_txn_retire(h, &rec->t, coord);
 }
 
+/* Finish a decided transaction: RESOLVE every participant with the recorded verdict, then RETIRE.
+ * Every command is replay-safe, so this may run beside the publisher, the finisher and the sweeper;
+ * the RETIRE is proposed only after every RESOLVE answered OK. */
+static int host_decision_drive(struct efs_raft_host *h, const struct efs_txid *t,
+                               const struct efs_txn_parts *parts, uint32_t coord, int decision)
+{
+    uint8_t cmd[22];
+
+    for (uint32_t i = 0; i < parts->n; i++) {
+        pack_resolve(cmd, t, parts->shard[i], decision);
+        int rc = host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    host_txn_retire(h, t, coord);
+    return EFS_OK;
+}
+
+/* K204: a publication decided but not retired (its coordinator stopped) keeps every shrink of the
+ * file out until the decision sweep comes round, tens of seconds. A shrink finishes those it finds.
+ * An undecided one is left alone. Needs a ReadIndex of the inode's group. */
+#define HOST_PIN_FINISH 4u
+static void host_pins_finish(struct efs_raft_host *h, efs_ino_t ino)
+{
+    struct efs_txid t[HOST_PIN_FINISH];
+    struct efs_txn_parts parts[HOST_PIN_FINISH];
+    struct efs_meta_row row;
+    uint32_t n = 0, shard = efs_kv_inode_shard(ino);
+
+    if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK ||
+        efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n) != EFS_OK)
+        return; /* the shrink itself reports the state */
+    for (uint32_t i = 0; i < n; i++) {
+        int decision = EFS_TXN_UNDECIDED;
+
+        if (efs_txn_decision_get(h->kv, shard, &t[i], &decision) != EFS_OK ||
+            (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT))
+            continue; /* undecided: its publisher or the recovery pass decides it */
+#if EFS_FAULTS
+        host_retire_by_shrink = 1;
+#endif
+        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision);
+#if EFS_FAULTS
+        host_retire_by_shrink = 0;
+#endif
+        APPLY_LOG("raft-host: truncate-pin-finish ino=%llu dec=%d rc=%d\n",
+                  (unsigned long long)ino, decision, rc);
+    }
+}
+
 /* Decision sweeper (W83). A live decision older than HOST_REC_AGE_NS on a
  * shard this node leads belongs to a proposer that died (or lost its
  * RETIRE) between DECIDE and RETIRE. Its participants are in the record,
@@ -10930,9 +11086,7 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
 {
     struct efs_txn_decision_rec *recs;
     struct efs_txn_decision_page pg;
-    uint8_t cmd[22];
-    uint32_t n = 0, i, j;
-    int rc;
+    uint32_t n = 0, i;
 
     shard &= EFS_KV_SHARD_MASK;
     recs = calloc(HOST_REC_MAX, sizeof(*recs));
@@ -10956,18 +11110,8 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
                 shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
                 (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
-        for (j = 0; j < recs[i].parts.n; j++) {
-            pack_resolve(cmd, &recs[i].t, recs[i].parts.shard[j], recs[i].decision);
-            rc = host_bg_propose(h, efs_raft_shard_group(recs[i].parts.shard[j]),
-                                 cmd, 22, 1);
-            if (rc != EFS_OK)
-                break;
-        }
-        if (j < recs[i].parts.n) {
-            h->dec_sweep_fail++;
-            continue; /* retried on a later round; the decision stays live */
-        }
-        host_txn_retire(h, &recs[i].t, coord);
+        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision) != EFS_OK)
+            h->dec_sweep_fail++; /* retried on a later round; the decision stays live */
     }
     free(recs);
     if (pg.live)
@@ -24731,6 +24875,86 @@ collect:
 
 /* SETATTR SIZE (D25 protocol §2.1): one TRUNCATE entry on the inode group. */
 
+/* K204: a truncate's mark transaction holds the request's identity (ino and op id) as a shared guard on a key no row
+ * ever has, on the first participant beside the inode shard. */
+static int host_trunc_req_key(efs_ino_t ino, const struct efs_opid_req *q, const struct efs_txn_parts *parts,
+                              uint8_t *key, uint32_t *klen)
+{
+    return parts->n < 2 ? EFS_ERR_NOT_FOUND :
+        efs_kv_key_trunc_req(parts->shard[1], ino, q->id.client_uuid, q->id.session_epoch, q->id.seq, key, klen);
+}
+
+static int host_trunc_req_prepare(struct host_mtime_ctx *ctx, const struct efs_txid *t,
+                                  const struct efs_txn_parts *parts, efs_ino_t ino, const struct efs_opid_req *q)
+{
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_GUARD_WIRE] = {0}; /* observed version 0: the row is never written */
+    uint8_t cmd[18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + EFS_TXN_GUARD_WIRE];
+    uint32_t klen = 0, n = 0;
+    int rc = host_trunc_req_key(ino, q, parts, key, &klen);
+
+    if (rc == EFS_OK)
+        rc = host_prep_raw_pack(cmd, &n, EFS_TXN_GUARD, t, parts, key, klen, pay, sizeof(pay));
+    if (rc != EFS_OK)
+        return rc;
+    if (!ctx->batch.cap)
+        host_txn_batch_init(&ctx->batch, HOST_TXN_BATCH_BYTES, 0, ctx->refs, &ctx->nrefs,
+                            (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])));
+    return host_txn_batch_add(ctx->base.host, &ctx->batch, efs_raft_shard_group(parts->shard[1]), cmd, n,
+                              ctx->base.hint);
+}
+
+/* K204: a copy of this request on a member that stopped may have left its marks, which refuse this one until recovery
+ * finds them old. Finish the first unfinished transaction of this same request that holds a lane this attempt must pin:
+ * DECIDE ABORT as recovery does (PROTO: it committed), then every RESOLVE and the RETIRE. Another request's marks are
+ * not touched. Needs a ReadIndex of both groups. Returns 1 when it drove one. noinline: it holds a record-sized
+ * buffer, which would join the frame of host_truncate_lazy. */
+__attribute__((noinline))
+static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid_req *q,
+                                const struct efs_meta_pin_plan *plan, int *hint)
+{
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_TRUNC_NO_OWN")) /* a repeat leaves its own marks to the recovery pass */
+        return 0;
+#endif
+    for (uint32_t i = 0; i < plan->npins; i++) {
+        uint8_t ik[EFS_KV_KEY_MAX], key[EFS_KV_KEY_MAX], gk[EFS_KV_KEY_MAX], val[EFS_TXN_RECORD_MAX];
+        uint32_t il = 0, kl = 0, gl = 0, vl = sizeof(val);
+        struct efs_txid t;
+        struct efs_txn_parts parts;
+        struct host_resize_ctx rctx = {h, hint};
+
+        if (efs_kv_key_intent(plan->pins[i].key, plan->pins[i].klen, ik, &il) != EFS_OK ||
+            efs_kv_get(h->kv, ik, il, val, &vl) != EFS_OK ||
+            efs_txn_record_head_parse(val, vl, &t, &parts, NULL) != EFS_OK ||
+            host_trunc_req_key(ino, q, &parts, key, &kl) != EFS_OK ||
+            efs_kv_key_guard(key, kl, t.bytes, gk, &gl) != EFS_OK)
+            continue;
+        vl = sizeof(val);
+        if (efs_kv_get(h->kv, gk, gl, val, &vl) != EFS_OK)
+            continue; /* another request's */
+        int decision = EFS_TXN_ABORT;
+        int rc = host_resize_decide(&rctx, &t, &parts, EFS_TXN_ABORT);
+        if (rc == EFS_ERR_PROTO)
+            decision = EFS_TXN_COMMIT;
+        else if (rc != EFS_OK)
+            return 0; /* undecided here: the recovery pass drives it */
+        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision);
+        APPLY_LOG("raft-host: truncate-own-marks ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
+        return 1;
+    }
+    return 0;
+}
+
+/* K204: the mount drops the connection of a reply it stops waiting for. A handler that goes on after that (its member
+ * stopped and resumed) must not cut: the application may have been told the call failed. */
+static int host_caller_gone(efs_ino_t ino)
+{
+    if (!efs_tls_req_conn || !efs_conn_peer_closed(efs_tls_req_conn))
+        return 0;
+    APPLY_LOG("raft-host: truncate abandoned, its caller is gone ino=%llu\n", (unsigned long long)ino);
+    return 1;
+}
+
 /* D25 protocol §2.1: one TRUNCATE entry on the inode group. Capture the
  * row and a coherent lane EOF under ReadIndex, classify, propose, and on
  * STALE/BUSY recapture under the same opid; the receipt makes a retry of a
@@ -24798,6 +25022,8 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
+        if (rc == EFS_OK && size < ex->size)
+            host_pins_finish(h, ino); /* before the capture, which an unresolved one refuses */
         if (rc == EFS_OK)
             rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_coord, h, &row);
         if (rc == EFS_OK && !S_ISREG(row.mode))
@@ -24850,6 +25076,15 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
                       (unsigned long long)ino);
         if (rc != EFS_OK)
             break;
+        /* Checked before anything of another copy is touched and before anything is proposed. */
+        if (host_caller_gone(ino)) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        if (host_trunc_own_marks(h, ino, q, plan, &hint)) {
+            rc = EFS_ERR_BUSY;
+            continue; /* capture again */
+        }
         /* The lanes of the other group are pinned before the entry and resolved after it; the
          * entry is built from the captured row. */
         memset(&t, 0, sizeof(t));
@@ -24896,7 +25131,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             }
             guard.txid = txid;
             guard.parts = plan->parts;
-            /* One TXN_BATCH of exact-value PREPAREs for the other group's lanes, one wait. */
+            /* One TXN_BATCH of exact-value PREPAREs for the other group's lanes, one wait; the request's identity goes
+             * first, so no mark stands without it. */
+            rc = host_trunc_req_prepare(&pctx, &txid, &plan->parts, ino, q);
             for (uint32_t i = 0; i < plan->npins && rc == EFS_OK; i++)
                 rc = host_mtime_prepare(&pctx, &txid, &plan->parts, &plan->pins[i]);
             if (rc == EFS_OK)
@@ -24933,7 +25170,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 #if EFS_FAULTS
         host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE");
 #endif
-        rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
+        rc = host_caller_gone(ino) ? EFS_ERR_BUSY : host_propose(h, g, cmd, clen, &idx, &term, &hint);
         if (rc == EFS_OK)
             rc = host_wait_verdict(h, g, idx, term, &hint);
 #if EFS_FAULTS

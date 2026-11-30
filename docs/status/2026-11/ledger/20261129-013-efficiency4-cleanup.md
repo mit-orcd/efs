@@ -1,0 +1,3 @@
+# W173 / W171 — scoped qualification and actual cleanup
+
+[Qualification and cleanup](../../../evidence/2026-11-29-efficiency-fixes4.md): **Scoped qualification PASS; remote21 and retained-bulk cleanup COMPLETE**. Full `5ea4` and separately focused `bc32` identities, original failures/host limits and historical gate obligations remain distinct; current gate verdicts stay in their owners. Fourteen owned scratch trees and seven transfers are verified absent, with no unrelated job or shared dependency changed; text/proofs and the original K190 capture remain. The guarded local workroot action is a post-docs-merge receipt, not yet claimed complete.

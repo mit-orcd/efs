@@ -47,7 +47,10 @@ static uint32_t efs_raft_voters(struct efs_raft*r){return r->voters;}
 static uint32_t group_voters(uint8_t g,int n){return g==0||n<4?7:14;}
 static int hosts_group(int id,uint32_t voters){return id>=0&&id<32&&(voters&(1u<<id));}
 enum{WP_HOLD,WP_MU,WP_APPEND,WP_SPIN,WP_PERSIST,WP_MU_AFTER,WP_PROPOSE,WP_COMMIT_APPLY,WP_WAKE,WP_VERDICT,WP_APPLY,WP_COVER,WP_REPORT_MU};__attribute__((unused)) static inline int write_prof_on(void){return 0;}__attribute__((unused)) static inline uint64_t wprof_now(void){return 0;}__attribute__((unused)) static inline void wprof_add(int p,uint64_t us){(void)p;(void)us;}__attribute__((unused)) static inline void wprof_tick(void){}
-static int host_fwd_leader_pick(struct efs_raft_host*h,uint8_t g,int skip){(void)h;(void)g;(void)skip;return -1;}
+static int g_fwd_leader[2]={-1,-1};
+static int host_fwd_leader_pick(struct efs_raft_host*h,uint8_t g,int skip){(void)h;int r=g_fwd_leader[g>>1];return r==skip?-1:r;}
+static uint32_t t_missed,t_marked;
+static void host_peers_get(const struct group_views*gv,uint32_t*missed,uint32_t*marked){(void)gv;*missed=t_missed;*marked=t_marked;}
 static void host_need_both(uint8_t *g){g[0]=0;g[1]=2;}
 static int host_query_capable(struct efs_raft_host*h){return h->capable;}
 static int host_read_index_pair(struct efs_raft_host*h,uint8_t a,uint8_t b,int *hint)
@@ -76,6 +79,26 @@ int main(void){struct efs_raft r[2]={{2,7},{2,14}};
  assert(host_route_voters(&h,2)==14);
  assert(host_pick_peer(&h,need,2,-1)==1);
  assert(host_pick_peer(&h,need,2,1)==2);
+ /* K205: with both groups on members 1,2,3 (this one is 0): answered, then missed, then marked; never none
+  * because of a verdict. */
+ h.groups[1].retired=0;r[0].voters=r[1].voters=15;
+ t_missed=2;assert(host_pick_peer(&h,need,2,-1)==2);
+ t_missed=2|4;assert(host_pick_peer(&h,need,2,-1)==3);
+ t_missed=14;t_marked=2;assert(host_pick_peer(&h,need,2,-1)==2);
+ t_marked=2|4;assert(host_pick_peer(&h,need,2,-1)==3);
+ t_marked=14;assert(host_pick_peer(&h,need,2,-1)==1);
+ assert(host_pick_peer(&h,need,2,1)==2);
+ /* a remembered leader: kept while it answers; passed over on a first try when it missed or is marked, a
+  * marked one forgotten; taken again when named after another member answered */
+ t_missed=t_marked=0;g_fwd_leader[0]=3;assert(host_pick_peer(&h,need,1,-1)==3);
+ t_missed=8;assert(host_pick_peer(&h,need,1,-1)==1 && g_fwd_leader[0]==3);
+ assert(host_pick_peer(&h,need,1,1)==3);
+ t_missed=14;assert(host_pick_peer(&h,need,1,-1)==3); /* nobody answered: the leader first among equals */
+ t_missed=0;t_marked=8;assert(host_pick_peer(&h,need,1,1)==3 && g_fwd_leader[0]==3);
+ assert(host_pick_peer(&h,need,1,-1)==1 && g_fwd_leader[0]==-1);
+ g_fwd_leader[0]=3;t_marked=14;assert(host_pick_peer(&h,need,1,-1)==1 && g_fwd_leader[0]==-1);
+ g_fwd_leader[0]=3;assert(host_pick_peer(&h,need,1,3)==1);
+ t_missed=t_marked=0;g_fwd_leader[0]=-1;h.groups[1].retired=1;r[0].voters=7;r[1].voters=7;
  h.groups[1].retired=0;r[1].voters=14;
  h.capable=1;h.raft_id=1;
  assert(!server_raft_host_query_read(consume,&h,&target)&&!target&&barriers==1&&consumed==1);

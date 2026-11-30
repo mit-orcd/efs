@@ -12,6 +12,7 @@ void group_view_init(struct group_views *gv)
     pthread_mutex_init(&gv->view_mu, NULL);
     pthread_mutex_init(&gv->leader_mu, NULL);
     gv->leader_waits = NULL;
+    gv->peers_missed = gv->peers_marked = 0;
     pthread_mutex_init(&gv->cv_mu, NULL);
     pthread_cond_init(&gv->applied_cv, NULL);
     for (k = 0; k < HOST_WAITERS; k++)
@@ -47,6 +48,11 @@ int group_view_waiting(struct group_views *gv)
     return waiting;
 }
 
+static int peer_in(uint32_t set, int rid)
+{
+    return rid >= 0 && rid < 32 && (set >> rid & 1u);
+}
+
 static int leader_moved(const struct host_leader_wait *w, int leader, uint64_t term)
 {
     return leader >= 0 && leader != w->target && (term > w->base_term || w->base_leader < 0);
@@ -58,11 +64,12 @@ void host_leader_wait_begin(struct host_leader_wait *w, struct group_views *gv, 
 
     host_view_get(gv, group, &v);
     *w = (struct host_leader_wait){.gv = gv, .group = group, .fd = -1, .target = -1,
-                                   .base_term = v.has ? v.term : 0, .base_leader = v.has ? v.leader : -1};
+                                   .base_term = v.has ? v.term : 0, .base_leader = v.has ? v.leader : -1,
+                                   .base_marked = __atomic_load_n(&gv->peers_marked, __ATOMIC_RELAXED)};
 }
 
 /* Link first, then read the view, both under leader_mu: a publish that this read misses scans the list
- * after the read and finds the wait. */
+ * after the read and finds the wait. The marked set changes only under leader_mu. */
 int host_leader_wait_arm(int fd, void *wait)
 {
     struct host_leader_wait *w = wait;
@@ -71,16 +78,17 @@ int host_leader_wait_arm(int fd, void *wait)
 
     pthread_mutex_lock(&w->gv->leader_mu);
     host_view_get(w->gv, w->group, &v);
-    moved = v.has && leader_moved(w, v.leader, v.term);
+    moved = peer_in(w->gv->peers_marked & ~w->base_marked, w->target) ? HOST_CUT_MARK :
+            v.has && leader_moved(w, v.leader, v.term) ? HOST_CUT_LEADER : 0;
     if (moved) {
-        w->cut = 1;
+        w->cut = moved;
     } else {
         w->fd = fd;
         w->next = w->gv->leader_waits;
         w->gv->leader_waits = w;
     }
     pthread_mutex_unlock(&w->gv->leader_mu);
-    return moved;
+    return moved != 0;
 }
 
 void host_leader_wait_disarm(void *wait)
@@ -96,14 +104,36 @@ void host_leader_wait_disarm(void *wait)
     pthread_mutex_unlock(&w->gv->leader_mu);
 }
 
+static void wait_cut(struct host_leader_wait *w, int why)
+{
+    w->cut = why;
+    (void)shutdown(w->fd, SHUT_RDWR); /* over RDMA this is the control socket: the receive ends too */
+}
+
+void host_peers_heard(struct group_views *gv, uint32_t missed, uint32_t marked)
+{
+    pthread_mutex_lock(&gv->leader_mu);
+    uint32_t fresh = marked & ~gv->peers_marked;
+    __atomic_store_n(&gv->peers_missed, missed, __ATOMIC_RELAXED);
+    __atomic_store_n(&gv->peers_marked, marked, __ATOMIC_RELAXED);
+    for (struct host_leader_wait *w = gv->leader_waits; w; w = w->next)
+        if (!w->cut && peer_in(fresh, w->target))
+            wait_cut(w, HOST_CUT_MARK);
+    pthread_mutex_unlock(&gv->leader_mu);
+}
+
+void host_peers_get(const struct group_views *gv, uint32_t *missed, uint32_t *marked)
+{
+    *missed = __atomic_load_n(&gv->peers_missed, __ATOMIC_RELAXED);
+    *marked = __atomic_load_n(&gv->peers_marked, __ATOMIC_RELAXED);
+}
+
 static void leader_waits_cut(struct group_views *gv, uint8_t group, int leader, uint64_t term)
 {
     pthread_mutex_lock(&gv->leader_mu);
     for (struct host_leader_wait *w = gv->leader_waits; w; w = w->next)
-        if (w->group == group && !w->cut && leader_moved(w, leader, term)) {
-            w->cut = 1;
-            (void)shutdown(w->fd, SHUT_RDWR); /* over RDMA this is the control socket: the receive ends too */
-        }
+        if (w->group == group && !w->cut && leader_moved(w, leader, term))
+            wait_cut(w, HOST_CUT_LEADER);
     pthread_mutex_unlock(&gv->leader_mu);
 }
 

@@ -41,6 +41,7 @@ static __thread uint8_t *tls_payload;
 static __thread uint32_t tls_payload_cap;
 static __thread uint8_t *tls_reply;
 static __thread uint32_t tls_reply_cap;
+__thread const struct efs_conn *efs_tls_req_conn;
 
 /* Optional op-id suffix on a directory RPC (protocol.h EFS_DIROP_OPID_LEN):
  * present iff the payload is exactly struct + suffix and names a real
@@ -1185,6 +1186,7 @@ void server_handle_conn(struct efs_conn *conn)
                     struct efs_meta_trunc_expect ex = {req->expect_revision,
                                                        req->expect_epoch,
                                                        req->expect_size};
+                    efs_tls_req_conn = conn; /* K204: a truncate asks whether its caller still waits */
                     server_raft_host_setattr(req->ino, req->mask, req->mode,
                                               req->uid, req->gid, req->size,
                                               req->mtime, req->mtime_nsec,
@@ -1192,6 +1194,7 @@ void server_handle_conn(struct efs_conn *conn)
                                               dirop_opid(payload, payload_len,
                                                          sizeof(*req), &q),
                                               &r);
+                    efs_tls_req_conn = NULL;
                     rtype = EFS_MSG_INODE_SETATTR_REPLY;
                 } else if (type == EFS_MSG_INODE_APPEND &&
                            payload_len >= sizeof(struct efs_msg_inode_append)) {

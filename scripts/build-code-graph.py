@@ -120,10 +120,10 @@ def section_id(name, line):
     return f"efs:section:{name}:{line}"
 
 
-def document_sections(text):
+def document_sections(lines):
     # Ignore headings inside fenced examples. Keep line numbers exact.
     out, fence = [], None
-    for line, value in enumerate(text.splitlines(), 1):
+    for line, value in enumerate(lines, 1):
         stripped = value.lstrip()
         if stripped.startswith(("```", "~~~")):
             marker = stripped[:3]
@@ -231,15 +231,15 @@ def build(root, out):
         if n.get("_callable") and n.get("source_file", "").startswith(("src/", "include/")):
             symbols[n.get("label", "").removesuffix("()")].append(n["id"])
     for p in docs:
-        text = (root / p).read_text()
-        starts = document_sections(text)
+        lines = (root / p).read_text().splitlines()
+        starts = document_sections(lines)
         for i, (line, label, level) in enumerate(starts):
             sid = section_id(p, line)
             node(sid, label, p, line, "document_section")
             sections[(p, label)] = sid
             edge(file_id(p), sid, "contains", p, line)
-            end = starts[i + 1][0] - 1 if i + 1 < len(starts) else len(text.splitlines())
-            for offset, value in enumerate(text.splitlines()[line - 1:end], line):
+            end = starts[i + 1][0] - 1 if i + 1 < len(starts) else len(lines)
+            for offset, value in enumerate(lines[line - 1:end], line):
                 # A literal mention is NEVER a call, a requirement or proof.
                 for token in set(re.findall(r"\b[A-Za-z_]\w*\b", value)):
                     choices = symbols.get(token, [])

@@ -1173,6 +1173,9 @@ int efs_meta_pub_stage_peek(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             struct efs_txn_parts *parts);
 /* BUSY while any publication pins this FileID. */
 int efs_meta_pub_pinned(struct efs_kv *kv, efs_ino_t ino, uint64_t gen);
+/* The owners of up to cap of this FileID's pins; *n of them. */
+int efs_meta_pub_pins(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs_txid *t,
+                      struct efs_txn_parts *parts, uint32_t cap, uint32_t *n);
 /* BUSY while a staged publication of this FileID, on any lane, publishes a size past off (K191). */
 int efs_meta_pub_staged_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t off);
 /* Read validation of one chunk's stored mapping: OK when it is the visible

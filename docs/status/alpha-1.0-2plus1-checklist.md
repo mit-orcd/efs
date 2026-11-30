@@ -324,7 +324,7 @@ Historical October 22 legend (retained):
 | K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
-| K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | OPEN | yes | [K201](k/K201.md) |
+| K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | VERIFY | yes | [K201](k/K201.md) |
 | K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFY | yes | [K202](k/K202.md) |
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
 | K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | OPEN | yes | [K204](k/K204.md) |
@@ -332,8 +332,13 @@ Historical October 22 legend (retained):
 | K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFY | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | OPEN | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
+| K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | OPEN | yes | [K209](k/K209.md) |
+| K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | OPEN | no | [K210](k/K210.md) |
+| K211 | pwrite() at the end of a file beside another mount's O_APPEND write(): both fsync() return EIO, and a committed write stays unapplied | client and server, publication beside an open append reservation of another client | OPEN | yes | [K211](k/K211.md) |
+| K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
+| K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 86 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (208 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 87 VERIFY / 4 CLOSED / 6 DECIDED / 16 OPEN (213 rows).
 <!-- K-REGISTER:END -->
 
 
@@ -1195,6 +1200,7 @@ and staging limits still apply. No K defect, acceptance or failure verdict chang
   index memory and update cost as well as lookup speed. This task does not
   claim ordinary single-link writes scan the table, nor replace authoritative
   metadata reads with a local alias index.
+  **Done (Oct 29, `agent/devel-ax`):** above the threshold (13–20 ms per chmod/truncate/link on a hard-linked file at 1 M loaded rows, 0.001 ms after); per-table alias vector replaces the scans ([evidence](2026-10/ax-hardlink-alias-index-20261028.md)). Gate xorinox 553 / 0 FAIL / 10 NOTRUN.
 
 **Deduplication and acceptance:** bounded 32-entry REPORT row-cache, 256-entry
 mtime pins, fixed-size node/connection tables and hash-probe loops are not called
@@ -1208,14 +1214,17 @@ performance acceptance is included in this documentation review.
 
 ### Stage 1 additional letter tasks — cross-path due diligence (AY–BB)
 
-**User-directed correctness review, October 28; source inspected at `cb1a6a434`.**
+**Historical commissioning state — user-directed correctness review, October 28; source inspected at `cb1a6a434`.**
 These are the **four strongest additional examples** from the reviewed paths,
 not an exhaustive whole-codebase audit or ten items padded with duplicates.
-All are **OPEN / audit qualification NOTRUN**. Graph navigation and source reads
+At commissioning, all were **OPEN / audit qualification NOTRUN**. Graph navigation and source reads
 confirm separate mechanisms; they do not prove a defect. Unlike the optimization
 items above, these are Stage 1 due-diligence gates on authority, lifetime and
 failure semantics. No K defect or performance PASS is inferred from duplication.
-  **Done (Oct 29, `agent/devel-ax`):** above the threshold (13–20 ms per chmod/truncate/link on a hard-linked file at 1 M loaded rows, 0.001 ms after); per-table alias vector replaces the scans ([evidence](2026-10/ax-hardlink-alias-index-20261028.md)). Gate xorinox 553 / 0 FAIL / 10 NOTRUN.
+The dated outcomes below retain their source-specific results and remaining gates;
+AY's generic **Done** text is acceptance criteria, not a new test result. Current
+defect dispositions belong to the [K register](#k-stage-1-known-defects-in-the-alpha-scope)
+and its linked owners; checked task rows do not imply full audit qualification.
 
 - [x] **AY — Ordinary versus packed upload: what does successful completion prove?**
   Ordinary `src/server/put_upload.c::server_put_upload` checks the exact ticket
