@@ -3504,7 +3504,7 @@
     "scripts/evidence/read-two-clients/eof_noquorum.py": "727298a7ad4cff9dee78d13255e88604a239aecc2f3b1bc27828db09da19b29e",
     "scripts/evidence/read-two-clients/lock_order.py": "7b9704c581821acfeb8dda3458c74fbb5a04ab1b8e9cb3c142b7a6ca24894946",
     "scripts/evidence/read-two-clients/posix2_local.py": "6882d380afc15c794688eeeb4efb3a0e1fdb68ffd9386feb670d0b4217158720",
-    "scripts/evidence/s2r/build.sh": "2b5cf32700ecdd8bfd8d2c2cebc4e4165bd43f8b1acbbf96dfb11afea6f0834c",
+    "scripts/evidence/s2r/build.sh": "eed96ac7af23bee0b903289e8073ffe032ec441f89721b5c68562b2f59d6dcad",
     "scripts/evidence/s2r/plan_static.py": "e7ff228da5d4cd431fe2f7a27c5b79610825df74e323ba68bc62080ba81edf0c",
     "scripts/evidence/s2r/portwatch.py": "902eeffa13265222a90fbf0f24118c3dd61787a102b328953af6133a3ec2cd8d",
     "scripts/evidence/s2r/run_groups.sh": "72d7369cf14bee0f74697818ed05fc1b8f29eeaf3f5fda027466c1b9a73b7293",
@@ -5290,5 +5290,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "48f6b92de2c1e287f2ddb08f7d4f628faf29e75a"
+  "source_commit": "a18b4adfa18481f0258cf50664df835cace1c2d5"
 }
