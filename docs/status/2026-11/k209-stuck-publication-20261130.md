@@ -25,9 +25,11 @@ removes it; unlink was not run.
 3. The second attempt reads a record's PUT ticket as not yet published (`host_pub_pack`), but its `PREPARE` lands in the
    log **after** that shard's `RESOLVE`. The apply accepts it: `efs_meta_apply_publication_stage` finds no stage, its dry
    run sees a replay and answers OK, and the stage is written again, for a publication already applied.
-4. A `TXN_RETIRE` follows that does not know of it, and the mark goes. It can be the first attempt's finisher, which
-   counted that shard's `RESOLVE` as done before the stage came back (the new run below), or by the code a third attempt
-   with fewer participants under the same transaction id (the kept hit's `TXN_RETIRE` fits either; not told apart).
+4. A `TXN_RETIRE` follows that does not know of it, and the mark goes. In the two hooked devel hits below it is the first
+   attempt's finisher, which counted that shard's `RESOLVE` as done before the stage came back. In the hit without hooks
+   two drivers finished the first attempt (its finisher and, on that tree, possibly F2's shrink-side finish,
+   `host_pins_finish`): which proposed it is not told apart. By the code a third attempt with fewer participants under
+   the same transaction id can do it too (the kept hit's `TXN_RETIRE` fits that or the finisher).
 5. A shrink now finds no mark and applies. The leftover stage's `RESOLVE` meets `publish_inner_as`, which refuses an old
    truncate epoch (`why=1`) **before** it looks for a replay. `pub_stage_commit` keeps the stage on every refusal.
 
@@ -85,14 +87,17 @@ the retire is the first attempt's.
 
 ### Reproduction without the hooks, `442c86344`
 
-24 runs of the same stress on unmodified devel `442c86344` (no `refuse_hooks.py`; the stress switches no fault on):
+24 runs of the same stress on devel `442c86344`, source unmodified: no `refuse_hooks.py`; the daemon is
+`tests/faults/efsd` with no fault switched on, and mount A runs with `EFS_REPORT_DBG=1` (the stress sets it).
 **1 run stranded** (series A run 11, 53.1 s: `txn-finish coord=1 resolve sh=3647 dec=1 rc=-14`; `read()` `EBUSY` after
 9.7 s and again 40 s later). All three members' stores hold **two** stages of tx `271bc81948c6ec18bc044e4fd9028724`, both
 decided COMMIT, both with the staged object in the chunk row, row epoch 10 against 9, ticket `PUBLISHED`: shard 3647
 `ci=42` (inode group, refused) and shard 3886 `ci=47` (other group, whole chunk). Raft logs: attempt 1 PREPARE 26657,
 RESOLVE 3647 26690, **PREPARE again** 26692 (3 participants: 1, 3647, 3886), **TXN_RETIRE** 26693, shrink applies 26701,
 RESOLVE 3647 refused from 26704; in the other group RESOLVE 3886 19690, **PREPARE again** 19693, and no later `RESOLVE`
-of 3886. The same chain as the hooked hits.
+of 3886. Attempt 1's shards are resolved twice there (1285 at 26678 and 26680, 1913 at 26682 and 26684, 3019 at 26687
+and 26694): two drivers. The `TXN_RETIRE` precedes attempt 2's `DECIDE` (26697), so it is not attempt 2's; the member
+logs name neither driver. Otherwise the chain is that of the hooked hits.
 
 ### Apply order alone, no cluster, no hooks (`apply_probe.py`; macOS and fcstor011, devel and F2+F3: same output)
 
@@ -121,7 +126,9 @@ Two series of 12 runs of 150 s at once (ports 19200-19249 and 19250-19299), Nov 
 | marks removed over a re-staged record (census) | 162, in 23 runs |
 | other failed calls (not stranded, not analysed) | `ftruncate()` `EBUSY`: 6 in series A run 2 and 1 in series B run 3 (27 and 41 shrinks in those runs). `fsync()` `EIO`: A runs 2, 5, 7, 9, 10: 1, 1, 5, 4, 3; B runs 3, 5: 1, 7; the stranded run 1 |
 
-The `ftruncate()` `EBUSY` calls are on a tree **with** the K204 F2+F3 fixes: not examined; K204 stays open and this may or
+The `ftruncate()` `EBUSY` calls are on a tree **with** the K204 F2+F3 fixes. Devel before F2 shows them too (hooked
+runs 6 and 12). The member logs of all four runs hold `txn-finish ... abort decided ... (coordinator lost its group)`
+lines (34, 99 on devel; 11, 16 here); other runs were not compared. Cause not examined: K204 stays open, and this may or
 may not be its forwarded `PREPARE`.
 
 ### Series with hooks: devel `6a0621528` against F2+F3 `da155996e`
@@ -135,15 +142,23 @@ may not be its forwarded `PREPARE`.
 | marks removed over a re-staged record (census) | 9, in 7 runs | 54, in 10 runs |
 | other failed calls (not stranded, not analysed) | runs 6 and 12: `ftruncate()` `EBUSY` 18 each, `fsync()` `EIO` 26 and 70, only 7 and 5 shrinks; run 1 and 10: one `fsync()` `EIO` each | run 9: `fsync()` `EIO` 6 |
 
-F2+F3 does **not** close K209: its trees still remove marks over re-staged records (more often here, per shrink 1.1%
-against 0.2%; why was not examined), and the apply probe ends the same way on it. Two stranded runs against none is too
-few to say how often such a removal ends stranded, on either tree.
+### Does F2+F3 change the rate
+
+F2+F3 does **not** close K209: marks are still removed over re-staged records with it, the apply probe ends the same way,
+and the `442c86344` hit has both fixes in. Measured on the precursor (marks removed over a re-staged record, per shrink
+that returned 0): devel `6a0621528` 9 / 3,851 = **0.23%**; F2+F3 `da155996e` 54 / 5,009 = **1.08%**; `442c86344` without
+hooks 162 / 8,670 = **1.87%**. The cause of the rise is **not verified**: F2's finish is one more driver that retires
+marks, which could be it. The trees differ in more than F2+F3: `da155996e` stands on an older devel base and lacks the
+K205 forward-cut changes that `6a0621528` has; `442c86344` has both, plus K201, and ran without hooks. The stranded
+outcome, counted separately, is 2 of 12, 0 of 12 and 1 of 24 runs: too few for any rate.
 
 ## Fix proposal (not built)
 
 In `efs_meta_apply_publication_stage`, before the dry run, apply the host's own ticket rule in log order: ticket
-`PUBLISHED`: answer OK and **write no stage** (there is nothing left to do; its `RESOLVE` then finds nothing); ticket
-retired: answer `STALE`. Every other state as now. One function, no format change, same result on every member (tickets
+`PUBLISHED`: answer OK and **write no stage** (there is nothing left to do; its `RESOLVE` then finds nothing). A retired
+ticket must write no stage either, but **what to answer is open**: `STALE` is what `host_pub_pack` says, while today such
+a repeat answers OK through the dry run; what the mount would then see was neither traced nor exercised (K171's stranded
+record read retired, after the fact). Every other state as now. One function, no format change, same result on every member (tickets
 are in the same shard's group as the stage).
 
 Why it closes the case: a stage then exists only for an unpublished record; every attempt includes each unpublished record,
@@ -152,7 +167,7 @@ published. The same test covers the other group's lanes (span or whole chunk). F
 
 Not proposed: having `TXN_RETIRE` keep the mark while a stage of the transaction stands (a scan of up to the mark's
 participant shards at each retire); a second guard if wanted. Tests owed with the fix: the two failing orders, whole
-chunk and span, in `tests/test_pub_stage.c` (expect no stage, shrink applies, next writer OK; retired ticket `STALE`), mutants.
+chunk and span, in `tests/test_pub_stage.c` (expect no stage, shrink applies, next writer OK; retired ticket: no stage), mutants.
 
 ## Environment and reproduction
 
