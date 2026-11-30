@@ -15,12 +15,20 @@ source built with EFS_FAULTS, so the tests can interrupt a handoff
 (EFS_FAULT_MEMBER_EXIT) and stop GC (EFS_FAULT_GC_DISABLE). ./efsd carries
 neither hook.
 """
-import _thread, errno, os, re, signal, socket, subprocess, sys, threading, time
+import _thread, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 EFSD, MGMT, FUSE = root / 'tests/faults/efsd', root / 'efs-mgmt', root / 'efs-fuse'
 HOST = '127.0.0.1'
+# Every process start below passes NO_COPY and an absolute path: a fork() that copies the test process while one of
+# its threads reads a mount can leave old bytes in that read's buffer (K10/W121, K144). Python 3.9 uses posix_spawn()
+# only then; from 3.10 subprocess uses vfork itself, and its posix_spawn path would hold the interpreter lock.
+NO_COPY = {} if sys.version_info >= (3, 10) else {'close_fds': False}
+
+
+def tool(name):
+    return shutil.which(name) or name
 
 
 # EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports of a test, and of the drivers it starts, in that range (shared hosts).
@@ -74,7 +82,7 @@ def hold_port(host, port):
 
 
 def mgmt(env, *args):
-    p = subprocess.run([str(MGMT), *args], capture_output=True, text=True, env=env, timeout=60)
+    p = subprocess.run([str(MGMT), *args], capture_output=True, text=True, env=env, timeout=60, **NO_COPY)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -180,7 +188,7 @@ class Cluster:
             log.write(f'\n==== start {time.time():.3f} {" ".join(argv)}\n')
             log.flush()
             self.procs[i] = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT,
-                                             env=dict(self.env, **(extra_env or {})))
+                                             env=dict(self.env, **(extra_env or {})), **NO_COPY)
         return self.procs[i]
 
     def log(self, i):
@@ -442,7 +450,7 @@ class Mount:
         self.closing = False
         self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f'],
                                   stdout=self.log, stderr=subprocess.STDOUT,
-                                  env=env or c.env)
+                                  env=env or c.env, **NO_COPY)
         c.mounts.append(self)
         try:
             end = time.time() + 30 * SLOW
@@ -481,17 +489,17 @@ class Mount:
     def lazy(self, why):
         """Say who still uses the mount (`fuser -m`), then lazy-unmount it."""
         try:
-            users = subprocess.run(['fuser', '-m', str(self.path)], capture_output=True, text=True,
-                                   timeout=10).stdout.split()
+            users = subprocess.run([tool('fuser'), '-m', str(self.path)], capture_output=True, text=True,
+                                   timeout=10, **NO_COPY).stdout.split()
         except (OSError, subprocess.TimeoutExpired):
             users = ['unknown']
-        subprocess.run(['fusermount3', '-uz', str(self.path)], capture_output=True)
+        subprocess.run([tool('fusermount3'), '-uz', str(self.path)], capture_output=True, **NO_COPY)
         self.c.notes.append(f'{self.path}: {why} (efs-fuse exit {self.p.returncode}, users '
                             f'{users or "none"}): lazy unmount, now {"MOUNTED" if self.mounted() else "gone"}')
 
     def close(self):
         self.closing = True
-        busy = subprocess.run(['fusermount3', '-u', str(self.path)], capture_output=True).returncode
+        busy = subprocess.run([tool('fusermount3'), '-u', str(self.path)], capture_output=True, **NO_COPY).returncode
         if busy and self.mounted():
             self.lazy('fusermount3 -u failed')   # busy or dead efs-fuse: do not wait 30 s for a clean exit
         try:
