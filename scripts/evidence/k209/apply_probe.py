@@ -1,6 +1,6 @@
 """K209 probe: tests/test_pub_stage.c with its main replaced by the suspected apply order. apply_probe.py TREE OUT
 
-Record 0 is in the inode's group, record 1 on a lane in the other group; each order runs with record 1 as a full
+The `aborted` lines are the order after an ABORT (see `aborted`). Record 0 is in the inode's group, record 1 on a lane in the other group; each order runs with record 1 as a full
 chunk image and again as a span."""
 import sys
 from pathlib import Path
@@ -97,8 +97,69 @@ static void k209(int order, int span)
     efs_kv_mem_free(f.kv);
 }
 
+/* The order of K171's rerun logs (a re-PREPARE after an ABORT): ABORT decided and resolved, the stages and mark
+ * applied again, the first round's inode-shard RESOLVE, a COMMIT DECIDE (refused), a TXN_RETIRE, then a shrink
+ * before the ABORT's second round of RESOLVEs. */
+static void aborted(int span)
+{
+    struct fixture f;
+    struct efs_txid t, t2;
+    struct efs_txn_parts parts, parts2;
+    struct efs_meta_pub p0, p1, next;
+    struct coord_ctx cc;
+    setup(&f);
+    cc.kv = f.kv;
+    cc.fail = 0;
+    mint(&t, 1);
+    mint(&t2, 2);
+    parts = parts_for(&f, &t);
+    parts2 = parts_for(&f, &t2);
+    p0 = pub_of(&f, 0, 0xA0, 0xA1);
+    p1 = pub_of(&f, 1, 0xB0, 0xB1);
+    if (span) {
+        struct efs_put_ticket tk;
+        p1.delta_off = 7;
+        p1.delta_len = 9;
+        p1.put_id.seq = 0xE1;
+        p1.publication_id = p1.put_id;
+        p1.candidate_gen = G(1, 0xE1);
+        CHECK(efs_put_ticket_from_pub(&p1, &tk) == EFS_OK && efs_put_ticket_admit(f.kv, &tk) == EFS_OK, "span ticket");
+    }
+    CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK && prep_chunk(&f, &t, &parts, &p1) == EFS_OK &&
+          prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_ABORT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_ABORT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_ABORT) == EFS_OK, "first round aborts");
+    int r0 = prep_chunk(&f, &t, &parts, &p0), r1 = prep_chunk(&f, &t, &parts, &p1);
+    int rp = prep_pin(&f, &t, &parts, f.row.content_epoch);
+    int late = efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_ABORT);
+    int commit = efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT);
+    int retire = efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000);
+    int sh = shrink(&f);
+    int stood = efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL);
+    int mid = efs_meta_pub_stage_visible(f.kv, f.ino, f.row.generation, 1, coord_fn, &cc, NULL);
+    int again = efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_ABORT);
+    int a0 = efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_ABORT);
+    int a1 = efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_ABORT);
+    int left0 = efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 0, NULL, NULL);
+    int left1 = efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL);
+    int read0 = efs_meta_pub_stage_visible(f.kv, f.ino, f.row.generation, 0, coord_fn, &cc, NULL);
+    int read1 = efs_meta_pub_stage_visible(f.kv, f.ino, f.row.generation, 1, coord_fn, &cc, NULL);
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "row");
+    next = pub_of(&f, 0, 0xA0, 0xA2);
+    int wr = prep_chunk(&f, &t2, &parts2, &next);
+    printf("aborted %s: re-prepare %d/%d mark %d, late resolve %d, commit decide %d, retire %d, shrink %d, stage ci1 "
+           "after shrink %d, read ci1 then %d, abort decide %d, abort resolves %d %d, stage left ci0 %d ci1 %d, mappings "
+           "old %d, read ci0 %d ci1 %d, next writer %d\n", span ? "span" : "full", r0, r1, rp, late, commit, retire, sh,
+           stood, mid, again, a0, a1, left0, left1, gen_of(&f, 0) == G(0, 0xA0) && gen_of(&f, 1) == G(1, 0xB0), read0,
+           read1, wr);
+    efs_kv_mem_free(f.kv);
+}
+
 int main(void)
 {
+    for (int span = 0; span <= 1; span++)
+        aborted(span);
     for (int order = 0; order <= 4; order++)
         for (int span = 0; span <= 1; span++)
             k209(order, span);
