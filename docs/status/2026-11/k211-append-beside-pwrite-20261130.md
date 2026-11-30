@@ -221,6 +221,19 @@ is still the only open one and is released the same way.
 Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a release under a
 [late pin](#late-pins) whose stage has not applied still lowers the watermark.
 
+**A release does not trust a store that may lack its own `PREPARE`.** The re-check reads this member's store after the
+`PREPARE`s, and sees every earlier pin only if this member has applied the inode `PREPARE`. By reading on `c87f9eeff`:
+the release's `ops->prepare` (`finish_execute` in `append_plan.c`; the abandon goes through `append_owner_prepare`)
+reaches `host_append_prepare`, `host_prep_raw`, `host_propose_wait` and `host_propose_wait_idx_impl` in `raft_host.c`;
+on a hosting member, a follower included, `host_wait_applied_mode` answers OK only at `applied >= idx` of this command,
+and `host_apply` commits the store before the applied index moves. Two returns answered OK without that: a member that
+does not serve the replica forwards the command and takes the leader's verdict (`host_hosts` false: retired,
+incompatible or no voter), and the waiter finds no local replica in the published view. Both now count, per thread, and
+`host_append_prepare` answers `EBUSY` for such a `PREPARE`: the transaction aborts and the cleanup or abandon runs
+again. That covers every synchronous append transaction, the close step's lease check after its first `PREPARE`
+included. Not reproduced with mounts; **a snapshot install on this member during the wait is not traced.** Unit cases:
+`test_prepare_wait_progress.py`, one per early return, each red without its line.
+
 ### Fairness, measured
 
 POSIX terms: **no `write()` or `fsync()` of the appender failed** beside writers publishing past the end; its longest

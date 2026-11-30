@@ -10876,7 +10876,9 @@ writes share an inode.
   never apply. With no other OPEN reservation nothing bounds the publication,
   and the range is released. Stages and pins are scanned for the plan and again
   once every row is prepared; one found only then answers BUSY, and the next
-  attempt writes a hole. Revoked rows are finished from the highest down, so
+  attempt writes a hole. The second scan reads this member's store, so a PREPARE
+  answered OK that this member did not apply itself (it does not serve that
+  replica) is BUSY too (K211). Revoked rows are finished from the highest down, so
   each is the tail in turn. Any other OPEN row becomes one of the holes above.
   The last-close step does the same for a revoked owner, answers BUSY while the
   revoke runs, and writes a hole for a live one: a mount whose flush failed

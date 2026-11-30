@@ -5880,6 +5880,10 @@ static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
  * 400 ms grant renewed while the member applies, 2 s cap). own=0: a
  * ReadIndex served behind a follower's apply, where a BUSY lets the
  * client ask the leader instead; that keeps the one fixed budget. */
+/* K211: counts, per thread, the proposals answered OK that this member did not apply itself, because it does not
+ * serve the replica (host_propose_wait_idx_impl forwards; host_wait_applied_mode finds no replica). */
+static __thread unsigned host_ok_unapplied;
+
 static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
                                   uint64_t idx, int *leader_hint, int own)
 {
@@ -5911,6 +5915,7 @@ static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
         }
         if (!v.has) {
             /* No local replica: the leader already waited in submit. */
+            host_ok_unapplied++;
             return EFS_OK;
         }
         if (leader_hint)
@@ -6567,6 +6572,7 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
             return EFS_ERR_NOT_PRIMARY;
         rc = host_remote_cmd(h, group, cmd, clen, &rep, -1);
         if (hint) *hint = rep.leader_hint;
+        if (rc == EFS_OK) host_ok_unapplied++;
         if (rc == EFS_OK && idx_out) *idx_out = rep.index;
         return rc;
     }
@@ -21583,11 +21589,16 @@ static int host_append_prepare_pack(const struct efs_txid *t,
     *group=efs_raft_shard_group(((uint32_t)im->key[0]<<8)|im->key[1]);
     return host_prep_raw_pack(cmd,n,kind,t,parts,im->key,im->klen,pay,pn);
 }
+/* An append transaction reads this member's store after its PREPAREs: the re-check of a release (K191, K211) and the
+ * lease check of a close step. A PREPARE answered OK that this member did not apply cannot support that read, so it
+ * is EBUSY here: the transaction aborts and its caller runs it again (K211). */
 static int host_append_prepare(void *user,const struct efs_txid *t,
                                 const struct efs_txn_parts *parts,
                                 const struct efs_meta_append_image *im)
 {
-    return host_append_prepare_ref(user,t,parts,im,NULL);
+    unsigned unapplied=host_ok_unapplied;
+    int rc=host_append_prepare_ref(user,t,parts,im,NULL);
+    return rc==EFS_OK && host_ok_unapplied!=unapplied?EFS_ERR_BUSY:rc;
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
