@@ -454,6 +454,7 @@
     "scripts/evidence/k142/mutants.py": 2,
     "scripts/evidence/k144/e3_capture.py": 8,
     "scripts/evidence/k144/loop.sh": 5,
+    "scripts/evidence/k144/summary.py": 1,
     "scripts/evidence/k149/mutant.py": 2,
     "scripts/evidence/k149/rename_latency.py": 4,
     "scripts/evidence/k150/mutants.py": 2,
@@ -3072,7 +3073,8 @@
     "scripts/evidence/k141/metrics_mutants.py": "c62e094edfab32c04831485e3446a00620dc58e3016163dc1e448ccbe95e4a55",
     "scripts/evidence/k142/mutants.py": "c7a5274b7c6aa19717eb86399f502273e3c1e155265e40da97d14afd48aefd54",
     "scripts/evidence/k144/e3_capture.py": "3824d20456223499a0926fad07334415f6d937b854f4d6eb0338bf670ff38aa8",
-    "scripts/evidence/k144/loop.sh": "00c05b376e4ddf3c7b3919efd642c7bc3dbf64f003deee2fb989d0fa6b1a3af1",
+    "scripts/evidence/k144/loop.sh": "345280af714190c96e18ff7102410f70280b47814d9d0dbbecf906b04d5e7a36",
+    "scripts/evidence/k144/summary.py": "ceb83addf394dd0f14c47c60e46c5b8a6849cd7c19d71154b20ada5bebd1ffb8",
     "scripts/evidence/k149/mutant.py": "91e40922092e93e16f2b9103c93a99d4aee885aa4cac70cbaf2c8e63909e16b4",
     "scripts/evidence/k149/rename_latency.py": "b4f2540a06095f00530c70d556ba428e74d572539bc6ead9ef1feeb390f933bd",
     "scripts/evidence/k150/mutants.py": "7acdc5fe4da281c864319196984547d10517aa988e37fd0f9a2a7974f469711a",
@@ -3228,7 +3230,7 @@
     "scripts/evidence/k184/split_stress.py": "baf9f1400bf067134be9ede3a26405dc198e980024156aa705f4f97408dacec1",
     "scripts/evidence/k185/count_puts.py": "97e9a61d3abc029a5ff1e8bdae30f4f761c8a4fd9d2f9fa8b7e39382cc32e4c1",
     "scripts/evidence/k185/epoch_bound.py": "dfae5f63a19c8ef8b7d2d6e79c5c9ec68b5c0c9232b4bed45134ee28d2aa8df3",
-    "scripts/evidence/k185/gate_ports.py": "3e9bb49b94fe83ed140cf2e5104aa308e03798336afc812a7e53d83be3e89e9e",
+    "scripts/evidence/k185/gate_ports.py": "c261555e203ebb064acaebe3be5e659aff25850353d70fa5cb3a025b16a47f97",
     "scripts/evidence/k185/k17_past_end.py": "7872aa8e4240b2d5ead45344dc85eb650ed7beb7ccb0508d65240bd406d031a5",
     "scripts/evidence/k185/match.py": "74b6aee5c277dacac44ec6ca5f73bff19f87654656f8d4a21d4f3d4c331abe44",
     "scripts/evidence/k185/read_back.py": "869f0034211a5464e04f7d0837ec2a2382dd0641d93af20e75a999951495dfb6",
@@ -5210,5 +5212,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "6c60d83b9ccd2e9b8bcc879fe1597057333c8082"
+  "source_commit": "18c974f749ec46450ae4077c7bb0bf7d89907b14"
 }
