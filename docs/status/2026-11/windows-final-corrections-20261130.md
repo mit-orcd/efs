@@ -43,7 +43,7 @@ One exact final mandatory pass plus deterministic proofs and honest residual sta
 
 An earlier EADDRINUSE admission refusal is retained. TIME_WAIT is only a hypothesis; a future refusal needs contemporaneous listener/TIME_WAIT evidence. Never reset a used identity or weaken admission to obtain a start.
 
-Raw evidence remains outside Git under the workspace outputs and owner receipts. Reproduction depends on committed source/tests, not private captures. Retain text/results/profiles and frozen source identities; prune only inventoried owned build/store/payload bulk after closure, record PRUNED.txt and update the citing page. Current remote cbcc scratch contains admission receipts only: no source upload/build occurred.
+Raw evidence remains outside Git under the workspace outputs and owner receipts. Reproduction depends on committed source/tests, not private captures. Retain text/results/profiles and frozen source identities; prune only inventoried owned build/store/payload bulk after closure, record PRUNED.txt and update the citing page. At that qualification checkpoint, remote cbcc scratch contained admission receipts only: no source upload/build occurred. Subsequent pruning is recorded below.
 
 Final isolated indexed-candidate checks: recipe/settings/guides PASS; regenerated architecture 6/6 PASS; canonical graph build 28,715 nodes/117,255 edges and eight known-bug checks, followed by graph regression 15/15 PASS (108.273s). This was the isolated integration checkout, not a canonical checkout rebuild. Known protocol parser warning, symbol-less inputs and 4,255 unresolved call edges remain navigation coverage gaps. These are the frozen 70c1 local checks; the follow-up graph is recorded separately below.
 
@@ -52,7 +52,7 @@ Final isolated indexed-candidate checks: recipe/settings/guides PASS; regenerate
 
 On fcstor008 (RHEL 9, GCC 11.5, 24 CPUs, private FUSE 3.16.2, TCP loopback, nonroot erbmi1), exact normal source `70c1bfd40975ff34fa486664a11335d51b6a2252` built successfully and passed open-interface, GNU guard checks and targeted permission ASan/UBSan checks. The eight-job `make test-all` aggregate completed 971 commands in 1061 seconds: **FAIL, three failures and one hardware NOTRUN**. RDMA live hardware was NOTRUN. Four soft budget observations remain unchanged: txn_retire 10.2/10 seconds; D39 shards 56.6/45, 31.8/25 and 10.9/10 seconds. No budget was increased.
 
-Original failures: the Current status table had 11 entries against its limit of 10; the K165 generated C stub triggered GCC misleading-indentation under `-Werror` (also the targeted sanitizer compile); and K171 expected an owed APPEND abandon after a no-quorum write, although the mandatory nonroot permission GETATTR could consume the original 30-second deadline before APPEND delivery. The last failure does not establish a REPORT defect. All original receipts remain immutable in workspace `outputs/windows-500file-fix-20261130/implementation/linux-70c1-terminal/`; all 70 manifest hashes were checked. Independent process/mount/cgroup inspection at 2026-11-30T17:03:23Z found no owned live resources. Retained scratch has not yet been pruned.
+Original failures: the Current status table had 11 entries against its limit of 10; the K165 generated C stub triggered GCC misleading-indentation under `-Werror` (also the targeted sanitizer compile); and K171 expected an owed APPEND abandon after a no-quorum write, although the mandatory nonroot permission GETATTR could consume the original 30-second deadline before APPEND delivery. The last failure does not establish a REPORT defect. All original receipts remain immutable in workspace `outputs/windows-500file-fix-20261130/implementation/linux-70c1-terminal/`; all 70 manifest hashes were checked. Independent process/mount/cgroup inspection at 2026-11-30T17:03:23Z found no owned live resources. At that qualification checkpoint, retained scratch had not yet been pruned; subsequent pruning is recorded below.
 
 The separate follow-up restores the ten-entry Current table while preserving W173 evidence routes, formats the K165 stub without changing assertions, and makes K171's fault-build-only reservation delivery precondition deterministic. See [K171 fixture evidence and reproduction](../../../results/soak/k171-delivery-fixture-20261130.md). Quorum is stopped only after the exact APPEND request reaches the selected barrier and both owned members acknowledge stopped state; the original writer and downstream bounds remain. Failure cancellation remains FAIL.
 
@@ -63,7 +63,7 @@ Required scoped gates: final normal build and strict normal preprocessing/object
 
 Exact follow-up `a0f8dbd9c5dffd4fdb098b42333541a747031f02` passed the scoped Linux gates on fcstor008 (same nonroot user, compiler, FUSE and TCP environment above): normal build/open-interface; status-bound six tests; GCC K165 native and ASan/UBSan; K171 barrier/cleanup native, ASan/UBSan and TSan models; fault daemon build; and the corrected live K171 case. Its write returned EIO after 30.3 seconds including delivery handshake, the selected sequence's abandon was answered after 6.1 seconds, both 15-call probes had zero errors and maximum 6.1 seconds, and another mount read exactly 131072 bytes with no NUL run. The original 35-second write and 20-second probe limits were retained. K171's 60-second recipe observation is a soft budget; its original runner hard command envelope is 900 seconds, allowing failure cleanup without converting a failed case to PASS.
 
-The only modified normal-product translation unit, raft_host.c, had identical full preprocessing and compiler-object bytes to 70c1 with identical production flags and build metadata. Preprocessed SHA256 `eed9bc59149072868c7a00597a25955f716ab1c4dd950142a191ed8e3dfa6301`; object SHA256 `6d6cc726ea994bd78e64daa3662f450d93943b13032f72ac5c68bbe0fd0dd280`. The fault selector was absent. This scopes reuse to that normal-product equivalence; it is not a new-head 971-command or Windows execution claim. All 72 manifest-listed receipts were verified in workspace `outputs/windows-500file-fix-20261130/implementation/linux-a0f8-terminal/`. Independent owned process/mount/cgroup checks at 2026-11-30T17:19:35Z were empty; retained scratch has not been pruned. Reproduce the corrected tests with the committed commands in the K171 and REPORT evidence pages above.
+The only modified normal-product translation unit, raft_host.c, had identical full preprocessing and compiler-object bytes to 70c1 with identical production flags and build metadata. Preprocessed SHA256 `eed9bc59149072868c7a00597a25955f716ab1c4dd950142a191ed8e3dfa6301`; object SHA256 `6d6cc726ea994bd78e64daa3662f450d93943b13032f72ac5c68bbe0fd0dd280`. The fault selector was absent. This scopes reuse to that normal-product equivalence; it is not a new-head 971-command or Windows execution claim. All 72 manifest-listed receipts were verified in workspace `outputs/windows-500file-fix-20261130/implementation/linux-a0f8-terminal/`. Independent owned process/mount/cgroup checks at 2026-11-30T17:19:35Z were empty. At that qualification checkpoint, retained scratch had not been pruned; subsequent pruning is recorded below. Reproduce the corrected tests with the committed commands in the K171 and REPORT evidence pages above.
 
 ## Joint source 0da and wave 176 follow-up
 
@@ -187,8 +187,8 @@ given-up bytes. This composition does not repair or close that baseline
 finding. K171's existing OPEN record is also retained. Historical Windows
 mtime/stop and original70c1/0da aggregate failures,
 ACL/RDMA limits and unmeasured latency causes remain explicit. No24-hour,
-universal release or historical-timeout-fixed verdict follows. Bulk pruning
-and its receipt update are pending; cleanup has not been claimed complete.
+universal release or historical-timeout-fixed verdict follows. At that composition checkpoint, bulk pruning
+and its receipt update were pending; subsequent completed cleanup is recorded below.
 
 
 Final actual-union metadata checks PASS: architecture6/6, documentation links
@@ -203,6 +203,16 @@ binds the real merged source, not either temporary conflict placeholder.
 Concise actual-union receipt is workspace
 `outputs/windows-500file-fix-20261130/report-latency-audit/final-w177-actual-union-checks.json`.
 
+
+### Merge and bounded cleanup
+
+Root merged the reviewed source as `f1d2ead3fa7d7cc7c5ad5716597a7536bb76caaf` on Nov30. Its wave177 source composition and the original42 canonical dirty/untracked entries were independently verified; cleanup did not modify canonical source or dirt. Qualification tags retain exact DDD,3b,cbcc and original914 objects; the original unmerged `agent/windows-five-permissions` branch remains at4ca. The final merge retains70/a0/0da/3fd and evidence commit46e2 ancestry.
+
+After merge, source-retention/owner/closure guards and explicit failed-fixture release,13 enumerated task clones/previews were removed (about19GiB). The active final-w177 integration clone was retained for this evidence follow-up. Its unversioned report-analysis copy was first proved identical to DDD outside generated graph artifacts; no unique authored source was discarded.
+
+On fcstor008, only these five reconstructible scratch roots were removed: `/tmp/efs-winperm-final-{cbcc43274c9c,70c1bfd40975,a0f8dbd9c5df,0da6848f1d0f}-fcstor008-a1` and `/tmp/efs-winperm-w176-3fdce1ddb9d4-fcstor008-a1` (about10.6GiB). The braces describe the four exact allowlisted paths, not a wildcard cleanup command. Each OWNER_SOURCE/UID/no-symlink check passed; fresh owned process/mount/named-cgroup checks were empty. Persistent evidence directories under `/home/erbmi1/efs-artifacts/windows-permission-final-20261130/` were retained and received per-root PRUNED.txt/cleanup receipts. A postcheck at2026-11-30T19:12:57Z verified all five scratch paths absent and all original70/a0/0da/3fd evidence manifests unchanged (70/72/92/325 files). Dependency originals, shared SSH state, foreign jobs/paths, local outputs/source archives/text/profiles and Windows-owner assets were not removed by this cleanup.
+
+Exact allowlists, before/after inventories and execution results remain in workspace `outputs/windows-500file-fix-20261130/implementation/cleanup-ready-plan-20261130.md`, `cleanup-local-results.json`, `cleanup-fcstor008-execution.json` and `cleanup-postcheck.json`. No raw logs or runtime stores were added to Git. Cleanup closes no historical failure or release gate; source-specific FAIL/NOTRUN and K217 OPEN remain as above.
 
 ### Retained reproduction file catalogue
 
