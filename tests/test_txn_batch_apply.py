@@ -456,7 +456,8 @@ static void test_k205_prepare_replay(void)
         struct efs_meta_pub p0 = pub_of(f, 0, 0xA0, 0xD2), p1 = pub_of(f, 1, 0xB0, 0xD3);
         pack_stage(&c[0], &u, &p0);
         pack_stage(&c[1], &u, &p1);
-        efs_meta_pub_pin_encode(f->row.generation, f->row.content_epoch, pin);
+        efs_meta_pub_pin_encode(f->row.generation, f->row.content_epoch,
+                                p0.new_size > p1.new_size ? p0.new_size : p1.new_size, pin); /* K211: the unit's claim */
         CHECK(efs_kv_key_inode(f->ish, f->ino, key, &kl) == EFS_OK, "inode key");
         pack_copy(&c[2], &u, EFS_TXN_PUBLISH, key, kl, pin, sizeof(pin));
         CHECK(efs_kv_key_trunc_req(u.x, f->ino, g_session.client_uuid, g_session.session_epoch, 9, key,
