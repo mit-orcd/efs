@@ -42,6 +42,10 @@ read from a running member with `efs-mgmt io-stats`, and the line would only add
 The "then 1" and "script check" rows are the committed script run once as committed (`REPS=1 RUNS=4`); the other
 rows are the session scripts it was assembled from (in the archive).
 
+Merged head `54d8e2cc7` (devel `f1d2ead3f` merged in; the same base tarball plus patch, gzip SHA256
+`445f83716b3333cd88065970696c089f7a2397b3495895569335762160e9b7ea`): `test_pump_logging` 3 of 3 (86, 88, 90 s) and
+`test_stop_blocked_stderr`, the other test that uses the profile, 1 of 1. The 100 runs were not repeated there.
+
 Cost, 5 runs each, alternated, one at a time: without the change 82.3 to 91.4 s (median 85.8), with it 83.5 to
 90.8 s (median 87.7). The ranges overlap. The wait itself can add up to one 5 s period when a line is still missing.
 The 95 s row has little room on this host with or without the change.
@@ -78,4 +82,5 @@ delete tool (`EDELETE`, default `~/bin/edelete`) for passing runs' directories; 
 
 Raw logs: ORCD home `~/efs-artifacts/k216-20261130/k216-logs.tar.gz`, SHA256
 `48375e408d2cd7435149fac7ccefbb61afceaffc9b95de5a5bb3bd69c712b9b8`. The failed gate run's directory:
-`~/efs-artifacts/w175-pump-logging-case-870.tar.gz`.
+`~/efs-artifacts/w175-pump-logging-case-870.tar.gz`. Merged-head logs: `k216-merged-logs.tar.gz` in the same
+directory, SHA256 `d1983de3e1ffe1f480361bfc33770d48af129c318ea29134633c3cea43a21df1`.
