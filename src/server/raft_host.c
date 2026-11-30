@@ -27061,10 +27061,12 @@ static int host_peer_silent(struct efs_raft_host *h, int peer)
 }
 
 /* Up to HOST_REC_MAX (32) records of the shard are recovered here, one after the
- * other and synchronously, on the REPORT path that called. Returns the number
- * attempted: host_txn_recover_one may fail on a proposal and leave the record to
- * the scan, so the caller retries once whatever the outcome. */
-static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
+ * other and synchronously, on the REPORT path that called. None starts at or
+ * after end (now_us_ clock; UINT64_MAX: no bound); one started runs out its own
+ * proposals. Returns the number attempted: host_txn_recover_one may fail on a
+ * proposal and leave the record to the scan, so the caller retries once
+ * whatever the outcome. */
+static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard, uint64_t end)
 {
     struct efs_txn_pending_rec *recs = malloc(HOST_REC_MAX * sizeof(*recs)); /* 19 KB: not on the stack */
     int8_t silent[EFS_RAFT_MAX_PEERS];
@@ -27090,6 +27092,8 @@ static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
             silent[peer] = (int8_t)host_peer_silent(h, peer);
         if (!silent[peer])
             continue;
+        if (now_us_() >= end)
+            break;
         host_txn_recover_one(h, shard, &recs[i]);
         done++;
     }
@@ -27165,7 +27169,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
         /* K148: a BUSY from the intents of a transaction whose issuer is gone
          * is resolved here once, not by the age-gated scan. */
         if((rc!=EFS_ERR_BUSY && rc!=EFS_ERR_STALE) || again ||
-           !host_recover_dead_issuers(h,efs_kv_inode_shard(ino)))
+           !host_recover_dead_issuers(h,efs_kv_inode_shard(ino),UINT64_MAX))
             return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
     }
 }
@@ -28919,8 +28923,8 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
  * the last rerun is a whole REPORT (its own wait up to HOST_APPLY_WAIT_CAP_US). Holds no intent; BUSY goes to the
  * client when the bound ends.
  * K148: an intent of a transaction whose issuing member is gone has no RESOLVE coming before the age-gated scan, so
- * before the first wait on a shard such records are resolved here (host_recover_dead_issuers), once per shard in a row
- * and inside the same bound for its start; its own proposals are not under it. */
+ * before the first wait on a shard such records are resolved here (host_recover_dead_issuers), once per shard in a row.
+ * No record's drive starts after the same bound; the proposals of the one running when it ends are not cut. */
 void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -28947,7 +28951,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             again = 1;
             if (sh != recovered) {
                 recovered = sh;
-                if (host_recover_dead_issuers(h, sh))
+                if (host_recover_dead_issuers(h, sh, end))
                     continue; /* it may have ended the intent: look again before waiting */
             }
             host_view_get(&h->gv, g, &v);
