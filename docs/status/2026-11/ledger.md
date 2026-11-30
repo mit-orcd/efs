@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 185 merge](ledger/20261130-024-wave-185.md): **merged into devel Nov 30 (gate `54ab8c21b`)**
 - [Wave 184 merge](ledger/20261130-023-wave-184.md): **merged into devel Nov 30 (gate `85ef89734`)**
 - [Non-root write() cost (row K220), K218 traced](ledger/20261130-022-write-getattr-k218-trace.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 183 merge](ledger/20261130-021-wave-183.md): **merged into devel Nov 30 (gate `8e9fe1607`)**

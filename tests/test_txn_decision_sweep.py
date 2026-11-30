@@ -92,6 +92,7 @@ static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t
                            uint32_t clen, int verdict);
 static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd, uint32_t clen);
 ''' + function('static void pack_retire(') + function('static void pack_resolve(') + \
+    function('static void host_retire_send(') + \
     function('static void host_txn_retire(') + function('static uint64_t txid_ns(') + \
     define_block('struct host_resolve_miss {') + function('static int host_resolve_send(') + \
     function('static int host_resolve_shards(') + function('static int host_decision_drive(') + \
