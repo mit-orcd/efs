@@ -1525,10 +1525,26 @@ void server_handle_conn(struct efs_conn *conn)
             break;
         case EFS_MSG_RAFT_MKFS: {
             struct efs_msg_raft_mkfs_reply r;
+            const uint8_t *tx = payload_len ?
+                server_raft_host_prepare_txid((const uint8_t *)payload + 1, payload_len - 1) : NULL;
+            /* K205: a sender that closed reads no answer, and the PREPARE it sent again elsewhere may have
+             * committed since: this copy would leave a record only recovery removes. It narrows only: a close
+             * can be lost, or arrive after this look. */
+            if (tx && efs_conn_peer_closed(conn)) {
+                efs_telemetry_log(0, "handler: forwarded PREPARE refused, sender closed group=%u "
+                        "tx=%016llx%016llx\n", ((const uint8_t *)payload)[0] & 0x7fu,
+                        (unsigned long long)efs_load_be64(tx), (unsigned long long)efs_load_be64(tx + 8));
+                close_conn = 1;
+                break;
+            }
             if (payload_len >= 1)
                 server_raft_host_submit(payload, payload_len, &r);
             else
                 server_raft_host_mkfs(&r);
+#if EFS_FAULTS
+            if (tx && r.rc == EFS_OK)
+                server_fault_hold_prepare("EFS_FAULT_PREPARE_HOLD_REPLY_FILE", tx);
+#endif
             efs_conn_send_msg(conn, EFS_MSG_RAFT_MKFS_REPLY, &r, sizeof(r));
             break;
         }

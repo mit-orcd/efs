@@ -11,6 +11,8 @@ from pathlib import Path
 
 GV, RH, PP = 'src/server/group_view.c', 'src/server/raft_host.c', 'src/server/peer_pool.c'
 CL = 'src/server/cluster.c'
+HD = 'src/server/handler.c'
+BATCH = 'python3 tests/test_txn_batch_apply.py'
 SESS, LOCK = 'src/meta/session.c', 'src/meta/lock.c'
 VIEW = ('{cc} -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function -Wno-deprecated-declarations -pthread -Iinclude '
         '-Isrc/server tests/test_group_view.c src/server/group_view.c -o gv.bin && ./gv.bin test_leader_wait')
@@ -38,8 +40,39 @@ M = [
     (GV, 'the socket is shut', '(void)shutdown(w->fd, SHUT_RDWR);', ';', VIEW),
     (GV, 'a leader change publishes a cut', 'V_LOAD(g->v_leader) != leader || ', '', VIEW),
     (GV, 'a term change publishes a cut', ' || V_LOAD(g->v_term) != term;', ';', VIEW),
-    (RH, 'PREPARE is not resent', 'return cmd[0] == EFS_MD_CMD_DECIDE ||', 'return cmd[0] == EFS_MD_CMD_PREPARE || cmd[0] == EFS_MD_CMD_DECIDE ||', HOST),
-    (RH, 'batched PREPARE is not resent', 'return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);', 'return 1;', HOST),
+    (RH, 'only RESOLVE and DROP batches besides PREPARE', 'return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);', 'return 1;', HOST),
+    # which PREPAREs are sent again
+    (RH, 'a plain PREPARE can qualify', 'if (cmd[0] == EFS_MD_CMD_PREPARE)\n        return host_prepare_resendable(cmd, clen);\n', '', BATCH),
+    (RH, 'only a publication by that rule', 'if (cmd[1] == EFS_TXN_PUBLISH)', 'if (1)', BATCH),
+    (RH, 'a publication of an image only', 'return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;', 'return 1;', BATCH),
+    (RH, 'the inode pin is one', 'return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;', 'return row == EFS_KV_KIND_CHUNK;', BATCH),
+    (RH, 'only the request guard', 'return row == EFS_KV_KIND_TRUNC_REQ;', 'return 1;', BATCH),
+    (RH, 'only an exact value besides', 'if (cmd[1] != EFS_TXN_EXCL_VALUE || row', 'if (row', BATCH),
+    (RH, 'only a lane row', '|| row != EFS_KV_KIND_LANE || n < 9)', '|| n < 9)', BATCH),
+    (RH, 'absent: only a DEL', 'return v[0] == EFS_TXN_DEL && !vn && n == 9;', 'return !vn && n == 9;', BATCH),
+    (RH, 'absent: no value', 'return v[0] == EFS_TXN_DEL && !vn && n == 9;', 'return v[0] == EFS_TXN_DEL && n == 9;', BATCH),
+    (RH, 'absent: the whole frame', 'return v[0] == EFS_TXN_DEL && !vn && n == 9;', 'return v[0] == EFS_TXN_DEL && !vn;', BATCH),
+    (RH, 'identity: only a PUT', 'return v[0] == EFS_TXN_PUT && en == vn', 'return en == vn', BATCH),
+    (RH, 'identity: equal lengths', '&& en == vn && en <= EFS_TXN_VALUE_MAX', '&& en <= EFS_TXN_VALUE_MAX', BATCH),
+    (RH, 'identity: a possible length', '&& en <= EFS_TXN_VALUE_MAX && n == 9', '&& n == 9', BATCH),
+    (RH, 'identity: the whole frame', '&& n == 9 + 2 * en &&', '&&', BATCH),
+    (RH, 'identity: equal bytes', '!memcmp(v + 9, v + 9 + en, en);', '1;', BATCH),
+    (RH, 'a participant', 'cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)', 'cmd[0] != EFS_MD_CMD_PREPARE || cmd[18] > EFS_TXN_MAX_PART)', BATCH),
+    (RH, 'no more than the most participants', 'cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)', 'cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18])', BATCH),
+    (RH, 'a key that names its row', 'if (klen < 3 || klen > EFS_KV_KEY_MAX || clen - off < klen)', 'if (klen > EFS_KV_KEY_MAX || clen - off < klen)', BATCH),
+    (RH, 'a key no longer than a key', 'if (klen < 3 || klen > EFS_KV_KEY_MAX || clen - off < klen)', 'if (klen < 3 || clen - off < klen)', BATCH),
+    (RH, 'the key is all there', 'if (klen < 3 || klen > EFS_KV_KEY_MAX || clen - off < klen)', 'if (klen < 3 || klen > EFS_KV_KEY_MAX)', BATCH),
+    (RH, 'every member qualifies', 'if (len > clen - at || !host_prepare_resendable(cmd + at, len))', 'if (len > clen - at)', BATCH),
+    (RH, 'a batch of two or more', 'return n >= 2 && at == clen;', 'return at == clen;', BATCH),
+    (RH, 'nothing after the members', 'return n >= 2 && at == clen;', 'return n >= 2;', BATCH),
+    (RH, "a batch's first member", 'cmd += 6; /* tag', 'cmd += 4; /* tag', BATCH),
+    (RH, 'a txid is all there', 'return clen >= 18 && cmd[0] == EFS_MD_CMD_PREPARE', 'return cmd[0] == EFS_MD_CMD_PREPARE', BATCH),
+    # a forwarded PREPARE whose sender closed
+    (HD, 'a closed sender is refused', 'if (tx && efs_conn_peer_closed(conn)) {', 'if (0) {', BATCH),
+    (HD, 'a waiting sender is served', 'if (tx && efs_conn_peer_closed(conn)) {', 'if (tx) {', BATCH),
+    (HD, 'only a PREPARE is refused', 'if (tx && efs_conn_peer_closed(conn)) {', 'if (efs_conn_peer_closed(conn)) {', BATCH),
+    (HD, 'a refused copy is not dispatched', 'close_conn = 1;\n                break;\n            }\n            if (payload_len >= 1)', 'close_conn = 1;\n            }\n            if (payload_len >= 1)', BATCH),
+    (HD, 'a refused connection is closed', 'close_conn = 1;\n                break;\n            }\n            if (payload_len >= 1)', 'break;\n            }\n            if (payload_len >= 1)', BATCH),
     (RH, 'resendable is dispatched', 'if(host_cmd_resendable(cmd,clen))return', 'if(0)return', HOST),
     (RH, 'stale cut cleared', 'f->lw.cut = 0; /* an earlier', '(void)0; /* an earlier', HOST),
     (RH, 'spent budget stops', 'if (!left) {\n            rc = EFS_ERR_BUSY;', 'if (left < 0) {\n            rc = EFS_ERR_BUSY;', HOST),
@@ -154,7 +187,7 @@ def main():
             return -1, False
         return r.returncode, bool(re.search(r'\.[ch]:\d+:\d+: (fatal )?error:', r.stdout))
 
-    for cmd in (VIEW, HOST, POOL, PICK, BEAT, HOLD, FLOCK, REUSE, SWEEP, PUB):
+    for cmd in (VIEW, HOST, POOL, PICK, BEAT, HOLD, FLOCK, REUSE, SWEEP, PUB, BATCH):
         assert run(cmd)[0] == 0, 'the unmodified tree fails: ' + cmd
     bad = 0
     for path, what, old, new, cmd in M:

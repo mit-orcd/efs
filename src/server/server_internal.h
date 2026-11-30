@@ -480,6 +480,10 @@ int server_shutdown_fault_park(const char *worker);
 /* Copy one encoded efs_raft_msg into the pump inbox. Delivery ack is the
  * caller's job (EFS_MSG_RAFT_REPLY). BUSY accepts no frame; Raft retries. */
 int server_raft_host_inbox(const uint8_t *payload, uint32_t plen);
+const uint8_t *server_raft_host_prepare_txid(const uint8_t *cmd, uint32_t clen); /* K205; NULL: not a PREPARE */
+#if EFS_FAULTS
+void server_fault_hold_prepare(const char *env, const uint8_t *txid); /* K205 test hooks */
+#endif
 void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out);
 /* Non-empty RAFT_MKFS payload: group byte + command (or group-only =
  * ReadIndex). Leader-only; NOT_PRIMARY otherwise. */

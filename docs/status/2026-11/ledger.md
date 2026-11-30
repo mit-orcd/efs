@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 175 merge](ledger/20261130-014-wave-175.md): **merged into devel Nov 30 (gate `7ffd61377`)**
 - [Wave 174 merge](ledger/20261130-013-wave-174.md): **merged into devel Nov 30 (gate `71aceef21`)**
 - [Wave 173 merge](ledger/20261130-012-wave-173.md): **merged into devel Nov 30 (gate `8431d29e2`)**
 - [K144 to VERIFY, K125 series](ledger/20261130-011-k144-verify.md)
