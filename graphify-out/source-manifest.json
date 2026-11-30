@@ -323,6 +323,7 @@
     "scripts/evidence/gate-budget/gate-report.py": 2,
     "scripts/evidence/gate-budget/gate-sampled.sh": 2,
     "scripts/evidence/gate-budget/harness-seconds.py": 2,
+    "scripts/evidence/gate-budget/join-series.sh": 2,
     "scripts/evidence/gate-budget/k131-syncs.sh": 1,
     "scripts/evidence/gate-budget/k131-wait.sh": 6,
     "scripts/evidence/gate-budget/k33-phases.py": 6,
@@ -2141,7 +2142,7 @@
     "tests/test_k33_join_retry.py": 3,
     "tests/test_k33_payload.py": 12,
     "tests/test_k33_seed_loss.py": 6,
-    "tests/test_k33_setup.py": 11,
+    "tests/test_k33_setup.py": 12,
     "tests/test_k34_stop_put.py": 4,
     "tests/test_k35_fsync_degraded.py": 13,
     "tests/test_k35_placement.py": 3,
@@ -3054,9 +3055,10 @@
     "scripts/evidence/gate-budget/gate-report.py": "239a4f79eb5b19bab0f3e8a469fbe990e2c04a49951e1e602fb05a0e00921326",
     "scripts/evidence/gate-budget/gate-sampled.sh": "a16889ae41b2e8b631bc15d4f1053b990b15e00674894e3ad780388975291a52",
     "scripts/evidence/gate-budget/harness-seconds.py": "872e3a46ebc11192f11ad26b7fbaa1a3919fe66a77cbe7e6710e667e0b07c33b",
+    "scripts/evidence/gate-budget/join-series.sh": "2b651d23350676302e88d276c56580bfb76e25f348487fc4818a22baeecf23a0",
     "scripts/evidence/gate-budget/k131-syncs.sh": "525120227cccf1ac141b3d9d707836b73f8fb3571210b2d047a2c47d0192ef98",
     "scripts/evidence/gate-budget/k131-wait.sh": "c2d9f39236f8875a595f24fadc997268d19e3bffe6890f085a0585c7bfdaedaa",
-    "scripts/evidence/gate-budget/k33-phases.py": "5b770310e355eca56bd15880fafca015251be1c49621778d28a6f8e478171108",
+    "scripts/evidence/gate-budget/k33-phases.py": "3d751c0a3f97bb9dc544fcbbd6e32ca09b64807b610ecb34934e462e48b4a446",
     "scripts/evidence/gate-budget/load-effect.sh": "a9b28714a64e083db980888ed7d64948902bf808e084927484e45b0abb7938c1",
     "scripts/evidence/gate-budget/mkfs_probe.py": "98b3bdae002baba94c1eef0488e6e4ebf259e5d47b49a47a66f5b2e2744fb263",
     "scripts/evidence/gate-budget/model.py": "358cdb26cd01a9c20ab2afadd4d122be55a3d9498cbcce9849e44307c940573e",
@@ -4232,7 +4234,7 @@
     "tests/fuse_client_remount.sh": "8e93bf94b5e55242a304ebd3680d671c7634941685544eb472ae01d7f704c367",
     "tests/k120_flock_resend.c": "5433698a67d8edba2f5fd34aec3158cc7ded0d3940591652df929844b3251737",
     "tests/k171_wait_stubs.h": "f6b6db2222ea33a01f99102487e40ce36cde93d6ee6940d4c398fb61f7dc6eec",
-    "tests/k33_daemons.py": "7016d6346c238232783db4b57c703b7d5508b0b26a9b78e4971ee56ddd947c5e",
+    "tests/k33_daemons.py": "ea0f330054ec6d97687119f78e47af7d4a97aa1a8387eee55c55770d2e6da49b",
     "tests/k37_events.py": "6be9379f663470bc08d060bf5489130fc118549464ae9e18501cae4973eee119",
     "tests/leak_check.sh": "f6f34c2db655d5a8ccea505281615f800090c4a8437aa85c47e16b7a33646add",
     "tests/linehooks.py": "6911dcb1ba546dc4862b8cf09adc233b9e7c76db6b20b69d15870c0031797a4f",
@@ -4887,7 +4889,7 @@
     "tests/test_k33_join_retry.py": "1176047742e43fc90d89888f258cb646ef6dbba4f456000d1f73b459d8d170f0",
     "tests/test_k33_payload.py": "a6be023dc382c925a090c0e702c7b55e5c65f16547b7f8647e2283bb12d43436",
     "tests/test_k33_seed_loss.py": "95b45cafd338dbe432cbc587b045c26a077ca8588f5a4f0022f647bbaea26eb4",
-    "tests/test_k33_setup.py": "bb41aa5ef5b34923bde99184734beb1d34fef1e6ed8c401b647f4d97e97d42f9",
+    "tests/test_k33_setup.py": "120b7027a2df9076c3bf06ec51ffee82a1f5f891603360f4aec918d69eb19807",
     "tests/test_k34_stop_put.py": "b42f62983add6fa630c379394f0b1f0c226b3d50eed4d321cf61c1a2738f3bdb",
     "tests/test_k35_fsync_degraded.py": "b4715098560bbca2365f3b3f1048668d4c6948f099f35154dcd6263ec2304d35",
     "tests/test_k35_placement.py": "b1f2ae76ca4edf72c055cbaa165d48dea766179c1242f18ef3c6c2801383b303",
@@ -5429,10 +5431,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4262
+    "calls": 4263
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "45df27e32211d3eb5968c8e1c88a6002aab6942d"
+  "source_commit": "c78217639c59227b9842596ad6e1a7f1f69f1215"
 }
