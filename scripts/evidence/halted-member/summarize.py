@@ -4,7 +4,7 @@
 Tables from the runs halted_calls.py left (<dir>/<tag>/result.json): per transport and pass, seconds of each call as
 median/worst over the runs of one condition, bold when the worst is over 3 s, with the errno and wrong-result counts.
 Then, for every pass-1 and pass-2 cell over 3 s, what the mount's log shows in that call's window (signature: runs
-that show it) and the stack of the first sample. Solo-control runs (tag with -solo-) are listed apart.
+that show it) and the stack of the first sample. Solo-control runs (tag with -solo-) are listed apart. New mounts count only from runs that timed nothing else.
 """
 import collections, json, re, sys
 from pathlib import Path
@@ -70,7 +70,10 @@ def secs(v):
     return '%.1f' % v if v >= 1 else '%.2f' % v if v >= 0.0095 else '%.3f' % v
 
 
+FRESH = ('mount', 'mount_halted_first')
 cells = collections.defaultdict(list)  # (transport, members, cond, part, pass) -> [record]
+skipped_fresh = set()
+elections = []
 verdicts, solo, other = collections.Counter(), collections.defaultdict(list), []
 for top in sys.argv[1:]:
     for path in sorted(Path(top).glob('*/result.json')):
@@ -87,7 +90,14 @@ for top in sys.argv[1:]:
         for log in path.parent.glob('n[0-9].log'):
             first = [l for l in log.read_text(errors='replace').splitlines() if l.startswith('==== start')][0]
             ports[re.findall(r'\d+\.\d+\.\d+\.\d+:\d+', first)[-1]] = log.stem[1:]
+        mixed = any(x not in FRESH for x in r['only'])
+        if 'election' in r:
+            e = r['election']
+            elections.append((r['transport'], r['members'], r['cond'], e['led_by_halted'], e['new_leader']))
         for c in r['calls']:
+            if mixed and c['call'] in FRESH:
+                skipped_fresh.add(path.parent.parent.name)
+                continue  # delayed by the harness (see halted_calls.py): not a mount time
             if 'parts' not in c:
                 other.append('%s: %s pass %d has no result %s' % (path.parent.name, c['call'], c['pass'],
                              {k: c[k] for k in ('harness_error', 'blocked_over_s', 'never_returned') if k in c}))
@@ -111,6 +121,8 @@ for k, n in sorted(verdicts.items()):
     print('  %s %d %s %s%s: %d' % (k[0], k[1], k[2], k[3], ' solo' if k[4] else '', n))
 for line in other:
     print('  NOTE ' + line)
+if skipped_fresh:
+    print('  NOTE new-mount times of runs that also timed other calls are left out (%s)' % ', '.join(sorted(skipped_fresh)))
 
 
 def cell(recs):
@@ -137,6 +149,11 @@ for transport in ('tcp', 'rdma'):
         print('|---' * (len(cols) + 1) + '|')
         for part in ORDER:
             print('| %s | ' % part + ' | '.join(cell(cells.get((transport, m, c, part, p))) for m, c in cols) + ' |')
+
+if elections:
+    print('\n## Election after the stop\n')
+    for t, m, c, led, new in sorted(elections, key=lambda x: x[:3]):
+        print('- %s %d %s: halted member led %s; new leader at seconds (member): %s' % (t, m, c, led, new or 'none'))
 
 for title, table in (('Cells over 3 s', cells), ('Solo control', solo)):
     print('\n## %s\n' % title)

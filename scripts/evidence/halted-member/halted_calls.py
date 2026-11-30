@@ -13,17 +13,28 @@ group 2, so O1 does not exist.
 Before the halt each call gets its own mount, through member 1: warmed by one 4 MiB write, fsync and read in its own
 directory; the descriptors of read(), write() and ftruncate() are opened then. 1 s after the SIGSTOP all calls start
 together (pass 1: the first call that mount's application makes in the halt); 20 s after the SIGSTOP, or when its
-pass 1 has returned if that is later, each runs again on other targets (pass 2, same mount). Two further calls are new mounts: `mount` with the endpoints in member order and
-with the halted member first, each followed by a first stat(), at 1 s and again at 20 s. The member is resumed after
-every call has returned, or when one has run for CAP seconds (it is reported as blocked). Naming calls runs only those (the solo control).
+pass 1 has returned if that is later, each runs again on other targets (pass 2, same mount). The member is resumed
+after every call has returned, or when one has run for CAP seconds (it is reported as blocked). Naming calls runs only
+those.
+
+Two further calls make new mounts: `mount` with the endpoints in member order and `mount_halted_first` with the halted
+member first, each followed by a first stat(), at 1 s and again at 20 s. They run only when named, and never beside the
+calls above: a process started while the harness holds descriptors on a stopped mount closes them in its exec, and the
+flush each close sends waits on that mount, which delayed the new mount by seconds. For the same reason the stacks are
+taken by a shell started before the first mount.
+
+`election` is a control without mounts: after the stop each running member's raft-status is asked in turn, and the first
+second at which one reports itself leader of a group in a term above the one before the stop is recorded (the member
+logs rate-limit their election lines).
 
 Per call: start (seconds after the SIGSTOP), seconds, errno, a check of what it returned, the lines its mount logged
 while it ran and, when it was still running after 3.5 s and 12 s, its threads' stacks (eu-stack).
 EFS_HALT_MEMBER_STACKS=1 samples the running members at the same moments (a control run, not a timed one).
+EFS_HALT_LOOKUP_BYTES sets the size of the files open() and stat() are timed on (default 4096).
 EFS_EVIDENCE_PORTS=lo-hi, EFS_TRANSPORT=tcp|rdma and EFS_RDMA_DEV are required. Linux, FUSE.
 Build first: make all. The store tree (`work` in result.json) is left for the caller to delete.
 """
-import errno, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
+import errno, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
@@ -36,8 +47,8 @@ k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hoo
 MB, CAP, SECOND = 1 << 20, 120.0, 20.0
 CALLS = ['open', 'creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write_fsync', 'unlink', 'rename', 'ftruncate']
 FRESH = ['mount', 'mount_halted_first']
-only = sys.argv[5:] or CALLS + FRESH
-assert set(only) <= set(CALLS + FRESH), only
+only = sys.argv[5:] or CALLS
+assert set(only) <= set(CALLS) or set(only) <= set(FRESH) or only == ['election'], only
 ROLE, HALT = COND[0], int(COND[1:])
 assert N in (3, 6) and (COND == 'D5' and N == 6 or ROLE in 'NIO' and HALT in (1, 2))
 assert not (N == 6 and COND == 'O1')
@@ -103,6 +114,8 @@ def read_all(fd, size):
 
 SIZES = {'open': 4096, 'stat': 4096, 'read_cold': 4 * MB, 'read_cached': 4 * MB, 'write_fsync': 0, 'unlink': MB,
          'rename': MB, 'ftruncate': 4 * MB, 'mount': 4096, 'mount_halted_first': 4096, 'creat': 0}
+SIZES['open'] = SIZES['stat'] = int(os.environ.get('EFS_HALT_LOOKUP_BYTES', '4096'))
+res['sizes'] = {k: SIZES[k] for k in only if k in SIZES}
 
 
 def setup(mnt):
@@ -204,13 +217,37 @@ class Fresh:
         return parts
 
 
-def stacks(pid):
-    try:
-        out = subprocess.run([shutil.which('eu-stack') or 'eu-stack', '-p', str(pid)], capture_output=True, text=True,
-                             timeout=20, **NO_COPY)
-        return out.stdout[:400000] or out.stderr[-2000:]
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return repr(e)
+# Started before any descriptor on a mount exists, so nothing the harness starts during the halt inherits one.
+sampler = subprocess.Popen(['/bin/sh', '-c', 'while read -r pid file; do timeout 20 eu-stack -p "$pid" > "$file" 2>&1 & '
+                            'done; wait'], stdin=subprocess.PIPE, text=True, **NO_COPY)
+
+
+def sample(pid, name):
+    sampler.stdin.write('%d %s\n' % (pid, OUT / name))
+    sampler.stdin.flush()
+
+
+def leading(i):
+    """{group: term} of the groups member i reports itself leader of."""
+    rc, out = k33_daemons.mgmt(c.env, 'raft-status', c.ep(i))
+    return {int(g): int(t) for g, t in re.findall(r'group (\d+) hosted=1 role=leader leader=-?\d+ term=(\d+)', out)}
+
+
+def election(before, halted_at, seconds=12.0):
+    """{group: [seconds after the stop, new leader]} for each group the halted member led."""
+    lost = {g: t for g, (m, t) in before.items() if m == HALT}
+    found, asked = {}, 0
+    while lost.keys() - found.keys() and time.monotonic() - halted_at < seconds:
+        for i in ids:
+            if i == HALT:
+                continue
+            led = leading(i)
+            asked += 1
+            for g, t in led.items():
+                if g in lost and t > lost[g] and g not in found:
+                    found[g] = [round(time.monotonic() - halted_at, 3), i]
+        time.sleep(0.05)
+    return {'led_by_halted': sorted(lost), 'new_leader': found, 'asked': asked}
 
 
 def run_calls(mounts, targets, halted_at, offsets):
@@ -265,8 +302,8 @@ def run_calls(mounts, targets, halted_at, offsets):
                     pids = [(name, j['mount'].p.pid)]
                     if os.environ.get('EFS_HALT_MEMBER_STACKS'):
                         pids += [(name.replace('stack-', 'member%d-' % i), c.procs[i].pid) for i in ids if i != HALT]
-                    for n, pid in pids:  # not on the thread that starts the calls
-                        threading.Thread(target=lambda n=n, pid=pid: (OUT / n).write_text(stacks(pid))).start()
+                    for n, pid in pids:
+                        sample(pid, n)
                 j['sampled'] += 1
             if age > CAP and 'blocked_over_s' not in j['rec']:
                 j['rec']['blocked_over_s'] = round(age, 1)
@@ -313,7 +350,7 @@ try:
     targets = setup(s.path)
     s.close()
     for call in only:
-        if call in FRESH:
+        if call in FRESH or call == 'election':
             continue
         m = mounts[call] = Mount(c, 1, 'm-' + call)
         warm = (m.path / targets[call, 1]).parent / 'warm'
@@ -334,12 +371,20 @@ try:
     res['leaders_before'] = placed
     assert placed == {0: LEADERS[0], 2: LEADERS[1]}, placed
     offsets = {call: m.logp.stat().st_size for call, m in mounts.items()}
+    if only == ['election']:
+        before = {g: (i, t) for i in ids for g, t in leading(i).items()}
+        assert {g: i for g, (i, t) in before.items()} == placed, before
     stopped = c.procs[HALT].pid
     os.kill(stopped, signal.SIGSTOP)
     halted_at = time.monotonic()
     res['stop_wall'] = time.time()
     res['halted_state'] = Path('/proc/%d/stat' % stopped).read_text().rsplit(')', 1)[1].split()[0]
-    run_calls(mounts, targets, halted_at, offsets)
+    if only == ['election']:
+        res['election'] = election(before, halted_at)
+        resume('end')
+        print('election', COND, res['election'])
+    else:
+        run_calls(mounts, targets, halted_at, offsets)
     res['verdict'] = 'RUN'
 except Exception as e:
     res['error'] = repr(e)[-3000:]
@@ -371,6 +416,8 @@ finally:
     except Exception as e:
         res['stop_error'] = repr(e)[-2000:]
     res['notes'] = c.notes
+    sampler.stdin.close()
+    sampler.wait(timeout=60)
     want = 'transport tcp (EFS_TRANSPORT=tcp)' if TRANSPORT == 'tcp' else 'transport rdma: rdma on'
     logs = sorted((work / 'c').glob('*.log'))
     res['transport_lines'] = {p.name: want in p.read_text(errors='replace') for p in logs}
