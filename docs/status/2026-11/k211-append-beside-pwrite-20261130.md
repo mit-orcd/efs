@@ -1,0 +1,153 @@
+# K211: `pwrite()` beside another mount's `O_APPEND` `write()`
+
+**Verdict: FAIL on devel `442c86344`; facts and a design note, nothing built, no product code changed.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). Every figure here is from this tree; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+
+NOTRUN: RDMA, more than one host, a killed or stopped member or mount during a failure, file content afterwards, the gate (no product code changed).
+
+## Edges
+
+Mount A calls `pwrite()` with 1 MiB, then `fsync()`, eight times per new file. Mount B calls `write()` with 4 KiB on an `O_APPEND` descriptor of the same file, then `fsync()`. All are legal calls that POSIX expects to succeed; only the order of overlapping bytes is open. Unpatched tree on intel2, [`append_beside.py`](../../../scripts/evidence/k190/append_beside.py)` 60 SHAPE`, 5 runs a shape, shape order turning. A run stops at the first file with a failed call or one of 15 s or more.
+
+| Shape | Condition | Call that failed | `errno` | After | Runs with it |
+|---|---|---|---|---|---|
+| `beside` | A writes at the size `fstat()` returns; B appends in a loop | A `fsync()` | `EIO` | 30.0 s | 5 of 5 |
+| | | B `fsync()` | `EIO` | 30.0 s | 5 of 5 |
+| | | A `close()` | `EIO` | 30.0 s | 5 of 5 |
+| | | B `close()` | `EIO` | 30.0 s | 5 of 5 |
+| | then mount C reads the file, a new `open()` each second | C `read()` | `EBUSY` | 38.8 and 96.9 s | 2 of 5 (data after 0.0 to 2.4 s in 3) |
+| `below` | A overwrites inside 8 MiB it has synced; B appends in a loop | A `fsync()` | `EIO` | 0.9 to 8.7 s | 5 of 5 |
+| `past` | A writes 4 MiB past the size `fstat()` returns; B appends in a loop | A `fsync()` | `EIO` | 0.3 to 7.2 s | 5 of 5 |
+| `one` | each of A's writes ends at the end of the chunk the size lies in; B appends in a loop | none | | | 0 of 5 (18 to 20 files, 144 to 160 `pwrite()`s, 1427 to 1550 appends each) |
+| `idle` | B appends once, `fsync()`s, keeps the descriptor; then A writes as in `beside` | none | | | 0 of 5 (126 to 132 files) |
+| `closed` | B appends once, `fsync()`s, `close()`s; then A writes alone | none | | | 0 of 5 (117 to 131 files) |
+| `below-idle` | the `below` overwrite beside the `idle` B | none | | | 0 of 5 (93 to 96 files) |
+
+In `below` and `past` no call of B failed, A's `close()` after the failed `fsync()` returned 0, and whether A's bytes were stored was not checked.
+
+## Traced and not traced
+
+Traced means the refusing check is logged in the run: fcstor008, the same tree plus log lines, 19 runs ([Method](#method)).
+
+| Subject | Traced | Not traced, or by reading only |
+|---|---|---|
+| Stuck state: why each side fails | 9 of 9 stuck files: A's committed write refused at apply by B's reservation bound; B's chunk lookup refused; B's flush fails on that lookup | the order in which the two sides' `PREPARE`s were accepted |
+| Stuck state: what ends it | 9 of 9: B's reservation retired within 1 s of the last holder of the file finishing | a descriptor held for hours; a mount killed during the state; that the chunk 0 lookups refused in beside-1 and -2 are mount C's `open()` (the line names no mount) |
+| `below` | 5 of 5: A's chunk `PREPARE` refused `EBUSY` by a transaction intent on the chunk's lane row; A's inode-row `PREPARE` refused `EBUSY` too; no bound refusal in the failing flush | the check behind the inode-row refusal (by reading, an intent: `pub_pin_prepare`); which of B's append transactions holds the intents |
+| `past` | 5 of 5: A's `PREPARE` refused by B's reservation bound, every refused claim past it; some intent refusals too | which of the refusals decides the failure |
+| `below`, `past`: how the refusal becomes `EIO` | 10 of 10: a finisher aborts, resends are answered stale, the client gives up after two rounds with no progress | that each abort is of the refused transaction itself (followed line by line in one run) |
+| `one`, `idle`, `closed`, `below-idle` | nothing: they did not fail | why (`one`: by reading, one chunk is one command of one group, so no decided write is left unapplied) |
+| The intel2 runs of the table above | outcomes only (unpatched) | |
+
+## The stuck state
+
+In POSIX terms: both `fsync()`s and both `close()`s return -1 `EIO`, each after 30 s, with every server up. While any descriptor of the file stays open on any mount, a `read()` that reaches the stuck range fails (`EBUSY`), and an `open()` waits if the range covers the first chunk. Once none is open, A's bytes are applied although A was told `EIO` (content not compared) and B's reserved range becomes a hole (B was told `EIO`).
+
+### Why
+
+1. A's flush sends a `REPORT` for several chunks. The groups store its stages and the transaction is decided COMMIT.
+2. Before the stages are applied, B's `O_APPEND` `write()` gets a reservation `[off, off+4096)` with `off` below A's size claim. It raises the file's append watermark (inode group) and the lanes' append bar to `off+4096`.
+3. Applying A's decided stages is now refused `EBUSY`: the claim is past the watermark (`publish.c:313`) or the bar (`publish.c:384`). It is retried, more than 22,000 times in each traced file.
+4. B's flush stores part of a chunk, so it first looks that chunk up. The chunk carries A's decided, unapplied stage, so the member answers `EBUSY` (`efs_meta_pub_stage_visible`).
+5. B cannot store its 4 KiB, so its reservation is never completed; A cannot apply while it is open. Both wait out their 30 s.
+
+| Run | Mount C | A's claim | B's reservation | B's chunk | Chunks refused at apply | Lookups from B's chunk refused |
+|---|---|---|---|---|---|---|
+| beside-1 | reads | 1,048,576 | `[196608, 200704)` | 1 | 1, 3, 5, 7 | 82 |
+| beside-2 | reads | 1,048,576 | `[118784, 122880)` | 0 | 0 to 7 | 87, chunk 0 being looked up by others too |
+| beside-3 | reads | 5,242,880 | `[4431872, 4435968)` | 33 | 32 to 39 | 82 |
+| beside-4 | reads | 7,340,032 | `[6459392, 6463488)` | 49 | 48 to 55 | 82 |
+| beside-5 | reads | 5,242,880 | `[4448256, 4452352)` | 33 | 32 to 39 | 82 |
+| hold15-1 | holds | 7,360,512 | `[6311936, 6316032)` | 48 | 48 to 56 | 82 |
+| hold40-1 | holds | 7,340,032 | `[6299648, 6303744)` | 48 | 48, 50, 52, 54 | 82 |
+| hold15-2 | holds | 5,242,880 | `[4308992, 4313088)` | 32 | 32 to 39 | 82 |
+| hold40-2 | holds | 2,097,152 | `[1048576, 1052672)` | 8 | 8 to 15 | 82 |
+
+In all nine, mount B logs `base-fail step=lookup rc=-13` for its chunk, and no resolve of that reservation is logged before the end. The members drop log lines under this load, so counts are lower bounds.
+
+**How it is reached (by reading).** A stage is refused once a reservation's intent or bound is in place, so A's stage was accepted first. The reverse is not refused: a reservation's `PREPARE` on a lane row does not look at stages already stored there, and its offset comes from published lane ends, which an unapplied stage has not raised.
+
+### What ends it
+
+The leader's cleanup of open `O_APPEND` reservations retires B's reservation as a hole; that clears the bound and A's stages apply. It runs only while no mount holds a lease on the file: both phases of the step answer `EBUSY` while `efs_lease_any` finds one (`efs_close_step_apply`, `src/meta/session.c`). By reading, no timer leads to it. A mount takes its lease after the chunk 0 lookup that `open()` makes first (`src/client/efs_fuse/open.c`, `efs_client_rpc_getchunks_fileid`, then `efs_client_lease_begin`).
+
+"Holder done" is B's failed flush at `close()` where no third mount held the file, mount C's `close()` where it held a descriptor, and the last refused lookup of C's `read()` where that was in flight.
+
+| Run | What held the file after A and B | Holder done | Reservation retired | A's stages applied | Stuck for |
+|---|---|---|---|---|---|
+| beside-1 | no lease of C's: chunk 0 lookups, taken for C's `open()`, were being refused | 07:58:54.485 | +0.77 s | +1.01 s | 61.0 s |
+| beside-2 | same | 08:03:11.120 | +0.23 s | +1.57 s | 61.6 s |
+| beside-3 | C's `read()` in flight | 08:08:23.888 | +0.33 s | +2.64 s | 120.6 s |
+| beside-4 | same | 08:13:20.493 | +0.68 s | +2.01 s | 158.6 s |
+| beside-5 | same | 08:17:34.056 | +0.04 s | +3.33 s | 121.3 s |
+| hold15-1 | C's descriptor, 15 s, no `read()` | 08:21:48.454 | +0.66 s | +1.78 s | 76.8 s |
+| hold40-1 | same, 40 s | 08:24:06.728 | +0.93 s | +4.18 s | 104.2 s |
+| hold15-2 | same, 15 s | 08:25:57.250 | +0.88 s | +2.09 s | 77.1 s |
+| hold40-2 | same, 40 s | 08:29:15.965 | +0.43 s | +0.55 s | 100.6 s |
+
+So a third mount decides how long it lasts:
+
+- **The stuck write covers chunk 0** (beside-1, beside-2; C got data after 1.6 s): by the code and the lookups' time and chunk, C's `open()` waits on its chunk 0 lookup and has no lease, and the state ends when A and B are done, at about 61 s.
+- **C's `read()` reaches an unapplied chunk** (beside-3 to -5; `EBUSY` after 58 to 97 s): C's descriptor holds the state until that `read()` returns.
+- **Neither:** by reading, C's `read()` returns at once and the state ends as in the first case. One unpatched run looks like this (C got 1 MiB in 0.0 s, the stuck write being the file's second); not traced.
+
+## The two failures without the stuck state
+
+In both, the failing flush is refused at `PREPARE`, so nothing is left decided and unapplied. A finisher aborts the undecided transaction (`finisher abort`), the resend under the same publication id is answered stale (-14), the mount marks the chunks stale and sends them again, and after two rounds with no progress (`report-no-progress rounds=2`) `fsync()` returns -1 `EIO`. In the traced runs the failing flush took 0.1 to 0.5 s (`below`) and 0.2 to 4.0 s (`past`).
+
+- **`below`:** A's claim passes no bound. Its chunk `PREPARE` meets an intent on the lane row (`meta_write_check_as`); its inode-row `PREPARE` is refused too, by reading for an intent there (`pub_pin_prepare`). B's appends are the only other writer, and beside an idle B the same overwrite never failed.
+- **`past`:** A's claim, 5,242,880 bytes or more, is past the bound of B's open reservation: `publish.c:313` and `:384`, today's checks, refusing at `PREPARE`.
+
+Some `below` and `past` runs also logged a committed stage refused at apply; each logged apply followed within 29 ms (one apply was not logged).
+
+## Relation to K129 and K194
+
+| Item | Appender | What fails | Same as here? |
+|---|---|---|---|
+| [K129](../k/K129.md), published limit | killed, reservation open | another mount's `pwrite()` at the reserved end: `fsync()` `EIO` after 30 s; `O_APPEND` `write()` `EIO` after 25.5 s; `ftruncate()` `EBUSY`, until an operator fences | The stuck state is not covered by it: both clients live and no fence is needed. A shared mechanism is not excluded: the bound checks are the same two lines, and its 30 s is the stuck state's figure; the `PREPARE`-refused flushes here fail sooner. Its [cell](facts-four-findings-20261129.md#4-a-dead-appender) was not rerun or traced. |
+| [K194](../k/K194.md) limit 2 | alive, does not publish | another appender's `O_APPEND` `write()` `EIO` after about 26 s | No. Here B tries to publish and is blocked by A's stage; A is not an appender. |
+| [K194](../k/K194.md) limit 3 | alive, completion keeps failing | the appender's `fsync()` `EIO`, data stored | No. Here B's record is never stored. |
+| [K194 page](k194-append-completion-20261128.md), "unchanged on every build" | alive | a `pwrite()` past the end of an open append's range, then `fsync()`: `EIO` | `past` is this, now traced. `below` and the stuck state are not. |
+
+## Fix design note (not built)
+
+**Scope: the stuck state only.** The rule below does not make `beside` pass the row's invariant: a `pwrite()` prepared while B's reservation is open is still refused (the `past` path), and one that meets an append transaction's intent takes the `below` path. By reading, both end in `EIO` because the refused transaction is aborted and the client counts the stale answers as no progress, although the refusal would clear when B's transaction or reservation finishes. Having the writer wait for that event is a change not designed or reviewed here. Whether K211 covers those two paths or they get their own row is open with the tech lead.
+
+**Rule: no group accepts an `O_APPEND` reservation that starts below the size claimed by a publication it has stored for that file and not yet applied or dropped.**
+
+- **Where:** the apply of the transaction `PREPARE` of the reservation's images, on every group that gets one, with `efs_meta_pub_staged_past(kv, ino, generation, off)` (the release path already uses it at capture). Answer `EBUSY`; the reservation aborts and the client's append retry comes back.
+- **The command has to change.** The inode group's images include the reservation record, which has `off`. A lane image is only the lane record with `append_bar = off + len` (`efs_meta_execute_append`), so a group that holds lanes only never sees `off`: the lane `PREPARE` needs a new field. That apply path in `raft_host.c` is shared.
+- **Without the new field:** refusing a bar of `off + len` only while a stored stage claims past it admits a reservation that starts inside bytes A has already had decided; B's later publication would overwrite them. Rejected.
+- **Why both orders are then safe:** a group's log orders the two `PREPARE`s. Stage first, claim past `off`: the reservation is refused (new). Reservation first: a stage claiming past `off + len` is refused (today), and one claiming up to `off + len` is accepted and can apply. So every stored stage can apply, which breaks B's half of the wait.
+- **Effect:** B gets no reservation while such a stage is unresolved; after A's apply the retried reservation reads the raised lane ends, so B's bytes go after A's.
+- **Release path:** it lowers a bound and checks for stages at capture only. The same `PREPARE` rule covers it. Not seen failing.
+- **Cost:** a prefix scan per lane image (the function scans all 64 lanes; a one-lane form is needed), on the append's hot path: appends per second before and after belong to the gate.
+- **Limits to accept or fix:** (a) a mount that keeps flushing multi-chunk `pwrite()`s can make an appender retry, `EIO` after 25.5 s in the worst case: not measured. (b) A stage whose writer dies undecided delays appends too, until recovery aborts it; how long that takes against 25.5 s was not read. (c) A cross-group lane with no row yet takes no publication before its bootstrap; a bootstrap racing a reservation was not read.
+- **Rejected too:** applying a decided stage regardless of the bound (same overwrite). Placing the reservation after the staged claim without waiting: a stage that then aborts leaves a hole before the appended bytes.
+- **With [K190](../k/K190.md):** its ordered publication (rule 2) stages more files, so it needs this rule first.
+- **Test:** forced, one pass: A `pwrite()`s once and `fsync()`s while the apply of one group's decided stage is held (existing resolve fault hooks), a second mount `write()`s through `O_APPEND`, release; expect both `fsync()` 0 and the appended bytes after A's. The unforced loop is a report, not a pass condition, until the other two paths are settled.
+
+## Method
+
+Source: devel `442c86344`. Both hosts: 3 members and 3 mounts on one host over TCP loopback, one fresh cluster per run, `--quota 8G`, the store's default direct I/O on, the script's own file calls without `O_DIRECT`, daemons confined to ports 19500 to 19599 by a `sitecustomize.py`.
+
+| Host | Kernel, CPUs, gcc, Python | Build (first 16 of sha256: `efsd`, `efs-fuse`) | Runs |
+|---|---|---|---|
+| intel2 | 6.12.0-211.67.1.el10_2, 8, 14.3.1, 3.12.15 | unpatched: `8c37a0fea88c04f6`, `f47c35283ef0eb28` | the edge table: 7 shapes, 5 each |
+| fcstor008 | 5.14.0-687.39.1.el9_8, 24, 11.5.0, 3.9.25 | + [`trace_hooks.py`](../../../scripts/evidence/k190/trace_hooks.py), [`hooks.py`](../../../scripts/evidence/k211/hooks.py): `215575882a0ea668`, `9aced378fd52ed72` | beside, below, past (5 each, 100, 60, 60 s); hold15, hold40 (2 each) |
+
+Reproduce, from the root of a tree of that commit with `scripts/evidence/k190/{append_beside,trace_hooks}.py` and `scripts/evidence/k211/` added:
+
+```sh
+make efsd efs-fuse efs-mgmt tests/faults/efsd
+python3 scripts/evidence/k190/append_beside.py 60 SHAPE      # SHAPE: beside one below past idle closed below-idle
+# traced, on a copy of the tree
+python3 scripts/evidence/k190/trace_hooks.py . && python3 scripts/evidence/k211/hooks.py .
+make efsd efs-fuse efs-mgmt tests/faults/efsd
+K190_TRACE=/tmp/t K211_HOLD=15 python3 scripts/evidence/k190/append_beside.py 100   # unset K211_HOLD: mount C reads
+python3 scripts/evidence/k211/join.py /tmp/t                 # a stuck run
+python3 scripts/evidence/k211/refusals.py /tmp/t             # a below or past run
+```
+
+A run lasts at most 285 s and removes its own cluster and mounts. Needs FUSE; `trace_hooks.py` and `hooks.py` stop on a tree whose anchor lines moved.
+
+Captures (outside Git): `~/efs-artifacts/k211-442-20261130/` on the coordinating Mac: both hosts' logs, the host run scripts and the script bundle as run. `SHA256SUMS` sha256 `47b995ec2c91e38bd25db4bfffb2eb42fa2d86f6f8853d538f70d9089e354434`.
