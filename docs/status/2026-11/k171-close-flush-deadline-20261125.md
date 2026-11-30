@@ -3368,9 +3368,17 @@ The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated o
 
 **Cause.** Each shrink raises the file's truncate epoch, and the server refuses every publication that captured an older one. Before sending again, A pulls the chunk rows (the reply shows the new epoch) and then asked for the writer view, which answers `BUSY` until the metadata lane is swept: 8 asks, 3,150 ms of pauses. A chunk that already has a row is sent again with the epoch pulled before that wait, so after about 15 more shrinks it is refused again, in every round.
 
-**Change** (`stale_retry_owned`, `src/client/write.c`): when a reply has shown the mount an epoch newer than the record's (`efs_client_epoch_seen`), the record is replayed at once, without the view. A file's epoch only rises, so the view could have answered only `BUSY` or a newer epoch, and both end in the same replay. No such epoch, or an incomplete table (`EFS_ERR_NOMEM`): the view is asked as before. Client only.
+**Change** (`src/client/write.c`, client only; three parts, each after a run that showed the need):
 
-**Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: it needs a budget row.
+1. *No view for a record already behind* (`stale_repull_replay`). When a reply has shown the mount an epoch newer than the record's (`efs_client_epoch_seen`), the record is replayed at once. A file's epoch only rises, so the writer view could have answered only `BUSY` or a newer epoch, and both end in the same replay. No such epoch, or an incomplete table (`EFS_ERR_NOMEM`): the view is asked as before.
+2. *Its siblings too.* When such a record captured its epoch, the server refused the whole unit, so the other records of that file in the same pull replay as well. Part 1 alone left one `fsync()` at 2.4 to 3.2 s in 5 of 10 rounds of the `single` cell: in one traced round a `GETCHUNKS` reply arrived during the flush, 1 of 8 uploads carried the newer epoch, that record asked the view alone and held the unit. A record that captured no epoch cannot have been refused for it and pulls nobody along.
+3. *A shrink counts as movement* (`dcache_cycle_epoch`). A chunk with no row reports generation, epoch and span count 0 for every refused round, so 8 rounds counted as "nothing moved" and `fsync()` returned `EIO`. The 3.15 s waits had spaced those rounds over more than 25 s; without them `EIO` came after 0.54 to 0.59 s, where the unchanged code returned 0 after 4.96 s in the `storm mixed` cell. The epoch a cycle is judged under is now the newest one a reply showed.
+
+Cost: while shrinks continue, the rounds are not paced. In the 2 s storm cells A sent 27 to 35 refused rounds and uploaded 216 to 280 chunks again to publish 8. A file whose epoch keeps rising never counts as stalled; the 30 s bound of `fsync()` stays.
+
+**Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: it needs a budget row. Unit cases in `tests/test_stale_recovery.py`, `tests/test_wb_runtime.py` and `tests/test_k38_stale_span_replay.py`; `scripts/evidence/k208/mutants.py` kills 11 of 11 mutants (macOS).
+
+**Stress** `scripts/evidence/k208/stuck_resolve.py`: several files written and `fsync()`ed on one mount while another shrinks them in turn. It looks for a committed publication that a shard refuses at `RESOLVE` (`resolve sh=N dec=1 rc=-14`), seen in mounted runs of the fixed builds (results below).
 
 ### Criterion, written before any run of the fixed head
 
