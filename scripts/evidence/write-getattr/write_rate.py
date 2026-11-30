@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""python3 write_rate.py <built tree> <out.json> <rate|count>
+
+write() rate, and the GETATTR requests behind it, on one private three-member TCP cluster on one host. The caller's uid
+is whatever this process runs as: run it as is for a non-root writer, under `unshare -Urm` for uid 0 inside the mount's
+user namespace (members, mount and writers all inside).
+
+Five cells, each on a new mount through member 1: 4 KiB x 1 process (25000 writes), 4 KiB x 8 (5000 each), 1 MiB x 1
+(1024), 1 MiB x 8 (192 each), and 1 MiB x 1 from a buffer 16 bytes past a page boundary (`1mu`). The other buffers
+start on a page boundary. Every process write()s sequentially to its own new file (odd inode: group 0, led by
+member 1; group 2 led by member 2). Timed: from the first process's first write() to the last process's last return
+(`write_s`), and to the last close() after fsync() (`total_s`). The first 16 bytes of each block name process and index.
+
+`count` sets EFS_RPC_PROF=1 on the mount and EFS_READ_PROF=1 on the members, and reads the mount's counters before and
+after the write() phase (it waits 2.1 s and stat()s a name that does not exist, which makes the mount print a line),
+once more with the writers idle (what one probe costs), and each member's `ga=`/`ga_fwd=` line (printed every 1000
+lookups plus GETATTRs) at the same moments. It also writes to a file that was unlinked while open. Rates of a `count`
+run are not compared.
+
+EFS_EVIDENCE_PORTS=lo-hi is required. Linux, FUSE. Build first: make all. The store tree (`work`) is left to delete.
+"""
+import errno, json, mmap, multiprocessing, os, re, struct, sys, tempfile, time
+from pathlib import Path
+
+tree, OUT, MODE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
+sys.path.insert(0, str(tree / 'tests'))
+import k33_daemons  # noqa: E402
+from k33_daemons import Cluster, Mount, fuse_ok, place_leaders  # noqa: E402
+k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hook build
+
+assert MODE in ('rate', 'count') and 'EFS_EVIDENCE_PORTS' in os.environ
+assert fuse_ok(), 'FUSE unavailable'
+# name, bytes per write(), processes, writes per process, buffer offset from a page boundary
+CELLS = [('4k', 4096, 1, 25000, 0), ('4k', 4096, 8, 5000, 0), ('1m', 1 << 20, 1, 1024, 0),
+         ('1m', 1 << 20, 8, 192, 0), ('1mu', 1 << 20, 1, 1024, 16)]
+
+
+def writer(path, size, count, off, k, gates, out):
+    page = mmap.mmap(-1, size + 4096)
+    buf = memoryview(page)[off:off + size]
+    buf[:] = os.urandom(size)
+    r = {'proc': k, 'written': 0}
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        gates[0].wait()
+        gates[1].wait()
+        r['t0'] = time.monotonic()
+        for n in range(count):
+            struct.pack_into('<QQ', buf, 0, k, n)
+            got = os.write(fd, buf)
+            if got != size:
+                r['short'] = (n, got)
+                break
+            r['written'] += 1
+        r['t1'] = time.monotonic()
+        gates[2].wait()
+        gates[3].wait()
+        r['t2'] = time.monotonic()
+        os.fsync(fd)
+        os.close(fd)
+        r['t3'] = time.monotonic()
+    except OSError as e:
+        r['errno'] = errno.errorcode.get(e.errno, str(e.errno))
+        for g in gates:
+            g.abort()
+    out.put(r)
+
+
+def new_odd(parent, stem, is_dir=False):
+    """A new entry with an odd inode number (group 0); a file inherits its directory's parity."""
+    for n in range(64):
+        p = parent / ('%s.%d' % (stem, n))
+        if is_dir:
+            os.mkdir(p)
+        else:
+            os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+        st = os.stat(p)
+        if st.st_ino & 1:
+            return p, st
+        os.rmdir(p) if is_dir else os.unlink(p)
+    raise AssertionError('no odd inode')
+
+
+def probe(m, c, tag):
+    """The mount's counters and each member's, now."""
+    for n in range(10):
+        before = m.text().count('RPC-PROF calls=')
+        time.sleep(2.1)
+        try:
+            os.stat(m.path / ('absent-%s-%d' % (tag, n)))
+        except FileNotFoundError:
+            pass
+        lines = re.findall(r'RPC-PROF calls=.*', m.text())
+        if len(lines) > before:
+            break
+    else:
+        raise AssertionError('no RPC-PROF line')
+    got = {k: int(v) for k, v in re.findall(r'\b(\w+)=(\d+)', lines[-1])}
+    got.update({k + '_us': int(v) for k, v in re.findall(r'\b(\w+)=\d+/(\d+)us', lines[-1])})
+    members = {}
+    for i in (1, 2, 3):
+        prof = re.findall(r'read-prof:.*? ga=(\d+)/.*? ga_fwd=(\d+)', c.log(i))
+        members[i] = [int(x) for x in prof[-1]] if prof else [0, 0]
+    got['members_ga_gafwd'] = members
+    return got
+
+
+def cell(c, name, size, procs, count, off):
+    r = {'cell': '%s:%d' % (name, procs), 'size': size, 'procs': procs, 'per_proc': count, 'buffer_offset': off}
+    m = Mount(c, 1, 'm-%s-%d' % (name, procs),
+              env=dict(c.env, EFS_RPC_PROF='1') if MODE == 'count' else None)
+    try:
+        d = new_odd(m.path, 'd-%s-%d' % (name, procs), True)[0]
+        files = [new_odd(d, 'f%d' % k) for k in range(procs)]
+        r['file_uid'], r['file_mode'] = files[0][1].st_uid, oct(files[0][1].st_mode)
+        ctx = multiprocessing.get_context('fork')
+        gates = [ctx.Barrier(procs + 1, timeout=600) for _ in range(4)]
+        out = ctx.Queue()
+        ps = [ctx.Process(target=writer, args=(f[0], size, count, off, k, gates, out)) for k, f in enumerate(files)]
+        for p in ps:
+            p.start()
+        try:
+            gates[0].wait()
+            a = probe(m, c, 'a') if MODE == 'count' else None
+            gates[1].wait()
+            gates[2].wait()
+            if MODE == 'count':
+                b = probe(m, c, 'b')
+                idle = probe(m, c, 'c')
+                r['probe'] = {'before': a, 'after': b, 'idle': idle}
+            gates[3].wait()
+        finally:
+            res = [out.get(timeout=700) for _ in ps]
+            for p in ps:
+                p.join(30)
+        r['writers'] = sorted(res, key=lambda w: w['proc'])
+        bad = [w for w in res if 'errno' in w or 'short' in w]
+        assert not bad, bad
+        writes = procs * count
+        w_s = max(w['t1'] for w in res) - min(w['t0'] for w in res)
+        # fsync()+close() of all processes, without the probes' waiting between the two phases
+        t_s = w_s + max(w['t3'] for w in res) - min(w['t2'] for w in res)
+        r.update(writes=writes, write_s=round(w_s, 4), writes_per_s=round(writes / w_s, 1),
+                 mb_per_s=round(writes * size / w_s / 1e6, 2), total_s=round(t_s, 4),
+                 mb_per_s_with_fsync=round(writes * size / t_s / 1e6, 2))
+        for k, (p, _) in enumerate(files):
+            assert os.stat(p).st_size == size * count, (p, os.stat(p).st_size)
+            with open(p, 'rb') as f:
+                f.seek(size * (count - 1))
+                assert struct.unpack('<QQ', f.read(16)) == (k, count - 1), p
+            os.unlink(p)
+        r['content'] = 'size and last block of every file as written'
+    finally:
+        m.close()
+    return r
+
+
+def unlinked(c):
+    """write(), fsync() and pread() on a descriptor whose only name was removed."""
+    m = Mount(c, 1, 'm-unlinked')
+    r = {}
+    try:
+        fd = os.open(m.path / 'gone', os.O_RDWR | os.O_CREAT, 0o644)
+        os.unlink(m.path / 'gone')
+        for call, fn in (('write', lambda: os.write(fd, b'x' * 4096)), ('fsync', lambda: os.fsync(fd)),
+                         ('pread', lambda: os.pread(fd, 8192, 0) == b'x' * 4096), ('close', lambda: os.close(fd))):
+            try:
+                r[call] = fn()
+            except OSError as e:
+                r[call] = errno.errorcode.get(e.errno, str(e.errno))
+    finally:
+        m.close()
+    return r
+
+
+work = Path(tempfile.mkdtemp(prefix='efs-wr-', dir=os.environ.get('TMPDIR')))
+env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
+env['EFS_TRANSPORT'] = 'tcp'
+if MODE == 'count':
+    env['EFS_READ_PROF'] = '1'
+res = {'mode': MODE, 'uid': os.getuid(), 'tree': str(tree), 'work': str(work), 'cells': [], 'verdict': 'NOTRUN'}
+c = Cluster(work, 'c', [1, 2, 3], env)
+try:
+    for i in (1, 2, 3):
+        c.start(i, join=None if i == 1 else 1, quota='8G')
+    c.wait_members((1, 2, 3), 3, timeout=120)
+    place_leaders(c, 1, groups=(0,))
+    place_leaders(c, 2, groups=(2,))
+    res['leaders_before'] = c.leader_placement(1)
+    for spec in CELLS:
+        res['cells'].append(cell(c, *spec))
+        time.sleep(1)
+    if MODE == 'count':
+        res['unlinked_open'] = unlinked(c)
+    res['leaders_after'] = c.leader_placement(1)
+    res['verdict'] = 'RUN'
+except BaseException as e:
+    res['error'] = repr(e)[-3000:]
+finally:
+    c.stop_all()
+    OUT.write_text(json.dumps(res, indent=1))
+print(res['verdict'], res.get('error', ''), ' '.join('%s=%s' % (x['cell'], x.get('writes_per_s')) for x in res['cells']))
+sys.exit(0 if res['verdict'] == 'RUN' else 1)

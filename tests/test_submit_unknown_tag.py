@@ -113,6 +113,7 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 static uint64_t clock_us=5000000;
 static uint64_t now_us_(void){return clock_us;}
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
+#define HOST_RETIRE_LEN 29u
 ''' + frame + gate + r'''
 static int applied_n;static uint8_t last_tag;
 static int apply_cmd(void *app,uint64_t index,uint64_t term,const uint8_t *cmd,uint32_t clen){
@@ -180,6 +181,17 @@ int main(void){
     tb[29]=21;assert(host_tag_refused(0,tb,sizeof tb-1));tb[29]=22;
     tb[2+4+17]=0xff;assert(host_tag_refused(0,tb,sizeof tb));tb[2+4+17]=0;
     assert(!host_tag_refused(0,tb,sizeof tb));
+    /* K204: two TXN_RETIREs pass, as a forwarded batch meets this gate on the leader; a RESOLVE among them, a retire
+     * among RESOLVEs and a retire of 28 or 30 bytes are refused. */
+    uint8_t rb[4+2*(2+29)+1]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_TXN_RETIRE,0,2};
+    for(unsigned i=0;i<2;i++){uint8_t *c=rb+4+i*31;c[0]=0;c[1]=29;c[2]=EFS_MD_CMD_TXN_RETIRE;c[2+20]=(uint8_t)i;}
+    const uint32_t rn=4+2*31;
+    assert(!host_tag_refused(0,rb,rn) && !host_tag_refused(2,rb,rn));
+    rb[37]=EFS_MD_CMD_RESOLVE;assert(host_tag_refused(0,rb,rn));rb[37]=EFS_MD_CMD_TXN_RETIRE;
+    tb[30]=EFS_MD_CMD_TXN_RETIRE;assert(host_tag_refused(0,tb,sizeof tb));tb[30]=EFS_MD_CMD_RESOLVE;
+    rb[36]=28;assert(host_tag_refused(0,rb,rn-1));
+    rb[36]=30;assert(host_tag_refused(0,rb,rn+1));rb[36]=29;
+    assert(!host_tag_refused(0,rb,rn));
     efs_raft_free(r);efs_raft_mem_free(st);
     puts("submit unknown tag: refused with PROTO before the log, log and applied unchanged, next CREATE commits, TXN_BATCH frame gated PASS");
     return 0;

@@ -150,7 +150,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         /* Finite drain work per pass; no cache/append mutex held here.
          * This is a pressure drain, not D27's whole-call recovery protocol. */
         for (int i = 0; i < 16; i++) {
-            if (efs_client_rpc_past_deadline())
+            /* K171: a drain can take B: no further one for a writer whose own wait is over. */
+            if (efs_client_rpc_past_deadline() || efs_buf_pressure_overdue())
                 goto pressure_exhausted;
             efs_ino_t ino = efs_dcache_pressure_ino(after);
             int rc;
@@ -522,8 +523,7 @@ static int efs_fuse_write_run(const char *path, const char *buf, size_t size,
         rc = efs_fuse_write_pass(path, buf, size, offset, fi, refused);
     while (rc == FUSE_UNIT_GATED &&
            !(rc = fuse_unit_gate_wait("write", size, offset, fi, &gated, refused)));
-    if (gated.since_ms)
-        efs_wait_end(&gated, NULL);
+    efs_client_unit_gate_end(&gated);
     return rc;
 }
 
@@ -862,8 +862,7 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
         rc = efs_fuse_write_buf_pass(path, buf, offset, fi, refused);
     while (rc == FUSE_UNIT_GATED &&
            !(rc = fuse_unit_gate_wait("write_buf", size, offset, fi, &gated, refused)));
-    if (gated.since_ms)
-        efs_wait_end(&gated, NULL);
+    efs_client_unit_gate_end(&gated);
     return rc;
 }
 
@@ -905,8 +904,13 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
      * K35 (D42): prove each stripe this client wrote to the file, COMMIT
      * on the nodes holding its fragments only; with one of them away the
      * stripe is marked degraded before success, with two away EIO. */
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
+        /* K171: the caller's deadline stays the end; a plain fsync has none. */
+        struct efs_wait_scope scope;
+        efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
         rc = efs_client_data_commit(file);
+        efs_wait_scope_leave(&scope);
+    }
     t1 = stats_now_ms();
     if (rc == EFS_ERR_QUOTA) {
         efs_fuse_log_err("fsync", rc, ino, 0, 0, NULL);
