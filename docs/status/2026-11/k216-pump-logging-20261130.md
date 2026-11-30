@@ -16,8 +16,9 @@ the stop and the member logs after it.
 
 `pump_logging_profile.py` (opt-in `await_iostats`, set by the test's first run): after the `io-stats` read, while the
 members still run, wait for the `iostats:` line in the log of every member that reports operations. It is the existing
-log-event wait with its existing 30 s bound; no sleep, no budget row changed (95 s, 2 slots). A member that never logs
-the line fails there.
+log-event wait with its existing 30 s bound; no sleep added, no budget row changed (95 s, 2 slots). A member that
+never logs the line fails there. The condition is the test's own (the same `ops=` expression as its assertion, over the
+`io-stats` classes, any of which makes the member print the line).
 
 Not done: a statistics line at shutdown. It is a change to the member's shutdown path (the telemetry mailbox may drop
 a render, and a blocked log sink must not hold up exit, K79). For an operator it adds little: the counters can be
@@ -47,8 +48,12 @@ Merged head `54d8e2cc7` (devel `f1d2ead3f` merged in; the same base tarball plus
 `test_stop_blocked_stderr`, the other test that uses the profile, 1 of 1. The 100 runs were not repeated there.
 
 Cost, 5 runs each, alternated, one at a time: without the change 82.3 to 91.4 s (median 85.8), with it 83.5 to
-90.8 s (median 87.7). The ranges overlap. The wait itself can add up to one 5 s period when a line is still missing.
-The 95 s row has little room on this host with or without the change.
+90.8 s (median 87.7). The ranges overlap. The wait returns at once when the line is already logged, so only a run in
+which a line is still missing pays: up to one 5 s period, two if a render is dropped. The 95 s row has little room on
+this host with or without the change. If a gate host exceeds it because of this wait, the wait can move to after the
+checked unmount, while the members still run, so that the unmount's own seconds cover the period; not done.
+
+Load during the 100 runs: 1-minute load average 6.5, 7.9 and 5.1 at three samples during the loop (24 cores).
 
 ## Runs that do not count
 
