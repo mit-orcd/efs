@@ -1728,6 +1728,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k211_append_beside.py
 	python3 tests/test_k204_own_marks.py
 	python3 tests/test_k209_late_prepare.py
+	python3 tests/test_k190_size_past_refused.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py

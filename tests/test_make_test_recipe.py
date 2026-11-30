@@ -17,7 +17,6 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
-    'tests/test_k190_size_past_refused.py': 'K190 live reproducer, run by hand: no budget row until it is reliable and the gate has room; see docs/status/2026-11/k190-piece1-cut-20261130.md',
     'tests/test_u1_flush_direct_mounted.py': 'U1 deterministic mounted experiment requires an explicitly fault-enabled client and fresh --work /tmp/efs-U1-* plus external --out, approved AMD preflight/gate and checked cleanup; unqualified Linux/live gate remains NOTRUN, see docs/status/2026-11/u1-flush-direct-order-20261118.md',
     'tests/test_xattr_replay_live.py': 'Manual Linux FUSE regression requiring a fault-enabled client; frozen original negative control and repaired live path are recorded in results/soak/mac-20261120-repair.md',
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
