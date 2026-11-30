@@ -86,7 +86,7 @@
     "scripts/check_put_lifecycle.py": 1,
     "scripts/client.sh": 14,
     "scripts/client_processes.py": 40,
-    "scripts/d4_progress.py": 66,
+    "scripts/d4_progress.py": 68,
     "scripts/dead_symbols.sh": 1,
     "scripts/decoder_check.py": 2,
     "scripts/decoder_source.py": 3,
@@ -2793,7 +2793,7 @@
     "scripts/check_put_lifecycle.py": "c826d860f3709eebd8718e74fb2ad43621a089063c75df72c364f860d984f933",
     "scripts/client.sh": "72cbc9216f4029c0cc653651eaf2372ba28ef90d204c0d4ee246f2c4630d9c69",
     "scripts/client_processes.py": "932476d26bf4a98969e5977d91522a08653fb6b5d1f9a2c029b503a958e161e0",
-    "scripts/d4_progress.py": "7607b872303cd3eef3b52e2c8fa53717a8ec95db492e7b4883cb7b3fec275a63",
+    "scripts/d4_progress.py": "7587700454a345d605b664a89c2f8414d0021b6d857225ae172a1ff05d3e964a",
     "scripts/dead_symbols.sh": "74a9b1c2d33c320406ce6e02c5a00567875caffbeae786407c8f5a8eda85213d",
     "scripts/decoder_check.py": "d6ef4e09acd7bbf282685a5e4d4cda872ceff2a046619088e9adea8018793dda",
     "scripts/decoder_source.py": "dde7f8a2989233b7e951afc6bd0582df74fdf544935486e5628dd46518894143",
@@ -3275,7 +3275,7 @@
     "scripts/evidence/k171/put_windows.py": "b07d7110161e6c38bf48c0727643d68802d1d1c8c27d8641f640bf876eccf4d7",
     "scripts/evidence/k171/reclaim_flush_fire.py": "edcd513bd7eb7c33e051b2e3545b5ae6acfea3051aed38ef17db5fce0bc4b565",
     "scripts/evidence/k171/reclaim_mutants.py": "8dea8b7b205ab62c551d83609125b9f185d6abd341c604f5af2d370327f96cdd",
-    "scripts/evidence/k171/report_lost_patch.py": "b95bc0d0f4dfd3bd49511b6fe5974251284df2f8d32a8868a8c72daf7078d859",
+    "scripts/evidence/k171/report_lost_patch.py": "5763e8091af71b38b30560e4ca3fd146fd5bd9762af62725c85e59012d96195f",
     "scripts/evidence/k171/report_rounds.py": "046f30a4303b4a973a9e7f9bdda6e9729e14ae71448a4c1a810e6b909359ba99",
     "scripts/evidence/k171/report_slots_fire.py": "2abaff1af39338c30dac26bfb8774922fa58f0945677bd6be5dc988c4417c8d7",
     "scripts/evidence/k171/report_smallfiles.py": "740d4bf424037a6e54ad6ee351224595b574076c21e22d7990824697b5066754",
@@ -3291,7 +3291,7 @@
     "scripts/evidence/k171/ticket_stream_loop.sh": "d558dbd02b47208a6cf57cedcb7dbb50ea0d709aa8a8374c590384aa4234681a",
     "scripts/evidence/k171/tsan_class.py": "ece5bc0925f2850e1db0c8bd0f00b3a6d06b1d1214909e36a32b6b1be1cfcb45",
     "scripts/evidence/k171/txid_census.py": "5c53badfff33229df0616c0e613988c7dc4c5ed512c78a3a91581cb222959244",
-    "scripts/evidence/k171/unknown_drain.py": "fe9dd578f3f6f02a583cb8f36f875c3006857001cd733f5ec9d928d48faa8bde",
+    "scripts/evidence/k171/unknown_drain.py": "d64b93a484cc97011b6ed76ddc847e86b82d6cea55f7324edd4203ee4e04e92f",
     "scripts/evidence/k171/unread_capture_patch.py": "6eb8a23bf658144cb345ccf885308cdf5062a1fe029cafa991d614ca8d71650f",
     "scripts/evidence/k171/window.sh": "311a7c1572346202691074c82c3b8d221ee846d85c3b0a46e3fb8bdc90a22118",
     "scripts/evidence/k171/window_probe.py": "f2cd881cb5f963d0876047971a060d27c62905effb548f3a12bb43ba4e7e8987",
@@ -5381,10 +5381,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4210
+    "calls": 4211
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "98a5dd2e8e6125b3940f6f6323fadd5760fdfc14"
+  "source_commit": "f95f146f636bcbfcf566315734c6fd650bf3a292"
 }
