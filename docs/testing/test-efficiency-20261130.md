@@ -1,8 +1,57 @@
 # D39 coverage and test efficiency qualification — 2026-11-30
 
-The test-harness changes are accepted with explicit open gates. Focused
-qualification passes; the native gate remains INCOMPLETE and the live gate
-retains one reproduced baseline failure. These results do not close release gates.
+The harness changes are qualified with explicit exceptions below. All existing
+coverage and time limits remain. Source-bound original failures are retained;
+these results do not close unrelated release gates.
+
+## Current combined qualification
+
+Tested canonical base: f1d2ead3fa7d7cc7c5ad5716597a7536bb76caaf.
+Subsequent devel 93154ed2586d586b0adc04972cc3d9b79681186a records cleanup only;
+its four changed documentation files affect no graph input or runtime/test code.
+It is incorporated without relabeling or restarting the frozen code run.
+Frozen combined code source: d2bd3afc6d1c1202378b0203050ba60936aecf8a.
+Tree: dbf52a89e78db260464d0623272e0df4f29e4a61.
+Product and core model bytes are identical to this canonical base; only the
+reviewed harness, tests, catalogue and documentation differ. The incoming
+permission/REPORT changes are independently source-bound in the Windows
+qualification report; they are now composed with these harness changes.
+
+Native on fcstor005, exact combined source above:
+
+```text
+TOTAL 981 FAIL 0 NOTRUN 1 STATUS INCOMPLETE (1090s) OVERBUDGET 3 HOSTLIMIT 1 BUILD 0s
+NOTRUN	286	python3 tests/test_qualify_rdma_live.py	PASS test_qualify_rdma_live (RDMA hardware runs NOTRUN here)	host limit
+OVERBUDGET	464	33.6	30	python3 tests/test_pack_compact_progress.py
+OVERBUDGET	918	46.4	35	python3 tests/test_k36_recovery.py
+OVERBUDGET	945	10.1	10	./tests/test_txn_retire
+```
+
+Recipe, generated-settings and docs checks all exit 0. All six new regression commands and the five incoming Windows regression commands remain in the full catalogue.
+
+The unchanged K36 case also ran alone on this exact source: 24.093/35s, exit 0. Its pooled46.4/35s overrun remains recorded; one idle pass does not prove the cause or erase the full-run timing failure. No schedule or deadline changed.
+
+| Final live mode on fcstor009 | Exit | Seconds |
+| --- | --- | --- |
+|Ordinary GC|0|43.867|
+|WAL-tail recovery|0|54.128|
+|KV-WAL persistence|0|17.586|
+|Applied replay, default|0|23.141|
+|Expiry|0|95.527|
+|Session append|0|55.931|
+|Deferred close|1|192.089|
+|Applied replay, cursor request|0|22.841|
+
+Focused: all 11 commands PASS. D39 three shards took 37.506/14.631/7.974s under unchanged 45/25/10s limits; serial reference 162.795s PASS. Final coverage is independently audited in d39/final-a8-coverage-audit.json.
+
+Normal efsd SHA256, native: `5b222717c301041b77ece1392ba5c4459604e1464490ef4d610aec94b2fd02ab`; live: `63d426721cba6a3812007111bb490021e54f8f2713ff3d591d14af9f425be75c`. Full per-binary before/after hashes, exact commands and all tracked source hashes are in phase identity/complete manifests, verified SHA256SUMS and collection manifests.
+
+The three-shard D39/serial model, original failures and fixed source identities remain distinct. No whole-suite speedup or completed release qualification is inferred. The known deferred-close failure is retained if the final table reports exit 1.
+
+
+The final publication must be a documentation-only descendant of this tested
+source. Record the actual merge identity/equivalence in merge-record.json and
+actual deleted paths in PRUNED.txt after cleanup.
 
 ## Scope and preserved coverage
 
@@ -56,10 +105,13 @@ native interval/cursor/error/fallback tests remain.
 Initial devel: e0d74a62a63ba113efc6f83617aabc2c477c4ecd.
 The candidate incorporated wave 176 (0ab43251a4bbc20321c5cc8b22e9c49a68b3c071)
 and wave 177 (19229fbd37f2b475c6e840f5b71cf64e6a3aa9a2) without a merge hold.
-Latest code candidate: 477557c3170621ab42fd229475045d32627ae8b2,
+Wave-177 code candidate: 477557c3170621ab42fd229475045d32627ae8b2,
 tree 515aa5bcb3387dc94dcf200860745862d66495ff.
-Merge only a documentation-only descendant of this tested tree. Record its
-exact identity and equivalence check in merge-record.json in the evidence root.
+The expected-head merge guard refused before any canonical mutation when
+Windows corrections landed as f1d2ead3fa7d7cc7c5ad5716597a7536bb76caaf. The
+combined native catalogue has 981 commands: incoming 975 plus six regressions.
+No existing numeric time budget changed. Fresh combined qualification is
+recorded above; older source-bound receipts are retained below.
 
 Linux hosts fcstor005 (native) and fcstor009 (live/focused): AMD EPYC 7402P,
 24 cores, Python 3.9.25, Linux 5.14.0-687.39.1.el9_8, native build jobs 16,
@@ -106,7 +158,7 @@ explicit environment through the sole caller and adds an actual-call wiring
 regression. No test result from that invalid intermediate is represented as
 Linux qualification. Original failures remain sealed, never replaced by reruns.
 
-## Final results
+## Wave-177 qualification before the concurrent Windows merge
 
 All final live modes used source 477557c3170621ab42fd229475045d32627ae8b2.
 Seven pass; deferred-close fails its unchanged cold-frontier oracle.
@@ -157,23 +209,23 @@ with the existing K191 record and unmodified controls. This work does not
 resolve the product's live-owner cold cleanup issue.
 
 The native recipe reports the RDMA hardware integration case NOTRUN
-with its standing host-limit marker; no hardware pass is claimed. The two unchanged
-pack-compaction/transaction-retirement timing gates remain open on fcstor005
-in the final run as well. A zero case exit is not a timing
+with its standing host-limit marker; no hardware pass is claimed. The earlier pack-compaction/transaction-retirement overruns remain recorded.
+The current combined native summary above is authoritative for this run’s
+remaining timing gates. A zero case exit is not a timing
 PASS; a wrapper exit or FAIL 0 is not a complete native gate when NOTRUN and
 OVERBUDGET remain. There is no live marker-EIO fallback claim when no marker
 write was observed. No overall release or endurance verdict is inferred.
 
 Graph rebuild uses the repository's canonical builder; current graph has
-28,917 nodes/117,950 edges, eight navigation checks PASS, and 15 graph tests
+29,053 nodes/118,521 edges, eight navigation checks PASS, and 15 graph tests
 PASS. Known extraction gaps remain: protocol.h partial parse, 101 symbol-less
-files, 4,268 unresolved call edges. The graph is navigation aid, not test proof.
+files, 4,336 unresolved call edges. The graph is navigation aid, not test proof.
 
 ## Review and cleanup
 
 Three Sol-low agents implemented and cross-reviewed the changes; parent review
-caught and fixed the environment wiring defect. All original 969 budget rows
-remain (970 recipe commands), plus six regressions, for 976 native commands.
+caught and fixed the environment wiring defect. All current-base 974 budget rows remain (975 recipe commands), plus six
+regressions, for 981 native commands.
 Final preservation audit records product/core-model byte identity and graph
 input hashes. Task source bundles retain even the unused mechanical D39
 experiment; it is not merged. Cleanup removes only task-owned scratch,
