@@ -446,19 +446,30 @@ static void test_leader_wait_heartbeat_mark(void)
     assert(grouped.cut == HOST_CUT_LEADER); /* the first cause stays */
     host_leader_wait_disarm(&grouped);
     host_leader_wait_disarm(&loose);
-    /* a marked target is refused, never linked; the next verdict that clears the mark allows it again */
+    /* a mark that stood at begin ends nothing: the target is asked, and the next cycles leave it alone */
     close(l[0]); close(l[1]);
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, l));
     host_leader_wait_begin(&loose, gv, HOST_WAIT_NO_GROUP);
     loose.target = 3;
-    assert(host_leader_wait_arm(l[0], &loose) && loose.cut == HOST_CUT_MARK && open_socket(l[1]));
+    assert(!host_leader_wait_arm(l[0], &loose) && !loose.cut);
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(!loose.cut && open_socket(l[1]));
+    /* answered, then marked again: a new mark, and it cuts */
+    host_peers_heard(gv, 0, 0);
+    assert(!loose.cut);
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(loose.cut == HOST_CUT_MARK && !open_socket(l[1]) && !other.cut && open_socket(o[1]));
+    host_leader_wait_disarm(&loose);
+    /* a mark that arrived between begin and arm is refused, and the socket never linked */
+    close(l[0]); close(l[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, l));
     host_peers_heard(gv, 0, 0);
     host_leader_wait_begin(&loose, gv, HOST_WAIT_NO_GROUP);
     loose.target = 3;
-    assert(!host_leader_wait_arm(l[0], &loose) && !loose.cut);
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(host_leader_wait_arm(l[0], &loose) && loose.cut == HOST_CUT_MARK);
     host_peers_heard(gv, 1u << 2, 1u << 2);
-    assert(other.cut == HOST_CUT_MARK && !open_socket(o[1]) && !loose.cut && open_socket(l[1]));
-    host_leader_wait_disarm(&loose);
+    assert(other.cut == HOST_CUT_MARK && !open_socket(o[1]) && open_socket(l[1]));
     host_leader_wait_disarm(&other);
     close(g[0]); close(g[1]); close(l[0]); close(l[1]); close(o[0]); close(o[1]);
     free_views(gv);

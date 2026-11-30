@@ -64,7 +64,8 @@ void host_leader_wait_begin(struct host_leader_wait *w, struct group_views *gv, 
 
     host_view_get(gv, group, &v);
     *w = (struct host_leader_wait){.gv = gv, .group = group, .fd = -1, .target = -1,
-                                   .base_term = v.has ? v.term : 0, .base_leader = v.has ? v.leader : -1};
+                                   .base_term = v.has ? v.term : 0, .base_leader = v.has ? v.leader : -1,
+                                   .base_marked = __atomic_load_n(&gv->peers_marked, __ATOMIC_RELAXED)};
 }
 
 /* Link first, then read the view, both under leader_mu: a publish that this read misses scans the list
@@ -77,7 +78,7 @@ int host_leader_wait_arm(int fd, void *wait)
 
     pthread_mutex_lock(&w->gv->leader_mu);
     host_view_get(w->gv, w->group, &v);
-    moved = peer_in(w->gv->peers_marked, w->target) ? HOST_CUT_MARK :
+    moved = peer_in(w->gv->peers_marked & ~w->base_marked, w->target) ? HOST_CUT_MARK :
             v.has && leader_moved(w, v.leader, v.term) ? HOST_CUT_LEADER : 0;
     if (moved) {
         w->cut = moved;
@@ -112,10 +113,11 @@ static void wait_cut(struct host_leader_wait *w, int why)
 void host_peers_heard(struct group_views *gv, uint32_t missed, uint32_t marked)
 {
     pthread_mutex_lock(&gv->leader_mu);
+    uint32_t fresh = marked & ~gv->peers_marked;
     __atomic_store_n(&gv->peers_missed, missed, __ATOMIC_RELAXED);
     __atomic_store_n(&gv->peers_marked, marked, __ATOMIC_RELAXED);
     for (struct host_leader_wait *w = gv->leader_waits; w; w = w->next)
-        if (!w->cut && peer_in(marked, w->target))
+        if (!w->cut && peer_in(fresh, w->target))
             wait_cut(w, HOST_CUT_MARK);
     pthread_mutex_unlock(&gv->leader_mu);
 }

@@ -182,8 +182,6 @@ def inode_peer():
         a = r.index(sig)
         return r[a:r.index('\n}', a) + 3]
     return ('#include <stdint.h>\n' + forward_decls().split('struct host_fwd {')[0] + r"""
-static void host_peers_get(const struct group_views *gv,uint32_t *missed,uint32_t *marked)
-{(void)gv;*missed=*marked=0;}
 static void host_leader_wait_begin(struct host_leader_wait *w,struct group_views *gv,uint8_t g)
 {*w=(struct host_leader_wait){.gv=gv,.group=g,.fd=-1,.target=-1};}
 static int host_leader_wait_arm(int fd,void *wait){(void)fd;(void)wait;return 0;}

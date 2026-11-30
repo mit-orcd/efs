@@ -5302,8 +5302,6 @@ struct host_fwd {
     int lost;        /* the last exchange was cut and brought no reply: send it again */
     int cut;         /* any copy ended that way, so the command's outcome may be unknown */
     int replied;     /* an exchange of the last routing call brought a reply */
-    int marked;      /* a copy of the last routing call was refused or cut for a down mark */
-    int mark_logged;
 };
 static __thread struct host_fwd *host_submit_fwd;
 
@@ -5362,13 +5360,6 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
         if (left < io_ms)
             io_ms = left;
         f->lw.target = rid;
-        uint32_t missed, marked;
-        host_peers_get(&h->gv, &missed, &marked);
-        if (marked >> rid & 1u) { /* arming would refuse: leave the pooled connections alone */
-            f->lw.cut = HOST_CUT_MARK;
-            rc = EFS_ERR_IO;
-            goto out;
-        }
         const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, &f->lw, &f->lw.cut};
         pc = server_peer_conn_get_armed(host, port, &ar);
     } else {
@@ -5431,7 +5422,6 @@ out:
         f->replied |= rc == EFS_OK;
         f->lost = rc != EFS_OK && f->lw.cut;
         f->cut |= f->lost;
-        f->marked |= f->lost && f->lw.cut == HOST_CUT_MARK;
     }
     if (payload != stack)
         free(payload);
@@ -5475,6 +5465,11 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
      * rather than failing the client's op or parking on a chain of
      * forwards. Each retry re-reads the local replica's leader view. */
     host_deadline_us(&end, (long)HOST_READ_TRIES * HOST_TICK_US);
+    /* K205: the caller read this earlier; a member marked since then is not asked on its word alone. */
+    uint32_t missed, marked;
+    host_peers_get(&h->gv, &missed, &marked);
+    if (prefer_rid >= 0 && prefer_rid < 32 && marked >> prefer_rid & 1u)
+        prefer_rid = -1;
     for (;;) {
         /* Inherited read scope bounds routing retries; mutations keep their
          * existing uncertainty handling. */
@@ -5504,7 +5499,9 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
         int io_ms=host_submit_read_only(cmd,clen)?HOST_READ_TRIES*HOST_TICK_US/1000:EFS_IO_TIMEOUT_MS;
         rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);
         if (rc != EFS_OK) {
-            if (host_past_deadline(&end))
+            /* K205: a new mark ends this routing call: the next copy starts after it. */
+            if (host_past_deadline(&end) ||
+                (host_submit_fwd && host_submit_fwd->lw.cut == HOST_CUT_MARK))
                 return rc;
             usleep(HOST_TICK_US);
             skip = rid;
@@ -5572,12 +5569,11 @@ static void host_submit_self(uint8_t group, const uint8_t *cmd, uint32_t clen,
 }
 
 /* K205: a resendable command does not wait out the transport bound on a member that stopped leading or is
- * marked down. The exchange ends when the local replica learns another leader, or at the mark, and the
- * command goes to whoever the next answer names, which may be this member. host_remote_cmd_impl runs once
- * per copy, so its routing window starts again after a cut; the transport bound is one budget for all
- * copies. A window without a verdict in which a mark refused a copy starts another one: the leader every
- * answer names is marked, and either the leader changes or a probe is answered. Once a copy was cut its
- * outcome is unknown, so anything but a verdict ends as the transport failure it would have been. */
+ * newly marked down. The exchange ends when the local replica learns another leader, or at the mark, and the
+ * command goes to whoever the next answer names, which may be this member or the marked one again.
+ * host_remote_cmd_impl runs once per copy, so its routing window starts again after a cut; the transport
+ * bound is one budget for all copies. Once a copy was cut its outcome is unknown, so anything but a verdict
+ * ends as the transport failure it would have been. */
 static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
                                   const uint8_t *cmd, uint32_t clen,
                                   struct efs_msg_raft_mkfs_reply *rep, int prefer_rid)
@@ -5586,7 +5582,7 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
 
     for (;;) {
         host_leader_wait_begin(&f.lw, &h->gv, group);
-        f.lost = f.replied = f.marked = 0;
+        f.lost = f.replied = 0;
         int led = host_local_leader(h, group);
         if (led == h->raft_id && !host_group_incompatible(h, group)) {
             host_submit_self(group, cmd, clen, rep);
@@ -5601,14 +5597,12 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
         int rc = host_remote_cmd_impl(h, group, cmd, clen, rep, prefer_rid);
         host_submit_fwd = NULL;
         int none = rc != EFS_OK && (!f.replied || rc == EFS_ERR_NOT_PRIMARY); /* no verdict */
-        if (!f.lost && !(f.marked && none && efs_iostats_now_us() < f.end_us))
+        if (!f.lost)
             return f.cut && none ? EFS_ERR_IO : rc;
         prefer_rid = -1;
-        if (!f.marked || !f.mark_logged) /* a mark that stays would log once a window */
-            efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d why=%s\n",
-                    cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group),
-                    f.marked ? "mark" : "leader");
-        f.mark_logged |= f.marked;
+        efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d why=%s\n",
+                cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group),
+                f.lw.cut == HOST_CUT_MARK ? "mark" : "leader");
     }
 }
 
@@ -6579,10 +6573,6 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         return -1;
     struct host_leader_wait wait, *w = NULL;
     if (host_inode_resendable(req_type, reqlen)) {
-        uint32_t missed, marked;
-        host_peers_get(&h->gv, &missed, &marked);
-        if (marked >> rid & 1u) /* arming would refuse */
-            return -1;
         w = &wait;
         host_leader_wait_begin(w, &h->gv, HOST_WAIT_NO_GROUP);
         w->target = rid;

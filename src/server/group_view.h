@@ -159,20 +159,22 @@ struct host_leader_wait {
     struct group_views *gv;
     uint64_t base_term;
     int base_leader;
+    uint32_t base_marked; /* members already marked down at begin: that verdict ends nothing here */
     int target; /* raft id the request goes to; set by the caller before arming */
     int fd;
     int cut;    /* HOST_CUT_*: the socket was shut, or arming was refused; read after disarm */
     uint8_t group;
 };
-/* Take the view the target is picked from. */
+/* Take the view the target is picked from, and the marks it is picked under. */
 void host_leader_wait_begin(struct host_leader_wait *w, struct group_views *gv, uint8_t group);
 /* struct server_peer_arm callbacks (ctx is the wait). arm returns 1, with cut set and nothing armed, when
- * the group has moved already or the target is marked down. disarm must run before the fd is closed or
+ * the group has moved or the target was marked down since begin. disarm must run before the fd is closed or
  * handed back; it may run twice. */
 int host_leader_wait_arm(int fd, void *wait);
 void host_leader_wait_disarm(void *wait);
 /* The heartbeat's verdict on every member, bit = raft id: `missed` did not answer the last probe, `marked`
- * is marked down. Each call replaces the last one and shuts every armed wait whose target is marked. */
+ * is marked down. Each call replaces the last one and shuts the armed waits whose target it newly marks:
+ * a mark is an event. A member that stays marked, and that a reply or Raft still names, can be asked. */
 void host_peers_heard(struct group_views *gv, uint32_t missed, uint32_t marked);
 void host_peers_get(const struct group_views *gv, uint32_t *missed, uint32_t *marked);
 

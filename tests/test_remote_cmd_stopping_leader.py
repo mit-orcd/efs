@@ -20,7 +20,10 @@ code = r'''
 #include <time.h>
 #define HOST_TICK_US 5000
 #define HOST_READ_TRIES 80
-struct efs_raft_host { int raft_id; };
+struct efs_raft_host { int raft_id; int gv; };
+#define HOST_CUT_MARK 2
+static struct { struct { int cut; } lw; } *host_submit_fwd; /* K205: not a re-sending forward */
+static void host_peers_get(const int *gv, uint32_t *missed, uint32_t *marked) { (void)gv; *missed = *marked = 0; }
 static uint64_t now_us, elected_at_us;
 static int stopping_calls, new_leader_calls, picks;
 static int usleep(unsigned us) { now_us += us; return 0; }
