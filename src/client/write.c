@@ -371,7 +371,7 @@ struct unit_gate {
 };
 static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino);
 static void unit_gate_drop(struct unit_gate *g);
-static __attribute__((unused)) void unit_gate_cut(uint64_t floor);
+static void unit_gate_cut(uint64_t floor);
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
@@ -2568,6 +2568,8 @@ static uint32_t report_cut_files(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
         if (cut != UINT64_MAX && (!car || (hi > lo && car[hi - 1].ci >= from)) &&
             !report_hold_file(ino, from, crecs, cseq, pcn, sent, nsent, held, nheld))
             continue;
+        if (cut < lost && hi > lo && car[hi - 1].ci >= from)
+            unit_gate_cut(published); /* K171: new writes past it wait, so the held rounds do not chase them */
         if (gone) { /* and the chunk of the byte itself, whose record was the one given up */
             struct report_held *grown = realloc(*held, ((size_t)*nheld + 1) * sizeof(*grown));
             if (grown) {

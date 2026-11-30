@@ -71,7 +71,7 @@ b = src.index('PTHREAD_MUTEX_INITIALIZER;\n', src.index('static pthread_mutex_t 
 units = src[a:b] + 'PTHREAD_MUTEX_INITIALIZER;\nstatic uint64_t g_unit_version;\n'
 units += 'static __thread const struct efs_chunk_rec *unit_sort_recs;\n'
 units += '\n'.join(fn(n) for n in ('unit_ord_cmp', 'unit_rec_find'))
-shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published'))
+shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published', 'unit_gate_cut'))
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
 product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
@@ -116,6 +116,7 @@ struct put_id {uint64_t gen;};
 static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct put_id *putid_find(efs_ino_t i,uint32_t ci){(void)i;(void)ci;return NULL;}
 struct unit_gate {efs_ino_t ino; int cut; uint64_t floor;};
+static void unit_gate_cut(uint64_t floor);
 static __thread struct unit_gate *t_unit_gate;
 static void unit_gate_drop_locked(struct unit_gate *g){(void)g;}
 struct unit_span;
@@ -282,6 +283,17 @@ int main(void){
  const uint32_t three[2]={0,2};
  begin("unit");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);joined=1;report(&r,three,2);joined=0;
  CHECK(r.nheld==2&&!carries(&r,0)&&r.ir[0].size==0);
+ /* K171: a round that holds records past a byte not yet stored asks its REPORT's gate to refuse new writes past the
+  * published size. Not for a round that holds nothing, nor for a given-up byte, which no round passes. */
+ {struct unit_gate g={.ino=7};t_unit_gate=&g;
+  begin("gate-nothing-held");landed(7,0,CS);dirty(7,1,CS);report(&r,(const uint32_t[]){0},1);CHECK(!r.nheld&&!g.cut);
+  begin("gate-held");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);report(&r,ends,2);
+  CHECK(r.nheld==1&&g.cut&&g.floor==0&&r.ir[0].size==CS);
+  begin("gate-floor-published");g.cut=0;efs_client_published_note(7,0,CS);dirty(7,1,CS);landed(7,2,CS);
+  report(&r,(const uint32_t[]){2},1);CHECK(r.nheld==1&&g.cut&&g.floor==CS);
+  begin("gate-lost-byte");g.cut=0;dirty(7,0,CS);landed(7,1,CS);efs_dcache_discard_dirty("unit");
+  report(&r,one,1);CHECK(r.nheld&&!g.cut);
+  efs_client_published_cut(7,0);t_unit_gate=NULL;}
  /* This client's own truncate still lowers the claim. */
  begin("truncate");landed(7,0,CS);landed(7,1,CS);memset(&r.cap,0,sizeof(r.cap));
  {const uint32_t two[2]={0,1};report(&r,two,2);CHECK(r.ir[0].size==2*CS);

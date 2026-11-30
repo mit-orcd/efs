@@ -86,24 +86,10 @@ def result(call, *args):
         return errno.errorcode[e.errno]
 
 
-def wait_flushed(m, fd, data, mark, lines):
+def wait_flushed(m, mark, lines):
     """Wait for every awaited line in the log after mark, 5 s in all; lines maps a chunk to the line its flush logs.
-    The write-behind sweep can drop the kick of a full chunk stored while it walks (devel does so too). That chunk
-    then waits for a later full-chunk write(), and each later kick flushes one chunk, the first in table order. So
-    every 0.5 s the first chunk whose line is missing is written again; a put-record must then follow that write()."""
-    since = dict.fromkeys(lines, mark)
-    for attempt in range(10):
-        try:
-            return m.wait_log(r'(?s)\A' + ''.join(rf'(?=.{{{since[c]}}}.*{lines[c]})' for c in lines), 0.5)
-        except AssertionError:
-            if attempt == 9:
-                raise
-        log = m.text()
-        ci = next((c for c in lines if not re.search(lines[c], log[since[c]:])), None)
-        if ci is not None:
-            if 'put-record' in lines[ci]:
-                since[ci] = len(log)
-            assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
+    The writer makes no further call meanwhile: K171 sends an idle writer's chunk."""
+    return m.wait_log(r'(?s)\A' + ''.join(rf'(?=.{{{mark}}}.*{lines[c]})' for c in lines), 5)
 
 
 def write_held(m, hold, fifo, fd, data, k=0):
@@ -115,9 +101,9 @@ def write_held(m, hold, fifo, fd, data, k=0):
     for ci in range(N):
         assert os.pwrite(fd, data[ci * BLK:(ci + 1) * BLK], ci * BLK) == BLK
         if ci == k:  # before any chunk above it exists: one the held thread had picked would wait with it
-            wait_flushed(m, fd, data, mark, {k: rf'u1-held phase=detached ino={ino} ci={k}\n'})
+            wait_flushed(m, mark, {k: rf'u1-held phase=detached ino={ino} ci={k}\n'})
     # every PUT above the held one landed (one below it can sit behind the held one in the writer's own queue)
-    wait_flushed(m, fd, data, mark, {ci: f'dcache ino={ino} ci={ci} put-record' for ci in range(k + 1, N)})
+    wait_flushed(m, mark, {ci: f'dcache ino={ino} ci={ci} put-record' for ci in range(k + 1, N)})
     mark2 = len(m.text())
     assert os.pwrite(fd, TAIL, SIZE) == 1  # stays in the writer's cache until close()
     m.wait_log(rf'(?s)\A.{{{mark2}}}.*report-irec ino={ino} ', 5)
@@ -359,7 +345,7 @@ try:
         older = b'1' * BLK  # a whole chunk: write-behind stores it with no further call, and the hook holds that PUT
         mark = len(w.text())
         assert os.pwrite(fd, older, 0) == BLK
-        wait_flushed(w, fd, older, mark, {0: rf'u1-held phase=detached ino={ino} ci=0\n'})
+        wait_flushed(w, mark, {0: rf'u1-held phase=detached ino={ino} ci=0\n'})
         # The held chunk has no stored object now: the first record a REPORT can carry for it is of the newer bytes.
         give.write_text('0\n')
         mark = len(w.text())

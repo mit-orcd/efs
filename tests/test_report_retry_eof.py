@@ -43,6 +43,7 @@ static int __attribute__((unused)) efs_client_stat_ino(efs_ino_t ino,struct efs_
 static int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return 0;}
 static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
 static __attribute__((unused)) void efs_client_published_round(void){}
+static __attribute__((unused)) void unit_gate_cut(uint64_t f){(void)f;}
 static __attribute__((unused)) uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
 static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
 struct report_held;

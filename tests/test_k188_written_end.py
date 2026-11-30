@@ -56,6 +56,7 @@ static uint64_t ends[2][8];
 static uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){cache_reads++;if(scaling)return ino*100+ci;assert((ino==0||ino==7||ino==9)&&ci<8);return ends[ino==9][ci];}
 static unsigned data_chunk_size(void){return 131072;}
 static void efs_client_published_round(void){}
+static void unit_gate_cut(uint64_t f){(void)f;}
 static uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
 static uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
 struct report_held;

@@ -18,6 +18,11 @@ OBJECT_OF = ('    if (e && e->object_gen &&\n'
 UNIT_OF = ('        if (!gen && e->object_gen &&\n'
            '            (e->committed_object != e->object_gen || e->committed_seq != e->object_seq))\n')
 M = [
+    # K171's gate, asked by the cut
+    ('gate-not-asked', W, '            unit_gate_cut(published);', '            if (0) unit_gate_cut(published);', UNIT),
+    ('gate-floor-is-cut', W, '            unit_gate_cut(published);', '            unit_gate_cut(cut);', UNIT),
+    ('gate-on-lost-byte', W, 'if (cut < lost && hi > lo && car[hi - 1].ci >= from)', 'if (hi > lo && car[hi - 1].ci >= from)', UNIT),
+    ('gate-with-nothing-held', W, 'if (cut < lost && hi > lo && car[hi - 1].ci >= from)', 'if (cut < lost && hi > lo)', UNIT),
     ('never-gone', W, 'int gone = cut != UINT64_MAX && cut == efs_client_lost_byte(ino);', 'int gone = 0;', UNIT),
     ('gone-without-a-record', W, 'int gone = cut != UINT64_MAX && cut == efs_client_lost_byte(ino);',
      'uint64_t l2;(void)efs_client_published(ino, &l2);int gone = cut != UINT64_MAX && cut == l2;', UNIT),
