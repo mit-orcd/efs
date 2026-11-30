@@ -134,10 +134,28 @@ def run(c,env=None):
 # pool slots did not keep a new two-slot snapshot importer off its disk.
 # Stop-progress also asserts a five-second small-client stop and observes
 # a three-second stalled revoke; keep unrelated pooled I/O off those clocks.
+# Snapshot import, its pump and Raft log rotation each write 190-340 MiB within
+# seconds. Run together at the pool's tail they stalled other tests' fsync past
+# 5 s limits (docs/status/2026-11/gate-budget-20261129.md).
 # Their workloads, age windows and deadlines remain unchanged.
 EXCLUSIVE=re.compile(r"rdma|shutdown|client_processes|server_processes|cluster_stop|opid_admission|"
-                     r"tsan|leak|make_test|fork_oracle|stage_evict_lru|storage_root_inventory|"
+                     r"tsan|make_test_summary|fork_oracle|stage_evict_lru|"
+                     r"test_kv_snap_import$|test_snap_import_pump$|test_raft_rotate_stall|"
                      r"bench|test_soak\.py|test_pack_dup_candidate|test_w166_authority|test_report_stepdown|test_stop_progress")
+# A second lane inside the exclusive phase: the LANE commands run one after the
+# other while the BESIDE commands run one after the other. BESIDE names each
+# command, and every alternative is anchored at the command's start, so a new
+# test or a command that only mentions one of these paths stays alone: no
+# process discovery, and none of the prefill, REPORT or stop-progress clocks
+# above. Every other exclusive command still runs alone, before both.
+# tests/test_make_test_recipe.py models the same split.
+LANE=re.compile(r"^python3 tests/test_(read_proof_shutdown|opid_admission)\.py( |$)")
+BESIDE=re.compile(r"^python3 tests/test_(rdma_(arena|fork_poller|gid|handler_alignment|handoff|memcheck|progress_ready|"
+                  r"registry_probe|reply_budget|setup_reentry|trace)|qualify_rdma_live|"
+                  r"shutdown_(blocked_io|bounded|stuck_worker)|bench_(lookup_walk|published)|session_latch_tsan|"
+                  r"direct_read_fork_oracle|heartbeat_shutdown|gc_reap_shutdown|soak_monitor_shutdown)\.py( |$)|"
+                  r"^\./tests/test_(rdma_(segmented|xprt)|bench_latency)( |$)|"
+                  r"^bin=\$\(mktemp .\$\{TMPDIR:-/tmp\}/efs-rdma-message\.")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
 import threading
@@ -187,7 +205,16 @@ else:
             pending.remove(pick); slots=min(budget(pick[1])[1],jobs); free-=slots
             t=threading.Thread(target=pooled_one,args=(pick[0],pick[1],slots)); t.start(); threads.append(t)
     for t in threads: t.join()
-    for i,c in alone: one(i,c)
+    lane=[ic for ic in alone if LANE.search(ic[1])]
+    beside=[ic for ic in alone if ic not in lane and BESIDE.search(ic[1])]
+    for ic in alone:
+        if ic not in lane and ic not in beside: one(*ic)
+    def second_lane():
+        # its own scratch, as in the pool: the other lane uses TMPDIR itself
+        for i,c in lane: one(i,c,os.path.join(os.environ.get("TMPDIR",os.path.abspath("tmp")),"case-%d"%i))
+    side=threading.Thread(target=second_lane); side.start()
+    for ic in beside: one(*ic)
+    side.join()
 # A command whose worker raised left no verdict: it must not count as passed.
 for i in sorted(set(range(len(cmds)))-completed):
     fails.append((i,1,cmds[i].split("\n")[0][:150],"runner did not complete or capture this command; see the runner's stderr","<runner stderr>"))
