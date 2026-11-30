@@ -3,15 +3,16 @@
 Purpose: reproduce [K144](../k/K144.md) (blocks alpha) again and capture the first wrong read. Facts only, no fix, no
 product change. Earlier attempt: [Nov 20](k144-returning-read-20261120.md).
 
-Verdict: **REPRODUCED** (Nov 30, series 6): one wrong read in 4,742 rounds (949 runs) in six series on three hosts,
-with stores, member and mount logs and the returned bytes kept. The read returned the first 2,896 bytes of the file the
-same mount had read just before, then its own ([below](#the-hit-nov-30-in-posix-terms)). **The mechanism of the hit is
-not shown.** The same shape is reproduced on that host with no fault in efs, by a `fork()` in the reading process during
-the `read()` ([below](#the-same-shape-with-no-fault-in-efs-fork-during-the-read)); whether that is what happened in the
-hit or in the sighting is inference.
-Series 1 to 5 had no wrong read in 3,315 rounds. The loops wrote less than the Nov 29 failing run
-([rates](#write-rate-against-the-failing-run)); the hit came in a series with a median of 427 files per round against
-that run's 2,442.
+Verdict: **REPRODUCED twice** (Nov 30), and the second time **the wrong bytes are the reading process's own memory, not
+data from efs**: a `fork()` in that process overlapped the `read()`, and the wrong range ended at the returned buffer's
+next page boundary ([the second hit](#the-second-hit-nov-30-the-buffers-page-and-a-fork)). The same shape is
+[reproduced on demand](#fork-during-a-read) with no efs fault. That the first hit and the four earlier sightings are
+the same thing is **inference**: each fits (the reading process forks meanwhile, Python 3.9, a RHEL 9 kernel), but
+their buffer addresses were not recorded. No store written on purpose is needed: a multi-threaded reader on one
+`malloc` arena got 52,572 wrong reads of 240,800 while forking, none of 295,746 with `posix_spawn`. The first hit: one
+wrong read in the 4,742 rounds (949 runs) of series 1 to 6 on three hosts, with stores, logs and bytes kept
+([below](#the-hit-nov-30-in-posix-terms)). The loops wrote less than the Nov 29 failing run
+([rates](#write-rate-against-the-failing-run)).
 
 ## The hit (Nov 30), in POSIX terms
 
@@ -31,7 +32,8 @@ Run 55 of the first E3 loop of series 6 (`fcstor013`, `587e15d2c`), round 3, 08:
 - In the stores, each of the two files has its fragment 0 on node 4, fragment 1 on node 1 and fragment 2 on node 2 (the
   returning member), and each file's first bytes were found at the start of its fragments 0 and 2.
 
-Not shown: where the 2,896 bytes were taken from (a client buffer still holding the previous reply, a reply that arrived
+Not shown by this hit's captures (for what the later hit and reproductions show, see
+[above the sighting](#the-second-hit-nov-30-the-buffers-page-and-a-fork)): where the 2,896 bytes were taken from (a client buffer still holding the previous reply, a reply that arrived
 late into a reused buffer, or a server), which fragment replies the mount used, which read path answered, what the
 member's read gate saw (Raft indices were sampled after the read: member 2, group 0, applied 12,809 of a leader's commit
 12,828), and whether the Nov 29 sighting was the same thing. That one read a file of the same size, also got the full
@@ -72,46 +74,158 @@ length, wrong from offset 0, and a right second read; its bytes were not kept.
   repeated (249), was received from two members, on each 4, 1, 1, 32 and 65,536 bytes; no receive of 2,896 bytes. This
   says nothing about the hit's own read, which was not traced.
 
-### The same shape with no fault in efs: fork() during the read
+## The second hit (Nov 30): the buffer's page and a fork
+
+Forking loop (`K144_SHAPE=6 K144_SHAPE_FORK=1`, `fcstor013`, `587e15d2c`), run 4, round 1, member 3 after `SIGTERM`,
+09:29:08 UTC. Capture as changed that morning: it records the returned buffer's distance to its next 4,096 boundary and
+the child processes overlapping the read.
+
+- Call: open and `read()` of acknowledged `r1/w0-00000` (24,074 bytes) through a new mount on the returning member,
+  while a second thread of the test ran `efs-mgmt raft-status` in a loop.
+- Returned: success, 24,074 bytes, no errno. **Bytes 0 to 831 wrong, bytes 832 to the end the written ones** (3 of the
+  first 832 agree by chance).
+- **The buffer's distance to its next page boundary: 832.**
+- The read took 8.9 ms. Two children overlap it: one started 10.7 ms before and ended 3.9 ms into it, one started
+  4.9 ms into it.
+- The 832 wrong bytes are eleven lines of a mount table (`/dev/md0 / xfs rw,...` to `fusectl /sys/fs/fuse/c`), no
+  file's payload. The test process reads `/proc/mounts` itself when it closes a mount (`Mount.mounted()`, 0.6 s
+  earlier); that these are those bytes left in its heap is inference.
+- A second read on the same mount and a read through the writers' mount were right; same inode.
+- Expected: the written bytes.
+
+Kept: the run's work directory on `fcstor013` (`/tmp/efs-facts-k144/run/vol-fork/e3-1/efs-e3c-4mu9670f`),
+`~/efs-artifacts/k144-20261130/fcstor013/vol-fork/`: `hit-1-4.tar.gz` (sha256
+`72301a86f96695776af57224a38f92d89551a8805c89ce274ba06b32524a10b7`), `hit-1-4-capture/` (`1.got`
+`e5b7eb3421a2c0315fd96994e4383532524bb70182c5eeaeb719df532f77510c`, `1.json`
+`5c29f77bed134063de9d3872c76d4a99416fbcbe435825158f130c16f8641f1e`). This hit's stored fragments were not compared.
+
+## fork() during a read
 
 `open(2)` of the Linux manual says `O_DIRECT` I/O must never run concurrently with `fork(2)` when the buffer is in a
-private mapping (the heap included). On `fcstor013` the FUSE module of kernel `5.14.0-687.39.1.el9_8.x86_64` imports
-`iov_iter_get_pages2`, and the client sets direct I/O on every regular file's open (`fuse_fi_direct_io` in
+private mapping (the heap included): the parent can be left with a copy of a page made before the data arrived. efs sets
+direct I/O on every regular file's open (`fuse_fi_direct_io` in
 [`efs_fuse/open.c`](../../../src/client/efs_fuse/open.c), read at `587e15d2c`).
-[`fork_read.py`](../../../scripts/evidence/k144/fork_read.py) `600` (sha256 `6d9d30429f27...735f`; series 6 binaries;
-3 members, one mount, two files with the hit's names and sizes; own user, network, mount and pid namespace; buffered
-open, TCP):
 
-- Call: `preadv()` of the 47,831-byte file into private anonymous memory at byte 1,200, the memory filled beforehand
-  with random bytes; `efs-fuse` held by `SIGSTOP` so that the read is in flight, then `SIGCONT`.
-- With a `fork()` during the call and then one byte stored by the parent in the buffer's first page, below the read
-  range: success, full count, no errno, **bytes 0 to 2,895 of the range are the buffer's old bytes, the rest the
-  file's: 100 of 100.** The old bytes are random bytes the file system never saw.
-- Expected by an application that does not fork: the file's bytes. All right in 100 of 100 each: no action, `fork()`
-  alone, the store alone, `posix_spawn()` followed by the store.
+| host | its wrong reads | kernel | Python | the test's `subprocess.run` | FUSE page references |
+|---|---|---|---|---|---|
+| `fcstor013` | Nov 30, both | 5.14.0-687.39.1.el9_8 | 3.9.25 | a real fork (`strace`: `clone` without `CLONE_VM`) | `fuse.ko` imports `iov_iter_get_pages2` |
+| `fcstor007` | Nov 29 | 5.14.0-687.39.1.el9_8 | 3.9.25 | not traced (same Python) | same import |
+| `fstor007` | Nov 19, three | 5.14.0-687.66.1.el9_8 | 3.9.25 | not traced (same Python) | same import |
+| `amd` | none in 555 rounds | 7.0.0-43-generic | 3.14.4 | `clone3` with `CLONE_VM` and `CLONE_VFORK`: nothing becomes copy-on-write | built in; see the forced test |
+
+Values read on Nov 30; the sighting hosts had not rebooted since their sightings. All five wrong reads before the second
+hit are the E3 prober's assertion (`returning member N served wrong reads`, in each kept log), none from `verify()`.
+
+**Forced, per kernel** ([`fork_read.py`](../../../scripts/evidence/k144/fork_read.py), sha256 `40b6bd035ffe...aea3`;
+`587e15d2c` built on each host; 3 members, one mount, two files with the first hit's names and sizes): `preadv()` of the
+47,831-byte file into private anonymous memory at byte 1,200, filled beforehand with random bytes efs never saw, while
+`efs-fuse` is held by `SIGSTOP`; during the call a child is started and/or the program stores one byte in the buffer.
+"Wrong" is success with the full count and no errno, and part of the range still holding the old bytes.
+
+| during the call (100 trials each) | el9: `fcstor013` 5.14.0-687.39.1, `fstor007` 5.14.0-687.66.1 | `intel2` el10 6.12.0-211.67.1 | `amd` 7.0.0-43 |
+|---|---|---|---|
+| `fork()`, store in the first page below the range | **100 wrong on each: bytes 0 to 2,895 old** | 100 right | 100 right |
+| `fork()`, store just past the range, in its last page | **100 wrong on each: bytes 43,856 to 47,830 old** | 100 right | 100 right |
+| `fork()`, store inside the range, a middle page (an application bug) | **100 wrong on each: that page (bytes 19,280 to 23,375) old**, the stored byte kept | 100 right | 100 right |
+| each of those stores after `posix_spawn()` | 100 right each | 100 right each | 100 right each |
+| nothing; `fork()` alone; each store alone (three places) | 100 right each | 100 right each | 100 right each |
+| `fuse.ko` imports | `iov_iter_get_pages2` | `iov_iter_extract_pages` and `iov_iter_get_pages2` | built in, not examined |
+
+So the el10 and 7.0 kernels did not show it. That their FUSE direct I/O pins the pages (`iov_iter_extract_pages`), where
+el9 only takes a reference, is the explanation by the symbols on `intel2`; which function calls which was not read.
+Python was 3.9.25 (el9), 3.12.15 (`intel2`) and 3.14.4 (`amd`); the child in this test is `os.fork()` on all.
+An earlier version (sha256 `6d9d30429f27...735f`, first-page store only) gave the same on `fcstor013` (100 of 100 wrong,
+controls right) and on `amd` all right for `none`, `fork`, `store` and `fork` then store; its `posix_spawn` variant on
+`amd` deadlocked the script (the child's exec waited for the stopped `efs-fuse` while Python held its interpreter lock),
+which the later version avoids by calling `posix_spawn` through the C library.
+
+**Widened, nothing held but the other members**
+([`fork_wide.py`](../../../scripts/evidence/k144/fork_wide.py), sha256 `f1ec2659ffa6...634c`, `fcstor013`):
+`readv()` held for 1 s by `SIGSTOP` of members 2 and 3, a second thread starting children in a loop (about 850 `fork` or
+3,000 `posix_spawn` per read), the buffer filled with the other file's bytes beforehand.
+
+| buffer, 100 reads each | children by | wrong reads |
+|---|---|---|
+| new heap buffer per read, nothing stored near it on purpose | `fork` | 0 |
+| | `posix_spawn`; none | 0; 0 |
+| new heap buffer, file read in behind a 64-byte header that another thread keeps storing to | `fork` | **100** (97: the first page old from the start of the data; 3: the first and the last page) |
+| | `posix_spawn`; none | 0; 0 |
+| one page-aligned private mapping, read from its start | `fork` | 0 |
+
+The committed `fork_wide.py` (sha256 `11eec78dfcc5...818c`) differs from the one measured above only in starting its
+`posix_spawn` children through the C library and sharing helpers with `fork_read.py`; its smoke on `fstor007`, 6 reads
+per row, gave the header-and-`fork` row 6 of 6 wrong and the other six rows 0.
+
+**Natural, nothing held, no store written on purpose** (`fork_read.py`, second part: one thread loops
+`Path.read_bytes()` over the two files and compares, three threads allocate and drop heap buffers, the main thread
+starts the test's `efs-mgmt raft-status` in a loop, first by `subprocess.run`, then by `posix_spawn`). A wrong read is
+success, the full length, other bytes.
+
+| host, script sha256, seconds per row | glibc `malloc` arenas | children by | reads | children | wrong reads |
+|---|---|---|---|---|---|
+| `fcstor013`, `6d9d30429f27...735f`, 600 | default | `subprocess.run` (fork) | 72,168 | 233,590 | 0 |
+| | default | `posix_spawn` | 167,402 | 563,526 | 0 |
+| | `MALLOC_ARENA_MAX=1` | `subprocess.run` (fork) | 240,800 | 256,518 | **52,572** |
+| | `MALLOC_ARENA_MAX=1` | `posix_spawn` | 295,746 | 623,927 | 0 |
+| `fstor007`, `40b6bd035ffe...aea3`, 60 | `MALLOC_ARENA_MAX=1` | `subprocess.run` (fork) | 20,980 | 20,269 | **104** |
+| | `MALLOC_ARENA_MAX=1` | `posix_spawn` | 33,434 | 39,146 | 0 |
+| | default | `subprocess.run` (fork) | 19,752 | 18,798 | 0 |
+| | default | `posix_spawn` | 29,918 | 39,540 | 0 |
+
+Where the bytes were wrong: `fstor007`, by 4,096-byte pieces of the buffer, 101 the last page only, 2 the first only,
+1 the last page with the other file's bytes in it. The first version records only the shortest wrong start: in its 20
+most frequent shapes (38,516 of the 52,572) the wrong bytes reach the file's last byte. That heap neighbours in the same
+arena are what stores into the buffer's page is inference (stores were not traced). The `fcstor013` run shared the host
+with the forking E3 loop (load average about 54 at its start). Natural runs on `intel2` and `amd`: NOTRUN.
+
+What this shows and does not. On the RHEL 9 kernels tested (5.14.0-687.39.1 and .66.1) a program that forks while one
+of its threads reads from an efs mount can get, with success and the full count, the earlier content of its own memory in
+a partial page of the buffer (the first or the last) when it stores into that page while the read is in flight, and in a
+whole middle page when it stores into the buffer itself (its own error). A multi-threaded Python reader on one `malloc`
+arena did it with no store written on purpose; with default arenas the same loop did not (0 of 91,920 reads on two
+hosts), which bounds nothing for another program. The same loops with `posix_spawn` instead of `fork` gave no wrong read.
+`intel2` (el10, 6.12) and `amd` (7.0) did not do it in the forced test. For the second hit the page boundary, the fork
+and bytes that no file holds are measured; that `efs-fuse` replied with the right bytes there is inference (it was not
+traced). For the first hit (2,896 is a multiple of 16, as a heap buffer's remainder is; the previous file's bytes where
+a freed buffer is reused) and the four earlier sightings it is inference.
+
+Identity of the forced and natural runs: `587e15d2c` built on each host (`fcstor013`: the series 6 rebuild below).
+
+| binary | `fstor007` | `intel2` | `amd` |
+|---|---|---|---|
+| `efs-fuse` | `11167852f3959f2ea77aac301a8159f8df26172b68cb1ba4b7098cb2b07946cd` | `9b5bf6bff64736c97865362af15e728d45de8f3162e917a6a52ddec3122b60bf` | `7c6c4d143be343fdee31818efc672d91cbc3c154d99e01e539081469be17f9f9` |
+| `efs-mgmt` | `e3aac8b134a56a4dfefab6d261421c30eb20054c1539c634e51000d3022c3f60` | `5e3a8ef245605fc702836bf4f6887e37fd5f4fbd4f3f02d25266135340306147` | `ece990d70965cd297577642e1e50a23aaf4748d869a6ab83c8da7c88f77c4b0c` |
+| `tests/faults/efsd` | `676fd3553d891ae6bdaded635e1da22c3ac50b6aecfa1e3eb1bb031abd6acbce` | `40ea4d2af01fc814662b9f315779fc02b1707d0e230a67f889f0932806d95111` | `675bbdee8c282dadb99055e0612e73b37c327360c4a725d97c12a194967626e7` |
+
+Logs, each directory with `SHA256SUMS` (sha256 of that file):
+`fcstor013` and the ORCD shared home, `~/efs-artifacts/k144-20261130/`: `matrix/` (forced on `fcstor013` and
+`fstor007`, the `-v2` files; natural on `fstor007`) `81f9bee4004bd1528b6de8b6416056701367a87047a475ac966fa50178742307`,
+`fcstor013/fork-read/` `3d6eac33368d9c5f58a21026e9f7a48c5a5b9a9388c7a73a76c3e4e25e17ab59`, `fcstor013/fork-wide/`
+`1cbc2f99f1b789ffde80e9d8887fe7c54000f80a9c4cfec89b2daa8bfa903a63`;
+`amd:~/efs-artifacts/k144-20261130/amd/` (`matrix-amd-v2.*`; the other `matrix-amd.*` is the deadlocked earlier
+version) `cbd27f8aa40f5c75ca7c930cc4a2f23ebd3df077afa2fbdb868a03f267e83d5e`;
+`intel2:~/efs-artifacts/k144-20261130/intel2/` `772979237fb4cbc40bd352fe57e6ec41641c3cb01b2f0ff7f975069accf3756f`.
+
+A harness that must not meet this can start children with `posix_spawn` or read in a process that starts none; whether
+efs should do anything about direct I/O is not a facts question. Reproduction, from the root of a built tree: forced on
+every host with `fork_read.py 0` (`TRIALS=100`), natural with `TRIALS=1 VARIANTS=fork+store-before fork_read.py 60`
+under `MALLOC_ARENA_MAX=1`.
 
 ```bash
-TRIALS=100 unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u scripts/evidence/k144/fork_read.py 600"
+TRIALS=100 unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u scripts/evidence/k144/fork_read.py 0"
 ```
 
-The script's second part leaves the deliberate store out (one thread looping `Path.read_bytes()` over the two files,
-three threads allocating, `efs-mgmt raft-status` in a loop, against the same command by `posix_spawn`): a 10 s smoke
-of each had no wrong read in 1,164 and 1,314 reads; the 600 s runs were still going when this was written (NOTRUN as a
-result).
+```bash
+MALLOC_ARENA_MAX=1 TRIALS=1 VARIANTS=fork+store-before unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u scripts/evidence/k144/fork_read.py 60"
+```
 
-How this meets the E3 test, **inference except where marked**: the test's main thread runs `efs-mgmt raft-status` with
-`subprocess.run` about every 0.2 s while the prober thread reads the returning member's mount (read in the test), and on
-Python 3.9.25 that call is a `clone` without `CLONE_VM`, a full fork (measured with `strace`). A heap buffer there ends
-its first page after a multiple of 16 bytes, as 2,896 is; a freed and reused buffer would hold the previous file's bytes
-at offset 0, which is what came back. All five known wrong reads came from the probe mount during catch-up. Not known:
-the hit's buffer address and whether a child started during that read (neither was recorded), which store by the parent
-separated the page, and the kernel and Python of the other sighting hosts (NOTRUN). If this is the cause, a program that
-forks in one thread while another reads from efs can see it on such a kernel, whatever efs sends.
+```bash
+unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u scripts/evidence/k144/fork_wide.py 100"
+```
 
-**The next hit decides.** Since 04:21 EST the capture records the returned buffer's distance to its next 4,096 boundary
-(`page_remainder`), the read's start and end and the child processes overlapping it (checked on `fcstor013` with both
-forced modes). Under this reading the wrong range ends at `page_remainder`, or a few bytes before it by chance, and a
-child overlaps the read; either one false refutes it for that hit.
+On a host without user namespaces, run each through
+[`gate_ports.py`](../../../scripts/evidence/k185/gate_ports.py) with `EFS_EVIDENCE_PORTS` set to free ports (`amd`:
+18600 to 18699, `EFS_EVIDENCE_REUSE=1`).
 
 ## The sighting, in POSIX terms
 
@@ -279,19 +393,26 @@ same method, 1,514 files checked with 0 differences, 10 warnings), so its hashes
 `efs-mgmt` `7bf7342be066d542ccfd830ecba2ea76fbbdc20b1034e21639513d95395202fb`,
 `tests/faults/efsd` `b7fc2de46c6db163e4dd914a5192e345c7a75fda592d83ea2d603be8b1709859`.
 
-Since Nov 30 loops run on `fcstor013` (not yet in the tables): series 7 (from 03:35 EST), the series 6 parameters in a
-new directory, and loops aimed at the hit's shape (from about 04:00), one E3 loop each and no neighbours, with
-`K144_SHAPE=6` (after every restart six fresh mounts on the restarted member reading files two at a time, each pair
-twice: runs 1 to 4 the newest 20 and first 10 acknowledged files, later runs the first 6 three times over and the newest
-12). These extra mounts read on the test's main thread, during which the test starts no process, so by the reading above
-they cannot show a wrong read; from 04:21 one such loop adds `K144_SHAPE_FORK=1` (a second thread runs `raft-status` in
-a loop meanwhile). Two earlier ones set `K144_PROBE_FUSE` for the extra mounts and the test's probe mount to
+Further loops of Nov 30 on `fcstor013` (not in the tables above), all ended by 04:32 EST:
+
+| loop | E3 loops, neighbours | runs | rounds | wrong reads |
+|---|---|---|---|---|
+| series 7: series 6's parameters, new directory, from 03:35 | 5, six | 178 | 890 | 0 (453 of 453 neighbour runs rc 0) |
+| `K144_SHAPE=6`, probe mounts under `strace`, from 04:00 | 1, none | 11 | 55 | 0 |
+| `K144_SHAPE=6`, probe mounts on a sanitizer build, from 04:00 | 1, none | 8 | 40 | 0, no sanitizer report |
+| `K144_SHAPE=6 K144_SHAPE_FORK=1`, from 04:21 | 1, none | 4 | 15 whole | 1, in run 4 (the second hit) |
+
+`K144_SHAPE=6` adds after every restart six fresh mounts on the restarted member reading files two at a time, each pair
+twice (runs 1 to 4 of the two 04:00 loops the newest 20 and first 10 acknowledged files, later runs and the forking loop
+the first 6 three times over and the newest 12). These extra mounts read on the test's main thread, during which the test
+starts no process unless `K144_SHAPE_FORK=1` adds a thread running `raft-status`. The two 04:00 loops set
+`K144_PROBE_FUSE` for those mounts and the test's probe mount to
 [`strace-fuse.sh`](../../../scripts/evidence/k144/strace-fuse.sh) (records every FUSE request and reply and every socket
 receive with its count) or to an AddressSanitizer build of the same tree's `efs-fuse` (`make CC=WRAPPER efs-fuse`, the
 wrapper adding `-fsanitize=address -march=x86-64-v3 -fno-omit-frame-pointer` to `gcc`; sha256
-`8967897c097b743a3d41e4ebc9d0689c95b709c2b0ff0943a69cb003ab1d11f7`; `ASAN_OPTIONS=detect_leaks=0`; stopped about
-04:23 for the forking loop, no wrong read, no report; a sanitizer in `efs-fuse` could not see the reading above). One
-full run of each of the two passed first. Tracing and the sanitizer change timing.
+`8967897c097b743a3d41e4ebc9d0689c95b709c2b0ff0943a69cb003ab1d11f7`; `ASAN_OPTIONS=detect_leaks=0`; a sanitizer in
+`efs-fuse` cannot see a fault in the reading process's memory). One full run of each of the two passed first. Tracing and
+the sanitizer change timing.
 
 ```bash
 K144_SHAPE=6 K144_PROBE_FUSE=$PWD/scripts/evidence/k144/strace-fuse.sh NEIGHBOURS= sh scripts/evidence/k144/loop.sh /tmp/k144-out-strace /tmp/k144-run-strace 1 43200
@@ -335,8 +456,8 @@ and mount logs; 406 MB, sha256 `f66937bb5cb10e73c9ed5df0c4610abee028f0c9caa0ec73
 - The hosts, their CPU counts and the load differ from the failing gate, which ran 8 jobs on 96 CPUs. One E3 loop
   beside the six neighbours, the tests of the failing window, still wrote a median of 27 to 55 % of the failing run's
   files per round. A loop with fewer neighbours, to write faster, was not run.
-- One hit in 4,742 rounds gives no usable rate and says nothing about a difference between hosts or trees; devel
-  `0908af396` was run for 1,005 rounds only (series 1).
+- One hit in 4,742 rounds of series 1 to 6 gives no usable rate and says nothing about a difference between hosts or
+  trees; devel `0908af396` was run for 1,005 rounds only (series 1).
 - No tracing or status sampling ran beside the test, so member 1's applied and commit indices at the probe reads of
   these runs are not known; only the file counts and catch-up times above.
 - A second series with the member's read-path tracing was not run: without a hit rate it would only change the timing.
