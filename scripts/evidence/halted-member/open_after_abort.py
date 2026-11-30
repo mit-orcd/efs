@@ -21,8 +21,7 @@ def patch(old, new):
     src = src.replace(old, new)
 
 
-patch("t = time.monotonic()\nfd = os.open(path, os.O_WRONLY)\n",
-      "t = time.monotonic()\nr['open_at'] = time.time()\nfd = os.open(path, os.O_WRONLY)\n")
+patch("t = time.monotonic()\nfd = ", "t = time.monotonic()\nr['open_at'] = time.time()\nfd = ")
 patch("c.procs[TARGET].send_signal(signal.SIGSTOP)\n        out['tx'] = tx\n",
       "c.procs[TARGET].send_signal(signal.SIGSTOP)\n        out['stopped_at'] = time.time()\n        out['tx'] = tx\n")
 # No descriptor on a mount is held here, so starting the sampler cannot wait on a flush.
