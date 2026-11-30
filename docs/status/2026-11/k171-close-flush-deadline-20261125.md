@@ -3366,7 +3366,7 @@ The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated o
 
 (Section 43 is K208's, on the held branch `claude/k208-fsync-beside-shrink`.)
 
-**Verdict: PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B has no mounted run and `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
+**Verdict: PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B's [mounted run](#piece-b-mounted-nov-30) PASSes where devel FAILs; `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
 
 ### In POSIX terms
 
@@ -3379,7 +3379,8 @@ Expected by POSIX: another file's writeback error is not the errno of this `writ
 
 ### Limits
 
-- **A client with nothing else to send** still leaves the write unpublished: one that only reads, calls `stat()` or writes parts of chunks causes neither event, so nothing says that the next attempt may work. A pace (`EFS_BUSY_PACE_MS`, 50 to 800 ms) would be a timer where no event exists: not added, the lead's call.
+- **A client with nothing else to send** still leaves the write unpublished: one that only reads, calls `stat()` or writes parts of chunks causes neither event, so nothing says that the next attempt may work. `fsync()` or `close()` of the file still publishes it. Ruled by the tech lead (Nov 30): a stated limit; no pace timer and no further hook.
+- **B retries nothing on its own:** a `write()` already waiting tries B again only when another thread's event wakes it. In the mounted case `lifted` the cause ended at 5 s with no other call, and the `write()` still returned -1 `EIO` at 30 s.
 - **B, a lone writer:** the `EIO` that came at once now comes when the wait gives up: at the call's 30 s (both write entry points set that deadline, and the wait scope's own bound, 30 s without movement, cannot end first; piece C, which lifts the cap, changes this). One pass tries candidates until it is back at the first failed one, at most 16 drains. If B's REPORT uses up A's whole 30 s, A still ends `EIO` (piece C). Every `EFS_ERR_IO` from a drain takes this path, not only an unknown outcome.
 - **A, uploads:** only the flush threads give counts back, and only for a PUT of their own that was stored; a PUT stored by `fsync()` or `close()` does not. An upload refused as full (`QUOTA`) is not given back (K176). A chunk that keeps failing is sent again at most once per stored PUT. Partial chunks are not given back, except that the count is of chunks, not of names: in a sweep that also claimed a whole chunk, a partial chunk's failure can count as the whole one's, which costs one more walk (by reading).
 - **A, REPORTs:** one failed file is asked for at a time; above 64 failed files, one ask for the whole set. A file that keeps failing is asked for after REPORTs that work and holds at most one of the 4 REPORT threads meanwhile. An ask that finds the file's own slot held (section 41) is dropped, and the file has already left the failed list: if the holder is not a REPORT that records it again, it waits for a later upload, `write()`, `fsync()`, `close()` or drain. If the ask was dropped because a call was queued for that file ahead of it and that call gives up without a slot, the file also stays the one asked, and no other failed file is asked for until a REPORT of it leaves a slot or it is published. Devel asks for none (both by reading).
@@ -3413,7 +3414,33 @@ Expected by POSIX: another file's writeback error is not the errno of this `writ
 | `test_client_memory.py` alone, 3 runs each | head 3.2 s, devel 2.4 s: its last case now ends at the 800 ms bound of a call without a deadline; its 5 s budget row is unchanged |
 | `stream_cpu.py`: two threads, 256 MiB each, 1 MiB cache target; 16 pairs of runs, devel first in 8 and head first in 8 | `efs-fuse` CPU: devel 1.28 to 1.37 s (mean 1.33), head 1.27 to 1.38 s (mean 1.33). Wall: devel 6.6 to 9.1 s (mean 7.7), head 6.9 to 9.0 s (mean 7.9); both gather near 7 s and 8.5 s; head slower in 8 pairs, faster in 7, equal in 1: no difference established. Whether a failure path ran was not recorded. An earlier series on `4137015a5` had the head slower in 9 of 12 pairs, which led to finding the defect fixed in `34c75eebb`; that it was the cause is not shown |
 
-**NOTRUN:** a mounted PUT that fails after it was sent (`lost_take.py` refuses the take, the step before it), TSan on a mounted client, piece B mounted, `make test-all`, gcc 11, RDMA, a cluster across hosts.
+**NOTRUN:** a mounted PUT that fails after it was sent (`lost_take.py` refuses the take, the step before it), TSan on a mounted client, `make test-all`, gcc 11, RDMA, a cluster across hosts.
+
+### Piece B, mounted (Nov 30)
+
+**In POSIX terms.** The mount's write cache is full of file B and every flush of B ends with no known outcome. A `write()` on file A of the same mount: devel returns -1 `EIO` within milliseconds; this branch returns the count when room appears, and -1 `EIO` only after the call's 30 s. The same for `write()`s on B itself that need room while its uploads are in flight: devel answered some with -1 `EIO`, this branch none.
+
+**The fault** is evidence only: [`report_lost_patch.py`](../../../scripts/evidence/k171/report_lost_patch.py), applied to a throwaway copy of each tree, makes the fault client answer every `REPORT` that carries B with an error of unknown outcome and send nothing. So the outcome arrives at once. A real lost reply arrives after the `REPORT`'s own send and receipt look-up, which can use up the whole 30 s (limit above).
+
+[`unknown_drain.py`](../../../scripts/evidence/k171/unknown_drain.py): `xorinox`, three members and two mounts on one host, TCP on loopback, a 32 MiB write cache (the smallest), B created first so that a drain takes it first, 1 MiB `write()`s on A. Written criteria are in the script; `lifted` is recorded, not judged.
+
+| Case | This branch (`34c75eebb` product code), 3 runs | devel `48893f6a4`, 3 runs |
+|---|---|---|
+| `room`: B holds 24 MiB, A writes 16 MiB | PASS: 16 of 16 returned 1 MiB, slowest 0.08 to 0.11 s, with 159 to 192 `REPORT`s of B lost meanwhile; then `fsync()` 0 on both and the other mount reads both | FAIL: 0, 2 and 2 of 16; the others -1 `EIO`, each within 20 ms |
+| `stuck`: B holds 28.75 MiB, no room | PASS: -1 `EIO` after 30.001 to 30.002 s | FAIL: -1 `EIO` after 2 to 10 ms |
+| `freed`: as `stuck`; at 5 s the fault ends and another thread calls `fsync()` on B | PASS: 1 MiB after 5.15 to 5.17 s | FAIL: -1 `EIO` after 6 to 8 ms |
+| `lifted`: as `stuck`; at 5 s the fault ends and nobody calls anything | -1 `EIO` after 30.001 to 30.002 s | -1 `EIO` after 3 to 21 ms |
+| B's own `write()`s while it is filled that returned -1 `EIO` first (the script writes again) | none; slowest 0.06 to 0.59 s | 1 to 36 in each case |
+
+Binaries (`sha256`, first 16 digits): `fullwait-client` head `c1d46569bae5ed7f`, devel `4add31e4f269bc67`. Logs: `/Users/mike/efs-artifacts/k171-commit5-20261130/b-mounted/` with `SHA256SUMS` (its own sha256 `5bb3d1105f6551d6e00ebbd42eaf0468ea49cb24d07e1a4eed23b242cb2ed428`); `head-1` and `head-2` there ran an earlier script without the count of B's own errors and passed the same cases. Reproduce, in a throwaway copy (Linux with FUSE; a failed case keeps its run directory, remove it):
+
+```bash
+python3 scripts/evidence/k171/report_lost_patch.py . && make -j16 efs-mgmt tests/faults/efsd tests/faults/fullwait-client && python3 scripts/evidence/k171/unknown_drain.py
+```
+
+### Proposal, unassigned: the server holds an owed append cancel
+
+Server code, not designed in detail, not built or measured. **Today:** after a failed `O_APPEND` `write()` the mount cancels its reservation, and no later append of that file is reserved until the cancel is answered; when the server answers `BUSY` (a member not running, or a conflict with another transaction on the file's row) the mount sends it again after 50, 100, 200, 400 and then every 800 ms ([section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29)). **Proposed:** `host_append_abandon` waits for the conflicting transaction to resolve and runs again; while the member is not running it holds the request until the member runs or can name the leader. Both waits end at the sender's deadline. The client's pace for these two answers then goes; a later `write()` that waits for the cancel resumes when the answer arrives instead of at the next step. **Open:** a bound on held requests, and the two other early answers (a session being fenced, a second "unregistered"), which are not traced to any event.
 
 ### The loaded 3.15 s rounds after a `partial` receipt
 
