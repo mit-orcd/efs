@@ -215,14 +215,24 @@ it only loses at `DECIDE` ([above](#how-a-refusal-becomes-eio-code-and-the-trace
 **Server** (`raft_host.c`, `host_pub_unit_commit` and the `REPORT` reply). A new reply status, "this id is aborted,
 nothing of it applied or will: send again under a new id", answered only when all hold:
 
-1. The `REPORT` is **one set**, so one transaction (up to 512 stages, `HOST_PUB_SET_MAX`; the traced flushes are
-   1 MiB, 8 chunks). A larger `REPORT` can have applied an earlier set: it keeps today's answers, and a `STALE` replay
-   drops what applied.
+1. The refused set is the **first** of the `REPORT`, every record lies in a unit of two or more, and packing skipped
+   none as already committed (`n_skip` 0). A set is one transaction: units of one file, at most 512 stages and 64 a
+   lane, no chunk twice (`host_pub_set_len`), so a 1 MiB flush of 8 chunks sent alone is one. A refusal other than
+   `STALE` stops the later sets, and one-chunk records, which publish **before** the sets, are excluded by the rule. A
+   `REPORT` that fails it keeps today's answers.
 2. The set's `ABORT` is known recorded: `DECIDE ABORT` after a refused `PREPARE` returned 0, or `DECIDE COMMIT` was
    answered `PROTO` with `ABORT` recorded, the test K189's `host_aborted_busy` makes (a resend meeting an earlier
    abort, the finisher's or the recovery pass's). `DECIDE` answered `STALE` (verdict reclaimed) says nothing about the
    outcome and stays `STALE`.
-3. No `PREPARE` answered `STALE`: a lost compare keeps today's answer and replay.
+3. Nothing of the `REPORT` answered `STALE`, at packing or at a `PREPARE`: a lost compare keeps today's answer and
+   replay.
+
+Why that covers an **earlier send** of the same id (by reading; needs its unit case): later sets run only after the
+first committed or lost a compare. After a commit a resend skips those records (rule 1); after a lost compare, the later
+sets' records that applied are skipped again, or answer `STALE` if overwritten since (rule 3).
+
+Before the sets the handler also proposes lane activations and lane bootstraps; they publish none of the records. Size
+claims travel in the records' publications, and `host_report_resolve` runs only after OK or `STALE`.
 
 An abort not yet recorded stays `EBUSY`; the next resend finds it recorded and gets the new status. A refused one-chunk
 `REPORT` is no transaction (one command): unchanged.
@@ -231,7 +241,7 @@ An abort not yet recorded stays `EBUSY`; the next resend finds it recorded and g
 unknown one becomes `EIO`). `efs_receipt_run` runs a duplicate again unless the stored outcome is applied, which is safe:
 the id stays aborted. `efs_receipt_outcome` would class the new code `unknown`, and outcomes merge by maximum over the
 attempts of an id, so whoever reads a receipt must take this code as "nothing applied" from the status, not the
-outcome. **Not read:** whether anything in the `REPORT` handler applies before the set besides the size records.
+outcome.
 
 **Mount** (`inode_rpc.c`, `write.c`; **both reserved, K171 session: needs your permission**).
 
@@ -242,8 +252,9 @@ outcome. **Not read:** whether anything in the `REPORT` handler applies before t
   have their own counter and do **not** count towards the loop's `attempt >= 7` cut for other errors: counted there,
   the call would end after eight sends and about 2 s of pauses, sooner than today's resends. A background pass stops
   after the third such round, as for `STALE`; the records stay marked.
-- At the end the loop reports `EBUSY` as today (`fsync()` -1 `EIO`). No `report resolve` is needed: the outcome of the
-  last id is known.
+- At the end the loop reports `EBUSY` as today (`fsync()` -1 `EIO`). After the new status `report_sent` is 0, so the
+  loop's tail skips `report resolve` for it (that id's receipt would read `unknown`); after `EBUSY`, a lost reply, or a
+  budget that ends with a send outstanding, the resolve runs as today.
 - To list at the build: every other user of the `REPORT` reply.
 
 **What this does and does not give.** `fsync()` returns 0 on the first new id whose `PREPARE`s all pass: no intent of
@@ -269,10 +280,13 @@ moved on (a record published without a compare, `unconditional` in `publish.c`, 
 
 **Cost, not measured:** each refused id leaves a decision row and its log entries, as many ids as there are rounds.
 
-**Checks for the build.** Server unit, one case per rule above (recorded, not recorded, twin committed, reclaimed,
-`STALE` verdict, two sets). Client unit: new id, same records, no replay, ends at the budget, background cut. Mounted:
-`below` and `past` 5 of 5 with `fsync()` and `close()` 0 on both mounts **and the file content compared**, `beside`
-still 0 of 5, the K129 cell unchanged, limit (a) again with ids per `REPORT` counted. New `tests/budgets.tsv` rows only.
+**Checks for the build.** Server unit: one case per outcome (recorded, not recorded, twin committed, reclaimed,
+`STALE`, a skipped record, a one-chunk record beside the set, the refused set not first, a resend after a split), and
+a new id sent before its predecessor's `RESOLVE ABORT` has applied (`host_pub_unit_abort` can leave that to the
+finisher; the old stages still stand on the same chunks). Client unit: new id, same records, no replay, ends at the
+budget, background cut. Mounted: `below` and `past` 5 of 5 with `fsync()` and `close()` 0 on both mounts **and the file
+content compared**, `beside` still 0 of 5, the K129 cell unchanged, limit (a) again with ids per `REPORT` counted. New
+`tests/budgets.tsv` rows only.
 
 ### Limits of piece 1
 
