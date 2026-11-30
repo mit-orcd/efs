@@ -25,9 +25,9 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 | Write-back pool, bounce buffers, drain budgets, the sticky PUT error, worker stop | `writeback.c` | `writeback.h`: `efs_wb_enqueue_owned`, `efs_wb_pending`, `efs_wb_sync`, `efs_wb_sync_ino`, `efs_wb_stop` | the pool (`static g_wb`, private with its mutex) | `.writeback` (4; `tests/test_wb_interface.c` links the real `writeback.c`) |
 | Append reservation, publication, pressure flush and background worker | `append.c` | `append.h` | — | `.append` (22) |
 | WRITE admission, store, buffer, FSYNC, FLUSH | `write.c` | `write.h` | — | `.write` (9) |
-| CREATE, MKDIR, UNLINK, STATFS, chmod/chown, SYMLINK, LINK, utimens, TRUNCATE | `namespace.c` | `namespace.h` | — | `.namespace` (8) |
+| CREATE, MKDIR, UNLINK, STATFS, chmod/chown, SYMLINK, LINK, utimens, TRUNCATE | `namespace.c` | `namespace.h` | — | `.namespace` (9) |
 | RELEASE (last-close lease edge, `CLOSE_ADMIT_SPINS`), control drain, RENAME, LSEEK | `release.c` | `release.h` | — | `.release` (5); the retained-release table and its drain are `open.c`, `.open` |
-| POSIX locks, flock, `FUSE_INIT`, readiness pipe | `plock_init.c` | `plock_init.h` | `g_fuse_ready_wr` | `.plock_init` (1): `test_k21_flock_admission.py`; the flock release test is under `.release` |
+| POSIX locks, flock, `FUSE_INIT`, readiness pipe | `plock_init.c` | `plock_init.h` | `g_fuse_ready_wr` | `.plock_init` (2): `test_k21_flock_admission.py`, `test_k207_otrunc_writer.py`; the flock release test is under `.release` |
 | LOOKUP, SETATTR, deep-callback sampling, the K159 retry pin (armed pids, held OPEN leases) | `lookup.c` | `lookup.h`: `lookup_pin_open_done`, `lookup_pin_expire`, `lookup_pin_drop_all` | the arm and pin tables (`static`, private with `k159_mu`) | `.lookup` (6) |
 | The `ll_*_run` operation bodies (xattr, opendir, read/readdir dispatch) | `ll_run.c` | `ll_run.h` | — | `.ll_run` (2) |
 | `efs_fuse_destroy`, the mutation-gated `ll_*` wrappers, the operation table, option parsing, startup, `main` | `main.c` | — | `g_mountpoint` and the stop-control state (`static`) | `.main` (12) |
@@ -86,7 +86,7 @@ compile).
 
 ## Tests
 
-- `python3 scripts/tests_for.py client/efs_fuse` lists all 94 rows; the dotted
+- `python3 scripts/tests_for.py client/efs_fuse` lists all 95 rows; the dotted
   forms above select one file's rows (add `--run` after `make all`).
 - Contract → case maps (Task EU): one row per operation or invariant the
   owner's header states, the case that proves it and the command that runs

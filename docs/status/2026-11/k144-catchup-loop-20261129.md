@@ -16,7 +16,8 @@ wrong read in the 4,742 rounds (949 runs) of series 1 to 6 on three hosts, with 
 I/O and, in one of the cells, on NFS 4 with `O_DIRECT` on the same RHEL 9 kernel
 ([controls](#outside-efs-the-same-trials-on-other-file-systems)); a 7.0 kernel did not show it. With the test harness
 no longer copying the process, the loop that gave wrong reads gave none
-([harness change](#the-harness-change-test-processes-no-longer-forked-by-copy)).
+([harness change](#the-harness-change-test-processes-no-longer-forked-by-copy)); with that harness the test's forking
+shape then ran [655 rounds with no wrong read](#one-whole-run-traced-and-clean-rounds-of-the-forking-shape).
 
 ## The hit (Nov 30), in POSIX terms
 
@@ -97,7 +98,7 @@ the child processes overlapping the read.
 - A second read on the same mount and a read through the writers' mount were right; same inode.
 - Expected: the written bytes.
 
-Kept: the run's work directory on `fcstor013` (`/tmp/efs-facts-k144/run/vol-fork/e3-1/efs-e3c-4mu9670f`),
+Kept (the directory until it was pruned, below): the run's work directory on `fcstor013` (`/tmp/efs-facts-k144/run/vol-fork/e3-1/efs-e3c-4mu9670f`),
 `~/efs-artifacts/k144-20261130/fcstor013/vol-fork/`: `hit-1-4.tar.gz` (sha256
 `72301a86f96695776af57224a38f92d89551a8805c89ce274ba06b32524a10b7`), `hit-1-4-capture/` (`1.got`
 `e5b7eb3421a2c0315fd96994e4383532524bb70182c5eeaeb719df532f77510c`, `1.json`
@@ -258,6 +259,11 @@ unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python
 On a host without user namespaces, run each through
 [`gate_ports.py`](../../../scripts/evidence/k185/gate_ports.py) with `EFS_EVIDENCE_PORTS` set to free ports (`amd`:
 18600 to 18699, `EFS_EVIDENCE_REUSE=1`).
+
+Pruned Nov 30 after the row went to VERIFY (coordinator's ruling): that work directory and the first hit's
+(`/tmp/efs-facts-k144/run/vol1/e3-1/efs-e3c-pt41dvz8`) are removed from `fcstor013`. The two hit archives are kept until
+the row is VERIFIED: each opened, matched its sha256 on this page and held the same files as its directory (`tar -d` before
+removal: only owner and group differ, from the loop's user namespace); `PRUNED.txt` lies beside each.
 
 ## Recorded before: W121, K10, D40
 
@@ -448,6 +454,77 @@ git show 21bcc61cf:tests/k33_daemons.py > tests/k33_old.py
 unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u -B scripts/evidence/k144/start_cost.py k33_old.py 20"
 ```
 
+### One whole run traced, and clean rounds of the forking shape
+
+Verdict: **PASS: 655 rounds of the forking shape with the changed harness, no wrong read; one whole traced run of
+the same test started 2,223 processes, none a copy of the test.** Both on `fcstor013`, devel `de6538f3d`.
+
+How many rounds could show anything: the old harness had 2 wrong reads in 5,907 rounds of the test: 1 in 5,632 of
+the plain test (series 1 to 7), 1 in 180 of the forking shape (15 and 165 rounds), and none in 95 rounds with the extra
+mounts and no forking thread. A clean loop is unlikely to be luck at 95 % after about 3 / rate rounds: **about 540**
+against the forking shape's rate, about 8,900 against the pooled one. Each rate rests on one or two events (the 95 % range of
+"1 in 180" runs from about 1 in 7,000 to 1 in 32). **So the round count alone shows little.** What it stands beside is
+the mechanism: no process the test starts copies it (below), and the loop that does reproduce the fault went from
+36,870 wrong reads to 0 (above).
+
+| loop | E3 loops, neighbours | runs, rc 0 | rounds | reads by the six fresh mounts | wrong reads |
+|---|---|---|---|---|---|
+| `K144_SHAPE=6 K144_SHAPE_FORK=1`, 06:51 to 08:17 EST, ended by the stop file | 5, none | 131 of 131 | 655 | 235,800 | **0** |
+
+In POSIX terms: while a second thread of the reading process started `efs-mgmt` in a loop, all 235,800 reads of
+acknowledged files through newly mounted clients on the restarted member returned success and the written bytes. The
+test's own probe reads: 9,930 of 9,930 right. 920,023 files were acknowledged; member 1 was restarted 171 times
+(131 `SIGTERM`, 40 `SIGKILL`). The 540 rounds were passed; the loop ran on to 655.
+
+**The traced run** ([`spawn_strace.py`](../../../scripts/evidence/k144/spawn_strace.py) `check`): one
+`e3_capture.py 4` in the forking shape under `strace -f` of `clone`, `clone3`, `fork`, `vfork` and `execve`, ran to
+PASS (481 s, 5 rounds, 4,950 acknowledged files). The threads of the test program created 2,223 processes, all with
+`CLONE_VM|CLONE_VFORK` (the child borrows the parent's memory until its `execve()`; no page is shared copy-on-write),
+**0 copies**; 2,132 `execve` lines of `efs-mgmt`. `strace` changes timing, and this run is not among the loop's. Not
+counted: processes the started programs created themselves.
+
+Limits: one host, one el9 kernel, five E3 loops without neighbours (load average 23.5 at 07:09, 22.3 at 08:15, only
+this loop's processes above 5 % CPU). The old harness's one hit in this shape came while more loops loaded the host,
+and its 165 later rounds in this shape showed nothing either. The rounds are of devel `de6538f3d`, the old hits of
+`587e15d2c`. That the first Nov 30 hit and the Nov 19 and Nov 29 sightings are the same fault stays inferred.
+
+Build (Nov 30 06:41 EST; base `6ede10a1e` plus the diff, 2,754 files blob-checked, 10 warnings): `efsd`
+`0b711b3aeed2ff8d1fbfe74804087a0874964d75e7b950f19979c9daeba3c779`, `efs-fuse`
+`1988217719b15e5ef086888493087c01031e5b33545ca7c5face9a2a3d2eee82`, `efs-mgmt`
+`0913b5b1c829f95ded6c6907c0581ebe484a58e63651065ef46b986b585c259f`, `tests/faults/efsd`
+`8aa1f3c346137d781a3a6e5c74b427ba6eea2e7c73a6ed4260cec4d9a8ce6f2a`, `tests/k33_daemons.py` `3c2774cb2ac1...`,
+Python 3.9.25. From the root of a built tree:
+
+```bash
+K144_SHAPE=6 K144_SHAPE_FORK=1 NEIGHBOURS= sh scripts/evidence/k144/loop.sh /tmp/k144-out /tmp/k144-run 5 10800
+```
+
+```bash
+K144_SHAPE=6 K144_SHAPE_FORK=1 unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec strace -f --seccomp-bpf -e trace=clone,clone3,fork,vfork,execve -o /tmp/e3.strace python3 -u -B scripts/evidence/k144/e3_capture.py 4"
+```
+
+```bash
+python3 -B scripts/evidence/k144/spawn_strace.py check /tmp/e3.strace
+```
+
+Expected: `loop.sh` writes `runs.tsv` with rc 0 and hit 0 on every line (a hit stops the loop and packs the run);
+`check` prints 0 copies and exits 0. Touch `/tmp/k144-out/stop` to end the loop. Logs (not in Git),
+`fcstor013:~/efs-artifacts/k144-20261130/fcstor013/w171/`: `vloop/` (`SHA256SUMS` sha256 `3583e22b9cc8694b7647d142b1ad2b30671bbcd0d16228b7e2a68f350e032291`), `vstrace.log`
+(`3d06507f0f6c6eed4d718694a8ac40141db1a49031c6725885b5cd7c762833dd`), `e3.strace.gz`
+(`5c859e5a3b3fcdb4bbf0c88e8ccb215c9fa99a7211add771d039fcbb746f34ba`).
+
+### Proposed K144 row text (the coordinator's to apply)
+
+State VERIFY. "Nov 30: the reading process's own `fork()` explains the second hit; the harness no longer copies the
+process (traced run: 2,223 processes, 0 copies) and the loop that reproduced the fault went from 36,870 wrong reads to
+0 of 56,698. 655 clean rounds of the forking shape on `fcstor013`, `de6538f3d`; against the old rate in that
+shape (1 in 180, one event) that is enough at 95 %, against the pooled rate (2 in 5,907) it is not: the round count
+alone shows little. Not shown: that the Nov 19, Nov 29 and first Nov 30 reads were this fault (inferred; no buffer
+address kept). The fault itself stays: [K10](../k/K010.md)."
+
+README line: "K144: VERIFY; 655 clean forking-shape rounds and a traced run without a copy of the test process
+(measurement: `2026-11/k144-catchup-loop-20261129.md`)."
+
 ### Harnesses never isolated from W121
 
 How it was isolated before: [`orcd_qvote/workload.py`](../../../tests/live/orcd_qvote/workload.py) starts its query
@@ -457,10 +534,9 @@ processes before any mounted-I/O thread; [`exclusive_create_visibility.py`](../.
 ([Task X](../2026-10/k52-immediate-readback-20261028.md)). With the change above, the tests whose only process starts are
 those of `k33_daemons.py` are covered too, E3 among them. By reading of the sources (a scan of `tests/` and `scripts/`
 without `scripts/evidence/` for threads that read beside process starts; nothing traced), these start processes of their
-own while a thread of the same process reads a mount, and are unchanged:
+own while a thread of the same process reads a mount. The first, the D4 qualification harness, is since changed
+([below](#the-d4-harness-changed-the-same-way)); the other two are unchanged:
 
-- [`scripts/d4_progress.py`](../../../scripts/d4_progress.py): the main thread runs `efs-mgmt` (or `ssh`) status calls
-  during the load while the foreground thread reads whole files back. This is the D4 qualification harness.
 - [`tests/live/gc_reclamation.py`](../../../tests/live/gc_reclamation.py) with `--replication-pressure` (no gate fixture
   sets it): a thread of `pressure_phases` runs `efs-mgmt raft-status` while the pool workers of
   [`tiny_sustained.py`](../../../tests/live/tiny_sustained.py) read with `read_bytes()`.
@@ -470,6 +546,75 @@ own while a thread of the same process reads a mount, and are unchanged:
 On purpose, to reproduce it: [`fork_repro.py`](../../../tests/live/orcd_raft_kv/fork_repro.py) `fork`,
 [`k52_readback.py`](../../../tests/live/k52_readback.py) `--reader in-process`, and `exclusive_create_visibility.py`
 without `--spawn` (`w121_exclusive_fork` of the ORCD live suites).
+
+### The D4 harness changed the same way
+
+Verdict: **PASS: no process start of `scripts/d4_progress.py` copies it; the D4 loopback test passes.** Commit
+`d2c79940f`: below Python 3.10 its starts (`efs-mgmt`, `sh`, `ssh`, `.efs/stats`) go through one function with
+`close_fds=False` and a program path with a directory; `.efs/stats` no longer gets the mount as working directory (that
+alone forces a copy; the command takes its directory from its own path). Before the change, its main thread ran status
+calls and its foreground thread started `.efs/stats` while the harness read files back.
+
+`fcstor013`, that commit's tree (base `6ede10a1e` plus the diff, 2,778 files blob-checked, 10 warnings), Python 3.9.25,
+`tests/test_d4_progress.py` (three members on loopback, 8 writers, 45 s load, transport left at `auto` and which one
+connected not recorded) in its own namespaces, "before" =
+the same tree with `scripts/d4_progress.py` of `4e655404b`. Whole test under `strace -f`, one run each:
+
+| harness | processes created by the test program | copies of it | `efs-mgmt` / `sh` / `.efs/stats` starts by copy | `ssh` start (stand-in program, separate run) | test |
+|---|---|---|---|---|---|
+| before | 365 | **355** | 172 / 99 / 84 | copy | PASS |
+| after | 274 | **0** | 0 of 134 / 0 of 75 / 0 of 58 | no copy | PASS |
+
+The counts differ with the loop's timing. The ten starts without a copy in "before" are `k33_daemons.py`'s.
+
+Does the harness still measure the same? Five untraced runs of each, alternating, 10 of 10 PASS, no foreground error or
+overdue operation, no bad file; medians over the five runs:
+
+| harness | foreground operations | files verified | median latency: `write`+`fsync` 1 MiB / `read` 1 MiB / `.efs/stats` | largest latency: the same three |
+|---|---|---|---|---|
+| before | 519 (431 to 561) | 20,847 | 68 / 46 / 60 ms | 283 / 128 / 133 ms |
+| after | 511 (421 to 521) | 20,748 | 67 / 48 / 56 ms | 310 / 124 / 254 ms |
+
+The per-run largest `.efs/stats` latency was higher after in the median (ranges overlap: 88 to 238 ms before, 172 to
+293 ms after; bound 10 s); five runs do not settle whether the change causes it, and it was not examined. The traced pair ran fewer foreground
+operations after (117 against 175); the untraced runs do not show that. Not run: a real two-host D4 (`ssh` was a
+stand-in), Python 3.10 or later (unchanged by the commit).
+
+From the root of a built tree; each measurement once per harness file, the "before" file put in place with:
+
+```bash
+git show 4e655404b:scripts/d4_progress.py > scripts/d4_progress.py
+```
+
+The traced run, then its count (`check` prints the copies and exits 0 only when there are none):
+
+```bash
+unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec strace -f --seccomp-bpf -e trace=clone,clone3,fork,vfork,execve -o /tmp/d4.strace python3 -u -B tests/test_d4_progress.py"
+```
+
+```bash
+python3 -B scripts/evidence/k144/spawn_strace.py check /tmp/d4.strace
+```
+
+One untraced run (five per file, alternating); the table reads `measured` of `d4-result.json` in the named directory:
+
+```bash
+EFS_D4_ARTIFACTS=/tmp/d4-out unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u -B tests/test_d4_progress.py"
+```
+
+The `ssh` start, with a program named `ssh` that prints `42` first in `PATH` (`/tmp/stub/ssh`), then `check` on its trace:
+
+```bash
+PATH=/tmp/stub:$PATH strace -f -e trace=clone,clone3,fork,vfork,execve -o /tmp/ssh.strace python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import d4_progress as d; print(d.Access("/bin/true", "x", {1: "stubhost"}).server_rss(1, "127.0.0.1:1"))'
+```
+
+Binaries: `efsd`
+`0d43e6854c202e0003938af8eeedd1d383b4757dbb68e49eb702c33388c5ba4f`, `efs-fuse`
+`f8d502b700c4c96936dbcaabf11386c87a4e4780c2f375a908f0f376a01130e3`, `efs-mgmt`
+`7c45006bead55e4bf41021e3b7e8f9fafa86bc3be44ea8bfa3761e7b9809c0c9`, `tests/faults/efsd`
+`a51583ee0647d1f19a2cff1bbd2f68a020ba5d17c92080133de6bc4dd2b349ba`. Logs (not in Git):
+`fcstor013:~/efs-artifacts/k144-20261130/fcstor013/d4/` (traces, per-run results `ab/`, `id.txt`, run scripts;
+`SHA256SUMS` sha256 `0c3d16e21a2783b371b57e54d7ca44058bef51c5eb9e92443ac9ace1658a4489`).
 
 ## The sighting, in POSIX terms
 
@@ -689,7 +834,7 @@ directory per host with `run1/`, `run1.summary` and `SHA256SUMS`:
 | `fcstor013` | `~/efs-artifacts/k144-20261129c/fcstor013/` | `c1e1d67beb0fea341ec21afecd7e278d32be5922409c4f4a080080ae2601464d` |
 | `amd` | `~/efs-artifacts/k144-20261129c/amd/` | `7ece2c5a7684fced09db762c0b9a5b31780310874833f3ccb634412864dfe1fa` |
 
-**Kept for the open K144 investigation**, `fcstor013` and the ORCD shared home, directory
+**Kept until K144 is VERIFIED** (the archives; the work directory is [pruned](#the-second-hit-nov-30-the-buffers-page-and-a-fork)), `fcstor013` and the ORCD shared home, directory
 `~/efs-artifacts/k144-20261130/fcstor013/vol1/`: `hit-1-55.tar.gz` (the run's whole work directory: four stores, member
 and mount logs; 406 MB, sha256 `f66937bb5cb10e73c9ed5df0c4610abee028f0c9caa0ec730afd891e15797edf`),
 `hit-1-55-capture/` (`1.got` sha256 `568c0fd4d7abac649013bc72d4734cb624f7bf5562d887cf488f1da098be5392`, `1.json`
@@ -699,7 +844,8 @@ and mount logs; 406 MB, sha256 `f66937bb5cb10e73c9ed5df0c4610abee028f0c9caa0ec73
 
 - The hosts, their CPU counts and the load differ from the failing gate, which ran 8 jobs on 96 CPUs. One E3 loop
   beside the six neighbours, the tests of the failing window, still wrote a median of 27 to 55 % of the failing run's
-  files per round. A loop with fewer neighbours, to write faster, was not run.
+  files per round. Loops without neighbours ran later (the 04:00 and forking loops; the
+  [655 rounds](#one-whole-run-traced-and-clean-rounds-of-the-forking-shape)).
 - One hit in 4,742 rounds of series 1 to 6 gives no usable rate and says nothing about a difference between hosts or
   trees; devel `0908af396` was run for 1,005 rounds only (series 1).
 - No tracing or status sampling ran beside the test, so member 1's applied and commit indices at the probe reads of
