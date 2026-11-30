@@ -12,12 +12,15 @@ payload(n, size(n)) of every name in `names`:
   blocks  for each 128 KiB block of got that is not the wanted one: the files whose block at 0, 128 KiB or 256 KiB it is
           (a shorter one padded with zeros), or "zeros"
   spans   for each of the first four places where got departs from the wanted file: how far it then equals a stretch of
-          another file (found anywhere in it by its first 32 bytes), and whether the rest of got is the wanted file's
+          another file (found anywhere in it by its first 32 bytes), and whether the rest of got is the wanted file's.
+          The parity fragment (D1 XOR D2) of every 128 KiB chunk of the wanted file and of the names read before is
+          searched too (part "P", `at` counted in the fragment); for a file up to 64 KiB it equals the file.
 `recent` lists the names the same mount read before, oldest first; each match says how many reads ago it was read last
 (1: the one just before), or null. "none" is true when no file explains any of it."""
 import hashlib, json, sys
 
 BLOCK = 128 * 1024
+HALF = BLOCK // 2
 KEY = 32  # bytes that identify a file's block: payloads are SHAKE-256 output
 
 
@@ -30,6 +33,12 @@ def same(a, b):
     n = min(len(a), len(b))
     x = int.from_bytes(a[:n], 'little') ^ int.from_bytes(b[:n], 'little')
     return n if not x else ((x & -x).bit_length() - 1) // 8
+
+
+def parity(p, chunk):
+    """D1 XOR D2 of chunk `chunk` of file content p, both padded with zeros to HALF; empty past the end"""
+    c = p[chunk * BLOCK:(chunk + 1) * BLOCK]
+    return xor(c[:HALF].ljust(HALF, b'\0'), c[HALF:].ljust(HALF, b'\0')) if c else b''
 
 
 def classify(got, wanted, names, size, payload, recent=()):
@@ -96,6 +105,16 @@ def classify(got, wanted, names, size, payload, recent=()):
             if at >= 0 and n != wanted:
                 found.append(hit(n, at=at))
                 length = max(length, same(got[a:], p[at:]))
+        for n in dict.fromkeys([*recent, wanted]) if len(head) == KEY else ():
+            p = payload(n, size(n))
+            for c in range(0, (len(p) + BLOCK - 1) // BLOCK):
+                if len(p) - c * BLOCK <= HALF:
+                    continue  # that parity is the file's own bytes and zeros: found above
+                q = parity(p, c)
+                at = q.find(head)
+                if at >= 0:
+                    found.append(hit(n, at=at, part='P', chunk=c))
+                    length = max(length, same(got[a:], q[at:]))
         end = a + length
         out['spans'].append(dict(offset=a, length=length, files=found,
                                  rest_is_wanted=bool(length) and got[end:] == want[end:len(got)]))
@@ -135,6 +154,11 @@ def _check():
     assert span['files'][0]['read_before'] == 1 and not r['blocks'][0]['files'] and not r['none']
     r = run(payload('a', 8000) + payload('long', 9000)[100:600] + payload('a', 50000)[8500:])
     assert (r['spans'][0]['offset'], r['spans'][0]['length'], r['spans'][0]['files'][0]['at']) == (8000, 500, 100)
+    q = parity(payload('long', 300000), 1)
+    r = run(q[:3000] + payload('a', 50000)[3000:], recent=['long'])
+    first = r['spans'][0]
+    assert (first['length'], first['rest_is_wanted'], first['files'][0]['part'], first['files'][0]['chunk']) == (3000, True, 'P', 1)
+    assert not r['none']
 
 
 def _hit(path):

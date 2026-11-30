@@ -5,7 +5,10 @@ product change. Earlier attempt: [Nov 20](k144-returning-read-20261120.md).
 
 Verdict: **REPRODUCED** (Nov 30, series 6): one wrong read in 4,742 rounds (949 runs) in six series on three hosts,
 with stores, member and mount logs and the returned bytes kept. The read returned the first 2,896 bytes of the file the
-same mount had read just before, then its own ([below](#the-hit-nov-30-in-posix-terms)). **The mechanism is not shown.**
+same mount had read just before, then its own ([below](#the-hit-nov-30-in-posix-terms)). **The mechanism of the hit is
+not shown.** The same shape is reproduced on that host with no fault in efs, by a `fork()` in the reading process during
+the `read()` ([below](#the-same-shape-with-no-fault-in-efs-fork-during-the-read)); whether that is what happened in the
+hit or in the sighting is inference.
 Series 1 to 5 had no wrong read in 3,315 rounds. The loops wrote less than the Nov 29 failing run
 ([rates](#write-rate-against-the-failing-run)); the hit came in a series with a median of 427 files per round against
 that run's 2,442.
@@ -58,9 +61,57 @@ length, wrong from offset 0, and a right second read; its bytes were not kept.
   and 15 probe reads, all right; round 3 had 28 right ones, then the wrong one 395 ms after the member was up.
 - **A reading tried and refuted:** the client's reply buffer and the decode scratch both take slot 0 of
   `reply_buffer_get`, but [`reply_buffers.h`](../../../src/client/reply_buffers.h) keeps its state `static`, so the two
-  files have separate buffers (the tested `efs-fuse` has two `reply_buffers_key` symbols). A probe on the tested
-  binaries with one member down and back returned 672 of 672 reads right
-  (`fcstor013:~/efs-artifacts/k144-20261130/probe/`, script, output and `SHA256SUMS`).
+  files have separate buffers (the tested `efs-fuse` has two `reply_buffers_key` symbols).
+- **Placement, all 29 reads of the probe mount** (kept stores): only the five files written before the restart
+  (23.443 to 23.485) have a fragment on member 2: `r3/w0-00000` none, `r3/w1-00000` and `r3/w1-00001` their D2,
+  `r3/w2-00000` and `r3/w0-00001` their parity (both: D1 node 4, D2 node 1). The newest files (29.059 to 29.189, all
+  over 64 KiB) have none there. Four of the five known wrong reads are of a writer's first or second file (`-00000`,
+  `-00001`; the exception is `r1/w1-00651`).
+- **Reads traced in other runs, all of them right** (30 mounts under `strace`,
+  [`trace_reads.py`](../../../scripts/evidence/k144/trace_reads.py)): each read of a file under 64 KiB, first (249) and
+  repeated (249), was received from two members, on each 4, 1, 1, 32 and 65,536 bytes; no receive of 2,896 bytes. This
+  says nothing about the hit's own read, which was not traced.
+
+### The same shape with no fault in efs: fork() during the read
+
+`open(2)` of the Linux manual says `O_DIRECT` I/O must never run concurrently with `fork(2)` when the buffer is in a
+private mapping (the heap included). On `fcstor013` the FUSE module of kernel `5.14.0-687.39.1.el9_8.x86_64` imports
+`iov_iter_get_pages2`, and the client sets direct I/O on every regular file's open (`fuse_fi_direct_io` in
+[`efs_fuse/open.c`](../../../src/client/efs_fuse/open.c), read at `587e15d2c`).
+[`fork_read.py`](../../../scripts/evidence/k144/fork_read.py) `600` (sha256 `6d9d30429f27...735f`; series 6 binaries;
+3 members, one mount, two files with the hit's names and sizes; own user, network, mount and pid namespace; buffered
+open, TCP):
+
+- Call: `preadv()` of the 47,831-byte file into private anonymous memory at byte 1,200, the memory filled beforehand
+  with random bytes; `efs-fuse` held by `SIGSTOP` so that the read is in flight, then `SIGCONT`.
+- With a `fork()` during the call and then one byte stored by the parent in the buffer's first page, below the read
+  range: success, full count, no errno, **bytes 0 to 2,895 of the range are the buffer's old bytes, the rest the
+  file's: 100 of 100.** The old bytes are random bytes the file system never saw.
+- Expected by an application that does not fork: the file's bytes. All right in 100 of 100 each: no action, `fork()`
+  alone, the store alone, `posix_spawn()` followed by the store.
+
+```bash
+TRIALS=100 unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u scripts/evidence/k144/fork_read.py 600"
+```
+
+The script's second part leaves the deliberate store out (one thread looping `Path.read_bytes()` over the two files,
+three threads allocating, `efs-mgmt raft-status` in a loop, against the same command by `posix_spawn`): a 10 s smoke
+of each had no wrong read in 1,164 and 1,314 reads; the 600 s runs were still going when this was written (NOTRUN as a
+result).
+
+How this meets the E3 test, **inference except where marked**: the test's main thread runs `efs-mgmt raft-status` with
+`subprocess.run` about every 0.2 s while the prober thread reads the returning member's mount (read in the test), and on
+Python 3.9.25 that call is a `clone` without `CLONE_VM`, a full fork (measured with `strace`). A heap buffer there ends
+its first page after a multiple of 16 bytes, as 2,896 is; a freed and reused buffer would hold the previous file's bytes
+at offset 0, which is what came back. All five known wrong reads came from the probe mount during catch-up. Not known:
+the hit's buffer address and whether a child started during that read (neither was recorded), which store by the parent
+separated the page, and the kernel and Python of the other sighting hosts (NOTRUN). If this is the cause, a program that
+forks in one thread while another reads from efs can see it on such a kernel, whatever efs sends.
+
+**The next hit decides.** Since 04:21 EST the capture records the returned buffer's distance to its next 4,096 boundary
+(`page_remainder`), the read's start and end and the child processes overlapping it (checked on `fcstor013` with both
+forced modes). Under this reading the wrong range ends at `page_remainder`, or a few bytes before it by chance, and a
+child overlaps the read; either one false refutes it for that hit.
 
 ## The sighting, in POSIX terms
 
@@ -228,15 +279,19 @@ same method, 1,514 files checked with 0 differences, 10 warnings), so its hashes
 `efs-mgmt` `7bf7342be066d542ccfd830ecba2ea76fbbdc20b1034e21639513d95395202fb`,
 `tests/faults/efsd` `b7fc2de46c6db163e4dd914a5192e345c7a75fda592d83ea2d603be8b1709859`.
 
-Since Nov 30 about 04:00 EST three loops run on `fcstor013` (not yet in the tables): series 7, the series 6 parameters in
-a new directory, and two aimed at the hit's shape, one E3 loop each and no neighbours, with `K144_SHAPE=6` (after every
-restart six fresh mounts on the restarted member, each reading the newest 20 and first 10 acknowledged files two at a
-time, each pair twice) and `K144_PROBE_FUSE` set for those mounts and the test's probe mount to
+Since Nov 30 loops run on `fcstor013` (not yet in the tables): series 7 (from 03:35 EST), the series 6 parameters in a
+new directory, and loops aimed at the hit's shape (from about 04:00), one E3 loop each and no neighbours, with
+`K144_SHAPE=6` (after every restart six fresh mounts on the restarted member reading files two at a time, each pair
+twice: runs 1 to 4 the newest 20 and first 10 acknowledged files, later runs the first 6 three times over and the newest
+12). These extra mounts read on the test's main thread, during which the test starts no process, so by the reading above
+they cannot show a wrong read; from 04:21 one such loop adds `K144_SHAPE_FORK=1` (a second thread runs `raft-status` in
+a loop meanwhile). Two earlier ones set `K144_PROBE_FUSE` for the extra mounts and the test's probe mount to
 [`strace-fuse.sh`](../../../scripts/evidence/k144/strace-fuse.sh) (records every FUSE request and reply and every socket
 receive with its count) or to an AddressSanitizer build of the same tree's `efs-fuse` (`make CC=WRAPPER efs-fuse`, the
 wrapper adding `-fsanitize=address -march=x86-64-v3 -fno-omit-frame-pointer` to `gcc`; sha256
-`8967897c097b743a3d41e4ebc9d0689c95b709c2b0ff0943a69cb003ab1d11f7`; `ASAN_OPTIONS=detect_leaks=0`). One full run of
-each variant passed first. Tracing and the sanitizer change timing.
+`8967897c097b743a3d41e4ebc9d0689c95b709c2b0ff0943a69cb003ab1d11f7`; `ASAN_OPTIONS=detect_leaks=0`; stopped about
+04:23 for the forking loop, no wrong read, no report; a sanitizer in `efs-fuse` could not see the reading above). One
+full run of each of the two passed first. Tracing and the sanitizer change timing.
 
 ```bash
 K144_SHAPE=6 K144_PROBE_FUSE=$PWD/scripts/evidence/k144/strace-fuse.sh NEIGHBOURS= sh scripts/evidence/k144/loop.sh /tmp/k144-out-strace /tmp/k144-run-strace 1 43200
