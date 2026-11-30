@@ -119,7 +119,7 @@ intel1 refused ssh (`Connection reset by peer`, three attempts), so these ran on
 
 Source: `99df4f5e2` (this branch with devel `514ec4cf3` merged in `55d407548`, then one change to `forced_prepare.py`). 2026-11-30. "devel" is that tree with `src/` and `include/` of `514ec4cf3`; "mutant" has the closed-sender refusal replaced by `if (0)`.
 
-**intel1** (`EFS_EVIDENCE_PORTS=18700-18799 EFS_EVIDENCE_REUSE=1`, which confines the tests that start daemons through `k33_daemons.py`; others were not confined):
+**intel1**, built from `55d407548` (`99df4f5e2` changes only `forced_prepare.py` after it) (`EFS_EVIDENCE_PORTS=18700-18799 EFS_EVIDENCE_REUSE=1`, which confines the tests that start daemons through `k33_daemons.py`; others were not confined):
 
 | Check | Result |
 |---|---|
