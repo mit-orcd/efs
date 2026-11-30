@@ -422,6 +422,11 @@ def voters_ok(nid, v, count):
             (v[2][0] == 1) == (nid in ((2, 3, 4) if count >= 4 else (1, 2, 3))))
 
 
+def run_transport(env):
+    """The transport of a test's daemons: the run's EFS_TRANSPORT (an RDMA batch sets it), TCP when it sets none."""
+    return env.get('EFS_TRANSPORT') or 'tcp'
+
+
 def fuse_ok():
     import shutil
     if not (os.access('/dev/fuse', os.R_OK | os.W_OK) and shutil.which('fusermount3')):
