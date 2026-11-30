@@ -12,9 +12,54 @@ changed.
   a seed listens; a joiner that asks too early gets no answer and asks again a second later.
 - `tests/test_k33_setup.py`: which starts wait. It fails on devel's harness (Mac, 1 run).
 
-## This head
+## Measured: `01811d546` against devel `d6f4aee8e`
 
-Measurements on `fcstor007`: NOTRUN yet.
+`fcstor007` (24 cores), Python 3.9, private user, network and mount namespaces, TCP. Product source identical in the
+two trees.
+
+Cluster start (`join-series.sh`, host otherwise idle, arms alternated, 62 of 62 runs passed), start of the test to
+leaders placed, seconds:
+
+| Driver (runs per arm) | Devel, median (mean) | This change, median (mean) |
+|---|---|---|
+| K96 test (15) | 3.17 (3.29) | 2.71 (2.68) |
+| K131 rename driver (8) | 3.45 (3.35) | 2.50 (2.59) |
+| K131 unlink driver (8) | 3.25 (3.30) | 2.40 (2.41) |
+| all 31 | mean 3.30 | **mean 2.59** |
+| runs in which a joiner asked too early and retried | 31 of 31 | 0 of 31 |
+
+Whole suite: four gates (`gate-sampled.sh`, 967 commands, 8 jobs), alternated devel, change, devel, change; seconds
+from `harness-seconds.py` and the sum of `timings.tsv`.
+
+| Measure | Devel 1, 2 (mean) | This change 1, 2 (mean) | Difference of means |
+|---|---|---|---|
+| summed seconds of all commands | 5657.0, 5634.9 (5646.0) | 5487.5, 5532.8 (5510.2) | **-135.8 (-2.4 %)** |
+| of which the 175 harness tests | 4415.9, 4395.8 (4405.9) | 4237.6, 4284.6 (4261.1) | -144.8 |
+| gate wall time | 1171, 1165 (1168) | 1139, 1144 (1141.5) | -26.5 |
+| failed commands | 18, 18 | 18, **19** | |
+| over budget | 12, 11 | 13, 11 | |
+| NOTRUN | 4, 4 | 4, 4 | |
+| `test_k96_status_slots_live` (10 s) | 7.7, **13.3** | **10.2**, 9.3 | not decided by 2 runs |
+
+- The 18 failing commands are the same names in all four (namespace-only, as in earlier gates). The fourth NOTRUN is
+  the permission case of `test_k207_otrunc_writer`, which cannot run as namespace root.
+- **The extra failure:** `test_posix_phase_trace`, second gate of the change (an assertion on the events its observer
+  received, 186 expected), cause not established. It does not use the harness; run alone it passed 20 of 20 times on
+  each tree.
+- **Unit tests slower in both gates of the change** (their sources are identical): `test_append_transaction` 5.9 and
+  5.1 s of 5 (devel 3.1, 3.8), `test_txn_retire` 12.2 and 12.3 s of 10 (devel 10.3, 10.2: over on devel too),
+  `faults/test_follower_bound --stalled-compactor` 4.2 and 3.2 s of 5 (devel 0.2, 0.3), `test_query_delta` with
+  `EFS_QUERY_DELTA_DIRS=1` 5.3 and 4.2 s of 5 (devel 2.7, 1.9). Run alone, alternated, 5 times per tree, medians:
+  `append_transaction` 2.8 and 2.8 s, `txn_retire` 10.1 and 10.2, `query_delta` 1.8 and 1.9, `follower_bound` 0.2 and
+  0.2. By inference the shorter harness tests change what runs beside them in the pool; the neighbours were not
+  measured. No row was changed.
+- Over budget, change against devel: it adds `append_transaction` (both gates) and `query_delta` (one);
+  `test_k131_rename_open` and `test_pack_compact_progress`, over in devel's first gate only, are under in both of the
+  change's.
+- Raw: ORCD shared home, `~/efs-artifacts/join-event-20261130/harness-01811d546.tar.gz`, SHA256
+  `34fc993086d149df9991176ac6e006e89d68394004e00775f324cc558420b523` (logs, series, four gate directories; no stores or
+  binaries).
+- NOTRUN: the gate hosts, sanitizer lists (no C file differs), live scripts that use the harness but are in no suite.
 
 ## Why the product change is not merged
 
@@ -81,6 +126,12 @@ Each gate is one run of one tree:
 
 ```bash
 bash scripts/evidence/gate-budget/gate-sampled.sh G TREE
+```
+
+The suite's seconds and the failure and over-budget sets, one gate directory per name and one of them named `devel`:
+
+```bash
+/usr/bin/python3 scripts/evidence/gate-budget/harness-seconds.py TREE devel=G1/gate head1=G2/gate
 ```
 
 For the product table add a `wait` tree (devel's binaries with the new harness), apply the patch to `head`, and run
