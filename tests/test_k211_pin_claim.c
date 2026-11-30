@@ -580,6 +580,32 @@ static void test_pin_beside_a_reservation_in_flight(void)
     efs_kv_mem_free(f.kv);
 }
 
+static void publish_under_the_pin(struct fixture *f, const struct efs_txid *t, uint64_t claim);
+
+static void pin_before_the_row(void)
+{
+    struct efs_txn_parts p = parts_for(g_f, &g_pin);
+    g_rc[2] = pin_claim(g_f, &g_pin, &p, 3ull * CS);
+}
+
+/* The other order: after the reservation read its rows and before its first PREPARE. The pin takes no intent, so the
+ * row is prepared, and the claim check at the reservation record refuses. */
+static void test_pin_before_the_reservation_prepares(void)
+{
+    struct fixture f;
+
+    start(&f);
+    mint(&g_pin, 39);
+    struct efs_txn_parts parts = parts_for(&f, &g_pin);
+    g_f = &f;
+    g_rc[2] = EFS_ERR_PROTO;
+    arm(EFS_KV_KIND_INODE, 0, pin_before_the_row);
+    CHECK(reserve(&f, 1, NULL) == EFS_ERR_BUSY && g_rc[2] == EFS_OK, "pin stored, reservation BUSY");
+    publish_under_the_pin(&f, &g_pin, 3ull * CS);
+    CHECK(reserve(&f, 2, NULL) == EFS_OK, "granted after it");
+    efs_kv_mem_free(f.kv);
+}
+
 /* Takes the reservation of `seq` back (K191), as the server's transaction does. */
 static int abandon(struct fixture *f, uint64_t seq, uint64_t tag)
 {
@@ -715,6 +741,7 @@ int main(void)
     test_late_pin_of_a_commit_past_a_reservation();
     test_pin_resend();
     test_pin_beside_a_reservation_in_flight();
+    test_pin_before_the_reservation_prepares();
     test_release_under_a_pin();
     test_release_beside_pins_that_do_not_count();
     test_pin_during_a_release(1, 0);
