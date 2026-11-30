@@ -33,7 +33,15 @@ attempted anything. Before, only the append-barrier retirement called it.
 **Does it reach the measured shape? By reading, yes; not forced.** The report was refused in the publication's apply
 wait, which this loop handles; the loop acts when the inode row or the record's lane key is under an exclusive intent
 (`efs_report_blocked`), and an intent stands until that shard's `RESOLVE` is applied, decided or not. The run's logs do
-not name the blocking record: that it was this transaction is inferred (the only recovery logged in the window).
+not name the blocking record: that it was this transaction is inferred (the only recovery logged in the window). The
+intent's shard, inode or lane, holds a pending record the recovery's scan returns (`efs_txn_scan_pending` reads
+intents, guards, reductions and stages; an intent is never counted as a bare mark).
+
+**What that run would meet now, by reading:** both gates are 500 ms (`HOST_DEAD_AGE_NS`; silence is one election
+timeout, 100 ticks of 5 ms). At the first refused attempt the transaction was 0.89 s old and its issuer, killed at
+-0.84 s, had been silent longer than that, so the first attempt would try the recovery. Group 0 had a new leader only
+11 ms before: if that drive fails, the call asks no second time for the shard and the next attempt (about 0.45 s later)
+does. So the report would be answered after one or two attempts instead of 4.83 s. Not forced, not measured.
 
 ## What it does not do
 
@@ -70,6 +78,7 @@ after it on the handed-over head change documents and the graph only (devel `931
 | ASan + UBSan: the five harnesses named below | PASS, 5 of 5 |
 | ThreadSanitizer: the same five | 4 PASS; `test_unlink_verdict.py` does not compile (gcc refuses `atomic_thread_fence` under `-Werror`) and passes with `-Wno-tsan` |
 | `test_txn_stack_frames.py` | PASS |
+| `EFS_SAN_ONLY=k165_report_wait bash tests/sanitizer_check.sh tsan`, and `asan` | PASS, 2 of 2 |
 | the 90 mounted commands | 90 of 90 |
 | Mac, `bf37d2d99`: the ten harnesses that name the touched functions, `test_unlink_verdict.py`, `test_fin_abort_handoff.py`, `test_k171_report_wait.py` | 13 of 13 PASS; 11 of 11 mutants of the report wait killed |
 | Mac: `bf37d2d99`'s harness against devel `f1d2ead3f`'s `raft_host.c` | fails (no early recovery: the wait runs past the stub's 64 applies) |
@@ -99,4 +108,4 @@ members, separate hosts.
 
 Logs (not in Git): fcstor011 `~/efs-artifacts/k148-report-recovery-20261130/` (the final run in `final-bf37d2d99/`,
 three earlier runs beside it), `SHA256SUMS` sha256
-`964bdefbf22bb979339b07f6c988f37c57ccd5321da3d2f1de610aaa5c5cecd3`. Runtime stores and build trees were not kept: the commit and the method rebuild them.
+`3298aa0cf5f8306f20e6e908c9662cd21a567fbc1b50324148161a13b08bd469`. Runtime stores and build trees were not kept: the commit and the method rebuild them.
