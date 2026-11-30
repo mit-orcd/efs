@@ -3985,6 +3985,8 @@ No mounted case reaches the new end: it needs a store refilled as fast as it is 
 
 Ruling after `c40c44132`: with the cap on, a background drain must not hold a file's append stripe longer than devel does. `203f0c4c0` gives `fuse_pressure_flush` devel's lines again; the replay fan's commits stay for step 3. `test_pressure_cohort.py` (a drain with no deadline, or a later one, ends 30 s from its start) and `test_write_budget.py` failed on `c40c44132`'s source and pass.
 
+Why finding 1's stop is not reached with the cap on (read on this head): wait scopes are entered at `efs_fuse/append.c:202`, `:244` and `:1141` (1 s) and at `efs_fuse/write.c:559` and `:880`, each ending at a deadline it has just set; `efs_fuse/write.c:910` may have none but holds only `efs_client_data_commit` (`data_commit.c` sends no `REPORT`); `put_ticket_owner.c:498` (follow-only) may have none but holds one ticket admission RPC. Write-back and pool jobs join their submitter's scope, and every submitter is one of these. So no thread runs the replay threads in a scope without a deadline, or in the follow-only scope.
+
 Tree: merged head `a2c036323` (devel `c87f9eeff`, wave 182, no client file changed). `xorinox`, as above; `efsd` `4f5f21601eaab58c`, `efs-fuse` `b1fb0b2a9c969fb2`.
 
 | What | Command | Result |
