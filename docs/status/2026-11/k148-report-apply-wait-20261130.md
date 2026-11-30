@@ -36,7 +36,10 @@ wait, which this loop handles; the loop acts when the inode row or the record's 
 (`efs_report_blocked`), and an intent stands until that shard's `RESOLVE` is applied, decided or not. The run's logs do
 not name the blocking record: that it was this transaction is inferred (the only recovery logged in the window). The
 intent's shard, inode or lane, holds a pending record the recovery's scan returns (`efs_txn_scan_pending` reads
-intents, guards, reductions and stages; an intent is never counted as a bare mark).
+intents, guards, reductions and stages; an intent is never counted as a bare mark). The transaction recovered in that
+run is one the early recovery takes: its logged id is `4da2aef2a8ccec1847a1c74470fb0080` (`txn-recover shard=90`,
+10:43:02.471Z, in the K125 group's retained `writer-first-rule/` log), member-issued (top bit of the last byte set),
+raft id 0.
 
 **What that run would meet now, by reading:** both gates are 500 ms (`HOST_DEAD_AGE_NS`; silence is one election
 timeout, 100 ticks of 5 ms). At the first refused attempt the transaction was 0.89 s old and its issuer, killed at
@@ -64,13 +67,15 @@ unanswered wait per group: 400 ms to 2 s where this member leads, and where it d
 The other caller, the append-barrier retirement (wave 109), has no such deadline at hand and is unchanged: up to 32
 drives. **Neither the forced delay nor this cost was measured (NOTRUN)**; the forced case is not built.
 
-## A stalled issuer that is alive (by reading, `ce3e0f378`; not forced, not run)
+## A stalled issuer that is alive (by reading, `ce3e0f378`; the `fsync()` case is not forced or run)
 
 The predicate does not prove death. It takes a pending transaction a member issued, at least 500 ms old, whose issuer
 has answered no `AppendEntries` for one election timeout in every group the calling member leads and the issuer votes in
-(`src/server/raft_host.c:27036` to `:27064` and `:27088`). A member stopped, swapping or stuck on its disk that long
-meets it. The same test already ran from the append-barrier retirement (`c99ba89c5`); the report wait is a second
-caller. The age-gated scan does the same to any transaction 5 s old.
+(`src/server/raft_host.c:27036` to `:27062` and `:27088`). A member stopped, swapping or stuck on its disk that long
+meets it. The recovery scans the whole shard and filters on issuer, age and silence only, not on the file that blocked
+the caller. The same test already ran from the append-barrier retirement (`c99ba89c5`). What the report wait adds: a
+report blocked on any file of that shard, on another member, now aborts the stalled issuer's transactions there. The
+age-gated scan does the same to any transaction 5 s old.
 
 * **The publication `fsync()` waits for is never taken by the early recovery.** Its transaction id is a content hash
   with the issuer bit cleared (`:27974`) and the filter requires that bit (`:27088`). Only the 5 s scan can abort it, as
@@ -78,19 +83,29 @@ caller. The age-gated scan does the same to any transaction 5 s old.
   publication.
 * **`fsync()` can return -1 with `EIO` through the other transaction on its path.** For a file written with `O_APPEND`
   the size report also removes the file's reservation barriers in a member-issued transaction (`:27165` to `:27168`),
-  which the early recovery does take. If it is aborted after its last `PREPARE` and before its `DECIDE COMMIT`, the
-  commit is answered "decided otherwise" (`EFS_ERR_PROTO`, `efs_txn_decide_parts` in `src/meta/txn.c`). Nothing on the
-  way converts it (`:21477`, `:27173` converts only `STALE`, `:28371`), the reply is the generic error status
-  (`:8050`), the mount maps that to `EIO` (`src/client/inode_rpc.c:268`), does not send the report again
-  (`src/client/write.c:3581`) and marks the records dirty again (`:3712`). **That is an errno to an application on a
-  cluster with no member down**, with one member stalled for about half a second or more.
+  which the early recovery does take. Condition: it is aborted after its last `PREPARE` applied and before its
+  `DECIDE COMMIT` applies, and the commit meets the abort row while that row is still kept.
+  * Kept row, live or already retired: the commit is answered "decided otherwise" (`EFS_ERR_PROTO`). Nothing converts it
+    (`:21477`; `:27173` converts only `STALE`; `:28371`), the reply is the generic error status (`:8050`), the mount maps
+    that to `EIO` (`src/client/inode_rpc.c:268`), does not send the report again (`src/client/write.c:3581`; one call,
+    `src/client/efs_fuse/append.c:118`), marks the records dirty again (`write.c:3712`) and answers the syscall `-EIO`
+    (`src/client/efs_fuse/write.c:917`). `close()` and an `O_SYNC`/`O_DSYNC` `write()` take the same path.
+    **That is an errno to an application on a cluster with no member down**, with one member stalled about half a second
+    or more.
+  * Row reclaimed (kept at least 60 s after retirement, `EFS_TXN_DECISION_RETAIN_NS`): the commit is answered `STALE`,
+    which becomes busy; the mount sends the report again and `fsync()` can return 0.
+  * The two answers were checked in the library on the Mac (a throwaway program on a memory store: abort, late commit
+    -7, retire, late commit -7, reclaim past the retention, late commit -14).
 * **No acknowledged write is lost.** The data and size were published by their own transaction before this step; the
   aborted one only deletes barriers, which stay for a later report. The coordinator shard's decision row is the only
   arbiter: both sides cannot win.
-* The same shape, not traced to the syscall: the append reservation behind an `O_APPEND` `write()` (`:22045` converts
-  only `STALE`). The namespace calls (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create) turn this refusal
-  into a busy answer that the mount sends again, when the answering member's own replica shows the abort
-  (`host_aborted_busy`, `:21049`, K189).
+* Other member-issued transactions: a name-level call search of `raft_host.c` from the report's entry points (the
+  forward dispatcher left out) finds only this one minted by a report itself. **Not traced:** the lane bootstrap a mount
+  asks for when a writer finds no lane view (`inode_rpc.c:3389`; whether a flush behind `fsync()` meets it, and the
+  errno), the append reservation behind an `O_APPEND` `write()` (`:22045` converts only `STALE`), close and mtime
+  steps. The namespace calls (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create) turn this refusal into a busy
+  answer that the mount sends again, when the answering member's own replica shows the abort (`host_aborted_busy`,
+  `:21049`, K189).
 
 ## Tests
 
