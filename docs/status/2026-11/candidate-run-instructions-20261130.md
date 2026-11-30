@@ -2,8 +2,10 @@
 
 What an operator needs for the real Stage 2 run, in one place. The driver's rules (verdicts, ceilings, combine) stay on the
 [driver page](candidate-run-driver-20261124.md); the findings behind these steps are on the
-[readiness page](stage2-readiness-20261129.md). Nothing on this page is evidence; none of its commands has run as written
-here.
+[readiness page](stage2-readiness-20261129.md). Nothing on this page is evidence. In the Nov 30 rehearsals (build
+`442c86344`) two of its commands ran as written, their directories filled in: the section 4 line on the `SK` soak of
+fcstor012 (it printed `PASS NOTRUN 8 True 0`) and `--combine` on the `OT` and `OR` attempts of fcstor003. The others have
+not run as written here.
 
 ## 1. Hosts
 
