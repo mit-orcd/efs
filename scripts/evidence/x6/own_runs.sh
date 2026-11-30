@@ -6,14 +6,14 @@ set -u
 S=$1; F=$2; out=$3; tr=$4; h=$(dirname "$0")/../task-ey/controller/h; here=$(dirname "$0")
 case $tr in
   tcp)  set -- tcp-h01-live k110-settled-tcp tcp-h02 tcp-h03 tcp-h04 tcp-h05 tcp-h06 tcp-h08 tcp-h14b clean-stop;;
-  rdma) set -- rdma-h01 rdma-h02 tcp-h03 rdma-h04 rdma-h05 rdma-h06 rdma-h08 rdma-dirops rdma-h14 rdma-k42-e2 owed-harnesses;;
+  rdma) set -- rdma-h01 rdma-h02 tcp-h03 rdma-h04 rdma-h05 rdma-h06 rdma-h08 rdma-dirops rdma-h14 rdma-k42-e2 owed-harnesses k43-rdma-variant;;
   *) echo "usage: $0 SRC FAULTS OUT tcp|rdma" >&2; exit 2;;
 esac
 run_files() {
   local plan=$1; shift
   local failed=0 n f
   for n in "$@"; do
-    f=$h/$n.cmds; [ -f "$f" ] || f=$here/$n.cmds; [ -f "$f" ] || f=$here/../task-gh/$n.cmds
+    f=$h/$n.cmds; [ -f "$f" ] || f=$here/$n.cmds; [ -f "$f" ] || f=$here/../task-gh/$n.cmds; [ -f "$f" ] || f=$here/../task-gd/h/$n.cmds
     PLAN_ONLY=$plan "$here/run_cmds.sh" "$S" "$F" "$out" "$n" "$tr" "$f" || failed=1
   done
   return "$failed"

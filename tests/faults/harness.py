@@ -28,7 +28,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-REFUSED_PORTS = {19810, 19820}
+REFUSED_PORTS = {19810, 19820, *range(17430, 17436), 27432, 27433}  # soak defaults, live cluster
 CASE_BUDGET_S = 90
 OP_TIMEOUT_S = 40
 
@@ -1087,9 +1087,14 @@ def self_test():
     except ValueError:
         pass
 
-    try:
-        assert_safe_port(19810)
-        fails.append("port 19810 was accepted")
+    for port in (19810, 17430, 17431, 17435, 27432, 27433):
+        try:
+            assert_safe_port(port)
+            fails.append("port %d was accepted" % port)
+        except RuntimeError:
+            pass
+    try:  # the upward scan stops at a refused port, it does not step over it
+        fails.append("picked refused port %s" % pick_ports(1, start=27432))
     except RuntimeError:
         pass
     try:

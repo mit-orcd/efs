@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 170 merge](ledger/20261130-007-wave-170.md): **merged into devel Nov 30 (gate `3c3839f86`)**
+- [K214 kernel matrix, K144 evidence](ledger/20261130-006-k214-kernel-matrix.md)
 - [Wave 169 merge](ledger/20261130-005-wave-169.md): **merged into devel Nov 30 (gate `7f843058a`)**
 - [Wave 168 merge](ledger/20261130-004-wave-168.md): **merged into devel Nov 30 (gate `6cd3ef800`)**
 - [Wave 167 merge](ledger/20261130-003-wave-167.md): **merged into devel Nov 30 (gate `6cd3ef800`)**

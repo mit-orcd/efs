@@ -117,11 +117,20 @@ def make_test_results(d, sha):
             [f[2] for f in rest if f[0] == 'NOTRUN' and len(f) > 2], [f[4] for f in rest if f[0] == 'OVERBUDGET' and len(f) > 4]), ''
 
 
+# timings.tsv and summary.txt keep only a command's first line. A recipe test that line cannot name, by what it does hold.
+IN_HEAD = {'test_rdma_message': 'efs-rdma-message'}
+
+
+def head_pattern(t):
+    """Matches the recorded first line of the make test-all command that runs test t."""
+    return re.compile(rf'(?<![\w])(?:{re.escape(t)}|{re.escape(IN_HEAD.get(t, t))})(?![\w])')
+
+
 def test_check(t, mt, solid=True):
     if mt[0] is None:
         return f'G/{t}', 'NOTRUN', f'{t}: {mt[1]}', 0.0
     timed, failed, notrun, over = mt[0]
-    pat = re.compile(rf'(?<![\w]){re.escape(t)}(?![\w])')
+    pat = head_pattern(t)
     hit = [x for x in timed if pat.search(x[0])]
     sec = sum(x[1] for x in hit)
     if any(x[2] for x in hit) or any(pat.search(c) for c in failed):  # a failure listed in summary.txt counts even without a timing line
@@ -358,7 +367,9 @@ def row_result(r, groups, mt, out, a):
         return 'NOTRUN', 'no evidence: the row names no check this run can answer', 0.0, []
     cs = [(k, 'NOTRUN' if v == 'SKIP' else v, why, sec, v) for k, v, why, sec in cs]  # the row here: a skipped check is NOTRUN
     v = worst(c[1] for c in cs)
-    return v, '; '.join(c[2] for c in cs if c[1] == v), sum(c[3] for c in cs), cs
+    # each reason once; a group's wall once however many of its gates or repetitions the row asks (G: each test's own time)
+    wall = sum({c[0] if c[0].startswith('G/') else c[0].split('/')[0]: c[3] for c in cs}.values())
+    return v, '; '.join(dict.fromkeys(c[2] for c in cs if c[1] == v)), wall, cs
 
 
 def descendants(pid):
