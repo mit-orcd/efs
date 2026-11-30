@@ -2253,6 +2253,10 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
         i = j;
     }
     /* Classify each chunk against the freshly pulled committed gen. */
+    efs_ino_t judged = 0; /* K208: the file `passed` is about; sx and pp are both sorted by inode */
+    uint32_t at = 0;
+    uint64_t newest = 0; /* the epoch a reply showed for it, 0 = none known */
+    int passed = 0;
     i = 0;
     while (i < n) {
         struct efs_chunk_entry ce;
@@ -2329,7 +2333,20 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             i = j;
             continue;
         }
-        int owned_retry=stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
+        /* K208: a file's epoch only rises. A record older than the newest a reply showed replays without the writer
+         * view, which can only answer BUSY (up to 3.15 s of pauses, until the lane is swept) or that newer epoch. When
+         * such a record captured its epoch, a truncate refused the unit and the file's other records replay too. */
+        if (pp[i].ino != judged) {
+            uint64_t seen;
+            judged = pp[i].ino;
+            newest = efs_client_epoch_seen(judged, &seen) == EFS_OK ? seen : 0;
+            passed = 0;
+            for (; at < nsent && sx[at].ino <= judged; at++)
+                passed |= sx[at].ino == judged && sent[sx[at].idx].publish_epoch < newest &&
+                          (sent[sx[at].idx].publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH);
+        }
+        int owned_retry = passed || obj.publish_epoch < newest ? 0 :
+                          stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
         if (owned_retry) {
             retained++;
@@ -10313,6 +10330,14 @@ static void dcache_cycle_sent(const struct efs_chunk_rec *r, uint64_t seq)
     pthread_mutex_unlock(dcache_mu(s));
 }
 
+/* K208: the file epoch a publish cycle is judged under. A row with no generation shows epoch 0, so the newest epoch any
+ * reply showed counts: a truncate between the rebase and the refusal is movement, not an unchanged cycle. */
+static uint64_t dcache_cycle_epoch(efs_ino_t ino, uint64_t observed)
+{
+    uint64_t seen;
+    return efs_client_epoch_seen(ino, &seen) == EFS_OK && seen > observed ? seen : observed;
+}
+
 /* A successful rebase/PUT becomes a completed failed publish cycle only
  * after a REPORT was sent and a successful authoritative repull proves
  * that exact snapshot did not land. Failed pulls never call this function. */
@@ -10328,6 +10353,7 @@ static int dcache_cycle_verdict(efs_ino_t ino, uint32_t ci,
         e->object_seq == object_seq &&
         e->pending_cycle.operation == e->mutation) {
         struct efs_wb_cycle_state *p = &e->pending_cycle;
+        uint64_t epoch = dcache_cycle_epoch(ino, ce->read_view.fence_epoch);
         if (++e->recovery_cycles % 256 == 0)
             fprintf(stderr, "publish-contention ino=%llu ci=%u cycles=%u gen=%llu epoch=%llu spans=%u\n",
                     (unsigned long long)ino, ci, e->recovery_cycles,
@@ -10335,8 +10361,7 @@ static int dcache_cycle_verdict(efs_ino_t ino, uint32_t ci,
                     (unsigned long long)ce->read_view.fence_epoch, ce->ndelta);
         /* Movement since the rebase is ordinary contention. Count the
          * current observation only when it is still the one we fetched. */
-        if (p->generation != ce->generation ||
-            p->epoch != ce->read_view.fence_epoch || p->spans != ce->ndelta) {
+        if (p->generation != ce->generation || p->epoch != epoch || p->spans != ce->ndelta) {
             efs_wb_cycle_reset(&e->recovery);
         } else if (efs_wb_cycle_complete(&e->recovery, p->operation,
                                          p->generation, p->epoch, p->spans)) {
@@ -10883,7 +10908,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             e->mutation == mutation && e->object_seq == seq) {
             e->pending_cycle = (struct efs_wb_cycle_state){
                 .operation = mutation, .generation = obs.generation,
-                .epoch = obs.read_view.fence_epoch, .spans = obs.ndelta,
+                .epoch = dcache_cycle_epoch(ino, obs.read_view.fence_epoch), .spans = obs.ndelta,
                 .valid = 1};
             e->pending_seq = seq;
             e->pending_sent = 0;
