@@ -23,7 +23,8 @@ Both, before the start:
 - **One attempt per host at a time.** Several groups use the same literal ports (`K125` and `OT` both use 19500).
 - `Hh` and `Hi`: `scripts/evidence/k18/ior_hard.py` drives OpenMPI. The groups pass
   `--ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior`; build it once with `scripts/evidence/ior/build_ior.sh` (see its header,
-  tarball hash on the [Nov 24 baseline](ior-scaling-baseline-20261124.md)). They keep the default
+  tarball hash on the [Nov 24 baseline](ior-scaling-baseline-20261124.md)). `Hh` needs 36 cores or more: OpenMPI binds one
+  rank to a core and its second case runs 36. They keep the default
   `--mpivars /usr/mpi/gcc/openmpi-5.0.10rc2.2605121430/bin/mpivars.sh`. Both paths must exist. The IOR of section 5 is a
   different (MPICH) build.
 - `Hb` needs no namespace. The groups file (and the `k05-partition` own run) passes no `--partition`, so
@@ -35,10 +36,11 @@ Both, before the start:
 Two trees from `git archive SHA`: `SRC`, and `FAULTS` with `EFS_FAULTS=1` added to the same `make` line.
 
 ```bash
-EFS_GIT_ID=SHA EFS_GIT_DESCRIBE=SHA EFS_GIT_BRANCH=candidate make -j16 all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client
+EFS_GIT_ID=SHA EFS_GIT_DESCRIBE=SHA EFS_GIT_BRANCH=candidate make -j16 all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client
 ```
 
-`efsd --version` in both trees must name `SHA`; the driver refuses otherwise.
+`efsd --version` in both trees must name `SHA`; the driver refuses otherwise. Without `tests/faults/fullwait-client` in
+`FAULTS` the `K102` repetitions of `OT` print `NOTRUN (FUSE unavailable)` and exit 0.
 
 ## 3. Start
 
