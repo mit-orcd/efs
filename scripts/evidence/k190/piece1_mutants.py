@@ -10,7 +10,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
 MUTANTS = {  # name: (old, new, the test that must fail)
-    'keep-claims': ('                host_pub_cut_units(u, 1, end);\n', '                ;\n', 'tests/test_k190_cut.py'),
+    'keep-claims': ('                host_pub_cut_units(u, 1, end);\n', '                (void)0;\n', 'tests/test_k190_cut.py'),
     'no-move-down': ('                            from = lo;\n', '', 'tests/test_k190_cut.py'),
     'id-without-claims': ('                hsh ^= x->cmd[i][j];\n', '                hsh ^= 0;\n',
                           'tests/test_k32_entry_count.py'),
@@ -38,7 +38,10 @@ def control(tree):
     block = ours[a:ours.index('\n/* K13:', a)]
     c = ours.index('#if EFS_FAULTS\n    rc = activate ? EFS_OK : host_fault_report_refuse(rec);')
     call = ours[c:ours.index('#endif\n', c) + 7]
-    for anchor, add in (('\n/* K13: every REPORT record', '\n' + block.rstrip('\n') + '\n'),
+    m = ours.index('#if EFS_FAULTS\n                    for (uint32_t m = i; m <= e; m++)')
+    mates = ours[m:ours.index('#endif\n', m) + 7]  # a refused unit's unpacked mates are resends, not new records
+    lost = '                    free(u);\n                    u = NULL;\n                } else if (rc != EFS_OK) {'
+    for anchor, add in ((lost, mates), ('\n/* K13: every REPORT record', '\n' + block.rstrip('\n') + '\n'),
                         ('    rc = host_pub_pack_inner(h, rec, size, hint, skip_ri, cached, session, activate,', call)):
         assert text.count(anchor) == 1, anchor
         text = text.replace(anchor, add + anchor)
@@ -57,9 +60,12 @@ def unit():
             r = subprocess.run([sys.executable] + test.split(), cwd=root, capture_output=True, text=True, timeout=240)
         finally:
             path.write_bytes(clean)
-        said = (r.stderr or r.stdout).strip().split('\n')
-        print(f'{name}: {test} rc={r.returncode} {"killed" if r.returncode else "SURVIVED"}: {said[-1][:160]}')
-        if not r.returncode:
+        said = (r.stdout + r.stderr).strip().split('\n')
+        # a mutant that does not compile proves nothing: the test binary must run and fail
+        ran = r.returncode and not any(' error: ' in line for line in said)
+        why = next((line for line in said if 'Assertion' in line and 'CalledProcessError' not in line), said[-1])
+        print(f'{name}: {test} rc={r.returncode} {"killed" if ran else "NOT KILLED"}: {why[-200:]}')
+        if not ran:
             alive.append(name)
     assert not alive, alive
 
