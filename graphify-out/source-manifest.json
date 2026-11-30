@@ -783,6 +783,9 @@
     "scripts/evidence/k212/drop_probe.py": 3,
     "scripts/evidence/k212/read_cost.py": 6,
     "scripts/evidence/k212/summarize.py": 2,
+    "scripts/evidence/k218/analyze.py": 3,
+    "scripts/evidence/k218/run_cell.sh": 1,
+    "scripts/evidence/k218/trace_patch.py": 2,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
     "scripts/evidence/k29/k29_append_entry_count.py": 1,
     "scripts/evidence/k32/k32_load_check.sh": 1,
@@ -1173,6 +1176,9 @@
     "scripts/evidence/w166/w166_trace_summary.py": 1,
     "scripts/evidence/w166/w166_verify_retained.py": 3,
     "scripts/evidence/w172/counter_abort_baseline.c": 1,
+    "scripts/evidence/write-getattr/run_write.sh": 1,
+    "scripts/evidence/write-getattr/summarize.py": 3,
+    "scripts/evidence/write-getattr/write_rate.py": 9,
     "scripts/evidence/x6/own_runs.sh": 2,
     "scripts/evidence/x6/run_cmds.sh": 1,
     "scripts/gen_diagnostics.py": 11,
@@ -2749,7 +2755,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "5c8df0ed9a7654799a74b86957de289de38c3bfe914709f6fd5b0f84c221fca8",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "7c17f25faeb11e92523edb020c627783e0ad48d5ffbe0cc5ed3d397316108521",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -3543,6 +3549,9 @@
     "scripts/evidence/k212/drop_probe.py": "c8acbcb3a327284ca5df7b753d6755070eec185a39807e3d94a926dc7fe3504e",
     "scripts/evidence/k212/read_cost.py": "e6acc3fe79b0cf4b71279d3481d5497d5f9fbdada9e097333c62bcdc1e34004c",
     "scripts/evidence/k212/summarize.py": "3a60892ca9a618217fe30e0e4885481482a20d437d5be430702bd9a305adcca6",
+    "scripts/evidence/k218/analyze.py": "c3a18d9caf60a245b5798e45d13222ed3b4f36f940c607d5809b68f083cfb600",
+    "scripts/evidence/k218/run_cell.sh": "2f1699050d054e0346d82bf1e00f8c9dc760ee0a6dcdbbe80ef9b204d128e0f8",
+    "scripts/evidence/k218/trace_patch.py": "d684dbc3c863a5fd8eb488eea35d4d621441d20b29de2238fdb599eeb06208e7",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
     "scripts/evidence/k32/k32_load_check.sh": "54401b9c66bfacba88ab6ce16fa37456428783b3b8c56a74752fd798c5092cd5",
@@ -3933,6 +3942,9 @@
     "scripts/evidence/w166/w166_trace_summary.py": "c2679e7afb8c34b30815c450b7023b655bef5ba8636543360eec6a668b1cf91d",
     "scripts/evidence/w166/w166_verify_retained.py": "ee7564175cb51282ce515a9db31597665852a1cba06af2f8705ea6b66cc9bfe6",
     "scripts/evidence/w172/counter_abort_baseline.c": "ce339c97c16b0f925d4a93558f3f4f1e2cc4204fe30d8fbb729b4b3b449c2215",
+    "scripts/evidence/write-getattr/run_write.sh": "8a9de49f107642339a185e11373b2d5417f2ee48819bca2c6fb161e8d2099ac8",
+    "scripts/evidence/write-getattr/summarize.py": "ebe07196b8115f5e2ea71807c0e473a49c1f57ae4c6d57984fe9d957a3269c2e",
+    "scripts/evidence/write-getattr/write_rate.py": "a57f7b3afadf9d097b9677b523b6d76c353feab3e09c09a8c10b664bef29c553",
     "scripts/evidence/x6/own_runs.sh": "e939235fd46433b05fd39ea9b030858618e1e08819b4013470591ae85c87b84d",
     "scripts/evidence/x6/run_cmds.sh": "058e76a00010787e321563b51fd637e9eebd3a0827344f09c0de1efe5fc82407",
     "scripts/gen_diagnostics.py": "2eb88d3cfc5b63bfa6e17ee03665d200996438145a05b7070cf6aeb1031b8fb8",
@@ -5487,10 +5499,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4354
+    "calls": 4369
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "8e9fe1607b9f5c28bb87a3c04152cf66eb8d02fd"
+  "source_commit": "117ed142847ab57064bee227a69e31519200dd05"
 }
