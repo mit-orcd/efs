@@ -51,9 +51,9 @@ proof never claims a marker write occurred. Native interval/cursor tests retain
 non-cursor marker write/error/fallback coverage. No timeout/attempt increases.
 
 Remaining qualification: on an authorized isolated Linux four-daemon fixture,
-build normal/fault EFS binaries and the applied-marker interposer prerequisites,
+build the normal EFS binaries and provide a C compiler for the harness-built interposer,
 then run tests/live/gc_reclamation.py --applied-checkpoint-replay-only with the
-usual private --root/--mount/--peer-mount and fault --server-binary arguments.
+usual private --root/--mount/--peer-mount arguments; no fault daemon is required.
 Run default and EFS_TEST_CURSOR_CHECKPOINT=1 modes, retain both actual exit
 statuses and applied-checkpoint-replay.json/cold-cursor evidence. The unchanged
 harness handles private process/mount cleanup. Parent runs these live cases,
