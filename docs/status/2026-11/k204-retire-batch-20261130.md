@@ -109,6 +109,15 @@ branch takes from devel. Every command ran in a private network namespace (loopb
 | the 90 listed truncate, report, rename and transaction commands | 90 of 90 |
 | on the Mac after the devel merge | 16 harnesses exit 0, `make docs-check` exit 0; stack frames NOTRUN with clang |
 
+**The merged head**, `b56e020e8` (with devel `c87f9eeff`, wave 182): same method; `tests/faults/efsd`
+`aad55f80cf326296`, `efs-fuse` `26bc194bfe9fb0cd`, `raft_host.c` `8f1e867eb9906299`. `make -j16 test` exit 0;
+`apply_ring` TSan PASS; 12 unit harnesses (the 9, `test_mtime_prepare_batch`, `test_append_owner_guard`,
+`test_gc_backlog_idle`) ASan and UBSan 12 of 12, TSan 11 of 12 and the twelfth as above; stack frames and the TSan live
+pin entry as above; 11 of 11 commands: `tests/test_k204_pin_finish.py`, `test_k204_own_marks.py`,
+`test_k209_late_prepare.py`, `test_k205_prepare_stopped.py`, `test_k205_utimens_stopped.py`, `./tests/test_txn_retire`,
+`./tests/test_txn`, `test_pub_unit_forward_abort.py`, `test_k43_coordinator_kill.py`, `test_k148_dead_coordinator.py`,
+`test_report_stepdown.py`. The 90 commands were not run again on it.
+
 Not run here: the whole budgeted gate (the lead's). Rerun: [`batch_gate.sh`](../../../scripts/evidence/k204/batch_gate.sh) `N`
 with its two lists (`scripts/evidence/k204/batch_gate_units.txt`,
 `scripts/evidence/k204/batch_gate_mounted.txt`) copied to `/tmp/efs-k204-N/in/` as `units.txt` and `mounted.txt`, and
@@ -202,7 +211,7 @@ What the file holds afterwards was not read.
 
 * One host, loopback TCP, three members. RDMA, six or more members and separate hosts: NOTRUN.
 * The stress trees are `19a84d035` and `262db4c53`, before this branch took `1fb17f6a8` (the size report's intent wait)
-  and devel's waves 178 and 179. By reading neither touches the finisher's queue or the unit refusal; the errno counts
+  and devel's waves 178 to 182. By reading none touches the finisher's queue or the unit refusal; the errno counts
   on the head that lands were not measured.
 * The members and mounts carried the trace hooks; the telemetry queue dropped 3 to 79 records a member a run.
 * No rule was fixed before the runs. The stress tables count calls inside the affected runs: they are not independent
@@ -214,7 +223,7 @@ What the file holds afterwards was not read.
 ## Evidence
 
 Logs (not in Git): fcstor011 `~/efs-artifacts/k204-retire-batch-20261130/`: the stress run logs, every member and mount
-log of its 46 runs and the probe, the tables, this gate's logs and two earlier runs on earlier heads. `SHA256SUMS`
-sha256 `a8e566c409252cb65a9392029c3393ca927792e28a70afc4f73edafcbc3dded4`. Member stores, build trees and the work
+log of its 46 runs and the probe, the tables, the logs of both checks above and of two earlier runs on earlier heads.
+`SHA256SUMS` sha256 `8ae56f47e1b78084977734443cf822063667ddd120febe02d66a1ebf315a4a77`. Member stores, build trees and the work
 trees were deleted (`PRUNED.txt` there): the commits and the scripts rebuild them. Cleanup after a rerun:
 `~/bin/edelete --force --delete` on the run directory.
