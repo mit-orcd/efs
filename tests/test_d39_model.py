@@ -7,14 +7,21 @@ are tests/d39_model.py and docs/status/2026-10/d39-consolidated-model-20261023.m
 Negative controls (`neg_*`) run a trace under a superseded rule set and
 require the failure that section's review predicted.
 
-Usage: python3 tests/test_d39_model.py [-k substring] [--seeds N] [--shard I/N]
+Usage: python3 tests/test_d39_model.py [-k substring] [--seeds N] [--shard I/N] [--workers N]
 
 --shard I/N runs every N-th ordinary test from the I-th (0-based). The
 randomized test runs on every shard, each with every N-th seed, covering
 each (seed, topology) pair exactly once across the shards. Its name thus
-appears in each shard; all other test names have exactly one owner.
+appears in each shard; all other test names have exactly one owner. The
+three-shard gate assigns seeds in a 6:3:1 ratio for its 45/25/10-second
+budgets and places the longest exhaustive case on shard 0. --workers
+defaults to 1; higher values execute independent cases in bounded child
+processes, retaining catalogue output order and every model assertion.
 """
 import sys
+import contextlib
+import io
+from concurrent.futures import ProcessPoolExecutor
 import time
 from pathlib import Path
 
@@ -1850,21 +1857,44 @@ def s32_vote_reply_waits_for_durable_hard_state():
 # C14: randomized interleaving search
 
 
+def seed_owner(seed, count):
+    if count == 3:
+        return 0 if seed % 10 < 6 else 1 if seed % 10 < 9 else 2
+    return seed % count
+
+
+def owned_seeds():
+    return [seed for seed in range(SEEDS) if seed_owner(seed, SHARD[1]) == SHARD[0]]
+
+
+def random_seed(seed):
+    # One work item retains the exact serial model calls for this seed.
+    tot = dict(runs=0, faults=0, ops=0, restarts=0, handoffs=0, stale=0, busy=0)
+    for n in (3, 4, 5):
+        r = M.random_search(seed, n)
+        tot['runs'] += 1
+        for k in ('faults', 'ops', 'restarts', 'handoffs', 'stale', 'busy'):
+            tot[k] += r[k]
+    return tot
+
+
+def print_random(tot, elapsed, seeds):
+    print('    random coverage: seeds %s, topologies 3/4/5, %d seed/topology pairs'
+          % (seeds, tot['runs']))
+    print('    random search: %(runs)d schedules, %(faults)d injected faults (%(restarts)d restarts), '
+          '%(ops)d client operations, %(handoffs)d obligation handoffs, %(stale)d stale refusals, '
+          '%(busy)d BUSY admissions' % tot + ', %.1fs' % elapsed)
+
+
 @test
 def random_interleavings():
     t0 = time.time()
-    tot = dict(runs=0, faults=0, ops=0, restarts=0, handoffs=0, stale=0, busy=0)
-    for seed in range(SHARD[0], SEEDS, SHARD[1]):
-        for n in (3, 4, 5):
-            r = M.random_search(seed, n)
-            tot['runs'] += 1
-            for k in ('faults', 'ops', 'restarts', 'handoffs', 'stale', 'busy'):
-                tot[k] += r[k]
-    print('    random coverage: seeds %s, topologies 3/4/5, %d seed/topology pairs'
-          % (list(range(SHARD[0], SEEDS, SHARD[1])), tot['runs']))
-    print('    random search: %(runs)d schedules, %(faults)d injected faults (%(restarts)d restarts), '
-          '%(ops)d client operations, %(handoffs)d obligation handoffs, %(stale)d stale refusals, '
-          '%(busy)d BUSY admissions' % tot + ', %.1fs' % (time.time() - t0))
+    tot = dict.fromkeys(('runs', 'faults', 'ops', 'restarts', 'handoffs', 'stale', 'busy'), 0)
+    seeds = owned_seeds()
+    for seed in seeds:
+        for key, value in random_seed(seed).items():
+            tot[key] += value
+    print_random(tot, time.time() - t0, seeds)
 
 
 @test
@@ -2064,37 +2094,118 @@ def neg_growth_drop_unreachable_member():
     neg_growth(M.NEG_DROP, ('membership_shrank',), A3 + [N4], from_formed=3, crashes=1)
 
 
+def test_owner(idx, fn, count):
+    if count == 3 and fn.__name__ == 'growth_concurrent_automatic_joins_exhaustive':
+        return 0
+    return idx % count
+
+
+def selected_tests(k):
+    return [(idx, fn) for idx, fn in enumerate(TESTS)
+            if (not k or k in fn.__name__) and
+            (fn is random_interleavings or test_owner(idx, fn, SHARD[1]) == SHARD[0])]
+
+
+def execute_case(case):
+    idx, seed = case
+    t0 = time.monotonic()
+    output = io.StringIO()
+    totals = None
+    error = None
+    with contextlib.redirect_stdout(output):
+        try:
+            if seed is None:
+                TESTS[idx]()
+            else:
+                totals = random_seed(seed)
+        except Exception as e:  # preserve failure reporting for every model case
+            error = '%s: %s' % (type(e).__name__, str(e)[:2000])
+    return dict(case=case, output=output.getvalue(), totals=totals,
+                error=error, seconds=time.monotonic() - t0)
+
+
+def collect_cases(cases, workers, runner=execute_case):
+    # The context closes/reaps children on success, model failure, or a broken
+    # worker process. Executor exceptions propagate and fail the enclosing gate.
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(runner, cases))
+
+
+def parallel_tests(selected, workers):
+    cases = [(idx, seed) for idx, fn in selected
+             for seed in (owned_seeds() if fn is random_interleavings else [None])]
+    # Start expensive independent cases first to avoid a long final straggler;
+    # reconstruct output below in the original test/seed order.
+    def priority(case):
+        idx, seed = case
+        name = TESTS[idx].__name__
+        return (0 if name == 'growth_concurrent_automatic_joins_exhaustive' else
+                1 if name == 'growth_competing_and_retried_joins_exhaustive' else
+                2 if seed is not None else 3, idx, -1 if seed is None else seed)
+    t0 = time.monotonic()
+    results = collect_cases(sorted(cases, key=priority), workers)
+    by_case = {tuple(result['case']): result for result in results}
+    assert len(results) == len(by_case) == len(cases) and set(by_case) == set(cases), \
+        'missing or duplicated D39 worker result'
+    passed = failed = 0
+    for idx, fn in selected:
+        keys = [(idx, seed) for seed in owned_seeds()] if fn is random_interleavings else [(idx, None)]
+        group = [by_case[key] for key in keys]
+        for result in group:
+            print(result['output'], end='')
+        errors = [result['error'] for result in group if result['error']]
+        if errors:
+            failed += 1
+            print('FAIL %s: %s' % (fn.__name__, '; '.join(errors)))
+            continue
+        if fn is random_interleavings:
+            totals = dict.fromkeys(('runs', 'faults', 'ops', 'restarts', 'handoffs', 'stale', 'busy'), 0)
+            for result in group:
+                for key, value in result['totals'].items():
+                    totals[key] += value
+            print_random(totals, time.monotonic() - t0, owned_seeds())
+        passed += 1
+        print('ok   %-66s %5.2fs' % (fn.__name__, sum(result['seconds'] for result in group)))
+    return passed, failed
+
+
 def main(argv):
     global SEEDS, SHARD
     k = None
+    workers = 1
     if '-k' in argv:
         k = argv[argv.index('-k') + 1]
     if '--seeds' in argv:
         SEEDS = int(argv[argv.index('--seeds') + 1])
+    if '--workers' in argv:
+        workers = int(argv[argv.index('--workers') + 1])
+        assert workers > 0, workers
     if '--shard' in argv:
         i, n = argv[argv.index('--shard') + 1].split('/')
         SHARD = (int(i), int(n))
         assert 0 <= SHARD[0] < SHARD[1], SHARD
+    selected = selected_tests(k)
     passed = failed = 0
     t0 = time.time()
-    for idx, fn in enumerate(TESTS):
-        if k and k not in fn.__name__:
-            continue
-        # Seed partitioning belongs to random_interleavings itself. Applying
-        # the test partition too silently drops every other shard's seeds.
-        if fn is not random_interleavings and idx % SHARD[1] != SHARD[0]:
-            continue
-        t = time.time()
+    if workers > 1:
+        print('    D39 workers: %d (independent cases; catalogue output order)' % workers)
         try:
-            fn()
-        except Exception as e:  # noqa: BLE001 - report every failing trace
-            failed += 1
-            print('FAIL %s: %s: %s' % (fn.__name__, type(e).__name__, str(e)[:2000]))
-            continue
-        passed += 1
-        print('ok   %-66s %5.2fs' % (fn.__name__, time.time() - t))
-    neg = sum(1 for idx, fn in enumerate(TESTS) if fn.__name__.startswith('neg_') and (not k or k in fn.__name__)
-              and idx % SHARD[1] == SHARD[0])
+            passed, failed = parallel_tests(selected, workers)
+        except Exception as e:
+            print('FAIL D39 worker pool: %s: %s' % (type(e).__name__, e))
+            failed = 1
+    else:
+        for idx, fn in selected:
+            t = time.time()
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 - report every failing trace
+                failed += 1
+                print('FAIL %s: %s: %s' % (fn.__name__, type(e).__name__, str(e)[:2000]))
+                continue
+            passed += 1
+            print('ok   %-66s %5.2fs' % (fn.__name__, time.time() - t))
+    neg = sum(fn.__name__.startswith('neg_') for _, fn in selected)
     print('test_d39_model%s: %d passed, %d failed (%d negative controls), %.1fs'
           % (' shard %d/%d' % SHARD if SHARD[1] > 1 else '', passed, failed, neg, time.time() - t0))
     return 1 if failed else 0

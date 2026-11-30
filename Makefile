@@ -907,6 +907,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k121_log_counts.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
+	python3 tests/test_d39_shard_coverage.py
+	python3 tests/test_d39_parallel.py
 	$(MAKE) test-fence-read
 	$(MAKE) test-fence-view
 	$(MAKE) test-dirty-ranges
@@ -1795,9 +1797,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_orcd_verify_resume.py
 	./tests/test_kv_lsm_concurrent 4
 	./tests/test_txn_retire
-	python3 tests/test_d39_model.py --shard 0/3
-	python3 tests/test_d39_model.py --shard 1/3
-	python3 tests/test_d39_model.py --shard 2/3
+	python3 tests/test_d39_model.py --shard 0/3 --workers 3
+	python3 tests/test_d39_model.py --shard 1/3 --workers 3
+	python3 tests/test_d39_model.py --shard 2/3 --workers 3
 	python3 tests/test_bench_cli.py
 	python3 tests/test_bench_profile.py
 	python3 tests/test_query_subtree_negative.py
