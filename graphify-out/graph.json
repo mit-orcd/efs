@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "e937574f0aa2ce47da616c4210b9c7aa920ae93b"
+      "source_commit": "9e88c8b3eb40cf455042964495aa0e320ed477be"
     }
   },
   "links": [
@@ -305136,6 +305136,15 @@
       "source_file": "docs/how-it-works/raft-host-map.md",
       "source_location": "L311",
       "target": "src_server_raft_host_host_pub_unit_range"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/raft-host-map.md:303",
+      "source_file": "docs/how-it-works/raft-host-map.md",
+      "source_location": "L311",
+      "target": "src_server_raft_host_host_pub_unit_reach"
     },
     {
       "confidence": "EXTRACTED",
