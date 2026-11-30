@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stage 2 readiness shake-out, build step: SRC and FAULTS from the ORCD base archive plus a gzipped `git diff`.
 # Needs /tmp/efs-stage2-work/patch.gz (`git diff --binary 6ede10a1e SHA | gzip -9`). Usage: build.sh SHA9. Nothing is qualified.
-set -eu
+set -euo pipefail  # a failed build inside the loop must not reach BUILD-DONE through tee
 SHA=$1
 W=/tmp/efs-stage2-work D=/tmp/efs-stage2-work/fuse L=$HOME/efs-deps/libfuse
 mkdir -p $D/lib64/pkgconfig  # private libfuse: the shared fuse3.pc names a prefix that does not exist on every host
