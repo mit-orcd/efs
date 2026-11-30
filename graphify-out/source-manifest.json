@@ -2686,7 +2686,7 @@
     "docs/how-it-works/metrics.md": "f513f16faf6b137f56f6570ad19a5ef63930a79c470ba270487b8fade5a0c3b7",
     "docs/how-it-works/naming.md": "e71f66d282fe0ee6ee9f8fae4e37c6eeafa2d1948b10de267ad2586721ce8a3c",
     "docs/how-it-works/performance.md": "c07edeefa36188ec7aeb7f063b5f8ada4e239c80027580f3aa2d015fa9939d2d",
-    "docs/how-it-works/protocols/data.md": "7f668b8acaa83e4da0ec568b98ec444a3075d7f2b04f5c170fa770d295a6e2f4",
+    "docs/how-it-works/protocols/data.md": "b04b6f74e0f6c899494072fe9e5055fbabd559944aa77c1361e707536e631b5d",
     "docs/how-it-works/protocols/directory.md": "a0bba45f04d10357aba799829e4c811aa281d97df024503f8f391449e5cc94b8",
     "docs/how-it-works/protocols/sessions.md": "52c8e54e38aa5288b22361bd87b5077432eb2e579e34dac80340efa070b44f68",
     "docs/how-it-works/protocols/transactions.md": "b9b9e2e0338cd086072fb6c586ca9bc642e0a66614be71ff27c493c9694d20aa",
@@ -5406,5 +5406,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3295da6ea5a8b0e804be0a790470da05949ee04d"
+  "source_commit": "f656b1bb43f25235355a90b1692ad60325f87fd2"
 }

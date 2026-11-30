@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "3295da6ea5a8b0e804be0a790470da05949ee04d"
+      "source_commit": "f656b1bb43f25235355a90b1692ad60325f87fd2"
     }
   },
   "links": [
@@ -39841,8 +39841,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1139",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1139"
+      "source_location": "L1142",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1142"
     },
     {
       "confidence": "EXTRACTED",
@@ -39850,8 +39850,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1167",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1167"
+      "source_location": "L1170",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1170"
     },
     {
       "confidence": "EXTRACTED",
@@ -39859,8 +39859,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1202",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1202"
+      "source_location": "L1205",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1205"
     },
     {
       "confidence": "EXTRACTED",
@@ -39868,8 +39868,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1223",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1223"
+      "source_location": "L1226",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1226"
     },
     {
       "confidence": "EXTRACTED",
@@ -39877,8 +39877,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1332",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:1332"
+      "source_location": "L1335",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:1335"
     },
     {
       "confidence": "EXTRACTED",
@@ -39895,8 +39895,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L886",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:886"
+      "source_location": "L889",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:889"
     },
     {
       "confidence": "EXTRACTED",
@@ -39904,8 +39904,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/protocols/data.md",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L924",
-      "target": "efs:section:docs/how-it-works/protocols/data.md:924"
+      "source_location": "L927",
+      "target": "efs:section:docs/how-it-works/protocols/data.md:927"
     },
     {
       "confidence": "EXTRACTED",
@@ -289193,250 +289193,232 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1167",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1170",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1193",
+      "source_location": "L1196",
       "target": "src_bench_storage_principles_number"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1167",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1170",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1173",
+      "source_location": "L1176",
       "target": "src_client_put_phase_set"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1167",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1170",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1192",
+      "source_location": "L1195",
       "target": "src_client_put_phase_set"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1242",
+      "source_location": "L1245",
       "target": "src_bench_storage_principles_number"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1228",
+      "source_location": "L1231",
       "target": "src_client_progress_followed"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1259",
+      "source_location": "L1262",
       "target": "src_client_progress_store"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1279",
+      "source_location": "L1282",
       "target": "src_client_progress_store"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1279",
+      "source_location": "L1282",
       "target": "src_client_put_phase_get"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1288",
+      "source_location": "L1291",
       "target": "src_common_rdma_message_fail"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1306",
+      "source_location": "L1309",
       "target": "src_common_telemetry_report"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1271",
+      "source_location": "L1274",
       "target": "src_meta_query_disk_matches"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1294",
+      "source_location": "L1297",
       "target": "src_meta_query_disk_pending"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1413",
+      "source_location": "L1416",
       "target": "include_efs_protocol_efs_msg_data_commit_reply"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1391",
+      "source_location": "L1394",
       "target": "include_efs_protocol_efs_put_pos"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1339",
+      "source_location": "L1342",
       "target": "src_client_progress_store"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1344",
+      "source_location": "L1347",
       "target": "src_client_progress_store"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1344",
+      "source_location": "L1347",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1365",
+      "source_location": "L1368",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1418",
+      "source_location": "L1421",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1422",
+      "source_location": "L1425",
       "target": "src_common_rdma_message_fail"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1428",
+      "source_location": "L1431",
       "target": "src_data_erasure_decode"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1431",
+      "source_location": "L1434",
       "target": "src_kv_kv_key_start"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1336",
+      "source_location": "L1339",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1377",
+      "source_location": "L1380",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1386",
+      "source_location": "L1389",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1391",
-      "target": "src_server_storage_roots_barrier"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1393",
-      "target": "src_server_storage_roots_barrier"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
       "source_location": "L1394",
       "target": "src_server_storage_roots_barrier"
@@ -289445,7 +289427,16 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L1396",
+      "target": "src_server_storage_roots_barrier"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
       "source_location": "L1397",
       "target": "src_server_storage_roots_barrier"
@@ -289454,36 +289445,45 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1399",
+      "source_location": "L1400",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1403",
+      "source_location": "L1402",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1408",
+      "source_location": "L1406",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1417",
+      "source_location": "L1411",
+      "target": "src_server_storage_roots_barrier"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:1335",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L1420",
       "target": "src_server_storage_roots_barrier"
     },
     {
@@ -289537,7 +289537,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L848",
+      "source_location": "L851",
       "target": "src_client_commands_command_run"
     },
     {
@@ -289582,7 +289582,16 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L838",
+      "source_location": "L815",
+      "target": "src_client_put_phase_claim"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:167",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L841",
       "target": "src_client_put_phase_done"
     },
     {
@@ -289726,7 +289735,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L860",
+      "source_location": "L863",
       "target": "src_client_put_phase_set"
     },
     {
@@ -289771,7 +289780,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L874",
+      "source_location": "L877",
       "target": "src_common_rdma_message_fail"
     },
     {
@@ -289807,7 +289816,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L831",
+      "source_location": "L834",
       "target": "src_common_rdma_message_reserve"
     },
     {
@@ -289816,7 +289825,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L856",
+      "source_location": "L859",
       "target": "src_common_rdma_message_reserve"
     },
     {
@@ -289825,7 +289834,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/protocols/data.md:167",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L858",
+      "source_location": "L861",
       "target": "src_common_rdma_message_reserve"
     },
     {
@@ -290003,187 +290012,178 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:886",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:889",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L907",
+      "source_location": "L910",
       "target": "src_client_put_phase_flag"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:886",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:889",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L908",
+      "source_location": "L911",
       "target": "src_client_put_phase_flag"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:886",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:889",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L922",
+      "source_location": "L925",
       "target": "src_data_erasure_decode"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:886",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:889",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L915",
+      "source_location": "L918",
       "target": "src_server_storage_roots_barrier"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1039",
+      "source_location": "L1042",
       "target": "src_client_commands_command_run"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L949",
+      "source_location": "L952",
       "target": "src_client_progress_require"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L931",
+      "source_location": "L934",
       "target": "src_client_progress_stamp"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L949",
+      "source_location": "L952",
       "target": "src_client_progress_store"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L950",
+      "source_location": "L953",
       "target": "src_client_progress_store"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1007",
+      "source_location": "L1010",
       "target": "src_client_put_phase_flag"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1125",
+      "source_location": "L1128",
       "target": "src_client_put_phase_get"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1089",
+      "source_location": "L1092",
       "target": "src_client_put_phase_set"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1064",
+      "source_location": "L1067",
       "target": "src_common_metrics_merge"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1000",
+      "source_location": "L1003",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1021",
+      "source_location": "L1024",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1035",
+      "source_location": "L1038",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L962",
+      "source_location": "L965",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L978",
+      "source_location": "L981",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L991",
+      "source_location": "L994",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L992",
-      "target": "src_common_pack_ledger_member"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
       "source_location": "L995",
       "target": "src_common_pack_ledger_member"
@@ -290192,25 +290192,25 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L952",
+      "source_location": "L998",
+      "target": "src_common_pack_ledger_member"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L955",
       "target": "src_common_placement_efs_pack_destinations"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
-      "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1042",
-      "target": "src_common_rdma_message_reserve"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
       "source_location": "L1045",
       "target": "src_common_rdma_message_reserve"
@@ -290219,81 +290219,90 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1102",
+      "source_location": "L1048",
+      "target": "src_common_rdma_message_reserve"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
+      "source_file": "docs/how-it-works/protocols/data.md",
+      "source_location": "L1002",
       "target": "src_kv_kv_key_start"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L999",
+      "source_location": "L1105",
       "target": "src_kv_kv_key_start"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L929",
+      "source_location": "L932",
       "target": "src_meta_expiry_key"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1062",
+      "source_location": "L1065",
       "target": "src_meta_query_disk_cancelled"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L981",
+      "source_location": "L984",
       "target": "src_meta_query_disk_cancelled"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L964",
+      "source_location": "L967",
       "target": "src_meta_query_disk_matches"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1020",
+      "source_location": "L1023",
       "target": "src_meta_query_disk_pending"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L989",
+      "source_location": "L992",
       "target": "src_meta_query_disk_pending"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "source": "efs:section:docs/how-it-works/protocols/data.md:927",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1061",
+      "source_location": "L1064",
       "target": "src_raft_raft_mem_grow"
     },
     {
@@ -1343744,11 +1343753,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1139",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1142",
       "kind": "document_section",
       "label": "Stale-target fencing \u2014 targets are dumb, metadata decides",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1139"
+      "source_location": "L1142"
     },
     {
       "_origin": "semantic",
@@ -1343756,11 +1343765,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1167",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1170",
       "kind": "document_section",
       "label": "Publication validates the durability evidence",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1167"
+      "source_location": "L1170"
     },
     {
       "_origin": "semantic",
@@ -1343768,11 +1343777,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1202",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1205",
       "kind": "document_section",
       "label": "End-to-end integrity (I25)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1202"
+      "source_location": "L1205"
     },
     {
       "_origin": "semantic",
@@ -1343780,11 +1343789,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1223",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1226",
       "kind": "document_section",
       "label": "Fragment record format 2 (implemented, W75)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1223"
+      "source_location": "L1226"
     },
     {
       "_origin": "semantic",
@@ -1343792,11 +1343801,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:1332",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:1335",
       "kind": "document_section",
       "label": "Verified recovery (K36)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L1332"
+      "source_location": "L1335"
     },
     {
       "_origin": "semantic",
@@ -1343816,11 +1343825,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:886",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:889",
       "kind": "document_section",
       "label": "W52 serialized completion command \u2014 candidate implementation",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L886"
+      "source_location": "L889"
     },
     {
       "_origin": "semantic",
@@ -1343828,11 +1343837,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/protocols/data.md:924",
+      "id": "efs:section:docs/how-it-works/protocols/data.md:927",
       "kind": "document_section",
       "label": "Packed small files (W125)",
       "source_file": "docs/how-it-works/protocols/data.md",
-      "source_location": "L924"
+      "source_location": "L927"
     },
     {
       "_origin": "semantic",
