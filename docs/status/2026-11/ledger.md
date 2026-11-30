@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 183 merge](ledger/20261130-021-wave-183.md): **merged into devel Nov 30 (gate `8e9fe1607`)**
 - [Wave 182 merge](ledger/20261130-020-wave-182.md): **merged into devel Nov 30 (gate `73f46aa14`)**
 - [Halted-member facts, rows K218 and K219](ledger/20261130-019-halted-member-facts.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 179 merge](ledger/20261130-018-wave-179.md): **merged into devel Nov 30 (gate `b5273cb1a`)**
