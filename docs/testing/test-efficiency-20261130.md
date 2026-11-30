@@ -2,7 +2,8 @@
 
 Purpose: preserve the complete native gate while restoring D39 random coverage,
 ending retained-store GC restart grace early only after reported formation and
-verified storage recovery, and
+verified storage recovery (fresh and preferred-leader startup retain their
+original grace), and
 reading K121 node logs once per paired polling observation.
 
 Status: **qualification in progress; not a PASS verdict**. Tested source and
@@ -20,7 +21,9 @@ python3 scripts/evidence/test-efficiency/run_gates.py --phase full --jobs 8 --ou
 python3 scripts/evidence/test-efficiency/run_gates.py --phase live --jobs 8 --output /tmp/efs-evidence-live --scratch /tmp/efs-scratch-live
 ```
 
-Each output must be new and outside the checkout. Build from that exact source
+Each output must be new and outside the checkout. Use a short private scratch
+path, such as `/tmp/efs-te/full`, so nested Unix-domain socket names fit Linux
+path limits. Build from that exact source
 before the other phases; retain matching build and gate identity manifests.
 Prerequisites: Python 3.9+, compiler, libfuse3, usable `/dev/fuse`, libibverbs,
 valgrind headers, EFS cluster scripts, and normal native build dependencies.
