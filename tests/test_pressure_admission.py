@@ -18,6 +18,7 @@ code=r'''
 #include <errno.h>
 #include <stdio.h>
 #include <assert.h>
+#include <string.h>
 #include <unistd.h>
 #include <pthread.h>
 #define EFS_ERR_DRAIN_BUDGET -1000
@@ -27,6 +28,7 @@ code=r'''
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5
 #define EFS_ERR_NET -6
+#define EFS_ERR_IO -1
 #define EFS_CHUNK_SIZE 131072
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 typedef uint64_t efs_ino_t;
@@ -61,11 +63,16 @@ static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;
 static int trims;
 static int trim_takes;static void efs_rdcache_trim(void){trims++;if(trim_takes)available=0;}
 static void efs_dcache_trim_metadata(void){}
-static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after?0:42;}
+/* Candidates first_ino..last_ino; those below lost_below end every drain EFS_ERR_IO. */
+static efs_ino_t first_ino=42,last_ino=42,lost_below;static unsigned sent[256];
+static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){efs_ino_t n=after<first_ino?first_ino:after+1;return no_dirty||n>last_ino?0:n;}
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(const char*c,efs_ino_t ino){(void)c;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
-static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
+static int unknown_first; /* the first file's drain is lost, then another publishes it */
+static unsigned lose;static int room_on_loss; /* bit k: the k-th drain from now ends EFS_ERR_IO; the last lost one may free room */
+static int then_rc; /* once, after those: the drain ends so */
+static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino>=first_ino&&ino<=last_ino);drains++;sent[ino]++;if(unknown_first){unknown_first=0;first_ino++;return EFS_ERR_IO;}if(lose){int l=lose&1;lose>>=1;if(l){if(!lose&&room_on_loss)available=1;return EFS_ERR_IO;}}else if(then_rc){int r=then_rc;then_rc=0;return r;}if(ino<lost_below)return EFS_ERR_IO;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
 '''+s[a:b].replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)')+r'''
 /* The caller of that run, over a stubbed one: how a refusal on a full cluster is told. */
 #undef waiter
@@ -88,6 +95,61 @@ available=0;high=1;worker=1;drain_rc=EFS_ERR_QUOTA;
 assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==2);
 drain_rc=EFS_ERR_BUSY;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit);
 drain_rc=-99;assert(fuse_write_admit(1048576)==-EIO&&!credit);
+/* K171: a drain with no known outcome is not this write()'s error: it waits and is admitted when room appears */
+drain_rc=EFS_ERR_IO;waits=0;assert(!fuse_write_admit(1048576)&&credit&&waits==1);efs_buf_unreserve();
+/* and the write() fails with EIO when it ends without room: two drains of that file, however often it wakes */
+int lost_before=drains;
+available=0;starved=1;deadline=1000;now=1;waits=0;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);
+assert(drains==lost_before+2&&waits>1);
+/* one lost drain and nothing else to free: that file again at once, and the count without a wait */
+drain_rc=0;cohorts_to_free=1;lose=1;available=0;now=1;waits=0;lost_before=drains;
+assert(!fuse_write_admit(1048576)&&credit&&drains==lost_before+2&&!waits&&now==1);efs_buf_unreserve();
+/* lost twice: no third drain, though it would work */
+cohorts_to_free=1;lose=3;available=0;now=1;waits=0;lost_before=drains;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&drains==lost_before+2&&waits>1&&cohorts_to_free==1);
+/* the second drain frees room and its outcome is lost too: admitted without a wait */
+lose=3;room_on_loss=1;available=0;now=1;waits=0;lost_before=drains;
+assert(!fuse_write_admit(1048576)&&credit&&drains==lost_before+2&&!waits);efs_buf_unreserve();room_on_loss=0;
+/* a second drain that works makes the file an ordinary one again: drained until there is room */
+cohorts_to_free=2;lose=1;available=0;now=1;waits=0;lost_before=drains;
+assert(!fuse_write_admit(1048576)&&credit&&drains==lost_before+3&&!waits);efs_buf_unreserve();
+/* lost, worked, lost: the second lost one ends it, though the next would work */
+cohorts_to_free=2;lose=5;available=0;now=1;waits=0;lost_before=drains;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&drains==lost_before+3&&waits>1&&cohorts_to_free==1);
+/* the same, and that second lost one frees room: admitted without a wait */
+cohorts_to_free=2;lose=5;room_on_loss=1;available=0;now=1;waits=0;lost_before=drains;
+assert(!fuse_write_admit(1048576)&&credit&&drains==lost_before+3&&!waits);efs_buf_unreserve();room_on_loss=0;
+/* a second drain without a verdict (the file held, or no drain scratch) is not used up: a later pass drains again */
+for(int k=0;k<2;k++){
+ cohorts_to_free=1;lose=1;then_rc=k?EFS_ERR_DRAIN_BUDGET:FUSE_PRESSURE_CONTENDED;available=0;now=1;waits=0;lost_before=drains;
+ assert(!fuse_write_admit(1048576)&&credit&&drains==lost_before+3&&waits==1&&!then_rc);efs_buf_unreserve();
+}
+/* two lost files; the first one's second drain works: the other does not go again while that one frees room */
+drain_rc=0;cohorts_to_free=3;last_ino=43;lose=3;memset(sent,0,sizeof(sent));available=0;now=1;waits=0;
+assert(!fuse_write_admit(1048576)&&credit&&sent[42]==4&&sent[43]==1&&!waits);efs_buf_unreserve();
+/* two lost files and nothing else: two drains of each */
+drain_rc=EFS_ERR_IO;last_ino=43;lost_below=44;memset(sent,0,sizeof(sent));available=0;now=1;lost_before=drains;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&sent[42]==2&&sent[43]==2&&drains==lost_before+4);
+/* beside a file another writer holds, there is one to free: no second drain */
+drain_rc=FUSE_PRESSURE_CONTENDED;lost_below=43;memset(sent,0,sizeof(sent));available=0;now=1;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&sent[42]==1&&sent[43]>1);
+drain_rc=EFS_ERR_IO;last_ino=42;lost_below=0;
+/* also when that drain used up the call's time: nothing meets the file again */
+available=0;expire_drain=1;deadline=200;now=101;lost_before=drains;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline&&drains==lost_before+1);expire_drain=0;
+/* two such files and one that drains without making room: one drain of each lost one, also after a working
+ * drain ends the cycle mark, and the errno stays EIO while they are in the way */
+drain_rc=0;cohorts_to_free=1000000;last_ino=44;lost_below=44;memset(sent,0,sizeof(sent));now=1;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);
+assert(sent[42]==1&&sent[43]==1&&sent[44]>1);
+/* the lost file is published by another call and a later drain works: out of time or room is EAGAIN again */
+last_ino=43;lost_below=0;unknown_first=1;now=1;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit&&!unknown_first&&first_ino==43&&now==deadline);
+/* more lost files than the call remembers (64): no further file is drained. More candidates than a pass has
+ * steps, so no pass sees them all and none gets a second drain. */
+first_ino=1;last_ino=100;lost_below=101;memset(sent,0,sizeof(sent));lost_before=drains;deadline=3000;now=1;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline&&drains==lost_before+64);
+for(int i=1;i<=100;i++)assert(sent[i]==(i<=64));
+first_ino=last_ino=42;lost_below=0;
+starved=0;deadline=0;now=1;
 drain_rc=0;cohorts_to_free=1;assert(!fuse_write_admit(1048576)&&credit);efs_buf_unreserve();
 available=0;cohorts_to_free=3;int before=drains;
 assert(!fuse_write_admit(1048576)&&credit&&drains==before+3&&!whole_drains);efs_buf_unreserve();

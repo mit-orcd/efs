@@ -1,9 +1,9 @@
 # K209: a committed write refused beside `ftruncate()`: cause and fix (Nov 30)
 
 Row: K209 (blocks alpha: yes). Cause reproduced on devel `6a0621528` (with hooks) and `442c86344` (without, with the
-K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`. **Verdict on the fix: PASS**
-for the unit orders, the forced mounted test, and no stranded stage in 24 series runs without hooks and 12 with
-(fcstor011, 3 members on one host, TCP). RDMA, 6 or more members, separate hosts: NOTRUN. The `ftruncate()` `EBUSY` and
+K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`, on devel since wave 172 (gate `86b80a9d1`). **Verdict on the fix: PASS**
+for the unit orders, the forced mounted test, and no stranded stage in 24 series runs without hooks and 12 with (the
+same tree with the devel rule: 1 of 24 and 1 of 12; fcstor011, 3 members on one host, TCP). RDMA, 6 or more members, separate hosts: NOTRUN. The `ftruncate()` `EBUSY` and
 `fsync()` `EIO` that the same series show stay open ([K204](../k/K204.md)).
 
 ## In POSIX terms
@@ -217,6 +217,33 @@ for 20 s, then `ftruncate()` 0 after 0.02 to 0.03 s with `truncate-pin-finish ..
 decision's reclaim, the mark stands. Besides the shrink, the content fences (`lanes.c`, `attr.c`) refuse on a mark and
 the chunk-map collect reads one lane more for it; which calls reach the fences without a shrink was not read.
 
+That late mark has to be written. By reading, it is not ruled out that a set of three or more publication units brings a
+retired transaction id back with a record still `ADMITTED` (not forced). Its stage is then written, the retired decision
+answers a `DECIDE COMMIT` OK, and only the mark keeps a shrink from passing the stage. Unit case `k209_retired_mark`:
+with the mark the shrink's apply is `BUSY` until that second round resolves, then applies. A rule that skips the mark
+once the decision is retired (proposed in review, not built) fails the case in 4 checks, and a probe of that order ends
+with the shrink applied, the `RESOLVE` refused `STALE` and the stage left.
+
+**The late mark can still be refused; open.** `pub_pin_prepare` answers `BUSY` while another transaction holds an intent
+on the inode row, before it looks at the mark. `row_intent.py`, apply level on a memory store, with the `pub_stage.c` of
+devel `d280f4875` and of the fix, same two lines: in the order above with such an intent held when the mark applies and
+aborted before the shrink, the mark is `BUSY` (-13), the shrink applies, the inode shard's `RESOLVE` answers `STALE`
+(-14) and the stage stays; without the intent the shrink is `BUSY`, the `RESOLVE` publishes and no stage is left. That
+state is the one that reads `EBUSY`. Run on macOS only (Linux NOTRUN); not forced mounted, and neither is the order that
+leads there.
+
+By reading (`host_pub_unit_commit`, `host_pub_unit_abort`, `host_truncate_lazy`, `efs_meta_apply_truncate_guarded`),
+not run: this attempt does not send the refused mark again. It tries `DECIDE ABORT`, is answered by the recorded
+`COMMIT` and hands the transaction to the finisher, which sends `RESOLVE` only; the stage then races the shrink (a
+resent `REPORT` would propose the mark again). The holder is not the shrink: a server shrink takes intents on lane rows
+of the other group only, and its inode-group entry checks the marks in the apply that cuts (`truncate_lazy_inner`). So
+the holder is some other transaction on the inode row (which kinds reach it at that moment was not listed), and a late
+mark that was let through that intent would make a later shrink's entry `BUSY`; what it does to that other transaction
+was not read. `efs_meta_prepare_content_fence` does take an inode-row intent, but no server code sends its PREPARE kind
+(`EFS_TXN_CONTENT_FENCE`); an earlier version of this paragraph named it as the shrink's path, which was wrong. The other
+condition, a retired transaction id back with a record still `ADMITTED`, is not shown to happen. Session K184 reports the
+same effect from the K211 bound check on its branch (its own unit probe, not repeated here). No change made.
+
 Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
 skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
 
@@ -244,6 +271,11 @@ wave 170's three frees, so the leak above is gone), in the same namespace, while
 `make test` and the other six sanitizer entries were not repeated on that head. Binaries, sha256 prefixes: `efsd` `259ff9d9fd90e362`, `efs-fuse`
 `88f3a51536dfb497`, `tests/faults/efsd` `aa3c8fc83b303b9f`.
 
+Cases added after that (`04a844717`: a published record with another `new_size` or `content_epoch` answers OK with no
+stage; `7264c5dbf`: `k209_retired_mark`; test file only): `test_pub_stage` PASS on fcstor011, plain, under TSan and
+under ASan + UBSan, on the `b409240be` tree with `tests/test_pub_stage.c` of `7264c5dbf`. The first two fail on devel's
+`pub_stage.c` (macOS).
+
 ## Forced mounted test
 
 `tests/test_k209_late_prepare.py` (3 members, 2 mounts, `EFS_FAULTS` daemon; `test-long`, budget 10 s, 1 slot). New one-shot hook
@@ -270,15 +302,21 @@ fcstor011, Nov 30, commit `aa19fbb05`, two series at once (ports 19200-19249 and
 `83270c08131526bc`; hooked fix `aaf2c3010630953d`, `13fbffb0877bfe5d`; hooked devel rule `28ebf6931be0a616`,
 `d9f0f588dccc03af`.
 
-| | fix, 24 runs | fix hooked, 12 runs | devel rule hooked, 12 runs |
-|---|---|---|---|
-| runs with a stranded stage | 0 | 0 | **1** (run 3) |
-| member stores with a stage left at the end | 0 of 72 | 0 of 36 | 3 of 36 |
-| shrinks that returned 0 | 5,637 | 3,002 | 2,011 |
-| `fsync()` that returned 0 | 192,119 | 106,081 | 104,908 |
-| `ftruncate()` `EBUSY`, calls (runs) | 79 (9) | 44 (4) | 66 (7) |
-| `fsync()` `EIO`, calls (runs) | 6 (5) | 4 (3) | 7 (5) |
-| census: marks removed over a re-staged record | 185 | 118 | 40 |
+| | fix, 24 runs | devel rule, 24 runs | fix hooked, 12 runs | devel rule hooked, 12 runs |
+|---|---|---|---|---|
+| runs with a stranded stage | 0 | **1** (series B run 6) | 0 | **1** (run 3) |
+| member stores with a stage left at the end | 0 of 72 | 3 of 72 | 0 of 36 | 3 of 36 |
+| shrinks that returned 0 | 5,637 | 5,958 | 3,002 | 2,011 |
+| `fsync()` that returned 0 | 192,119 | 206,141 | 106,081 | 104,908 |
+| runs with at least one `ftruncate()` `EBUSY` (calls) | 9 (79) | 8 (68) | 4 (44) | 7 (66) |
+| runs with at least one `fsync()` `EIO` (calls) | 5 (6) | 8 (14) | 3 (4) | 5 (7) |
+| census: marks removed over a re-staged record | 185 | 227 | 118 | 40 |
+
+The devel-rule series without hooks ran after the fix's, on the same host. Its stranded run stopped at 67 s:
+`txn-finish coord=1 resolve sh=3019 dec=1 rc=-14`, `read()` of that file -1 `EBUSY` after 9.7 s and again 40 s later with
+no load, on each member 3 stages left, all over a published or retired record. Its Raft log was not read. Short
+builds and test runs of the merged head (at low priority) overlapped part of that series, one build of the orphan-mark
+probe part of the fix's.
 
 The census reads the order of the Raft log, not what apply did: with the fix a late `PREPARE` still stands in the log and
 writes no stage, so there a census entry is no exposure.
@@ -292,22 +330,43 @@ call; the other 8 fix and 4 devel-rule runs deleted theirs. Per member:
 | fix, 4 | 110 | **0** | 0 |
 | devel rule, 8 | 310 | 54, all with the ticket `PUBLISHED` | 40, in the stranded run |
 
-A recount of the hooked fix series, and a control without hooks (devel rule, 24 runs), were started after these; their
-results are NOTRUN here until added. At 11:50 UTC the control had finished 7 and 6 of its two series of 12; one run
-(series B, run 6) exited 1, as the stranded hooked run did, and its output has not been read: the connection to the host
-dropped.
-
 One `TXN_RETIRE` applied while a stage of its transaction stood on the coordinator shard: once in the 4 kept fix runs,
 twice in the 8 devel-rule ones. The line names no transaction; in the fix run it comes 2 ms after `txn-commit ...
 decide rc=-7 (finisher abort)`, a `DECIDE COMMIT` answered by a recorded `ABORT`. That run has no `STALE` refusal and
-ends with no stage.
+ends with no stage. The recount below names the decision.
 
-**The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** leave no stage in any of the 36 fix runs, and in the hooked pair
-the devel rule has them in more runs (`EBUSY` 7 of 12 against 4). Without hooks the fix tree shows `EBUSY` in 9 of 24
-runs, more than `442c86344` did (2 of 24); those trees also differ by what devel merged between them, the K208 client
-change included; the same-tree control for that comparison is the one not yet read. In the one member log read
-(fix run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run;
-cause not examined (K204).
+**Recount, a second hooked fix series** (same `aa19fbb05` tree; `restage_hooks.py` now names the retired decision and
+`stress.py` reads the lines; `tests/faults/efsd` `1948ac6d308e5cb1`, `efs-fuse` `6f374620a087f365`; 12 runs, 6 + 6):
+
+| | 12 runs |
+|---|---|
+| runs with a stranded stage; member stores with a stage left at the end | 0; 0 of 36 |
+| shrinks that returned 0; `fsync()` that returned 0 | 3,289; 93,413 |
+| runs with at least one `ftruncate()` `EBUSY` (calls); with `fsync()` `EIO` (calls) | 3 (34); 3 (4) |
+| `PREPARE` applied after its shard's `RESOLVE`, per member | 796 |
+| of those, a stage written | **0** |
+| `TXN_RETIRE` over a standing stage of its transaction, per member | 7, **all with the decision `ABORT`**; none `COMMIT` or unread |
+
+Every retire over a stage in this series is the retire of an aborted transaction, not of a committed one whose bytes a
+leftover stage would hide. The devel-rule series was not recounted.
+
+**The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** are not this defect, and the fix does not add them: on the same
+tree with the devel rule `EBUSY` comes in 8 of 24 runs without hooks (fix 9) and 7 of 12 with (fix 4), and every fix run
+ends with no stage left. `442c86344` showed it in 2 of 24; that tree differs from this one by what devel merged between
+them, the K208 client change included. A paired series since did not show that change to be the rise
+([A/B](k204-shrink-ebusy-ab-20261130.md)). Recovery past a refused shard: [page](k209-recovery-past-refusal-20261130.md). In the one member log read (fix
+run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run; cause
+not examined (K204).
+
+**Pin finish in a run with `EBUSY`.** The members log `truncate-pin-finish` only with `EFS_RAFT_DBG=1`, off in every
+series above (so no count from them). One more series of the fix tree with it on, 12 runs of 150 s, 6 + 6, `export
+EFS_RAFT_DBG=1` before the stress: 0 stranded, 0 stages in 36 stores, 3,435 shrinks and 95,429 `fsync()` returned 0;
+`ftruncate()` `EBUSY` in 1 run (1 call), `fsync()` `EIO` in 1 run (4 calls). In the `EBUSY` run the three member logs
+hold 722 `truncate-pin-finish` lines, **0 with a non-zero rc** (709 decided `COMMIT`, 13 `ABORT`), and no
+`truncate-own-marks` line; in the `EIO` run 712, all rc 0. That is one `EBUSY` call, with logging that changes timing:
+it shows that this one did not come with a failed finish, not that none does. `host_pins_finish` also prints nothing for
+a mark it skips (decision not readable as `COMMIT` or `ABORT`) or when it cannot list the marks, so the count says that
+every finish it logged returned 0, not that no mark stood behind that call.
 
 ## Environment and reproduction
 
@@ -363,6 +422,12 @@ python3 -I scripts/evidence/k209/order.py <member>/mdraft/log/raft.log
 python3 -I scripts/evidence/k209/apply_probe.py $PWD /tmp/probe.c   # compile as the Makefile compiles tests/test_pub_stage
 ```
 
+The refused late mark (compile and run the written file as above; two `probe other_intent=` lines come first):
+
+```bash
+python3 -I scripts/evidence/k209/row_intent.py $PWD /tmp/row_intent.c
+```
+
 `scripts/evidence/k209/stuck_state.c` links against `libefs.a`; give it a **copy** of a stopped member's `mdraft/kv` (opening writes).
 Cleanup: the stress removes a passing run's directory; remove kept directories after copying their logs.
 
@@ -372,14 +437,18 @@ the K171 stress and hook scripts as run, stores and logs of the three stranded r
 A run 11), logs of the other kept runs. The run tree `/tmp/efs-k204-9` was deleted.
 
 Captures of the fix: fcstor011 `~/efs-artifacts/k209-fix-20261130/` (`SHA256SUMS`, sha256
-`8fc1eab3d93abaca90c4b314fc8a86cab282b3910dff8b9305fdb926b2883688`; `PRUNED.txt`): unit, mutant, forced and timing logs,
+`4a723ba9dda8c8b72d25e6a1c6b1809406c2666f255f63e93707e75a2a98acc8`; `PRUNED.txt`): unit, mutant, forced and timing logs,
 the output of every series run above, the run scripts, and the member and mount logs of the kept fix and hooked runs.
-The member stores those runs left, the stranded one's included, were removed.
+`logs-late.tar.gz` and `kept-runs-control-recount-dbg.tar.gz` add the control, recount and debug-log series and the later
+unit logs. The member stores the kept runs left, the stranded ones' included, were removed, and the run tree
+`/tmp/efs-k204-10` was deleted.
 
 ## Not done, limits
 
-Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
-separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. The apply-level counts cover 4 of the 12 hooked fix runs and none without hooks; the stage scan covers every run, at its
+The late mark of a retired `COMMIT` can be refused and the stage then stranded (see "The late mark can still be
+refused"): open. Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
+separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. The apply-level counts cover 4
+runs of the first hooked fix series and all 12 of the second, none without hooks; the stage scan covers every run, at its
 end only. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
 restage` is the exposure that a shrink can then hit. It counts only stages in the coordinator's group (the group that
 logs the `TXN_RETIRE`), so a stranded span on the other group's lane would not show in it, and it reads only the entries

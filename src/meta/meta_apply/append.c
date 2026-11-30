@@ -875,6 +875,23 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
     return rc != EFS_OK ? rc : moved ? EFS_ERR_BUSY : EFS_OK;
 }
 
+int efs_meta_apply_append_new_check(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
+                                    const uint8_t *value, uint32_t vlen)
+{
+    struct append_rsv rsv;
+    struct efs_meta_row row;
+    if (!kv || !key || klen < 11 || !value)
+        return EFS_ERR_PROTO;
+    int rc = unpack_append_rsv(value, vlen, &rsv);
+    if (rc != EFS_OK)
+        return rc;
+    efs_ino_t ino = rd64(key + 3);
+    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_ERR_STALE;
+    return rc != EFS_OK ? rc : efs_meta_pub_claimed_past(kv, ino, row.generation, row.content_epoch, rsv.off);
+}
+
 int efs_meta_execute_append(const struct efs_meta_append_plan *plan,
                              const struct efs_txid *t,
                              const struct efs_meta_append_ops *ops, void *ctx)

@@ -5534,10 +5534,82 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
  * the two reads (session owner lookup, expiry policy), which write nothing, and four that apply as a no-op
  * on their own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner tag only
  * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
+/* K205: one PREPARE that may be sent again, because neither a second nor a late first copy can change a row: a
+ * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), or an
+ * exact-value write of a lane row that writes what it expects (a truncate mark). Every other exact value (utimens;
+ * an append reservation, whose late copy could put a cleared append bar back) and every other kind keeps the wait. */
+static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)
+        return 0;
+    uint32_t off = 19 + 4u * cmd[18];
+    if (clen < off + 2u)
+        return 0;
+    uint32_t klen = (uint32_t)cmd[off] << 8 | cmd[off + 1];
+    off += 2;
+    if (klen < 3 || klen > EFS_KV_KEY_MAX || clen - off < klen)
+        return 0;
+    uint8_t row = cmd[off + 2];
+    const uint8_t *v = cmd + off + klen;
+    uint32_t n = clen - off - klen;
+    if (cmd[1] == EFS_TXN_PUBLISH)
+        return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;
+    if (cmd[1] == EFS_TXN_GUARD)
+        return row == EFS_KV_KIND_TRUNC_REQ;
+    if (cmd[1] != EFS_TXN_EXCL_VALUE || row != EFS_KV_KIND_LANE || n < 9)
+        return 0;
+    uint32_t en = efs_load_be32(v + 1), vn = efs_load_be32(v + 5);
+    if (en == EFS_TXN_ABSENT)
+        return v[0] == EFS_TXN_DEL && !vn && n == 9;
+    return v[0] == EFS_TXN_PUT && en == vn && en <= EFS_TXN_VALUE_MAX && n == 9 + 2 * en &&
+           !memcmp(v + 9, v + 9 + en, en);
+}
+
+/* The transaction id of a PREPARE command, or of the first member of a PREPARE batch; NULL for any other command. */
+const uint8_t *server_raft_host_prepare_txid(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen >= 6 && cmd[0] == EFS_MD_CMD_TXN_BATCH && cmd[1] == EFS_MD_CMD_PREPARE) {
+        cmd += 6; /* tag, inner tag, count, first member's length */
+        clen -= 6;
+    }
+    return clen >= 18 && cmd[0] == EFS_MD_CMD_PREPARE ? cmd + 2 : NULL;
+}
+
+#if EFS_FAULTS
+static void host_fault_hold_file(const char *env);
+
+/* K205 test hooks: host_fault_hold_file for one PREPARE, naming its transaction before the held line. */
+void server_fault_hold_prepare(const char *env, const uint8_t *txid)
+{
+    const char *gate = getenv(env);
+    if (!gate || access(gate, F_OK) != 0)
+        return;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: %s tx=%016llx%016llx\n", env, (unsigned long long)efs_load_be64(txid),
+            (unsigned long long)efs_load_be64(txid + 8));
+    host_fault_hold_file(env);
+}
+#endif
+
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
+    if (cmd[0] == EFS_MD_CMD_PREPARE)
+        return host_prepare_resendable(cmd, clen);
+    if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
+        /* every member qualifies, and the frame holds exactly them */
+        uint32_t n = (uint32_t)cmd[2] << 8 | cmd[3], at = 4, i, len;
+        for (i = 0; i < n; i++, at += len) {
+            if (clen - at < 2)
+                return 0;
+            len = (uint32_t)cmd[at] << 8 | cmd[at + 1];
+            at += 2;
+            if (len > clen - at || !host_prepare_resendable(cmd + at, len))
+                return 0;
+        }
+        return n >= 2 && at == clen;
+    }
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
         return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);
     if (cmd[0] == EFS_MD_CMD_SESSION)
@@ -5603,6 +5675,11 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
         efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d why=%s\n",
                 cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group),
                 f.lw.cut == HOST_CUT_MARK ? "mark" : "leader");
+#if EFS_FAULTS
+        const uint8_t *tx = server_raft_host_prepare_txid(cmd, clen);
+        if (tx)
+            server_fault_hold_prepare("EFS_FAULT_FWD_HOLD_RESEND_FILE", tx);
+#endif
     }
 }
 
@@ -6362,6 +6439,9 @@ static int host_arc_read(struct efs_raft_host *h, uint8_t group, uint64_t idx,
     return 1;
 }
 
+/* Set when this thread reads its own entry's apply verdict (host_resolve_send). */
+static __thread int host_verdict_read;
+
 /* The apply layer's verdict for the log entry (idx, term), from a slot copy
  * taken after host_wait_applied said applied >= idx.
  *   - not hosted: the leader's submit reply carried the verdict. The slot
@@ -6395,6 +6475,7 @@ static int host_arc_verdict(struct efs_raft_host *h, int hosted,
         __atomic_fetch_add(&h->obs_arc_term_miss, 1, __ATOMIC_RELAXED);
         return EFS_ERR_NOT_PRIMARY;
     }
+    host_verdict_read = 1;
     return v->rc;
 }
 
@@ -10666,9 +10747,68 @@ static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
         __atomic_fetch_add(&h->dec_retire_fail, 1, __ATOMIC_RELAXED);
 }
 
-static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it)
+/* RESOLVE one shard of a decided transaction. *refused: the failure is that shard's own answer (our apply's
+ * verdict was read; of a forwarded RESOLVE only STALE, which no layer before apply gives), not a missing one. */
+static int host_resolve_send(struct efs_raft_host *h, const struct efs_txid *t, uint32_t sh, int decision,
+                             int *refused)
 {
     uint8_t cmd[22];
+
+    pack_resolve(cmd, t, sh, decision);
+    host_verdict_read = 0;
+    int rc = host_bg_propose(h, efs_raft_shard_group(sh), cmd, 22, 1);
+    *refused = rc != EFS_OK && (host_verdict_read || rc == EFS_ERR_STALE);
+    return rc;
+}
+
+struct host_resolve_miss {
+    uint32_t sh;         /* the first shard that failed */
+    uint32_t refused;    /* shards whose apply refused */
+    uint32_t unanswered; /* shards with no answer, sent or not */
+};
+
+/* K209: RESOLVE every shard. A refusal by one shard's apply is passed over, so the shards behind it still
+ * apply. With no answer from a group the rest of its shards would wait the same way: they are left for a
+ * later pass. Returns the first failure; EFS_OK only when every shard answered OK.
+ * stop: end at the first failure. For a drive inside an ftruncate(): the shrink is refused while the pin
+ * stands, the pin goes only at TXN_RETIRE, and the caller's time is what the later shards would take. */
+static int host_resolve_shards(struct efs_raft_host *h, const struct efs_txid *t, const uint32_t *shards,
+                               uint32_t n, int decision, int stop, struct host_resolve_miss *miss)
+{
+    unsigned silent = 0; /* groups that gave no answer, one bit each */
+    int first = EFS_OK;
+
+    memset(miss, 0, sizeof(*miss));
+    for (uint32_t i = 0; i < n; i++) {
+        unsigned group = 1u << efs_raft_shard_group(shards[i]);
+        int refused = 0;
+
+        if (silent & group) {
+            miss->unanswered++;
+            continue;
+        }
+        int rc = host_resolve_send(h, t, shards[i], decision, &refused);
+        if (rc == EFS_OK)
+            continue;
+        if (first == EFS_OK) {
+            first = rc;
+            miss->sh = shards[i];
+        }
+        if (refused) {
+            miss->refused++;
+        } else {
+            miss->unanswered++;
+            silent |= group;
+        }
+        APPLY_LOG("raft-host: txn-resolve sh=%u dec=%d rc=%d refused=%d\n", shards[i], decision, rc, refused);
+        if (stop)
+            break;
+    }
+    return first;
+}
+
+static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it)
+{
     uint8_t cg = efs_raft_shard_group(it->coord);
     int dec = EFS_TXN_ABORT, rc, i, hint = -1;
 
@@ -10795,10 +10935,14 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
         }
     }
 #endif
+    unsigned silent = 0; /* groups whose RESOLVE got no answer */
+    int missed = 0;
     for (i = 0; i < it->parts.n; i++) {
         uint32_t sh = it->parts.shard[i];
+        unsigned group = 1u << efs_raft_shard_group(sh);
 
-        pack_resolve(cmd, &it->t, sh, dec);
+        if (silent & group)
+            continue;
         for (;;) {
             if (!h->fin_running)
                 return;
@@ -10809,18 +10953,26 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
             /* verdict=1: a rejected RESOLVE must not count as done.
              * BUSY here is the same 400 ms apply wait that stranded the
              * txn; ride it out until the deadline, then recovery. */
-            rc = host_bg_propose(h, efs_raft_shard_group(sh), cmd, 22, 1);
+            int refused = 0;
+            rc = host_resolve_send(h, &it->t, sh, dec, &refused);
             if (rc == EFS_OK)
                 break;
             if (rc != EFS_ERR_BUSY && rc != EFS_ERR_NOT_PRIMARY) {
-                __atomic_fetch_add(&h->fin_dropped, 1, __ATOMIC_RELAXED);
+                /* K209: left to recovery; the other shards still get theirs. */
                 efs_telemetry_log(0, "raft-host: txn-finish coord=%u resolve "
-                        "sh=%u dec=%d rc=%d (recovery)\n",
-                        it->coord, sh, dec, rc);
-                return;
+                        "sh=%u dec=%d rc=%d refused=%d (recovery)\n",
+                        it->coord, sh, dec, rc, refused);
+                missed = 1;
+                if (!refused)
+                    silent |= group;
+                break;
             }
             usleep(HOST_FIN_POLL_US);
         }
+    }
+    if (missed) {
+        __atomic_fetch_add(&h->fin_dropped, 1, __ATOMIC_RELAXED);
+        return;
     }
     __atomic_fetch_add(&h->fin_done, 1, __ATOMIC_RELAXED);
     host_txn_retire(h, &it->t, it->coord);
@@ -10991,17 +11143,14 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
             break;
     if (j == (int)nsh)
         shards[nsh++] = shard;
-    for (i = 0; i < nsh; i++) {
-        uint32_t sh = shards[i];
-
-        pack_resolve(cmd, &rec->t, sh, dec);
-        rc = host_bg_propose(h, efs_raft_shard_group(sh), cmd, 22, 1);
-        if (rc != EFS_OK) {
-            h->rec_fail++;
-            efs_telemetry_log(0, "raft-host: txn-recover shard=%u resolve sh=%u "
-                    "dec=%d rc=%d (retry next pass)\n", shard, sh, dec, rc);
-            return;
-        }
+    struct host_resolve_miss miss;
+    rc = host_resolve_shards(h, &rec->t, shards, nsh, dec, 0, &miss);
+    if (rc != EFS_OK) {
+        h->rec_fail++;
+        efs_telemetry_log(0, "raft-host: txn-recover shard=%u resolve sh=%u "
+                "dec=%d rc=%d refused=%u unanswered=%u (retry next pass)\n", shard, miss.sh, dec, rc,
+                miss.refused, miss.unanswered);
+        return;
     }
     h->rec_resolved++;
     efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u parts=%u "
@@ -11015,22 +11164,18 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     host_txn_retire(h, &rec->t, coord);
 }
 
-/* Finish a decided transaction: RESOLVE every participant with the recorded verdict, then RETIRE.
- * Every command is replay-safe, so this may run beside the publisher, the finisher and the sweeper;
- * the RETIRE is proposed only after every RESOLVE answered OK. */
+/* Finish a decided transaction: RESOLVE every participant with the recorded verdict (host_resolve_shards),
+ * then RETIRE. Every command is replay-safe, so this may run beside the publisher, the finisher and the
+ * sweeper; the RETIRE is proposed only after every RESOLVE answered OK. */
 static int host_decision_drive(struct efs_raft_host *h, const struct efs_txid *t,
-                               const struct efs_txn_parts *parts, uint32_t coord, int decision)
+                               const struct efs_txn_parts *parts, uint32_t coord, int decision, int stop)
 {
-    uint8_t cmd[22];
+    struct host_resolve_miss miss;
+    int rc = host_resolve_shards(h, t, parts->shard, parts->n, decision, stop, &miss);
 
-    for (uint32_t i = 0; i < parts->n; i++) {
-        pack_resolve(cmd, t, parts->shard[i], decision);
-        int rc = host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);
-        if (rc != EFS_OK)
-            return rc;
-    }
-    host_txn_retire(h, t, coord);
-    return EFS_OK;
+    if (rc == EFS_OK)
+        host_txn_retire(h, t, coord);
+    return rc;
 }
 
 /* K204: a publication decided but not retired (its coordinator stopped) keeps every shrink of the
@@ -11056,7 +11201,7 @@ static void host_pins_finish(struct efs_raft_host *h, efs_ino_t ino)
 #if EFS_FAULTS
         host_retire_by_shrink = 1;
 #endif
-        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision);
+        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision, 1);
 #if EFS_FAULTS
         host_retire_by_shrink = 0;
 #endif
@@ -11110,7 +11255,7 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
                 shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
                 (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
-        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision) != EFS_OK)
+        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision, 0) != EFS_OK)
             h->dec_sweep_fail++; /* retried on a later round; the decision stays live */
     }
     free(recs);
@@ -20744,6 +20889,39 @@ static void host_fault_hold_file(const char *env)
     fprintf(stderr, "host-fault: %s released\n", env);
 }
 
+
+/* K171 test-only delivery barrier. The selector is armed after the first
+ * write/fsync and names one mount's raw reserve, never a probe or abandon.
+ * The fixture owns an O_RDWR FIFO descriptor so disarm/release is safe even
+ * before this handler opens it. No production branch or environment read. */
+static void host_fault_append_reserve(efs_ino_t ino, uint64_t len,
+                                      const struct efs_opid_req *q)
+{
+    const char *gate = getenv("EFS_FAULT_APPEND_RESERVE_HOLD_FILE");
+    char path[PATH_MAX], uuid[33], selected_uuid[33];
+    unsigned long long selected_ino, selected_len;
+    unsigned selected_epoch;
+    if (!gate || snprintf(path, sizeof(path), "%s.select", gate) >= (int)sizeof(path))
+        return;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    int matched = fscanf(f, "%llu %llu %32s %u", &selected_ino, &selected_len,
+                         selected_uuid, &selected_epoch) == 4;
+    fclose(f);
+    for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
+        snprintf(uuid + 2 * i, 3, "%02x", q->id.client_uuid[i]);
+    if (!matched || selected_ino != ino || selected_len != len ||
+        selected_epoch != q->id.session_epoch || strcmp(selected_uuid, uuid) ||
+        access(gate, F_OK) != 0)
+        return;
+    fprintf(stderr, "host-fault: append-reserve selected ino=%llu len=%llu uuid=%s epoch=%u seq=%llu\n",
+            (unsigned long long)ino, (unsigned long long)len, uuid,
+            q->id.session_epoch, (unsigned long long)q->id.seq);
+    fflush(stderr);
+    host_fault_hold_file("EFS_FAULT_APPEND_RESERVE_HOLD_FILE");
+}
+
 /* K121 test hook: a begin and a done line for every truncate and unlink request on a member whose hold hooks are
  * armed (tests/test_k121_late_entry.py waits until every request that began is done, instead of for a time). */
 static void host_fault_mark(const char *op, const char *what)
@@ -24938,7 +25116,7 @@ static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const st
             decision = EFS_TXN_COMMIT;
         else if (rc != EFS_OK)
             return 0; /* undecided here: the recovery pass drives it */
-        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision);
+        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision, 1);
         APPLY_LOG("raft-host: truncate-own-marks ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
         return 1;
     }
@@ -25574,6 +25752,9 @@ static void host_append_owner(struct efs_raft_host *h, efs_ino_t ino,
         if(rc==EFS_OK)out->inode.nlink=retired;
         return;
     }
+#if EFS_FAULTS
+    host_fault_append_reserve(ino, len, &q);
+#endif
     rc=host_append_gate(h,ino,len,&q,&hint);
     if(rc==EFS_OK) {
         rc=host_append_transaction(h,ino,len,&q,&reserved,&hint);
@@ -27874,7 +28055,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN], cmd[EFS_TXN_PREPARE_MAX];
     uint32_t klen = 0, ish = efs_kv_inode_shard(u->ino), i, m, clen = 0, stages = 0;
     const struct host_pub_unit *x;
-    uint64_t epoch = 0;
+    uint64_t epoch = 0, claim = 0;
     int rc, k = 0, verdict = EFS_OK;
 
     rc = efs_meta_apply_get_inode(h->kv, u->ino, &row);
@@ -27917,6 +28098,8 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
 
             unpack_publication(x->cmd[i], &p, 0, 0, x->group[i]);
             unpack_report_ticket(x->cmd[i], session, &p); /* K13: the stage keeps its ticket */
+            if (p.new_size > claim)
+                claim = p.new_size; /* K211: the pin carries it */
             if (p.inode_gen && p.inode_gen != row.generation)
                 rc = EFS_ERR_STALE;
             p.inode_gen = row.generation;
@@ -27942,7 +28125,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         }
     if (rc == EFS_OK) {
         uint8_t pin[EFS_PUB_PIN_LEN];
-        efs_meta_pub_pin_encode(row.generation, epoch, pin);
+        efs_meta_pub_pin_encode(row.generation, epoch, claim, pin);
         rc = efs_kv_key_inode(ish, u->ino, key, &klen);
         if (rc == EFS_OK)
             rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen,
@@ -28752,10 +28935,18 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
 
             if (now_us_() >= end)
                 return;
+            again = 1;
             host_view_get(&h->gv, g, &v);
+            /* Capture the apply floor before the final blocked predicate.
+             * A RESOLVE between the first check and this view may already
+             * have cleared the intent; waiting for a later apply would then
+             * spend a grant with no work left to wake us. A different blocked
+             * authority needs its own floor, not this group's. */
+            uint8_t blocked_group = 0;
+            if (!host_report_blocked(h, recs, count, &blocked_group) || blocked_group != g)
+                continue;
             if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
                 return;
-            again = 1;
         }
         if (!again)
             return;

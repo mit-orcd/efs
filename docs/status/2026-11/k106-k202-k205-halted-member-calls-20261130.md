@@ -1,14 +1,15 @@
 # K106, K202, K205: what ordinary calls cost while one member is halted (Nov 30)
 
-Facts for [K106](../k/K106.md), [K202](../k/K202.md) and [K205](../k/K205.md). No product change, not a release gate.
+Facts for [K106](../k/K106.md), [K202](../k/K202.md), [K204](../k/K204.md) and [K205](../k/K205.md). No product change, not a
+release gate.
 
 **Verdict: FAIL, by one call.** On `19229fbd3` one `ftruncate()` with a member stopped returned -1 `EBUSY` after 8.0 s
 (section 2; POSIX has no `EBUSY` for it). Every other timed call returned the right result: no errno, wrong byte or
 wrong name in any run on `4e655404b`, and the forced runs of section 1 passed their read-back 24 of 24. Many calls
 took 5 to 20 s; POSIX sets no time limit for them, so those findings are delay.
 
-**Two trees.** Sections 1 and 2 are devel `19229fbd3`; sections 3 to 5 are devel `4e655404b`. Devel moved on
-(`93154ed25`: lookup and permission checks, the `REPORT` intent wait): a result that involves `open()`, a name lookup
+**Two trees.** Sections 1 and 2 are devel `19229fbd3`; sections 3 to 5 are devel `4e655404b`. Devel has moved on (`a102e2b78` when this page was written; it includes
+`93154ed25`, lookup and permission checks and the `REPORT` intent wait) and nothing here was run on it: a result that involves `open()`, a name lookup
 or a `REPORT` wait holds for the head it names only.
 
 ## 1. The second mount's `open()`: 15.0 s in 11 of 24 runs, TCP and RDMA (`19229fbd3`)
@@ -68,7 +69,9 @@ or less with no errno. `write()` took 0.001 s everywhere.
 | `ftruncate` RDMA `19229fbd3` | **6.1/6.1** | **6.1/6.1** | 0.004/0.006 | 0.003/0.007 | 0.003/0.004 | **6.1/6.1** | **6.1/6.1** | 0.006/0.009 |
 | `ftruncate` RDMA `4e655404b` | **6.1/6.1** | **6.1/6.1** | 0.003/0.01 | 0.01/0.01 | 0.004/0.007 | **6.1/6.1** | **6.1/6.1** | 0.003/0.01 |
 
-The same cells are slow on both trees.
+The same cells are slow on both trees. One difference in size: `fsync` at `6: I2` reached 10.5 s in 3 of 10 runs on
+`19229fbd3` against at most 6.3 s in 10 on `4e655404b` (5 runs per transport, 2 against 10 concurrent calls: not
+enough to call it a change).
 
 **The `EBUSY`** (`tcp-6-O2-1`): a shrinking `ftruncate()` of a 4 MiB file to 1 MiB + 100 bytes returned -1 `EBUSY`
 after 8.0 s. In the other 49 six-member runs of the cells where `ftruncate` is slow (`N2`, `I2`, `O2` on `4e655404b`;
@@ -79,8 +82,13 @@ group 0. Member 1 logged that it cut a forwarded `GETATTR` to member 2 at its he
 out 9.0 s after the stop. **Why this mount asked member 1, and what the request needed from group 2 (member 1 has no
 vote there), are not established.** Count at `6: O2`: 1 of 10 on `19229fbd3` (1 of 5 TCP, 0 of 5 RDMA), 0 of 10 on
 `4e655404b`; too few runs, with a different number of concurrent calls, to call it a change between the trees.
-[K205](../k/K205.md) recorded `EBUSY` after 8.0 s from a forwarded `PREPARE`, fixed in wave 175, which this tree has;
-the request held here is a read.
+This is the symptom of [K204](../k/K204.md), whose invariant is that a leader change is waited out inside
+`ftruncate()` and never reported as `EBUSY` (here the stopped member led group 2; on `4e655404b` this cell's group
+gets a new leader within about 1 s, and this run logged no election line).
+It is none of that row's three recorded causes as the page words them (a publication's marks blocking the shrink; the
+serving member stopping inside the truncate; a `PREPARE` forwarded to a stopped leader, fixed in waves 166 and 175,
+which this tree has): the request held here is a `GETATTR`. To count it: `inode-rpc: retry-stop type=47 ...
+reason=deadline` in `m-ftruncate.log`, and `forward-cut rpc=47` in `n1.log`.
 
 **A plain `open()` and `stat()` begun 7 s after the stop**, on mounts made before it, no test hooks (`6: O2`, `O3`,
 TCP and RDMA, 5 runs each): 6.1 s in 20 of 20 for each call, then 0.001 s or less for the same mount's second call at
@@ -183,10 +191,10 @@ the tech lead's rulings (Nov 30).
 | C3 | `6: N2`, `O2`: `read_cold` | 14 to 16 | C2, then B | K205, K106 | as C and B |
 | D | `fsync` at `3: N1`, `N2` and `6: N1`, `D5` | 6.1 to 7.0 | The data upload: `PUT degraded` or a connection hello the halted member does not answer (`D5` 5 of 5 per transport), then `placing again`; some runs also cut a `REPORT` (A) | K106 (b)/(c) | Partly |
 | D2 | `D5` `fsync` begun **20 s** after the stop | 5.0 in 4 of 10 | The same 5 s hello, paid again: section 5 | K106 (b), seen again | No change |
-| E | `fsync` at `6: O2`, `O3`; the slow runs of `6: N2` | 6 to 12 | The cut of A, then a further wait. At `O2` the mount asks another member for its PUT ticket and member 1 forwards that to the halted member until its down mark: in 3 TCP runs with stacks the call ended 0.01 and 0.08 s after member 1's mark in two and 1.6 s after it in one (that run also placed two chunks again away from member 1; not explained). `O3` and `N2` were not stack-sampled: their second wait is **not established** | K106 (a), then C | Partly |
+| E | `fsync` at `6: O2`, `O3`; the slow runs of `6: N2` | 6 to 12 | The cut of A, then a further wait. At `O2` the mount asks another member for its PUT ticket and member 1 forwards that to the halted member until its down mark: in 3 TCP runs with stacks the call ended 0.01 and 0.08 s after member 1's mark in two and 1.6 s after it in one (that run also placed two chunks again away from member 1; not explained). `O3` and `N2` were not stack-sampled: their second wait is **not established** | K106 (a), then C. [K204](../k/K204.md) lists `fsync()` up to 12 s with a member stopped as seen, not looked into | Partly |
 | F | new mount | 3 to 19.6 | A chain of waits on the halted member, each in the mount's log: 3 s first endpoint, 3 to 3.5 s protocol check, 3 s membership view (halted member 1), then 0, 1 or 2 session-start hellos of 5 s (what decides that number is not established) | K202 | Down to this (wave 156) |
 | G | `first_stat` on a new mount | 5.0 in some runs | After `fuse serving`: one 5 s hello to the halted member inside a `LOOKUP` (`slow-ok type=43 attempts=1 us=5000…`) | K106 (b), seen again; K202 | No change |
-| H | `19229fbd3`, `6: O2`, TCP: `ftruncate`, 1 of 5 | 8.0, `EBUSY` | The wait of C on the truncate's `GETATTR`, longer than the truncate's own 8 s budget (`efs_fuse_truncate_ino`, `src/client/efs_fuse/namespace.c`): section 2 | No ruling yet. The wait is K205's; whether the 8 s bound is among the fixed waits [K171](../k/K171.md) owns was not read | not seen there (0 of 10) |
+| H | `19229fbd3`, `6: O2`, TCP: `ftruncate`, 1 of 5 | 8.0, `EBUSY` | The wait of C on the truncate's `GETATTR`, longer than the truncate's own 8 s budget (`efs_fuse_truncate_ino`, `src/client/efs_fuse/namespace.c`): section 2 | No ruling yet. [K204](../k/K204.md) (its invariant), by the wait of K205 | not seen there (0 of 10) |
 
 No run met `EIO` or `EAGAIN` ([K171](../k/K171.md), [K172](../k/K172.md)). A killed member ([K148](../k/K148.md)) was
 not exercised. `utimens()` and `O_APPEND` `write()` are the K205 session's measurements; there is no cell for them here.
@@ -219,6 +227,8 @@ So a mount that only ever dials a stopped member keeps paying 5 s per dial until
 a request in flight to it learns after one probe. The failure count and the mark are not logged themselves: the count
 is the log's lines, the threshold is the code's.
 The `refused or did not answer` line is printed at most 5 times per mount process, so a count of 5 may hide more.
+To count: in each `m-write_fsync.log` of `<out>/m6/*-6-D5-*`, the lines `node 5 refused or did not answer` before the
+first `fsync-split` line, and after it.
 
 Section 1's three waits are also three dials in a row, one short of that threshold (a reading: each went out, so the
 mark was not set when it began; the count on that mount was not measured). The tech lead's ruling (Nov 30): section 1

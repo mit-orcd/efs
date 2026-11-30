@@ -149,8 +149,8 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
 COMMON_OBJS = $(COMMON_SRCS:.c=.o)
 LIB = libefs.a
 
-TEST_SRCS = tests/test_buf_memory_limit.c tests/test_telemetry.c tests/test_rdma_segmented.c tests/test_expiry.c tests/test_query_policy.c tests/test_query_refresh.c tests/test_txn_resolve_faults.c tests/test_txn_retire.c tests/test_pub_stage.c tests/test_namespace_session.c tests/test_query_catalog.c tests/test_name_index.c tests/test_append_transaction.c tests/test_append_cleanup.c tests/test_store_durability.c tests/test_append_receipt.c tests/test_put_ticket.c tests/test_k122_late_report.c tests/test_put_orphan.c tests/test_store_gc.c tests/test_reclaim.c tests/test_bench_latency.c tests/test_store_overwrite.c tests/test_writer_routing.c tests/test_kv_snapshot_tail.c tests/test_kv_seg_index.c tests/test_kv_seg_bloom.c tests/test_kv_lsm_concurrent.c tests/test_kv_block_hash.c tests/test_mtime_barrier.c tests/test_publication_session.c tests/test_publication_ack.c tests/test_publication_recovery.c tests/test_lane_bootstrap_recovery.c tests/test_fence_view.c tests/test_reply_buffers.c tests/test_bufpool.c tests/test_erasure.c tests/test_placement.c tests/test_rdma_xprt.c tests/test_wire.c tests/test_declaration_gate.c tests/test_data.c tests/test_kv.c tests/test_kv_lsm.c tests/test_raft_store.c tests/test_meta_apply.c tests/test_raft.c tests/test_follower_bound.c tests/test_sim.c tests/test_txn.c tests/test_session.c tests/test_lock.c tests/test_stage_evict.c tests/test_hardlink_alias.c tests/test_conn_fd.c tests/test_query_disk.c tests/test_query_delta.c tests/test_query_disk_io.c tests/test_verification_matrix.c
-TEST_BINS = tests/test_buf_memory_limit tests/test_telemetry tests/test_rdma_segmented tests/test_expiry tests/test_query_policy tests/test_query_refresh tests/test_txn_resolve_faults tests/test_txn_retire tests/test_pub_stage tests/test_namespace_session tests/test_query_catalog tests/test_name_index tests/test_append_transaction tests/test_append_cleanup tests/test_store_durability tests/test_append_receipt tests/test_put_ticket tests/test_k122_late_report tests/test_put_orphan tests/test_store_gc tests/test_reclaim tests/test_bench_latency tests/test_store_overwrite tests/test_writer_routing tests/test_kv_snapshot_tail tests/test_kv_seg_index tests/test_kv_seg_bloom tests/test_kv_lsm_concurrent tests/test_kv_block_hash tests/test_mtime_barrier tests/test_publication_session tests/test_publication_ack tests/test_publication_recovery tests/test_lane_bootstrap_recovery tests/test_fence_view tests/test_reply_buffers tests/test_bufpool tests/test_erasure tests/test_placement tests/test_rdma_xprt tests/test_wire tests/test_declaration_gate tests/test_data tests/test_kv tests/test_kv_lsm tests/test_raft_store tests/test_meta_apply tests/test_raft tests/test_follower_bound tests/test_sim tests/test_txn tests/test_session tests/test_lock tests/test_stage_evict tests/test_hardlink_alias tests/test_conn_fd tests/test_query_disk tests/test_query_delta tests/test_query_disk_io tests/test_verification_matrix
+TEST_SRCS = tests/test_buf_memory_limit.c tests/test_telemetry.c tests/test_rdma_segmented.c tests/test_expiry.c tests/test_query_policy.c tests/test_query_refresh.c tests/test_txn_resolve_faults.c tests/test_txn_retire.c tests/test_pub_stage.c tests/test_k211_pin_claim.c tests/test_namespace_session.c tests/test_query_catalog.c tests/test_name_index.c tests/test_append_transaction.c tests/test_append_cleanup.c tests/test_store_durability.c tests/test_append_receipt.c tests/test_put_ticket.c tests/test_k122_late_report.c tests/test_put_orphan.c tests/test_store_gc.c tests/test_reclaim.c tests/test_bench_latency.c tests/test_store_overwrite.c tests/test_writer_routing.c tests/test_kv_snapshot_tail.c tests/test_kv_seg_index.c tests/test_kv_seg_bloom.c tests/test_kv_lsm_concurrent.c tests/test_kv_block_hash.c tests/test_mtime_barrier.c tests/test_publication_session.c tests/test_publication_ack.c tests/test_publication_recovery.c tests/test_lane_bootstrap_recovery.c tests/test_fence_view.c tests/test_reply_buffers.c tests/test_bufpool.c tests/test_erasure.c tests/test_placement.c tests/test_rdma_xprt.c tests/test_wire.c tests/test_declaration_gate.c tests/test_data.c tests/test_kv.c tests/test_kv_lsm.c tests/test_raft_store.c tests/test_meta_apply.c tests/test_raft.c tests/test_follower_bound.c tests/test_sim.c tests/test_txn.c tests/test_session.c tests/test_lock.c tests/test_stage_evict.c tests/test_hardlink_alias.c tests/test_conn_fd.c tests/test_query_disk.c tests/test_query_delta.c tests/test_query_disk_io.c tests/test_verification_matrix.c
+TEST_BINS = tests/test_buf_memory_limit tests/test_telemetry tests/test_rdma_segmented tests/test_expiry tests/test_query_policy tests/test_query_refresh tests/test_txn_resolve_faults tests/test_txn_retire tests/test_pub_stage tests/test_k211_pin_claim tests/test_namespace_session tests/test_query_catalog tests/test_name_index tests/test_append_transaction tests/test_append_cleanup tests/test_store_durability tests/test_append_receipt tests/test_put_ticket tests/test_k122_late_report tests/test_put_orphan tests/test_store_gc tests/test_reclaim tests/test_bench_latency tests/test_store_overwrite tests/test_writer_routing tests/test_kv_snapshot_tail tests/test_kv_seg_index tests/test_kv_seg_bloom tests/test_kv_lsm_concurrent tests/test_kv_block_hash tests/test_mtime_barrier tests/test_publication_session tests/test_publication_ack tests/test_publication_recovery tests/test_lane_bootstrap_recovery tests/test_fence_view tests/test_reply_buffers tests/test_bufpool tests/test_erasure tests/test_placement tests/test_rdma_xprt tests/test_wire tests/test_declaration_gate tests/test_data tests/test_kv tests/test_kv_lsm tests/test_raft_store tests/test_meta_apply tests/test_raft tests/test_follower_bound tests/test_sim tests/test_txn tests/test_session tests/test_lock tests/test_stage_evict tests/test_hardlink_alias tests/test_conn_fd tests/test_query_disk tests/test_query_delta tests/test_query_disk_io tests/test_verification_matrix
 TEST_SRCS += tests/test_iostats_snapshot.c
 TEST_BINS += tests/test_iostats_snapshot
 TEST_SRCS += tests/test_tcp_counts.c
@@ -261,6 +261,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
+	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_unit_gate.py
@@ -621,6 +622,8 @@ test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
 test: all $(TEST_SPECIAL_BINS) decoder-bins
+	python3 tests/test_applied_checkpoint_processes.py
+	python3 tests/test_applied_checkpoint_oracle.py
 	./tests/test_telemetry
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
@@ -700,6 +703,10 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_dir_migrate_visibility.py
 	python3 tests/test_dir_migrate_route.py
 	python3 tests/test_access_permissions.py
+	python3 tests/test_five_permissions.py
+	python3 tests/test_write_privileges.py
+	python3 tests/test_permission_metadata_question.py
+	python3 tests/test_posix_identity.py
 	python3 tests/test_rename_flags.py
 	python3 tests/test_attribute_authority_errno.py
 	python3 tests/test_read_errno.py
@@ -901,8 +908,12 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_qualify_standalone.py
 	python3 tests/test_qualify_rdma_live.py
 	python3 tests/test_refit_test_budgets.py
+	python3 tests/test_d39_shard_coverage.py
+	python3 tests/test_gc_start_readiness.py
+	python3 tests/test_k121_log_counts.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
+	python3 tests/test_d39_parallel.py
 	$(MAKE) test-fence-read
 	$(MAKE) test-fence-view
 	$(MAKE) test-dirty-ranges
@@ -1010,6 +1021,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_session
 	./tests/test_publication_ack
 	./tests/test_pub_stage
+	./tests/test_k211_pin_claim
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
 	./tests/test_meta_apply test_k122_stamp_survives
@@ -1611,6 +1623,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
+	python3 tests/test_k207_otrunc_writer.py
 	python3 tests/test_bench_published.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py
@@ -1708,7 +1721,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k54_member2_unmount.py
 	python3 tests/test_k168_hint_down.py
 	python3 tests/test_k205_forward_cut.py
+	python3 tests/test_k205_prepare_stopped.py
 	python3 tests/test_k204_pin_finish.py
+	python3 tests/test_k211_append_beside.py
 	python3 tests/test_k204_own_marks.py
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
@@ -1787,9 +1802,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_orcd_verify_resume.py
 	./tests/test_kv_lsm_concurrent 4
 	./tests/test_txn_retire
-	python3 tests/test_d39_model.py --shard 0/3
-	python3 tests/test_d39_model.py --shard 1/3
-	python3 tests/test_d39_model.py --shard 2/3
+	python3 tests/test_d39_model.py --shard 0/3 --workers 3
+	python3 tests/test_d39_model.py --shard 1/3 --workers 3
+	python3 tests/test_d39_model.py --shard 2/3 --workers 3
 	python3 tests/test_bench_cli.py
 	python3 tests/test_bench_profile.py
 	python3 tests/test_query_subtree_negative.py

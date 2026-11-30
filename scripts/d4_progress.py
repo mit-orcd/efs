@@ -108,7 +108,7 @@ fails the run and saves `efs-mgmt raft-status` and the efs-fuse stacks
 Result: DIR/d4-result.json and, for qualify.py, DIR/plugin-result.json.
 Exit 0 PASS, 1 FAIL, 2 usage or cluster unreachable, 77 NOTRUN (no mount).
 """
-import argparse, errno, hashlib, json, os, random, re, shlex, subprocess, sys, threading, time
+import argparse, errno, hashlib, json, os, random, re, shlex, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -352,13 +352,25 @@ def drain_state(samples):
 
 # ---- cluster access ---------------------------------------------------------
 
+# This harness reads files on the mount in one thread while others start processes, and a fork() that copies it can
+# leave old bytes in such a read()'s buffer (K10/W121, K144). Python 3.9 uses posix_spawn() only with close_fds=False,
+# a program path that names a directory and no cwd; from 3.10 subprocess uses vfork itself.
+NO_COPY = {} if sys.version_info >= (3, 10) else {'close_fds': False}
+
+
+def start(argv, timeout):
+    """Every process start of this harness: argv's output captured, without a copy of the harness."""
+    return subprocess.run([shutil.which(argv[0]) or argv[0], *argv[1:]], capture_output=True, text=True,
+                          timeout=timeout, **NO_COPY)
+
+
 class Access:
     def __init__(self, mgmt, seed, hosts):
         self.mgmt, self.seed, self.hosts = mgmt, seed, hosts  # hosts: node id -> ssh host or None
 
     def run(self, *args, timeout=30):
         try:
-            p = subprocess.run([self.mgmt, *args], capture_output=True, text=True, timeout=timeout)
+            p = start([self.mgmt, *args], timeout)
             return p.returncode, p.stdout + p.stderr
         except subprocess.TimeoutExpired:
             return 124, 'timeout'
@@ -375,10 +387,9 @@ class Access:
         cmd = "ps -eo rss=,args= | awk -v p=':%s' '/[e]fsd/ && index($0, p) {print $1; exit}'" % port
         try:
             if host and host not in ('local', 'localhost'):
-                p = subprocess.run(['ssh', '-o', 'BatchMode=yes', host, cmd], capture_output=True,
-                                   text=True, timeout=20)
+                p = start(['ssh', '-o', 'BatchMode=yes', host, cmd], 20)
             else:
-                p = subprocess.run(['sh', '-c', cmd], capture_output=True, text=True, timeout=20)
+                p = start(['sh', '-c', cmd], 20)
             return int(p.stdout.split()[0]) if p.stdout.split() else None
         except (subprocess.TimeoutExpired, ValueError):
             return None
@@ -655,9 +666,9 @@ class Run:
             time.sleep(self.a.fg_pause_s)
 
     def index_sample(self, record=True):
-        p = subprocess.run([sys.executable, str(Path(self.a.fg_mount) / '.efs' / 'stats'), '--json'],
-                           capture_output=True, text=True, timeout=self.a.fg_deadline_s * 3,
-                           cwd=self.a.fg_mount)
+        # no cwd (it would copy): the command takes its directory from its own path, wherever it is run from
+        p = start([sys.executable, str(Path(self.a.fg_mount) / '.efs' / 'stats'), '--json'],
+                  self.a.fg_deadline_s * 3)
         if p.returncode == 75 and 'not indexed yet' in p.stderr:
             raise IndexNotReady(errno.ENODATA, f'.efs/stats: {p.stderr.strip()[:200]}')
         if p.returncode:

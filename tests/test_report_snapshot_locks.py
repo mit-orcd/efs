@@ -19,7 +19,7 @@ if 'static void report_snapshot_lock(' in s:
     # one that applied them at once, and each only after the slot is free.
     assert run.count('report_drain_again(100);') == 3
     assert len(re.findall(r'report_snapshot_unlock\(only_ino\);\n\s+report_drain_again\(100\);', run)) == 3
-    assert re.search(r'if \(rc == EFS_OK\)\n\s+report_drain_again\(10\);\n    \} else', run)
+    assert re.search(r'if \(rc == EFS_OK\) \{\n\s+report_drain_again\(10\);\n\s+report_ask_failed\(\);\n\s+\}\n    \} else', run)
 else:
     # The old production caller used these whole-table guards for every inode.
     guards = 'static void report_snapshot_lock(efs_ino_t ino){(void)ino;efs_client_table_lock();}\nstatic void report_snapshot_unlock(efs_ino_t ino){(void)ino;efs_client_table_unlock();}'
