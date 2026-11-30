@@ -23,7 +23,8 @@ round per metadata group.
 
 ## Log format
 
-**A `TXN_BATCH` entry may now hold `TXN_RETIRE` commands** (`[88][83][n:2]([len:2=29][TXN_RETIRE])*`). A binary from
+**A `TXN_BATCH` entry may now hold `TXN_RETIRE` commands** (`[88][83][n:2]`, then n times `[len:2 = 29]`
+and the 29 bytes of one retire). A binary from
 before this change answers such an entry `EFS_ERR_UNSUPPORTED` at apply, applies none of its commands, and halts the
 group (W127). A cluster is formatted fresh.
 
