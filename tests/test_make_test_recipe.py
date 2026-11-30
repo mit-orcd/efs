@@ -74,7 +74,8 @@ assert 'tests/faults/test_follower_bound: tests/test_follower_bound.c $(FAULT_KV
 # slots it occupies; a budget above COMMAND_BOUND_S needs a recorded reason,
 # and the gate the budgets add up to (the pool's list schedule at 8 slots,
 # largest budget first, as scripts/make_test_summary.sh runs it, plus the
-# EXCLUSIVE commands' budgets in series and the fast suite) stays under
+# EXCLUSIVE commands' budgets in series, counting only the longer of the
+# runner's side-by-side LANE and BESIDE series, and the fast suite) stays under
 # GATE_BOUND_S: the 15 min target with the budgets' own margin. A new test adds its measured row here; a slower test is
 # fixed, not re-budgeted, and GATE_BOUND_S does not rise (user rule, docs/how-it-works/developing.md section 4); the
 # gate cannot drift unnoticed.
@@ -128,14 +129,20 @@ for tgt, recipe in (('test', fast), ('test-long', slow)):
 gone = sorted(c for c in catalogue if c not in set(x.strip() for x in fast + slow))
 assert not gone, 'tests/budgets.tsv rows for commands neither `make test` nor `make test-long` runs: %s' % gone
 
-exclusive = re.search(r'EXCLUSIVE=re\.compile\((.*?)\)\n', (root / 'scripts/make_test_summary.sh').read_text(), re.S).group(1)
-exclusive = re.compile(''.join(re.findall(r'"([^"]*)"', exclusive)))
-pool, alone = [], 0.0
+runner = (root / 'scripts/make_test_summary.sh').read_text()
+def pattern(name):
+    body = re.search(r'^' + name + r'=re\.compile\((.*?)\)\n', runner, re.S | re.M).group(1)
+    return re.compile(''.join(re.findall(r'"([^"]*)"', body)))
+exclusive, lane, beside = pattern('EXCLUSIVE'), pattern('LANE'), pattern('BESIDE')
+# The exclusive phase: commands alone in series, then two series side by side.
+pool, alone, side = [], 0.0, {'lane': 0.0, 'beside': 0.0}
 for c in [c.strip() for c in cmds if modeled_runs(c)]:
     budget, slots = budgets.get(c, (FAST_DEFAULT_S, 1))[:2]
     slots = min(slots, JOBS)
     if exclusive.search(c):
-        alone += budget
+        if lane.search(c): side['lane'] += budget
+        elif beside.search(c): side['beside'] += budget
+        else: alone += budget
     else:
         pool.append((budget, slots))
 # The runner's pool: most slots first, then the largest budget; the first
@@ -153,8 +160,9 @@ while pending:
     heapq.heappush(running, (now + budget, slots))
     free -= slots
 makespan = max(end for end, _ in running) if running else 0.0
-total = makespan + alone
-assert total <= GATE_BOUND_S, ('the budgets in tests/budgets.tsv add up to %.0f s at %d jobs (pool %.0f s + exclusive %.0f s), '
+assert side['lane'] and side['beside'], 'the runner names a second lane that no command takes: %s' % side
+total = makespan + alone + max(side.values())
+assert total <= GATE_BOUND_S, ('the budgets in tests/budgets.tsv add up to %.0f s at %d jobs (pool %.0f s + alone %.0f s + the longer lane), '
                                'above the %.0f s gate bound (%d s target x %.2f budget margin): make the test faster or split it, and record why if a budget must grow'
                                % (total, JOBS, makespan, alone, GATE_BOUND_S, GATE_TARGET_S, BUDGET_MARGIN))
 print('make test-all recipe: %d commands (%d fast, %d long), docs gate kept out, %d unit binaries and %d Python tests all run '

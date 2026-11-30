@@ -1,5 +1,6 @@
 /* POSIX lock Raft cmds + in-memory wait queue (§10 step 10 / §7.6). */
 #include "sim_internal.h"
+#include "efs/byteorder.h"
 #include "efs/lock.h"
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
@@ -12,17 +13,6 @@
 #define CMD_MAX      80
 
 
-static void wr64(uint8_t *p, uint64_t v)
-{
-    efs_store_be32(p, (uint32_t)(v >> 32));
-    efs_store_be32(p + 4, (uint32_t)v);
-}
-
-
-static uint64_t rd64(const uint8_t *p)
-{
-    return ((uint64_t)efs_load_be32(p) << 32) | efs_load_be32(p + 4);
-}
 
 static int pack_lock(uint8_t *out, uint32_t *len, uint8_t kind,
                      const struct efs_lock_req *r)
@@ -31,14 +21,14 @@ static int pack_lock(uint8_t *out, uint32_t *len, uint8_t kind,
 
     out[0] = EFS_MD_CMD_LOCK;
     out[1] = kind;
-    wr64(out + 2, r->ino);
-    wr64(out + 10, r->generation);
+    efs_store_be64(out + 2, r->ino);
+    efs_store_be64(out + 10, r->generation);
     out[18] = r->domain;
     out[19] = r->type;
-    wr64(out + 20, r->start);
-    wr64(out + 28, r->end);
+    efs_store_be64(out + 20, r->start);
+    efs_store_be64(out + 28, r->end);
     out[36] = r->owner.kind;
-    wr64(out + 37, r->owner.id);
+    efs_store_be64(out + 37, r->owner.id);
     p = out + 45;
     memcpy(p, r->owner.uuid, EFS_OPID_UUID_LEN);
     efs_store_be32(p + EFS_OPID_UUID_LEN, r->owner.epoch);
@@ -53,14 +43,14 @@ static int unpack_lock(const uint8_t *cmd, uint32_t clen, struct efs_lock_req *r
     if (clen < 45 + EFS_OPID_UUID_LEN + 4)
         return EFS_ERR_PROTO;
     memset(r, 0, sizeof(*r));
-    r->ino = rd64(cmd + 2);
-    r->generation = rd64(cmd + 10);
+    r->ino = efs_load_be64(cmd + 2);
+    r->generation = efs_load_be64(cmd + 10);
     r->domain = cmd[18];
     r->type = cmd[19];
-    r->start = rd64(cmd + 20);
-    r->end = rd64(cmd + 28);
+    r->start = efs_load_be64(cmd + 20);
+    r->end = efs_load_be64(cmd + 28);
     r->owner.kind = cmd[36];
-    r->owner.id = rd64(cmd + 37);
+    r->owner.id = efs_load_be64(cmd + 37);
     p = cmd + 45;
     memcpy(r->owner.uuid, p, EFS_OPID_UUID_LEN);
     r->owner.epoch = efs_load_be32(p + EFS_OPID_UUID_LEN);

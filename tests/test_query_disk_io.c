@@ -802,6 +802,73 @@ static void subtree_page_test(void)
     efs_kv_lsm_snapshot_release(source);efs_kv_lsm_close(kv);
     printf("recursive subtree: unrelated catalogue, aliases/tombstone/empty dir, match modes, bounded completion, replay, retained generation, refusal and cancellation %s\n",failures==before?"PASS":"FAIL");
 }
+/* Real snapshot/build coverage for dirty lookup, growth, duplicates and
+ * ancestor closure. Compare every directory with an independent fresh fold. */
+static void dirty_incremental_test(unsigned order)
+{
+    int before=failures;
+    {
+        unsigned count=order==3?80:1100;
+        char store[EFS_TEST_PATH],cache[EFS_TEST_PATH];
+        efs_test_path(store,sizeof(store),"efs-dirty-kv-XXXXXX");
+        efs_test_path(cache,sizeof(cache),"efs-dirty-cache-XXXXXX");
+        CHECK(efs_test_mkdtemp(store));CHECK(efs_test_mkdtemp(cache));
+        struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_NOSYNC,0,4,0};
+        struct efs_kv *kv=efs_kv_lsm_open(store,&cfg);CHECK(kv);if(!kv)return;
+        struct efs_meta_attrs attrs={1000,1000,100};
+        efs_ino_t *dirs=calloc(count,sizeof(*dirs)),*files=calloc(count,sizeof(*files));
+        CHECK(dirs && files);if(!dirs || !files){free(dirs);free(files);efs_kv_lsm_close(kv);return;}
+        CHECK(!efs_meta_apply_init(kv,100));
+        for(unsigned i=0;i<count;i++){
+            char name[32];snprintf(name,sizeof(name),"dir-%u",i);
+            CHECK(!efs_meta_apply_mkdir(kv,&attrs,order==3 && i?dirs[i-1]:EFS_ROOT_INO,S_IFDIR|0755,name,&dirs[i]));
+        }
+        for(unsigned i=0;i<count;i++){
+            unsigned parent=order==1?count-1-i:order==2?(i*501)%count:i;
+            CHECK(!efs_meta_apply_create_file(kv,&attrs,dirs[parent],S_IFREG|0644,"file",&files[i]));
+        }
+        efs_ino_t unchanged;
+        CHECK(!efs_meta_apply_create_file(kv,&attrs,EFS_ROOT_INO,S_IFREG|0644,"unchanged",&unchanged));
+        struct efs_kv_lsm_snapshot *source=NULL;struct efs_query_disk *old=NULL,*next=NULL,*fresh=NULL;
+        CHECK(!efs_kv_lsm_snapshot_pin(kv,32<<20,&source));
+        CHECK(!efs_query_disk_build(cache,source,NULL,64<<20,NULL,NULL,NULL,&old));
+        efs_kv_lsm_snapshot_release(source);source=NULL;
+        /* Deep case changes only its leaf: its other ancestors enter online.
+         * Star cases change all files and their directory rows, duplicating
+         * parent invalidation across inode, dentry and alias collection. */
+        for(unsigned i=order==3?count-1:0;i<count;i++){
+            struct efs_meta_row row;uint8_t key[EFS_KV_KEY_MAX],value[EFS_META_INO_BYTES];uint32_t kn;
+            CHECK(!efs_meta_apply_get_inode(kv,files[i],&row));row.base_size=7;row.base_mtime=200;
+            CHECK(!efs_kv_key_inode(efs_kv_inode_shard(row.ino),row.ino,key,&kn));
+            CHECK(!efs_meta_pack_inode(&row,value,sizeof(value)));CHECK(!efs_kv_put(kv,key,kn,value,sizeof(value)));
+            if(order!=3){
+                CHECK(!efs_meta_apply_get_inode(kv,dirs[i],&row));row.base_mtime=200;
+                CHECK(!efs_kv_key_inode(efs_kv_inode_shard(row.ino),row.ino,key,&kn));
+                CHECK(!efs_meta_pack_inode(&row,value,sizeof(value)));CHECK(!efs_kv_put(kv,key,kn,value,sizeof(value)));
+            }
+        }
+        CHECK(!efs_kv_lsm_snapshot_pin(kv,32<<20,&source));
+        CHECK(!efs_query_disk_build(cache,source,old,64<<20,NULL,NULL,NULL,&next));
+        CHECK(!efs_query_disk_build(cache,source,NULL,64<<20,NULL,NULL,NULL,&fresh));
+        if(next && fresh && old){
+            /* Full fallback refolds every inode, including the unchanged
+             * regular-file sentinel; incremental reuse must skip it. */
+            CHECK(efs_query_disk_refolded(next)>0);
+            CHECK(efs_query_disk_refolded(next)<next->count);
+            for(unsigned i=0;i<=count;i++){
+                efs_ino_t ino=i?dirs[i-1]:EFS_ROOT_INO;struct efs_query_rollup a,b;
+                CHECK(!efs_query_disk_stats(next,ino,&a));CHECK(!efs_query_disk_stats(fresh,ino,&b));
+                CHECK(!memcmp(&a,&b,sizeof(a)));
+            }
+            struct efs_query_rollup a,b;
+            CHECK(!efs_query_disk_stats(next,EFS_ROOT_INO,&a));CHECK(!efs_query_disk_stats(old,EFS_ROOT_INO,&b));
+            CHECK(a.tree_bytes==7*(order==3?1:count) && !b.tree_bytes && a.tree_files==count+1 && a.tree_dirs==count);
+        }
+        efs_query_disk_free(old);efs_query_disk_free(next);efs_query_disk_free(fresh);
+        efs_kv_lsm_snapshot_release(source);efs_kv_lsm_close(kv);free(dirs);free(files);
+    }
+    printf("dirty incremental order=%u: duplicate invalidation, growth/ancestor closure and fresh fold %s\n",order,failures==before?"PASS":"FAIL");
+}
 static void changed_journal_test(void)
 {
     const unsigned count=2*SORT_ROWS+17,shards=FD_CACHE*2;
@@ -1027,8 +1094,15 @@ done:
     efs_kv_lsm_snapshot_release(source);efs_kv_lsm_close(kv);
     printf("query cache format: failed publication keeps current; v5/v6 current refused and untouched, v7 restores %s\n",failures?"FAIL":"PASS");
 }
-int main(void)
+int main(int argc,char **argv)
 {
+    if(argc!=1){
+        const char *selectors[]={"dirty-ascending","dirty-descending","dirty-mixed","dirty-deep"};
+        if(argc==2)for(unsigned order=0;order<4;order++)if(!strcmp(argv[1],selectors[order])){
+            dirty_incremental_test(order);return failures?1:0;
+        }
+        fprintf(stderr,"usage: %s [dirty-ascending|dirty-descending|dirty-mixed|dirty-deep]\n",argv[0]);return 2;
+    }
     sort_budget_test();
     publication_and_format_test();
     raw_sync_batch_test();

@@ -4,13 +4,13 @@
 #define DIRTY_MAX 1024
 #define DIRTY_HEAP_MAX (16u << 20)
 #define CHANGE_BATCH 256
-struct dirty_dir { struct disk_node node;uint64_t at;unsigned pending,done; };
+struct dirty_dir { struct disk_node node;uint64_t at;unsigned pending,done,left,right,height; };
 struct stat_change_range { efs_ino_t first,last; };
 struct incremental {
     uint64_t changed_partitions,changes,change_bytes;
     uint64_t changed_shards[SHARDS/64]; /* exact set behind changed_partitions */
     int changes_fd;
-    unsigned buffered,count,capacity;
+    unsigned buffered,count,capacity,root,sorted;
     struct dirty_dir *dirs;
     size_t heap_bytes;
     efs_ino_t changed[CHANGE_BATCH];
@@ -48,12 +48,77 @@ static unsigned dir_lower(const struct incremental *s,efs_ino_t ino)
     while(lo<hi){unsigned mid=lo+(hi-lo)/2;if(s->dirs[mid].node.row.ino<ino)lo=mid+1;else hi=mid;}
     return lo;
 }
+/* During collection, one-based AVL links keep append-only entries searchable
+ * online. Indices survive heap growth; no pointer is retained across add. */
+static unsigned dirty_height(const struct incremental *s,unsigned at)
+{ return at?s->dirs[at-1].height:0; }
+static void dirty_height_set(struct incremental *s,unsigned at)
+{
+    struct dirty_dir *n=&s->dirs[at-1];
+    unsigned a=dirty_height(s,n->left),b=dirty_height(s,n->right);
+    n->height=1+(a>b?a:b);
+}
+static unsigned dirty_rotate(struct incremental *s,unsigned at,int left)
+{
+    struct dirty_dir *a=&s->dirs[at-1];unsigned next=left?a->right:a->left;
+    struct dirty_dir *b=&s->dirs[next-1];
+    if(left){a->right=b->left;b->left=at;}else{a->left=b->right;b->right=at;}
+    dirty_height_set(s,at);dirty_height_set(s,next);return next;
+}
+static unsigned dirty_insert(struct incremental *s,unsigned at,unsigned added)
+{
+    if(!at)return added;
+    struct dirty_dir *n=&s->dirs[at-1];
+    if(s->dirs[added-1].node.row.ino<n->node.row.ino)n->left=dirty_insert(s,n->left,added);
+    else n->right=dirty_insert(s,n->right,added);
+    dirty_height_set(s,at);
+    int balance=(int)dirty_height(s,n->left)-(int)dirty_height(s,n->right);
+    if(balance>1){
+        struct dirty_dir *child=&s->dirs[n->left-1];
+        if(dirty_height(s,child->right)>dirty_height(s,child->left))n->left=dirty_rotate(s,n->left,1);
+        return dirty_rotate(s,at,0);
+    }
+    if(balance< -1){
+        struct dirty_dir *child=&s->dirs[n->right-1];
+        if(dirty_height(s,child->left)>dirty_height(s,child->right))n->right=dirty_rotate(s,n->right,0);
+        return dirty_rotate(s,at,1);
+    }
+    return at;
+}
 static struct dirty_dir *dirty_find(struct incremental *s,efs_ino_t ino)
-{ unsigned at=dir_lower(s,ino);return at<s->count && s->dirs[at].node.row.ino==ino?&s->dirs[at]:NULL; }
+{
+    if(s->sorted){unsigned at=dir_lower(s,ino);return at<s->count && s->dirs[at].node.row.ino==ino?&s->dirs[at]:NULL;}
+    unsigned at=s->root;
+    while(at){struct dirty_dir *n=&s->dirs[at-1];
+        if(ino==n->node.row.ino)return n;
+        at=ino<n->node.row.ino?n->left:n->right;
+    }
+    return NULL;
+}
+/* In-place heapsort avoids libc qsort's implementation-dependent allocation.
+ * Only one entry of fixed stack scratch is live; inode IDs are unique. */
+static void dirty_sift(struct incremental *s,unsigned root,unsigned count)
+{
+    while(root<count/2){
+        unsigned child=root*2+1;
+        if(child+1<count && s->dirs[child].node.row.ino<s->dirs[child+1].node.row.ino)child++;
+        if(s->dirs[root].node.row.ino>=s->dirs[child].node.row.ino)break;
+        struct dirty_dir swap=s->dirs[root];s->dirs[root]=s->dirs[child];s->dirs[child]=swap;
+        root=child;
+    }
+}
+static void dirty_sort(struct incremental *s)
+{
+    for(unsigned i=s->count/2;i;i--)dirty_sift(s,i-1,s->count);
+    for(unsigned end=s->count;end>1;){
+        end--;struct dirty_dir swap=s->dirs[0];s->dirs[0]=s->dirs[end];s->dirs[end]=swap;
+        dirty_sift(s,0,end);
+    }
+    s->sorted=1;
+}
 static int dirty_add(struct efs_query_disk *d,struct incremental *s,efs_ino_t ino)
 {
-    unsigned at=dir_lower(s,ino);
-    if(at<s->count && s->dirs[at].node.row.ino==ino)return EFS_OK;
+    if(dirty_find(s,ino))return EFS_OK;
     if(s->count==s->capacity){
         size_t bytes=(size_t)s->capacity*2*sizeof(*s->dirs);
         /* Charge simultaneous old/new scratch before allocation. The inline
@@ -78,8 +143,8 @@ static int dirty_add(struct efs_query_disk *d,struct incremental *s,efs_ino_t in
     }
     if(rc)return rc;
     if(!S_ISDIR(dir.node.row.mode))return EFS_ERR_PROTO;
-    memmove(s->dirs+at+1,s->dirs+at,(s->count-at)*sizeof(*s->dirs));
-    s->dirs[at]=dir;s->count++;return EFS_OK;
+    dir.height=1;s->dirs[s->count++]=dir;
+    s->root=dirty_insert(s,s->root,s->count);return EFS_OK;
 }
 static int inputs_changed(const struct efs_query_disk *d,const struct efs_query_disk *old,const struct efs_meta_row *r)
 {
@@ -562,19 +627,19 @@ static int incremental_build(struct efs_query_disk *d,struct efs_query_disk *old
         if(!rc)rc=aliases_dirty_sorted(d,s);
     }
     aliases_done=query_build_clock();
-    /* Sorted insertion can move the current entry: process an explicit done
-     * bit rather than an index walk that could skip newly inserted ancestors. */
-    while(!rc){
-        struct dirty_dir *dir=NULL;
-        for(unsigned i=0;i<s->count;i++)if(!s->dirs[i].done){dir=&s->dirs[i];break;}
-        if(!dir)break;
-        dir->done=1;
+    /* Append-only collection is its own work queue. Newly found ancestors
+     * extend count; duplicate parents cannot add work or move prior entries. */
+    for(unsigned next=0;next<s->count && !rc;next++){
+        struct dirty_dir *dir=&s->dirs[next];
         efs_ino_t ino=dir->node.row.ino,parent=dir->node.row.parent;
         if(ino!=EFS_ROOT_INO && dir->node.row.nlink){
             if(!parent || parent==ino){rc=EFS_ERR_PROTO;break;}
             rc=dirty_add(d,s,parent);
         }
     }
+    /* Collection is closed. Restore the established inode order for folding
+     * and publication; subsequent lookups use binary search, not AVL links. */
+    if(!rc)dirty_sort(s);
     for(unsigned i=0;i<s->count;i++){
         memset(&s->dirs[i].node.rollup,0,sizeof(s->dirs[i].node.rollup));
         memset(&s->dirs[i].node.link,0,sizeof(s->dirs[i].node.link));

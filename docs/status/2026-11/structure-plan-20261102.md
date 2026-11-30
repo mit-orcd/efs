@@ -1,5 +1,10 @@
 # W171 · Structure plan: less context per change
 
+**November 29 N1 follow-up:** phase 1a landing-page bounds restored;
+[source and documentation validation](../../evidence/2026-11-29-efficiency-n1.md).
+This closes no other W171 phase or reader-trial gate. The earlier checkpoints
+below remain source-specific history.
+
 **Nov 13 follow-up (unmerged `devel-split`):** task #2 now has real daemon
 handler-drain/pair-helper schedules passing on Linux under ASan/UBSan and TSan
 ([evidence](read-proof-live-shutdown-20261113.md)). Task #3's active PUT-to-REPORT

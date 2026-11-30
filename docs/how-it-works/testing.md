@@ -135,8 +135,12 @@ binary and Python test, and that no command runs in both groups.
 `timings.tsv`, slowest first, to keep the split honest. With
 `EFS_TEST_JOBS=8` it runs tests in a bounded pool, each with its own
 `TMPDIR`. Tests that use real processes, shutdown, RDMA, timing,
-sanitizers, benchmarks or build introspection still run one at a time,
-after the pool.
+sanitizers or benchmarks, and three that write hundreds of MiB within
+seconds, run after the pool, one at a time with one exception: the runner's
+`LANE` pattern (`read_proof_shutdown`, `opid_admission`) runs as its own
+series beside the series of its `BESIDE` allow list, after every other such
+command has finished. A command joins either list only with measured evidence
+([gate budget and load](../status/2026-11/gate-budget-20261129.md)).
 
 Scratch goes through one helper (Task DI). C code in `src/` builds every
 scratch path with `efs_tmp_path()` from `include/efs/tmpdir.h` (`$TMPDIR`
