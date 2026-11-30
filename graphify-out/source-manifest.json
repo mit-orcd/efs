@@ -2075,6 +2075,7 @@
     "tests/test_k204_own_marks.py": 6,
     "tests/test_k204_pin_finish.py": 2,
     "tests/test_k205_forward_cut.py": 7,
+    "tests/test_k205_prepare_stopped.py": 2,
     "tests/test_k206_namespace_live.py": 5,
     "tests/test_k206_namespace_size.py": 2,
     "tests/test_k208_shrink_beside_fsync.py": 14,
@@ -3355,7 +3356,7 @@
     "scripts/evidence/k201/stick_chunk3.py": "933638ad7f9efaf51e75dd9eb8a598be6e1ae92128006139aa7719cd43e88628",
     "scripts/evidence/k201/trace_extend_reader.py": "563167749145c62f122e90469e905fa99ce13e896e505f045ff270872249d226",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
-    "scripts/evidence/k205/forced_prepare.py": "7c496bdcc2b4abbe7014015bd587beabc928dab6bd28a37fddd66ed8c3bad518",
+    "scripts/evidence/k205/forced_prepare.py": "0a559e10472bc9ab6092dac82ed8496bcd68c59dc7234ecf0c3d68bf0ee15d4f",
     "scripts/evidence/k205/forwards_by_type.py": "f8c0f4b6b5faf83135e8fb77e36ccfc4023c34c786b287a2ac1f5c04075a6066",
     "scripts/evidence/k205/late_shrink.py": "94638c2667a6c804a643747178ef4ec47c70815695b95d1de43db07540a65803",
     "scripts/evidence/k205/link_probe_hold.py": "2ca8df37cebd0195b858a3505725378129a13ad5a26a97e79a2d0b4bc98fee8b",
@@ -4771,6 +4772,7 @@
     "tests/test_k204_own_marks.py": "07efbf9777c6e0200459ae69e438aa9ab66a097d55bb8eb8dda6f7b098e41962",
     "tests/test_k204_pin_finish.py": "0dc7bd6a0283322f0105b06497e0f8b3f66c317bd9f352d6e8213bd9997f8e54",
     "tests/test_k205_forward_cut.py": "99ad33f433616b90dcd3ba6e74fe1332671542c048ca4642b31ac33416bd3d39",
+    "tests/test_k205_prepare_stopped.py": "e5aa915a4b0ac6c3cfbe06bac3cc0c54c173e384054bea0c9ea5f694179c2f64",
     "tests/test_k206_namespace_live.py": "a10eeb4e42049614e2c5a54cedd4c1e03697dc367aa550fd403527cc054b2e45",
     "tests/test_k206_namespace_size.py": "35b2e466be866ac95e809e4a06b05ea377f2d7a3c311630c3165170de7606e4a",
     "tests/test_k208_shrink_beside_fsync.py": "15fb98ed18a14d7e60bd31ac77285e13307a7173f5a05a7fa503aba987b7a894",
@@ -5329,10 +5331,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4136
+    "calls": 4139
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5fae772906631a7339d6b678099c07ff18a6aa6d"
+  "source_commit": "14a4a9efabf5ccb4cb59864ce2481f5099b6de0d"
 }

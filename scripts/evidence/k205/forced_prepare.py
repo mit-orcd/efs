@@ -284,8 +284,9 @@ try:
     else:
         gate_fifo = work / 'first-copy'
         os.mkfifo(gate_fifo)
-        # a batch of PREPAREs: payload[1] is the batch tag 88, payload[2] its inner tag 5
-        (work / 'gate').write_text(f'{MKFS_TYPE} 2 5 {gate_fifo}\n')
+        # Byte 1 is the command tag, 88 for a batch. Not byte 2 (the inner tag 5): in a mount's own PUT-ticket
+        # admission to this member it is the first byte of the session id, so one mount in 128 was held there.
+        (work / 'gate').write_text(f'{MKFS_TYPE} 1 88 {gate_fifo}\n')
         t1 = call('first', a, op, 'a' if op == 'write' else 100)
         line(TARGET, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE)
         armed.append(gate_fifo)
@@ -296,7 +297,7 @@ try:
         full('first', op, SIZE)
         if case.startswith('stopped'):
             out['cuts'] = [x[:200] for x in re.findall(r'[^\n]*forward-cut [^\n]*', c.last_run(COORD))]
-            # The hold takes the first forwarded batch to arrive, which can be one the call never waits on.
+            # The hold takes the first batch of any inner tag: only a cut PREPARE batch shows the call waited on it.
             if not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
                 bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
