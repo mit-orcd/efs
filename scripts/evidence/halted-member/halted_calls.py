@@ -30,6 +30,7 @@ logs rate-limit their election lines).
 Per call: start (seconds after the SIGSTOP), seconds, errno, a check of what it returned, the lines its mount logged
 while it ran and, when it was still running after 3.5 s and 12 s, its threads' stacks (eu-stack).
 EFS_HALT_MEMBER_STACKS=1 samples the running members at the same moments (a control run, not a timed one).
+EFS_HALT_SAMPLE_AT=a,b,... moves those moments (default 3.5,12).
 EFS_HALT_LOOKUP_BYTES sets the size of the files open() and stat() are timed on (default 4096).
 EFS_EVIDENCE_PORTS=lo-hi, EFS_TRANSPORT=tcp|rdma and EFS_RDMA_DEV are required. Linux, FUSE.
 Build first: make all. The store tree (`work` in result.json) is left for the caller to delete.
@@ -45,6 +46,7 @@ from k33_daemons import FUSE, Cluster, Mount, NO_COPY, fuse_ok, payload, place_l
 k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hook build
 
 MB, CAP, SECOND = 1 << 20, 120.0, 20.0
+SAMPLE_AT = [float(x) for x in os.environ.get('EFS_HALT_SAMPLE_AT', '3.5,12').split(',')]  # call age, seconds
 CALLS = ['open', 'creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write_fsync', 'unlink', 'rename', 'ftruncate']
 FRESH = ['mount', 'mount_halted_first']
 only = sys.argv[5:] or CALLS
@@ -296,7 +298,7 @@ def run_calls(mounts, targets, halted_at, offsets):
                 if j['rec']['pass'] == 1:
                     first_done.add(j['rec']['call'])
                 continue
-            if j['sampled'] < 2 and age > (3.5, 12.0)[j['sampled']]:
+            if j['sampled'] < len(SAMPLE_AT) and age > SAMPLE_AT[j['sampled']]:
                 if j['mount'].p:
                     name = 'stack-%s-p%d-%d.txt' % (j['rec']['call'], j['rec']['pass'], j['sampled'])
                     pids = [(name, j['mount'].p.pid)]
