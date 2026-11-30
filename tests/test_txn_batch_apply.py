@@ -18,6 +18,13 @@ K205, a second program on tests/test_pub_stage.c's fixtures: the commands a forw
 as encoded commands. A second copy, also after the transaction's later commands, leaves the key space as
 it was and answers what the sender takes as done; a batched RESOLVE whose first copy is refused answers
 the same again and changes nothing more.
+
+The PREPAREs a forwarder may send twice: which commands host_cmd_resendable takes (publication images, the
+truncate request guard, a lane row's exact-value write of the bytes it expects), that a late copy of each,
+after COMMIT or ABORT and RETIRE, leaves the key space as it was once recovery has driven it (a lane mark of a
+committed transaction counts that row's version up by one, its bytes unchanged), and why any other
+exact value is not taken (its late copy puts the old value back). A third program runs handler.c's
+EFS_MSG_RAFT_MKFS case: a PREPARE whose sender has closed is not dispatched.
 """
 from pathlib import Path
 import os, shlex, subprocess, tempfile
@@ -173,8 +180,10 @@ replay = r'''
 #include "test_pub_stage.c"
 #undef main
 #include "efs/meta_cmd.h"
+#include "efs/protocol.h"
 #define APPLY_LOG(...) ((void)0)
 #define HOST_RETIRE_LEN 29u
+#define HOST_SESS_GET 0
 struct efs_raft_host {struct efs_kv *kv;uint32_t full_shard;struct efs_txid full_txid;};
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
 static uint64_t now_ns(void){return T0+1000;}
@@ -185,7 +194,9 @@ static void wr64be(uint8_t *p,uint64_t v){wr32be(p,(uint32_t)(v>>32));wr32be(p+4
 ''' + function('static uint32_t pack_decide(') + function('static void pack_retire(') \
     + function('static void pack_resolve(') + function('static void pack_drop(') \
     + function('static int apply_txn_cmd(') + function('static uint32_t txn_batch_shard(') \
-    + function('static int txn_batch_frame_check(') + function('static int apply_txn_batch_cmd(') + r'''
+    + function('static int txn_batch_frame_check(') + function('static int apply_txn_batch_cmd(') \
+    + function('static uint32_t pack_prep_raw(') + function('static int host_prepare_resendable(') \
+    + function('const uint8_t *server_raft_host_prepare_txid(') + function('static int host_cmd_resendable(') + r'''
 #define SAME(kv, call, want, what)                                                          \
     do {                                                                                    \
         struct dump a_ = {0, 0}, b_ = {0, 0};                                               \
@@ -377,19 +388,392 @@ static int test_k205_replay_refused(void)
     return first;
 }
 
+/* One encoded PREPARE. */
+struct copy {uint8_t cmd[512], key[EFS_KV_KEY_MAX];uint32_t len, kl;};
+
+static void pack_copy(struct copy *c, struct unit *u, int kind, const uint8_t *key, uint32_t kl,
+                      const uint8_t *pay, uint32_t pn)
+{
+    c->len = pack_prep_raw(c->cmd, kind, &u->t, &u->parts, key, kl, pay, pn);
+    memcpy(c->key, key, c->kl = kl);
+    CHECK(c->len <= sizeof(c->cmd), "the copy fits");
+}
+
+static void pack_stage(struct copy *c, struct unit *u, const struct efs_meta_pub *p)
+{
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN] = {0};
+    uint32_t kl = 0;
+    uint8_t lane = (uint8_t)(p->chunk_index % EFS_META_LANES);
+    CHECK(efs_meta_pub_stage_encode(p, &g_session, pay) == EFS_OK &&
+          efs_kv_key_chunk(efs_kv_lane_shard(p->ino, lane), p->ino, p->inode_gen, lane, p->chunk_index,
+                           key, &kl) == EFS_OK, "stage");
+    pack_copy(c, u, EFS_TXN_PUBLISH, key, kl, pay, sizeof(pay));
+}
+
+/* An exact-value PREPARE of lane row `id` on shard x. */
+static void pack_lane(struct copy *c, struct unit *u, unsigned id, const char *expected, int op, const char *value)
+{
+    uint8_t key[EFS_KV_KEY_MAX], pay[64];
+    uint32_t kl = 0, pn = 0;
+    CHECK(efs_kv_key_lane(u->x, 4200 + id, 1, 0, key, &kl) == EFS_OK &&
+          efs_txn_encode_excl_value(pay, sizeof(pay), &pn, (const uint8_t *)expected,
+                                    expected ? (uint32_t)strlen(expected) : EFS_TXN_ABSENT, op,
+                                    (const uint8_t *)value, value ? (uint32_t)strlen(value) : 0) == EFS_OK, "lane");
+    pack_copy(c, u, EFS_TXN_EXCL_VALUE, key, kl, pay, pn);
+}
+
+static void lane_put(struct unit *u, unsigned id, const char *value)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    CHECK(efs_kv_key_lane(u->x, 4200 + id, 1, 0, key, &kl) == EFS_OK &&
+          efs_kv_put(u->f.kv, key, kl, (const uint8_t *)value, (uint32_t)strlen(value)) == EFS_OK, "lane row");
+}
+
+static int apply_copy(struct unit *u, const struct copy *c) { return apply_txn_cmd(&u->h, c->cmd, c->len); }
+
+static struct dump dump_of(struct efs_kv *kv)
+{
+    struct dump d = {0, 0};
+    CHECK(efs_kv_scan(kv, dump_cb, &d) == EFS_OK, "dump");
+    return d;
+}
+
+#define COPIES 6
+static void test_k205_prepare_replay(void)
+{
+    for (int commit = 0; commit < 2; commit++) {
+        int dec = commit ? EFS_TXN_COMMIT : EFS_TXN_ABORT;
+        struct unit u;
+        struct copy c[COPIES];
+        uint8_t key[EFS_KV_KEY_MAX], pin[EFS_PUB_PIN_LEN], guard[EFS_TXN_GUARD_WIRE] = {0};
+        uint32_t kl = 0, wrote = 0;
+
+        unit_setup(&u, 23);
+        struct fixture *f = &u.f;
+        uint32_t shards[3] = {f->ish, f->lsh1, u.x};
+        struct efs_meta_pub p0 = pub_of(f, 0, 0xA0, 0xD2), p1 = pub_of(f, 1, 0xB0, 0xD3);
+        pack_stage(&c[0], &u, &p0);
+        pack_stage(&c[1], &u, &p1);
+        efs_meta_pub_pin_encode(f->row.generation, f->row.content_epoch, pin);
+        CHECK(efs_kv_key_inode(f->ish, f->ino, key, &kl) == EFS_OK, "inode key");
+        pack_copy(&c[2], &u, EFS_TXN_PUBLISH, key, kl, pin, sizeof(pin));
+        CHECK(efs_kv_key_trunc_req(u.x, f->ino, g_session.client_uuid, g_session.session_epoch, 9, key,
+                                   &kl) == EFS_OK, "request key");
+        pack_copy(&c[3], &u, EFS_TXN_GUARD, key, kl, guard, sizeof(guard));
+        lane_put(&u, 6, "mark");
+        pack_lane(&c[4], &u, 5, NULL, EFS_TXN_DEL, NULL);
+        pack_lane(&c[5], &u, 6, "mark", EFS_TXN_PUT, "mark");
+
+        for (int i = 0; i < COPIES; i++) {
+            CHECK(host_cmd_resendable(c[i].cmd, c[i].len), "resendable");
+            CHECK(apply_copy(&u, &c[i]) == EFS_OK, "prepare");
+            SAME(f->kv, apply_copy(&u, &c[i]), EFS_OK, "PREPARE again, undecided");
+        }
+        CHECK(decide(&u, dec) == EFS_OK, "decide");
+        for (int i = 0; i < 3; i++) CHECK(resolve(&u, shards[i], dec) == EFS_OK, "resolve");
+        CHECK(retire(&u) == EFS_OK, "retire");
+        for (int i = 0; i < COPIES; i++) {
+            struct dump before = dump_of(f->kv);
+            uint64_t was = 0, is = 0;
+            CHECK(efs_txn_ver_get(f->kv, c[i].key, c[i].kl, &was) == EFS_OK, "version");
+            int rc = apply_copy(&u, &c[i]);
+            struct dump late = dump_of(f->kv);
+            CHECK(rc == EFS_OK || rc == EFS_ERR_STALE || rc == EFS_ERR_BUSY, "a late copy's answer");
+            wrote += late.h != before.h || late.n != before.n;
+            /* recovery: the recorded verdict, then every part */
+            CHECK(decide(&u, EFS_TXN_ABORT) == (commit ? EFS_ERR_PROTO : EFS_OK), "recovery's DECIDE");
+            for (int j = 0; j < 3; j++) CHECK(resolve(&u, shards[j], dec) == EFS_OK, "recovery's RESOLVE");
+            CHECK(retire(&u) == EFS_OK, "recovery's RETIRE");
+            for (int j = 0; j < 3; j++) CHECK(drop(&u, shards[j]) == EFS_OK, "DROP");
+            /* A committed exact-value write counts the row's version up, whatever it writes: the late truncate
+             * mark leaves exactly that behind. No PREPARE guards a lane row by version. */
+            CHECK(efs_txn_ver_get(f->kv, c[i].key, c[i].kl, &is) == EFS_OK, "version after");
+            CHECK(is == was + (commit && i >= 4), "only a committed lane mark counts its row up");
+            if (is != was) {
+                uint8_t vk[EFS_KV_KEY_MAX], be[8];
+                uint32_t vl = 0;
+                wr32be(be, (uint32_t)(was >> 32));
+                wr32be(be + 4, (uint32_t)was);
+                CHECK(efs_kv_key_ver(c[i].key, c[i].kl, vk, &vl) == EFS_OK &&
+                      efs_kv_put(f->kv, vk, vl, be, 8) == EFS_OK, "count it back");
+            }
+            struct dump after = dump_of(f->kv);
+            CHECK(after.h == before.h && after.n == before.n, "the late copy left no change");
+        }
+        CHECK(wrote >= 3, "the late copies did write records");
+        CHECK(gen_of(f, 0) == G(0, commit ? 0xD2 : 0xA0) && gen_of(f, 1) == G(1, commit ? 0xD3 : 0xB0),
+              "mappings");
+        CHECK(efs_meta_apply_check(f->kv) == EFS_OK, "check");
+        efs_kv_mem_free(f->kv);
+    }
+}
+
+/* Why no other exact value is sent again: after the row has returned to the expected bytes (an append's
+ * completion clearing its bar), the late copy applies and recovery's RESOLVE of the committed transaction puts the
+ * old value back. */
+static void test_k205_prepare_not_resent(void)
+{
+    struct unit u;
+    struct copy c;
+    uint8_t key[EFS_KV_KEY_MAX], v[8];
+    uint32_t kl = 0, vl = sizeof(v);
+
+    unit_setup(&u, 24);
+    lane_put(&u, 7, "open");
+    pack_lane(&c, &u, 7, "open", EFS_TXN_PUT, "bar!");
+    CHECK(!host_cmd_resendable(c.cmd, c.len), "not resendable");
+    CHECK(apply_copy(&u, &c) == EFS_OK && decide(&u, EFS_TXN_COMMIT) == EFS_OK &&
+          resolve(&u, u.x, EFS_TXN_COMMIT) == EFS_OK && retire(&u) == EFS_OK, "commit");
+    lane_put(&u, 7, "open");
+    CHECK(apply_copy(&u, &c) == EFS_OK && decide(&u, EFS_TXN_ABORT) == EFS_ERR_PROTO &&
+          resolve(&u, u.x, EFS_TXN_COMMIT) == EFS_OK, "the late copy and its recovery");
+    CHECK(efs_kv_key_lane(u.x, 4207, 1, 0, key, &kl) == EFS_OK && efs_kv_get(u.f.kv, key, kl, v, &vl) == EFS_OK &&
+          vl == 4 && !memcmp(v, "bar!", 4), "the old value is back: a lost update");
+    efs_kv_mem_free(u.f.kv);
+}
+
+/* A PREPARE with a key of row kind `row` and an arbitrary payload; the rule reads no more than this. */
+static uint32_t raw(uint8_t *out, int kind, uint8_t row, unsigned nparts, uint32_t klen,
+                    const uint8_t *pay, uint32_t pn)
+{
+    static struct efs_txn_parts parts;
+    uint8_t key[EFS_KV_KEY_MAX + 1] = {0};
+    struct efs_txid t = {{9, 8, 7}};
+    memset(&parts, 0, sizeof(parts));
+    parts.n = (uint8_t)nparts;
+    key[2] = row;
+    return pack_prep_raw(out, kind, &t, &parts, key, klen, pay, pn);
+}
+
+static uint32_t exact(uint8_t *pay, int op, uint32_t en, const char *e, uint32_t vn, const char *v)
+{
+    uint32_t bytes = en == EFS_TXN_ABSENT ? 0 : en;
+    pay[0] = (uint8_t)op;
+    wr32be(pay + 1, en);
+    wr32be(pay + 5, vn);
+    memcpy(pay + 9, e, bytes);
+    memcpy(pay + 9 + bytes, v, vn);
+    return 9 + bytes + vn;
+}
+
+/* One-member and two-member batches built from encoded commands. */
+static uint32_t frame(uint8_t *out, uint8_t sub, unsigned count, const struct copy *a, const struct copy *b)
+{
+    uint32_t at = 4;
+    out[0] = EFS_MD_CMD_TXN_BATCH;
+    out[1] = sub;
+    out[2] = 0;
+    out[3] = (uint8_t)count;
+    for (const struct copy *c = a; c; c = c == a ? b : NULL) {
+        out[at++] = (uint8_t)(c->len >> 8);
+        out[at++] = (uint8_t)c->len;
+        memcpy(out + at, c->cmd, c->len);
+        at += c->len;
+    }
+    return at;
+}
+
+static void test_k205_prepare_rule(void)
+{
+    static uint8_t cmd[2048], big[4096];
+    uint8_t pay[64];
+    uint32_t pn = exact(pay, EFS_TXN_PUT, 4, "same", 4, "same"), n;
+    const uint8_t rows[] = {EFS_KV_KIND_INODE, EFS_KV_KIND_CHUNK, EFS_KV_KIND_LANE, EFS_KV_KIND_SESS_LOCAL,
+                            EFS_KV_KIND_TRUNC_REQ};
+
+    for (int kind = 0; kind < 256; kind++)
+        for (unsigned r = 0; r < sizeof(rows); r++) {
+            int want = (kind == EFS_TXN_PUBLISH &&
+                        (rows[r] == EFS_KV_KIND_INODE || rows[r] == EFS_KV_KIND_CHUNK)) ||
+                       (kind == EFS_TXN_GUARD && rows[r] == EFS_KV_KIND_TRUNC_REQ) ||
+                       (kind == EFS_TXN_EXCL_VALUE && rows[r] == EFS_KV_KIND_LANE);
+            n = raw(cmd, kind, rows[r], 2, 8, pay, pn);
+            CHECK(host_cmd_resendable(cmd, n) == want, "kind and row");
+        }
+#define EXACT(want, what, ...)                                                          \
+    do {                                                                                \
+        pn = exact(pay, __VA_ARGS__);                                                   \
+        n = raw(cmd, EFS_TXN_EXCL_VALUE, EFS_KV_KIND_LANE, 2, 8, pay, pn);              \
+        CHECK(host_cmd_resendable(cmd, n) == (want), what);                             \
+    } while (0)
+    EXACT(1, "absent stays absent", EFS_TXN_DEL, EFS_TXN_ABSENT, "", 0, "");
+    EXACT(1, "empty stays empty", EFS_TXN_PUT, 0, "", 0, "");
+    EXACT(0, "creates the row", EFS_TXN_PUT, EFS_TXN_ABSENT, "", 4, "same");
+    EXACT(0, "deletes the row", EFS_TXN_DEL, 4, "same", 0, "");
+    EXACT(0, "other bytes", EFS_TXN_PUT, 4, "same", 4, "sane");
+    EXACT(0, "longer value", EFS_TXN_PUT, 4, "same", 5, "samee");
+    EXACT(0, "a DEL carrying a value", EFS_TXN_DEL, EFS_TXN_ABSENT, "", 1, "x");
+    EXACT(0, "a DEL of equal bytes", EFS_TXN_DEL, 4, "same", 4, "same");
+    EXACT(0, "an unknown op", 2, 4, "same", 4, "same");
+    EXACT(0, "an absent row given an empty value", EFS_TXN_PUT, EFS_TXN_ABSENT, "", 0, "");
+    pn = exact(pay, EFS_TXN_DEL, EFS_TXN_ABSENT, "", 0, "");
+    wr32be(pay + 5, 1); /* a value length with no value behind it */
+    n = raw(cmd, EFS_TXN_EXCL_VALUE, EFS_KV_KIND_LANE, 2, 8, pay, pn);
+    CHECK(!host_cmd_resendable(cmd, n), "an absent row with a value length");
+    pn = exact(pay, EFS_TXN_DEL, EFS_TXN_ABSENT, "", 0, "");
+    n = raw(cmd, EFS_TXN_EXCL_VALUE, EFS_KV_KIND_LANE, 2, 8, pay, pn);
+    cmd[n] = 0;
+    CHECK(!host_cmd_resendable(cmd, n + 1), "a byte after an absent row's DEL");
+    pn = exact(pay, EFS_TXN_PUT, 4, "same", 4, "same");
+    wr32be(pay + 5, 5); /* the declared value length disagrees with an equal-looking frame */
+    n = raw(cmd, EFS_TXN_EXCL_VALUE, EFS_KV_KIND_LANE, 2, 8, pay, pn);
+    CHECK(!host_cmd_resendable(cmd, n), "lengths that differ");
+    wr32be(pay + 1, 0x80000000u); /* twice this wraps to 0 */
+    wr32be(pay + 5, 0x80000000u);
+    n = raw(cmd, EFS_TXN_EXCL_VALUE, EFS_KV_KIND_LANE, 2, 8, pay, 9);
+    CHECK(!host_cmd_resendable(cmd, n), "a length no record can have");
+    /* every truncation and one byte too many */
+    pn = exact(pay, EFS_TXN_PUT, 4, "same", 4, "same");
+    n = raw(cmd, EFS_TXN_EXCL_VALUE, EFS_KV_KIND_LANE, 2, 8, pay, pn);
+    for (uint32_t cut = 0; cut < n; cut++) {
+        uint8_t *exactly = malloc(cut ? cut : 1);
+        memcpy(exactly, cmd, cut);
+        CHECK(!host_cmd_resendable(exactly, cut), "a truncated command");
+        free(exactly);
+    }
+    cmd[n] = 0;
+    CHECK(!host_cmd_resendable(cmd, n + 1), "a byte too many");
+    n = raw(cmd, EFS_TXN_PUBLISH, EFS_KV_KIND_CHUNK, 2, 8, pay, 0);
+    for (uint32_t cut = 0; cut < n; cut++) {
+        uint8_t *exactly = malloc(cut ? cut : 1);
+        memcpy(exactly, cmd, cut);
+        CHECK(!host_cmd_resendable(exactly, cut), "a truncated publication");
+        free(exactly);
+    }
+    CHECK(host_cmd_resendable(cmd, n), "the whole one");
+    n = raw(big, EFS_TXN_PUBLISH, EFS_KV_KIND_CHUNK, 0, 8, pay, 0);
+    CHECK(!host_cmd_resendable(big, n), "no participant");
+    n = raw(big, EFS_TXN_PUBLISH, EFS_KV_KIND_CHUNK, EFS_TXN_MAX_PART, 8, pay, 0);
+    CHECK(host_cmd_resendable(big, n), "the most participants");
+    memmove(big + 23, big + 19, n - 19); /* one more shard than a transaction can name, otherwise whole */
+    big[18] = EFS_TXN_MAX_PART + 1;
+    CHECK(!host_cmd_resendable(big, n + 4), "too many participants");
+    pay[0] = EFS_KV_KIND_CHUNK; /* where a short key's row byte would be read */
+    n = raw(cmd, EFS_TXN_PUBLISH, EFS_KV_KIND_CHUNK, 2, 2, pay, 8);
+    CHECK(!host_cmd_resendable(cmd, n), "a key too short to name its row");
+    n = raw(cmd, EFS_TXN_PUBLISH, EFS_KV_KIND_CHUNK, 2, EFS_KV_KEY_MAX + 1, pay, 0);
+    CHECK(!host_cmd_resendable(cmd, n), "a key too long");
+
+    /* batches */
+    static struct copy a, b;
+    a.len = raw(a.cmd, EFS_TXN_PUBLISH, EFS_KV_KIND_CHUNK, 2, 8, pay, 0);
+    b.len = raw(b.cmd, EFS_TXN_GUARD, EFS_KV_KIND_TRUNC_REQ, 2, 8, pay, 8);
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 2, &a, &b);
+    CHECK(host_cmd_resendable(cmd, n), "a batch of two that qualify");
+    for (uint32_t cut = 0; cut < n; cut++) {
+        uint8_t *exactly = malloc(cut ? cut : 1);
+        memcpy(exactly, cmd, cut);
+        CHECK(!host_cmd_resendable(exactly, cut), "a truncated batch");
+        free(exactly);
+    }
+    cmd[n] = 0;
+    CHECK(!host_cmd_resendable(cmd, n + 1), "a byte after the batch");
+    cmd[3] = 3;
+    CHECK(!host_cmd_resendable(cmd, n), "a member short");
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 1, &a, NULL);
+    CHECK(!host_cmd_resendable(cmd, n), "a batch of one is not a form the host sends");
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 0, NULL, NULL);
+    CHECK(!host_cmd_resendable(cmd, n), "an empty batch");
+    static struct copy bad;
+    bad.len = raw(bad.cmd, EFS_TXN_GUARD_VALUE, EFS_KV_KIND_SESS_LOCAL, 2, 8, pay, 8);
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 2, &a, &bad);
+    CHECK(!host_cmd_resendable(cmd, n), "one member that does not qualify, last");
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 2, &bad, &a);
+    CHECK(!host_cmd_resendable(cmd, n), "and first");
+    bad = a;
+    bad.cmd[0] = EFS_MD_CMD_RESOLVE;
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 2, &a, &bad);
+    CHECK(!host_cmd_resendable(cmd, n), "a member that is not a PREPARE");
+    n = frame(cmd, EFS_MD_CMD_RESOLVE, 2, &a, &b);
+    CHECK(host_cmd_resendable(cmd, n), "a RESOLVE batch as before");
+
+    /* the transaction a PREPARE names */
+    n = frame(cmd, EFS_MD_CMD_PREPARE, 2, &a, &b);
+    CHECK(server_raft_host_prepare_txid(cmd, n) == cmd + 8, "a batch's first member");
+    CHECK(server_raft_host_prepare_txid(a.cmd, a.len) == a.cmd + 2, "a plain PREPARE");
+    CHECK(!server_raft_host_prepare_txid(a.cmd, 17) && !server_raft_host_prepare_txid(cmd, 23), "short");
+    cmd[1] = EFS_MD_CMD_RESOLVE;
+    cmd[6] = EFS_MD_CMD_RESOLVE;
+    CHECK(!server_raft_host_prepare_txid(cmd, n), "a RESOLVE batch");
+    a.cmd[0] = EFS_MD_CMD_DECIDE;
+    CHECK(!server_raft_host_prepare_txid(a.cmd, a.len), "a DECIDE");
+}
+
 int main(void)
 {
+    test_k205_prepare_rule();
+    test_k205_prepare_replay();
+    test_k205_prepare_not_resent();
     test_k205_replay();
     int refused = test_k205_replay_refused();
     if (failures)
         return 1;
     printf("txn replay through apply (K205): second copies of DECIDE, RESOLVE, DROP, TXN_RETIRE and batched "
-           "RESOLVE/DROP change nothing; a refused RESOLVE repeats its verdict %d PASS\n", refused);
+           "RESOLVE/DROP change nothing; a refused RESOLVE repeats its verdict %d; resendable PREPAREs: the rule, late "
+           "copies after COMMIT and ABORT, the exact value that is not sent again PASS\n", refused);
+    return 0;
+}
+'''
+handler = (root/'src/server/handler.c').read_text()
+at = handler.index('case EFS_MSG_RAFT_MKFS: {')
+case = handler[at:handler.index('case EFS_MSG_RAFT_STATUS:', at)]
+receive = r'''
+#include "efs/common.h"
+#include "efs/meta_cmd.h"
+#include "efs/protocol.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+struct efs_conn {int closed;};
+static unsigned submits, mkfs, sends, logs, asked;
+#define efs_conn_peer_closed peer_closed
+#define efs_conn_send_msg send_reply
+static int efs_conn_peer_closed(const struct efs_conn *c) {asked++; return c->closed;}
+static void server_raft_host_submit(const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *r)
+{(void)p; (void)n; memset(r, 0, sizeof(*r)); submits++;}
+static void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *r) {memset(r, 0, sizeof(*r)); mkfs++;}
+static int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
+{(void)c; (void)p; (void)n; assert(t == EFS_MSG_RAFT_MKFS_REPLY); sends++; return 0;}
+#define efs_telemetry_log(level, ...) (logs++)
+''' + function('const uint8_t *server_raft_host_prepare_txid(') + r'''
+static int dispatch(struct efs_conn *conn, const uint8_t *payload, uint32_t payload_len)
+{
+    int close_conn = 0;
+    switch (EFS_MSG_RAFT_MKFS) {
+    ''' + case + r'''
+    default:
+        break;
+    }
+    return close_conn;
+}
+int main(void)
+{
+    struct efs_conn conn = {.closed = 1};
+    /* payload: group | forwarded bit, then the command */
+    uint8_t plain[19] = {0x80, EFS_MD_CMD_PREPARE};
+    uint8_t batch[32] = {0x82, EFS_MD_CMD_TXN_BATCH, EFS_MD_CMD_PREPARE, 0, 2, 0, 18, EFS_MD_CMD_PREPARE};
+    uint8_t resolve[23] = {0x80, EFS_MD_CMD_RESOLVE};
+    uint8_t resolves[32] = {0x80, EFS_MD_CMD_TXN_BATCH, EFS_MD_CMD_RESOLVE, 0, 2, 0, 22, EFS_MD_CMD_RESOLVE};
+
+    /* a sender that closed: its PREPARE is not dispatched or answered, anything else still is */
+    assert(dispatch(&conn, plain, sizeof(plain)) == 1 && !submits && !sends && logs == 1);
+    assert(dispatch(&conn, batch, sizeof(batch)) == 1 && !submits && !sends && logs == 2);
+    assert(!dispatch(&conn, resolve, sizeof(resolve)) && submits == 1 && sends == 1);
+    assert(!dispatch(&conn, resolves, sizeof(resolves)) && submits == 2 && sends == 2);
+    assert(!dispatch(&conn, plain, 0) && mkfs == 1 && sends == 3);
+    /* a sender that waits; only a PREPARE pays for the look */
+    conn.closed = 0;
+    asked = 0;
+    assert(!dispatch(&conn, plain, sizeof(plain)) && submits == 3 && sends == 4 && asked == 1);
+    assert(!dispatch(&conn, batch, sizeof(batch)) && submits == 4 && sends == 5 && asked == 2);
+    assert(!dispatch(&conn, resolve, sizeof(resolve)) && asked == 2 && logs == 2);
+    puts("forwarded PREPARE at dispatch (K205): a closed sender is refused, plain and batched; others pass PASS");
     return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-txn-batch-apply-') as d:
-    for name, text in (('t', code), ('replay', replay)):
+    for name, text in (('t', code), ('replay', replay), ('receive', receive)):
         p = Path(d)/(name + '.c'); p.write_text(text)
         subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
                        '-I' + str(root/'include'), '-I' + str(root/'tests'), str(p), str(root/'libefs.a'),
