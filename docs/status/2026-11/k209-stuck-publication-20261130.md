@@ -217,6 +217,13 @@ for 20 s, then `ftruncate()` 0 after 0.02 to 0.03 s with `truncate-pin-finish ..
 decision's reclaim, the mark stands. Besides the shrink, the content fences (`lanes.c`, `attr.c`) refuse on a mark and
 the chunk-map collect reads one lane more for it; which calls reach the fences without a shrink was not read.
 
+That late mark has to be written. By reading, it is not ruled out that a set of three or more publication units brings a
+retired transaction id back with a record still `ADMITTED` (not forced). Its stage is then written, the retired decision
+answers a `DECIDE COMMIT` OK, and only the mark keeps a shrink from passing the stage. Unit case `k209_retired_mark`:
+with the mark the shrink's apply is `BUSY` until that second round resolves, then applies. A rule that skips the mark
+once the decision is retired (proposed in review, not built) fails the case in 4 checks, and a probe of that order ends
+with the shrink applied, the `RESOLVE` refused `STALE` and the stage left.
+
 Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
 skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
 
@@ -243,6 +250,11 @@ the forced test below 3 of 3, and the `pub_stage` sanitizer entry under TSan and
 wave 170's three frees, so the leak above is gone), in the same namespace, while the control series ran on the host.
 `make test` and the other six sanitizer entries were not repeated on that head. Binaries, sha256 prefixes: `efsd` `259ff9d9fd90e362`, `efs-fuse`
 `88f3a51536dfb497`, `tests/faults/efsd` `aa3c8fc83b303b9f`.
+
+Cases added after that (`04a844717`: a published record with another `new_size` or `content_epoch` answers OK with no
+stage; `7264c5dbf`: `k209_retired_mark`; test file only): `test_pub_stage` PASS on fcstor011, plain, under TSan and
+under ASan + UBSan, on the `b409240be` tree with `tests/test_pub_stage.c` of `7264c5dbf`. The first two fail on devel's
+`pub_stage.c` (macOS).
 
 ## Forced mounted test
 
@@ -298,12 +310,25 @@ call; the other 8 fix and 4 devel-rule runs deleted theirs. Per member:
 | fix, 4 | 110 | **0** | 0 |
 | devel rule, 8 | 310 | 54, all with the ticket `PUBLISHED` | 40, in the stranded run |
 
-A recount of the hooked fix series was still running when this was written: its results are NOTRUN here until added.
-
 One `TXN_RETIRE` applied while a stage of its transaction stood on the coordinator shard: once in the 4 kept fix runs,
 twice in the 8 devel-rule ones. The line names no transaction; in the fix run it comes 2 ms after `txn-commit ...
 decide rc=-7 (finisher abort)`, a `DECIDE COMMIT` answered by a recorded `ABORT`. That run has no `STALE` refusal and
-ends with no stage.
+ends with no stage. The recount below names the decision.
+
+**Recount, a second hooked fix series** (same `aa19fbb05` tree; `restage_hooks.py` now names the retired decision and
+`stress.py` reads the lines; `tests/faults/efsd` `1948ac6d308e5cb1`, `efs-fuse` `6f374620a087f365`; 12 runs, 6 + 6):
+
+| | 12 runs |
+|---|---|
+| runs with a stranded stage; member stores with a stage left at the end | 0; 0 of 36 |
+| shrinks that returned 0; `fsync()` that returned 0 | 3,289; 93,413 |
+| runs with at least one `ftruncate()` `EBUSY` (calls); with `fsync()` `EIO` (calls) | 3 (34); 3 (4) |
+| `PREPARE` applied after its shard's `RESOLVE`, per member | 796 |
+| of those, a stage written | **0** |
+| `TXN_RETIRE` over a standing stage of its transaction, per member | 7, **all with the decision `ABORT`**; none `COMMIT` or unread |
+
+Every retire over a stage in this series is the retire of an aborted transaction, not of a committed one whose bytes a
+leftover stage would hide. The devel-rule series was not recounted.
 
 **The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** are not this defect, and the fix does not add them: on the same
 tree with the devel rule `EBUSY` comes in 8 of 24 runs without hooks (fix 9) and 7 of 12 with (fix 4), and every fix run
@@ -382,7 +407,8 @@ The member stores those runs left, the stranded one's included, were removed.
 ## Not done, limits
 
 Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
-separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. The apply-level counts cover 4 of the 12 hooked fix runs and none without hooks; the stage scan covers every run, at its
+separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. The apply-level counts cover 4
+runs of the first hooked fix series and all 12 of the second, none without hooks; the stage scan covers every run, at its
 end only. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
 restage` is the exposure that a shrink can then hit. It counts only stages in the coordinator's group (the group that
 logs the `TXN_RETIRE`), so a stranded span on the other group's lane would not show in it, and it reads only the entries
