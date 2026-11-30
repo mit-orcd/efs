@@ -20,7 +20,7 @@ import argparse
 import os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster as _Cluster, Mount, EFSD, MGMT, FUSE, mgmt as _mgmt, place_leaders  # noqa: E402
+from k33_daemons import Cluster as _Cluster, Mount, EFSD, MGMT, FUSE, mgmt as _mgmt, place_leaders, run_transport  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -40,7 +40,7 @@ args = parser.parse_args()
 work = Path(tempfile.mkdtemp(prefix='efs-k22-admit-', dir=os.environ.get('TMPDIR')))
 print('[k22admit] work:', work, flush=True)
 env = dict(os.environ)
-env['EFS_TRANSPORT'] = 'tcp'
+env['EFS_TRANSPORT'] = run_transport(env)
 
 
 def mgmt(*args):

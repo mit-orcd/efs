@@ -28,7 +28,7 @@ import hashlib, os, re, shutil, signal, subprocess, sys, tempfile, threading, ti
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster as _Cluster, EFSD, MGMT, FUSE, Mount, mgmt as _mgmt  # noqa: E402
+from k33_daemons import Cluster as _Cluster, EFSD, MGMT, FUSE, Mount, mgmt as _mgmt, run_transport  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -48,7 +48,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k22-snap-', dir=os.environ.get('TMPDIR'
 env = dict(os.environ)
 if SNAP_BYTES:
     env['EFS_FAULT_SNAP_BYTES'] = str(SNAP_BYTES)   # 0 = production window
-env['EFS_TRANSPORT'] = 'tcp'
+env['EFS_TRANSPORT'] = run_transport(env)
 env['EFS_RAFT_AE_DBG'] = '1'
 env['EFS_RAFT_DBG'] = '1'   # send_snap / on_snap_req INSTALLED lines are gated on this
 
