@@ -1,8 +1,8 @@
 # Timing, deferred-close and hardware RDMA qualification — 2026-11-30
 
-PASS for the scoped delivery gates on f3a09e907: 986 native commands with
+PASS for the scoped delivery gates on 347d45400: 986 native commands with
 zero failures/overruns, eight live modes, 113 ASan/UBSan entries, 100 TSan
-entries and four actual RDMA gates. The latest devel wave 184 is included.
+entries and four actual RDMA gates. Devel wave 185 is included.
 Original failures and earlier qualified candidates retain their own identities. This continues the retained exceptions in
 [the D39/test-efficiency qualification](test-efficiency-20261130.md).
 
@@ -255,7 +255,7 @@ the evidence runner are byte-identical, while the current full catalogue
 still executes all three shards. This avoids repeating an unaffected pure
 model without removing any command or reducing its 90-pair coverage.
 
-## Final qualified candidate after wave 184
+## Qualified candidate after wave 184
 
 Frozen source f3a09e9073de349d80eeab339720aae2d6e8e84d, tree
 472114395dd14fb64b996261f6b149d950378cec, incorporates canonical devel
@@ -326,11 +326,99 @@ The controlled same-coverage D39 comparison remains 162.450s to 60.110s summed
 shard time, 2.7 times faster; the standalone serial/focused proof stays on bdf2f4d2.
 Those pure-model and runner bytes are unchanged; no native command was skipped.
 
-Delivery uses a squash onto the current canonical devel to avoid resurrecting a
-transient generated-graph commit removed by the external coordinator. The final
-delivery tree must equal the reviewed integration tree; only the evidence/status
-pages and their generated architecture may differ from this frozen test source.
-Original tested commits remain recoverable from the verified source bundles.
+A reviewed squash delivery 660f6f09a was prepared from this candidate, with
+an exactly equal integration tree and only the recorded documentation changes
+from the frozen test source. Its final merge guard stopped before any canonical
+mutation because wave 185 had just landed. The passes above remain attributed
+to f3a09e907. The new composition below was qualified before delivery.
+
+## Final qualified candidate after wave 185
+
+Frozen source 347d454009e4ef2e3e3651654b614f17cf03830a, tree
+aa69d27f43885d8ef6d3e54a2940b002f513925c, includes canonical devel
+b471fcad32b587f0b8be11473d215ffa080cdaab. The new retirement batching changes
+transaction handling, so the combined native, sanitizer, live and hardware gates
+ran again. Independent review verified that the only runtime/test changes from
+f3a09e907 are the reviewed incoming wave 185 changes. The task's memory batch,
+close-RPC classifier, pack oracle and leader-placement fixes remain unchanged.
+No command, default sanitizer entry, workload, timeout or budget was removed
+or reduced. Fresh clusters use the new log format; no compatibility is claimed.
+
+| Gate | Host | Result on this source |
+| --- | --- | --- |
+| Native catalogue | fcstor005 | 986 commands, COMPLETE, 0 failures/overruns; 1038.074s |
+| ASan/UBSan | fcstor006 | 113 run, 0 failed; 632s test phase, 752.137s including sanitizer build |
+| TSan | fcstor009 | 100 run, 0 failed; 1014s test phase, 1044.620s including sanitizer build |
+| TCP live modes | fcstor004 | All eight PASS |
+| Actual RDMA gates | fcstor008 | All four selected PASS; active mlx5_2, 200Gb/s InfiniBand |
+
+TSan moved to idle fcstor009 because an external session began using fcstor013.
+Every normal build and the five extra native checks passed. Exact native command
+multiplicities, indices and original limits are verified. Full append plus k114,
+K211 pins and all three D39 shards remain present.
+
+| Retained timing gate | Observed time / unchanged limit |
+| --- | --- |
+| `python3 tests/test_d39_model.py --shard 0/3 --workers 3` | 37.7/45s PASS |
+| `python3 tests/test_pack_compact_progress.py` | 24.5/30s PASS |
+| `python3 tests/test_k36_recovery.py` | 23.5/35s PASS |
+| `python3 tests/test_d39_model.py --shard 1/3 --workers 3` | 14.3/25s PASS |
+| `python3 tests/test_d39_model.py --shard 2/3 --workers 3` | 7.9/10s PASS |
+| `./tests/test_txn_retire` | 4.4/10s PASS |
+| `python3 tests/test_gc_preferred_placement.py` | 0.4/5s PASS |
+
+Live durations: ordinary GC 43.817s; WAL tail 55.632s; KV WAL 17.786s; default replay 23.142s; expiry 99.033s; session append 53.378s; deferred close 125.864s; explicit cursor replay 23.142s. Deferred close retains the full 9MiB ownership fixture,
+180s frontier and complete cleanup, reopen, DONE/STALE and reclamation tail.
+RDMA durations: append-failover 144.918s; k14-torn-read 169.504s; gc-reclamation 122.889s; ao-readdir 8.095s. All measured RDMA counter lines retain post-setup
+TCP 0/0 and zero violations. The expected native fake-runner marker and raw
+RDMA global NOTRUN/exit 3 remain recorded for unselected release gates.
+Optional K14 fault-build phases 4–6, distinct-host/cross-HCA transport and broader
+K191/alpha requirements remain outside this scoped verdict. K204/K208 and other
+unrelated open findings retain their canonical dispositions.
+
+The parent audit verified 5,067 frozen tracked files, unchanged phase
+binaries, exact native and sanitizer selections, and every archive member/hash.
+All 117 ASan/UBSan and 100 TSan diagnostic files were inspected without defect markers.
+
+| Archive | Verified text files | SHA256 |
+| --- | --- | --- |
+| g35-native/evidence.tar.gz | 239 | 93e6980fe55300ccd498f62b6807668aacfccdba7270837062c223534b3fbf35 |
+| g35-asan/evidence.tar.gz | 164 | 6f00df459178060d79ffb07117db70c412ea4268ecf4808c56e78361e63e47c8 |
+| g35-tsan/evidence.tar.gz | 151 | 462059d796133332e2e64a82611ae6ef759ff8816ada5db142ed78adc913ffec |
+| g35-live/evidence.tar.gz | 127 | 3623e991bcd24498982f2c50f134f0ffcd4e103d584fcd0aec0f91caad4a3a24 |
+| g35-rdma/evidence.tar.gz | 301 | dbb7c7a28eec146d56e365e58de12b9966d41d96c71d0faa916b01481d0e8d87 |
+
+Graph: 29,307 nodes, 119,333 edges; all 2,787 input hashes match this frozen
+candidate. The recorded source base 660f6f09a is the pre-merge HEAD. Eight
+navigation checks and all 15 graph tests passed (134.221s); documentation checks
+passed. The protocol.h partial parse, 101 symbol-less files and 4,371 unresolved
+calls remain coverage gaps.
+
+Native elapsed time is 17m18s versus the prior 18m10s observation
+(51.9s/4.8% less), not a controlled whole-suite speed comparison.
+The source-bound D39 comparison remains 162.450s to 60.110s summed shard time,
+2.7 times faster. The standalone serial/focused proof remains on bdf2f4d2;
+those model and runner bytes are unchanged, and all native shards ran again.
+
+Canonical 063a0c7b0 subsequently added only status documentation and seven
+standalone evidence scripts. Product code, build configuration, test code and
+active qualification scripts are byte-identical. The new scripts pass Python 3.9 grammar or shell syntax checks; they
+were not executed by these Linux runs. The delivery graph was rebuilt for
+those additions: 29,342 nodes, 119,421 edges and
+2,794 matching input hashes; all 15 graph tests passed
+(109.637s), plus the documentation checks. Its base is 347d45400.
+The partial protocol.h parse, 101 symbol-less files and
+4,385 unresolved calls remain explicit graph coverage gaps.
+Linux verdicts remain attributed to 347d45400, not relabeled as this later merge.
+
+This delivery branch descends from canonical 063a0c7b0 and the reviewed task
+squash 660f6f09a; it does not restore the discarded generated-graph commit.
+The post-test delta is limited to the reviewed incoming documentation/evidence
+scripts, refreshed graph, and our evidence/status pages with generated
+architecture; qualified product code, build configuration, test code and active
+qualification scripts are byte-identical. The final fast-forward preserves unrelated dirty and
+untracked canonical files. Original tested commits remain in verified source
+bundles, whose restore order was tested before scratch cleanup.
 
 ## Reproduction and final gate boundary
 

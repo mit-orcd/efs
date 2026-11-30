@@ -5,7 +5,7 @@ coverage and time limits remain. Source-bound original failures are retained;
 these results do not close unrelated release gates.
 
 The scoped timing, deferred-close and hardware exceptions recorded here are
-resolved by the [follow-up qualification on f3a09e907](test-gates-20261130.md).
+resolved by the [follow-up qualification on 347d45400](test-gates-20261130.md).
 The original source-specific results below remain unchanged.
 
 ## Recorded qualification of the earlier candidate

@@ -98,4 +98,6 @@ The wave 183 full pool on 697465829 passed K36 recovery in 20.7/35s and expanded
 retirement in 4.5/10s. The original K36 overrun remains recorded; this does not
 establish its historical cause.
 
-The final wave 184 composition f3a09e907 also passes the full native and sanitizer gates; exact timings and source-bound evidence are in the [combined qualification](../../testing/test-gates-20261130.md).
+The wave 184 composition f3a09e907 also passes the full native and sanitizer gates; exact timings and source-bound evidence are in the [combined qualification](../../testing/test-gates-20261130.md).
+
+The final wave 185 composition 347d45400 also passes the full native and sanitizer gates; the [combined qualification](../../testing/test-gates-20261130.md) preserves all source identities and timings.
