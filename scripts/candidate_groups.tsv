@@ -23,8 +23,8 @@ E3	tcp	5	10	475	tests/budgets.tsv:110 and :112, 200 + 275 s	-	python3 tests/test
 RN	tcp	3	10	600	600 s floor (mine): four fault-build reproducers of a few seconds each	-	cd {FAULTS} && python3 scripts/evidence/k165/held_pin_truncate.py && MODE=fail python3 scripts/evidence/k165/held_pin_truncate.py && python3 scripts/evidence/k165/split_drop.py && python3 scripts/evidence/k167/held_capture_open.py
 SANA	tcp	0	10	900	measured: asan list 510 s in ~/efs-artifacts/merge-wave126-20261125-node9900/san-run.log, plus its build (68 s in the Nov 25 dry run); coordinator, Nov 26	-	tests/sanitizer_check.sh asan
 SANT	tcp	0	15	1200	measured: tsan list 816 s in ~/efs-artifacts/merge-wave126-20261125-node9900/san-run.log, plus its build; coordinator, Nov 26	-	tests/sanitizer_check.sh tsan
-Hh	tcp	3	0	3600	guess (plan: see its page)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hh
-Hi	tcp	3	0	3600	guess (K038 --cases 8:2, unmeasured)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hi --cases 8:2 --no-restart-scan
+Hh	tcp	3	0	3600	guess (plan: see its page)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior --work {DIR}/hh
+Hi	tcp	3	0	3600	guess (K038 --cases 8:2, unmeasured)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior --work {DIR}/hi --cases 8:2 --no-restart-scan
 G	tcp	3	30	1800	plan page run G: 30 min; no passing whole run exists yet (dry run Nov 26, node9900: 958 s, 2 tests failed)	-	make -j16 all efsd && EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
 K111	tcp	5	30	7200	guess: 2 x 60 rounds, unmeasured	-	python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111a/run --port 19600 --members 3 --rounds 60 && python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111b/run --port 19650 --members 5 --rounds 60
 ML	tcp	3	30	1800	guess (plan: 30 min assumed)	-	cd {FAULTS} && K161_SUITE=1 python3 scripts/evidence/k161/mkdir_create_loop.py
