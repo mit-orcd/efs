@@ -52,8 +52,7 @@
  *   efs_append_flush_report and fuse_pressure_flush run under one
  *   deadline that their worker RPCs inherit; they return the EFS_ERR_* of
  *   the first failed PUT or REPORT, EFS_ERR_BUSY on the deadline, and
- *   write.c maps that to the caller's errno. fuse_pressure_flush has no
- *   total of its own: with no caller deadline its waits end it (K171).
+ *   write.c maps that to the caller's errno.
  *   efs_append_flush_report also waits for cache room (K170); EFS_ERR_AGAIN
  *   when none came by the deadline: EAGAIN from write() where nothing was
  *   accepted and from fallocate(), utimens, truncate and open(O_TRUNC); EIO from
