@@ -121,8 +121,9 @@ holds while the first copy stands; after the retire a resend is a first copy. An
 lane `PREPARE` was dropped: a one-shard append has no `PREPARE`, and a lane without a row has no lane image.
 
 The content-epoch and generation checks stay in front of that answer. By reading, no path raises a file's content epoch
-while a pin stands (each refuses on one: `attr.c` epoch fence, `append.c` shrink, the content fence's apply and prepare in
-`lanes.c`). The row can go under a standing pin only through the reaper (`efs_meta_apply_reap_done`: no link, no lease;
+while a pin stands: the server's shrink (`truncate_lazy_inner`, `append.c`) refuses on one in the apply that cuts, and so
+do the other raises (`efs_meta_apply_epoch_fence`, called by the simulator and tests only; the content fence in
+`lanes.c`, which no server code sends). The row can go under a standing pin only through the reaper (`efs_meta_apply_reap_done`: no link, no lease;
 it does not look at pins), so a resend for an unlinked file whose session lost its lease would be answered `STALE`
 where the first copy got OK. Not run.
 
@@ -143,7 +144,18 @@ What is left, by the same probe or by reading:
 
 - A reservation can open below such a claim (a retired pin refuses nothing). The late stage's `RESOLVE` is `EBUSY`
   while the reservation is open; after it ends, a `RESOLVE` sent again applies and the shrink works (probe). Not run:
-  whether a server sends it again by itself, and an append into the stage's own chunk.
+  whether a server sends it again by itself.
+- **When the late stage lies in the chunk the appender writes, this is the [stuck state](#the-stuck-state) again,
+  reached through a late record. Unit only; not run mounted.** [`late_chunk_probe.c`](../../../scripts/evidence/k211/late_chunk_probe.c)
+  (memory store; pin before and after the reservation; appender's record published directly or staged): while the
+  reservation is open, the appender's publication of that chunk is `EBUSY`, the late `RESOLVE` is `EBUSY` and the shrink
+  is `EBUSY`. When the probe ends the reservation by hand as a hole, the late `RESOLVE` and the retire return 0, no stage
+  is left, the chunk holds the late bytes, the appended bytes are not stored and the shrink works. By reading, a mount
+  does not give a granted reservation up by hand (`src/client/efs_fuse/append.c`: abandons are for unanswered ones):
+  it ends with the appender's publication, a session fence, or the leader's cleanup, which waits until
+  [no mount holds the file](#what-ends-it); and the appender's chunk lookup is refused too
+  (`efs_meta_pub_stage_visible`: a committed, unapplied stage). So the appender's calls would end as in the stuck state,
+  lasting while any descriptor is open. By reading the same on devel; not run there. It needs a retired `COMMIT` coming back with a never-published record while a reservation opens below its claim.
 - Refusing the reservation instead would hold appends under a late pin left with no stage, until a shrink (reading).
 - A late pin is still refused while another transaction holds an intent on the inode row, on devel too (K209 residual,
   not changed here).
@@ -317,6 +329,27 @@ Logs (with the unit logs below): `~/efs-artifacts/k211-lima-20261130/`, `SHA256S
   Logs and scripts `~/efs-artifacts/k211-late-20261130/rule/`, `SHA256SUMS` sha256
   `850d79ff5552806d1459900b1b960843951d36f3976b3e571d012341ad7c2623`; the probe of the earlier head is one level up, its `SHA256SUMS` sha256
   `478962193cc093879b64a7b924725e2203e663804cecc0ca501ba54dc567ed3c`.
+
+### Final head
+
+**Code of `50e48ec1a` (devel `514ec4cf3` merged in `0385bd8a9`): every K211 unit case and the 18 mounted append and
+publication tests pass; the unit list fails 19 commands, the same 19 as devel under the same wrapper.** This is not one
+clean `make test`. fcstor008, 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25, normal build `efsd`
+`17b5df5410b2da20`, `efs-fuse` `9af48fd2d469fb6b`, `efs-mgmt` `e19e8bab6d1dc5da`, `tests/faults/efsd`
+`fee76389d5cc5e3a`.
+
+| Check | Command | Result |
+|---|---|---|
+| Unit list (the `make test` target), no IP socket allowed | `cc -O2 -o nonet scripts/evidence/k171/nonet.c`; `EFS_TEST_TARGET=test EFS_TEST_JOBS=8 ./nonet bash scripts/make_test_summary.sh` | 750 commands, 19 FAIL, 4 NOTRUN; devel `514ec4cf3`: 749, 19 FAIL, 4 NOTRUN, same failed list |
+| Those 19 where they can run | `unshare -rn sh -c 'ip link set lo up && exec CMD'`; the mounting ones with the port variables below | 13 pass in a private network namespace; 5 mounted pass (`b6_room_claimant`, `k102_removed_inode_flush`, `k190_swept_base_live`, `k38_swept_hint_live`, `k90_unmount_enospc`); `test_declaration_gate` fails the same on both, 3 of 3, line 365: NOTRUN |
+| The 4 NOTRUN | | `direct_io_required` (mount refused under `nonet`; passes with ports), cluster stop scripts absent, valgrind, RDMA hardware |
+| Mounted, one at a time | `make -j8 all`; `EFS_EVIDENCE_PORTS=19500-19599 EFS_EVIDENCE_REUSE=1 python3 tests/test_NAME.py` | 18 of 18 pass: `k211_append_beside`, `k209_late_prepare`, `k129_idle_appender`, `k129_dead_appender`, `k137_shared_append`, `k137_foreign_hold`, `k142_ordered_wait`, `k114_false_cut append`, `k188_held_append` (`rewrite`, `cut`, the other five modes), `k191_failed_append`, `k191_late_reserve`, `k171_halted_leader_abandon`, `k187_held_read_grow`, `k42_peer_stop_open`, `report_stepdown`, `append_sequence` |
+| ASan+UBSan | `EFS_SAN_ONLY="meta_apply append_transaction txn" ./nonet bash tests/sanitizer_check.sh asan`, then `EFS_SAN_LIST` with the two pin binaries in the sanitized tree | `meta_apply`, `append_transaction`, `txn`, `pub_stage`, `k211_pin_claim` pass |
+| TSan | same with `tsan` | `meta_apply`, `append_transaction`, `pub_stage`, `k211_pin_claim` pass (no `txn` entry ran) |
+
+`make test-long` as a whole was not run. Logs, run scripts, trees as diffs and the late-chunk probe:
+`~/efs-artifacts/k211-acc-20261130/fcstor008/`, `SHA256SUMS` sha256
+`853eb339e811e5fc8314b064ebe3480edc7259730536d64ee58469f576961003`.
 
 ## A resend under one transaction id (pin claim)
 
