@@ -4174,7 +4174,7 @@
     "src/server/put_upload.c": "52aba8996cd756ba2e091a7a375196e81b0510c472a1ff7442791ad05414307d",
     "src/server/query_export_lease.h": "c1bf2e3bd646f19595ea7519057e1e04fbc4a402aa30445efe43aad198edcac4",
     "src/server/query_refresh.h": "e9508ec752fc826ed93079d1b9a9b12589631fe6eee9e5a81eef922f65ceff16",
-    "src/server/raft_host.c": "e9d469cc9f1be204af5b60c866794bdaadd962d070814bdfa2c2a0c4d43f1903",
+    "src/server/raft_host.c": "4da99a3e7f593e9cc0fb550fb0a527f0a2c4e0235bdcb2503dbdb000e553ab74",
     "src/server/read_index_pair_remote.h": "411cd6d88abfc05300d05e4a3f66bf3b10939907f7ccad55d81a66be31daf5e5",
     "src/server/read_proof.c": "d3d8c3f9620ebf5ca665b12ce44807305748f613337902ab48f30dfd11e2f897",
     "src/server/read_proof.h": "7d73f559c2252c57a06aa32809ca9f0950560949e7c55932bf81596057273eff",
@@ -4547,7 +4547,7 @@
     "tests/test_alloc_value_guard.py": "b89b1981f74041ef0a67077de31ef875ae1fa0b6932b498b7c5c387ab95aaf80",
     "tests/test_ao_readdir_live.py": "adf1a161d24de5d0dca8827b3985446963208114d13fc50f1b3d6fe8ee31de07",
     "tests/test_append_burst_clock.py": "b1a4cb90bfd8e8e34e08b21c9b9bf8f2c2c7cb69c45e4932ea0a7b687e61ed8d",
-    "tests/test_append_catchup_host.py": "0ae05f1ffb6cf210bd5cef6bea068fd6ae8e2d2ff30e2f7a8be042011ca6937b",
+    "tests/test_append_catchup_host.py": "23ad59b53ec89ba422d179564abbecd8a589f5b519ba7839803c7a1fda673462",
     "tests/test_append_cleanup.c": "e76853797ff00fa24eca96993a01e41822bd247c6991d796feef32696b269925",
     "tests/test_append_cohort.py": "3545061a2cc1338c6fa3ab7b5fbbc87246ac10b52d53f9ae4548c8752d37796a",
     "tests/test_append_extent.py": "503fcaf326ca8e4d7a2d3f31a53e38e52bd2ad23558625de042728c36c098c7c",
@@ -4807,7 +4807,7 @@
     "tests/test_k165_drop_faults.py": "80d424f5d5b42853cec76c26b1c102c3fd0cc3928d40277db8df92775d71b33f",
     "tests/test_k165_pin_source.py": "b35c4ea8f292730b3f6f0d5a090e485f79cf4741acfc14a2b5211a669ca214d3",
     "tests/test_k165_rename_stale_pause.py": "ec5b90e7ccd7d20c893e532f12e4c579ced51e50d98bbba2e7e91bd4801f1c19",
-    "tests/test_k165_report_wait.py": "1591fecd75569b646edf34ae206d02a2823376aa4fdf63c3e36e1ea81c34c02f",
+    "tests/test_k165_report_wait.py": "1ab9a92699999c0af5085fe2dddb086a9c73442a3f001b082a5cd7da992af3e5",
     "tests/test_k166_rename_dseq.py": "cc73d1578080263df938e90840086f41a9b184d58624872ad5cf78677af54844",
     "tests/test_k167_setattr_estale.py": "5444a1e3d23e802068b0737133f06f9b2d9a1832aa512dc789abd7545aa8d376",
     "tests/test_k167_truncate_estale.py": "8b30bc17aabe42e97bd2b761f30aa18918fbe488c6dee451bd9b238993fb8310",
@@ -5438,5 +5438,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "f2d3521b830cfa643951b4a9a4b96e25b2996cd9"
+  "source_commit": "a57d2dbdf854cfb970c82dda66783d584ad0349c"
 }
