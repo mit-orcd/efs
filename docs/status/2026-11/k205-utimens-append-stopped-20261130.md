@@ -3,6 +3,8 @@
 Item [K205](../k/K205.md), the part left open after the `PREPARE` resend. A measurement on unchanged product
 source; nothing is fixed here.
 
+The `utimens()` part is fixed on a later branch: [`utimens()` with a stopped member](k205-utimens-once-20261130.md).
+
 **Verdict: FAIL on devel `e0d74a62a`.** With the member that holds a forwarded change stopped:
 
 * A 1 MiB `write()` on an `O_APPEND` descriptor returns -1 `EIO` after 30 s and appends nothing. POSIX expects the
