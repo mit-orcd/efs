@@ -78,9 +78,10 @@
  *   efs_open_append_handoff(ino, *publishing)   append.c's publication
  *       gate: the row's handoff time (0 when none or no row) and whether
  *       a publication is running.
- *   efs_open_append_published_wait(ino)   K171: wait while a publication
- *       runs on the row, ending B after its record's last progress or at the
- *       thread deadline (EFS_ERR_BUSY).
+ *   efs_open_append_published_wait(ino, w)   K171: wait while a publication
+ *       runs on the row, ending B after the later of w's begin and its
+ *       record's last progress, or at the thread deadline (EFS_ERR_BUSY).
+ *       The caller begins w and may keep it over several publications.
  *   pub, below: a zeroed struct efs_watch on the publisher's stack, naming
  *       one publication from the call that starts it to the call that ends
  *       it, which the publisher makes inside the same wait scope, always
@@ -135,7 +136,8 @@ int efs_open_release_pending(efs_ino_t ino);
 int efs_open_close_unadmitted(efs_ino_t ino);
 unsigned efs_open_retained(void);
 uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing);
-int efs_open_append_published_wait(efs_ino_t ino);
+struct efs_wait;
+int efs_open_append_published_wait(efs_ino_t ino, struct efs_wait *w);
 struct efs_watch;
 int efs_open_append_burst_note(efs_ino_t ino, uint64_t now,
                                struct efs_watch *pub);

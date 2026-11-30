@@ -418,19 +418,23 @@ static void append_release_sent(efs_ino_t ino, const struct append_sent *id);
 /* All local writers honor a publication handoff. In-flight writers finish
  * before the publisher takes the append stripe; later reservations wait
  * without owning it, allowing queued PUT/REPORT work to drain. A running
- * publication is waited for on its progress (K171); the window after it has a
- * known end and is slept out. */
+ * publication is waited for on its progress (K171), one wait over all those met
+ * here: only a hand-off starts B anew, so publications that keep failing do not
+ * hold a write past it. The window after one has a known end and is slept out. */
 static int append_publication_wait(efs_ino_t ino,int *held,const struct append_sent *id)
 {
+    struct efs_wait w;
+    uint64_t handed=UINT64_MAX; /* the hand-off w began under */
     for (;;) {
         uint64_t now=stats_now_ms();int publishing=0;
         uint64_t until=efs_open_append_handoff(ino,&publishing);
         if(!publishing && until<=now)return EFS_OK;
         int rc;
         if(publishing){
+            if(until!=handed){efs_wait_begin(&w);handed=until;}
             efs_buf_pressure_unlock(append_mu(ino));*held=0;
             append_release_sent(ino,id);
-            rc=efs_open_append_published_wait(ino);
+            rc=efs_open_append_published_wait(ino,&w);
             if(rc==EFS_OK && (rc=append_lock(ino,"append"))==EFS_OK)*held=1;
         }else rc=append_retry_wait(ino,(unsigned)((until-now)*1000u),held);
         if(rc!=EFS_OK)return rc;

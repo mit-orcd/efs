@@ -234,7 +234,7 @@ int efs_client_append_turn_wait(struct efs_append_turn *t,unsigned ms){(void)t;(
 /* Another appender's publication, as open.c: seen without waiting, then waited for to the deadline. */
 static int publishing_now;static unsigned handoff_waits;
 static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);return 0;}
-static int efs_open_append_published_wait(efs_ino_t i){(void)i;
+static int efs_open_append_published_wait(efs_ino_t i,struct efs_wait *w){(void)i;(void)w;
  pthread_mutex_lock(&stub_mu);handoff_waits++;pthread_cond_broadcast(&stub_cv);
  while(__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)&&!efs_client_rpc_past_deadline())stub_wait();
  int rc=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)?EFS_ERR_BUSY:EFS_OK;
