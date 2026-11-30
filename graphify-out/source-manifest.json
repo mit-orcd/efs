@@ -2113,7 +2113,7 @@
     "tests/test_k208_shrink_beside_fsync.py": 14,
     "tests/test_k209_late_prepare.py": 2,
     "tests/test_k211_append_beside.py": 8,
-    "tests/test_k211_pin_claim.c": 39,
+    "tests/test_k211_pin_claim.c": 40,
     "tests/test_k21_flock_admission.py": 4,
     "tests/test_k21_retry_fairness.py": 2,
     "tests/test_k22_leader_admission.py": 13,
@@ -4845,7 +4845,7 @@
     "tests/test_k208_shrink_beside_fsync.py": "15fb98ed18a14d7e60bd31ac77285e13307a7173f5a05a7fa503aba987b7a894",
     "tests/test_k209_late_prepare.py": "3aaba5e30596519b0f9dadaacbbbe20a78bb3971aecb65de87fe9ce1cf2e4715",
     "tests/test_k211_append_beside.py": "c46930ae715777f31906ae7fcfdca4e7c38c88044baca13a7e33aa0f0290202e",
-    "tests/test_k211_pin_claim.c": "9c12ab9256ce78f34c06ffbcb5e79ed9c6e91819e64d1677a280c810586864c0",
+    "tests/test_k211_pin_claim.c": "58a9bfe884d957069c8a1b7aab0f140ecfbb1c34da69f9022f3266c609d6a45f",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "3c569753641555b3735ae315e60c2388d6962c550811ef13234b85048601255a",
     "tests/test_k22_leader_admission.py": "c162c0ec3f57b017888a96a719d7289c5dc957639fb311c02ed1da3e8883cd2e",
@@ -5406,5 +5406,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "4d183d128c0a0cbf850d65825a64550df219e1cf"
+  "source_commit": "3295da6ea5a8b0e804be0a790470da05949ee04d"
 }
