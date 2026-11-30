@@ -28,13 +28,14 @@ Analysis (before the release): reproduction of the over-limit run **PASS** (1 wh
 
 No budget row, limit, test assertion or product file changes. The gates ran before the branch was rebased onto devel
 `5ec369398`, which added documents, the graph and one evidence script; outside `graphify-out` the rebased tree differs
-from the tested one only by those and by this work's page and evidence scripts. The rebased tree itself: **NOTRUN** in a
-whole gate (recipe check at 1604 s, runner self-test, docs check and code-graph tests pass on the Mac).
+from the tested one only by those and by this work's page and evidence scripts. After these seven gates the branch
+merged devel `0908af396` with three review fixes; that tree has [its own gate](#merged-tree-with-the-review-fixes).
 
 **Second lane.** Commands in neither list still run alone, first. Then `read_proof_shutdown` and `opid_admission` run
 one after the other (`LANE`) beside the series of the `BESIDE` list: the RDMA binaries and harnesses, the six
 shutdown tests not in `LANE` that were exclusive, `bench_latency`, `bench_lookup_walk`, `bench_published`,
-`session_latch_tsan`, `direct_read_fork_oracle`. The list names each command, so a new test starts alone. Kept
+`session_latch_tsan`, `direct_read_fork_oracle`. The list names each command and every alternative is anchored at the
+command's start, so a new test, or a command that only mentions one of these paths, starts alone. Kept
 alone: process discovery (`client_processes`, `server_processes`, `cluster_stop`); prefill and fault clocks
 (`pack_dup_candidate`, `w166_authority`, `report_stepdown`, `stop_progress`); the three writers; timing assertions
 (`stage_evict_lru`, `make_test_summary_runner`, `bench_profile` with a 0.15 s deadline case); `bench_cli` (it timed
@@ -119,7 +120,7 @@ from offset 0, 0.46 s into the probe, while its applied index (17,417) was behin
 terms: `read()` of an acknowledged file returned success with wrong bytes. 1 of 7 gates. This is the case row
 [K144](../k/K144.md) waits for. Log `dev/gate-3/fail-853.log`, sha256
 `24c9e15427bef25eff0c3a8ad4376de5df61a8978237e485c8e037fb7b12b412`; the cluster's stores were deleted by the gate
-script's cleanup, so the log is all that remains.
+script's cleanup, so the log is all that remains; `compare.sh` now keeps each gate's temporary tree.
 
 Raw output: `~/efs-artifacts/gate-budget-release-20261129/` on ORCD (324 files; sha256 of `SHA256SUMS`
 `11575db070304f06cee490d03f6cfd5b5454dd3efeee417003d761c5c5ca9a95`). Its `final/` directory holds the report scripts and outputs cited here; they replace the
@@ -127,6 +128,30 @@ Raw output: `~/efs-artifacts/gate-budget-release-20261129/` on ORCD (324 files; 
 counter accumulation, not its own writes). Not kept: built trees and the stores of the direct expiry runs. Build identity (sha256 prefixes): `efsd` devel `695146ab`, change `179925a7`; `efs-fuse` devel
 `0c1d0bf1`, change `11441e88` (full values in `identity.txt` there). Tree transfer: base archive `6ede10a1e` plus
 `git diff --binary`; the change diff `full.diff.gz` is sha256 `fd89638a`.
+
+## Merged tree with the review fixes
+
+Verdict: lane **PASS** (1 whole gate); whole gate **FAIL** with the same 18 failing and 10 over-limit commands as the
+change tree above. Tested `0d87172ed` (devel `0908af396` merged, three review fixes) plus `687b14765` (the
+`compare.sh` change), same host and namespace method. Fixes: anchored lane patterns; a failing and a timed-out lane
+command and the anchoring in the runner self-test (it fails against the unanchored runner and against a runner that
+drops lane results); `serving()` refuses a status with zero groups.
+
+| Item | Result |
+|---|---|
+| Budgeted total (recipe check) | **1608** of 1750 s; devel `0908af396` alone 1683 |
+| Gate | 944 commands, FAIL 18, NOTRUN 3, 10 over limit, 1106 s |
+| `read_proof_shutdown`, `opid_admission` (lane) | 25.5 of 45, 17.0 of 25 |
+| `shutdown_blocked_io`, `shutdown_stuck_worker`, `bench_published` | 11.3 of 15, 6.7 of 10, 3.9 of 10 |
+| `query_delta` DIRS, `test_kv_lsm` | 1.9, 2.1 of 5 |
+| Near or over | `txn_retire` 10.1 of 10, `memory_rule` 4.9 of 5, `k96_status_slots_live` 8.5 of 10 |
+| Runner self-test in the gate | 6.4 of 10 |
+| Direct `posix_expiry` flow (ports 18510 to 18513), 1 run | passed, 102.6 s, 3 restart and 3 rejoin waits |
+| `qualify_driver`, `gate_rounds_cancel` in a network namespace | passed |
+
+Raw output: `~/efs-artifacts/gate-budget-merge-20261129/` on ORCD (43 files, with the failed commands' stores; sha256
+of `SHA256SUMS` `45fe890b92df42e54cf7127565c964990e33bab2372f9d505e7f7c345ba247eb`). `efsd` `bc14f1ac`, `efs-fuse`
+`7641b176`; `merged.diff.gz` against base `6ede10a1e` `344a8505`. RDMA neighbours and gate hosts: **NOTRUN**.
 
 ## Source, environment, method
 
