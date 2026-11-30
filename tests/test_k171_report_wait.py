@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """K171: the waits for a publication slot and for the REPORT record budget end
 on a lack of progress, in order of arrival, and on events rather than polls.
+A file with a landed chunk no REPORT has taken is asked for when its last upload
+ends, and when a REPORT leaves it.
 
 The real slots, acceptance gate and record budget of write.c, over the real
 progress.c with a stopped clock. No daemon or mount.
@@ -17,11 +19,23 @@ def function(name):
     return w[m.start():w.index('\n}',m.end())+2]+'\n'
 def structure(name):
     a=w.index('struct '+name+' {'); return w[a:w.index('\n};',a)+3]+'\n'
+# K201 kick. Every exit of a REPORT that detached marks leaves its slot through report_release, after the marks are
+# put back; every PUT window close asks (but K102's: the inode is gone).
+run=function('report_dirty_ino_run')
+assert 'pub = sync ? pub_get_locked(only_ino, 1, 0)\n               : pub_try_report_locked(only_ino);' in run
+assert run.count('report_release(pub, only_ino, &ds);')==5
+assert run.count('dirty_snap_remark_locked(&ds);\n        report_release(pub, only_ino, &ds);')==3
+assert 'report_units_remark(uheld, nuheld);\n        report_release(pub, only_ino, &ds);' in run
+assert run.index('report_units_remark(uheld, nuheld);\n        if (cn)')<run.rindex('report_release(pub, only_ino, &ds);')
+closes=[w[m.end():].split('\n')[1:4] for m in re.finditer(r'put_win_close\([^)]*\);',w)]
+asks=[c for c in closes if any('report_idle_ask(' in l or 'put_win_busy(' in l for l in c)]
+assert len(closes)==9 and len(asks)==8,(len(closes),len(asks))
 slots=w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
 budget=w[w.index('#define REPORT_PRESSURE_RECORD_BYTES'):w.index('\nint efs_client_ino_is_dirty(')]
 code=r'''
 #include "client_internal.h"
 #include "progress.h"
+#include "put_window.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -41,13 +55,21 @@ uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 int efs_client_rpc_past_deadline(void) { return deadline && efs_wait_now_ms()>=deadline; }
 void efs_client_ensure_dir_locks(void) {}
+void efs_buf_pressure_progress(void) {} /* put_window.c */
 static unsigned kicks, last_delay;
 static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
     (void)ino; last_delay = delay_ms; __atomic_add_fetch(&kicks,1,__ATOMIC_ACQ_REL);
 }
 static void meta_flush_enqueue(efs_ino_t ino) { meta_flush_enqueue_in(ino, 10); }
+/* The queue a freed slot asks through (a running pool's). */
+static efs_ino_t queued[128];
+static unsigned queued_n;
+static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) {
+    unsigned i = __atomic_fetch_add(&queued_n, 1, __ATOMIC_ACQ_REL);
+    assert(i < 128 && delay_ms == 10); queued[i] = ino;
+}
 #define REPORT_LANDED_CHUNKS 8192u
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
 #define B EFS_WAIT_B_MS
 enum { WRITER, REPORT, ADMIT };
 struct caller {
@@ -311,6 +333,7 @@ static void new_lows_carry_past_the_old_total(void) {
  * with nobody waiting nothing does. */
 static void drains_are_asked_while_an_admission_waits(void) {
     mark(8);
+    assert(put_win_open(5000) == EFS_OK); /* another upload under way: a landing asks for no file */
     kicks = 0;
     report_drain_again(100); report_landed_note(5000); assert(!LOAD(kicks));
     pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count -= 8; pthread_mutex_unlock(&g_client.dirty_mu);
@@ -328,6 +351,7 @@ static void drains_are_asked_while_an_admission_waits(void) {
     assert(LOAD(kicks) == 4 && last_delay == 10 && !report_reserved);
     drop(0); drop(1); end(&a); assert(a.rc == EFS_OK);
     for (unsigned i = 2; i < 8; i++) drop(i);
+    put_win_close(5000);
     quiet();
 }
 static void only_a_new_low_renews_an_admission(void) {
@@ -342,6 +366,127 @@ static void only_a_new_low_renews_an_admission(void) {
     efs_line_wake(&report_room); pthread_mutex_unlock(&g_client.dirty_mu);
     records(B / 5, 0); end(&a); assert(a.rc == EFS_ERR_BUSY);
     for (unsigned i = 1; i < 8; i++) drop(i);
+    quiet();
+}
+
+/* A REPORT of files 5000.. takes a slot and detaches their records; what exists
+ * at its end was made after that. */
+static int report_begins(unsigned files) {
+    for (unsigned i = 0; i < files; i++) drop(i);
+    mark(files);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_take_locked(5000, NULL, 0);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    assert(slot >= 0);
+    return slot;
+}
+static void window(efs_ino_t ino) { assert(put_win_open(ino) == EFS_OK); }
+static void closes(efs_ino_t ino) { put_win_close(ino); report_idle_ask(ino); }
+static void *lands_and_closes(void *arg) {
+    (void)arg; report_landed_note(5000); closes(5000); return NULL;
+}
+/* K201 kick: a landed chunk no REPORT has taken is asked for when no upload of
+ * the file is under way, and again when a REPORT leaves the file: nobody else
+ * asks once the writer is idle. */
+static void the_last_upload_asks(void) {
+    mark(2);
+    kicks = 0;
+    window(5000); closes(5000); assert(!LOAD(kicks));      /* nothing landed */
+    report_landed_note(5001); assert(LOAD(kicks) == 1 && last_delay == 10); /* no window: a replay's PUT */
+    window(5000); window(5000);
+    report_landed_note(5000); closes(5000); assert(LOAD(kicks) == 1); /* another upload under way */
+    report_landed_note(5000); closes(5000); assert(LOAD(kicks) == 2);
+    drop(0); mark(1);
+    window(5000); window(5000);
+    report_landed_note(5000); closes(5000);
+    closes(5000); assert(LOAD(kicks) == 3);                /* the last one failed: the earlier chunk is asked for */
+    window(5001); window(5000); report_landed_note(5000); closes(5000); assert(LOAD(kicks) == 4); /* per file */
+    put_win_close(5001);
+    /* during a REPORT of the file: asked again when it leaves the slot */
+    struct dirty_snap none = {0};
+    int slot = report_begins(1);
+    window(5000); report_landed_note(5000); closes(5000);
+    unsigned n = LOAD(kicks); /* finds the slot taken: dropped by the REPORT's fast exit */
+    report_release(slot, 5000, &none); assert(LOAD(kicks) == n + 1 && !slots_used());
+    /* nothing landed since it began: no ask, or a held record would spin */
+    slot = report_begins(1); n = LOAD(kicks);
+    report_release(slot, 5000, &none); assert(LOAD(kicks) == n);
+    /* an upload still under way: its close asks */
+    slot = report_begins(1);
+    window(5000); window(5000); report_landed_note(5000); closes(5000);
+    report_release(slot, 5000, &none); assert(LOAD(kicks) == n);
+    closes(5000); assert(LOAD(kicks) == n + 1);
+    /* a file whose record is gone again */
+    slot = report_begins(1); drop(0); n = LOAD(kicks);
+    report_release(slot, 5000, &none); assert(LOAD(kicks) == n);
+    /* a whole-set REPORT asks for each of its files */
+    struct dirty_snap set = {0};
+    mark(1);
+    assert(!dirty_set_ensure(&set.ino_keys, &set.ino_mask, 2));
+    dirty_set_put(set.ino_keys, set.ino_mask, 5000, &set.ino_count);
+    dirty_set_put(set.ino_keys, set.ino_mask, 5001, &set.ino_count);
+    slot = report_begins(2); report_landed_note(5001); n = LOAD(kicks);
+    report_release(slot, 0, &set); assert(LOAD(kicks) == n + 1);
+    dirty_snap_free(&set);
+    drop(1);
+    /* two uploads land at once: one of them asks */
+    for (int i = 0; i < 200; i++) {
+        pthread_t th[2];
+        drop(0); mark(1); window(5000); window(5000); n = LOAD(kicks);
+        for (int k = 0; k < 2; k++) assert(!pthread_create(&th[k], NULL, lands_and_closes, NULL));
+        for (int k = 0; k < 2; k++) assert(!pthread_join(th[k], NULL));
+        assert(LOAD(kicks) > n);
+    }
+    drop(0); quiet();
+}
+
+/* A background REPORT that finds every slot taken is asked for again by a slot
+ * that is freed: one file for each, oldest first, once. */
+static int try_report(efs_ino_t ino) {
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_try_report_locked(ino);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return slot;
+}
+static void a_report_without_a_slot_is_asked_for_by_a_release(void) {
+    g_client.meta_flush_started = 1;
+    mark(4); queued_n = 0;
+    /* a held file records nothing: its holder asks when it leaves */
+    int held = try_report(5000); assert(held >= 0);
+    assert(try_report(5000) == PUB_HELD && !pub_missed_n);
+    pub_release(held); assert(!queued_n);
+    fill(PUB_SLOTS);
+    assert(try_report(5000) == PUB_FULL && try_report(5001) == PUB_FULL && try_report(5000) == PUB_FULL);
+    assert(pub_missed_n == 2 && !queued_n);
+    pub_release(filler[0]); assert(queued_n == 1 && queued[0] == 5000);
+    pub_release(filler[1]); assert(queued_n == 2 && queued[1] == 5001);
+    pub_release(filler[2]); assert(queued_n == 2);
+    unfill(3, PUB_SLOTS);
+    /* a writer's release asks too */
+    fill(PUB_SLOTS - 1);
+    int writer = write_accept_begin(42); assert(writer >= 0);
+    assert(try_report(5002) == PUB_FULL);
+    write_accept_end(writer); assert(queued_n == 3 && queued[2] == 5002);
+    unfill(0, PUB_SLOTS - 1);
+    /* a file published since is passed over by the same release; a whole-set ask is kept */
+    queued_n = 0; fill(PUB_SLOTS);
+    assert(try_report(5003) == PUB_FULL && try_report(5001) == PUB_FULL && try_report(0) == PUB_FULL);
+    drop(3);
+    pub_release(filler[0]); assert(queued_n == 1 && queued[0] == 5001);
+    pub_release(filler[1]); assert(queued_n == 2 && queued[1] == 0 && !pub_missed_n);
+    unfill(2, PUB_SLOTS);
+    /* more files than can be kept: one ask for the whole set */
+    queued_n = 0; fill(PUB_SLOTS);
+    for (unsigned i = 0; i <= PUB_SLOTS; i++) assert(try_report(7000 + i) == PUB_FULL);
+    assert(try_report(7000) == PUB_FULL);
+    pub_release(filler[0]); assert(queued_n == 1 && queued[0] == 0 && !pub_missed_n);
+    unfill(1, PUB_SLOTS); assert(queued_n == 1);
+    /* with no pool running nothing is queued */
+    g_client.meta_flush_started = 0; queued_n = 0; fill(PUB_SLOTS);
+    assert(try_report(5000) == PUB_FULL);
+    unfill(0, PUB_SLOTS); assert(!queued_n);
+    pub_missed_n = 0;
+    for (unsigned i = 0; i < 3; i++) drop(i);
     quiet();
 }
 
@@ -367,6 +512,10 @@ int main(void) {
     only_a_new_low_renews_an_admission();
     new_lows_carry_past_the_old_total();
     drains_are_asked_while_an_admission_waits();
+    the_last_upload_asks();
+    a_report_without_a_slot_is_asked_for_by_a_release();
+    puts("K171 missed ask: a background REPORT without a slot is asked for by a release, one file each PASS");
+    puts("K201 kick: a landed chunk asked for when the file's last upload ends and when a REPORT leaves the file PASS");
     puts("K171 REPORT record budget: first come, first served on each release; 8 s without a scope; renewed by a new low only PASS");
     return 0;
 }
@@ -375,6 +524,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-report-') as d:
     p=Path(d)/'test.c';p.write_text(code);exe=str(p.with_suffix(''))
     cmd=shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror',
         '-Wno-unused-function','-pthread','-I'+str(root/'include'),'-I'+str(root/'src/client'),
-        '-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',str(root/'src/client/progress.c')]
+        '-DEFS_WAIT_B_MS=1000u','-DEFS_WAIT_HOOKS',str(root/'src/client/progress.c'),str(root/'src/client/put_window.c')]
     subprocess.run(cmd+[str(p),'-o',exe],check=True)
     subprocess.run(wrap()+[exe],check=True,timeout=10)

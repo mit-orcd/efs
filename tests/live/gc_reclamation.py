@@ -389,6 +389,14 @@ def wait_joined():
 
 joined=set()
 
+def serving(node=0):
+    # A formed cluster as this node sees it: every group has a leader and every
+    # member has reported. A freshly started node has heard nothing yet.
+    text=subprocess.run([str(source/'efs-mgmt'),'status',f'127.0.0.1:{a.port+node}'],env=env,
+                        capture_output=True,text=True,timeout=10).stdout
+    m=re.search(r'leaders: (\d+)/(\d+) groups on \d+ distinct node\(s\); (\d+)/(\d+) members reported',text)
+    return bool(m) and m[1]==m[2]!='0' and m[3]==m[4]==str(len(roots))
+
 def form_cluster():
     form(source/'efs-mgmt',f'127.0.0.1:{a.port}',env=env)
     if a.disable_efs_commands:
@@ -404,6 +412,7 @@ def start(prefer_single_host=False):
     # startup races can make the injected node a leader and invalidate the gate.
     follower_fault = a.kv_wal_persistence_only or a.applied_checkpoint_replay_only
     order = (0, 1, 3, 2) if follower_fault else range(len(roots))
+    fresh = not joined  # empty stores: the caller waits for the join and forms
     for i in order:
         if follower_fault and i == 2:
             time.sleep(3)
@@ -452,7 +461,8 @@ def start(prefer_single_host=False):
             except OSError:return False
         wait(listening,f'node {i+1} listening',30)
         if prefer_single_host and i==0:time.sleep(2)
-    time.sleep(3)
+    if not a.expiry:time.sleep(3)
+    elif not fresh:wait(serving,'restarted cluster serving',60)
 
 def stop(crash=False, strict=False):
     for proc in servers:
@@ -794,7 +804,7 @@ try:
             def rejoin():
                 log=open(work/f'n{node+1}.log','ab');handles.append(log)
                 servers[node]=subprocess.Popen(proc.args,env=env,stdout=log,stderr=log)
-                time.sleep(3)
+                wait(lambda:serving(node),f'node {node+1} serving again',60)
             return rejoin
         def expiry_forward_group():
             for candidate in (0,3):

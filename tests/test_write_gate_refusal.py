@@ -58,13 +58,15 @@ static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t pos,size
     (void)op;(void)rc;(void)i;(void)pos;(void)size;(void)path;
 }
 static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;return 0;}
-struct {pthread_mutex_t dirty_mu;} g_client={PTHREAD_MUTEX_INITIALIZER};
+struct {pthread_mutex_t dirty_mu;int meta_flush_started;} g_client={.dirty_mu=PTHREAD_MUTEX_INITIALIZER};
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 /* progress.c's clocks; no mode here sleeps. */
 uint64_t efs_wait_now_ms(void){return clock_ms;}
 int efs_wait_sleep(pthread_cond_t *cv,pthread_mutex_t *mu,uint64_t until){(void)cv;(void)mu;(void)until;assert(0);return 0;}
 uint64_t efs_net_deadline_ms(void){return deadline;}
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){(void)keys;(void)mask;(void)ino;return 0;}
+static void *idirty_find(efs_ino_t ino){(void)ino;return NULL;} /* the slots' missed asks: no flush pool here */
+static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;}
 static void accept(uint64_t pos,const uint8_t *p,size_t len){
     assert(pos+len<=sizeof(retained));memcpy(retained+pos,p,len);accepted+=len;logical_size=pos+len;

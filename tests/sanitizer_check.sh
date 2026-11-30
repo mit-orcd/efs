@@ -117,6 +117,10 @@ append_transaction|tests/test_append_transaction
 session|tests/test_session
 reclaim|tests/test_reclaim
 query_disk_io|tests/test_query_disk_io
+query_dirty_ascending|tests/test_query_disk_io dirty-ascending
+query_dirty_descending|tests/test_query_disk_io dirty-descending
+query_dirty_mixed|tests/test_query_disk_io dirty-mixed
+query_dirty_deep|tests/test_query_disk_io dirty-deep
 query_delta|EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1 tests/test_query_delta
 # Client write path (data commit workers) and the member view readers.
 data_commit|tests/test_data_commit
@@ -159,8 +163,11 @@ k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_unit_gate|tests/test_k171_unit_gate.py
+k171_reclaim_count|tests/test_k171_reclaim_count.py
 k171_append_handoff|tests/test_k171_append_handoff.py
 k171_append_identity|tests/test_k171_append_identity.py
+k191_owed_abandon|tests/test_k191_owed_abandon.py
+k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
@@ -223,6 +230,11 @@ LEOF
 
 default_list_asan() {
 cat <<'LEOF'
+# E7: every full-size dirty topology on the instrumented query builder.
+query_dirty_ascending|tests/test_query_disk_io dirty-ascending
+query_dirty_descending|tests/test_query_disk_io dirty-descending
+query_dirty_mixed|tests/test_query_disk_io dirty-mixed
+query_dirty_deep|tests/test_query_disk_io dirty-deep
 # The four tests that always built an ASan binary of their own.
 readindex_pair|tests/test_readindex_pair.py
 raft_ack_window|tests/test_raft_ack_window.py
@@ -282,8 +294,11 @@ k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_unit_gate|tests/test_k171_unit_gate.py
+k171_reclaim_count|tests/test_k171_reclaim_count.py
 k171_append_handoff|tests/test_k171_append_handoff.py
 k171_append_identity|tests/test_k171_append_identity.py
+k191_owed_abandon|tests/test_k191_owed_abandon.py
+k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 u1_refusal_error|tests/test_u1_refusal_error.py

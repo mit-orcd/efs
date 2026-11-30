@@ -123,6 +123,10 @@ static void *release_oldest(void *value) {
 static void *cancel_waiter(void *unused) {
     (void)unused;usleep(80000);atomic_store(&cancelled,1);return NULL;
 }
+static void *release_two(void *unused) {
+    (void)unused;usleep(100000);opid_end(5); /* an identity ends, still no room */
+    struct timespec delay={1,150000000};nanosleep(&delay,NULL);opid_end(0);return NULL;
+}
 int main(void) {
     assert(sizeof(g_client.opid_inflight) / sizeof(g_client.opid_inflight[0]) == EFS_OPID_REPLY_CACHE);
     assert(!pthread_mutex_init(&g_client.idx_mu,NULL));
@@ -264,6 +268,19 @@ int main(void) {
     test_deadline=0;admit_rc=0;
     for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
     puts("atomic symlink: clean staging without REPORT admission; failed admission restores inherited deadline PASS");
+    /* K171: in a wait scope without a deadline the sleep passes one second,
+     * records the identities that end meanwhile, and ends when progress stops. */
+    for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(opid_begin(&held[i])>=0);
+    pthread_t scoped_releaser;fake_scope=1;fake_moves=0;assert(!test_deadline);
+    assert(!pthread_create(&scoped_releaser,NULL,release_two,NULL));
+    begin=mono_ms();int turned=opid_begin(&q);
+    assert(turned>=0 && mono_ms()-begin>=1150 && fake_moves);
+    assert(!pthread_join(scoped_releaser,NULL));fake_scope=0;
+    for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
+    for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(opid_begin(&held[i])>=0);
+    fake_scope=1;fake_stall=3;begin=mono_ms();assert(opid_begin(&q)<0 && mono_ms()-begin<500);
+    fake_scope=fake_stall=0;
+    for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
     before=calls;
     g_client.opid_next=UINT64_MAX;
     begin=mono_ms();test_deadline=begin+3000;
@@ -277,6 +294,6 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='efs-opid-admit-') as work:
     path=Path(work)/'test.c';path.write_text(source)
     binary=path.with_suffix('')
-    subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread',
+    subprocess.run([os.environ.get('CC','cc'),'-std=gnu11', '-include', str(root/'src/client/progress.h'),'-include', str(root/'tests/k171_wait_stubs.h'),'-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread',
                     '-I'+str(root/'include'),'-I'+str(root/'src/client'),str(path),str(root/'src/sim/opid.c'),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

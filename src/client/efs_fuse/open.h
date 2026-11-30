@@ -56,7 +56,8 @@
  *       any other EFS_ERR_* is the lease RPC's.
  *   efs_open_close_unadmitted(ino)   1 while the retained CLOSE has no
  *       identity position yet (a full window, worth a short wait), else 0.
- *   efs_open_retry_pass(deadline)   one bounded background pass: retained
+ *   efs_open_retry_pass(deadline)   one bounded background pass: starts the
+ *       sender of owed append abandons if one is owed (K191), then retained
  *       releases oldest first, then pending CREATEs, within the caller's
  *       deadline. EFS_OK when nothing is retained or pending, EFS_ERR_BUSY
  *       when something is (also when the deadline is already past), any

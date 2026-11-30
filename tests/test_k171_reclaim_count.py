@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""K171: the background flush keeps its count of waiting whole chunks. Real
+dcache_reclaim_main and dcache_kick_complete of src/client/write.c, one flush
+thread; each interleaving is placed by a hook on the walk's own lock and atomic
+calls, no clock. Cases: a chunk filled behind a walk that finds nothing (also
+with the kick stopped between its two counts); a walk that finds nothing and no
+new chunk empties the count and parks; a second sweeper empties the count
+between a claim and the next walk; a second sweeper takes the last count first."""
+import os, shlex, subprocess, tempfile
+from pathlib import Path
+import csrc
+
+s = csrc.module('write')
+a = s.index('#define DCACHE_RECLAIM_THREADS')
+b = s.index('static void dcache_reclaim_start(void)\n{')
+c = s.index('static void dcache_kick_complete(void)\n{')
+d = s.index('void efs_dcache_maybe_reclaim(void)\n{')
+code = r'''
+#include "efs/common.h"
+#include "efs/metadata.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#define DCACHE_SHARDS 64
+#define DCACHE_SLOTS 64
+struct dcache_ent { efs_ino_t ino; uint32_t ci; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
+static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[2]; } g_dcache;
+static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
+static pthread_once_t unused_once = PTHREAD_ONCE_INIT;
+/* under ev_mu */
+static int parks, walks, taken[2], paused, released;
+static uint64_t count_at_take[2];
+/* one-shot hooks, armed while the flush thread is parked */
+static pthread_mutex_t *at_unlock;
+static void (*on_unlock)(void);
+static void *rival_at;
+static int pause_next_add;
+static pthread_t kicker;
+static void efs_setting_u64(const char *n, uint64_t v) { (void)n; (void)v; }
+static uint32_t dcache_slot(efs_ino_t i, uint32_t x) { (void)i; (void)x; return 0; }
+static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
+static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (void)n; return 1; }
+static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc) { (void)i; (void)x; (void)rc; return 0; }
+static uint64_t waiting(void);
+/* Chunk i (inode i + 2) lives in shard i. As the real steal: off the dirty list. */
+static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
+                              uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
+    (void)ci; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs; (void)have;
+    int i = (int)ino - 2;
+    uint64_t n = waiting();
+    pthread_mutex_lock(&g_dcache.shard[i]);
+    g_dcache.e[i].dirty = 0;
+    g_dcache.dirty_head[i] = NULL;
+    pthread_mutex_unlock(&g_dcache.shard[i]);
+    pthread_mutex_lock(&ev_mu);
+    taken[i]++; count_at_take[i] = n;
+    pthread_cond_broadcast(&ev);
+    pthread_mutex_unlock(&ev_mu);
+    return 1;
+}
+struct flush_pipe { int rc; };
+static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; }
+static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t x, uint8_t *copy, uint32_t len, uint64_t bg,
+                          uint64_t seq, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
+    (void)p; (void)i; (void)x; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
+    return EFS_OK;
+}
+static int flush_pipe_drain(struct flush_pipe *p) { (void)p; return EFS_OK; }
+static int parked_wait(pthread_cond_t *cv, pthread_mutex_t *m) {
+    pthread_mutex_lock(&ev_mu); parks++; pthread_cond_broadcast(&ev); pthread_mutex_unlock(&ev_mu);
+    return pthread_cond_wait(cv, m);
+}
+static int hooked_unlock(pthread_mutex_t *m) {
+    int rc = pthread_mutex_unlock(m);
+    if (m == &g_dcache.shard[DCACHE_SHARDS - 1]) {
+        pthread_mutex_lock(&ev_mu);
+        if (++walks > 100) { fprintf(stderr, "FAIL: 100 walks without a park\n"); exit(1); }
+        pthread_mutex_unlock(&ev_mu);
+    }
+    if (m == __atomic_load_n(&at_unlock, __ATOMIC_ACQUIRE)) {
+        void (*f)(void) = on_unlock;
+        __atomic_store_n(&at_unlock, NULL, __ATOMIC_RELEASE);
+        f();
+    }
+    return rc;
+}
+/* A second sweeper takes the count this one is about to lower. */
+static void rival(void *p) {
+    if (p != __atomic_load_n(&rival_at, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&rival_at, NULL, __ATOMIC_RELEASE);
+    __atomic_store_n((uint64_t *)p, 0, __ATOMIC_SEQ_CST);
+}
+static void after_add(void) {
+    if (!__atomic_load_n(&pause_next_add, __ATOMIC_ACQUIRE) || !pthread_equal(pthread_self(), kicker)) return;
+    __atomic_store_n(&pause_next_add, 0, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&ev_mu);
+    paused = 1; pthread_cond_broadcast(&ev);
+    while (!released) pthread_cond_wait(&ev, &ev_mu);
+    pthread_mutex_unlock(&ev_mu);
+}
+#define pthread_cond_wait(cv, m) parked_wait(cv, m)
+#define pthread_mutex_unlock(m) hooked_unlock(m)
+#define __atomic_add_fetch(p, v, o) ({ __typeof__(*(p) + 0) r_ = __atomic_fetch_add((p), (v), (o)); after_add(); r_ + (v); })
+#define __atomic_fetch_sub(p, v, o) (rival((void *)(p)), __atomic_fetch_sub((p), (v), (o)))
+#define __atomic_compare_exchange_n(p, e, d, w, s, f) (rival((void *)(p)), __atomic_compare_exchange_n((p), (e), (d), (w), (s), (f)))
+''' + s[a:b] + r'''
+static void dcache_reclaim_start(void) {}
+''' + s[c:d] + r'''
+#undef pthread_cond_wait
+#undef pthread_mutex_unlock
+#undef __atomic_add_fetch
+#undef __atomic_fetch_sub
+#undef __atomic_compare_exchange_n
+static uint64_t waiting(void) { return __atomic_load_n(&g_reclaim.complete, __ATOMIC_SEQ_CST); }
+static void dirty_chunk(int i) {
+    pthread_mutex_lock(&g_dcache.shard[i]);
+    g_dcache.e[i] = (struct dcache_ent){ .ino = (efs_ino_t)i + 2, .data = (uint8_t *)"", .dirty = 1, .have_base = 1 };
+    g_dcache.dirty_head[i] = &g_dcache.e[i];
+    pthread_mutex_unlock(&g_dcache.shard[i]);
+}
+static void until(const int *what, int n) {
+    pthread_mutex_lock(&ev_mu);
+    while (*what < n) pthread_cond_wait(&ev, &ev_mu);
+    pthread_mutex_unlock(&ev_mu);
+}
+static int parks_now(void) {
+    pthread_mutex_lock(&ev_mu);
+    int n = parks;
+    walks = 0;
+    pthread_mutex_unlock(&ev_mu);
+    return n;
+}
+static void arm_unlock(int shard, void (*f)(void)) {
+    on_unlock = f;
+    __atomic_store_n(&at_unlock, &g_dcache.shard[shard], __ATOMIC_RELEASE);
+}
+/* `n` counts stand for chunks other sweepers took; wake the flush thread. */
+static void start_walk(uint64_t n) {
+    __atomic_store_n(&g_reclaim.complete, n, __ATOMIC_SEQ_CST);
+    reclaim_kick();
+}
+static void fill_behind(void) { dirty_chunk(0); dcache_kick_complete(); }
+/* waits until the creator has armed the pause (it holds ev_mu until it waits) */
+static void *kick_thread(void *x) { (void)x; pthread_mutex_lock(&ev_mu); pthread_mutex_unlock(&ev_mu); dcache_kick_complete(); return NULL; }
+static pthread_t kick_id;
+static void fill_behind_half_kicked(void) {
+    dirty_chunk(0);
+    pthread_mutex_lock(&ev_mu);
+    assert(!pthread_create(&kick_id, NULL, kick_thread, NULL));
+    kicker = kick_id;
+    __atomic_store_n(&pause_next_add, 1, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&ev);
+    while (!paused) pthread_cond_wait(&ev, &ev_mu);
+    pthread_mutex_unlock(&ev_mu);
+}
+static void rival_empties_then_fill(void) {
+    __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST); /* its walk skipped the claimed chunk */
+    dirty_chunk(1);
+    dcache_kick_complete();
+}
+static void expect(const char *name, int i, int n) {
+    pthread_mutex_lock(&ev_mu);
+    int got = taken[i];
+    pthread_mutex_unlock(&ev_mu);
+    if (got != n || waiting()) {
+        fprintf(stderr, "FAIL %s: chunk %d taken %d times (want %d), count %llu at the park\n", name, i, got, n,
+                (unsigned long long)waiting());
+        exit(1);
+    }
+}
+int main(int argc, char **argv) {
+    (void)g_reclaim_once; (void)unused_once;
+    assert(argc == 2);
+    setenv("EFS_DCACHE_BYTES", "1048576", 1);
+    g_reclaim.lim = dcache_reclaim_limit();
+    for (int i = 0; i < DCACHE_SHARDS; i++) pthread_mutex_init(&g_dcache.shard[i], NULL);
+    pthread_t t;
+    assert(!pthread_create(&t, NULL, dcache_reclaim_main, NULL));
+    until(&parks, 1);
+    int p = parks_now();
+    if (!strcmp(argv[1], "behind")) {
+        arm_unlock(DCACHE_SHARDS - 1, fill_behind);
+        start_walk(1);
+        until(&parks, p + 1);
+        expect("behind", 0, 1);
+    } else if (!strcmp(argv[1], "half-kicked")) {
+        arm_unlock(DCACHE_SHARDS - 1, fill_behind_half_kicked);
+        start_walk(1);
+        until(&parks, p + 1);
+        p = parks_now();
+        pthread_mutex_lock(&ev_mu);
+        released = 1; pthread_cond_broadcast(&ev);
+        pthread_mutex_unlock(&ev_mu);
+        pthread_join(kick_id, NULL);
+        until(&parks, p + 1);
+        expect("half-kicked", 0, 1);
+    } else if (!strcmp(argv[1], "stale")) {
+        start_walk(5);
+        until(&parks, p + 1);
+        expect("stale", 0, 0);
+        pthread_mutex_lock(&ev_mu);
+        assert(walks == 1);
+        pthread_mutex_unlock(&ev_mu);
+    } else if (!strcmp(argv[1], "claim")) {
+        dirty_chunk(0);
+        arm_unlock(0, rival_empties_then_fill);
+        start_walk(1);
+        until(&parks, p + 1);
+        expect("claim", 0, 1);
+        expect("claim", 1, 1);
+    } else {
+        assert(!strcmp(argv[1], "last-count"));
+        dirty_chunk(0);
+        __atomic_store_n(&rival_at, (void *)&g_reclaim.complete, __ATOMIC_RELEASE);
+        start_walk(1);
+        until(&parks, p + 1);
+        expect("last-count", 0, 1);
+        if (count_at_take[0]) {
+            fprintf(stderr, "FAIL last-count: count %llu after two sweepers took one\n",
+                    (unsigned long long)count_at_take[0]);
+            exit(1);
+        }
+    }
+    pthread_mutex_lock(&g_reclaim.mu);
+    g_reclaim.shutdown = 1;
+    pthread_cond_broadcast(&g_reclaim.cv);
+    pthread_mutex_unlock(&g_reclaim.mu);
+    pthread_join(t, NULL);
+    printf("K171 reclaim count %s PASS\n", argv[1]);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k171-count-') as td:
+    p = Path(td) / 't.c'
+    p.write_text(code)
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall',
+                    '-Wextra', '-Werror', '-I' + str(csrc.root / 'include'), str(p), '-o', str(p.with_suffix(''))],
+                   check=True)
+    bad = [n for n in ('behind', 'half-kicked', 'stale', 'claim', 'last-count')
+           if subprocess.run([str(p.with_suffix('')), n], timeout=20).returncode]
+    if bad:
+        raise SystemExit('K171 reclaim count FAIL: ' + ' '.join(bad))

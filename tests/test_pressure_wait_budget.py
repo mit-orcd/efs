@@ -66,7 +66,7 @@ static int efs_test_pressure_wait(uint64_t end){
  return end && now>=end?EFS_ERR_BUSY:EFS_OK;
 }
 #define efs_buf_pressure_wait efs_test_pressure_wait
-'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_admit')+r'''
+'''+fn('fuse_pressure_flush')+'int efs_client_put_cluster_full(void){return 0;}uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){} /* K176 */\n'+fn('fuse_write_admit_run')+fn('fuse_write_full')+fn('fuse_write_admit')+r'''
 static void reset(uint64_t end,uint64_t ready,int pending){
  assert(!owned && !g_live && !g_reserved && !g_meta_reserved && !t_drain);
  now=1;deadline=end;ready_at=ready;waits=flushes=selected=0;storage_rc=heal=0;
@@ -90,24 +90,24 @@ int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","33554432",1));
  assert(!efs_qlock_init(&stripe));
  /* A transient stripe held beyond the former 800 ms cutoff is retried. */
- reset(30001,901,0);int rc=fuse_write_admit(262144);
+ reset(30001,901,0);int rc=fuse_write_admit(262144,0);
  printf("late stripe: rc=%d waits=%u flushes=%u elapsed=%llu reserved=%llu\n",rc,waits,flushes,(unsigned long long)(now-1),(unsigned long long)g_reserved);fflush(stdout);
  assert(!rc && waits==1 && flushes==1 && now==901 && deadline==30001);cleanup(1);
  /* No selectable inode: an in-flight owner releases the real body later. */
- reset(30001,1201,1);assert(!fuse_write_admit(262144));
+ reset(30001,1201,1);assert(!fuse_write_admit(262144,0));
  assert(waits==1 && !flushes && now==1201 && deadline==30001);cleanup(1);
  /* Permanent pressure fails at the inherited bound, never renews it. */
- reset(1001,0,0);assert(fuse_write_admit(262144)==-EAGAIN);
+ reset(1001,0,0);assert(fuse_write_admit(262144,0)==-EAGAIN);
  assert(now==1001 && waits==1 && !flushes && selected<=32 && owned);cleanup(0);
  /* Capacity freed exactly at the deadline is not accepted. */
- reset(901,901,1);assert(fuse_write_admit(262144)==-EAGAIN);
+ reset(901,901,1);assert(fuse_write_admit(262144,0)==-EAGAIN);
  assert(now==901 && !owned && waits==1);cleanup(0);
  /* Storage refusal is not a contended stripe and is never hidden/retried. */
  const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
  const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};
  for(unsigned i=0;i<4;i++){
   reset(30001,901,0);storage_rc=errors[i];
-  assert(fuse_write_admit(262144)==expected[i]);
+  assert(fuse_write_admit(262144,0)==expected[i]);
   assert(now==901 && flushes==1 && owned && deadline==30001);cleanup(0);
  }
  /* K171: in a wait scope a drain's BUSY keeps the writer waiting, and with no
@@ -116,13 +116,13 @@ int main(void){
   struct efs_wait_scope scope;
   reset(bounded?30001:0,901,0);efs_qlock_unlock(&stripe);locked=0;
   storage_rc=EFS_ERR_BUSY;heal=1;
-  efs_wait_scope_enter(&scope,0);rc=fuse_write_admit(262144);efs_wait_scope_leave(&scope);
+  efs_wait_scope_enter(&scope,0);rc=fuse_write_admit(262144,0);efs_wait_scope_leave(&scope);
   assert(!rc && flushes==2 && waits==1 && now==901);cleanup(1);
  }
  /* Internal callers without a deadline still have a finite fallback. */
- reset(0,0,1);assert(fuse_write_admit(262144)==-EAGAIN);
+ reset(0,0,1);assert(fuse_write_admit(262144,0)==-EAGAIN);
  assert(now==801 && waits==1 && owned && !deadline);cleanup(0);
- reset(1,0,1);assert(fuse_write_admit(262144)==-EAGAIN);
+ reset(1,0,1);assert(fuse_write_admit(262144,0)==-EAGAIN);
  assert(!selected && !waits && owned);cleanup(0);
  puts("pressure wait: late reclaim, real pool credit/ownership, exact deadline, permanent refusal, storage errors and finite fallback PASS");
 }

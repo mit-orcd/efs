@@ -76,7 +76,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *byte
 }
 '''+STUB+h+s[a:b]+r'''
 static void reset(void) {awaits=0;calls=drops=redirect=busy=expired=expire_receive=malformed=fail_receive=query=invalid=no_conn=repicks=mark=0;memset(nodes,0,sizeof(nodes));salt=1;result=EFS_OK;hint=-1;
- session_ready=EFS_OK;fences=session_checks=0;deadline=clock_ms=hint_cycles=0;full=0;}
+ session_ready=EFS_OK;fences=session_checks=0;deadline=clock_ms=hint_cycles=0;full=0;fake_scope=fake_stall=fake_events=0;}
 int main(void) {
  struct efs_put_ticket t={.ino=4097};uint32_t state=99;
  #define RUN efs_client_rpc_put_ticket(&t,query,&state)
@@ -173,10 +173,17 @@ int main(void) {
  reset();mark=1;salt=0;deadline=25;hint_cycles=99;
  assert(efs_client_rpc_degraded_mark(4097,1,2,0,1,3)==EFS_ERR_BUSY && calls==3 && clock_ms==25);
  reset();mark=1;salt=0;result=EFS_ERR_NOT_FOUND;assert(efs_client_rpc_degraded_mark(4097,1,2,0,1,3)==EFS_ERR_NOT_FOUND && calls==1);
+ /* K171: in a wait scope with no thread deadline both ladders end on lack of
+  * progress, not after eight exchanges, and only an answer is an event. */
+ reset();fake_scope=1;busy=11;assert(!RUN && calls==12 && fake_events==1);
+ reset();fake_scope=1;busy=99;fake_stall=12;assert(RUN==EFS_ERR_BUSY && !state && calls==11 && !fake_events);
+ reset();fake_scope=1;mark=1;salt=0;hint_cycles=11;assert(!efs_client_rpc_degraded_mark(4097,1,2,0,1,3) && calls==23);
+ reset();fake_scope=1;mark=1;salt=0;fail_receive=99;fake_stall=12;
+ assert(efs_client_rpc_degraded_mark(4097,1,2,0,1,3)==EFS_ERR_NET && calls==11);
  puts("PUT ticket RPC: immutable retries, pure probe, exact state, revoked/body-error refusal, redirects, deadlines and fenced mount; K32 ADMIT_BATCH/SETTLE_BATCH framing and mask replies; K39 lost exchanges re-pick a voter (ticket and degraded mark) PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as td:
  p=Path(td);(p/'test.c').write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p/'test.c'),str(root/'src/kv/kv_key.c'),'-o',str(p/'test')],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p/'test.c'),str(root/'src/kv/kv_key.c'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

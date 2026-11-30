@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def function(source, name):
-    match = re.search(r'^(?:static )?(?:int|void|uint64_t) ' + name + r'\(', source, re.M)
+    match = re.search(r'^(?:static )?(?:int|void|uint64_t|uint32_t) ' + name + r'\(', source, re.M)
     assert match, name
     start = source.index('{', match.start())
     depth = 1

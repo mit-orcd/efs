@@ -63,6 +63,16 @@ void put_win_close(efs_ino_t ino)
     efs_buf_pressure_progress();
 }
 
+int put_win_busy(efs_ino_t ino)
+{
+    pthread_mutex_lock(&put_win_mu);
+    const struct put_win *w = put_wins;
+    while (w && w->ino != ino)
+        w = w->next;
+    pthread_mutex_unlock(&put_win_mu);
+    return w != NULL;
+}
+
 /* Caller holds put_win_mu. Is a window of ino open? Of those opened no later
  * than entry: *left counts them, set gets their records. */
 static int put_win_look_locked(efs_ino_t ino, uint64_t entry,

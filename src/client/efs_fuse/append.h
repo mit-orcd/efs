@@ -19,6 +19,17 @@
  *                      the region (never a local end); the burst and
  *                      handoff state of an inode lives in its open row and
  *                      is reached only through efs_open_append_* (open.h).
+ *   file hold          K191: one unresolved reservation of a file at a time in
+ *                      this mount. A write holds its file from the first send
+ *                      until the reservation is answered, proven absent or given
+ *                      up; until then no other reservation of the file is sent
+ *                      (that write waits, then -EAGAIN).
+ *   owed abandons      K191: an abandon that was not answered stays owed, the
+ *                      file still held and its identity unended; a worker of its
+ *                      own sends it again (a write that waits for the file
+ *                      and append_abandon_pass start it again if a start
+ *                      failed, append_abandon_stop joins it at destroy). While append_abandon_owed(ino) open.c sends no
+ *                      lease CLOSE of that file and refuses a controlled stop.
  *   append_publish_idle  K129: called by the lease retry worker each pass;
  *                      publishes the unpublished bytes of an O_APPEND owner
  *                      that stopped writing (rows whose last write is one second
@@ -63,5 +74,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                           struct efs_append_stage *stage);
 int append_publish_burst(efs_ino_t ino);
 void append_publish_idle(void);
+int append_abandon_owed(efs_ino_t ino); /* ino 0: of any file */
+void append_abandon_pass(void); /* each efs_open_retry_pass: the worker's and a controlled stop's */
+void append_abandon_stop(void);
 
 #endif

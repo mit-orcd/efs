@@ -15,7 +15,16 @@ with tempfile.TemporaryDirectory(prefix='efs-subtree-global-only-') as directory
     (work/'tests').mkdir()
     (work/'src/meta/query_disk.c').write_text(mutant)
     test = work/'tests/test_query_disk_io.c'
-    test.write_text((root/'tests/test_query_disk_io.c').read_text())
+    test_source = (root/'tests/test_query_disk_io.c').read_text()
+    # Exercise only this mutant's operation oracle, rather than every IO fixture.
+    assert test_source.count('int main(') == 1
+    test_source = test_source[:test_source.index('int main(')] + '''int main(void)
+{
+    subtree_page_test();
+    return failures?1:0;
+}
+'''
+    test.write_text(test_source)
     binary = work/'negative'
     command = [os.environ.get('CC', 'cc'), '-O1', '-g', '-std=gnu11',
                '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/meta'),

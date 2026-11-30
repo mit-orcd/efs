@@ -13,6 +13,7 @@ a=s.find('enum { NODE_EX_FAILED')
 if a<0:a=s.index('int efs_client_node_reprobe(') # the pre-K106 source: runs, then fails on its assertions
 b=s.index('struct efs_conn *efs_client_conn_get(')
 probe=s[a:b]
+ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3] # conn_cv as the product builds it
 code=r'''
 #include "client_internal.h"
 #include "efs/network.h"
@@ -45,13 +46,13 @@ static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+probe+r'''
+'''+cvinit+probe+r'''
 static void wait_idle(void){for(int i=0;i<5000;i++){pthread_mutex_lock(&g_client.conn_lock[0]);int busy=g_client.node_probe_inflight[0];pthread_mutex_unlock(&g_client.conn_lock[0]);if(!busy)return;usleep(1000);}assert(!"probe did not finish");}
 static int64_t mark;
 static void down(void){mark=monotonic_ms()+2000;g_client.node_down_until_ms[0]=mark;g_client.node_fail_streak[0]=4;}
 static void probe_now(void){pthread_mutex_lock(&g_client.conn_lock[0]);g_client.node_probe_after_ms[0]=0;node_probe_maybe_start(0,10000);pthread_mutex_unlock(&g_client.conn_lock[0]);}
 int main(void){
- for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);pthread_cond_init(&g_client.conn_cv[i],NULL);g_client.node_probe_fd[i]=-1;}
+ for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);cv_init_monotonic(&g_client.conn_cv[i]);g_client.node_probe_fd[i]=-1;}
  strcpy(g_client.nodes[0].addr,"10.0.0.2");g_client.nodes[0].port=1234;
  /* The halted member: TCP accepted, the declaration unanswered. The background probe needs the answer and holds the mark. */
  mode=MUTE;down();probe_now();wait_idle();
