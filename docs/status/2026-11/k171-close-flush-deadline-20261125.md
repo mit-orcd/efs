@@ -3901,7 +3901,7 @@ Each behaviour change has a case that failed on the code before it: `test_k171_c
 
 ### Runs (`xorinox`, Rocky 10.2, gcc 14.3.1, Python 3.12.15, 16 CPUs, loopback TCP, buffered)
 
-Tree: `git archive` of `517085596` with four test files as of `a4c11e188`; `src/` and `include/` equal those of the branch head `f6d91d034`, which also holds later devel test and `Makefile` changes that were not run here. `efsd` `20ffc5f0085f3bd6`, `efs-fuse` `a3e8b9641ded6158`, `tests/faults/efsd` `ff69ba5581ea0863` (`sha256`, first 16 digits).
+Tree: `git archive` of `517085596` with four test files as of `a4c11e188`; `src/` and `include/` equal those of the branch head `f6d91d034`, which also holds later devel test and `Makefile` changes (run below on the merged head). `efsd` `20ffc5f0085f3bd6`, `efs-fuse` `a3e8b9641ded6158`, `tests/faults/efsd` `ff69ba5581ea0863` (`sha256`, first 16 digits).
 
 | What | Command | Result |
 |---|---|---|
@@ -3914,4 +3914,17 @@ Tree: `git archive` of `517085596` with four test files as of `a4c11e188`; `src/
 
 `EFS_SAN_ONLY` was `k171_append_handoff k171_unit_gate replay_fan_budget k171_commit_wait k171_buffer_admission k171_progress k171_append_identity k170_replay_refusal k170_open_flush k170_drain_scratch wb_interface data_commit k122_flush_direct k122_report_loop append_cohort`. The unit and selected lists were run in slices under 300 s. Logs and lists: `/Users/mike/efs-artifacts/k171-piece-c-step1-20261130/` (`SHA256SUMS` `e4322097983dd77a`). The tree on `xorinox` was deleted.
 
-**Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client.
+### Merged head `eb819ee2e` (same host)
+
+`git archive` of the head (devel `a102e2b78` merged; `src/`, `include/`, `tests/`, `Makefile` equal `f6d91d034`), `make -j16`; baseline devel `a102e2b78` built the same way. `efsd` `4104300dbb404e8e`, `efs-fuse` `fdd45095f7fc2aab`; baseline `35f1ddff344bc318`, `ddaf20bd615f0bde`.
+
+| What | Command | Result |
+|---|---|---|
+| Write, close, unmount, member-down tests not in the runs above | 28 `test-long` commands, 6 at a time: K207, K177, K157, K34, K42, K54 (2), K168, K185, K187, K195, K128, K121 late truncate (4), K142, K136 utimens, B6 `down` and `refuse`, three stop/shutdown tests, `test_stop_progress`, `test_read_own_bytes`, `test_d4_progress`, client processes and memory | 26 pass. `test_k54_member_down_fence.py` (assert: returned member did not seal the epoch) and `test_stop_progress.py` (cut at 120 s) fail; **devel fails the same two under the same load**; alone both pass, head twice (27 s, 55 s) and devel once |
+| Long mounted | `test_k109_stalled_member_unmount.py`, `test_mount_silent_member.py`, `EFS_B6_MODES=full test_b6_unavailable.py`, together | pass: 128 s, 157 s, 123 s |
+| `write()` waiting for cache room held by a file whose `REPORT` is never answered | `scripts/evidence/k171/report_lost_patch.py` on a copy, then `unknown_drain.py` | `room` 16 of 16 full; `stuck` -1 `EIO` at 30.001 s; `freed` 1 MiB after 5.171 s; `once` after 0.218 s; `lifted` (recorded) -1 `EIO` at 30.002 s |
+| Devel's later tests and the changed harnesses | 11 commands, and `test_node_waiter_cut.py` with 8 of its cases | pass (run without a case argument, `test_node_waiter_cut.py` exits 1) |
+
+The two stale mounts left by the cut `test_stop_progress.py` runs were unmounted and the tree deleted. Logs: `merged-head/` beside the logs above (`SHA256SUMS` `7a23d5173ec9f727`).
+
+**Not run:** `make test-all` and the other `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client.
