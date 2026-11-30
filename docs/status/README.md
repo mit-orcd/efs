@@ -24,6 +24,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
+| Windows permission, guard and REPORT corrections | Reviewed source fixes; exact final normal gates pending. Historical mtime/stop failures remain OPEN qualification gaps. | [Integration and gate boundary](2026-11/windows-final-corrections-20261130.md) |
 | Efficiency follow-ups W173 | Scoped PASS on full `5ea4` and focused `bc32`; remote/retained-bulk cleanup complete. Local workroot cleanup follows docs merge; current broader gates stay with the register. | [Current qualification](../evidence/2026-11-29-efficiency-fixes4.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](k/K174.md) |

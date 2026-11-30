@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock
@@ -52,8 +53,12 @@ class StoreUsageTest(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     victim.stat()
                 return self.vanished(victim, partial=0)
-            # Portable native du supplies the independent full allocated count;
-            # only its output delimiter is adapted to GNU --null for this model.
+            if sys.platform.startswith('linux'):
+                # Exercise the real GNU --null output/parser after the two
+                # controlled enumeration/unlink failures, without adaptation.
+                return subprocess.run(args, **kwargs)
+            # macOS's native du supplies the independent complete count; only
+            # its delimiter is adapted. This is not GNU-du integration proof.
             result = subprocess.run(['du', '-sk', str(self.root)], capture_output=True, text=True, check=True)
             return subprocess.CompletedProcess(args, 0, result.stdout.rstrip('\n') + '\0', '')
         measured = module.store_bytes(self.root, runner)
