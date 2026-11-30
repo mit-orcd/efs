@@ -75,6 +75,13 @@ Not built.
   answer cannot be held by a seed that is not there.
 - Saving per cluster start: **about 0.7 to 1.05 s** (median start to leaders placed, the three drivers above). The
   poll arm stands in for the event; an event could save up to 0.1 s more (estimate).
+- Saving per gate: **about 12 s of wall time** (estimate). In whole gates on fcstor007 the 166 tests that use the
+  harness took 4,009, 4,006 and 4,027 s of pool time with both changes (`a7332e225`, 3 runs) and 4,085 and 4,083 s
+  without them (devel `21e63d19a` and `586f0011d`); in the serial phases 107 to 109 s against 110 to 111 s. About 70 s
+  of pool time at 8 jobs is 9 s, plus 3 s. The gates themselves took 1,114 to 1,116 s with the changes and 1,129 and
+  1,131 s without. Computed by
+  [`harness-seconds.py`](../../../scripts/evidence/gate-budget/harness-seconds.py)
+  `TREE devel=DIR NAME=DIR ...` over the gates' `timings.tsv` and `summary.txt`.
 
 Reproduce: three built trees of `48893f6a4`; give the second `tests/k33_daemons.py` of `a7332e225`
 (`git show a7332e225:tests/k33_daemons.py`), the third that file and `src/server/efsd.c` of `a7332e225`
@@ -104,7 +111,8 @@ listeners used ephemeral ports.
 The range now lives in `tests/k33_daemons.py`: with `EFS_EVIDENCE_PORTS=LOW-HIGH` set, `free_port` picks only from
 it, in the test and in every driver that inherits the environment. Unset, the kernel picks as before. `gate_ports.py`
 only sets the variable (default 18900 to 18999) and runs the script. Evidence scripts that replace `free_port`
-themselves are unchanged. Since review: a bind error other than "address in use" is raised as it is, and a low port
+themselves are unchanged. Run again on `586f0011d`: PASS, 6 `efsd` processes, 5 distinct listening ports, none outside
+the range. Since review: a bind error other than "address in use" is raised as it is, and a low port
 of 0 is refused (checked on the Mac: `0-5` refused, a busy port skipped, a used-up range and a foreign address
 reported).
 
@@ -239,6 +247,9 @@ spans. Whether each read repaints spans or refetches the chunk: NOTRUN.
 | Test: `scan` reads in large blocks | About 13 s of the 45 to 48 on fcstor007 (estimate) | The harness is shared with the append tests; the test stops reading an appended file in small pieces |
 | Product: a cache hit does not repaint spans its image already holds | The test's tail and every small reader of an appended file | A read-consistency change (an image stored by the writer still needs the repaint); needs a design and a review |
 
+Ruling (coordinator, Nov 30): row K212, OPEN; whether it blocks alpha is put to the user. The test is not changed. The
+product option is its own task, not started.
+
 Reproduce: in a copy of `tests/test_report_stepdown.py`, before `ok, summary = verify(`, time `path.open('rb',
 buffering=0)` read loops of the four sizes on `path` and on a file made by `write_bytes` of the same size, then the
 same through `Mount(c, 2, 'mnt2')`.
@@ -265,8 +276,29 @@ or expects it in a running daemon's command line: `rdma_snapshot_lag.py`, `rdma_
 `orcd_qvote/finalize.py`, `orcd_raft_kv/runner.py`. `gate_rounds.py` runs `tests/test_put_hint.py`, retired under
 W154, and two of the files above.
 
+Ruling (coordinator, Nov 30): those that no longer compile or are refused are to be deleted, or repaired where a plan,
+the recipe, a budget row or a row's reproducer names them, on a branch of their own. Not started. The coordinator parks the two
+intermittents seen in the gates above as known errors.
+
 Passed: `a11_revoke_timing.py 20`, `e2_peer_stop_loop.py --runs 1 --members 3`, `member_stop_loop.py --stops 1`. Every
 other file in `tests/live`: not examined by a run.
+
+## Whole gate on the merged head `586f0011d`
+
+Verdict: the same failures and the same tests over budget as devel's run, **PASS** as a comparison; the gate's own
+status is FAIL in this namespace, devel's too; the acceptance gate on the gate hosts: **NOTRUN**; sanitizer lists on
+this head: **NOTRUN** (its product code is that of `a7332e225` with `efsd.c` as on devel).
+
+fcstor007, as the runs below (`efsd` `df1c9826`, `efs-fuse` `ba0e692b`), 1 run: **957 commands, FAIL 18, over budget
+10, NOTRUN 3, 1131 s**. Compared with the devel run below (`21e63d19a`); devel's later commits up to `48893f6a4`
+change nothing under `src`.
+
+Rows near their limit in this run, seconds of budget (devel's run in brackets): `test_k96_status_slots_live` **9.8 of
+10** (9.0), `test_k131_rename_open` **28.2 of 30** (25.3), `test_pack_compact_progress` **29.4 of 30** (28.9). None of
+the three is fixed on this branch. `test_k122_same_chunk` and `test_posix_phase_trace` passed.
+
+Logs and result files of this run and of the formation timings: `raw2.tar.gz` beside `raw.tar.gz` (below), SHA256
+`d18af45dec2c891d467e27931176eccedfca499c5bb681d44e51491f59791d02`.
 
 ## Whole gates and sanitizer lists on `a7332e225`
 

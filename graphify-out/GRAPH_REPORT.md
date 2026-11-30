@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `0981268d1f138d5bd21837769b893a1723daef39`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 27,999 nodes, 114,605 directed typed edges, 1141 communities.
+Source base: `586f0011d97ea4edab457fac7f0d96add2bb858a`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 28,003 nodes, 114,615 directed typed edges, 1151 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -22,21 +22,21 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `answered_by`: 26
 - `calls`: 36692
 - `case_of`: 124
-- `contains`: 39407
+- `contains`: 39411
 - `contract`: 50
 - `defines`: 2371
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 14200
-- `imports_from`: 2103
+- `imports`: 14203
+- `imports_from`: 2105
 - `indirect_call`: 1438
 - `inherits`: 36
 - `invokes`: 1
 - `mentions_symbol`: 6973
 - `method`: 1744
-- `rationale_for`: 2646
+- `rationale_for`: 2647
 - `references`: 2521
 - `references_path`: 1799
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 3977}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 3978}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
