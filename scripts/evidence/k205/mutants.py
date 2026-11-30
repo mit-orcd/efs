@@ -72,6 +72,11 @@ M = [
     (RH, 'no row, no finish', 'if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK ||', 'if ((efs_meta_apply_get_inode(h->kv, ino, &row), 0) ||', SWEEP),
     (RH, 'a failed pin scan finishes nothing', 'efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n) != EFS_OK)', '(efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n), 0))', SWEEP),
     (PS, 'the pin scan stops at its cap', 'return ++a->n == a->cap;', '++a->n;\n    return 0;', PUB),
+    (PS, 'no room is refused', '|| !cap || !n)', '|| !n)', PUB),
+    (PS, 'a pin that does not parse is an error', 'if (a.rc != EFS_OK)\n        return a.rc;\n    if (rc < 0)', 'if (rc < 0)', PUB),
+    (RH, 'an aborted publication is finished', '(decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)', '(decision != EFS_TXN_COMMIT)', SWEEP),
+    (RH, 'a committed publication is finished', '(decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)', '(decision != EFS_TXN_ABORT)', SWEEP),
+    (RH, 'the sweep counts a failed drive', 'coord, recs[i].decision) != EFS_OK)\n            h->dec_sweep_fail++;', 'coord, recs[i].decision) == EFS_OK)\n            h->dec_sweep_fail++;', SWEEP),
 ]
 
 

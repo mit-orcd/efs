@@ -52,7 +52,11 @@ def main():
         fd = os.open(t.path / 'f', os.O_RDWR)
         try:
             at = time.monotonic()
-            os.ftruncate(fd, CUT)  # an error raises: errno is the result
+            try:
+                os.ftruncate(fd, CUT)
+            except OSError as e:  # the errno is the result
+                print('ftruncate(): %s after %.2f s' % (e.strerror, time.monotonic() - at), flush=True)
+                raise
             os.fsync(fd)
             took = time.monotonic() - at
         finally:

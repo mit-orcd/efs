@@ -193,11 +193,13 @@ int main(int argc, char **argv)
     verify(kv);
     assert(retires == NOK && resolves == NOK && h->dec_retired == NOK);
     unsigned tries = blocked_tries;
+    uint64_t fails = h->dec_sweep_fail;
     for (int pass = 0; pass < 6; pass++) {
         armed = host_txn_decision_sweep(h, COORD, clock_ns);
         assert(armed); /* blocked live decisions keep the shard armed */
     }
     assert(blocked_tries > tries && h->dec_scan[COORD].wraps >= 3); /* retried every round */
+    assert(h->dec_sweep_fail - fails == blocked_tries - tries); /* each failed drive is counted, once */
     verify(kv);
     free(h); efs_kv_lsm_close(kv);
 

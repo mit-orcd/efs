@@ -902,6 +902,19 @@ static void test_utimens_own_group(void)
     efs_kv_mem_free(b.kv);
 }
 
+struct pin_key { uint8_t k[EFS_KV_KEY_MAX]; uint32_t n; };
+static int pin_key_cb(void *user, const uint8_t *k, uint32_t klen, const uint8_t *v, uint32_t vlen)
+{
+    struct pin_key *p = user;
+    (void)v;
+    (void)vlen;
+    if (klen == 40 && k[19] == 0xff) { /* a retention pin: prefix, pin lane, txid */
+        memcpy(p->k, k, klen);
+        p->n = klen;
+    }
+    return 0;
+}
+
 /* K204: the pins of a file name their owners (a shrink finishes the decided ones), up to the caller's cap. */
 static void test_k204_pin_owners(void)
 {
@@ -933,6 +946,12 @@ static void test_k204_pin_owners(void)
     CHECK(efs_txn_drop(f.kv, &t, f.ish) == EFS_OK && efs_txn_drop(f.kv, &t3, f.ish) == EFS_OK &&
           efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) == EFS_OK && n == 0,
           "K204: no owner left");
+    struct pin_key pk = {.n = 0};
+    CHECK(prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_kv_scan(f.kv, pin_key_cb, &pk) == EFS_OK && pk.n == 40 &&
+          efs_kv_put(f.kv, pk.k, pk.n, (const uint8_t *)"x", 1) == EFS_OK &&
+          efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) != EFS_OK && n == 0,
+          "K204: a pin that does not parse is an error, never an owner");
     efs_kv_mem_free(f.kv);
 }
 
