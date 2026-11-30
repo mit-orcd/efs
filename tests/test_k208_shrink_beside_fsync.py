@@ -7,6 +7,7 @@ the fix A first waited for a writer view that stays BUSY until the metadata lane
 shrink every 0.2 s an overwrite lost every round: fsync() returned EIO after 30 s. Cells:
   single    five times: B shrinks once, A overwrites one published chunk and fsync()s, B shrinks once, A overwrites
             1 MiB (8 published chunks) and fsync()s.
+  large     once: B shrinks, A overwrites 8 MiB (64 published chunks) and fsync()s.
   burst     B shrinks every 0.2 s for 8 s; A write()s 1 MiB blocks over the first 16 MiB and fsync()s each.
   chunk     the same with one-chunk writes over four chunks (every write after the fourth is an overwrite).
 Criteria: every pwrite() returns its count and every fsync(), close() and ftruncate() succeeds; no round A logs for a
@@ -98,6 +99,11 @@ def main(c):
             put(8 * MIB, MIB)
         return 10
 
+    def large():
+        shrink()
+        put(16 * MIB, 8 * MIB)
+        return 1
+
     def burst(n, spots):
         def body():
             stop, made, errors = threading.Event(), [0], len(bad)
@@ -122,9 +128,10 @@ def main(c):
         return body
 
     # What the single cell overwrites is published first: only a metadata lane published to can be behind the file.
-    for off, n in ((0, CHUNK), (8 * MIB, MIB)):
+    for off, n in ((0, CHUNK), (8 * MIB, MIB), (16 * MIB, 8 * MIB)):
         put(off, n)
     cell('single', single)
+    cell('large', large)
     cell('burst', burst(MIB, 16))
     cell('chunk', burst(CHUNK, 4))
     for f, who in ((fd, 'A'), (cut, 'B')):
