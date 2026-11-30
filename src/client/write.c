@@ -11488,7 +11488,8 @@ static void *put_pool_thread(void *arg)
 
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
-        if (efs_client_rpc_past_deadline()) {
+        /* K171: a job not started when its operation is cancelled stays so. */
+        if (efs_client_rpc_past_deadline() || efs_progress_cancelled(job->rec)) {
             job->rc = EFS_ERR_BUSY;
         } else {
             efs_client_put_cohort_enter(&job->bp->cohort);
