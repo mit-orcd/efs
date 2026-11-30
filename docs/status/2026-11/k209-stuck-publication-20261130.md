@@ -239,8 +239,9 @@ cannot connect inside such a namespace, so every RDMA path reports NOTRUN), TCP.
 | 48 publication, shrink and recovery commands of `test-long` (names matched from `tests/budgets.tsv`), 4 at once | 48 of 48 exit 0 |
 
 After the later merges of devel (`b409240be`, devel `de6538f3d`): build exit 0 (10 warnings), `tests/test_pub_stage` PASS,
-the forced test below 3 of 3, in the same namespace, while the control series ran on the host. `make test` and the
-sanitizer entries were not repeated on that head. Binaries, sha256 prefixes: `efsd` `259ff9d9fd90e362`, `efs-fuse`
+the forced test below 3 of 3, and the `pub_stage` sanitizer entry under TSan and under ASan + UBSan PASS (that head holds
+wave 170's three frees, so the leak above is gone), in the same namespace, while the control series ran on the host.
+`make test` and the other six sanitizer entries were not repeated on that head. Binaries, sha256 prefixes: `efsd` `259ff9d9fd90e362`, `efs-fuse`
 `88f3a51536dfb497`, `tests/faults/efsd` `aa3c8fc83b303b9f`.
 
 ## Forced mounted test
@@ -369,8 +370,9 @@ the K171 stress and hook scripts as run, stores and logs of the three stranded r
 A run 11), logs of the other kept runs. The run tree `/tmp/efs-k204-9` was deleted.
 
 Captures of the fix: fcstor011 `~/efs-artifacts/k209-fix-20261130/` (`SHA256SUMS`, sha256
-`83a7eded0d7b2ac3be5618bbecae706f7bb5791de38280c81b1ae30ac11f399e`): unit, mutant, forced and timing logs, the output of
-every series run above, the run scripts, and the member and mount logs of the kept fix and hooked runs.
+`8fc1eab3d93abaca90c4b314fc8a86cab282b3910dff8b9305fdb926b2883688`; `PRUNED.txt`): unit, mutant, forced and timing logs,
+the output of every series run above, the run scripts, and the member and mount logs of the kept fix and hooked runs.
+The member stores those runs left, the stranded one's included, were removed.
 
 ## Not done, limits
 
