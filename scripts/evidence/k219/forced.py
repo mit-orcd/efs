@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""K219: a member stalls between the PREPAREs and the DECIDE of its transaction while another mount's report waits.
+"""K219: a member stalls between the PREPAREs and the DECIDE of its transaction.
 
-From the root of a built tree (tests/faults/efsd, efs-fuse):  python3 scripts/evidence/k219/forced.py append|plain [runs] [first]
-Each run: a fresh three-member cluster on loopback TCP, member 1 leads both groups, mounts A and B of one file.
-  append: A reopens an O_APPEND file, write()s one record and fsync()s; member 1's barrier retirement parks after its
-          PREPAREs (EFS_FAULT_RETIRE_PARK).
+From the root of a built tree (tests/faults/efsd, efs-fuse):
+    python3 scripts/evidence/k219/forced.py append|plain [runs] [first] [stop|control|scan]
+Each run: a fresh three-member cluster on loopback TCP, member 1 leads both groups, mounts A and B of one file. Only
+member 1 gets the park hook, so a member that takes over parks nothing.
+  append: four writers have appended to the file, then A reopens it O_APPEND, write()s one record and fsync()s;
+          member 1's barrier retirement parks after its PREPAREs (EFS_FAULT_RETIRE_PARK).
   plain:  A pwrite()s 16 MiB and fsync()s; member 1's publication parks after its PREPAREs (EFS_FAULT_TXN_BARRIER).
-Parked: both groups' leadership moves to member 2 (member 1 alive, so mount B learns it), B pwrite()s 4 KiB, member 1
-gets SIGSTOP, B fsync()s (its report goes to member 2), after S seconds (0.6 to 2.0 over the runs) SIGCONT and the
-park is released. Printed per run: what each fsync() returned and after how long, the bytes read back, the recoveries
-member 2 logged, and member 1's line for the refused report. Exit 0 when every run reached its end; an errno is a
-result, not a failure of the script.
+Parked, then S seconds (0.6 to 2.0 over the runs):
+  stop:    mount B pwrite()s 4 KiB, member 1 gets SIGSTOP, B fsync()s, SIGCONT after S and the park ends at once.
+  control: as stop with no SIGSTOP and no SIGCONT.
+  scan:    no B call. SIGSTOP, SIGCONT after S, and the park ends when member 2 or 3 has logged a recovery ABORT (the
+           5 s transaction scan of a new leader) or 13 s after it began (the hooks let go at 15 s).
+Nothing is asked of member 1 while it is parked: a leader transfer or a raft-status request waits for the park to end.
+A run whose park lasted 5 s or more also meets the 5 s transaction scan: its line says so. Printed per run: what each
+fsync() returned and after how long, the bytes read back through a fresh mount, the recoveries the members logged and
+member 1's lines for the refused transaction. Exit 0 when every run reached its end; an errno is a result, not a
+failure of the script.
 """
 import errno, os, re, shutil, signal, sys, tempfile, threading, time
 from pathlib import Path
@@ -22,7 +29,9 @@ from k33_daemons import Cluster, Mount, fuse_ok, place_leaders  # noqa: E402
 shape = sys.argv[1]
 runs = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 first = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-assert shape in ('append', 'plain') and fuse_ok()
+case = sys.argv[4] if len(sys.argv) > 4 else 'stop'
+assert shape in ('append', 'plain') and case in ('stop', 'control', 'scan') and fuse_ok()
+HOOK = 'EFS_FAULT_RETIRE_PARK' if shape == 'append' else 'EFS_FAULT_TXN_BARRIER'
 REC = 4096
 BIG = 16 << 20
 FAR = 32 << 20
@@ -47,11 +56,12 @@ def one(n, stop_s):
     park = work / 'park'
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_') and not k.startswith('EFS_TEST_')}
     env['EFS_TRANSPORT'] = 'tcp'
-    env['EFS_FAULT_RETIRE_PARK' if shape == 'append' else 'EFS_FAULT_TXN_BARRIER'] = str(park)
+    env[HOOK] = str(park)
     c, mounts, stopped = None, [], None
     try:
         c = Cluster(work, 'c', [1, 2, 3], env)
         c.start(1)
+        del c.env[HOOK]
         c.start(2, join=1)
         c.start(3, join=1)
         for i in (1, 2, 3):
@@ -65,11 +75,18 @@ def one(n, stop_s):
         name = 'f.dat'
         (a.path / name).write_bytes(b'')
         if shape == 'append':
-            fd = os.open(a.path / name, os.O_WRONLY | os.O_APPEND)
-            for i in range(8):
-                os.write(fd, bytes([65 + i]) * REC)
-            os.fsync(fd)
-            os.close(fd)
+            def seed(i):  # as tests/test_k148_dead_coordinator.py: four writers leave four lanes' barriers
+                fd = os.open(a.path / name, os.O_WRONLY | os.O_APPEND)
+                for _ in range(8):
+                    assert os.write(fd, bytes([65 + i]) * REC) == REC
+                os.fsync(fd)
+                os.close(fd)
+            seeds = [[] for _ in range(4)]
+            for t in [call(seeds[i], lambda i=i: seed(i)) for i in range(4)]:
+                t.join(timeout=120)
+            assert all(o and o[0][0] == '0' for o in seeds), 'seed writers: %r' % seeds
+            head = (a.path / name).read_bytes()
+            assert len(head) == 32 * REC, len(head)
         fb = os.open(b.path / name, os.O_RDWR)
         fa = os.open(a.path / name, os.O_WRONLY | (os.O_APPEND if shape == 'append' else 0))
         if shape == 'append':
@@ -92,30 +109,37 @@ def one(n, stop_s):
         while not ready.exists():
             assert time.monotonic() < end and ta.is_alive(), 'nothing parked: A ' + repr(ra)
             time.sleep(0.005)
-        if shape == 'append':
-            x = [i for i in (1, 2, 3) if 'K148 fault: retirement parked' in c.log(i)]
-        else:
-            pid = int(re.search(r'pid=(\d+)', ready.read_text())[1])
-            x = [i for i in (1, 2, 3) if c.procs[i].pid == pid]
-        assert x == [1], 'parked on member %r' % x
-        place_leaders(c, 2)
-        warm = os.open(b.path / 'warm.dat', os.O_WRONLY | os.O_CREAT, 0o600)  # B learns the new leaders
-        os.write(warm, b'w' * REC)
-        os.fsync(warm)
-        os.close(warm)
+        parked_at = time.monotonic()
         body_b = b'B' * REC
-        assert os.pwrite(fb, body_b, FAR) == REC
+        if case != 'scan':
+            assert os.pwrite(fb, body_b, FAR) == REC
         marks = {i: len(c.log(i)) for i in (1, 2, 3)}
-        os.kill(c.procs[1].pid, signal.SIGSTOP)
-        stopped = c.procs[1].pid
-        tb = call(rb, lambda: os.fsync(fb))
-        time.sleep(stop_s)  # the forced stall's length, the case's parameter
-        os.kill(stopped, signal.SIGCONT)
-        stopped = None
+        stop_at = time.monotonic()
+        if case != 'control':
+            os.kill(c.procs[1].pid, signal.SIGSTOP)
+            stopped = c.procs[1].pid
+        tb = call(rb, lambda: os.fsync(fb)) if case != 'scan' else None
+        time.sleep(max(0.0, stop_s - (time.monotonic() - stop_at)))  # the forced stall's length, the case's parameter
+        if stopped:
+            os.kill(stopped, signal.SIGCONT)
+            stopped = None
+        note = ''
+        if case == 'scan':
+            note = 'no recovery ABORT seen on member 2 or 3'
+            while time.monotonic() < parked_at + 13:
+                if any(re.search(r'txn-recover [^\n]*-> ABORT', c.log(i)[marks[i]:]) for i in (2, 3)):
+                    note = 'recovery ABORT seen %.2f s after the park began' % (time.monotonic() - parked_at)
+                    break
+                time.sleep(0.01)
         park.unlink()
+        parked = time.monotonic() - parked_at
+        x = [i for i in (1, 2, 3) if 'K148 fault: retirement parked' in c.log(i)] if shape == 'append' else \
+            [i for i in (1, 2, 3) if 'pid=%d ' % c.procs[i].pid in ready.read_text()]
+        assert x == [1], 'parked on member %r' % x
         for t, who in ((ta, 'A'), (tb, 'B')):
-            t.join(timeout=120)
-            assert not t.is_alive(), who + ' fsync() still running after 120 s'
+            if t:
+                t.join(timeout=120)
+                assert not t.is_alive(), who + ' fsync() still running after 120 s'
         for f in (fa, fb):
             try:
                 os.close(f)
@@ -125,21 +149,26 @@ def one(n, stop_s):
         mounts.append(r)
         data = (r.path / name).read_bytes()
         if shape == 'append':
-            head = b''.join(bytes([65 + i]) * REC for i in range(8))
-            a_back = 'A record once' if data[:len(head)] == head and data.count(body_a) == 1 else \
-                'A record x%d, head %s' % (data.count(body_a) // 1, data[:len(head)] == head)
+            a_back = 'A record x%d, earlier records %s' % (
+                data.count(body_a), 'exact' if data[:len(head)] == head else 'DIFFER')
         else:
             a_back = 'A bytes exact' if data[:BIG] == body_a else 'A bytes differ'
-        b_back = 'B bytes exact' if data[FAR:FAR + REC] == body_b else 'B bytes absent'
+        b_back = 'B not written' if case == 'scan' else \
+            'B bytes exact' if data[FAR:FAR + REC] == body_b else 'B bytes absent'
         recov = []
         for i in (1, 2, 3):
             recov += ['n%d %s' % (i, m) for m in re.findall(
                 r'txn-recover shard=\d+ coord=\d+ parts=\d+ age=[0-9.]+s -> \w+(?: \(resolved\))? pin_only=\d',
                 c.log(i)[marks[i]:])]
-        why = re.findall(r'report resolve ino=\d+ rc=-?\d+ why=\S+', c.log(1)[marks[1]:])
-        fail = re.findall(r'txn-commit coord=\d+ parts=\d+ decide rc=-?\d+', c.log(1)[marks[1]:])
-        print('run %2d stop %.2f s: A fsync() %s after %.2f s; B fsync() %s after %.2f s; size %d, %s, %s' %
-              (n, stop_s, ra[0][0], ra[0][1], rb[0][0], rb[0][1], len(data), a_back, b_back), flush=True)
+        mine = c.log(1)[marks[1]:]
+        why = re.findall(r'report resolve ino=\d+ rc=-?\d+ why=\S+', mine)
+        fail = re.findall(r'txn-commit coord=\d+ parts=\d+ decide rc=-?\d+', mine)
+        second = 'not issued' if tb is None else '%s after %.2f s' % (rb[0][0], rb[0][1])
+        print('run %2d %s %.2f s, parked %.2f s%s: A fsync() %s after %.2f s; B fsync() %s; size %d, %s, %s' %
+              (n, case, stop_s, parked, ' (5 s scan too)' if parked >= 5 else '', ra[0][0], ra[0][1],
+               second, len(data), a_back, b_back), flush=True)
+        if note:
+            print('        %s' % note, flush=True)
         print('        recoveries logged: %s' % (recov or 'none'), flush=True)
         print('        member 1: %s' % ((why + fail) or 'no refused report line'), flush=True)
     finally:
@@ -163,5 +192,5 @@ for n in range(first, first + runs):
     except Exception as e:  # the run did not reach its end: say so and go on
         bad += 1
         print('run %2d NOT COMPLETED: %s' % (n, str(e)[:600]), flush=True)
-print('%s: %d of %d runs reached their end' % (shape, runs - bad, runs))
+print('%s %s: %d of %d runs reached their end' % (shape, case, runs - bad, runs))
 sys.exit(1 if bad else 0)
