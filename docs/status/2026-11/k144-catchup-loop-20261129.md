@@ -192,7 +192,14 @@ Series 3 to 5 were built the same way (`587e15d2c`; on `amd` from `git archive`,
 | `efs-mgmt` | `6e2e50089eab09d1ff1db77857b17b259f9fc556b5acf79beed2f9f353b0886f` | `49647c38c1473aa062a20d149cd596d3ad184f864f9202c068e74384c10e9a70` | `3476f0cc4a047ea328dbf2574f893df7703ccab432ad74d24e57e15999d227cd` |
 | `tests/faults/efsd` | `d381a15fbf6f0491185b4df8ffea2f5272f8295f0705e37510cdb7244317c4a2` | `1b62eaa62388afe4d4b4fd6c7a90a59f45ac386aa099bbfa5c18406cd3571ad0` | `87949dbfdfd5bbbf31d300efd6b8bc0b8ce791e5aba1431ba944ac77142df711` |
 
-From the root of a built tree (for series 2 to 5, copy `scripts/evidence/k144/` into the `587e15d2c` tree, and for the
+Series 6 ran on `fcstor013` on a rebuild of `587e15d2c` (Nov 30 01:42 EST; the series 4 tree had been deleted;
+same method, 1,514 files checked with 0 differences, 10 warnings), so its hashes differ from the column above:
+`efsd` `ab5fd0dfe1e6e50659a8c224eae78a433350a97a72396508c28c10d968d323d8`,
+`efs-fuse` `25fc1a2c7790635bce13283c48f8e1a31242136df470375bdb842494906c6a75`,
+`efs-mgmt` `7bf7342be066d542ccfd830ecba2ea76fbbdc20b1034e21639513d95395202fb`,
+`tests/faults/efsd` `b7fc2de46c6db163e4dd914a5192e345c7a75fda592d83ea2d603be8b1709859`.
+
+From the root of a built tree (for series 2 to 6, copy `scripts/evidence/k144/` into the `587e15d2c` tree, and for the
 port mode `scripts/evidence/k185/gate_ports.py`):
 
 ```bash
@@ -200,7 +207,7 @@ make -j8 all test-bins tests/faults/efsd tests/faults/mapttl-client
 sh scripts/evidence/k144/loop.sh /tmp/k144-out /tmp/k144-run 5 4500
 ```
 
-Series 6 used `5 43200` and ran on the series 4 build. `python3 scripts/evidence/k144/classify.py HITDIR/1.json` repeats
+Series 6 used `5 43200` on its own build (below). `python3 scripts/evidence/k144/classify.py HITDIR/1.json` repeats
 the identification of a kept hit. Series 3 to 5 use `1 10800` in place of `5 4500`; on a host without user namespaces,
 set `PORTS=18600-18699`. In that mode nothing kills what a timed-out test leaves behind: look for its daemons and mounts
 afterwards. [`summary.py`](../../../scripts/evidence/k144/summary.py) `/tmp/k144-out` prints the counts and rates of
