@@ -2,8 +2,10 @@
 
 What an operator needs for the real Stage 2 run, in one place. The driver's rules (verdicts, ceilings, combine) stay on the
 [driver page](candidate-run-driver-20261124.md); the findings behind these steps are on the
-[readiness page](stage2-readiness-20261129.md). Nothing on this page is evidence; none of its commands has run as written
-here.
+[readiness page](stage2-readiness-20261129.md). Nothing on this page is evidence. In the Nov 30 rehearsals (build
+`442c86344`) two of its commands ran as written, their directories filled in: the section 4 line on the `SK` soak of
+fcstor012 (it printed `PASS NOTRUN 8 True 0`) and `--combine` on the `OT` and `OR` attempts of fcstor003. The others have
+not run as written here.
 
 ## 1. Hosts
 
@@ -27,6 +29,13 @@ Both, before the start:
   rank to a core and its second case runs 36. They keep the default
   `--mpivars /usr/mpi/gcc/openmpi-5.0.10rc2.2605121430/bin/mpivars.sh`. Both paths must exist. The IOR of section 5 is a
   different (MPICH) build.
+- **Known source of false wrong reads on el9 hosts** (kernel 5.14; the [K010](../k/K010.md) fork limitation, how
+  [K144](../k/K144.md) arose): `scripts/d4_progress.py`, run by gate `d4-progress` of the Q cells (rows K147, K157,
+  K173), still forks while one of its threads reads a mount, so a read can return old bytes in part of a page. A wrong
+  read it reports there may be this: the driver's verdict stands, keep the log and the bytes for the coordinator. Until
+  changed, `tests/live/gc_reclamation.py --replication-pressure` and `tests/live/nfs_publication_stress.py` pointed at a
+  mount do the same; no group runs either of them that way. The shared test harness no longer does (wave 171, so build
+  from `de6538f3d` or later).
 - `Hb` needs no namespace. The groups file (and the `k05-partition` own run) passes no `--partition`, so
   `partition_client.py` partitions by SIGSTOP. Only a hand run with `--partition netns`, which no group makes, re-executes
   itself under `unshare -rnm` and needs unprivileged user, network and mount namespaces with veth and FUSE (TCP only).

@@ -117,3 +117,30 @@ for failed_exit in (False, True):
         assert not c.mounts, 'a failed mount constructor left itself registered'
         assert (c.dir / 'mount.log').exists()
 print('K33 failed mount constructor: child joined, fixture/log retained on exit and timeout PASS')
+
+# A new store that asks its seed before the seed listens loses a join retry: its
+# daemon starts only after a live seed has logged that it is up. Every other start
+# (the seed, a restart, a seed that is down on purpose or is itself joining, an
+# address or discovery) does not wait.
+with tempfile.TemporaryDirectory(prefix='efs-start-order-') as directory:
+    def start(join, seed_alive=True, seed_expected=False, seed_args=(), stored=False):
+        events = []
+        w = object.__new__(k.Cluster)
+        w.dir = Path(tempfile.mkdtemp(dir=directory))
+        w.env, w.hosts, w.ports, w.disc_port, w._wd = {}, {}, {1: 1, 2: 2}, 3, True
+        w.expected = {1} if seed_expected else set()
+        w.procs = {1: SimpleNamespace(args=['efsd', *seed_args], poll=lambda: None if seed_alive else 1)}
+        w.wait_log = lambda i, pattern: events.append((i, pattern))
+        if stored:
+            (w.dir / 'n2').mkdir()
+            (w.dir / 'n2' / 'member').touch()
+        with patch.object(k.subprocess, 'Popen', side_effect=lambda *a, **kw: events.append('spawn')):
+            w.start(2, join=join)
+        return events
+
+    assert start(1) == [(1, r'raft-host: up '), 'spawn']
+    for case in (dict(join=None), dict(join='discover'), dict(join='127.0.0.1:1'), dict(join=1, stored=True),
+                 dict(join=1, seed_alive=False), dict(join=1, seed_expected=True),
+                 dict(join=1, seed_args=('--join',))):
+        assert start(**case) == ['spawn'], case
+print('K33 start order: a new store waits for its live seed to be up, nothing else waits PASS')
