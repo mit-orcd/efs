@@ -1,5 +1,6 @@
 /* Session + lease Raft cmds inside efs_sim (§10 step 8 / I23 / I19). */
 #include "sim_internal.h"
+#include "efs/byteorder.h"
 #include "efs/session.h"
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
@@ -10,17 +11,6 @@
 #define CMD_MAX        64
 
 
-static void wr64(uint8_t *p, uint64_t v)
-{
-    efs_store_be32(p, (uint32_t)(v >> 32));
-    efs_store_be32(p + 4, (uint32_t)v);
-}
-
-
-static uint64_t rd64(const uint8_t *p)
-{
-    return ((uint64_t)efs_load_be32(p) << 32) | efs_load_be32(p + 4);
-}
 
 static int pack_hdr(uint8_t *out, uint8_t sub, const uint8_t *uuid)
 {
@@ -140,16 +130,16 @@ int sim_sess_apply(struct sim_server *s, uint8_t group, const uint8_t *cmd,
         if (clen < 38)
             break;
         epoch = efs_load_be32(cmd + 18);
-        ino = rd64(cmd + 22);
-        gen = rd64(cmd + 30);
+        ino = efs_load_be64(cmd + 22);
+        gen = efs_load_be64(cmd + 30);
         rc = efs_lease_open(s->disk, ino, gen, uuid, epoch);
         break;
     case EFS_MD_SESS_LEASE_CLOSE:
         if (clen < 38)
             break;
         epoch = efs_load_be32(cmd + 18);
-        ino = rd64(cmd + 22);
-        gen = rd64(cmd + 30);
+        ino = efs_load_be64(cmd + 22);
+        gen = efs_load_be64(cmd + 30);
         rc = efs_lease_close(s->disk, ino, gen, uuid, epoch);
         /* Mirror of raft_host apply: last close drops the inode's locks
          * (the kernel never relays a flock UNLOCK on close) and drains
@@ -199,7 +189,7 @@ int sim_sess_apply(struct sim_server *s, uint8_t group, const uint8_t *cmd,
     case EFS_MD_SESS_RECLAIM:
         if (clen < 26)
             break;
-        ino = rd64(cmd + 18);
+        ino = efs_load_be64(cmd + 18);
         rc = efs_meta_apply_reclaim(s->disk, ino);
         /* Mirror raft_host's session-apply catch-all: a duplicate reclaim
          * (the last close already reclaimed) is idempotent OK, and the
@@ -446,8 +436,8 @@ int efs_sim_open(struct efs_sim *sim, int client, efs_ino_t ino)
         return rc;
     n = (uint32_t)pack_hdr(cmd, EFS_MD_SESS_LEASE_OPEN, uuid);
     efs_store_be32(cmd + n, epoch);
-    wr64(cmd + n + 4, ino);
-    wr64(cmd + n + 12, gen);
+    efs_store_be64(cmd + n + 4, ino);
+    efs_store_be64(cmd + n + 12, gen);
     n += 20;
     return propose_sess(sim, sh, cmd, n);
 }
@@ -472,8 +462,8 @@ int efs_sim_close(struct efs_sim *sim, int client, efs_ino_t ino)
         return rc;
     n = (uint32_t)pack_hdr(cmd, EFS_MD_SESS_LEASE_CLOSE, uuid);
     efs_store_be32(cmd + n, epoch);
-    wr64(cmd + n + 4, ino);
-    wr64(cmd + n + 12, gen);
+    efs_store_be64(cmd + n + 4, ino);
+    efs_store_be64(cmd + n + 12, gen);
     n += 20;
     return propose_sess(sim, sh, cmd, n);
 }
@@ -487,7 +477,7 @@ int efs_sim_reclaim(struct efs_sim *sim, efs_ino_t ino)
         return EFS_ERR_INVAL;
     memset(uuid, 0, sizeof(uuid));
     n = (uint32_t)pack_hdr(cmd, EFS_MD_SESS_RECLAIM, uuid);
-    wr64(cmd + n, ino);
+    efs_store_be64(cmd + n, ino);
     n += 8;
     sh = efs_kv_inode_shard(ino);
     return propose_sess(sim, sh, cmd, n);

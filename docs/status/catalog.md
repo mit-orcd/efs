@@ -271,3 +271,8 @@ Complete navigation to top-level status ledgers as of October 15, 2026. Grouping
 - [ORCD queued-read-vote OFF/ON decision and W121 readback finding](2026-10/orcd-queued-read-vote-20261016.md) — October16; keep experiment reverted.
 
 - [Apply abort ownership trial and W172 counter regression](2026-11/apply-abort-ownership-20261112.md).
+
+## Preserved status-index checkpoints
+
+- [November 29 pre-N1 landing-page checkpoint](2026-11/ledger/20261129-007-status-index-checkpoint.md): all original source IDs, failures, owed gates and topic links preserved with relative links rebased. Historical run claims are not current inventories; follow each owner for later dispositions.
+- [N1 correction and preservation audit](../evidence/2026-11-29-efficiency-n1.md).

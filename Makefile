@@ -319,6 +319,8 @@ test-report-pressure:
 	python3 tests/test_kv_snap_growth.py
 	python3 tests/test_query_path_linear.py
 	python3 tests/test_sim_be64.py
+	python3 tests/test_sim_be64_d5.py
+	python3 tests/test_status_index_bounds.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
 	python3 tests/test_pack_base_reads.py
@@ -566,6 +568,7 @@ docs-check:
 	python3 docs/check-architecture.py
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
+	python3 tests/test_status_index_bounds.py
 	python3 scripts/gen_ledger.py
 	python3 scripts/check_guide_counts.py
 	python3 scripts/check_concern_map.py docs/how-it-works/write-path-map.md src/client/write.c src/client/put_window.c
@@ -1782,6 +1785,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_bench_profile.py
 	python3 tests/test_query_subtree_negative.py
 	python3 tests/test_query_sort_peak_negative.py
+	python3 tests/test_query_dirty_fallback_negative.py
 	EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1 ./tests/test_query_delta
 	python3 tests/test_raft_rotate_stall.py
 	python3 tests/test_leak_gate.py
@@ -1796,6 +1800,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	./tests/test_kv_insertion_buffer
 	python3 tests/test_make_test_summary_runner.py
 	./tests/test_query_disk_io
+	./tests/test_query_disk_io dirty-ascending
+	./tests/test_query_disk_io dirty-descending
+	./tests/test_query_disk_io dirty-mixed
+	./tests/test_query_disk_io dirty-deep
 	./tests/test_raft_store
 	./tests/test_meta_apply
 	python3 tests/test_put_retry_budget.py

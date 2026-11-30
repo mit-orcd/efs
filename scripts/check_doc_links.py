@@ -67,15 +67,67 @@ def orphan_scripts():
     return [f for f in git_files("scripts/evidence") if f not in cited]
 
 
+def status_index_errors(text):
+    """Enforce W171 phase 1a's established landing-page bounds."""
+    lines = text.splitlines()
+    errors = []
+    if len(lines) >= 120:
+        errors.append(f"status index has {len(lines)} lines (must be under 120)")
+    current = False
+    table = False
+    header_cells = None
+    fence = None
+    efforts = 0
+    for line in lines:
+        m = re.match(r"\s*(`{3,}|~{3,})", line)
+        if m and (fence is None or (m[1][0] == fence[0] and len(m[1]) >= len(fence))):
+            fence = None if fence else m[1]
+            header_cells = None
+            table = False
+            continue
+        if fence:
+            continue
+        if line.startswith("## "):
+            current = line.strip() == "## Current"
+            table = False
+            header_cells = None
+            continue
+        if not current:
+            continue
+        # A table starts with a header followed immediately by a separator;
+        # column labels are presentation, not part of the effort-count contract.
+        row = CODE.sub("", line).replace(r"\|", "")
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        if "|" not in row or len(cells) < 2:
+            table = False
+            header_cells = None
+            continue
+        separator = all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
+        if not table and separator and header_cells == len(cells):
+            table = True
+            header_cells = None
+        elif table:
+            if not separator:
+                efforts += 1
+        else:
+            header_cells = len(cells)
+    if efforts > 10:
+        errors.append(f"Current table has {efforts} efforts (maximum 10)")
+    return errors
+
+
 def main():
     bad = [(p, n, t) for p in md_files() for n, t in dangling(p)]
     for p, n, t in bad:
         print(f"{p.relative_to(ROOT)}:{n}: dangling link {t}")
+    bounds = status_index_errors((ROOT / "docs/status/README.md").read_text())
+    for error in bounds:
+        print(f"docs/status/README.md: {error}")
     orphans = orphan_scripts()
     for f in orphans:
         print(f"{f}: orphan script (no docs/ page names it)")
     print(f"check_doc_links: {len(bad)} dangling link(s), {len(orphans)} orphan script(s)")
-    return 1 if bad or orphans else 0
+    return 1 if bad or orphans or bounds else 0
 
 
 if __name__ == "__main__":

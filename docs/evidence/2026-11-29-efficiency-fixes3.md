@@ -1,5 +1,12 @@
 # Third efficiency fixes — integration qualification
 
+Follow-up routing: [W173 fourth review](2026-11-29-efficiency-review4.md)
+tracks E7/D5 fixes now in progress; its N1 finding follows existing W171
+([status-index correction](2026-11-29-efficiency-n1.md)). This page remains
+the latest completed efficiency qualification until the follow-up qualification
+is recorded. Earlier [second fixes](2026-11-29-efficiency-fixes2.md) and
+[first fixes](2026-11-28-efficiency-review.md) retain their original results.
+
 Purpose: qualify E5, E6 and D4 from the
 [third efficiency review](2026-11-29-efficiency-review3.md).
 Current verdict: E5/E6/D4 are qualified for their scoped devel merge by source

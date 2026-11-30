@@ -2,6 +2,7 @@
  * Odd shards stay on GROUP_SHARD (root = 1); even shards use GROUP_SHARD2
  * so a scattering MKDIR has two independent logs (I17). */
 #include "sim_internal.h"
+#include "efs/byteorder.h"
 #include "efs/kv_key.h"
 #include "efs/txn.h"
 #include "efs/dir_layout.h"
@@ -21,17 +22,6 @@
 #define TXN_RESOLVE  3
 
 
-static void wr64(uint8_t *p, uint64_t v)
-{
-    efs_store_be32(p, (uint32_t)(v >> 32));
-    efs_store_be32(p + 4, (uint32_t)v);
-}
-
-
-static uint64_t rd64(const uint8_t *p)
-{
-    return ((uint64_t)efs_load_be32(p) << 32) | efs_load_be32(p + 4);
-}
 
 static int raft2_apply(void *app, uint64_t index, uint64_t term,
                        const uint8_t *cmd, uint32_t clen)
@@ -242,7 +232,7 @@ static uint32_t pack_prep(uint8_t *out, int kind, const struct efs_txid *t,
     memcpy(out + n, key, klen);
     n += klen;
     if (kind == EFS_TXN_EXCL) {
-        wr64(out + n, expected);
+        efs_store_be64(out + n, expected);
         out[n + 8] = (uint8_t)op;
         efs_store_be32(out + n + 9, vlen);
         n += 13;
@@ -251,7 +241,7 @@ static uint32_t pack_prep(uint8_t *out, int kind, const struct efs_txid *t,
             n += vlen;
         }
     } else if (kind == EFS_TXN_GUARD) {
-        wr64(out + n, expected);
+        efs_store_be64(out + n, expected);
         n += 8;
     } else if (kind == EFS_TXN_REDUCE && red) {
         efs_txn_encode_reduce(out + n, red);
@@ -541,7 +531,7 @@ static int mkdir_build(struct efs_sim *sim, int client, efs_ino_t parent,
         rc = efs_meta_pack_inode(&crow, v_cino, sizeof(v_cino));
     if (rc != EFS_OK)
         return rc;
-    wr64(v_alloc, next);
+    efs_store_be64(v_alloc, next);
 
     rc = efs_kv_key_dentry(dsh, parent, name, k_dent, &kd);
     if (rc == EFS_OK)
@@ -573,9 +563,9 @@ static int mkdir_build(struct efs_sim *sim, int client, efs_ino_t parent,
         uint32_t sn = 8;
         int gr = efs_kv_get(dkv, k_dseq, ks, sb, &sn);
 
-        seq = (gr == EFS_OK && sn >= 8) ? rd64(sb) : 0;
+        seq = (gr == EFS_OK && sn >= 8) ? efs_load_be64(sb) : 0;
     }
-    wr64(v_dseq, seq + 1);
+    efs_store_be64(v_dseq, seq + 1);
 
     memset(p, 0, sizeof(*p));
     rc = sim_txn_parts_add(p, psh);
