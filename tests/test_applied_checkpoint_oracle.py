@@ -17,6 +17,62 @@ def record(index):
 
 
 class Oracle(unittest.TestCase):
+    @staticmethod
+    def status():
+        return ('node 3 root=1 salt=7 groups=2\n'
+                ' group 0 hosted=1 role=FOLLOWER leader=0 term=1 commit=12 applied=12 voters=0x7 joint=0 retired=0\n'
+                ' group 2 hosted=1 role=FOLLOWER leader=1 term=1 commit=21 applied=21 voters=0xe joint=0 retired=0\n')
+
+    def test_dual_group_follower_admission(self):
+        status = self.status()
+        proof = replay.follower_status(status)
+        self.assertTrue(proof['ready'])
+        self.assertEqual(proof['node_id'], 3)
+        for changed in (status.replace('hosted=1', 'hosted=0', 1),
+                        status.replace('FOLLOWER', 'LEADER', 1),
+                        status.replace('joint=0', 'joint=1', 1),
+                        status.replace('retired=0', 'retired=1', 1),
+                        status.replace('commit=12 applied=12', 'commit=0 applied=0'),
+                        status.replace('applied=12', 'applied=11')):
+            with self.subTest(changed=changed):
+                self.assertFalse(replay.follower_status(changed)['ready'])
+        for changed in ('', status.splitlines()[0], status+status.splitlines()[1]+'\n',
+                        status.replace('group 2', 'group 0')):
+            with self.assertRaises(AssertionError):
+                replay.follower_status(changed)
+
+    def test_selected_fault_process_endpoint_root_and_environment(self):
+        from types import SimpleNamespace
+        root, work = Path('/fixture/n4'), Path('/fixture/work')
+        endpoint = '127.0.0.1:22503'
+        processes = [SimpleNamespace(args=['/fixture/efsd', endpoint, str(root)])]
+        identities = [dict(pid=4, fault_scope=str(work/'applied-marker-fault'),
+                           preload=str(work/'applied-checkpoint-fault.so'))]
+        proof = replay.fault_identity(processes, identities, endpoint, root, work)
+        self.assertEqual(replay.TARGET, 3)
+        self.assertEqual((proof['endpoint'], proof['physical_root'], proof['fixture_index']),
+                         (endpoint, str(root), 3))
+        for field in ('fault_scope', 'preload'):
+            bad = dict(identities[0]);bad[field] = '/wrong'
+            with self.assertRaises(AssertionError):
+                replay.fault_identity(processes, [bad], endpoint, root, work)
+        with self.assertRaises(AssertionError):
+            replay.fault_identity(processes, identities, '127.0.0.1:22502', root, work)
+        with self.assertRaises(AssertionError):
+            replay.fault_identity(processes, identities, endpoint, Path('/wrong'), work)
+        with self.assertRaises(AssertionError):
+            replay.fault_identity(processes*2, identities*2, endpoint, root, work)
+
+    def test_harness_shares_applied_target_and_keeps_wal_target(self):
+        tree = ast.parse((SOURCE.parent/'gc_reclamation.py').read_text())
+        start = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name=='start')
+        self.assertTrue(any(isinstance(n, ast.ImportFrom) and n.module=='applied_checkpoint_replay'
+                            and any(x.name=='TARGET' and x.asname=='applied_target' for x in n.names)
+                            for n in ast.walk(start)))
+        branches = [ast.unparse(n.test) for n in ast.walk(start) if isinstance(n, ast.If)]
+        self.assertIn('a.applied_checkpoint_replay_only and i == applied_target', branches)
+        self.assertIn('a.kv_wal_persistence_only and i == 2', branches)
+
     def test_absent_hints_require_covering_cold_cursors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -88,6 +144,7 @@ class Oracle(unittest.TestCase):
                     return type('Result', (), {'stdout': cold})()
                 ns = dict(stop=lambda **kw: events.append('stop'), checkpoints=lambda: {0: None, 2: None},
                           baseline={0: None, 2: None}, work=work, fault_log_start=len(stale),
+                          fault_log=work/'n3.log',
                           mgmt=Path('/fixture/efs-mgmt'), run=run, roots=[None, None, work], target=2,
                           validate_cursor_proof=replay.validate_cursor_proof, old={0: 0, 2: 0},
                           before={0: (10, 10), 2: (20, 20)}, gate=gate,

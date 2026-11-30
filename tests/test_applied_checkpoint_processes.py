@@ -57,9 +57,10 @@ class ProcessIdentity(unittest.TestCase):
         exercise.body = exercise.body[:end]+[ast.Return(value=ast.Name(id='identities', ctx=ast.Load()))]
         tree = ast.fix_missing_locations(ast.Module(body=[exercise], type_ignores=[]))
         namespace = dict(vars(replay))
+        namespace['fault_identity'] = Mock(return_value={})
         exec(compile(tree, str(SOURCE), 'exec'), namespace)
         args = SimpleNamespace(server_binary=None, port=22500)
-        call_args = [args,self.root,[],self.root,None,None,None,None,None,None,None]
+        call_args = [args,self.root,[self.root]*4,self.root,None,None,None,None,None,None,None]
         if any(arg.arg=='servers' for arg in exercise.args.args):
             call_args.append(self.processes)
         with patch.object(replay.subprocess, 'check_output', side_effect=AssertionError('must not discover processes')):
@@ -97,7 +98,8 @@ class ProcessIdentity(unittest.TestCase):
         tree = ast.parse((Path(__file__).parent/'live/gc_reclamation.py').read_text())
         branch = next(node for node in ast.walk(tree) if isinstance(node, ast.If)
                       and ast.unparse(node.test)=='a.applied_checkpoint_replay_only'
-                      and any(isinstance(x, ast.ImportFrom) for x in node.body))
+                      and any(isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id=='exercise'
+                              for x in ast.walk(node)))
         calls = [node for node in ast.walk(branch) if isinstance(node, ast.Call)
                  and isinstance(node.func, ast.Name) and node.func.id=='exercise']
         self.assertEqual(ast.unparse(calls[0].args[-1]), 'servers')

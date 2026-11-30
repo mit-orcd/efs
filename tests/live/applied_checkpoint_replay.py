@@ -20,6 +20,8 @@ def daemon_identities(processes):
 
 
 GROUPS = (0, 2)
+# Launch order 0,1,3,2 forms endpoint+3 as member 3; it hosts both groups.
+TARGET = 3
 
 
 def marker_hints(root):
@@ -65,12 +67,41 @@ def validate_cursor_proof(text, old, frontiers):
     return cursors
 
 
+def follower_status(text):
+    """Parse complete hosted-group status without accepting absent/zero rows."""
+    header = re.search(r'^node (\d+) root=', text, re.M)
+    rows = re.findall(r'^\s*group (\d+) hosted=(\d+) role=([\w-]+) leader=(-?\d+) term=\d+ '
+                      r'commit=(\d+) applied=(\d+) voters=(0x[0-9a-f]+) joint=(\d+) retired=(\d+)', text, re.M)
+    assert header and len(rows)==2 and {int(row[0]) for row in rows}==set(GROUPS), ('incomplete follower status', text)
+    groups = {int(g): dict(hosted=int(h), role=role, leader=int(leader), commit=int(c), applied=int(a),
+                          voters=int(v,16), joint=int(j), retired=int(r))
+              for g,h,role,leader,c,a,v,j,r in rows}
+    ready = all(row['hosted']==1 and row['role']=='FOLLOWER' and not row['joint'] and not row['retired']
+                and row['commit']>0 and row['applied']==row['commit'] for row in groups.values())
+    return dict(node_id=int(header[1]), groups=groups, ready=ready)
+
+
+def fault_identity(processes, identities, endpoint, root, work):
+    selected = [i for i, proc in enumerate(processes) if endpoint in proc.args]
+    assert len(selected)==1, ('fault endpoint must identify one owned daemon', endpoint)
+    index = selected[0]
+    identity = identities[index]
+    stores = (str(root), str(root/'storage0')+','+str(root/'storage1'))
+    assert any(store in processes[index].args for store in stores), ('fault store mismatch', endpoint, root)
+    assert identity['fault_scope']==str(work/'applied-marker-fault'), ('fault scope mismatch', identity)
+    assert identity['preload']==str(work/'applied-checkpoint-fault.so'), ('fault preload mismatch', identity)
+    return dict(identity, endpoint=endpoint, physical_root=str(root), fixture_index=TARGET)
+
+
 def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers):
     cursor_mode=os.environ.get('EFS_TEST_CURSOR_CHECKPOINT')=='1'
-    target=2;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
+    target=TARGET;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
     identities=daemon_identities(servers)
     assert len(identities)==4 and all(x['applied_interval_ms']==os.environ.get('EFS_RAFT_APPLIED_INTERVAL_MS','10') for x in identities),identities
     (work/'applied-checkpoint-processes.json').write_text(json.dumps(identities,indent=2))
+    endpoint=f'127.0.0.1:{args.port+target}'
+    selected_identity=fault_identity(servers,identities,endpoint,roots[target],work)
+    fault_log=work/f'n{target+1}.log'
 
     def states(node):
         text=run([mgmt,'raft-status',f'127.0.0.1:{args.port+node}'],capture_output=True,text=True).stdout
@@ -78,10 +109,16 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
     def checkpoints():
         return marker_hints(roots[target])
     root=mount/'checkpoint-replay';root.mkdir();parent_ino=root.stat().st_ino;warm=root/'warm';warm.write_bytes(b'checkpoint baseline')
-    wait(lambda:all(c==a for c,a in states(target).values()),'checkpoint follower initial apply',60)
+    def admitted():
+        text=run([mgmt,'raft-status',endpoint],capture_output=True,text=True).stdout
+        admission=follower_status(text)
+        selected_identity.update(admission)
+        (work/'applied-checkpoint-admission.json').write_text(json.dumps(selected_identity,indent=2))
+        return admission['ready']
+    wait(admitted,'checkpoint dual-group follower initial apply',60)
     time.sleep(1.2)
     baseline=checkpoints();old=hint_indexes(baseline)
-    fault_log_start=len((work/'n3.log').read_text())
+    fault_log_start=len(fault_log.read_text())
     gate=work/'applied-marker-fault';gate.touch()
     expected={};manifest=[]
     for i in range(8):
@@ -109,7 +146,7 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
     unmount();assert checkpoints()==baseline
     stop(crash=True) # Private fixture only: do not force a final marker.
     assert checkpoints()==baseline,'marker changed before private crash completed'
-    marker_write_eio='test-applied-marker: retaining checkpoint' in (work/'n3.log').read_text()[fault_log_start:]
+    marker_write_eio='test-applied-marker: retaining checkpoint' in fault_log.read_text()[fault_log_start:]
     # Current durable atomic cursors can legitimately elide every external
     # marker write. Prove that path from the stopped follower, never from a
     # leader-served FUSE read or an in-memory reported index.
@@ -147,7 +184,9 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
     for p in root.iterdir():p.unlink()
     root.rmdir();wait(drained,'checkpoint replay deletion queues drained',180)
     (work/'applied-checkpoint-replay.json').write_text(json.dumps(dict(
-        follower_node=3,marker_write_EIO=marker_write_eio,cursor_checkpoint=True,
+        follower_node=selected_identity['node_id'],follower_fixture_index=target,
+        follower_endpoint=endpoint,follower_physical_root=str(roots[target]),
+        marker_write_EIO=marker_write_eio,cursor_checkpoint=True,
         cursor_mode_requested=cursor_mode,
         recovery_proof='marker-write-EIO-and-atomic-KV-cursor' if marker_write_eio else 'atomic-KV-cursor-without-observed-marker-write',
         cold_cursor=cursor_proof,old_markers=old,before_crash=before,

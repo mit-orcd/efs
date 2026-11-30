@@ -437,9 +437,10 @@ def form_cluster():
         print('.efs disabled by the cluster commands-policy (mask 0) PASS',flush=True)
 
 def start(prefer_single_host=False):
-    # Follower-persistence gates fault n3, which hosts both groups. Start its
-    # other voters first and allow them to elect before n3 joins; otherwise
-    # startup races can make the injected node a leader and invalidate the gate.
+    # Keep the persistence fixtures' launch order. Applied replay selects and
+    # admits its dual-group follower explicitly; the KV WAL target is unchanged.
+    if a.applied_checkpoint_replay_only:
+        from applied_checkpoint_replay import TARGET as applied_target
     follower_fault = a.kv_wal_persistence_only or a.applied_checkpoint_replay_only
     order = (0, 1, 3, 2) if follower_fault else range(len(roots))
     fresh = not joined  # empty stores: the caller waits for the join and forms
@@ -470,7 +471,7 @@ def start(prefer_single_host=False):
             node_env.update(LD_PRELOAD=str(work/'store-barrier-fault.so'),
                             EFS_TEST_STORE_BARRIER_FILE=str(work/'put-barrier-fault'),
                             EFS_TEST_STORE_NODE=str(i+1))
-        if a.applied_checkpoint_replay_only and i==2:
+        if a.applied_checkpoint_replay_only and i==applied_target:
             node_env.update(LD_PRELOAD=str(work/'applied-checkpoint-fault.so'),
                             EFS_TEST_APPLIED_FAULT=str(work/'applied-marker-fault'))
         if a.kv_wal_persistence_only and i==2:
