@@ -239,9 +239,9 @@ fcstor011 (24 cores, `/tmp` on local md RAID), 3 members and 2 FUSE mounts on 12
 `492264df4913c2e0`, `9e76512bbd19c4f8`; F2+F3 `a8cb6bc129daf579`, `c8da4fd378f14622`. Without hooks, `442c86344` built the
 same way minus `refuse_hooks.py`: `5ecb76b4a0a93854`, `a066ffce4bd5b84d`.
 
-Stress, in a built tree (the runs above passed the then-separate script as `stress.py`'s first argument; it now takes
-`scripts/evidence/k209/stuck_resolve.py`, copied from `claude/k208-fsync-beside-shrink` at `7357c2ff8`). With hooks:
-first `python3 -I scripts/evidence/k209/refuse_hooks.py TREE`, then, for the apply-level counts of the fix series,
+Stress, in a built tree (the runs above passed the then-separate script as `stress.py`'s first argument; it now runs
+`scripts/evidence/k208/stuck_resolve.py`, on devel since wave 169). With hooks:
+first `python3 -I scripts/evidence/k208/refuse_hooks.py TREE`, then, for the apply-level counts of the fix series,
 `python3 -I scripts/evidence/k209/restage_hooks.py TREE`, then `make tests/faults/efsd`. `K209_STATE` names a built
 `stuck_state` and makes the run scan a copy of each member's store.
 

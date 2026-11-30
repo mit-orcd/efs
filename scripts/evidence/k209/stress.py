@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K209: stuck_resolve.py (beside this file) with three counts taken from the members before the run's directory goes.
+"""K209: scripts/evidence/k208/stuck_resolve.py with three counts taken from the members before the run's directory goes.
 
 From the root of the built tree to measure:  python3 <this file> [seconds] [files]   (K208_GAP_S as there)
 Printed after the members stop: order.py's census of each member's raft.log (log order, not apply verdicts: a late
@@ -12,7 +12,7 @@ import collections, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-target, census = here / 'stuck_resolve.py', here / 'order.py'
+target, census = here.parent / 'k208/stuck_resolve.py', here / 'order.py'
 src = target.read_text()
 stop = '    c.stop_all()\n'
 assert src.count(stop) == 1, 'stuck_resolve.py changed: the counts have no place to run'

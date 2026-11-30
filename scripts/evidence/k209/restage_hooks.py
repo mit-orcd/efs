@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K209 evidence only, never merged: count at apply what the member logs of a stress run cannot show.
 
-restage_hooks.py TREE, after refuse_hooks.py TREE (it uses that script's event ring), then build tests/faults/efsd.
+restage_hooks.py TREE, after scripts/evidence/k208/refuse_hooks.py TREE (it uses that script's event ring), then build tests/faults/efsd.
 Every edit anchors on exact text and fails if the anchor is not there exactly once. A member writes to stderr:
   k209ev late-prepare      a chunk PREPARE applied after this member applied RESOLVE COMMIT of the same txid and shard
                            (looked for in the last 16,384 events)
