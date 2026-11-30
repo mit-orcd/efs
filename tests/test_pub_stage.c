@@ -190,7 +190,7 @@ static int prep_pin(const struct fixture *f, const struct efs_txid *t,
     uint8_t key[EFS_KV_KEY_MAX], pin[EFS_PUB_PIN_LEN];
     uint32_t kl = 0;
 
-    efs_meta_pub_pin_encode(f->row.generation, epoch, pin);
+    efs_meta_pub_pin_encode(f->row.generation, epoch, 2ull * CS, pin); /* the size pub_of() claims */
     if (efs_kv_key_inode(f->ish, f->ino, key, &kl) != EFS_OK)
         return EFS_ERR_INVAL;
     return efs_txn_apply_prepare(f->kv, EFS_TXN_PUBLISH, t, parts, key, kl, pin,

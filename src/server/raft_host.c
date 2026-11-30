@@ -5534,10 +5534,82 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
  * the two reads (session owner lookup, expiry policy), which write nothing, and four that apply as a no-op
  * on their own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner tag only
  * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
+/* K205: one PREPARE that may be sent again, because neither a second nor a late first copy can change a row: a
+ * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), or an
+ * exact-value write of a lane row that writes what it expects (a truncate mark). Every other exact value (utimens;
+ * an append reservation, whose late copy could put a cleared append bar back) and every other kind keeps the wait. */
+static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)
+        return 0;
+    uint32_t off = 19 + 4u * cmd[18];
+    if (clen < off + 2u)
+        return 0;
+    uint32_t klen = (uint32_t)cmd[off] << 8 | cmd[off + 1];
+    off += 2;
+    if (klen < 3 || klen > EFS_KV_KEY_MAX || clen - off < klen)
+        return 0;
+    uint8_t row = cmd[off + 2];
+    const uint8_t *v = cmd + off + klen;
+    uint32_t n = clen - off - klen;
+    if (cmd[1] == EFS_TXN_PUBLISH)
+        return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;
+    if (cmd[1] == EFS_TXN_GUARD)
+        return row == EFS_KV_KIND_TRUNC_REQ;
+    if (cmd[1] != EFS_TXN_EXCL_VALUE || row != EFS_KV_KIND_LANE || n < 9)
+        return 0;
+    uint32_t en = efs_load_be32(v + 1), vn = efs_load_be32(v + 5);
+    if (en == EFS_TXN_ABSENT)
+        return v[0] == EFS_TXN_DEL && !vn && n == 9;
+    return v[0] == EFS_TXN_PUT && en == vn && en <= EFS_TXN_VALUE_MAX && n == 9 + 2 * en &&
+           !memcmp(v + 9, v + 9 + en, en);
+}
+
+/* The transaction id of a PREPARE command, or of the first member of a PREPARE batch; NULL for any other command. */
+const uint8_t *server_raft_host_prepare_txid(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen >= 6 && cmd[0] == EFS_MD_CMD_TXN_BATCH && cmd[1] == EFS_MD_CMD_PREPARE) {
+        cmd += 6; /* tag, inner tag, count, first member's length */
+        clen -= 6;
+    }
+    return clen >= 18 && cmd[0] == EFS_MD_CMD_PREPARE ? cmd + 2 : NULL;
+}
+
+#if EFS_FAULTS
+static void host_fault_hold_file(const char *env);
+
+/* K205 test hooks: host_fault_hold_file for one PREPARE, naming its transaction before the held line. */
+void server_fault_hold_prepare(const char *env, const uint8_t *txid)
+{
+    const char *gate = getenv(env);
+    if (!gate || access(gate, F_OK) != 0)
+        return;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: %s tx=%016llx%016llx\n", env, (unsigned long long)efs_load_be64(txid),
+            (unsigned long long)efs_load_be64(txid + 8));
+    host_fault_hold_file(env);
+}
+#endif
+
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
+    if (cmd[0] == EFS_MD_CMD_PREPARE)
+        return host_prepare_resendable(cmd, clen);
+    if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
+        /* every member qualifies, and the frame holds exactly them */
+        uint32_t n = (uint32_t)cmd[2] << 8 | cmd[3], at = 4, i, len;
+        for (i = 0; i < n; i++, at += len) {
+            if (clen - at < 2)
+                return 0;
+            len = (uint32_t)cmd[at] << 8 | cmd[at + 1];
+            at += 2;
+            if (len > clen - at || !host_prepare_resendable(cmd + at, len))
+                return 0;
+        }
+        return n >= 2 && at == clen;
+    }
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
         return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);
     if (cmd[0] == EFS_MD_CMD_SESSION)
@@ -5603,6 +5675,11 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
         efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d why=%s\n",
                 cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group),
                 f.lw.cut == HOST_CUT_MARK ? "mark" : "leader");
+#if EFS_FAULTS
+        const uint8_t *tx = server_raft_host_prepare_txid(cmd, clen);
+        if (tx)
+            server_fault_hold_prepare("EFS_FAULT_FWD_HOLD_RESEND_FILE", tx);
+#endif
     }
 }
 
@@ -27874,7 +27951,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN], cmd[EFS_TXN_PREPARE_MAX];
     uint32_t klen = 0, ish = efs_kv_inode_shard(u->ino), i, m, clen = 0, stages = 0;
     const struct host_pub_unit *x;
-    uint64_t epoch = 0;
+    uint64_t epoch = 0, claim = 0;
     int rc, k = 0, verdict = EFS_OK;
 
     rc = efs_meta_apply_get_inode(h->kv, u->ino, &row);
@@ -27917,6 +27994,8 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
 
             unpack_publication(x->cmd[i], &p, 0, 0, x->group[i]);
             unpack_report_ticket(x->cmd[i], session, &p); /* K13: the stage keeps its ticket */
+            if (p.new_size > claim)
+                claim = p.new_size; /* K211: the pin carries it */
             if (p.inode_gen && p.inode_gen != row.generation)
                 rc = EFS_ERR_STALE;
             p.inode_gen = row.generation;
@@ -27942,7 +28021,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         }
     if (rc == EFS_OK) {
         uint8_t pin[EFS_PUB_PIN_LEN];
-        efs_meta_pub_pin_encode(row.generation, epoch, pin);
+        efs_meta_pub_pin_encode(row.generation, epoch, claim, pin);
         rc = efs_kv_key_inode(ish, u->ino, key, &klen);
         if (rc == EFS_OK)
             rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen,
