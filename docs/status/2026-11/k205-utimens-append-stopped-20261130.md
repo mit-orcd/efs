@@ -10,7 +10,8 @@ source; nothing is fixed here.
 * `utimens()` returns 0, but only after 30.1 s. 18 of 18 runs.
 * An `O_APPEND` `write()` that has returned its full count can get `EIO` from `fsync()` after 30 s, although the bytes
   are in the file when read afterwards (the held command is `REPORT_PUBLISH`; 1 run on each transport).
-* A second mount's `utimens()` on the same file got no `EBUSY` in 12 runs: its calls waited up to 6.6 s and returned 0.
+* A second mount's `utimens()` on the same file: `EBUSY` was not seen in 12 of 12 runs on idle hosts, and the runs did
+  not go to the limit, about 76 s of busy answers by reading. Its calls waited up to 6.6 s and returned 0.
 * A second mount's `O_APPEND` `write()` on a descriptor it already held also returned `EIO` after 30 s (6 of 6).
 
 ## What was run
@@ -135,7 +136,16 @@ bootstrap occurred in this shape. Data members also forward `PUT_TICKET_STATUS`.
 * `REPORT_PUBLISH` held under a plain `write()` was not tried.
 * NOTRUN: `DECIDE` on TCP (no forwarded `DECIDE` reached the gate; the harness reports `BROKEN`), the append's later
   `PREPARE` batches, `TXN_RETIRE`, `APPEND_CATCHUP`, lane bootstrap.
+* Measured on `e0d74a62a`; not run again on the later devel (waves 176 and 177).
 * The fix and its gate test are not built.
+
+Two waits that keep the 30 s, **by reading** devel `19229fbd3`, not measured; neither is part of the `utimens()` or the
+`O_APPEND` fix:
+
+| Forwarded command | Which call waits | Why it is not sent again |
+|---|---|---|
+| lane-bootstrap `PREPARE` (kind `EFS_TXN_LANE_BOOTSTRAP`) | the first write into a lane that has no row, plain `write()` too | `host_prepare_resendable` accepts only three other kinds |
+| `APPEND_CATCHUP` | the completion of an append that finishes several rows | `host_cmd_resendable` does not list it |
 
 Raw logs (not in Git), `/Users/mike/efs-artifacts/k205-20261129/utimens-append/`:
 `intel1-utimens-append-tcp-logs.tar.gz`
