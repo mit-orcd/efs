@@ -127,7 +127,8 @@ Reproduction (trees `19a84d035` and `262db4c53`, each with `scripts/evidence/k20
 sh scripts/evidence/k204/placed_stress.sh RUNDIR
 ```
 
-The tables are `fin_sum.py --runs <cell>` and `eio_sum.py <cell>...` (both run by that script into `RUNDIR/sum.txt`);
+The tables are `scripts/evidence/k204/fin_sum.py --runs <cell>` and `scripts/evidence/k204/eio_sum.py <cell>...` (the
+script runs both into `RUNDIR/sum.txt`);
 the shrink counts and latencies are each run log's first and third lines.
 
 ## `fsync()` `EIO` beside the shrinks
@@ -163,6 +164,19 @@ What the file holds afterwards was not read.
 * Counted before on devel trees: the [shrink A/B page](k204-shrink-ebusy-ab-20261130.md) (22 and
   7 calls in 24 runs a tree) and [the K171 page](k171-close-flush-deadline-20261125.md).
   [K208](../k/K208.md)'s invariant (no `EIO` from `fsync()` on a healthy cluster) is what it breaks.
+
+## Limits
+
+* One host, loopback TCP, three members. RDMA, six or more members and separate hosts: NOTRUN.
+* The stress trees are `19a84d035` and `262db4c53`, before this branch took `1fb17f6a8` (the size report's intent wait)
+  and devel's waves 178 and 179. By reading neither touches the finisher's queue or the unit refusal; the errno counts
+  on the head that lands were not measured.
+* The members and mounts carried the trace hooks; the telemetry queue dropped 3 to 79 records a member a run.
+* No rule was fixed before the runs. The stress tables count calls inside the affected runs: they are not independent
+  trials.
+* Not covered: one shrinking `ftruncate()` of 10 refused `EBUSY` after 8.0 s with one of six members stopped, the held
+  request a `GETATTR` member 1 forwarded to the stopped member, so none of the three recorded causes (facts session, on
+  devel `19229fbd3`; page `k106-k202-k205-halted-member-calls-20261130.md`, on devel, not in this branch).
 
 ## Evidence
 
