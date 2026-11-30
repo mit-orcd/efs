@@ -19,6 +19,7 @@ every call has returned, or when one has run for CAP seconds (it is reported as 
 
 Per call: start (seconds after the SIGSTOP), seconds, errno, a check of what it returned, the lines its mount logged
 while it ran and, when it was still running after 3.5 s and 12 s, its threads' stacks (eu-stack).
+EFS_HALT_MEMBER_STACKS=1 samples the running members at the same moments (a control run, not a timed one).
 EFS_EVIDENCE_PORTS=lo-hi, EFS_TRANSPORT=tcp|rdma and EFS_RDMA_DEV are required. Linux, FUSE.
 Build first: make all. The store tree (`work` in result.json) is left for the caller to delete.
 """
@@ -207,7 +208,7 @@ def stacks(pid):
     try:
         out = subprocess.run([shutil.which('eu-stack') or 'eu-stack', '-p', str(pid)], capture_output=True, text=True,
                              timeout=20, **NO_COPY)
-        return out.stdout[-20000:] or out.stderr[-2000:]
+        return out.stdout[:400000] or out.stderr[-2000:]
     except (OSError, subprocess.TimeoutExpired) as e:
         return repr(e)
 
@@ -261,8 +262,11 @@ def run_calls(mounts, targets, halted_at, offsets):
             if j['sampled'] < 2 and age > (3.5, 12.0)[j['sampled']]:
                 if j['mount'].p:
                     name = 'stack-%s-p%d-%d.txt' % (j['rec']['call'], j['rec']['pass'], j['sampled'])
-                    sample = (lambda name=name, pid=j['mount'].p.pid: (OUT / name).write_text(stacks(pid)))
-                    threading.Thread(target=sample).start()  # not on the thread that starts the calls
+                    pids = [(name, j['mount'].p.pid)]
+                    if os.environ.get('EFS_HALT_MEMBER_STACKS'):
+                        pids += [(name.replace('stack-', 'member%d-' % i), c.procs[i].pid) for i in ids if i != HALT]
+                    for n, pid in pids:  # not on the thread that starts the calls
+                        threading.Thread(target=lambda n=n, pid=pid: (OUT / n).write_text(stacks(pid))).start()
                 j['sampled'] += 1
             if age > CAP and 'blocked_over_s' not in j['rec']:
                 j['rec']['blocked_over_s'] = round(age, 1)
