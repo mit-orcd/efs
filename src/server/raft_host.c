@@ -27874,7 +27874,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN], cmd[EFS_TXN_PREPARE_MAX];
     uint32_t klen = 0, ish = efs_kv_inode_shard(u->ino), i, m, clen = 0, stages = 0;
     const struct host_pub_unit *x;
-    uint64_t epoch = 0;
+    uint64_t epoch = 0, claim = 0;
     int rc, k = 0, verdict = EFS_OK;
 
     rc = efs_meta_apply_get_inode(h->kv, u->ino, &row);
@@ -27917,6 +27917,8 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
 
             unpack_publication(x->cmd[i], &p, 0, 0, x->group[i]);
             unpack_report_ticket(x->cmd[i], session, &p); /* K13: the stage keeps its ticket */
+            if (p.new_size > claim)
+                claim = p.new_size; /* K211: the pin carries it */
             if (p.inode_gen && p.inode_gen != row.generation)
                 rc = EFS_ERR_STALE;
             p.inode_gen = row.generation;
@@ -27942,7 +27944,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         }
     if (rc == EFS_OK) {
         uint8_t pin[EFS_PUB_PIN_LEN];
-        efs_meta_pub_pin_encode(row.generation, epoch, pin);
+        efs_meta_pub_pin_encode(row.generation, epoch, claim, pin);
         rc = efs_kv_key_inode(ish, u->ino, key, &klen);
         if (rc == EFS_OK)
             rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen,

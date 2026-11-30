@@ -1136,12 +1136,12 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
  * shows the previous mapping (and an undecided one is rechecked), a
  * committed one is BUSY until resolved, an unknown decision is BUSY. */
 #define EFS_PUB_STAGE_VERSION 2u /* 2: ticket trailer, W154 missing mask (K13) */
-#define EFS_PUB_PIN_VERSION 2u
+#define EFS_PUB_PIN_VERSION 3u /* 3: the claim (K211) */
 #define EFS_PUB_STAGE_LEN 238u
 /* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
  * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
 #define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)
-#define EFS_PUB_PIN_LEN 17u
+#define EFS_PUB_PIN_LEN 25u
 #define EFS_PUB_STAGE_PIN_LANE 0xFFu
 /* Most stage records one RESOLVE applies on one shard. */
 #define EFS_PUB_STAGE_RESOLVE_MAX 64u
@@ -1154,7 +1154,8 @@ int efs_meta_pub_stage_abort_hint(struct efs_kv *kv, const uint8_t *chunk_key, u
                                   uint8_t out[16]);
 int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub *p,
                               struct efs_opid *session);
-void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch,
+/* claim: the largest size any stage of the publication claims. */
+void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch, uint64_t claim,
                              uint8_t out[EFS_PUB_PIN_LEN]);
 int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t,
                                      const struct efs_txn_parts *p, const uint8_t *key,
@@ -1178,6 +1179,13 @@ int efs_meta_pub_pins(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs
                       struct efs_txn_parts *parts, uint32_t cap, uint32_t *n);
 /* BUSY while a staged publication of this FileID, on any lane, publishes a size past off (K191). */
 int efs_meta_pub_staged_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t off);
+/* K211: BUSY while a pin of this FileID at content epoch `epoch` claims a size past off and its transaction is
+ * not known aborted or reclaimed. A pin outlives every unapplied stage of its transaction. */
+int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t epoch, uint64_t off);
+/* K211: may this new reservation record be created? BUSY under such a claim past its start: past an open
+ * reservation's bound the publication could never be applied. */
+int efs_meta_apply_append_new_check(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
+                                    const uint8_t *value, uint32_t vlen);
 /* Read validation of one chunk's stored mapping: OK when it is the visible
  * one (no stage, an aborted stage, or an undecided one, which `pend`
  * records for the collect's recheck); BUSY while a committed stage is not
