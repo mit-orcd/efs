@@ -2073,11 +2073,6 @@ static int stale_retry_owned(const struct efs_chunk_rec *r, uint64_t seq,
         return 0;
     if (r->delta_len && !absent && span_refused(r, ce))
         return 0; /* ordinary rebase: fold the span into the fetched image */
-    /* K208: a file's epoch only rises. Once a reply has shown a newer one than the record captured, the view can only
-     * answer BUSY (after up to 3.15 s of pauses) or a newer epoch, and either means replay. */
-    uint64_t seen;
-    if (efs_client_epoch_seen(r->ino, &seen) == EFS_OK && seen > r->publish_epoch)
-        return 0;
     /* One fresh FileID/epoch proof per inode in this repull round, not one
      * network round-trip per chunk of a large atomic write. No global cache. */
     if (view->ino != r->ino || view->generation != r->file_generation) {
@@ -2213,6 +2208,9 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
         i = j;
     }
     /* Classify each chunk against the freshly pulled committed gen. */
+    efs_ino_t judged = 0; /* K208: the file `passed` is about; sx and pp are both sorted by inode */
+    uint32_t at = 0;
+    int passed = 0;
     i = 0;
     while (i < n) {
         struct efs_chunk_entry ce;
@@ -2289,7 +2287,18 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             i = j;
             continue;
         }
-        int owned_retry=stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
+        /* K208: a file's epoch only rises. When a reply has shown a newer one than any record of this file in the
+         * round captured, a truncate refused the unit: the writer view answers BUSY (up to 3.15 s of pauses) until the
+         * lane is swept, so the file's records are replayed without it, those at the new epoch too. */
+        if (pp[i].ino != judged) {
+            uint64_t seen;
+            judged = pp[i].ino;
+            passed = 0;
+            if (efs_client_epoch_seen(judged, &seen) == EFS_OK)
+                for (; at < nsent && sx[at].ino <= judged; at++)
+                    passed |= sx[at].ino == judged && sent[sx[at].idx].publish_epoch < seen;
+        }
+        int owned_retry=passed ? 0 : stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
         if (owned_retry) {
             retained++;
