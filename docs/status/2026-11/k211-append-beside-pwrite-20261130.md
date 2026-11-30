@@ -387,6 +387,21 @@ clean `make test`. fcstor008, 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25, 
 `~/efs-artifacts/k211-acc-20261130/fcstor008/`, `SHA256SUMS` sha256
 `853eb339e811e5fc8314b064ebe3480edc7259730536d64ee58469f576961003`.
 
+### After the merge of devel `d6f4aee8e`
+
+**Merged head `384bfba92`: the unit, mounted and sanitizer checks below pass.** The merge (waves 173 and 174) changes
+one source file, `plock_init.c` ([K207](../k/K207.md)), and adds three unit cases to `tests/test_pub_stage.c`
+([K204](../k/K204.md)). The shape runs, the append counts, the K129 cell, the 18 mounted tests and the unit list were
+not repeated on it. fcstor008, `make -j16 all tests/faults/efsd` and the unit binaries: `efsd` `032e018576fce485`,
+`efs-fuse` `9f7c2efcb6d2efc8`, `efs-mgmt` `983baec197f4e395`, `tests/faults/efsd` `d97350daa7969eb7`; 10 compiler
+warnings, none in a file changed here. Under `nonet`: `test_pub_stage`, `test_k211_pin_claim`, `test_txn`,
+`test_txn_retire`, `test_meta_apply`, `test_sim`, `test_append_cleanup`, `test_append_transaction`,
+`test_txn_batch_apply.py`; ASan+UBSan and TSan of `meta_apply`, `pub_stage`, `k211_pin_claim` (commands as above).
+Mounted, ports 19500 to 19599: `k211_append_beside`, `k209_late_prepare`, `k207_otrunc_writer`. On the Mac:
+`test_make_test_recipe.py` (budgeted gate 1689 of 1750 s), `test_code_graph.py`, `make docs-check`. Logs, run script and
+the tree as a diff: `~/efs-artifacts/k211-acc-20261130/merge/`, `SHA256SUMS` sha256
+`0521d815f1003ffa520ef90e32f9c529254137ec15718bd77a43ef5a087eede5`.
+
 ## A resend under one transaction id (pin claim)
 
 The fix keeps the publication's highest size claim in its pin. Question: can a resend of one transaction carry another
