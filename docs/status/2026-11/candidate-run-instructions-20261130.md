@@ -27,6 +27,13 @@ Both, before the start:
   rank to a core and its second case runs 36. They keep the default
   `--mpivars /usr/mpi/gcc/openmpi-5.0.10rc2.2605121430/bin/mpivars.sh`. Both paths must exist. The IOR of section 5 is a
   different (MPICH) build.
+- **Known source of false wrong reads on el9 hosts** (kernel 5.14; the [K010](../k/K010.md) fork limitation, how
+  [K144](../k/K144.md) arose): `scripts/d4_progress.py`, run by gate `d4-progress` of the Q cells (rows K147, K157,
+  K173), still forks while one of its threads reads a mount, so a read can return old bytes in part of a page. A wrong
+  read it reports there may be this: the driver's verdict stands, keep the log and the bytes for the coordinator. Until
+  changed, `tests/live/gc_reclamation.py --replication-pressure` and `tests/live/nfs_publication_stress.py` pointed at a
+  mount do the same; no group runs either of them that way. The shared test harness no longer does (wave 171, so build
+  from `de6538f3d` or later).
 - `Hb` needs no namespace. The groups file (and the `k05-partition` own run) passes no `--partition`, so
   `partition_client.py` partitions by SIGSTOP. Only a hand run with `--partition netns`, which no group makes, re-executes
   itself under `unshare -rnm` and needs unprivileged user, network and mount namespaces with veth and FUSE (TCP only).
