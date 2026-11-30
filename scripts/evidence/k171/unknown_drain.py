@@ -11,12 +11,13 @@ a fresh cluster, 1 MiB write()s on A:
   freed   as stuck; after 5 s the fault ends and another thread fsync()s B. Required: A's write() returns 1 MiB after
           5 to 8 s.
   lifted  as stuck; after 5 s the fault ends and nobody calls anything. Recorded, not judged.
-B's own writes that return -1 EIO while it is being filled are made again and counted.
+B's own writes that return -1 EIO while it is being filled are made again and counted. Each line also gives the lost
+REPORTs of B that a waiting write() of A sent (not the flush threads or the pressure worker): at most 1 per write().
 Prints two lines per case with the measured seconds. Exit 0 PASS, 1 FAIL, 0 with NOTRUN without FUSE. From the root of a
 tree patched by report_lost_patch.py:
     make -j16 efs-mgmt tests/faults/efsd tests/faults/fullwait-client
     python3 scripts/evidence/k171/unknown_drain.py [room stuck freed lifted]"""
-import errno, mmap, os, shutil, sys, tempfile, threading, time
+import errno, mmap, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -103,16 +104,18 @@ def case(name):
             a_body = os.urandom(16 * MB)
             results = [write_a(i, a_body[i * MB:(i + 1) * MB]) for i in range(16)]
             met = writer.text()[mark:].count('report-lost-fault')
+            waiting = len(re.findall(r'report-lost-fault.*waiter=1', writer.text()[mark:]))
             bad = [r for r in results if r[0] != f'{MB} bytes']
             line = (f'{len(results) - len(bad)} of {len(results)} write()s returned 1 MiB, slowest '
-                    f'{max(r[1] for r in results):.3f} s, REPORTs of B lost meanwhile {met}, other results {bad[:3]}')
+                    f'{max(r[1] for r in results):.3f} s, REPORTs of B lost meanwhile {met} ({waiting} sent by a waiting '
+                    f'write()), other results {bad[:3]}')
             if bad:
                 ok = False
             else:
                 publish()
                 back = readback((('a', a_body), ('b', b_body)))
                 line += f', after the fault: fsync 0 on both, other mount reads both {back}'
-                ok = met > 0 and back
+                ok = met > 0 and back and waiting <= len(results)
         else:
             a_body = os.urandom(MB)
             helper = None
@@ -130,10 +133,12 @@ def case(name):
             text = writer.text()[mark:]
             assert f'request={5 * MB} ' in text, 'setup: the write() never lacked room'
             met = text.count('report-lost-fault')
-            line = f"A's write(): {got} after {secs:.3f} s, REPORTs of B lost meanwhile {met}"
+            waiting = len(re.findall(r'report-lost-fault.*waiter=1', text))
+            line = (f"A's write(): {got} after {secs:.3f} s, REPORTs of B lost meanwhile {met} ({waiting} sent by the "
+                    f"waiting write())")
             ok = {'stuck': got == '-1 EIO' and 29 <= secs <= 32 * k.SLOW,
                   'freed': got == f'{MB} bytes' and 5 <= secs <= 8 * k.SLOW,
-                  'lifted': True}[name]
+                  'lifted': True}[name] and waiting <= 1
             publish()
             back = readback((('b', b_body),) + ((('a', a_body),) if got.endswith('bytes') else ()))
             line += f', after the fault: fsync 0 on both, other mount reads B (and A if written) {back}'

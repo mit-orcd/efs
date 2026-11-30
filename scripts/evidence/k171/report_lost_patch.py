@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Evidence only, never committed to a build: in a throwaway copy of the tree, make every REPORT that carries the file
 named in $EFS_FAULT_REPORT_LOST_FILE end with no known outcome (EFS_ERR_IO, nothing sent), in a fault client. Used by
-unknown_drain.py. Usage: python3 report_lost_patch.py TREE, then make tests/faults/fullwait-client there."""
+unknown_drain.py. waiter=1 in the line: a write() waiting for cache
+room sent it. Usage: python3 report_lost_patch.py TREE, then make tests/faults/fullwait-client there."""
 import sys
 from pathlib import Path
 
@@ -26,7 +27,8 @@ fault = r'''                               int sync, const struct efs_report_pub
         for (uint32_t i = 0; want && i < ni; ++i)
             hit |= inodes[i].ino == (efs_ino_t)want;
         if (hit) {
-            fprintf(stderr, "report-lost-fault ino=%llu records=%u sync=%d\n", want, n, sync);
+            fprintf(stderr, "report-lost-fault ino=%llu records=%u sync=%d waiter=%d\n", want, n, sync,
+                    efs_buf_pressure_self() != NULL);
             return EFS_ERR_IO;
         }
     }
