@@ -1109,7 +1109,7 @@ A `pthread_cancel` inside an entry would leave the scope installed on an exiting
 
 - *Stream full.* The client's own ledger count tells it; the wait ends on a retirement and is not first come, first served. Other BUSY causes keep the 20 ms pause, at most 50. A stream whose oldest ticket is still in its PUT ends at B.
 - *Slots.* "Slots full" is its own line (`pub_room`); a held inode is waited on `pub_cv`, so one does not block the other. A slot is waited for before the table lock. A scoped synchronous REPORT follows the holder; a slot shared by writers follows the first writer's record only. Drains are asked for by events (100 ms only after a failed publication).
-- *Buffer.* Order and the refusal of prefetch apply without a scope too; demand reads, drains and plain allocations are never refused for a queued writer; a request that can never fit is passed over as head. A drain's unknown outcome is still `EIO`; the `write-admission-stall` line waits for commit 5. Only `fuse_write_admit_run` reserves; the prefetch callers are `rdcache_put_inner` and `prefetch_ahead`; a refusal behind a queued writer still logs `failed=body`. The wait is no cancellation point: the case in `test_pressure_notifications.py` now expects the cancel after the wait. The cleanup handler of `bufpool.c` is gone; the one in `fuse_write_admit` stays, because the drains between registration and end contain cancellation points.
+- *Buffer.* Order and the refusal of prefetch apply without a scope too; demand reads, drains and plain allocations are never refused for a queued writer; a request that can never fit is passed over as head. A drain's unknown outcome was still `EIO` here ([section 44](#44-commit-5-pieces-b-and-a-another-files-drain-and-uploads-and-reports-nobody-asked-for-again-nov-30) changes it); the `write-admission-stall` line waits for commit 5's last piece. Only `fuse_write_admit_run` reserves; the prefetch callers are `rdcache_put_inner` and `prefetch_ahead`; a refusal behind a queued writer still logs `failed=body`. The wait is no cancellation point: the case in `test_pressure_notifications.py` now expects the cancel after the wait. The cleanup handler of `bufpool.c` is gone; the one in `fuse_write_admit` stays, because the drains between registration and end contain cancellation points.
 - *PUT.* The only acknowledgement stamp is in `put_recv_reply`; a local wait is renewed when its attempt returns.
 - *REPORT.* Renewals are bounded by the chunk count. A replay's acknowledgements and another writer's changes renew nothing, nor do the rebuild loop's retirements. A resolved PARTIAL recovery whose replay finds records applied renews the shared wait (a departure); nothing reruns after expiry. The receipt lookup with its replay keeps 8 s inside the caller's deadline. With a scope and no deadline the held-unit wait ends at the REPORT's wait if the run began one; a run that holds back every record has not, and the caller gets BUSY at once (section 19, Q3). The 20 ms poll goes in commit 3 (gone, section 20).
 - *Writeback.* `g_wb.mu` is a plain lock in the drains; the worker's overlap wait and `efs_wb_sync` are unchanged.
@@ -3021,7 +3021,7 @@ Three members and two mounts on one host, TCP on loopback, 1 GiB quota per membe
 - **Cost:** the paced writer sends about 1.9 times the REPORTs (one more per write: its uploads end between two writes). The streamed and slow files send what they sent. [Small files pay too](#small-files-what-they-pay).
 - **Limit, both trees:** in `stream` and `paced` the last 128 KiB chunk of each of the newest writes (up to 30 chunks; at least 7 in all but one of 20 file runs) is not uploaded before `fsync()`. A 1 MiB `write()` is published whole or not at all, so those writes stay unreadable elsewhere and the size short by up to 30 MiB for as long as the writer idles. A REPORT cannot change that.
 - **Why that chunk waits** (found with the mounted test below): from a buffer that is not page-aligned, as in this script, the kernel sends a 1 MiB `write()` as two requests that share its last chunk. A chunk filled in two parts is not uploaded when it becomes full; the background drain (once the cache holds an eighth of `EFS_DCACHE_HARD_BYTES`, 32 MiB by default), `fsync()` or `close()` uploads it. So a mount below the threshold keeps such a write unpublished however small it is: in one run with 40 MiB written and the threshold raised to 128 MiB, chunk 7 of the first write was not uploaded within 10 s. Devel behaviour, not changed here.
-- **Not covered:** a REPORT that fails is asked again only by a later landing, window close or call.
+- **Not covered:** a REPORT that fails is asked again only by a later landing, window close or call ([section 44](#44-commit-5-pieces-b-and-a-another-files-drain-and-uploads-and-reports-nobody-asked-for-again-nov-30) adds: by the next REPORT that works).
 
 ### Checks
 
@@ -3249,7 +3249,7 @@ Limits (read, not run): an ask dropped because the file's own slot was held by a
 
 ### Limits stated, not changed
 
-- **A failed background REPORT** (point 3, as before this branch's kick): `dirty_snap_remark_locked` puts the records back without the mark that a chunk landed, so no release asks for the file; `report_drain_again` asks only while a call waits for REPORT room. An idle writer's `write()` stays unread on other mounts, without an errno, until a later upload, `write()`, `fsync()`, `close()` or drain. **On the commit 5 list.**
+- **A failed background REPORT** (point 3, as before this branch's kick): `dirty_snap_remark_locked` puts the records back without the mark that a chunk landed, so no release asks for the file; `report_drain_again` asks only while a call waits for REPORT room. An idle writer's `write()` stays unread on other mounts, without an errno, until a later upload, `write()`, `fsync()`, `close()` or drain. Changed by [section 44](#44-commit-5-pieces-b-and-a-another-files-drain-and-uploads-and-reports-nobody-asked-for-again-nov-30): the next REPORT of any file that works asks for it.
 - **A leader forgotten and learned again** by another thread wakes the owed-abandon sender (point 4, `rpc_forget_leader`, `rpc_note_leader`): during an election storm its resends are paced by round trips, not by the ladder. Each is still one blocking send, so no CPU spin (by reading).
 - **An owed abandon without a sender**, two cases: in a fault build the K146 hold file returns from `efs_open_retry_pass` before the owed pass; and if the retry worker never started and no `write()` of the file or stop comes, nothing retries a sender whose thread did not start.
 - **From the review's notes:** an out-of-memory in a REPORT's snapshot of a record leaves it marked, and it is asked for again every 10 ms while memory stays short; a background REPORT can take the file's slot during `close()`, which then waits for one REPORT more.
@@ -3361,3 +3361,95 @@ EFS_SAN_ONLY='k171_reclaim_count k191_owed_abandon k171_report_wait k122_report_
 ```
 
 The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated owed-abandon runs add `EFS_SAN_ONLY=k191_owed_abandon`; `asan` replaces `tsan` for the other sanitizer; the waiter entries are `EFS_SAN_ONLY` with the `waiter_cut_*` names. TSan mounted: patch a copy with `count_asks_patch.py` (`--slots 4`, or edit `PUB_SLOTS` after the first build), build with `EXTRA_DEFS=-fsanitize=thread LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=thread"`, and run each script with `EFS_TEST_TSAN=1`, `K171_FIRES=<file>` and `TSAN_OPTIONS="log_path=<file> halt_on_error=0 die_after_fork=0 detect_deadlocks=0 exitcode=66"`. Mutants: `pool_mutants.py` (no argument: all), `reclaim_mutants.py d623f15cb`, `halted_leader_mutants.py`, all in `scripts/evidence/k171/`. Cleanup: remove the copied tree.
+
+## 44. Commit 5, pieces B and A: another file's drain, and uploads and REPORTs nobody asked for again (Nov 30)
+
+(Section 43 is K208's, on the held branch `claude/k208-fsync-beside-shrink`.)
+
+**Verdict: PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B has no mounted run and `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
+
+### In POSIX terms
+
+| | Before | Now |
+|---|---|---|
+| **B.** The cache is full; a `write()` on file A publishes file B to make room, and that REPORT ends with no known outcome | A's `write()` returned -1 `EIO` at once, nothing stored; B's data and B's verdict stayed with B | A tries the next file and waits for room. It returns its count when room appears; -1 `EIO` only when it ends without room after such a drain and no later drain worked |
+| **A.** A `write()` returned its count, the process makes no further call, and one upload or one REPORT fails | Other mounts kept reading the old size and content, without an errno, until a later `write()`, `fsync()`, `close()` or a cache drain | It is asked for again after the next flush-thread upload of a whole chunk that is stored, or the next REPORT that applies, in this client |
+
+Expected by POSIX: another file's writeback error is not the errno of this `write()`; B's loss, if any, is B's `fsync()` or `close()`.
+
+### Limits
+
+- **A client with nothing else to send** still leaves the write unpublished: one that only reads, calls `stat()` or writes parts of chunks causes neither event, so nothing says that the next attempt may work. A pace (`EFS_BUSY_PACE_MS`, 50 to 800 ms) would be a timer where no event exists: not added, the lead's call.
+- **B, a lone writer:** the `EIO` that came at once now comes when the wait gives up: at the call's 30 s (both write entry points set that deadline, and the wait scope's own bound, 30 s without movement, cannot end first). One pass tries candidates until it is back at the first failed one, at most 16 drains. If B's REPORT uses up A's whole 30 s, A still ends `EIO` (piece C). Every `EFS_ERR_IO` from a drain takes this path, not only an unknown outcome.
+- **A, uploads:** only the flush threads give counts back, and only for a PUT of their own that was stored; a PUT stored by `fsync()` or `close()` does not. An upload refused as full (`QUOTA`) is not given back (K176). A chunk that keeps failing is sent again at most once per stored PUT. Partial chunks are unchanged.
+- **A, REPORTs:** one failed file is asked for at a time; above 64 failed files, one ask for the whole set. A file that keeps failing is asked for after REPORTs that work and holds at most one of the 4 REPORT threads meanwhile. An ask that finds the file's own slot held (section 41) is dropped, and the file has already left the failed list: if the holder is not a REPORT that records it again, it waits for a later upload, `write()`, `fsync()`, `close()` or drain (by reading).
+- **"Busy steal"** (a take refused because a writer owns the chunk) cannot happen: no product code binds an owner (`efs_dcache_bind_writer` has no caller outside tests). What can refuse a take of a whole chunk: the buffer budget or `malloc()`, and the upload window's `malloc()`.
+
+### Which event asks
+
+| What failed | Who asks again |
+|---|---|
+| Take or PUT of a whole chunk in a flush thread | The next flush-thread sweep that stores a chunk gives one count back (`g_reclaim.owed`, `dcache_reclaim_main`) |
+| A REPORT, background or a call's | The next REPORT that applies asks for one failed file (`pub_fail_locked`, `report_ask_failed`) |
+| PUT refused as full | Nobody (K176: the threads park until a writer kicks) |
+
+### Runs
+
+`xorinox`: Rocky 10, gcc 14.3.1, Python 3.12, 16 CPUs; three members and the mounts on one host, TCP on loopback, buffered I/O. Source: `git archive` of `34c75eebb`; devel `48893f6a4` beside it, with `lost_take.py`, `lost_report.py` and `stream_cpu.py` copied in. Binaries and logs are named at the end.
+
+| Step | Result |
+|---|---|
+| Updated and new unit tests on devel's `write.c` files | FAIL as intended (macOS): `pressure_admission`, `pressure_contention`, `pressure_wait_budget`, `client_memory`, `k170_drain_scratch` (`reporterr`), `k171_reclaim_count` (`put-failed`, `take-failed`, `once-per-stored`), `k171_report_wait`, `report_pressure`, `k122_report_loop` |
+| `make -j16` | PASS; 13 compiler warning lines, the same as devel |
+| `sliced_run.py`, 12 at a time, 120 s each, under `nonet` | 189 of 193 PASS. The other 4 open sockets: `resolver_deadline` and `stage3_h_correlation` fail the same on devel there; `k171_halted_leader_abandon` and `k171_idle_kick` are in the mounted row |
+| TSan, 14 harnesses of the changed code | 13 PASS without a report; `pressure_notifications` reports one race on its own harness variable `woke`, as on devel. Three (`pressure_notifications`, `pressure_signals`, `pressure_wait_budget`) need `-Wno-tsan`: gcc does not model the two fences in `bufpool.c` |
+| ASan/UBSan, 16 harnesses | PASS, no report |
+| Mutants, `pool_mutants.py` `K171: drain:`, `K171: claim`, `K171: failed report` | 20 of 20 killed; the 22 of `K201: kick` and `K171: missed ask` still killed; `reclaim_mutants.py` 8 of 8 (macOS) |
+| `lost_take.py`: chunk 0 of a file refused, then one 128 KiB `write()` to a second file; the other mount reads both within 10 s | Head PASS 3 of 3; devel FAIL 3 of 3 (the second file unread) |
+| `lost_report.py`: every REPORT of one file's chunk refused until the writer is still, then one 128 KiB `write()` to a second file; the other mount reads both within 10 s | Head PASS 3 of 3; devel FAIL 3 of 3 (the first file unread) |
+| Mounted tests, one at a time | 20 of 20 PASS (section 42's 19 and `k171_idle_kick`), 4 to 74 s each, no NOTRUN line |
+| `k171_reclaim_count` and `k171_report_wait`, 20 runs each, 6 at a time (macOS) | 40 of 40 PASS |
+| `test_client_memory.py` alone, 3 runs each | head 3.2 s, devel 2.4 s: its last case now ends at the 800 ms bound of a call without a deadline; its 5 s budget row is unchanged |
+| `stream_cpu.py`: two threads, 256 MiB each, 1 MiB cache target; 16 pairs of runs, devel first in 8 and head first in 8 | `efs-fuse` CPU: devel 1.28 to 1.37 s (mean 1.33), head 1.27 to 1.38 s (mean 1.33). Wall: devel 6.6 to 9.1 s (mean 7.7), head 6.9 to 9.0 s (mean 7.9); both gather near 7 s and 8.5 s; head slower in 8 pairs, faster in 7, equal in 1: no difference established. Whether a failure path ran was not recorded. An earlier series on `4137015a5` had the head slower in 9 of 12 pairs, which led to finding the defect fixed in `34c75eebb`; that it was the cause is not shown |
+
+**NOTRUN:** a mounted PUT that fails after it was sent (`lost_take.py` refuses the take, the step before it), TSan on a mounted client, piece B mounted, `make test-all`, gcc 11, RDMA, a cluster across hosts.
+
+### The loaded 3.15 s rounds after a `partial` receipt
+
+They belong to **K208**, not to commit 5: on devel every stale round already waits 2.4 to 3.2 s, so this residue is visible only with K208's change, and a client fix would sit in `stale_repull_replay`, which the held branch rewrites. 6 of 7 long rounds followed a finisher abort, which is server code. Inference, not traced. To measure again in the rerun owed after K204's fix.
+
+### Piece C, not built
+
+The 30 s cap and the list gathered on this page. Outside this task's files: the "write path's reads" row, which has to come first and runs through `efs_fuse/read.c`, and the S3 option and K205's server path, which are server code.
+
+### Reproduce
+
+On a Linux host with FUSE, from a copy of the commit:
+
+```bash
+make -j16 && make -j16 efsd efs-mgmt tests/faults/efsd tests/faults/fullwait-client tests/faults/symlink-replay-client tests/faults/flock-client libefs.a
+```
+
+```bash
+gcc -O2 -o /tmp/nonet scripts/evidence/k171/nonet.c && /tmp/nonet python3 scripts/evidence/k171/sliced_run.py /tmp/efs-k171-units 12 120
+```
+
+```bash
+python3 scripts/evidence/k171/lost_take.py
+```
+
+```bash
+python3 scripts/evidence/k171/lost_report.py
+```
+
+```bash
+python3 scripts/evidence/k171/stream_cpu.py
+```
+
+```bash
+python3 scripts/evidence/k171/pool_mutants.py 'K171: drain:' 'K171: claim' 'K171: failed report' && python3 scripts/evidence/k171/reclaim_mutants.py
+```
+
+Sanitizers: each harness as `CC="gcc -fsanitize=thread -g -Wno-tsan" EFS_TEST_TSAN=1 TSAN_OPTIONS="detect_deadlocks=0 exitcode=66" python3 tests/<name>.py` (ASan: `CC="gcc -fsanitize=address,undefined -g" EFS_TEST_SANITIZE=1`; `test_client_memory.py` runs as `CC=gcc python3 tests/test_client_memory.py --sanitize`). The mounted tests are section 42's 19 and `test_k171_idle_kick.py`, run as `python3 tests/test_<name>.py` (`k188_held_append` with `open closed stale-cut lost relen held`). Cleanup: remove the copy and `/tmp/efs-k171-units`.
+
+Binaries (`sha256`, first 16 digits): head `efs-fuse` `867f79e6aa4591d1`, `efsd` `f105ee333d03c99b`, `tests/faults/efsd` `d5216944b05ae944`, `tests/faults/fullwait-client` `556eeabb9f0231a9`; devel `efs-fuse` `1fe32f2eb957e64a`, `tests/faults/efsd` `c7e165255815a511`, `tests/faults/fullwait-client` `d168be7fa4883cb1`. Raw logs are on the Mac in `/Users/mike/efs-artifacts/k171-commit5-20261130/` with `SHA256SUMS` (its own sha256 `6b0c7bba806bd63d221020918121158466a82b0fa36c8cb13adfdb1308cdc318`); directories named `*-4137015a5` hold the runs on the earlier head.
