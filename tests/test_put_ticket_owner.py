@@ -366,6 +366,11 @@ int main(void){
  assert(efs_client_put_admit(6002,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
  assert(gen_rpcs==before_gen+1);gen_rc=0;
  puts("confirmed OPEN FileID reuse: no redundant lookup, admission refusal preserved PASS");
+ /* K171: a cancelled caller (its process is being killed) does not pause and ask again. */
+ {struct efs_wait_scope s;efs_wait_scope_enter(&s,0);efs_wait_cancel(efs_wait_record());
+  unsigned before=admits;admit_rc=EFS_ERR_BUSY;expected_gen=8;
+  assert(efs_client_put_admit(6001,3,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_BUSY);
+  assert(admits==before+1);admit_rc=0;expected_gen=7;efs_wait_scope_leave(&s);}
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
  return 0;
 }

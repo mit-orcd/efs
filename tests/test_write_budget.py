@@ -206,3 +206,110 @@ with tempfile.TemporaryDirectory(prefix='efs-write-admission-') as d:
   for stage in ('report','buffer'):
    assert f'entry={entry} stage={stage} ino=42 size=4096' in result.stderr
 print('write admission attribution: both production wrappers preserve refusal, no acceptance and credit release PASS')
+
+# K171 step 2: a pending SIGKILL, and nothing else, ends the waits of write(), write_buf() and fsync().
+def maybe(name):
+    m = re.search(r'^(?:static )?(?:int|void) ' + name + r'\([^;]+?\)\n\{', s, re.M)
+    return s[m.start():s.index('\n}', m.end()) + 2] if m else ''
+parser = maybe('status_sigkill_pending')
+kill_code = r'''
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <errno.h>
+#include <assert.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <pthread.h>
+#include "progress.h"
+struct fuse_file_info {int flags;};struct fuse_bufvec {int unused;};
+typedef uint64_t fuse_ino_t;
+typedef struct fake_req *fuse_req_t;
+struct fuse_ctx {pid_t pid;};
+typedef void (*fuse_interrupt_func_t)(fuse_req_t,void *);
+static __thread fuse_req_t t_req;
+static struct fake_req {struct fuse_ctx ctx;fuse_interrupt_func_t func;void *data;int interrupted,sets,clears;} req={.ctx={4242}};
+static const struct fuse_ctx *fuse_req_ctx(fuse_req_t r) {return &r->ctx;}
+/* As libfuse: registering on a request already interrupted calls at once. */
+static void fuse_req_interrupt_func(fuse_req_t r,fuse_interrupt_func_t func,void *data) {
+ r->func=func;r->data=data;if(func){r->sets++;if(r->interrupted)func(r,data);}else r->clears++;}
+static void interrupt_now(void) {req.interrupted=1;if(req.func)req.func(&req,req.data);}
+static const char *status;static int opens;
+static FILE *status_fopen(const char *path,const char *mode) {
+ assert(!strcmp(path,"/proc/4242/status")&&mode[0]=='r');opens++;
+ if(!status){errno=ENOENT;return NULL;}
+ return fmemopen((void *)status,strlen(status),"r");}
+static uint64_t deadline;
+uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
+static uint64_t stats_now_ms(void) {return 1000;}
+static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
+static int efs_client_rpc_past_deadline(void) {return 0;}
+static int efs_dcache_trace_on(void) {return 0;}
+static uint64_t efs_file_ino(struct fuse_file_info *fi,int unused) {(void)fi;(void)unused;return 42;}
+static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
+static int fuse_write_admission_error(const char *e,const char *st,int rc,size_t n,off_t o,const struct fuse_file_info *f) {(void)e;(void)st;(void)n;(void)o;(void)f;return rc;}
+/* The call under test: the interrupt arrives while it runs, then it answers `result`. */
+static int arrive,result,saw_cancel,runs,sync_result,sync_arrive,sync_saw;
+static int body(void) {runs++;if(arrive)interrupt_now();saw_cancel=efs_wait_cancelled();return result;}
+static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;return body();}
+static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;return body();}
+static struct efs_progress *rec_seen[2];static int phases;
+static int fuse_fsync_run(fuse_ino_t ino,int data,struct fuse_file_info *fi,const char *caller) {
+ (void)ino;(void)data;(void)fi;(void)caller;if(sync_arrive)interrupt_now();sync_saw=efs_wait_cancelled();
+ /* Both phases' own scopes report into the call's record, so one cancel covers them. */
+ for(int i=0;i<2;i++){struct efs_wait_scope x;efs_wait_scope_enter(&x,0);rec_seen[i]=efs_wait_record();efs_wait_scope_leave(&x);}
+ phases++;return sync_result;}
+''' + parser + maybe('fuse_call_interrupted').replace('fopen(', 'status_fopen(') + maybe('fuse_interrupt_watch') + maybe('fuse_interrupt_end') + \
+    fn('efs_fuse_sync_write_result') + fn('efs_fuse_write') + fn('efs_fuse_write_buf') + fn('efs_fuse_fsync_ino') + r'''
+#define KILL_PENDING "Name:\tcp\nSigPnd:\t0000000000000100\nShdPnd:\t0000000000000000\n"
+static void reset(const char *text) {
+ req.func=NULL;req.interrupted=req.sets=req.clears=0;status=text;opens=runs=arrive=sync_arrive=saw_cancel=sync_saw=phases=0;sync_result=0;result=-EIO;t_req=&req;}
+static int call(int entry,struct fuse_file_info *fi) {
+ struct fuse_bufvec buf={0};
+ int rc=entry==0?efs_fuse_write(NULL,NULL,4096,0,fi):entry==1?efs_fuse_write_buf(NULL,&buf,0,fi):efs_fuse_fsync_ino(42,0,fi);
+ assert(!efs_wait_current()&&!deadline);return rc;}
+int main(void) {
+ struct fuse_file_info fi={0},sync={.flags=O_SYNC};
+ for(int entry=0;entry<3;entry++) {
+  int *at=entry==2?&sync_arrive:&arrive,*saw=entry==2?&sync_saw:&saw_cancel;
+  int *res=entry==2?&sync_result:&result;
+  /* Killed while it runs: its waits are cancelled and a failure is EINTR. */
+  reset(KILL_PENDING);*at=1;*res=-EIO;assert(call(entry,&fi)==-EINTR&&*saw&&opens==1&&req.sets==1&&req.clears==1&&!req.func);
+  /* Interrupted before it registered: the same, from inside the registration. */
+  reset(KILL_PENDING);req.interrupted=1;*res=-EAGAIN;assert(call(entry,&fi)==-EINTR&&*saw&&opens==1);
+  /* What was accepted stays accepted. */
+  reset(KILL_PENDING);*at=1;*res=entry==2?0:4096;assert(call(entry,&fi)==(entry==2?0:4096)&&*saw);
+  /* An ordinary signal, a SIGKILL pending only for the process, no such line, no such file: nothing changes. */
+  const char *no[]={"SigPnd:\t0000000000000200\n","SigPnd:\t0000000000000000\nShdPnd:\t0000000000000100\n","Name:\tcp\n",NULL};
+  for(int i=0;i<4;i++){reset(no[i]);*at=1;*res=-EIO;assert(call(entry,&fi)==-EIO&&!*saw&&opens==1&&req.clears==1);}
+  /* Nobody interrupted: the file is not read. */
+  reset(KILL_PENDING);*res=-EIO;assert(call(entry,&fi)==-EIO&&!opens&&req.sets==1&&req.clears==1);
+  /* No request (not a FUSE call): nothing is registered. */
+  reset(KILL_PENDING);t_req=NULL;*res=-EIO;assert(call(entry,&fi)==-EIO&&!req.sets&&!req.clears);
+ }
+ /* fsync(): one record for the flush and the proof. */
+ reset(KILL_PENDING);assert(!call(2,&fi)&&phases==1&&rec_seen[0]&&rec_seen[0]==rec_seen[1]);
+ /* O_SYNC write(): data accepted, the kill arrives in its fsync, which fails. */
+ reset(KILL_PENDING);result=4096;sync_result=-EIO;sync_arrive=1;assert(call(0,&sync)==-EINTR&&sync_saw&&req.sets==1&&req.clears==1);
+#ifdef HAVE_PARSER
+ /* The mask is hexadecimal and SIGKILL is its ninth bit; a long line before it does not hide it. */
+ static char longer[2000]="Groups:\t";for(int i=0;i<150;i++)strcat(longer,"65534 ");strcat(longer,"\nSigPnd:\tfffffffffffffeff\n");
+ const struct {const char *text;int pending;} mask[]={{"SigPnd:\t0000000000000100\n",1},{"SigPnd:\tffffffffffffffff\n",1},
+  {"SigPnd:\t0000000000000080\n",0},{"SigPnd:\t0000000000000200\n",0},{"SigPnd:\t1000000000000000\n",0},{longer,0},{"SigPnd:\n",0}};
+ for(unsigned i=0;i<sizeof(mask)/sizeof(mask[0]);i++){FILE *f=fmemopen((void *)mask[i].text,strlen(mask[i].text),"r");assert(f&&status_sigkill_pending(f)==mask[i].pending);fclose(f);}
+ strcpy(strstr(longer,"SigPnd:"),"SigPnd:\t0000000000000100\n");
+ {FILE *f=fmemopen(longer,strlen(longer),"r");assert(f&&status_sigkill_pending(f)==1);fclose(f);}
+#endif
+ return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-write-interrupt-') as d:
+ p=Path(d)/'t.c';p.write_text(kill_code)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable']+(['-DHAVE_PARSER'] if parser else [])+[str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
+ result=subprocess.run([str(p.with_suffix(''))],capture_output=True,text=True)
+ assert result.returncode==0,result.stderr
+print('interrupt: only a pending SIGKILL cancels write, write_buf and fsync; a failure then answers EINTR PASS')

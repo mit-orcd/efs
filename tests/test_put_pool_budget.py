@@ -213,6 +213,19 @@ static void scenario(unsigned which) {
   for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
   return;
  }
+ if(which==11){ /* a cancelled operation hands out nothing more: not inline, not to a queue with room */
+  static struct chunk_put_job k[4];
+  assert(!put_pool_ensure());
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);efs_wait_cancel(efs_wait_record());
+  assert(!put_pool_run(k,1)&&k[0].rc==EFS_ERR_BUSY&&!writes);
+  memset(k,0,sizeof(k));assert(!put_pool_run(k,4)&&!writes);
+  for(int i=0;i<4;i++)assert(k[i].rc==EFS_ERR_BUSY&&!k[i].bp);
+  efs_wait_scope_leave(&s);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+  return;
+ }
  if(which>=5){scoped_scenario(which);return;}
  struct chunk_put_job jobs[4]={{0}};
  if(which==4){
@@ -266,7 +279,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<11;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<12;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''

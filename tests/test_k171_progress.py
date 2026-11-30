@@ -186,6 +186,13 @@ static void c_end(struct actor *a) { efs_step_end(&a->step[a->i]); }
 static void c_progress(struct actor *a) { efs_step_progress(&a->step[a->i]); }
 static void c_cancel(struct actor *a) { efs_wait_cancel(a->ptr); }
 static void c_cancelled(struct actor *a) { a->arg = (uint64_t)efs_wait_cancelled(); }
+static void c_over(struct actor *a)
+{
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    a->arg = (uint64_t)efs_wait_over(&w) | (uint64_t)efs_progress_cancelled(a->ptr) << 1;
+    efs_wait_done(&w);
+}
 static void c_wbegin(struct actor *a) { efs_wait_begin(&a->w); }
 static void c_look(struct actor *a) { a->arg = efs_wait_look(&a->w, a->ptr); }
 static void c_wend(struct actor *a) { efs_wait_end(&a->w, a->ptr); }
@@ -2084,7 +2091,10 @@ static void case_cancel(void)
     reset();
     struct efs_wait_scope me, job;
     ENTER(me);
-    assert(!efs_wait_cancelled());
+    assert(!efs_wait_cancelled() && !efs_progress_cancelled(&me.own) && !efs_progress_cancelled(NULL));
+    struct efs_wait loop; /* a retry loop that looks and does not sleep */
+    efs_wait_begin(&loop);
+    assert(!efs_wait_over(&loop));
     uint64_t t = now;
     at_time(t + 100, ev_cancel, &me.own);
     assert(give_up(NULL) == t + 100);
@@ -2096,7 +2106,11 @@ static void case_cancel(void)
     act(&Bx, c_join);
     act(&Bx, c_cancelled);
     assert(!Bx.arg);
+    act(&Bx, c_over);               /* its looks go on; it can ask the record */
+    assert(Bx.arg == 2);
     act(&Bx, c_unjoin);
+    assert(efs_wait_over(&loop) && efs_wait_until(&loop, NULL) <= now);
+    efs_wait_done(&loop);
     efs_wait_scope_join(&job, &me.own, 0); /* run inline: still the owner */
     assert(efs_wait_cancelled());
     assert(give_up(NULL) == t + 100 && sleeps == slept);
