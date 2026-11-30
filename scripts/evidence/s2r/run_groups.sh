@@ -4,7 +4,8 @@
 # The groups file is a private copy of the candidate tree's, with only port options added (diff saved beside the logs).
 # Groups with a port option are confined to 19300-19399; the others listen on ephemeral ports (Q3T, Q3R: one gate has
 # no port option) or on their own literal 19500-19699 (OT, OR). portwatch.py stops an attempt on a forbidden listener.
-# G, SANA and SANT are not run by this script. Hh and Hi get the OpenMPI IOR of build_ior.sh if the tree passes none.
+# G, SANA and SANT are not run by this script. Logs carry the SHA: an attempt at
+# another build never overwrites an earlier one. Hh and Hi get the OpenMPI IOR of build_ior.sh if the tree passes none.
 set -u
 SHA=$1; shift
 W=/tmp/efs-stage2-work D=/tmp/efs-stage2-work/fuse S=/tmp/efs-stage2-src
@@ -59,14 +60,14 @@ for G in "$@"; do
   C="scripts/candidate_run.py --transport $T $X --groups $G --skip $SKIP --groups-file $W/groups.tsv --src $S --faults /tmp/efs-stage2-faults --sha $SHA --dir $R"
   would=$(cd $S && python3 $C --dry | awk -F'\t' '$2=="run"{printf "%s ", $1}')
   [ "$would" = "$G " ] || { echo "$G SETUP: the driver would run: $would" | tee -a $A/runs.log; continue; }
-  echo "$G start $(date '+%F %T') load $(cut -d' ' -f1-3 /proc/loadavg) foreign-efsd $(pgrep -c -x efsd)" >> $A/runs.log
-  (cd $S && exec python3 $C) > $A/$G.out 2>&1 &
+  echo "$G start sha $SHA $(date '+%F %T') load $(cut -d' ' -f1-3 /proc/loadavg) foreign-efsd $(pgrep -c -x efsd)" >> $A/runs.log
+  (cd $S && exec python3 $C) > $A/$G.$SHA.out 2>&1 &
   d=$!
-  python3 $W/portwatch.py $d $A/$G.ports $CONF &
+  python3 $W/portwatch.py $d $A/$G.$SHA.ports $CONF &
   p=$!
   wait $d; rc=$?
   wait $p
-  echo "$G end $(date '+%F %T') driver-rc $rc violations $(grep -c VIOLATION $A/$G.ports) disk $(du -sh $R 2>/dev/null | cut -f1)" >> $A/runs.log
-  grep -q VIOLATION $A/$G.ports && { echo "$G: port violation, stopping the chain" >> $A/runs.log; break; }
+  echo "$G end $(date '+%F %T') driver-rc $rc violations $(grep -c VIOLATION $A/$G.$SHA.ports) disk $(du -sh $R 2>/dev/null | cut -f1)" >> $A/runs.log
+  grep -q VIOLATION $A/$G.$SHA.ports && { echo "$G: port violation, stopping the chain" >> $A/runs.log; break; }
 done
 echo "chain done $(date '+%F %T')" >> $A/runs.log
