@@ -108,6 +108,7 @@ static uint32_t data_chunk_size(void){return LEN;}
 static void dcache_install_image(struct dcache_ent *e,uint8_t *img,uint32_t len,uint64_t seq)
 {(void)e;(void)img;(void)len;(void)seq;}
 uint64_t efs_client_epoch_get(efs_ino_t ino){(void)ino;return 0;}
+int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e){(void)ino;*e=0;return EFS_OK;}
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *bits)
 {(void)ino;(void)lo;(void)hi;bits[0]=0;return EFS_OK;}
 static int dcache_note_committed(efs_ino_t ino,uint32_t ci,uint64_t g,uint64_t o,uint64_t s)

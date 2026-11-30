@@ -2073,6 +2073,11 @@ static int stale_retry_owned(const struct efs_chunk_rec *r, uint64_t seq,
         return 0;
     if (r->delta_len && !absent && span_refused(r, ce))
         return 0; /* ordinary rebase: fold the span into the fetched image */
+    /* K208: a file's epoch only rises. Once a reply has shown a newer one than the record captured, the view can only
+     * answer BUSY (after up to 3.15 s of pauses) or a newer epoch, and either means replay. */
+    uint64_t seen;
+    if (efs_client_epoch_seen(r->ino, &seen) == EFS_OK && seen > r->publish_epoch)
+        return 0;
     /* One fresh FileID/epoch proof per inode in this repull round, not one
      * network round-trip per chunk of a large atomic write. No global cache. */
     if (view->ino != r->ino || view->generation != r->file_generation) {

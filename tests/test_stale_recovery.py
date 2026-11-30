@@ -74,6 +74,9 @@ static int attr_error;static unsigned attr_reads;
 static int ticket_live=1;static unsigned ticket_checks;
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
 {assert(ino==1&&((ci==0&&object==10&&seq==81)||(ci==1&&object==11&&seq==82)));ticket_checks++;return ticket_live;}
+/* K208: the newest epoch a reply showed this mount; 0 = none. */
+static int seen_rc;static uint64_t seen_epoch;
+static int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e) {assert(ino==1);*e=seen_epoch;return seen_rc;}
 static struct put_id *putid_find(efs_ino_t ino,uint32_t ci) {return owner.ino==ino&&owner.ci==ci?&owner:NULL;}
 static int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
 {assert(ino==1&&gen==22&&ci==0);attr_reads++;*out=authority;return attr_error;}
@@ -330,6 +333,14 @@ int main(void) {
     sent[0].base_gen=7;sent[0].publish_flags|=EFS_CHUNK_REC_F_CAPTURED_EPOCH;
     owner.ci=0;
     assert(stale_retry_owned(sent,11,&map,0,&cached));
+    /* K208: a known newer epoch replays without the view; none, older, equal or an incomplete table asks it. */
+    cached=(struct stale_retry_view){0};attr_reads=0;seen_epoch=4;
+    assert(!stale_retry_owned(sent,11,&map,0,&cached)&&!attr_reads);
+    static const uint64_t known[4]={0,2,3,4};
+    for(unsigned i=0;i<4;i++){seen_epoch=known[i];seen_rc=i==3?EFS_ERR_NOMEM:EFS_OK;
+        cached=(struct stale_retry_view){0};attr_reads=0;
+        assert(stale_retry_owned(sent,11,&map,0,&cached)&&attr_reads==1);}
+    seen_epoch=0;seen_rc=EFS_OK;
     owner.ci=1;owner.gen=11;owner.put_seq=82;
     sent[0].chunk_index=1;sent[0].chunk_generation=11;sent[0].put_seq=82;
     assert(stale_retry_owned(sent,11,&map,0,&cached)&&attr_reads==1);
