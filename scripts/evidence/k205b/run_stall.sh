@@ -1,6 +1,7 @@
 #!/bin/sh
 # sh run_stall.sh <out dir> <rounds> <transport>:<built tree> ...
-# One K205 stopped-member run (stall_long.py member 40) per cell per round, one cluster at a time, the cells in order
+# One K205 stopped-member run (stall_long.py member 40; K205B_MODE names another of its modes, such as slowput) per
+# cell per round, one cluster at a time, the cells in order
 # so that builds alternate. Keeps each run's output and member and mount logs under <out dir>/<transport>-<tree tag>-<round>/
 # and removes the run's stores. The tree tag is the name of the tree's parent directory. Ends with ALL-DONE.
 # K205B_PORTS (first-last) bounds the listeners; EFS_K205B_RM names the tree delete command (ORCD:
@@ -23,7 +24,7 @@ while [ "$n" -le "$rounds" ]; do
     tag=$transport-$(basename "$(dirname "$tree")")-$n
     mkdir -p "$out/$tag"
     (cd "$tree" && EFS_TRANSPORT=$transport TMPDIR="$out/tmp" K201_PORTS=$ports timeout -k 30 600 \
-      python3 -u "$here/stall_long.py" "$tree" member 40 < /dev/null > "$out/$tag/run.log" 2>&1)
+      python3 -u "$here/stall_long.py" "$tree" "${K205B_MODE:-member}" 40 < /dev/null > "$out/$tag/run.log" 2>&1)
     echo "RUN $tag rc=$?"
     for w in "$out"/tmp/efs-k201s-*; do
       [ -d "$w" ] || continue

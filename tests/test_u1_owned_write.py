@@ -96,8 +96,8 @@ uint32_t data_chunk_size(void){return CS;}
     'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
     'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_snapshot_superseded', 'dcache_snapshot_committed_after',
     'dcache_install_image', 'dcache_steal_dirty_budgeted')) + r'''
-int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uint64_t *g,uint64_t *q,uint32_t *o,uint32_t *l,struct efs_chunk_entry *obs,int *h)
-{return dcache_steal_dirty_budgeted(i,c,b,n,g,q,o,l,obs,h);}
+int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uint64_t *g,uint64_t *q,uint32_t *e,uint32_t *o,uint32_t *l,struct efs_chunk_entry *obs,int *h)
+{return dcache_steal_dirty_budgeted(i,c,b,n,g,q,e,o,l,obs,h);}
 ''' + fn(w, 'dcache_flush_keep') + '\n' + fn(completion.read_text(), 'dcache_flush_complete') + r'''
 struct chunk_put_job other;
 uint8_t *other_copy;
@@ -106,11 +106,11 @@ int dcache_try_patch_run(efs_ino_t i,uint64_t off,uint32_t n,const uint8_t *p){
  struct dcache_ent *e=&g_dcache.e[0];assert(e->data&&e->len==CS);
  pthread_mutex_lock(&mu);memcpy(e->data+off,p,n);e->dirty=1;pthread_mutex_unlock(&mu);
  if(another_owner){int h;other=(struct chunk_put_job){.ino=7};
-  assert(dcache_steal_dirty(7,0,&other_copy,&other.flush_len,&other.flush_base_gen,&other.flush_seq,&other.flush_delta_off,&other.flush_delta_len,&other.flush_obs,&h)==1);}
+  assert(dcache_steal_dirty(7,0,&other_copy,&other.flush_len,&other.flush_base_gen,&other.flush_seq,&other.flush_end,&other.flush_delta_off,&other.flush_delta_len,&other.flush_obs,&h)==1);}
  return 0;
 }
-int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
- (void)bg;(void)off;(void)len;(void)obs;assert(i==7&&!c&&n==CS);
+int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t end,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
+ (void)bg;(void)off;(void)len;(void)obs;assert(i==7&&!c&&n==CS&&end==CS);
  last_order=q;puts++;memcpy(sent,p,n);
  if(legacy_ack_race){struct dcache_ent *e=&g_dcache.e[0];pthread_mutex_lock(&mu);
   e->snap_seq=++g_dcache_seq;e->object_seq=e->snap_seq;e->img_seq=e->snap_seq;
@@ -144,7 +144,7 @@ int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uin
 ''' + fn(v, 'chunk_put_worker') + '\n' + fn(w, 'dcache_chain_has') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
  free(g_dcache.e[0].data);memset(&g_dcache,0,sizeof(g_dcache));
- g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1};
+ g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1,.wend=CS};
  assert(g_dcache.e[0].data);memset(g_dcache.e[0].data,'A',CS);
  memset(pin_keys,0,sizeof(pin_keys));memset(pin_counts,0,sizeof(pin_counts));pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;
  windows=put_error=refuse_patch=alloc_failure=another_owner=legacy_ack_race=puts=0;last_order=0;
@@ -156,7 +156,7 @@ static void *complete_late(void *arg){
  while(!d->release) { pthread_cond_wait(&d->cv,&d->lock); }
  pthread_mutex_unlock(&d->lock);
  assert(dcache_snapshot_superseded(7,0,d->job.flush_seq));
- d->job.rc=dcache_put_now(7,0,d->copy,d->job.flush_len,d->job.flush_base_gen,d->job.flush_seq,0,0,NULL);
+ d->job.rc=dcache_put_now(7,0,d->copy,d->job.flush_len,d->job.flush_base_gen,d->job.flush_seq,d->job.flush_end,0,0,NULL);
  assert(dcache_flush_complete(&d->job,&d->copy,d->job.flush_len)==EFS_OK);return NULL;
 }
 static void legacy_tests(int acknowledged){
@@ -192,7 +192,7 @@ int main(void){
   * exact window/reference, rather than publishing without the gate. */
  reset();ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"detached 0 %s\n",fifo);fclose(ctl);
  fault_deadline=1;struct chunk_put_job timed={.ino=7};uint8_t *timed_copy;int timed_obs;
- assert(dcache_steal_dirty(7,0,&timed_copy,&timed.flush_len,&timed.flush_base_gen,&timed.flush_seq,&timed.flush_delta_off,&timed.flush_delta_len,&timed.flush_obs,&timed_obs)==EFS_ERR_BUSY);
+ assert(dcache_steal_dirty(7,0,&timed_copy,&timed.flush_len,&timed.flush_base_gen,&timed.flush_seq,&timed.flush_end,&timed.flush_delta_off,&timed.flush_delta_len,&timed.flush_obs,&timed_obs)==EFS_ERR_BUSY);
  assert(!timed_copy&&!windows&&!g_dcache.e[0].snapshots&&g_dcache.e[0].dirty);
  exact(g_dcache.e[0].data,'A');fault_deadline=0;assert(!unlink(ready));unsetenv("EFS_FAULT_U1_HOLD");
  assert(!setenv("EFS_FAULT_U1_PATCH_REFUSE",control,1));
@@ -203,7 +203,7 @@ int main(void){
  for(int zero=0;zero<2;zero++){
   reset();memset(p,zero?0:'B',CS);
   struct chunk_put_job old={.ino=7};uint8_t *copy;int h;
-  assert(dcache_steal_dirty(7,0,&copy,&old.flush_len,&old.flush_base_gen,&old.flush_seq,&old.flush_delta_off,&old.flush_delta_len,&old.flush_obs,&h)==1);
+  assert(dcache_steal_dirty(7,0,&copy,&old.flush_len,&old.flush_base_gen,&old.flush_seq,&old.flush_end,&old.flush_delta_off,&old.flush_delta_len,&old.flush_obs,&h)==1);
   exact(copy,'A');assert(windows==1&&g_dcache.e[0].snapshots==1);
   struct delayed_copy delayed={.job=old,.copy=copy,.lock=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER};
   pthread_t late;assert(!pthread_create(&late,NULL,complete_late,&delayed));

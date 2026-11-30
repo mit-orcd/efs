@@ -223,12 +223,13 @@ int main(void) {
     assert(dcache_note_committed(1,0,0,9,6));
     assert(e->data==p && e->data[0]==43 && e->nrange==1 && e->pin_held);
     dcache_drop_locked(1,0,1);assert(e->data==p);
-    e->object_gen=10;e->object_seq=7;
+    e->object_gen=10;e->object_seq=7;e->stored_end=110;
     assert(!dcache_note_committed(1,0,0,9,6) && e->data==p);
     assert(e->wend==110);
     assert(dcache_note_committed(1,0,0,10,7));
     assert(!e->data && !e->nrange && !dcache_keep_on_drop(e) && !g_live);
     assert(!e->wend); /* K188: applied, and the slot holds nothing newer */
+    assert(!e->stored_end); /* K201: and no end of what it held */
     {   /* K188: stat's lookup, from the cached size down to the server's; past 64 empty chunks it walks the table. */
         const uint64_t cs=EFS_CHUNK_SIZE;
         const efs_ino_t me=5;
@@ -296,7 +297,7 @@ int main(void) {
         incoming->dirty=0;incoming->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;
         uint8_t *snapshot=efs_buf_alloc(EFS_CHUNK_SIZE);assert(snapshot);
         memcpy(snapshot,body,EFS_CHUNK_SIZE);
-        int rc=flush_pipe_add(&failed_pipe,1,ci,snapshot,EFS_CHUNK_SIZE,0,7,0,0,NULL);
+        int rc=flush_pipe_add(&failed_pipe,1,ci,snapshot,EFS_CHUNK_SIZE,0,7,0,0,0,NULL);
         assert(rc==(j==EFS_WRITE_PIPELINE?EFS_ERR_IO:EFS_OK));
     }
     assert(failed_pipe.n==0 && pipe_windows_closed==EFS_WRITE_PIPELINE+1);
@@ -310,6 +311,13 @@ int main(void) {
     /* Typed ownership alone protects against legacy drop/replacement/reuse. */
     uint32_t owned_slot=dcache_slot(1,0);
     struct dcache_ent *owned=&g_dcache.e[owned_slot];
+    /* K201: a slot taken for another chunk keeps no end of the one it held. */
+    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;
+    p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
+    assert(dcache_take(owned,1,0,p,EFS_CHUNK_SIZE)==EFS_OK);
+    assert(!owned->wend && !owned->stored_end);
+    owned->dirty=0;owned->on_dirty=0;dcache_pin_release(owned);dcache_note_dirty_bytes(-(int64_t)EFS_CHUNK_SIZE);
+    efs_buf_free(owned->data,EFS_CHUNK_SIZE);owned->data=NULL;owned->len=0;owned->have_base=0;
     owned->ino=1;owned->ci=0;
     owned->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(owned->writer);
     owned->writer->ranges.bytes.count=1;
