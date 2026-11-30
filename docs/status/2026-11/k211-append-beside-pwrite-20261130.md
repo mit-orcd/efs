@@ -190,7 +190,8 @@ would not have ended it (members not traced).
 POSIX terms: with piece 1, **no `write()` or `fsync()` of the appender failed** in 9 runs of 60 s beside mounts that
 kept writing past the end; its longest `write()` was 1.34 s and its longest span without a durable append 1.4 s (the
 appender's own limit is 25.5 s). **The writer's `fsync()` still returns -1 `EIO` in 5 of those 9 runs** (the `past`
-shape, piece 2). On devel `fdea83805` none of the 3 shapes tried finished, with the stuck state's mount lines.
+shape, piece 2). That is not a regression of piece 1: `past` fails 5 of 5 on the unpatched tree of the
+[edge table](#edges), and on devel `fdea83805` none of the 3 shapes tried finished, with the stuck state's mount lines.
 
 Driver [`limit_a.py`](../../../scripts/evidence/k211/limit_a.py)` 60 MODE PAUSE`: mount B appends 64 bytes +
 `fsync()`, waits PAUSE seconds, again. `sync`: mount A `pwrite()`s 512 KiB past the end + `fsync()` back to back; `big`:
@@ -247,8 +248,10 @@ Logs (with the unit logs below): `~/efs-artifacts/k211-lima-20261130/`, `SHA256S
   lookup the resent-pin cases fail.
 - Resent pin beside another transaction's intent on the inode row (`test_pin_resend`), fcstor008: with the intent check
   in front of the lookup (as on devel) the case fails (`EBUSY` for the same pin); after the move the eight unit binaries
-  above exit 0. Without the intent check a first pin is accepted and the case fails. This move came after every mounted
-  run on this page.
+  above exit 0. Without the intent check a first pin is accepted and the case fails. This move came after the mounted
+  runs above. fcstor008, `0595201d9` plus the change committed as `ea9260818`; `make -j8 tests/NAME`, then
+  `./tests/NAME`. Logs `~/efs-artifacts/k211-pinmove-20261130/`, `SHA256SUMS` sha256
+  `29e8b3eb961e158dfc8d216132e3674fe7c43fc0ef7877aeb5ac4d5ea73cf061`.
 
 ## A resend under one transaction id (pin claim)
 
