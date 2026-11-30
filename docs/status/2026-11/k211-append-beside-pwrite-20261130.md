@@ -31,8 +31,8 @@ Traced means the refusing check is logged in the run: fcstor008, the same tree p
 | Subject | Traced | Not traced, or by reading only |
 |---|---|---|
 | Stuck state: why each side fails | 9 of 9 stuck files: A's committed write refused at apply by B's reservation bound; B's chunk lookup refused; B's flush fails on that lookup | the order in which the two sides' `PREPARE`s were accepted |
-| Stuck state: what ends it | 9 of 9: B's reservation retired within 1 s of the last holder of the file finishing | a descriptor held for hours; a mount killed during the state |
-| `below` | 5 of 5: A's `PREPARE` refused `EBUSY` by a transaction intent on the chunk's lane row and on the inode row; no bound refusal in the failing flush | which of B's append transactions holds the intent (the line does not name it) |
+| Stuck state: what ends it | 9 of 9: B's reservation retired within 1 s of the last holder of the file finishing | a descriptor held for hours; a mount killed during the state; that the chunk 0 lookups refused in beside-1 and -2 are mount C's `open()` (the line names no mount) |
+| `below` | 5 of 5: A's chunk `PREPARE` refused `EBUSY` by a transaction intent on the chunk's lane row; A's inode-row `PREPARE` refused `EBUSY` too; no bound refusal in the failing flush | the check behind the inode-row refusal (by reading, an intent: `pub_pin_prepare`); which of B's append transactions holds the intents |
 | `past` | 5 of 5: A's `PREPARE` refused by B's reservation bound, every refused claim past it; some intent refusals too | which of the refusals decides the failure |
 | `below`, `past`: how the refusal becomes `EIO` | 10 of 10: a finisher aborts, resends are answered stale, the client gives up after two rounds with no progress | that each abort is of the refused transaction itself (followed line by line in one run) |
 | `one`, `idle`, `closed`, `below-idle` | nothing: they did not fail | why (`one`: by reading, one chunk is one command of one group, so no decided write is left unapplied) |
@@ -53,7 +53,7 @@ In POSIX terms: both `fsync()`s and both `close()`s return -1 `EIO`, each after 
 | Run | Mount C | A's claim | B's reservation | B's chunk | Chunks refused at apply | Lookups from B's chunk refused |
 |---|---|---|---|---|---|---|
 | beside-1 | reads | 1,048,576 | `[196608, 200704)` | 1 | 1, 3, 5, 7 | 82 |
-| beside-2 | reads | 1,048,576 | `[118784, 122880)` | 0 | 0 to 7 | 87, C's among them |
+| beside-2 | reads | 1,048,576 | `[118784, 122880)` | 0 | 0 to 7 | 87, chunk 0 being looked up by others too |
 | beside-3 | reads | 5,242,880 | `[4431872, 4435968)` | 33 | 32 to 39 | 82 |
 | beside-4 | reads | 7,340,032 | `[6459392, 6463488)` | 49 | 48 to 55 | 82 |
 | beside-5 | reads | 5,242,880 | `[4448256, 4452352)` | 33 | 32 to 39 | 82 |
@@ -74,7 +74,7 @@ The leader's cleanup of open `O_APPEND` reservations retires B's reservation as 
 
 | Run | What held the file after A and B | Holder done | Reservation retired | A's stages applied | Stuck for |
 |---|---|---|---|---|---|
-| beside-1 | nothing: C's `open()` was waiting on chunk 0 | 07:58:54.485 | +0.77 s | +1.01 s | 61.0 s |
+| beside-1 | no lease of C's: chunk 0 lookups, taken for C's `open()`, were being refused | 07:58:54.485 | +0.77 s | +1.01 s | 61.0 s |
 | beside-2 | same | 08:03:11.120 | +0.23 s | +1.57 s | 61.6 s |
 | beside-3 | C's `read()` in flight | 08:08:23.888 | +0.33 s | +2.64 s | 120.6 s |
 | beside-4 | same | 08:13:20.493 | +0.68 s | +2.01 s | 158.6 s |
@@ -86,7 +86,7 @@ The leader's cleanup of open `O_APPEND` reservations retires B's reservation as 
 
 So a third mount decides how long it lasts:
 
-- **The stuck write covers chunk 0** (beside-1, beside-2; C got data after 1.6 s): C's `open()` cannot take a lease, and the state ends when A and B are done, at about 61 s.
+- **The stuck write covers chunk 0** (beside-1, beside-2; C got data after 1.6 s): by the code and the lookups' time and chunk, C's `open()` waits on its chunk 0 lookup and has no lease, and the state ends when A and B are done, at about 61 s.
 - **C's `read()` reaches an unapplied chunk** (beside-3 to -5; `EBUSY` after 58 to 97 s): C's descriptor holds the state until that `read()` returns.
 - **Neither:** by reading, C's `read()` returns at once and the state ends as in the first case. One unpatched run looks like this (C got 1 MiB in 0.0 s, the stuck write being the file's second); not traced.
 
@@ -94,7 +94,7 @@ So a third mount decides how long it lasts:
 
 In both, the failing flush is refused at `PREPARE`, so nothing is left decided and unapplied. A finisher aborts the undecided transaction (`finisher abort`), the resend under the same publication id is answered stale (-14), the mount marks the chunks stale and sends them again, and after two rounds with no progress (`report-no-progress rounds=2`) `fsync()` returns -1 `EIO`. In the traced runs the failing flush took 0.1 to 0.5 s (`below`) and 0.2 to 4.0 s (`past`).
 
-- **`below`:** A's claim passes no bound. Its `PREPARE` meets an intent on the lane row (`meta_write_check_as`) and on the inode row (`pub_pin_prepare`). B's appends are the only other writer, and beside an idle B the same overwrite never failed.
+- **`below`:** A's claim passes no bound. Its chunk `PREPARE` meets an intent on the lane row (`meta_write_check_as`); its inode-row `PREPARE` is refused too, by reading for an intent there (`pub_pin_prepare`). B's appends are the only other writer, and beside an idle B the same overwrite never failed.
 - **`past`:** A's claim, 5,242,880 bytes or more, is past the bound of B's open reservation: `publish.c:313` and `:384`, today's checks, refusing at `PREPARE`.
 
 Some `below` and `past` runs also logged a committed stage refused at apply; each logged apply followed within 29 ms (one apply was not logged).
