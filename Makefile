@@ -509,6 +509,7 @@ test-wb-runtime:
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
 	python3 tests/test_k188_written_end.py
+	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
 	python3 tests/test_k191_close_step.py
 	python3 tests/test_w155_receipt_table.py
@@ -1606,6 +1607,10 @@ test: test-apply-wait
 test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k201_mounted.py
+	python3 tests/test_k201_mounted.py dropped
+	python3 tests/test_k201_forced_unmount.py
+	python3 tests/test_k201_twoends.py
 	python3 tests/test_bench_published.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py
@@ -1703,6 +1708,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k54_member2_unmount.py
 	python3 tests/test_k168_hint_down.py
 	python3 tests/test_k205_forward_cut.py
+	python3 tests/test_k204_pin_finish.py
+	python3 tests/test_k204_own_marks.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py

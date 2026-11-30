@@ -324,7 +324,7 @@ Historical October 22 legend (retained):
 | K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | OPEN | no | [K200](k/K200.md) |
-| K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | OPEN | yes | [K201](k/K201.md) |
+| K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | VERIFY | yes | [K201](k/K201.md) |
 | K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFY | yes | [K202](k/K202.md) |
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
 | K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | OPEN | yes | [K204](k/K204.md) |
@@ -338,7 +338,7 @@ Historical October 22 legend (retained):
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 86 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (213 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 87 VERIFY / 4 CLOSED / 6 DECIDED / 16 OPEN (213 rows).
 <!-- K-REGISTER:END -->
 
 

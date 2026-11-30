@@ -1,6 +1,6 @@
 # K205 path a and K204: one member stopped, forwarded commands and leftover transaction records (2026-11-29)
 
-Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fix F1 for four commands (section "F1").
+Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fixes F1 (K205 path a, four commands), section "F1", and F2 (K204, retained publication pins) on [its own page](k204-f2-20261129.md).
 
 ## Verdicts
 
@@ -14,6 +14,8 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fi
 | F1 (cut and send again; DECIDE, RESOLVE, DROP, TXN_RETIRE) forced over TCP | **PASS**: the `ftruncate()` case of M3 below failed 5 of 5 before (`EBUSY` at 8.00 s) and passed 20 of 20 after (0.58 to 1.00 s). |
 | F1 forced over RDMA (fcstor006) | **PASS** for `ftruncate()`: 0 of 3 before (`EBUSY` at 8.01 s), 10 of 10 after (0.52 to 0.85 s). |
 | F1 and `write()` over RDMA (K205 matrix) | **NOTRUN** for path a alone: no run with F1 was free of path b; 12 of 12 FAIL with F1 (10 of 12 without). Forward waits of 30 s on the four commands: 3 runs before, 0 after. |
+| F2 (a shrink finishes a decided publication) forced over TCP | **PASS** ([page](k204-f2-20261129.md)): without it `ftruncate()` returned `EBUSY` after 8.00 s in 20 of 20, with it 0 in 20 of 20. |
+| F3 (a repeat ends its own truncate marks; a gone caller's handler does not cut) | **PASS** forced, with limits ([page](k204-f3-20261129.md)): the cut after `EBUSY` in 18 of 24 without it, 0 of 24 with it; stop series: 0 of 130 runs failed over TCP, 1 `EBUSY` in 220 over RDMA from a forwarded PREPARE. |
 | F1 in the TCP K205 matrix | **Not shown**: no `forward-cut` line in 12 runs, and the same merged tree without it already had 0 of 12 runs with a 30 s wait for the four commands. |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
@@ -250,7 +252,7 @@ Merged with devel `f3ffafffd` as `805b7ed76` (one conflict, `tests/budgets.tsv`:
 * Not covered: a forward to a hinted member is cut only by a newer view; the dial before the peer pool (`efs_connect_tcp` itself) is not shut down.
 * The mounted test covers only the batched RESOLVE: the stopped member never receives that copy, so nothing is applied twice live. No mounted case for a plain DECIDE, DROP or TXN_RETIRE, for the self-leader submit, or for a PREPARE still taking 30 s.
 * Dials cut by a view change never mark a member down; dials that fail on their own still do. A healthy pooled connection is discarded when the leader moved while the call waited for it. A second TXN_RETIRE runs the bounded tombstone reclaim again.
-* Does not address K204 causes M1 and M2, or K205 path b (client side).
+* F1 does not address K204 causes M1 and M2 (see F2 and F3), or K205 path b (client side).
 
 ### Reproduce F1
 
@@ -272,6 +274,10 @@ On an RDMA host: `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 python3 <tree>/tests/te
 "Before" is the same test file run in a tree without the `src/` change. The runs above bound listeners to 18700-18799 with a wrapper that replaces `k33_daemons.free_port`.
 
 Identity (sha256, first 16 hex): without F1 `tests/faults/efsd` `b9051b59094907ca`, `efs-fuse` `e18d5d0ce87dc7b6`; with F1 `6a5ae87c38cb217b`, `9a79ad1e372505f2`; matrix builds with trace, before `65ecff6605484a98`, `6a0d15d9fe695057`, after `981178950338d528`, `abdb789f64abcaf8`. Raw logs: `f1/intel1-f1-logs.tar.gz` (`6b6e3d93849e550d`).
+
+## F2: a shrink finishes the decided publications whose pins it finds (K204 cause M2)
+
+Moved to [its own page](k204-f2-20261129.md): verdicts, forced runs, the steady-writers series, tests and reproduction.
 
 ## Not shown, limits
 

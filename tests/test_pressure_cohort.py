@@ -31,6 +31,7 @@ static int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=
 #define EFS_ERR_IO -1
 #define EFS_ERR_NOMEM -2
 #define EFS_ERR_AGAIN -18
+#define EFS_ERR_QUOTA -11
 #define EFS_WRITE_PIPELINE 32
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
 struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
@@ -67,6 +68,10 @@ static void *efs_wait_current(void){return scope_now;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
 static void efs_wait_end(struct efs_wait *w,const void *s){assert(w&&!s);wait_ends++;}
 static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
+static __attribute__((unused)) int efs_client_session_fenced(void){return 0;}
 static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){assert(!applied==!scope_now);
 assert(ino==42&&sync);(void)end;*resolved=0;reports++;
 if(foreground && reports>1){held=0;return EFS_OK;}
@@ -77,11 +82,11 @@ static void dcache_ensure(void){}
 static int dcache_dirty_cis_of(efs_ino_t ino,uint32_t **out){assert(ino==42);*out=malloc(100*sizeof(**out));assert(*out);for(int i=0;i<100;i++)(*out)[i]=i;return 100;}
 static void flush_pipe_init(struct flush_pipe*p){p->rc=0;}
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc){(void)ino;(void)ci;(void)rc;return 0;}
-static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **b,uint32_t*l,uint64_t*bg,uint64_t*seq,uint32_t*off,uint32_t*len,struct efs_chunk_entry*obs,int*have){
-(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;(void)have;
+static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **b,uint32_t*l,uint64_t*bg,uint64_t*seq,uint32_t*end,uint32_t*off,uint32_t*len,struct efs_chunk_entry*obs,int*have){
+(void)end;(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;(void)have;
 stolen++;if(fail_at==stolen)return EFS_ERR_IO;*b=malloc(1);assert(*b);return 1;}
-static int flush_pipe_add(struct flush_pipe*p,efs_ino_t ino,uint32_t ci,uint8_t*b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t off,uint32_t len,const struct efs_chunk_entry*obs){
-(void)p;(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;free(b);return 0;}
+static int flush_pipe_add(struct flush_pipe*p,efs_ino_t ino,uint32_t ci,uint8_t*b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t len,const struct efs_chunk_entry*obs){
+(void)end;(void)p;(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;free(b);return 0;}
 static int flush_pipe_drain(struct flush_pipe*p){drained++;return p->rc;}
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
 

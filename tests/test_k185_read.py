@@ -69,6 +69,7 @@ int efs_client_rpc_past_deadline(void){return 0;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}
 void efs_client_unlock_dir(efs_ino_t i){(void)i;}
 void efs_client_stage_touch(efs_ino_t i){(void)i;}
+void efs_wb_loss_cleared(efs_ino_t i){(void)i;}
 static efs_ino_t only_row, only_open; /* only_row != 0: no other inode has a row */
 int efs_client_stage_is_open(efs_ino_t i){return i==only_open;}
 int efs_export_get_inode(struct efs_export*e,efs_ino_t i,struct efs_inode*r){(void)e;if(only_row&&i!=only_row)return EFS_ERR_NOT_FOUND;memset(r,0,sizeof(*r));r->size=cli.size;r->content_epoch=cli.epoch;return 0;}

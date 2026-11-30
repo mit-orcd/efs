@@ -8303,6 +8303,66 @@ static int gfix_decision(struct gfix *f)
     return efs_txn_decision_get(f->kv, f->shard, &f->txid, &d) == EFS_OK ? d : 0;
 }
 
+/* K204: the request guard of a truncate's mark transaction. Two transactions hold it at once, neither verdict moves the
+ * key's version (a repeat of the request prepares it again with observed 0), a second ABORT RESOLVE is harmless, and the
+ * entry of an aborted transaction changes nothing while its decision is live, retired or reclaimed. */
+static void test_k204_req_guard(void)
+{
+    struct gfix f;
+    struct k121_seen a;
+    uint8_t key[EFS_KV_KEY_MAX], gk[EFS_KV_KEY_MAX], buf[EFS_TXN_RECORD_MAX];
+    uint32_t kl = 0, gl = 0, bl, sh;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE, now = T0 + 1000000;
+    struct efs_txid first, second;
+    struct efs_txn_parts parts;
+    uint64_t e = 0, ver = 77;
+
+    gfix_make(&f, "k204g", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    CHECK(f.plan.parts.n == 2 && f.plan.parts.shard[0] == f.shard, "the inode shard is the first participant");
+    sh = f.plan.parts.shard[1];
+    first = f.txid;
+    second = f.txid;
+    second.bytes[7] ^= 1;
+    parts = f.plan.parts;
+    CHECK(efs_kv_key_trunc_req(sh, f.ino, f.uuid, 1, 1, key, &kl) == EFS_OK, "request key");
+    CHECK(efs_txn_prepare_guard(f.kv, &first, &parts, key, kl, 0) == EFS_OK &&
+              efs_txn_prepare_guard(f.kv, &first, &parts, key, kl, 0) == EFS_OK &&
+              efs_txn_prepare_guard(f.kv, &second, &parts, key, kl, 0) == EFS_OK,
+          "shared: a repeat and a second transaction prepare it");
+    gfix_pin(&f);
+    CHECK(efs_txn_resolve(f.kv, &first, sh, EFS_TXN_COMMIT) == EFS_OK, "commit resolve");
+    CHECK(efs_kv_key_guard(key, kl, first.bytes, gk, &gl) == EFS_OK, "guard key");
+    bl = sizeof(buf);
+    CHECK(efs_kv_get(f.kv, gk, gl, buf, &bl) == EFS_ERR_NOT_FOUND, "RESOLVE removes the guard");
+    CHECK(efs_txn_ver_get(f.kv, key, kl, &ver) == EFS_OK && ver == 0 &&
+              efs_txn_prepare_guard(f.kv, &first, &parts, key, kl, 0) == EFS_OK,
+          "a COMMIT leaves the version at 0");
+    CHECK(efs_txn_resolve(f.kv, &first, sh, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(f.kv, &first, sh, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(f.kv, &second, sh, EFS_TXN_ABORT) == EFS_OK,
+          "ABORT resolves twice");
+    CHECK(efs_txn_ver_get(f.kv, key, kl, &ver) == EFS_OK && ver == 0, "and an ABORT");
+    k121_look(f.kv, &f.cc, f.ino, &a);
+    CHECK(efs_txn_decide_parts(f.kv, f.shard, &first, &parts, EFS_TXN_ABORT) == EFS_OK, "the retry decides ABORT");
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_ERR_STALE, "live ABORT refuses the entry");
+    CHECK(efs_txn_retire(f.kv, f.shard, &first, now) == EFS_OK, "retired");
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_ERR_STALE, "a retired ABORT refuses it");
+    {
+        struct efs_txid later = first;
+        int d = 0;
+
+        later.bytes[7] ^= 2;
+        CHECK(efs_txn_decide_parts(f.kv, f.shard, &later, &parts, EFS_TXN_ABORT) == EFS_OK &&
+                  efs_txn_retire(f.kv, f.shard, &later, now + EFS_TXN_DECISION_RETAIN_NS + 1) == EFS_OK,
+              "a later retire reclaims the first tombstone");
+        CHECK(efs_txn_decision_get(f.kv, f.shard, &first, &d) == EFS_ERR_STALE, "reclaimed");
+    }
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_ERR_STALE, "a reclaimed one refuses it too");
+    gfix_unchanged(&f, &a, "no effect on the file");
+    efs_kv_mem_free(f.kv);
+}
+
 static void test_k121_guard(void)
 {
     struct gfix f;
@@ -9565,6 +9625,7 @@ int main(int argc, char **argv)
     RUN(test_k121_session_at_apply);
     RUN(test_k121_publication_bumps_seq);
     RUN(test_k121_guard);
+    RUN(test_k204_req_guard);
     RUN(test_k121_guard_edges);
     RUN(test_k121_window_open);
     RUN(test_k121_unlink_guard);
