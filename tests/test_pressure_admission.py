@@ -27,6 +27,7 @@ code=r'''
 #define EFS_ERR_NOMEM -4
 #define EFS_ERR_QUOTA -5
 #define EFS_ERR_NET -6
+#define EFS_ERR_IO -1
 #define EFS_CHUNK_SIZE 131072
 #define EFS_DCACHE_ENTRY_BUDGET 1024
 typedef uint64_t efs_ino_t;
@@ -65,7 +66,8 @@ static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(const char*c,efs_ino_t ino){(void)c;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
-static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
+static int unknown_first;
+static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(unknown_first){unknown_first=0;return EFS_ERR_IO;}if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
 '''+s[a:b].replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)')+r'''
 /* The caller of that run, over a stubbed one: how a refusal on a full cluster is told. */
 #undef waiter
@@ -88,6 +90,13 @@ available=0;high=1;worker=1;drain_rc=EFS_ERR_QUOTA;
 assert(fuse_write_admit(1048576)==-ENOSPC&&!credit&&drains==2);
 drain_rc=EFS_ERR_BUSY;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit);
 drain_rc=-99;assert(fuse_write_admit(1048576)==-EIO&&!credit);
+/* K171: a drain with no known outcome is not this write()'s error: it waits and is admitted when room appears */
+drain_rc=EFS_ERR_IO;waits=0;assert(!fuse_write_admit(1048576)&&credit&&waits==1);efs_buf_unreserve();
+/* and the write() fails with EIO when it ends without room */
+available=0;starved=1;deadline=1000;now=1;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);
+/* a later drain that works ends that: out of time or room is EAGAIN again */
+drain_rc=0;cohorts_to_free=1000000;unknown_first=1;now=1;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit&&!unknown_first&&now==deadline);
+starved=0;deadline=0;now=1;
 drain_rc=0;cohorts_to_free=1;assert(!fuse_write_admit(1048576)&&credit);efs_buf_unreserve();
 available=0;cohorts_to_free=3;int before=drains;
 assert(!fuse_write_admit(1048576)&&credit&&drains==before+3&&!whole_drains);efs_buf_unreserve();

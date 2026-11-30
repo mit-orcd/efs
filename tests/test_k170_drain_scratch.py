@@ -427,7 +427,8 @@ int main(int argc,char **argv){
   assert(results[0]==0&&reports>=1);
  }else if(!strcmp(argv[1],"reportbusy")||!strcmp(argv[1],"reporterr")){
   /* A cut cohort whose REPORT is BUSY is still a scratch pass (it goes round again before the
-   * BUSY of the REPORT of the pass that completes ends the write); one whose REPORT fails is that error. */
+   * BUSY of the REPORT of the pass that completes ends the write); one whose REPORT has no known
+   * outcome (K171) is not the write()'s error: it goes on and is admitted once there is room. */
   prefill();
   enum{HELD5=256-24-(int)(BUF_PARITY_RESERVE/CH)};
   void *held[HELD5];
@@ -440,7 +441,7 @@ int main(int argc,char **argv){
   run_writers(1);
   printf("%s rc=%d flushes=%u\n",argv[1],results[0],flushes);
   if(busy)assert(flushes>=2);                     /* the cut was not turned into the REPORT's BUSY */
-  else assert(results[0]==-EIO);
+  else assert(results[0]==0&&flushes>=2);
   for(int i=0;i<HELD5;i++)efs_buf_free(held[i],CH);
  }else if(!strcmp(argv[1],"lonebusy")){
   /* K171: no other thread. Nothing but the writer's own one more pass can admit it. */
