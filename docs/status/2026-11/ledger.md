@@ -4,6 +4,12 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 185 merge](ledger/20261130-024-wave-185.md): **merged into devel Nov 30 (gate `54ab8c21b`)**
+- [Wave 184 merge](ledger/20261130-023-wave-184.md): **merged into devel Nov 30 (gate `85ef89734`)**
+- [Non-root write() cost (row K220), K218 traced](ledger/20261130-022-write-getattr-k218-trace.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
+- [Wave 183 merge](ledger/20261130-021-wave-183.md): **merged into devel Nov 30 (gate `8e9fe1607`)**
+- [Wave 182 merge](ledger/20261130-020-wave-182.md): **merged into devel Nov 30 (gate `73f46aa14`)**
+- [Halted-member facts, rows K218 and K219](ledger/20261130-019-halted-member-facts.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 179 merge](ledger/20261130-018-wave-179.md): **merged into devel Nov 30 (gate `b5273cb1a`)**
 - [Wave 178 merge](ledger/20261130-017-wave-178.md): **merged into devel Nov 30 (gate `b5273cb1a`)**
 - [Wave 177 merge](ledger/20261130-016-wave-177.md): **merged into devel Nov 30 (gate `240069c12`)**

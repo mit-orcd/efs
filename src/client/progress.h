@@ -51,7 +51,8 @@
  * while it has been refusing: room being freed is progress toward the write.
  * Its first refusal and an unchanged count stamp nothing. Deletes that go on
  * while others refill the store keep such a wait alive; its caller needs an
- * end of its own.
+ * end of its own: the PUT's is B after its own last acknowledgement, a wait
+ * these stamps do not renew (write.c, put_fragments_parallel_run).
  *
  * When a waiter learns of progress. A record's changes are: its last event
  * rises; the end of its latest open step or the begin of its oldest one

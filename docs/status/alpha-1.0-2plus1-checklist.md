@@ -341,8 +341,11 @@ Historical October 22 legend (retained):
 | K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
 | K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | FIXED | no | [K216](k/K216.md) |
 | K217 | After fsync() fails with EIO, the writer's mount keeps returning the dropped bytes from read(), also over another mount's later write | client, read cache after a given-up publication (one mount shows bytes that are not in the file) | OPEN | yes | [K217](k/K217.md) |
+| K218 | utimens() returns EBUSY on a healthy cluster when eight processes set times on eight files through one mount | server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then refuses other calls | OPEN | yes | [K218](k/K218.md) |
+| K219 | fsync() of an O_APPEND file can return EIO with no member down, when its member stalls about half a second and another member ends its transaction | server, early recovery of a silent issuer against an issuer that is alive but stalled (by reading, not forced) | OPEN | yes | [K219](k/K219.md) |
+| K220 | Every write() by a non-root process waits for one attribute read from the metadata member first: 4 KiB writes run at one eighth of the earlier rate | client, write path: set-ID clearing before a write asks the metadata member each time (performance; by reading also availability) | OPEN | yes | [K220](k/K220.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 16 OPEN (217 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 19 OPEN (220 rows).
 <!-- K-REGISTER:END -->
 
 

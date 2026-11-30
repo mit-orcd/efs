@@ -19,8 +19,14 @@ as encoded commands. A second copy, also after the transaction's later commands,
 it was and answers what the sender takes as done; a batched RESOLVE whose first copy is refused answers
 the same again and changes nothing more.
 
+K204, in that program: the finisher's batched TXN_RETIRE (host_txn_retire_many's bytes). It leaves the key space
+as the same retires as single entries do; a retire of a transaction with no decision answers NOT_FOUND and the
+others still retire and drop their pins; a second copy changes nothing; a mixed entry, a retire of 28 or 30 bytes
+and a foreign shard are refused with nothing applied; EFS_MD_TXN_BATCH_MAX retires cannot overflow an apply scope.
+
 The PREPAREs a forwarder may send twice: which commands host_cmd_resendable takes (publication images, the
-truncate request guard, a lane row's exact-value write of the bytes it expects), that a late copy of each,
+truncate request guard, a lane row's exact-value write of the bytes it expects, a utimens() image of the "once"
+kinds, whose late copy apply refuses: tests/test_txn.c), that a late copy of each,
 after COMMIT or ABORT and RETIRE, leaves the key space as it was once recovery has driven it (a lane mark of a
 committed transaction counts that row's version up by one, its bytes unchanged), a late chunk stage with a
 shrink between it and recovery (nothing staged for a published record, K209; removed after ABORT),
@@ -192,12 +198,25 @@ static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr32be(uint8_t *p,uint32_t v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}
 static void wr64be(uint8_t *p,uint64_t v){wr32be(p,(uint32_t)(v>>32));wr32be(p+4,(uint32_t)v);}
+''' + function('struct host_retire {') + r''';
+/* What the finisher hands to the proposal. */
+static uint8_t sent[4 + EFS_MD_TXN_BATCH_MAX * (2 + HOST_RETIRE_LEN)], sent_group;
+static uint32_t sent_len, sent_n, sends;
+static void host_retire_send(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen, uint32_t n)
+{
+    (void)h;
+    sent_group = group;
+    sent_n = n;
+    sends++;
+    memcpy(sent, cmd, sent_len = clen);
+}
 ''' + function('static uint32_t pack_decide(') + function('static void pack_retire(') \
     + function('static void pack_resolve(') + function('static void pack_drop(') \
     + function('static int apply_txn_cmd(') + function('static uint32_t txn_batch_shard(') \
     + function('static int txn_batch_frame_check(') + function('static int apply_txn_batch_cmd(') \
     + function('static uint32_t pack_prep_raw(') + function('static int host_prepare_resendable(') \
-    + function('const uint8_t *server_raft_host_prepare_txid(') + function('static int host_cmd_resendable(') + r'''
+    + function('const uint8_t *server_raft_host_prepare_txid(') + function('static int host_cmd_resendable(') \
+    + function('static void host_txn_retire_many(') + r'''
 #define SAME(kv, call, want, what)                                                          \
     do {                                                                                    \
         struct dump a_ = {0, 0}, b_ = {0, 0};                                               \
@@ -632,7 +651,9 @@ static void test_k205_prepare_rule(void)
             int want = (kind == EFS_TXN_PUBLISH &&
                         (rows[r] == EFS_KV_KIND_INODE || rows[r] == EFS_KV_KIND_CHUNK)) ||
                        (kind == EFS_TXN_GUARD && rows[r] == EFS_KV_KIND_TRUNC_REQ) ||
-                       (kind == EFS_TXN_EXCL_VALUE && rows[r] == EFS_KV_KIND_LANE);
+                       (kind == EFS_TXN_EXCL_VALUE && rows[r] == EFS_KV_KIND_LANE) ||
+                       /* K205: apply refuses or cannot match a late copy, whatever the row */
+                       kind == EFS_TXN_EXCL_VALUE_ONCE || kind == EFS_TXN_GUARD_VALUE_ONCE;
             n = raw(cmd, kind, rows[r], 2, 8, pay, pn);
             CHECK(host_cmd_resendable(cmd, n) == want, "kind and row");
         }
@@ -745,8 +766,79 @@ static void test_k205_prepare_rule(void)
     CHECK(!server_raft_host_prepare_txid(a.cmd, a.len), "a DECIDE");
 }
 
+#define BATCH(u) apply_txn_batch_cmd(&(u)->h, sent, sent_len, sent_group)
+
+/* K204: three decided transactions with a pin each, on two stores built alike. */
+static void test_k204_retire_batch(void)
+{
+    struct unit u[2][3], ghost[2];
+
+    CHECK(EFS_MD_TXN_BATCH_MAX * (3 + EFS_TXN_RETIRE_SCAN + EFS_PUB_STAGE_RESOLVE_MAX) <= EFS_KV_APPLY_KEYS,
+          "the most keys one retire batch writes fit an apply scope");
+    for (int s = 0; s < 2; s++) {
+        unit_setup(&u[s][0], 40);
+        for (int i = 1; i < 3; i++) {
+            u[s][i] = u[s][0];
+            unit_mint(&u[s][i], 40 + i);
+        }
+        ghost[s] = u[s][0];
+        unit_mint(&ghost[s], 49); /* never decided */
+        for (int i = 0; i < 3; i++) {
+            struct unit *w = &u[s][i];
+            CHECK(prep_x(w, 30 + i) == EFS_OK && prep_pin(&w->f, &w->t, &w->parts, w->f.row.content_epoch) == EFS_OK &&
+                  decide(w, EFS_TXN_COMMIT) == EFS_OK && resolve(w, w->x, EFS_TXN_COMMIT) == EFS_OK &&
+                  resolve(w, w->f.ish, EFS_TXN_COMMIT) == EFS_OK, "a decided transaction");
+        }
+    }
+    struct fixture *f = &u[0][0].f;
+    CHECK(dump_of(f->kv).h == dump_of(u[1][0].f.kv).h, "the two stores start alike");
+    struct host_retire r[3] = {{u[0][0].t, f->ish}, {ghost[0].t, f->ish}, {u[0][1].t, f->ish}};
+    sends = 0;
+    host_txn_retire_many(&u[0][0].h, r, 3);
+    CHECK(sends == 1 && sent_n == 3 && sent_group == efs_raft_shard_group(f->ish) && sent[0] == EFS_MD_CMD_TXN_BATCH &&
+          sent[1] == EFS_MD_CMD_TXN_RETIRE, "one entry of three");
+    CHECK(host_cmd_resendable(sent, sent_len), "the batch is resendable");
+    CHECK(BATCH(&u[0][0]) == EFS_ERR_NOT_FOUND, "the refused retire is the verdict");
+    CHECK(retire(&u[1][0]) == EFS_OK && retire(&ghost[1]) == EFS_ERR_NOT_FOUND && retire(&u[1][1]) == EFS_OK,
+          "single retires");
+    struct dump a = dump_of(f->kv), b = dump_of(u[1][0].f.kv);
+    CHECK(a.h == b.h && a.n == b.n, "the batch leaves what the single entries leave");
+    SAME(f->kv, BATCH(&u[0][0]), EFS_ERR_NOT_FOUND, "batched TXN_RETIRE again");
+    CHECK(efs_meta_pub_pinned(f->kv, f->ino, f->row.generation) != EFS_OK, "the third pin still stands");
+
+    struct host_retire rest[2] = {{u[0][2].t, f->ish}, {u[0][0].t, f->ish}};
+    host_txn_retire_many(&u[0][0].h, rest, 2);
+    uint8_t good[4 + 2 * (2 + HOST_RETIRE_LEN) + 1] = {0};
+    uint32_t n = sent_len;
+    CHECK(n == sizeof(good) - 1, "an entry of two");
+    memcpy(good, sent, n);
+    sent[35 + 2] = EFS_MD_CMD_RESOLVE; /* the second command's tag */
+    SAME(f->kv, BATCH(&u[0][0]), EFS_ERR_UNSUPPORTED, "a RESOLVE among retires");
+    memcpy(sent, good, n);
+    sent[1] = sent[6] = EFS_MD_CMD_RESOLVE;
+    SAME(f->kv, BATCH(&u[0][0]), EFS_ERR_UNSUPPORTED, "a retire among RESOLVEs");
+    memcpy(sent, good, n);
+    sent[36] = HOST_RETIRE_LEN - 1;
+    sent_len = n - 1;
+    SAME(f->kv, BATCH(&u[0][0]), EFS_ERR_UNSUPPORTED, "a retire a byte short");
+    memcpy(sent, good, n);
+    sent[36] = HOST_RETIRE_LEN + 1;
+    sent[n] = 0;
+    sent_len = n + 1;
+    SAME(f->kv, BATCH(&u[0][0]), EFS_ERR_UNSUPPORTED, "a retire a byte long");
+    memcpy(sent, good, sent_len = n);
+    SAME(f->kv, apply_txn_batch_cmd(&u[0][0].h, sent, n, sent_group ? 0 : 2), EFS_ERR_INVAL, "another group's shard");
+    CHECK(BATCH(&u[0][0]) == EFS_OK, "the rest, one of them retired before");
+    SAME(f->kv, BATCH(&u[0][0]), EFS_OK, "that batch again");
+    CHECK(efs_meta_pub_pinned(f->kv, f->ino, f->row.generation) == EFS_OK, "no pin is left");
+    CHECK(efs_meta_apply_check(f->kv) == EFS_OK, "check");
+    efs_kv_mem_free(f->kv);
+    efs_kv_mem_free(u[1][0].f.kv);
+}
+
 int main(void)
 {
+    test_k204_retire_batch();
     test_k205_prepare_rule();
     test_k205_prepare_replay();
     test_k205_prepare_not_resent();
@@ -757,7 +849,8 @@ int main(void)
         return 1;
     printf("txn replay through apply (K205): second copies of DECIDE, RESOLVE, DROP, TXN_RETIRE and batched "
            "RESOLVE/DROP change nothing; a refused RESOLVE repeats its verdict %d; resendable PREPAREs: the rule, late "
-           "copies after COMMIT and ABORT, the exact value that is not sent again PASS\n", refused);
+           "copies after COMMIT and ABORT, the exact value that is not sent again; batched TXN_RETIRE (K204): as single "
+           "entries, one refused with the rest applied, replay, mixed, short, long and foreign refused PASS\n", refused);
     return 0;
 }
 '''

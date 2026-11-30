@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""K205 utimens() resend mutants: each is one edit of a new branch condition; the named test must fail on it.
+python3 mutants_utimens.py <tree> [name...]  (the tree is restored after each; needs `make libefs.a`)."""
+import subprocess, sys
+from pathlib import Path
+tree = Path(sys.argv[1]).resolve()
+T = 'src/meta/txn.c'; L = 'src/meta/meta_apply/lanes.c'; H = 'src/server/raft_host.c'
+C = ['sh', '-c', 'make -s tests/test_txn >/dev/null 2>&1 && ./tests/test_txn']
+R = ['sh', '-c', 'make -s tests/test_txn_retire >/dev/null 2>&1 && ./tests/test_txn_retire']
+def py(name):
+    return ['python3', f'tests/{name}.py']
+MUTANTS = [
+    ('verdict-ignored', T, 'return rc == EFS_OK ? EFS_ERR_STALE : rc;', 'return rc == EFS_OK ? EFS_OK : rc;', C),
+    ('floor-accepted', T, 'if (rc == EFS_ERR_NOT_FOUND)\n        return EFS_OK;\n    return rc == EFS_OK',
+     'if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_STALE)\n        return EFS_OK;\n    return rc == EFS_OK', R),
+    ('undecided-refused', T, 'if (rc == EFS_ERR_NOT_FOUND)\n        return EFS_OK;\n    return rc == EFS_OK',
+     'if (rc == EFS_ERR_NOT_FOUND)\n        return EFS_ERR_STALE;\n    return rc == EFS_OK', C),
+    ('other-group-any-value', T, 'return op == EFS_TXN_PUT && efs_meta_lane_value_raises(key, klen, expected, en, value, vn)\n               ? EFS_OK : EFS_ERR_PROTO;',
+     'return EFS_OK;', C),
+    ('seq-may-equal', L, 'return now.seq > old.seq;', 'return now.seq >= old.seq;', C),
+    ('any-row-is-lane', L, 'klen != 20 || key[2] != EFS_KV_KIND_LANE ||', '', C),
+    ('excl-once-unchecked', T, 'if (kind == EFS_TXN_EXCL_VALUE_ONCE) {', 'if (0) {', C),
+    ('guard-once-unchecked', T, 'if (kind == EFS_TXN_GUARD_VALUE_ONCE) {', 'if (0) {', C),
+    ('unknown-kind-verdict', T, 'return EFS_ERR_UNSUPPORTED;\n    }\n}', 'return EFS_ERR_PROTO;\n    }\n}', C),
+    ('once-not-resent', H, 'if (cmd[1] == EFS_TXN_EXCL_VALUE_ONCE || cmd[1] == EFS_TXN_GUARD_VALUE_ONCE)\n        return 1;', '', py('test_txn_batch_apply')),
+    ('excl-kind-old', H, 'int kind = ctx->once ? EFS_TXN_EXCL_VALUE_ONCE : EFS_TXN_EXCL_VALUE, rc;', 'int kind = EFS_TXN_EXCL_VALUE, rc;', py('test_append_owner_guard')),
+    ('guard-kind-old', H, 'kind = ctx->once ? EFS_TXN_GUARD_VALUE_ONCE : EFS_TXN_GUARD_VALUE;', 'kind = EFS_TXN_GUARD_VALUE;', py('test_append_owner_guard')),
+    ('abort-on-any-rc', H, 'if (ctx->once && decision == EFS_TXN_COMMIT && rc == EFS_ERR_PROTO &&\n        host_aborted_busy(ctx->base.host, t, efs_txn_coordinator(t, parts), rc) == EFS_ERR_BUSY) {',
+     'if (ctx->once && decision == EFS_TXN_COMMIT &&\n        host_aborted_busy(ctx->base.host, t, efs_txn_coordinator(t, parts), rc) == EFS_ERR_BUSY) {', py('test_mtime_prepare_batch')),
+    ('abort-not-once', H, 'if (ctx->once && decision == EFS_TXN_COMMIT && rc == EFS_ERR_PROTO &&', 'if (decision == EFS_TXN_COMMIT && rc == EFS_ERR_PROTO &&', py('test_mtime_prepare_batch')),
+    ('abort-not-resolved', H, 'rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);\n        return rc != EFS_OK ? rc : EFS_ERR_STALE;',
+     'return EFS_ERR_STALE;', py('test_mtime_prepare_batch')),
+    ('abort-stays-proto', H, 'return rc != EFS_OK ? rc : EFS_ERR_STALE;', 'return rc != EFS_OK ? rc : EFS_ERR_PROTO;', py('test_mtime_prepare_batch')),
+    ('coordinator-any', H, 'if (efs_txn_coordinator(&t, &plan->parts) == ish)\n                break;',
+     'if (efs_txn_coordinator(&t, &plan->parts) == ish || 1)\n                break;', py('test_mtime_prepare_batch')),
+    ('once-unset', H, '        ctx.once = 1;\n', '', py('test_mtime_prepare_batch')),
+]
+bad = []
+for name, rel, old, new, cmd in MUTANTS:
+    if sys.argv[2:] and name not in sys.argv[2:]:
+        continue
+    path = tree / rel
+    text = path.read_text()
+    assert text.count(old) == 1, f'{name}: anchor count {text.count(old)}'
+    try:
+        path.write_text(text.replace(old, new))
+        p = subprocess.run(cmd, cwd=tree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+        said = [x for x in p.stdout.splitlines() if 'FAIL' in x or 'Assert' in x or 'error' in x.lower()]
+        print(f'{name}: {"killed" if p.returncode else "SURVIVED"} rc={p.returncode} {said[:1]}', flush=True)
+        if not p.returncode:
+            bad.append(name)
+    finally:
+        path.write_text(text)
+# the restored tree must pass again, and rebuild the objects the mutants left behind
+for cmd in (C, R, py('test_txn_batch_apply'), py('test_append_owner_guard'), py('test_mtime_prepare_batch')):
+    p = subprocess.run(cmd, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+    print(f'restored {cmd[-1]} rc={p.returncode}')
+    if p.returncode:
+        bad.append('restored')
+print('MUTANTS ' + ('FAIL ' + ' '.join(bad) if bad else 'all killed'))
+sys.exit(bool(bad))

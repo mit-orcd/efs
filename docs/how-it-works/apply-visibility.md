@@ -203,6 +203,15 @@ marks) stop at the first failure: the shrink is refused while a pin stands, the
 pin goes only at `TXN_RETIRE`, and later shards would only take the caller's
 time. The decision is retired only after every shard answered OK.
 
+The finisher thread takes every retire it has queued behind one another (at most
+`EFS_MD_TXN_BATCH_MAX`, 96) and proposes one `TXN_BATCH` of `TXN_RETIRE`s per
+coordinator group (K204): one round and one wait for a backlog. Each retire
+applies as its own entry would; one whose record is gone answers `NOT_FOUND`
+and the others apply. An entry not answered OK is not retried: the decisions
+stand until the decision sweep, as after a lost single `TXN_RETIRE`. A full
+queue (1,024 items) drops what arrives, to the recovery pass and the sweep.
+The recovery pass, the sweep and a shrink's own drives retire one at a time.
+
 ### U2 incremental group guards
 
 The single-entry RMDIR apply uses `efs_meta_apply_rmdir_group`: the current
