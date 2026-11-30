@@ -2709,7 +2709,7 @@
     "docs/how-it-works/put-report-transfer.md": "8b7099efc062a796634f6f16da9d2ce33badde77fe602b6c5ef69b5076328ede",
     "docs/how-it-works/raft-host-map.md": "3db864db591ed1afcdf291fce1f9e3794395db2ce7bfcc454f60ceb3c77de605",
     "docs/how-it-works/read-proof-lifetime.md": "4df456cdfc112d7c86c3aa9e5173c198096ecd3939f4690db2d6930e83164e23",
-    "docs/how-it-works/settings.md": "3a4d66236641575eed4dbf53969df25b18990fc1feb54320fb30bfc552f5ef53",
+    "docs/how-it-works/settings.md": "afab3ff579be9ebcd7a4da0f12d695648cf34b27f6cd148053128a79135c784e",
     "docs/how-it-works/structure-validation.md": "2697bc9d8719c0ba5c2a1b0138c2020cc76a2f65adc9c3acc428786f757ab964",
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "5faad4664ec1b28e9832aca39251f43c3db8411aafc6cb409a095284c8b2c2a9",
@@ -2786,7 +2786,7 @@
     "include/efs/request_receipt.h": "20ac4eb8cf123cd2d342728723355bb59b0304292469dc72fd8336537674a594",
     "include/efs/session.h": "3fe74e5b9dbc81566660ba19476a5a3e26786981e9c993f6ea3a9769d2430e53",
     "include/efs/session_revoke.h": "0f251db524346e48c2f4985e4ff9a46753406b9a179f0f6e2d4bbe8f10f18cb3",
-    "include/efs/settings.h": "a295973a8eedb5d9a59ed3228c3d00d15f99c6506e896af1fa4b4a274845be5e",
+    "include/efs/settings.h": "876fc13060b33ce7e2c062bd662bf1386a991576d9caa917c2132cd495153789",
     "include/efs/sim.h": "2f28add6502dfc878738abd9e08d9b11fd74848ca1827dc24fafbfb4de983c43",
     "include/efs/storage_capacity.h": "72917089c2d7aaf144ee21da36c3c795e063f120383823da0ad9d6a4ad87cb21",
     "include/efs/store.h": "41693c3c29a446e6dc87d087fef7ebf80c2552fb6b3c2ed3826f5e471d6f9374",
@@ -5434,5 +5434,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "0ab43251a4bbc20321c5cc8b22e9c49a68b3c071"
+  "source_commit": "e370c2db92ba8dd44cced2191b02d1746f59b6da"
 }
