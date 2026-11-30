@@ -3377,7 +3377,7 @@ The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated o
 
 Cost: while shrinks continue, the rounds are not paced. In the `storm over` and `storm mixed` cells (B shrinks back to back for 2 s) `fsync()` returned when the storm ended (2.07 to 2.13 s), after A had sent 25 to 35 refused rounds and uploaded 200 to 280 chunks again to publish 8. A file whose epoch keeps rising never counts as stalled; the 30 s bound of `fsync()` stays.
 
-**Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: it needs a budget row. Unit cases in `tests/test_stale_recovery.py`, `tests/test_wb_runtime.py` and `tests/test_k38_stale_span_replay.py`; `scripts/evidence/k208/mutants.py` kills 11 of 11 mutants (macOS).
+**Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: its latency bound fails under load ([rerun](#rerun-on-devel-442c86344-results-and-recommendation)). Unit cases in `tests/test_stale_recovery.py`, `tests/test_wb_runtime.py` and `tests/test_k38_stale_span_replay.py`; `scripts/evidence/k208/mutants.py` kills 11 of 11 mutants (macOS).
 
 **Stress** `scripts/evidence/k208/stuck_resolve.py`: several files written and `fsync()`ed on one mount while another shrinks them in turn. It looks for a committed publication that a shard refuses at `RESOLVE` (`resolve sh=N dec=1 rc=-14`), seen in mounted runs of the fixed builds and of devel (below). `scripts/evidence/k208/refuse_hooks.py` (evidence only, never merged) makes a scratch tree's members log the reason and the order of pins, stages, shrinks and retires at such a refusal.
 
@@ -3536,6 +3536,41 @@ M alone, 6 runs one after another: 6 PASS, longest `fsync()` 2.28 s.
 
 Raw logs, kept cluster logs and the diagnosis Raft logs: `/Users/mike/efs-artifacts/k208r-20261130/` on the Mac, `SHA256SUMS` sha256 `a14ec29dd602a707a5638c1cad0e8a4cb3a4c9dedda35756f95940fc86bf5ffa`.
 
+### The path of the slow rounds, and two corrections (Nov 30, after the merge verdict)
+
+**In POSIX terms.** On the writing mount, `fsync()` returns 0, but while another mount shrinks the same file it can take seconds (longest 8.7 s over the rerun above and the runs here), because a repair round can wait 3.15 s before it sends the data again. No errno in these runs.
+
+**Method.** `xorinox`, `8063a5547` built in a throwaway copy with [`view_path_patch.py`](../../../scripts/evidence/k208/view_path_patch.py) (log lines only), `tests/test_k208_shrink_beside_fsync.py` six at a time, read by [`view_path_sum.py`](../../../scripts/evidence/k208/view_path_sum.py). Series 1 logged what the client knew when it asked the writer view; series 2 also what the view answered. Binaries (`sha256`, first 16 digits): series 1 `efs-fuse` `34d1109e622a1fca`, series 2 `79d1129272d2e6df`.
+
+| | Series 1 | Series 2 |
+|---|---|---|
+| Runs: PASS / FAIL | 15 / 9 | 10 / 8 |
+| Rounds that spent 2,000 ms or more before their replay | 22 | 22 |
+| of those, asked with the newest shown epoch **equal** to the record's (not 0; the record had captured it) | 22 | 22 |
+| the view answered `BUSY` after its whole pause schedule | not logged | 18 |
+| the view answered with a newer epoch, after the same 3.15 s | not logged | 4 |
+| records the answer let the client keep | not logged | 0 |
+
+- So these rounds are the case the change cannot shortcut: no reply had yet shown this mount an epoch above the record's. In 4 of series 2 the file's epoch was newer by the time the view answered; for the other 18 that is not determined.
+- The first chunk's ask spends the time; the round's other chunks of the file take the same answer at once.
+- Only failed runs keep their mount logs. In those, 1 of 639 and 1 of 561 faster rounds asked the view at all.
+- **The test has a second way to fail**, to be settled with the latency bound before it is wired: a storm cell can see no refusal ("A logged 0 stale rounds, under 1: the cell tested nothing"). With the change: 1 of the 10 failed runs of the rerun above, 1 of series 1's runs, 3 of series 2's; in none of the 60 runs was it the only line.
+- **A truly stuck publication under continuous shrinks** is no longer reported after 8 unchanged rounds (`publish-stalled`, `fsync()` -1 `EIO`): each round shows a newer epoch, so the count starts over. It ends where the `REPORT`'s own bound ends, with `EIO`. By reading the code; no test forces it.
+- **Corrected: when the rebase's epoch is read.** The baseline of the 8-round count was read after the re-upload returned, so a shrink that a reply first showed during the upload became part of it, and the refusal that followed counted as unchanged. It is now read with the fetched (or absent) row. `tests/test_k38_stale_span_replay.py` has both rows; each fails on the earlier line. That this could end in `EIO` after 8 such rounds follows from `tests/test_wb_runtime.py`'s count; it was not reproduced mounted.
+- `tests/test_stale_recovery.py` gains an `only_ino` round: a lower-numbered file whose record is in the sent table alone passes nothing to the judged file. `scripts/evidence/k208/mutants.py` 13 of 13 killed; the new `file-rule-any-file` mutant survived the earlier test.
+
+Logs: `/Users/mike/efs-artifacts/k171c5-20261130/k208-view/logs-view.tar.gz` (`sha256` `a63db096688246e8f1b5203e93da508c4873dff7c8e93b4ef85b5961f845649d`). Reproduce, in a throwaway copy on Linux with FUSE:
+
+```bash
+python3 scripts/evidence/k208/view_path_patch.py . && make -j16 tests/faults/efsd efs-fuse efs-mgmt tests/faults/fullwait-client
+```
+
+```bash
+seq 1 6 | TMPDIR=/tmp/efs-k208-view xargs -P6 -I{} sh -c 'python3 tests/test_k208_shrink_beside_fsync.py > /tmp/efs-k208-view/load-{}.log 2>&1'; python3 scripts/evidence/k208/view_path_sum.py /tmp/efs-k208-view/efs-k208-*
+```
+
+Create `/tmp/efs-k208-view` first and remove it afterwards.
+
 ## 44. Commit 5, pieces B and A: another file's drain, and uploads and REPORTs nobody asked for again (Nov 30)
 
 **Verdict: PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B's [mounted run](#piece-b-mounted-nov-30) PASSes where devel FAILs; `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
@@ -3616,7 +3651,7 @@ Server code, not designed in detail, not built or measured. **Today:** after a f
 
 ### The loaded 3.15 s rounds after a `partial` receipt
 
-They belong to **K208**, not to commit 5: on devel every stale round already waits 2.4 to 3.2 s, so this residue is visible only with K208's change, and a client fix would sit in `stale_repull_replay`, which the held branch rewrites. 6 of 7 long rounds followed a finisher abort, which is server code. Inference, not traced. To measure again in the rerun owed after K204's fix.
+They belong to **K208**, not to commit 5: on devel every stale round already waits 2.4 to 3.2 s, so this residue is visible only with K208's change, and a client fix would sit in `stale_repull_replay`, which the held branch rewrites. 6 of 7 long rounds followed a finisher abort, which is server code. Measured again after K204's fix: all 26 slow rounds of the [rerun](#rerun-on-devel-442c86344-results-and-recommendation) followed a finisher abort and a `partial` receipt, and the client's path in such rounds is in [the path of the slow rounds](#the-path-of-the-slow-rounds-and-two-corrections-nov-30-after-the-merge-verdict). The change is merged (wave 169).
 
 ### Piece C, not built
 
