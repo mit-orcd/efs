@@ -374,6 +374,15 @@ void efs_fuse_init(void *userdata, struct fuse_conn_info *conn)
         if (conn->capable & FUSE_CAP_ASYNC_DIO)
             conn->want |= FUSE_CAP_ASYNC_DIO;
 #endif
+#ifdef FUSE_CAP_HANDLE_KILLPRIV
+        /* Entry points remove privileges explicitly. libfuse 3.16 does
+         * not forward HANDLE_KILLPRIV in INIT; kernel MODE|SIZE removal is
+         * deferred to the authorized SIZE path, never treated as chmod. */
+        conn->want &= ~FUSE_CAP_HANDLE_KILLPRIV;
+#endif
+#ifdef FUSE_CAP_HANDLE_KILLPRIV_V2
+        conn->want &= ~FUSE_CAP_HANDLE_KILLPRIV_V2;
+#endif
 #ifdef FUSE_CAP_WRITEBACK_CACHE
         /* Direct-I/O is the coherence contract; do not let libfuse turn
          * kernel writeback back on. */

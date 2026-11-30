@@ -270,6 +270,9 @@ int efs_fuse_unlink_at(fuse_ino_t parent_ino, const char *name)
     int wx = check_dir_wx(&parent);
     if (wx != 0)
         return wx;
+    int sticky = check_sticky_name(&parent, name, 0);
+    if (sticky != 0)
+        return sticky;
     return fuse_unlink_errno(efs_client_unlink(parent.ino, name, false));
 }
 
@@ -283,6 +286,9 @@ int efs_fuse_rmdir_at(fuse_ino_t parent_ino, const char *name)
     if (wx != 0)
         return wx;
 
+    int sticky = check_sticky_name(&parent, name, 0);
+    if (sticky != 0)
+        return sticky;
     int urc = EFS_ERR_NOT_EMPTY;
     for (int attempt = 0; attempt < 20 && urc == EFS_ERR_NOT_EMPTY;
          attempt++) {
@@ -446,6 +452,17 @@ int efs_fuse_chmod_ino(fuse_ino_t ino, mode_t mode)
     int rc;
     if (virt_kind(ino))
         return -EACCES;
+    struct efs_inode row;
+    rc = efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row);
+    if (rc != EFS_OK)
+        return fuse_stat_errno(rc);
+    const struct fuse_ctx *ctx = ll_ctx();
+    if (ctx && ctx->uid != 0) {
+        if (ctx->uid != row.uid)
+            return -EPERM;
+        if (!caller_in_inode_group(row.gid))
+            mode &= ~S_ISGID;
+    }
     rc = efs_client_chmod((efs_ino_t)ino, mode);
     if (rc != 0) {
         fprintf(stderr, "chmod ino=%llu failed: %s\n",
@@ -454,6 +471,37 @@ int efs_fuse_chmod_ino(fuse_ino_t ino, mode_t mode)
         return efs_rc_to_errno(rc);
     }
     return 0;
+}
+
+/* libfuse 3.16 does not expose FUSE_WRITE_KILL_SUIDGID. Share explicit
+ * privilege removal between already-authorized WRITE and SIZE entrypoints.
+ * A writable descriptor may belong to a foreign UID or retain write rights
+ * after chmod, so this is not arbitrary chmod authorization. */
+static int fuse_kill_privileges(fuse_ino_t ino)
+{
+    const struct fuse_ctx *ctx = ll_ctx();
+    if (virt_kind(ino) || !ctx || ctx->uid == 0)
+        return 0;
+    /* Only DAC fields are consumed; keep writer epoch/hint state intact. */
+    struct efs_inode row;
+    int rc = efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row);
+    if (rc != EFS_OK)
+        return fuse_stat_errno(rc);
+    mode_t mode = row.mode & ~S_ISUID;
+    if (row.mode & S_IXGRP)
+        mode &= ~S_ISGID;
+    if (mode == row.mode)
+        return 0;
+    return efs_rc_to_errno(efs_client_chmod(row.ino, mode));
+}
+
+int fuse_kill_write_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
+                               size_t size, off_t off)
+{
+    if (!size || off < 0 || !fi || !fi->fh ||
+        (fi->flags & O_ACCMODE) == O_RDONLY)
+        return 0;
+    return fuse_kill_privileges(ino);
 }
 
 int efs_fuse_chown_ino(fuse_ino_t ino, uid_t uid, gid_t gid)
@@ -659,6 +707,12 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
         if (ctx && check_access(&row, ctx->uid, ctx->gid, W_OK) != 0)
             return -EACCES;
     }
+    /* SIZE's descriptor was validated by the kernel; fi->flags is absent
+     * on SETATTR. Remove privileges after authorization, without adding a
+     * metadata question between publication and the truncate cut (K207). */
+    int prc = fuse_kill_privileges(ino);
+    if (prc != 0)
+        return prc == -ENOENT && by_path ? -ESTALE : prc;
     /* K170: publish what is buffered first, waiting for cache room; at the deadline EAGAIN, uncut. */
     int rc = efs_append_flush_report("truncate", (efs_ino_t)ino);
     if (rc == EFS_OK)

@@ -24,7 +24,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| Efficiency follow-ups W173 | Scoped PASS on full `5ea4` and focused `bc32`; remote/retained-bulk cleanup complete. Local workroot cleanup follows docs merge; current broader gates stay with the register. | [Current qualification](../evidence/2026-11-29-efficiency-fixes4.md) |
+| Windows permission, guard and REPORT corrections | Exact 0da Windows supported gate CLOSED; Linux 0da IN PROGRESS; reviewed wave 176 client-join gates PENDING. Historical mtime/stop gaps stay OPEN. | [Integration and gate boundary](2026-11/windows-final-corrections-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](k/K174.md) |
 | Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist: dated task history and K register](alpha-1.0-2plus1-checklist.md) |
@@ -34,6 +34,10 @@ K register, catalog and ledgers above retain the other efforts.
 | T1/T4 transport and rehearsal | Scoped merge gates complete on `5c8975062`; candidate cells, hardware, endurance/memory and unrelated defects remain owed. | [Final qualification](2026-11/t1-t4-final-qualification-20261128.md) |
 | K170 refusal qualification | Historical scoped PASS on `7aed3306`; full-suite and unrelated open gates are not closed by that result. | [Source-bound qualification](2026-11/k170-linux-qualification-20261125.md) |
 | W123 crash recovery | Not accepted; dated runtime/performance evidence is not a current process inventory. Standalone ports do not accept the feature. | [W123 state](w123-current.md) |
+
+Completed scoped work remains routed through the [work queue](work-queue.md),
+including [W173 qualification and cleanup](../evidence/2026-11-29-efficiency-fixes4.md).
+Its source-specific failures and remaining broader gates remain in that record.
 
 ## Maintaining this index
 
