@@ -2052,6 +2052,29 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
     return EFS_OK;
 }
 
+/* DAC asks current ownership/mode without consuming data-path epoch or
+ * victim-hint observations. A permission question must not change the
+ * publication/replay path of an already-open writer. */
+int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
+                           struct efs_inode *out)
+{
+    struct efs_msg_inode_getattr req;
+    memset(&req, 0, sizeof(req));
+    req.export_id = export_id;
+    req.ino = ino;
+    struct efs_msg_inode_reply r;
+    int rc = rpc_send_recv_owner(ino, EFS_MSG_INODE_GETATTR, &req, sizeof(req),
+                                 EFS_MSG_INODE_GETATTR_REPLY, &r, sizeof(r));
+    if (rc != EFS_OK)
+        return rc;
+    if (r.status != EFS_INODE_RPC_OK)
+        return rpc_status_to_efs(r.status);
+    rpc_learn_leader(&r);
+    if (out)
+        *out = r.inode;
+    return EFS_OK;
+}
+
 int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
                             uint8_t *target, uint32_t *length)
 {
