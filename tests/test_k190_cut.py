@@ -2,7 +2,8 @@
 """K190 rule 1: what a REPORT proposes after the leader refused some of its records.
 
 Compiles the real functions of src/server/raft_host.c: the per-group batch (push buffers, finish proposes in entries
-of HOST_PUB_BATCH_N records), the cut (nothing from the unit holding the first refused record on, claims lowered) and
+of HOST_PUB_BATCH_N records), the cut (nothing from the unit holding the first refused record on, claims lowered to the
+kept records' written end) and
 the placement of what is left. The proposals and the append state are stubs.
 """
 import os, shlex, subprocess, tempfile
@@ -122,17 +123,31 @@ static void command(uint8_t *cmd, efs_ino_t ino, uint32_t ci, uint64_t claim)
     wr32be(cmd + 9, ci);
     wr64be(cmd + 13, claim);
 }
-/* a packed unit of the n chunks from ci0 on; n 1 is a plain record */
+/* u holds chunk ci, of which the writer wrote len bytes (0 unknown); owed: the size record carries an append end */
+static void wrote(struct host_pub_unit *u, uint32_t ci, uint32_t len, uint64_t owed)
+{
+    struct efs_chunk_rec r = {.chunk_index = ci, .written_len = len};
+    struct efs_ino_size_rec size = {.owed_end = owed};
+    host_pub_unit_reach(u, &r, &size);
+}
+/* a packed unit of the n whole chunks from ci0 on; n 1 is a plain record */
 static struct host_pub_unit *unit_n(efs_ino_t ino, uint32_t ci0, uint32_t n, uint64_t claim)
 {
     struct host_pub_unit *u = calloc(1, sizeof(*u) + (size_t)n * HOST_REPORT_REC_LEN), **t = &units;
     u->ino = ino; u->ci0 = ci0; u->n = n;
-    for (uint32_t i = 0; i < n; i++) { command(u->cmd[i], ino, ci0 + i, claim); u->group[i] = (uint8_t)((ci0 + i) & 1); }
+    for (uint32_t i = 0; i < n; i++) { command(u->cmd[i], ino, ci0 + i, claim); u->group[i] = (uint8_t)((ci0 + i) & 1); wrote(u, ci0 + i, CS, 0); }
     while (*t) t = &(*t)->next;
     *t = u;
     return u;
 }
 static void single(efs_ino_t ino, uint32_t ci, uint64_t claim) { unit_n(ino, ci, 1, claim); }
+/* a plain record whose chunk's written length is len */
+static void part_chunk(efs_ino_t ino, uint32_t ci, uint32_t len, uint64_t owed, uint64_t claim)
+{
+    struct host_pub_unit *u = unit_n(ino, ci, 1, claim);
+    u->far = 0;
+    wrote(u, ci, len, owed);
+}
 static void unit(efs_ino_t ino, uint32_t ci0, uint64_t claim) { unit_n(ino, ci0, 8, claim); }
 static void refused(efs_ino_t ino, uint32_t ci) { host_pub_cut_lose(&c, ino, ci); }
 /* 1 when (ino, ci) is still on the units list, with its claim in *claim */
@@ -225,17 +240,43 @@ int main(void)
     reset();
     single(10, 0, full); unit(10, 16, full); refused(10, 22);
     apply();
-    gone(10, 16, 24); is(10, 0, 1, 16ull * CS);
+    gone(10, 16, 24); is(10, 0, 1, CS);
     /* and one drop can move it onto an earlier unit */
     reset();
     single(10, 0, full); unit(10, 8, full); unit(10, 12, full); refused(10, 17);
     apply();
-    gone(10, 8, 20); is(10, 0, 1, 8ull * CS);
+    gone(10, 8, 20); is(10, 0, 1, CS);
     /* a claim below the refused chunk is never raised, and nothing from that chunk on is proposed */
     reset();
     single(10, 1, 4ull * CS); single(10, 3, 4ull * CS); single(10, 8, 4ull * CS); refused(10, 6);
     apply();
     is(10, 1, 2, 4ull * CS); is(10, 3, 4, 4ull * CS); gone(10, 8, 9);
+    /* a sparse file, [0, 6.5 chunks) and [8, 10), chunk 8 refused: the claim is 6.5 chunks, not the cut's 8 */
+    reset();
+    for (uint32_t i = 0; i < 6; i++) single(10, i, 10ull * CS);
+    part_chunk(10, 6, CS / 2, 0, 10ull * CS);
+    refused(10, 8); single(10, 9, 10ull * CS);
+    apply();
+    is(10, 0, 7, 6ull * CS + CS / 2); gone(10, 9, 10);
+    /* the furthest kept record decides, whatever the order; a unit reaches as far as its furthest record */
+    reset();
+    part_chunk(10, 5, 100, 0, full); single(10, 2, full); refused(10, 8);
+    apply();
+    is(10, 2, 3, 5ull * CS + 100); is(10, 5, 6, 5ull * CS + 100);
+    reset();
+    { struct host_pub_unit *u = unit_n(10, 0, 4, full); u->far = 0; wrote(u, 3, 7, 0); wrote(u, 1, CS, 0); }
+    refused(10, 9);
+    apply();
+    is(10, 0, 4, 3ull * CS + 7);
+    /* an end the record does not tell (none sent, or an owed append end, K194) counts the whole chunk */
+    reset();
+    part_chunk(10, 3, 0, 0, full); refused(10, 8);
+    apply();
+    is(10, 3, 4, 4ull * CS);
+    reset();
+    part_chunk(10, 3, 100, 5, full); refused(10, 8);
+    apply();
+    is(10, 3, 4, 4ull * CS);
     /* an open append reservation keeps claims and records; a failed read of it stops everything */
     reset();
     refused(10, 2); single(10, 9, full); append_ino = 10;
@@ -264,7 +305,7 @@ int main(void)
     apply();
     assert(host_pub_place(&units, bat) == EFS_OK && !units && !strcmp(batched(), "50:1 "));
     assert(rd64be(bat[1].len ? bat[1].buf + HOST_REPORT_PREFIX_LEN + 13 : bat[0].buf + HOST_REPORT_PREFIX_LEN + 13) ==
-           3ull * CS);
+           2ull * CS);
     reset();
     puts("K190 cut: batch entries, nothing from the first refused unit on, claims lowered, placement PASS");
     return 0;

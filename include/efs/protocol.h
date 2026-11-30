@@ -1694,7 +1694,9 @@ struct efs_chunk_rec {
     uint32_t put_fragment_len;
     uint64_t put_seq;
     uint32_t put_member_mask;
-    uint32_t put_pad; /* zero */
+    /* REPORT (K190): the bytes of this chunk up to the writer's own written end; 0 none known. A REPORT the host
+     * refuses in part claims no size past this end of its furthest kept record. */
+    uint32_t written_len;
     /* delta_len > 0: this rec is one immutable span [delta_off, +len),
      * not a full-chunk CAS. chunk_generation names a full-chunk object;
      * readers copy only that range. delta_len == 0: full-chunk publish

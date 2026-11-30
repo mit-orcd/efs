@@ -27549,7 +27549,7 @@ static int host_report_ticket(const struct efs_chunk_rec *rec, const struct efs_
                               struct efs_meta_pub *t)
 {
     memset(t, 0, sizeof(*t));
-    if (!rec || !session || !rec->put_seq || !rec->file_generation || rec->put_pad ||
+    if (!rec || !session || !rec->put_seq || !rec->file_generation || rec->written_len > EFS_MAX_CHUNK_SIZE ||
         !(rec->publish_flags & EFS_CHUNK_REC_F_FRESH_OBJECT) ||
         !efs_chunk_size_valid(rec->put_fragment_len * 2u))
         return EFS_ERR_INVAL;
@@ -27944,6 +27944,7 @@ struct host_pub_unit {
     struct host_pub_unit *next;
     efs_ino_t ino;
     uint32_t ci0, n;
+    uint64_t far; /* K190: its furthest record, chunk << 32 | the bytes of it the writer wrote (UINT32_MAX: unknown) */
     uint8_t group[EFS_PUB_UNIT_MAX];
     uint8_t cmd[][HOST_REPORT_REC_LEN]; /* room for the unit's records: one for a plain record (K190) */
 };
@@ -28475,7 +28476,8 @@ static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_r
  *
  * Every record carries the file's size claim, applying any of them raises the size to it, and an extend shows every
  * row that was published above the size. So nothing of a file is proposed from the first chunk of the unit holding its
- * first record refused at pack, and the claims left are lowered to that chunk's start. A file with an open append
+ * first record refused at pack, and the claims left are lowered to where the kept records' written bytes end (at most
+ * that chunk's start). A file with an open append
  * reservation keeps its claim: the apply guards (watermark, append bar, efs_meta_pub_staged_past) read the claim as
  * how far the publication reaches. A record lost after the pack (apply, unit commit, proposal) is not covered. */
 struct host_pub_lost {
@@ -28487,6 +28489,17 @@ struct host_pub_cut {
     uint32_t n, cap;
     int rc; /* sticky: the claims could not be lowered, so nothing may be proposed */
 };
+
+/* u holds r's command. An owed append end (K194) is not in the record's written end: the whole chunk counts. */
+static void host_pub_unit_reach(struct host_pub_unit *u, const struct efs_chunk_rec *r,
+                                const struct efs_ino_size_rec *size)
+{
+    uint32_t len = r->written_len && size && !size->owed_end ? r->written_len : UINT32_MAX;
+    uint64_t far = (uint64_t)r->chunk_index << 32 | len;
+
+    if (far > u->far)
+        u->far = far;
+}
 
 /* This REPORT does not publish chunk of ino. */
 static void host_pub_cut_lose(struct host_pub_cut *c, efs_ino_t ino, uint32_t chunk)
@@ -28583,7 +28596,18 @@ static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, 
                 pu = &u->next;
             }
         } while (moved);
-        uint64_t end = (uint64_t)from * cs;
+        /* The claim left ends where the kept records' written bytes end: a hole below the cut stays unclaimed. */
+        uint64_t end = (uint64_t)from * cs, far = 0;
+        for (u = *units; u; u = u->next)
+            if (u->ino == ino && u->far > far)
+                far = u->far;
+        if (far) {
+            uint32_t len = (uint32_t)far;
+            uint64_t reach = (far >> 32) * cs + (len < cs ? len : cs);
+
+            if (reach < end)
+                end = reach;
+        }
         for (u = *units; u; u = u->next)
             if (u->ino == ino)
                 host_pub_cut_units(u, 1, end);
@@ -28925,8 +28949,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     clen = 0;
                     rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
                                        u->cmd[u->n], &clen, &u->group[u->n]);
-                    if (rc == EFS_OK && clen)
+                    if (rc == EFS_OK && clen) {
+                        host_pub_unit_reach(u, &recs[j], size);
                         u->n++;
+                    }
                     else if (rc == EFS_OK)
                         n_skip++;
                 }
@@ -28993,7 +29019,9 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
              * 2h18m without a clean pass). Skip the loser, publish the
              * rest, and return STALE at the end so the client retries
              * only the residual (its re-pull now replays just the moved
-             * chunks). */
+             * chunks). K190: the loser's own file is cut from its chunk
+             * on (below), so that file's residual includes everything
+             * above the loser; other files keep all their records. */
             if (rc == EFS_ERR_STALE) {
                 if (raft_dbg_on())
                     efs_telemetry_log(0,
@@ -29021,6 +29049,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     u->n = 1;
                     u->group[0] = lg;
                     memcpy(u->cmd[0], cmd, HOST_REPORT_REC_LEN);
+                    host_pub_unit_reach(u, &recs[i], size);
                     *units_tail = u;
                     units_tail = &u->next;
                 }

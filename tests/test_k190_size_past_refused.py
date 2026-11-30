@@ -11,6 +11,8 @@ before anything is proposed for it. Cases (arguments; default all):
                    read()s: the size must not pass the first refused byte and read() must return A's bytes. Then A's
                    mount is killed (SIGKILL), nothing is ever resent, and B looks again.
   killed-single    24 pwrite()s of one chunk each, chunk 7 refused: B's size must be at most 7 chunks.
+  killed-sparse    pwrite()s of [0, 6.5 chunks) and [8, 10 chunks), chunk 8 refused: B's size must be at most 6.5
+                   chunks, the end of the bytes stored below it, not the refused chunk's start.
   resend-units     refused once: fsync() and close() return 0, a third mount's first stat() and read() after that give all
   resend-single    3 MiB, and the second mount sees them too.
   over-units       as resend, but A first writes and fsyncs other bytes, then overwrites them; the last chunk is written
@@ -32,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, EFSD, MGMT, FUSE, SLOW, fuse_ok  # noqa: E402
 
 CHUNK, CHUNKS, REFUSED, UNIT = 128 * 1024, 24, 7, 8
-ALL = ['killed-units', 'killed-single', 'resend-units', 'resend-single', 'over-units', 'over-single', 'shared']
+ALL = ['killed-units', 'killed-single', 'killed-sparse', 'resend-units', 'resend-single', 'over-units', 'over-single', 'shared']
 WRITERS, XFER, RECORDS, SYNC_EVERY = 12, 47008, 40, 5
 LAST = 4096                    # the tail of the last chunk an over case leaves alone
 BOUND = 20.0 * SLOW
@@ -124,10 +126,13 @@ def run(c, env, refuse, case):
     if case == 'shared':
         return shared(c, env, refuse)
     how, shape = case.split('-')
-    units = shape == 'units'
+    units, sparse = shape == 'units', shape == 'sparse'
     # chunk 7 closes the first unit, so its unit is lost whole
-    limit = 0 if units else REFUSED * CHUNK
+    refused, hole = (8, 6 * CHUNK + CHUNK // 2) if sparse else (REFUSED, 0)
+    limit = hole if sparse else 0 if units else REFUSED * CHUNK
     want = hashlib.shake_256(case.encode()).digest(CHUNKS * CHUNK)
+    if sparse:
+        want = want[:hole] + bytes(refused * CHUNK - hole) + want[refused * CHUNK:10 * CHUNK]
     old = hashlib.shake_256(f'old-{case}'.encode()).digest(CHUNKS * CHUNK)
     if how == 'over':
         want = want[:-LAST] + old[-LAST:]
@@ -140,10 +145,10 @@ def run(c, env, refuse, case):
         if how == 'over':
             assert os.pwrite(fd, old, 0) == len(old), 'short write'
             os.fsync(fd)
-        refuse.write_text(f'{ino} {REFUSED}{"" if how == "killed" else " once"}\n')
+        refuse.write_text(f'{ino} {refused}{"" if how == "killed" else " once"}\n')
 
         def refusals():
-            line = f'host-fault: report record ino={ino} ci={REFUSED} refused'
+            line = f'host-fault: report record ino={ino} ci={refused} refused'
             return sum(c.log(i).count(line) for i in (1, 2, 3))
         step = UNIT * CHUNK if units else CHUNK
         end = len(want) - (LAST if how == 'over' else 0)
@@ -151,8 +156,10 @@ def run(c, env, refuse, case):
 
         def write():
             try:
-                for at in range(0, end, step):
-                    piece = want[at:min(at + step, end)]
+                spans = ([(0, hole), (refused * CHUNK, end)] if sparse else
+                         [(at, min(at + step, end)) for at in range(0, end, step)])
+                for at, to in spans:
+                    piece = want[at:to]
                     assert os.pwrite(fd, piece, at) == len(piece), 'short write'
                 os.fsync(fd)
                 answer.append(0)

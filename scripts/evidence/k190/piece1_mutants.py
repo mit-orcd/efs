@@ -11,6 +11,8 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 MUTANTS = {  # name: (old, new, the test that must fail)
     'keep-claims': ('                host_pub_cut_units(u, 1, end);\n', '                (void)0;\n', 'tests/test_k190_cut.py'),
+    'claim-at-boundary': ('                end = reach;\n', '                (void)0;\n', 'tests/test_k190_cut.py'),
+    'owed-end-ignored': (' && size && !size->owed_end ?', ' && size ?', 'tests/test_k190_cut.py'),
     'no-move-down': ('                            from = lo;\n', '', 'tests/test_k190_cut.py'),
     'id-without-claims': ('                hsh ^= x->cmd[i][j];\n', '                hsh ^= 0;\n',
                           'tests/test_k32_entry_count.py'),
@@ -62,7 +64,7 @@ def unit():
             path.write_bytes(clean)
         said = (r.stdout + r.stderr).strip().split('\n')
         # a mutant that does not compile proves nothing: the test binary must run and fail
-        ran = r.returncode and not any(' error: ' in line for line in said)
+        ran = r.returncode and not any(' error: ' in line or 'build libefs.a first' in line for line in said)
         why = next((line for line in said if 'Assertion' in line and 'CalledProcessError' not in line), said[-1])
         print(f'{name}: {test} rc={r.returncode} {"killed" if ran else "NOT KILLED"}: {why[-200:]}')
         if not ran:

@@ -73,7 +73,7 @@ static struct efs_chunk_rec report(uint64_t newer_base) {
  assert(rec.nodes[0]==1 && rec.nodes[1]==2 && rec.nodes[2]==3);
  if(rec.delta_len)assert(rec.base_gen!=EFS_CHUNK_BASE_UNCOND);
  /* K13: the record carries the ticket of exactly that object. */
- assert(rec.put_seq && rec.file_generation==5 && rec.put_fragment_len==64 && rec.put_member_mask==7 && !rec.put_pad);
+ assert(rec.put_seq && rec.file_generation==5 && rec.put_fragment_len==64 && rec.put_member_mask==7 && !rec.written_len);
  return rec;
 }
 int main(void) {
