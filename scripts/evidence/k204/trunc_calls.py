@@ -56,19 +56,23 @@ for d in sys.argv[1:]:
               f'(tx {len({m["tx"] for m in marks})}, dec {dict(collections.Counter(m["dec"] for m in marks))}); '
               f'left lines {len(left)}')
     print(f'TOTAL request ends in those calls: {dict(total)}')
-    open_, by = {}, collections.defaultdict(list)
+    open_, by, delta = {}, collections.defaultdict(list), collections.defaultdict(list)
     for ino, rows in ev.items():
         for _, kind, kv, text in rows:
             if kind == 'enter':
                 open_[ino] = 0
             elif kind == 'mark' and 'drive=' in text and ino in open_:
                 open_[ino] += 1
+            elif kind == 'pre' and ino in open_ and kv['rev_before'] == kv['rev_caller']:
+                delta[open_[ino]].append(int(kv['rev_after']) - int(kv['rev_before']))
             elif kind == 'done' and ino in open_:
                 by[kv['rc']].append((int(kv['us']) / 1e6, open_.pop(ino)))
     for rc, v in sorted(by.items()):
         us = sorted(x for x, _ in v)
         print(f'requests answered rc={rc}: {len(v)}, median {us[len(us) // 2]:.3f}s, p90 {us[int(len(us) * .9)]:.3f}s, '
               f'marks driven per request {dict(sorted(collections.Counter(n for _, n in v).items()))}')
+    for n, v in sorted(delta.items()):
+        print(f'refused with {n} marks driven: {len(v)}, revision moved over the pin finish by {sum(v) / len(v):.1f} on average')
     pre = collections.Counter()
     for rows in ev.values():
         for _, kind, kv, _text in rows:

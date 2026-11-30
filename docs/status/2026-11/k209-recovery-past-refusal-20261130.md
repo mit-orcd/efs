@@ -134,9 +134,13 @@ revision has moved by then. The next request finds four more marks and does the 
 added for [K204](../k/K204.md) in `d2d9a1c50` (Nov 29); every tree measured on this page and in the
 [A/B](k204-shrink-ebusy-ab-20261130.md) has it.
 
-Not determined: whether the revision is moved by the publications the request itself finishes or by mount A's new ones
-(the size does not tell them apart); why a decided publication keeps its mark for seconds; whether the shape occurs
-without the pin finish (NOTRUN).
+The time spent is enough by itself to explain the refusals: mount A makes about 3.6 `fsync()` a second on each file
+(8,705 over 16 files in 150 s, if spread evenly), so a 0.7 s window rarely passes without one. In the third stalled run
+the revision moved over the pin finish by 8.1 on average with one mark driven and 21.3 with four, but more marks also
+take longer, so this does not say which publications moved it.
+
+Not determined: whether the revision is moved by the publications the request itself finishes or by mount A's new ones;
+why a decided publication keeps its mark for seconds; whether the shape occurs without the pin finish (NOTRUN).
 
 ## Evidence
 

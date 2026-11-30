@@ -3396,7 +3396,7 @@
     "scripts/evidence/k201/trace_extend_reader.py": "563167749145c62f122e90469e905fa99ce13e896e505f045ff270872249d226",
     "scripts/evidence/k204/ab_ebusy.sh": "1e231869fa209b33c9703c70d02714b5d15abccd128d2c13e492e333ae314c69",
     "scripts/evidence/k204/ab_ebusy_sum.py": "dcd9035d130fcc3db1c16ecbfbb899b73f2b6ee3e8dba116566b51be7c0c3b54",
-    "scripts/evidence/k204/trunc_calls.py": "3baae45aecdfdf7a500e2e71db8c9e6fc393e2d824e8b4c2c33dda2bd92c900c",
+    "scripts/evidence/k204/trunc_calls.py": "d31aa5b4ccce07ea7596d4f29b1805ca9079b521739374fa96488d6efca66a65",
     "scripts/evidence/k204/trunc_hooks.py": "a4c2149c0ac77fdb216e3116a63c5f940858ae039aa196c3d950a571c8398c4d",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
     "scripts/evidence/k205/forwards_by_type.py": "f8c0f4b6b5faf83135e8fb77e36ccfc4023c34c786b287a2ac1f5c04075a6066",
@@ -5390,5 +5390,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3613b8a67d9eb1e28cd580b7eb94e4c4678cced1"
+  "source_commit": "1066572558c7e011d6ab0d426e704c9a89f9c583"
 }
