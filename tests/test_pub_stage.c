@@ -671,6 +671,7 @@ static void test_k122_late_prepare(void)
           st == EFS_PUT_TICKET_REJECTED, "its ticket is REJECTED in the same apply");
     CHECK(efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL) == EFS_ERR_NOT_FOUND,
           "nothing is staged");
+    efs_kv_mem_free(f.kv);
 }
 
 /* The reason publish_inner_as reports is this call's: a late-image refusal leaves LATE_IMAGE on the thread, and
@@ -701,6 +702,7 @@ static void test_reason_reset(void)
     CHECK(efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_NONE, "the reason is this call's, not the previous call's");
     CHECK(efs_put_ticket_from_pub(&other, &tk) == EFS_OK && efs_put_ticket_get(f.kv, &tk, &st) == EFS_OK &&
           st == EFS_PUT_TICKET_ADMITTED, "the ticket was not rejected as a late image");
+    efs_kv_mem_free(f.kv);
 }
 
 /* A late image refused while ANOTHER unit has the chunk staged: the chunk row cannot move until that stage
@@ -730,6 +732,7 @@ static void test_late_under_other_stage(void)
           efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_LATE_IMAGE, "the older image is refused as late");
     CHECK(efs_put_ticket_from_pub(&oldp, &tk) == EFS_OK && efs_put_ticket_get(f.kv, &tk, &st) == EFS_OK &&
           st == EFS_PUT_TICKET_REJECTED, "its ticket is REJECTED in the same apply, stage or not");
+    efs_kv_mem_free(f.kv);
 }
 
 
