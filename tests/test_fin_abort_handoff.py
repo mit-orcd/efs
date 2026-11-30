@@ -42,10 +42,16 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define HOST_FIN_POLL_US 5000
 #define EFS_MD_CMD_DECIDE 9
 #define EFS_MD_CMD_RESOLVE 10
+#define EFS_MD_CMD_TXN_RETIRE 83
+#define EFS_MD_CMD_TXN_BATCH 88
+#define EFS_MD_TXN_BATCH_MAX 96u
+#define HOST_RETIRE_LEN 29u
+#define HOST_FIN_MAX 1024
 struct efs_txid {uint8_t bytes[16];};
 struct efs_txn_parts {uint8_t n; uint32_t shard[EFS_TXN_MAX_PART];};
 struct host_fin_item {struct efs_txid t; struct efs_txn_parts parts; uint32_t coord; uint64_t born_ns; int retire_only;};
-struct efs_raft_host {int fin_running; uint64_t fin_dropped, fin_done, fin_aborted; void *kv;};
+struct efs_raft_host {int fin_running; uint64_t fin_dropped, fin_done, fin_aborted; void *kv;
+ struct host_fin_item *fin; uint32_t fin_head, fin_n;};
 struct host_resize_ctx {struct efs_raft_host *host; int *hint;};
 static uint64_t clock_ns;
 static uint64_t now_ns(void){return clock_ns;}
@@ -72,7 +78,20 @@ static void host_txn_retire(struct efs_raft_host *h,const struct efs_txid *t,uin
 static int propose_wait_rc;
 static int host_propose_wait(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)g;(void)cmd;(void)n;(void)hint;return propose_wait_rc;}
 static void host_fin_add(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t c,int mode){(void)h;(void)t;(void)p;(void)c;finished_kind=mode;}
-''' + function('static int host_resolve_send(') + '\n' + function('static void host_fin_one(') + '\n' + function('static int host_resize_decide(') + r'''
+''' + function('struct host_retire {') + r''';
+static void wr32be(uint8_t *p,uint32_t v){for(int i=0;i<4;i++)p[i]=(uint8_t)(v>>(24-8*i));}
+static void wr64be(uint8_t *p,uint64_t v){wr32be(p,(uint32_t)(v>>32));wr32be(p+4,(uint32_t)v);}
+static unsigned nsend;
+static struct {uint8_t group; uint32_t clen, n; uint8_t cmd[4 + 96 * 31];} sent[8];
+static void host_retire_send(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t clen,uint32_t n){
+ (void)h;assert(nsend<8&&clen<=sizeof(sent[0].cmd));sent[nsend].group=g;sent[nsend].clen=clen;sent[nsend].n=n;
+ memcpy(sent[nsend++].cmd,cmd,clen);}
+static struct host_fin_item ring[HOST_FIN_MAX];
+static void push(struct efs_raft_host *h,int kind,uint32_t coord,uint8_t id){
+ struct host_fin_item *it=&ring[(h->fin_head+h->fin_n++)%HOST_FIN_MAX];
+ memset(it,0,sizeof(*it));it->t.bytes[0]=id;it->coord=coord;it->retire_only=kind;}
+''' + function('static void pack_retire(') + '\n' + function('static void host_txn_retire_many(') + '\n' \
+    + function('static uint32_t host_fin_take(') + '\n' + function('static int host_resolve_send(') + '\n' + function('static void host_fin_one(') + '\n' + function('static int host_resize_decide(') + r'''
 static void reset(void){election=decided=propose_calls=retired=forced_rc=bad_sh=bad_rc=busy_left=0;memset(resolved,0,sizeof(resolved));finished_kind=-1;clock_ns=0;}
 int main(void){
  struct efs_raft_host h={.fin_running=1};int hint=-1;
@@ -123,7 +142,29 @@ int main(void){
  reset();decided=EFS_TXN_COMMIT;bad_sh=1;bad_rc=EFS_ERR_BUSY;busy_left=1<<30;dropped=h.fin_dropped;host_fin_one(&h,&it);
  assert(!resolved[2]&&!resolved[5]&&!retired&&h.fin_dropped==dropped+1&&clock_ns>HOST_FIN_MAX_NS);
  /* Retire-only and ordinary modes unchanged. */
- reset();it.retire_only=1;host_fin_one(&h,&it);assert(retired==1&&!propose_calls);
+ /* K204: the thread takes the retire-only items at the head, in order and at most one entry's worth; another kind is
+  * taken alone. One entry per coordinator group; a group's single retire goes as a plain TXN_RETIRE. */
+ {struct efs_raft_host q={.fin_running=1,.fin=ring,.fin_head=HOST_FIN_MAX-2};struct host_fin_item one;
+  struct host_retire r[EFS_MD_TXN_BATCH_MAX];
+  push(&q,1,1,1);push(&q,1,2,2);push(&q,1,5,3);push(&q,0,1,4);push(&q,1,4,5);push(&q,HOST_FIN_ABORT,1,6);
+  assert(host_fin_take(&q,&one,r)==3&&q.fin_n==3&&r[0].t.bytes[0]==1&&r[1].t.bytes[0]==2&&r[2].t.bytes[0]==3);
+  assert(r[0].coord==1&&r[1].coord==2&&r[2].coord==5);
+  host_txn_retire_many(&q,r,3);assert(nsend==2);
+  assert(sent[0].group==efs_raft_shard_group(1)&&sent[0].n==2&&sent[0].clen==4+2*31);
+  assert(sent[0].cmd[0]==EFS_MD_CMD_TXN_BATCH&&sent[0].cmd[1]==EFS_MD_CMD_TXN_RETIRE&&!sent[0].cmd[2]&&sent[0].cmd[3]==2);
+  for(int i=0;i<2;i++){const uint8_t *c=sent[0].cmd+4+31*i;
+   assert(!c[0]&&c[1]==29&&c[2]==EFS_MD_CMD_TXN_RETIRE&&c[3]==(i?3:1)&&c[2+20]==(i?5:1));}
+  assert(sent[1].group==efs_raft_shard_group(2)&&sent[1].n==1&&sent[1].clen==29&&sent[1].cmd[0]==EFS_MD_CMD_TXN_RETIRE&&
+         sent[1].cmd[1]==2&&sent[1].cmd[20]==2);
+  assert(host_fin_take(&q,&one,r)==0&&one.t.bytes[0]==4&&!one.retire_only&&q.fin_n==2);
+  assert(host_fin_take(&q,&one,r)==1&&r[0].t.bytes[0]==5&&q.fin_n==1);
+  assert(host_fin_take(&q,&one,r)==0&&one.retire_only==HOST_FIN_ABORT&&one.t.bytes[0]==6&&!q.fin_n);
+  for(int i=0;i<200;i++)push(&q,1,1+(i&1),(uint8_t)i);
+  unsigned want[3]={96,96,8},seen=0;
+  for(int k=0;k<3;k++){uint32_t n=host_fin_take(&q,&one,r);assert(n==want[k]&&r[0].t.bytes[0]==(uint8_t)seen);
+   seen+=n;nsend=0;host_txn_retire_many(&q,r,n);
+   assert(nsend==2&&sent[0].n==n/2&&sent[1].n==n/2&&sent[0].group!=sent[1].group);}
+  assert(seen==200&&!q.fin_n);}
  reset();it.retire_only=0;decided=EFS_TXN_COMMIT;host_fin_one(&h,&it);assert(resolved[2]==1&&retired==1);
  /* BUSY COMMIT truncated by a leader change: no decision appears, so the
   * read-only finish decides ABORT itself after HOST_FIN_DECIDE_NS (plus a

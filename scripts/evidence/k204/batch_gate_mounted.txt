@@ -1,0 +1,90 @@
+python3 tests/test_k38_protection_now.py
+python3 tests/test_k185_read_truncate.py
+python3 tests/test_k195_read_unflushed_truncate.py
+python3 tests/test_k188_flush_after_truncate.py
+python3 tests/test_k33_bookkeeping.py
+python3 tests/test_k114_false_cut.py truncate
+python3 tests/test_k122_late_report.py
+python3 tests/test_k122_late_report.py two
+python3 tests/test_k122_late_report.py delta
+python3 tests/test_k122_late_report.py two-delta
+python3 tests/test_k122_late_report.py control
+python3 tests/test_k121_late_truncate.py slow
+python3 tests/test_k121_late_truncate.py fenced
+python3 tests/test_k121_late_truncate.py session
+python3 tests/test_k121_late_truncate.py overwrite
+python3 tests/test_k121_fwd.py
+python3 tests/test_k121_pin_recovery.py
+python3 tests/test_k121_dup_entry.py
+python3 tests/test_k121_late_entry.py
+python3 tests/test_k121_unlink_link.py
+python3 tests/test_k121_decision_rows.py
+python3 tests/test_k121_client_refresh.py
+python3 tests/test_renamed_truncate_live.py
+K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py report
+K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py reportrewrite
+python3 tests/test_k204_pin_finish.py
+python3 tests/test_k204_own_marks.py
+python3 tests/test_k209_late_prepare.py
+python3 tests/test_k38_shared_chunk_pressure.py
+python3 tests/test_pub_unit_forward_abort.py
+python3 tests/test_k152_double_stale.py
+python3 tests/test_k43_coordinator_kill.py
+python3 tests/test_k154_foreign_retry.py cross unlink txn
+python3 tests/test_k189_mkdir_exclusive.py
+python3 tests/test_k189_name_matrix.py root nested --families-ab
+python3 tests/test_k189_split_existing.py unlink:between rename:between link:prepared
+python3 tests/test_k189_commit_aborted.py unlink
+python3 tests/test_k193_kind_errnos.py
+python3 tests/test_report_stepdown.py
+python3 tests/test_k148_dead_coordinator.py
+python3 tests/test_k36_recovery.py
+python3 tests/test_k36_segment_recovery.py
+./tests/test_txn_retire
+python3 tests/test_k205_prepare_stopped.py
+python3 tests/test_k211_append_beside.py
+python3 tests/test_report_pressure.py
+python3 tests/test_k171_report_wait.py
+python3 tests/test_report_resolved_retry.py
+python3 tests/test_report_partial_verdict.py
+python3 tests/test_report_snapshot_locks.py
+python3 tests/test_report_retry_budget.py
+python3 tests/test_k114_read_sites.py report
+python3 tests/test_k160_hosted_slot.py
+python3 tests/test_report_inode_only.py
+python3 tests/test_report_orphan.py
+python3 tests/test_report_frame_boundary.py
+python3 tests/test_report_units_fast.py
+python3 tests/test_report_forward.py
+python3 tests/test_report_zero_eof.py
+python3 tests/test_report_retry_eof.py
+python3 tests/test_k194_report_resolve.py
+python3 tests/test_w155_receipt_table.py
+python3 tests/test_w155_report_resolve.py
+python3 tests/test_w155_identified_resolve.py
+python3 tests/test_report_span_base.py
+python3 tests/test_k38_report_bound.py
+python3 tests/test_k122_report_loop.py
+python3 tests/test_report_session_apply.py
+python3 tests/test_report_activation.py
+python3 tests/test_report_log_coverage.py
+python3 tests/test_k161_retained_create_parent.py
+python3 tests/test_k161_fault_hooks.py
+python3 tests/test_k166_rename_dseq.py
+python3 tests/test_rename_flags.py
+python3 tests/test_k149_rename_victim_order.py
+python3 tests/test_k165_rename_stale_pause.py
+python3 tests/test_k165_pin_source.py
+python3 tests/test_k165_drop_faults.py
+python3 tests/test_k165_report_wait.py
+python3 tests/test_metrics_e2e_report.py
+python3 tests/test_append_catchup_host.py
+python3 tests/test_k148_peer_silent.py
+python3 tests/test_report_session_admission.py
+python3 tests/test_report_owner_prepare.py
+python3 tests/test_k126_rename_split_absent.py
+python3 tests/test_rename_budget.py
+python3 tests/test_k126_client_refresh.py rename
+python3 tests/test_k126_rename_guard.py
+python3 tests/test_k149_rename_stale_victim.py
+python3 tests/test_k131_rename_open.py
