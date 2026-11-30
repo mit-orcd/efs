@@ -26,7 +26,7 @@ def count_all(where):
         subprocess.run([sys.executable, str(census), str(log)], check=False)
     seen = collections.Counter()
     for log in where.glob('n[0-9].log'):
-        seen.update(m.decode() for m in re.findall(rb'^k209ev (\S+(?: ino=\S+ ci=\S+ ticket=\d+)?)', log.read_bytes(), re.M))
+        seen.update(m.decode() for m in re.findall(rb'k209ev (\S+(?: ino=\S+ ci=\S+ ticket=\d+)?)', log.read_bytes()))  # a member's line starts with its time
     kinds = collections.Counter()
     for line, n in seen.items():
         word = line.split()[0]

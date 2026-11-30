@@ -6,7 +6,8 @@ Every edit anchors on exact text and fails if the anchor is not there exactly on
   k209ev late-prepare      a chunk PREPARE applied after this member applied RESOLVE COMMIT of the same txid and shard
                            (looked for in the last 16,384 events)
   k209ev restaged          such a PREPARE wrote a stage; `ticket=` the record's PUT ticket state at that moment
-  k209ev retired-over-stage  TXN_RETIRE applied while a stage of the txid stood on the coordinator shard
+  k209ev retired-over-stage-commit|abort|unread  TXN_RETIRE applied while a stage of the txid stood on the coordinator
+                           shard; the word is the retired decision
 Every member of a group applies the same log, so each event is printed once per member.
 """
 import sys
@@ -55,8 +56,12 @@ edit(path, [
                 k209st);
     }
 """),
-    (retire, retire + """    if (pub_stage_scan(kv, coord_shard & EFS_KV_SHARD_MASK, a) == EFS_OK && a->n)
-        fprintf(stderr, "k209ev retired-over-stage n=%u\\n", a->n);
+    (retire, retire + """    if (pub_stage_scan(kv, coord_shard & EFS_KV_SHARD_MASK, a) == EFS_OK && a->n) {
+        int k209d = EFS_TXN_UNDECIDED;
+        int k209rc = efs_txn_decision_get(kv, coord_shard, t, &k209d);
+        fprintf(stderr, "k209ev retired-over-stage-%s n=%u\\n",
+                k209rc != EFS_OK ? "unread" : k209d == EFS_TXN_COMMIT ? "commit" : "abort", a->n);
+    }
     memset(a, 0, sizeof(*a));
     a->t = *t;
 """),
