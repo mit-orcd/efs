@@ -1155,6 +1155,14 @@ static void k209_unchanged(void)
     other.ch.checksums[0][0] ^= 1;
     CHECK(prep_chunk(&f, &t, &parts, &other) == EFS_ERR_PROTO && !k209_staged(&f, 0),
           "K209: a record that differs from its ticket is PROTO");
+    other = p; /* the ticket does not bind these two (host_pub_pack skips the record as published) */
+    other.new_size += CS;
+    CHECK(prep_chunk(&f, &t, &parts, &other) == EFS_OK && !k209_staged(&f, 0),
+          "K209: a published record with another new_size answers OK, no stage");
+    other = p;
+    other.content_epoch++;
+    CHECK(prep_chunk(&f, &t, &parts, &other) == EFS_OK && !k209_staged(&f, 0),
+          "K209: a published record with another content_epoch answers OK, no stage");
     next = pub_of(&f, 0, 0xA1, 0xA2);
     CHECK(prep_chunk(&f, &t2, &parts2, &next) == EFS_OK &&
           prep_chunk(&f, &t, &parts, &p) == EFS_ERR_BUSY, "K209: another transaction's stage stays BUSY");
