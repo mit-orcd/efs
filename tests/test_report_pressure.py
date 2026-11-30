@@ -151,6 +151,12 @@ int main(void) {
     pub_release(0);
     efs_client_report_pressure_stats(&s);
     assert(s.pending_records==3 && !s.inflight_records && s.oldest_ms>=1000);
+    /* A file with only chunk marks is kept too. */
+    uint64_t nokeys[2]={0,0}; efs_ino_t only[1]={11};
+    struct dirty_snap chunks={.ino_keys=nokeys,.ino_mask=1,.chunk_inos=only,
+        .chunk_idxs=indices,.chunk_count=1,.since_ms=report_clock_ms()};
+    pub_failed_n=0; dirty_snap_remark_locked(&chunks);
+    assert(pub_failed_n==1 && pub_failed[0]==11);
     g_client.meta_batch=0;
     assert(efs_client_report_admit(1000)==EFS_OK && !report_reserved);
     puts("REPORT pressure: live/inflight accounting, limits, bounded timeout, drain and concurrency PASS");

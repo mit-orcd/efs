@@ -17,7 +17,6 @@ a = s.index('#define DCACHE_RECLAIM_THREADS')
 b = s.index('static void dcache_reclaim_start(void)\n{')
 c = s.index('static void dcache_kick_complete(void)\n{')
 d = s.index('void efs_dcache_maybe_reclaim(void)\n{')
-assert 'p->ok += p->jobs[i].rc == EFS_OK;' in s  # the real drain counts what it stored; stubbed below
 code = r'''
 #include "efs/common.h"
 #include "efs/metadata.h"
@@ -50,7 +49,7 @@ static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (
 static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc) { (void)i; (void)x; (void)rc; return 0; }
 static uint64_t waiting(void);
 /* Scripted failures: the next n takes or PUTs of a chunk fail; a failed PUT's drain answers put_rc. */
-static int fail_take[2], fail_put[2], put_rc = EFS_ERR_IO;
+static int fail_take[2], fail_put[2], gone[2], put_rc = EFS_ERR_IO;
 static void dirty_chunk(int i);
 /* Chunk i (inode i + 2) lives in shard i. As the real steal: off the dirty list. */
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
@@ -67,7 +66,7 @@ static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32
     g_dcache.e[i].dirty = 0;
     g_dcache.dirty_head[i] = NULL;
     pthread_mutex_unlock(&g_dcache.shard[i]);
-    return 1;
+    return !gone[i]; /* 0: another thread took it first */
 }
 struct flush_pipe { int rc; uint32_t ok; int n, chunk[2]; };
 static void flush_pipe_init(struct flush_pipe *p) { memset(p, 0, sizeof(*p)); p->rc = EFS_OK; }
@@ -244,6 +243,18 @@ int main(int argc, char **argv) {
         until(&parks, p + 1);
         expect(argv[1], 0, 2);
         expect(argv[1], 1, !refused); /* refused as full: nothing is given back (K176) */
+    } else if (!strcmp(argv[1], "taken-by-another")) {
+        /* Nothing was lost: no count comes back, so no walk follows the two claims. */
+        gone[0] = 1;
+        dirty_chunk(0);
+        dirty_chunk(1);
+        start_walk(2);
+        until(&parks, p + 1);
+        expect("taken-by-another", 0, 1);
+        expect("taken-by-another", 1, 1);
+        pthread_mutex_lock(&ev_mu);
+        if (walks) { fprintf(stderr, "FAIL taken-by-another: %d walks past the claims\n", walks); exit(1); }
+        pthread_mutex_unlock(&ev_mu);
     } else if (!strcmp(argv[1], "once-per-stored")) {
         fail_put[0] = 100;
         dirty_chunk(0);
@@ -281,7 +292,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-count-') as td:
                     '-Wextra', '-Werror', '-I' + str(csrc.root / 'include'), str(p), '-o', str(p.with_suffix(''))],
                    check=True)
     bad = [n for n in ('behind', 'half-kicked', 'stale', 'claim', 'last-count', 'put-failed', 'take-failed',
-                                  'refused', 'once-per-stored')
+                                  'refused', 'once-per-stored', 'taken-by-another')
            if subprocess.run([str(p.with_suffix('')), n], timeout=20).returncode]
     if bad:
         raise SystemExit('K171 reclaim count FAIL: ' + ' '.join(bad))

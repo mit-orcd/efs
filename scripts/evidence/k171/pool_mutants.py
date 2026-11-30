@@ -25,7 +25,8 @@ WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_po
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
 COMPACT = 'test_put_ticket_compact'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
-COUNT = 'test_k171_reclaim_count'
+COUNT, PRESS = 'test_k171_reclaim_count', 'test_report_pressure'
+ADMITA, MEMORY = 'test_pressure_admission', 'test_client_memory'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
 APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
@@ -633,6 +634,18 @@ MUTANTS.update({
     'K191: owed: pace: no pause': (APPEND, 'early += !answered && now < until;', '(void)until;', OWED),
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
+    'K171: drain: no known outcome is forgotten': (
+        ADMIT, '                unknown = 1;\n', '', ADMITA),
+    'K171: drain: a later drain that works ends nothing': (
+        ADMIT, '            unknown = 0;\n            first_held = 0;', '            first_held = 0;', ADMITA),
+    'K171: drain: ends EAGAIN': (ADMIT, 'return unknown ? -EIO : -EAGAIN;', 'return (void)unknown, -EAGAIN;', ADMITA),
+    'K171: drain: the same file again in the pass': (
+        ADMIT, '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
+        '                continue;\n            }\n            if (rc != EFS_OK)', ADMITW),
+    'K171: drain: no retry of a pass that published nothing': (
+        ADMIT, '                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);\n'
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)', MEMORY),
     'K171: failed report: nothing asks': (
         PUT, '            report_ask_failed();\n        }', '        }', LOOP),
     'K171: failed report: asks beside the one asked before': (
@@ -650,9 +663,12 @@ MUTANTS.update({
     'K171: failed report: too many are dropped': (
         PUT, '    pub_failed_n++;\n}', '    pub_failed_n += i < PUB_SLOTS;\n}', SLOTS),
     'K171: failed report: the marks put back are not recorded': (
-        PUT, '        if (r)\n            pub_fail_locked(ds->chunk_inos[i]);\n', '', SLOTS),
+        PUT, '        if (r)\n            pub_fail_locked(ds->chunk_inos[i]);\n', '', PRESS),
     'K171: claim: a lost one is forgotten': (
         PUT, 'g_reclaim.owed += claimed - stored < whole ? claimed - stored : whole;', '(void)(claimed + whole);', COUNT),
+    'K171: claim: one another thread took counts as lost': (
+        PUT, '                claimed += st != 0;\n                whole += (uint32_t)(st != 0 && pwhole);',
+        '                claimed++;\n                whole += (uint32_t)pwhole;', COUNT),
     'K171: claim: nothing is given back': (
         PUT, '                __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);\n', '', COUNT),
     'K171: claim: all are given back at once': (
@@ -660,7 +676,7 @@ MUTANTS.update({
     'K171: claim: given back after a full refusal': (
         PUT, '        if (!refused) {\n            g_reclaim.owed', '        if (1) {\n            g_reclaim.owed', COUNT),
     'K171: claim: a stored PUT is not counted': (
-        PUT, '        p->ok += p->jobs[i].rc == EFS_OK;', '        p->ok += 0;', COUNT),
+        PUT, '        p->ok += p->jobs[i].rc == EFS_OK;', '        p->ok += 0;', SHARD),
     'K201: kick: asks while another upload is under way': (
         'src/client/write.c', '    if (put_win_busy(ino))\n        return;\n    pthread_mutex_lock', '    if (0 && put_win_busy(ino))\n        return;\n    pthread_mutex_lock', SLOTS),
     'K201: kick: a landing is not noted': (

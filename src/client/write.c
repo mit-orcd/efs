@@ -10656,11 +10656,12 @@ static void *dcache_reclaim_main(void *arg)
                                            __ATOMIC_SEQ_CST);
                     break;
                 }
-                claimed++;
-                whole += (uint32_t)pwhole;
                 st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
                                         &doff, &dlen, &obs,
                                         &have_obs);
+                /* st 0: another thread took it, nothing is lost. */
+                claimed += st != 0;
+                whole += (uint32_t)(st != 0 && pwhole);
                 if (st <= 0) {
                     uint32_t s = dcache_slot(pino, pci);
                     pthread_mutex_t *mu = dcache_mu(s);
