@@ -73,6 +73,10 @@ int efs_client_lease_resume(struct efs_client_lease_request *r,int probe) {
  if(!rc){r->complete=1;r->result=rc;}return rc;
 }
 static void append_publish_idle(void) {}
+static efs_ino_t owed_ino; /* K191: the file whose abandon is owed */
+int append_abandon_owed(efs_ino_t ino) {return owed_ino && (!ino || ino==owed_ino);}
+void append_abandon_stop(void) {}
+void append_abandon_pass(void) {}
 static void lookup_pin_expire(void) {}
 void efs_client_receipt_collector_start(void) {}
 void efs_client_receipt_collector_stop(void) {}
@@ -105,7 +109,7 @@ static void *fixture_calloc(size_t n,size_t size) {
 static unsigned append_closed;
 void efs_client_append_closed(efs_ino_t ino){assert(ino==42);append_closed++;}
 '''
-for name in ('wb_lock_budget','efs_open_note','efs_open_set_leased','efs_open_retry_order','efs_close_note','efs_open_release_pending_run','efs_open_release_pending','open_retry_better','efs_open_drain_pending','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire','efs_open_adopt','efs_open_acquire_created'):
+for name in ('wb_lock_budget','efs_open_note','efs_open_set_leased','efs_open_retry_order','efs_close_note','efs_open_release_pending_run','efs_open_release_pending','efs_open_close_unadmitted','open_retry_better','efs_open_drain_pending','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire','efs_open_adopt','efs_open_acquire_created'):
  source+='\n'+function(name)
 w=s.index('/* A lost last-close reply must not pin')
 x=s.index('/* Client-cache design Part A, pin rule 2:',w)
@@ -173,6 +177,25 @@ int main(void) {
  assert(efs_open_release_pending(42)==EFS_ERR_BUSY && g_open_refs);
  g_open_refs->adoption.result=EFS_OK;assert(!efs_open_release_pending(42) && !g_open_refs);
  puts("FUSE lease retention: allocation failure, adoption barrier, adoption admission wait, completed BUSY adoption PASS");
+ /* K191: while the file's abandon is owed no lease CLOSE is begun or sent. The
+  * last close keeps the row, waits for no identity position, the retry pass
+  * gives it no turn and answers BUSY (a controlled stop is refused); an open
+  * waits to its deadline. The CLOSE goes once the abandon is answered. */
+ closes=0;close_rc=0;adopt_known_busy=0;assert(!efs_open_acquire(42));owed_ino=42;
+ assert(efs_close_note(42,&leased) && leased);
+ assert(efs_open_release_pending(42)==EFS_ERR_BUSY && g_open_refs && server_hold && !closes && !g_open_refs->edge.active);
+ assert(!efs_open_close_unadmitted(42));
+ uint64_t turn=g_open_refs->retry_turn;
+ assert(efs_open_retry_pass(stats_now_ms()+200)==EFS_ERR_BUSY && !closes && g_open_refs && g_open_refs->retry_turn==turn);
+ mock_deadline=stats_now_ms()+50;
+ assert(efs_open_acquire(42)==EFS_ERR_BUSY && !closes && g_open_refs && !g_open_refs->n);mock_deadline=0;
+ /* Another file's abandon holds nothing of this one; the pass still says BUSY. */
+ owed_ino=7;
+ assert(efs_open_retry_pass(stats_now_ms()+200)==EFS_ERR_BUSY && closes==1 && !g_open_refs && !server_hold);
+ /* Nothing retained and an abandon owed: the stop is still refused. */
+ assert(efs_open_retry_pass(stats_now_ms()+200)==EFS_ERR_BUSY);
+ owed_ino=0;assert(efs_open_retry_pass(stats_now_ms()+200)==EFS_OK);
+ puts("FUSE lease retention: no CLOSE of a file with an owed abandon PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lease-retention-') as d:

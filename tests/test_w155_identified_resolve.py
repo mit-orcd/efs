@@ -41,6 +41,7 @@ client = ''.join([
     fn('static int rpc_send_recv_dual(', 2)])
 
 code = r'''
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/protocol.h"
 static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }
@@ -64,6 +65,7 @@ int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost;
+static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 struct efs_conn {unsigned node;int have;struct efs_msg_inode_reply r;};static struct efs_conn conns[4];
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
@@ -171,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-ident-') as d:
     p.write_text(code)
     cc = shlex.split(os.environ.get('CC', 'cc'))
     extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_SANITIZE') == '1' else []
-    subprocess.run(cc + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    subprocess.run(cc + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                          '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), *extra,
                          str(p), str(root / 'src/sim/opid.c'), str(root / 'src/common/metrics.c'), '-pthread',
                          '-o', str(p.with_suffix(''))], check=True)

@@ -21,6 +21,12 @@ Faults, each injected deterministically (fake clock, no sleeps):
   F  partial (one CAS loser), reply lost             -> STALE (definite), not EIO
   G  first attempt still running when asked          -> PENDING, then APPLIED, OK
   H  reply lost inside the budget                    -> same-identity retry replayed, not re-run
+K171, the lookup's turns and its end (criteria fixed before the first run):
+  K  member 1 silent from the send, others healthy  -> OK 2000..2600 ms after the lookup began, the re-send on 2
+  L  only member 1, its answers 3 s late, re-sends unanswered -> OK: the late receipt is heard (EIO without)
+  M  in a wait scope, nobody reachable for 12 s      -> OK between 12 and 15 s (EIO at 8 s without a scope)
+  N  in a wait scope, nobody ever                    -> EIO between 30 and 31 s (B); one step, ended
+No connection stays checked out after a case.
 Every case also checks the data was applied exactly once.
 
 Negative control: W155_RESOLVE_MS=0 disables the resolution; the test then
@@ -79,6 +85,7 @@ for n in (1, 2, 3):
     nodes += b
 
 code = r'''
+#include "efs/busy_pace.h"
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
@@ -91,6 +98,7 @@ static void efs_telemetry_log(int critical, const char *f, ...) { (void)critical
 #include "efs/opid.h"
 #include "efs/request_receipt.h"
 #include <assert.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -103,13 +111,24 @@ static void efs_telemetry_log(int critical, const char *f, ...) { (void)critical
 /* ---- fake clock (client side; the receipt table keeps real time) ---- */
 static uint64_t now = 1000, deadline;
 static int fake_clock(int id, struct timespec *t){(void)id;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
-static int fake_sleep(unsigned us){now+=us/1000;return 0;}
+static uint64_t up_at; /* member 1 comes back then */
+static int up[4]={0,1,1,1};
+static int fake_sleep(unsigned us){now+=us/1000;if(up_at&&now>=up_at){up[1]=1;up_at=0;}return 0;}
 #define clock_gettime fake_clock
 #define usleep fake_sleep
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
+/* A scope case: the lookup ends at scope_end (B after it began, nothing renewing it;
+ * the clock rules themselves are test_k171_progress.py's) or at the thread deadline. */
+static uint64_t scope_end;
+static int steps_begun, steps_ended, steps_progress;
+struct efs_step { int unused; };
+#define efs_wait_until(w,source) ((void)(w), assert(!(source)), deadline && deadline<scope_end ? deadline : scope_end)
+#define efs_step_begin(s,b) ((void)(s), assert((b)==EFS_WAIT_B_MS), steps_begun++)
+#define efs_step_end(s) ((void)(s), steps_ended++)
+#define efs_step_progress(s) ((void)(s), steps_ended++, steps_progress++)
 
 /* ---- client environment ---- */
 static struct {efs_export_id_t export_id;unsigned node_count;} g_client={1,3};
@@ -132,13 +151,17 @@ static void opid_retry_ack(void *p,uint32_t n){(void)p;(void)n;}
 static int rpc_send_recv_shard_once(uint32_t s,uint8_t t,const void *q,uint32_t l,uint8_t e,void *r,uint32_t rl,uint32_t c,uint32_t *cp){(void)s;(void)t;(void)q;(void)l;(void)e;(void)r;(void)rl;(void)c;(void)cp;assert(0);return 0;}
 static __thread uint64_t rpc_tl_sent;
 static __thread unsigned rpc_tl_lost;
+static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 int efs_client_rpc_report_dirty_pub(efs_export_id_t,const struct efs_chunk_rec*,uint32_t,const struct efs_ino_size_rec*,uint32_t,int,const struct efs_report_pubid*);
 
 /* ---- fake cluster ---- */
-struct efs_conn {int node;int have;uint8_t type;uint8_t buf[4096];uint32_t len;};
-static struct efs_conn conns[4];
-static int up[4]={0,1,1,1};
+/* Every checkout is a connection of its own, as the pool's are. fd is its place here. */
+struct efs_conn {int node;int have;uint8_t type;uint8_t buf[4096];uint32_t len;void *rc;int fd;int tmo;uint64_t ready;int out;};
+static struct efs_conn ring[256];
+static unsigned ring_next;
+static int silent[4], mute_report[4]; /* answers nothing; answers no REPORT, only queries */
+static unsigned late_ms[4];           /* a query's answer comes this much later */
 static uint64_t committed[8];     /* chunk index -> generation (replicated state) */
 static unsigned applies, skips, execs[4], queries[4];
 static int phase;                 /* 1: the first REPORT call, 2: resolution */
@@ -221,17 +244,29 @@ static void serve(int n,struct efs_conn *c,const uint8_t *req,uint32_t len){
  memcpy(c->buf,&r,sizeof(r));c->len=sizeof(r);c->have=1;
 }
 
-static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return n<=3&&up[n]?&conns[n]:NULL;}
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n){
+ if(n>3||!up[n])return NULL;
+ unsigned i=ring_next++%256;struct efs_conn *c=&ring[i];assert(!c->out);
+ memset(c,0,sizeof(*c));c->node=(int)n;c->fd=(int)i;c->out=1;return c;}
 static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *n,efs_node_id_t skip){
- for(efs_node_id_t i=1;i<=3;i++) if(up[i] && i!=skip){*n=i;conns[i].node=(int)i;return &conns[i];}
+ for(efs_node_id_t i=1;i<=3;i++) if(up[i] && i!=skip){*n=i;return efs_client_conn_get(i);}
+ if(skip && up[skip]){*n=skip;return efs_client_conn_get(skip);} /* tried last */
  *n=0;return NULL;}
-static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;c->have=0;}
-static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
-static void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)ms;}
+static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){assert(c->out && (int)n==c->node);c->have=0;c->out=0;}
+static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){assert(c->out && (int)n==c->node);c->out=0;}
+static void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){c->tmo=ms;}
 static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;} /* K114 fix 3: the node cache's hook; no timer here */
+static int fake_poll(struct pollfd *p,nfds_t n,int timeout){
+ assert(n==1 && timeout>=0);struct efs_conn *c=&ring[p->fd];
+ if(c->have && c->ready<=now+(uint64_t)timeout){if(c->ready>now)now=c->ready;return 1;}
+ now+=(uint64_t)timeout;return 0;}
+#define poll fake_poll
 int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *p,uint32_t n){
- assert(type==EFS_MSG_REPORT_CHUNKS);int node=(int)(c-conns);c->node=node;
+ assert(type==EFS_MSG_REPORT_CHUNKS);int node=c->node;
  const struct efs_msg_report_chunks *h=p;
+ c->ready=now;
+ if(silent[node] || (mute_report[node] && !(h->sync&EFS_REPORT_F_RECEIPT))){c->have=0;return 0;}
+ if(h->sync&EFS_REPORT_F_RECEIPT)c->ready=now+late_ms[node];
  if(!(h->sync&EFS_REPORT_F_RECEIPT) && phase==1 && drop_request){c->have=0;return 0;}
  serve(node,c,p,n);
  if(!(h->sync&EFS_REPORT_F_RECEIPT) && phase==1 && (drop_reply || lose_first)){
@@ -242,14 +277,21 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *p,uint32_t n){
  }
  return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){
- if(!c->have){now+=(uint64_t)recv_wait;return -1;} /* a receive timeout */
+ if(!c->have || c->ready>now){ /* a receive timeout: the connection's, cut by the deadline */
+  uint64_t w=(uint64_t)recv_wait;
+  if(c->tmo && (uint64_t)c->tmo<w)w=(uint64_t)c->tmo;
+  if(deadline>now && deadline-now<w)w=deadline-now;
+  now+=w;return -1;}
  c->have=0;*t=EFS_MSG_REPORT_CHUNKS_REPLY;*p=malloc(c->len);assert(*p);memcpy(*p,c->buf,c->len);*n=c->len;return 0;}
 '''+client+r'''
 static void reset(void){
  stripe_notifications=0;
  now=1000;deadline=0;phase=0;drop_request=drop_reply=busy_after_apply=down_after_loss=lose_first=pending_mode=0;recv_wait=30000;
  bg_release=bg_started=0;
- up[1]=up[2]=up[3]=1;memset(conns,0,sizeof(conns));memset(committed,0,sizeof(committed));
+ for(int i=0;i<256;i++)assert(!ring[i].out);
+ up[1]=up[2]=up[3]=1;up_at=0;memset(ring,0,sizeof(ring));
+ memset(silent,0,sizeof(silent));memset(mute_report,0,sizeof(mute_report));memset(late_ms,0,sizeof(late_ms));
+ fake_scope=0;steps_begun=steps_ended=steps_progress=0;memset(committed,0,sizeof(committed));
  applies=skips=0;memset(execs,0,sizeof(execs));memset(queries,0,sizeof(queries));
 }
 static struct efs_report_pubid pid;
@@ -267,6 +309,23 @@ static int report(struct efs_chunk_rec *recs,uint32_t n){
  if(rc==EFS_OK)assert(stripe_notifications);
  return rc;
 }
+static void recs2(struct efs_chunk_rec *r);
+/* The first REPORT call as above, then the lookup; *took is what the lookup took.
+ * after: faults that begin when the lookup does. scoped: in a wait scope. */
+static int lookup(struct efs_chunk_rec *r,void (*after)(void),int scoped,uint64_t *took){
+ struct efs_ino_size_rec irec={.ino=4242,.size=2u<<20};pid.mint_ns++;pid.seq++;
+ phase=1;deadline=now+8000;
+ int rc=efs_client_rpc_report_dirty_pub(1,r,2,&irec,1,1,&pid);uint64_t sent=efs_client_rpc_last_sent();
+ deadline=0;phase=2;if(after)after();
+ uint64_t t0=now;fake_scope=scoped;scope_end=now+EFS_WAIT_B_MS;
+ if(rc!=EFS_OK)rc=efs_client_rpc_report_resolve(1,r,2,&irec,1,1,&pid,sent,rc,4242);
+ *took=now-t0;fake_scope=0;assert(!deadline);
+ for(int i=0;i<256;i++)assert(!ring[i].out);
+ return rc;
+}
+static void late_and_mute(void){up[2]=up[3]=0;late_ms[1]=3000;mute_report[1]=1;}
+static void gone_12s(void){up[1]=up[2]=up[3]=0;up_at=now+12000;}
+static void gone(void){up[1]=up[2]=up[3]=0;}
 static void recs2(struct efs_chunk_rec *r){
  memset(r,0,2*sizeof(*r));
  for(int i=0;i<2;i++){r[i].ino=4242;r[i].chunk_index=(uint32_t)i;r[i].base_gen=0;r[i].chunk_generation=100+(uint64_t)i;
@@ -330,6 +389,26 @@ int main(void){
   * UNKNOWN receipt that re-sends the stale identity until the bound. */
  reset();recs2(r);committed[1]=77;r[1].base_gen=5;drop_reply=1;busy_after_apply=1;rc=report(r,2);
  assert(rc==EFS_ERR_STALE && applies==1 && committed[0]==100 && committed[1]==77);
+ uint64_t took;
+ /* K */
+ reset();recs2(r);silent[1]=1;rc=lookup(r,NULL,0,&took);
+ fprintf(stderr,"K rc=%d took=%llu execs=%u/%u\n",rc,(unsigned long long)took,execs[1],execs[2]);
+ assert(rc==EFS_OK && applies==2 && !execs[1] && execs[2]==1 && took>=2000 && took<2600);
+ /* L */
+ reset();recs2(r);drop_reply=1;rc=lookup(r,late_and_mute,0,&took);
+ fprintf(stderr,"L rc=%d took=%llu\n",rc,(unsigned long long)took);
+ assert(rc==EFS_OK && applies==2 && execs[1]==1 && queries[1]==1 && took>=7900 && took<9000 && !steps_begun);
+ /* M */
+ reset();recs2(r);drop_reply=1;rc=lookup(r,gone_12s,1,&took);
+ fprintf(stderr,"M rc=%d took=%llu\n",rc,(unsigned long long)took);
+ assert(rc==EFS_OK && applies==2 && execs[1]==1 && took>=12000 && took<15000);
+ assert(steps_begun==1 && steps_ended==1 && steps_progress==1);
+ /* N */
+ reset();recs2(r);drop_reply=1;rc=lookup(r,gone,1,&took);
+ fprintf(stderr,"N rc=%d took=%llu\n",rc,(unsigned long long)took);
+ assert(rc==EFS_ERR_IO && applies==2 && took>=30000 && took<31000);
+ assert(steps_begun==1 && steps_ended==1 && !steps_progress);
+ reset();
  puts("W155 REPORT: applied+lost reply, lost request, BUSY-unknown, failed node, all-down EIO, partial STALE, pending and replayed duplicate PASS");
  return 0;
 }
@@ -342,7 +421,7 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-report-') as d:
     p.write_text(code)
     cc = shlex.split(os.environ.get('CC', 'cc'))
     extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_SANITIZE') == '1' else []
-    subprocess.run(cc + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    subprocess.run(cc + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                          '-I' + str(root / 'include'), *extra, str(p),
                          str(root / 'src/common/request_receipt.c'), '-pthread',
                          '-o', str(p.with_suffix(''))], check=True)
@@ -373,8 +452,8 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-report-') as d:
     assert re.search(r'report-receipt query id=\S+ state=1 ', log), log
     assert re.search(r'report-receipt id=\S+ ino=4242 nrec=2 how=replay rc=0 outcome=applied', log), log
     assert re.search(r'inode-rpc: retry type=67 attempt=0 why=recv rc=-?\d+ req_len=\d+ recv_ms=\d+ wait_ms=\d+ cut=\w+ nid=1 id=5515', log), log
-    # EIO comes only from unknown all-down outcomes: E and inherited-bound I.
-    assert log.count('-> EIO') == 2, log
+    # EIO comes only from unknown all-down outcomes: E, inherited-bound I and N.
+    assert log.count('-> EIO') == 3, log
     print(out.stdout.strip())
 
 # The production REPORT loop calls the resolver before failing a sync REPORT.
@@ -388,4 +467,7 @@ b = run.index('rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn,
 c = run.index('if (rc == EFS_OK) {\n        /* Every rec committed')
 assert a < b < c, 'resolution must run after the budget and before the commit bookkeeping'
 assert 'if (sync && report_sent && cn)' in run[a:b]
+# K171: the lookup runs under the caller's completion deadline as it is; in a wait scope it bounds itself.
+assert 'efs_client_rpc_resolve_budget_ms' not in run[:run.index('static int report_dirty_ino_complete(')], \
+    'a scoped lookup must not be clipped to the 8 s allowance'
 print('W155 REPORT: write.c resolves an open sync REPORT before EIO PASS')

@@ -4,6 +4,9 @@ from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');c=s.index('static int node_cut_slot_locked(');f=s[c:s.index('\n}',c)+3]+s[a:s.index('\n}',a)+2]
 na=s.index('void efs_client_node_note_fail(');note=s[na:s.index('\n}',na)+2]
+ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3]
+# The member-view waits of the same file are not built here: same clock, by source.
+assert 'CLOCK_REALTIME' not in s and 'cv_init_monotonic(&g_view.cv);' in s and 'cv_init_monotonic(&g_client.conn_cv[i]);' in s
 code=r'''
 #include "client_internal.h"
 #include "efs/network.h"
@@ -52,12 +55,28 @@ static int fake_close(int fd) {assert(fd==42);closed++;return 0;}
 static int probes;
 /* Background reprobe (tests/test_node_reprobe.py): never in the caller. */
 static void node_probe_maybe_start(int idx,int64_t now) {(void)now;assert(idx==0);probes++;}
-'''+f+note+r'''
+/* Each sleep ends within one slice on the monotonic clock. */
+static int sleeps;
+static int checked_timedwait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *at) {
+ int64_t ms=(int64_t)at->tv_sec*1000+at->tv_nsec/1000000,now=real_ms();
+ assert(ms<=now+51);sleeps++;
+#ifdef __APPLE__ /* the condition's clock is the monotonic one, by hand */
+ struct timespec left={.tv_nsec=ms>now?(long)(ms-now)*1000000:0};
+ return pthread_cond_timedwait_relative_np(cv,mu,&left);
+#else
+ return pthread_cond_timedwait(cv,mu,at);
+#endif
+}
+#define pthread_cond_timedwait checked_timedwait
+'''+cvinit+f+note+r'''
+#undef pthread_cond_timedwait
 static void *wake(void *p) {(void)p;for(int i=0;i<3;i++){usleep(1000);pthread_mutex_lock(&g_client.conn_lock[0]);__atomic_fetch_add(&advance,2000,__ATOMIC_RELAXED);pthread_cond_broadcast(&g_client.conn_cv[0]);pthread_mutex_unlock(&g_client.conn_lock[0]);}return NULL;}
 int main(void) {
- pthread_mutex_init(&g_client.conn_lock[0],NULL);pthread_cond_init(&g_client.conn_cv[0],NULL);
+ pthread_mutex_init(&g_client.conn_lock[0],NULL);cv_init_monotonic(&g_client.conn_cv[0]);
  g_client.conn_busy[0][0]=1;deadline=monotonic_ms()+10;int64_t start=real_ms();
  assert(!efs_client_conn_get(1)&&real_ms()-start<150);
+ /* It sleeps and does not spin: four slices in 200 ms (a condition on the wall clock returns at once). */
+ sleeps=0;deadline=monotonic_ms()+200;assert(!efs_client_conn_get(1)&&sleeps>0&&sleeps<=20);
  deadline=0;advance=0;pthread_t t;assert(!pthread_create(&t,NULL,wake,NULL));start=real_ms();
  assert(!efs_client_conn_get(1)&&real_ms()-start<150);assert(!pthread_join(t,NULL));
  advance=0;g_client.conn_busy[0][0]=0;deadline=monotonic_ms();assert(!efs_client_conn_get(1)&&!g_client.conn_busy[0][0]);

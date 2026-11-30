@@ -23,6 +23,7 @@ code = r'''
 #include <string.h>
 static int past, nrecv, picked[8], npick, skips[8];
 static __thread uint64_t rpc_tl_sent; static __thread unsigned rpc_tl_lost;
+static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}
@@ -63,7 +64,7 @@ int main(void){
 def run(text):
     with tempfile.TemporaryDirectory(prefix='efs-dual-np-') as d:
         c = Path(d) / 't.c'; c.write_text(text)
-        b = subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', *cflags(),
+        b = subprocess.run(['cc', '-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', *cflags(),
                             '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(c), '-o', str(c.with_suffix(''))],
                            capture_output=True, text=True)
         assert b.returncode == 0, b.stderr

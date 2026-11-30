@@ -38,7 +38,11 @@ MUTANTS = {
     'a nested scope gets its own record': (
         's->rec = s->prev ? s->prev->rec : &s->own;', 's->rec = &s->own;'),
     'the predicate ignores the scope': (
-        'return t_scope || efs_net_deadline_ms() != 0;', 'return efs_net_deadline_ms() != 0;'),
+        'return (t_scope && !t_scope->follow_only) || efs_net_deadline_ms() != 0;',
+        'return efs_net_deadline_ms() != 0;'),
+    'a follow_only scope bounds the RPCs': (
+        'return (t_scope && !t_scope->follow_only) || efs_net_deadline_ms() != 0;',
+        'return t_scope || efs_net_deadline_ms() != 0;'),
     # steps
     'no step extension': ('        until = counted + EFS_WAIT_B_MS;\n', '        (void)counted;\n'),
     'a step counts more than once': (GRANT, 'if (v.end >= until) {'),

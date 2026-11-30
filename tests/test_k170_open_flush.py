@@ -41,7 +41,9 @@ K176, a store that refuses as full (the store's answers are stubs): ENOSPC on ev
   <path>:io        the PUT fails with another error under a final verdict: EIO.
   <path>:before    refusals before the call, none during it, no final verdict: as <path>:deadline.
   full_fence       a session fenced by the time the wait ends is not answered ENOSPC (EAGAIN, as before).
-  sent_full        a sent O_APPEND reservation whose retry's flush is refused: abandoned, EIO.
+  sent_full        a sent O_APPEND reservation whose retry's flush is refused: K171 fences it before
+                   the flush, nothing is reserved, ENOSPC.
+  sent_full_kept   the same with the fence undelivered: the reservation is outstanding, abandoned, EIO.
 Run: python3 tests/test_k170_open_flush.py        (K170_MODES selects)
 """
 from pathlib import Path
@@ -81,8 +83,12 @@ admission = ''.join(fn(r, n) for n in ('opid_seed_locked', 'opid_take_locked', '
                                        'efs_client_append_try_begin'))
 
 product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 'fuse_stat_errno') +
-           ''.join(fn(f, n) for n in ('append_lock', 'append_retry_wait', 'append_publication_wait',
-                                      'append_identity_take')) +
+           # K171: what the publication wait needs to free a sent identity, and K191's send gate
+           ''.join(x + '\n' for x in re.findall(
+               r'^(?:struct append_sent \{.*|static void append_release_sent\([^{]*;)$', f, re.M)) +
+           ''.join(fn(f, n, True) for n in ('append_lock', 'append_retry_wait', 'append_publication_wait',
+                                            'append_identity_take', 'append_release_sent')) +
+           fn(r, 'efs_client_rpc_too_late', True) +
            ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end',
                                       'dcache_steal_dirty', 'dcache_flush_ino_pass',
                                       'efs_dcache_flush_ino')) +
@@ -220,7 +226,7 @@ static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER,opid_turn_cv=PTHREAD_COND_INITIALIZER;
 static void collect_idle_edge(void){}
 /* Identities are free in every mode here: an append that slept for one is a failure. */
-void efs_client_append_turn_wait(struct efs_append_turn *t,unsigned ms){(void)t;(void)ms;assert(!"identity sleep");}
+int efs_client_append_turn_wait(struct efs_append_turn *t,unsigned ms){(void)t;(void)ms;assert(!"identity sleep");return 0;}
 /* Another appender's publication, as open.c: seen without waiting, then waited for to the deadline. */
 static int publishing_now;static unsigned handoff_waits;
 static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);return 0;}
@@ -231,8 +237,18 @@ static int efs_open_append_published_wait(efs_ino_t i){(void)i;
  pthread_mutex_unlock(&stub_mu);return rc;}
 int efs_client_unit_wait_writers(efs_ino_t i){(void)i;return EFS_OK;} /* no other writer here */
 void efs_client_append_reserved(efs_ino_t i,uint64_t e){(void)i;(void)e;}
-static unsigned abandons;static int sent_full;
-static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;(void)b;abandons++;return 1;}
+/* K171 frees an identity it holds before a long wait by fencing it: a fence here means one was held up to the wait. */
+static unsigned fences,abandons;static int sent_full,fence_answer=1;
+static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;abandons++;fences+=b!=0;return b?fence_answer:1;}
+/* K191: no file here is owed an abandon (test_k191_owed_abandon.py holds the table). */
+struct append_owed {int slot;};
+static int append_abandon_owed_wait(efs_ino_t i){(void)i;return EFS_OK;}
+static int append_file_taken(efs_ino_t i){(void)i;return 0;}
+void efs_client_append_end(int slot);
+static __thread struct append_owed owe_rec;
+static struct append_owed *append_hold(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int slot){(void)i;(void)l;(void)q;owe_rec.slot=slot;return &owe_rec;}
+static void append_owe(struct append_owed *o){(void)o;}
+static void append_owed_settle(struct append_owed *o,int answered){if(answered)efs_client_append_end(o->slot);}
 static int append_holder_query(efs_ino_t i,struct efs_msg_append_holders_reply *o){(void)i;(void)o;return EFS_ERR_IO;}
 static unsigned probes,reserves;
 int efs_client_rpc_append_probe(uint32_t e,efs_ino_t i,uint64_t l,const struct efs_opid_req *q){(void)e;(void)i;(void)l;assert(efs_opid_req_valid(q));probes++;return EFS_OK;}
@@ -305,7 +321,7 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
  struct efs_wait_scope sc;if(budget_ms)efs_wait_scope_enter(&sc,deadline);
  if(!strcmp(path,"unit")){
   struct efs_unit_writer wr={0};uint64_t off=(uint64_t)(EFS_PUB_UNIT_MAX-1)*EFS_CHUNK_SIZE;
-  rc=fuse_unit_begin(ino,off,2*EFS_CHUNK_SIZE,0,&wr);
+  rc=fuse_unit_begin(ino,off,2*EFS_CHUNK_SIZE,&wr);
   if(!rc)efs_client_unit_end(ino,off,2*EFS_CHUNK_SIZE,&wr);
  }
  else if(!strcmp(path,"burst")||!strcmp(path,"reserve")||!strcmp(path,"clean")){
@@ -434,16 +450,19 @@ int main(int argc,char **argv){
   assert(rc==0&&took<5000&&passes[3]==3&&!cond_waits);
  }else if(!strcmp(argv[1],"late")){
   refuse_next=1;late=1;
-  int rc=do_write("unit",3,200,&took);
+  /* utimens: write()'s unit path answers a BUSY with EAGAIN by itself (K171) */
+  int rc=do_write("utimens",3,200,&took);
   printf("late rc=%d took_ms=%llu passes=%u\n",rc,(unsigned long long)took,passes[3]);fflush(stdout);
   assert(rc==-EAGAIN&&took>=200&&took<200+LATE_MS&&passes[3]==2);
- }else if(!strcmp(argv[1],"sent_full")){
-  /* The reserve went out and was answered BUSY; the flush before the retry is refused as full. The
-   * outcome handling of a sent reservation still runs: abandoned, and EIO as for any sent one. */
+ }else if(!strncmp(argv[1],"sent_full",9)){
+  /* The reserve went out and was answered BUSY; the flush before the retry is refused as full. K171
+   * fences the identity first. A clean fence: no reservation exists, so the full store's ENOSPC. An
+   * undelivered one (_kept): the outcome handling of a sent reservation runs, abandoned, EIO. */
+  int kept=argv[1][9]!=0;fence_answer=!kept;
   sent_full=1;put_fails=EFS_ERR_QUOTA;
   int rc=do_write("clean",3,5000,&took);
-  printf("sent_full rc=%d reserves=%u abandons=%u commits=%u\n",rc,reserves,abandons,commits);fflush(stdout);
-  assert(rc==-EIO&&reserves==1&&abandons==1&&!commits&&dirty[3]);
+  printf("%s rc=%d reserves=%u abandons=%u fences=%u commits=%u\n",argv[1],rc,reserves,abandons,fences,commits);fflush(stdout);
+  assert(rc==(kept?-EIO:-ENOSPC)&&reserves==1&&fences==1&&abandons==1u+kept&&!commits&&dirty[3]);
  }else if(!strcmp(argv[1],"full_fence")){
   store_final=1;fence_in_pass=1;hold_all();
   int rc=do_write("unit",3,200,&took);
@@ -462,7 +481,7 @@ int main(int argc,char **argv){
   unsigned n=creates_admitted(),live=identities_live();
   release_all();assert(!pthread_join(t,NULL));
   printf("admission creates=%u live_during_wait=%u rc=%d probes=%u reserves=%u\n",n,live,a.rc,probes,reserves);fflush(stdout);
-  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&a.rc==0&&!probes&&reserves==1);
+  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&a.rc==0&&!probes&&reserves==1&&!fences);
  }else if(!strcmp(argv[1],"handoff")||!strcmp(argv[1],"handoff_deadline")){
   /* Another appender's publication is running (it may be waiting for room): this one waits for it
    * without an identity, and takes one only to reserve. */
@@ -473,7 +492,7 @@ int main(int argc,char **argv){
   if(ends){pthread_mutex_lock(&stub_mu);__atomic_store_n(&publishing_now,0,__ATOMIC_SEQ_CST);pthread_cond_broadcast(&stub_cv);pthread_mutex_unlock(&stub_mu);}
   assert(!pthread_join(t,NULL));
   printf("%s creates=%u live_during_wait=%u rc=%d took_ms=%llu probes=%u reserves=%u\n",argv[1],n,live,a.rc,(unsigned long long)a.took,probes,reserves);fflush(stdout);
-  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&!probes);
+  assert(n==2*EFS_OPID_REPLY_CACHE&&!live&&!probes&&!fences);
   if(ends)assert(a.rc==0&&reserves==1);else assert(a.rc==-EAGAIN&&a.took>=300&&a.took<300+LATE_MS&&!reserves);
  }else if(!strcmp(argv[1],"two")||!strcmp(argv[1],"two_release")){
   int staggered=argv[1][3]=='_';
@@ -502,7 +521,7 @@ int main(int argc,char **argv){
 modes = os.environ.get('K170_MODES', ' '.join(
     '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync', 'fsync', 'close', 'fallocate', 'utimens', 'truncate')
     for m in ('release', 'deadline', 'malloc', 'full', 'final', 'refused', 'io', 'before')
-) + ' noise transient late fence full_fence sent_full admission handoff handoff_deadline two two_release').split()
+) + ' noise transient late fence full_fence sent_full sent_full_kept admission handoff handoff_deadline two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))
 clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:

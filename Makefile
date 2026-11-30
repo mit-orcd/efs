@@ -266,6 +266,8 @@ test-report-pressure:
 	python3 tests/test_k171_unit_gate.py
 	python3 tests/test_k171_append_handoff.py
 	python3 tests/test_k171_append_identity.py
+	python3 tests/test_k191_owed_abandon.py
+	python3 tests/test_k191_one_file.py
 	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
@@ -619,6 +621,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
 	python3 tests/test_k176_flush_park.py
+	python3 tests/test_k171_reclaim_count.py
 	python3 tests/test_b6_log_accounting.py
 	python3 tests/test_b6_full_oracle.py
 	python3 tests/test_decoder_inputs.py
@@ -1336,6 +1339,7 @@ tests/faults/fault_sim: tests/faults/fault_sim.c src/sim/sim.o src/sim/sim_raft.
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
 src/client/inode_rpc.o: src/client/metadata_read_route.h
+src/client/inode_rpc.o src/client/efs_fuse/append.o: include/efs/busy_pace.h
 
 tests/measure/metadata_route_smoke: tests/measure/metadata_route_smoke.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
@@ -1622,7 +1626,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
+	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
+	python3 tests/test_k171_halted_leader_abandon.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
@@ -1675,6 +1681,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k149_rename_stale_victim.py
 	python3 tests/test_k131_rename_open.py
+	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_renamed_truncate_live.py
 	python3 tests/test_k206_namespace_live.py

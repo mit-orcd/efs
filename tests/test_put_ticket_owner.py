@@ -19,6 +19,7 @@ from sanitize_env import cflags, wrap
 root=Path(__file__).resolve().parents[1]
 code=r'''
 #include "client_internal.h"
+#include "progress.h"
 #include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
@@ -108,7 +109,9 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,in
  *mask=(uint32_t)((1ull<<n)-1);
  if(batch_clear_bit){*mask&=~(1u<<(batch_clear_bit-1));batch_clear_bit=0;}
  if(settle){batch_settles++;for(uint32_t i=0;i<n;i++)if(*mask>>i&1){batch_settled++;settled[nsettled++%64]=t[i].id.seq;}}
- else{batch_admits++;batch_admitted+=n;}
+ /* K171: the sender's batch has a record the queued can follow, and its RPC keeps
+  * the bounds this thread had without one. */
+ else{batch_admits++;batch_admitted+=n;assert(efs_wait_current() && efs_client_rpc_bounded()==(deadline!=0));}
  pthread_mutex_unlock(&mock_mu);
  return EFS_OK;
 }

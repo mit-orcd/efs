@@ -827,6 +827,67 @@ static void case_thread_deadline_clips_scope(void)
     LEAVE(me);
 }
 
+/* An RPC retry loop: over by the thread deadline alone without a scope or in a
+ * follow_only one; in a scope B after the operation's last event, or at the
+ * scope's end. */
+static void case_retry_loop_end(void)
+{
+    reset();
+    struct efs_wait_scope me;
+    struct efs_wait w;
+    uint64_t t = now;
+    efs_wait_begin(&w);
+    now = t + 10 * B;
+    assert(!efs_client_rpc_bounded() && !efs_wait_over(&w));
+    net_deadline = now + 5;
+    assert(efs_client_rpc_bounded() && !efs_wait_over(&w));
+    now += 5;
+    assert(efs_wait_over(&w));
+    efs_wait_done(&w);
+    net_deadline = 0;
+    ENTER(me);
+    t = now;
+    efs_wait_begin(&w);
+    assert(efs_client_rpc_bounded() && !efs_wait_over(&w));
+    now = t + B - 1;
+    assert(!efs_wait_over(&w));
+    efs_wait_event(); /* progress renews */
+    now = t + 2 * B - 2;
+    assert(!efs_wait_over(&w));
+    now++;
+    assert(efs_wait_over(&w));
+    efs_wait_done(&w);
+    LEAVE(me);
+    t = now;
+    ENTER(me); /* and so does an earlier thread deadline */
+    t = now;
+    net_deadline = t + B / 4;
+    efs_wait_begin(&w);
+    now = t + B / 4 - 1;
+    assert(!efs_wait_over(&w));
+    now++;
+    assert(efs_wait_over(&w));
+    efs_wait_done(&w);
+    LEAVE(me);
+    net_deadline = 0;
+    t = now;
+    efs_wait_scope_enter(&me, t + B / 2); /* the scope's end clips */
+    efs_wait_begin(&w);
+    now = t + B / 2 - 1;
+    assert(!efs_wait_over(&w));
+    now++;
+    assert(efs_wait_over(&w));
+    efs_wait_done(&w);
+    LEAVE(me);
+    ENTER(me);
+    me.follow_only = 1;
+    efs_wait_begin(&w);
+    now += 10 * B;
+    assert(!efs_client_rpc_bounded() && !efs_wait_over(&w));
+    efs_wait_done(&w);
+    LEAVE(me);
+}
+
 static void case_inherited_time(void)
 {
     reset();
@@ -2268,7 +2329,7 @@ int main(int argc, char **argv)
 #define K(n) { #n, case_##n }
         K(free_lock), K(no_scope), K(silent_holder), K(holder_progress),
         K(events_stop), K(unrelated_events), K(own_record), K(absolute),
-        K(thread_deadline_clips_scope), K(inherited_time), K(older_event),
+        K(thread_deadline_clips_scope), K(retry_loop_end), K(inherited_time), K(older_event),
         K(cycle), K(step_extends), K(step_ended_silently), K(step_once),
         K(step_nested), K(step_inner_longer), K(step_masked),
         K(answer_after_end),
@@ -2662,7 +2723,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 64\n' in r.stdout, r.stdout
+        assert 'RAN 65\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

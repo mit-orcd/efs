@@ -24,9 +24,17 @@ head=r'''
 '''
 code=head+linehooks.C+r'''
 static int idle_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *ts);
+static unsigned held_by_sender; /* waits begun on g_admit.cv by a ticket whose own wait is over */
+static int owner_wait(pthread_cond_t *cv,pthread_mutex_t *mu);
 #define pthread_cond_timedwait idle_wait
+#define pthread_cond_wait owner_wait
 #include OWNER
 #undef pthread_cond_timedwait
+#undef pthread_cond_wait
+static int owner_wait(pthread_cond_t *cv,pthread_mutex_t *mu){
+ if(cv==&g_admit.cv)__atomic_add_fetch(&held_by_sender,1,__ATOMIC_ACQ_REL);
+ return pthread_cond_wait(cv,mu);
+}
 static int settle_asleep; /* under g_settle.mu */
 static int idle_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *ts){
  int settle=mu==&g_settle.mu;
@@ -202,6 +210,9 @@ static void a_queued_ticket_follows_its_sender(void){
  answered(EFS_WAIT_B_MS-1,2);assert(!DONE(c));
  answered(1,0);finish(&c);
  assert(c.rc==EFS_ERR_BUSY && !queued() && g_ledger.n==2 && !DONE(b));
+ /* b must have looked: still asleep in its wait, it would see the next step's batch count, renew, and its sleeps
+  * would stand in for those of the caller that step counts. */
+ UNTIL(__atomic_load_n(&held_by_sender,__ATOMIC_ACQUIRE));
  /* The sender's progress renews it. */
  struct caller d={.scoped=1};start(&d);
  answered(4*EFS_WAIT_B_MS/5,1);

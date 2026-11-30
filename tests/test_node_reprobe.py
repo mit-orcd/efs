@@ -6,6 +6,7 @@ root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read
 a=s.index('enum { NODE_EX_FAILED');b=s.index('struct efs_conn *efs_client_conn_get(')
 probe=s[a:b]
 assert 'node_probe_maybe_start(idx, now);' in s[b:s.index('\n}',b)], 'cooldown checkout must request a reprobe'
+ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3] # conn_cv as the product builds it
 code=r'''
 #include "client_internal.h"
 #include "efs/network.h"
@@ -35,11 +36,11 @@ int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;return (struct efs_conn *)(intptr_t)fd;}
 void efs_conn_destroy(struct efs_conn *c){fake_close((int)(intptr_t)c);}
 int efs_conn_declare(struct efs_conn *c){(void)c;return connect_ok?EFS_OK:EFS_ERR_NET;}
-'''+probe+r'''
+'''+cvinit+probe+r'''
 static void wait_idle(void){for(int i=0;i<2000;i++){pthread_mutex_lock(&g_client.conn_lock[0]);int busy=g_client.node_probe_inflight[0];pthread_mutex_unlock(&g_client.conn_lock[0]);if(!busy)return;usleep(1000);}assert(!"probe did not finish");}
 int main(void){
  (void)node_probes_stop; /* exercised by test_node_probe_exchange.py */
- pthread_mutex_init(&g_client.conn_lock[0],NULL);pthread_cond_init(&g_client.conn_cv[0],NULL);
+ pthread_mutex_init(&g_client.conn_lock[0],NULL);cv_init_monotonic(&g_client.conn_cv[0]);
  strcpy(g_client.nodes[0].addr,"10.0.0.2");g_client.nodes[0].port=1234;
  g_client.node_down_until_ms[0]=50000;g_client.node_fail_streak[0]=4;
  /* Peer still down: one probe, cooldown kept, next probe only after 1 s. */

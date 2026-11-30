@@ -8,6 +8,14 @@ def fn(name):
  m=re.search(r'^(?:static )?(?:int |void |uint64_t |struct efs_open_ref \*)'+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
 BEGIN='    efs_open_append_burst_begin(ino, stats_now_ms());\n'
+def sent_decls():
+    # K171: what the publication wait needs to free a sent identity
+    return ''.join(m+'\n' for m in re.findall(r'^(?:struct append_sent \{.*|static void append_release_sent\([^{]*;)$',s,re.M))
+def too_late():
+    # K191: the real send gate and its floor, on this harness's clock
+    h=(root/'src/client/client_internal.h').read_text();r=(root/'src/client/inode_rpc.c').read_text()
+    m=re.search(r'^int efs_client_rpc_too_late\([^;]+?\)\n\{',r,re.M)
+    return '\n'+re.search(r'^#define EFS_RPC_ANSWER_MS .*$',h,re.M)[0]+'\n#define efs_wait_now_ms() stats_now_ms()\n'+r[m.start():r.index('\n}',m.end())+2]+'\n'
 def reserve():
     # EFS_K143_MUTANT: A deletes the call, B moves it above the retry loop (the K143 bug itself)
     b=fn('append_reserve_offset');m=os.environ.get('EFS_K143_MUTANT')
@@ -72,6 +80,8 @@ static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}
 static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_wait,unit_rc;static unsigned pub_waits,unit_waits;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
+static unsigned rpc_takes; /* how long a reservation's answer takes */
+static unsigned owed_now,pub_after,owed_waits,owes,owed_kept,owe_held,holds;static int owed_wait_rc,file_held,settling;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
 /* other_held: the writer this harness plays holds it, so the code under test does not. */
 static void efs_buf_pressure_unlock(struct efs_qlock *l){int rc=other_held?EPERM:pthread_mutex_unlock(&l->m);assert(!rc);}
@@ -80,12 +90,28 @@ static int efs_client_session_fenced(void) {return fenced;}
 /* K15/W64: abandon runs after a sent attempt failed, before the identity is
  * released, never while this thread owns the append stripe. */
 static int append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int bounded) {
- (void)ino;assert(len==8 && q->id.seq==42 && begins==ends+1);
+ (void)ino;assert(len==8 && q->id.seq==42 && begins==ends+1 && file_held);
  if(!other_held){assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);}
- abandons++;if(bounded)bounded_abandons++;
+ abandons++;if(bounded)bounded_abandons++;else assert(owes);
  return abandon_ok;
 }
 static struct efs_qlock *append_mu(efs_ino_t ino) {(void)ino;return &stripe;}
+/* K191: the file table (test_k191_owed_abandon.py), scripted. owed_now: waits left
+ * while another write holds the file or an abandon of it is owed; owed_wait_rc ends
+ * the wait. file_held: this writer's hold, or what it left owed. */
+struct append_owed {int slot;};
+static struct append_owed owe_rec;
+static int append_abandon_owed_wait(efs_ino_t ino) {
+ assert(ino==1 && owed_now && !file_held && !inflight);
+ assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);
+ owed_waits++;
+ if(owed_wait_rc)return owed_wait_rc;
+ owed_now--;return EFS_OK;
+}
+static int append_file_taken(efs_ino_t ino) {assert(ino==1);return owed_now>0;}
+static struct append_owed *append_hold(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int slot);
+static void append_owe(struct append_owed *o);
+static void append_owed_settle(struct append_owed *o,int answered);
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;}
@@ -122,24 +148,42 @@ static int efs_client_append_try_begin(struct efs_opid_req *q) {
  q->id.seq=42;memset(q->id.client_uuid,0,16);q->id.client_uuid[0]=7;
  inflight++;assert(inflight<=1);return 7;
 }
-static void efs_client_append_end(int slot) {assert(slot==7);ends++;inflight--;wired=0;}
+/* A held file's identity ends only with its hold. */
+static void efs_client_append_end(int slot) {assert(slot==7 && (!file_held||settling));ends++;inflight--;wired=0;}
+/* The hold: taken under the stripe before a send, kept over re-sends, ended by a
+ * settle that ends the identity or turned into the owed abandon. */
+static struct append_owed *append_hold(efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int slot) {
+ assert(ino==1 && len==8 && q->id.seq==42 && slot==7 && inflight==1);
+ assert(pthread_mutex_trylock(&stripe.m)==EBUSY && !owed_now && !file_held);
+ file_held=1;holds++;owe_rec.slot=slot;return &owe_rec;
+}
+static void append_owe(struct append_owed *o) {
+ assert(o==&owe_rec && inflight==1 && file_held);
+ owes++;owe_held=pthread_mutex_trylock(&stripe.m)==EBUSY;if(!owe_held)pthread_mutex_unlock(&stripe.m);
+}
+static void append_owed_settle(struct append_owed *o,int answered) {
+ assert(o==&owe_rec && file_held);
+ if(answered){settling=1;efs_client_append_end(o->slot);settling=file_held=0;}else owed_kept++;
+}
 /* The sleep for an identity: nothing held. It ends at the next change (600 ms
  * on, while one is scripted) or with its time. */
 struct efs_append_turn {struct efs_append_turn *next;uint64_t order;};
 static unsigned passes; /* the next sleeper told to look */
 static void efs_client_opid_notify(void) {passes++;}
-static void efs_client_append_turn_wait(struct efs_append_turn *turn,unsigned max_ms) {
+static int efs_client_append_turn_wait(struct efs_append_turn *turn,unsigned max_ms) {
  assert(!inflight);turn->order=1;
  assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);
  id_waits++;last_wait=max_ms;now+=begin_release_after?600:max_ms;
+ return begin_release_after!=0; /* left because an identity ended */
 }
 static unsigned granted; /* K188: a grant, and only a grant, is handed to the REPORT side, with its content epoch (K194) */
 static void efs_client_append_reserved(efs_ino_t ino,uint64_t epoch) {(void)ino;assert(accept_after&&calls==(unsigned)accept_after&&epoch==9);granted++;}
 
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch) {
- (void)export;(void)ino;assert(q->id.seq==42 && inflight==1);calls++;wired=1;
+ (void)export;(void)ino;assert(q->id.seq==42 && inflight==1 && !owed_now && file_held);calls++;wired=1;
+ if(calls==pub_after){open_ref.append_pub=&other_pub;clear_publish_on_wait=1;}
  if(rpc_expires)now=deadline;
- last_foreign=0;
+ now+=rpc_takes;last_foreign=0;
  if(foreign_calls&&calls<=(unsigned)foreign_calls){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  if(rpc_fail)return rpc_fail;
  if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;*epoch=9;return EFS_OK;}
@@ -148,7 +192,7 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
 /* K137: a probe runs under a slot held for that one request, never writes
  * (no abandon is counted for it) and answers FOREIGN_OPEN probe_foreign times. */
 static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q) {
- (void)export;(void)ino;(void)len;assert(q->id.seq==42 && inflight==1 && !wired);
+ (void)export;(void)ino;(void)len;assert(q->id.seq==42 && inflight==1 && !wired && !file_held);
  if(rpc_expires)now=deadline;
  probes++;last_foreign=0;
  if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
@@ -201,11 +245,13 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
  NO_UNSENT_IDENTITY;
  (void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;return unit_rc;
 }
-'''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+fn('append_publication_wait')+fn('append_identity_take')+reserve()+fn('append_publish_burst')+r'''
+'''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+sent_decls()+fn('append_publication_wait')+fn('append_identity_take')+too_late()+fn('append_release_sent')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
- now=1000;deadline=1100;calls=begins=ends=sleeps=last_sleep=0;
+ now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
- rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
+ fake_scope=fake_stall=0;rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
+ assert(!file_held||owed_kept); /* the case before left no hold behind */
+ owed_now=pub_after=owed_waits=owes=owed_kept=owe_held=holds=owed_wait_rc=file_held=0;
  identity_lines=0;hold_rc=EFS_ERR_IO;hold_n=hold_more=cause_lines=stripe_free_at_query=0;cause_line[0]=0;memset(hold_uuid,0,sizeof(hold_uuid));memset(hold_epoch,0,sizeof(hold_epoch));
  cached_size=flush_calls=flush_rc=clear_publish_on_wait=unit_rc=0;pub_waits=unit_waits=0;open_ref=(struct efs_open_ref){.ino=1};
  assert(!pthread_mutex_lock(&stripe.m));
@@ -227,26 +273,46 @@ int main(void) {
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && ends==1 && !abandons);free_stripe();
  reset();rpc_fail=EFS_ERR_IO;fenced=1;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && ends==1 && !abandons);free_stripe();
- reset();deadline=1001;
- assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && sleeps==1 && last_sleep==1000 && now==1001);free_stripe();
- reset();deadline=1005;contend=1;
- assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && now==1005 && ends==1);
+ /* The retry sleep and the relock stop where the deadline does. */
+ reset();deadline=2001;rpc_takes=1000;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && sleeps==1 && last_sleep==1000 && now==2001);free_stripe();
+ reset();deadline=2005;rpc_takes=1000;contend=1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && now==2005 && ends==1);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
+ /* K191: with less than one answer time left no reservation is sent: no identity taken, nothing to abandon, EAGAIN. */
+ reset();deadline=now+EFS_RPC_ANSWER_MS-1;accept_after=1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !begins && !ends && !abandons);free_stripe();
+ reset();deadline=now+EFS_RPC_ANSWER_MS;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==1);pthread_mutex_unlock(&stripe.m);
+ /* A re-send too: the first got BUSY with time left, the second would go out short; it is abandoned instead. */
+ reset();deadline=now+EFS_RPC_ANSWER_MS+1;accept_after=2;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && sleeps==1 && ends==1 && abandons==1);free_stripe();
+ /* The time left is judged after the sleep for an identity, and the next sleeper is told to look. */
+ reset();deadline=now+1500;begin_failure=1;begin_release_after=2;accept_after=1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && id_waits==1 && begins==1 && !calls && !ends && !abandons && passes==1);free_stripe();
  reset();accept_after=3;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==3 && begins==1 && ends==1 && !abandons);
  /* K143: the burst age clock starts at the successful reserve, after the wait (call 3 at now), not before the loop. */
  assert(open_ref.append_burst_ms==now && now>1000 && sleeps==2);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* A full window: one try, one sleep to the deadline with nothing held. */
- reset();begin_failure=1;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !ends && now==deadline && begins==1 && id_waits==1 && last_wait==100 && passes==1);free_stripe();
+ reset();begin_failure=1;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !ends && now==deadline && begins==1 && id_waits==1 && last_wait==1100 && passes==1);free_stripe();
  reset();begin_failure=1;begin_release_after=2;deadline=3000;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && begins==2 && calls==1 && ends==1 && now==1600 && off==100 && id_waits==1 && passes==1);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
  /* Without a deadline: one second over all rounds. */
  reset();begin_failure=1;deadline=0;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && id_waits==1 && last_wait==1000 && !calls && !ends);free_stripe();
+ /* K171: in a wait scope without a deadline the sleep has B, not one second,
+  * and each turn (an identity ended) starts it again: 59 turns outlast B. */
+ reset();fake_scope=1;begin_failure=1;deadline=0;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==2 && id_waits==1 && last_wait==EFS_WAIT_B_MS && !calls);free_stripe();
+ reset();fake_scope=1;begin_failure=1;deadline=0;begin_release_after=60;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && begins==60 && id_waits==59 && calls==1 && now>EFS_WAIT_B_MS+1000);pthread_mutex_unlock(&stripe.m);
  reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
  reset();accept_after=1;extent_failure=1;
  granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
+ /* K191: nobody will write that range: it is abandoned, owed from under the stripe. */
+ assert(abandons==1 && owes==1 && owe_held && !bounded_abandons);
  assert(!granted); /* K188: a refused extent is written by nobody, so nothing is owed for it */
  reset();accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && open_ref.append_burst_ms==1000);pthread_mutex_unlock(&stripe.m);
@@ -285,30 +351,30 @@ int main(void) {
  reset();deadline=0;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && probes>=300 && probes<=400 && begins==ends && !inflight);free_stripe();
  /* The budget ends while probing: no final abandon, nothing left to end. */
- reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && abandons==1 && begins==ends && !inflight && holder_asks==1);free_stripe();
  /* Only FOREIGN_OPEN is waited out: any other probe answer (BUSY because
   * cleanup is due, an error) goes to the real reserve, which alone can finish
   * the cleanup or report the error. */
 /* K155: the owner published: the one FOREIGN_OPEN is followed by ordinary BUSY until the deadline; the write fails
   * but no cause line (no holder query) blames a session that holds nothing now. */
- reset();deadline=1050;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls>=2 && holder_asks==0);free_stripe();
 /* K155: the cause line. The budget ends while probing (last refusal FOREIGN_OPEN): the query runs once, with the stripe
   * released, inside its own bound (deadline restored afterwards); the caller's own uuid is skipped. */
- reset();deadline=1050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=1;hold_uuid[0][0]=7;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=1;hold_uuid[0][0]=7;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && holder_asks==1 && cause_lines==1);
- assert(stripe_free_at_query && deadline_at_query==now+1000 && deadline==1050);
+ assert(stripe_free_at_query && deadline_at_query==now+1000 && deadline==2050);
  assert(strstr(cause_line,"holder=none ") && strstr(cause_line,"holders=0 more=0") && strstr(cause_line,"may be retried"));free_stripe();
- reset();deadline=1050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=2;hold_uuid[0][0]=7;hold_uuid[1][0]=1;hold_epoch[1]=5;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=2;hold_uuid[0][0]=7;hold_uuid[1][0]=1;hold_epoch[1]=5;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && cause_lines==1);
  assert(strstr(cause_line,"holder=01000000000000000000000000000000 epoch=5 shard=9 holders=1 more=0") && strstr(cause_line,"fence it if it is dead"));free_stripe();
- reset();deadline=1050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=3;hold_more=1;hold_uuid[0][0]=1;hold_epoch[0]=2;hold_uuid[1][0]=7;hold_uuid[2][0]=2;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=100000;hold_rc=0;hold_n=3;hold_more=1;hold_uuid[0][0]=1;hold_epoch[0]=2;hold_uuid[1][0]=7;hold_uuid[2][0]=2;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && cause_lines==1);
  assert(strstr(cause_line,"holder=01000000000000000000000000000000 epoch=2 shard=9 holders=2 more=1"));free_stripe();
- reset();deadline=1050;foreign_calls=1;probe_foreign=100000;
+ reset();deadline=2050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && cause_lines==1);
- assert(strstr(cause_line,"holder=unknown ") && strstr(cause_line,"holders=0 more=0") && strstr(cause_line,"query failed") && deadline==1050);free_stripe();
+ assert(strstr(cause_line,"holder=unknown ") && strstr(cause_line,"holders=0 more=0") && strstr(cause_line,"query failed") && deadline==2050);free_stripe();
  reset();deadline=100000;foreign_calls=1;probe_foreign=0;probe_rc=EFS_ERR_BUSY;accept_after=2;
  assert(!append_reserve_offset(1,8,&off,NULL) && off==100 && calls==2 && abandons==1 && probes==1 && begins==3 && ends==3 && !inflight);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
@@ -329,9 +395,48 @@ int main(void) {
  reset();deadline=1000000;foreign_calls=1;accept_after=2;full_from=2;full_to=501;begin_release_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && calls==2 && probes==1 && id_waits==500 && begins==503 && ends==3 && !inflight);
  assert(pthread_mutex_trylock(&stripe.m)==EBUSY);pthread_mutex_unlock(&stripe.m);
+ /* K171: a foreign refusal, its fence not delivered, then ordinary BUSY until
+  * no time is left: only the last answer counts, so no holder is asked. */
+ reset();deadline=2050;foreign_calls=1;abandon_ok=0;accept_after=100000;
+ /* K191: its final abandon is not delivered either: the identity stays owed. */
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls>=2 && begins==ends+1 && inflight==1 && owed_kept==1 && holder_asks==0);free_stripe();
+ /* K191: an abandon is owed from under the stripe; answered, its identity ends;
+  * unanswered, the identity stays with the table. A fenced mount owes nothing. */
+ reset();rpc_fail=EFS_ERR_IO;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && owes==1 && owe_held && !owed_kept && ends==1 && !inflight);free_stripe();
+ reset();rpc_fail=EFS_ERR_IO;abandon_ok=0;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && abandons==1 && owes==1 && owe_held && owed_kept==1 && !ends && inflight==1);free_stripe();
+ reset();rpc_fail=EFS_ERR_FENCED;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && !owes && ends==1);free_stripe();
+ /* K191: a file another write holds, or one with an owed abandon: no identity is
+  * taken for it, the stripe is free through the wait, then the write goes. */
+ reset();deadline=100000;owed_now=1;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && owed_waits==1 && calls==1 && holds==1 && begins==1 && ends==1 && !abandons && !owes && !file_held);pthread_mutex_unlock(&stripe.m);
+ /* Still taken when the wait ends: nothing sent, no identity taken, EAGAIN. */
+ reset();owed_now=1;owed_wait_rc=EFS_ERR_BUSY;accept_after=1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && owed_waits==1 && !calls && !holds && !begins && !ends && !abandons && !owes && !inflight);free_stripe();
+ /* Such a wait is no attempt of the 400. */
+ reset();deadline=1000000;owed_now=500;accept_after=1;
+ assert(!append_reserve_offset(1,8,&off,NULL) && owed_waits==500 && calls==1 && begins==1 && ends==1);pthread_mutex_unlock(&stripe.m);
+ /* One hold from the first send over every re-send, released with the grant
+  * (each send and each fence above asserts that it is held). */
+ reset();deadline=100000;accept_after=3;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==3 && holds==1 && begins==1 && ends==1 && !file_held && !owes);pthread_mutex_unlock(&stripe.m);
+ /* A delivered fence releases it (the probe runs without one, the reserve after
+  * it takes it again); an undelivered fence keeps it for the replay. */
+ reset();deadline=100000;foreign_calls=1;accept_after=2;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==2 && probes==1 && holds==2 && abandons==1 && !file_held && !owes);pthread_mutex_unlock(&stripe.m);
+ reset();deadline=100000;foreign_calls=1;abandon_ok=0;accept_after=2;
+ assert(!append_reserve_offset(1,8,&off,NULL) && calls==2 && !probes && holds==1 && abandons==1 && !file_held && !owes);pthread_mutex_unlock(&stripe.m);
+ /* The same before a wait for the file's publication, after a BUSY. */
+ reset();deadline=100000;pub_after=1;accept_after=2;
+ assert(!append_reserve_offset(1,8,&off,NULL) && pub_waits==1 && calls==2 && bounded_abandons==1 && holds==2 && begins==2 && ends==2 && !file_held && !owes);pthread_mutex_unlock(&stripe.m);
+ reset();deadline=100000;pub_after=1;accept_after=2;abandon_ok=0;
+ assert(!append_reserve_offset(1,8,&off,NULL) && pub_waits==1 && calls==2 && bounded_abandons==1 && holds==1 && begins==1 && ends==1 && !file_held && !owes);pthread_mutex_unlock(&stripe.m);
  /* Budget expiry while refused over and over: nothing leaks. */
- reset();deadline=1003;foreign_calls=1000;
- assert(append_reserve_offset(1,8,&off,NULL)==-EIO && begins==ends && !inflight);
+ reset();deadline=2003;foreign_calls=1000;
+ /* K191: the last probe found the file free and the reserve after it was not sent: nothing exists, EAGAIN. */
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==ends && !inflight && calls==abandons);
  assert(granted);
  return 0;
 }
@@ -346,12 +451,17 @@ typedef uint64_t efs_ino_t;
 #define EFS_ERR_FENCED -27
 #define EFS_ERR_INVAL -3
 #define EFS_ERR_PROTO -4
+#define EFS_ERR_NOT_FOUND -5
+#define EFS_ERR_UNREGISTERED -6
+#define EFS_ERR_NOT_PRIMARY -7
+#define EFS_ERR_NET -8
 struct efs_opid_req {struct {uint64_t seq;} id;};
 static struct {uint32_t export_id;} g_client;
 static uint64_t now,deadline,seen_deadline;static int rpc_rc,rpc_calls,retired_out,fenced;
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static __attribute__((unused)) int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int efs_client_session_fenced(void){return fenced;}
 static void usleep(unsigned us){now+=(us+999)/1000;}
 static int fence_calls;
@@ -360,15 +470,21 @@ static int efs_client_rpc_append_abandon(uint32_t e,efs_ino_t ino,uint64_t len,c
 static int efs_client_rpc_append_fence(uint32_t e,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,int *retired){
  fence_calls++;return efs_client_rpc_append_abandon(e,ino,len,q,retired);}
 #define EFS_APPEND_ABANDON_MS 10000u
-'''+fn('append_abandon_identity')+r'''
-static void r2(void){now=1000;deadline=0;rpc_rc=EFS_OK;rpc_calls=0;retired_out=0;fenced=0;seen_deadline=0;}
+'''+fn('append_abandon_answered')+fn('append_abandon_identity')+r'''
+static void r2(void){now=1000;deadline=0;rpc_rc=EFS_OK;rpc_calls=0;retired_out=0;fenced=0;seen_deadline=0;fake_scope=fake_stall=0;}
 int main(void){
  struct efs_opid_req q={.id={42}};
- /* Real return value: 1 only when the abandon was acknowledged. */
+ /* K191: the final abandon answers 1 when a verdict ended it, 0 when it is
+  * still owed: OK and the verdicts below end it, anything else is sent again to
+  * the end of the bound. */
+ static const int ends_it[]={EFS_OK,EFS_ERR_FENCED,EFS_ERR_INVAL,EFS_ERR_PROTO,EFS_ERR_NOT_FOUND};
+ static const int sent_again[]={EFS_ERR_BUSY,EFS_ERR_NOT_PRIMARY,EFS_ERR_UNREGISTERED,EFS_ERR_NET};
+ for(unsigned i=0;i<5;i++){r2();rpc_rc=ends_it[i];assert(append_abandon_identity(1,8,&q,0)==1 && rpc_calls==1);}
+ for(unsigned i=0;i<4;i++){r2();rpc_rc=sent_again[i];assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls>1 && now>=11000);}
+ /* The fence answers 1 only when it was applied. */
+ r2();rpc_rc=EFS_ERR_NOT_FOUND;assert(append_abandon_identity(1,8,&q,1)==0 && rpc_calls==1);
  r2();assert(append_abandon_identity(1,8,&q,0)==1 && rpc_calls==1);
- r2();rpc_rc=EFS_ERR_BUSY;assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls>1 && now>=11000);
- r2();rpc_rc=EFS_ERR_FENCED;assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls==1);
- r2();rpc_rc=EFS_ERR_BUSY;fenced=1;assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls==1);
+ r2();rpc_rc=EFS_ERR_BUSY;fenced=1;assert(append_abandon_identity(1,8,&q,0)==1 && rpc_calls==1);
  /* The fence stays inside the caller's deadline; the final abandon does not,
   * and the caller's deadline is restored either way. */
  r2();deadline=1500;assert(append_abandon_identity(1,8,&q,1)==1 && seen_deadline==1500 && deadline==1500);
@@ -379,14 +495,21 @@ int main(void){
   * final abandon is not (it retires, answer 1 whatever the copy was). */
  r2();fence_calls=0;retired_out=2;assert(append_abandon_identity(1,8,&q,1)==2 && fence_calls==1);
  r2();fence_calls=0;retired_out=2;assert(append_abandon_identity(1,8,&q,0)==1 && !fence_calls);
+ /* Past the end of the call's wait scope an RPC sends nothing: the abandon is
+  * owed at once, with no send, no sleep and the deadline restored. */
+ r2();deadline=900;fake_scope=fake_stall=1;
+ assert(append_abandon_identity(1,8,&q,0)==0 && !rpc_calls && now==1000 && deadline==900);
+ /* A scope that ends after a send ends the loop there. */
+ r2();rpc_rc=EFS_ERR_BUSY;fake_scope=1;fake_stall=2;
+ assert(append_abandon_identity(1,8,&q,0)==0 && rpc_calls==1 && now<1100);
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-budget-') as d:
  p2=Path(d)/'t2.c';p2.write_text(code2)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p2),'-o',str(p2.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror',str(p2),'-o',str(p2.with_suffix(''))],check=True)
  subprocess.run([str(p2.with_suffix(''))],check=True,timeout=5)
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('append reservation: identity/deadline/stripe ownership, lower authoritative EOF, publication failure, bounded all-writer handoff and unknown-outcome abandon PASS')

@@ -314,17 +314,21 @@ static void report_units_published(const struct unit_sent *sent, uint32_t nsent)
 static void report_units_remark(const struct report_held *held, uint32_t nheld);
 static int unit_wait_idle(efs_ino_t ino);
 /* While up, unit_begin refuses the writes that could keep a unit of ino from
- * becoming whole. On the stack of the REPORT's thread, whose record rec is. */
+ * becoming whole, and after unit_gate_cut every write that ends past floor.
+ * On the stack of the REPORT's thread, whose record rec is. */
 struct unit_gate {
     struct unit_gate *next;
     efs_ino_t ino;
     int up;
+    int cut;
+    uint64_t floor;
     struct efs_watch watch;
 };
 static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino);
 static void unit_gate_drop(struct unit_gate *g);
-/* The gate of the REPORT this thread is shaping: shape lifts it as soon as it
- * finds every unit of that file whole. */
+static __attribute__((unused)) void unit_gate_cut(uint64_t floor);
+/* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
+ * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
 
 /* A pulled span-only row has no local PUT identity. Retain its report mark
@@ -852,6 +856,9 @@ struct ino_dirty {
     int ino_marked;   /* the row (size/mtime) needs an irec */
     uint64_t since_ms; /* oldest unpublished mark, monotonic */
     unsigned landed;  /* D24: landed PUTs since this inode's last kick */
+    /* A chunk landed while this record existed (report_idle_ask). A REPORT
+     * takes the record, so after one began that means: since then. */
+    unsigned char arrived;
     struct ino_dirty *next;
 };
 #define IDIRTY_BUCKETS 4096
@@ -1036,6 +1043,49 @@ static void pub_moved_locked(int slot)
             q->moved_ms = now;
 }
 
+/* K171: the files whose background REPORT found no slot, oldest first; each
+ * slot freed asks for one, as nobody else does for an idle writer. A count above
+ * PUB_SLOTS: too many to keep, ask for the whole set. Under dirty_mu. */
+static efs_ino_t pub_missed[PUB_SLOTS];
+static unsigned pub_missed_n;
+static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms);
+
+static void pub_miss_locked(efs_ino_t ino)
+{
+    unsigned i = 0;
+    if (pub_missed_n > PUB_SLOTS)
+        return;
+    while (i < pub_missed_n && pub_missed[i] != ino)
+        i++;
+    if (i < pub_missed_n)
+        return;
+    if (i < PUB_SLOTS)
+        pub_missed[i] = ino;
+    pub_missed_n++;
+}
+
+static void pub_ask_missed_locked(void)
+{
+    if (!g_client.meta_flush_started)
+        return;
+    if (pub_missed_n > PUB_SLOTS) {
+        pub_missed_n = 0;
+        meta_flush_queue(0, 10);
+        return;
+    }
+    while (pub_missed_n) {
+        efs_ino_t ino = pub_missed[0];
+        memmove(pub_missed, pub_missed + 1,
+                --pub_missed_n * sizeof(pub_missed[0]));
+        /* A file published since takes no slot, so no later release would
+         * follow from it: go on to the next. */
+        if (!ino || idirty_find(ino)) {
+            meta_flush_queue(ino, 10);
+            return;
+        }
+    }
+}
+
 static void pub_free_locked(int slot)
 {
     pub_moved_locked(slot);
@@ -1044,6 +1094,8 @@ static void pub_free_locked(int slot)
     efs_cv_broadcast(&pub_cv);
     efs_line_wake(&pub_room);
     efs_line_wake(&report_room);
+    if (pub_missed_n)
+        pub_ask_missed_locked();
 }
 
 /* Drop the alias. Must run before the snapshot array is freed or merged
@@ -1096,6 +1148,20 @@ static int pub_wanted(int slot)
     return wanted;
 }
 
+/* A background pass whose send got no answer leaves when a caller waits for the
+ * file: its writers, fsync and close wait for this slot. Its records stay
+ * marked. A sync REPORT never leaves for a waiter. */
+static int report_yields(int sync, int pub, efs_ino_t ino, int rounds,
+                         uint32_t recs, int rc)
+{
+    if (sync || !pub_wanted(pub))
+        return 0;
+    fprintf(stderr, "report-yield ino=%llu rounds=%d recs=%u rc=%d: no "
+            "answer, and a caller waited for the file\n",
+            (unsigned long long)ino, rounds, recs, rc);
+    return 1;
+}
+
 #define PUB_HELD (-1) /* wait for the inode */
 #define PUB_FULL (-2) /* wait for a free slot */
 /* The slot taken, or for a writer joined; ino 0 is a whole-set REPORT. turn:
@@ -1121,6 +1187,15 @@ static int pub_enter_locked(efs_ino_t ino, int report,
         pub_slots[slot].acceptors = 1;
     if (turn)
         efs_line_served(&pub_room);
+    return slot;
+}
+
+/* A background REPORT's slot: it waits for none. Caller holds dirty_mu. */
+static int pub_try_report_locked(efs_ino_t ino)
+{
+    int slot = pub_enter_locked(ino, 1, NULL, 0);
+    if (slot == PUB_FULL)
+        pub_miss_locked(ino);
     return slot;
 }
 
@@ -1581,6 +1656,22 @@ out:
 
 static void meta_flush_enqueue(efs_ino_t ino);
 
+/* Asks for ino's REPORT when a chunk of it has landed that none has taken and
+ * no PUT window of it is open: nobody else does once its writer is idle. Called
+ * after a landing, after a window closes and when a REPORT leaves its slot, so
+ * the last of these asks. A stream keeps windows open and asks seldom. */
+static void report_idle_ask(efs_ino_t ino)
+{
+    if (put_win_busy(ino))
+        return;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    struct ino_dirty *r = idirty_find(ino);
+    int ask = r && r->arrived;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (ask)
+        meta_flush_enqueue(ino);
+}
+
 /* Called right after efs_client_mark_chunk_dirty(ino, ci) for a landed
  * PUT. The record exists unless a REPORT detached it between the two
  * calls; then this PUT rides in that REPORT's successor. */
@@ -1591,9 +1682,12 @@ static void report_landed_note(efs_ino_t ino)
 
     pthread_mutex_lock(&g_client.dirty_mu);
     r = idirty_find(ino);
-    if (r && ++r->landed >= REPORT_LANDED_CHUNKS) {
-        n = r->landed;
-        r->landed = 0;
+    if (r) {
+        r->arrived = 1;
+        if (++r->landed >= REPORT_LANDED_CHUNKS) {
+            n = r->landed;
+            r->landed = 0;
+        }
     }
     int waits = report_room.head != NULL;
     pthread_mutex_unlock(&g_client.dirty_mu);
@@ -1603,6 +1697,8 @@ static void report_landed_note(efs_ino_t ino)
         fprintf(stderr, "report-landed: ino=%llu %u chunks landed, kicking REPORT\n",
                 (unsigned long long)ino, n);
         meta_flush_enqueue(ino);
+    } else {
+        report_idle_ask(ino);
     }
 }
 
@@ -1708,6 +1804,21 @@ static void dirty_snap_free(struct dirty_snap *ds)
     free(ds->chunk_inos);
     free(ds->chunk_idxs);
     memset(ds, 0, sizeof(*ds));
+}
+
+/* A REPORT leaves its slot, its marks applied or put back. An ask for one of
+ * its files that found the slot taken was dropped, so each is asked for here.
+ * Before ds is freed. */
+static void report_release(int pub, efs_ino_t only_ino, const struct dirty_snap *ds)
+{
+    pub_release(pub);
+    if (only_ino) {
+        report_idle_ask(only_ino);
+        return;
+    }
+    for (uint64_t i = 0; ds->ino_keys && i <= ds->ino_mask; i++)
+        if (ds->ino_keys[i])
+            report_idle_ask(ds->ino_keys[i]);
 }
 
 /* Flush failed: re-mark everything the snapshot covered so the next flush
@@ -2776,7 +2887,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t slot_begin = report_clock_ms();
     pthread_mutex_lock(&g_client.dirty_mu);
     pub = sync ? pub_get_locked(only_ino, 1, 0)
-               : pub_enter_locked(only_ino, 1, NULL, 0);
+               : pub_try_report_locked(only_ino);
     pthread_mutex_unlock(&g_client.dirty_mu);
     if (pub < 0) {
         if (!sync)
@@ -2786,6 +2897,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 (unsigned long long)(report_clock_ms()-slot_begin));
         return EFS_ERR_BUSY;
     }
+    uint64_t slot_waited = report_clock_ms() - slot_begin; /* behind another REPORT */
     report_snapshot_lock(only_ino);
     pthread_mutex_lock(&g_client.dirty_mu);
     dirty_snap_save_locked(&ds, only_ino);
@@ -2848,7 +2960,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         /* table lock held (not dirty_mu — the marks take it internally).
          * Re-mark, then release the slot, then free (see the tail). */
         dirty_snap_remark_locked(&ds);
-        pub_release(pub);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
@@ -2900,7 +3012,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         free(usent);
         free(uheld);
         dirty_snap_remark_locked(&ds);
-        pub_release(pub);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
@@ -2989,8 +3101,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         free(irecs);
         free(usent);
         report_units_remark(uheld, nuheld);
+        report_release(pub, only_ino, &ds);
         free(uheld);
-        pub_release(pub);
         dirty_snap_free(&ds);
         return nuheld ? EFS_ERR_AGAIN : EFS_OK;
     }
@@ -3044,6 +3156,21 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 hit_budget = 1;
                 break;
             }
+        }
+        /* K171: after at least one answer time behind another REPORT, with
+         * less than that left, no first copy is sent; the records stay
+         * marked. Not every short deadline: the 1 s idle publication always
+         * has less than one answer time. A sent one is re-sent as before:
+         * that is how its outcome is learned. */
+        uint64_t left;
+        if (!report_sent && slot_waited >= EFS_RPC_ANSWER_MS &&
+            efs_client_rpc_too_late(&left)) {
+            fprintf(stderr, "report-late ino=%llu recs=%u waited_ms=%llu "
+                    "left_ms=%llu: not sent, too little time left to wait for "
+                    "its answer\n", (unsigned long long)only_ino, cn,
+                    (unsigned long long)slot_waited, (unsigned long long)left);
+            rc = EFS_ERR_BUSY;
+            break;
         }
         rounds++;
         {
@@ -3206,15 +3333,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             rc != EFS_ERR_NOT_PRIMARY && rc != EFS_ERR_BUSY &&
             rc != EFS_ERR_NOT_FOUND)
             break;
-        /* A leader that accepts and never answers must not keep the file from
-         * its writers, fsync and close: they wait for this slot. The records
-         * stay marked. */
-        if (!sync && pub_wanted(pub)) {
-            fprintf(stderr, "report-yield ino=%llu rounds=%d recs=%u rc=%d: no "
-                    "answer, and a caller waited for the file\n",
-                    (unsigned long long)only_ino, rounds, cn, rc);
+        if (report_yields(sync, pub, only_ino, rounds, cn, rc))
             break;
-        }
         if (attempt >= 7)
             break;
         prev_sig = 0; /* a resend after BUSY/NET is not two STALE rounds in a row */
@@ -3226,6 +3346,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             hit_budget = 1;
             break;
         }
+        /* Marked during the pause: leave before the next send, not after it. */
+        if (report_yields(sync, pub, only_ino, rounds, cn, rc))
+            break;
     }
     efs_client_rpc_set_deadline_ms(outer);
     if (hit_budget) {
@@ -3257,11 +3380,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     if (sync && report_sent && cn) {
         int sent_rc = rc;
         /* Resolution may outlive the 8 s send phase, as before, but every
-         * lookup/rebuild shares the caller's original completion deadline. */
-        if (applied) { /* its allowance from now, inside the caller's end */
-            uint64_t end = efs_wait_now_ms() + efs_client_rpc_resolve_budget_ms();
-            completion_deadline = outer && outer < end ? outer : end;
-        }
+         * lookup/rebuild shares the caller's original completion deadline.
+         * In a wait scope that is the caller's end: the lookup bounds itself
+         * and the rebuild follows the scope. */
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
@@ -3318,7 +3439,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             rc = EFS_ERR_AGAIN;
     }
     free(usent);
-    free(uheld);
     free(crecs);
     free(cseq);
     free(irecs);
@@ -3326,7 +3446,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     if (rc == EFS_OK || rc == EFS_ERR_AGAIN) {
         /* The owner now has these sizes: stop reporting them as
          * in-flight. */
-        pub_release(pub);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
          * for their writer, whose end asks. */
@@ -3339,11 +3459,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * dropped before the snapshot is freed. */
         report_snapshot_lock(only_ino);
         dirty_snap_remark_locked(&ds);
-        pub_release(pub);
+        report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         report_snapshot_unlock(only_ino);
         report_drain_again(100);
     }
+    free(uheld);
     return rc;
 }
 
@@ -3368,8 +3489,10 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     }
     int resolved_stale = 0;
     struct unit_gate gate = {0};
+    t_unit_gate = only_ino ? &gate : NULL; /* a first run may cut (K201) */
     int rc = report_dirty_ino_run(only_ino, sync,
                                   completion_deadline, &resolved_stale, applied);
+    t_unit_gate = NULL;
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
      * definite PARTIAL/STALE AFTER the inner send loop has ended. The run
      * retained its snapshot and putids; a new run mints a new pubid and uses
@@ -3473,21 +3596,15 @@ int efs_client_report_pressure_ino(efs_ino_t only_ino)
  * threshold: REPORT the whole dirty set). A pool thread pops one and
  * runs the blocking REPORT off the FUSE worker threads; an inode that
  * is already in flight is left for its next kick by report_dirty_ino.
- * The queue dedupes, so a burst of kicks for one inode is one entry. */
-/* delay_ms: from the first kick of a burst to its dispatch. */
-static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
+ * The queue dedupes, so a burst of kicks for one inode is one entry.
+ *
+ * meta_flush_queue is the queue of a running pool: it takes meta_flush_mu and
+ * nothing else, so a caller may hold cache mutexes.
+ * delay_ms: from the first kick of a burst to its dispatch. */
+static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms)
 {
     unsigned i;
 
-    if (!g_client.meta_flush_started) {
-        /* No pool (C tests / before enable): the next forced REPORT
-         * carries it. */
-        efs_client_ensure_dir_locks();
-        pthread_mutex_lock(&g_client.dirty_mu);
-        g_client.meta_dirty = 1;
-        pthread_mutex_unlock(&g_client.dirty_mu);
-        return;
-    }
     pthread_mutex_lock(&g_client.meta_flush_mu);
     /* Background-only coalescing. A later kick never moves this boundary
      * later; one with a shorter delay may move it earlier. Explicit
@@ -3533,6 +3650,20 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
     }
     pthread_cond_signal(&g_client.meta_flush_cv);
     pthread_mutex_unlock(&g_client.meta_flush_mu);
+}
+
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms)
+{
+    if (!g_client.meta_flush_started) {
+        /* No pool (C tests / before enable): the next forced REPORT
+         * carries it. */
+        efs_client_ensure_dir_locks();
+        pthread_mutex_lock(&g_client.dirty_mu);
+        g_client.meta_dirty = 1;
+        pthread_mutex_unlock(&g_client.dirty_mu);
+        return;
+    }
+    meta_flush_queue(ino, delay_ms);
 }
 
 static void meta_flush_enqueue(efs_ino_t ino)
@@ -8026,6 +8157,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
+            report_idle_ask(ino);
             return alloc_rc;
         }
         struct efs_chunk_entry obs;
@@ -8046,6 +8178,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
+            report_idle_ask(ino);
             return fetch_rc;
         }
         for (i = 0; i < nrange; i++) {
@@ -8099,6 +8232,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         *copy_out = NULL;
         dcache_snapshot_done(ino, ci);
         put_win_close(ino);
+        report_idle_ask(ino);
         return held;
     }
 #endif
@@ -8206,6 +8340,7 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
     *copy = NULL;
     dcache_snapshot_done(job->ino, job->ci);
     put_win_close(job->ino);
+    report_idle_ask(job->ino);
     return rc;
 }
 
@@ -8258,6 +8393,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
             efs_buf_free(copy, len);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino);
+            report_idle_ask(ino);
             p->rc = drc;
             return drc;
         }
@@ -8414,6 +8550,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
                 put_win_close(ino);
+                report_idle_ask(ino);
                 return EFS_ERR_NOMEM;
             }
             int rrc = dcache_fetch_merge_base(ino, ci, base, len,
@@ -8439,6 +8576,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
                 put_win_close(ino);
+                report_idle_ask(ino);
                 return rrc;
             }
             for (uint8_t i = 0; i < nrange; i++) {
@@ -8471,6 +8609,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * locks before any snapshot can run. */
         dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
         put_win_close(ino);
+        /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
+         * not meta_flush_enqueue, which takes dirty_mu without a pool. */
+        if (g_client.meta_flush_started && !put_win_busy(ino))
+            meta_flush_queue(ino, 10);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
             e = &g_dcache.e[s];
@@ -9017,14 +9159,21 @@ static int unit_range(uint64_t offset, uint64_t len, uint32_t *lo, uint32_t *hi)
 }
 
 /* Caller holds g_unit_mu. A unit write of a gated file could merge with a
- * held unit; any other write only if it touches one. */
+ * held unit; any other write only if it touches one, or ends past the floor of
+ * a cut gate. */
 static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
 {
-    struct unit_gate *g = g_unit_gates;
+    struct unit_gate *up = NULL;
 
-    while (g && g->ino != ino)
-        g = g->next;
-    if (!g)
+    /* Two REPORTs of one file each have a gate: any cut one refuses. */
+    for (struct unit_gate *g = g_unit_gates; g; g = g->next) {
+        if (g->ino != ino)
+            continue;
+        if (g->cut && len && (offset >= g->floor || len > g->floor - offset))
+            return 1;
+        up = g;
+    }
+    if (!up)
         return 0;
     uint32_t lo, hi, cs = data_chunk_size();
     if (unit_range(offset, len, &lo, &hi))
@@ -9051,6 +9200,27 @@ static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino)
     g->next = g_unit_gates;
     __atomic_store_n(&g_unit_gates, g, __ATOMIC_RELEASE);
     g->up = 1;
+    pthread_mutex_unlock(&g_unit_mu);
+}
+
+/* A run of this thread's per-file REPORT holds records behind bytes at or past
+ * floor that are not stored (K201). Until that REPORT ends, no new write of the
+ * file that ends past floor begins, so that its rounds do not chase them. It
+ * only flags the gate: the held loop raises it, for a caller in a wait scope.
+ * The lowest floor of the REPORT stands. Call it from the run, with no cache,
+ * epoch or buffer mutex held (the table lock may be).
+ * shortcut: a single-chunk write already past unit_begin is not waited for and
+ * can leave one more round held; register such writers if that uses up rounds. */
+static void unit_gate_cut(uint64_t floor)
+{
+    struct unit_gate *g = t_unit_gate;
+
+    if (!g)
+        return;
+    pthread_mutex_lock(&g_unit_mu);
+    if (!g->cut || floor < g->floor)
+        g->floor = floor;
+    g->cut = 1;
     pthread_mutex_unlock(&g_unit_mu);
 }
 
@@ -9343,7 +9513,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
     if (i == cn) {
         for (i = 0; i < cn; i++)
             crecs[i].publish_flags &= ~EFS_CHUNK_REC_F_UNIT_NEXT;
-        if (t_unit_gate)
+        if (t_unit_gate && !t_unit_gate->cut)
             unit_gate_drop_locked(t_unit_gate);
         pthread_mutex_unlock(&g_unit_mu);
         return EFS_OK;
@@ -9409,7 +9579,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
             k++;
         }
     }
-    if (t_unit_gate && !gate_held && rc == EFS_OK)
+    if (t_unit_gate && !t_unit_gate->cut && !gate_held && rc == EFS_OK)
         unit_gate_drop_locked(t_unit_gate); /* later writes: the next REPORT */
     pthread_mutex_unlock(&g_unit_mu);
     if (rc == EFS_OK) {
@@ -10246,6 +10416,9 @@ static struct {
     int64_t empty_until_ns;
     /* Full-chunk overwrites waiting to be PUT before close (W30). */
     uint64_t complete;
+    /* dcache_kick_complete calls, never lowered: a walk that found nothing
+     * empties `complete` only if this stood still since before it (K171). */
+    uint64_t full_kicks;
     /* Workers inside cond_wait. A kick takes `mu` only when this is
      * non-zero (Oct 1 2026, fstor007 20 GiB dd: `dcache_kick_complete`
      * ran 8× per 1 MiB write and every finished sweep broadcast to the
@@ -10364,8 +10537,8 @@ static void *dcache_reclaim_main(void *arg)
                 efs_ino_t pino = 0;
                 uint32_t pci = 0;
                 int found = 0;
-                int full = 0;
                 int sh;
+                uint64_t kicked;
                 uint8_t *copy = NULL;
                 uint32_t len = 0;
                 uint64_t bg = 0, seq = 0;
@@ -10376,6 +10549,8 @@ static void *dcache_reclaim_main(void *arg)
 
                 if (comp == 0 && dirty <= low)
                     break;
+                kicked = __atomic_load_n(&g_reclaim.full_kicks,
+                                         __ATOMIC_SEQ_CST);
                 for (sh = 0; sh < DCACHE_SHARDS && !found; sh++) {
                     struct dcache_ent *e;
 
@@ -10394,22 +10569,33 @@ static void *dcache_reclaim_main(void *arg)
                         e->reclaim_claimed = 1;
                         pino = e->ino;
                         pci = e->ci;
-                        full = is_full;
                         found = 1;
+                        if (is_full) {
+                            /* Spent under the shard lock, so a walk that
+                             * skips this claim empties the count after it;
+                             * never below zero. */
+                            uint64_t c = __atomic_load_n(&g_reclaim.complete,
+                                                         __ATOMIC_SEQ_CST);
+                            while (c && !__atomic_compare_exchange_n(
+                                            &g_reclaim.complete, &c, c - 1, 0,
+                                            __ATOMIC_SEQ_CST,
+                                            __ATOMIC_SEQ_CST))
+                                ;
+                        }
                         break;
                     }
                     pthread_mutex_unlock(&g_dcache.shard[sh]);
                 }
                 if (!found) {
-                    __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_RELAXED);
+                    /* A chunk filled behind the walk was counted after
+                     * `kicked` was read: keep the count and walk again. */
+                    uint64_t left = __atomic_exchange_n(&g_reclaim.complete, 0,
+                                                        __ATOMIC_SEQ_CST);
+                    if (__atomic_load_n(&g_reclaim.full_kicks,
+                                        __ATOMIC_SEQ_CST) != kicked)
+                        __atomic_add_fetch(&g_reclaim.complete, left,
+                                           __ATOMIC_SEQ_CST);
                     break;
-                }
-                if (full) {
-                    uint64_t c = __atomic_load_n(&g_reclaim.complete,
-                                                 __ATOMIC_RELAXED);
-                    if (c)
-                        __atomic_fetch_sub(&g_reclaim.complete, 1,
-                                           __ATOMIC_RELAXED);
                 }
                 st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
                                         &doff, &dlen, &obs,
@@ -10495,6 +10681,8 @@ static void dcache_reclaim_start(void)
 static void dcache_kick_complete(void)
 {
     pthread_once(&g_reclaim_once, dcache_reclaim_start);
+    /* full_kicks first: a walk that takes this count away must see it. */
+    __atomic_add_fetch(&g_reclaim.full_kicks, 1, __ATOMIC_SEQ_CST);
     __atomic_add_fetch(&g_reclaim.complete, 1, __ATOMIC_SEQ_CST);
     reclaim_kick();
 }

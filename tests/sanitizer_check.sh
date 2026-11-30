@@ -159,8 +159,11 @@ k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_unit_gate|tests/test_k171_unit_gate.py
+k171_reclaim_count|tests/test_k171_reclaim_count.py
 k171_append_handoff|tests/test_k171_append_handoff.py
 k171_append_identity|tests/test_k171_append_identity.py
+k191_owed_abandon|tests/test_k191_owed_abandon.py
+k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
@@ -282,8 +285,11 @@ k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_unit_gate|tests/test_k171_unit_gate.py
+k171_reclaim_count|tests/test_k171_reclaim_count.py
 k171_append_handoff|tests/test_k171_append_handoff.py
 k171_append_identity|tests/test_k171_append_identity.py
+k191_owed_abandon|tests/test_k191_owed_abandon.py
+k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 u1_refusal_error|tests/test_u1_refusal_error.py

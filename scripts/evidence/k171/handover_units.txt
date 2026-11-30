@@ -1,0 +1,271 @@
+python3 tests/test_k35_fsync_degraded.py
+python3 tests/test_k42_peer_stop_open.py
+python3 tests/test_k129_idle_appender.py
+python3 tests/test_k129_dead_appender.py
+python3 tests/test_k137_shared_append.py
+python3 tests/test_k137_foreign_hold.py
+python3 tests/test_k142_ordered_wait.py
+python3 tests/test_k188_flush_after_truncate.py
+python3 tests/test_k188_held_append.py rewrite
+python3 tests/test_k188_held_append.py cut
+python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
+python3 tests/test_k191_late_reserve.py
+python3 tests/test_k171_halted_leader_abandon.py
+python3 tests/test_k38_shared_chunk_pressure.py
+python3 tests/test_stop_progress.py
+python3 tests/test_client_memory.py
+python3 tests/test_put_retry_budget.py
+python3 tests/test_k176_full_store.py
+python3 tests/test_k54_member2_unmount.py
+python3 tests/test_k176_full_ask.py
+python3 tests/test_k176_flush_park.py
+python3 tests/test_lookup_errno.py
+python3 tests/test_create_credentials.py
+python3 tests/test_permission_groups.py
+python3 tests/test_chown_permissions.py
+python3 tests/test_readdir_collection.py
+python3 tests/test_access_permissions.py
+python3 tests/test_rename_flags.py
+python3 tests/test_attribute_authority_errno.py
+python3 tests/test_read_errno.py
+python3 tests/test_opendir_authority_errno.py
+python3 tests/test_xattr_names.py
+python3 tests/test_unlink_authority_errno.py
+python3 tests/test_fallocate_errno.py
+python3 tests/test_virtual_export_handles.py
+python3 tests/test_fuse_open_reply.py
+python3 tests/test_fuse_lease_retention.py
+python3 tests/test_inode_lock_stripes.py
+python3 tests/test_create_admission_wait.py
+python3 tests/test_pending_create_cleanup.py
+python3 tests/test_open_retry_fairness.py
+python3 tests/test_write_acceptance_gate.py
+python3 tests/test_flock_description_release.py
+python3 tests/test_readdir_permission_authority.py
+python3 tests/test_client_allocator.py
+python3 tests/test_client_large_alloc.py
+python3 tests/test_sparse_metadata.py
+python3 tests/test_pressure_cohort.py
+python3 tests/test_pressure_admission.py
+python3 tests/test_pressure_background.py
+python3 tests/test_pressure_index.py
+python3 tests/test_fuse_workers.py
+python3 tests/test_fuse_worker_options.py
+python3 tests/test_wb_runtime.py
+python3 tests/test_wb_fault.py
+python3 tests/test_stale_recovery.py
+python3 tests/test_replay_fan_budget.py
+python3 tests/test_dcache_lock_distribution.py
+python3 tests/test_pub_units.py
+python3 tests/test_report_units_fast.py
+python3 tests/test_report_retry_eof.py
+python3 tests/test_k188_written_end.py
+python3 tests/test_w155_report_resolve.py
+python3 tests/test_report_span_base.py
+python3 tests/test_k38_stale_span_replay.py
+python3 tests/test_k38_report_bound.py
+python3 tests/test_k38_install_order.py
+python3 tests/test_k38_swept_hint_live.py
+python3 tests/test_k88_chunk_hints_live.py
+python3 tests/test_inode_pending_eof.py
+python3 tests/test_stop_dirty_drain.py
+python3 tests/test_k90_unmount_enospc.py
+python3 tests/test_k102_removed_inode_flush.py
+python3 tests/test_b6_room_claimant.py
+python3 tests/test_lookup_memo.py
+python3 tests/test_fold_observation.py
+python3 tests/test_load_merge_race.py
+python3 tests/test_partial_uncond.py
+python3 tests/test_writer_fence_merge.py
+python3 tests/test_truncate_admission.py
+python3 tests/test_span_selection.py
+python3 tests/test_open_lease.py
+python3 tests/test_report_pressure.py
+python3 tests/test_k171_report_wait.py
+python3 tests/test_report_resolved_retry.py
+python3 tests/test_k171_held_unit_deadline.py
+python3 tests/test_k171_unit_gate.py
+python3 tests/test_k171_append_handoff.py
+python3 tests/test_k171_append_identity.py
+python3 tests/test_k191_owed_abandon.py
+python3 tests/test_k191_one_file.py
+python3 tests/test_report_snapshot_locks.py
+python3 tests/test_report_retry_budget.py
+python3 tests/test_write_queue.py
+python3 tests/test_wb_worker_budget.py
+python3 tests/test_wb_drain_budget.py
+python3 tests/test_append_flush_budget.py
+python3 tests/test_append_burst_clock.py
+python3 tests/test_append_reserve_budget.py
+python3 tests/test_append_prepared.py
+python3 tests/test_append_stage_order.py
+python3 tests/test_append_idle_publish.py
+python3 tests/test_put_pool_budget.py
+python3 tests/test_put_reply_deadline.py
+python3 tests/test_k35_placement.py
+python3 tests/test_put_window_deadline.py
+python3 tests/test_put_window_callers.py ok
+python3 tests/test_put_window_callers.py fail
+python3 tests/test_put_window_callers.py retired
+python3 tests/test_put_window_callers.py drain
+python3 tests/test_put_window_callers.py nomem
+python3 tests/test_put_window_callers.py fetch
+python3 tests/test_put_window_callers.py fetch_retired
+python3 tests/test_put_window_callers.py mixed
+python3 tests/test_put_window_callers.py retry
+python3 tests/test_write_budget.py
+python3 tests/test_report_orphan.py
+python3 tests/test_address_parser.py
+python3 tests/test_rdma_fork_poller.py
+python3 tests/test_meta_flush_batch.py && python3 tests/test_kv_flush_finish.py
+python3 tests/test_query_callback_affinity.py
+python3 tests/test_feature_poll_deadline.py
+python3 tests/test_mkdir_committed_reply.py
+python3 tests/test_command_policy_mount.py
+python3 tests/test_k122_same_chunk.py
+python3 tests/test_k122_same_chunk.py 4k-same
+python3 tests/test_k122_same_chunk.py 4k-disjoint
+python3 tests/test_k122_same_chunk.py multi8
+python3 tests/test_k122_same_chunk.py multi2
+python3 tests/test_k130_rewrite_after_span.py
+python3 tests/test_k122_report_loop.py
+python3 tests/test_k122_flush_direct.py
+python3 tests/test_u1_owned_write.py
+python3 tests/test_u1_refusal_error.py
+python3 tests/test_u4_wait_close.py
+python3 tests/test_pressure_contention.py
+python3 tests/test_pressure_wait_budget.py
+python3 tests/test_append_lock_attribution.py
+python3 tests/test_put_phase.py
+python3 tests/test_lookup_parent_authority.py
+python3 tests/test_k170_drain_scratch.py
+python3 tests/test_k170_replay_refusal.py
+python3 tests/test_k170_open_flush.py
+python3 tests/test_k131_open_gone.py
+python3 tests/test_k159_lookup_pin.py
+python3 tests/test_k159_lookup_retry.py
+python3 tests/test_k131_rename_open.py
+python3 tests/test_k184_create_stale.py
+python3 tests/test_k192_mknod_burst.py
+python3 tests/test_k146_flock_release_retry.py
+python3 tests/test_k21_flock_admission.py
+python3 tests/test_k21_retry_fairness.py
+python3 tests/test_k167_truncate_estale.py
+python3 tests/test_k167_setattr_estale.py
+python3 tests/test_write_gate_refusal.py
+python3 tests/test_mount_silent_member.py
+python3 tests/test_k190_swept_base_live.py
+python3 tests/test_opid_admission.py
+python3 tests/test_append_sequence.py
+python3 tests/test_session_latch_tsan.py
+python3 tests/test_create_retry_ack.py
+python3 tests/test_revoke_redirect.py
+python3 tests/test_dual_ladder_not_primary.py
+python3 tests/test_hintless_ladders.py
+python3 tests/test_metadata_read_route.py
+python3 tests/test_get_integrity.py
+python3 tests/test_publication_rpc.py
+python3 tests/test_publication_session_rpc.py
+python3 tests/test_lease_edge_rpc.py
+python3 tests/test_lease_request.py
+python3 tests/test_lease_admission_lock.py
+python3 tests/test_identity_revocation.py
+python3 tests/test_put_ticket_rpc.py
+python3 tests/test_put_ticket_owner.py
+python3 tests/test_k171_ticket_wait.py
+python3 tests/test_put_drain.py
+python3 tests/test_k32_entry_count.py
+python3 tests/test_put_identity.py
+python3 tests/test_create_request.py
+python3 tests/test_mount_identity_rpc.py
+python3 tests/test_fence_read.py
+python3 tests/test_pull_group_boundary.py
+python3 tests/test_pull_absent_drop.py
+python3 tests/test_map_fresh_open.py
+python3 tests/test_read_ahead_boundary.py
+python3 tests/test_getchunks_budget.py
+python3 tests/test_metadata_retry_budget.py
+python3 tests/test_inode_writer_view_budget.py
+python3 tests/test_readdir_reply_boundary.py
+python3 tests/test_report_frame_boundary.py
+python3 tests/test_w155_identified_resolve.py
+python3 tests/test_bench_lookup_walk.py
+python3 tests/test_writer_view_rpc.py
+python3 tests/test_lane_writer_view_rpc.py
+python3 tests/test_lane_bootstrap_rpc.py
+python3 tests/test_writer_admission_rpc.py
+python3 tests/test_writer_deadline.py
+python3 tests/test_truncate_prefix.py
+python3 tests/test_create_errors.py
+python3 tests/test_committed_directory_stage.py
+python3 tests/test_create_retry_identity.py
+python3 tests/test_k171_commit_wait.py
+python3 tests/test_conn_checkout_budget.py
+python3 tests/test_node_reprobe.py
+python3 tests/test_node_probe_exchange.py
+python3 tests/test_node_waiter_cut.py halted
+python3 tests/test_node_waiter_cut.py slow
+python3 tests/test_node_waiter_cut.py two
+python3 tests/test_node_waiter_cut.py noreply
+python3 tests/test_node_waiter_cut.py deadline
+python3 tests/test_node_waiter_cut.py race
+python3 tests/test_node_waiter_cut.py gating
+python3 tests/test_node_waiter_cut.py ticket_halted
+python3 tests/test_node_waiter_cut.py ticket_slow
+python3 tests/test_node_waiter_cut.py ticket_src
+python3 tests/test_node_waiter_cut.py drop_one
+python3 tests/test_node_waiter_cut.py dial_silent
+python3 tests/test_node_waiter_cut.py dial_thread
+python3 tests/test_node_waiter_cut.py dial_refused
+python3 tests/test_node_waiter_cut.py dial_late
+python3 tests/test_node_waiter_cut.py dial_deadline
+python3 tests/test_node_waiter_cut.py dial_cut
+python3 tests/test_node_waiter_cut.py dial_marked
+python3 tests/test_node_waiter_cut.py dial_counted
+python3 tests/test_node_waiter_cut.py dial_answered
+python3 tests/test_node_waiter_cut.py dial_answered_silent
+python3 tests/test_net_receive_deadline.py
+python3 tests/test_resolver_deadline.py
+python3 tests/test_k150_collector.py
+python3 tests/test_get_pool_startup.py
+python3 tests/test_get_pool_budget.py
+python3 tests/test_get_pair_readiness.py
+python3 tests/test_append_session_admission.py
+python3 tests/test_k137_status_map.py
+python3 tests/test_read_failure_admission.py
+python3 tests/test_read_refs_window.py
+python3 tests/test_k185_read.py
+python3 tests/test_publication_writeback.py
+python3 tests/test_client_leader_forget.py
+python3 tests/test_query_snapshot_failover.py
+python3 tests/test_txn_stack_frames.py
+python3 tests/test_namespace_bounds.py
+python3 tests/test_k114_read_sites.py getchunks
+python3 tests/test_k114_read_sites.py query
+python3 tests/test_k114_read_sites.py pinned
+python3 tests/test_k114_read_sites.py report
+python3 tests/test_k114_read_sites.py mkdir
+python3 tests/test_k114_read_sites.py bounded
+python3 tests/test_k114_read_sites.py view
+python3 tests/test_k114_read_sites.py lane_view
+python3 tests/test_k114_read_sites.py publication
+python3 tests/test_k106_commit_cut.py
+python3 tests/test_u4_readdir_retry.py
+python3 tests/test_u4_xattr_receipt.py
+python3 tests/test_u4_wait_terminal.py
+python3 tests/test_u4_wait_owner.py
+python3 tests/test_u4_wait_wire.py
+python3 tests/test_xattr_rpc_identity.py
+python3 tests/test_symlink_read_rpc.py
+python3 tests/test_lookup_parent_wire.py
+python3 tests/test_pressure_signals.py
+python3 tests/test_k165_rename_stale_pause.py
+python3 tests/test_stage3_h_correlation.py
+python3 tests/test_opid_refresh_ack.py
+python3 tests/test_k171_reclaim_count.py
+python3 tests/test_pack_attempt_cost.py
+python3 tests/test_append_queue_scan.py
+python3 tests/test_record_endian.py
+python3 tests/test_kv_snap_growth.py
+python3 tests/test_pack_select.py
+python3 tests/test_pack_compact_progress.py

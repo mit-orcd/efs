@@ -17,13 +17,15 @@ code=r'''
 #include <time.h>
 #include <unistd.h>
 #include "progress.h"
-struct {pthread_mutex_t dirty_mu;} g_client={PTHREAD_MUTEX_INITIALIZER};
+struct {pthread_mutex_t dirty_mu;int meta_flush_started;} g_client={.dirty_mu=PTHREAD_MUTEX_INITIALIZER};
 static uint64_t outer,logical_size,server_size;
 static int bodies,published,fail_second;
 static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static uint64_t efs_client_rpc_deadline_ms(void){return outer;}
 uint64_t efs_net_deadline_ms(void){return outer;} /* progress.c */
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){return keys&&mask==0&&keys[0]==ino;}
+static void *idirty_find(efs_ino_t ino){(void)ino;return NULL;} /* the slots' missed asks: no flush pool here */
+static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;server_size=logical_size;}
 '''+s[s.index('#define PUB_SLOTS'):s.index('/* ---- end of the publication slots ---- */')]+'\n'+function('pub_wait_end_ms')+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
 static uint32_t data_chunk_size(void){return 131072;}

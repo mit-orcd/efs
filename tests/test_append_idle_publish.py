@@ -18,6 +18,8 @@ def fn(name):
     return s[m.start():s.index('\n}', m.end()) + 2]
 worker = s[s.index('static void *efs_open_retry_worker'):]
 assert 'append_publish_idle();' in worker.split('\n}')[0], 'the retry worker must run the idle publication'
+assert 'efs_open_retry_pass(' in worker.split('\n}')[0] and 'append_abandon_pass();' in fn('efs_open_retry_pass'), \
+    'the retry pass, which the worker runs, must restart an owed abandon whose sender failed to start'
 code = r'''
 #include <assert.h>
 #include <errno.h>

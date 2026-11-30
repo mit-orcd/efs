@@ -84,6 +84,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **payload,uint32_t *
 '''
 code += r'''
 static __thread uint64_t rpc_tl_sent;static __thread unsigned rpc_tl_lost; /* W155 */
+static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 '''
 code += '\n'.join(function(n) for n in ['rpc_status_to_efs','stale_retryable','stale_names_other','stale_to_caller','opid_suffix','rpc_forget_leader','rpc_retry_peer','rpc_type_mutates','rpc_identified','rpc_req_ident','rpc_resolve_ms','rpc_send_recv_shard_once'])
@@ -125,5 +126,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-retry-') as d:
     p=Path(d)/'test.c';p.write_text(code)
-    subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-libverbs','-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-libverbs','-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)

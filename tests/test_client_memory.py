@@ -96,6 +96,7 @@ source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pi
 source += r'''
 static unsigned pipe_windows_closed;
 static void put_win_close(efs_ino_t ino) { (void)ino; pipe_windows_closed++; }
+static void report_idle_ask(efs_ino_t ino) { (void)ino; }
 static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc) { (void)ino; (void)ci; (void)rc; return 0; }
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     for (uint32_t i=0;i<n;i++) jobs[i].rc=EFS_ERR_IO;
@@ -149,13 +150,13 @@ static int cluster_full; /* K176 */
 int efs_client_put_cluster_full(void){return cluster_full;}
 uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}
 int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){}
-'''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_admit')
+'''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_full')+function(f,'fuse_write_admit')
 source += r'''
 static struct dcache_ent *entry(uint32_t ci) { return dcache_find_meta(dcache_slot(1,ci),1,ci); }
 int main(void) {
-    deadline=stats_now_ms();assert(fuse_write_admit(1)==-EAGAIN);
+    deadline=stats_now_ms();assert(fuse_write_admit(1,0)==-EAGAIN);
     /* K176: no room because nothing can be stored is ENOSPC, not EAGAIN. */
-    cluster_full=1;assert(fuse_write_admit(1)==-ENOSPC);cluster_full=0;deadline=0;
+    cluster_full=1;assert(fuse_write_admit(1,0)==-ENOSPC);cluster_full=0;deadline=0;
     uint64_t limit=(uint64_t)UINT32_MAX*EFS_CHUNK_SIZE;
     assert(!fuse_validate_write_extent(0,1));
     assert(fuse_validate_write_extent(-1,1)==-EINVAL);
@@ -177,14 +178,14 @@ int main(void) {
     assert(dirty_bytes==(32ull<<20));
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;
-    assert(fuse_write_admit(1)==-EIO);
+    assert(fuse_write_admit(1,0)==-EIO);
     assert(drains==1 && trims==2 && dirty_bytes==(32ull<<20));
     assert(entry(0)->data[0]==42 && g_reserved==0 && g_meta_reserved==0);
     flush_error=EFS_ERR_QUOTA;
-    assert(fuse_write_admit(1)==-ENOSPC);
+    assert(fuse_write_admit(1,0)==-ENOSPC);
     assert(entry(0)->data[0]==42 && dirty_bytes==(32ull<<20));
     flush_error=0;
-    assert(!fuse_write_admit(1));
+    assert(!fuse_write_admit(1,0));
     efs_buf_unreserve();
     assert(!g_live && !dirty_bytes && !g_reserved && !g_meta_reserved);
     /* Drain before exhaustion: this request still fits the hard bound,
@@ -195,7 +196,7 @@ int main(void) {
     }
     int before_drains=drains;
     assert(efs_buf_should_drain());
-    assert(!fuse_write_admit(1));
+    assert(!fuse_write_admit(1,0));
     assert(drains>before_drains && !g_live && !dirty_bytes);
     efs_buf_unreserve();
     /* Same generation, newer snapshot: older REPORT must retain all ranges. */
@@ -583,13 +584,13 @@ int main(void) {
     pending->committed_seq=1;stalled->stalled=1;
     assert(!g_live && g_metadata>=(8ull<<20)-sizeof(*pending));
     assert(efs_buf_reserve_request(1,4096)==EFS_ERR_BUSY);
-    assert(!fuse_write_admit(1));efs_buf_unreserve();
+    assert(!fuse_write_admit(1,0));efs_buf_unreserve();
     assert(head->next==pending && pending->next==stalled && !stalled->next);
     assert(g_metadata==2*sizeof(*pending));
     pending->committed_seq=2;stalled->stalled=0;
     efs_dcache_trim_metadata();assert(!g_metadata && !head->next);
     /* Local congestion is retryable, never a filesystem-full verdict. */
-    assert(fuse_write_admit(16ull<<20)==-EAGAIN);
+    assert(fuse_write_admit(16ull<<20,0)==-EAGAIN);
     puts("test_client_memory: OK (sparse bound, failed PUT/pressure retention, commit identity)");
 }
 '''

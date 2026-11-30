@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 130 diagnostic keys in 318 (key, function) rows, 34 error codes; 408 `fprintf(stderr` calls carry no key and are not listed.
+Found: 132 diagnostic keys in 319 (key, function) rows, 34 error codes; 409 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -54,6 +54,7 @@ Found: 130 diagnostic keys in 318 (key, function) rows, 34 error codes; 408 `fpr
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
 | `append-foreign-open` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-idle-publish` | `src/client/efs_fuse/append.c` | `append_publish_idle` | `client/efs_fuse.append` |
+| `append-late` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-no-identity` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
@@ -136,7 +137,6 @@ Found: 130 diagnostic keys in 318 (key, function) rows, 34 error codes; 408 `fpr
 | `opid-end` | `src/client/inode_rpc.c` | `opid_end` | `client/inode_rpc` |
 | `opid-lease` | `src/client/inode_rpc.c` | `lease_request_result` | `client/inode_rpc` |
 | `opid-mkdir` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
-| `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_append_try_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_create_begin` | `client/inode_rpc` |
 | `opid-owner` | `src/client/inode_rpc.c` | `efs_client_lease_begin` | `client/inode_rpc` |
@@ -323,6 +323,7 @@ Found: 130 diagnostic keys in 318 (key, function) rows, 34 error codes; 408 `fpr
 | `report-admission` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
 | `report-irec` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-landed` | `src/client/write.c` | `report_landed_note` | `client/write` |
+| `report-late` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-loop` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-no-progress` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-phases` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
@@ -338,7 +339,7 @@ Found: 130 diagnostic keys in 318 (key, function) rows, 34 error codes; 408 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
-| `report-yield` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
+| `report-yield` | `src/client/write.c` | `report_yields` | `client/write` |
 | `rpc-create` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_audit_node` | `server/segment_rebuild` |

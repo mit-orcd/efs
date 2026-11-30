@@ -494,7 +494,10 @@ static int admit_batched(struct efs_put_ticket *t)
          * one for its batch, ending where its thread deadline does. */
         struct efs_wait_scope own;
         const int unscoped = !efs_wait_current();
-        if (unscoped) efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
+        if (unscoped) {
+            efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
+            own.follow_only = 1; /* the batch keeps its own caps */
+        }
         efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
         struct timespec until;
         admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);

@@ -104,6 +104,14 @@ print('data call budgets and wait scopes: all four entries, nested restoration, 
 # Exercise the actual admission wrappers as well as the public deadline scopes.
 admit_code = code[:code.index('static int efs_fuse_write_run(')]
 admit_code = admit_code.replace('struct fuse_file_info {int flags;}', 'struct fuse_file_info {int flags; uint64_t fh;}')
+# K172: here the store refuses as the case says.
+for name, body in (('uint64_t efs_client_put_refused(void)', '{return refusals;}'),
+                   ('int efs_client_put_cluster_full(void)', '{return final_full;}'),
+                   ('int efs_client_put_full_since(uint64_t mark)', '{return refusals!=mark;}'),
+                   ('int efs_client_session_fenced(void)', '{return fenced;}')):
+    admit_code, n = re.subn(r'^static ' + re.escape(name) + r' \{.*$', lambda _: 'static ' + name + ' ' + body, admit_code, flags=re.M)
+    assert n == 1, name
+admit_code = admit_code.replace('/* K176: nothing is refused', 'static uint64_t refusals;static int final_full,fenced;\n/* K176: nothing is refused')
 admit_code += r'''
 static int report_rc,buffer_rc,report_released,buffer_released,stored;
 static int fuse_validate_write_extent(off_t o,size_t n) {(void)o;(void)n;return 0;}
@@ -113,14 +121,18 @@ static int efs_wb_inode_stalled(uint64_t i) {(void)i;return 0;}
 static uint64_t fuse_chunk_size(void) {return 65536;}
 static int efs_client_report_admit(uint64_t n) {assert(n>0);return report_rc;}
 static int fuse_stat_errno(int rc) {return rc;}
-static int fuse_write_admit(size_t n) {assert(n);return buffer_rc;}
+struct efs_buf_pressure_waiter {int registered;};
+static void efs_buf_pressure_end(void *w) {(void)w;}
+static void efs_client_put_full_asked(void) {}
+static int run_passes,late_pass; /* the admission that runs out of time, 0 none */
+static int fuse_write_admit_run(size_t n,struct efs_buf_pressure_waiter *w) {(void)w;assert(n);return ++run_passes==late_pass?-EAGAIN:buffer_rc;}
 static void efs_client_report_unreserve(void) {report_released++;}
 static void efs_buf_unreserve(void) {buffer_released++;}
 /* A pass a unit gate refuses, `gated` times; the real wait struct, a stubbed wait. */
 #define FUSE_UNIT_GATED INT_MIN
-static int gated,gate_rc,gate_waits;
-static int efs_fuse_write_admitted(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;return FUSE_UNIT_GATED;}stored++;return (int)n;}
-static int efs_fuse_write_buf_admitted(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;return FUSE_UNIT_GATED;}stored++;return 4096;}
+static int gated,gate_rc,gate_waits,refuse_in_pass; /* the store refuses during a gated pass */
+static int efs_fuse_write_admitted(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;if(refuse_in_pass){refusals++;refuse_in_pass=0;}return FUSE_UNIT_GATED;}stored++;return (int)n;}
+static int efs_fuse_write_buf_admitted(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;if(refuse_in_pass){refusals++;refuse_in_pass=0;}return FUSE_UNIT_GATED;}stored++;return 4096;}
 static struct efs_wait *gate_wait;
 static int efs_client_unit_gate_wait(uint64_t i,uint64_t o,uint64_t n,struct efs_wait *w) {
  assert(i==42&&!o&&n==4096);
@@ -130,7 +142,17 @@ static int efs_client_unit_gate_wait(uint64_t i,uint64_t o,uint64_t n,struct efs
  if(!w->since_ms)efs_wait_begin(w);
  gate_waits++;return gate_rc;
 }
-'''+fn('fuse_write_admission_error')+fn('fuse_unit_gate_wait')+fn('efs_fuse_write_pass')+fn('efs_fuse_write_run')+fn('efs_fuse_write_buf_pass')+fn('efs_fuse_write_buf_run')+r'''
+'''+fn('fuse_write_admission_error')+fn('fuse_write_full')+fn('fuse_write_admit')+fn('fuse_unit_gate_wait')+fn('efs_fuse_write_pass')+fn('efs_fuse_write_run')+fn('efs_fuse_write_buf_pass')+fn('efs_fuse_write_buf_run')+r'''
+/* K172: one write whose first pass is gated; refused before the call in every case, which never counts. */
+static int gated_write(const char *name,int mode,int refuse,int final,int fence,int wait_rc,int late) {
+ struct fuse_file_info fi={.fh=42};struct fuse_bufvec buf={0};
+ report_released=buffer_released=stored=gate_waits=run_passes=0;gate_wait=0;gated=1;
+ refusals++;refuse_in_pass=refuse;final_full=final;fenced=fence;gate_rc=wait_rc;late_pass=late;
+ fprintf(stderr,"case %s %d\n",name,mode);
+ int rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
+ assert(!stored&&gate_waits==1&&buffer_released==1&&report_released==(late?2:1));
+ return rc;
+}
 int main(void) {
  struct fuse_file_info fi={.fh=42};struct fuse_bufvec buf={0};
  for(int mode=0;mode<2;mode++) {
@@ -152,15 +174,32 @@ int main(void) {
   rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
   assert(rc==-EAGAIN&&gate_waits==1&&report_released==1&&buffer_released==1&&!stored);
  }
+ for(int mode=0;mode<2;mode++) {
+  /* The gate wait fails: ENOSPC for a refusal during the call or a final verdict; not for a fenced session. */
+  assert(gated_write("B1",mode,1,0,0,EFS_ERR_BUSY,0)==-ENOSPC);
+  assert(gated_write("B2",mode,0,0,0,EFS_ERR_BUSY,0)==-EAGAIN);
+  assert(gated_write("B3",mode,0,1,0,EFS_ERR_BUSY,0)==-ENOSPC);
+  assert(gated_write("B4",mode,1,1,1,EFS_ERR_BUSY,0)==-EAGAIN);
+  /* Refused during the first pass only; the wait succeeds and the second pass runs out of time. */
+  assert(gated_write("B5",mode,1,0,0,EFS_OK,2)==-ENOSPC);
+  assert(gated_write("B5n",mode,0,0,0,EFS_OK,2)==-EAGAIN);
+ }
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-write-admission-') as d:
  p=Path(d)/'t.c';p.write_text(admit_code)
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable',str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
- result=subprocess.run([str(p.with_suffix(''))],check=True,capture_output=True,text=True)
- assert result.stderr.count('write-admission-fail ')==6
- assert result.stderr.count('stage=unit-gate ino=42 size=4096')==2
+ result=subprocess.run([str(p.with_suffix(''))],capture_output=True,text=True)
+ assert result.returncode==0,result.stderr
+ plain,*cases=result.stderr.split('case ')
+ assert plain.count('write-admission-fail ')==6
+ assert plain.count('stage=unit-gate ino=42 size=4096')==2
+ # ENOSPC prints no admission line; EAGAIN names its stage.
+ lines={'B1':[],'B2':['unit-gate'],'B3':[],'B4':['unit-gate'],'B5':[],'B5n':['buffer']}
+ assert len(cases)==2*len(lines)
+ for case in cases:
+  assert re.findall(r'write-admission-fail .*?stage=(\S+)',case)==lines[case.split()[0]],case
  for entry in ('write','write_buf'):
   for stage in ('report','buffer'):
    assert f'entry={entry} stage={stage} ino=42 size=4096' in result.stderr

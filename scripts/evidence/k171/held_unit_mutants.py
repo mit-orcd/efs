@@ -55,6 +55,24 @@ MUTANTS = {
         '    g->up = 0;\n    unit_wake();', '    g->up = 0;', GATE),
     'gate: a refused write follows nobody': (
         '                efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);', '                (void)0;', GATE),
+    'cut: a first run has no gate to flag': (
+        '    t_unit_gate = only_ino ? &gate : NULL;', '    t_unit_gate = NULL;', GATE),
+    'cut: the flag is not set': (
+        '    g->cut = 1;\n', '', GATE),
+    'cut: writes past the floor pass': (
+        'if (g->cut && len &&', 'if (0 && g->cut && len &&', GATE),
+    'cut: a write across the floor passes': (
+        '(offset >= g->floor || len > g->floor - offset)', '(offset >= g->floor)', GATE),
+    'cut: writes below the floor are refused': (
+        '(offset >= g->floor || len > g->floor - offset)', '1', GATE),
+    'cut: a higher floor replaces a lower one': (
+        'if (!g->cut || floor < g->floor)', 'if (1)', GATE),
+    'cut: only the first gate of a file is asked': (
+        '        up = g;\n    }', '        up = g;\n        break;\n    }', GATE),
+    'cut: the shape without units lifts it': (
+        'if (t_unit_gate && !t_unit_gate->cut)\n', 'if (t_unit_gate)\n', GATE),
+    'cut: the shape over whole units lifts it': (
+        'if (t_unit_gate && !t_unit_gate->cut && !gate_held', 'if (t_unit_gate && !gate_held', GATE),
     'wait: writers are not followed': (
         '            efs_progress_merge(&writers, x->rec, &g_unit_cv);', '            (void)0;', GATE),
     'wait: later writers join the set': (

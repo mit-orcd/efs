@@ -71,7 +71,7 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lease-admit-') as d:
     p=Path(d)/'test.c';p.write_text(code)
-    subprocess.run(shlex.split(os.getenv('CC','cc'))+['-std=gnu11','-D_GNU_SOURCE',
+    subprocess.run(shlex.split(os.getenv('CC','cc'))+['-std=gnu11', '-include', str(root/'src/client/progress.h'),'-include', str(root/'tests/k171_wait_stubs.h'),'-D_GNU_SOURCE',
         '-Wall','-Wextra','-Werror','-pthread','-g','-O1','-I'+str(root/'include'),
         '-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True)

@@ -11,8 +11,10 @@ s = csrc.module('write')
 a = s.index('static struct put_full_member g_put_full[')
 b = s.index('static int put_recv_reply(')
 f = csrc.module('efs_fuse')
-w = f.index('static int fuse_write_admit(size_t size)\n')
-wrapper = f[w:f.index('\n}\n', w) + 3]
+def cut(start):
+    a = f.index(start)
+    return f[a:f.index('\n}\n', a) + 3]
+wrapper = cut('static int fuse_write_full(uint64_t refused)\n') + cut('static int fuse_write_admit(size_t size, uint64_t refused)\n')
 m = s.index('static void put_full_stored(void)')
 raced = s[m:s.index('\n}\n', m) + 3].replace('put_full_stored', 'put_full_stored_raced').replace(
     '__atomic_load_n', 'raced_load')
@@ -50,9 +52,9 @@ static int fuse_write_admit_run(size_t n, struct efs_buf_pressure_waiter *p) { (
 /* what write() returns when the run ends EAGAIN, EIO past its deadline, and with
  * an exchange its deadline cut */
 static void returns(int again, int io, int cut) {
-    past = 0; run_rc = -EAGAIN; assert(fuse_write_admit(1) == again);
-    past = 1; run_rc = -EIO; assert(fuse_write_admit(1) == io);
-    past = 1; run_rc = -ETIMEDOUT; assert(fuse_write_admit(1) == cut);
+    past = 0; run_rc = -EAGAIN; assert(fuse_write_admit(1, efs_client_put_refused()) == again);
+    past = 1; run_rc = -EIO; assert(fuse_write_admit(1, efs_client_put_refused()) == io);
+    past = 1; run_rc = -ETIMEDOUT; assert(fuse_write_admit(1, efs_client_put_refused()) == cut);
 }
 static void members(unsigned n) { g_client.node_count = n; for (unsigned i = 0; i < n; i++) g_client.nodes[i].id = i + 1; }
 static void refuse(unsigned id, uint8_t wait, uint64_t reclaimed) {
