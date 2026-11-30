@@ -72,7 +72,8 @@ for d in sys.argv[1:]:
         print(f'requests answered rc={rc}: {len(v)}, median {us[len(us) // 2]:.3f}s, p90 {us[int(len(us) * .9)]:.3f}s, '
               f'marks driven per request {dict(sorted(collections.Counter(n for _, n in v).items()))}')
     for n, v in sorted(delta.items()):
-        print(f'refused with {n} marks driven: {len(v)}, revision moved over the pin finish by {sum(v) / len(v):.1f} on average')
+        print(f'refused with {n} marks driven: {len(v)}, revision moved over the pin finish by {sum(v) / len(v):.1f} on average, '
+              f'{dict(sorted(collections.Counter(v).items()))}')
     pre = collections.Counter()
     for rows in ev.values():
         for _, kind, kv, _text in rows:
