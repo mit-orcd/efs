@@ -1188,6 +1188,10 @@ int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, ui
  * reservation's bound the publication could never be applied. */
 int efs_meta_apply_append_new_check(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
                                     const uint8_t *value, uint32_t vlen);
+/* K205: 1 when this is a lane row whose new value raises `seq` over `expected` (EFS_TXN_ABSENT: no row), so once it
+ * applied no later copy of the image matches. */
+int efs_meta_lane_value_raises(const uint8_t *key, uint32_t klen, const uint8_t *expected, uint32_t en,
+                               const uint8_t *value, uint32_t vn);
 /* Read validation of one chunk's stored mapping: OK when it is the visible
  * one (no stage, an aborted stage, or an undecided one, which `pend`
  * records for the collect's recheck); BUSY while a committed stage is not
