@@ -7,6 +7,7 @@ A member's log then holds, with the usual time prefix:
   k204ev try    one attempt of its loop ended without an answer: the last step entered and its rc
   k204ev mark   a publication mark the shrink's pin finish found, its decision and the drive's rc
   k204ev done   the call's rc, attempts and time
+  k204ev pre    the caller's tuple was refused: its revision and size beside the member's before and after the pin finish
   k204ev left   when rc is not OK: the marks on the file and the pending records on its inode and lane shards
                 (a shard holds other files' records too), each with age and decision (0 = none read)
 """
@@ -119,6 +120,24 @@ s = edit(s, '        APPLY_LOG("raft-host: truncate-pin-finish ino=%llu dec=%d r
                 (unsigned long long)ino, (unsigned long long)rd64be(t[i].bytes),
                 (unsigned long long)rd64be(t[i].bytes + 8), decision, (double)(now_ns() - txid_ns(&t[i])) / 1e9, rc);
         APPLY_LOG("raft-host: truncate-pin-finish ino=%llu dec=%d rc=%d\\n",
+''')
+# What the caller's tuple compared with before the pin finish, beside what it met after it.
+s = edit(s, '        if (rc == EFS_OK && size < ex->size)\n            host_pins_finish(h, ino);',
+         '''        struct efs_meta_stat k204s0;
+        uint64_t k204r0 = 0;
+        memset(&k204s0, 0, sizeof(k204s0));
+        int k204rc0 = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &k204s0, &k204r0, NULL);
+        if (rc == EFS_OK && size < ex->size)
+            host_pins_finish(h, ino);''')
+s = edit(s, '        if (rc == EFS_ERR_STALE)\n            APPLY_LOG("raft-host: truncate refused: state moved since the caller looked ino=%llu\\n",\n',
+         '''        if (rc == EFS_ERR_STALE)
+            efs_telemetry_log(0, "k204ev pre ino=%llu seq=%llu rc0=%d rev_caller=%llu rev_before=%llu rev_after=%llu "
+                    "size_caller=%llu size_before=%llu size_after=%llu\\n", (unsigned long long)ino,
+                    (unsigned long long)q->id.seq, k204rc0, (unsigned long long)ex->revision,
+                    (unsigned long long)k204r0, (unsigned long long)rev, (unsigned long long)ex->size,
+                    (unsigned long long)k204s0.size, (unsigned long long)st.size);
+        if (rc == EFS_ERR_STALE)
+            APPLY_LOG("raft-host: truncate refused: state moved since the caller looked ino=%llu\\n",
 ''')
 path.write_text(s)
 print('hooked', path)

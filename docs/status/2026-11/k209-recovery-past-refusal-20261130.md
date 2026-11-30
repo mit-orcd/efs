@@ -1,7 +1,8 @@
 # K209: recovery goes past a shard that refused its `RESOLVE` (Nov 30)
 
 Row: [K209](../k/K209.md), from its Owed list; the cause page is [K209](k209-stuck-publication-20261130.md).
-Release gate: NOTRUN. Verdict: PENDING (gate and series below not read yet).
+Release gate: NOTRUN (the lead gates the landing). **Verdict: PASS for the change's tests; the stalled-shrink shape is
+not changed by it, and the trace below says what a refused shrink meets.**
 
 ## In POSIX terms
 
@@ -51,7 +52,31 @@ shards, and a `BUSY` one can hold its single thread to that end while queued tra
 
 ## Tests
 
-PENDING.
+fcstor011 (24 cores, kernel 5.14.0-687.39.1.el9_8, `/tmp` on local md RAID, load 0.37 before the series), Nov 30.
+Trees built from `efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> -- . ':!graphify-out'`, private
+copy of the shared libfuse, `make -j20 all tests/faults/efsd libefs.a`, 10 warnings each. Before = `989d60c13` (devel's
+product code), after = `60a6bc6d5`. Binaries, sha256 prefixes (`tests/faults/efsd`, `efs-fuse`): before
+`316aef161844f544`, `7d18c099ddc123bf`; after `e06ff8a8c5cf5033`, `7d8eeab389a5257b`.
+
+| Run (after tree) | Result |
+|---|---|
+| new cases against the old code (Mac) | both harnesses fail: the later shard is not sent |
+| `make -j16 test` | exit 0 in 468 s (RDMA, valgrind and cluster scripts NOTRUN) |
+| ThreadSanitizer: `apply_ring`; the finisher and sweep harnesses | PASS |
+| ThreadSanitizer: `test_unlink_verdict.py` | PASS with `-Wno-tsan`; without it gcc refuses `atomic_thread_fence` under `-Werror` |
+| ASan + UBSan: the finisher, sweep and unlink harnesses | PASS |
+| ASan: `apply_ring` | NOTRUN (not on the ASan list; its harness adds its own TSan build) |
+| `test_txn_stack_frames.py`, `test_submit_unknown_tag.py` | PASS |
+| 43 publication, shrink and recovery `test-long` commands, one at a time in a user and network namespace, TCP | 43 of 43 |
+
+Commands: `make -j16 test`; `EFS_SAN_ONLY=apply_ring bash tests/sanitizer_check.sh tsan`;
+`CC="gcc -g -fsanitize=address,undefined -fno-sanitize-recover=all" python3 tests/<harness>` and
+`CC="gcc -g -fsanitize=thread -Wno-tsan" ...`; the 43 are the `test-long` lines of the `Makefile` matching `k38_`,
+`k43_`, `k121`, `k148`, `k152`, `k189`, `k193`, `k204`, `k209`, `truncat`, `pub_`, `recover`, `report`, `txn` and their
+neighbours (names without `bench_published`).
+
+NOTRUN: a mounted case in which one shard refuses (unit cases only), mutants, RDMA, 6 or more members, separate hosts,
+a host run of the head after devel `d6f4aee8e` was merged (it changes `src` only in `plock_init.c`).
 
 ## Shrink series, before and after
 
@@ -59,6 +84,29 @@ Rule, written before the first run: `scripts/evidence/k204/ab_ebusy.sh` with a =
 24 pairs of `K208_GAP_S=0.3`, 150 s, 16 files (the K209 stress and the K171 session's reproducer are this one
 script). Two shapes, a against b, Fisher exact two-sided p < 0.05: runs with at least one `ftruncate()` -1 `EBUSY`;
 runs where shrinks all but stop (fewer than 100 return 0; runs without `EBUSY` have about 300 or more). Also counted:
-failed recovery drives per tree. PENDING.
+failed recovery drives per tree.
 
-Trace of one stuck run (after the series): `scripts/evidence/k204/trunc_hooks.py`. PENDING.
+Run Nov 30 14:50 to 15:57 UTC, 48 of 48 runs exit 0, `R=<dir> python3 scripts/evidence/k204/ab_ebusy_sum.py`.
+
+| 24 runs of 150 s | before | after | p |
+|---|---|---|---|
+| runs with >= 1 `ftruncate()` `EBUSY` | 9 | 6 | 0.53 |
+| `EBUSY` calls | 104 | 63 | |
+| runs with fewer than 100 shrinks | 9 | 7 | 0.76 |
+| shrinks that returned 0 | 5,719 | 6,338 | |
+| runs with `fsync()` -1 `EIO` (calls) | 2 (2) | 2 (2) | |
+| `fsync()` returning 0 | 208,046 | 210,069 | |
+| failed `RESOLVE` lines, recovery scan / finisher | 0 / 0 | 0 / 0 | |
+| sweeper takes (one decision taken twice by a member) | 800 (0) | 500 (0) | |
+| stranded runs | 0 | 0 | |
+
+**Neither shape differs.** No run of either tree logged a failed `RESOLVE` from the scan or the finisher and no
+decision was swept twice, so the paths this change alters were not the ones at work. Not covered by these counts: a
+shrink's own pin finish, which logs nothing with debug logging off (the traced runs below log it). One run after the
+change ends with 41 shrinks and no failed call; what slowed it was not examined.
+
+
+## What a refused shrink meets (traced runs)
+
+`scripts/evidence/k204/trunc_hooks.py TREE` (evidence only, never merged), `make tests/faults/efsd`, the same stress
+two at a time until a pair stalls, then `scripts/evidence/k204/trunc_calls.py <run>/k208s`. PENDING.
