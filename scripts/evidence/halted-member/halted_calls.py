@@ -230,7 +230,7 @@ def sample(pid, name):
 def leading(i):
     """{group: term} of the groups member i reports itself leader of."""
     rc, out = k33_daemons.mgmt(c.env, 'raft-status', c.ep(i))
-    return {int(g): int(t) for g, t in re.findall(r'group (\d+) hosted=1 role=leader leader=-?\d+ term=(\d+)', out)}
+    return {int(g): int(t) for g, t in re.findall(r'group (\d+) hosted=1 role=LEADER leader=-?\d+ term=(\d+)', out)}
 
 
 def election(before, halted_at, seconds=12.0):
