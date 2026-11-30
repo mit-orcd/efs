@@ -5165,8 +5165,8 @@
     "tests/test_put_phase.py": "04191a860e811bc983478c59bec487a4efa50590f0ca3730bc17e3404ea20775",
     "tests/test_put_pool_budget.py": "2620c556c0da78b5de2fb339122e20722b0535c6248b1d871780058f1e0b925b",
     "tests/test_put_quota_reclaim.py": "3a8caba5a52290b594b04cd8cde01048f15c55f07f9e61256f1f57d3fac45b07",
-    "tests/test_put_reply_deadline.py": "4a418de4075a4d13b63a6a62474f2e387e17b03403027d44c2239537a4e4f096",
-    "tests/test_put_retry_budget.py": "3b04725e0a694fdee27df530c5a41b5f28b4fca6e11231f66c95ff930d5d3169",
+    "tests/test_put_reply_deadline.py": "ca312177528070f856b957075f5c7768173d7fc18cc4fd9d717fa3ba22e84c5d",
+    "tests/test_put_retry_budget.py": "d0bd867598fecf73d2420772b32ee22160da3f15c099f8670a06b38f10df0e86",
     "tests/test_put_seq_floor.c": "f73e5559a7e59d472602b6b41aa15e6ece1ab88764336c2f3446a51e810b1dbc",
     "tests/test_put_storage_fence.c": "ebc7e5c8f7ca4fbaa5ae4eb3158e7d245640e1acdd13220d378167594599487c",
     "tests/test_put_stream_sweep.c": "f0f79234b6e14cce29bce0a35bbc2732c5d821a8cfec49211fde003ad1c17fb5",
@@ -5512,5 +5512,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7dc7fd40550ff76b1b26e865111e894ddd02d9ca"
+  "source_commit": "6134a470075930e5374feb59bf361d6f39bdb3b5"
 }
