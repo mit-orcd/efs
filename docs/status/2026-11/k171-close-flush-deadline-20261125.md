@@ -24,7 +24,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries; a measured condition that is not in this head cuts that to about 5 % (its counts overlap the old range). NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
 - **Sections 41 and 42 (Nov 29), `bdd897d43`:** of the review's five should-fix points, 1 (a flush thread erased or wrapped the count of waiting chunks, which made section 40's mounted test fail about 1 run in 10), 2 and 5 are fixed; 3 (a failed background REPORT) and 4 are stated limits. **PASS on `xorinox`** for the runs of section 42 (units, mounted over loopback TCP, idle test 30 of 30; TSan, ASan/UBSan and the capture on `0d2191025`; mutants on `67e12b506`). NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts; the missed-REPORT-slot ask mounted at 64 slots. Not merged into devel.
 - **K208, `fsync()` beside another mount's shrinks ([section 43](#43-k208-fsync-beside-another-mounts-shrinks-nov-29)), `1c9c186ce` on `xorinox`: FAIL (not green).** On that head alone, the new test and the facts burst cell pass; 6 of 18 runs 6 at a time exceed the latency bound without an errno. A committed publication that a shard goes on refusing for as long as watched (about 2 minutes) was hit once on devel `3c8386d72` too (a build with logging hooks; no hit on an unhooked devel build): server code, open. **Rerun on devel `442c86344` (Nov 30, [results](#rerun-on-devel-442c86344-results-and-recommendation)), merged tree `328b3aee6`: PASS against the rerun's criterion, merge recommended. The test still FAILs 10 of 18 runs 6 at a time (no errno), so it stays out of the gate.** The change is merged (wave 169).
-- **Commit 5, pieces B and A, with the review fixes ([results](#results-of-the-review-fixes-123bcee77)), `123bcee77` on devel `4e655404b`: PASS on `xorinox` for every row of the criterion; a waiting `write()` sends a failed file's `REPORT` once. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
+- **Commit 5, pieces B and A, with the review fixes and the second drain of a failed file ([results](#results-of-the-second-drain-aedf50cf9)), `aedf50cf9` on devel `d6f4aee8e`: PASS on `xorinox` for units, TSan, ASan/UBSan, mounted and lost-write runs; one lost reply no longer costs a waiting `write()` 30 s and `EIO`. The full-store test time: no stable difference from devel, devel itself 104 s once against the 100 s row. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Commit 5, pieces B and A before that review ([section 44](#pieces-b-and-a-on-devel-003062e13-the-final-head)), `0e1473122` on devel `003062e13`, and again at `b62dc2229` with devel `21bcc61cf` ([wave 170](#with-devel-21bcc61cf-wave-170-tooling-merged)): PASS on `xorinox` for every row of its criterion (units, mutants, TSan, ASan/UBSan, mounted over loopback TCP). The 30 s cap of a call is not lifted (piece C, not built). NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
@@ -3575,7 +3575,7 @@ Create `/tmp/efs-k208-view` first and remove it afterwards.
 
 ## 44. Commit 5, pieces B and A: another file's drain, and uploads and REPORTs nobody asked for again (Nov 30)
 
-**Verdict (current head: [devel `d6f4aee8e` merged](#with-devel-d6f4aee8e-waves-173-and-174-k207-merged-the-criterion-written-before-its-host-runs), `30838889b`, PASS for units and mounted runs; [review fixes, `123bcee77`](#results-of-the-review-fixes-123bcee77), PASS for every row of their criterion; before them [wave 170 merged](#with-devel-21bcc61cf-wave-170-tooling-merged), the same). Earlier, PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B's [mounted run](#piece-b-mounted-nov-30) PASSes where devel FAILs; `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
+**Verdict (current head: [the second drain, `aedf50cf9`](#results-of-the-second-drain-aedf50cf9), PASS for every row of its criterion but the full-store timing, which shows no stable difference from devel; before it [devel `d6f4aee8e` merged](#with-devel-d6f4aee8e-waves-173-and-174-k207-merged-the-criterion-written-before-its-host-runs), `30838889b`, PASS for units and mounted runs; [review fixes, `123bcee77`](#results-of-the-review-fixes-123bcee77), PASS for every row of their criterion; before them [wave 170 merged](#with-devel-21bcc61cf-wave-170-tooling-merged), the same). Earlier, PASS for what ran on `34c75eebb`: unit, sanitizer, mutant and mounted runs, and two new mounted checks that fail on devel. Piece B's [mounted run](#piece-b-mounted-nov-30) PASSes where devel FAILs; `make test-all` is NOTRUN: this is not a gate.** Purpose: [K171](../k/K171.md), commit 5 (neither piece closes it). Branch `claude/k171-commit5` from devel `48893f6a4`; product commits `eab0b72bb` (piece B), `4137015a5` and `34c75eebb` (piece A). Order: B, then A, then C (the 30 s cap of a call, not built).
 
 ### In POSIX terms
 
@@ -3821,3 +3821,39 @@ Tech lead's ruling on the review fixes: a single lost reply must not cost an app
 | `unknown_drain.py`, 3 runs of the head | `room`, `stuck`, `freed`, `lifted` as before with at most 32 lost `REPORT`s of B from waiting `write()`s in `room` and 2 in each other case; `once`: 1 MiB within 5 s |
 | `once` on `7e9d70193`, as the control | FAIL: -1 `EIO` after about 30 s |
 | `test_k176_full_store.py` alone, head and devel in turn, 4 runs each | every run passes. Times are recorded against its 100 s row; a head slower than devel in all 4 pairs counts as a difference |
+
+### Results of the second drain, `aedf50cf9`
+
+`xorinox`: Rocky 10, gcc 14.3.1, Python 3.12, 16 CPUs; three members and the mounts on one host, TCP on loopback, buffered I/O. Head `aedf50cf9` (product `974074c8d`), devel `d6f4aee8e`.
+
+| Run | Result |
+|---|---|
+| Sliced unit list at 8 jobs | PASS: 190 of 194 in 3 runs and devel's one, the same four; `test_client_memory.py` 2.8 to 2.9 s |
+| TSan 17 harnesses and `test_client_memory.py`; ASan/UBSan 19 | PASS: no report devel does not show (the same three need `-Wno-tsan`, the one report is the notifications harness's own) |
+| Mounted: the 21 tests | PASS: 21 of 21 in two parts, 5 to 67 s, no `NOTRUN` |
+| `lost_take.py`, `lost_report.py` | PASS: head 3 of 3 each, devel FAIL 3 of 3 each |
+
+`unknown_drain.py`; "waiting" counts the lost `REPORT`s of B sent by a waiting `write()`:
+
+| Case | Head, 3 runs | Control `7e9d70193` |
+|---|---|---|
+| `room`, 16 `write()`s | PASS: 16 of 16, slowest 0.08 to 0.14 s; waiting 15, 16, 17 (lost in all 29 to 32) | not run (earlier head `123bcee77`: 14 to 16) |
+| `stuck` | PASS: -1 `EIO` after 30.002 s; waiting 2 | |
+| `freed` | PASS: 1 MiB after 5.12 to 5.17 s; waiting 2 | |
+| `lifted` (limit, recorded) | -1 `EIO` after 30.002 s; waiting 2 | |
+| `once`: one lost reply, nothing else going on | PASS: 1 MiB after 0.15 to 0.22 s (4 runs); waiting 1 | FAIL: -1 `EIO` after 30.002 s; waiting 1 |
+
+`test_k176_full_store.py`, one run at a time, seconds; every run passed:
+
+| Series | Head | Devel | Pre-fix head `8cffe3af6` |
+|---|---|---|---|
+| The criterion's 4 pairs, order alternating | 80, 83, 86, 87 | 76, 79, 81, 78 | |
+| Added after it: 4 rounds of three, order rotating | 85, 83, 79, 83 | 104, 67, 82, 87 | 87, 81, 82, 86 |
+
+- **By the criterion's rule the first series is a difference:** the head was slower in all 4 pairs, by 4 to 9 s.
+- **The second series does not repeat it:** the head was slower than devel in 1 of 4 rounds, and devel took 104 s once, over the 100 s row. Over the 8 solo runs of each: head 79 to 87 s (mean 83), devel 67 to 104 s (mean 82). The pre-fix head, 81 to 87 s, sits with the head. So no cost of the two fixes, or of pieces B and A, is shown here; a cost of a few seconds is not excluded.
+- The time follows the writer phase (45 to 79 s) and the refused `PUT`s logged (382 to 1,137). Why those vary was not examined. No gate-host timing was taken; the row's own figures are 59 to 78 s on `fstor007` (Nov 28).
+
+Binaries (`sha256`, first 16 digits): head `efs-fuse` `8b5dfdafb04e884e`, `efsd` `20288a5dcf167a99`, `tests/faults/efsd` `97b7bb43d3b60232`, `tests/faults/fullwait-client` `407830f9982d7741`; devel `4669eac0ca87ee7b`, `be4460da2a834c8e`, `a5516694682c9513`, `cded46f6a198ff09`; pre-fix `efs-fuse` `a695b0a59dee3c3c`; fault clients of `unknown_drain.py`: head `a82cfdd2144c8e30`, control `6c474632c8344281`. Logs and host scripts: `logs-aedf50cf9.tar.gz` in `/Users/mike/efs-artifacts/k171c5r-20261130/` (`sha256` `c0c244f9919c0215a36e231a7fd31aa8fd0b8f388b4f328c37156ad2f1a93158`). Reproduce with this section's commands under *Reproduce*, the two under *Piece B, mounted* (`unknown_drain.py` now runs `once` too), and `python3 tests/test_k176_full_store.py` in each tree in turn.
+
+**Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, `stream_cpu.py`.
