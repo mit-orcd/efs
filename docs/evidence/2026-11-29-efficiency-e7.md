@@ -1,5 +1,9 @@
 # E7 / W173 — bounded dirty-directory collection
 
+Current integrated qualification and remaining gates: [parent record](2026-11-29-efficiency-fixes4.md).
+The source-specific local results below remain historical; later Linux results
+are recorded once in that parent record.
+
 Purpose: resolve the dirty insertion/ancestor bookkeeping finding in
 [review 4](2026-11-29-efficiency-review4.md). Local source diagnostics and
 syntax checks **PASS**. Real incremental fixture execution, ordinary full

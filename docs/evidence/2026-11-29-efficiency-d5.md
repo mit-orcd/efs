@@ -1,5 +1,9 @@
 # W173 / D5 — share simulator BE64 codecs
 
+Current integrated qualification and remaining gates: [parent record](2026-11-29-efficiency-fixes4.md).
+The source-specific local results below remain historical; later Linux results
+are recorded once in that parent record.
+
 Verdict: focused portable checks **PASS**. Full Linux/native simulator,
 recovery and sanitizer qualification **NOTRUN** here; the parent integration
 run owns those gates. No performance improvement is claimed.

@@ -1,6 +1,6 @@
 # W173 / W171 — fourth efficiency fixes and qualification
 
-**Frozen-source qualification PASS; newer devel integration validation, final review, merge and cleanup PENDING.**
+**Scoped E7/D5/N1 qualification PASS. The full and focused source identities remain distinct; cleanup is pending.**
 Purpose: close E7/D5 in W173 and the N1 portion of W171 from the
 [fourth review](2026-11-29-efficiency-review4.md). Three Sol light agents
 implemented and cross-reviewed [E7](2026-11-29-efficiency-e7.md),
@@ -22,6 +22,7 @@ No live speedup, whole Stage 3, hardware-RDMA or alpha acceptance is claimed.
 | Wave 160 tested candidate | `fbd7a628924813130dd298c2cd998ae39a23a021`; tree `04641fdb4658cf5d252ca728efe43a4c33397bf6` |
 | Evidence-only integration | `9e241a06204f583b203e2c079098cd1d9e538d24`, incorporating devel `22d7a1f730bbba9e32d565070995b33bab8bb450`; three evidence/helper additions only |
 | Wave 161 full-suite tested freeze | `5ea4cfef69c58d89c5bde27d81b7a528f71eb75e`; tree `9d28d642360b7864826aa9c01b24734917f254c7`; incorporates canonical `0908af396baab1ae51f50920fbfb8f0c14ee84a5` (K206), integration `c2289b95ba3052bbf4e5b4a480014c75c17d1f73` and checked generated graph/architecture |
+| Wave 162 focused integration freeze | `bc32f93f7f26c17af743b3da2247d275f317a847`; tree `225bbf081daee6a67438bffaed153f384fd1166b`; incorporates canonical `bcea02e01014b77f33d84416209ba8a301a8fbae` |
 
 Current frozen inventory: **951 native commands, 90 default TSan selections,
 102 default ASan/UBSan selections**. The earlier fbd inventory was 949/90/101.
@@ -234,18 +235,71 @@ seal `d80b5c52106cc9f816d56e15e28d0931b0fe7c96abe554d5e4880c84ba39a2fa`.
 `final4-independent-audit-d5.json` is **AUDIT_CHECKS_PASS**, blockers `[]`,
 SHA256 `d99f0b77f619f40f3ff51e7c153abf3eecca4d81834ba7e6d2d332054528d7c1`.
 
-### Concurrent wave 162 integration — separate validation pending
+### Concurrent wave 162 integration — separately qualified
 
 Canonical devel advanced to `bcea02e01014b77f33d84416209ba8a301a8fbae`
 while final4 ran. Its K190 reader change touches `src/server/raft_host.c`, two
 GETCHUNKS tests, evidence helpers and documents/graph; it does not change E7/D5
 implementation or native/sanitizer selection counts. Full final4 results above
-remain bound to **5ea4cfef**. Combined-source review and focused checks must be
-recorded with their own exact source/build identities before merge.
+remain bound to **5ea4cfef**. Combined-source review and focused checks are
+recorded below with their own exact source/build identities.
 Wave 162 retains **K190 OPEN** for size beyond a lost record and **reopens K144**.
 Its fstor native records include two distinct overruns: original K131
 rename-open 30.7/30s, and second-run K96 status-slots 10.6/10s. Neither disappears
 because another check passed on rerun; there is no aggregate clean-budget PASS.
+
+Independent interaction review found no E7/D5/N1 overlap or changed wire ABI,
+pin lifetime or retirement ordering; only the collector and authority-window
+recheck change. Coordinator source `0de3a7ab65d00c1fc44fe16635d36017ca5781f5` and canonical bcea have
+identical `src/`, `include/`, `tests/` trees and Makefile. This equivalence does
+not relabel either source's run. The combined freeze is **bc32f93f / tree225bbf08**.
+`wave162-review/interaction-review.json` and `wave162-parent-delta.json` record
+the review and exact path/blob comparison. No unrelated full-suite restart is
+required by this bounded delta; a focused regression or wider product change
+would require reassessing that decision.
+
+Focused plan: fresh native node9901 build, IO eleven-row preflight, both codec
+regressions, changed GETCHUNKS extraction cases, budget/read-site tests, all
+three swept-base rounds, staged publication, retirement, simulator and five
+reader mutants. Original native budgets remain unchanged; the mutant script
+retains its existing 120-second child deadline, with whole-script time reported
+without inventing a calibrated budget. The changed GETCHUNKS extraction tests
+are **native-only**: they do not consume the usual sanitizer environment flags.
+Fresh supported TSan selections cover IO/four dirty fixtures/read-sites/K190
+live (seven); ASan/UBSan covers four dirty fixtures/simulator (five). Both codec
+regressions run additionally in each supported mode. The exact selected PASS
+set, build/source identity, instrumented symbols and compiler flags are checked.
+This is focused integration evidence, never a second full-default suite.
+The first node9901 focused attempt is sealed **AUDIT_BLOCKED**, not clean PASS.
+All native checks, IO preflight, five reader mutants, seven TSan selections and
+TSan codec checks passed before a genuine foreign wave 163 build started.
+Five ASan selections returned PASS, but their command overlapped the foreign
+process lifetime by about **10.73s**. Its first sampled detection occurred after
+the command returned; starttime conversion (boot epoch1790970475, CLK_TCK100,
+approximately one-second resolution) places the overlap within that command.
+The driver refused the next step (rc1), so both ASan codec checks were NOTRUN.
+The 141-file sealed/fetched attempt, raw external flag and blocked audit remain
+unchanged. `wave162-external-refusal-review-d5.json` and independent
+`wave162-review/partial-overlap-review.json` preserve the attribution and scope.
+A display-only local poll JSON truncation error is also retained; its replacement
+was read-only and changed no active driver/input/limit or process.
+
+Native/TSan rows are eligible only for separately reviewed, pre-overlap acceptance.
+ASan correctness results are retained but not used as isolated acceptance.
+A separate fresh exact-bc32 ASan build on **fcstor003** completed **five selected
+tests PASS** (7s; build+run outer125.46s), plus ASan D4 **1.22s** and D5 **1.27s**,
+all rc0 with actual instrumented symbols and compiler diagnostics. No external,
+observer or protected events were recorded. The clean completion is sealed and
+fetched (57 files): archive SHA256
+`5e9c0bc1571388726a66b142014d11b3bb0ae4f86a1108c9dd2ba3700e4a0567`,
+seal `100be6dd49f773cc29fc708901a452024a72aee200eb363aa020ad60a00f781c`.
+The composed scoped audit `wave162-focused-composed-audit.json` is
+**AUDIT_CHECKS_PASS**, blockers `[]`, on exact **bc32f93f / tree225bbf08**,
+SHA256 `9898dcf12d73a4f9046e8a10514e7b1558a0f33b644c8ec4f674b98145d90eab`.
+It accepts only the original earlier native/TSan/IO rows and this clean ASan
+completion. The original refusal and contended ASan row remain explicitly
+excluded from clean acceptance. Neither a clean first attempt nor a full
+latest-source default-suite rerun is claimed.
 
 The frozen 5ea4 graph passes 13 graph tests and four label tests; recipe and docs
 checks pass, with all **2,569** input hashes verified. Initial stale architecture
@@ -253,9 +307,14 @@ mirrors failed docs-check and were regenerated before the checked PASS/freeze.
 Graph: 27,621 nodes / 113,281 edges, eight curated navigation checks, partial
 `protocol.h` parsing, 100 symbol-less files, 3,880 unresolved calls and 4/26
 paraphrase-owner routes. These are navigation limits, not runtime coverage.
-Closing status/docs/graph validation and independent final evidence review
-remain pending after runtime completion. K206 remains VERIFY/blocks alpha with
-candidate run owed; K174 and K190 also retain their separate open obligations.
+The wave162 graph refresh passes 13 graph tests, four label tests and recipe/docs
+checks: **2,574** input hashes verified; 27,652 nodes / 113,390 edges, 1,157
+communities and 3,909 unresolved calls. Eight curated navigation checks pass;
+the same partial parser, 100 symbol-less files and 4/26 paraphrase limits remain.
+Closing evidence/status edits are outside graph input scope; their generated
+architecture mirrors and documentation gates are checked before merge.
+K206 remains VERIFY/blocks alpha with candidate run owed; K174/K190 and the
+reopened K144 retain their separate obligations.
 
 Raw evidence home (outside Git):
 `/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/efficiency-fixes4-20261129/`.
@@ -265,14 +324,17 @@ all preflight/command intervals but prove neither exclusive-host use nor univers
 process visibility; preserve opaque/external records and their audit limitations.
 Final acceptance cannot follow from driver rc0, source review or missing records.
 
-Merge/final canonical reachability: **PENDING**. Cleanup: **PENDING**; the read-only
-`cleanup-local-plan.json` authorizes no deletion. Keep owned scratch,
-shared dependencies, unrelated work and retained evidence until completion,
-sealing/audit and explicit owned-path cleanup receipts. No push, deployment or
-soak restart is claimed. K174/K190/K206 and unrelated candidate/hardware/performance,
+Canonical merge identity and dirt-preservation/branch-reachability proofs belong
+to the external `merge-receipt.json`; the reviewed final head contains only docs
+and generated graph changes after the focused bc32 source. Cleanup is **PENDING**
+until its exact inventories, retention and use checks complete. The cleanup
+receipt will distinguish pruned reproducible files from retained evidence.
+Shared dependencies, unrelated work, canonical user dirt and the separate Windows
+soak chat remain outside cleanup. No push, deployment or soak restart is claimed.
+K144/K174/K190/K206 and unrelated candidate/hardware/performance,
 endurance/memory and broader release gates remain separately owed.
 
-## Reproduction
+## Reproduction — full suite on 5ea4cfef
 
 Use a fresh Linux checkout of the exact tested commit, GCC with libibverbs,
 libfuse3 and Valgrind headers; use an XFS scratch filesystem for store durability.
@@ -318,3 +380,39 @@ commands, markers, 5/10-second limits and checked process-group timeouts.
 No sanitizer selector/timeout overrides are set. After recording evidence,
 remove only the owned scratch trees and reproducible source/build transfers;
 retain text logs, source identities and seals. Shared dependencies remain.
+
+### Focused wave 162 checks on bc32f93f
+
+Use a fresh checkout of **bc32f93f**, with the same prerequisites and job counts.
+Run the IO preflight described above and these native commands sequentially;
+limits are 30/30/30/5/25/5/10/30 seconds in listed order. Both codec scripts
+have ten-second limits. The five mutant outcomes must each be an assertion
+rejection, not a compiler failure. Record and preserve any exceeded limit.
+
+```sh
+make -j16 test-bins tests/faults/efsd efsd efs-fuse
+python3 tests/test_getchunks_collect_retry.py
+python3 tests/test_stage3_getchunks_proofs.py
+python3 tests/test_getchunks_budget.py
+python3 tests/test_k114_read_sites.py getchunks
+python3 tests/test_k190_swept_base_live.py
+./tests/test_pub_stage
+./tests/test_txn_retire
+./tests/test_sim
+CC='cc -v' python3 tests/test_sim_be64.py
+CC='cc -v' python3 tests/test_sim_be64_d5.py
+python3 scripts/evidence/k190/reader_mutants.py
+EFS_SAN_ONLY='query_disk_io query_dirty_ascending query_dirty_descending query_dirty_mixed query_dirty_deep read_sites_getchunks k190_swept_base_live' bash tests/sanitizer_check.sh tsan
+EFS_SAN_ONLY='query_dirty_ascending query_dirty_descending query_dirty_mixed query_dirty_deep sim' bash tests/sanitizer_check.sh asan
+```
+
+Use a fresh `EFS_SAN_LOGDIR` for each sanitizer command; its `build/` contains the
+source-pinned instrumented tree. In each mode tree run both codec scripts again,
+with `CC='cc -v'` and the corresponding supported mode/options listed above.
+Verify compiler flags and exact mode-specific PASS sets; native-only extraction
+tests must not be counted as instrumented. Do not set `EFS_SAN_BUILD` to reuse
+an old binary, change standard time limits, or retry an assertion/race to green.
+The task runner additionally records build/symbol hashes, source guards,
+per-command time, exact markers and protected-service observations; those
+records and the complete command plan are retained under `gates-wave162/`
+in the external orchestration preservation archive.

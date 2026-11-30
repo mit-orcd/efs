@@ -1,5 +1,9 @@
 # W171 N1 — restore the bounded status landing page
 
+Current integrated qualification and remaining gates: [parent record](2026-11-29-efficiency-fixes4.md).
+The source-specific local results below remain historical; later Linux results
+are recorded once in that parent record.
+
 Verdict: **PASS documentation correction and local documentation controls**.
 Purpose: address [N1 in the fourth review](2026-11-29-efficiency-review4.md)
 under existing [W171](../status/2026-11/structure-plan-20261102.md).
