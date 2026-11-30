@@ -292,8 +292,10 @@ call; the other 8 fix and 4 devel-rule runs deleted theirs. Per member:
 | fix, 4 | 110 | **0** | 0 |
 | devel rule, 8 | 310 | 54, all with the ticket `PUBLISHED` | 40, in the stranded run |
 
-A recount of the hooked fix series, and a control without hooks (devel rule, 24 runs), were still running when this was
-written: their results are NOTRUN here until added.
+A recount of the hooked fix series, and a control without hooks (devel rule, 24 runs), were started after these; their
+results are NOTRUN here until added. At 11:50 UTC the control had finished 7 and 6 of its two series of 12; one run
+(series B, run 6) exited 1, as the stranded hooked run did, and its output has not been read: the connection to the host
+dropped.
 
 One `TXN_RETIRE` applied while a stage of its transaction stood on the coordinator shard: once in the 4 kept fix runs,
 twice in the 8 devel-rule ones. The line names no transaction; in the fix run it comes 2 ms after `txn-commit ...
@@ -303,7 +305,7 @@ ends with no stage.
 **The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** leave no stage in any of the 36 fix runs, and in the hooked pair
 the devel rule has them in more runs (`EBUSY` 7 of 12 against 4). Without hooks the fix tree shows `EBUSY` in 9 of 24
 runs, more than `442c86344` did (2 of 24); those trees also differ by what devel merged between them, the K208 client
-change included, and the same-tree control for that comparison is the one still running. In the one member log read
+change included; the same-tree control for that comparison is the one not yet read. In the one member log read
 (fix run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run;
 cause not examined (K204).
 
