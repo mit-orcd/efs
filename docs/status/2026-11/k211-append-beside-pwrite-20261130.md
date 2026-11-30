@@ -164,12 +164,13 @@ What is left, by the same probe or by reading:
   (memory store; pin before and after the reservation; appender's record published directly or staged): while the
   reservation is open, the appender's publication of that chunk is `EBUSY`, the late `RESOLVE` is `EBUSY` and the shrink
   is `EBUSY`. When the probe ends the reservation by hand as a hole, the late `RESOLVE` and the retire return 0, no stage
-  is left, the chunk holds the late bytes, the appended bytes are not stored and the shrink works. By reading, a mount
-  does not give a granted reservation up by hand (`src/client/efs_fuse/append.c`: abandons are for unanswered ones):
-  it ends with the appender's publication, a session fence, or the leader's cleanup, which waits until
-  [no mount holds the file](#what-ends-it); and the appender's chunk lookup is refused too
-  (`efs_meta_pub_stage_visible`: a committed, unapplied stage). So the appender's calls would end as in the stuck state,
-  lasting while any descriptor is open. By reading the same on devel; not run there. It needs a retired `COMMIT` coming back with a never-published record while a reservation opens below its claim.
+  is left, the chunk holds the late bytes, the appended bytes are not stored and the shrink works. By reading
+  `src/client/efs_fuse/append.c`, a mount gives up no granted reservation (every abandon is sent from the reservation
+  step, none after a usable grant): it ends with the appender's publication, a session fence, or the leader's cleanup,
+  which waits until [no mount holds the file](#what-ends-it) (so in the nine traced stuck files). The appender's chunk
+  lookup is refused too (`efs_meta_pub_stage_visible`: a committed, unapplied stage). So the appender's calls would end
+  as in the stuck state, lasting while any descriptor is open. By reading the same on devel; not run there. It needs a
+  retired `COMMIT` coming back with a never-published record while a reservation opens below its claim.
 - Refusing the reservation instead would hold appends under a late pin left with no stage, until a shrink (reading).
 - A late pin is still refused while another transaction holds an intent on the inode row, on devel too (K209 residual,
   not changed here).
@@ -249,8 +250,9 @@ would not have ended it (members not traced).
 | `closed` | not run | 0 of 5 | 126 to 132 | 126 to 132 |
 | `below-idle` | not run | 0 of 5 | 94 to 96 | 94 to 96 |
 
-- With piece 1, no call of B failed in the 10 failed runs; mount C's first two and last `read()` of the file succeeded
-  within 0.2 s (40 to 45 reads in 45 s); no member logged a refused `RESOLVE` of a commit in any run.
+- With piece 1, in the 10 failed runs no call of B failed, mount C's first two and last `read()` of the file succeeded
+  within 0.2 s (40 to 45 reads in 45 s), and the members logged no refused `RESOLVE` of a commit. The driver counts
+  these only in a failed run; the logs of the clean runs were not searched.
 - Devel `beside`: members logged 81 to 201 refused `RESOLVE`s (`EBUSY`) a run; mount C's `read()` was -1 `EBUSY` after
   38.8 and 58.1 s in 2 runs, and its first data came after 0.8 to 67.9 s in the others.
 - Appends beside a writer that stays in one chunk (`one`, 60 s a run), round by round: piece 1 1486, 1439, 1418, 1606,
