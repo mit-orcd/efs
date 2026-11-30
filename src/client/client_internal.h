@@ -678,10 +678,12 @@ void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len,
 int efs_client_unit_wait_writers(efs_ino_t ino);
 /* Wait until begin would accept this write, following the REPORTs it waits
  * for. w is zeroed before the first call; one write keeps it across its
- * retries and ends it (efs_wait_end) if since_ms is set. EFS_ERR_BUSY: gave
- * up. */
+ * retries. From its first wait only the gates raised by then hold it, in begin
+ * too. EFS_ERR_BUSY: gave up. */
 int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
                               struct efs_wait *w);
+/* The write is over, waited or not: on its thread, after its last pass. */
+void efs_client_unit_gate_end(struct efs_wait *w);
 /* Phase 2b: snapshot the dirty set and report it to the primary (the flush
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);

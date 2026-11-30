@@ -367,11 +367,16 @@ struct unit_gate {
     int up;
     int cut;
     uint64_t floor;
+    uint64_t raised; /* order of raising */
     struct efs_watch watch;
 };
 static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino);
 static void unit_gate_drop(struct unit_gate *g);
 static void unit_gate_cut(uint64_t floor);
+static uint64_t g_unit_raised; /* gates raised so far, under g_unit_mu */
+/* 0, or this thread's write() waits at a gate: only the gates raised before it
+ * first waited hold it, so a stream of fsync()s cannot keep it out. */
+static __thread uint64_t t_gate_seen;
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
@@ -9527,7 +9532,7 @@ static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
 
     /* Two REPORTs of one file each have a gate: any cut one refuses. */
     for (struct unit_gate *g = g_unit_gates; g; g = g->next) {
-        if (g->ino != ino)
+        if (g->ino != ino || (t_gate_seen && g->raised > t_gate_seen))
             continue;
         if (g->cut && len && (offset >= g->floor || len > g->floor - offset))
             return 1;
@@ -9556,6 +9561,7 @@ static void unit_gate_raise(struct unit_gate *g, efs_ino_t ino)
 {
     pthread_mutex_lock(&g_unit_mu);
     g->ino = ino;
+    g->raised = ++g_unit_raised;
     efs_watch_set(&g->watch, efs_wait_record(), &g_unit_cv);
     g->next = g_unit_gates;
     __atomic_store_n(&g_unit_gates, g, __ATOMIC_RELEASE);
@@ -9613,19 +9619,28 @@ int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
 
     pthread_mutex_lock(&g_unit_mu);
     while (rc == EFS_OK && unit_gated(ino, offset, len)) {
+        if (!w->since_ms) {
+            efs_wait_begin(w);
+            t_gate_seen = g_unit_raised;
+        }
         struct efs_progress reports;
         efs_progress_set(&reports, &g_unit_cv);
         for (struct unit_gate *g = g_unit_gates; g; g = g->next)
-            if (g->ino == ino && g->watch.rec)
+            if (g->ino == ino && g->raised <= t_gate_seen && g->watch.rec)
                 efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);
-        if (!w->since_ms)
-            efs_wait_begin(w);
         g_unit_sleepers++;
         rc = efs_wait_cond(w, &g_unit_cv, &g_unit_mu, &reports, 0);
         g_unit_sleepers--;
     }
     pthread_mutex_unlock(&g_unit_mu);
     return rc;
+}
+
+void efs_client_unit_gate_end(struct efs_wait *w)
+{
+    if (w->since_ms)
+        efs_wait_end(w, NULL);
+    t_gate_seen = 0;
 }
 
 static int unit_chunk_state(efs_ino_t ino, uint32_t ci, uint64_t *object);

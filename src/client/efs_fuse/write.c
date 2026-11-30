@@ -523,8 +523,7 @@ static int efs_fuse_write_run(const char *path, const char *buf, size_t size,
         rc = efs_fuse_write_pass(path, buf, size, offset, fi, refused);
     while (rc == FUSE_UNIT_GATED &&
            !(rc = fuse_unit_gate_wait("write", size, offset, fi, &gated, refused)));
-    if (gated.since_ms)
-        efs_wait_end(&gated, NULL);
+    efs_client_unit_gate_end(&gated);
     return rc;
 }
 
@@ -863,8 +862,7 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
         rc = efs_fuse_write_buf_pass(path, buf, offset, fi, refused);
     while (rc == FUSE_UNIT_GATED &&
            !(rc = fuse_unit_gate_wait("write_buf", size, offset, fi, &gated, refused)));
-    if (gated.since_ms)
-        efs_wait_end(&gated, NULL);
+    efs_client_unit_gate_end(&gated);
     return rc;
 }
 
