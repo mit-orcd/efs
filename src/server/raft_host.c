@@ -26962,15 +26962,17 @@ static int host_peer_silent(struct efs_raft_host *h, int peer)
  * the scan, so the caller retries once whatever the outcome. */
 static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
 {
-    struct efs_txn_pending_rec recs[HOST_REC_MAX];
+    struct efs_txn_pending_rec *recs = malloc(HOST_REC_MAX * sizeof(*recs)); /* 19 KB: not on the stack */
     int8_t silent[EFS_RAFT_MAX_PEERS];
     uint64_t now = now_ns();
     uint32_t n = 0, i;
     int done = 0;
 
     memset(silent, -1, sizeof(silent)); /* the verdict, once per issuer */
-    if (efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK)
+    if (!recs || efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK) {
+        free(recs);
         return 0;
+    }
     for (i = 0; i < n; i++) {
         uint64_t born = txid_ns(&recs[i].t), hi;
         int peer;
@@ -26987,6 +26989,7 @@ static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
         host_txn_recover_one(h, shard, &recs[i]);
         done++;
     }
+    free(recs);
     return done;
 }
 
