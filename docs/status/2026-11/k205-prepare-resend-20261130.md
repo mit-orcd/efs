@@ -119,6 +119,7 @@ intel1 refused ssh (`Connection reset by peer`, three attempts), so these ran on
 * `utimens()` and `O_APPEND` `write()` keep the 30 s wait on a stopped member. Covering them needs the lane `seq` to move whenever the append bar changes, and their wrappers; later piece.
 * From four members up the leader cut works only where the forwarder holds a replica of the target group (as F1); elsewhere the down mark ends the wait later.
 * The closed-sender test narrows only: a lost FIN, or a close between the test and the proposal, gets through. Each forwarded PREPARE pays up to five system calls for it. Its cost was not measured.
+* **Pin order (without K211's change):** `pub_pin_prepare()` looks for any intent on the inode row before it looks for its own record, so a second copy of a recorded pin answers `EBUSY`, not OK, if another transaction took such an intent between the copies (by reading, `src/` of `de6538f3d`; not run, and what the call then returns was not traced). The change moving that check is on the K211 branch, not on devel.
 * The receive side drops the connection after a refusal.
 * The gate test runs the resend only through `ftruncate()` over TCP; no gate test runs the refusal against live daemons, and no sanitizer entry runs either.
 * With K209's fix a late copy of a published chunk record writes no stage, so on that tree the mutant of "A after COMMIT" is expected to change no chunk-stage row, and the first bullet of the price no longer applies to a published record (by reading; both forced cases are to be run again on that tree).
