@@ -1,8 +1,7 @@
 #!/bin/bash
 # bash run_utimens_once.sh <before tree> <after tree> <out dir> <ports lo, a multiple of 100> <step>...
 # K205 utimens() PREPARE resend, the runs of docs/status/2026-11/k205-utimens-once-20261130.md. Both trees are built
-# with `make all tests/faults/efsd`. One cluster at a time except `load`. Ports lo to lo+99. Linux, FUSE, no bc needed
-# beyond the gate times. RDMA: export EFS_TRANSPORT=rdma EFS_RDMA_DEV=<device>. Steps, in the order given:
+# with `make all tests/faults/efsd`. One cluster at a time except `load`. Ports lo to lo+99. Linux, FUSE. RDMA: export EFS_TRANSPORT=rdma EFS_RDMA_DEV=<device>. Steps, in the order given:
 #   forced  stopped pairs before/after (ROUNDS_PAIR, 6), held (3), second (3), after-ABORT (ROUNDS_ABORT, 6),
 #           the earlier K205 cases and three gate tests on the after tree
 #   load    held (3) and plain (3) stopped runs on the after tree beside scripts/evidence/k209/stress.py (ports lo+50..99)

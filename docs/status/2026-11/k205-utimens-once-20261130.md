@@ -20,12 +20,12 @@ only.**
 
 A member that meets a `PREPARE` kind it does not know now stops the group. Before this change it did not:
 `efs_txn_apply_prepare`'s default case returned `EFS_ERR_PROTO`, which apply records as the answer to that `PREPARE`
-and moves past. The default case now returns `EFS_ERR_UNSUPPORTED` (`src/meta/txn.c`, the `default:` of
-`efs_txn_apply_prepare`); `src/server/raft_host.c` returns that from apply (the test of `rc == EFS_ERR_UNSUPPORTED`
-before the cursor is written, and `apply_txn_batch_cmd` for a batch) and calls `host_mark_incompatible`: the applied
-index does not move and the group is not served. A binary built **before** this change still records `PROTO` for kinds
-14 and 15 and goes on; nothing here can change that, and no store format version was raised. The proposal-time check of
-W140 does not look at the `PREPARE` kind.
+and moves past. The default case now returns `EFS_ERR_UNSUPPORTED` (`src/meta/txn.c:1199-1202`; that return value is
+tested by `test_txn`). What apply then does is **by reading**, not run: `src/server/raft_host.c:3993-3995` keeps the
+code as the entry's result (`apply_txn_batch_cmd` returns it at once for a batch, `:3734-3736`), and `:4032-4040` calls
+`host_mark_incompatible` and returns: the applied index does not move and the group is not served. A binary built
+**before** this change still records `PROTO` for kinds 14 and 15 and goes on; nothing here can change that, and no
+store format version was raised. The proposal-time check of W140 does not look at the `PREPARE` kind.
 
 Why the new kinds may be sent a second time when the old ones may not:
 
@@ -103,9 +103,9 @@ cluster removes its stores.
 "After" runs each logged one `forward-cut cmd=88 sub=5 … why=leader`; "before" runs logged none, which is why the
 harness calls them FAIL. In the `second` variant (3 TCP runs, after) the calls returned 0 in 0.87 to 2.52 s.
 
-In the after-`ABORT` order the second mount's call after the release took 0.01 to 0.05 s in 5 of 9 runs and 15.0 s in
-the other 4 (2 TCP, 2 RDMA). In the one TCP run examined, its name lookup (message type 43) took 10.0 s in one attempt
-with member 3 stopped; the rest was **not traced**, and it is not the `utimens()` `PREPARE`.
+In the after-`ABORT` order the second mount's call after the release returned 0 after 0.01 to 0.05 s in 5 of 9 runs and
+after 15.0 s in the other 4 (2 TCP, 2 RDMA). In the one examined (TCP) its name lookup (message type 43) took 10.0 s in
+one attempt with member 3 stopped. The other 5 s of that run and the other three runs were **not traced**.
 
 A second mount's `utimens()`: `EBUSY` was **not seen in 12 of 12 runs on idle hosts** in the measurement before this
 change and not in the runs here; neither series ran to the limit of about 76 s of busy answers (by reading).
@@ -132,8 +132,9 @@ average 4.8 to 9.5. Stopped leader: 0.56 to 0.73 s (3), with a second mount 0.70
 * Sanitizers on `intel1`, ThreadSanitizer and AddressSanitizer with UBSan, all PASS: `meta_apply`,
   `k205_forward_cut_live`, `txn`, `txn_retire`, `pub_stage`, `k211_pin_claim`, `sim`, `txn_batch_apply`,
   `txn_batch_mixed`, `mtime_prepare_batch`, `append_owner_guard`, `u4_utimens_receipt` and the two stopped-leader gate
-  tests (14 entries each). The Python harnesses compiled through a `cc` wrapper that adds the sanitizer flags. The
-  ThreadSanitizer gate runs with `detect_deadlocks=0`.
+  tests (14 entries each). `nm` showed the sanitizer in the Makefile-built binaries; the programs the Python harnesses
+  compile get the flags from a `cc` wrapper first in `PATH` (by construction, those temporary binaries were not
+  inspected). The ThreadSanitizer gate runs with `detect_deadlocks=0`.
 * New budget row for `test_k205_utimens_stopped`: `fcstor006`, TCP, 10 solo runs 8.8 to 10.7 s, 24 runs as 3 rounds of
   8 copies 8.0 to 11.6 s, all passed; 15 s.
 
@@ -171,19 +172,27 @@ Both sources, both transports. 8 processes, 8 different files, one mount, no mem
 return -1 `EBUSY` (30 to 63 a 15 s cell on TCP, 2 to 36 a 30 s cell on RDMA; every failure counted was `EBUSY`). POSIX
 gives `utimens()` no `EBUSY`. In one kept TCP run (source `ca401ff2f`, `efsd` `340c0dfbc061…`, `scripts/evidence/k205/rates.py <tree> 15
 utimens:8` with `EFS_K205_KEEP=1`) 50 calls failed and the mount log holds 50 lines of the form
-`opid-admission: BUSY oldest=36 next=52 live=1 window=16`; two earlier kept runs, one per source, showed the same line
-(their logs were not retained). By reading `opid_begin` (`src/client/inode_rpc.c`): a session's operation ids move in a
+`opid-admission: BUSY oldest=36 next=52 live=1 window=16`; an earlier kept run on the before source showed the same
+kind of line, 42 for 42 failed calls (its logs were not retained). By reading `opid_begin` (`src/client/inode_rpc.c`): a session's operation ids move in a
 window of 16 from the oldest unfinished one; one older `utimens()` that is retrying on busy answers (`saw_busy=1`, 6 or
 7 attempts, 1.6 to 2.4 s in the lines read) holds it, and a call without a caller deadline waits 1 s for admission and
 then fails without sending anything, so the file's times are not changed by that call. Why the server answers busy was **not traced**. This also
-qualifies the "about 76 s" above, which is only the busy-answer path. Not fixed here (client wait code is another item's);
-no K row was found for it.
+qualifies the "about 76 s" above, which is only the busy-answer path. The 16 is the size of the reply cache
+(`EFS_OPID_REPLY_CACHE`, [sessions](../../how-it-works/protocols/sessions.md): the window is bounded by the client's
+allowed in-flight depth); that a call fails `EBUSY` when it is full was found in no K row, decision or known-error entry.
+Measured on `19229fbd3` and `ca401ff2f`, not on current devel, whose only change to `src/client/inode_rpc.c` since adds
+a permission `GETATTR` and does not touch admission (by reading the diff). Not fixed here (client wait code is another
+item's).
 
 ## Limits
 
 One host per transport, loopback addresses, one stop position per order. The late-copy cells above are by reading.
-Measured against devel `19229fbd3`; devel has moved since (`f1d2ead3f` at the time of writing, which touches
-`raft_host.c` elsewhere and merged without conflict in `git merge-tree`; not built or run merged). NOTRUN: the after-`ABORT`
+Measured against devel `19229fbd3`. Devel has moved since (`a102e2b78` at the time of writing): `git merge-tree` of this
+branch with it reports conflicts in `tests/budgets.tsv` and `graphify-out/graph.json`; `Makefile` and
+`src/server/raft_host.c` merge by themselves. With devel's `tests/budgets.tsv` plus this branch's one row after
+`test_k205_prepare_stopped`'s, `test_make_test_recipe` on the merged tree passed (budgeted gate 1714 s of 1750 s; 1693 s
+on this branch), and so did `test_mtime_prepare_batch`, `test_append_owner_guard`, `test_u4_utimens_receipt` and
+`test_k134_mtime_rerun` there (4 of 4, on the Mac). The merged tree was not built or run beyond that. NOTRUN: the after-`ABORT`
 order on the before source (it has no resend), RDMA under load, RDMA sanitizers, RDMA append rates.
 
 Raw logs (not in Git), `/Users/mike/efs-artifacts/k205-20261129/utimens-once/`, SHA-256:
