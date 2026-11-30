@@ -113,8 +113,8 @@ Some `below` and `past` runs also logged a committed stage refused at apply; eac
 **Piece 1** (the stuck state; built on `claude/k211-reserve`, not merged): a publication's pin carries the highest size
 claim of its stages (pin format 3, fresh cluster). A new `O_APPEND` reservation is refused `EBUSY` while a pin of the
 file at the current content epoch claims past its start and its transaction is undecided, or committed and not retired;
-a pin claiming past an open reservation's bound is refused unless its transaction is decided `COMMIT`
-([late pins](#late-pins-under-a-decided-commit)), and so is a pin while another transaction holds an intent
+a pin claiming past an open reservation's bound is refused while its transaction is undecided, or aborted and not
+retired ([late pins](#late-pins)), and so is a pin while another transaction holds an intent
 on the inode row. Both refusals are for a first copy only: a resent copy of a standing pin has answered before them (a
 pin takes no intent, so one can arrive beside it, and the resend to a new leader of K205 relies on this answer). It
 holds while the first copy stands; after the retire a resend is a first copy. An earlier design with a new field in the
@@ -128,14 +128,16 @@ where the first copy got OK. Not run.
 
 **Piece 2** (`below`, `past`): the note below. Not built.
 
-### Late pins under a decided `COMMIT`
+### Late pins
 
 A retired `COMMIT` transaction can come back with a record that was never published; its stage is written again, and
 only its pin keeps an `ftruncate()` from stranding it ([K209](../k/K209.md), `read()` `EBUSY`). Its claim can exceed the
 file size and so an open reservation's bound. Piece 1 as first built refused that pin. Unit probe on the earlier head
 (`8e5882a80` plus K209's `pub_stage.c` change, memory store, not mounted): stage, reservation, pin `EBUSY`, the
 reservation ends, shrink applies, inode-shard `RESOLVE` `STALE`, stage left. The pin is now stored when its transaction
-is decided `COMMIT`; an undecided or aborted one is refused as before.
+is decided `COMMIT`, or its verdict is retired or reclaimed, as [K209](../k/K209.md) writes it on purpose; the shrink is
+then refused until the transaction is finished. A first pin of a live transaction past the bound is refused as before,
+and its abort leaves no stage and no pin.
 
 What is left, by the same probe or by reading:
 
@@ -145,8 +147,6 @@ What is left, by the same probe or by reading:
 - Refusing the reservation instead would hold appends under a late pin left with no stage, until a shrink (reading).
 - A late pin is still refused while another transaction holds an intent on the inode row, on devel too (K209 residual,
   not changed here).
-- A late pin whose verdict is already reclaimed (60 s or more after the retire) is still refused by the bound check; its
-  `DECIDE` answers `STALE` (reading, not run).
 
 ### How a refusal becomes `EIO` (code, and the traced runs)
 
@@ -205,7 +205,7 @@ would not have ended it (members not traced).
   publication is finished by the decision sweep on the same pace. The refusal ends at the decision (aborted pins do not
   count). A finished transaction's pin refuses nothing: a late copy of an aborted, retired or reclaimed transaction's pin is
   skipped (unit cases `test_finished_transactions`). A late pin can claim past the size
-([late pins](#late-pins-under-a-decided-commit)).
+([late pins](#late-pins)).
 
 ## Seven shapes with piece 1, first read
 
@@ -308,13 +308,15 @@ Logs (with the unit logs below): `~/efs-artifacts/k211-lima-20261130/`, `SHA256S
   `~/efs-artifacts/k211-forced-20261130/`, `SHA256SUMS` sha256
   `143877d1b103fe2b7269fa586e541e9e46fcd406edac70ea89f121183460337d`.
 
-- Late pin under a decided `COMMIT` (`test_late_pin_of_a_commit_past_a_reservation`), fcstor008, devel `514ec4cf3`
-  merged (`0385bd8a9`) plus the change committed with this text: `test_k211_pin_claim`, `test_pub_stage`, `test_txn`,
-  `test_txn_retire`, `test_meta_apply`, `test_sim`, `test_append_cleanup`, `test_append_transaction` and
-  `tests/test_txn_batch_apply.py` exit 0. Mutants: no exemption, exemption for any decided verdict, no refusal at all;
-  each fails the unit test. Logs and scripts `~/efs-artifacts/k211-late-20261130/fix/`, `SHA256SUMS` sha256
-  `d302b68162fb34a08aefef8590d3e101190daa51c74c6875e7e5c25ead6f7916`; the probe is one level up, its `SHA256SUMS`
-  sha256 `478962193cc093879b64a7b924725e2203e663804cecc0ca501ba54dc567ed3c`.
+- Late pins (`test_late_pin_of_a_commit_past_a_reservation`: retired and unretired `COMMIT`, retired `ABORT`,
+  reclaimed are stored, undecided and unretired `ABORT` are refused; `test_stage_then_reservation_then_pin`: the refused
+  live transaction aborts with no stage and no pin left), fcstor008, devel `514ec4cf3` merged (`0385bd8a9`) plus the
+  change committed with this text: `test_k211_pin_claim`, `test_pub_stage`, `test_txn`, `test_txn_retire`,
+  `test_meta_apply`, `test_sim`, `test_append_cleanup`, `test_append_transaction` and `tests/test_txn_batch_apply.py`
+  exit 0. Mutants: no exemption, `COMMIT` only, every decided verdict, no refusal at all; each fails the unit test.
+  Logs and scripts `~/efs-artifacts/k211-late-20261130/rule/`, `SHA256SUMS` sha256
+  `850d79ff5552806d1459900b1b960843951d36f3976b3e571d012341ad7c2623`; the probe of the earlier head is one level up, its `SHA256SUMS` sha256
+  `478962193cc093879b64a7b924725e2203e663804cecc0ca501ba54dc567ed3c`.
 
 ## A resend under one transaction id (pin claim)
 

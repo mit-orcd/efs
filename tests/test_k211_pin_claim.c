@@ -5,9 +5,9 @@
  * claim, so the inode group refuses one of the two:
  *   - a new reservation is BUSY under a pin that claims past its start, unless that transaction is known aborted,
  *     retired or reclaimed, or the pin is of another content epoch;
- *   - a pin that claims past the watermark of an open reservation is BUSY unless its transaction is decided COMMIT, and
- *     so is one while another transaction holds an intent on the inode row; a resent copy of a standing pin meets
- *     neither.
+ *   - a pin that claims past the watermark of an open reservation is BUSY while its transaction is undecided, or
+ *     aborted and not retired; under a decided COMMIT, or retired or reclaimed, it is stored. So is it BUSY while
+ *     another transaction holds an intent on the inode row; a resent copy of a standing pin meets neither.
  * Same fixtures and entry points as test_pub_stage.c; every shard shares one memory KV. */
 #define main pub_stage_main
 #include "test_pub_stage.c"
@@ -166,11 +166,19 @@ static void test_stage_then_reservation_then_pin(void)
     mint(&t, 3);
     struct efs_txn_parts parts = parts_for(&f, &t);
     CHECK(stage_one(&f, &t, &parts, 0xB1, 3ull * CS) == EFS_OK, "stage");
-    CHECK(reserve(&f, 1, NULL) == EFS_OK, "no pin yet: reservation granted");
+    uint64_t off = 0, next = 0;
+    CHECK(reserve(&f, 1, &off) == EFS_OK, "no pin yet: reservation granted");
     CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_ERR_BUSY, "the pin is refused, so it never commits");
     decide(&f, &t, &parts, EFS_TXN_ABORT);
     finish(&f, &t, &parts, EFS_TXN_ABORT);
-    CHECK(reserve(&f, 2, NULL) == EFS_OK && efs_meta_apply_check(f.kv) == EFS_OK, "nothing stuck");
+    CHECK(efs_meta_pub_stage_peek(f.kv, f.ino, f.row.generation, 1, NULL, NULL) == EFS_ERR_NOT_FOUND &&
+          efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_OK && gen_of(&f, 1) == G(1, 0xB0),
+          "the abort leaves no stage, no pin, the old bytes");
+    CHECK(reserve(&f, 2, &next) == EFS_OK &&
+          efs_meta_apply_append_resolve(f.kv, f.ino, off, EFS_META_APPEND_ABORTED_HOLE) == EFS_OK &&
+          efs_meta_apply_append_resolve(f.kv, f.ino, next, EFS_META_APPEND_ABORTED_HOLE) == EFS_OK, "nothing stuck");
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK && shrink(&f) == EFS_OK &&
+          efs_meta_apply_check(f.kv) == EFS_OK, "and the shrink applies");
     efs_kv_mem_free(f.kv);
 }
 
@@ -388,8 +396,10 @@ static void test_pin_retired_while_a_stage_stands(void)
     efs_kv_mem_free(f.kv);
 }
 
-/* K209: under a retired COMMIT a record that was never published stages again, and its pin applies after an APPEND
- * reservation opened below its claim. The pin is stored, or a shrink after the reservation strands the stage. */
+/* K209 (wave 172) writes a late pin after its TXN_RETIRE on purpose: under a retired COMMIT a record that was never
+ * published stages again, and only the pin keeps a shrink off that stage. Here it applies after an APPEND reservation
+ * opened below its claim, and for the same reason it is stored: refused, a shrink after the reservation strands the
+ * stage. */
 static void test_late_pin_of_a_commit_past_a_reservation(void)
 {
     struct fixture f;
@@ -410,7 +420,7 @@ static void test_late_pin_of_a_commit_past_a_reservation(void)
     struct efs_txn_parts other = parts_for(&f, &u);
     CHECK(pin_claim(&f, &u, &other, claim) == EFS_ERR_BUSY, "undecided, past the watermark: BUSY");
     decide(&f, &u, &other, EFS_TXN_ABORT);
-    CHECK(pin_claim(&f, &u, &other, claim) == EFS_ERR_BUSY, "decided ABORT: BUSY");
+    CHECK(pin_claim(&f, &u, &other, claim) == EFS_ERR_BUSY, "decided ABORT, not retired: BUSY");
     CHECK(pin_claim(&f, &t, &parts, claim) == EFS_OK &&
           efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_ERR_BUSY, "retired COMMIT: the pin is stored");
     CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_ERR_BUSY,
@@ -432,6 +442,29 @@ static void test_late_pin_of_a_commit_past_a_reservation(void)
     parts = parts_for(&f, &t);
     decide(&f, &t, &parts, EFS_TXN_COMMIT);
     CHECK(pin_claim(&f, &t, &parts, claim) == EFS_OK, "decided COMMIT, not retired: stored");
+    efs_kv_mem_free(f.kv);
+
+    /* Retired with ABORT, then the same once the verdict is reclaimed. */
+    start(&f);
+    CHECK(reserve(&f, 1, NULL) == EFS_OK, "reservation");
+    uint64_t born = T0 + 2 * EFS_TXN_DECISION_RETAIN_NS;
+    mint(&t, 33);
+    parts = parts_for(&f, &t);
+    decide(&f, &t, &parts, EFS_TXN_ABORT);
+    CHECK(efs_txn_retire(f.kv, f.ish, &t, T0 + 1000) == EFS_OK &&
+          pin_claim(&f, &t, &parts, claim) == EFS_OK, "retired ABORT: stored");
+    struct efs_txid later;
+    memcpy(later.bytes, &born, 8);
+    memcpy(later.bytes + 8, &born, 8);
+    other = parts_for(&f, &later);
+    decide(&f, &later, &other, EFS_TXN_ABORT);
+    int dec = 0;
+    CHECK(efs_txn_retire(f.kv, f.ish, &later, born + 1) == EFS_OK &&
+          efs_txn_decision_get(f.kv, f.ish, &t, &dec) == EFS_ERR_STALE, "the verdict is reclaimed");
+    mint(&u, 34); /* never decided, born before the floor: reclaimed to the group */
+    other = parts_for(&f, &u);
+    CHECK(efs_txn_decision_get(f.kv, f.ish, &u, &dec) == EFS_ERR_STALE &&
+          pin_claim(&f, &u, &other, claim) == EFS_OK, "reclaimed: stored");
     efs_kv_mem_free(f.kv);
 }
 

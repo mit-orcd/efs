@@ -247,6 +247,25 @@ int efs_meta_pub_pins(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs
     return EFS_OK;
 }
 
+/* How a pin's transaction stands, by the inode group's own rows (the coordinator is the inode shard,
+ * apply-visibility.md). 0: retired, either verdict, or reclaimed. 1: still open, *dec its verdict or UNDECIDED. */
+static int pub_txn_open(struct efs_kv *kv, uint32_t shard, const struct efs_txid *t, int *dec)
+{
+    uint8_t rk[EFS_KV_KEY_MAX], rv[16];
+    uint32_t rl = 0, rn = sizeof(rv);
+    int rc = efs_kv_key_decision_retired(shard, t->bytes, rk, &rl);
+
+    *dec = EFS_TXN_UNDECIDED;
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, rk, rl, rv, &rn);
+    if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    rc = efs_txn_decision_get(kv, shard, t, dec);
+    if (rc == EFS_OK || rc == EFS_ERR_NOT_FOUND)
+        return 1;
+    return rc == EFS_ERR_STALE ? 0 : rc;
+}
+
 struct pub_claim { uint64_t epoch, off; struct efs_txid t; uint8_t key[PUB_PIN_KEY_LEN]; int found, rc; };
 static int pub_claim_cb(void *user, const uint8_t *key, uint32_t klen,
                         const uint8_t *val, uint32_t vlen)
@@ -277,27 +296,19 @@ int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, ui
     pub_pin_prefix(ino, gen, pref);
     for (;;) {
         struct pub_claim a = {.epoch = epoch, .off = off};
-        int dec = EFS_TXN_UNDECIDED;
         int rc = efs_kv_scan_from(kv, pref, sizeof(pref), slen ? start : NULL, slen, pub_claim_cb, &a);
         if (a.rc != EFS_OK)
             return a.rc;
         if (!a.found)
             return rc;
-        /* The coordinator is the inode shard, so the verdict is this group's own row (apply-visibility.md). */
-        /* A retired decision refuses nothing, also with a late stage still to apply (K209): that one waits for the
-         * reservation to end, and refusing here would hold appends under a late pin left alone. */
-        uint8_t rk[EFS_KV_KEY_MAX], rv[16];
-        uint32_t rl = 0, rn = sizeof(rv);
-        rc = efs_kv_key_decision_retired(efs_kv_inode_shard(ino), a.t.bytes, rk, &rl);
-        if (rc == EFS_OK)
-            rc = efs_kv_get(kv, rk, rl, rv, &rn);
-        if (rc == EFS_ERR_NOT_FOUND) {
-            rc = efs_txn_decision_get(kv, efs_kv_inode_shard(ino), &a.t, &dec);
-            if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && dec != EFS_TXN_ABORT))
-                return EFS_ERR_BUSY;
-        }
-        if (rc != EFS_OK && rc != EFS_ERR_STALE)
-            return rc;
+        /* A finished transaction refuses nothing, also with a late stage still to apply (K209): that one waits for
+         * the reservation to end, and refusing here would hold appends under a late pin left alone. */
+        int dec;
+        int open = pub_txn_open(kv, efs_kv_inode_shard(ino), &a.t, &dec);
+        if (open < 0)
+            return open;
+        if (open && dec != EFS_TXN_ABORT)
+            return EFS_ERR_BUSY;
         memcpy(start, a.key, PUB_PIN_KEY_LEN); /* resume after this pin: every pin is read */
         start[PUB_PIN_KEY_LEN] = 0;
         slen = sizeof(start);
@@ -503,12 +514,13 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
     if (rc != EFS_OK)
         return rc;
     if (cur.nopen && rd64(pay + 17) > cur.watermark) {
-        /* K209: a late copy under a decided COMMIT is stored: only the pin keeps a shrink off its stage. */
-        int dec = EFS_TXN_UNDECIDED;
-        rc = efs_txn_decision_get(kv, shard, t, &dec);
-        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
-            return rc;
-        if (rc != EFS_OK || dec != EFS_TXN_COMMIT)
+        /* K209: a late copy under a decided COMMIT or a finished transaction is stored: only the pin keeps a shrink
+         * off a stage it admitted. */
+        int dec;
+        int open = pub_txn_open(kv, shard, t, &dec);
+        if (open < 0)
+            return open;
+        if (open && dec != EFS_TXN_COMMIT)
             return EFS_ERR_BUSY;
     }
     /* Only a first copy waits for another transaction's intent on the row: a resent one has answered above and
