@@ -216,6 +216,7 @@ static void scenario(unsigned which) {
   UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
    int there=g_put_sh[0].count==1&&g_put_sh[0].q[g_put_sh[0].head]->ci==1;
    pthread_mutex_unlock(&g_put_sh[0].mu);there;}));
+  tell(1); /* the first job is past the worker's own check, in its work */
   efs_wait_cancel(__atomic_load_n(&killed_rec,__ATOMIC_ACQUIRE));
   tell(3);
   assert(!pthread_join(u.t,NULL));
