@@ -1172,6 +1172,40 @@ static void k209_unchanged(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K209: the mark of a PREPARE that applies after its TXN_RETIRE IS written, and must be. A set's txid can come back
+ * with a record that was not in the retired attempt (still ADMITTED): it stages under a transaction whose DECIDE
+ * COMMIT the tombstone answers OK, and only the mark keeps a shrink from passing the stage. Without the mark the
+ * shrink applies, the inode shard's RESOLVE is refused STALE and the stage stays (read() EBUSY). */
+static void k209_retired_mark(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    struct efs_meta_pub first, late;
+
+    setup(&f);
+    mint(&t, 37);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    first = pub_of(&f, 0, 0xA0, 0xA1);
+    CHECK(prep_chunk(&f, &t, &parts, &first) == EFS_OK && prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000) == EFS_OK, "K209: publish and retire");
+    late = pub_of(&f, EFS_META_LANES, 0, 0xB7); /* lane 0: the inode shard; never published */
+    CHECK(prep_chunk(&f, &t, &parts, &late) == EFS_OK && prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          k209_staged(&f, EFS_META_LANES) && efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_ERR_BUSY,
+          "K209: an admitted record stages under the retired txid, and its mark stands");
+    CHECK(shrink(&f) == EFS_ERR_BUSY, "K209: the mark refuses the shrink");
+    CHECK(efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 2000) == EFS_OK, "K209: everything resolves");
+    CHECK(!k209_staged(&f, EFS_META_LANES) && gen_of(&f, EFS_META_LANES) == G(EFS_META_LANES, 0xB7) &&
+          efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_OK && shrink(&f) == EFS_OK,
+          "K209: published, mark gone, the shrink applies");
+    efs_kv_mem_free(f.kv);
+}
+
 static void test_k209_late_prepare(void)
 {
     for (int span = 0; span <= 1; span++) {
@@ -1180,6 +1214,7 @@ static void test_k209_late_prepare(void)
         k209_retired(span);
     }
     k209_unchanged();
+    k209_retired_mark();
 }
 
 int main(void)
