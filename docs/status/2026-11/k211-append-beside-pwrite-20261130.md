@@ -1,8 +1,8 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [limit (a)](#limit-a-measured)); piece 2 is a note. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [seven shapes, first read](#seven-shapes-with-piece-1-first-read), [limit (a)](#limit-a-measured)); piece 2 is a note. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
-NOTRUN: RDMA, more than one host, a killed or stopped member or mount during a failure, file content afterwards in the edge runs; for piece 1, the seven shapes, appends/s, the K129 cell and a full `make test` on the final head (after the rebase on the K209 fix).
+NOTRUN: RDMA, more than one host, a killed or stopped member or mount during a failure, file content afterwards in the edge runs; for piece 1 on the final head (after the rebase on the K209 fix): the acceptance run of the seven shapes, appends/s, the K129 cell and a full `make test`.
 
 ## Edges
 
@@ -184,6 +184,31 @@ would not have ended it (members not traced).
   publication is finished by the decision sweep on the same pace. The refusal ends at the decision (aborted pins do not
   count). A finished transaction's pin refuses nothing: a late copy of an aborted, retired or reclaimed transaction's pin is
   skipped, and committed and applied claims are within the size (unit cases `test_finished_transactions`).
+
+## Seven shapes with piece 1, first read
+
+**`beside` ran 5 of 5 with no failed or slow call (unpatched: 5 of 5 `EIO` on both mounts); `below` and `past` still
+fail the writer's `fsync()` with `EIO`, 5 of 5 (piece 2).** This is not the acceptance run: that one comes on the head
+rebased onto the K209 fix.
+
+| Shape | Runs with a failed or slow call: unpatched | with piece 1 | Files per run, piece 1 | Appends per run, piece 1 |
+|---|---|---|---|---|
+| `beside` | 5 of 5 | 0 of 5 | 5 to 10 | 675 to 928 |
+| `below` | 5 of 5 | 5 of 5: A `fsync()` `EIO` after 0.8 to 2.1 s | 1 to 3 | 8 to 90 |
+| `past` | 5 of 5 | 5 of 5: A `fsync()` `EIO` after 0.3 to 3.0 s | 1 | 5 to 76 |
+| `one` | 0 of 5 | 0 of 5 | 19 to 24 | 1446 to 1611 |
+| `idle` | 0 of 5 | 0 of 5 | 129 to 132 | 129 to 132 |
+| `closed` | 0 of 5 | 0 of 5 | 116 to 132 | 116 to 132 |
+| `below-idle` | 0 of 5 | 0 of 5 | 92 to 95 | 92 to 95 |
+
+In the 10 failed runs no call of B failed, mount C read the whole file within 0.2 s from the first `read()` on (about 40
+reads in 45 s), and the members logged no refused `RESOLVE` of a commit, so none showed the
+[stuck state](#the-stuck-state). File content was not compared.
+
+Run: intel2, as the [edge table](#edges) (same driver, 60 s, shape order turning), source `0595201d9` (before the pin
+change `ea9260818` and before K209), `make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client`,
+`efsd` `510c7af9f9b2e68b`, `efs-fuse` `133e30ea49db8933`. Logs `~/efs-artifacts/k211-edge-20261130/`, `SHA256SUMS`
+sha256 `541717e80f8e79b974bab0e73938e0d85a21f6adb94883534352188d5b5009d1`.
 
 ## Limit (a), measured
 
