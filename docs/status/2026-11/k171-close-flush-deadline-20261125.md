@@ -3857,3 +3857,7 @@ Tech lead's ruling on the review fixes: a single lost reply must not cost an app
 Binaries (`sha256`, first 16 digits): head `efs-fuse` `8b5dfdafb04e884e`, `efsd` `20288a5dcf167a99`, `tests/faults/efsd` `97b7bb43d3b60232`, `tests/faults/fullwait-client` `407830f9982d7741`; devel `4669eac0ca87ee7b`, `be4460da2a834c8e`, `a5516694682c9513`, `cded46f6a198ff09`; pre-fix `efs-fuse` `a695b0a59dee3c3c`; fault clients of `unknown_drain.py`: head `a82cfdd2144c8e30`, control `6c474632c8344281`. Logs and host scripts: `logs-aedf50cf9.tar.gz` in `/Users/mike/efs-artifacts/k171c5r-20261130/` (`sha256` `c0c244f9919c0215a36e231a7fd31aa8fd0b8f388b4f328c37156ad2f1a93158`). Reproduce with this section's commands under *Reproduce*, the two under *Piece B, mounted* (`unknown_drain.py` now runs `once` too), and `python3 tests/test_k176_full_store.py` in each tree in turn.
 
 **Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, `stream_cpu.py`.
+
+### With devel `e0d74a62a` (wave 175) merged: the criterion, written before its host runs
+
+Head `8e2b57d45`. From devel: server changes for K205 and K211 (pin format 3); no client file. `xorinox`. PASS means: the sliced unit list at 8 jobs passes or fails as on devel `e0d74a62a`; the 21 mounted tests above and devel's new `test_k205_prepare_stopped.py` and `test_k211_append_beside.py` pass, 23 of 23. The sanitizer, lost-write and `unknown_drain.py` runs are not repeated: no client file changed.
