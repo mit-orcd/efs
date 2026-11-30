@@ -13,6 +13,7 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 
 | Row | System call and condition | What the application gets | What POSIX expects | Seen | Stored data |
 | --- | --- | --- | --- | --- | --- |
+| [K210](k/K210.md) | `link()` whose request the mount sends a second time while the first copy is still being served, with a leader change between the copies | -1 `EEXIST`; the link exists, link count 2 | 0 | Forced 5 of 5 with a hold on devel; never seen without it | Correct |
 | [K186](k/K186.md) | One `read()` of more than 512 KiB by client B while client A truncates or rewrites the same file | Old bytes with a short count that ends at a multiple of 512 KiB; on a rewrite old bytes followed by new ones | The file as it was before or after the truncate (D66); a local Linux file system can cut such a read short as well | 2 of 40,532 reads in a 150 s two-client race (nuc, Nov 27); never on demand | Correct; the next read is right |
 
 ## Candidates, not parked

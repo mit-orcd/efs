@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 166 merge](ledger/20261130-001-wave-166.md): **merged into devel Nov 30 (gate `866e3867e`)**
 - [W173 / W171 — scoped qualification and actual cleanup](ledger/20261129-013-efficiency4-cleanup.md): **Scoped qualification PASS; remote21 and retained-bulk cleanup COMPLETE**
 - [K207 cause, K144 loop](ledger/20261129-012-facts-k207-k144.md)
 - [Waves 163 and 164 merge](ledger/20261129-011-waves-163-164.md): **merged into devel Nov 29 (gate `0372da6f3`)**
