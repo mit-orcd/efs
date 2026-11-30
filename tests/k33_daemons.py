@@ -136,6 +136,10 @@ class Cluster:
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
         store = self.dir / (store or f'n{i}')
         store.mkdir(exist_ok=True)
+        # A new store that asks its seed before the seed listens loses a whole join retry.
+        if (isinstance(join, int) and not any(store.iterdir()) and self.alive(join) and
+                join not in self.expected and '--join' not in self.procs[join].args):
+            self.wait_log(join, r'raft-host: up ')
         if join is None:
             argv = [str(EFSD), self.ep(i), str(store)]
         else:
