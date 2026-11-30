@@ -2,7 +2,7 @@
 """K219: a member stalls between the PREPAREs and the DECIDE of its transaction.
 
 From the root of a built tree (tests/faults/efsd, efs-fuse):
-    python3 scripts/evidence/k219/forced.py append|plain [runs] [first] [stop|control|scan]
+    python3 scripts/evidence/k219/forced.py append|plain [runs] [first] [stop|control|scan|hold]
 Each run: a fresh three-member cluster on loopback TCP, member 1 leads both groups, mounts A and B of one file. Only
 member 1 gets the park hook, so a member that takes over parks nothing.
   append: four writers have appended to the file, then A reopens it O_APPEND, write()s one record and fsync()s;
@@ -13,6 +13,7 @@ Parked, then S seconds (0.6 to 2.0 over the runs):
   control: as stop with no SIGSTOP and no SIGCONT.
   scan:    no B call. SIGSTOP, SIGCONT after S, and the park ends when member 2 or 3 has logged a recovery ABORT (the
            5 s transaction scan of a new leader) or 13 s after it began (the hooks let go at 15 s).
+  hold:    no SIGSTOP and no B call; the park ends when any member has logged a recovery ABORT, or at 13 s.
 Nothing is asked of member 1 while it is parked: a leader transfer or a raft-status request waits for the park to end.
 A run whose park lasted 5 s or more also meets the 5 s transaction scan: its line says so. Printed per run: what each
 fsync() returned and after how long, the bytes read back through a fresh mount, the recoveries the members logged and
@@ -30,7 +31,7 @@ shape = sys.argv[1]
 runs = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 first = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 case = sys.argv[4] if len(sys.argv) > 4 else 'stop'
-assert shape in ('append', 'plain') and case in ('stop', 'control', 'scan') and fuse_ok()
+assert shape in ('append', 'plain') and case in ('stop', 'control', 'scan', 'hold') and fuse_ok()
 HOOK = 'EFS_FAULT_RETIRE_PARK' if shape == 'append' else 'EFS_FAULT_TXN_BARRIER'
 REC = 4096
 BIG = 16 << 20
@@ -111,23 +112,25 @@ def one(n, stop_s):
             time.sleep(0.005)
         parked_at = time.monotonic()
         body_b = b'B' * REC
-        if case != 'scan':
+        alone = case in ('scan', 'hold')  # no second call
+        if not alone:
             assert os.pwrite(fb, body_b, FAR) == REC
         marks = {i: len(c.log(i)) for i in (1, 2, 3)}
         stop_at = time.monotonic()
-        if case != 'control':
+        if case in ('stop', 'scan'):
             os.kill(c.procs[1].pid, signal.SIGSTOP)
             stopped = c.procs[1].pid
-        tb = call(rb, lambda: os.fsync(fb)) if case != 'scan' else None
+        tb = call(rb, lambda: os.fsync(fb)) if not alone else None
         time.sleep(max(0.0, stop_s - (time.monotonic() - stop_at)))  # the forced stall's length, the case's parameter
         if stopped:
             os.kill(stopped, signal.SIGCONT)
             stopped = None
         note = ''
-        if case == 'scan':
-            note = 'no recovery ABORT seen on member 2 or 3'
+        if alone:
+            who = (2, 3) if case == 'scan' else (1, 2, 3)
+            note = 'no recovery ABORT seen on member %s' % ' or '.join(map(str, who))
             while time.monotonic() < parked_at + 13:
-                if any(re.search(r'txn-recover [^\n]*-> ABORT', c.log(i)[marks[i]:]) for i in (2, 3)):
+                if any(re.search(r'txn-recover [^\n]*-> ABORT', c.log(i)[marks[i]:]) for i in who):
                     note = 'recovery ABORT seen %.2f s after the park began' % (time.monotonic() - parked_at)
                     break
                 time.sleep(0.01)
@@ -136,10 +139,10 @@ def one(n, stop_s):
         x = [i for i in (1, 2, 3) if 'K148 fault: retirement parked' in c.log(i)] if shape == 'append' else \
             [i for i in (1, 2, 3) if 'pid=%d ' % c.procs[i].pid in ready.read_text()]
         assert x == [1], 'parked on member %r' % x
-        for t, who in ((ta, 'A'), (tb, 'B')):
+        for t, mount in ((ta, 'A'), (tb, 'B')):
             if t:
                 t.join(timeout=120)
-                assert not t.is_alive(), who + ' fsync() still running after 120 s'
+                assert not t.is_alive(), mount + ' fsync() still running after 120 s'
         for f in (fa, fb):
             try:
                 os.close(f)
@@ -153,7 +156,7 @@ def one(n, stop_s):
                 data.count(body_a), 'exact' if data[:len(head)] == head else 'DIFFER')
         else:
             a_back = 'A bytes exact' if data[:BIG] == body_a else 'A bytes differ'
-        b_back = 'B not written' if case == 'scan' else \
+        b_back = 'B not written' if alone else \
             'B bytes exact' if data[FAR:FAR + REC] == body_b else 'B bytes absent'
         recov = []
         for i in (1, 2, 3):

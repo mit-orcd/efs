@@ -1,8 +1,8 @@
 #!/bin/sh
-# series.sh RUNDIR: 10 runs of every case, shape and tree, one at a time. Start it in a screen; RUNDIR/out/series.txt
+# series.sh RUNDIR [CASES]: 10 runs of every case, shape and tree, one at a time. Start it in a screen; RUNDIR/out/series.txt
 # gets one line a block and DONE. The result lines are in RUNDIR/out/TREE-SHAPE-CASE.log.
 R=$1
-for case in stop control scan; do
+for case in ${2:-stop control scan hold}; do
   for t in devel k148; do
     for shape in append plain; do
       s=$(date +%s)
