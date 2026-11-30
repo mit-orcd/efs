@@ -3483,3 +3483,19 @@ The unchanged-code runs: the same commands in a tree of `31a9bc0f7` or `3c8386d7
 The criterion runs used the test file of `99ab89b04` (sha256 `4da317bf…`). Its failure message now names the failing call and that call's duration (before, a failed `pwrite()` printed the previous `fsync()`'s time); with that file (`15fb98ed…`) one more run on the merged head PASSed in 29 s.
 
 Raw logs (and the stopped stores of the devel hit, kept while the refusal above is open) are on the Mac in `/Users/mike/efs-artifacts/k208-20261129/`, sha256 in its `SHA256SUMS`: `xorinox-logs-criterion.tar.xz` `cfd3b391…`, `xorinox-logs-final-k208.tar.xz` `74095748…` (the run logs again, with the last run), `xorinox-stuck-devel-stores-3s7aljml.tar.xz` `c0cc6125…`, `xorinox-logs-series2-hunt.tar.xz` `24496c92…`, `xorinox-stress-series1.tar.gz` `3ded0e9b…`, `xorinox-orphan-run7-jjry41fd.tar.gz` `27f1e450…`.
+
+### Rerun on devel `442c86344` (Nov 30): the criterion, written before its runs
+
+**Question** (tech lead): merge or drop the held change, now that K201 (`write.c`) and K204's F2 and F3 (server) are on devel. K209, the refused committed publication above, is still open.
+
+**Trees:** M = `328b3aee6` (`claude/k208-fsync-beside-shrink` `7357c2ff8` merged onto `442c86344`; the only conflicts were in `tests/test_wb_runtime.py`, both sides' cases kept, and `write-path-map.md`); D = devel `442c86344`, with the K208 test and stress scripts copied in. Host `xorinox`, three members and two mounts on one host, TCP on loopback, no logging hooks.
+
+**Runs:** (1) the facts cell `multi:other:20:burst`, 60 s, 4 cells per tree; (2) the K208 test, 18 runs 6 at a time per tree, and 6 alone on M; (3) `stuck_resolve.py 150 16` with `K208_GAP_S=0.3`, 6 pairs, M and D at once. Every cluster of every run is counted by [`census_run.py`](../../../scripts/evidence/k208/census_run.py): `TXN_RETIRE`s over a chunk stage written again after its `RESOLVE` (K209's precursor, session K204's `order.py`), publication transactions, and refusal lines in the member logs.
+
+| # | Merge needs |
+|---|---|
+| 1 | M, burst cell 4 of 4: no call returns an errno and no stale round lasts 2,000 ms or more |
+| 2 | Loaded test: M shows no more application errnos than D, and each errno of M of a kind D does not show comes with a K209 refusal line; M has fewer runs than D with a stale round of 2,000 ms or more |
+| 3 | K209, pooled over (2) and (3): M's runs with a refusal line are at most D's plus 1, and M's precursors per 1,000 publication transactions are at most twice D's |
+
+Drop if 1 fails, or if 2 shows an errno kind of M's without a refusal line. If only 3 fails: merge after K209's fix.
