@@ -83,8 +83,10 @@ Not built.
   [`harness-seconds.py`](../../../scripts/evidence/gate-budget/harness-seconds.py)
   `TREE devel=DIR NAME=DIR ...` over the gates' `timings.tsv` and `summary.txt`.
 
-Reproduce: three built trees of `48893f6a4`; give the second `tests/k33_daemons.py` of `a7332e225`
-(`git show a7332e225:tests/k33_daemons.py`), the third that file and `src/server/efsd.c` of `a7332e225`
+What ran: devel `48893f6a4` (`efsd` `7f6fce07`); the branch tree with `efsd.c` back to devel and the wait still in,
+on base `21e63d19a`, which does not differ under `src` (`f16166bf`); and that tree with `src/server/efsd.c` of
+`a7332e225` (`ef3bdab6`). To reproduce: three built trees of `48893f6a4`; give the second `tests/k33_daemons.py` of
+`a7332e225` (`git show a7332e225:tests/k33_daemons.py`), the third that file and `src/server/efsd.c` of `a7332e225`
 (`git show a7332e225:src/server/efsd.c`), then `make efsd tests/faults/efsd`. Per run, from each tree in turn, with
 `K` this branch's `scripts/evidence/gate-budget/k33-phases.py` (the rename driver also takes
 `K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=500`):
