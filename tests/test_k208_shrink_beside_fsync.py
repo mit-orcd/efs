@@ -29,7 +29,7 @@ if not fuse_ok():
     sys.exit(0)
 
 CHUNK, MIB, TOP, CUT = 128 * 1024, 1 << 20, 1 << 30, 4096
-BURST_S, GAP_S, PULL_BOUND_MS = 8.0, 0.2, 2000
+BURST_S, GAP_S, PULL_BOUND_MS = 8.0, float(os.environ.get('K208_GAP_S', 0.2)), 2000  # the knob is for measuring
 
 
 def content(n, size):
@@ -80,8 +80,10 @@ def main(c):
         text = A.text()[mark:]
         pulls = [int(x) for x in re.findall(r'report-stale: [^\n]*?pull_ms=(\d+)', text)]
         mine = fsync_s[n0:]
+        redone = sum(int(x) for x in re.findall(r'report-stale: [^\n]*?replayed=(\d+)', text))
         print(f'{name}: {len(mine)} fsync(), longest {max(mine, default=0):.3f} s; {shrinks} shrinks; {len(pulls)} '
-              f'stale rounds, longest pull {max(pulls, default=0)} ms; {time.monotonic() - t0:.1f} s', flush=True)
+              f'stale rounds, longest pull {max(pulls, default=0)} ms, {redone} chunks replayed; '
+              f'{time.monotonic() - t0:.1f} s', flush=True)
         if not pulls:
             bad.append(f'{name}: A logged no stale round: the cell tested nothing')
         if any(p >= PULL_BOUND_MS for p in pulls):
@@ -114,7 +116,7 @@ def main(c):
             finally:
                 stop.set()
                 th.join()
-            if made[0] < BURST_S / GAP_S / 2:
+            if GAP_S and made[0] < BURST_S / GAP_S / 2:
                 bad.append(f'only {made[0]} shrinks in {BURST_S} s')
             return made[0]
         return body
