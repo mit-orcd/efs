@@ -693,9 +693,11 @@
     "scripts/evidence/k201/trace_extend_reader.py": 2,
     "scripts/evidence/k204/ab_ebusy.sh": 5,
     "scripts/evidence/k204/ab_ebusy_sum.py": 2,
+    "scripts/evidence/k204/eio_sum.py": 2,
     "scripts/evidence/k204/fin_hooks.py": 2,
     "scripts/evidence/k204/fin_sum.py": 7,
     "scripts/evidence/k204/old_binary_refuses.py": 2,
+    "scripts/evidence/k204/placed_stress.sh": 4,
     "scripts/evidence/k204/trunc_calls.py": 2,
     "scripts/evidence/k204/trunc_hooks.py": 4,
     "scripts/evidence/k205/count_forwards.py": 3,
@@ -3444,9 +3446,11 @@
     "scripts/evidence/k201/trace_extend_reader.py": "563167749145c62f122e90469e905fa99ce13e896e505f045ff270872249d226",
     "scripts/evidence/k204/ab_ebusy.sh": "1e231869fa209b33c9703c70d02714b5d15abccd128d2c13e492e333ae314c69",
     "scripts/evidence/k204/ab_ebusy_sum.py": "dcd9035d130fcc3db1c16ecbfbb899b73f2b6ee3e8dba116566b51be7c0c3b54",
+    "scripts/evidence/k204/eio_sum.py": "1ec01d007e6aa1393767062b5996a243f22602e26342af6988aeb8b66659dd11",
     "scripts/evidence/k204/fin_hooks.py": "8516f32a6cc3933ca74d4ddc190a2474ebd21483a67c53c53a0f30af478a3a68",
     "scripts/evidence/k204/fin_sum.py": "4d58aaa087518c24db190df26e7bd62090f3869a633cbc92a9dc4d1bb9384790",
     "scripts/evidence/k204/old_binary_refuses.py": "dddad55da62b695f8ccfe944887cda4daf23d4d4da8a86c5a84233b6cbceb081",
+    "scripts/evidence/k204/placed_stress.sh": "bfb4387d517c9c97ef9076f3838450f0a69f0887a4ccf059835776888a42d237",
     "scripts/evidence/k204/trunc_calls.py": "8cb5322af524901d44cd65f17c28db4280214683b814fcb0c919fdeabe7555db",
     "scripts/evidence/k204/trunc_hooks.py": "a4c2149c0ac77fdb216e3116a63c5f940858ae039aa196c3d950a571c8398c4d",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
@@ -5469,10 +5473,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4351
+    "calls": 4352
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3f74af6bee0e4aa261997dab4a568d50caa35201"
+  "source_commit": "8bd1eabdfbd477c1dfdb6ed038ae12e57e87fbcb"
 }
