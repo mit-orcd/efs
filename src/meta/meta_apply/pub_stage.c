@@ -4,6 +4,7 @@
 #include "apply_internal.h"
 #include "pub_stage.h"
 #include "publish.h"
+#include "append.h"
 
 /* ---- W77 staged publication (meta_apply.h) ----------------------------- */
 
@@ -118,12 +119,13 @@ int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub
     return EFS_OK;
 }
 
-void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch,
+void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch, uint64_t claim,
                              uint8_t out[EFS_PUB_PIN_LEN])
 {
     out[0] = EFS_PUB_PIN_VERSION;
     be64(out + 1, inode_gen);
     be64(out + 9, content_epoch);
+    be64(out + 17, claim);
 }
 
 static int pub_stage_key(efs_ino_t ino, uint64_t gen, uint32_t ci,
@@ -243,6 +245,74 @@ int efs_meta_pub_pins(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs
         return rc;
     *n = a.n;
     return EFS_OK;
+}
+
+/* How a pin's transaction stands, by the inode group's own rows (the coordinator is the inode shard,
+ * apply-visibility.md). 0: retired, either verdict, or reclaimed. 1: still open, *dec its verdict or UNDECIDED. */
+static int pub_txn_open(struct efs_kv *kv, uint32_t shard, const struct efs_txid *t, int *dec)
+{
+    uint8_t rk[EFS_KV_KEY_MAX], rv[16];
+    uint32_t rl = 0, rn = sizeof(rv);
+    int rc = efs_kv_key_decision_retired(shard, t->bytes, rk, &rl);
+
+    *dec = EFS_TXN_UNDECIDED;
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, rk, rl, rv, &rn);
+    if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    rc = efs_txn_decision_get(kv, shard, t, dec);
+    if (rc == EFS_OK || rc == EFS_ERR_NOT_FOUND)
+        return 1;
+    return rc == EFS_ERR_STALE ? 0 : rc;
+}
+
+struct pub_claim { uint64_t epoch, off; struct efs_txid t; uint8_t key[PUB_PIN_KEY_LEN]; int found, rc; };
+static int pub_claim_cb(void *user, const uint8_t *key, uint32_t klen,
+                        const uint8_t *val, uint32_t vlen)
+{
+    struct pub_claim *a = user;
+    uint32_t used = 0;
+    if (klen != PUB_PIN_KEY_LEN)
+        return 0;
+    a->rc = efs_txn_record_head_parse(val, vlen, &a->t, NULL, &used);
+    if (a->rc == EFS_OK && (vlen - used != EFS_PUB_PIN_LEN || val[used] != EFS_PUB_PIN_VERSION))
+        a->rc = EFS_ERR_PROTO;
+    if (a->rc != EFS_OK)
+        return 1;
+    if (rd64(val + used + 9) != a->epoch || rd64(val + used + 17) <= a->off)
+        return 0;
+    memcpy(a->key, key, klen);
+    a->found = 1;
+    return 1;
+}
+
+int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t epoch, uint64_t off)
+{
+    uint8_t pref[24], start[PUB_PIN_KEY_LEN + 1];
+    uint32_t slen = 0;
+
+    if (!kv || !ino)
+        return EFS_ERR_INVAL;
+    pub_pin_prefix(ino, gen, pref);
+    for (;;) {
+        struct pub_claim a = {.epoch = epoch, .off = off};
+        int rc = efs_kv_scan_from(kv, pref, sizeof(pref), slen ? start : NULL, slen, pub_claim_cb, &a);
+        if (a.rc != EFS_OK)
+            return a.rc;
+        if (!a.found)
+            return rc;
+        /* A finished transaction refuses nothing, also with a late stage still to apply (K209): that one waits for
+         * the reservation to end, and refusing here would hold appends under a late pin left alone. */
+        int dec;
+        int open = pub_txn_open(kv, efs_kv_inode_shard(ino), &a.t, &dec);
+        if (open < 0)
+            return open;
+        if (open && dec != EFS_TXN_ABORT)
+            return EFS_ERR_BUSY;
+        memcpy(start, a.key, PUB_PIN_KEY_LEN); /* resume after this pin: every pin is read */
+        start[PUB_PIN_KEY_LEN] = 0;
+        slen = sizeof(start);
+    }
 }
 
 struct pub_reach { uint64_t off; int rc; };
@@ -424,9 +494,6 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
     if (!ino || !gen || shard != efs_kv_inode_shard(ino) ||
         efs_txn_coordinator(t, parts) != shard)
         return EFS_ERR_INVAL;
-    rc = efs_txn_key_exclusive(kv, key, klen);
-    if (rc != EFS_OK)
-        return rc;
     rc = efs_meta_apply_get_inode(kv, ino, &row);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_ERR_STALE;
@@ -440,6 +507,26 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
     if (rc == EFS_OK)
         return pub_record_same(have, hl, t, pay, plen);
     if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    /* K211: past an open reservation's bound no apply of this publication could succeed. */
+    struct append_cur cur;
+    rc = load_append_cur(kv, ino, row.generation, &cur);
+    if (rc != EFS_OK)
+        return rc;
+    if (cur.nopen && rd64(pay + 17) > cur.watermark) {
+        /* K209: a late copy under a decided COMMIT or a finished transaction is stored: only the pin keeps a shrink
+         * off a stage it admitted. */
+        int dec;
+        int open = pub_txn_open(kv, shard, t, &dec);
+        if (open < 0)
+            return open;
+        if (open && dec != EFS_TXN_COMMIT)
+            return EFS_ERR_BUSY;
+    }
+    /* Only a first copy waits for another transaction's intent on the row: a resent one has answered above and
+     * writes nothing. */
+    rc = efs_txn_key_exclusive(kv, key, klen);
+    if (rc != EFS_OK)
         return rc;
     head = efs_txn_record_head_pack(val, sizeof(val), t, parts);
     if (head < 0)

@@ -16,6 +16,7 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fi
 | F1 and `write()` over RDMA (K205 matrix) | **NOTRUN** for path a alone: no run with F1 was free of path b; 12 of 12 FAIL with F1 (10 of 12 without). Forward waits of 30 s on the four commands: 3 runs before, 0 after. |
 | F2 (a shrink finishes a decided publication) forced over TCP | **PASS** ([page](k204-f2-20261129.md)): without it `ftruncate()` returned `EBUSY` after 8.00 s in 20 of 20, with it 0 in 20 of 20. |
 | F3 (a repeat ends its own truncate marks; a gone caller's handler does not cut) | **PASS** forced, with limits ([page](k204-f3-20261129.md)): the cut after `EBUSY` in 18 of 24 without it, 0 of 24 with it; stop series: 0 of 130 runs failed over TCP, 1 `EBUSY` in 220 over RDMA from a forwarded PREPARE. |
+| PREPARE sent again after a leader change, and a closed sender's PREPARE refused (Nov 30) | **PASS** forced, with limits ([page](k205-prepare-resend-20261130.md)). |
 | F1 in the TCP K205 matrix | **Not shown**: no `forward-cut` line in 12 runs, and the same merged tree without it already had 0 of 12 runs with a 30 s wait for the four commands. |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
@@ -140,7 +141,7 @@ fcstor006, soft state as in the RDMA matrix, a copy of the tree with `scripts/ev
 
 One member of three stops (TCP stays open) after another member committed a shrink and before its RESOLVE reaches the stopped member, which leads the other group. Before: `ftruncate()` returns -1 `EBUSY` after 8.0 s (in the M3 run below the file was cut anyway; the forced test stops at the errno). After: `ftruncate()` returns 0 within 1.0 s, once that group has a new leader, and another mount reads the new size and bytes. POSIX expects the second.
 
-Only **DECIDE, RESOLVE, DROP and TXN_RETIRE** (RESOLVE and DROP also batched) are cut and sent again. PREPARE, TRUNCATE and every other forwarded command keep the 30 s wait.
+Only **DECIDE, RESOLVE, DROP and TXN_RETIRE** (RESOLVE and DROP also batched) are cut and sent again. PREPARE, TRUNCATE and every other forwarded command keep the 30 s wait. (Superseded for some PREPARE kinds on Nov 30: [PREPARE sent again](k205-prepare-resend-20261130.md).)
 
 ### Mechanism
 
