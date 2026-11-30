@@ -47,6 +47,15 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     uint64_t unit = cs < EFS_CHUNK_SIZE ? EFS_CHUNK_SIZE : cs;
     uint64_t chunks, bytes;
     efs_ino_t after = 0;
+    /* K171: the files whose drain ended EFS_ERR_IO. Such a file gets one more drain, only in a pass that found no other
+     * file to free. If that one works the file is an ordinary one again; a second EFS_ERR_IO, whenever it comes, and
+     * this admission sends no further REPORT of it (its fsync(), its close() or the re-ask after another REPORT does).
+     * With the set full it drains no further file. */
+    enum { LOST_MAX = 64 };
+    _Static_assert(LOST_MAX <= 64, "one bit per file in back and dead");
+    efs_ino_t lost[LOST_MAX];
+    uint64_t back = 0, dead = 0; /* bit i, of lost[i]: a later drain of it worked; it failed twice */
+    unsigned nlost = 0;
     int admission;
     if (efs_client_rpc_past_deadline())
         return -EAGAIN;
@@ -114,6 +123,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (!wait_deadline && !efs_wait_current())
         wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
+    int unknown = 0; /* since the last drain that worked, a file with no known outcome was met */
     /* Only a write that must wait registers: the common write takes no pool lock here. */
     efs_buf_pressure_begin(waiter);
     efs_buf_pressure_need(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
@@ -127,7 +137,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
          * its last unpin (a progress event) is either seen by this scan or latched. */
         efs_rdcache_trim();
         efs_dcache_trim_metadata();
-        int reserve_skipped = early_drain;
+        int recheck = early_drain; /* reserve once more before sleeping */
         if (!early_drain) {
             admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
             if (!admission) return 0;
@@ -135,6 +145,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         }
         early_drain = 0;
         efs_ino_t first_held = 0;
+        const unsigned before = drained + contended;
+        int second = 0; /* this pass met every candidate and none else to free: a file that failed once may go again */
         /* Finite drain work per pass; no cache/append mutex held here.
          * This is a pressure drain, not D27's whole-call recovery protocol. */
         for (int i = 0; i < 16; i++) {
@@ -148,10 +160,23 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
             }
             if (!ino)
                 break;
-            /* Back at the first skipped stripe: every candidate is held; wait. */
-            if (first_held && ino == first_held)
-                break;
+            /* Back at the first skipped file: the pass met every candidate. Wait, or with only failed ones in the way,
+             * go round once more for them. */
+            if (first_held && ino == first_held) {
+                if (second || drained + contended != before)
+                    break;
+                second = 1;
+                first_held = 0;
+            }
             after = ino;
+            unsigned l = 0;
+            while (l < nlost && lost[l] != ino)
+                l++;
+            if (l < nlost ? (dead >> l & 1) || (!(back >> l & 1) && !second) : nlost == LOST_MAX) {
+                unknown = 1;
+                if (!first_held) first_held = ino;
+                continue;
+            }
             selections++;
             uint64_t done = efs_dcache_puts_done();
             efs_buf_pressure_scratch_arm();
@@ -176,6 +201,24 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
                 break;
             }
+            /* Any EFS_ERR_IO from a drain (a REPORT with no known outcome among them) is not this
+             * write()'s error: the file may be another one, its records stay dirty and it keeps the
+             * verdict. Try the next file; the write fails with it only if it ends without room. */
+            if (rc == EFS_ERR_IO) {
+                if (l == nlost) {
+                    lost[nlost++] = ino;
+                    /* Its one retry pass guards own-thread room. */
+                    efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
+                } else {
+                    /* Here that call could take an earlier latch back; the reserve below the loop sees this
+                     * drain's room. */
+                    dead |= UINT64_C(1) << l;
+                    recheck = 1;
+                }
+                unknown = 1;
+                if (!first_held) first_held = ino;
+                continue;
+            }
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
@@ -184,7 +227,11 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                         * -ETIMEDOUT tells fuse_write_admit so, and nobody else. */
                        rc == EFS_ERR_NET && efs_client_rpc_past_deadline() ? -ETIMEDOUT : -EIO;
             drained++;
+            unknown = 0;
             first_held = 0; /* progress: a later return to it is not a full cycle */
+            second = 0;     /* and a file was freed: no other one that failed goes again in this pass */
+            if (l < nlost)
+                back |= UINT64_C(1) << l;
             /* Releasing old work never authorizes a late acceptance. */
             if (efs_client_rpc_past_deadline())
                 goto pressure_exhausted;
@@ -200,8 +247,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         /* An early-drain pass skipped its reserve: room may have appeared since the check at
          * entry (another thread drained the candidate), and the reset above cleared what that
          * latched. Reserve once, armed, before sleeping. Success returns 0 even if the drain hint
-         * is still set, as the entry path does. */
-        if (reserve_skipped) {
+         * is still set, as the entry path does. Likewise after a second EFS_ERR_IO: nothing latched its room. */
+        if (recheck) {
             admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
             if (!admission) return 0;
             if (admission != EFS_ERR_BUSY) return -ENOMEM;
@@ -226,7 +273,7 @@ pressure_exhausted:
             (unsigned long long)live, (unsigned long long)reserved,
             (unsigned long long)stats_now_ms(),
             (unsigned long long)efs_client_rpc_deadline_ms());
-    return -EAGAIN;
+    return unknown ? -EIO : -EAGAIN;
 }
 
 /* K176's rule for a write() out of time or room: the store is full for good, or it

@@ -25,6 +25,8 @@ WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_po
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
 COMPACT = 'test_put_ticket_compact'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
+COUNT, PRESS = 'test_k171_reclaim_count', 'test_report_pressure'
+ADMITA, MEMORY = 'test_pressure_admission', 'test_client_memory'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
 APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
@@ -632,6 +634,69 @@ MUTANTS.update({
     'K191: owed: pace: no pause': (APPEND, 'early += !answered && now < until;', '(void)until;', OWED),
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
+    'K171: drain: no known outcome is forgotten': (
+        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)', ADMITA),
+    'K171: drain: a lost file is drained again': (
+        ADMIT, 'if (l < nlost ? (dead >> l & 1) || (!(back >> l & 1) && !second) : nlost == LOST_MAX) {',
+        'if (l < nlost ? ((void)second, (void)back, (void)dead, 0) : nlost == LOST_MAX) {', ADMITA),
+    'K171: drain: no second drain': (ADMIT, '                second = 1;\n', '                second = 0;\n', ADMITA),
+    'K171: drain: a second drain beside another file': (
+        ADMIT, 'if (second || drained + contended != before)',
+        'if (second || (drained + contended != before && 0))', ADMITA),
+    'K171: drain: a file that failed twice goes on': (ADMIT, 'dead |= UINT64_C(1) << l;', 'dead |= 0;', ADMITA),
+    'K171: drain: a file that works again stays out': (ADMIT, 'back |= UINT64_C(1) << l;', 'back |= 0;', ADMITA),
+    'K171: drain: others go again after one was freed': (ADMIT, '            second = 0;     /*', '            /*', ADMITA),
+    'K171: drain: the second lost drain\'s room is not seen': (
+        ADMIT, '                    recheck = 1;\n', '', ADMITA),
+    'K171: drain: only one lost file is kept': (ADMIT, 'lost[nlost++] = ino;', 'lost[0] = ino; nlost = 1;', ADMITA),
+    'K171: drain: a full set drains on': (
+        ADMIT, ': nlost == LOST_MAX) {', ': nlost == LOST_MAX && !(nlost = 0)) {', ADMITA),
+    'K171: drain: a lost file met again is forgotten': (
+        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            selections++;',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            selections++;', ADMITA),
+    'K171: drain: a later drain that works ends nothing': (
+        ADMIT, '            unknown = 0;\n            first_held = 0;', '            first_held = 0;', ADMITA),
+    'K171: drain: ends EAGAIN': (ADMIT, 'return unknown ? -EIO : -EAGAIN;', 'return (void)unknown, -EAGAIN;', ADMITA),
+    'K171: drain: no retry of a pass that published nothing': (
+        ADMIT, '                    efs_buf_pressure_scratch(efs_dcache_puts_done() != done);\n                } else {',
+        '                } else {', MEMORY),
+    'K171: failed report: nothing asks': (
+        PUT, '            report_ask_failed();\n        }', '        }', LOOP),
+    'K171: failed report: asks beside the one asked before': (
+        PUT, '!(pub_retrying && (pub_has_locked(pub_retrying) || idirty_find(pub_retrying)))', '1', SLOTS),
+    'K171: failed report: one in its slot does not count': (
+        PUT, 'pub_has_locked(pub_retrying) || idirty_find', 'idirty_find', SLOTS),
+    'K171: failed report: a slot left does not end it': (
+        PUT, '        pub_retrying = 0;\n    pub_moved_locked', '        (void)0;\n    pub_moved_locked', SLOTS),
+    'K171: failed report: a published file is asked for': (
+        PUT, '                    continue; /* published since */', '                    (void)0;', SLOTS),
+    'K171: failed report: queued with no pool': (
+        PUT, 'if (g_client.meta_flush_started &&\n        !(pub_retrying', 'if (!(pub_retrying', SLOTS),
+    'K171: failed report: a file is kept twice': (
+        PUT, 'while (i < pub_failed_n && pub_failed[i] != ino)', 'while (i < pub_failed_n)', SLOTS),
+    'K171: failed report: too many are dropped': (
+        PUT, '    pub_failed_n++;\n}', '    pub_failed_n += i < PUB_SLOTS;\n}', SLOTS),
+    'K171: failed report: the marks put back are not recorded': (
+        PUT, '        if (r)\n            pub_fail_locked(ds->chunk_inos[i]);\n', '', PRESS),
+    'K171: claim: a lost one is forgotten': (
+        PUT, 'g_reclaim.owed += claimed - stored < whole ? claimed - stored : whole;', '(void)(claimed + whole);', COUNT),
+    'K171: claim: one another thread took counts as lost': (
+        PUT, '                    if (st < 0) {\n                        claimed++;', '                    if (st <= 0) {\n                        claimed++;', COUNT),
+    'K171: claim: a gone one counts as lost': (
+        PUT, '                    if (st < 0 && dcache_retire_gone(pino, pci, st))\n                        continue;\n',
+        '                    if (st < 0 && dcache_retire_gone(pino, pci, st)) {\n                        claimed++;\n'
+        '                        whole += (uint32_t)pwhole;\n                        continue;\n                    }\n', COUNT),
+    'K171: claim: a settled failure is owed': (
+        PUT, '        p->ok += rc == EFS_OK;', '        p->ok += p->jobs[i].rc == EFS_OK;', MEMORY),
+    'K171: claim: nothing is given back': (
+        PUT, '                __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);\n', '', COUNT),
+    'K171: claim: all are given back at once': (
+        PUT, 'g_reclaim.owed < stored ? g_reclaim.owed : stored;', 'g_reclaim.owed;', COUNT),
+    'K171: claim: given back after a full refusal': (
+        PUT, '        if (!refused) {\n            g_reclaim.owed', '        if (1) {\n            g_reclaim.owed', COUNT),
+    'K171: claim: a stored PUT is not counted': (
+        PUT, '        p->ok += rc == EFS_OK;', '        p->ok += 0;', SHARD),
     'K201: kick: asks while another upload is under way': (
         'src/client/write.c', '    if (put_win_busy(ino))\n        return;\n    pthread_mutex_lock', '    if (0 && put_win_busy(ino))\n        return;\n    pthread_mutex_lock', SLOTS),
     'K201: kick: a landing is not noted': (

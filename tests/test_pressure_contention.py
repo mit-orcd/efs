@@ -75,8 +75,10 @@ static void efs_dcache_trim_metadata(void){}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;if(one_cand)return cand_calls++?0:42;return after<42?42:after<43?43:0;}
 static void efs_buf_drain_enter(void){assert(!depth);depth++;}
 static void efs_buf_drain_leave(void){assert(depth==1);depth--;}
+static int lost42; /* the first file's REPORT has no known outcome */
 static int pressure_flush_locked(efs_ino_t ino){
- assert((ino==43||(chain&&ino==42)) && depth==1);flushes++;
+ assert((ino==43||((chain||lost42)&&ino==42)) && depth==1);flushes++;
+ if(lost42&&ino==42)return EFS_ERR_IO;
  if(chain&&ino==43){pthread_mutex_unlock(&first.m);return 0;} /* 42's holder lets go; no room yet */
  if(chain&&ino==42){available=1;return 0;}
  if(!result){available=1;owned=0;}return result;
@@ -98,19 +100,25 @@ int main(void){
   * the pass returns to 42 and must flush it, not stop as if every candidate were still held. */
  reset();chain=1;assert(!write_admit(4));
  assert(flushes==2 && credit && !waits && !depth);
- efs_buf_unreserve();chain=0;pthread_mutex_lock(&first.m);
+ efs_buf_unreserve();chain=0;
+ /* K171: 42's REPORT has no known outcome: 43 is tried and the write() is admitted. */
+ reset();lost42=1;assert(!write_admit(4));assert(flushes==2&&credit&&!waits&&!depth);
+ efs_buf_unreserve();lost42=0;pthread_mutex_lock(&first.m);
  /* Early drain: room exists at entry, a candidate exists at the check, another thread drains it, and
   * the pass finds none. The skipped reserve must be made, armed, before sleeping (not wait to the deadline). */
  reset();available=1;hint=1;kick_rc=0;one_cand=1;
  assert(!write_admit(4));assert(credit&&!waits&&!depth);
  efs_buf_unreserve();
  /* A real selected-inode refusal must not be relabelled contention. */
- const int errors[]={EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
+ const int errors[]={EFS_ERR_NET,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
  const int expected[]={-EIO,-ENOSPC,-ENOMEM};
  for(unsigned i=0;i<3;i++){
   reset();result=errors[i];assert(write_admit(4)==expected[i]);
   assert(flushes==1 && !waits && owned && !credit && !depth && deadline==40);
  }
+ /* No known outcome and no other room: the write() waits to its end, then EIO. */
+ reset();result=EFS_ERR_IO;assert(write_admit(4)==-EIO);
+ assert(flushes==1 && waits==1 && now==deadline && owned && !credit && !depth && deadline==40);
  /* In the scope a drain's BUSY is no verdict: the write waits, and is refused
   * only when its wait ends. */
  reset();result=EFS_ERR_BUSY;assert(write_admit(4)==-EAGAIN);

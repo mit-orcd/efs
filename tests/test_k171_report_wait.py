@@ -27,6 +27,9 @@ assert run.count('report_release(pub, only_ino, &ds);')==5
 assert run.count('dirty_snap_remark_locked(&ds);\n        report_release(pub, only_ino, &ds);')==3
 assert 'report_units_remark(uheld, nuheld);\n        report_release(pub, only_ino, &ds);' in run
 assert run.index('report_units_remark(uheld, nuheld);\n        if (cn)')<run.rindex('report_release(pub, only_ino, &ds);')
+# A REPORT that worked asks for one that failed; the marks put back are what records it.
+assert 'report_drain_again(10);\n            report_ask_failed();' in run
+assert function('dirty_snap_remark_locked').count('pub_fail_locked(')==2
 closes=[w[m.end():].split('\n')[1:4] for m in re.finditer(r'put_win_close\([^)]*\);',w)]
 asks=[c for c in closes if any('report_idle_ask(' in l or 'put_win_busy(' in l for l in c)]
 assert len(closes)==9 and len(asks)==8,(len(closes),len(asks))
@@ -490,6 +493,44 @@ static void a_report_without_a_slot_is_asked_for_by_a_release(void) {
     quiet();
 }
 
+static void failed(efs_ino_t ino) {
+    pthread_mutex_lock(&g_client.dirty_mu); pub_fail_locked(ino); pthread_mutex_unlock(&g_client.dirty_mu);
+}
+/* K171: a file whose REPORT failed is asked for by a REPORT that works, oldest
+ * first and one at a time: the next only when the one asked before is done.
+ * Nothing else asks. */
+static void a_failed_report_is_asked_for_after_one_that_works(void) {
+    g_client.meta_flush_started = 1;
+    mark(4); queued_n = 0;
+    report_ask_failed(); assert(!queued_n);
+    failed(5000); failed(5001); failed(5000); assert(pub_failed_n == 2 && !queued_n);
+    fill(1); unfill(0, 1); assert(!queued_n);              /* a freed slot asks for nothing */
+    report_ask_failed(); assert(queued_n == 1 && queued[0] == 5000);
+    report_ask_failed(); assert(queued_n == 1);            /* queued: its record waits */
+    int slot = try_report(5000); assert(slot >= 0); drop(0);
+    report_ask_failed(); assert(queued_n == 1);            /* in its slot */
+    pub_release(slot);
+    report_ask_failed(); assert(queued_n == 2 && queued[1] == 5001);
+    /* it fails again: it leaves its slot and joins the end of the line */
+    slot = try_report(5001); assert(slot >= 0); failed(5002); failed(5001); pub_release(slot);
+    report_ask_failed(); assert(queued_n == 3 && queued[2] == 5002);
+    slot = try_report(5002); assert(slot >= 0); drop(2); pub_release(slot);
+    report_ask_failed(); assert(queued_n == 4 && queued[3] == 5001 && !pub_failed_n);
+    slot = try_report(5001); assert(slot >= 0); drop(1); pub_release(slot);
+    /* a file published since is passed over */
+    failed(5000); failed(5003); report_ask_failed(); assert(queued_n == 5 && queued[4] == 5003 && !pub_failed_n);
+    slot = try_report(5003); assert(slot >= 0); drop(3); pub_release(slot);
+    /* more files than can be kept: one ask for the whole set */
+    queued_n = 0;
+    for (unsigned i = 0; i <= PUB_SLOTS; i++) failed(7000 + i);
+    failed(7000); report_ask_failed(); assert(queued_n == 1 && queued[0] == 0 && !pub_failed_n);
+    /* with no pool running nothing is queued and the files are kept */
+    g_client.meta_flush_started = 0; queued_n = 0; failed(5002);
+    report_ask_failed(); assert(!queued_n && pub_failed_n == 1);
+    pub_failed_n = 0;
+    quiet();
+}
+
 int main(void) {
     assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
     report_limit_records = 8; report_limit_bytes = 16384;
@@ -514,6 +555,8 @@ int main(void) {
     drains_are_asked_while_an_admission_waits();
     the_last_upload_asks();
     a_report_without_a_slot_is_asked_for_by_a_release();
+    a_failed_report_is_asked_for_after_one_that_works();
+    puts("K171 failed REPORT: asked for by a REPORT that works, one file at a time PASS");
     puts("K171 missed ask: a background REPORT without a slot is asked for by a release, one file each PASS");
     puts("K201 kick: a landed chunk asked for when the file's last upload ends and when a REPORT leaves the file PASS");
     puts("K171 REPORT record budget: first come, first served on each release; 8 s without a scope; renewed by a new low only PASS");
