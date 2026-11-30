@@ -3368,7 +3368,7 @@
     "scripts/evidence/k206/readdir_after.py": "d175e6b778e028067a78d49824ef66f511bafffe3551a47eb4dc75d55229c53f",
     "scripts/evidence/k207/timeline.py": "70ba30f3e0454ce766195b46bf4587ff8659be74e2ad986c9cb3510d30565e94",
     "scripts/evidence/k209/apply_probe.py": "8b09a2f3d9ca5689f10d2bbca247e5b06d1830a33282c6e73f9ffdc391d204a3",
-    "scripts/evidence/k209/order.py": "12f279d5280cf4ac471a52bfc2f6ae119ab4100203f7f93e6a3cad2089b73945",
+    "scripts/evidence/k209/order.py": "96851b0630692ab5042c30a9a97a4b9bc9174dfc8c4c740a6e009b771f393ecc",
     "scripts/evidence/k209/stress.py": "46861c6ad8c8722e380e5e532794c937b91e532e08faf5deea39434f3e6636ef",
     "scripts/evidence/k209/stuck_state.c": "341c4861fbb9c70875261c06500975481a35c4ea51cc533aabba058218917605",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
@@ -5298,5 +5298,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a4af5e0e4172055a868cdb7c83849d76423ce0dd"
+  "source_commit": "36bf329575dc34c09d570aa61572e0a4d7c938fc"
 }
