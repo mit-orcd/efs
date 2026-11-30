@@ -358,7 +358,9 @@ def row_result(r, groups, mt, out, a):
         return 'NOTRUN', 'no evidence: the row names no check this run can answer', 0.0, []
     cs = [(k, 'NOTRUN' if v == 'SKIP' else v, why, sec, v) for k, v, why, sec in cs]  # the row here: a skipped check is NOTRUN
     v = worst(c[1] for c in cs)
-    return v, '; '.join(c[2] for c in cs if c[1] == v), sum(c[3] for c in cs), cs
+    # each reason once; a group's wall once however many of its gates or repetitions the row asks (G: each test's own time)
+    wall = sum({c[0] if c[0].startswith('G/') else c[0].split('/')[0]: c[3] for c in cs}.values())
+    return v, '; '.join(dict.fromkeys(c[2] for c in cs if c[1] == v)), wall, cs
 
 
 def descendants(pid):

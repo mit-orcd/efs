@@ -245,6 +245,13 @@ class Plan(unittest.TestCase):
             self.assertIn('K197: test test_rdma_message is in no recorded command line of make test-all', errs)
         self.assertTrue(any('tests/test_rdma_message;' in h for h in recorded_heads(ROOT)))
 
+    def test_row_wall_and_reason_count_each_group_once(self):
+        cs = [('Q6T/identity', 'SKIP', 'skipped in this attempt: X', 100.0), ('Q6T/soak', 'SKIP', 'skipped in this attempt: X', 100.0),
+              ('OT/one', 'SKIP', 'one cut', 50.0), ('G/test_a', 'PASS', 'test_a ok', 2.0), ('G/test_b', 'PASS', 'test_b ok', 3.0)]
+        with mock.patch.object(cr, 'checks', return_value=cs):
+            v, why, wall, _ = cr.row_result({'row': 'K1', 'tier': 'a', 'groups': 'G,Q6T,OT'}, {}, None, None, None)
+        self.assertEqual((v, why, wall), ('NOTRUN', 'skipped in this attempt: X; one cut', 155.0))
+
     def test_decoder_group(self):
         """DC runs every target at once under a ceiling that fits the longest one, and refuses a host with too few cores."""
         g = next(x for x in cr.table(ROOT / 'scripts/candidate_groups.tsv') if x['group'] == 'DC')
