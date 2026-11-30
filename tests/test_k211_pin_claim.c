@@ -51,13 +51,11 @@ static int a_resolve(void *ctx, const struct efs_txid *t, const struct efs_txn_p
 }
 static const struct efs_meta_append_ops a_ops = {a_prepare, a_decide, a_resolve};
 
-static void appender(struct fixture *f)
+static void appender(void)
 {
     memset(&g_appender, 0, sizeof(g_appender));
     g_appender.client_uuid[15] = 0x42;
     g_appender.session_epoch = 1;
-    for (uint32_t shard = 0; shard < EFS_SESSION_BITS; shard++)
-        (void)efs_session_establish(f->kv, shard, g_appender.client_uuid, 1);
 }
 
 /* One 100-byte reservation: through the transaction, or as the one-shard atomic entry. *off: where it starts. */
@@ -68,6 +66,7 @@ static int reserve_as(struct fixture *f, uint64_t seq, int atomic, uint64_t *off
     struct efs_meta_append_plan *plan = calloc(1, sizeof(*plan));
     struct efs_txid t;
 
+    (void)efs_session_establish(f->kv, f->ish, g_appender.client_uuid, 1); /* the shard an append is admitted on */
     q.id = g_appender;
     q.id.seq = seq;
     int rc = efs_meta_capture_append(f->kv, f->ino, 100, &q, coord_fn, &cc, plan);
@@ -90,7 +89,7 @@ static int reserve(struct fixture *f, uint64_t seq, uint64_t *off) { return rese
 static void start(struct fixture *f)
 {
     setup(f);
-    appender(f);
+    appender();
 }
 
 /* A staged publication of chunk 1 that claims `claim`, without its pin. */
