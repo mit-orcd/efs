@@ -113,7 +113,7 @@ static uint32_t data_chunk_size(void){return LEN;}
 static void dcache_install_image(struct dcache_ent *e,uint8_t *img,uint32_t len,uint64_t seq)
 {(void)e;(void)img;(void)len;(void)seq;}
 uint64_t efs_client_epoch_get(efs_ino_t ino){(void)ino;return 0;}
-static uint64_t shown;
+static uint64_t shown,shown_by_put; /* an epoch a reply first shows while the PUT runs; 0 = none */
 int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e){(void)ino;*e=shown;return EFS_OK;}
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *bits)
 {(void)ino;(void)lo;(void)hi;bits[0]=0;return EFS_OK;}
@@ -141,6 +141,7 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_t len,uint64_t bg,
                           uint64_t seq,uint32_t end,uint32_t doff,uint32_t dlen,const struct efs_chunk_entry *obs)
 {
+ if(shown_by_put){shown=shown_by_put;}
  put_end=end;assert(len==LEN);nput++;put_bg=bg;put_seq=seq;put_off=doff;put_len=dlen;memcpy(put_img,chunk,len);
  uint64_t object=++next_object;
  struct efs_put_ticket t={.object=object,.id={.seq=object},.inode_gen=1,.fragment_len=LEN/2,.member_mask=7};
@@ -257,7 +258,16 @@ int main(void)
  slot.base_gen=EFS_CHUNK_BASE_UNCOND;shown=7;
  assert(dcache_replay_stale_ex_budgeted(INO,CI,1)==EFS_OK&&nput==1);
  if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7&&!slot.pending_cycle.generation);
- free(slot.data);shown=0;
+ free(slot.data);
+ /* K208: a truncate first shown while the PUT runs is newer than what the image rests on: it stays out of the
+  * baseline, so the refusal that follows counts as movement. */
+ for(int absent=1;absent>=0;absent--) { /* an absent row, and a fetched one */
+  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.have_base=1;
+  slot.base_gen=EFS_CHUNK_BASE_UNCOND;shown=7;shown_by_put=9;if(!absent){row.read_view.count=1;}
+  assert(dcache_replay_stale_ex_budgeted(INO,CI,absent)==EFS_OK&&nput==1&&shown==9);
+  if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7);
+  free(slot.data);shown=shown_by_put=0;
+ }
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;
  built=round_after_stale(&rc,&rec);

@@ -37,7 +37,7 @@ MUTANTS = {  # name: ([(old, new)], cases that must fail)
 ''')], 'last-count'),
     'spent after the shard is unlocked': ([
         ('                        found = 1;\n                        if (is_full) {', '                        found = 1;\n                        full = is_full;\n                        if (0) {'),
-        ('                int found = 0;\n', '                int found = 0;\n                int full = 0;\n'),
+        ('                int found = 0, pwhole = 0;\n', '                int found = 0, pwhole = 0;\n                int full = 0;\n'),
         ('                st = dcache_steal_dirty(pino, pci,', '''                if (full) {
                     uint64_t c = __atomic_load_n(&g_reclaim.complete, __ATOMIC_SEQ_CST);
                     while (c && !__atomic_compare_exchange_n(&g_reclaim.complete, &c, c - 1, 0,

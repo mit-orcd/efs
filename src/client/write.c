@@ -1131,8 +1131,55 @@ static void pub_ask_missed_locked(void)
     }
 }
 
+/* K171: the files whose REPORT failed and kept their records, oldest first. Nothing
+ * says when the next may succeed except a REPORT that does: each of those asks for
+ * one, while the one asked before is done. A count above PUB_SLOTS: too many to
+ * keep, ask for the whole set. Under dirty_mu. */
+static efs_ino_t pub_failed[PUB_SLOTS], pub_retrying;
+static unsigned pub_failed_n;
+
+static void pub_fail_locked(efs_ino_t ino)
+{
+    unsigned i = 0;
+    if (pub_failed_n > PUB_SLOTS)
+        return;
+    while (i < pub_failed_n && pub_failed[i] != ino)
+        i++;
+    if (i < pub_failed_n)
+        return;
+    if (i < PUB_SLOTS)
+        pub_failed[i] = ino;
+    pub_failed_n++;
+}
+
+static void report_ask_failed(void)
+{
+    pthread_mutex_lock(&g_client.dirty_mu);
+    if (g_client.meta_flush_started &&
+        !(pub_retrying && (pub_has_locked(pub_retrying) || idirty_find(pub_retrying)))) {
+        while (pub_failed_n) {
+            efs_ino_t ino = 0;
+            if (pub_failed_n > PUB_SLOTS) {
+                pub_failed_n = 0;
+            } else {
+                ino = pub_failed[0];
+                memmove(pub_failed, pub_failed + 1,
+                        --pub_failed_n * sizeof(pub_failed[0]));
+                if (!idirty_find(ino))
+                    continue; /* published since */
+            }
+            pub_retrying = ino;
+            meta_flush_queue(ino, 10);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+}
+
 static void pub_free_locked(int slot)
 {
+    if (pub_retrying && pub_slot_holds(slot, pub_retrying))
+        pub_retrying = 0;
     pub_moved_locked(slot);
     pub_unfollow_locked(slot);
     pub_slots[slot] = (struct pub_slot){0};
@@ -1883,11 +1930,15 @@ static void dirty_snap_remark_locked(struct dirty_snap *ds)
     pthread_mutex_lock(&g_client.dirty_mu);
     for (uint64_t i = 0; ds->ino_keys && i <= ds->ino_mask; ++i) {
         struct ino_dirty *r = ds->ino_keys[i] ? idirty_find(ds->ino_keys[i]) : NULL;
+        if (r)
+            pub_fail_locked(ds->ino_keys[i]);
         if (r && ds->since_ms && ds->since_ms < r->since_ms)
             r->since_ms = ds->since_ms;
     }
     for (uint64_t i = 0; i < ds->chunk_count; ++i) {
         struct ino_dirty *r = ds->chunk_inos[i] ? idirty_find(ds->chunk_inos[i]) : NULL;
+        if (r)
+            pub_fail_locked(ds->chunk_inos[i]);
         if (r && ds->since_ms && ds->since_ms < r->since_ms)
             r->since_ms = ds->since_ms;
     }
@@ -3648,8 +3699,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
          * for their writer, whose end asks. */
-        if (rc == EFS_OK)
+        if (rc == EFS_OK) {
             report_drain_again(10);
+            report_ask_failed();
+        }
     } else {
         /* Re-mark first, release the slot second, so the inodes never
          * read clean in between (the evictor would drop a row with
@@ -8561,6 +8614,7 @@ struct flush_pipe {
     uint8_t *copies[EFS_WRITE_PIPELINE];
     uint32_t lens[EFS_WRITE_PIPELINE];
     uint32_t n;
+    uint32_t ok; /* chunks with nothing left to send: stored, superseded or gone */
     int rc;
 };
 
@@ -8579,6 +8633,7 @@ static int flush_pipe_drain(struct flush_pipe *p)
     for (i = 0; i < p->n; i++) {
         int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
+        p->ok += rc == EFS_OK;
         /* A real error from another job must not be hidden by a budget cut. */
         if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
                                rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
@@ -10834,6 +10889,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         pthread_mutex_unlock(io);
         return rc;
     }
+    /* K208: read before the PUT, so a truncate a reply first shows during it counts as movement after the rebase. */
+    uint64_t rebased_at = dcache_cycle_epoch(ino, obs.read_view.fence_epoch);
     /* A matching base object does not make our body the complete current
      * image: newer spans can hang off that same base (W38). Preserve the
      * fetched span bytes and overlay only our owned ranges in that case.
@@ -10908,7 +10965,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             e->mutation == mutation && e->object_seq == seq) {
             e->pending_cycle = (struct efs_wb_cycle_state){
                 .operation = mutation, .generation = obs.generation,
-                .epoch = dcache_cycle_epoch(ino, obs.read_view.fence_epoch), .spans = obs.ndelta,
+                .epoch = rebased_at, .spans = obs.ndelta,
                 .valid = 1};
             e->pending_seq = seq;
             e->pending_sent = 0;
@@ -10963,6 +11020,8 @@ static struct {
     /* dcache_kick_complete calls, never lowered: a walk that found nothing
      * empties `complete` only if this stood still since before it (K171). */
     uint64_t full_kicks;
+    /* Whole chunks claimed and not stored (K171). Under `mu`. */
+    uint64_t owed;
     /* Workers inside cond_wait. A kick takes `mu` only when this is
      * non-zero (Oct 1 2026, fstor007 20 GiB dd: `dcache_kick_complete`
      * ran 8× per 1 MiB write and every finished sweep broadcast to the
@@ -11063,6 +11122,7 @@ static void *dcache_reclaim_main(void *arg)
 
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
+        uint32_t claimed = 0, whole = 0, stored = 0;
         /* Up to one pipeline of PUTs in flight (the close path's
          * flush_pipe), not one chunk then a wait. Full overwrites are
          * taken even under the dirty cap; partial have_base chunks only
@@ -11080,7 +11140,7 @@ static void *dcache_reclaim_main(void *arg)
                                                 __ATOMIC_RELAXED);
                 efs_ino_t pino = 0;
                 uint32_t pci = 0;
-                int found = 0;
+                int found = 0, pwhole = 0;
                 int sh;
                 uint64_t kicked;
                 uint8_t *copy = NULL;
@@ -11111,6 +11171,7 @@ static void *dcache_reclaim_main(void *arg)
                         if (!is_full && dirty <= g_reclaim.lim)
                             continue;
                         e->reclaim_claimed = 1;
+                        pwhole = is_full;
                         pino = e->ino;
                         pci = e->ci;
                         found = 1;
@@ -11157,16 +11218,23 @@ static void *dcache_reclaim_main(void *arg)
                     pthread_mutex_unlock(mu);
                     if (st < 0 && dcache_retire_gone(pino, pci, st))
                         continue;
-                    if (st < 0)
+                    /* st 0: another thread took it, nothing is lost. */
+                    if (st < 0) {
+                        claimed++;
+                        whole += (uint32_t)pwhole;
                         pipe.rc = st;
+                    }
                     continue;
                 }
+                claimed++;
+                whole += (uint32_t)pwhole;
                 npopped++;
                 if (flush_pipe_add(&pipe, pino, pci, copy, len, bg, seq, end, doff,
                                    dlen, have_obs ? &obs : NULL) != EFS_OK)
                     break;
             }
             refused = flush_pipe_drain(&pipe) == EFS_ERR_QUOTA;
+            stored = pipe.ok;
         }
         pthread_mutex_lock(&g_reclaim.mu);
         g_reclaim.active--;
@@ -11174,6 +11242,20 @@ static void *dcache_reclaim_main(void *arg)
          * or the same chunks are sent again at once, for ever. */
         if (refused) /* leftover whole-chunk kicks would keep it running */
             __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST);
+        /* K171: a whole chunk whose take or PUT failed keeps its count. Nothing says
+         * when the next may work except a chunk that gets done (stored, superseded or
+         * gone): each of those gives one back, so a chunk is sent again at most once
+         * per chunk done. */
+        if (!refused) {
+            g_reclaim.owed += claimed - stored < whole ? claimed - stored : whole;
+            uint64_t back = g_reclaim.owed < stored ? g_reclaim.owed : stored;
+            if (back) {
+                g_reclaim.owed -= back;
+                /* full_kicks first, as dcache_kick_complete. */
+                __atomic_add_fetch(&g_reclaim.full_kicks, 1, __ATOMIC_SEQ_CST);
+                __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);
+            }
+        }
         if (npopped == 0 || refused) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
