@@ -8,8 +8,10 @@ make -j8 all tests/faults/efsd > $O/build.log 2>&1; echo "build rc=$?"
 sha256sum tests/faults/efsd efs-fuse
 C="test_txn test_txn_retire test_meta_apply test_pub_stage test_k211_pin_claim test_sim test_append_cleanup test_lane_bootstrap_recovery test_mtime_barrier
  test_append_receipt test_expiry test_kv_reader_gate test_lock test_namespace_session test_retained_namespace_audit
- test_session_fence_guard test_reduce_scan_unlocked test_session test_txn_resolve_faults"
+ test_session_fence_guard test_session test_txn_resolve_faults"
 for t in $C; do { make -s tests/$t && timeout 600 ./tests/$t; } > $O/$t.log 2>&1; echo "$t rc=$?"; done
+{ make -s tests/faults/test_reduce_scan_unlocked && timeout 600 ./tests/faults/test_reduce_scan_unlocked; } > $O/test_reduce_scan_unlocked.log 2>&1
+echo "test_reduce_scan_unlocked rc=$?"
 P="submit_unknown_tag txn_decision_sweep close_effects k136_stage_hint_fill k165_drop_faults propose_hold_ownership
  alloc_value_guard txn_batch_apply txn_batch_mixed put_drain mtime_prepare_batch
  append_owner_guard u4_utimens_receipt k134_mtime_rerun txn_stack_frames k136_parent_lifetime pending_create_command
@@ -35,13 +37,18 @@ timeout 1800 python3 scripts/evidence/k205/mutants_utimens.py . > $O/mutants.log
 } > $O/san.list
 for mode in tsan asan; do
   L=$O/san-$mode; mkdir -p $L $O/shim-$mode
-  case $mode in tsan) f="-fsanitize=thread" ;; *) f="-fsanitize=address,undefined -fno-omit-frame-pointer" ;; esac
+  # -Wno-tsan: two harnesses include apply_ring.h, whose fence gcc refuses to instrument under their -Werror
+  case $mode in tsan) f="-fsanitize=thread -Wno-tsan" ;; *) f="-fsanitize=address,undefined -fno-omit-frame-pointer" ;; esac
   printf '#!/bin/sh\nexec /usr/bin/gcc %s "$@"\n' "$f" > $O/shim-$mode/cc; chmod 755 $O/shim-$mode/cc
   EFS_SAN_LOGDIR=$L EFS_SAN_ONLY="meta_apply txn k205_forward_cut_live" timeout 1500 bash tests/sanitizer_check.sh $mode > $O/san-$mode.log 2>&1
   echo "san $mode default rc=$? $(grep '^VERDICT' $O/san-$mode.log)"
-  (cd $L/build && PATH=$O/shim-$mode:$PATH EFS_SAN_LIST=$O/san.list EFS_SAN_LOGDIR=$L-own \
+  cp $O/san.list $O/san-$mode.list; [ $mode = asan ] && sed -i '/^txn_apply_exact|/d' $O/san-$mode.list
+  (cd $L/build && PATH=$O/shim-$mode:$PATH EFS_SAN_LIST=$O/san-$mode.list EFS_SAN_LOGDIR=$L-own \
      timeout 1500 bash tests/sanitizer_check.sh $mode) > $O/san-$mode-own.log 2>&1
   echo "san $mode own rc=$? $(grep '^VERDICT' $O/san-$mode-own.log)"
 done
+# this harness never frees its own scan copies (dump_cb): its AddressSanitizer run has no leak check
+(cd $O/san-asan/build && PATH=$O/shim-asan:$PATH ASAN_OPTIONS=detect_leaks=0 timeout 600 python3 tests/test_txn_apply_exact.py) \
+  > $O/asan-txn_apply_exact.log 2>&1; echo "san asan txn_apply_exact, no leak check, rc=$?"
 echo "listeners=$(ss -ltnH | awk '{print $4}' | grep -cE ':187[0-9][0-9]$') mounts=$(grep -c efs-k205 /proc/mounts)"
 echo ALL-DONE

@@ -37,8 +37,10 @@ MUTANTS = [
     ('once-unset', H, '        ctx.once = 1;\n', '', py('test_mtime_prepare_batch')),
     ('group-is-shard', T, 'if (efs_raft_shard_group(coord) != efs_raft_shard_group(key_shard(key)))',
      'if (coord != key_shard(key))', C),
-    ('gate-no-decode', H, '(cmd[0] == EFS_MD_CMD_PREPARE && efs_txn_prepare_decode(cmd, clen, &prep) != EFS_OK) ||', '', S),
-    ('batch-no-decode', H, ' ||\n            (cmd[1] == EFS_MD_CMD_PREPARE && efs_txn_prepare_decode(cmd + at, len, &prep) != EFS_OK))', ')', S),
+    ('gate-no-decode', H, 'efs_txn_prepare_decode(cmd, clen, &prep) != EFS_OK) ||',
+     'efs_txn_prepare_decode(cmd, clen, &prep) == 1) ||', S),
+    ('batch-no-decode', H, 'efs_txn_prepare_decode(cmd + at, len, &prep) != EFS_OK))',
+     'efs_txn_prepare_decode(cmd + at, len, &prep) == 1))', S),
     ('apply-ignores-decode', H, 'if (efs_txn_prepare_decode(cmd, clen, &c) != EFS_OK)\n            break;',
      'efs_txn_prepare_decode(cmd, clen, &c);', py('test_txn_batch_apply')),
     ('parts-zero', I, '!cmd[18] || ', '', S),
@@ -71,6 +73,8 @@ for name, rel, old, new, cmd in MUTANTS:
         path.write_text(text.replace(old, new))
         p = subprocess.run(cmd, cwd=tree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
         said = [x for x in p.stdout.splitlines() if 'FAIL' in x or 'Assert' in x or 'error' in x.lower()]
+        if said and 'raise CalledProcessError' in said[0]:  # a compiled test failed: say how it ended
+            said = [p.stdout.strip().splitlines()[-1][-60:]]
         print(f'{name}: {"killed" if p.returncode else "SURVIVED"} rc={p.returncode} {said[:1]}', flush=True)
         if not p.returncode:
             bad.append(name)
