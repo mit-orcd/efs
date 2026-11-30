@@ -1,7 +1,10 @@
 # K204: the finisher retires queued publications in one log entry a group (Nov 30)
 
 Rows: [K204](../k/K204.md) (refused shrinks beside a writer); the cause is [the retire-lag page](k204-retire-lag-20261130.md).
-Release gate: NOTRUN (the lead gates the landing). **Verdict: RESULT_VERDICT**
+Release gate: NOTRUN (the lead gates the landing). **Verdict: FAIL on one point of
+condition 2.** The clean-up lag is gone: with one member leading both groups `ftruncate()` `EBUSY` went from 39 calls in
+10 runs to 0 in 10. In that layout the writer got [`fsync()` `EIO`](#fsync-eio-beside-the-shrinks) 23 times against 9,
+and its `fsync()` p99 was 39 ms higher.
 
 ## In POSIX terms
 
@@ -10,6 +13,9 @@ unchanged. Each of A's committed `fsync()`s leaves a mark on the file until a `T
 refused while one stands. One background thread of the serving member removed them one log round at a time; when that
 round is slower than the writer, the marks pile up for up to 18 s. Now the thread removes all that are queued in one
 round per metadata group.
+
+Not fixed, and more frequent per run in one layout: while mount B shrinks files, mount A's `fsync()` can return -1 `EIO`
+within about a second ([below](#fsync-eio-beside-the-shrinks)); both trees do it.
 
 ## Change (`adf184220`; `src/server/raft_host.c`)
 
@@ -51,8 +57,15 @@ python3 scripts/evidence/k204/old_binary_refuses.py /tmp/old_raft_host.c
    behind; the others of the entry still retire and drop their marks. The finisher sees one answer for the whole entry:
    forwarded, it counts all of them as failed; on its own leader, all as retired (counters only, nothing is resent).
    11 of 11 source mutants fail a harness (Mac, `adf184220`).
-2. **Placed leadership, before and after:** below.
-3. **Why a retire costs more when one member leads both groups:** RESULT_COND3
+2. **Placed leadership, before and after:** [below](#placed-leadership-before-and-after). Queue, mark age, shrinks and
+   `ftruncate()` `EBUSY` as expected. "`fsync()` latency not worse": **not met** when one member leads both groups
+   (p99, median of runs, 543 to 582 ms, with nine times as many shrinks running; the runs' ranges overlap), and
+   `fsync()` `EIO` is more frequent there.
+3. **Why a retire costs more when one member leads both groups: not determined.** Measured, a finisher round's p50 is
+   16.2 to 17.4 ms in that layout, 6.3 to 7.3 ms split and 11.3 to 11.7 ms with every retire forwarded, the same before
+   and after: batching does not make a round cheaper, it puts up to 26 retires into one. By the layout alone, member 1
+   then leads every entry of both groups and serves every report and shrink, where the split layout gives member 2 half
+   of the leading. No profile of CPU, log sync or locks was taken.
 4. **A writer faster than the batch:** unchanged. The queue holds 1,024; a publication that finds it full is only
    counted (`fin_full`) and left to the recovery pass and the decision sweep.
 5. **Resend and replay:** a forwarded batch whose leader changes is sent to the new leader (`host_cmd_resendable`); a
@@ -78,7 +91,66 @@ RESULT_TESTS
 
 ## Placed leadership: before and after
 
-RESULT_STRESS
+fcstor011, Nov 30 about 20:00 to 21:06 UTC; 3 members on loopback TCP, `--quota 1G`, 2 mounts, 16 files: mount A one
+thread a file (`pwrite()` 1 MiB, `fsync()`), mount B one `ftruncate()` every 0.3 s, 4 KiB off one file's far end in turn;
+150 s a run. Leadership of groups 0 and 2 placed before the mounts; no run changed leaders. 10, 10 and 3 pairs, all 46
+runs and the probe exit 0. Ranges are over a cell's runs.
+
+| Layout (leaders of groups 0, 2) | one (1,1) before | after | split (1,2) before | after | forwarded (2,1) before | after |
+|---|---|---|---|---|---|---|
+| runs | 10 | 10 | 10 | 10 | 3 | 3 |
+| `ftruncate()` returned 0, all runs | 313 | 2,815 | 3,666 | 3,728 | 1,083 | 1,097 |
+| `ftruncate()` `EBUSY`, calls (runs) | 39 (6) | 0 | 0 | 0 | 0 | 0 |
+| **`fsync()` `EIO`, calls (runs)** | **9 (6)** | **23 (10)** | **1 (1)** | **0** | **0** | **0** |
+| `fsync()` returned 0, all runs | 80,828 | 80,104 | 82,888 | 83,202 | 25,322 | 25,420 |
+| `fsync()` ms p50 / p90 / p99, median of runs | 283 / 408 / 543 | 284 / 415 / 582 | 275 / 402 / 564 | 273 / 409 / 574 | 267 / 397 / 568 | 266 / 398 / 564 |
+| `fsync()` longest ms | 734 to 2177 | 756 to 2796 | 974 to 3782 | 805 to 1209 | 1019 to 1117 | 939 to 1103 |
+| decision sweeper takes | 153 | 0 | 0 | 0 | 0 | 0 |
+| finisher round p50 ms | 16.2 to 17.4 | 16.2 to 17.0 | 6.3 to 7.0 | 6.6 to 7.3 | 11.3 to 11.7 | 11.4 to 11.7 |
+| retires in a round, largest | 1 | 22 to 26 | 1 | 13 to 16 | 1 | 13 to 15 |
+| finisher queue, largest | 229 to 486 | 22 to 26 | 12 to 16 | 13 to 16 | 14 to 16 | 13 to 15 |
+| finisher queue at 140 s | 67 to 454 | 1 to 16 | 1 to 2 | 1 to 4 | 1 | 1 |
+| longest wait in the queue, s | 4.33 to 9.66 | 0.39 to 1.00 | 0.19 to 0.29 | 0.16 to 0.26 | 0.28 to 0.31 | 0.19 to 0.25 |
+| decided to retired p50 ms | 2473 to 6283 | 44 to 46 | 30 to 34 | 26 to 28 | 48 to 51 | 33 |
+| decided to retired max ms | 4359 to 9700 | 434 to 1134 | 228 to 412 | 230 to 362 | 324 to 359 | 242 to 325 |
+| finisher busy, % | 100 | 69 to 73 | 47 to 52 | 36 to 40 | 74 to 77 | 53 to 55 |
+
+In every run: queue never full, nothing dropped, every decided publication retired. The telemetry queue dropped 3 to 79
+log records a member a run.
+
+## `fsync()` `EIO` beside the shrinks
+
+**In POSIX terms.** On a healthy cluster with no leader change, mount A's `fsync()` returns -1 `EIO` while mount B
+shrinks files at the far end, cutting none of A's bytes; the calls the run logs list took 0.4 to 1.1 s. POSIX expects 0.
+What the file holds afterwards was not read.
+
+* One member leading both groups, `EIO` a run: before 2, 2, 1, 0, 2, 0, 1, 0, 1, 0; after 1, 2, 2, 3, 1, 5, 4, 2, 1, 2.
+  That is 0.011% against 0.029% of the writer's calls, and 2.9 against 0.82 for each 100 shrinks that returned 0. No
+  rule was fixed before the runs: an observation, not a tested difference.
+* The count of shrinks alone does not explain it: the split layout has more of them and 1 and 0 `EIO`.
+
+| All runs of a cell | one, before | one, after | split, before | split, after |
+|---|---|---|---|---|
+| publication reports refused at the unit (`rc=-13 phase=unit`) | 243 | 1,150 | 753 | 707 |
+| the same per shrink that returned 0 | 0.78 | 0.41 | 0.21 | 0.19 |
+| members' `(finisher abort)` lines | 105 | 455 | 142 | 151 |
+| mount's `report-no-progress` lines | 10 | 23 | 1 | 0 |
+| `fsync()` `EIO` | 9 | 23 | 1 | 0 |
+
+* **The chain.** The mount logs of the failed calls end `report-no-progress rounds=2`, `report-sync-fail ... rc=-14`.
+  In the one case read in the member logs (after, one, run 6, inode 20481) each of the two rounds is a report refused
+  `rc=-13` at the unit, then, on the resend under the same publication id, `txn-commit ... decide rc=-7 (finisher
+  abort)` and a reply `rc=-14` (matched by time: the abort line names no transaction). This is the chain the
+  [K211 page](k211-append-beside-pwrite-20261130.md#the-two-failures-without-the-stuck-state) traced for another
+  refusal: the resend loses to **its own** member's earlier abort. By reading, `host_pub_unit_commit`'s abort
+  (`host_pub_unit_abort`) records `ABORT` under the content-derived id, so no resend of that id can commit; no other
+  member's recovery is involved.
+* **This change does not touch that path** (by reading): the unit's abort is proposed by the report itself, not through
+  the finisher's queue, and the aborted verdict is kept after its retire. More shrinks get through, so more reports meet
+  one. Why a member leading both groups turns more of them into `EIO` is not determined.
+* Counted before on devel trees: the [shrink A/B page](k204-shrink-ebusy-ab-20261130.md) (22 and
+  7 calls in 24 runs a tree) and [the K171 page](k171-close-flush-deadline-20261125.md).
+  [K208](../k/K208.md)'s invariant (no `EIO` from `fsync()` on a healthy cluster) is what it breaks.
 
 ## Evidence
 
