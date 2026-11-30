@@ -358,6 +358,7 @@ PLAIN_OK = {
     'server_raft_host_rename_at': (2, 'the source parent (a resolved directory, it holds the source name) and the replaced victim (NOT_FOUND becomes STALE, the client re-runs)'),
     'host_resolve_caught_up': (1, 'NOT_FOUND maps to BUSY: the caller retries'),
     'host_append_owner': (1, 'the content epoch for a granted reply, with no quorum read: a miss answers epoch 0, which only makes a later owed end refused'),
+    'host_pins_finish': (1, 'the generation under which a shrink looks up publication pins; a directory has none'),
     'host_pub_pack_inner': (1, 'publication of a file that has a lane; directories are not published'),
     'host_pub_unit_commit': (1, 'publication of a file; directories are not published'),
     'host_report_once': (2, 'REPORT is for files (lanes and sizes); directories do not report (K165: the body of server_raft_host_report, which only reruns it at the wait phase)'),

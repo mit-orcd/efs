@@ -21,7 +21,11 @@ code=r'''
 #include <stdio.h>
 #define HOST_READ_TRIES 80
 #define HOST_TICK_US 5000
-struct efs_raft_host {int raft_id;};
+#define HOST_SESS_GET 0
+struct efs_raft_host {int raft_id;int gv;};
+#define HOST_CUT_MARK 2
+static struct { struct { int cut; } lw; } *host_submit_fwd; /* K205: not a re-sending forward */
+static void host_peers_get(const int *gv, uint32_t *missed, uint32_t *marked) { (void)gv; *missed = *marked = 0; }
 static uint64_t now_ms=10000,deadline;
 static unsigned calls,expired_calls;
 static int no_peer,succeed,noted_rid;

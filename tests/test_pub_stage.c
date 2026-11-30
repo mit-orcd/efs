@@ -905,8 +905,62 @@ static void test_utimens_own_group(void)
     efs_kv_mem_free(b.kv);
 }
 
+struct pin_key { uint8_t k[EFS_KV_KEY_MAX]; uint32_t n; };
+static int pin_key_cb(void *user, const uint8_t *k, uint32_t klen, const uint8_t *v, uint32_t vlen)
+{
+    struct pin_key *p = user;
+    (void)v;
+    (void)vlen;
+    if (klen == 40 && k[19] == 0xff) { /* a retention pin: prefix, pin lane, txid */
+        memcpy(p->k, k, klen);
+        p->n = klen;
+    }
+    return 0;
+}
+
+/* K204: the pins of a file name their owners (a shrink finishes the decided ones), up to the caller's cap. */
+static void test_k204_pin_owners(void)
+{
+    struct fixture f;
+    struct efs_txid t, t3, own[2];
+    struct efs_txn_parts oparts[2];
+    uint32_t n = 9;
+
+    setup(&f);
+    mint(&t, 20);
+    mint(&t3, 22);
+    struct efs_txn_parts parts = parts_for(&f, &t), parts3 = parts_for(&f, &t3);
+
+    CHECK(efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) == EFS_OK && n == 0,
+          "K204: no pin, no owner");
+    CHECK(prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) == EFS_OK && n == 1 &&
+          !memcmp(own[0].bytes, t.bytes, EFS_TXN_ID_LEN) && oparts[0].n == parts.n &&
+          !memcmp(oparts[0].shard, parts.shard, parts.n * sizeof(parts.shard[0])),
+          "K204: the pin names its owner");
+    CHECK(prep_pin(&f, &t3, &parts3, f.row.content_epoch) == EFS_OK &&
+          efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 1, &n) == EFS_OK && n == 1 &&
+          efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) == EFS_OK && n == 2,
+          "K204: up to cap owners");
+    CHECK(efs_meta_pub_pins(f.kv, f.ino, f.row.generation + 1, own, oparts, 2, &n) == EFS_OK && n == 0,
+          "K204: another generation's pins are not this file's");
+    CHECK(efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 0, &n) == EFS_ERR_INVAL,
+          "K204: no room");
+    CHECK(efs_txn_drop(f.kv, &t, f.ish) == EFS_OK && efs_txn_drop(f.kv, &t3, f.ish) == EFS_OK &&
+          efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) == EFS_OK && n == 0,
+          "K204: no owner left");
+    struct pin_key pk = {.n = 0};
+    CHECK(prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_kv_scan(f.kv, pin_key_cb, &pk) == EFS_OK && pk.n == 40 &&
+          efs_kv_put(f.kv, pk.k, pk.n, (const uint8_t *)"x", 1) == EFS_OK &&
+          efs_meta_pub_pins(f.kv, f.ino, f.row.generation, own, oparts, 2, &n) != EFS_OK && n == 0,
+          "K204: a pin that does not parse is an error, never an owner");
+    efs_kv_mem_free(f.kv);
+}
+
 int main(void)
 {
+    test_k204_pin_owners();
     test_encoding();
     test_commit();
     test_abort_and_refusals();

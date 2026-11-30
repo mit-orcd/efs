@@ -10,12 +10,19 @@
 struct efs_wb_error_state {
     uint64_t sequence;
     uint64_t unresolved;
+    uint64_t lost; /* sequence of the newest bytes discarded for good */
 };
 
 static inline void efs_wb_error_add(struct efs_wb_error_state *s)
 {
     ++s->sequence;
     ++s->unresolved;
+}
+
+/* Bytes discarded for good: a description that has not observed this gets EIO, whatever it recovered itself. */
+static inline void efs_wb_error_lose(struct efs_wb_error_state *s)
+{
+    s->lost = ++s->sequence;
 }
 
 /* Call only after that record's publication succeeds. */
@@ -32,7 +39,7 @@ static inline int efs_wb_error_resolve(struct efs_wb_error_state *s)
 static inline int efs_wb_error_sync(const struct efs_wb_error_state *s,
                                    uint64_t *cursor, int recovered_here)
 {
-    int error = s->unresolved || (!recovered_here && *cursor != s->sequence);
+    int error = s->unresolved || *cursor < s->lost || (!recovered_here && *cursor != s->sequence);
     *cursor = s->sequence;
     return error;
 }

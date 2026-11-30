@@ -129,7 +129,45 @@ int main(void) {
  return 0;
 }
 '''
+# K205: after each cycle the thread tells the Raft host which members missed the probe or are marked, outside
+# s->lock (the call takes the host's leader_mu).
+assert """hb_member_sets(probe, np, &missed, &marked);
+        pthread_mutex_unlock(&s->lock);
+        server_raft_host_peers_heard(missed, marked);""" in text[thread_start:start]
+
+
+def piece(first, last):
+    a = text.index(first)
+    return text[a:text.index(last, a) + len(last)]
+
+
+sets = r'''
+#include <assert.h>
+#include <stdint.h>
+#define EFS_MAX_NODES 16
+typedef uint32_t efs_node_id_t;
+''' + piece('struct hb_peer {', '/* by node id, under s->lock */') + '\n' + piece('struct hb_probe {', '\n};') + '\n' + \
+    piece('static void hb_member_sets(', '\n}') + r'''
+int main(void)
+{
+ /* Bit = node id - 1, from this cycle's probed members only; a miss and the mark are separate sets. */
+ struct hb_probe probe[3]={{.id=2},{.id=3},{.id=16}};uint32_t missed=~0u,marked=~0u;
+ hb_member_sets(probe,3,&missed,&marked);assert(!missed && !marked);
+ hb_peer[2].streak=1;hb_peer[16].streak=3;hb_peer[16].down_until_ms=5;hb_peer[4].streak=3;hb_peer[4].down_until_ms=5;
+ hb_member_sets(probe,3,&missed,&marked);assert(missed==(1u<<1|1u<<15) && marked==1u<<15);
+ hb_peer[16]=(struct hb_peer){0};
+ hb_member_sets(probe,3,&missed,&marked);assert(missed==1u<<1 && !marked);
+ hb_member_sets(probe,0,&missed,&marked);assert(!missed && !marked);
+ return 0;
+}
+'''
 with tempfile.TemporaryDirectory(prefix='efs-heartbeat-stop-') as directory:
+    members = Path(directory) / 'sets.c'
+    members.write_text(sets)
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + [
+        '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(members), '-o', str(members.with_suffix(''))], check=True)
+    subprocess.run(wrap() + [str(members.with_suffix(''))], check=True, timeout=15)
+    print('heartbeat member sets: missed and marked of the probed members, bit = node id - 1 PASS', flush=True)
     source = Path(directory) / 'stop.c'
     binary = source.with_suffix('')
     source.write_text(code)

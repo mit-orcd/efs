@@ -7,7 +7,8 @@ lanes of the file and is about to propose the TRUNCATE entry, it ends (status 86
 pins stand with no decision row.
   1. an 8 MiB file is written (its lanes spread over both groups) and closed;
   2. the truncate to 1000000 bytes runs; node 3 logs `truncate pinned ... pins=N` (N > 0) and exits;
-  3. a surviving member's recovery pass finds the standing pin, DECIDEs ABORT in the coordinator group (no decision
+  3. (the survivors run with EFS_FAULT_TRUNC_NO_OWN: the caller's repeat would otherwise end its own marks, K204)
+     a surviving member's recovery pass finds the standing pin, DECIDEs ABORT in the coordinator group (no decision
      row existed, so nothing says COMMIT) and RESOLVEs the pin: the log line `txn-recover ... -> ABORT`;
   4. the pin is gone: the whole file is overwritten through the mount (every lane, so every pinned row is written
      by a plain writer) and fsynced within the bound, and the file reads back whole.
@@ -35,7 +36,8 @@ def main():
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1,
-                    extra_env={'EFS_FAULT_MEMBER_EXIT': 'truncate-pinned'} if i == DIE_NODE else None)
+                    extra_env={'EFS_FAULT_MEMBER_EXIT': 'truncate-pinned'} if i == DIE_NODE
+                    else {'EFS_FAULT_TRUNC_NO_OWN': '1'})
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, DIE_NODE, groups=(0, 2), timeout=15)
         m = k.Mount(c, MOUNT_NODE, 'mnt')

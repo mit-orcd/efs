@@ -65,6 +65,11 @@ static int spend(uint64_t takes){
 static int unit_wait_idle(efs_ino_t i){(void)i;return spend(wait_takes);}
 int efs_dcache_flush_ino(efs_ino_t i){(void)i;flushes++;flush_deadline=deadline;return spend(flush_takes);}
 int efs_dcache_flush_all(void){return efs_dcache_flush_ino(0);}
+static int full_now, full_since, fenced;
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 5;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return full_now;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){assert(mark==5);return full_since;}
+static __attribute__((unused)) int efs_client_session_fenced(void){return fenced;}
 static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){
  (void)ino;(void)sync;assert(runs<4);
  seen_deadline[runs]=deadline;seen_end[runs]=end;
@@ -109,6 +114,16 @@ int main(void){
  reset(31000);plan[0]=PARTIAL(9000);plan[1]=HELD;plan[2]=DONE;flush_takes=9000;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && flush_deadline==31000);
  assert(seen_deadline[1]==17000 && seen_deadline[2]==27020 && seen_end[2]==31000);
+ /* K201: records still held when the caller's time is over are ENOSPC's on a full store, whether the cluster is
+  * full now or a store was refused during this call, and stay EBUSY otherwise or once the session is fenced. */
+ const struct { int now_, since_, fenced_, want; } full[] = {
+  {0,0,0,EFS_ERR_BUSY},{1,0,0,EFS_ERR_QUOTA},{0,1,0,EFS_ERR_QUOTA},{1,1,1,EFS_ERR_BUSY}};
+ for(int k=0;k<4;k++){
+  reset(31000);plan[0]=(struct run){EFS_ERR_AGAIN,0,31000};
+  full_now=full[k].now_;full_since=full[k].since_;fenced=full[k].fenced_;
+  assert(report_dirty_ino_complete(7,1,1)==full[k].want && runs==1);
+ }
+ full_now=full_since=fenced=0;
  /* Pressure publication still leaves held units dirty. */
  reset(31000);plan[0]=HELD;
  assert(report_dirty_ino_complete(7,1,0)==EFS_OK && runs==1 && !flushes && deadline==31000);

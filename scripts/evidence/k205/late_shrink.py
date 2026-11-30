@@ -12,7 +12,11 @@ handler runs on. A new mount then reads the whole file.
   newer  over (inside the old size, past 4096) | extend (a chunk never written before)
 PASS of a run: ftruncate() failed, pwrite() and fsync() returned success, the held request was released after
 SIGCONT and ended, and the new mount reads exactly the old bytes with the newer ones on top. LOST: any of those bytes
-differ. EFS_K205_PORTS=lo-hi bounds the listeners. Build first: make all tests/faults/efsd (after
+differ.
+EFS_K205_UNSYNCED=1: the member is resumed and the held request has ended before the fsync(), so the late shrink meets
+a newer pwrite() that is only in the mount. PASS: pwrite() and the later fsync() succeed and the new mount reads the
+newer bytes, on the old file ("uncut") or on the cut one ("cut", a hole between byte 4096 and them). LOST: fsync()
+returned 0 and the newer bytes are not read. WRONG: they are, but the file is neither. EFS_K205_PORTS=lo-hi bounds the listeners. Build first: make all tests/faults/efsd (after
 scripts/evidence/k205/trace_forward.py for the truncate-end lines). Linux, FUSE.
 """
 import errno, json, os, re, signal, socket, sys, tempfile, threading, time
@@ -42,6 +46,7 @@ if os.environ.get('EFS_K205_PORTS'):
     k33_daemons.free_port = free_port
 
 CUT = 4096
+UNSYNCED = os.environ.get('EFS_K205_UNSYNCED') == '1'
 POINTS = ('before', 'captured', 'propose')
 HOOK = {p: 'EFS_FAULT_TRUNC_HOLD_%s_FILE' % p.upper() for p in POINTS}
 CELLS = [(p, f, n) for p in POINTS for f in ('big', 'small') for n in ('over', 'extend')]
@@ -141,20 +146,23 @@ try:
             at, n = (CUT, 65536 if shape == 'big' else 4096) if newer == 'over' else (5 << 20, 65536)
             new = payload('new%d' % run, n)
             info['pwrite'] = timed(lambda: os.pwrite(fd, new, at))
-            info['fsync'] = timed(lambda: os.fsync(fd))
+            if not UNSYNCED:
+                info['fsync'] = timed(lambda: os.fsync(fd))
             want = bytearray(max(size, at + n))
             want[:size] = body
             want[at:at + n] = new
             released = len(lines(holder, HOOK[point] + ' released'))
             ended = len(lines(holder, r'truncate-end ino=%d ' % ino))
-            info['resumed_after_fsync'] = True
+            info['resumed_after_fsync'] = not UNSYNCED
             c.procs[holder].send_signal(signal.SIGCONT)
             release(gate(holder, point))
             until('the held request released', lambda: len(lines(holder, HOOK[point] + ' released')) > released)
             end_line = until('the held request ended', lambda: lines(holder, r'truncate-end ino=%d ' % ino)[ended:])
             info['late_end'] = [x.split('truncate-end ')[1] for x in end_line]
             info['why'] = sorted({x.split('raft-host: ')[1][:60] for x in lines(
-                holder, r'truncate refused.*ino=%d\b|truncate not applied ino=%d ' % (ino, ino))})
+                holder, r'truncate refused.*ino=%d\b|truncate not applied ino=%d |truncate abandoned.*ino=%d$' % (ino, ino, ino))})
+            if UNSYNCED:
+                info['fsync'] = timed(lambda: os.fsync(fd))
             view = Mount(c, 1 + run % 3, 'chk%d' % run)
             try:
                 got = (view.path / name).read_bytes()
@@ -167,6 +175,12 @@ try:
             ok = (info['ftruncate']['errno'] is not None and info['pwrite']['errno'] is None
                   and info['pwrite']['got'] == n and info['fsync']['errno'] is None)
             info['verdict'] = 'LOST' if ok and wrong else 'PASS' if ok else 'OTHER'
+            if UNSYNCED:
+                cut = body[:CUT] + bytes(at - CUT) + new
+                info['newer_read'] = got[at:at + n] == new
+                info['file_read'] = 'uncut' if got == bytes(want) else 'cut' if got == cut else 'neither'
+                info['verdict'] = ('OTHER' if not ok else 'LOST' if not info['newer_read'] else
+                                   'WRONG' if info['file_read'] == 'neither' else 'PASS')
         except (AssertionError, OSError) as x:
             info['verdict'] = 'BROKEN'
             info['error'] = str(x)[:300]
@@ -191,7 +205,8 @@ try:
     m.close()
 finally:
     summary = {'runs': len(results), 'asked': RUNS, 'work': str(work),
-               'verdicts': {v: sum(r['verdict'] == v for r in results) for v in ('PASS', 'LOST', 'OTHER', 'BROKEN')},
+               'unsynced': UNSYNCED, 'file_read': {v: sum(r.get('file_read') == v for r in results) for v in ('uncut', 'cut', 'neither')},
+               'verdicts': {v: sum(r['verdict'] == v for r in results) for v in ('PASS', 'LOST', 'WRONG', 'OTHER', 'BROKEN')},
                'ftruncate_errno': {}, 'fsync_errno': {}}
     for r in results:
         for key, field in (('ftruncate_errno', 'ftruncate'), ('fsync_errno', 'fsync')):

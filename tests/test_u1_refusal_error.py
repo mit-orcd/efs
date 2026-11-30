@@ -52,10 +52,10 @@ static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];
 static int steal_rc, steal_calls, put_calls;
 static uint32_t data_chunk_size(void){return 128*1024;}
 static int dcache_try_patch_run(efs_ino_t i,uint64_t off,uint32_t n,const uint8_t *p){(void)i;(void)off;(void)n;(void)p;return i==7||i==9?-1:0;}
-static int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uint64_t *g,uint64_t *q,uint32_t *o,uint32_t *l,struct efs_chunk_entry *obs,int *h){
- (void)i;(void)c;(void)b;(void)n;(void)g;(void)q;(void)o;(void)l;(void)obs;(void)h;steal_calls++;return steal_rc;}
-static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
- (void)i;(void)c;(void)p;(void)n;(void)bg;(void)q;(void)off;(void)len;(void)obs;put_calls++;return 0;}
+static int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uint64_t *g,uint64_t *q,uint32_t *e,uint32_t *o,uint32_t *l,struct efs_chunk_entry *obs,int *h){
+ (void)e;(void)i;(void)c;(void)b;(void)n;(void)g;(void)q;(void)o;(void)l;(void)obs;(void)h;steal_calls++;return steal_rc;}
+static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t end,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
+ (void)end;(void)i;(void)c;(void)p;(void)n;(void)bg;(void)q;(void)off;(void)len;(void)obs;put_calls++;return 0;}
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **c,uint32_t n){(void)j;(void)c;(void)n;put_calls++;return 0;}
 ''' + fn('wb_error_get') + '\n' + fn('wb_error_retire') + '\n' + fn('efs_wb_description_open') + '\n' + fn('efs_wb_description_close') + '\n' + fn('efs_wb_description_sync') + '\n' + fn('wb_error_record_lost') + '\n' + fn('chunk_put_worker') + r'''
 static void *refuse(void *arg){

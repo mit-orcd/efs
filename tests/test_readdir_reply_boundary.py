@@ -56,14 +56,14 @@ print('readdir reply: count/cursor limits, output retention, late admission and 
 
 # Execute the real peer forwarding receive boundary too. A malformed frame
 # must not be zero-extended/copied into output or returned to the peer pool.
-host=csrc.module('raft_host');a=host.index('static int host_inode_rpc_peer(');b=host.index('\n}',a)+2
 forward=r'''
 #include "efs/protocol.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-struct efs_raft_host {int raft_id;};
-struct efs_conn {int unused;};static struct efs_conn connection;
+struct group_views {int unused;};
+struct efs_raft_host {int raft_id;struct group_views gv;};
+struct efs_conn {int fd;};static struct efs_conn connection;
 static int fault,drops,releases;
 static int peer_addr(struct efs_raft_host*h,int id,char*name,size_t cap,uint16_t*port){(void)h;(void)id;strncpy(name,"127.0.0.1",cap);*port=19001;return 0;}
 static struct efs_conn *server_peer_conn_get(const char*h,uint16_t p){(void)h;(void)p;return &connection;}
@@ -80,7 +80,7 @@ int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**buf,uint32_t*len){
  if(fault==5)(*len)++;if(fault==6)*t=EFS_MSG_INODE_GETATTR_REPLY;
  return 0;
 }
-'''+host[a:b]+r'''
+'''+csrc.inode_peer()+r'''
 int main(void){struct efs_raft_host h={0};struct efs_msg_inode_readdir q={0};
  struct efs_msg_inode_readdir_reply out,before;q.format=EFS_READDIR_FORMAT;q.max_ents=1;
  for(fault=1;fault<=6;fault++){

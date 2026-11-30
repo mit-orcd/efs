@@ -25,6 +25,7 @@ HOST = '127.0.0.1'
 
 # EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports of a test, and of the drivers it starts, in that range (shared hosts).
 # shortcut: one test at a time per range, since two processes can pick the same port; unset, the kernel picks.
+# EFS_EVIDENCE_REUSE=1 also takes a port of the range that only has TIME_WAIT connections.
 LOW, HIGH = map(int, os.environ.get('EFS_EVIDENCE_PORTS', '0-0').split('-'))
 if 'EFS_EVIDENCE_PORTS' in os.environ and LOW < 1:
     raise ValueError(f"EFS_EVIDENCE_PORTS={os.environ['EFS_EVIDENCE_PORTS']}: LOW must be at least 1")
@@ -34,6 +35,8 @@ PORTS = iter(range(LOW, HIGH + 1) if LOW else ())
 def free_port(host=HOST, udp=False):
     for port in PORTS if LOW else (0,):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
+            if LOW and os.environ.get('EFS_EVIDENCE_REUSE'):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((host, port))
             except OSError as e:
