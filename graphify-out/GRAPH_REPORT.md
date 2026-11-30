@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `82c1941aeda5f813cde57ce80ac930e46a56bd56`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 28,614 nodes, 116,804 directed typed edges, 1254 communities.
+Source base: `7574a9f5a7d348e4471c4f5de8356e5aa70715b1`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 28,619 nodes, 116,816 directed typed edges, 1497 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -20,18 +20,18 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
 - `affects`: 8
 - `answered_by`: 26
-- `calls`: 37133
+- `calls`: 37136
 - `case_of`: 124
-- `contains`: 40235
+- `contains`: 40241
 - `contract`: 50
-- `defines`: 2390
+- `defines`: 2391
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
 - `imports`: 14663
 - `imports_from`: 2189
-- `indirect_call`: 1507
+- `indirect_call`: 1509
 - `inherits`: 36
 - `invokes`: 1
 - `mentions_symbol`: 7055
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 4191}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 4192}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
