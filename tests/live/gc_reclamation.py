@@ -493,7 +493,9 @@ def start(prefer_single_host=False):
         wait(listening,f'node {i+1} listening',30)
         if prefer_single_host and i==0:time.sleep(2)
     if not a.expiry:
-        if fresh:time.sleep(3)  # callers must form empty stores before serving
+        # Fresh stores still need formation; preferred placement has its own
+        # election ordering, which formed/recovered readiness cannot prove.
+        if fresh or prefer_single_host:time.sleep(3)
         else:restart_grace()
     elif not fresh:wait(serving,'restarted cluster serving',60)
 

@@ -159,9 +159,16 @@ class StartupReadiness(unittest.TestCase):
         self.assertEqual(waits[-1], ('restarted cluster serving', 60))
         self.assertEqual(sleeps, [])
 
-    def test_intentional_placement_and_follower_waits_remain(self):
-        waits, sleeps, _ = self.run_start(follower=True, prefer=True)
+    def test_preferred_restart_keeps_full_placement_grace(self):
+        waits, sleeps, probes = self.run_start(prefer=True)
+        self.assertEqual(probes, 0)
         self.assertEqual([call.args for call in sleeps], [(2,), (3,)])
+        self.assertEqual(len(waits),4)
+
+    def test_intentional_placement_and_follower_waits_remain(self):
+        waits, sleeps, probes = self.run_start(follower=True, prefer=True)
+        self.assertEqual(probes, 0)
+        self.assertEqual([call.args for call in sleeps], [(2,), (3,), (3,)])
         self.assertEqual([label for label, _ in waits],
                          ['node 1 listening', 'node 2 listening',
                           'node 4 listening', 'node 3 listening'])
