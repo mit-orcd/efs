@@ -961,7 +961,9 @@ branch's copy of the test):
 | 6 copies at once, 4 rounds | devel | 0 of 24 | 309, 0 | 57.3 to 77.3 |
 
 No run logged a `report-sync-fail` line. Without the call (`4883aa186`, devel `3244243f0`, two batches) the same test
-failed 15 of 45 runs on this branch and 11 of 44 on the older branch head `860cf423a`: `close()` `EIO`.
+failed 15 of 45 runs on this branch and 11 of 44 on the older branch head `860cf423a`: `close()` `EIO`. That is another
+devel, without K171's commit 4; `54238799f` was not run with the call taken out, so these runs do not separate the call
+from the rest of that commit.
 
 **`ftruncate()` beside a lower writer** (`ftruncate_beside.py`, TCP, 64 MiB per writer, 3 runs per mode and build,
 one at a time, builds alternating; modes as in section 12):
@@ -987,7 +989,8 @@ block that had to survive was wrong, no `report-sync-fail` line. Runs this few d
 The six mounted client tests the socket filter refuses (`k90_unmount_enospc`, `k102_removed_inode_flush`,
 `b6_room_claimant`, `k38_swept_hint_live`, `k190_swept_base_live`, `k88_chunk_hints_live`): 18 of 18, three runs each.
 
-**A reader on a second mount beside the writer: not 0.** [K190](../k/K190.md)'s `extend_reader.py` (`42ec869ce`),
+**A reader on a second mount beside the writer: not 0.** [K190](../k/K190.md)'s `extend_reader.py` (`42ec869ce` on the unmerged branch
+`claude/k190-size-past-refused`, sha256 `e029d34c769e65ad…`; it can be fetched only while that commit is reachable),
 `K190_CHUNKWISE=1`: client A `pwrite()`s a new file front to back in 128 KiB pieces with an `fsync()` each MiB, client B
 `pread()`s what the size grew by. fcstor009, TCP, three members, 100 s per run, head and devel in turn. A local file
 system returns the written bytes; here `pread()` returned zeros inside the size, no errno. Every file read back right at
