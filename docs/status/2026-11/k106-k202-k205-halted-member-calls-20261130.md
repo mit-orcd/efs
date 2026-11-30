@@ -298,5 +298,6 @@ Evidence (outside Git): `~/efs-artifacts/halted-member-20261130/fcstor010/`, lis
 | `series-19229fbd3.tar.gz` | section 2: 80 + 20 runs and one start check | `d0046997b8883747` |
 | `series-4e655404b.tar.gz` | section 3: 395 runs and 5 start checks | `2c034360b2d2ed71` |
 | `method.tar.gz` | series scripts and logs, summaries, the diffs and blob lists of both trees, build logs | `3a35f3ab5b01df41` |
+| `run-diag.tar.gz` | early diagnostic runs; nothing here is cited | `5f753255fb40f80b` |
 
 Stores are not kept.
