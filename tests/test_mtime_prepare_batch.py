@@ -146,7 +146,8 @@ static int efs_txn_encode_excl_value(uint8_t *pay,uint32_t cap,uint32_t *pn,
 static uint32_t pack_prep_raw(uint8_t *cmd,int kind,const struct efs_txid *t,
  const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn) {
  assert((kind==7||kind==13||kind==14||kind==15)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==(kind==7||kind==14?4u:5u));
- if(kind==13||kind==15)guards_packed++;if(kind>=14)once_packed++;cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
+ guards_packed+=kind==13||kind==15;once_packed+=kind>=14;
+cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
 }
 static uint8_t efs_raft_shard_group(uint32_t shard) {return shard%2?2:0;}
 static void image_seen(const uint8_t *cmd,uint32_t n,uint8_t g){

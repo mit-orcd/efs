@@ -4,9 +4,9 @@
 Six members on one host (group 0 led by member 2, group 2 by member 3, as forced_prepare.py), one mount through member
 1. Each worker is a process with its own file; cells: utimens, append (4 KiB write() on an O_APPEND descriptor) and
 append+fsync, each with 1 and 8 workers, `seconds` (default 15) a cell. Prints `K205 rates {...}`: calls per second
-per cell and the number of calls that failed. EFS_K205_PORTS=lo-hi bounds the listeners. Needs `make all` and
-tests/faults/efsd is not used. Linux, FUSE."""
-import json, os, shutil, socket, subprocess, sys, tempfile, time
+per cell and the calls that failed, by errno. EFS_K205_PORTS=lo-hi bounds the listeners. Needs
+`make all tests/faults/efsd`: the cluster helper starts the EFS_FAULTS build, with no fault armed. Linux, FUSE."""
+import collections, json, os, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
@@ -33,12 +33,13 @@ if os.environ.get('EFS_K205_PORTS'):
 
 # argv: path, op, start (wall clock), seconds
 WORKER = r'''
-import os, sys, time
+import errno, os, sys, time
 path, op, start, seconds = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
 fd = os.open(path, os.O_WRONLY | os.O_APPEND)
 body = b'x' * 4096
 time.sleep(max(0, start - time.time()))
-done = failed = 0
+done = 0
+failed = []
 end = time.monotonic() + seconds
 while time.monotonic() < end:
     try:
@@ -49,10 +50,10 @@ while time.monotonic() < end:
             if op == 'append+fsync':
                 os.fsync(fd)
         done += 1
-    except OSError:
-        failed += 1
+    except OSError as e:
+        failed.append(errno.errorcode.get(e.errno, str(e.errno)))
 os.close(fd)
-print(done, failed)
+print(done, ','.join(failed))
 '''
 
 assert k.fuse_ok(), 'FUSE unavailable'
@@ -86,8 +87,9 @@ try:
                                         stdout=subprocess.PIPE, text=True) for f in files]
             said = [w.communicate(timeout=SECONDS + 120)[0].split() for w in workers]
             assert all(w.returncode == 0 for w in workers), f'{op} x{n}: a worker failed'
-            done, failed = (sum(int(s[i]) for s in said) for i in (0, 1))
-            out['cells'][f'{op} x{n}'] = {'per_s': round(done / SECONDS, 1), 'failed': failed}
+            done = sum(int(s[0]) for s in said)
+            errnos = collections.Counter(x for s in said if len(s) > 1 for x in s[1].split(','))
+            out['cells'][f'{op} x{n}'] = {'per_s': round(done / SECONDS, 1), 'failed': dict(errnos)}
             print(f'{op} x{n}: {out["cells"][f"{op} x{n}"]}', file=sys.stderr, flush=True)
     assert c.leader_placement(1) == {0: 2, 2: 3}, 'a leader moved during the run'
     print('K205 rates ' + json.dumps(out), flush=True)

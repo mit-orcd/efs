@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-commit-write | stopped-write |
-stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second | held]
+"""python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-abort-utimens | after-commit-write |
+stopped-write | stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second | held]
 
 K205: the two orders of a PREPARE sent twice, forced on six members (group 0 votes on 1,2,3 and group 2 on 2,3,4),
 on one host, two mounts through member 1. Group 0 is led by member 2, which coordinates a REPORT and a truncate of
@@ -9,6 +9,9 @@ the file and forwards the other lanes' PREPAREs to member 3, the leader of group
 after-abort-*   B after ABORT. Member 3 applies the forwarded PREPARE and holds its reply; it is stopped; member 2 cuts
                 the wait at the new leader and holds the second copy until recovery has recorded ABORT; the second copy
                 then runs, and at the moment it has applied the second mount makes the same call on the same file.
+after-abort-utimens is the same order for utimens(): the second copy writes its intent although ABORT is recorded
+                (group 2 cannot read the verdict), the COMMIT meets the ABORT and the call runs again; both calls must
+                return 0.
 after-commit-*  A after COMMIT. Member 3 holds the forwarded PREPARE before dispatch and is stopped; the second copy
                 commits at the new leader; member 3 resumes, leads group 2 again, and the held copy is released.
                 A tree without the refusal in handler.c (the mutant) then applies it; this script runs both and prints
@@ -44,7 +47,7 @@ from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 case = sys.argv[2]
-assert case in ('after-abort-write', 'after-abort-truncate', 'after-commit-write', 'stopped-write', 'stopped-truncate',
+assert case in ('after-abort-write', 'after-abort-truncate', 'after-abort-utimens', 'after-commit-write', 'stopped-write', 'stopped-truncate',
                 'stopped-utimens', 'stopped-append', 'list-utimens', 'list-append')
 HELD = sys.argv[3:] == ['held']
 SECOND = HELD or sys.argv[3:] == ['second']
@@ -324,7 +327,7 @@ try:
     if case.startswith('after-abort'):
         arm(REPLY, TARGET)
         arm(RESEND, COORD)
-        t1 = call('first', a, op, 'a' if op == 'write' else 100)
+        t1 = call('first', a, op, first_arg)
         tx = held_tx(TARGET, REPLY)
         c.procs[TARGET].send_signal(signal.SIGSTOP)
         out['tx'] = tx
@@ -337,11 +340,13 @@ try:
         assert held_tx(THIRD, REPLY) == tx, 'the copy that applied is another transaction'
         applied = time.monotonic()
         out['b_applied'] = line(THIRD, f'host-fault: {REPLY} held')
-        t2 = call('second', b, op, 'c' if op == 'write' else 50)
+        t2 = call('second', b, op, {'write': 'c', 'truncate': 50, 'utimens': SET_NS + 1}[op])
         release(path(REPLY, THIRD))
         done(t2, 'second')
         out['second_done_after_apply_s'] = round(time.monotonic() - applied, 3)
         done(t1, 'first')
+        if op == 'utimens':  # its resent copy met the ABORT, so the call runs again and returns 0
+            full('first', op, SIZE)
         full('second', op, SIZE)
         c.procs[TARGET].send_signal(signal.SIGCONT)
         release(path(REPLY, TARGET))
@@ -446,7 +451,7 @@ try:
     samples = out.get('samples', [])
     if op == 'utimens':
         out['mtime_ns'], out['base_mtime_ns'] = os.stat(check.path / 'f').st_mtime_ns, base_mtime
-        asked = {SAMPLE_NS + x['n'] for x in samples} | {SET_NS, base_mtime}
+        asked = {SAMPLE_NS + x['n'] for x in samples} | {SET_NS, base_mtime} | ({SET_NS + 1} if case == 'after-abort-utimens' else set())
         done_ok = 'errno' not in out['first'] or any('errno' not in x for x in samples)
         if data != base or out['mtime_ns'] not in asked or done_ok and out['mtime_ns'] == base_mtime:
             bad.append(f'read-back: size {len(data)}, mtime {out["mtime_ns"]}')
