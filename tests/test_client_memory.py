@@ -188,9 +188,9 @@ int main(void) {
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;
     assert(fuse_write_admit(1,0)==-EIO);
-    /* K171: one drain of a file with no known outcome; one more pass at once, which sends nothing, then the wait to
-     * the bound, and EIO only then. */
-    assert(drains==1 && lost_waits==2 && trims==3 && dirty_bytes==(32ull<<20));
+    /* K171: two drains of the one file with no known outcome; one more pass at once, which sends nothing, then the
+     * wait to the bound, and EIO only then. */
+    assert(drains==2 && lost_waits==2 && trims==3 && dirty_bytes==(32ull<<20));
     assert(entry(0)->data[0]==42 && g_reserved==0 && g_meta_reserved==0);
     flush_error=EFS_ERR_QUOTA;
     assert(fuse_write_admit(1,0)==-ENOSPC);

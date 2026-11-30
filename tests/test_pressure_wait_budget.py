@@ -111,15 +111,15 @@ int main(void){
   assert(fuse_write_admit(262144,0)==expected[i]);
   assert(now==901 && flushes==1 && owned && deadline==30001);cleanup(0);
  }
- /* K171: a drain with no known outcome is not the write()'s error: it waits, sends nothing more, and is admitted
-  * when another call's publication makes room. */
+ /* K171: a drain with no known outcome is not the write()'s error: it waits and is admitted when another call's
+  * publication makes room. */
  reset(30001,901,0);unknown_once=1;
  assert(!fuse_write_admit(262144,0));
  assert(waits==2 && flushes==1 && now==901);cleanup(1);
  /* Never a known outcome and no other room: EIO, at the call's end. */
  reset(1001,0,0);efs_qlock_unlock(&stripe);locked=0;storage_rc=EFS_ERR_IO;
  assert(fuse_write_admit(262144,0)==-EIO);
- assert(waits==1 && flushes==1 && now==1001 && owned);cleanup(0);
+ assert(waits==1 && flushes==2 && now==1001 && owned);cleanup(0);
  /* K171: in a wait scope a drain's BUSY keeps the writer waiting, and with no
   * caller deadline there is no 800 ms bound. */
  for(int bounded=1;bounded>=0;bounded--){

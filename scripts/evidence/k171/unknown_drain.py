@@ -11,12 +11,14 @@ a fresh cluster, 1 MiB write()s on A:
   freed   as stuck; after 5 s the fault ends and another thread fsync()s B. Required: A's write() returns 1 MiB after
           5 to 8 s.
   lifted  as stuck; after 5 s the fault ends and nobody calls anything. Recorded, not judged.
+  once    as stuck, but the second REPORT of B that the waiting write() sends is not lost (every other one is): one lost
+          reply with nothing else going on. Required: A's write() returns 1 MiB within 5 s.
 B's own writes that return -1 EIO while it is being filled are made again and counted. Each line also gives the lost
-REPORTs of B that a waiting write() of A sent (not the flush threads or the pressure worker): at most 1 per write().
+REPORTs of B that a waiting write() of A sent (not the flush threads or the pressure worker): at most 2 per write().
 Prints two lines per case with the measured seconds. Exit 0 PASS, 1 FAIL, 0 with NOTRUN without FUSE. From the root of a
 tree patched by report_lost_patch.py:
     make -j16 efs-mgmt tests/faults/efsd tests/faults/fullwait-client
-    python3 scripts/evidence/k171/unknown_drain.py [room stuck freed lifted]"""
+    python3 scripts/evidence/k171/unknown_drain.py [room stuck freed lifted once]"""
 import errno, mmap, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -115,11 +117,13 @@ def case(name):
                 publish()
                 back = readback((('a', a_body), ('b', b_body)))
                 line += f', after the fault: fsync 0 on both, other mount reads both {back}'
-                ok = met > 0 and back and waiting <= len(results)
+                ok = met > 0 and back and waiting <= 2 * len(results)
         else:
             a_body = os.urandom(MB)
             helper = None
-            if name != 'stuck':
+            if name == 'once':
+                fault.write_text(f'{os.fstat(b).st_ino} once\n')
+            if name in ('freed', 'lifted'):
                 def later():
                     time.sleep(5)  # the scenario's own time, not a wait for an event
                     end_fault()
@@ -138,7 +142,8 @@ def case(name):
                     f"waiting write())")
             ok = {'stuck': got == '-1 EIO' and 29 <= secs <= 32 * k.SLOW,
                   'freed': got == f'{MB} bytes' and 5 <= secs <= 8 * k.SLOW,
-                  'lifted': True}[name] and waiting <= 1
+                  'lifted': True,
+                  'once': got == f'{MB} bytes' and secs <= 5 * k.SLOW and waiting == 1}[name] and waiting <= 2
             publish()
             back = readback((('b', b_body),) + ((('a', a_body),) if got.endswith('bytes') else ()))
             line += f', after the fault: fsync 0 on both, other mount reads B (and A if written) {back}'
@@ -163,7 +168,7 @@ def main():
         print('K171 unknown drain: NOTRUN (FUSE unavailable)')
         return 0
     failed = 0
-    for name in sys.argv[1:] or ['room', 'stuck', 'freed', 'lifted']:
+    for name in sys.argv[1:] or ['room', 'stuck', 'freed', 'lifted', 'once']:
         try:
             failed += not case(name)
         except Exception as e:

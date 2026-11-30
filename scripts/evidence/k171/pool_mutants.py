@@ -635,11 +635,23 @@ MUTANTS.update({
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
     'K171: drain: no known outcome is forgotten': (
-        ADMIT, '                lost[nlost++] = ino;\n                unknown = 1;\n', '                lost[nlost++] = ino;\n', ADMITA),
-    'K171: drain: a lost file is drained again': (ADMIT, 'if (l < nlost || nlost == LOST_MAX) {', 'if (nlost == LOST_MAX) {', ADMITA),
+        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)', ADMITA),
+    'K171: drain: a lost file is drained again': (
+        ADMIT, 'if (l < nlost ? (dead >> l & 1) || (!(back >> l & 1) && !second) : nlost == LOST_MAX) {',
+        'if (l < nlost ? ((void)second, (void)back, (void)dead, 0) : nlost == LOST_MAX) {', ADMITA),
+    'K171: drain: no second drain': (ADMIT, '                second = 1;\n', '                second = 0;\n', ADMITA),
+    'K171: drain: a second drain beside another file': (
+        ADMIT, 'if (second || drained + contended != before)',
+        'if (second || (drained + contended != before && 0))', ADMITA),
+    'K171: drain: a file that failed twice goes on': (ADMIT, 'dead |= UINT64_C(1) << l;', 'dead |= 0;', ADMITA),
+    'K171: drain: a file that works again stays out': (ADMIT, 'back |= UINT64_C(1) << l;', 'back |= 0;', ADMITA),
+    'K171: drain: others go again after one was freed': (ADMIT, '            second = 0;     /*', '            /*', ADMITA),
+    'K171: drain: the second lost drain\'s room is not seen': (
+        ADMIT, '                    recheck = 1;\n', '', ADMITA),
     'K171: drain: only one lost file is kept': (ADMIT, 'lost[nlost++] = ino;', 'lost[0] = ino; nlost = 1;', ADMITA),
     'K171: drain: a full set drains on': (
-        ADMIT, 'if (l < nlost || nlost == LOST_MAX) {', 'if (l < nlost || (nlost == LOST_MAX && (nlost = 0))) {', ADMITA),
+        ADMIT, ': nlost == LOST_MAX) {', ': nlost == LOST_MAX && !(nlost = 0)) {', ADMITA),
     'K171: drain: a lost file met again is forgotten': (
         ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            selections++;',
         '                if (!first_held) first_held = ino;\n                continue;\n            }\n            selections++;', ADMITA),
@@ -647,9 +659,8 @@ MUTANTS.update({
         ADMIT, '            unknown = 0;\n            first_held = 0;', '            first_held = 0;', ADMITA),
     'K171: drain: ends EAGAIN': (ADMIT, 'return unknown ? -EIO : -EAGAIN;', 'return (void)unknown, -EAGAIN;', ADMITA),
     'K171: drain: no retry of a pass that published nothing': (
-        ADMIT, '                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);\n'
-        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
-        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)', MEMORY),
+        ADMIT, '                    efs_buf_pressure_scratch(efs_dcache_puts_done() != done);\n                } else {',
+        '                } else {', MEMORY),
     'K171: failed report: nothing asks': (
         PUT, '            report_ask_failed();\n        }', '        }', LOOP),
     'K171: failed report: asks beside the one asked before': (
