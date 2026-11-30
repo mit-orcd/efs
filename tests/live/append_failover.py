@@ -47,6 +47,12 @@ Accounting rule (K15/K29, account() below; tests/test_append_failover_accounting
 Checks (each one recorded in the JSON report, the run fails on any miss):
   * final fsync per writer returns 0 within --report-bound seconds
     (W52: the client's REPORT receive bound, EFS_IO_TIMEOUT_MS = 30 s)
+  * --fsync-retry only (the K125 group): a final fsync that returns EIO is
+    called again on the same descriptor, and the sequence must reach 0 within
+    the same bound. EIO is a failure (final_fsync_eio_only_while_recovering)
+    when its call started after the verified recovery of the last member
+    killed before the call returned: that is, no kill since. A run that killed
+    members but logged no verified recovery excuses no EIO
   * no REPORT (type 67) receive-timeout retry in the client log
   * A11 finding 2: every REPORT within B = --report-latency-bound seconds
     (3 s, three maximum election timeouts) per leader change it crossed,
@@ -66,7 +72,7 @@ Checks (each one recorded in the JSON report, the run fails on any miss):
 
 Raw logs stay under ROOT (outside Git). Usage: see docs/status/2026-10/k15-w52-w64-20261022.md.
 """
-import argparse, calendar, hashlib, json, multiprocessing as mp, os, re, signal, socket
+import argparse, calendar, datetime, errno, hashlib, json, multiprocessing as mp, os, re, signal, socket
 import struct, subprocess, sys, time
 from pathlib import Path
 
@@ -201,7 +207,49 @@ def availability(accounting, results):
             sum(r['error_count'] for r in results) == accounting['failed_writes'])
 
 
-def writer_main(index, path, count, fsync_every, q, progress_dir=None, settle=None):
+def final_fsync(fd, retry_s, calls):
+    """One fsync. With retry_s (--fsync-retry, K125) it is called again on the same descriptor while it returns EIO
+    and that many seconds have not passed. Every call is appended to calls as (start, end, errno), wall seconds."""
+    end = time.monotonic() + (retry_s or 0)
+    while True:
+        start = time.time()
+        try:
+            os.fsync(fd)
+            calls.append((start, time.time(), 0))
+            return
+        except OSError as e:
+            calls.append((start, time.time(), e.errno))
+            if e.errno != errno.EIO or time.monotonic() >= end:
+                raise
+        time.sleep(.05)
+
+def eio_unexcused(calls, kills, verified):
+    """K125 rule: the EIO calls that nothing excuses. An EIO is excused only while the last member killed before the
+    call returned had logged no verified recovery when the call started. calls: [(start, end, errno)]; kills:
+    [(time, node)]; verified: {node: [time of each verified-recovery line]}. All wall seconds."""
+    bad = []
+    for start, end, rc in calls:
+        if rc != errno.EIO:
+            continue
+        before = [k for k in kills if k[0] <= end]
+        if before and any(verified.values()):
+            t, node = max(before)
+            if not any(t < v <= start for v in verified.get(node, ())):
+                continue
+        bad.append((start, end, rc))
+    return bad
+
+def verified_times(path):
+    """Wall time from which each verified-recovery line of one efsd log is certain: the log stamps whole milliseconds,
+    cut off, so the end of the line's millisecond."""
+    try:
+        text = Path(path).read_text(errors='replace')
+    except FileNotFoundError:
+        return []
+    return [datetime.datetime.fromisoformat(m + '+00:00').timestamp() + .001
+            for m in re.findall(r'^(\S+)Z .*recovery: verified in', text, re.M)]
+
+def writer_main(index, path, count, fsync_every, q, progress_dir=None, settle=None, retry_s=None):
     acked, failed, lat, errors = [], [], [], []
     fd = os.open(path, os.O_WRONLY | os.O_APPEND)
     t0 = checkpoint = time.monotonic()
@@ -251,11 +299,11 @@ def writer_main(index, path, count, fsync_every, q, progress_dir=None, settle=No
         settle[0].release()
         settle[1].wait()
     b = time.monotonic()
-    fsync_rc = 0
+    fsync_rc, calls = 0, []
     try:
         if fd is None:
             fd = os.open(path, os.O_WRONLY | os.O_APPEND)
-        os.fsync(fd)
+        final_fsync(fd, retry_s, calls)
     except OSError as e:
         fsync_rc = e.errno
         operation = 'reopen for final fsync' if fd is None else 'final fsync'
@@ -273,7 +321,8 @@ def writer_main(index, path, count, fsync_every, q, progress_dir=None, settle=No
     pct = {str(p): lat[min(len(lat) - 1, int(p / 100 * len(lat)))] for p in (50, 99, 100)} if lat else {}
     q.put(dict(writer=index, acked=acked, failed=failed, write_seconds=writes,
                final_fsync_seconds=fsync_s, final_fsync_errno=fsync_rc,
-               write_latency_s=pct, errors=errors[:50], error_count=len(errors)))
+               write_latency_s=pct, errors=errors[:50], error_count=len(errors),
+               **({} if retry_s is None else dict(final_fsync_calls=calls))))
 
 def post_fsync(path, label):
     """Observation only (--post-fsync): one fsync of the shared file, not part of the verdict."""
@@ -508,6 +557,9 @@ def main():
                         'stopped and every restarted member finished verified recovery. Without it the '
                         'final fsync may land in a member outage or recovery fence, where EIO is the '
                         'deliberate answer (fail closed), not a lost fragment')
+    p.add_argument('--fsync-retry', action='store_true',
+                   help='K125: repeat a final fsync that returns EIO, within --report-bound; EIO after the last '
+                        'killed member\'s verified recovery fails the run')
     p.add_argument('--lose-reserve-every', type=int, default=0,
                    help='W64: drop every Nth granted reserve reply on the writer mount (EFS_FAULTS=1 build)')
     p.add_argument('--lose-reserve-max', type=int, default=4)
@@ -555,7 +607,7 @@ def main():
         settle = (mp.Semaphore(0), mp.Event()) if a.settle_before_fsync else None
         ws = [mp.Process(target=writer_main,
                          args=(w, str(path if w < a.writers else peer / path.name), per, a.fsync_every, q, str(root),
-                               settle))
+                               settle, a.report_bound if a.fsync_retry else None))
               for w in range(nw)]
         events = []
         import threading
@@ -640,6 +692,18 @@ def main():
         report['checks']['final_fsync_zero'] = all(r['final_fsync_errno'] == 0 for r in results)
         report['checks']['final_fsync_max_s'] = max(fs)
         report['checks']['final_fsync_within_bound'] = max(fs) <= a.report_bound
+        fsync_excused = True
+        if a.fsync_retry:
+            kills = [(e['t'], e['killed']) for e in events if 'killed' in e]
+            verified = {i: verified_times(root / 'logs' / f'efsd-n{i}.log') for i in (1, 2, 3)}
+            calls = [r['final_fsync_calls'] for r in results]
+            bad = [dict(writer=r['writer'], start=s, end=e) for r in results
+                   for s, e, _ in eio_unexcused(r['final_fsync_calls'], kills, verified)]
+            fsync_excused = not bad
+            report['checks']['final_fsync_first_call_eio'] = sum(bool(c) and c[0][2] == errno.EIO for c in calls)
+            report['checks']['final_fsync_calls'] = [len(c) for c in calls]
+            report['checks']['final_fsync_eio_only_while_recovering'] = fsync_excused
+            report['checks']['final_fsync_eio_unexcused'] = bad[:10]
         flog = root / 'logs' / 'fuse-mnt.log'
         client_logs = [root/'logs'/f'fuse-{name}.log' for name in ('mnt','peer')]
         # cut=conn: a connection ended by a kill after milliseconds, not a bound; reported, never fails the run.
@@ -719,7 +783,8 @@ def main():
             'transport rdma: rdma on' in log.read_text(errors='replace')
             for log in (*(root / 'logs' / f'efsd-n{i}.log' for i in (1, 2, 3)), *client_logs))
         report['checks']['transport'] = dict(requested=a.transport, started_as_requested=rdma_up)
-        all_fsync_ok = report['checks']['final_fsync_zero'] and report['checks']['final_fsync_within_bound']
+        all_fsync_ok = (report['checks']['final_fsync_zero'] and report['checks']['final_fsync_within_bound']
+                        and fsync_excused)
         report['verdict'] = 'PASS' if (ok_w and ok_p and ok_c and same and ok_l and all_fsync_ok and n67 == 0
                                        and report_lat_ok and report['checks']['availability']
                                        and report['checks']['failover_exercised'] and rdma_up) else 'FAIL'
