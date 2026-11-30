@@ -1659,7 +1659,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| Windows permission, guard and REPORT corrections | 3fd scoped Linux 42 PASS; Windows 31 supported PASS/2 ACL NOTRUN, CLOSED. 0da Linux 973 PASS/1 inventory FAIL/1 hardware NOTRUN; 7 ASan PASS. Wave177 clean source composition; source-bound gates retained. Historical gaps/K217 OPEN. | [Integration and gate boundary](../status/2026-11/windows-final-corrections-20261130.md) |
+| Windows permission, guard and REPORT corrections | 3fd scoped Linux 42 PASS; Windows 31 supported PASS/2 ACL NOTRUN, CLOSED. 0da Linux 973 PASS/1 inventory FAIL/1 hardware NOTRUN; 7 ASan PASS. Merged f1d2ead; bounded scratch cleanup complete, evidence retained. Historical gaps/K217 OPEN. | [Integration and gate boundary](../status/2026-11/windows-final-corrections-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](../status/2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](../status/k/K174.md) |
 | Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist: dated task history and K register](../status/alpha-1.0-2plus1-checklist.md) |
