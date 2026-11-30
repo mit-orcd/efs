@@ -3700,3 +3700,36 @@ Head `3a1b50d71`: devel (K201 in `write.c`, K204 F2 and F3) merged; the one sour
 | Section 42's mounted series and `test_k171_idle_kick.py` | 20 of 20 |
 | `lost_take.py`, `lost_report.py`, 3 runs each | head PASS, devel FAIL |
 | `unknown_drain.py`, 3 runs per build | head: as the table above (room: all 16 `write()`s return 1 MiB; stuck: `EIO` after 30 s; freed: the count after the release; lifted: the stated limit, `EIO` after 30 s) |
+
+**Results on `3a1b50d71`** (superseded by the final head below). `efs-fuse` head `cd7da64f7f8d0f83`, devel `5b2c4aba2c0c20a0`. Sliced list: 190 of 194 in every run on both, the same four commands; `test_client_memory.py` 3.7 to 3.8 s in five runs (devel 2.9). A sixth run took 4.2 s and is not counted: I had started devel's list beside it (16 jobs). TSan and ASan/UBSan: no report devel does not show. Mounted: 19 of 19 in the series; `test_k146_flock_release_retry.py` was `NOTRUN` there (`flock-client` not built) and passed when run alone after building it. `lost_take.py`, `lost_report.py`, `unknown_drain.py`: not run on this head.
+
+### Pieces B and A on devel `003062e13`: the final head
+
+Head `0e1473122`: `3a1b50d71`, devel with K208's client part (wave 169) and the two follow-ups of [section 43](#the-path-of-the-slow-rounds-and-two-corrections-nov-30-after-the-merge-verdict). The only source conflict was this page. Judged by the table above, unchanged. `xorinox` (Rocky 10, gcc 14.3, Python 3.12, 16 cores; three members and the mounts on one host, TCP on loopback).
+
+**Verdict: every row of the criterion PASSes.**
+
+| Run | Result |
+|---|---|
+| macOS: the 14 harnesses this branch changes against devel; mutants | all PASS; `pool_mutants.py` 42 of 42, `reclaim_mutants.py` 8 of 8, `scripts/evidence/k208/mutants.py` 13 of 13 killed |
+| Sliced unit list at 8 jobs, `nonet` | 190 of 194 in each of 5 runs and in devel's one, the same four on both: `k171_halted_leader_abandon` and `k171_idle_kick` open sockets (they are in the mounted row), `resolver_deadline`, `stage3_h_correlation` |
+| `test_client_memory.py` among them | 3.7, 3.8, 3.8, 3.7, 3.8 s (devel 2.9); longest 3.8, under 4.0; row unchanged |
+| TSan, 17 harnesses | 14 clean; the signals, notifications and wait-budget harnesses need `-Wno-tsan` to build; with it two are clean and notifications reports one race on a harness variable (`t.c:59`), as devel does |
+| ASan/UBSan, 19 harnesses | no report; `test_client_memory.py` through its `--sanitize` form |
+| Section 42's mounted series and `test_k171_idle_kick.py` | 20 of 20 PASS in one pass, 5 to 83 s each, no `NOTRUN` |
+| `lost_take.py`, `lost_report.py` | head PASS 3 of 3 each, devel FAIL 3 of 3 each |
+| `test_k208_shrink_beside_fsync.py`, one at a time (not a row of the criterion) | 3 of 3 PASS, longest round before a replay 19 ms |
+
+`unknown_drain.py`, piece B mounted (three runs per build; 1 MiB `write()`s on A):
+
+| Case | Head | Devel `003062e13` |
+|---|---|---|
+| `room` | PASS: 16 of 16 returned 1 MiB, slowest 0.08 to 0.13 s, 130 to 243 `REPORT`s of B lost meanwhile; `fsync()` 0 on both afterwards and the other mount reads both | FAIL: 0, 2 and 2 of 16; -1 `EIO` otherwise |
+| `stuck` | PASS: -1 `EIO` after 30.001 to 30.002 s | FAIL: -1 `EIO` after 2 to 6 ms |
+| `freed` | PASS: 1 MiB after 5.15 to 5.17 s | FAIL: -1 `EIO` after 2 to 9 ms |
+| `lifted` (stated limit, recorded) | -1 `EIO` after 30.001 to 30.002 s | -1 `EIO` after 2 to 12 ms |
+| B's own `write()`s that returned -1 `EIO` while it was filled | none; slowest 0.05 to 1.58 s | 3 to 20 in each case |
+
+Binaries (`sha256`, first 16 digits): head `efs-fuse` `87ddc11c38dae053`, `efsd` `ebb04daa6fd9635b`, `tests/faults/efsd` `89cc97c8290d1f4c`, `tests/faults/fullwait-client` `fde9a122907a2b58`; devel `efs-fuse` `ee095658de5e5d4a`, `efsd` `683444b9b4736d6c`, `tests/faults/efsd` `465a88b3f2f6c035`, `tests/faults/fullwait-client` `5881219a250cbf61`; fault clients of `unknown_drain.py`: head `ae4c2d9242d62d38`, devel `364c672e1758eeb4`. Logs: `/Users/mike/efs-artifacts/k171c5-20261130/` with `SHA256SUMS` (its own sha256 `0bf4282ec808efee661b869c5616d1ab023d0752d754ed4bdfa3800a573bc071`). Reproduce with this section's commands under *Reproduce*; for the lost and drain scripts on devel, copy them into its `scripts/evidence/k171/` first.
+
+**Not run:** `make test-all`, gcc 11, RDMA, cross-host, any ORCD host.
