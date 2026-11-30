@@ -118,6 +118,18 @@ runs and the probe exit 0. Ranges are over a cell's runs.
 In every run: queue never full, nothing dropped, every decided publication retired. The telemetry queue dropped 3 to 79
 log records a member a run.
 
+Reproduction (trees `19a84d035` and `262db4c53`, each with `scripts/evidence/k208/stuck_resolve.py` from `d45aba60c`):
+`python3 scripts/evidence/k204/trunc_hooks.py .` and `python3 scripts/evidence/k204/fin_hooks.py .` in each tree,
+`make -j20 all tests/faults/efsd libefs.a`, then with a private libfuse in the environment (`PKG_CONFIG_PATH`,
+`LD_LIBRARY_PATH`, `fusermount3`), trees as `RUNDIR/before` and `RUNDIR/after`:
+
+```bash
+sh scripts/evidence/k204/placed_stress.sh RUNDIR
+```
+
+The tables are `fin_sum.py --runs <cell>` and `eio_sum.py <cell>...` (both run by that script into `RUNDIR/sum.txt`);
+the shrink counts and latencies are each run log's first and third lines.
+
 ## `fsync()` `EIO` beside the shrinks
 
 **In POSIX terms.** On a healthy cluster with no leader change, mount A's `fsync()` returns -1 `EIO` while mount B
