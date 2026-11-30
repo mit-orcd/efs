@@ -1118,6 +1118,9 @@ static void k209_retired(int span)
     k209_settle(&f, &never);
     CHECK(prep_chunk(&f, &t3, &parts3, &never) == EFS_ERR_STALE && !k209_staged(&f, EFS_META_LANES),
           "K209: abandoned with no chunk row answers STALE");
+    base = pub_of(&f, 0, 0, 0xA0); /* applied, retired, and now behind a truncate: still the row's record */
+    CHECK(shrink(&f) == EFS_OK && prep_chunk(&f, &t3, &parts3, &base) == EFS_OK && !k209_staged(&f, 0),
+          "K209: held behind a shrink answers OK");
     efs_kv_mem_free(f.kv);
 }
 
