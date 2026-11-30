@@ -412,6 +412,42 @@ the commit. Run from the root of a tree: `python3 scripts/evidence/k144/inherite
 Limits: Python 3.9's `os.posix_spawn` holds the interpreter lock until the child's `execve()` returns. The full gate
 was NOTRUN on the branch by this session.
 
+### What the no-copy start costs
+
+Asked because the gate ran about 1.5 % longer in wave 171 than in wave 170 on both its hosts. `fcstor013`, `de6538f3d`
+built there (Nov 30 06:41 EST), Python 3.9.25, host idle (load 0.1 to 0.5);
+[`start_cost.py`](../../../scripts/evidence/k144/start_cost.py) (sha256 `27d7aed4aa2a...f20c`), the `k33_daemons.py` of
+`21bcc61cf` against the committed one, 20 fresh processes each, alternating.
+
+| | old | new |
+|---|---|---|
+| `Cluster.start()` call, median | 1.19 ms | 0.28 ms |
+| 200 `k.mgmt` calls: median, total | 2.04 ms, 0.41 s | 1.19 ms, 0.24 s |
+| the same beside a counting Python thread: median, total | 31.5 ms, 6.33 s | 26.9 ms, 5.81 s |
+| that thread's longest pause, median | 0.66 ms | 0.27 ms |
+| **20 starts of 3 members to 3 voters: mean, total** | 2.26 s, 45.2 s | **2.70 s, 54.0 s** |
+| starts in which a joining member asked the seed before it listened | **0 of 20** | **19 of 20** |
+
+- Every start call and every `mgmt` call is cheaper, so Python 3.9's `posix_spawn` holding the interpreter lock is not
+  what costs here.
+- The members are started faster than the seed reaches `listen()` (5 to 7 ms after the first start in a traced run of 10
+  starts per file). A joining member then logs `join: ... does not answer; retrying` and asks again a second later. New
+  file, by the number of joining members that retried (median seconds to 3 voters): none 1.82, one 3.31, two 2.41.
+- An earlier run of the same 20 and 20, before the script counted retries: mean 2.29 s against 2.73 s.
+- Not established: how much of the gate's difference (17 of 1,010 s) this is; the gate's cluster starts were not counted.
+
+Logs: `~/efs-artifacts/k144-20261130/fcstor013/w171/`: `cost2.log` (sha256
+`21e3e57cd70f4eb751306960af88d978c96483d9c5966191c20dc32c58866902`), `cost.log` (`295cb0b264da...be6da`), `phase.log`
+(`678051cd2029...5455`, from `phase.py` beside it), `id.txt`. From the root of a built tree:
+
+```bash
+git show 21bcc61cf:tests/k33_daemons.py > tests/k33_old.py
+```
+
+```bash
+unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u -B scripts/evidence/k144/start_cost.py k33_old.py 20"
+```
+
 ### Harnesses never isolated from W121
 
 How it was isolated before: [`orcd_qvote/workload.py`](../../../tests/live/orcd_qvote/workload.py) starts its query
