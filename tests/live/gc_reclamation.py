@@ -394,8 +394,30 @@ def serving(node=0):
     # member has reported. A freshly started node has heard nothing yet.
     text=subprocess.run([str(source/'efs-mgmt'),'status',f'127.0.0.1:{a.port+node}'],env=env,
                         capture_output=True,text=True,timeout=10).stdout
+    return formed_status(text)
+
+def formed_status(text):
     m=re.search(r'leaders: (\d+)/(\d+) groups on \d+ distinct node\(s\); (\d+)/(\d+) members reported',text)
     return bool(m) and m[1]==m[2]!='0' and m[3]==m[4]==str(len(roots))
+
+def restart_grace(seconds=3):
+    """End ordinary restart grace early only on proven formed readiness.
+
+    An unproven cluster retains the old three-second settling behavior; the
+    following mount/operation gates remain responsible for failure detection.
+    """
+    end=time.monotonic()+seconds
+    while True:
+        remaining=end-time.monotonic()
+        if remaining<=0:return
+        try:
+            result=subprocess.run([str(source/'efs-mgmt'),'status',f'127.0.0.1:{a.port}'],
+                                  env=env,capture_output=True,text=True,timeout=remaining)
+            if result.returncode==0 and formed_status(result.stdout):return
+        except (OSError,subprocess.TimeoutExpired):
+            pass
+        remaining=end-time.monotonic()
+        if remaining>0:time.sleep(min(.25,remaining))
 
 def form_cluster():
     form(source/'efs-mgmt',f'127.0.0.1:{a.port}',env=env)
@@ -461,7 +483,9 @@ def start(prefer_single_host=False):
             except OSError:return False
         wait(listening,f'node {i+1} listening',30)
         if prefer_single_host and i==0:time.sleep(2)
-    if not a.expiry:time.sleep(3)
+    if not a.expiry:
+        if fresh:time.sleep(3)  # callers must form empty stores before serving
+        else:restart_grace()
     elif not fresh:wait(serving,'restarted cluster serving',60)
 
 def stop(crash=False, strict=False):
