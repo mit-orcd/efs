@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Actual private fixture signal setup permits cleanup after background exec."""
-import ast, os, signal, subprocess, sys, tempfile, time
+"""Actual private fixture signal setup permits cleanup after background exec.
+Also fuse_ok(): no FUSE reads False (NOTRUN), a test-named client that is not built exits with its path."""
+import ast, os, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('EFS_FIXTURE_SOURCE', root / 'tests/live/gc_reclamation.py')).read_text()
@@ -37,3 +38,21 @@ with tempfile.TemporaryDirectory(prefix='efs-fixture-interrupt-') as directory:
             if proc.poll() is None:
                 proc.kill(); proc.wait()
 print('background fixture SIGINT/SIGTERM finally cleanup PASS')
+
+sys.path.insert(0, str(root / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+def answer(fuse, client):
+    os.access, shutil.which, k.FUSE = (lambda *a: fuse), (lambda name: name if fuse else None), client
+    try:
+        return k.fuse_ok()
+    except SystemExit as e:
+        return e.code
+
+built, absent = Path(__file__), k.root / 'tests/faults/never-built-client'
+assert answer(False, absent) is False and answer(False, built) is False
+assert answer(True, built) is True
+assert answer(True, absent) == f'SETUP: {absent} is not built'
+k.root = Path('/nonexistent')  # the default client itself absent: a server-only tree still skips
+assert answer(True, k.root / 'efs-fuse') is False
+print('fuse_ok: missing FUSE and a missing named client told apart PASS')

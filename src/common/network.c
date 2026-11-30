@@ -467,7 +467,10 @@ void efs_conn_bind_gen(struct efs_conn *c, uint64_t *slot)
 
 /* Pool slots can sit in CLOSE-WAIT after the peer FINs (EMFILE, restart,
  * idle timeout). Reusing them looks like a live checkout, then every PUT
- * gets POLLHUP / recv 0 and we report no quorum while the servers are up. */
+ * gets POLLHUP / recv 0 and we report no quorum while the servers are up.
+ * 1 is evidence, 0 is not: it reports only what this kernel has seen on c->fd by now. A late or lost FIN (peer gone,
+ * link down) reads as open, and the answer can be old by the next instruction: it is not atomic with anything the
+ * caller does then, a Raft proposal included (K204). */
 int efs_conn_peer_closed(const struct efs_conn *c)
 {
     if (!c || c->fd < 0)

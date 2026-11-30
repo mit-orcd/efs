@@ -149,3 +149,27 @@ assert 'status=7' in af.formation_root(c).stdout and len(c.calls)==1
 c=Formation(['raft-getattr status=7 primary=2 ino=0','raft-getattr status=7 primary=3 ino=0'])
 assert 'status=7' in af.formation_root(c).stdout and len(c.calls)==2
 print('append formation: one live-hint hop, no false-ready redirect or invalid peer: pass')
+
+# --fsync-retry (K125): EIO is excused only until the last killed member's verified recovery.
+EIO, kills, verified = 5, [(100, 1), (200, 2)], {1: [110.0], 2: [215.0], 3: []}
+def bad(start, end, kills=kills, verified=verified, rc=EIO):
+    return bool(af.eio_unexcused([(start, end, rc)], kills, verified))
+assert not bad(105, 106)                  # member 1 down or recovering
+assert bad(111, 112)                      # after its verified recovery, no further kill
+assert not bad(199, 201)                  # a further kill during the call
+assert not bad(210, 211)                  # member 2 recovering; member 1's recovery does not count
+assert not bad(214.9, 216)                # started before the line, returned after it
+assert bad(216, 217)
+assert bad(50, 51)                        # nothing was killed yet
+assert bad(105, 106, kills=[])
+assert bad(105, 106, verified={1: [], 2: [], 3: []})   # no recovery line at all: the log format moved, excuse nothing
+assert not bad(111, 112, rc=0)
+log = Path(tempfile.mkdtemp(prefix='efs-k125log-')) / 'efsd.log'
+log.write_text('2026-11-30T10:00:00.250Z recovery: verified in 12 ms; fence cleared\n2026-11-30T10:00:01.000Z x\n')
+[at] = af.verified_times(log)  # a call at .2505 cannot be ordered against a line stamped .250
+assert abs(at - 1796032800.251) < 1e-6 and af.verified_times(log.parent / 'none') == []
+assert not bad(1796032800.2505, 1796032800.252, kills=[(1796032799, 1)], verified={1: [at]})
+assert bad(1796032800.2515, 1796032800.252, kills=[(1796032799, 1)], verified={1: [at]})
+log.unlink()
+log.parent.rmdir()
+print('append final fsync: EIO excused only while the last killed member is unrecovered: pass')

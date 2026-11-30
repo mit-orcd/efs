@@ -27977,6 +27977,33 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
             __atomic_fetch_add(&h->obs_pub_units, nunits, __ATOMIC_RELAXED);
             __atomic_fetch_add(&h->obs_pub_sets, 1, __ATOMIC_RELAXED);
         }
+#if EFS_FAULTS
+        /* K209 gate (tests/test_k209_late_prepare.py): while EFS_FAULT_PUB_REPREPARE_FILE names an existing file, the
+         * first record's PREPARE is proposed once more after the commit, as an older attempt's late one. One-shot. */
+        const char *again = getenv("EFS_FAULT_PUB_REPREPARE_FILE");
+        if (rc == EFS_OK && u->n && again && unlink(again) == 0) {
+            struct efs_meta_pub p;
+
+            unpack_publication(u->cmd[0], &p, 0, 0, u->group[0]);
+            unpack_report_ticket(u->cmd[0], session, &p);
+            p.inode_gen = row.generation;
+            if (!p.lane_local)
+                p.mtime_gen = 0;
+            uint8_t lane = (uint8_t)(p.chunk_index % EFS_META_LANES);
+            uint32_t lsh = efs_kv_lane_shard(p.ino, lane);
+            int frc = efs_meta_pub_stage_encode(&p, session, pay);
+            memset(pay + EFS_PUB_STAGE_LEN, 0, 16);
+            if (frc == EFS_OK)
+                frc = efs_kv_key_chunk(lsh, p.ino, p.inode_gen, lane, p.chunk_index, key, &klen);
+            if (frc == EFS_OK)
+                frc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen, pay, sizeof(pay));
+            if (frc == EFS_OK)
+                frc = host_propose_wait(h, efs_raft_shard_group(lsh), cmd, clen, hint);
+            /* sync: test-only fault or debug hook */
+            fprintf(stderr, "raft-host: K209 fault: PREPARE proposed again ino=%llu ci=%u rc=%d\n",
+                    (unsigned long long)p.ino, (unsigned)p.chunk_index, frc);
+        }
+#endif
         if (rc != EFS_ERR_PROTO && rc != EFS_ERR_STALE)
             return rc;
         /* Decided ABORT before this attempt (recovery of an earlier attempt

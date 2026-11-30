@@ -67,7 +67,7 @@ def read_run(path):
                 commands=cmds, timings=rows)
 
 
-def schedule(cmds, budgets, durations, exclusive, jobs=8):
+def schedule(cmds, budgets, durations, exclusive, lane, beside, jobs=8):
     """Reproduce the runner's weighted priority order, assigning named slots.
 
     Each slot's previous reservation is a dependency of its next user.
@@ -112,13 +112,25 @@ def schedule(cmds, budgets, durations, exclusive, jobs=8):
             deps = spans[last]['dependencies']
             last = max(deps, key=lambda i: spans[i]['end_s']) if deps else None
         chain.reverse()
-    exclusive_s = sum((durations[i] for i in alone), Decimal(0))
+    # The runner's exclusive phase: the commands neither pattern takes run alone, then the LANE
+    # series and the BESIDE series run side by side.
+    series = {'alone': Decimal(0), 'lane': Decimal(0), 'beside': Decimal(0)}
+    for i in alone:
+        series['lane' if lane.search(cmds[i]) else 'beside' if beside.search(cmds[i]) else 'alone'] += durations[i]
+    exclusive_s = series['alone'] + max(series['lane'], series['beside'])
     slot_chains = [[s for s in spans.values() if slot in s['slots']] for slot in range(1, jobs + 1)]
     return dict(pool_s=float(pool_end), exclusive_s=float(exclusive_s),
                 total_s=float(pool_end + exclusive_s),
                 critical_chain=[spans[i] for i in chain],
                 slots=slot_chains,
                 exclusive=[dict(index=i, command=head(i), duration_s=float(durations[i])) for i in alone])
+
+
+def runner_pattern(source, name):
+    match = re.search(r'^' + name + r'=re\.compile\((.*?)\)\n', source, re.S | re.M)
+    if not match:
+        raise ValueError(f'runner {name} expression not found')
+    return re.compile(ast.literal_eval('(' + match[1] + ')'))
 
 
 def read_host(name, paths):
@@ -219,10 +231,7 @@ def main():
         budgets[command] = (value, int(slots), reason)
     fitted, rows = fit_rows(budgets, hosts, map(tuple, args.unmeasured))
     source = args.runner.read_text()
-    match = re.search(r'EXCLUSIVE=re\.compile\((.*?)\)\n', source, re.S)
-    if not match:
-        raise ValueError('runner EXCLUSIVE expression not found')
-    exclusive = re.compile(ast.literal_eval('(' + match[1] + ')'))
+    exclusive, lane, beside = (runner_pattern(source, n) for n in ('EXCLUSIVE', 'LANE', 'BESIDE'))
     # Model the fullest measured gate, not an older host's smaller command
     # list. Cross-host matching uses logical commands; build identities and
     # compiler flags are never erased to manufacture shared observations.
@@ -242,8 +251,8 @@ def main():
     modeled = {}
     for label, table in (('before', budgets), ('after', fitted)):
         declared = [table.get(c.split('\n')[0].strip(), (Decimal(1), 1, ''))[0] for c in cmds]
-        modeled[label + '_budget'] = schedule(cmds, table, declared, exclusive)
-        modeled[label + '_max_median'] = schedule(cmds, table, maximum_medians, exclusive)
+        modeled[label + '_budget'] = schedule(cmds, table, declared, exclusive, lane, beside)
+        modeled[label + '_max_median'] = schedule(cmds, table, maximum_medians, exclusive, lane, beside)
     args.output.mkdir(parents=True, exist_ok=False)
     out = []
     for line in lines:
