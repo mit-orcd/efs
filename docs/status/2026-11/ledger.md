@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K144 to VERIFY, K125 series](ledger/20261130-011-k144-verify.md)
 - [Wave 172 merge](ledger/20261130-010-wave-172.md): **merged into devel Nov 30 (gate `86b80a9d1`)**
 - [K144 controls and harness measurements](ledger/20261130-009-k144-controls.md)
 - [Wave 171 merge](ledger/20261130-008-wave-171.md): **merged into devel Nov 30 (gate `29fb2b9dc`)**
