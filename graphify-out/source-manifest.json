@@ -648,6 +648,8 @@
     "scripts/evidence/k199/resolve_bench.c": 2,
     "scripts/evidence/k205/count_forwards.py": 3,
     "scripts/evidence/k205/late_shrink.py": 9,
+    "scripts/evidence/k205/link_probe_hold.py": 1,
+    "scripts/evidence/k205/link_replay.py": 5,
     "scripts/evidence/k205/mistaken_mark.py": 5,
     "scripts/evidence/k205/mistaken_summary.py": 1,
     "scripts/evidence/k205/mutants.py": 3,
@@ -3270,6 +3272,8 @@
     "scripts/evidence/k199/resolve_bench.c": "b339b2f1859f856fe95c2c8b658c3778e177ca8350c49b07767b38445c041b7f",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
     "scripts/evidence/k205/late_shrink.py": "90d3eeb02279658110445e42b6a93ad74a93a904791eb3eed5e9f3552c0ebb8c",
+    "scripts/evidence/k205/link_probe_hold.py": "2ca8df37cebd0195b858a3505725378129a13ad5a26a97e79a2d0b4bc98fee8b",
+    "scripts/evidence/k205/link_replay.py": "d1d66e416f9cf019a4c06095236bbdfeeee1a7eaf86b098ed1e4a23f5f3052ac",
     "scripts/evidence/k205/mistaken_mark.py": "1af93f7d2de0c5fc550cc4f6897cee711d7fe970a7bd2125113eed2c81c51573",
     "scripts/evidence/k205/mistaken_summary.py": "e3a47066d133dd368723f93051ed00c3c1ef4be0673dcf91b202fbe8c3692180",
     "scripts/evidence/k205/mutants.py": "28800df7ef942104cdd42e53fc5090e23921169ab04abb33e5f6b10fd8ab47f6",
@@ -5211,10 +5215,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3976
+    "calls": 3979
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "0b2cf24ba0f6789bd08ea21db411c2d4a9f8e250"
+  "source_commit": "16d967669c1bf7f0d73f1f5268652b9e05401ffe"
 }
