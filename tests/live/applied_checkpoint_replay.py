@@ -2,16 +2,27 @@
 import hashlib,json,os,re,time,subprocess
 from pathlib import Path
 
-def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained):
-    cursor_mode=os.environ.get('EFS_TEST_CURSOR_CHECKPOINT')=='1'
-    target=2;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
+def daemon_identities(processes):
+    """Read only the four live children owned by the current harness start()."""
+    assert len(processes)==4 and len({p.pid for p in processes})==4, 'expected four owned daemon processes'
     identities=[]
-    pattern='^'+re.escape(str(args.server_binary or mgmt.with_name('efsd')))+r' .*--port ('+'|'.join(str(args.port+i) for i in range(4))+r')( |$)'
-    for pid in subprocess.check_output(['pgrep','-f',pattern],text=True).split():
-        env=dict(x.split('=',1) for x in Path(f'/proc/{pid}/environ').read_text().split('\0') if '=' in x)
-        identities.append(dict(pid=int(pid),command=Path(f'/proc/{pid}/cmdline').read_bytes().replace(b'\0',b' ').decode(),
+    for proc in processes:
+        assert proc.poll() is None, ('owned daemon exited',proc.pid)
+        command=Path(f'/proc/{proc.pid}/cmdline').read_bytes()
+        expected=b'\0'.join(os.fsencode(arg) for arg in proc.args)+b'\0'
+        assert command==expected, ('owned daemon command changed',proc.pid)
+        env=dict(x.split('=',1) for x in Path(f'/proc/{proc.pid}/environ').read_text().split('\0') if '=' in x)
+        assert proc.poll() is None, ('owned daemon exited during identity read',proc.pid)
+        identities.append(dict(pid=proc.pid,command=command.replace(b'\0',b' ').decode(),
             applied_interval_ms=env.get('EFS_RAFT_APPLIED_INTERVAL_MS','10'),fault_scope=env.get('EFS_TEST_APPLIED_FAULT'),
             preload=env.get('LD_PRELOAD')))
+    return identities
+
+
+def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers):
+    cursor_mode=os.environ.get('EFS_TEST_CURSOR_CHECKPOINT')=='1'
+    target=2;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
+    identities=daemon_identities(servers)
     assert len(identities)==4 and all(x['applied_interval_ms']==os.environ.get('EFS_RAFT_APPLIED_INTERVAL_MS','10') for x in identities),identities
     (work/'applied-checkpoint-processes.json').write_text(json.dumps(identities,indent=2))
 

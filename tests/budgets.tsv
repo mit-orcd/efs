@@ -1019,3 +1019,4 @@ python3 tests/test_k205_prepare_stopped.py	20	1	K205: fcstor006 (Nov 30) 10 solo
 python3 tests/test_d39_shard_coverage.py	5	1	fast fixture regression; 5 s ceiling, validate on Linux	test	harness	D39 shard union preserves every ordinary/negative test and seed/topology pair exactly once
 python3 tests/test_gc_start_readiness.py	5	1	fast fixture regression; 5 s ceiling, validate on Linux	test	harness	GC restart grace returns early only for ready status; original grace and formation/fault gates remain
 python3 tests/test_k121_log_counts.py	5	1	fast fixture regression; 5 s ceiling, validate on Linux	test	harness	K121 paired predicates use one complete collected log observation with unchanged regex and read cost checks
+python3 tests/test_applied_checkpoint_processes.py	5	1	Fast fixture identity regression; local runtime below one second	test	harness	Applied-checkpoint evidence reads exactly four live owned daemon argv/environments without process discovery
