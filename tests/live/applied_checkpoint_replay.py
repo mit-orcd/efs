@@ -19,6 +19,52 @@ def daemon_identities(processes):
     return identities
 
 
+GROUPS = (0, 2)
+
+
+def marker_hints(root):
+    """Validate current optional complemented hints; absence is provisional zero.
+
+    A missing file is accepted for recovery only after validate_cursor_proof
+    establishes the stopped follower's durable atomic KV frontier.
+    """
+    records = {}
+    for group in GROUPS:
+        try:
+            record = (root/'mdraft'/('applied.%d' % group)).read_bytes()
+        except FileNotFoundError:
+            record = None
+        if record is not None:
+            assert len(record) == 16, ('invalid applied hint length', group, len(record))
+            index = int.from_bytes(record[:8], 'big')
+            check = int.from_bytes(record[8:], 'big')
+            assert check == index ^ ((1 << 64)-1), ('invalid applied hint complement', group)
+        records[group] = record
+    return records
+
+
+def hint_indexes(records):
+    return {group: int.from_bytes(record[:8], 'big') if record is not None else 0
+            for group, record in records.items()}
+
+
+def validate_cursor_proof(text, old, frontiers):
+    """The native reader validates each cold KV cursor's complemented encoding."""
+    rows = [line.split() for line in text.splitlines()]
+    assert all(len(row) == 2 for row in rows), ('invalid cold cursor rows', rows)
+    pairs = [(int(group), int(index)) for group, index in rows]
+    cursors = dict(pairs)
+    assert len(pairs) == len(cursors) == len(GROUPS) and set(cursors) == set(GROUPS), cursors
+    assert set(old) == set(frontiers) == set(GROUPS), (old, frontiers)
+    for group in GROUPS:
+        cursor = cursors[group]
+        commit, applied = frontiers[group]
+        assert 0 <= applied <= commit, ('invalid applied frontier', group, frontiers[group])
+        assert 0 < cursor < 1 << 64 and cursor > old[group], ('cursor did not advance beyond hint', group, cursor, old[group])
+        assert cursor >= applied, ('cold cursor does not cover applied mutations', group, cursor, applied)
+    return cursors
+
+
 def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers):
     cursor_mode=os.environ.get('EFS_TEST_CURSOR_CHECKPOINT')=='1'
     target=2;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
@@ -30,11 +76,12 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
         text=run([mgmt,'raft-status',f'127.0.0.1:{args.port+node}'],capture_output=True,text=True).stdout
         return {int(g):(int(c),int(a)) for g,c,a in re.findall(r'group (\d+).*?commit=(\d+) applied=(\d+)',text)}
     def checkpoints():
-        return b''.join((roots[target]/'mdraft'/f'applied.{g}').read_bytes() for g in (0,2))
+        return marker_hints(roots[target])
     root=mount/'checkpoint-replay';root.mkdir();parent_ino=root.stat().st_ino;warm=root/'warm';warm.write_bytes(b'checkpoint baseline')
     wait(lambda:all(c==a for c,a in states(target).values()),'checkpoint follower initial apply',60)
     time.sleep(1.2)
-    baseline=checkpoints();assert len(baseline)==32
+    baseline=checkpoints();old=hint_indexes(baseline)
+    fault_log_start=len((work/'n3.log').read_text())
     gate=work/'applied-marker-fault';gate.touch()
     expected={};manifest=[]
     for i in range(8):
@@ -55,25 +102,24 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
             for g,(c,a) in states(node).items():leaders[g]=max(c,leaders.get(g,0))
         return bool(follower) and all(a>=leaders[g] for g,(c,a) in follower.items())
     wait(caught,'checkpoint follower applied all retained-tail mutations',90)
-    if not cursor_mode:
-        wait(lambda:'test-applied-marker: retaining checkpoint' in (work/'n3.log').read_text(),
-             'actual applied-marker write refused after candidate cadence',30)
     assert checkpoints()==baseline,'marker advanced despite injected write failure'
-    before=states(target);old={g:int.from_bytes(baseline[k:k+8],'big') for g,k in ((0,0),(2,16))}
+    before=states(target)
+    assert set(before)==set(GROUPS), ('missing applied mutation frontier', before)
     assert any(a>old[g] for g,(c,a) in before.items()),'no uncheckpointed tail established'
-    if not cursor_mode:assert 'test-applied-marker: retaining checkpoint' in (work/'n3.log').read_text()
     unmount();assert checkpoints()==baseline
     stop(crash=True) # Private fixture only: do not force a final marker.
-    cursor_proof=None
-    if cursor_mode:
-        source=mgmt.parent;reader=work/'applied-checkpoint-cursor-read'
-        run(['cc','-Wall','-Wextra','-Werror','-I'+str(source/'include'),
-             source/'tests/live/applied_checkpoint_read.c',source/'libefs.a',
-             '-pthread','-lm','-ldl','-libverbs','-o',reader])
-        cold=run([reader,roots[target]/'mdraft/kv','--cursor'],capture_output=True,text=True).stdout
-        (work/'applied-checkpoint-cold-cursor.txt').write_text(cold)
-        cursor_proof={int(g):int(i) for g,i in (line.split() for line in cold.splitlines())}
-        assert any(cursor_proof[g]>old[g] for g in old),'no durable cursor beyond retained marker'
+    assert checkpoints()==baseline,'marker changed before private crash completed'
+    marker_write_eio='test-applied-marker: retaining checkpoint' in (work/'n3.log').read_text()[fault_log_start:]
+    # Current durable atomic cursors can legitimately elide every external
+    # marker write. Prove that path from the stopped follower, never from a
+    # leader-served FUSE read or an in-memory reported index.
+    source=mgmt.parent;reader=work/'applied-checkpoint-cursor-read'
+    run(['cc','-Wall','-Wextra','-Werror','-I'+str(source/'include'),
+         source/'tests/live/applied_checkpoint_read.c',source/'libefs.a',
+         '-pthread','-lm','-ldl','-libverbs','-o',reader])
+    cold=run([reader,roots[target]/'mdraft/kv','--cursor'],capture_output=True,text=True).stdout
+    (work/'applied-checkpoint-cold-cursor.txt').write_text(cold)
+    cursor_proof=validate_cursor_proof(cold,old,before)
     gate.unlink();start();mount_client()
     wait(lambda:all(c==a for c,a in states(target).values()),'cold checkpoint follower replay',90)
     for i,body in expected.items():
@@ -101,8 +147,11 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
     for p in root.iterdir():p.unlink()
     root.rmdir();wait(drained,'checkpoint replay deletion queues drained',180)
     (work/'applied-checkpoint-replay.json').write_text(json.dumps(dict(
-        follower_node=3,marker_write_EIO=not cursor_mode,cursor_checkpoint=cursor_mode,
+        follower_node=3,marker_write_EIO=marker_write_eio,cursor_checkpoint=True,
+        cursor_mode_requested=cursor_mode,
+        recovery_proof='marker-write-EIO-and-atomic-KV-cursor' if marker_write_eio else 'atomic-KV-cursor-without-observed-marker-write',
         cold_cursor=cursor_proof,old_markers=old,before_crash=before,
+        marker_hints_present={g:baseline[g] is not None for g in GROUPS},
         replayed=manifest,cold_exact_payloads=True,rename_link_mode_truncate_delete=True,
         follower_offline_cold_KV=True,private_cluster_SIGKILL=True,physical_power_loss=False),indent=2))
-    print('retained applied-marker tail: cold rename/link/mode/truncate/delete and exact payload replay PASS',flush=True)
+    print('applied recovery checkpoint: cold rename/link/mode/truncate/delete and exact payload replay PASS',flush=True)
