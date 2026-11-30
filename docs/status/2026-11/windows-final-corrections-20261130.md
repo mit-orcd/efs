@@ -1,6 +1,6 @@
 # Windows permission, store guard and REPORT corrections
 
-Gate: the requested Windows qualification repairs and final integration checks. **Source corrections reviewed; final normal Linux/Windows acceptance is pending.** Historical mtime 15-second and serving-phase stop 30-second failures remain OPEN qualification gaps. No release or 24-hour PASS, or proof that the historical Windows timeout is fixed, is claimed.
+Gate: the requested Windows qualification repairs and final integration checks. **Source corrections reviewed; the frozen normal Linux aggregate failed and a scoped fixture/test follow-up is pending.** Historical mtime 15-second and serving-phase stop 30-second failures remain OPEN qualification gaps. No release or 24-hour PASS, or proof that the historical Windows timeout is fixed, is claimed.
 
 ## Source and retention
 
@@ -18,7 +18,7 @@ The live helper exactly matched the canonical 21-line module (SHA256 `562c737217
 
 At most four walks share the original worst-case 20-second budget; each subprocess receives no more than ten seconds or the remaining budget. Unknown/mixed errors, timeouts, a missing/replaced/symlink root, unexpected measured roots, partial output and stderr on success refuse admission. GNU-du NUL-delimited output makes the single root/total unambiguous. Quotas, free-space/memory thresholds, leases and product deadlines are unchanged. Four failed walks still fail closed.
 
-Local source `d44db8c72`: 13 tests PASS, also with Python `-O`; both new race controls fail the old two-walk rule. One control performs real enumeration/unlink/ENOENT and compares the eventual complete count with native du. On Linux its final walk uses the actual GNU `--null` command without adapting output; the Darwin fallback is explicitly not GNU integration proof. GNU/Linux execution remains owed. Reproduce from the final source:
+Local source `d44db8c72`: 13 tests PASS, also with Python `-O`; both new race controls fail the old two-walk rule. One control performs real enumeration/unlink/ENOENT and compares the eventual complete count with native du. On Linux its final walk uses the actual GNU `--null` command without adapting output; the Darwin fallback is explicitly not GNU integration proof. GNU/Linux execution on frozen `70c1bfd40975ff34fa486664a11335d51b6a2252` passed all 13 tests normally and under `-O`. Reproduce from the final source:
 
 ```sh
 python3 tests/test_soak_store_usage.py
@@ -45,4 +45,15 @@ An earlier EADDRINUSE admission refusal is retained. TIME_WAIT is only a hypothe
 
 Raw evidence remains outside Git under the workspace outputs and owner receipts. Reproduction depends on committed source/tests, not private captures. Retain text/results/profiles and frozen source identities; prune only inventoried owned build/store/payload bulk after closure, record PRUNED.txt and update the citing page. Current remote cbcc scratch contains admission receipts only: no source upload/build occurred.
 
-Final isolated indexed-candidate checks: recipe/settings/guides PASS; regenerated architecture 6/6 PASS; canonical graph build 28,715 nodes/117,255 edges and eight known-bug checks, followed by graph regression 15/15 PASS (108.273s). This was the isolated integration checkout, not a canonical checkout rebuild. Known protocol parser warning, symbol-less inputs and 4,255 unresolved call edges remain navigation coverage gaps. Remote normal gates are still pending.
+Final isolated indexed-candidate checks: recipe/settings/guides PASS; regenerated architecture 6/6 PASS; canonical graph build 28,715 nodes/117,255 edges and eight known-bug checks, followed by graph regression 15/15 PASS (108.273s). This was the isolated integration checkout, not a canonical checkout rebuild. Known protocol parser warning, symbol-less inputs and 4,255 unresolved call edges remain navigation coverage gaps. These are the frozen 70c1 local checks; the follow-up graph is recorded separately below.
+
+
+## Frozen 70c1 normal qualification and scoped follow-up
+
+On fcstor008 (RHEL 9, GCC 11.5, 24 CPUs, private FUSE 3.16.2, TCP loopback, nonroot erbmi1), exact normal source `70c1bfd40975ff34fa486664a11335d51b6a2252` built successfully and passed open-interface, GNU guard checks and targeted permission ASan/UBSan checks. The eight-job `make test-all` aggregate completed 971 commands in 1061 seconds: **FAIL, three failures and one hardware NOTRUN**. RDMA live hardware was NOTRUN. Four soft budget observations remain unchanged: txn_retire 10.2/10 seconds; D39 shards 56.6/45, 31.8/25 and 10.9/10 seconds. No budget was increased.
+
+Original failures: the Current status table had 11 entries against its limit of 10; the K165 generated C stub triggered GCC misleading-indentation under `-Werror` (also the targeted sanitizer compile); and K171 expected an owed APPEND abandon after a no-quorum write, although the mandatory nonroot permission GETATTR could consume the original 30-second deadline before APPEND delivery. The last failure does not establish a REPORT defect. All original receipts remain immutable in workspace `outputs/windows-500file-fix-20261130/implementation/linux-70c1-terminal/`; all 70 manifest hashes were checked. Independent process/mount/cgroup inspection at 2026-11-30T17:03:23Z found no owned live resources. Retained scratch has not yet been pruned.
+
+The separate follow-up restores the ten-entry Current table while preserving W173 evidence routes, formats the K165 stub without changing assertions, and makes K171's fault-build-only reservation delivery precondition deterministic. See [K171 fixture evidence and reproduction](../../../results/soak/k171-delivery-fixture-20261130.md). Quorum is stopped only after the exact APPEND request reaches the selected barrier and both owned members acknowledge stopped state; the original writer and downstream bounds remain. Failure cancellation remains FAIL.
+
+Required scoped gates: final normal build and strict normal preprocessing/object equivalence to 70c1 using identical compiler/flags/build metadata; actual GCC native and ASan/UBSan K165; nonroot live fault-build K171 with orderly resource closure; cleanup/barrier models; status bound, recipe/settings/docs and indexed graph. Windows 70c1 full context was reported as 595 PASS, zero FAIL, four SKIP and two ACL NOTRUN with original closure PASS; its exact owner receipt/independent closure binding remains authoritative. It may qualify only an explicitly proven equivalent normal product, never a new-head execution claim. Historical mtime and stop failures remain OPEN.
