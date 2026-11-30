@@ -452,9 +452,14 @@
     "scripts/evidence/k140/k140_mutants.py": 1,
     "scripts/evidence/k141/metrics_mutants.py": 1,
     "scripts/evidence/k142/mutants.py": 2,
-    "scripts/evidence/k144/e3_capture.py": 8,
+    "scripts/evidence/k144/classify.py": 15,
+    "scripts/evidence/k144/e3_capture.py": 18,
+    "scripts/evidence/k144/fork_read.py": 17,
+    "scripts/evidence/k144/fork_wide.py": 7,
     "scripts/evidence/k144/loop.sh": 5,
+    "scripts/evidence/k144/strace-fuse.sh": 1,
     "scripts/evidence/k144/summary.py": 1,
+    "scripts/evidence/k144/trace_reads.py": 11,
     "scripts/evidence/k149/mutant.py": 2,
     "scripts/evidence/k149/rename_latency.py": 4,
     "scripts/evidence/k150/mutants.py": 2,
@@ -3126,9 +3131,14 @@
     "scripts/evidence/k140/k140_mutants.py": "d21ec81fb632d13ab409aa5558b8270ff777879817257f66a6e0bccac0c39c76",
     "scripts/evidence/k141/metrics_mutants.py": "c62e094edfab32c04831485e3446a00620dc58e3016163dc1e448ccbe95e4a55",
     "scripts/evidence/k142/mutants.py": "c7a5274b7c6aa19717eb86399f502273e3c1e155265e40da97d14afd48aefd54",
-    "scripts/evidence/k144/e3_capture.py": "3824d20456223499a0926fad07334415f6d937b854f4d6eb0338bf670ff38aa8",
+    "scripts/evidence/k144/classify.py": "3b1544bbac28484cb5f8f6957f99f2dfeefd0ac4c9e00171630edc9083c0cb1d",
+    "scripts/evidence/k144/e3_capture.py": "39e7c17eb4a668e9a41ac828ffb195924b53f6a503cc0b01f9f97c2eb428b68b",
+    "scripts/evidence/k144/fork_read.py": "40b6bd035ffe9a5cf9e26845166fa7061bae533e04ca6118bdde10a334adaea3",
+    "scripts/evidence/k144/fork_wide.py": "11eec78dfcc562d78ac82d87a5cc66305fb400fe7a2fb068af77e833ad21818c",
     "scripts/evidence/k144/loop.sh": "345280af714190c96e18ff7102410f70280b47814d9d0dbbecf906b04d5e7a36",
+    "scripts/evidence/k144/strace-fuse.sh": "aac538b0c27ae913b8e94ec65a3aa7acaa17de90ff9a08a76dad7adda10f9967",
     "scripts/evidence/k144/summary.py": "ceb83addf394dd0f14c47c60e46c5b8a6849cd7c19d71154b20ada5bebd1ffb8",
+    "scripts/evidence/k144/trace_reads.py": "fdfe8726de5a3e3dfe1f67b5131b030a0f6c58a8c9a3eb7d2b15f382a83352bd",
     "scripts/evidence/k149/mutant.py": "91e40922092e93e16f2b9103c93a99d4aee885aa4cac70cbaf2c8e63909e16b4",
     "scripts/evidence/k149/rename_latency.py": "b4f2540a06095f00530c70d556ba428e74d572539bc6ead9ef1feeb390f933bd",
     "scripts/evidence/k150/mutants.py": "7acdc5fe4da281c864319196984547d10517aa988e37fd0f9a2a7974f469711a",
@@ -5315,10 +5325,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4087
+    "calls": 4123
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7f843058a63a7ce95fde0e2a0a12e1095c94e176"
+  "source_commit": "8c92f42744f74833ebfd5db785aa5859774313b1"
 }
