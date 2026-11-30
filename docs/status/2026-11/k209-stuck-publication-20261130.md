@@ -224,6 +224,15 @@ with the mark the shrink's apply is `BUSY` until that second round resolves, the
 once the decision is retired (proposed in review, not built) fails the case in 4 checks, and a probe of that order ends
 with the shrink applied, the `RESOLVE` refused `STALE` and the stage left.
 
+**The late mark can still be refused; open.** `pub_pin_prepare` answers `BUSY` while another transaction holds an intent
+on the inode row, before it looks at the mark. `row_intent.py`, apply level on a memory store, with the `pub_stage.c` of
+devel `d280f4875` and of the fix, same two lines: in the order above with such an intent held when the mark applies and
+aborted before the shrink, the mark is `BUSY` (-13), the shrink applies, the inode shard's `RESOLVE` answers `STALE`
+(-14) and the stage stays; without the intent the shrink is `BUSY`, the `RESOLVE` publishes and no stage is left. That
+state is the one that reads `EBUSY`. Not forced mounted, and neither is the order that leads there; whether the server
+sends the mark again before a shrink can apply was not read. Session K184 reports the same effect from the K211 bound
+check on its branch (its own unit probe, not repeated here). No change made.
+
 Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
 skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
 
