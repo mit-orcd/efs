@@ -11,7 +11,7 @@ errno, data intact, and it was not inside an `fsync()`. A running member answere
 because a transaction the dead member had issued still held what the report had to write. That transaction was already
 decided COMMIT; only its `RESOLVE`s were missing on disk, and nobody sent them until the recovery scan's 5 s age.
 
-## Change (`src/server/raft_host.c`; `1ff287f39`, stack fix `62c62d1e0`)
+## Change (`src/server/raft_host.c`; `1ff287f39`, stack fix `62c62d1e0`, merge `bf37d2d99`)
 
 The wait a report does when its publication is refused busy (K165) now hands the blocking shard to the early recovery
 of a dead issuer's transactions (wave 109) before its first wait on that shard, and looks again if that recovery
@@ -24,6 +24,9 @@ attempted anything. Before, only the append-barrier retirement called it.
   from this path too, under the same predicate.
 * Once per shard in a row; no bound, timer or budget changed. The recovery's own proposals are not under the report's
   wait bound (below).
+* Devel's `1fb17f6a8` (the same loop: a `RESOLVE` applied between the blocked check and the view needs no later apply)
+  is merged. Its second blocked check now compares the **shard**, not only the group, so a shard first seen there has its
+  dead issuers resolved before it is waited on; its three mutants are kept, one rewritten to that comparison.
 * `host_recover_dead_issuers` takes its 19 KB record array from the heap: with a second caller the compiler stopped
   inlining it and `tests/test_txn_stack_frames.py` failed (frame 19,488 > 8,192 bytes, measured on `1ff287f39`).
 
@@ -54,14 +57,14 @@ forced case, which is not built.
 
 fcstor011 (24 cores, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25), three members on one host, TCP, FUSE,
 Nov 30. Tree: `efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> | git apply --binary -p1`, private
-copy of the shared libfuse, `make -j20 all tests/faults/efsd libefs.a`. Tested commit **`e1013b204`** (`62c62d1e0`
-with devel `19229fbd3` merged). Binaries, sha256 prefixes: RESULT_BINARIES
+copy of the shared libfuse, `make -j20 all tests/faults/efsd libefs.a`. Tested commit **`bf37d2d99`** (`62c62d1e0`
+with devel `f1d2ead3f` merged). Binaries, sha256 prefixes: RESULT_BINARIES
 
 | Run | Result |
 |---|---|
 RESULT_TABLE
-| Mac, `e1013b204`: the ten harnesses that name the touched functions, `test_unlink_verdict.py`, `test_fin_abort_handoff.py` | 12 of 12 PASS; 9 of 9 mutants of the report wait killed |
-| Mac, `1ff287f39`: the new cases against devel's `raft_host.c` of `0ab43251a` | the harness fails |
+| Mac, `bf37d2d99`: the ten harnesses that name the touched functions, `test_unlink_verdict.py`, `test_fin_abort_handoff.py`, `test_k171_report_wait.py` | 13 of 13 PASS; 11 of 11 mutants of the report wait killed |
+| Mac: `bf37d2d99`'s harness against devel `f1d2ead3f`'s `raft_host.c` | fails (no early recovery: the wait runs past the stub's 64 applies) |
 
 Commands, from the tree's root, each in `unshare -rn` (loopback up; the unit and sanitizer runs as the user's own id):
 `make -j16 test` in `unshare -rnm` with an empty `/dev/infiniband` mounted over it;
