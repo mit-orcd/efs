@@ -121,7 +121,7 @@ res['sizes'] = {k: SIZES[k] for k in only if k in SIZES}
 def setup(mnt):
     """Directories and targets of both passes, through a mount that is gone before the halt. Names are relative."""
     targets = {}
-    for call in only:
+    for call in only if only != ['election'] else []:
         d = odd(mnt, call, os.mkdir, os.rmdir)
         res['inodes'][call] = {'dir': os.stat(d).st_ino}
         for p in (1, 2):
