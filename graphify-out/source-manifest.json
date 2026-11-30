@@ -685,6 +685,8 @@
     "scripts/evidence/k201/stall_timeline.py": 2,
     "scripts/evidence/k201/stick_chunk3.py": 1,
     "scripts/evidence/k201/trace_extend_reader.py": 2,
+    "scripts/evidence/k204/ab_ebusy.sh": 5,
+    "scripts/evidence/k204/ab_ebusy_sum.py": 2,
     "scripts/evidence/k205/count_forwards.py": 3,
     "scripts/evidence/k205/forwards_by_type.py": 5,
     "scripts/evidence/k205/late_shrink.py": 9,
@@ -2690,7 +2692,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "48ef580b714345c6410437cfcd80be4b225c06687ccd699bd8817b1f34c6c6a1",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "c29c3ff30d296d30d48d5b5e577e2e03fbf5fd0b05020cca675911019d5de959",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -3386,6 +3388,8 @@
     "scripts/evidence/k201/stall_timeline.py": "06b4c722244eef7efe6b9d892427fc04eb28dd0e0637d38fbd258f7b64b05e2c",
     "scripts/evidence/k201/stick_chunk3.py": "933638ad7f9efaf51e75dd9eb8a598be6e1ae92128006139aa7719cd43e88628",
     "scripts/evidence/k201/trace_extend_reader.py": "563167749145c62f122e90469e905fa99ce13e896e505f045ff270872249d226",
+    "scripts/evidence/k204/ab_ebusy.sh": "c880f261e1a24e1b2a62d8220e35150cfa326d24b475592acb8a0d8b9e30b4f0",
+    "scripts/evidence/k204/ab_ebusy_sum.py": "b8bc66a6beba53df4b998577ffb11ab546bd6e272fa4ab2bb3e584968d139dae",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
     "scripts/evidence/k205/forwards_by_type.py": "f8c0f4b6b5faf83135e8fb77e36ccfc4023c34c786b287a2ac1f5c04075a6066",
     "scripts/evidence/k205/late_shrink.py": "94638c2667a6c804a643747178ef4ec47c70815695b95d1de43db07540a65803",
@@ -5369,10 +5373,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4186
+    "calls": 4187
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "8202a409c6b28b19e70262d8f101f3eae9f46f31"
+  "source_commit": "86575c4e8fc7839cebe0708d5aa75afe72f174b4"
 }
