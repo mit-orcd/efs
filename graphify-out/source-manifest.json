@@ -2280,7 +2280,7 @@
     "tests/test_pressure_signals.py": 3,
     "tests/test_pressure_wait_budget.py": 2,
     "tests/test_propose_hold_ownership.py": 1,
-    "tests/test_pub_stage.c": 39,
+    "tests/test_pub_stage.c": 40,
     "tests/test_pub_unit_forward_abort.py": 1,
     "tests/test_pub_unit_setup.py": 13,
     "tests/test_pub_units.py": 1,
@@ -4990,7 +4990,7 @@
     "tests/test_pressure_signals.py": "308c9bf827aed69724d755104d1eb3c46e41966583a5cd1ee5825f4f5b84d6c1",
     "tests/test_pressure_wait_budget.py": "0d04f2be7b1acdcf318d4827b9bafd8b4700008b8a1a03843c1b3134c30806d6",
     "tests/test_propose_hold_ownership.py": "af5940dd4d2aeedc583544f1dd0700c66be364cc621e2e4a4f9223fe995b2db5",
-    "tests/test_pub_stage.c": "0e90b5b4e3c494d9d4935e00763e7a5949769bf01ff81ba7aca149a83f1b3bac",
+    "tests/test_pub_stage.c": "5485fc621441c787aaf91c3adccbfdddf8ee6f64ce910b8ca82803b21b013e3e",
     "tests/test_pub_unit_forward_abort.py": "e1cd1290f1f8dba4ab96616004161b5840ddffc057f65c3d65f17b3c6a9d8581",
     "tests/test_pub_unit_setup.py": "417c32dc0dfd20aeeda73eb55aaf8e34790633b19049b8c005c776e25825f5b4",
     "tests/test_pub_units.py": "3828f68c3fd300eaa9c5193af14fc798ed01021553399b28829a36ff7d306d1a",
@@ -5362,5 +5362,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2e9b474359ad4823c9494b8d1f0951653e650812"
+  "source_commit": "2d6b204a2c2150dbe75e0c2caad10301fdce96e4"
 }
