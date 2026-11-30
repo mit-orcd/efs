@@ -306,6 +306,21 @@ int efs_buf_pressure_wait(uint64_t end_ms)
     return rc;
 }
 
+/* This thread's wait is over by the rule above, asked without sleeping. */
+int efs_buf_pressure_overdue(void)
+{
+    struct efs_buf_pressure_waiter *w = t_pressure_waiter;
+    if (!w || !efs_wait_current())
+        return 0;
+    pthread_mutex_lock(&g_bp_mu);
+    efs_wait_moved(&w->wait, w->moved_ms);
+    uint64_t until = efs_wait_until(&w->wait, NULL);
+    int over = until && efs_wait_now_ms() >= until &&
+               (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata));
+    pthread_mutex_unlock(&g_bp_mu);
+    return over;
+}
+
 static uint64_t budget_env(const char *name, uint64_t fallback,
                            uint64_t min, uint64_t max)
 {

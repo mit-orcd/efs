@@ -5497,15 +5497,17 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             fflush(stderr);
             return EFS_ERR_NO_QUORUM;
         }
+        /* K171: four attempts, and in a wait scope none after the PUT's own wait: each may take 30 s. */
+        const int give_up = hard_attempts >= 4 || (scoped && own_wait_expired(own));
         fprintf(stderr,
                 "put_fragments ino=%llu chunk=%u nodes=%u,%u,%u "
                 "attempt %d failed: %s (efs_rc=%d)%s\n",
                 (unsigned long long)ino, chunk_index,
                 (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2],
                 attempt, efs_strerror(rc), rc,
-                hard_attempts < 4 ? " — retrying" : " — giving up");
+                give_up ? " — giving up" : " — retrying");
         fflush(stderr);
-        if (hard_attempts >= 4) return rc;
+        if (give_up) return rc;
         /* Exponential backoff + jitter instead of a fixed linear sleep. */
         if (hard_attempts < 4) {
             useconds_t base = 100000u << (hard_attempts - 1); /* 100,200,400ms */

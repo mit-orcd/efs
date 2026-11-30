@@ -35,7 +35,7 @@ uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 static int test_usleep(unsigned us){if(stepped){stepped+=us/1000;return 0;}return usleep(us);}
 #define usleep test_usleep
 static uint64_t report_clock_ms(void){return efs_wait_now_ms();}
-static unsigned ack_at,sibling;static uint64_t acked_ms,seen_deadline;
+static unsigned ack_at,sibling,attempt_ms;static uint64_t acked_ms,seen_deadline;
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline&&report_clock_ms()>=deadline;}
@@ -87,6 +87,7 @@ static void degraded_why(int failed,char *buf,size_t cap){snprintf(buf,cap,"why=
 static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint8_t **fragments,int *failed,int *acked,int *quota,uint64_t *seq,uint64_t *epoch,uint64_t *pos)
 {(void)pos;(void)fragments;assert(t->object==77&&t->id.seq==admits);assert((deadline||efs_wait_current())&&acked&&quota&&seq&&epoch);calls++;seen_deadline=deadline;
  if(sibling)efs_wait_event(); /* another PUT of the same operation advances */
+ if(stepped)stepped+=attempt_ms;
  if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
@@ -327,6 +328,12 @@ int main(void){
   /* hard failures stay at four */
   terminal=EFS_ERR_NET;hard_fail=1;calls=0;
   assert(PUT(&t)==EFS_ERR_NET&&calls==4);
+  /* K171: slow ones get none after the PUT's own wait, B after its start or last acknowledgement */
+  calls=0;attempt_ms=EFS_WAIT_B_MS;
+  assert(PUT(&t)==EFS_ERR_NET&&calls==1);
+  calls=0;attempt_ms=EFS_WAIT_B_MS/2+1;
+  assert(PUT(&t)==EFS_ERR_NET&&calls==2);
+  attempt_ms=0;
   hard_fail=0;
   efs_wait_scope_leave(&scope);
   /* the scope's end clips B */

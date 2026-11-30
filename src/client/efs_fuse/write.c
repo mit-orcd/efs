@@ -150,7 +150,8 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
         /* Finite drain work per pass; no cache/append mutex held here.
          * This is a pressure drain, not D27's whole-call recovery protocol. */
         for (int i = 0; i < 16; i++) {
-            if (efs_client_rpc_past_deadline())
+            /* K171: a drain can take B: no further one for a writer whose own wait is over. */
+            if (efs_client_rpc_past_deadline() || efs_buf_pressure_overdue())
                 goto pressure_exhausted;
             efs_ino_t ino = efs_dcache_pressure_ino(after);
             int rc;
