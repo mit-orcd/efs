@@ -1,0 +1,53 @@
+Exact executed final33 source package; source-only, no portability claim.
+
+Source:3fdce1ddb9d44f0496484e509d740a6465beddcd
+Tree:846582446d311ead86d51066127ab95833c5f4a7
+Input archive:source-3fdce1ddb9d4.tar.gz
+Gzip SHA256:e3a999b451c634c40c010634bbf86867a438c8bbcce4210a1ab34dee37e43b3d
+Raw tar SHA256:c4361633a1b846ddbf81ca6c9c272e68307c4602e48a77da3355ea3d17cf1d3c
+Exact source provenance and hashes:source-manifest.json.
+
+Original execution cwd:
+/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129
+
+Preparation actually performed locally (no SSH):
+python3 work/w176-build03/prepare.py
+python3 work/w176-build03/prepare-stage.py
+python3 work/w176-composition/check-dispatch.py
+python3 work/w176-gate03/check-local.py
+python3 work/w176-composition/bind-plan.py
+prepare.py reconstructs archive Git tree and writes source-manifest.json plus verified archive copies. prepare-stage.py generates build stage/launch adapters/config from those checked bytes. Bound plan hash96972d185e63464e578656efb1858e4b1425c240f61074a6428676145174b3ee was reviewed before runtime.
+
+Actual serial runtime commands:
+python3 work/w176-build03/stage.py
+python3 work/w176-build03/launch.py
+python3 work/w176-build03/collect.py
+After source/binary/build0/empty-build-cgroup verification:
+python3 work/w176-gate03/stage.py timed
+python3 work/w176-gate03/start.py timed
+python3 work/w176-gate03/collect.py timed
+After original terminal result:
+python3 work/w176-gate03/terminal.py timed
+
+SSH transport only:
+ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ConnectionAttempts=1 windows
+Remote Python is passed through SSH stdin, never remote command argv.
+
+Required host context:Windows SSH alias entering established AlmaLinux WSL2, UID/GID1000 mike, user/system systemd, passwordless owned root lifecycle controls, stock /usr/bin/gcc/make and existing FUSE3/libibverbs dependencies, original writable task roots, sufficient original guard resources, fixed ports19820/19821/19822 absent or admitted by reviewed helper. No installs/accounts/FUSE settings changes.
+
+Owned build paths:
+/home/mike/efs-artifacts/windows-final-build-20261130-3fdce1dd-03
+/tmp/efs-windows-final-build-20261130-3fdce1dd-03-build
+unit:efs-win-final-3fdc-03-build
+Owned gate paths:
+/home/mike/efs-artifacts/windows-final-gate-20261130-3fdce1dd-03
+/tmp/efs-windows-final-gate-20261130-3fdce1dd-03-build
+units:efs-win-finalgate-3fdc-03-*
+mounts:/tmp/efs-win-finalgate-3fdc-03-persist-00 and owned group mount-a/mount-b under gate root.
+Predecessor independent closure required:windows-final-full-20261130-0da6848f-02.
+
+These identities have ALREADY EXECUTED and are immutable evidence, not retry targets. Reproduction requires a separately reviewed fresh identity/root binding and source archive; do not reset/reuse existing identities/stores. The exact source files intentionally retain their executed paths. Copying this package elsewhere does not authorize a launch or assert portability. To regenerate locally at original layout, restore build/ files under work/w176-build03, gate/ under work/w176-gate03, checks/ under work/w176-composition; create expected output directories and supply exact archive at prepare.py's recorded path. Source files generate runtime config/payload only at preparation/staging; those generated artifacts are excluded from this package.
+
+Executed gate:29 original identity rows;500 prepare60s;original orderly stop/join/remount;500 verify60s;stop/join;two concurrently released original mtime cases on normal UID1000 clients,15s each, original run_suite/reap. Admission predicate explicitly>=20 per group, actual20/20. Only approved500 timing hook; no RPC/phase/retirement/worker env instrumentation. Own-cgroup PID/UID/argv read-only lifecycle receipts are recorded on original250ms admission callbacks. Sharedrelease and overlapping suite intervals proved; exact body overlap is not claimed.
+
+Scope correction:inherited self.m.scope describes29+500/allotherNOTRUN. Actual reviewed COMPOSITION33/selected_case_count33 plus individual mtime receipts establish33 selected. Frozen runner bytes were not rewritten.31PASS/0FAIL/2ACLNOTRUN; strict aggregateFAIL solelyACLnonPASS. Originalclosedtrue/issues[]; independentzeroresources/all15unit0. No24h,merge,universalPOSIX or historicalcausality claim.

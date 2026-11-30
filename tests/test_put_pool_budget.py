@@ -255,6 +255,9 @@ static void scenario(unsigned which) {
  fail_create=1;assert(!put_pool_run(jobs,4)&&writes==4&&!g_put_pool.ready);
  assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
  assert(!put_pool_run(jobs,4)&&writes==8&&g_put_pool.ready&&!deadline);
+ /* K171: the drain counts what it stored. */
+ {struct flush_pipe stored={0};stored.n=4;for(int i=0;i<4;i++)stored.jobs[i]=jobs[i];
+  assert(!flush_pipe_drain(&stored)&&stored.ok==4&&writes==12);}
  g_put_pool.nworkers=actual;
  for(unsigned i=0;i<4;i++)assert(!jobs[i].rc);
 shutdown:
