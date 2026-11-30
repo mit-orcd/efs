@@ -1,10 +1,15 @@
 # K204: the finisher retires queued publications in one log entry a group (Nov 30)
 
-Rows: [K204](../k/K204.md) (refused shrinks beside a writer); the cause is [the retire-lag page](k204-retire-lag-20261130.md).
-Release gate: NOTRUN (the lead gates the landing). **Verdict: FAIL on one point of
-condition 2.** The clean-up lag is gone: with one member leading both groups `ftruncate()` `EBUSY` went from 39 calls in
-10 runs to 0 in 10. In that layout the writer got [`fsync()` `EIO`](#fsync-eio-beside-the-shrinks) 23 times against 9,
-and its `fsync()` p99 (median of the runs) was 39 ms higher.
+Rows: [K204](../k/K204.md) (refused shrinks beside a writer), [K208](../k/K208.md) (the writer's `fsync()` `EIO`
+beside shrinks); the cause of the first is [the retire-lag page](k204-retire-lag-20261130.md).
+Release gate: NOTRUN (the lead gates the landing).
+
+* **K204, the refused shrink: PASS.** With one member leading both groups `ftruncate()` `EBUSY` went from 39 calls in
+  10 runs to 0 in 10, and shrinks that returned 0 from 313 to 2,815.
+* **K208, the writer's [`fsync()` `EIO`](#fsync-eio-beside-the-shrinks): not fixed (FAIL), and more calls fail in that
+  layout:** 9 calls in 6 of 10 runs before, 23 in 10 of 10 after, of about 80,000 each (0.011% and 0.029%); for each 100
+  shrinks that returned 0, 2.9 before and 0.82 after. Failed calls of both kinds there: 48 before, 23 after. The
+  writer's `fsync()` p99 (median of the runs) was 39 ms higher.
 
 ## In POSIX terms
 
@@ -189,7 +194,9 @@ What the file holds afterwards was not read.
   one. Why a member leading both groups turns more of them into `EIO` is not determined.
 * Counted before on devel trees: the [shrink A/B page](k204-shrink-ebusy-ab-20261130.md) (22 and
   7 calls in 24 runs a tree) and [the K171 page](k171-close-flush-deadline-20261125.md).
-  [K208](../k/K208.md)'s invariant (no `EIO` from `fsync()` on a healthy cluster) is what it breaks.
+  It breaks [K208](../k/K208.md)'s invariant (no `EIO` from `fsync()` on a healthy cluster) and is that row's. Whether
+  [K211's second piece](k211-append-beside-pwrite-20261130.md#piece-2-design-note) (not built; the mount asks again under
+  a new publication id) covers a writer beside a shrink is not determined.
 
 ## Limits
 
