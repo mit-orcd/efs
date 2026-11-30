@@ -108,7 +108,8 @@ static uint32_t data_chunk_size(void){return LEN;}
 static void dcache_install_image(struct dcache_ent *e,uint8_t *img,uint32_t len,uint64_t seq)
 {(void)e;(void)img;(void)len;(void)seq;}
 uint64_t efs_client_epoch_get(efs_ino_t ino){(void)ino;return 0;}
-int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e){(void)ino;*e=0;return EFS_OK;}
+static uint64_t shown;
+int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e){(void)ino;*e=shown;return EFS_OK;}
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *bits)
 {(void)ino;(void)lo;(void)hi;bits[0]=0;return EFS_OK;}
 static int dcache_note_committed(efs_ino_t ino,uint32_t ci,uint64_t g,uint64_t o,uint64_t s)
@@ -149,7 +150,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_identity_abandon', True) + \
-    fn('replay_span_without_body', True) + fn('dcache_replay_stale_ex_budgeted') + \
+    fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + r'''
 static void reset(void)
@@ -243,6 +244,12 @@ int main(void)
  assert(slot.committed_object==SPAN_A&&slot.committed_seq==5&&!dcache_unpublished(&slot));
  assert(settled==1);
 
+ /* K208: a rebase on an absent row is noted under the epoch a reply showed, not the row's 0. */
+ reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.have_base=1;
+ slot.base_gen=EFS_CHUNK_BASE_UNCOND;shown=7;
+ assert(dcache_replay_stale_ex_budgeted(INO,CI,1)==EFS_OK&&nput==1);
+ if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7&&!slot.pending_cycle.generation);
+ free(slot.data);shown=0;
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;
  built=round_after_stale(&rc,&rec);

@@ -42,6 +42,7 @@ static struct {uint64_t pressure_slots[64][16];} g_dcache;
 #define CS EFS_MIN_CHUNK_SIZE
 struct efs_client g_client;
 uint64_t efs_client_epoch_get(efs_ino_t ino) {(void)ino;return 0;}
+static uint64_t dcache_cycle_epoch(efs_ino_t ino,uint64_t observed) {(void)ino;return observed;}
 void efs_client_epoch_note(efs_ino_t ino,uint64_t e) {(void)ino;(void)e;}
 ''' + entry + r'''
 static struct dcache_ent slot;

@@ -56,7 +56,10 @@ static int dcache_body_to_rdcache(struct dcache_ent *e,uint8_t **p,uint32_t *n) 
 static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *p,uint32_t n) {
     (void)ino;(void)ci;(void)n;free(p);
 }
-'''+function((root/'src/client/writer_state.c').read_text(),'efs_writer_state_report')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'dcache_cycle_verdict')+'\n'+function(w,'dcache_note_committed')+r'''
+/* K208: the newest epoch a reply showed this mount; 0 = none. */
+static uint64_t shown;static int shown_rc;
+static int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e) {assert(ino==42);*e=shown;return shown_rc;}
+'''+function((root/'src/client/writer_state.c').read_text(),'efs_writer_state_report')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'dcache_cycle_epoch')+'\n'+function(w,'dcache_cycle_verdict')+'\n'+function(w,'dcache_note_committed')+r'''
 struct fuse_file_info {uint64_t fh;};
 '''+handles+r'''
 static int virtual_refs,virtual_closed;
@@ -72,6 +75,21 @@ static void prepare_cycle(uint32_t ci,uint64_t mutation,uint64_t seq) {
 static void send_cycle(uint32_t ci,uint64_t seq) {
     struct efs_chunk_rec r={.ino=42,.chunk_index=ci};
     dcache_cycle_sent(&r,seq);
+}
+/* K208: rounds refused on a row with no generation (it shows epoch 0), rebased at `rebased` and judged with the newest
+ * shown epoch `rebased + risen`. Returns the round the cycle stalls at, 0 for none. */
+static unsigned k208_rounds(unsigned rounds,uint64_t rebased,uint64_t risen,int rc) {
+    struct efs_chunk_entry none={0};
+    memset(&slots[3],0,sizeof(slots[3]));shown_rc=rc;
+    for(unsigned i=0;i<rounds;i++) {
+        uint64_t at=rebased+i*risen;
+        prepare_cycle(3,1,3000+i);
+        slots[3].pending_cycle=(struct efs_wb_cycle_state){.operation=1,.epoch=at,.valid=1};
+        send_cycle(3,3000+i);shown=at+risen;
+        if(rc!=EFS_OK)shown+=50;
+        if(dcache_cycle_verdict(42,3,&none,3000+i))return i+1;
+    }
+    return 0;
 }
 int main(void) {
     struct fuse_file_info query={0};char text[]="snapshot";
@@ -143,6 +161,9 @@ int main(void) {
     assert(efs_file_sync_error(&d1,42,0,EFS_OK)!=EFS_OK&&efs_file_sync_error(&d2,42,0,EFS_OK)!=EFS_OK);
     assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
     efs_file_close(&d1);efs_file_close(&d2);
+    assert(k208_rounds(100,1,1,EFS_OK)==0);            /* the file moved in every round */
+    assert(k208_rounds(100,100,0,EFS_OK)==8);          /* it did not: the eighth round stalls */
+    assert(k208_rounds(100,0,0,EFS_ERR_NOMEM)==8);     /* an incomplete table shows nothing */
     puts("D27 runtime: sent snapshots, contention, mutations, sticky descriptions and partial recovery PASS");
 }
 '''
