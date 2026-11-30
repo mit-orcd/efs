@@ -5,8 +5,10 @@ Row: K209 (blocks alpha: yes). **Verdict: FAIL, reproduced on devel `6a0621528`;
 ## In POSIX terms
 
 Mount A `pwrite()`s 1 MiB and `fsync()`s; mount B `ftruncate()`s the same file, cutting none of A's bytes. From then on
-`read()` of that file on B returns -1 `EBUSY` after 9.7 s, and again 40 s later with no writer and no shrink (seen at
-offset 0, while the refused record is a 128 KiB chunk further in). POSIX: the bytes. A further write to the stuck chunk
+`read()` of that file on B returns -1 `EBUSY` after 9.7 s, and again 40 s later with no writer and no shrink. POSIX: the
+bytes. The failing `read()` is at offset 0 while the refused record is a 128 KiB chunk further in: by the code
+(`host_getchunks_collect`) one such record anywhere in the range a chunk-map request collects makes the whole reply
+`BUSY`. How many bytes of the file that covers was not measured. A further write to the stuck chunk
 cannot be published (apply-level probe below: `BUSY`; session K171 saw `fsync()` -1 `EIO` after 30 s, repeatedly). On disk
 the written bytes **are** the file's current bytes (the chunk row holds the new object). A leftover staged copy of that
 publication hides them, and every try to finish it is refused. By the code (`pub_stage_commit`) only deleting the file
@@ -22,21 +24,25 @@ removes it; unlink was not run.
 3. The second attempt reads a record's PUT ticket as not yet published (`host_pub_pack`), but its `PREPARE` lands in the
    log **after** that shard's `RESOLVE`. The apply accepts it: `efs_meta_apply_publication_stage` finds no stage, its dry
    run sees a replay and answers OK, and the stage is written again, for a publication already applied.
-4. A `TXN_RETIRE` follows that does not know of it: the first attempt's finisher (it counted that shard's `RESOLVE` as done
-   before the stage came back), or a third attempt with fewer participants under the same transaction id. The mark goes.
+4. A `TXN_RETIRE` follows that does not know of it, and the mark goes. It can be the first attempt's finisher, which
+   counted that shard's `RESOLVE` as done before the stage came back (the new run below), or by the code a third attempt
+   with fewer participants under the same transaction id (the kept hit's `TXN_RETIRE` fits either; not told apart).
 5. A shrink now finds no mark and applies. The leftover stage's `RESOLVE` meets `publish_inner_as`, which refuses an old
    truncate epoch (`why=1`) **before** it looks for a replay. `pub_stage_commit` keeps the stage on every refusal.
 
-A stage in the other group is not stuck: there the replay test comes before the lane's epoch test. That matches the
-observation that only shards of the inode's own group refuse. No bytes are lost and nothing stale is served: the reader
-gets `EBUSY` because a committed, unresolved stage is `BUSY` to it.
+A record on a lane of the **other** group depends on its kind. A whole chunk is not stuck: its replay test comes before
+the lane's epoch test. A sub-chunk record (a span) is tested against the lane's epoch first (`why=3`) and **is stuck
+the same way** (apply-level probe only: the stress writes whole chunks, and both mounted hits are whole chunks of the
+inode's group). The written bytes are on disk; the reader gets `EBUSY` instead of them, because a committed, unresolved
+stage is `BUSY` to it. No wrong bytes were seen. `host_getchunks_collect` assumes "no mark, no committed stage" for a
+lane the inode does not list as active; this defect breaks that assumption, and that path was not examined further.
 
 ## Evidence
 
 ### The kept devel hit of session K171 (devel `3c8386d72` with its older hooks)
 
 Archive on the Mac, `/Users/mike/efs-artifacts/k208-20261129/xorinox-stuck-devel-stores-3s7aljml.tar.xz`, sha256
-`c0cc6125…f98e343ee`, read on a scratch copy. All three stores (`stuck_state.c`): one stage, shard 1285, `ino=20481
+`c0cc6125543d16d01a718f68af5522f2052810a2f159d098d2b2a29615a343ee`, read on a scratch copy. All three stores (`stuck_state.c`): one stage, shard 1285, `ino=20481
 ci=44`, decision COMMIT, epoch 7; **chunk 44's row holds the staged object**; row epoch 8; ticket state 4 (retired); no
 mark. All three Raft logs (`order.py RAFT_LOG b89b3a461cb4ec189082b22643983262 20481`), inode group:
 
@@ -54,7 +60,8 @@ mark. All three Raft logs (`order.py RAFT_LOG b89b3a461cb4ec189082b22643983262 2
 The member log has the three attempts of that `REPORT` (`report-receipt id=…:1267`, `BUSY` at 03:13:05.127 and .333, OK at
 .538) and the first refusal at .869. That no `RESOLVE` entry of attempt 1 exists for the inode group before 9069 is read
 from the log; that the flush stopped at the other group's `BUSY` is inferred from the code. The log census also finds two
-earlier marks removed over a re-staged record in the same run, with no shrink in the gap.
+earlier marks removed over a re-staged record in the same run (index 1259, shard 2869; index 6885, shard 3647). In both,
+that shard's `RESOLVE` came (1260; 6894) before the next shrink of the file (1270; 6899), so nothing was stranded.
 
 ### New reproduction on devel `6a0621528` (run 1 of the series below)
 
@@ -62,17 +69,25 @@ Stuck at 122.1 s: `resolve sh=3019 dec=1 rc=-14`, `ino=45057 ci=46 rec_epoch=21 
 9.7 s, and again 40 s later. The one `fsync()` `EIO` of the run ended about 0.2 s **before** the stage was stranded: it is
 not this defect (a run of 3.3 s stale rounds on devel, the K208 subject; not analysed further). Hooks on that transaction: stage ci 46 published (`C`) and
 staged again (`S`) 1 ms later. Raft log: PREPARE 62184, RESOLVE 3019 62212, PREPARE again 62213, TXN_RETIRE 62229, shrink
-62238 applies, RESOLVE 3019 refused from 62274. The census names this transaction and no other in that run.
+62238 applies, RESOLVE 3019 refused from 62274. The census names this transaction and no other in that run. After the run, all three members' stores held that one
+stage: chunk 46's row has the staged object, row epoch 22 against the record's 21, decision COMMIT, PUT ticket
+`PUBLISHED`.
 
 ### Apply order alone, no cluster, no hooks (`apply_probe.py`; macOS and fcstor011, devel and F2+F3: same output)
 
-| Order after attempt 1's DECIDE and RESOLVE | Shrink | Leftover stage's RESOLVE | `read()` check, next writer |
-|---|---|---|---|
-| no second PREPARE | applies | nothing left | OK, OK |
-| second PREPARE before the first RESOLVE | applies | nothing left | OK, `STALE` (old base, expected) |
-| **second PREPARE between RESOLVE and TXN_RETIRE** | applies | **`STALE` `why=1`, twice; stage stays** | `BUSY`, `BUSY` |
-| second stages and mark after TXN_RETIRE | `BUSY` (mark) | published | OK, OK |
-| **second stages after TXN_RETIRE, mark entry not yet applied** | applies | **`STALE` `why=1`** | `BUSY`, `BUSY` |
+Record A is a whole chunk in the inode's group; record B is on a lane of the other group, once as a whole chunk and once
+as a span. "Stuck" = the leftover stage's `RESOLVE` is refused, the stage stays, the read check is `BUSY`.
+
+| Order after attempt 1's DECIDE and RESOLVE | Shrink | A (inode group) | B whole chunk | B span |
+|---|---|---|---|---|
+| no second PREPARE | applies | nothing left | nothing left | nothing left |
+| second PREPARE before the first RESOLVE | applies | nothing left; next writer `STALE` (old base, expected) | nothing left | nothing left |
+| **second PREPARE between RESOLVE and TXN_RETIRE** | applies | **stuck, `STALE` `why=1`** | resolves | **stuck, `why=3`** |
+| second stages and mark after TXN_RETIRE | `BUSY` (mark) | published | published | published |
+| **second stages after TXN_RETIRE, mark entry not yet applied** | applies | **stuck, `why=1`** | resolves | **stuck, `why=3`** |
+
+In the two failing orders both records' PUT tickets read `PUBLISHED` (state 2) just before the repeated `PREPARE`. A new
+writer of record A's chunk is then answered `BUSY`.
 
 ### Series: devel `6a0621528` against F2+F3 `da155996e`
 
@@ -88,11 +103,11 @@ are in the same shard's group as the stage).
 
 Why it closes the case: a stage then exists only for an unpublished record; every attempt includes each unpublished record,
 so its shard is a participant, and `TXN_RETIRE` follows only that shard's successful `RESOLVE` after the record was
-published. F2 and F3 do not close it: F2's own `RESOLVE` then `TXN_RETIRE` has the same gap.
+published. The same test covers the span case on the other group's lanes. F2 and F3 do not close it: F2's own `RESOLVE` then `TXN_RETIRE` has the same gap.
 
 Not proposed: having `TXN_RETIRE` keep the mark while a stage of the transaction stands (a scan of up to the mark's
-participant shards at each retire); a second guard if wanted. Tests owed with the fix: the two failing orders in
-`tests/test_pub_stage.c` (expect no stage, shrink applies, next writer OK; retired ticket `STALE`), mutants.
+participant shards at each retire); a second guard if wanted. Tests owed with the fix: the two failing orders, whole
+chunk and span, in `tests/test_pub_stage.c` (expect no stage, shrink applies, next writer OK; retired ticket `STALE`), mutants.
 
 ## Environment and reproduction
 
@@ -117,7 +132,7 @@ python3 -I scripts/evidence/k209/order.py <member>/mdraft/log/raft.log
 python3 -I scripts/evidence/k209/apply_probe.py $PWD /tmp/probe.c   # compile as the Makefile compiles tests/test_pub_stage
 ```
 
-`stuck_state.c` links against `libefs.a`; give it a **copy** of a stopped member's `mdraft/kv` (opening writes).
+`scripts/evidence/k209/stuck_state.c` links against `libefs.a`; give it a **copy** of a stopped member's `mdraft/kv` (opening writes).
 Cleanup: the stress removes a passing run's directory; remove kept directories after copying their logs.
 
 Raw logs: on fcstor011 under `/tmp/efs-k204-9` while the series runs; to be archived and this line updated.
@@ -126,4 +141,6 @@ Raw logs: on fcstor011 under `/tmp/efs-k204-9` while the series runs; to be arch
 
 Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. No fix built. RDMA, 6 or more
 members, separate hosts: NOTRUN. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
-restage` is the exposure that a shrink can then hit.
+restage` is the exposure that a shrink can then hit. It counts only stages in the coordinator's group (the group that
+logs the `TXN_RETIRE`), so a stranded span on the other group's lane would not show in it, and it reads only the entries
+a log still holds.
