@@ -1,6 +1,6 @@
 # Windows permission, store guard and REPORT corrections
 
-Gate: the requested Windows qualification repairs and final integration checks. **Source corrections and scoped fixture repair qualified; exact 0da Windows qualification is closed, exact 0da Linux qualification is IN PROGRESS with its original inventory FAIL retained, and the wave 176 client join has reviewed scoped gates PENDING.** Historical mtime 15-second and serving-phase stop 30-second failures remain OPEN qualification gaps. No release or 24-hour PASS, or proof that the historical Windows timeout is fixed, is claimed.
+Gate: the requested Windows qualification repairs and final integration checks. **Exact 0da Windows qualification is CLOSED; its Linux aggregate is FAIL (973 PASS, one inventory FAIL, one hardware NOTRUN), with seven sanitizer gates PASS. Exact 3fd wave176 scoped qualification is CLOSED: Linux 42 gates PASS, Windows 31 supported cases PASS and two ACL cases NOTRUN.** Historical mtime15-second and serving-phase stop30-second failures remain OPEN qualification gaps. These source-bound outcomes do not qualify subsequent canonical product changes. No release,24-hour PASS or proof of historical timeout causality is claimed.
 
 ## Source and retention
 
@@ -35,9 +35,9 @@ The deterministic real-wrapper harness fails the old rule, passes resolve/view/w
 
 ## Source-bound qualification and merge boundary
 
-The exact 0da product required the fresh Linux whole test-all and targeted sanitizer gate, plus fresh Windows identity, timed500-file prepare/remount and full 601-case context. Those source-bound obligations and outcomes are recorded below; a later product delta is qualified by its reviewed affected-path plan, not by relabeling old receipts or automatically repeating every gate. Original deadlines, guards, orderly stop checks and independent process/mount/cgroup closure remain mandatory.
+The exact 0da product required the fresh Linux whole test-all and targeted sanitizer gate, plus fresh Windows identity, timed 500-file prepare/remount and full 601-case context. Those source-bound obligations and outcomes are recorded below; a later product delta is qualified by its reviewed affected-path plan, not by relabeling old receipts or automatically repeating every gate. Original deadlines, guards, orderly stop checks and independent process/mount/cgroup closure remain mandatory.
 
-Final normal Windows runs load the exact store-usage helper, with no causal mtime overlays or EFS_RPC_PROF. The reviewed timing helper may instrument timed500 prepare only. A30-second stop refusal stays FAIL even if the client later exits zero. Unsupported ACL and mmap/indexing skips remain explicit capability limits.
+Final normal Windows runs load the exact store-usage helper, with no causal mtime overlays or EFS_RPC_PROF. The reviewed timing helper may instrument timed 500 prepare only. A30-second stop refusal stays FAIL even if the client later exits zero. Unsupported ACL and mmap/indexing skips remain explicit capability limits.
 
 One exact final mandatory pass plus deterministic proofs and honest residual status is sufficient; no endless nondeterministic reruns are required. A new unexplained changed-path failure blocks merge. Root alone merges canonical devel and performs bounded owned cleanup after review. Source export is separately approval-bound: no alternate payload/transport or substitution under the old cbcc approval.
 
@@ -69,22 +69,133 @@ The only modified normal-product translation unit, raft_host.c, had identical fu
 
 Source `0da6848f1d0fb502c4378e2c1dc4b3bb69734395` (tree `d4f08df9c7a43dc56ebd297172fde93a9437276b`) merged devel `e0d74a62a63ba113efc6f83617aabc2c477c4ecd` with a0f8, retaining K205/K211 pin format3, K207 and all permission/guard/REPORT/fixture corrections. All seven independently added EOF budget rows were retained; no timing budget was enlarged.
 
-**Windows 0da: scoped supported qualification PASS and CLOSED, with unsupported cases retained.** Linux under WSL2/AlmaLinux, TCP, three members on one host, four normal FUSE clients and the accepted background-session context; UID1000 and exact normal source/binary/helper identities were retained. The 27 supported identity checks passed; two ACL checks were NOTRUN errno95, so the strict29-case aggregate remains FAIL solely for unsupported ACL. Timed500-file prepare8.884367 s and clean-remount verification4.926941 s passed the unchanged 60-second bounds; all 500 operations completed without trace overflow or survivors. Independent closure found13 units exited0 and no owned process/mount/cgroup. Full uninstrumented first cycle across 601 receipts:594 PASS, 0 FAIL, 5 SKIP, 2 ACL NOTRUN, 635 successful cleaned background transactions; COMPLETE_WITH_UNSUPPORTED and original closed=true. mmap cases skipped ENODEV19 and virtual indexing cases skipped their unchanged indexing bounds. Independent 16-unit closure found inactive/MainPID0/exit 0 and no owned resources. This is neither24-hour nor universal POSIX PASS, and proves no cause of the historical timeout. Raw source-bound receipts are in workspace `outputs/windows-500file-fix-20261130/measurement/final-0da6848/`; reviewer closure/bundles in `review/joint-windows-review-and-resume.md` (focused bundle `c1c7fd6b4a3c59a2b5239a5d32f80741173060576021a371f89e1a2889df545a`, full bundle `5629dec9a1583d4cf1fc3a3ebc9c914461911dc18e28965c35952b6019253c5e`). No repeat of that full Windows gate is owed for unchanged 0da.
+**Windows 0da: scoped supported qualification PASS and CLOSED, with unsupported cases retained.** Linux under WSL2/AlmaLinux, TCP, three members on one host, four normal FUSE clients and the accepted background-session context; UID1000 and exact normal source/binary/helper identities were retained. The 27 supported identity checks passed; two ACL checks were NOTRUN errno95, so the strict29-case aggregate remains FAIL solely for unsupported ACL. Timed 500-file prepare8.884367 s and clean-remount verification4.926941 s passed the unchanged 60-second bounds; all 500 operations completed without trace overflow or survivors. Independent closure found13 units exited0 and no owned process/mount/cgroup. Full uninstrumented first cycle across 601 receipts:594 PASS, 0 FAIL, 5 SKIP, 2 ACL NOTRUN, 635 successful cleaned background transactions; COMPLETE_WITH_UNSUPPORTED and original closed=true. mmap cases skipped ENODEV19 and virtual indexing cases skipped their unchanged indexing bounds. Independent 16-unit closure found inactive/MainPID0/exit 0 and no owned resources. This is neither24-hour nor universal POSIX PASS, and proves no cause of the historical timeout. Raw source-bound receipts are in workspace `outputs/windows-500file-fix-20261130/measurement/final-0da6848/`; reviewer closure/bundles in `review/joint-windows-review-and-resume.md` (focused bundle `c1c7fd6b4a3c59a2b5239a5d32f80741173060576021a371f89e1a2889df545a`, full bundle `5629dec9a1583d4cf1fc3a3ebc9c914461911dc18e28965c35952b6019253c5e`). No repeat of that full Windows gate is owed for unchanged 0da.
 
-**Linux 0da: IN PROGRESS, original inventory FAIL retained.** The approved fresh normal build/open-interface/GNU-guard/975-command test-all and seven-entry ASan/UBSan plan remains bound to 0da and its exact archive/driver. The continuing aggregate has an observed FAIL in `test_env_inventory.py`: the fault-only APPEND delivery hook lacked its settings inventory row. The original case12 failure is retained; no terminal outcome or closure is invented here. Reproduction uses pinned FUSE3.16.2 and Valgrind headers, eight build/test workers, a fresh owned TMPDIR, recorded EFS_GIT_ID/branch/build timestamp and binary hashes:
-
+**Linux 0da: aggregate FAIL and CLOSED; original inventory failure retained.** The fresh normal build/open-interface/GNU-guard gates passed. The eight-worker test-all completed 975 commands in 1064 seconds:973 PASS, one FAIL (`test_env_inventory.py`, missing fault-only APPEND delivery inventory row) and one RDMA host-hardware-limit NOTRUN. Four soft overruns remain: txn_retire10.2/10 seconds; D39 shards56.8/45,32.1/25 and10.6/10 seconds. No bounds changed. All seven targeted ASan/UBSan gates passed, with eight instrumented binaries. All 92 manifest hashes were verified and independent closure at 2026-11-30T18:33:14Z found zero owned processes/mounts/cgroups. The original failure and logs remain in workspace `outputs/windows-500file-fix-20261130/implementation/linux-0da-terminal/`; concise assessment `implementation/linux-0da-terminal-assessment.json`. Reproduction uses the [exact retained driver](../../../results/soak/windows-final-20261130/repro/linux/driver-0da.sh), pinned FUSE3.16.2/Valgrind headers, fresh owned TMPDIR, recorded build metadata and binary hashes:
 ```sh
 make -j8 all
 make tests/test_open_interface && ./tests/test_open_interface
 EFS_BUILD_JOBS=8 EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
 ```
 
-The next isolated candidate joins canonical `0ab43251a4bbc20321c5cc8b22e9c49a68b3c071` (wave 176) with exact 0da. Read-only source preview found no product/build/test conflicts: only four generated graph artifacts need rebuilding. Relative to 0da the product delta is exactly `src/client/efs_fuse/write.c` and `src/client/write.c`, both identical to 0ab. This preserves the new bounded retry of an unknown pressure drain, failed upload/REPORT re-asking, and K208 baseline epoch capture before replay PUT. The permission preflight, source headers/pin 3, all server/REPORT code, K171 delivered-identity fixture/cleanup, guard, Makefile and975-row budget catalogue are unchanged. No normal-product equivalence with0da is claimed for the two changed client files.
+The frozen 3fd candidate joins canonical `0ab43251a4bbc20321c5cc8b22e9c49a68b3c071` (wave 176) with exact 0da. Read-only source preview found no product/build/test conflicts: only four generated graph artifacts need rebuilding. Relative to 0da the product delta is exactly `src/client/efs_fuse/write.c` and `src/client/write.c`, both identical to 0ab. This preserves the new bounded retry of an unknown pressure drain, failed upload/REPORT re-asking, and K208 baseline epoch capture before replay PUT. The permission preflight, source headers/pin 3, all server/REPORT code, K171 delivered-identity fixture/cleanup, guard, Makefile and975-row budget catalogue are unchanged. No normal-product equivalence with0da is claimed for the two changed client files.
 
-**Wave176 join gates: PENDING, reviewed scoped plan; no blanket 975/601 repeat.** Fresh exact normal/fault builds; fourteen changed native client harnesses plus recipe and preflight/deadline checks; focused actual ASan/TSan instrumentation of pressure admission, reclaim accounting, failed-REPORT scheduling, REPORT pressure and stale replay, plus ASan client-memory. Required nonroot mounted composition: committed `lost_take.py`/`lost_report.py` using established fault clients (no source patch), shared-chunk pressure, one full-store boundary run, K211 prepare/commit holds, K207 truncation/write ordering and corrected live K171 halted-leader abandon. Preserve original bounds and exact reader bytes. The more invasive `unknown_drain.py` diagnostic copy is optional only after a demonstrated coverage gap/new review, not a speculative campaign. Unchanged K165/server/FIFO/guard model receipts may carry only by actual source/include/test hash proofs; those are not final-head runtime receipts.
+**Wave176 join gate scope (executed on3fd below); no blanket975/601 repeat.** Fresh exact normal/fault builds; fourteen changed native client harnesses plus recipe and preflight/deadline checks; focused actual ASan/TSan instrumentation of pressure admission, reclaim accounting, failed-REPORT scheduling, REPORT pressure and stale replay, plus ASan client-memory. Required nonroot mounted composition: committed `lost_take.py`/`lost_report.py` using established fault clients (no source patch), shared-chunk pressure, one full-store boundary run, K211 prepare/commit holds, K207 truncation/write ordering and corrected live K171 halted-leader abandon. Preserve original bounds and exact reader bytes. The more invasive `unknown_drain.py` diagnostic copy is optional only after a demonstrated coverage gap/new review, not a speculative campaign. Unchanged K165/server/FIFO/guard model receipts may carry only by actual source/include/test hash proofs; those are not final-head runtime receipts.
 
-Windows on the final joined normal build needs a new focused original 500-file and 80-write mtime/remount check in the same accepted background context, plus the supported identity/permission subset and cold/remount exact content. It does not need another full 601 case run solely for this delta. Original 15/60-second deadlines, helper/guard identity, orderly stops and independent closure stand. Canonical wave 176 ledger 970-command/ASan 107/TSan 95 outcomes are reported source-bound ledger evidence, not independently verified final-join receipts. The branch pressure/failed-publication archives were independently hash-checked in the read-only audit; they do not qualify the permission join.
+Windows on the final joined normal build required a new focused original500-file and80-write mtime/remount check in the same accepted background context, plus the supported identity/permission subset and cold/remount exact content. It does not need another full 601 case run solely for this delta. Original 15/60-second deadlines, helper/guard identity, orderly stops and independent closure stand. Canonical wave 176 ledger 970-command/ASan 107/TSan 95 outcomes are reported source-bound ledger evidence, not independently verified final-join receipts. The branch pressure/failed-publication archives were independently hash-checked in the read-only audit; they do not qualify the permission join.
 
 A follow-up after frozen `e370c2db92ba8dd44cced2191b02d1746f59b6da` corrects that inventory omission without changing hook logic. The exact inventory test fails on e370 and passes after the accurate fault-build-only row, including its negative controls. The required generated `EFS_SETTINGS_FAULT_HOOKS` count changes122 to123; `src/common/settings.c` is unchanged and its sole product consumer uses the count only in the informational settings-listing header. This is a settings metadata/header delta, not literally documentation-only or an unchanged-header claim. Fresh final normal builds must run `test_settings_listing.py`; filesystem, permissions, deadlines and fault matching are unchanged. Source/include carry-forward proofs must exclude/rebind this one generated constant. No975/601 repeat is required for the count alone. The settings document and header are indexed graph inputs, so their graph manifest is regenerated; the original0da aggregate FAIL remains separate from targeted corrected-tree PASS.
 
 Metadata preparation is confined to this isolated merged checkout: sequential status writers, architecture/docs/recipe/settings checks, then a rebuilt indexed graph and its15 regression checks. Do not query a graph while it is being rebuilt. Root alone freezes/commits the reviewed merge and authorizes exact source export and remote qualification. Keep original 70c1 three failures/four soft-budget observations, historical Windows failures, canonical known failures and hardware NOTRUN source-labeled; a changed-path failure blocks acceptance. Record closure before pruning only inventoried owned bulk. Raw evidence remains outside Git, and reproduction must not depend on private captures.
+
+
+## Terminal 3fd scoped qualification and reproducible source
+
+Frozen tested source **3fdce1ddb9d44f0496484e509d740a6465beddcd**, tree
+`846582446d311ead86d51066127ab95833c5f4a7`, follows e370 with the accurate
+fault-hook inventory row, generated count122→123 and associated metadata.
+Normal runtime semantics of the hook are unchanged. The exact archive SHA256
+is `e3a999b451c634c40c010634bbf86867a438c8bbcce4210a1ab34dee37e43b3d`;
+raw Git tar SHA256 `c4361633a1b846ddbf81ca6c9c272e68307c4602e48a77da3355ea3d17cf1d3c`.
+
+**Linux 3fd: all 42 scoped gates PASS and CLOSED.** Same fcstor008/nonroot
+GCC11.5/FUSE3.16.2/TCP environment, fresh normal/fault builds and pin3 stores.
+The approved native, actual sanitizer and mounted composition selectors above
+passed, including actual settings listing and corrected live K171. All 325
+receipt hashes and 14 actual instrumented compiler proofs were verified;
+no sanitizer diagnostic or unexpected skip was observed. Independent closure
+at 2026-11-30T18:46:02Z found no owned processes, mounts or named cgroups.
+Assessment and receipts remain outside Git at workspace
+`outputs/windows-500file-fix-20261130/implementation/linux-3fd-terminal-assessment.json`
+and `implementation/linux-3fd-terminal/`. This is42 focused gates, not a new
+975-command aggregate; original0da FAIL remains FAIL.
+
+**Windows 3fd: all 31 supported selected cases PASS, zero FAIL, two ACL NOTRUN;
+CLOSED.** Fresh normal stock-GCC build on AlmaLinux WSL2, UID/GID1000, TCP,
+three same-host members, four normal FUSE clients and the accepted background
+context. Original29 identity rows yielded27 PASS and two ACL NOTRUN errno95;
+strict aggregate remains FAIL solely because those unsupported rows are not
+PASS. Timed 500 prepare7.9299 seconds and clean-remount verify4.727 seconds
+passed original60-second limits. Two concurrently released original80-write
+mtime cases each completed about2.57 seconds under original15-second limits,
+both UID1000; shared release, overlapping suite intervals and reap were
+verified. Exact case-body overlap is not claimed. Admission explicitly
+required≥20 successes per group and observed20/20. Original controller
+closed=true/issues=[]; independent inspection found all 15 exact owned units
+exit0 and zero owned resources. No deadline, permission or guard was relaxed.
+
+The actual scope is **33 selected cases** (29 identity, two persistence phases,
+two mtime cases), as bound by COMPOSITION33/selected_case_count33 and individual
+receipts. The inherited controller `self.m.scope` text describes29+500 with
+other cases NOTRUN; it is an inherited descriptive string, not a full account
+of the mtime adapter. Its exact source remains unchanged. This is neither
+full601,24-hour nor universal POSIX qualification. Exact0da Windows594 PASS,
+five SKIP and two ACL NOTRUN remains a separate full-cycle receipt.
+
+[Committed reproduction source and invocation instructions](../../../results/soak/windows-final-20261130/repro/README.md)
+retain exact executed Windows lifecycle/admission/reap adapters, timing helper,
+overlay generator/decoder/analyzer and Linux drivers/compiler-proof wrapper,
+with source SHA manifests and historical4ca blob bindings. They replace a
+private-workspace-only reproduction dependency. The scripts intentionally
+retain lab paths; fresh independently reviewed source/path/hash/identity
+binding is required before execution. No raw captures, stores, generated SSH
+payloads, binary dependencies or generated workload data are committed.
+Windows source-package manifest SHA256 is
+`903bf0e879678a08b409540529172db7f454304723ab06a65d2b0ff1d8d12a21`;
+original owner source and raw receipts remain under
+`/Users/mike/Documents/Codex/2026-11-29/efs-windows-24h-20261129/outputs/w176-composition/`.
+
+Canonical wave177 server-finisher changes are a separate source composition
+review. This evidence-only follow-up does not alter or qualify that product
+delta; subsequent reuse must prove unchanged affected source identities and
+complete its independently reviewed narrow gates. Retained historical70c1,
+0da, mtime/stop failures and RDMA/ACL limits are not erased by scoped PASS.
+
+
+### Retained reproduction file catalogue
+
+These are source/provenance files, not run artifacts. The reproduction README
+above describes their roles, immutable identities and invocation limits.
+
+- [`README.md`](../../../results/soak/windows-final-20261130/repro/README.md)
+- [`SHA256SUMS`](../../../results/soak/windows-final-20261130/repro/SHA256SUMS)
+- [`historical-4ca/extended_coverage.py`](../../../results/soak/windows-final-20261130/repro/historical-4ca/extended_coverage.py)
+- [`historical-4ca/posix_persist.py`](../../../results/soak/windows-final-20261130/repro/historical-4ca/posix_persist.py)
+- [`historical-4ca/posix_suite.py`](../../../results/soak/windows-final-20261130/repro/historical-4ca/posix_suite.py)
+- [`linux/cc-proof-3fd.py`](../../../results/soak/windows-final-20261130/repro/linux/cc-proof-3fd.py)
+- [`linux/driver-0da.sh`](../../../results/soak/windows-final-20261130/repro/linux/driver-0da.sh)
+- [`linux/driver-3fd.sh`](../../../results/soak/windows-final-20261130/repro/linux/driver-3fd.sh)
+- [`retained-source-manifest.json`](../../../results/soak/windows-final-20261130/repro/retained-source-manifest.json)
+- [`timing500/analyze_measurement.py`](../../../results/soak/windows-final-20261130/repro/timing500/analyze_measurement.py)
+- [`timing500/compare_final.py`](../../../results/soak/windows-final-20261130/repro/timing500/compare_final.py)
+- [`timing500/decode_timing.py`](../../../results/soak/windows-final-20261130/repro/timing500/decode_timing.py)
+- [`timing500/native_check.py`](../../../results/soak/windows-final-20261130/repro/timing500/native_check.py)
+- [`timing500/prepare_overlay.py`](../../../results/soak/windows-final-20261130/repro/timing500/prepare_overlay.py)
+- [`timing500/timing500.py`](../../../results/soak/windows-final-20261130/repro/timing500/timing500.py)
+- [`windows33/INVOCATION.txt`](../../../results/soak/windows-final-20261130/repro/windows33/INVOCATION.txt)
+- [`windows33/build/build.py`](../../../results/soak/windows-final-20261130/repro/windows33/build/build.py)
+- [`windows33/build/collect.py`](../../../results/soak/windows-final-20261130/repro/windows33/build/collect.py)
+- [`windows33/build/launch.py`](../../../results/soak/windows-final-20261130/repro/windows33/build/launch.py)
+- [`windows33/build/prepare-stage.py`](../../../results/soak/windows-final-20261130/repro/windows33/build/prepare-stage.py)
+- [`windows33/build/prepare.py`](../../../results/soak/windows-final-20261130/repro/windows33/build/prepare.py)
+- [`windows33/build/stage.py`](../../../results/soak/windows-final-20261130/repro/windows33/build/stage.py)
+- [`windows33/checks/bind-plan.py`](../../../results/soak/windows-final-20261130/repro/windows33/checks/bind-plan.py)
+- [`windows33/checks/check-dispatch.py`](../../../results/soak/windows-final-20261130/repro/windows33/checks/check-dispatch.py)
+- [`windows33/gate/admission_counts.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/admission_counts.py)
+- [`windows33/gate/cases.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/cases.py)
+- [`windows33/gate/check-local.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/check-local.py)
+- [`windows33/gate/collect.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/collect.py)
+- [`windows33/gate/control.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/control.py)
+- [`windows33/gate/mtime.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/mtime.py)
+- [`windows33/gate/overlay/posix_persist.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/overlay/posix_persist.py)
+- [`windows33/gate/overlay/posix_suite.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/overlay/posix_suite.py)
+- [`windows33/gate/overlay/timing500.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/overlay/timing500.py)
+- [`windows33/gate/port_admission.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/port_admission.py)
+- [`windows33/gate/stage.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/stage.py)
+- [`windows33/gate/start.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/start.py)
+- [`windows33/gate/terminal.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/terminal.py)
+- [`windows33/gate/windows_controller.py`](../../../results/soak/windows-final-20261130/repro/windows33/gate/windows_controller.py)
+- [`windows33/historical/expanded_controller.py`](../../../results/soak/windows-final-20261130/repro/windows33/historical/expanded_controller.py)
+- [`windows33/historical-to-executed-controller.diff`](../../../results/soak/windows-final-20261130/repro/windows33/historical-to-executed-controller.diff)
+- [`windows33/package-inventory.json`](../../../results/soak/windows-final-20261130/repro/windows33/package-inventory.json)
+- [`windows33/source-manifest.json`](../../../results/soak/windows-final-20261130/repro/windows33/source-manifest.json)
