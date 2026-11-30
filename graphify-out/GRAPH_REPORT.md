@@ -1,7 +1,7 @@
 # EFS defect-navigation graph
 
-Source base: `7ffd613775008e8ba3804b09c01ee845100e1f9d`; exact inputs: `source-manifest.json`.
-Graphify 0.9.97; 28,724 nodes, 117,358 directed typed edges, 1224 communities.
+Source base: `77349ccf102ad4f4bc02a5e5bfe6ed615969a463`; exact inputs: `source-manifest.json`.
+Graphify 0.9.97; 28,729 nodes, 117,375 directed typed edges, 1172 communities.
 Parallel edges retained. Community clustering uses an undirected projection only; stored edges remain directed.
 Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 
@@ -22,21 +22,21 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 - `answered_by`: 26
 - `calls`: 37366
 - `case_of`: 124
-- `contains`: 40413
+- `contains`: 40419
 - `contract`: 50
 - `defines`: 2390
 - `documents_finding`: 8
 - `exercises`: 7
 - `guided_by`: 190
 - `implemented_by`: 146
-- `imports`: 14719
+- `imports`: 14728
 - `imports_from`: 2200
 - `indirect_call`: 1517
 - `inherits`: 36
 - `invokes`: 1
 - `mentions_symbol`: 7066
 - `method`: 1748
-- `rationale_for`: 2779
+- `rationale_for`: 2781
 - `references`: 2547
 - `references_path`: 1814
 - `regression_for`: 8
@@ -51,7 +51,7 @@ Extraction cost: 0 input / 0 output LLM tokens (local structural extraction).
 ## Limits
 
 Health warning: 0 self-call edges retained. These can be recursion or ambiguous callback resolution; inspect source before interpreting them.
-Unresolved edges omitted: {'calls': 4226}. These are extraction gaps, not absent dependencies.
+Unresolved edges omitted: {'calls': 4230}. These are extraction gaps, not absent dependencies.
 Literal mentions and reviewed exercises links are not calls or runtime coverage. AST edges retain their confidence labels.
 Component nodes come from the source layout and scripts/tests_for.py's answer over the test catalogue (tests/budgets.tsv): tested_by is a catalogue route, not measured coverage; a route inherited from the parent tag is INFERRED with evidence_method inherited:<parent>.
 No automatic lock ownership, shared-state access, persistence-order, happens-before, or exhaustive build-variant analysis.
