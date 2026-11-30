@@ -112,8 +112,8 @@ Some `below` and `past` runs also logged a committed stage refused at apply; eac
 
 **Piece 1** (the stuck state; built on `claude/k211-reserve`, not merged): a publication's pin carries the highest size
 claim of its stages (pin format 3, fresh cluster). A new `O_APPEND` reservation is refused `EBUSY` while a pin of the
-file at the current content epoch claims past its start and its transaction is not aborted; a pin claiming past an open
-reservation's bound is refused. An earlier design with a new field in the lane `PREPARE` was dropped: a one-shard append
+file at the current content epoch claims past its start and its transaction is undecided, or committed and not retired;
+a pin claiming past an open reservation's bound is refused, after a resent copy of a standing pin has answered. An earlier design with a new field in the lane `PREPARE` was dropped: a one-shard append
 has no `PREPARE`, and a lane without a row has no lane image.
 
 **Piece 2** (`below`, `past`): the note below. Not built.
@@ -169,8 +169,8 @@ waits): a second change, not designed.
   while within 30 s of the server's): a mount clock ahead by d delays the abort to about d + 5 to d + 11 s, up to 35 to
   41 s, **past 25.5 s from d of about 15 to 20 s**. Thousands of due shards would queue at 64 a second. A decided, unresolved
   publication is finished by the decision sweep on the same pace. The refusal ends at the decision (aborted pins do not
-  count). A finished transaction's pin refuses nothing: committed and applied claims are within the size, aborted and
-  reclaimed ones are skipped (unit cases `test_finished_transactions`).
+  count). A finished transaction's pin refuses nothing: a late copy of an aborted, retired or reclaimed transaction's pin is
+  skipped, and committed and applied claims are within the size (unit cases `test_finished_transactions`).
 
 ## A resend under one transaction id (pin claim)
 

@@ -284,9 +284,17 @@ int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, ui
         if (!a.found)
             return rc;
         /* The coordinator is the inode shard, so the verdict is this group's own row (apply-visibility.md). */
-        rc = efs_txn_decision_get(kv, efs_kv_inode_shard(ino), &a.t, &dec);
-        if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && dec != EFS_TXN_ABORT))
-            return EFS_ERR_BUSY;
+        /* A retired decision, either verdict, has nothing left to apply: this is a late copy of its pin. */
+        uint8_t rk[EFS_KV_KEY_MAX], rv[16];
+        uint32_t rl = 0, rn = sizeof(rv);
+        rc = efs_kv_key_decision_retired(efs_kv_inode_shard(ino), a.t.bytes, rk, &rl);
+        if (rc == EFS_OK)
+            rc = efs_kv_get(kv, rk, rl, rv, &rn);
+        if (rc == EFS_ERR_NOT_FOUND) {
+            rc = efs_txn_decision_get(kv, efs_kv_inode_shard(ino), &a.t, &dec);
+            if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && dec != EFS_TXN_ABORT))
+                return EFS_ERR_BUSY;
+        }
         if (rc != EFS_OK && rc != EFS_ERR_STALE)
             return rc;
         memcpy(start, a.key, PUB_PIN_KEY_LEN); /* resume after this pin: every pin is read */

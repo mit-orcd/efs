@@ -1180,7 +1180,7 @@ int efs_meta_pub_pins(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs
 /* BUSY while a staged publication of this FileID, on any lane, publishes a size past off (K191). */
 int efs_meta_pub_staged_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t off);
 /* K211: BUSY while a pin of this FileID at content epoch `epoch` claims a size past off and its transaction is
- * not known aborted or reclaimed. A pin outlives every unapplied stage of its transaction. */
+ * undecided or committed and not retired. A pin outlives every unapplied stage of its transaction. */
 int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t epoch, uint64_t off);
 /* K211: may this new reservation record be created? BUSY under such a claim past its start: past an open
  * reservation's bound the publication could never be applied. */

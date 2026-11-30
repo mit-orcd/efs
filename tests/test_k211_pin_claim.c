@@ -3,8 +3,8 @@
  * A publication that claims bytes past the start of a reservation cannot be applied once the reservation's bound is
  * installed: the commit is decided, every apply of it is refused, and both stay (the stuck state). The pin carries the
  * claim, so the inode group refuses one of the two:
- *   - a new reservation is BUSY under a pin that claims past its start, unless that transaction is known aborted or
- *     reclaimed, or the pin is of another content epoch;
+ *   - a new reservation is BUSY under a pin that claims past its start, unless that transaction is known aborted,
+ *     retired or reclaimed, or the pin is of another content epoch;
  *   - a pin that claims past the watermark of an open reservation is BUSY.
  * Same fixtures and entry points as test_pub_stage.c; every shard shares one memory KV. */
 #define main pub_stage_main
@@ -315,6 +315,12 @@ static void test_finished_transactions(void)
     CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_OK, "pin");
     decide(&f, &t, &parts, EFS_TXN_ABORT);
     CHECK(reserve(&f, 1, NULL) == EFS_OK, "aborted, not retired: refuses nothing");
+    /* That reservation's bound is below the claim. A resent copy of a standing pin answers before the bound is
+     * looked at (it is what a PREPARE resent to a new leader meets); another transaction's pin does not. */
+    CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_OK, "the same pin again past an open bound: OK");
+    mint(&later, 20);
+    struct efs_txn_parts other = parts_for(&f, &later);
+    CHECK(pin_claim(&f, &later, &other, 3ull * CS) == EFS_ERR_BUSY, "a first pin past that bound: BUSY");
 
     efs_kv_mem_free(f.kv);
     start(&f);
@@ -346,6 +352,18 @@ static void test_finished_transactions(void)
     finish(&f, &t, &parts, EFS_TXN_COMMIT);
     CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_OK, "late copy after a retired commit");
     CHECK(reserve(&f, 1, NULL) == EFS_OK, "its claim is within the size: refuses nothing");
+
+    efs_kv_mem_free(f.kv);
+    start(&f);
+    mint(&t, 26);
+    parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, 2ull * CS) == EFS_OK, "pin");
+    decide(&f, &t, &parts, EFS_TXN_COMMIT);
+    finish(&f, &t, &parts, EFS_TXN_COMMIT);
+    /* No real late copy claims past the size of its applied commit. The rule does not rest on that: a retired
+     * transaction has nothing left to apply, whatever a late copy of its pin claims. */
+    CHECK(pin_claim(&f, &t, &parts, 5ull * CS) == EFS_OK, "a late pin of a retired commit, claim past the size");
+    CHECK(reserve(&f, 1, NULL) == EFS_OK, "retired: refuses nothing");
     efs_kv_mem_free(f.kv);
 }
 
