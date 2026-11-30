@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "6e36d4bf629e6f8dc96d675c3144feb0014525e7"
+      "source_commit": "4ecc289e178a6ab6c7adfa81cfc95c019918ee46"
     }
   },
   "links": [
@@ -480607,7 +480607,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k209_stress",
       "source_file": "scripts/evidence/k209/stress.py",
-      "source_location": "L22",
+      "source_location": "L26",
       "target": "scripts_evidence_k209_stress_count_all",
       "weight": 1.0
     },
@@ -480620,7 +480620,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k209_stress",
       "source_file": "scripts/evidence/k209/stress.py",
-      "source_location": "L55",
+      "source_location": "L59",
       "target": "scripts_evidence_k209_stress_count_all",
       "weight": 1.0
     },
@@ -480633,7 +480633,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k209_stress_count_all",
       "source_file": "scripts/evidence/k209/stress.py",
-      "source_location": "L26",
+      "source_location": "L30",
       "target": "scripts_evidence_k209_order_census",
       "weight": 1.0
     },
@@ -1420441,7 +1420441,7 @@
       "id": "scripts_evidence_k209_stress_count_all",
       "label": "count_all()",
       "source_file": "scripts/evidence/k209/stress.py",
-      "source_location": "L22"
+      "source_location": "L26"
     },
     {
       "_origin": "ast",
