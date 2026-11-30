@@ -415,7 +415,14 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi)
 {
     int rc = 0;
-    if (to_set & FUSE_SET_ATTR_MODE) {
+    const struct fuse_ctx *ctx = ll_ctx();
+    /* Linux compounds kernel privilege removal with SIZE. This is not a
+     * user's chmod: an authorized writable foreign file/descriptor may be
+     * truncated. The truncate entry removes current privilege bits only
+     * after write authorization, without restoring the kernel's stale mode.
+     * Preserve explicit/root MODE handling and ordinary chmod ownership. */
+    int mode_only = !(to_set & FUSE_SET_ATTR_SIZE) || !ctx || ctx->uid == 0;
+    if ((to_set & FUSE_SET_ATTR_MODE) && mode_only) {
         rc = setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi);
         if (rc)
             return rc;
