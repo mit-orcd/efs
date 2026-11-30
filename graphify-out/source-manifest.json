@@ -323,6 +323,7 @@
     "scripts/evidence/gate-budget/gate-report.py": 2,
     "scripts/evidence/gate-budget/gate-sampled.sh": 2,
     "scripts/evidence/gate-budget/harness-seconds.py": 2,
+    "scripts/evidence/gate-budget/headroom.py": 10,
     "scripts/evidence/gate-budget/join-series.sh": 2,
     "scripts/evidence/gate-budget/k131-syncs.sh": 1,
     "scripts/evidence/gate-budget/k131-wait.sh": 6,
@@ -3093,6 +3094,7 @@
     "scripts/evidence/gate-budget/gate-report.py": "239a4f79eb5b19bab0f3e8a469fbe990e2c04a49951e1e602fb05a0e00921326",
     "scripts/evidence/gate-budget/gate-sampled.sh": "a16889ae41b2e8b631bc15d4f1053b990b15e00674894e3ad780388975291a52",
     "scripts/evidence/gate-budget/harness-seconds.py": "872e3a46ebc11192f11ad26b7fbaa1a3919fe66a77cbe7e6710e667e0b07c33b",
+    "scripts/evidence/gate-budget/headroom.py": "ad3102b6dc155aad0e3cec5aa87bf50337bf3ce03551f90834c263c3cea995da",
     "scripts/evidence/gate-budget/join-series.sh": "2b651d23350676302e88d276c56580bfb76e25f348487fc4818a22baeecf23a0",
     "scripts/evidence/gate-budget/k131-syncs.sh": "525120227cccf1ac141b3d9d707836b73f8fb3571210b2d047a2c47d0192ef98",
     "scripts/evidence/gate-budget/k131-wait.sh": "c2d9f39236f8875a595f24fadc997268d19e3bffe6890f085a0585c7bfdaedaa",
@@ -5507,10 +5509,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4371
+    "calls": 4380
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7dc7fd40550ff76b1b26e865111e894ddd02d9ca"
+  "source_commit": "b471fcad32b587f0b8be11473d215ffa080cdaab"
 }
