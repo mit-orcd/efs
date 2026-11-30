@@ -3796,3 +3796,7 @@ Binaries (`sha256`, first 16 digits): head `efs-fuse` `017a43b3bb47d33b`, `efsd`
 The paired runs' logs: `k176ab.tar.gz` beside that archive (`sha256` `9c0c1e62d51a6fa27459dcd5c49b0e0d8db7df3905d1196ca753a601ac8f0e24`). `test_client_memory.py` under TSan ran as `CC=<script> python3 tests/test_client_memory.py`, the script being `exec gcc -fsanitize=thread -g -Wno-tsan "$@"`.
 
 **Not run:** `make test-all`, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, `unknown_drain.py` on devel (last run on `21bcc61cf`), `stream_cpu.py`, the K208 mounted test.
+
+### With devel `d6f4aee8e` (waves 173 and 174, K207) merged: the criterion, written before its host runs
+
+Head `30838889b`. Client product change from devel: `efs_fuse/plock_init.c` (the mount declines atomic `O_TRUNC`, so the kernel truncates under the file lock). `xorinox`. PASS means: the sliced unit list at 8 jobs passes or fails as on devel `d6f4aee8e`; section 42's mounted series, `test_k171_idle_kick.py` and devel's new `test_k207_otrunc_writer.py` pass, 21 of 21. The sanitizer, lost-write and `unknown_drain.py` runs are not repeated: no file they compile or fault changed.
