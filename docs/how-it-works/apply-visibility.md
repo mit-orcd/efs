@@ -192,6 +192,14 @@ same lane shard: PUBLISHED answers OK; retired answers OK while the chunk row
 holds the record (`efs_meta_apply_chunk_holds`, a folded span included), else
 STALE. Unit test `test_k209_late_prepare`. See [K209](../status/k/K209.md).
 
+Every driver that sends a decided transaction's `RESOLVE`s (finisher, recovery
+scan, decision sweep, shrink) goes on past a shard whose apply refused it: a
+verdict the member's own apply read, or a forwarded `STALE`. With no answer (not
+leader, apply wait ended, forward failed, a forwarded `BUSY`) it leaves that
+group's other shards to a later pass and still sends the other group's; the
+finisher instead keeps retrying `BUSY` and `NOT_PRIMARY` on that shard, to its
+10 s end. The decision is retired only after every shard answered OK.
+
 ### U2 incremental group guards
 
 The single-entry RMDIR apply uses `efs_meta_apply_rmdir_group`: the current

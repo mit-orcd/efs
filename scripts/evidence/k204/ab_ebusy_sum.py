@@ -3,8 +3,8 @@
 
 Reads <tree>-runN.log (trees a and b, N 1 to 24) under the directory R below; run it where the series ran.
 """
-import glob, math, re
-R = '/tmp/efs-k204-11/log/series'
+import glob, math, os, re
+R = os.environ.get('R', '/tmp/efs-k204-11') + '/log/series'
 res = {}
 for t in 'ab':
     rows = []
