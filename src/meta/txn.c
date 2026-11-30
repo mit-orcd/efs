@@ -6,6 +6,7 @@
 #include "efs/meta_apply.h"
 #include "efs/session.h"
 #include "efs/telemetry.h"
+#include "efs/raft.h"
 #include <time.h>
 #include <string.h>
 #include <stdio.h>
@@ -1068,6 +1069,25 @@ int efs_txn_prepare_opid(struct efs_kv *kv, const struct efs_txid *t,
     return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
 }
 
+/* K205: may this "once" PREPARE write its intent (include/efs/txn.h)? Every member of the key's group answers alike:
+ * only that group's own rows are read. */
+static int prepare_once_check(struct efs_kv *kv, const struct efs_txid *t, const struct efs_txn_parts *p,
+                              const uint8_t *key, uint32_t klen, int op, const uint8_t *expected, uint32_t en,
+                              const uint8_t *value, uint32_t vn)
+{
+    if (!parts_ok(p) || klen < 3)
+        return EFS_ERR_PROTO;
+    uint32_t coord = efs_txn_coordinator(t, p);
+    if (efs_raft_shard_group(coord) != efs_raft_shard_group(key_shard(key)))
+        return op == EFS_TXN_PUT && efs_meta_lane_value_raises(key, klen, expected, en, value, vn)
+               ? EFS_OK : EFS_ERR_PROTO;
+    int decision = EFS_TXN_UNDECIDED;
+    int rc = efs_txn_decision_get(kv, coord, t, &decision);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    return rc == EFS_OK ? EFS_ERR_STALE : rc;
+}
+
 int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
                           const struct efs_txn_parts *p, const uint8_t *key,
                           uint32_t klen, const uint8_t *pay, uint32_t plen)
@@ -1098,6 +1118,7 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
         int rc=efs_meta_apply_alloc_prepare(kv,t,p,key,klen);
         return rc==EFS_ERR_PROTO ? EFS_ERR_UNSUPPORTED : rc;
     }
+    case EFS_TXN_EXCL_VALUE_ONCE:
     case EFS_TXN_EXCL_VALUE: {
         uint32_t en, vn, bytes;
         int op;
@@ -1114,6 +1135,11 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
             if (rc != EFS_OK)
                 return rc;
         }
+        if (kind == EFS_TXN_EXCL_VALUE_ONCE) {
+            int rc = prepare_once_check(kv, t, p, key, klen, op, pay + 9, en, pay + 9 + bytes, vn);
+            if (rc != EFS_OK)
+                return rc;
+        }
         return efs_txn_prepare_excl_value(kv, t, p, key, klen, pay + 9,
                                           en, op, pay + 9 + bytes, vn);
     }
@@ -1125,6 +1151,7 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
         return EFS_ERR_PROTO;
     case EFS_TXN_PUBLISH:
         return efs_meta_apply_publication_stage(kv, t, p, key, klen, pay, plen);
+    case EFS_TXN_GUARD_VALUE_ONCE:
     case EFS_TXN_GUARD_VALUE: {
         uint32_t en;
         if (plen < 4)
@@ -1132,6 +1159,12 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
         en = efs_load_be32(pay);
         if (!en || en > EFS_TXN_VALUE_MAX || plen != 4u + en)
             return EFS_ERR_PROTO;
+        if (kind == EFS_TXN_GUARD_VALUE_ONCE) {
+            /* a guard writes no value: only the coordinator's group can protect it */
+            int rc = prepare_once_check(kv, t, p, key, klen, EFS_TXN_DEL, NULL, 0, NULL, 0);
+            if (rc != EFS_OK)
+                return rc;
+        }
         return efs_txn_prepare_guard_value(kv, t, p, key, klen, pay + 4, en);
     }
     case EFS_TXN_GUARD:
@@ -1164,7 +1197,9 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
         return efs_txn_prepare_opid(kv, t, p, key, klen, &q, &rep);
     }
     default:
-        return EFS_ERR_PROTO;
+        /* A kind this build does not know: UNSUPPORTED stops the group (W127). PROTO would be a verdict the log
+         * advances past, and this member would differ from one that applied it. */
+        return EFS_ERR_UNSUPPORTED;
     }
 }
 

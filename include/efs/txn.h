@@ -60,6 +60,12 @@
  * has resolved (src/meta/session.c store_local). */
 #define EFS_TXN_GUARD_VALUE 13
 #define EFS_TXN_RESERVED_9 9 /* reserved: PREPARE refuses it; never reuse */
+/* K205: EXCL_VALUE and GUARD_VALUE that a late copy cannot apply after the verdict, for a coordinator that may send
+ * a PREPARE twice. The coordinator shard is the inode's. A key in the coordinator's group is refused (STALE) once the
+ * transaction has a verdict, live, retired or under the reclaim floor. A key of the other group, which cannot read
+ * it, is accepted only as a lane row whose new bytes raise `seq` (else PROTO), so a copy after COMMIT never matches. */
+#define EFS_TXN_EXCL_VALUE_ONCE 14
+#define EFS_TXN_GUARD_VALUE_ONCE 15
 /* W77: one chunk's publication staged under the request-wide decision
  * (chunk key), or the FileID truncate pin (inode key). meta_apply.h. */
 #define EFS_TXN_ALLOC_INODE 12 /* apply selects and exclusively reserves one inode */

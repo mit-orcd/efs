@@ -13,14 +13,14 @@ sys.path.insert(0, str(root / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 
-def main():
+def main(case='stopped-truncate', passed='ftruncate() succeeded'):
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
         return 0
     env = dict(os.environ)
     env.setdefault('EFS_TRANSPORT', 'tcp')
     p = subprocess.run([sys.executable, str(root / 'scripts/evidence/k205/forced_prepare.py'), str(root),
-                        'stopped-truncate'], env=env, stdout=subprocess.PIPE, text=True)
+                        case], env=env, stdout=subprocess.PIPE, text=True)
     said = [x for x in p.stdout.splitlines() if x.startswith('K205 forced ')]
     if p.returncode or not said:
         print(p.stdout, flush=True)
@@ -28,7 +28,7 @@ def main():
     r = json.loads(said[-1][len('K205 forced '):])
     print('first call %s; %s' % (r['first'], r['cuts'][:1]))
     shutil.rmtree(r['work'], ignore_errors=True)
-    print('K205 prepare resend: ftruncate() succeeded with the group leader stopped on its forwarded PREPARE PASS')
+    print('K205 prepare resend: %s with the group leader stopped on its forwarded PREPARE PASS' % passed)
     return 0
 
 
