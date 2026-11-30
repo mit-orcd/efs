@@ -6,11 +6,13 @@ Three private daemons (tests/faults/efsd), a writing mount and a second one. Eac
 4 KiB into chunk 1, left in the writer's cache; PUTs slowed by 2 s (EFS_FAULT_DEST_FILE); a thread truncates to 0. Once
 a member logs the delayed PUT, the truncation's own flush is waiting for it: a second write() of 4 KiB goes into chunk 8.
 Then the truncating call and the write() are waited for, the fault goes off, fsync() and close(); the second mount reads
-the size, ftruncate()s past both chunks and reads: chunk 1 is zeros (it was written before the truncation), chunk 8
-holds either zeros or, if the size already covered it, the second write()'s bytes.
-Without the kernel's lock around the truncation (atomic O_TRUNC) the second write() returns inside the flush, stays in
-the cache over the cut and the next flush publishes it above the size: each O_TRUNC round fails. The ftruncate() round
-is the control; it passes either way.
+the size, ftruncate()s up to the second write()'s end if the file is shorter, and reads. With the kernel's lock around
+the truncation the second write() waits and lands after the cut, so each round must end with the size at its end, its
+bytes in chunk 8 and zeros in chunk 1 (written before the truncation). A write() that ran before the cut (size 0, zeros)
+is correct POSIX but shows that no lock held it, and fails too.
+Without the lock (atomic O_TRUNC) the second write() returns inside the flush, stays in the cache over the cut and the
+next flush publishes it above the size: each O_TRUNC round fails. The ftruncate() round is the control; it passes either
+way.
 Then open(O_TRUNC) permissions, on the mount and on a local directory, which must answer alike: O_RDONLY|O_TRUNC
 truncates a writable file and is EACCES on one the caller may not write (skipped as root, who may).
 Every round and the permissions are run before the test judges them. Skipped (NOTRUN) without FUSE.
@@ -109,10 +111,11 @@ try:
             got = os.pread(ofd, END, 0)
         finally:
             os.close(ofd)
-        want = second if size >= END else bytes(N4)
         why = [text for ok, text in (
             (got[FIRST:FIRST + N4] == bytes(N4), 'bytes written before the truncation are back'),
-            (got[SECOND:END] == want, 'cut bytes are back above the size'),
+            (size == END, 'the size is not the end of the second write()'),
+            (size >= END or got[SECOND:END] == bytes(N4), 'cut bytes are back above the size'),
+            (got[SECOND:END] == second, 'chunk 8 does not hold the second write()'),
             (not any(got[:FIRST]) and not any(got[FIRST + N4:SECOND]), 'bytes nobody wrote')) if not ok]
         print(f'K207 round {n} {how}: size {size} after fsync()/close(): {", ".join(why) or "ok"}', flush=True)
         bad += [(name, how, text, size) for text in why]
