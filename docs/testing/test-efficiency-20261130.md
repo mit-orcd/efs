@@ -4,7 +4,11 @@ The harness changes are qualified with explicit exceptions below. All existing
 coverage and time limits remain. Source-bound original failures are retained;
 these results do not close unrelated release gates.
 
-## Current combined qualification
+The scoped timing, deferred-close and hardware exceptions recorded here are
+resolved by the [follow-up qualification on f3a09e907](test-gates-20261130.md).
+The original source-specific results below remain unchanged.
+
+## Recorded qualification of the earlier candidate
 
 Tested canonical base: f1d2ead3fa7d7cc7c5ad5716597a7536bb76caaf.
 Subsequent devel 93154ed2586d586b0adc04972cc3d9b79681186a records cleanup only;

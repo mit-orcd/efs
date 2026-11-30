@@ -324,6 +324,7 @@ test-report-pressure:
 	python3 tests/test_status_index_bounds.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
+	python3 tests/test_pack_progress_refusal_oracle.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py
 	python3 tests/test_fragment_attempt.py
@@ -513,6 +514,7 @@ test-wb-runtime:
 	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
 	python3 tests/test_k191_close_step.py
+	python3 tests/test_deferred_close_route.py
 	python3 tests/test_w155_receipt_table.py
 	python3 tests/test_receipt_pending_pressure.py
 	python3 tests/test_w155_report_resolve.py
@@ -910,6 +912,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_refit_test_budgets.py
 	python3 tests/test_d39_shard_coverage.py
 	python3 tests/test_gc_start_readiness.py
+	python3 tests/test_gc_preferred_placement.py
 	python3 tests/test_k121_log_counts.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
@@ -953,6 +956,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_live_ticketed_put.py
 	./tests/test_data
 	./tests/test_kv
+	python3 tests/test_kv_mem_batch_work.py
 	./tests/test_rdma_xprt
 	./tests/test_rdma_segmented normal
 	./tests/test_rdma_segmented interrupt
