@@ -1,0 +1,50 @@
+Applied-checkpoint follower fixture admission repair
+
+Source: db3f9403c11cdf9046f00fb1bb6ec8f4d4848dc8, based on
+91d1391f1169 (full parent commit available in Git). Purpose: repair the applied
+checkpoint replay gate's assumption that physical fixture n3 is member ID3.
+PASS local regression fixtures; Linux live replay NOTRUN by this agent.
+
+Parent's fcstor009 run of 91d1391 confirmed endpoint port+2 joined as member4
+(group0 off, group2 hosted), while endpoint port+3 joined as member3 (both
+groups hosted). The old initial equality check accepted unhosted group0's
+zero commit/applied, then the 90-second catch-up wait failed. The first three
+stores can autoform during the unchanged three-second pre-n3 delay.
+
+Keep launch order, four endpoints, all workloads, deadlines and attempts.
+Shared TARGET=3 now selects physical n4/endpoint port+3 and moves only the
+applied-marker interposer environment to that exact child. KV WAL's target2
+remains unchanged. Within the existing initial 60-second wait require both
+groups0/2 hosted FOLLOWER, nonjoint, nonretired, positive and caught-up.
+Malformed/missing/duplicate rows fail closed. Exact owned process argv must
+contain endpoint and physical store; /proc evidence must report the expected
+fault path and preload. Evidence records actual membership node ID, endpoint,
+physical root and fixture index. Cold cursor and every workload/cold-KV
+assertion from the prior oracle remain.
+
+Environment: local macOS arm64 Python3.14; no daemon/build, FUSE, transport,
+Linux fixture or remote activity. Tiny deterministic temporary-directory and
+status-string fixtures; no persistent stores. Reproduce from repository root:
+  python3 tests/test_applied_checkpoint_oracle.py
+  python3 tests/test_applied_checkpoint_processes.py
+  python3 tests/test_gc_start_readiness.py
+  python3 tests/test_make_test_recipe.py
+  python3 -m py_compile tests/live/gc_reclamation.py tests/live/applied_checkpoint_replay.py tests/test_applied_checkpoint_oracle.py tests/test_applied_checkpoint_processes.py
+Results: 7/8/10 tests PASS; recipe 1712/1750 seconds at eight jobs PASS; compile
+and diff checks PASS. All four files parse with Python3.9 grammar; actual host
+Python3.9 execution remains required. Existing oracle 5-second budget retained.
+
+Baseline's actual nested states() plus initial equality reproduces false
+admission on an unhosted zero group0 fixture. Candidate refuses it. Mutants
+accepting hosted=0, accepting wrong preload, and moving shared TARGET back2
+are each killed by test_applied_checkpoint_oracle.py. Reproduce by replacing
+the relevant guard with True or changing TARGET and rerunning that test.
+
+Remaining gates: parent runs the actual applied-checkpoint Linux fault fixture
+(default and EFS_TEST_CURSOR_CHECKPOINT=1), preserves admission/process/cold
+cursor/replay evidence and actual statuses, and reruns relevant full gates.
+Unexpected placement fails admission; it is never silently retargeted.
+Harness owns private daemon/mount cleanup; fixtures remove temporary files.
+No native fallback, mutation, exact-byte or cold-KV coverage was removed.
+Raw local outputs outside Git:
+outputs/test-efficiency-fixes-20261130/applied-placement/
