@@ -5,13 +5,15 @@ A REPORT refused BUSY at the apply's "wait" phase is run again only when no reco
  - none blocked at the first look (the BUSY came from elsewhere): BUSY at once, no wait, no rerun;
  - a record blocked (any record, not the first one only): wait for the next apply of THAT record's group, again and again, and run
    the request once when nothing is blocked (not once per wake: every rerun is a proposed entry in every replica's log);
+ - resolution between blocked check and view needs no later apply; a changed authority gets its own view;
  - the bound: no wait starts after the read grant; BUSY goes to the client with no rerun;
  - a phase other than "wait", or a failed wait, leaves the reply as it is.
-Mutants (each must fail): rerun on every wake; the first record only; no first look; no bound; the bound restarted on every rerun.
+Mutants also remove the final predicate, same-group check and remembered block, besides the original wait/bound controls.
 EFS_RAFT_HOST_SOURCE=<old raft_host.c> is the negative control."""
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 import csrc
+from sanitize_env import cflags, wrap
 root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host')
 a = s.index('static int host_report_blocked(')
@@ -34,18 +36,48 @@ static struct { int proposed; const char *phase; struct efs_receipt_stale { uint
 struct efs_receipt_stale_dummy;
 static uint64_t clock_us;
 static uint64_t now_us_(void) { return clock_us; }
+static int race, race_blocked, race_group, race_waits, race_last_group, race_views;
+static uint64_t race_applied[2];
 static int n_once, n_wait, wait_fail_at = -1, unblock_after = 0, unblock2 = 0, blocked_ino = 0, waits_group[64], tick_us = 0;
-static int efs_report_blocked(struct efs_kv *kv, efs_ino_t ino, uint32_t ci) { (void)kv; (void)ci; return blocked_ino && ino == (efs_ino_t)blocked_ino && (n_wait < unblock_after || (n_once >= 2 && n_wait < unblock2)) ? 2 : 0; }
+static int efs_report_blocked(struct efs_kv *kv, efs_ino_t ino, uint32_t ci) { (void)kv; (void)ci; if (race) return race_blocked && ino == (efs_ino_t)blocked_ino ? race_group : 0; return blocked_ino && ino == (efs_ino_t)blocked_ino && (n_wait < unblock_after || (n_once >= 2 && n_wait < unblock2)) ? 2 : 0; }
 uint32_t efs_kv_lane_shard(efs_ino_t ino, uint8_t lane) { return (uint32_t)ino * 2u + lane; }
 static uint8_t efs_raft_shard_group(uint32_t sh) { return (uint8_t)(sh & 1); }
-static void host_view_get(int *gv, uint8_t g, struct host_view *v) { (void)gv; (void)g; v->has = 1; v->applied = (uint64_t)n_wait; }
-static int host_wait_applied(struct efs_raft_host *h, uint8_t g, uint64_t idx, int *hint) { (void)h; (void)idx; (void)hint; if (n_wait == wait_fail_at) return EFS_ERR_BUSY; waits_group[n_wait++] = g; clock_us += (uint64_t)tick_us; return EFS_OK; }
+static void host_view_get(int *gv, uint8_t g, struct host_view *v) { (void)gv; v->has = 1;
+    if (race) {
+        race_views++;
+        /* Apply the resolving entry after blocked was observed, before the view
+         * is sampled. No later apply exists: waiting for applied+1 must fail. */
+        if (race == 1) { race_blocked = 0; race_applied[g]++; }
+        v->applied = race_applied[g];
+        /* Also cover resolve immediately after sampling: the sampled floor
+         * must allow the already-applied entry to satisfy an ensuing wait. */
+        if (race == 2) { race_blocked = 0; race_applied[g]++; }
+        /* The blocked record may move between inode and lane authorities. */
+        if (race == 4 && race_group == 2) { race_group = 1; race_applied[g]++; }
+        return;
+    }
+    v->applied = (uint64_t)n_wait; }
+static int host_wait_applied(struct efs_raft_host *h, uint8_t g, uint64_t idx, int *hint) { (void)h; (void)hint;
+    if (race) {
+        race_waits++; race_last_group = g;
+        /* Resolution after the final predicate check, at wait entry. */
+        if (race == 3 || race == 4) { race_blocked = 0; race_applied[g]++; }
+        return race_applied[g] >= idx ? EFS_OK : EFS_ERR_BUSY;
+    }
+    if (n_wait == wait_fail_at) {
+        return EFS_ERR_BUSY;
+    }
+    assert(n_wait < 64);
+    waits_group[n_wait++] = g;
+    clock_us += (uint64_t)tick_us;
+    return EFS_OK;
+}
 static int busy_runs = 1;
 static void host_report_once(const struct efs_chunk_rec *r, uint32_t c, const struct efs_ino_size_rec *ir, uint32_t ic, uint32_t f, const struct efs_opid *se, const struct efs_report_pubid *pu, struct efs_msg_inode_reply *out)
 { (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
 '''
 MAIN = r'''
-static void reset(void) { n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
+static void reset(void) { race = race_blocked = race_waits = race_views = 0; race_last_group = -1; race_group = 2; race_applied[0] = race_applied[1] = 10; n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
 int main(void)
 {
     struct efs_chunk_rec recs[3]; struct efs_msg_inode_reply out;
@@ -69,26 +101,55 @@ int main(void)
     reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 2; busy_runs = 0;   /* not BUSY: nothing to wait for */
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
     assert(out.status == EFS_INODE_RPC_OK && n_once == 1 && n_wait == 0);
+    /* Deterministic schedules: resolve before/after the view, at wait entry,
+     * and after the blocked authority changes. No unrelated apply is supplied. */
+    for (int schedule = 1; schedule <= 4; schedule++) {
+        reset(); memset(&out, 0, sizeof(out)); race = schedule;
+        blocked_ino = schedule == 4 ? 10 : 11; race_blocked = 1;
+        recs[0].chunk_index = 1;
+        server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
+        if (out.status != EFS_INODE_RPC_OK || n_once != 2) {
+            fprintf(stderr, "race schedule %d: status=%u once=%d waits=%d (no later apply)\n",
+                    schedule, out.status, n_once, race_waits);
+            return 1;
+        }
+        assert(race_waits <= 1);
+        if (schedule == 1 || schedule == 2) assert(race_waits == 0);
+        if (schedule == 4) {
+            int inode_group = efs_raft_shard_group(efs_kv_inode_shard(10));
+            assert(inode_group != efs_raft_shard_group(efs_kv_lane_shard(10, 1)));
+            assert(race_views == 2 && race_last_group == inode_group);
+        }
+    }
     puts("K165 report wait: PASS");
     return 0;
 }
 '''
-def run(fn):
+def run(fn, report=False):
     with tempfile.TemporaryDirectory(prefix='efs-k165-rw-', dir=os.environ.get('TMPDIR')) as d:
         p = Path(d); (p / 't.c').write_text(PRE + fn + MAIN)
-        c = subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+        c = subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                            '-I' + str(root / 'include'), str(p / 't.c'), '-o', str(p / 't')], capture_output=True, text=True)
         if c.returncode:
             sys.exit(c.stderr)
-        return subprocess.run([str(p / 't')], capture_output=True, text=True).returncode
-if run(FN) != 0:
+        result = subprocess.run(wrap() + [str(p / 't')], capture_output=True, text=True)
+        output = result.stdout + result.stderr
+        if any(marker in output for marker in ['ERROR: AddressSanitizer:', 'runtime error:', 'WARNING: ThreadSanitizer:']):
+            sys.exit(output)
+        if report:
+            print(output, end='')
+        return result.returncode
+if run(FN, report=True) != 0:
     sys.exit('the real server_raft_host_report failed the cases')
 print('k165 report wait: real function PASS')
 MUT = {
- 'rerun on every wake': ('            again = 1;\n        }', '            again = 1;\n            host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);\n        }'),
+ 'rerun on every wake': ('            again = 1;\n', '            again = 1;\n            host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);\n'),
  'first record only': ('    for (uint32_t i = 0; i < count; i++) {\n        int b;', '    for (uint32_t i = 0; i < (count ? 1u : 0u); i++) {\n        int b;'),
  'no first look': ('        if (!again)\n            return;\n', '        (void)again;\n'),
  'bound restarted per rerun': ('        uint8_t g = 0;\n        int hint = -1, again = 0;', '        uint8_t g = 0;\n        int hint = -1, again = 0;\n        end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;'),
+ 'no final predicate': ('if (!host_report_blocked(h, recs, count, &blocked_group) || blocked_group != g)', 'if ((void)blocked_group, 0)'),
+ 'ignore changed group': (' || blocked_group != g)', ')'),
+ 'forget observed block': ('            again = 1;\n            host_view_get', '            host_view_get'),
  'no bound': ('            if (now_us_() >= end)\n                return;\n', '            (void)end;\n'),
 }
 for name, (old, new) in MUT.items():

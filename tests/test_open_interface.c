@@ -209,6 +209,13 @@ void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out) { (void)ino; (void)out; return EFS_OK; }
 struct efs_client g_client;
 const struct fuse_ctx *ll_ctx(void) { return NULL; }
+/* Permission policy is exercised by test_five_permissions; this fixture owns
+ * lease state and supplies the same ordinary-open access request. */
+int fuse_open_access_mask(int flags)
+{
+    int mode = flags & O_ACCMODE;
+    return (mode != O_WRONLY ? R_OK : 0) | (mode != O_RDONLY ? W_OK : 0);
+}
 int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid, int mask) { (void)ino; (void)uid; (void)gid; (void)mask; return 0; }
 int command_script(const char *term) { (void)term; return 0; }
 int commands_enabled(void) { return 0; }
