@@ -228,8 +228,10 @@ nothing of it applied or will: send again under a new id", answered only when al
    replay.
 
 Why that covers an **earlier send** of the same id (by reading; needs its unit case): later sets run only after the
-first committed or lost a compare. After a commit a resend skips those records (rule 1); after a lost compare, the later
-sets' records that applied are skipped again, or answer `STALE` if overwritten since (rule 3).
+first committed or lost a compare. After a commit a resend skips those records at packing (rule 1). After a lost
+compare, a later set's record that applied is skipped too, or answers `STALE` if overwritten since (rule 3). **Not
+covered by either:** such a record published without a compare (`EFS_CHUNK_BASE_UNCOND`) and overwritten since; the unit
+case has to show what the stage `PREPARE`'s ticket check answers it under both ids.
 
 Before the sets the handler also proposes lane activations and lane bootstraps; they publish none of the records. Size
 claims travel in the records' publications, and `host_report_resolve` runs only after OK or `STALE`.
@@ -243,7 +245,7 @@ the id stays aborted. `efs_receipt_outcome` would class the new code `unknown`, 
 attempts of an id, so whoever reads a receipt must take this code as "nothing applied" from the status, not the
 outcome.
 
-**Mount** (`inode_rpc.c`, `write.c`; **both reserved, K171 session: needs your permission**).
+**Mount** (`inode_rpc.c`, `write.c`; **both reserved, K171 session: the lead's permission needed**).
 
 - The RPC layer returns the status to the report loop instead of resending the body as it does for `EBUSY`.
 - The loop mints a new id (`report_pubid_mint`), sets `report_sent` to 0 and sends the same records after
@@ -269,7 +271,7 @@ it touches. The blocker having finished is not enough if the next one is already
 | B dead with a reservation open | `EIO` at the budget | K129's published limit, unchanged |
 | A killed while retrying | nothing held | each refused id is aborted |
 
-**If the runs show starvation, B has to give way.** Not designed; your ruling when there is a number. Piece 1's pin
+**If the runs show starvation, B has to give way.** Not designed; for the lead's ruling when there is a number. Piece 1's pin
 cannot serve as it is: a refused stage aborts the whole transaction and its pin, a first pin past an open bound is
 refused, and in `below` the claim lies under B's next offset, so it refuses B nothing. Keeping a transaction open with
 only some stages stored would hold chunks against B and needs its own deadlock argument.
