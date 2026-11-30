@@ -103,8 +103,10 @@ The K96 test, 15 runs per arm, beside a gate of devel (load average 18 to 42):
 - `k34_stop_put` took 38.3 s of 15 once (a gate of `80bfc0eec`), cause not established; not reproduced in 57 repeats on
   that tree.
 
-The commits are on no kept branch. The product change is kept as patches on the ORCD shared home, in
-`~/efs-artifacts/join-event-20261130/`:
+The branch with these commits (`claude/join-event-20261130`, head `563f907cf`, 10 commits) is deleted. They are kept as
+a Git bundle outside Git, `/Users/mike/efs-artifacts/bundles/join-event-20261130-563f907cf.bundle`, SHA256
+`a420316ad9eb5e3e09fdae08dc09a8be21f836edd95d9a3f7d85ca5781631b78`. The product change is also kept as patches on the
+ORCD shared home, in `~/efs-artifacts/join-event-20261130/`:
 
 | Patch | Applies to | Holds | SHA256 |
 |---|---|---|---|
