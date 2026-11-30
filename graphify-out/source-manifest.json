@@ -738,6 +738,7 @@
     "scripts/evidence/k209/mutants.py": 3,
     "scripts/evidence/k209/order.py": 8,
     "scripts/evidence/k209/restage_hooks.py": 2,
+    "scripts/evidence/k209/row_intent.py": 1,
     "scripts/evidence/k209/stress.py": 2,
     "scripts/evidence/k209/stuck_state.c": 3,
     "scripts/evidence/k21/seven_clients.py": 4,
@@ -2285,7 +2286,7 @@
     "tests/test_pressure_signals.py": 3,
     "tests/test_pressure_wait_budget.py": 2,
     "tests/test_propose_hold_ownership.py": 1,
-    "tests/test_pub_stage.c": 39,
+    "tests/test_pub_stage.c": 40,
     "tests/test_pub_unit_forward_abort.py": 1,
     "tests/test_pub_unit_setup.py": 13,
     "tests/test_pub_units.py": 1,
@@ -3438,6 +3439,7 @@
     "scripts/evidence/k209/mutants.py": "625647d08e2af00f7e2b7960759b255a8ad4d666f43f17a82627ad9bf352ef41",
     "scripts/evidence/k209/order.py": "96851b0630692ab5042c30a9a97a4b9bc9174dfc8c4c740a6e009b771f393ecc",
     "scripts/evidence/k209/restage_hooks.py": "944ad62c9923418a458be3c7e1d589af81654113d99269d4a57937446fccb051",
+    "scripts/evidence/k209/row_intent.py": "4ecda8bb74ac79c606e8b05b50ad307ff528c4ff3bc8d5318d16c88a731b4cda",
     "scripts/evidence/k209/stress.py": "111a7a68f1f02c06b95be35679a5e007c92e4327d33c43685dac57683692dda1",
     "scripts/evidence/k209/stuck_state.c": "341c4861fbb9c70875261c06500975481a35c4ea51cc533aabba058218917605",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
@@ -5000,7 +5002,7 @@
     "tests/test_pressure_signals.py": "308c9bf827aed69724d755104d1eb3c46e41966583a5cd1ee5825f4f5b84d6c1",
     "tests/test_pressure_wait_budget.py": "0d04f2be7b1acdcf318d4827b9bafd8b4700008b8a1a03843c1b3134c30806d6",
     "tests/test_propose_hold_ownership.py": "af5940dd4d2aeedc583544f1dd0700c66be364cc621e2e4a4f9223fe995b2db5",
-    "tests/test_pub_stage.c": "0e90b5b4e3c494d9d4935e00763e7a5949769bf01ff81ba7aca149a83f1b3bac",
+    "tests/test_pub_stage.c": "5485fc621441c787aaf91c3adccbfdddf8ee6f64ce910b8ca82803b21b013e3e",
     "tests/test_pub_unit_forward_abort.py": "e1cd1290f1f8dba4ab96616004161b5840ddffc057f65c3d65f17b3c6a9d8581",
     "tests/test_pub_unit_setup.py": "417c32dc0dfd20aeeda73eb55aaf8e34790633b19049b8c005c776e25825f5b4",
     "tests/test_pub_units.py": "3828f68c3fd300eaa9c5193af14fc798ed01021553399b28829a36ff7d306d1a",
@@ -5372,5 +5374,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "86b80a9d17dd791bc2301f886abd741f16b83699"
+  "source_commit": "8202a409c6b28b19e70262d8f101f3eae9f46f31"
 }
