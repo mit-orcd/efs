@@ -151,6 +151,23 @@ In the 12 B-after-ABORT runs the second mount's `open()` took 15.0 s in 4 (TCP 1
 * One orphan-object delete of the abandoned-upload pass (message 177, not cut) waited 30.0 s toward the stopped member once per transport, as on the earlier [F2 series](k205-down-mark-20261129.md); no call failed in those runs.
 * Not a before/after proof: the 30 s `PREPARE` wait showed in 1 of 24 TCP runs before F2 on older source, and 36 clean runs at that rate happen by chance about 22 % of the time. The forced stopped pair above is the proof.
 
+## On the merged head with devel `d6f4aee8e`
+
+2026-11-30, intel1 (8 CPUs, TCP, loopback, buffered I/O), source `0d743d123` = this branch with devel `d6f4aee8e` (waves 173, 174). This branch's own `src/` change is unchanged line for line since `66bd15376`, apart from the generated hook count. Verdict: **PASS** for what ran.
+
+| Check | Result |
+|---|---|
+| `make -j8 test` | rc 0, 405 s. NOTRUN inside it: cluster scripts absent, RDMA Memcheck (no valgrind header), RDMA parts of the qualification, declaration, transport and segmented tests |
+| `tests/test_k205_prepare_stopped.py`, 5 runs | PASS 5 of 5: `ftruncate()` 0 after 0.68 to 0.90 s, one forwarded batched `PREPARE` cut in each |
+| `tests/test_k209_late_prepare.py`, `tests/test_k207_otrunc_writer.py` | PASS, PASS |
+| `sanitizer_check.sh` asan (`rdma_handler_alignment`, `k205_forward_cut_live`), tsan (`k205_forward_cut_live`) | PASS 2 of 2, 1 of 1 |
+
+Not rerun on this head: the forced cases and the six-member matrix. Both ran on `99df4f5e2`, whose `src/` and `include/` differ from this head only by K207's `plock_init.c` and two client READMEs.
+
+Commands, from the tree's root, with `EFS_EVIDENCE_PORTS=18700-18799 EFS_EVIDENCE_REUSE=1`: `make -j8 all tests/faults/efsd libefs.a`; `make -j8 test`; five times `EFS_K205_PORTS=18700-18799 python3 tests/test_k205_prepare_stopped.py`; `python3 tests/test_k209_late_prepare.py`; `python3 tests/test_k207_otrunc_writer.py`; `EFS_SAN_ONLY="k205_forward_cut_live rdma_handler_alignment" bash tests/sanitizer_check.sh asan`; `EFS_SAN_ONLY=k205_forward_cut_live bash tests/sanitizer_check.sh tsan`. Cleanup: no `efsd`, `efs-fuse`, mount or listener left (checked); the run directory deleted.
+
+Binaries (sha256 prefix): `efsd` `13d7e5e9fcacef08`, `efs-fuse` `7c9ce44ceb7945d8`, `efs-mgmt` `e3feee67f224767a`, `tests/faults/efsd` `9798c4a388455a51`. Raw logs: `/Users/mike/efs-artifacts/k205-20261129/w175/intel1-merged-checks.tar.gz` `4423bccc4e1e8aae` (in `SHA256SUMS`).
+
 ## Limits
 
 * `utimens()` and `O_APPEND` `write()` keep the 30 s wait on a stopped member. Covering them needs the lane `seq` to move whenever the append bar changes, and their wrappers; later piece.
