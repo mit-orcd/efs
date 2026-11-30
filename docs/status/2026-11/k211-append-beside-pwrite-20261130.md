@@ -141,7 +141,7 @@ do the other raises (`efs_meta_apply_epoch_fence`, called by the simulator and t
 it does not look at pins), so a resend for an unlinked file whose session lost its lease would be answered `STALE`
 where the first copy got OK. Not run.
 
-**Piece 2** (`below`, `past`): the note below. Not built.
+**Piece 2** (`below`, `past`): a [design note](#piece-2-design-note). Not built.
 
 ### Late pins
 
@@ -200,30 +200,79 @@ then -14, with a `finisher abort` line within 20 ms before the -14 (matched by t
 **So what refused each of those rounds had cleared by a later resend, in `past` too, and A lost to its own earlier
 abort.** Once an attempt is refused, no resend of that id can succeed.
 
-### Proposed
+### Piece 2: design note
 
-After it has aborted a transaction for a refused `PREPARE`, the server answers "aborted, nothing applied from this unit:
-send again under a new id" instead of `EBUSY` (a new reply status; only when the `ABORT` is recorded, else `EBUSY` as
-today). The mount mints a new publication id for the same records and sends them after the existing `EBUSY` pause. Such
-a round is not a `STALE` round: no replay, no no-progress count. No new timer and no raised bound; the end is the
-existing 8 s budget or wait scope. The mount is told of no event; it asks again.
+**Not built. Everything here is by reading except where a run is cited.** Goal, in POSIX terms: in `below` and `past`,
+A's `fsync()` returns 0 where it now returns -1 `EIO` after a few seconds or less. The change: a refused flush is asked
+again under a **new publication id**, inside the call's existing budget, at the existing `EBUSY` pause. No new timer,
+no raised bound. The mount is told of no event; it asks again.
 
-Files: `src/server/raft_host.c` (`host_pub_unit_commit` and the `REPORT` reply); `src/client/write.c` and
-`src/client/inode_rpc.c` (reserved client files, K171 session). Not read: how a receipt (W155) and a partly applied
-`REPORT` take the new status.
+**Why a new id.** A resend runs the same refusal checks again (a stage `PREPARE` reads no decision:
+`apply_txn_cmd`, `efs_meta_apply_publication_stage`) and can pass them, but the id's transaction is decided `ABORT`, so
+it only loses at `DECIDE` ([above](#how-a-refusal-becomes-eio-code-and-the-traced-runs)). One difference: once the
+`ABORT` is retired, a resent pin skips piece 1's bound check, which a new id's pin has to pass.
 
-| B | A's `fsync()` with this change |
-|---|---|
-| idle, or pausing so that its transaction or reservation ends inside the budget (an idle appender publishes within about 1 s, [K129](../k/K129.md)) | 0 |
-| appending without pause (`below`, `past`, `beside` after piece 1) | 0 once the first attempt of some new id meets no refusal. The traced runs show refusals clearing between resends; how often a first attempt gets through is not measured, so 5 of 5 is not shown |
-| dead with a reservation open | `EIO` at the budget; K129's published limit stands (appenders 25.5 s, operator fence) |
-| (A dies on the way) | nothing is held: each refused transaction is aborted |
+**Server** (`raft_host.c`, `host_pub_unit_commit` and the `REPORT` reply). A new reply status, "this id is aborted,
+nothing of it applied or will: send again under a new id", answered only when all hold:
 
-If first attempts do not get through often enough, the appender has to give way (new reservations refused while a mount
-waits): a second change, not designed. [Limit (a)](#limit-a-measured) has the first sign that it may: beside an appender
-that never pauses, `sync` made 29 `fsync()` calls with 14 `EIO`, and in `stream` one `REPORT` of 280 records ended
-after 38 attempts and 29.7 s still answered `EBUSY`, never `STALE`. In that request nothing cleared, so a new id alone
-would not have ended it (members not traced).
+1. The `REPORT` is **one set**, so one transaction (up to 512 stages, `HOST_PUB_SET_MAX`; the traced flushes are
+   1 MiB, 8 chunks). A larger `REPORT` can have applied an earlier set: it keeps today's answers, and a `STALE` replay
+   drops what applied.
+2. The set's `ABORT` is known recorded: `DECIDE ABORT` after a refused `PREPARE` returned 0, or `DECIDE COMMIT` was
+   answered `PROTO` with `ABORT` recorded, the test K189's `host_aborted_busy` makes (a resend meeting an earlier
+   abort, the finisher's or the recovery pass's). `DECIDE` answered `STALE` (verdict reclaimed) says nothing about the
+   outcome and stays `STALE`.
+3. No `PREPARE` answered `STALE`: a lost compare keeps today's answer and replay.
+
+An abort not yet recorded stays `EBUSY`; the next resend finds it recorded and gets the new status. A refused one-chunk
+`REPORT` is no transaction (one command): unchanged.
+
+**Receipt (W155), by reading `request_receipt.c`.** The status needs its own mapping in `host_report_status_rc` (an
+unknown one becomes `EIO`). `efs_receipt_run` runs a duplicate again unless the stored outcome is applied, which is safe:
+the id stays aborted. `efs_receipt_outcome` would class the new code `unknown`, and outcomes merge by maximum over the
+attempts of an id, so whoever reads a receipt must take this code as "nothing applied" from the status, not the
+outcome. **Not read:** whether anything in the `REPORT` handler applies before the set besides the size records.
+
+**Mount** (`inode_rpc.c`, `write.c`; **both reserved, K171 session: needs your permission**).
+
+- The RPC layer returns the status to the report loop instead of resending the body as it does for `EBUSY`.
+- The loop mints a new id (`report_pubid_mint`), sets `report_sent` to 0 and sends the same records after
+  `EFS_BUSY_PACE_MS(n)`, `n` counting these rounds. No replay; `prev_sig` is cleared, so it is not a no-progress round.
+- **What ends it.** A `fsync()`: the 8 s budget, or in a wait scope its end, and the RPC deadline, as now. These rounds
+  have their own counter and do **not** count towards the loop's `attempt >= 7` cut for other errors: counted there,
+  the call would end after eight sends and about 2 s of pauses, sooner than today's resends. A background pass stops
+  after the third such round, as for `STALE`; the records stay marked.
+- At the end the loop reports `EBUSY` as today (`fsync()` -1 `EIO`). No `report resolve` is needed: the outcome of the
+  last id is known.
+- To list at the build: every other user of the `REPORT` reply.
+
+**What this does and does not give.** `fsync()` returns 0 on the first new id whose `PREPARE`s all pass: no intent of
+another transaction on its rows, and for `past` no open reservation below its claim, on the inode row and on every lane
+it touches. The blocker having finished is not enough if the next one is already there.
+
+| Beside | Expected `fsync()` | Basis |
+|---|---|---|
+| the row's shapes (B `fsync()`s after each record) | 0 | in 20 of 20 traced rounds a resend had every `PREPARE` accepted (matched by time); traced without piece 1's pin check. **Not shown until `below` and `past` run 5 of 5** |
+| B idle, or ending inside the budget | 0 | reading |
+| B never pausing ([limit (a)](#limit-a-measured)) | not known; `EIO` is possible | in `stream` one `REPORT` of 280 records was answered `EBUSY` 38 times in 29.7 s and never `STALE`: no resend passed, so no new id would have (`88cd22f98`; members not traced) |
+| B dead with a reservation open | `EIO` at the budget | K129's published limit, unchanged |
+| A killed while retrying | nothing held | each refused id is aborted |
+
+**If the runs show starvation, B has to give way.** Not designed; your ruling when there is a number. Piece 1's pin
+cannot serve as it is: a refused stage aborts the whole transaction and its pin, a first pin past an open bound is
+refused, and in `below` the claim lies under B's next offset, so it refuses B nothing. Keeping a transaction open with
+only some stages stored would hold chunks against B and needs its own deadlock argument.
+
+**Rejected: no client change, the server running a series of transaction ids under one publication id** (next one after
+a recorded `ABORT`). The recorded `ABORT` is what stops a late copy of a request from applying after the mount has
+moved on (a record published without a compare, `unconditional` in `publish.c`, would overwrite newer bytes); a series would run the late copy.
+
+**Cost, not measured:** each refused id leaves a decision row and its log entries, as many ids as there are rounds.
+
+**Checks for the build.** Server unit, one case per rule above (recorded, not recorded, twin committed, reclaimed,
+`STALE` verdict, two sets). Client unit: new id, same records, no replay, ends at the budget, background cut. Mounted:
+`below` and `past` 5 of 5 with `fsync()` and `close()` 0 on both mounts **and the file content compared**, `beside`
+still 0 of 5, the K129 cell unchanged, limit (a) again with ids per `REPORT` counted. New `tests/budgets.tsv` rows only.
 
 ### Limits of piece 1
 
