@@ -71,6 +71,7 @@ int efs_export_unlink_name_ex(struct efs_export *ex,efs_ino_t p,const char *n,in
 int efs_export_nlink_dec_ex(struct efs_export *ex,efs_ino_t i,struct efs_inode *o,int keep) {(void)ex;(void)i;(void)o;(void)keep;return EFS_OK;}
 int efs_export_link(struct efs_export *ex,efs_ino_t i,efs_ino_t p,const char *n) {(void)ex;(void)i;(void)p;(void)n;return EFS_OK;}
 int efs_export_upsert_inode(struct efs_export *ex,const struct efs_inode *i) {(void)ex;(void)i;return EFS_OK;}
+int efs_export_upsert_namespace(struct efs_export *ex,const struct efs_inode *i) {(void)ex;(void)i;return EFS_OK;}
 static unsigned calls, bootstrap_busy, bootstrap_checks;
 static uint64_t bootstrap_next;
 int efs_client_session_check(void) {

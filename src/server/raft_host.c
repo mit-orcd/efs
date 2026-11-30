@@ -29183,7 +29183,8 @@ static int host_getchunks_collect(struct efs_raft_host *h, efs_ino_t ino, uint32
                                   uint64_t *t_ri, int *hint, int *fwd)
 {
     uint32_t ci, n = 0;
-    int rc = EFS_OK;
+    int rc = EFS_OK, pin = 1; /* efs_meta_pub_pinned, not asked yet */
+    uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
 
     *nstamps = 0;
     for (ci = start; rc == EFS_OK && ci < group_end && n < max; ci++) {
@@ -29192,12 +29193,26 @@ static int host_getchunks_collect(struct efs_raft_host *h, efs_ino_t ino, uint32
         struct efs_meta_chunk ch;
         int vrc;
 
-        /* A chunk cannot exist on a lane the inode never registered.
-         * ReadIndexing unused lanes would send this RPC to groups this
-         * node does not host (fresh smoke: group-0 leader, lane 1+). */
-        if ((row->active_lanes & (1ULL << lane)) == 0)
-            continue;
         lg = efs_raft_shard_group(efs_kv_lane_shard(ino, lane));
+        /* A lane in the other group is activated before any publication, so
+         * an inactive one has nothing; skipping it also keeps this RPC off
+         * groups this node does not host. A lane in the inode's group gets
+         * its bit only from the commit, so a stage can sit on an inactive
+         * one. Its set cannot be decided before the inode's pin applied,
+         * and the pin goes only after every RESOLVE: no pin, no committed
+         * stage. */
+        if ((row->active_lanes & (1ULL << lane)) == 0) {
+            if (lg != ig)
+                continue;
+            if (pin > 0)
+                pin = efs_meta_pub_pinned(h->kv, ino, row->generation);
+            if (pin == EFS_OK)
+                continue;
+            if (pin != EFS_ERR_BUSY) {
+                rc = pin;
+                break;
+            }
+        }
         if (!host_hosts(h, lg)) {
             /* An active lane's group is not local: the chunk rows live
              * there, so this node cannot answer authoritatively. Bounce
@@ -29424,8 +29439,11 @@ void server_raft_host_getchunks(efs_export_id_t export_id, efs_ino_t ino, uint32
         if (rc == EFS_OK)
             rc = efs_meta_get_inode_authority_tx(h->kv, ino, host_txn_coord, h,
                                                  &again, &hist_again);
+        /* active_lanes: a lane first used while this window was read was
+         * skipped, or read before its RESOLVE. */
         if (rc == EFS_OK && (again.generation != row.generation ||
                              again.content_epoch != row.content_epoch ||
+                             again.active_lanes != row.active_lanes ||
                              memcmp(&hist, &hist_again, sizeof(hist))))
             continue;
         break;

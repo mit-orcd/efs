@@ -44,6 +44,7 @@ efs_ino_t efs_export_create_with_ino(struct efs_export *ex,efs_ino_t ino,
  (void)ex;(void)ino;(void)parent;(void)mode;(void)uid;(void)gid;(void)name;return 0;
 }
 int efs_export_upsert_inode(struct efs_export *ex,const struct efs_inode *r){(void)ex;(void)r;return 0;}
+int efs_export_upsert_namespace(struct efs_export *ex,const struct efs_inode *r){(void)ex;(void)r;return 0;}
 int efs_export_set_mtime(struct efs_export *ex,efs_ino_t ino,uint64_t t){(void)ex;(void)ino;(void)t;return 0;}
 int efs_client_report_admit(uint64_t records){assert(records==1);admitted++;return pressure?EFS_ERR_BUSY:EFS_OK;}
 void efs_client_report_unreserve(void){unreserved++;}

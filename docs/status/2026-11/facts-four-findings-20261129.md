@@ -2,7 +2,10 @@
 
 Purpose: turn four statements that existed only by reading the code (session notes of K190, K201, K204, K205) into
 measurements. No product code changed, nothing fixed. Related rows: [K129](../k/K129.md), [K188](../k/K188.md),
-[K204](../k/K204.md); decisions D70, D71, D72 ([decisions](../decisions.md)).
+[K204](../k/K204.md), and the rows filed from this page: [K206](../k/K206.md), [K207](../k/K207.md),
+[K208](../k/K208.md); decisions D70, D71, D72 ([decisions](../decisions.md)). The
+[follow-up](#follow-up-the-cause-rename-and-no-put-delay) at the end adds a `rename()` loss and locates the cause of
+item 3.
 
 ## In POSIX terms, with verdicts
 
@@ -15,6 +18,7 @@ measurements. No product code changed, nothing fixed. Related rows: [K129](../k/
 | 3 | `link()` can show a short file after `fsync()` | **FAIL**: unflushed writes are cut off the file, `fsync()` returns 0 (120 of 120), when the mount still holds the new name |
 | 4 | bytes another client synced beside a dead appender are lost | **PASS**: 70 of 70 present after the fence, 20 of them with that client killed too |
 | 4 | `fsync()` 0 for bytes nobody can read | **FAIL** until the fence: size and `read()` on every mount, the writer's own included, stop at the old size |
+| 3 | follow-up: plain `rename()` of a file with unflushed writes | **FAIL**: same loss, `fsync()` 0, one mount: in the mount root and between directories, 60 of 60 per shape |
 | 4 | size after the fence | open question under D70: up to the end of the last touched 128 KiB record, 122880 and 65536 bytes past the last written byte, reading zeros |
 
 ## Tested
@@ -104,7 +108,8 @@ and `close()` returned 0 in all 80 `O_TRUNC` rounds. Which flush stored them was
 rename; `stat()` on A is short at once, `link()` and `fsync()` return 0, every mount shows the short file after
 `close()`. Extending from B shows the written bytes again in all 120: they are stored above the size. The other six
 cells (including the same stale name with the bytes flushed first): 0 of 360. By reading, not instrumented: the
-`link()` fallback in `efs_client_link` overwrites the cached size that bounds the next size report.
+`link()` fallback in `efs_client_link` overwrites the cached size that bounds the next size report (traced in the
+follow-up).
 
 ## 4. A dead appender
 
@@ -126,10 +131,84 @@ A's synced bytes were intact after every fence. Bytes above an old size read as 
 
 ## Limits and open
 
-- One host, loopback, TCP; no member fault, no leader change. Item 2 rates need the injected PUT delay.
+- One host, loopback, TCP; no member fault, no leader change. Item 2 rates above are with the injected PUT delay (without it: see the follow-up).
 - Not forced: item 2's exact window (a flusher restart between a truncate's flush and its apply) for `ftruncate()`.
 - Item 1 "never refused" does not say a call never met a publication mark.
 - Raw logs: `fcstor010:~/efs-artifacts/facts-20261129/`, `SHA256SUMS` sha256
   `783c7cc3a3021adb3e85808b7a5e086103fcd72e016e93e6513689665d20e113` (series logs, and the member and mount logs of the
   runs as `item-logs-*.tar.gz`). Host run trees deleted. Scripts first committed in `71e63a9c3`; the killed-client cells
   and the `pread()` length in `dead_appender.py` were added after.
+
+## Follow-up: the cause, `rename()`, and no PUT delay
+
+Same host, topology and scripts (cells added). Two builds:
+
+| series | source | `efsd` / `efs-fuse` / `tests/faults/efsd` sha256 |
+|---|---|---|
+| `link-calls`, `link-trace`, `link-trace-lines`, `late-nodelay` | `5ec369398`, rebuilt | `1a347e164a91...` / `8538fd901b09...` / `5600044e4c1c...` |
+| `head-link`, `head-cross` (overlapping in time), `head-cross2`, `head-live` | `5ec369398` plus `git diff --binary 5ec369398 97fdf39c0 -- src include tests Makefile` | `69d0392ae5c4...` / `bd9c1c14df4f...` / `5664af2fb76c...` |
+
+The second diff changes no file under `src/client/`, `include/` or `src/meta/metadata.c`. `link_size.py` gained its
+`mvdir`/`lndir`, `mvup` and `live` cells between the `head-*` series; earlier cells did not change.
+
+```
+P='python3 -u scripts/evidence/k185/gate_ports.py'
+L="$P scripts/evidence/facts/link_size.py --rounds 20 --cells"
+export EFS_EVIDENCE_PORTS=19450-19499
+$L synced+rename,dirty+rename,stale-dirty+rename,stale-ren+rename,stale-dir+rename,dirty+rename@own,dirty+rename@other,append+rename,append+rename@own,dirty+recreat,stale-dirty+recreat,stale-ren+recreat,stale-dir+recreat,stale-dirty,stale-dir,dirty@own,stale-dirty@own
+$L dirty+rename,dirty+rename@own,stale-dirty+rename@own,stale-ren+rename@own,stale-dir+rename@own,dirty@own,stale-dirty@own,stale-dirty
+$L synced+mvdir@own,dirty+mvdir@own,synced+lndir@own,dirty+lndir@own
+$L dirty+mvdir,dirty+mvup@own,append+mvdir@own,synced+mvdir,synced+mvup@own,synced+mvdir@own
+$L live+rename,live+rename@own
+$P scripts/evidence/facts/link_trace.py     # needs gdb and ptrace permission; the second run added --lines
+$P scripts/evidence/facts/late_put.py --no-delay --cells otrunc-bg,otrunc-close,otrunc-plain --rounds 40
+```
+
+Script: [`link_trace.py`](../../../scripts/evidence/facts/link_trace.py) (gdb on the unchanged `efs-fuse`).
+
+### `rename()` (60 rounds per shape: 20 each of 4 KiB, 1 MiB, 8 MiB unflushed; every call and `fsync()` returned 0)
+
+| shape | file short afterwards | source |
+|---|---|---|
+| root to root, no target | 60 of 60, 60 of 60 | both |
+| root to root, over a live target | 60 of 60 | `97fdf39c0` |
+| root to root, `O_APPEND` writer; stale target (unlinked, renamed away, was a directory) | 60 of 60 each | `5ec369398` |
+| subdirectory to subdirectory (also `O_APPEND`), root to subdirectory, subdirectory to root | 60 of 60 each | `97fdf39c0` |
+| inside one subdirectory: no target (own or the other mount's directory, `O_APPEND`) | 0 | both |
+| inside one subdirectory: live target, or stale file name | 0 of 60, 0 of 120 | `97fdf39c0` |
+| inside one subdirectory: stale directory name | 60 of 60 | `97fdf39c0` |
+| `fsync()` before the call (root, and the three directory-crossing shapes) | 0 of 300 | both |
+
+Every short round showed the written bytes again after another mount extended the file: stored above the size.
+
+`link()`: a stale target gave 60 of 60 (root, both builds; subdirectory, `5ec369398`) and 59 of 60 in a subdirectory on
+`97fdf39c0` (the one round was short in `stat()` at once and whole at the next read; not traced). A stale directory name
+in the root: 60 of 60. No stale name, in a subdirectory or into another: 0. `unlink()` then `creat()` of a stale name:
+0 of 240 (`unlink()` answers `ENOENT`).
+
+### Cause (`src/client/ops.c`)
+
+When the server has accepted a `link()` or `rename()` and the mount's repeat of it on its own table fails for any
+reason, the fallback (`efs_client_link` lines 2192 to 2195, `efs_client_rename_at` 2024 to 2031) writes the server's
+reply over the file's cached row, size included. That size lacks the unflushed bytes, and it caps what the next size
+report claims (`write.c` 2418, 2918, 2950), after which nothing is left to raise it.
+
+- `link()`, stale name: `efs_export_link` returns `EXIST` (seen with gdb).
+- `rename()` in the root: `efs_export_rename` looks for the root directory's row in the file's shard table and returns
+  `INVAL` (gdb shows the value; the line, `metadata.c` 3361 to 3363, is by elimination).
+- Between directories, and onto a stale directory name: the same fallback by reading; counts agree, not traced.
+
+Proposed fix, neither built nor tested: in both fallbacks keep the cached row's `size`, `content_epoch` and `mtime`
+when the row exists (as `setattr_rpc_dual_apply` does).
+
+### `open(O_TRUNC)` without the PUT delay
+
+Plain `efsd`, no fault variable, 40 rounds per cell, `5ec369398`: bytes came back after the extend in **4 of 40** rounds
+(small writer cache; 30 of 190 overlapping writes), **2 of 40** (all default settings; 5 of 175) and 0 of 40 (dup-close
+loop; only 33 overlapping writes). The delay raises the rate; it is not needed.
+
+### Limits and logs
+
+Directory renames, `renameat2` flags, `O_APPEND` with `link()`, and `unlink()`+`creat()` in a subdirectory were not
+run. Logs: `fcstor010:~/efs-artifacts/facts-20261129/follow/`, its `SHA256SUMS` sha256
+`ee6fd5fd3bd05a42d7dd82d0dc2c3306ae30edae73fb79e96f124f68df31faea`. Host run tree deleted.
