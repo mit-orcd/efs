@@ -452,6 +452,8 @@
     "scripts/evidence/k140/k140_mutants.py": 1,
     "scripts/evidence/k141/metrics_mutants.py": 1,
     "scripts/evidence/k142/mutants.py": 2,
+    "scripts/evidence/k144/e3_capture.py": 8,
+    "scripts/evidence/k144/loop.sh": 5,
     "scripts/evidence/k149/mutant.py": 2,
     "scripts/evidence/k149/rename_latency.py": 4,
     "scripts/evidence/k150/mutants.py": 2,
@@ -670,6 +672,8 @@
     "scripts/evidence/k205b/trace_forward.py": 2,
     "scripts/evidence/k206/mutants.py": 1,
     "scripts/evidence/k206/posix_run.py": 1,
+    "scripts/evidence/k206/readdir_after.py": 5,
+    "scripts/evidence/k207/timeline.py": 2,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
     "scripts/evidence/k29/k29_append_entry_count.py": 1,
@@ -2881,7 +2885,7 @@
     "scripts/evidence/f4-oracle/baseline-retain.py": "0ca20620dd8b5be6b4104b95aafc9491d1283d2a1dea963e9553e8087b40ca69",
     "scripts/evidence/f4-oracle/run.py": "f39d0b1e7d2e2ba1477300e040d4623279a922ebfd93395b8b7019b2135bf089",
     "scripts/evidence/facts/dead_appender.py": "be90949e0835ba606de74b36bcab469b099028f4fa20df3763aa78d207679348",
-    "scripts/evidence/facts/late_put.py": "374a2baf82d8735f183b781b2b8b225fece5d0e49d8137ac34c888f6ccee26f6",
+    "scripts/evidence/facts/late_put.py": "819942e653068780dbe7b687dc437cc41221f8b10b685a3e3f92464042dc2b89",
     "scripts/evidence/facts/lib.py": "d78b86fd04659fbefd331e31bc665a844a462f91e8d2e2f237be80d154b7ed19",
     "scripts/evidence/facts/link_size.py": "2aa13eea0d735b396ddf331dcaa0571efbadc6872223f2cf5d5619e8d813b0c2",
     "scripts/evidence/facts/link_trace.py": "ea7f619f46b48488b2c07120ae10eadde16b43abefe7612c548db24d60638b9d",
@@ -3067,6 +3071,8 @@
     "scripts/evidence/k140/k140_mutants.py": "d21ec81fb632d13ab409aa5558b8270ff777879817257f66a6e0bccac0c39c76",
     "scripts/evidence/k141/metrics_mutants.py": "c62e094edfab32c04831485e3446a00620dc58e3016163dc1e448ccbe95e4a55",
     "scripts/evidence/k142/mutants.py": "c7a5274b7c6aa19717eb86399f502273e3c1e155265e40da97d14afd48aefd54",
+    "scripts/evidence/k144/e3_capture.py": "3824d20456223499a0926fad07334415f6d937b854f4d6eb0338bf670ff38aa8",
+    "scripts/evidence/k144/loop.sh": "00c05b376e4ddf3c7b3919efd642c7bc3dbf64f003deee2fb989d0fa6b1a3af1",
     "scripts/evidence/k149/mutant.py": "91e40922092e93e16f2b9103c93a99d4aee885aa4cac70cbaf2c8e63909e16b4",
     "scripts/evidence/k149/rename_latency.py": "b4f2540a06095f00530c70d556ba428e74d572539bc6ead9ef1feeb390f933bd",
     "scripts/evidence/k150/mutants.py": "7acdc5fe4da281c864319196984547d10517aa988e37fd0f9a2a7974f469711a",
@@ -3285,6 +3291,8 @@
     "scripts/evidence/k205b/trace_forward.py": "9fd5d35ac9bf24d959a20bc27b3406232c524fbd839375196454f1afa36c7b3d",
     "scripts/evidence/k206/mutants.py": "572f4810920b4d38d7389a6f814fe17b5668c66f9a291d9d0c7cf5b766be568e",
     "scripts/evidence/k206/posix_run.py": "a2cbb1cf96b92365a28c482943e28e74670d1b213a284705506b8921935e3446",
+    "scripts/evidence/k206/readdir_after.py": "d175e6b778e028067a78d49824ef66f511bafffe3551a47eb4dc75d55229c53f",
+    "scripts/evidence/k207/timeline.py": "70ba30f3e0454ce766195b46bf4587ff8659be74e2ad986c9cb3510d30565e94",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
@@ -5197,10 +5205,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3970
+    "calls": 3975
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5608c1cf5ff1265d862bbeb7482fb9d3a8352002"
+  "source_commit": "21e63d19a5f482cf05aeaf0ae516dab641f730ef"
 }
