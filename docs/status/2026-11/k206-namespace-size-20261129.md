@@ -49,11 +49,36 @@ own. The client tries `efs_export_rename_at`, then `efs_export_rename`; the firs
 A same-directory rename below the root works because `efs_export_rename_at` hands on the parent's table, which holds
 that directory's row.
 
-**Not fixed:** the replay itself. A repair moves names between shard tables and touches child lists, rollups, a replaced
-target on a third table and parent times, and would leave the stale-name cells failing. The guard closes every cell by
-itself. No visible effect of the failed replay beyond the loss was seen: the old name is gone on both mounts after each
-`rename()` cell, on both builds. Directory listings and what stays in the local table were not examined. Same family as
-W56 (ghost names).
+**Not fixed:** the replay itself. So the local replay still fails for a `rename()` in the root, between directories and
+from or to the root. A repair moves names between shard tables and touches child lists, rollups, a replaced target on a
+third table and parent times, and would leave the stale-name cells failing. The guard closes every cell by itself. No
+visible effect of the failed replay beyond the loss was seen: the old name is gone on both mounts after each `rename()`
+cell, on both builds. Same family as W56 (ghost names).
+
+## What the failed replay leaves in the mount's table
+
+The review of the fix named three leftovers, by reading. None is new: the fallback before the fix left them too.
+
+- After a `rename()` in the root or between directories, the old name's directory-entry row stays on the parent's table.
+- After the `link()` fallback the old name has no local row while the link count is 2.
+- After a `rename()` onto an existing target, the target's row is not removed.
+
+`stat()` of the old name is still `ENOENT`: every LOOKUP asks the server (the review's reading; the `stat()` cells of the
+run below agree).
+
+`readdir()` does not show them. By reading, `efs_fuse_readdir_ino` (`src/client/efs_fuse/getattr.c`) builds a listing
+from the server's readdir pages only (`efs_client_rpc_readdir_cur`). Measured with
+[`readdir_after.py`](../../../scripts/evidence/k206/readdir_after.py): 10 cases (the seven `rename()` shapes root, root
+onto an existing target, directory to directory, the same onto an existing target, root to directory, directory to root,
+same directory; `rename()` onto a stale directory name; `link()` onto a stale name in the root and in a directory),
+20 rounds each, three members, mounts a and b. Both mounts list the directories right after the call, after `fsync()`,
+after the old name is created again or the first name is unlinked, and after all names are removed, and compare names and
+`d_ino`. **0 findings and 0 errors in 200 rounds** on the build of `a6a3e2a32`, and again 0 and 0 in 200 rounds on devel
+`0908af396` (private network namespace; `efsd` `809d219e5a662681025eb7a869eea3a4fc803c230e99c8cc63cd215609292c92`,
+`efs-fuse` `e478a36463f28010f9f17ccca57bbcfb2a29b22619ecfffbb7896bb343408b67`; log
+`fcstor010:~/efs-artifacts/k144-20261129b/readdir.log`, sha256
+`15ee4d0b1749ac5d86082412ec3e29fbca199e47ace03f1484881a350418aa49`). Not run on the build before the fix. Other readers
+of the local table inside the client were not traced.
 
 ## Other callers of `efs_export_upsert_inode` (`src/client/ops.c`)
 
@@ -86,7 +111,7 @@ The 15 short cells before: `stale-dirty`, `stale-ren`, `stale-dir`, `stale-dirty
 `dirty+mvdir@own`, `append+mvdir@own`, `dirty+mvdir`, `dirty+mvup@own`. In each, B's later extend showed the cut bytes
 again. Cell names: header of `link_size.py`.
 
-Budget row for the mounted test: 10 s, 1 slot, `test-long`. The unit test is in `make test` (30 s ceiling).
+Budget row for the mounted test: 15 s, 1 slot, `test-long`. The unit test is in `make test` (30 s ceiling).
 
 ## Tested
 
@@ -119,6 +144,7 @@ python3 scripts/evidence/k206/mutants.py
 $G tests/test_k206_namespace_live.py
 $G scripts/evidence/facts/link_size.py --rounds 20 --cells synced,dirty,grown,stale-synced,stale-dirty,stale-grown,stale-ren,stale-seen,stale-dir,dirty@own,stale-dirty@own,synced+rename,dirty+rename,stale-dirty+rename,stale-ren+rename,stale-dir+rename,append+rename,live+rename,dirty+rename@own,stale-dirty+rename@own,stale-ren+rename@own,stale-dir+rename@own,live+rename@own,synced+mvdir@own,dirty+mvdir@own,append+mvdir@own,dirty+mvdir,dirty+mvup@own,synced+mvdir,synced+mvup@own,dirty+lndir@own,synced+lndir@own,dirty+recreat,stale-dirty+recreat
 $G scripts/evidence/k206/posix_run.py OUT_DIR
+$G scripts/evidence/k206/readdir_after.py
 EFS_SAN_ONLY="k206_namespace_size inode_lock_stripes stage_evict_lru rollup_budget rollup_allocation_failure" bash tests/sanitizer_check.sh asan
 EFS_TEST_TSAN=1 python3 tests/test_k206_namespace_size.py
 EFS_TEST_TSAN=1 python3 tests/test_inode_lock_stripes.py

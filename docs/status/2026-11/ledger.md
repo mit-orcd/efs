@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K207 cause, K144 loop](ledger/20261129-012-facts-k207-k144.md)
 - [Waves 163 and 164 merge](ledger/20261129-011-waves-163-164.md): **merged into devel Nov 29 (gate `0372da6f3`)**
 - [Wave 162 merge](ledger/20261129-010-wave-162.md): **merged into devel Nov 29 (gate `0de3a7ab6`)**
 - [Wave 161 merge](ledger/20261129-009-wave-161.md): **merged into devel Nov 29 (gate `ee5464f46`)**
