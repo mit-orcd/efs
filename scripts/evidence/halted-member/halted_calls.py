@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""python3 halted_calls.py <built tree> <members 3|6> <N|I|O|D> <out dir> [call ...]
+"""python3 halted_calls.py <built tree> <members 3|6> <N1|N2|I1|I2|O1|O2|D5> <out dir> [call ...]
 
 What one ordinary call costs on a mount while one member is halted (SIGSTOP). One private cluster on one host, used
-for one halt. The halted member is always member 2 (member 5 for D) and the group leaders are placed around it:
+for one halt. The condition is the halted member's role and its number, and the group leaders are placed around it:
 
   N  it leads no group          I  it leads group 0, the group of every test file and directory (odd inode numbers)
-  O  it leads group 2           D  (6 members) member 5, which has no metadata vote
+  O  it leads group 2           D5 (6 members) member 5, which has no metadata vote
+
+The number matters: a client that has noted no leader asks member 1 first. With 6 members, member 1 has no vote in
+group 2, so O1 does not exist.
 
 Before the halt each call gets its own mount, through member 1: warmed by one 4 MiB write, fsync and read in its own
 directory; the descriptors of read(), write() and ftruncate() are opened then. 1 s after the SIGSTOP all calls start
-together (pass 1: the first thing that mount does in the halt); 20 s after the SIGSTOP, or when pass 1 has ended, they
-run again on other targets (pass 2). Two further calls are new mounts: `mount` with the endpoints in member order and
-with the halted member first, each followed by a first stat(). The member is resumed after every call has returned, or
-after CAP seconds (such a call is reported as blocked). Naming calls runs only those (the solo control).
+together (pass 1: the first call that mount's application makes in the halt); 20 s after the SIGSTOP, or when its
+pass 1 has returned if that is later, each runs again on other targets (pass 2, same mount). Two further calls are new mounts: `mount` with the endpoints in member order and
+with the halted member first, each followed by a first stat(), at 1 s and again at 20 s. The member is resumed after
+every call has returned, or when one has run for CAP seconds (it is reported as blocked). Naming calls runs only those (the solo control).
 
 Per call: start (seconds after the SIGSTOP), seconds, errno, a check of what it returned, the lines its mount logged
 while it ran and, when it was still running after 3.5 s and 12 s, its threads' stacks (eu-stack).
@@ -25,16 +28,24 @@ from pathlib import Path
 tree = Path(sys.argv[1]).resolve()
 N, COND, OUT = int(sys.argv[2]), sys.argv[3], Path(sys.argv[4]).resolve()
 sys.path.insert(0, str(tree / 'tests'))
+import k33_daemons  # noqa: E402
 from k33_daemons import FUSE, Cluster, Mount, NO_COPY, fuse_ok, payload, place_leaders, voters_ok  # noqa: E402
+k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hook build
 
 MB, CAP, SECOND = 1 << 20, 120.0, 20.0
 CALLS = ['open', 'creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write_fsync', 'unlink', 'rename', 'ftruncate']
 FRESH = ['mount', 'mount_halted_first']
 only = sys.argv[5:] or CALLS + FRESH
 assert set(only) <= set(CALLS + FRESH), only
-HALT = 5 if COND == 'D' else 2
-LEADERS = {'N': (1, 3), 'I': (2, 3), 'O': (1, 2), 'D': (1, 3)}[COND]  # leader of group 0, of group 2
-assert N in (3, 6) and (COND != 'D' or N == 6)
+ROLE, HALT = COND[0], int(COND[1:])
+assert N in (3, 6) and (COND == 'D5' and N == 6 or ROLE in 'NIO' and HALT in (1, 2))
+assert not (N == 6 and COND == 'O1')
+if N == 3:
+    a, b = [i for i in (1, 2, 3) if i != HALT]
+else:
+    a, b = (2, 3) if HALT == 1 else (1, 3)
+# leader of group 0, of group 2
+LEADERS = {'N': (a, b), 'I': (HALT, b), 'O': (a, HALT), 'D': (1, 3)}[ROLE]
 TRANSPORT = os.environ['EFS_TRANSPORT']
 assert TRANSPORT in ('tcp', 'rdma') and 'EFS_EVIDENCE_PORTS' in os.environ
 assert fuse_ok(), 'FUSE unavailable'
@@ -201,61 +212,74 @@ def stacks(pid):
         return repr(e)
 
 
-def run_pass(p, mounts, targets, halted_at, resume):
-    jobs = []
-    for call in only:
-        rec = {'call': call, 'pass': p}
-        if call in FRESH:
-            m = Fresh(call, p)
-            fresh_mounts.append(m)
-            logp, off = m.logp, 0
-            fn = (lambda m=m, call=call: m.run(call, p, targets))
-        else:
-            m = mounts[call]
-            logp, off = m.logp, m.logp.stat().st_size
-            fn = (lambda m=m, call=call: one(call, p, m.path, targets))
-        go = threading.Event()
+def run_calls(mounts, targets, halted_at, offsets):
+    """Start each call when it is due (pass 1: 1 s after the stop; pass 2: 20 s after it, and for a call on an old
+    mount after its pass 1 returned), sample the slow ones, and resume the member when the last one has returned."""
+    waiting = [(due, p, call) for p, due in ((1, 1.0), (2, SECOND)) for call in only]
+    running, first_done = [], set()
+    while waiting or running:
+        el = time.monotonic() - halted_at
+        for job in list(waiting):
+            due, p, call = job
+            if el < due or (p == 2 and call not in FRESH and call not in first_done):
+                continue
+            waiting.remove(job)
+            rec = {'call': call, 'pass': p}
+            res['calls'].append(rec)
+            if call in FRESH:
+                m = Fresh(call, p)
+                fresh_mounts.append(m)
+                logp, off, fn = m.logp, 0, (lambda m=m, call=call, p=p: m.run(call, p, targets))
+            else:
+                m = mounts[call]
+                logp, off = m.logp, m.logp.stat().st_size
+                fn = (lambda m=m, call=call, p=p: one(call, p, m.path, targets))
+                if p == 1:
+                    rec['log_stop_to_start'] = slice_of(logp, offsets[call], off)[-20:]
 
-        def work_one(rec=rec, fn=fn, go=go):
-            go.wait()
-            rec['start_after_stop'] = round(time.monotonic() - halted_at, 3)
-            rec['wall_start'] = time.time()
-            try:
-                rec['parts'] = [{'part': a, 's': round(b, 4), 'errno': d, 'ok': bool(e)} for a, b, d, e in fn()]
-            except Exception as e:
-                rec['harness_error'] = repr(e)
-            rec['wall_end'] = time.time()
+            def work_one(rec=rec, fn=fn):
+                rec['start_after_stop'] = round(time.monotonic() - halted_at, 3)
+                rec['wall_start'] = time.time()
+                try:
+                    rec['parts'] = [{'part': a, 's': round(b, 4), 'errno': d, 'ok': bool(e)} for a, b, d, e in fn()]
+                except Exception as e:
+                    rec['harness_error'] = repr(e)
+                rec['wall_end'] = time.time()
 
-        t = threading.Thread(target=work_one, daemon=True)
-        t.start()
-        jobs.append({'rec': rec, 'thread': t, 'go': go, 'mount': m, 'logp': logp, 'off': off, 'sampled': 0})
-        res['calls'].append(rec)
-    for job in jobs:
-        job['go'].set()
-    t0 = time.monotonic()
-    while any(j['thread'].is_alive() for j in jobs):
-        el = time.monotonic() - t0
-        for j in jobs:
-            if j['thread'].is_alive() and j['sampled'] < 2 and el > (3.5, 12.0)[j['sampled']]:
-                proc = j['mount'].p
-                if proc:
-                    (OUT / ('stack-%s-p%d-%d.txt' % (j['rec']['call'], p, j['sampled']))).write_text(stacks(proc.pid))
+            t = threading.Thread(target=work_one, daemon=True)
+            running.append({'rec': rec, 'thread': t, 'mount': m, 'logp': logp, 'off': off, 'sampled': 0,
+                            'began': time.monotonic()})
+            t.start()
+        for j in list(running):
+            age = time.monotonic() - j['began']
+            if not j['thread'].is_alive():
+                running.remove(j)
+                j['rec']['log'] = slice_of(j['logp'], j['off'])[:150]
+                if j['rec']['pass'] == 1:
+                    first_done.add(j['rec']['call'])
+                continue
+            if j['sampled'] < 2 and age > (3.5, 12.0)[j['sampled']]:
+                if j['mount'].p:
+                    name = 'stack-%s-p%d-%d.txt' % (j['rec']['call'], j['rec']['pass'], j['sampled'])
+                    sample = (lambda name=name, pid=j['mount'].p.pid: (OUT / name).write_text(stacks(pid)))
+                    threading.Thread(target=sample).start()  # not on the thread that starts the calls
                 j['sampled'] += 1
-        if el > CAP:
-            for j in jobs:
-                if j['thread'].is_alive():
-                    j['rec']['blocked_over_s'] = round(el, 1)
-            resume('cap')
-            break
-        time.sleep(0.05)
-    for j in jobs:
-        j['thread'].join(timeout=CAP)
-        if j['thread'].is_alive():
-            j['rec']['never_returned'] = True
-    for j in jobs:
-        with open(j['logp'], 'rb') as f:
-            f.seek(j['off'])
-            j['rec']['log'] = f.read().decode(errors='replace').splitlines()[:150]
+            if age > CAP and 'blocked_over_s' not in j['rec']:
+                j['rec']['blocked_over_s'] = round(age, 1)
+                resume('cap')
+                res['not_started_at_cap'] = [(p, call) for _, p, call in waiting]
+                waiting = []
+            elif age > 2 * CAP:
+                running.remove(j)
+                j['rec']['never_returned'] = True
+        time.sleep(0.01)
+    resume('end')
+
+
+def slice_of(logp, off, end=None):
+    with open(logp, 'rb') as f:
+        f.seek(off)
+        return f.read(None if end is None else end - off).decode(errors='replace').splitlines()
 
 
 def resume(why):
@@ -305,19 +329,13 @@ try:
     placed = c.leader_placement(1)
     res['leaders_before'] = placed
     assert placed == {0: LEADERS[0], 2: LEADERS[1]}, placed
+    offsets = {call: m.logp.stat().st_size for call, m in mounts.items()}
     stopped = c.procs[HALT].pid
     os.kill(stopped, signal.SIGSTOP)
     halted_at = time.monotonic()
     res['stop_wall'] = time.time()
     res['halted_state'] = Path('/proc/%d/stat' % stopped).read_text().rsplit(')', 1)[1].split()[0]
-    time.sleep(1.0)
-    run_pass(1, mounts, targets, halted_at, resume)
-    if stopped:
-        time.sleep(max(0.0, halted_at + SECOND - time.monotonic()))
-        run_pass(2, mounts, targets, halted_at, resume)
-    else:
-        res['pass2'] = 'NOTRUN: the member was resumed at the cap'
-    resume('end')
+    run_calls(mounts, targets, halted_at, offsets)
     res['verdict'] = 'RUN'
 except Exception as e:
     res['error'] = repr(e)[-3000:]
