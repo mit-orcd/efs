@@ -901,6 +901,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_qualify_standalone.py
 	python3 tests/test_qualify_rdma_live.py
 	python3 tests/test_refit_test_budgets.py
+	python3 tests/test_d39_shard_coverage.py
+	python3 tests/test_gc_start_readiness.py
+	python3 tests/test_k121_log_counts.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
 	$(MAKE) test-fence-read
