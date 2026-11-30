@@ -155,7 +155,7 @@ BESIDE=re.compile(r"^python3 tests/test_(rdma_(arena|fork_poller|gid|handler_ali
                   r"shutdown_(blocked_io|bounded|stuck_worker)|bench_(lookup_walk|published)|session_latch_tsan|"
                   r"direct_read_fork_oracle|heartbeat_shutdown|gc_reap_shutdown|soak_monitor_shutdown)\.py( |$)|"
                   r"^\./tests/test_(rdma_(segmented|xprt)|bench_latency)( |$)|"
-                  r"^bin=\$\(mktemp .\$\{TMPDIR:-/tmp\}/efs-rdma-message\.")
+                  r"^test=tests/test_rdma_message; ")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
 import threading

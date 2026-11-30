@@ -73,13 +73,32 @@ def test_exists(name, root, makefile):
 
 
 def qualify_gates(root):
-    """Gate names of the loopback-3 topology, from `qualify.py plan`."""
-    out = subprocess.run([sys.executable, str(root / 'scripts/qualify.py'), 'plan', '--matrix', str(root / 'scripts/qualify_matrix.json'),
-                          '--topology', 'loopback-3'], capture_output=True, text=True).stdout
-    return set(re.search(r'gates \(\d+\): (.*)', out)[1].split(', '))
+    """{cell: gate names of its loopback topology}, from `qualify.py plan`."""
+    out = {}
+    for n in '369':
+        said = subprocess.run([sys.executable, str(root / 'scripts/qualify.py'), 'plan', '--matrix', str(root / 'scripts/qualify_matrix.json'),
+                               '--topology', f'loopback-{n}'], capture_output=True, text=True).stdout
+        names = set(re.search(r'gates \(\d+\): (.*)', said)[1].split(', '))
+        out.update({f'Q{n}T': names, f'Q{n}R': names})
+    return out
 
 
-def plan_errors(root, plan, groups, gate_names=None):
+def recorded_heads(root):
+    """The first lines make_test_summary.sh would keep in timings.tsv: `make -n test-all`, commands joined over a final
+    backslash, first line cut at 150. Only lines that run a test: a build line of an unbuilt binary cannot stand for it."""
+    env = {k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}
+    out = subprocess.run(['make', '-n', 'test-all'], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
+    heads, more = [], False
+    for line in out.split('\n'):
+        if line.startswith(('make', 'echo', '#')):
+            continue
+        if not more and (line.startswith(('python3 ', './tests/', 'set -e; ')) or '=' in line.split(' ', 1)[0]):
+            heads.append(line[:150])
+        more = line.endswith('\\')
+    return heads
+
+
+def plan_errors(root, plan, groups, gate_names=None, heads=None):
     """Why the plan and group files do not match the tree under root (a list of messages)."""
     errors = []
     rows, gr = cr.table(plan), {g['group']: g for g in cr.table(groups)}
@@ -100,6 +119,9 @@ def plan_errors(root, plan, groups, gate_names=None):
                 errors.append(f'{r["row"]}: group {g} is not in the groups file')
         errors += [f'{r["row"]}: test {t} not in the tree'
                    for t in r['tests'].split(',') if t != '-' and not test_exists(t, root, makefile)]
+        if heads is not None:
+            errors += [f'{r["row"]}: test {t} is in no recorded command line of make test-all' for t in r['tests'].split(',')
+                       if t != '-' and not any(re.search(rf'(?<![\w]){re.escape(t)}(?![\w])', h) for h in heads)]
         if r['tier'] == 'b' and r['tests'] == '-':
             errors.append(f'{r["row"]}: tier b names no test')
         if r['tier'] == 'a' and r['groups'] == 'G' and r['tests'] == '-':
@@ -112,9 +134,16 @@ def plan_errors(root, plan, groups, gate_names=None):
                 errors += [f'{r["row"]}: repetition {x} is not in {g}' for x in named if x not in ('*', '-') and x not in have]
         if gate_names is not None and r['gates'] != '-':
             for item in r['gates'].split(';'):
-                soak = item.partition('=')[0] in cr.SOAKS  # a soak group asserts one thing by name: its memory verdict
-                errors += [f'{r["row"]}: gate {x} is not a qualify gate' for x in item.partition('=')[2].split('+')
-                           if not (x == 'memory' if soak else x in gate_names)]
+                cells, _, names = item.partition('=')
+                for c in r['groups'].split(',') if cells == '*' else cells.split('+'):
+                    if c in cr.SOAKS:  # a soak group asserts one thing by name: its memory verdict
+                        have = None if cells == '*' else {'memory'}
+                    else:
+                        have = gate_names.get(c)
+                        if have is None and cells != '*':
+                            errors.append(f'{r["row"]}: gates name {c}, which is no cell')
+                    if have is not None:
+                        errors += [f'{r["row"]}: gate {x} is not a gate of {c}' for x in names.split('+') if x not in have]
     for g in gr.values():
         if bool(g.get('copy')) != bool(g.get('copy_s')):
             errors.append(f'group {g["group"]}: copy and copy_s go together')
@@ -142,7 +171,7 @@ def batch_labels(root, command):
 def check_plan():
     """Read-only docs gate; share the candidate test's validator without running workloads."""
     errors = plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv',
-                         ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT))
+                         ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT), recorded_heads(ROOT))
     for error in errors:
         print('FAIL candidate plan: ' + error)
     if not errors:
@@ -164,16 +193,36 @@ class Plan(unittest.TestCase):
                 # Use the real tree for existence checks while replacing only the plan input.
                 real = plan_errors
                 with mock.patch.dict(check_plan.__globals__, {
-                        'plan_errors': lambda root, p, g, gates: real(root, plan / p.name, g, gates)}), \
+                        'plan_errors': lambda root, p, g, *known: real(root, plan / p.name, g, *known)}), \
                         contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertTrue(check_plan())
                 self.assertIn(row + ': no plan line', out.getvalue())
 
     def test_tree(self):
-        self.assertEqual(plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv', ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT)), [])
+        self.assertEqual(plan_errors(ROOT, ROOT / 'scripts/candidate_plan.tsv', ROOT / 'scripts/candidate_groups.tsv', qualify_gates(ROOT),
+                                     recorded_heads(ROOT)), [])
         unanswered = [(r['row'], g) for r in cr.table(ROOT / 'scripts/candidate_plan.tsv') for g in r['groups'].split(',')
                       if g in cr.SUBLOGS and cr.gates_for(r['reps'], g) == ['-']]
         self.assertEqual(unanswered, [('K043', 'OR')])  # rdma-h04 has no k43 repetition: a new `-` needs a ruling
+
+    def test_gates_per_topology_and_recorded_heads(self):
+        """A gate a cell's topology lacks (K178, K197) and a test timings.tsv cannot name (K031) are plan errors."""
+        gates = qualify_gates(ROOT)
+        self.assertIn('soak', gates['Q3R'])
+        self.assertNotIn('soak', gates['Q9R'])
+        with tempfile.TemporaryDirectory(prefix='efs-plan-gates-') as d:
+            p = Path(d) / 'p.tsv'
+            head = 'row\ttier\tgroups\ttests\tgates\treps\ttransport\tmembers\twall_min\n'
+            line = 'K197\ta\tG,Q3R,Q9R\ttest_rdma_message\t{}\t-\trdma\t9\t80\n'
+            for spec, want in (('*=identity+soak', ['K197: gate soak is not a gate of Q9R']),
+                               ('Q3R=identity+soak;Q9R=identity', [])):
+                p.write_text(head + line.format(spec))
+                errs = plan_errors(ROOT, p, ROOT / 'scripts/candidate_groups.tsv', gates, ['test=tests/test_rdma_message; \\'])
+                self.assertEqual([e for e in errs if e.startswith('K197: gate')], want, spec)
+                self.assertFalse([e for e in errs if 'recorded command' in e], spec)
+            errs = plan_errors(ROOT, p, ROOT / 'scripts/candidate_groups.tsv', gates, ['bin=$(mktemp efs-rdma-message); \\'])
+            self.assertIn('K197: test test_rdma_message is in no recorded command line of make test-all', errs)
+        self.assertTrue(any('tests/test_rdma_message;' in h for h in recorded_heads(ROOT)))
 
     def test_decoder_group(self):
         """DC runs every target at once under a ceiling that fits the longest one, and refuses a host with too few cores."""

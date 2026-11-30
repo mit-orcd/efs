@@ -1589,10 +1589,11 @@ src/meta/query_catalog.o src/meta/query_disk.o: src/meta/query_walk.h
 # Profiler launches and child retirement share one implementation.
 src/server/efsd.o $(CLIENT_OBJS) src/client/efs_bench.o: src/common/recorder_start.h src/common/recorder_stop.h
 
+# timings.tsv keeps only a command's first line: the candidate plan finds the test there.
 .PHONY: test-rdma-message
 test-rdma-message:
-	@bin=$$(mktemp "$${TMPDIR:-/tmp}/efs-rdma-message.XXXXXX"); trap 'rm -f "$$bin"' EXIT; \
-	$(CC) -std=c99 -O2 -g -Wall -Wextra -Werror -Iinclude tests/test_rdma_message.c src/common/rdma_message.c -pthread -o "$$bin" && "$$bin"
+	@test=tests/test_rdma_message; bin=$$(mktemp "$${TMPDIR:-/tmp}/efs-rdma-message.XXXXXX"); trap 'rm -f "$$bin"' EXIT; \
+	$(CC) -std=c99 -O2 -g -Wall -Wextra -Werror -Iinclude $$test.c src/common/rdma_message.c -pthread -o "$$bin" && "$$bin"
 
 test: test-rdma-message
 test: test-apply-wait
