@@ -958,6 +958,222 @@ static void test_k204_pin_owners(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K209: chunk 1's record as a span, which needs its own ticket. */
+static void k209_span(const struct fixture *f, struct efs_meta_pub *p)
+{
+    struct efs_put_ticket tk;
+
+    p->delta_off = 7;
+    p->delta_len = 9;
+    p->put_id.seq = 0xE1;
+    p->publication_id = p->put_id;
+    p->candidate_gen = G(p->chunk_index, 0xE1); /* an object's name carries its sequence */
+    CHECK(efs_put_ticket_from_pub(p, &tk) == EFS_OK && efs_put_ticket_admit(f->kv, &tk) == EFS_OK,
+          "K209: span ticket");
+}
+
+static uint32_t k209_state(const struct fixture *f, const struct efs_meta_pub *p)
+{
+    struct efs_put_ticket tk;
+    uint32_t st = 0;
+
+    if (efs_put_ticket_from_pub(p, &tk) != EFS_OK || efs_put_ticket_state(f->kv, &tk, &st) != EFS_OK)
+        return 0;
+    return st;
+}
+
+static int k209_staged(const struct fixture *f, uint32_t ci)
+{
+    return efs_meta_pub_stage_peek(f->kv, f->ino, f->row.generation, ci, NULL, NULL) != EFS_ERR_NOT_FOUND;
+}
+
+static int k209_holds(const struct fixture *f, const struct efs_meta_pub *p)
+{
+    return efs_meta_apply_chunk_holds(f->kv, f->ino, p->inode_gen, p->chunk_index, p->candidate_gen,
+                                      p->delta_off, p->delta_len, NULL);
+}
+
+/* Retire a ticket as its owner does. Tickets of one lane stream retire in sequence order. */
+static void k209_settle(const struct fixture *f, const struct efs_meta_pub *p)
+{
+    struct efs_put_ticket tk;
+
+    CHECK(efs_put_ticket_from_pub(p, &tk) == EFS_OK && efs_put_ticket_settle(f->kv, &tk) == EFS_OK,
+          "K209: settle");
+}
+
+/* A PREPARE repeated after its shard's RESOLVE (an older attempt's, applied late) must not stage the published
+ * record again: TXN_RETIRE removes the mark over it, a shrink applies, and the stage's RESOLVE is refused for
+ * ever (read() EBUSY). `after`: the repeat applies after the TXN_RETIRE too. */
+static void k209_repeat(int span, int after)
+{
+    struct fixture f;
+    struct efs_txid t, t2;
+    struct efs_meta_pub p0, p1, next;
+    struct coord_ctx cc;
+
+    setup(&f);
+    cc.kv = f.kv;
+    cc.fail = 0;
+    mint(&t, 30);
+    mint(&t2, 31);
+    struct efs_txn_parts parts = parts_for(&f, &t), parts2 = parts_for(&f, &t2);
+    p0 = pub_of(&f, 0, 0xA0, 0xA1);
+    p1 = pub_of(&f, 1, 0xB0, 0xB1);
+    if (span)
+        k209_span(&f, &p1);
+    CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK && prep_chunk(&f, &t, &parts, &p1) == EFS_OK &&
+          prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK, "K209: publish");
+    CHECK(k209_state(&f, &p0) == EFS_PUT_TICKET_PUBLISHED && k209_state(&f, &p1) == EFS_PUT_TICKET_PUBLISHED,
+          "K209: both tickets published");
+    if (!after) {
+        CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK && prep_chunk(&f, &t, &parts, &p1) == EFS_OK &&
+              prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK, "K209: the repeat before RETIRE is OK");
+        CHECK(!k209_staged(&f, 0) && !k209_staged(&f, 1), "K209: it stages nothing");
+    }
+    CHECK(efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000) == EFS_OK, "K209: retire");
+    if (after) {
+        CHECK(prep_chunk(&f, &t, &parts, &p0) == EFS_OK && prep_chunk(&f, &t, &parts, &p1) == EFS_OK,
+              "K209: the repeat after RETIRE is OK");
+        CHECK(!k209_staged(&f, 0) && !k209_staged(&f, 1), "K209: it stages nothing");
+    }
+    CHECK(shrink(&f) == EFS_OK, "K209: shrink");
+    CHECK(efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK,
+          "K209: nothing is left for RESOLVE to refuse");
+    CHECK(efs_meta_pub_stage_visible(f.kv, f.ino, f.row.generation, 0, coord_fn, &cc, NULL) == EFS_OK &&
+          efs_meta_pub_stage_visible(f.kv, f.ino, f.row.generation, 1, coord_fn, &cc, NULL) == EFS_OK,
+          "K209: both chunks read");
+    /* A repeat that applies behind the shrink is still the published record. */
+    CHECK(prep_chunk(&f, &t2, &parts2, &p0) == EFS_OK && prep_chunk(&f, &t2, &parts2, &p1) == EFS_OK &&
+          !k209_staged(&f, 0) && !k209_staged(&f, 1), "K209: behind the shrink too, under another txid");
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "K209: row");
+    /* Applied and since overwritten, ticket not yet settled: still a success, and nothing to publish again. */
+    next = pub_of(&f, 0, 0xA1, 0xA9);
+    CHECK(efs_meta_apply_publish(f.kv, &next) == EFS_OK && prep_chunk(&f, &t2, &parts2, &p0) == EFS_OK &&
+          !k209_staged(&f, 0) && gen_of(&f, 0) == G(0, 0xA9), "K209: published and overwritten answers OK");
+    next = pub_of(&f, 0, 0xA9, 0xAA);
+    CHECK(prep_chunk(&f, &t2, &parts2, &next) == EFS_OK && k209_staged(&f, 0), "K209: the next writer stages");
+    efs_kv_mem_free(f.kv);
+}
+
+/* Retired ticket (its owner settled it): never staged; OK while the chunk row holds this record (the replay rule
+ * of publish_inner_as, a folded span included), else STALE. */
+static void k209_retired(int span)
+{
+    struct fixture f;
+    struct efs_txid t, t2, t3;
+    struct efs_meta_pub base, full, p, newer, never;
+    struct efs_put_ticket tk;
+
+    setup(&f);
+    mint(&t, 32);
+    mint(&t2, 33);
+    mint(&t3, 34);
+    struct efs_txn_parts parts = parts_for(&f, &t), parts2 = parts_for(&f, &t2), parts3 = parts_for(&f, &t3);
+    base = pub_of(&f, 1, 0, 0xB0);
+    full = p = pub_of(&f, 1, 0xB0, 0xB1);
+    if (span)
+        k209_span(&f, &p);
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_OK && prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000) == EFS_OK, "K209: publish one record");
+    k209_settle(&f, &base);
+    if (span)
+        k209_settle(&f, &full); /* never published: settle rejects it, then retires it */
+    k209_settle(&f, &p);
+    CHECK(k209_state(&f, &p) == EFS_PUT_TICKET_RETIRED && k209_holds(&f, &p) == 1, "K209: retired, held");
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_OK && !k209_staged(&f, 1), "K209: held answers OK, no stage");
+    /* A set refused as a whole commits each unit again under its own txid: that unit commits with no stage. */
+    CHECK(prep_chunk(&f, &t2, &parts2, &p) == EFS_OK && !k209_staged(&f, 1) &&
+          prep_pin(&f, &t2, &parts2, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t2, &parts2, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t2, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t2, f.lsh1, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_retire(f.kv, f.ish, &t2, T0 + 2000) == EFS_OK && k209_holds(&f, &p) == 1 &&
+          efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_OK, "K209: held, under another txid");
+    newer = pub_of(&f, 1, 0xB1, 0xF2);
+    newer.unconditional = 1;
+    newer.delta_base_seq = UINT64_MAX; /* its writer saw every span */
+    CHECK(efs_meta_apply_publish(f.kv, &newer) == EFS_OK && gen_of(&f, 1) == newer.candidate_gen &&
+          k209_holds(&f, &p) == span, "K209: overwritten: an image is gone, a folded span stays held");
+    CHECK(prep_chunk(&f, &t3, &parts3, &p) == (span ? EFS_OK : EFS_ERR_STALE) && !k209_staged(&f, 1) &&
+          gen_of(&f, 1) == newer.candidate_gen, "K209: overwritten: STALE or OK, no stage, row unchanged");
+    /* Never published and abandoned by its owner, while the row still shows the generation it expects. */
+    base = pub_of(&f, 0, 0, 0xA0);
+    never = full = pub_of(&f, 0, 0xA0, 0xA7);
+    if (span)
+        k209_span(&f, &never);
+    k209_settle(&f, &base);
+    if (span)
+        k209_settle(&f, &full);
+    k209_settle(&f, &never);
+    CHECK(efs_put_ticket_from_pub(&never, &tk) == EFS_OK && k209_state(&f, &never) == EFS_PUT_TICKET_RETIRED,
+          "K209: rejected and retired");
+    CHECK(prep_chunk(&f, &t3, &parts3, &never) == EFS_ERR_STALE && !k209_staged(&f, 0) &&
+          gen_of(&f, 0) == G(0, 0xA0), "K209: abandoned answers STALE, no stage");
+    never = pub_of(&f, EFS_META_LANES, 0, 0xF8); /* the same with no chunk row at all */
+    k209_settle(&f, &never);
+    CHECK(prep_chunk(&f, &t3, &parts3, &never) == EFS_ERR_STALE && !k209_staged(&f, EFS_META_LANES),
+          "K209: abandoned with no chunk row answers STALE");
+    base = pub_of(&f, 0, 0, 0xA0); /* applied, retired, and now behind a truncate: still the row's record */
+    CHECK(shrink(&f) == EFS_OK && prep_chunk(&f, &t3, &parts3, &base) == EFS_OK && !k209_staged(&f, 0),
+          "K209: held behind a shrink answers OK");
+    efs_kv_mem_free(f.kv);
+}
+
+/* What the new answers do not reach. */
+static void k209_unchanged(void)
+{
+    struct fixture f;
+    struct efs_txid t, t2;
+    struct efs_meta_pub p, other, rej, unk, next;
+    struct efs_put_ticket tk;
+
+    setup(&f);
+    mint(&t, 35);
+    mint(&t2, 36);
+    struct efs_txn_parts parts = parts_for(&f, &t), parts2 = parts_for(&f, &t2);
+    rej = pub_of(&f, 1, 0xB0, 0xB5);
+    CHECK(efs_put_ticket_from_pub(&rej, &tk) == EFS_OK && efs_put_ticket_reject(f.kv, &tk) == EFS_OK &&
+          prep_chunk(&f, &t, &parts, &rej) == EFS_ERR_STALE && !k209_staged(&f, 1),
+          "K209: a REJECTED ticket is refused STALE");
+    unk = rej;
+    unk.put_id.seq = 0xF5;
+    unk.publication_id = unk.put_id;
+    unk.candidate_gen = G(1, 0xF5);
+    CHECK(prep_chunk(&f, &t, &parts, &unk) == EFS_ERR_NOT_FOUND && !k209_staged(&f, 1),
+          "K209: a never admitted ticket is refused NOT_FOUND");
+    p = pub_of(&f, 0, 0xA0, 0xA1);
+    CHECK(efs_meta_apply_publish(f.kv, &p) == EFS_OK, "K209: publish");
+    other = p;
+    other.ch.checksums[0][0] ^= 1;
+    CHECK(prep_chunk(&f, &t, &parts, &other) == EFS_ERR_PROTO && !k209_staged(&f, 0),
+          "K209: a record that differs from its ticket is PROTO");
+    next = pub_of(&f, 0, 0xA1, 0xA2);
+    CHECK(prep_chunk(&f, &t2, &parts2, &next) == EFS_OK &&
+          prep_chunk(&f, &t, &parts, &p) == EFS_ERR_BUSY, "K209: another transaction's stage stays BUSY");
+    CHECK(efs_session_fence_local(f.kv, f.lsh1, g_session.client_uuid, 2) == EFS_OK, "K209: fence");
+    other = pub_of(&f, 1, 0, 0xB0); /* chunk 1's published base record */
+    CHECK(prep_chunk(&f, &t, &parts, &other) == EFS_ERR_FENCED, "K209: a fenced session is refused as before");
+    efs_kv_mem_free(f.kv);
+}
+
+static void test_k209_late_prepare(void)
+{
+    for (int span = 0; span <= 1; span++) {
+        k209_repeat(span, 0);
+        k209_repeat(span, 1);
+        k209_retired(span);
+    }
+    k209_unchanged();
+}
+
 int main(void)
 {
     test_k204_pin_owners();
@@ -972,6 +1188,7 @@ int main(void)
     test_k122_late_prepare();
     test_reason_reset();
     test_late_under_other_stage();
+    test_k209_late_prepare();
     if (failures) {
         fprintf(stderr, "test_pub_stage: %d failures\n", failures);
         return 1;
