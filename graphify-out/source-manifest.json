@@ -743,6 +743,7 @@
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k211/hooks.py": 8,
     "scripts/evidence/k211/join.py": 2,
+    "scripts/evidence/k211/late_chunk_probe.c": 4,
     "scripts/evidence/k211/limit_a.py": 10,
     "scripts/evidence/k211/refusals.py": 2,
     "scripts/evidence/k211/resend_claim.py": 7,
@@ -3448,6 +3449,7 @@
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k211/hooks.py": "efae595ff1d19d3102696e38668a6d886c077e72784a3bd9c03d2994dce37e66",
     "scripts/evidence/k211/join.py": "412adce14c32857f0c38e6e2e5011b3f4af0a77ea4889e58c2577f4e0d4cdd2f",
+    "scripts/evidence/k211/late_chunk_probe.c": "fc794b906c24bea7469532d39006f61fb16230e7e55c00a50c703c11637e4e85",
     "scripts/evidence/k211/limit_a.py": "3ac1beea924db58d827d74f6a8950b979a21b6d7a9aa8c87fa4478f9afc5d9a0",
     "scripts/evidence/k211/refusals.py": "2780984a3ca62586b81bda3a955fd9c09c64994e99340a491616a75465a0bf88",
     "scripts/evidence/k211/resend_claim.py": "4491002f1d375bf2aa55494814dc0d4936a938a2109626ffb21b98f869935b6f",
@@ -5382,5 +5384,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "4bb4f84517af7e3e1f03972f632aa51fbbebc046"
+  "source_commit": "e8fc931e0ebc2d0cbc5f025cf18f205d1bfe19f7"
 }
