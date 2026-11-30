@@ -635,6 +635,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
 	python3 tests/test_k_register.py
+	python3 tests/faults/harness.py --self-test
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
@@ -1589,11 +1590,10 @@ src/meta/query_catalog.o src/meta/query_disk.o: src/meta/query_walk.h
 # Profiler launches and child retirement share one implementation.
 src/server/efsd.o $(CLIENT_OBJS) src/client/efs_bench.o: src/common/recorder_start.h src/common/recorder_stop.h
 
-# timings.tsv keeps only a command's first line: the candidate plan finds the test there.
 .PHONY: test-rdma-message
 test-rdma-message:
-	@test=tests/test_rdma_message; bin=$$(mktemp "$${TMPDIR:-/tmp}/efs-rdma-message.XXXXXX"); trap 'rm -f "$$bin"' EXIT; \
-	$(CC) -std=c99 -O2 -g -Wall -Wextra -Werror -Iinclude $$test.c src/common/rdma_message.c -pthread -o "$$bin" && "$$bin"
+	@bin=$$(mktemp "$${TMPDIR:-/tmp}/efs-rdma-message.XXXXXX"); trap 'rm -f "$$bin"' EXIT; \
+	$(CC) -std=c99 -O2 -g -Wall -Wextra -Werror -Iinclude tests/test_rdma_message.c src/common/rdma_message.c -pthread -o "$$bin" && "$$bin"
 
 test: test-rdma-message
 test: test-apply-wait

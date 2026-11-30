@@ -124,7 +124,7 @@ def plan_errors(root, plan, groups, gate_names=None, heads=None):
                    for t in r['tests'].split(',') if t != '-' and not test_exists(t, root, makefile)]
         if heads is not None:
             errors += [f'{r["row"]}: test {t} is in no recorded command line of make test-all' for t in r['tests'].split(',')
-                       if t != '-' and not any(re.search(rf'(?<![\w]){re.escape(t)}(?![\w])', h) for h in heads)]
+                       if t != '-' and not any(cr.head_pattern(t).search(h) for h in heads)]
         if r['tier'] == 'b' and r['tests'] == '-':
             errors.append(f'{r["row"]}: tier b names no test')
         if r['tier'] == 'a' and r['groups'] == 'G' and r['tests'] == '-':
@@ -241,12 +241,20 @@ class Plan(unittest.TestCase):
             for spec, want in (('*=identity+soak', ['K197: gate soak is not a gate of Q9R']),
                                ('Q3R=identity+soak;Q9R=identity', [])):
                 p.write_text(head + line.format(spec))
-                errs = plan_errors(ROOT, p, ROOT / 'scripts/candidate_groups.tsv', gates, ['test=tests/test_rdma_message; \\'])
+                errs = plan_errors(ROOT, p, ROOT / 'scripts/candidate_groups.tsv', gates, ['./tests/test_rdma_message'])
                 self.assertEqual([e for e in errs if e.startswith('K197: gate')], want, spec)
                 self.assertFalse([e for e in errs if 'recorded command' in e], spec)
-            errs = plan_errors(ROOT, p, ROOT / 'scripts/candidate_groups.tsv', gates, ['bin=$(mktemp efs-rdma-message); \\'])
+            errs = plan_errors(ROOT, p, ROOT / 'scripts/candidate_groups.tsv', gates, ['bin=$(mktemp efs-other); \\'])
             self.assertIn('K197: test test_rdma_message is in no recorded command line of make test-all', errs)
-        self.assertTrue(any('tests/test_rdma_message;' in h for h in recorded_heads(ROOT)))
+        # that command's recorded line does not name its test: the word the driver looks for instead is still there,
+        # the command still runs that test, and a result recorded under the line answers the row
+        said = subprocess.run(['make', '-n', 'test-rdma-message'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        self.assertTrue('efs-rdma-message' in said and 'tests/test_rdma_message.c' in said, said)
+        [h] = [h for h in recorded_heads(ROOT) if cr.head_pattern('test_rdma_message').search(h)]
+        self.assertNotIn('test_rdma_message', h)
+        for mt, want in ((([(h, 1.0, 0)], [], [], []), 'PASS'), (([(h, 1.0, 1)], [], [], []), 'FAIL'),
+                         (([(h, 1.0, 0)], [h], [], []), 'FAIL'), (([(h, 1.0, 0)], [], [h], []), 'NOTRUN')):
+            self.assertEqual(cr.test_check('test_rdma_message', (mt, ''))[1], want, mt)
 
     def test_row_wall_and_reason_count_each_group_once(self):
         cs = [('Q6T/identity', 'SKIP', 'skipped in this attempt: X', 100.0), ('Q6T/soak', 'SKIP', 'skipped in this attempt: X', 100.0),
