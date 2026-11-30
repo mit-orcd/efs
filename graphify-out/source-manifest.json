@@ -1774,7 +1774,7 @@
     "tests/test_close_retire_batch.py": 1,
     "tests/test_close_retire_fastpath.py": 1,
     "tests/test_cluster_stop.py": 2,
-    "tests/test_code_graph.py": 19,
+    "tests/test_code_graph.py": 22,
     "tests/test_cohort_oversize.py": 1,
     "tests/test_command_policy_mount.py": 1,
     "tests/test_commands_load_payloads.py": 2,
@@ -2608,7 +2608,7 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "6053d17231f2f0e8035809196ed37f3797331eb64db8258c6d04c2527a9bc096",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "efaba20472efdcaa73557dfe8e1e26b84c0f91a99c471980c823cdfaa1695137",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -2692,7 +2692,7 @@
     "scripts/b_checks.py": "5e2366aaf81e76b5ff2eea2c2867e7e45bea4697926757911b2ea24881cea4e4",
     "scripts/batch_f.sh": "a6fef37a3dfbcb984ed775c406dc3ae980e0e5dd28303ac1e12af2860c349830",
     "scripts/bench_profile.py": "73de02e1fed4f1d2d19a260d73299ea98370c9f0d18c22d33489ef8a1d38dab8",
-    "scripts/build-code-graph.py": "e8ed7a13b335b7ff7ac9ab869e1c159e22e177ad2308f5abb4fb6ef73f2af917",
+    "scripts/build-code-graph.py": "1a4cda230b23d235e0c5ec6172979520a176f7fa48fc2c17a19a7ae3969a5391",
     "scripts/calibrate_test_budgets.sh": "26d0675574f0749aeb33127f7c390bdcbb7d2beee6b6adbb48dae840972bd51d",
     "scripts/candidate_run.py": "935eec200f66f63f936b0ccd09ed2a73072a5b1ddacb54b0dc214c53883e0102",
     "scripts/check_concern_map.py": "0c303c96ec868ddd6dd5cae9067041cc4c71dfa64c69831188ad5d3ba7ecf089",
@@ -4408,7 +4408,7 @@
     "tests/test_close_retire_batch.py": "07b5cebd47d5d88366cf7b97a8a14aead8b2cd44ea0ad5a8cc73c99d7a40f3aa",
     "tests/test_close_retire_fastpath.py": "0492416a14cb9cb6e020ee3558e493740293fcfed6f5b119666984a3f5cdf0b6",
     "tests/test_cluster_stop.py": "a85c5e962a4603496020f7284068ada2c4d2b71934c5555516e90784ecc5b5f1",
-    "tests/test_code_graph.py": "117d9c07aa065232a52c92d11f39e1b5ce1f19af2f45f8c0c54624729941c96c",
+    "tests/test_code_graph.py": "cd863df6beb754af997a66b8bfce70e58f8fe281ea8a6f1bc8cde0f9daba7ce7",
     "tests/test_cohort_oversize.py": "9b6bbc09da88d5535e20d12f83fd1d0f10fb41c9c25db6503bfb49255a0d0537",
     "tests/test_command_policy_mount.py": "7f814c36d19a6494f13a9e480e0749e670e0a48da22f9e2997583062fa4cff20",
     "tests/test_commands_load_payloads.py": "0c61cddf4c6b0315756cb25956806ac403cee2123be968d7140a3c5b632315fc",
@@ -5210,5 +5210,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "21e63d19a5f482cf05aeaf0ae516dab641f730ef"
+  "source_commit": "6c60d83b9ccd2e9b8bcc879fe1597057333c8082"
 }
