@@ -35,6 +35,7 @@ PRE = r'''
 #include <stdlib.h>
 #include <string.h>
 #define HOST_FIN_ABORT 2
+#define HOST_RETIRE_LEN 29u
 #define HOST_NGROUPS 2
 static void wr32be(uint8_t *p, uint32_t v) { efs_store_be32(p, v); }
 static uint32_t rd32be(const uint8_t *p) { return efs_load_be32(p); }
@@ -112,7 +113,7 @@ MUT = {
  'wait inside the proposal path': ('    one = host_txn_batch_flush(h, &batch, hint);', '    one = host_txn_batch_flush(h, &batch, hint); (void)host_wait_refs(h, refs, n, hint);'),
  'no finisher ABORT': ('host_fin_add(h, t, p, efs_txn_coordinator(t, p), HOST_FIN_ABORT);', '(void)0;'),
  'failed proposal skips the wait': ('    one = host_wait_refs(h, refs, n, hint);', '    one = rc == EFS_OK ? host_wait_refs(h, refs, n, hint) : rc;'),
- 'DROP not admitted by the frame check': ('cmd[1] != EFS_MD_CMD_DROP) ||', 'cmd[1] != 0xEE) ||'),
+ 'DROP not admitted by the frame check': ('cmd[1] != EFS_MD_CMD_DROP &&', 'cmd[1] != 0xEE &&'),
 }
 for name, (old, new) in MUT.items():
     if old not in FN:
