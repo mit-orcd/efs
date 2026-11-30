@@ -2009,6 +2009,9 @@ struct replay_fan {
     uint64_t next; /* under mu */
     pthread_mutex_t mu;
     uint64_t deadline;
+    struct efs_progress *rec; /* K171: the submitter's wait scope, if any: its record and end */
+    uint64_t absolute_ms;
+    struct efs_wait over;     /* under mu: B without its progress ends the claims */
     int pressure_alloc; /* the submitter's pressure scope */
     struct efs_buf_pressure_waiter *owner; /* the submitter's waiter: replay frees are its own */
     int error;
@@ -2019,6 +2022,8 @@ static void *replay_fan_thread(void *arg)
     struct replay_fan *f = arg;
     uint64_t previous = efs_client_rpc_deadline_ms();
     efs_client_rpc_set_deadline_ms(f->deadline);
+    struct efs_wait_scope joined; /* the replays' waits and progress are the submitter's */
+    efs_wait_scope_join(&joined, f->rec, f->absolute_ms);
     int outer_alloc = efs_buf_pressure_alloc_scope(f->pressure_alloc);
     struct efs_buf_pressure_waiter *outer = efs_buf_pressure_behalf(f->owner);
 
@@ -2030,7 +2035,7 @@ static void *replay_fan_thread(void *arg)
             pthread_mutex_unlock(&f->mu);
             break;
         }
-        if (efs_client_rpc_past_deadline()) {
+        if (efs_client_rpc_past_deadline() || efs_wait_over(&f->over)) {
             if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
@@ -2056,6 +2061,7 @@ static void *replay_fan_thread(void *arg)
     }
     efs_buf_pressure_behalf(outer);
     efs_buf_pressure_alloc_scope(outer_alloc);
+    efs_wait_scope_leave(&joined);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
 }
@@ -2071,6 +2077,9 @@ static int replay_fan_run(struct stale_pair *rp, uint64_t n)
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     f.deadline = efs_client_rpc_deadline_ms();
+    f.rec = efs_wait_record();
+    f.absolute_ms = efs_wait_current() ? efs_wait_current()->absolute_ms : 0;
+    efs_wait_begin(&f.over);
     f.pressure_alloc = efs_buf_pressure_alloc_active();
     f.owner = efs_buf_pressure_self();
     f.error = EFS_OK;
@@ -2086,6 +2095,7 @@ static int replay_fan_run(struct stale_pair *rp, uint64_t n)
     replay_fan_thread(&f); /* the caller is one of the workers */
     for (i = 0; i < nt; i++)
         pthread_join(tid[i], NULL);
+    efs_wait_done(&f.over);
     pthread_mutex_destroy(&f.mu);
     return f.error;
 }
