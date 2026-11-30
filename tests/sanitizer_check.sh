@@ -139,6 +139,7 @@ u1_refusal_error|tests/test_u1_refusal_error.py
 group_view_interface|tests/test_group_view
 # K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
 k205_forward_cut_live|tests/test_k205_forward_cut.py
+k204_pin_finish_live|tests/test_k204_pin_finish.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
@@ -306,6 +307,7 @@ u1_refusal_error|tests/test_u1_refusal_error.py
 group_view_interface|tests/test_group_view
 # K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
 k205_forward_cut_live|tests/test_k205_forward_cut.py
+k204_pin_finish_live|tests/test_k204_pin_finish.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py

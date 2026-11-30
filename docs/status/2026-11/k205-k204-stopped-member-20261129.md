@@ -1,6 +1,6 @@
 # K205 path a and K204: one member stopped, forwarded commands and leftover transaction records (2026-11-29)
 
-Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fix F1 for four commands (section "F1").
+Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fixes F1 (K205 path a, four commands) and F2 (K204, retained publication pins), sections "F1" and "F2".
 
 ## Verdicts
 
@@ -14,6 +14,7 @@ Rows: [K205](../k/K205.md), [K204](../k/K204.md). Diagnosis (below), then the fi
 | F1 (cut and send again; DECIDE, RESOLVE, DROP, TXN_RETIRE) forced over TCP | **PASS**: the `ftruncate()` case of M3 below failed 5 of 5 before (`EBUSY` at 8.00 s) and passed 20 of 20 after (0.58 to 1.00 s). |
 | F1 forced over RDMA (fcstor006) | **PASS** for `ftruncate()`: 0 of 3 before (`EBUSY` at 8.01 s), 10 of 10 after (0.52 to 0.85 s). |
 | F1 and `write()` over RDMA (K205 matrix) | **NOTRUN** for path a alone: no run with F1 was free of path b; 12 of 12 FAIL with F1 (10 of 12 without). Forward waits of 30 s on the four commands: 3 runs before, 0 after. |
+| F2 (a shrink finishes a decided publication) forced over TCP | **PASS** for the wait: `ftruncate()` + `fsync()` 6.0 to 6.7 s without, 0.04 to 0.05 s with (20 of 20). No `EBUSY` was reproduced in this forced case. |
 | F1 in the TCP K205 matrix | **Not shown**: no `forward-cut` line in 12 runs, and the same merged tree without it already had 0 of 12 runs with a 30 s wait for the four commands. |
 
 All 24 K205 runs: every `fsync()` and `close()` returned 0, and the sampled read-back on a fresh mount had the accepted size and 0 wrong MiB.
@@ -271,6 +272,53 @@ On an RDMA host: `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 python3 <tree>/tests/te
 "Before" is the same test file run in a tree without the `src/` change. The runs above bound listeners to 18700-18799 with a wrapper that replaces `k33_daemons.free_port`.
 
 Identity (sha256, first 16 hex): without F1 `tests/faults/efsd` `b9051b59094907ca`, `efs-fuse` `e18d5d0ce87dc7b6`; with F1 `6a5ae87c38cb217b`, `9a79ad1e372505f2`; matrix builds with trace, before `65ecff6605484a98`, `6a0d15d9fe695057`, after `981178950338d528`, `abdb789f64abcaf8`. Raw logs: `f1/intel1-f1-logs.tar.gz` (`6b6e3d93849e550d`).
+
+## F2: a shrink finishes the decided publications whose pins it finds (K204 cause M2)
+
+### What the application sees
+
+A publication (`fsync()`) was committed and its coordinator stopped before TXN_RETIRE. Every shrinking `ftruncate()` of that file is refused until the decision sweep reaches the record: the call waits, and in the series above it returned -1 `EBUSY` after 8 s. POSIX expects success. With F2 the shrink itself finishes the record. Forced here, `ftruncate()` + `fsync()` took 6.0 to 6.7 s and returned 0 without F2 (the sweep came in time on an idle cluster) and 0.04 to 0.05 s with it.
+
+### Mechanism
+
+Before each attempt of a shrink (requested size below the size the caller observed), after the ReadIndex of the inode's group, `host_pins_finish` (`raft_host.c`) looks up at most 4 of the file's pins (`efs_meta_pub_pins`, `pub_stage.c`). For each with a recorded COMMIT or ABORT it sends RESOLVE to every participant and, only if all answer OK, TXN_RETIRE (`host_decision_drive`, now also the sweeper's body). An undecided one is left alone. No timer, no changed bound.
+
+### Tests (intel1)
+
+| Check | Result |
+|---|---|
+| `make test` (units) | `UNITS rc=0` |
+| `test_pub_stage`: the pin names its owner, at most `cap` owners, none after RETIRE | PASS |
+| `test_txn_decision_sweep.py`: undecided left alone, a failed participant keeps its decision, a decided one is retired, a failed row or pin read does nothing; the sweeper cases unchanged | PASS |
+| `test_truncate_read_reuse.py`: called once per attempt of a shrink, after the fence, never for an equal or larger size | PASS |
+| Mounted `tests/test_k204_pin_finish.py`, with F2 | **20 of 20 PASS**, wall 4.8 to 6.5 s |
+| Same test, handler call removed | **0 of 5 PASS** (no `truncate-pin-finish`; the calls returned 0 after 6.0 to 6.7 s), wall 11.5 to 11.8 s |
+| Mounted F1 test on the tree with both fixes | 5 of 5 PASS |
+| Mutants (`mutants.py`, F1 and F2) | **44 of 44 killed** |
+| TSan: `test_pub_stage`, the three Python harnesses (with `test_recovery_pin_owner.py`), F2 test 3 times, F1 test once | all PASS, 0 report files |
+| ASan/UBSan: the same list | all PASS except the `test_pub_stage` leak report of the three older cases named above (rc=0 with `detect_leaks=0`) |
+
+The test arms `EFS_FAULT_RETIRE_DROP_FILE` (new, `EFS_FAULTS` builds: no TXN_RETIRE is proposed while the file exists). It is in the sanitizer lists and **not in the Makefile or `tests/budgets.tsv`**.
+
+### Limits
+
+* Only the state "resolved, not retired" is forced. A publication still unresolved when the shrink arrives is covered by the unit case only: in a first attempt, with the publisher parked between DECIDE and RESOLVE, a second mount's `ftruncate()` returned at once, the request reached a member about 7 s later, after the recovery pass had resolved the record, and F2 did not act.
+* Under a steady stream of publications on one file new pins keep appearing and a shrink can still be refused (by reading).
+* Every shrink attempt scans the file's pin prefix and may send RESOLVE and RETIRE that the live publisher also sends.
+* K204 causes M1 (undecided truncate pins) and the late shrink after `EBUSY` are unchanged. RDMA: NOTRUN.
+
+### Reproduce F2
+
+```
+make -C <tree> -j16 efsd efs-fuse efs-mgmt tests/faults/efsd
+make -C <tree> test
+python3 <tree>/tests/test_k204_pin_finish.py     # three loopback daemons, Linux, FUSE; about 6 s
+# "without": the same tree with the line `host_pins_finish(h, ino);` of host_truncate_lazy replaced by `(void)0;`
+python3 scripts/evidence/k205/mutants.py <tree>  # built tree
+EFS_SAN_ONLY="k204_pin_finish_live k205_forward_cut_live" bash tests/sanitizer_check.sh tsan   # and asan
+```
+
+Identity (sha256, first 16 hex): with F2 `tests/faults/efsd` `1410737c6798ad82`, `efs-fuse` `d4715e6f93c2793c`; call removed `35e4e37da7c9e340`, `ae1df9c57ed727c4`. Raw logs: `f2/intel1-f2-logs.tar.gz` (`504fbd98229559c6`).
 
 ## Not shown, limits
 

@@ -2,8 +2,8 @@
 """python3 mutants.py <tree>
 
 K205: every branch condition of the forward cut, broken one at a time in a copy of <tree>, must fail the unit test
-named for it. The tree needs `make libefs.a` first only if a test does. Linux or any host where the three tests pass
-unmodified (that is checked first). Output: one line per mutant, `killed`, `SURVIVED` or `NOCOMPILE` (which proves nothing); exit 1 unless every mutant is
+named for it (and the same for the K204 shrink that finishes a publication). Build <tree> first. Linux, where the tests
+pass unmodified (that is checked first). Output: one line per mutant, `killed`, `SURVIVED` or `NOCOMPILE` (which proves nothing); exit 1 unless every mutant is
 killed and every mutation text is found exactly once.
 """
 import os, re, shutil, subprocess, sys, tempfile
@@ -14,6 +14,12 @@ VIEW = ('{cc} -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function -Wno-deprecated-
         '-Isrc/server tests/test_group_view.c src/server/group_view.c -o gv.bin && ./gv.bin test_leader_wait')
 HOST = 'python3 tests/test_host_read_deadline.py'
 POOL = 'python3 tests/test_peer_pool_deadline.py'
+# K204 (a shrink finishes a decided publication); the last two need <tree> built (libefs.a).
+REUSE = 'python3 tests/test_truncate_read_reuse.py'
+SWEEP = 'python3 tests/test_txn_decision_sweep.py'
+PUB = ('{cc} -std=gnu11 -O1 -D_GNU_SOURCE -Iinclude -Isrc/common -pthread tests/test_pub_stage.c '
+       'src/meta/meta_apply/pub_stage.c libefs.a -lm -ldl -o ps.bin && ./ps.bin')
+PS = 'src/meta/meta_apply/pub_stage.c'
 M = [
     (GV, 'an election is not a move', 'return leader >= 0 && leader != w->target', 'return leader != w->target', VIEW),
     (GV, 'the target leading is not a move', 'leader >= 0 && leader != w->target &&', 'leader >= 0 &&', VIEW),
@@ -57,6 +63,15 @@ M = [
     (PP, 'a caller without a flag counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (!(ar && (!ar->cut || *ar->cut))) {', POOL),
     (PP, 'an unarmed dial counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (ar && !(ar->cut && *ar->cut)) {', POOL),
     (PP, 'the dial is armed', 'struct efs_conn *nc = peer_connect(h, pt, ar);', 'struct efs_conn *nc = peer_connect(h, pt, NULL);', POOL),
+    (RH, 'only a shrink finishes pins', 'if (rc == EFS_OK && size < ex->size)', 'if (rc == EFS_OK)', REUSE),
+    (RH, 'an equal size is not a shrink', 'if (rc == EFS_OK && size < ex->size)', 'if (rc == EFS_OK && size <= ex->size)', REUSE),
+    (RH, 'a shrink does finish pins', '            host_pins_finish(h, ino); /* before', '            if (0) host_pins_finish(h, ino); /* before', REUSE),
+    (RH, 'a failed RESOLVE keeps the decision', 'int rc = host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);\n        if (rc != EFS_OK)\n            return rc;', '(void)host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);', SWEEP),
+    (RH, 'a finished decision is retired', '    host_txn_retire(h, t, coord);\n    return EFS_OK;', '    return EFS_OK;', SWEEP),
+    (RH, 'an undecided pin is left alone', 'continue; /* undecided: its publisher', 'decision = EFS_TXN_ABORT; /* undecided: its publisher', SWEEP),
+    (RH, 'no row, no finish', 'if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK ||', 'if ((efs_meta_apply_get_inode(h->kv, ino, &row), 0) ||', SWEEP),
+    (RH, 'a failed pin scan finishes nothing', 'efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n) != EFS_OK)', '(efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n), 0))', SWEEP),
+    (PS, 'the pin scan stops at its cap', 'return ++a->n == a->cap;', '++a->n;\n    return 0;', PUB),
 ]
 
 
@@ -65,6 +80,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k205-mutants-', dir=os.environ.get('TMPDIR'))) / 'tree'
     for d in ('src', 'include', 'tests'):
         shutil.copytree(tree / d, work / d)
+    shutil.copy2(tree / 'libefs.a', work / 'libefs.a')
 
     # A mutant must fail the test's assertions, not the compile: what a removal leaves unused is not an error.
     cc = os.environ.get('CC', 'cc') + ' -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-misleading-indentation'
@@ -79,7 +95,7 @@ def main():
             return -1, False
         return r.returncode, bool(re.search(r'\.[ch]:\d+:\d+: (fatal )?error:', r.stdout))
 
-    for cmd in (VIEW, HOST, POOL):
+    for cmd in (VIEW, HOST, POOL, REUSE, SWEEP, PUB):
         assert run(cmd)[0] == 0, 'the unmodified tree fails: ' + cmd
     bad = 0
     for path, what, old, new, cmd in M:

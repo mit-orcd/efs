@@ -10545,12 +10545,26 @@ static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
 /* RETIRE at the coordinator once every RESOLVE verdict is in. Best effort:
  * a lost RETIRE leaves a live decision the sweeper retires after
  * HOST_REC_AGE_NS (host_txn_decision_sweep). */
+#if EFS_FAULTS
+static __thread int host_retire_by_shrink; /* the RETIRE_DROP hook below spares a shrink's own drive */
+#endif
 static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
                             uint32_t coord)
 {
     uint8_t cmd[HOST_RETIRE_LEN];
     int rc;
 
+#if EFS_FAULTS
+    /* Test hook (tests/test_k204_pin_finish.py): while EFS_FAULT_RETIRE_DROP_FILE names an existing file the finisher,
+     * the recovery pass and the decision sweep propose no TXN_RETIRE: a decided record stands, as when its coordinator
+     * stopped and no sweep has reached it. */
+    const char *drop = getenv("EFS_FAULT_RETIRE_DROP_FILE");
+    if (drop && !host_retire_by_shrink && access(drop, F_OK) == 0) {
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: fault: TXN_RETIRE not proposed\n");
+        return;
+    }
+#endif
     pack_retire(cmd, t, coord);
     rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);
     /* Finisher and recovery threads both retire: statistics, relaxed. */
@@ -10909,6 +10923,56 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     host_txn_retire(h, &rec->t, coord);
 }
 
+/* Finish a decided transaction: RESOLVE every participant with the recorded verdict, then RETIRE.
+ * Every command is replay-safe, so this may run beside the publisher, the finisher and the sweeper;
+ * the RETIRE is proposed only after every RESOLVE answered OK. */
+static int host_decision_drive(struct efs_raft_host *h, const struct efs_txid *t,
+                               const struct efs_txn_parts *parts, uint32_t coord, int decision)
+{
+    uint8_t cmd[22];
+
+    for (uint32_t i = 0; i < parts->n; i++) {
+        pack_resolve(cmd, t, parts->shard[i], decision);
+        int rc = host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    host_txn_retire(h, t, coord);
+    return EFS_OK;
+}
+
+/* K204: a publication decided but not retired (its coordinator stopped) keeps every shrink of the
+ * file out until the decision sweep comes round, tens of seconds. A shrink finishes those it finds.
+ * An undecided one is left alone. Needs a ReadIndex of the inode's group. */
+#define HOST_PIN_FINISH 4u
+static void host_pins_finish(struct efs_raft_host *h, efs_ino_t ino)
+{
+    struct efs_txid t[HOST_PIN_FINISH];
+    struct efs_txn_parts parts[HOST_PIN_FINISH];
+    struct efs_meta_row row;
+    uint32_t n = 0, shard = efs_kv_inode_shard(ino);
+
+    if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK ||
+        efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n) != EFS_OK)
+        return; /* the shrink itself reports the state */
+    for (uint32_t i = 0; i < n; i++) {
+        int decision = EFS_TXN_UNDECIDED;
+
+        if (efs_txn_decision_get(h->kv, shard, &t[i], &decision) != EFS_OK ||
+            (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT))
+            continue; /* undecided: its publisher or the recovery pass decides it */
+#if EFS_FAULTS
+        host_retire_by_shrink = 1;
+#endif
+        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision);
+#if EFS_FAULTS
+        host_retire_by_shrink = 0;
+#endif
+        APPLY_LOG("raft-host: truncate-pin-finish ino=%llu dec=%d rc=%d\n",
+                  (unsigned long long)ino, decision, rc);
+    }
+}
+
 /* Decision sweeper (W83). A live decision older than HOST_REC_AGE_NS on a
  * shard this node leads belongs to a proposer that died (or lost its
  * RETIRE) between DECIDE and RETIRE. Its participants are in the record,
@@ -10930,9 +10994,7 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
 {
     struct efs_txn_decision_rec *recs;
     struct efs_txn_decision_page pg;
-    uint8_t cmd[22];
-    uint32_t n = 0, i, j;
-    int rc;
+    uint32_t n = 0, i;
 
     shard &= EFS_KV_SHARD_MASK;
     recs = calloc(HOST_REC_MAX, sizeof(*recs));
@@ -10956,18 +11018,8 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
                 shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
                 (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
-        for (j = 0; j < recs[i].parts.n; j++) {
-            pack_resolve(cmd, &recs[i].t, recs[i].parts.shard[j], recs[i].decision);
-            rc = host_bg_propose(h, efs_raft_shard_group(recs[i].parts.shard[j]),
-                                 cmd, 22, 1);
-            if (rc != EFS_OK)
-                break;
-        }
-        if (j < recs[i].parts.n) {
-            h->dec_sweep_fail++;
-            continue; /* retried on a later round; the decision stays live */
-        }
-        host_txn_retire(h, &recs[i].t, coord);
+        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision) != EFS_OK)
+            h->dec_sweep_fail++; /* retried on a later round; the decision stays live */
     }
     free(recs);
     if (pg.live)
@@ -24798,6 +24850,8 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
+        if (rc == EFS_OK && size < ex->size)
+            host_pins_finish(h, ino); /* before the capture, which an unresolved one refuses */
         if (rc == EFS_OK)
             rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_coord, h, &row);
         if (rc == EFS_OK && !S_ISREG(row.mode))

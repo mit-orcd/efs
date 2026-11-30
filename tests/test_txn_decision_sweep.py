@@ -43,7 +43,7 @@ static_assert = s[sa:s.index(';', sa) + 1] + '\n'
 assert 'HOST_REC_AGE_NS' in static_assert
 
 code = ''.join(define(n) for n in ('HOST_RETIRE_LEN', 'HOST_REC_AGE_NS', 'HOST_REC_MAX',
-                                   'HOST_DEC_SCAN_WORK')) + r'''
+                                   'HOST_DEC_SCAN_WORK', 'HOST_PIN_FINISH')) + r'''
 #include "efs/common.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
@@ -70,7 +70,7 @@ static uint64_t now_ns(void) { return clock_ns; }
 static void host_rec_mark(struct efs_raft_host *h, uint32_t shard) { (void)h; (void)shard; }
 ''' + function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static void wr64be(') + function('static uint64_t rd64be(') + r'''
-#define APPLY_LOG(...) do {} while (0)
+#define APPLY_LOG(...) do { if (0) printf(__VA_ARGS__); } while (0)
 static unsigned sweep_lines; /* one txn-sweep line per decision the sweeper takes over */
 #define efs_telemetry_log(...) (sweep_lines++)
 #define COORD 21u
@@ -84,7 +84,29 @@ static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t
 static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd, uint32_t clen);
 ''' + function('static void pack_retire(') + function('static void pack_resolve(') + \
     function('static void host_txn_retire(') + function('static uint64_t txid_ns(') + \
+    function('static int host_decision_drive(') + \
     function('static uint32_t host_txn_decision_sweep(') + function('static int apply_txn_cmd(') + r'''
+/* K204: the pins a shrink finds; the row and the pin scan are stand-ins, the decisions are real. */
+static struct efs_txid pin_t[HOST_PIN_FINISH];
+static struct efs_txn_parts pin_p[HOST_PIN_FINISH];
+static uint32_t pin_n;
+static int pin_rc, row_rc;
+static int stub_row(struct efs_meta_row *row) { memset(row, 0, sizeof(*row)); row->generation = 7; return row_rc; }
+static int stub_pins(uint64_t gen, struct efs_txid *t, struct efs_txn_parts *p, uint32_t cap, uint32_t *n)
+{
+    assert(gen == 7 && cap >= pin_n);
+    memcpy(t, pin_t, pin_n * sizeof(*t));
+    memcpy(p, pin_p, pin_n * sizeof(*p));
+    *n = pin_n;
+    return pin_rc;
+}
+#define efs_meta_apply_get_inode(kv, ino, row) stub_row(row)
+#define efs_meta_pub_pins(kv, ino, gen, t, p, cap, n) stub_pins(gen, t, p, cap, n)
+#define efs_kv_inode_shard(ino) ((void)(ino), COORD)
+''' + function('static void host_pins_finish(') + r'''
+#undef efs_meta_apply_get_inode
+#undef efs_meta_pub_pins
+#undef efs_kv_inode_shard
 static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
                            uint32_t clen, int verdict)
 {
@@ -219,6 +241,26 @@ int main(int argc, char **argv)
         assert(host_txn_decision_sweep(m, COORD, clock_ns) == 0); /* full clean page */
         assert(host_txn_decision_sweep(m, 99, clock_ns) == 0);    /* never had any */
         assert(sweep_lines == lines + 1); /* nothing taken over, nothing logged */
+        free(m); efs_kv_mem_free(mem);
+    }
+    /* 5. K204: a shrink finishes the decided publications whose pins it finds, and no others. */
+    {
+        struct efs_kv *mem = efs_kv_mem_create(); assert(mem);
+        struct efs_raft_host *m = host(mem);
+        struct efs_txn_parts pb = {.n = 2, .shard = {COORD, BLOCKED}};
+        struct efs_txn_parts po = {.n = 2, .shard = {COORD, OKSH}};
+        assert(efs_txn_decide_parts(mem, COORD, &ids[0], &pb, EFS_TXN_ABORT) == EFS_OK &&
+               efs_txn_decide_parts(mem, COORD, &ids[NBLOCK], &po, EFS_TXN_COMMIT) == EFS_OK);
+        pin_t[0] = ids[NBLOCK + 1]; pin_p[0] = po; /* undecided: not ours to finish */
+        pin_t[1] = ids[0]; pin_p[1] = pb;          /* decided, a participant unavailable */
+        pin_t[2] = ids[NBLOCK]; pin_p[2] = po;     /* decided */
+        pin_n = 3; retires = resolves = 0; tries = blocked_tries;
+        row_rc = EFS_ERR_NOT_FOUND; host_pins_finish(m, 5);
+        row_rc = EFS_OK; pin_rc = EFS_ERR_IO; host_pins_finish(m, 5);
+        assert(!resolves && !retires && blocked_tries == tries);
+        pin_rc = EFS_OK; host_pins_finish(m, 5);
+        assert(resolves == 1 && retires == 1 && blocked_tries == tries + 1);
+        counts(mem, &live, &retired); assert(live == 1 && retired == 1);
         free(m); efs_kv_mem_free(mem);
     }
     free(h); efs_kv_lsm_close(kv);

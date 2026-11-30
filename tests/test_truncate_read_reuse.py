@@ -11,6 +11,7 @@ code = r'''
 #include "efs/meta_apply.h"
 #include "efs/protocol.h"
 #include "efs/meta_cmd.h"
+#include "efs/kv_key.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,6 +55,8 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn 
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *c,struct efs_meta_row *out){(void)c;(void)out;return EFS_OK;}
 int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g,uint8_t *out,uint32_t cap,uint32_t *len){(void)g;assert(cap>=33);memset(out,0,33);*len=33;return EFS_OK;} /* the guard of a truncate without pins is 33 bytes (test_k121_guard asserts it), so the entry is 86 + 33 */
 #define APPLY_LOG(...) do {} while (0)
+static unsigned finishes; /* K204: a shrink finishes leftover publication pins, after a fence of the inode's group */
+static void host_pins_finish(struct efs_raft_host *p,efs_ino_t ino){(void)p;assert(reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]);finishes++;}
 static int sess_rc,precond_rc,preconds;
 static int host_sess_gate(struct efs_raft_host *p,efs_ino_t ino,const uint8_t *u,uint32_t e){(void)p;(void)ino;(void)u;(void)e;return sess_rc;}
 int efs_meta_apply_truncate_precond(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_trunc_expect *ex,uint64_t revision,uint64_t epoch,uint64_t size){(void)kv;(void)ino;(void)q;(void)size;preconds++;(void)epoch;assert(ex->revision==5&&revision==7);return precond_rc;}
@@ -63,18 +66,19 @@ static int host_wait_verdict(struct efs_raft_host *p,uint8_t g,uint64_t idx,uint
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)hint;out->status=rc==EFS_OK?EFS_INODE_RPC_OK:EFS_INODE_RPC_BUSY;}
 static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *out){out->ino=st->ino;out->size=st->size;}
 ''' + s[a:b] + r'''
-static void reset(void){reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
+static void reset(void){finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
 int main(void){
  struct efs_opid_req q={.id={.client_uuid={1},.session_epoch=1,.seq=1}};
  struct efs_msg_inode_reply out;
  struct efs_meta_trunc_expect ex={5,1,100};
  reset();host_truncate_lazy(1,10,0,0,&ex,&q,&out);
  assert(out.status==EFS_INODE_RPC_OK&&out.inode.size==10&&out.inode.content_epoch==2);
- assert(reads[0]==1&&reads[2]==1&&collects==2&&proposals==1);
+ assert(reads[0]==1&&reads[2]==1&&collects==2&&proposals==1&&finishes==1);
+ for(uint64_t size=100;size<=200;size+=100){reset();host_truncate_lazy(1,size,0,0,&ex,&q,&out);assert(proposals==1&&!finishes);} /* not a shrink */
  /* A second RPC must obtain both fences again. */
  host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(reads[0]==2&&reads[2]==2);
  reset();fail_verdict=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);
- assert(out.status==EFS_INODE_RPC_OK&&proposals==2&&collects==3);
+ assert(out.status==EFS_INODE_RPC_OK&&proposals==2&&collects==3&&finishes==2);
  assert(reads[0]==2&&reads[2]==2); /* K121: the retry's precondition follows a ReadIndex of its own attempt for both groups */
  for(int g=0;g<=2;g+=2){reset();fail_group=g;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status!=EFS_INODE_RPC_OK&&!proposals);fail_group=-1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status==EFS_INODE_RPC_OK&&reads[g]==2);}
  reset();post_error=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(proposals==1&&out.status!=EFS_INODE_RPC_OK);
