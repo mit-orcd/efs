@@ -228,12 +228,17 @@ caught and fixed the environment wiring defect. All current-base 974 budget rows
 regressions, for 981 native commands.
 Final preservation audit records product/core-model byte identity and graph
 input hashes. Task source bundles retain even the unused mechanical D39
-experiment; it is not merged. Cleanup removes only task-owned scratch,
-transfer and clone/branch material after evidence is sealed and mounts/processes
-are checked. Shared dependencies, other sessions and pre-existing canonical
-working-tree changes remain outside cleanup. Record actual deleted paths in
-PRUNED.txt in the evidence root after cleanup; text logs, results, profiles, hashes and source
-retention bundles remain. The committed method recreates the discarded stores,
+experiment; it is not merged. Cleanup deleted 16 task-owned Linux scratch trees,
+13 shared transfer files, 560 copied local binary Raft logs (723,517,440 bytes)
+and 20 reproducible local source packages (60,214,117 bytes). Eleven evidence
+archives were filtered to remove the same binary runtime stores; retained
+archive member hashes were checked unchanged. Original collection manifests
+describe the original captures; local-runtime-pruned.json records the omitted
+files and old/new archive hashes. Text daemon logs, results, profiles, phase
+hashes and source retention bundles remain. Exact deletions and final clone/
+branch cleanup are recorded in PRUNED.txt in the evidence root. Shared
+dependencies, other sessions and pre-existing canonical working-tree changes
+remain outside cleanup. The committed method recreates the discarded stores,
 payloads, build trees and source transfers.
 
 ## Reproduction
