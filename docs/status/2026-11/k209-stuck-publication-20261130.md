@@ -1,0 +1,129 @@
+# K209: a committed write refused for good beside `ftruncate()`: cause (Nov 30)
+
+Row: K209 (blocks alpha: yes). **Verdict: FAIL, reproduced on devel `6a0621528`; cause found; nothing fixed.**
+
+## In POSIX terms
+
+Mount A `pwrite()`s 1 MiB and `fsync()`s; mount B `ftruncate()`s the same file, cutting none of A's bytes. From then on
+`read()` of that file on B returns -1 `EBUSY` after 9.7 s, and again 40 s later with no writer and no shrink (seen at
+offset 0, while the refused record is a 128 KiB chunk further in). POSIX: the bytes. A further write to the stuck chunk
+cannot be published (apply-level probe below: `BUSY`; session K171 saw `fsync()` -1 `EIO` after 30 s, repeatedly). On disk
+the written bytes **are** the file's current bytes (the chunk row holds the new object). A leftover staged copy of that
+publication hides them, and every try to finish it is refused. By the code (`pub_stage_commit`) only deleting the file
+removes it; unlink was not run.
+
+## Cause
+
+1. A publication is one transaction: each chunk record is staged on its lane shard, one mark on the inode blocks shrinks,
+   then `DECIDE COMMIT`, `RESOLVE` per shard, `TXN_RETIRE` (which removes the mark).
+2. Beside a shrink, a `RESOLVE` of a lane in the other group answers `BUSY` (why is not traced). The first error stops the
+   server from proposing the remaining `RESOLVE` entry (`host_txn_batch_flush`), the mount gets `BUSY` and sends the same
+   `REPORT` again at once, while the finisher resolves the shards one by one.
+3. The second attempt reads a record's PUT ticket as not yet published (`host_pub_pack`), but its `PREPARE` lands in the
+   log **after** that shard's `RESOLVE`. The apply accepts it: `efs_meta_apply_publication_stage` finds no stage, its dry
+   run sees a replay and answers OK, and the stage is written again, for a publication already applied.
+4. A `TXN_RETIRE` follows that does not know of it: the first attempt's finisher (it counted that shard's `RESOLVE` as done
+   before the stage came back), or a third attempt with fewer participants under the same transaction id. The mark goes.
+5. A shrink now finds no mark and applies. The leftover stage's `RESOLVE` meets `publish_inner_as`, which refuses an old
+   truncate epoch (`why=1`) **before** it looks for a replay. `pub_stage_commit` keeps the stage on every refusal.
+
+A stage in the other group is not stuck: there the replay test comes before the lane's epoch test. That matches the
+observation that only shards of the inode's own group refuse. No bytes are lost and nothing stale is served: the reader
+gets `EBUSY` because a committed, unresolved stage is `BUSY` to it.
+
+## Evidence
+
+### The kept devel hit of session K171 (devel `3c8386d72` with its older hooks)
+
+Archive on the Mac, `/Users/mike/efs-artifacts/k208-20261129/xorinox-stuck-devel-stores-3s7aljml.tar.xz`, sha256
+`c0cc6125…f98e343ee`, read on a scratch copy. All three stores (`stuck_state.c`): one stage, shard 1285, `ino=20481
+ci=44`, decision COMMIT, epoch 7; **chunk 44's row holds the staged object**; row epoch 8; ticket state 4 (retired); no
+mark. All three Raft logs (`order.py RAFT_LOG b89b3a461cb4ec189082b22643983262 20481`), inode group:
+
+| Index | Entry |
+|---|---|
+| 9038, 9051 | attempt 1: stages ci 40, 42, 44, 46 and the mark (9 participants); DECIDE COMMIT |
+| 9055 | shrink from epoch 7 (the mark stands) |
+| 9069 | RESOLVE shard 1285: ci 44 published, its stage gone |
+| 9070 | **attempt 2: the same PREPAREs: ci 44 staged again** |
+| 9091-9099 | attempt 3: 6 participants, not 1285; DECIDE; its RESOLVEs |
+| 9104 | **TXN_RETIRE: the mark goes** |
+| 9116 | **shrink from epoch 7 applies** |
+| 9135 | RESOLVE shard 1285: refused `why=1 rec_epoch=7 row_epoch=8`, and about every 5 s from then on |
+
+The member log has the three attempts of that `REPORT` (`report-receipt id=…:1267`, `BUSY` at 03:13:05.127 and .333, OK at
+.538) and the first refusal at .869. That no `RESOLVE` entry of attempt 1 exists for the inode group before 9069 is read
+from the log; that the flush stopped at the other group's `BUSY` is inferred from the code. The log census also finds two
+earlier marks removed over a re-staged record in the same run, with no shrink in the gap.
+
+### New reproduction on devel `6a0621528` (run 1 of the series below)
+
+Stuck at 122.1 s: `resolve sh=3019 dec=1 rc=-14`, `ino=45057 ci=46 rec_epoch=21 row_epoch=22`; `read()` `EBUSY` after
+9.7 s, and again 40 s later. The one `fsync()` `EIO` of the run ended about 0.2 s **before** the stage was stranded: it is
+not this defect (a run of 3.3 s stale rounds on devel, the K208 subject; not analysed further). Hooks on that transaction: stage ci 46 published (`C`) and
+staged again (`S`) 1 ms later. Raft log: PREPARE 62184, RESOLVE 3019 62212, PREPARE again 62213, TXN_RETIRE 62229, shrink
+62238 applies, RESOLVE 3019 refused from 62274. The census names this transaction and no other in that run.
+
+### Apply order alone, no cluster, no hooks (`apply_probe.py`; macOS and fcstor011, devel and F2+F3: same output)
+
+| Order after attempt 1's DECIDE and RESOLVE | Shrink | Leftover stage's RESOLVE | `read()` check, next writer |
+|---|---|---|---|
+| no second PREPARE | applies | nothing left | OK, OK |
+| second PREPARE before the first RESOLVE | applies | nothing left | OK, `STALE` (old base, expected) |
+| **second PREPARE between RESOLVE and TXN_RETIRE** | applies | **`STALE` `why=1`, twice; stage stays** | `BUSY`, `BUSY` |
+| second stages and mark after TXN_RETIRE | `BUSY` (mark) | published | OK, OK |
+| **second stages after TXN_RETIRE, mark entry not yet applied** | applies | **`STALE` `why=1`** | `BUSY`, `BUSY` |
+
+### Series: devel `6a0621528` against F2+F3 `da155996e`
+
+12 runs per tree, started Nov 30 07:37 UTC, **still running**. After run 1 (devel) and run 2 (F2+F3): devel 1 run, stuck 1,
+marks removed over a re-staged record 1; F2+F3 2 runs, stuck 0, such marks 1.
+
+## Fix proposal (not built)
+
+In `efs_meta_apply_publication_stage`, before the dry run, apply the host's own ticket rule in log order: ticket
+`PUBLISHED`: answer OK and **write no stage** (there is nothing left to do; its `RESOLVE` then finds nothing); ticket
+retired: answer `STALE`. Every other state as now. One function, no format change, same result on every member (tickets
+are in the same shard's group as the stage).
+
+Why it closes the case: a stage then exists only for an unpublished record; every attempt includes each unpublished record,
+so its shard is a participant, and `TXN_RETIRE` follows only that shard's successful `RESOLVE` after the record was
+published. F2 and F3 do not close it: F2's own `RESOLVE` then `TXN_RETIRE` has the same gap.
+
+Not proposed: having `TXN_RETIRE` keep the mark while a stage of the transaction stands (a scan of up to the mark's
+participant shards at each retire); a second guard if wanted. Tests owed with the fix: the two failing orders in
+`tests/test_pub_stage.c` (expect no stage, shrink applies, next writer OK; retired ticket `STALE`), mutants.
+
+## Environment and reproduction
+
+fcstor011 (24 cores, `/tmp` on local md RAID), 3 members and 2 FUSE mounts on 127.0.0.1, TCP (members and mounts log
+`transport tcp (EFS_TRANSPORT=tcp)`), ports 19200-19249 (devel) and 19250-19299 (F2+F3), both series at once. Source:
+`efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> -- . ':!graphify-out'`, then
+`python3 -I refuse_hooks.py TREE` (branch `claude/k208-fsync-beside-shrink` at `7357c2ff8`, evidence only) and
+`make -j12 all tests/faults/efsd`. Hooked binaries, sha256 prefixes (`tests/faults/efsd`, `efs-fuse`): devel
+`492264df4913c2e0`, `9e76512bbd19c4f8`; F2+F3 `a8cb6bc129daf579`, `c8da4fd378f14622`.
+
+```bash
+# in a built tree; stuck_resolve.py from claude/k208-fsync-beside-shrink
+K208_GAP_S=0.3 EFS_EVIDENCE_PORTS=19200-19249 timeout -k 30 420 python3 -u scripts/evidence/k185/gate_ports.py \
+  $PWD/scripts/evidence/k209/stress.py /path/to/stuck_resolve.py 150 16
+```
+
+```bash
+python3 -I scripts/evidence/k209/order.py <member>/mdraft/log/raft.log
+```
+
+```bash
+python3 -I scripts/evidence/k209/apply_probe.py $PWD /tmp/probe.c   # compile as the Makefile compiles tests/test_pub_stage
+```
+
+`stuck_state.c` links against `libefs.a`; give it a **copy** of a stopped member's `mdraft/kv` (opening writes).
+Cleanup: the stress removes a passing run's directory; remove kept directories after copying their logs.
+
+Raw logs: on fcstor011 under `/tmp/efs-k204-9` while the series runs; to be archived and this line updated.
+
+## Not done, limits
+
+Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. No fix built. RDMA, 6 or more
+members, separate hosts: NOTRUN. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
+restage` is the exposure that a shrink can then hit.
