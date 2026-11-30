@@ -1,6 +1,7 @@
 # K209: a committed write refused for good beside `ftruncate()`: cause (Nov 30)
 
-Row: K209 (blocks alpha: yes). **Verdict: FAIL, reproduced on devel `6a0621528`; cause found; nothing fixed.**
+Row: K209 (blocks alpha: yes). **Verdict: FAIL, reproduced on devel `6a0621528` (with hooks) and `442c86344` (without,
+with the K204 F2+F3 fixes in); cause found; nothing fixed.**
 
 ## In POSIX terms
 
@@ -30,12 +31,15 @@ removes it; unlink was not run.
 5. A shrink now finds no mark and applies. The leftover stage's `RESOLVE` meets `publish_inner_as`, which refuses an old
    truncate epoch (`why=1`) **before** it looks for a replay. `pub_stage_commit` keeps the stage on every refusal.
 
-A record on a lane of the **other** group depends on its kind. A whole chunk is not stuck: its replay test comes before
-the lane's epoch test. A sub-chunk record (a span) is tested against the lane's epoch first (`why=3`) and **is stuck
-the same way** (apply-level probe only: the stress writes whole chunks, and both mounted hits are whole chunks of the
-inode's group). The written bytes are on disk; the reader gets `EBUSY` instead of them, because a committed, unresolved
-stage is `BUSY` to it. No wrong bytes were seen. `host_getchunks_collect` assumes "no mark, no committed stage" for a
-lane the inode does not list as active; this defect breaks that assumption, and that path was not examined further.
+A record on a lane of the **other** group is stranded too, in two ways. A sub-chunk record (a span) is tested against
+the lane's epoch first (`why=3`) and is refused like the one above (apply-level probe only: the stress writes whole
+chunks). A whole chunk there would resolve if its `RESOLVE` were sent (its replay test comes first), but recovery walks
+the transaction's shards in order and returns at the first refusal (`host_fin_thread`'s loop), so a whole chunk behind a
+refused shard is never sent: seen mounted, in the run without hooks below.
+
+The written bytes are on disk; the reader gets `EBUSY` instead of them, because a committed, unresolved stage is `BUSY`
+to it. No wrong bytes were seen. `host_getchunks_collect` assumes "no mark, no committed stage" for a lane the inode does
+not list as active; this defect breaks that assumption, and that path was not examined further.
 
 ## Evidence
 
@@ -79,6 +83,17 @@ refused from 22493; the same one stage in all three stores, row epoch 7 against 
 no `RESOLVE` of the re-staged shard lies between that `PREPARE` and the `TXN_RETIRE`, and no third `PREPARE` precedes it:
 the retire is the first attempt's.
 
+### Reproduction without the hooks, `442c86344`
+
+24 runs of the same stress on unmodified devel `442c86344` (no `refuse_hooks.py`; the stress switches no fault on):
+**1 run stranded** (series A run 11, 53.1 s: `txn-finish coord=1 resolve sh=3647 dec=1 rc=-14`; `read()` `EBUSY` after
+9.7 s and again 40 s later). All three members' stores hold **two** stages of tx `271bc81948c6ec18bc044e4fd9028724`, both
+decided COMMIT, both with the staged object in the chunk row, row epoch 10 against 9, ticket `PUBLISHED`: shard 3647
+`ci=42` (inode group, refused) and shard 3886 `ci=47` (other group, whole chunk). Raft logs: attempt 1 PREPARE 26657,
+RESOLVE 3647 26690, **PREPARE again** 26692 (3 participants: 1, 3647, 3886), **TXN_RETIRE** 26693, shrink applies 26701,
+RESOLVE 3647 refused from 26704; in the other group RESOLVE 3886 19690, **PREPARE again** 19693, and no later `RESOLVE`
+of 3886. The same chain as the hooked hits.
+
 ### Apply order alone, no cluster, no hooks (`apply_probe.py`; macOS and fcstor011, devel and F2+F3: same output)
 
 Record A is a whole chunk in the inode's group; record B is on a lane of the other group, once as a whole chunk and once
@@ -94,6 +109,20 @@ as a span. "Stuck" = the leftover stage's `RESOLVE` is refused, the stage stays,
 
 In the two failing orders both records' PUT tickets read `PUBLISHED` (state 2) just before the repeated `PREPARE`. A new
 writer of record A's chunk is then answered `BUSY`.
+
+### Series without hooks, `442c86344`
+
+Two series of 12 runs of 150 s at once (ports 19200-19249 and 19250-19299), Nov 30 08:16-08:52 UTC.
+
+| 24 runs, `442c86344` | |
+|---|---|
+| runs with a stranded stage | **1** |
+| shrinks that returned 0, all runs | 8,670 |
+| marks removed over a re-staged record (census) | 162, in 23 runs |
+| other failed calls (not stranded, not analysed) | `ftruncate()` `EBUSY`: 6 in series A run 2 and 1 in series B run 3 (27 and 41 shrinks in those runs). `fsync()` `EIO`: A runs 2, 5, 7, 9, 10: 1, 1, 5, 4, 3; B runs 3, 5: 1, 7; the stranded run 1 |
+
+The `ftruncate()` `EBUSY` calls are on a tree **with** the K204 F2+F3 fixes: not examined; K204 stays open and this may or
+may not be its forwarded `PREPARE`.
 
 ### Series with hooks: devel `6a0621528` against F2+F3 `da155996e`
 
@@ -119,7 +148,7 @@ are in the same shard's group as the stage).
 
 Why it closes the case: a stage then exists only for an unpublished record; every attempt includes each unpublished record,
 so its shard is a participant, and `TXN_RETIRE` follows only that shard's successful `RESOLVE` after the record was
-published. The same test covers the span case on the other group's lanes. F2 and F3 do not close it: F2's own `RESOLVE` then `TXN_RETIRE` has the same gap.
+published. The same test covers the other group's lanes (span or whole chunk). F2 and F3 do not close it: F2's own `RESOLVE` then `TXN_RETIRE` has the same gap.
 
 Not proposed: having `TXN_RETIRE` keep the mark while a stage of the transaction stands (a scan of up to the mark's
 participant shards at each retire); a second guard if wanted. Tests owed with the fix: the two failing orders, whole
@@ -132,7 +161,8 @@ fcstor011 (24 cores, `/tmp` on local md RAID), 3 members and 2 FUSE mounts on 12
 `efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> -- . ':!graphify-out'`, then
 `python3 -I refuse_hooks.py TREE` (branch `claude/k208-fsync-beside-shrink` at `7357c2ff8`, evidence only) and
 `make -j12 all tests/faults/efsd`. Hooked binaries, sha256 prefixes (`tests/faults/efsd`, `efs-fuse`): devel
-`492264df4913c2e0`, `9e76512bbd19c4f8`; F2+F3 `a8cb6bc129daf579`, `c8da4fd378f14622`.
+`492264df4913c2e0`, `9e76512bbd19c4f8`; F2+F3 `a8cb6bc129daf579`, `c8da4fd378f14622`. Without hooks, `442c86344` built the
+same way minus `refuse_hooks.py`: `5ecb76b4a0a93854`, `a066ffce4bd5b84d`.
 
 ```bash
 # in a built tree; stuck_resolve.py from claude/k208-fsync-beside-shrink
@@ -151,7 +181,10 @@ python3 -I scripts/evidence/k209/apply_probe.py $PWD /tmp/probe.c   # compile as
 `scripts/evidence/k209/stuck_state.c` links against `libefs.a`; give it a **copy** of a stopped member's `mdraft/kv` (opening writes).
 Cleanup: the stress removes a passing run's directory; remove kept directories after copying their logs.
 
-Raw logs: on fcstor011 under `/tmp/efs-k204-9` while the series runs; to be archived and this line updated.
+Raw captures: fcstor011 `~/efs-artifacts/k209-20261130/` (`SHA256SUMS`, sha256
+`5ab1f370ba7be364266c3e8e5b169de6a370e5a080091226291dfefe6f0dd783`; `PRUNED.txt`): all series logs, the probe outputs,
+the K171 stress and hook scripts as run, stores and logs of the three stranded runs (devel runs 1 and 10, unhooked series
+A run 11), logs of the other kept runs. The run tree `/tmp/efs-k204-9` was deleted.
 
 ## Not done, limits
 

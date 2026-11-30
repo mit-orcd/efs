@@ -51,6 +51,9 @@ def prepare(c):
 
 
 def one(log, tx, ino):
+    # shrinks are logged by the inode's group (the one with the mark); elsewhere the byte pattern is something else
+    home = {g for (g, _), e in log.items() for c in commands(e)
+            if c[0] == PREPARE and c[2:18] == tx and prepare(c)[3][2] == INODE}
     for (group, index), entry in sorted(log.items()):
         out = []
         for c in commands(entry):
@@ -65,7 +68,7 @@ def one(log, tx, ino):
                 name = {DECIDE: 'DECIDE', RESOLVE: 'RESOLVE', RETIRE: 'TXN_RETIRE'}[c[0]]
                 tail = f' decision {c[21]}' if c[0] != RETIRE else ''
                 out.append(f'{name} shard {int.from_bytes(c[17:21], "big")}{tail}')
-            else:  # [15][1 = shrink][ino:8][gen:8][expected epoch:8], alone or inside a guarded entry
+            elif group in home:  # [15][1 = shrink][ino:8][gen:8][expected epoch:8], alone or inside a guarded entry
                 at = c.find(bytes([TRUNCATE, 1]) + ino.to_bytes(8, 'big'))
                 if at >= 0:
                     out.append(f'SHRINK from epoch {int.from_bytes(c[at + 18:at + 26], "big")}')
