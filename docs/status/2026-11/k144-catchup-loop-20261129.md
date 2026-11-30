@@ -99,6 +99,34 @@ shared loopback (below); which of these matters, if any, was not examined. Each 
 | `test_stop_blocked_stderr` | 1 of 339 | an `efsd` had not exited 55 s after `SIGTERM` with its stderr pipe full |
 | `test_pump_logging` | 1 of 121 | `data ops served but no iostats line` (2 against 4) |
 
+## Whose bytes the old sightings returned (Nov 30)
+
+**NOTRUN for all four sightings: no returned bytes were kept.** Asked: compare what each wrong `read()` returned with
+every file of its run, to tell another file's content from stale, zero or unknown bytes. Looked on the ORCD shared home
+(`sha256sum -c` of the Nov 19 `SHA256SUMS` passed) and listed the failing runs' work directories on `fstor007`: gone.
+
+| sighting | file read | kept of the returned bytes | probe mount's log | writer mount's log |
+|---|---|---|---|---|
+| Nov 19, 3 members | `r1/w1-00651` | the word `mismatch` | 0 `inode-rpc: retry`, 0 `why=recv` | retries, no `why=recv` |
+| Nov 19, 3 members | `r1/w1-00000` | the word `mismatch` | 0 and 0 | one `why=recv` (`type=47 rc=-6 nid=3`), 5.2 s before the probe mount started |
+| Nov 19, 5 members | `r1/w0-00001` | the word `mismatch` | 0 and 0 | retries, no `why=recv` |
+| Nov 29, 4 members | `r2/w2-00000` | length 47,831 (the full size), first difference at offset 0, not zeros there, second read right | not kept | not kept |
+
+- Nov 19: `~/efs-artifacts/e3c-20261119/`: `first/run-{3-2,3-3,5-2}.log` and, under `mismatch-dirs/`, daemon and mount
+  logs only. The harness of that day did not record length or offset.
+- Nov 29: `fail-853.log` (above) holds the line quoted and no bytes.
+- The inode number the probe mount saw, against the other mounts, was recorded in no sighting.
+
+**From now on** a hit names the bytes: [`classify.py`](../../../scripts/evidence/k144/classify.py), run by
+`e3_capture.py` for the first five hits of a run, compares the returned bytes with every name a writer set out to write
+in the run: equal to a file, the start of a longer one, a shorter one padded with zeros, the XOR of two, or, per 128 KiB
+block, a block of a file at offset 0, 128 KiB or 256 KiB; and says how many reads ago the same mount read that name. The
+capture also records whether the inode numbers differ between mounts and every mount's `inode-rpc: retry` lines.
+Checked on `fcstor013` (`587e15d2c` build): `K144_FORCE=other`, which answers a read with the file read before it, was
+reported as equal to that file, read 1 read before; `K144_FORCE=1` (one byte flipped) as no file. `classify.py` run
+alone checks each class on made-up files. The 5-loop series that was running on `fcstor013` uses it for runs started
+after Nov 30 02:09:29 EST.
+
 ## Environment and reproduction
 
 - No host is the gate's `fcstor007` (96 CPUs). `fcstor010` and `fcstor013`: 24 cores, gcc 11.5.0, Python 3.9.25,

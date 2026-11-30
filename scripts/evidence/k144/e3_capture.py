@@ -1,31 +1,60 @@
 #!/usr/bin/env python3
 """e3_capture.py [MEMBERS]: tests/test_e3_catchup.py unchanged, plus a capture on the wrong-read branch only (K144).
 
-Run from the root of a built tree. The test's source is read and one place in read_check() is extended: when a read
-returns bytes that differ from the acknowledged payload, the bytes are written first to <work>/k144-hit/N.got, then
-N.json gets the differing ranges, stat() of the name on every live mount, a second read on the same mount, a read
-through every other live mount and every member's raft-status. The test then fails as before and keeps its work
-directory (stores, member and mount logs). Nothing runs and nothing is printed while reads are right.
-K144_FORCE=1 flips one byte of the first read compared, to prove the capture works (the run then fails)."""
-import json, os, sys, threading, time, traceback
+Run from the root of a built tree. The test's source is read and extended in two places: Load.run() notes every name it
+is about to write, and read_check(), when a read returns bytes that differ from the acknowledged payload, writes the
+bytes first to <work>/k144-hit/N.got; N.json then gets the differing ranges, stat() of the name on every live mount
+(and whether the inode numbers differ), a second read on the same mount, a read through every other live mount, every
+member's raft-status, every mount's `inode-rpc: retry` and `why=recv` log lines and, for the first five hits, whose
+bytes they are (classify.py against every name noted). The test then fails as before and keeps its work directory
+(stores, member and mount logs). While reads are right only names are noted and nothing is printed.
+To prove the capture works (the run then fails): K144_FORCE=1 flips one byte of the first read compared;
+K144_FORCE=other instead answers a read with the bytes of the file read before it, which classify.py must name."""
+import collections, json, os, sys, threading, time, traceback
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from classify import classify  # noqa: E402
 
 test = Path.cwd() / 'tests' / 'test_e3_catchup.py'
 source = test.read_text()
 anchor = '    want = k.payload(name, sz(name))\n    if got == want:\n        return None\n'
 assert source.count(anchor) == 1, 'read_check() changed: update the anchor'
 source = source.replace(anchor, '    want = k.payload(name, sz(name))\n    got = k144_force(got)\n'
-                                '    if got == want:\n        return None\n    k144_capture(m, name, got, want)\n')
+                                '    recent = k144_seen(m.path.name, name)\n    if got == want:\n        return None\n'
+                                '    k144_capture(m, name, got, want, recent)\n')
+anchor = "            name = f'{self.rnd}/w{w}-{n:05d}'\n"
+assert source.count(anchor) == 1, 'Load.run() changed: update the anchor'
+source = source.replace(anchor, anchor + '            k144_names.append(name)\n')
+names = []  # every name a writer set out to write, all rounds
+history = collections.defaultdict(lambda: collections.deque(maxlen=64))  # mount -> names it read, oldest first
+history_lock = threading.Lock()
+
+
+def k144_seen(mount, name):
+    with history_lock:
+        before = list(history[mount])
+        history[mount].append(name)
+    return before
+
 lock = threading.Lock()
 count = [0]
 forced = [False]
+last = [None]
 
 
 def k144_force(got):
-    if os.environ.get('K144_FORCE') and not forced[0] and got:
+    mode = os.environ.get('K144_FORCE')
+    if not mode or forced[0] or not got:
+        return got
+    if mode == 'other':
+        before, last[0] = last[0], got
+        if before is None or before == got:
+            return got
         forced[0] = True
-        return bytes([got[0] ^ 1]) + got[1:]
-    return got
+        return before
+    forced[0] = True
+    return bytes([got[0] ^ 1]) + got[1:]
 
 
 def ranges(a, b):
@@ -47,7 +76,7 @@ def ranges(a, b):
     return out[:65]
 
 
-def k144_capture(m, name, got, want):
+def k144_capture(m, name, got, want, recent):
     with lock:
         count[0] += 1
         n = count[0]
@@ -85,20 +114,32 @@ def k144_capture(m, name, got, want):
                 return dict(len=len(data), right=data == want, same_as_first=data == got)
 
             step('stat', stat_all)
+            step('ino_differs', lambda: len({v['ino'] for v in info['stat'].values() if 'ino' in v}) > 1)
             step('again', lambda: read(m, 'again'))
             step('other_mounts', lambda: {x.path.name: read(x, x.path.name) for x in live if x is not m})
             step('raft_status', lambda: {i: G['k'].mgmt(G['env'], 'raft-status', G['c'].ep(i))[1]
                                          for i in sorted(G['c'].ports)})
             step('diff_ranges', lambda: ranges(got, want))
+            step('rpc_retry_lines', lambda: {x.path.name: [l for l in x.text().splitlines()
+                                                           if 'inode-rpc: retry' in l or 'why=recv' in l][-200:]
+                                             for x in list(G['c'].mounts)})
+            info['recent_reads'] = recent
+            if n <= 5:
+                step('classify', lambda: classify(got, name, list(names), G['sz'], G['k'].payload, recent))
         except BaseException:
             info['capture_failed'] = traceback.format_exc()
         try:
             (d / f'{n}.json').write_text(json.dumps(info, indent=1))
         finally:
             print('K144 HIT', n, name, 'on', m.path.name, 'saved under', d, flush=True)
+            c = info.get('classify')
+            if isinstance(c, dict):
+                print('K144 CLASS', n, json.dumps({k: c[k] for k in ('none', 'equal', 'cut', 'padded', 'xor', 'blocks')}),
+                      flush=True)
 
 
-G = dict(__name__='__main__', __file__=str(test), k144_force=k144_force, k144_capture=k144_capture)
+G = dict(__name__='__main__', __file__=str(test), k144_force=k144_force, k144_capture=k144_capture,
+         k144_seen=k144_seen, k144_names=names)
 sys.argv = [str(test)] + sys.argv[1:]
 sys.path.insert(0, str(test.parent))
 exec(compile(source, str(test), 'exec'), G)
