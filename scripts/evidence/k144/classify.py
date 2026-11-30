@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""classify.py (self-check when run): whose bytes did a wrong read return (K144)?
+"""classify.py [N.json]: whose bytes did a wrong read return (K144)? Without an argument it runs its self-check;
+with the N.json of an e3_capture.py hit it classifies the N.got beside it against every name r1..r5/w0..w2-00000..02999
+of tests/test_e3_catchup.py.
 
 classify(got, wanted, names, size, payload, recent) compares `got`, the bytes a read of `wanted` returned, with
 payload(n, size(n)) of every name in `names`:
@@ -9,9 +11,11 @@ payload(n, size(n)) of every name in `names`:
   xor     got is the XOR of two files, each padded with zeros (mixed parity)
   blocks  for each 128 KiB block of got that is not the wanted one: the files whose block at 0, 128 KiB or 256 KiB it is
           (a shorter one padded with zeros), or "zeros"
+  spans   for each of the first four places where got departs from the wanted file: how far it then equals a stretch of
+          another file (found anywhere in it by its first 32 bytes), and whether the rest of got is the wanted file's
 `recent` lists the names the same mount read before, oldest first; each match says how many reads ago it was read last
 (1: the one just before), or null. "none" is true when no file explains any of it."""
-import hashlib
+import hashlib, json, sys
 
 BLOCK = 128 * 1024
 KEY = 32  # bytes that identify a file's block: payloads are SHAKE-256 output
@@ -19,6 +23,13 @@ KEY = 32  # bytes that identify a file's block: payloads are SHAKE-256 output
 
 def xor(a, b):
     return (int.from_bytes(a, 'little') ^ int.from_bytes(b, 'little')).to_bytes(len(a), 'little')
+
+
+def same(a, b):
+    """length of the common start of a and b"""
+    n = min(len(a), len(b))
+    x = int.from_bytes(a[:n], 'little') ^ int.from_bytes(b[:n], 'little')
+    return n if not x else ((x & -x).bit_length() - 1) // 8
 
 
 def classify(got, wanted, names, size, payload, recent=()):
@@ -36,7 +47,7 @@ def classify(got, wanted, names, size, payload, recent=()):
         return dict(name=n, size=size(n), read_before=ago(n), **more)
 
     out = dict(wanted=wanted, got_len=len(got), names_compared=len(names), equal=[], cut=[], padded=[], xor=[],
-               blocks=[])
+               blocks=[], spans=[])
     want = payload(wanted, size(wanted))
 
     def starts(head, at):
@@ -73,8 +84,26 @@ def classify(got, wanted, names, size, payload, recent=()):
                 if got == xor(pa + bytes(len(got) - len(pa)), pb + bytes(len(got) - len(pb))):
                     seen.add((a, b))
                     out['xor'].append([hit(a), hit(b)])
+    i = 0
+    while len(out['spans']) < 4:
+        a = i + same(got[i:], want[i:])
+        if a >= len(got):
+            break
+        head, found, length = got[a:a + KEY], [], 0
+        for n in names if len(head) == KEY else ():
+            p = payload(n, size(n))
+            at = p.find(head)
+            if at >= 0 and n != wanted:
+                found.append(hit(n, at=at))
+                length = max(length, same(got[a:], p[at:]))
+        end = a + length
+        out['spans'].append(dict(offset=a, length=length, files=found,
+                                 rest_is_wanted=bool(length) and got[end:] == want[end:len(got)]))
+        if length and got[end:] == want[end:len(got)]:
+            break
+        i = a + max(length, 4096)
     out['none'] = not (out['equal'] or out['cut'] or out['padded'] or out['xor']
-                       or any(b['files'] for b in out['blocks']))
+                       or any(b['files'] for b in out['blocks'] + out['spans']))
     return out
 
 
@@ -100,8 +129,26 @@ def _check():
     r = run(payload('long', BLOCK) + payload('a', 300000)[BLOCK:], wanted='long')
     assert [b['offset'] for b in r['blocks']] == [BLOCK, 2 * BLOCK] and r['none']
     assert run(b'\x01' * 50000)['none'] and run(bytes(50000))['blocks'][0]['zeros']
+    r = run(payload('b', 2896) + payload('a', 50000)[2896:], recent=['b'])
+    span = r['spans'][0]
+    assert (span['offset'], span['length'], span['rest_is_wanted'], names_of(span['files'])) == (0, 2896, True, ['b'])
+    assert span['files'][0]['read_before'] == 1 and not r['blocks'][0]['files'] and not r['none']
+    r = run(payload('a', 8000) + payload('long', 9000)[100:600] + payload('a', 50000)[8500:])
+    assert (r['spans'][0]['offset'], r['spans'][0]['length'], r['spans'][0]['files'][0]['at']) == (8000, 500, 100)
+
+
+def _hit(path):
+    hit = json.load(open(path))
+    names = ['r%d/w%d-%05d' % (r, w, n) for r in range(1, 6) for w in range(3) for n in range(3000)]
+    return classify(open(path[:-len('json')] + 'got', 'rb').read(), hit['name'], names,
+                    lambda n: 4096 + (sum(n.encode()) * 7919) % (300 * 1024),  # sz() of tests/test_e3_catchup.py
+                    lambda n, s: hashlib.shake_256(n.encode()).digest(s),       # payload() of tests/k33_daemons.py
+                    hit.get('recent_reads', ()))
 
 
 if __name__ == '__main__':
-    _check()
-    print('classify.py self-check OK')
+    if len(sys.argv) > 1:
+        print(json.dumps(_hit(sys.argv[1])))
+    else:
+        _check()
+        print('classify.py self-check OK')

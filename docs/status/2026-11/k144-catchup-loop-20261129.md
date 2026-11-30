@@ -1,14 +1,37 @@
-# K144: loop of the E3 catch-up test under load after the Nov 29 sighting (Nov 29 2026)
+# K144: loop of the E3 catch-up test under load after the Nov 29 sighting (Nov 29 and 30 2026)
 
 Purpose: reproduce [K144](../k/K144.md) (blocks alpha) again and capture the first wrong read. Facts only, no fix, no
 product change. Earlier attempt: [Nov 20](k144-returning-read-20261120.md).
 
-Verdict: **NOT REPRODUCED**: 0 wrong reads in 3,315 rounds (663 runs) in five series on three hosts, among them 663
-`SIGTERM` restarts of member 1 in round 2, the shape of the sighting. **The loops wrote less than the failing run**
-(below): a median of about a sixth of its files per round in series 1 and 2, and of 27 to 55 % in series 3 to 5, where
-28 of 1,220 rounds reached 2,000 files (the failing run's first round: 2,442). Which read path answered, what the read
-gate saw, the member's applied index against the commit index at the read, and whose bytes were returned: **NOTRUN** (no
-wrong read to examine).
+Verdict: **REPRODUCED** (Nov 30, series 6): one wrong read in 4,742 rounds (949 runs) in six series on three hosts,
+with stores, member and mount logs and the returned bytes kept. The read returned the first 2,896 bytes of the file the
+same mount had read just before, then its own ([below](#the-hit-nov-30-in-posix-terms)). **The mechanism is not shown.**
+Series 1 to 5 had no wrong read in 3,315 rounds. The loops wrote less than the Nov 29 failing run
+([rates](#write-rate-against-the-failing-run)); the hit came in a series with a median of 427 files per round against
+that run's 2,442.
+
+## The hit (Nov 30), in POSIX terms
+
+Run 55 of the first E3 loop of series 6 (`fcstor013`, `587e15d2c`), round 3, 08:20:29 UTC:
+
+- Call: open and `read()` of a whole acknowledged file (`r3/w0-00001`, 47,831 bytes) through a new mount on member 2,
+  after its `SIGTERM` restart: the read returned about 0.40 s after the member logged `raft-host: up` (08:20:28.925),
+  1.22 s on the test's clock, which starts when the restart call returns.
+- Returned: success, 47,831 bytes. **Bytes 0 to 2,895 are bytes 0 to 2,895 of `r3/w2-00000`** (another file, 55,750
+  bytes); bytes 2,896 to the end are the written ones. No errno.
+- Expected: the written bytes, or a wait or an error.
+- `r3/w2-00000` is the file the same mount had read immediately before.
+- A second read on the same mount, made right afterwards, was right; so was a read through the surviving member's mount.
+  Both mounts gave inode 16885, the size 47,831 and the same mtime.
+- The probe mount's log holds no line between `fuse serving` and its unmount: no retry, timeout or error.
+- In the stores, each of the two files has its fragment 0 on node 4, fragment 1 on node 1 and fragment 2 on node 2 (the
+  returning member), and each file's first bytes were found at the start of its fragments 0 and 2.
+
+Not shown: where the 2,896 bytes were taken from (a client buffer still holding the previous reply, a reply that arrived
+late into a reused buffer, or a server), which fragment replies the mount used, which read path answered, what the
+member's read gate saw (Raft indices were sampled after the read: member 2, group 0, applied 12,809 of a leader's commit
+12,828), and whether the Nov 29 sighting was the same thing. That one read a file of the same size, also got the full
+length, wrong from offset 0, and a right second read; its bytes were not kept.
 
 ## The sighting, in POSIX terms
 
@@ -17,7 +40,8 @@ From the gate log on `587e15d2c` (`fcstor007`, 8-job gate;
 `24c9e15427bef25eff0c3a8ad4376de5df61a8978237e485c8e037fb7b12b412`):
 
 - Call: open and `read()` of a whole acknowledged file (`r2/w2-00000`, 47,831 bytes) through a new mount on member 1,
-  0.46 s after that member logged `raft-host: up` again after a `SIGTERM` restart (4 members, round 2).
+  after a `SIGTERM` restart (4 members, round 2), 0.46 s on the test's clock, which starts when the restart call
+  returns.
 - Returned: success, 47,831 bytes, different from the written bytes from offset 0, not zeros there. No errno.
 - Expected: the written bytes. A wait, or an error such as `EIO`, `EAGAIN` or `ETIMEDOUT`, would also keep the
   invariant.
@@ -50,6 +74,7 @@ and in some round-5 `SIGKILL` restarts.
 | 3 | `fcstor010`, 1 | `587e15d2c` | 66 of 66 | 330 | 66 / 25 | 0 | 1,481 of 1,481 |
 | 4 | `fcstor013`, 1 | `587e15d2c` | 67 of 67 | 335 | 67 / 29 | 0 | 1,483 of 1,483 |
 | 5 | `amd`, 1 | `587e15d2c` | 111 of 111 | 555 | 111 / 32 | 0 | 1,404 of 1,414 |
+| 6 | `fcstor013`, 5 | `587e15d2c` | 285 of 286 | 1,427 | 286 / 108 | **1** | 782 of 782 |
 
 - Series 1 ran 69 minutes (18:47 to 19:56 EST) and was stopped by hand with the stop file; runs in flight finished.
   A run took 86 to 133 s. 469,156 files were acknowledged; no probe read was counted bad.
@@ -59,6 +84,11 @@ and in some round-5 `SIGKILL` restarts.
   One E3 loop per host raised the files per round at the cost of rounds: about 400 rounds an hour on the three hosts
   together, against about 850 an hour on one host in series 1 and 2. Short runs before them to choose the number of E3
   loops (13 runs, 65 rounds) had no wrong read either; they are not in the table.
+- Series 6 ran 98 minutes from 01:43 EST until its hit stopped it (the loop starts no run after a hit). The capture was
+  replaced at 02:09:29 EST by one that compares the returned bytes with every file of the run in whole blocks; it found
+  none for this hit. The search for a stretch of another file
+  ([`classify.py`](../../../scripts/evidence/k144/classify.py), "spans") was added after the hit and run on the kept
+  bytes.
 - Both trees: `tests/test_e3_catchup.py` and `tests/k33_daemons.py` are the same. Product code differs: from
   `587e15d2c` to `0908af396` come the K205 forward and RDMA cut changes, a batch of efficiency changes (one makes the
   retirement of queued ReadIndex requests linear, `22648521b`) and the K206 client fix. So series 1 alone says little
@@ -81,14 +111,16 @@ Files acknowledged per round (`acked`, and `acked_while_down` while the victim w
 | series 3, all rounds | 330 | 1,338 (569 to 2,221) | 721 (253 to 1,578) | 0.46 |
 | series 4, all rounds | 335 | 1,284 (561 to 2,465) | 708 (258 to 1,630) | 0.46 |
 | series 5, all rounds | 555 | 670 (282 to 1,657) | 383 (104 to 1,017) | 0.43 |
+| series 6, rounds that finished | 1,427 | 427 (200 to 1,553) | 244 (50 to 1,071) | 0.42 |
 
-Rounds with 2,000 acknowledged files or more: 3 in series 1 and 2, 8 in series 3, 20 in series 4, none in series 5. So
-the returning member usually had less to catch up on, with fewer writes arriving, than in the one failing run seen. The
-probe made 60,015 reads in the five series, every one right and none transient.
+Rounds with 2,000 acknowledged files or more: 3 in series 1 and 2, 8 in series 3, 20 in series 4, none in series 5 or
+6. So the returning member usually had less to catch up on, with fewer writes arriving, than in the Nov 29 failing run.
+In the rounds that finished the probe made 83,940 reads, every one right and none transient (the round of the hit
+printed no count).
 
 ## Neighbour tests that failed (series 5, `amd` only)
 
-None of the 4,114 neighbour runs on the two `fcstor` hosts failed (series 3 and 4 ran the same tree as `amd`). On
+None of the 4,896 neighbour runs on the two `fcstor` hosts failed (series 3, 4 and 6 ran the same tree as `amd`). On
 `amd`, 10 of 1,414 did. That host differs in its system, Python, compiler, libfuse, store disk and in the port mode on a
 shared loopback (below); which of these matters, if any, was not examined. Each failed run's log is kept as
 `run1/n-<test>-fail-<run>.log`.
@@ -119,13 +151,14 @@ every file of its run, to tell another file's content from stale, zero or unknow
 
 **From now on** a hit names the bytes: [`classify.py`](../../../scripts/evidence/k144/classify.py), run by
 `e3_capture.py` for the first five hits of a run, compares the returned bytes with every name a writer set out to write
-in the run: equal to a file, the start of a longer one, a shorter one padded with zeros, the XOR of two, or, per 128 KiB
-block, a block of a file at offset 0, 128 KiB or 256 KiB; and says how many reads ago the same mount read that name. The
-capture also records whether the inode numbers differ between mounts and every mount's `inode-rpc: retry` lines.
-Checked on `fcstor013` (`587e15d2c` build): `K144_FORCE=other`, which answers a read with the file read before it, was
-reported as equal to that file, read 1 read before; `K144_FORCE=1` (one byte flipped) as no file. `classify.py` run
-alone checks each class on made-up files. The 5-loop series that was running on `fcstor013` uses it for runs started
-after Nov 30 02:09:29 EST.
+in the run: equal to a file, the start of a longer one, a shorter one padded with zeros, the XOR of two, per 128 KiB
+block a block of a file at offset 0, 128 KiB or 256 KiB, and, from each place where the bytes depart from the written
+ones, how far they equal a stretch of another file; and says how many reads ago the same mount read that name. The
+capture also records whether the inode numbers differ between mounts and every mount's `inode-rpc: retry` lines. The
+first version (all but the last comparison) was checked on `fcstor013`: `K144_FORCE=other`, which answers a read with
+the file read before it, was reported as equal to that file, read 1 read before; `K144_FORCE=1` (one byte flipped) as no
+file. `classify.py` run alone checks each comparison on made-up files; given the `1.json` of a hit it classifies the
+`1.got` beside it.
 
 ## Environment and reproduction
 
@@ -167,9 +200,11 @@ make -j8 all test-bins tests/faults/efsd tests/faults/mapttl-client
 sh scripts/evidence/k144/loop.sh /tmp/k144-out /tmp/k144-run 5 4500
 ```
 
-Series 3 to 5 use `1 10800` in place of `5 4500`; on a host without user namespaces, set `PORTS=18600-18699`. In that
-mode nothing kills what a timed-out test leaves behind: look for its daemons and mounts afterwards.
-[`summary.py`](../../../scripts/evidence/k144/summary.py) `/tmp/k144-out` prints the counts and rates of these tables.
+Series 6 used `5 43200` and ran on the series 4 build. `python3 scripts/evidence/k144/classify.py HITDIR/1.json` repeats
+the identification of a kept hit. Series 3 to 5 use `1 10800` in place of `5 4500`; on a host without user namespaces,
+set `PORTS=18600-18699`. In that mode nothing kills what a timed-out test leaves behind: look for its daemons and mounts
+afterwards. [`summary.py`](../../../scripts/evidence/k144/summary.py) `/tmp/k144-out` prints the counts and rates of
+these tables.
 
 `runs.tsv` in the output directory holds one line per run; a hit leaves `stop` and `hit-*.tar.gz`. Delete the run
 directory afterwards.
@@ -184,13 +219,19 @@ directory per host with `run1/`, `run1.summary` and `SHA256SUMS`:
 | `fcstor013` | `~/efs-artifacts/k144-20261129c/fcstor013/` | `c1e1d67beb0fea341ec21afecd7e278d32be5922409c4f4a080080ae2601464d` |
 | `amd` | `~/efs-artifacts/k144-20261129c/amd/` | `7ece2c5a7684fced09db762c0b9a5b31780310874833f3ccb634412864dfe1fa` |
 
+**Kept for the open K144 investigation**, `fcstor013` and the ORCD shared home, directory
+`~/efs-artifacts/k144-20261130/fcstor013/vol1/`: `hit-1-55.tar.gz` (the run's whole work directory: four stores, member
+and mount logs; 406 MB, sha256 `f66937bb5cb10e73c9ed5df0c4610abee028f0c9caa0ec730afd891e15797edf`),
+`hit-1-55-capture/` (`1.got` sha256 `568c0fd4d7abac649013bc72d4734cb624f7bf5562d887cf488f1da098be5392`, `1.json`
+`79db18ffb7aed7c275c3db36e1132fe004276db9f71b4a753e1d07a2f6d9b1dd`, `classify.out`), `e3-1-55.log`, `runs.tsv`.
+
 ## Limits
 
 - The hosts, their CPU counts and the load differ from the failing gate, which ran 8 jobs on 96 CPUs. One E3 loop
   beside the six neighbours, the tests of the failing window, still wrote a median of 27 to 55 % of the failing run's
   files per round. A loop with fewer neighbours, to write faster, was not run.
-- The one sighting gives no rate, and no host showed it, so the runs say nothing about a difference between hosts.
-  0 wrong reads here does not show the defect is gone on either tree.
+- One hit in 4,742 rounds gives no usable rate and says nothing about a difference between hosts or trees; devel
+  `0908af396` was run for 1,005 rounds only (series 1).
 - No tracing or status sampling ran beside the test, so member 1's applied and commit indices at the probe reads of
   these runs are not known; only the file counts and catch-up times above.
 - A second series with the member's read-path tracing was not run: without a hit rate it would only change the timing.

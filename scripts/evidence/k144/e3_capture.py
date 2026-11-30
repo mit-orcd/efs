@@ -134,7 +134,7 @@ def k144_capture(m, name, got, want, recent):
             print('K144 HIT', n, name, 'on', m.path.name, 'saved under', d, flush=True)
             c = info.get('classify')
             if isinstance(c, dict):
-                print('K144 CLASS', n, json.dumps({k: c[k] for k in ('none', 'equal', 'cut', 'padded', 'xor', 'blocks')}),
+                print('K144 CLASS', n, json.dumps({k: c[k] for k in ('none', 'equal', 'cut', 'padded', 'xor', 'blocks', 'spans')}),
                       flush=True)
 
 
