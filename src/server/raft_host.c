@@ -234,6 +234,11 @@ struct host_fin_item {
                       * HOST_FIN_ABORT: COMMIT never proposed, decide ABORT */
 };
 #define HOST_FIN_ABORT 2
+/* A retire-only finisher item: all a TXN_RETIRE names. */
+struct host_retire {
+    struct efs_txid t;
+    uint32_t coord;
+};
 
 /* Apply-result ring slots per group. Power of 2. Must exceed the most
  * applies that can land inside one host_propose_wait window (the wait
@@ -3657,14 +3662,17 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     return rc;
 }
 
-/* Target shard of one TXN_BATCH command: the PREPARE key's shard or the
- * RESOLVE shard. UINT32_MAX when the command is too short to name one. */
+/* Target shard of one TXN_BATCH command: the PREPARE key's shard, else the
+ * shard the command names. UINT32_MAX when it is too short to name one, and
+ * for a TXN_RETIRE of any other length than its own. */
 static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
 {
     if (cmd[0] == EFS_MD_CMD_RESOLVE)
         return clen >= 22 ? rd32be(cmd + 17) : UINT32_MAX;
     if (cmd[0] == EFS_MD_CMD_DROP)
         return clen >= 21 ? rd32be(cmd + 17) : UINT32_MAX;
+    if (cmd[0] == EFS_MD_CMD_TXN_RETIRE) /* the apply halts on any other length */
+        return clen == HOST_RETIRE_LEN ? rd32be(cmd + 17) : UINT32_MAX;
     if (clen < 19 || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)
         return UINT32_MAX;
     uint32_t off = 19u + 4u * cmd[18];
@@ -3684,7 +3692,7 @@ static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
  * the remaining commands, as consecutive entries would not. */
 /* The TXN_BATCH frame check, shared by the apply and the W140 proposal gate
  * (host_tag_refused): EFS_ERR_UNSUPPORTED for a frame the apply halts on
- * (an inner tag other than PREPARE/RESOLVE/DROP, a bad count, length or shard),
+ * (an inner tag other than PREPARE/RESOLVE/DROP/TXN_RETIRE, a bad count, length or shard),
  * else EFS_OK with *foreign set when a command names another group's shard. */
 static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t group,
                                  int *foreign)
@@ -3696,7 +3704,7 @@ static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t grou
         return EFS_ERR_UNSUPPORTED;
     n = ((uint32_t)cmd[2] << 8) | cmd[3];
     if ((cmd[1] != EFS_MD_CMD_PREPARE && cmd[1] != EFS_MD_CMD_RESOLVE &&
-         cmd[1] != EFS_MD_CMD_DROP) ||
+         cmd[1] != EFS_MD_CMD_DROP && cmd[1] != EFS_MD_CMD_TXN_RETIRE) ||
         n < 2 || n > EFS_MD_TXN_BATCH_MAX)
         return EFS_ERR_UNSUPPORTED;
     for (i = 0, at = 4; i < n; i++, at += len) {
@@ -3911,7 +3919,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     efs_meta_gc_pending_apply_start(); /* D26: under the writers lock */
 #if EFS_FAULTS
     if ((cmd[0]==EFS_MD_CMD_APPEND_CATCHUP || cmd[0]==EFS_MD_CMD_PREPARE || cmd[0]==EFS_MD_CMD_DECIDE ||
-         cmd[0]==EFS_MD_CMD_DECIDE_GUARD || cmd[0]==EFS_MD_CMD_RESOLVE || cmd[0]==EFS_MD_CMD_DROP || cmd[0]==EFS_MD_CMD_TXN_BATCH) &&
+         cmd[0]==EFS_MD_CMD_DECIDE_GUARD || cmd[0]==EFS_MD_CMD_RESOLVE || cmd[0]==EFS_MD_CMD_DROP ||
+         (cmd[0]==EFS_MD_CMD_TXN_BATCH && !(clen>1 && cmd[1]==EFS_MD_CMD_TXN_RETIRE))) &&
         getenv("EFS_FAULT_TXN_APPLY_FILE") &&
         access(getenv("EFS_FAULT_TXN_APPLY_FILE"),F_OK)==0) {
         /* sync: test-only fault or debug hook */
@@ -5614,7 +5623,8 @@ static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
         return n >= 2 && at == clen;
     }
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
-        return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);
+        return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP ||
+                            cmd[1] == EFS_MD_CMD_TXN_RETIRE);
     if (cmd[0] == EFS_MD_CMD_SESSION)
         return clen > 1 && cmd[1] == HOST_SESS_GET;
     if (cmd[0] == EFS_MD_REQ_EXPIRY_SWITCH)
@@ -6061,7 +6071,7 @@ static int host_mark_durable_covered(struct efs_raft_host *h, uint8_t group,
  * (host_bg_propose / server_raft_host_pack_propose). A forwarded command
  * meets the same gate on the leader. A TXN_BATCH carries the tags of its
  * commands inside the frame: one the apply would halt on (inner tag other
- * than PREPARE/RESOLVE/DROP, malformed frame) is refused the same way; a foreign
+ * than PREPARE/RESOLVE/DROP/TXN_RETIRE, malformed frame) is refused the same way; a foreign
  * shard is a verdict at apply, not a halt, and passes. Logged at most once
  * per second, with the number of refusals suppressed since the previous
  * line. */
@@ -10730,10 +10740,11 @@ static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
 #if EFS_FAULTS
 static __thread int host_retire_by_shrink; /* the RETIRE_DROP hook below spares a shrink's own drive */
 #endif
-static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
-                            uint32_t coord)
+/* Propose n retires of `group` as one entry, cmd. The one answer counts for all of them: a TXN_BATCH applies each
+ * retire as its own entry would, so a refused one (its record is gone) leaves the others to apply. */
+static void host_retire_send(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen,
+                             uint32_t n)
 {
-    uint8_t cmd[HOST_RETIRE_LEN];
     int rc;
 
 #if EFS_FAULTS
@@ -10747,13 +10758,55 @@ static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
         return;
     }
 #endif
-    pack_retire(cmd, t, coord);
-    rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);
+    rc = host_bg_propose(h, group, cmd, clen, 0);
     /* Finisher and recovery threads both retire: statistics, relaxed. */
     if (rc == EFS_OK)
-        __atomic_fetch_add(&h->dec_retired, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&h->dec_retired, n, __ATOMIC_RELAXED);
     else
-        __atomic_fetch_add(&h->dec_retire_fail, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&h->dec_retire_fail, n, __ATOMIC_RELAXED);
+}
+
+static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
+                            uint32_t coord)
+{
+    uint8_t cmd[HOST_RETIRE_LEN];
+
+    pack_retire(cmd, t, coord);
+    host_retire_send(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 1);
+}
+
+/* K204: n <= EFS_MD_TXN_BATCH_MAX queued retires, one TXN_BATCH entry per coordinator group: a group's backlog costs
+ * one round, where one round each fell behind the publications. An entry that is not answered OK is left to the
+ * decision sweeper, as a single retire is. r is reordered. */
+static void host_txn_retire_many(struct efs_raft_host *h, struct host_retire *r, uint32_t n)
+{
+    uint8_t cmd[4 + EFS_MD_TXN_BATCH_MAX * (2 + HOST_RETIRE_LEN)];
+
+    while (n) {
+        uint8_t group = efs_raft_shard_group(r[0].coord);
+        uint32_t i, m = 0, left = 0, len = 4;
+
+        for (i = 0; i < n; i++) {
+            if (efs_raft_shard_group(r[i].coord) != group) {
+                r[left++] = r[i];
+                continue;
+            }
+            cmd[len] = 0;
+            cmd[len + 1] = HOST_RETIRE_LEN;
+            pack_retire(cmd + len + 2, &r[i].t, r[i].coord);
+            len += 2 + HOST_RETIRE_LEN;
+            m++;
+        }
+        cmd[0] = EFS_MD_CMD_TXN_BATCH;
+        cmd[1] = EFS_MD_CMD_TXN_RETIRE;
+        cmd[2] = 0;
+        cmd[3] = (uint8_t)m;
+        if (m == 1) /* a batch holds two or more */
+            host_retire_send(h, group, cmd + 6, HOST_RETIRE_LEN, 1);
+        else
+            host_retire_send(h, group, cmd, len, m);
+        n = left;
+    }
 }
 
 /* RESOLVE one shard of a decided transaction. *refused: the failure is that shard's own answer (our apply's
@@ -10821,10 +10874,6 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
     uint8_t cg = efs_raft_shard_group(it->coord);
     int dec = EFS_TXN_ABORT, rc, i, hint = -1;
 
-    if (it->retire_only == 1) {
-        host_txn_retire(h, &it->t, it->coord);
-        return;
-    }
     /* W64: the coordinator never proposed COMMIT and its own DECIDE ABORT
      * failed (typically NOT_PRIMARY: the coordinator group's leader stepped
      * down or died mid-transaction). Its PREPAREs would otherwise hold the
@@ -10987,10 +11036,31 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
     host_txn_retire(h, &it->t, it->coord);
 }
 
+/* Under fin_mu, with an item queued. Takes the retire-only items at the head, in order and at most one entry's worth,
+ * into r and returns their number; with another kind at the head takes that one item into *it and returns 0. */
+static uint32_t host_fin_take(struct efs_raft_host *h, struct host_fin_item *it, struct host_retire *r)
+{
+    uint32_t n = 0;
+
+    while (n < EFS_MD_TXN_BATCH_MAX && h->fin_n && h->fin[h->fin_head].retire_only == 1) {
+        r[n].t = h->fin[h->fin_head].t;
+        r[n++].coord = h->fin[h->fin_head].coord;
+        h->fin_head = (h->fin_head + 1) % HOST_FIN_MAX;
+        h->fin_n--;
+    }
+    if (!n) {
+        *it = h->fin[h->fin_head];
+        h->fin_head = (h->fin_head + 1) % HOST_FIN_MAX;
+        h->fin_n--;
+    }
+    return n;
+}
+
 static void *host_fin_thread(void *arg)
 {
     struct efs_raft_host *h = arg;
     struct host_fin_item it;
+    struct host_retire r[EFS_MD_TXN_BATCH_MAX];
 
     while (h->fin_running) {
         pthread_mutex_lock(&h->fin_mu);
@@ -11000,11 +11070,12 @@ static void *host_fin_thread(void *arg)
             pthread_mutex_unlock(&h->fin_mu);
             break;
         }
-        it = h->fin[h->fin_head];
-        h->fin_head = (h->fin_head + 1) % HOST_FIN_MAX;
-        h->fin_n--;
+        uint32_t n = host_fin_take(h, &it, r);
         pthread_mutex_unlock(&h->fin_mu);
-        host_fin_one(h, &it);
+        if (n)
+            host_txn_retire_many(h, r, n);
+        else
+            host_fin_one(h, &it);
     }
     return NULL;
 }
@@ -11104,7 +11175,7 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     uint32_t coord, i, nsh, shards[EFS_TXN_MAX_PART + 1], n;
     int dec = EFS_TXN_ABORT, rc, j;
 
-    h->rec_found++;
+    __atomic_fetch_add(&h->rec_found, 1, __ATOMIC_RELAXED);
     coord = efs_txn_coordinator(&rec->t, &rec->parts);
     n = pack_decide(cmd, &rec->t, coord, EFS_TXN_ABORT, &rec->parts);
     rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, n, 1);
@@ -11118,9 +11189,9 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
         pack_drop(drop, &rec->t, shard);
         rc = host_bg_propose(h, efs_raft_shard_group(shard), drop, 21, 1);
         if (rc == EFS_OK)
-            h->rec_unknown++;
+            __atomic_fetch_add(&h->rec_unknown, 1, __ATOMIC_RELAXED);
         else
-            h->rec_fail++;
+            __atomic_fetch_add(&h->rec_fail, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u "
                 "unknown decision (reclaimed) -> drop rc=%d\n", shard, coord, rc);
         return;
@@ -11128,13 +11199,13 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     if (rc == EFS_ERR_PROTO) {
         dec = EFS_TXN_COMMIT; /* committed; only its RESOLVEs were lost */
     } else if (rc != EFS_OK) {
-        h->rec_fail++;
+        __atomic_fetch_add(&h->rec_fail, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u age=%.1fs "
                 "decide-abort rc=%d (retry next pass)\n", shard, coord,
                 (double)(now_ns() - txid_ns(&rec->t)) / 1e9, rc);
         return;
     } else {
-        h->rec_aborted++;
+        __atomic_fetch_add(&h->rec_aborted, 1, __ATOMIC_RELAXED);
     }
     /* Every participant the record names, plus the shard we found it on
      * (a record's part list always includes its own shard, but do not
@@ -11155,13 +11226,13 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     struct host_resolve_miss miss;
     rc = host_resolve_shards(h, &rec->t, shards, nsh, dec, 0, &miss);
     if (rc != EFS_OK) {
-        h->rec_fail++;
+        __atomic_fetch_add(&h->rec_fail, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u resolve sh=%u "
                 "dec=%d rc=%d refused=%u unanswered=%u (retry next pass)\n", shard, miss.sh, dec, rc,
                 miss.refused, miss.unanswered);
         return;
     }
-    h->rec_resolved++;
+    __atomic_fetch_add(&h->rec_resolved, 1, __ATOMIC_RELAXED);
     efs_telemetry_log(0, "raft-host: txn-recover shard=%u coord=%u parts=%u "
             "age=%.1fs -> %s pin_only=%u tx=%016llx%016llx\n", shard, coord, rec->parts.n,
             (double)(now_ns() - txid_ns(&rec->t)) / 1e9,
@@ -11251,7 +11322,8 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         free(recs);
         return 1; /* retried next pass */
     }
-    for (i = 0; i < n && h->gc_running && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
+    for (i = 0; i < n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
         uint64_t born = txid_ns(&recs[i].t);
         uint32_t coord = efs_txn_coordinator(&recs[i].t, &recs[i].parts);
 
@@ -11314,7 +11386,7 @@ static void host_txn_recover_pass(struct efs_raft_host *h)
             seen[shard] = 1;
             *cursor = (shard + 1) & EFS_KV_SHARD_MASK;
             done++;
-            h->rec_scans++;
+            __atomic_fetch_add(&h->rec_scans, 1, __ATOMIC_RELAXED);
             n = 0;
             if (efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK)
                 continue; /* mark stays; retried next pass */
@@ -12370,7 +12442,7 @@ static int host_gc_expiry_pass(struct efs_raft_host *h,uint8_t group,uint32_t an
     /* Spread the previous eight-file burst across short fair yields. The
      * existing 50ms ceiling still bounds a slow operation between checks. */
     unsigned processed=0,attempts=0;int progress=0,skipped=0;
-    for(unsigned i=0;i<page.count && attempts<2 && h->gc_running;i++) {
+    for(unsigned i=0;i<page.count && attempts<2 && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE);i++) {
         if(!host_expiry_due_covered(h,&page.rows[i])) {
             efs_expiry_index_key(page.rows[i].ino,page.rows[i].generation,
                                 page.rows[i].deadline_ns,h->expiry_resume[slot]);
@@ -12400,7 +12472,7 @@ static int host_gc_expiry_pass(struct efs_raft_host *h,uint8_t group,uint32_t an
 static int host_gc_expiry_groups(struct efs_raft_host *h)
 {
     int progress = 0;
-    for (int g = 0; g < HOST_NGROUPS && h->gc_running; g++) {
+    for (int g = 0; g < HOST_NGROUPS && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); g++) {
         if (!__atomic_load_n(&h->g[g].hosted, __ATOMIC_ACQUIRE)) continue;
         pthread_mutex_lock(&h->mu);
         int leader = h->g[g].r && efs_raft_role(h->g[g].r) == EFS_RAFT_LEADER;
@@ -17197,7 +17269,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * batch whose answer is a refusal although its intents applied, as
          * a conflict in one PREPARE of the batch leaves the others'
          * (tests/test_pub_unit_forward_abort.py). */
-        if (rc == EFS_OK && clen && cmd[0] == EFS_MD_CMD_TXN_BATCH) {
+        if (rc == EFS_OK && clen > 1 && cmd[0] == EFS_MD_CMD_TXN_BATCH &&
+            cmd[1] != EFS_MD_CMD_TXN_RETIRE) {
             const char *d = getenv("EFS_FAULT_FWD_TXN_STALE");
             char flag[4096];
             if (d && *d && h->s &&

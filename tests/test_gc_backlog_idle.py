@@ -42,7 +42,7 @@ yield_code=thread[thread.index('uint64_t idle_end ='):]
 assert 'now_us_()' not in yield_code
 assert 'maintenance_at = orphan_full ? 0 : efs_iostats_now_us() + (uint64_t)GC_LOOP_MS * 1000' in thread
 assert 'if (maintenance) host_dir_spread_pass(h)' in thread
-assert 'attempts<2 && h->gc_running' in s
+assert 'attempts<2 && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE)' in s
 assert 'expiry_at = efs_iostats_now_us() +\n                            20000' in thread
 assert 'trunc_progress+=trunc.progress;trunc_capped|=trunc.capped;' in thread
 assert 'host_gc_backlog_idle(GC_BACKLOG_IDLE_MS,trunc_capped,0,trunc_progress)' in thread

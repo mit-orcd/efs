@@ -53,6 +53,7 @@ static void efs_buf_pressure_scratch(int published){(void)published;}
 static void efs_buf_pressure_scratch_arm(void){}
 static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
+static int overdue_after;static int __attribute__((unused)) efs_buf_pressure_overdue(void){return overdue_after&&drains>=overdue_after;}
 static int starved;static int efs_buf_pressure_wait(uint64_t end){waits++;now=end-now<100?end:now+100;available=!starved;return now==end?EFS_ERR_BUSY:EFS_OK;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;unreserves++;}
@@ -97,6 +98,9 @@ drain_rc=EFS_ERR_BUSY;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit);
 drain_rc=-99;assert(fuse_write_admit(1048576)==-EIO&&!credit);
 /* K171: a drain with no known outcome is not this write()'s error: it waits and is admitted when room appears */
 drain_rc=EFS_ERR_IO;waits=0;assert(!fuse_write_admit(1048576)&&credit&&waits==1);efs_buf_unreserve();
+/* K171: a writer whose own wait is over gets no further drain, whatever the pass would still offer */
+{int before=drains;drain_rc=0;cohorts_to_free=100;available=0;waits=0;overdue_after=drains+1;
+ assert(fuse_write_admit(1048576)==-EAGAIN&&!credit&&drains==before+1&&!waits);overdue_after=0;cohorts_to_free=1;drain_rc=EFS_ERR_IO;}
 /* and the write() fails with EIO when it ends without room: two drains of that file, however often it wakes */
 int lost_before=drains;
 available=0;starved=1;deadline=1000;now=1;waits=0;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);

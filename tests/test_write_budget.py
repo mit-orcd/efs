@@ -134,6 +134,8 @@ static int gated,gate_rc,gate_waits,refuse_in_pass; /* the store refuses during 
 static int efs_fuse_write_admitted(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;if(refuse_in_pass){refusals++;refuse_in_pass=0;}return FUSE_UNIT_GATED;}stored++;return (int)n;}
 static int efs_fuse_write_buf_admitted(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;if(gated){gated--;if(refuse_in_pass){refusals++;refuse_in_pass=0;}return FUSE_UNIT_GATED;}stored++;return 4096;}
 static struct efs_wait *gate_wait;
+static unsigned gate_ends;
+static void efs_client_unit_gate_end(struct efs_wait *w) {gate_ends++;if(w->since_ms)efs_wait_end(w,NULL);}
 static int efs_client_unit_gate_wait(uint64_t i,uint64_t o,uint64_t n,struct efs_wait *w) {
  assert(i==42&&!o&&n==4096);
  /* Nothing is held across the wait. */
@@ -166,9 +168,9 @@ int main(void) {
   rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
   assert(rc==4096&&report_released==2&&buffer_released==1&&stored==1);
   /* Refused twice at a unit gate: credits given back before each wait, one wait across the passes. */
-  report_released=buffer_released=stored=gate_waits=0;gate_wait=0;gated=2;gate_rc=EFS_OK;
+  report_released=buffer_released=stored=gate_waits=0;gate_wait=0;gated=2;gate_rc=EFS_OK;gate_ends=0;
   rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);
-  assert(rc==4096&&gate_waits==2&&report_released==3&&buffer_released==3&&stored==1);
+  assert(rc==4096&&gate_waits==2&&report_released==3&&buffer_released==3&&stored==1&&gate_ends==1);
   /* The wait gives up: the write is refused, nothing accepted. */
   report_released=buffer_released=stored=gate_waits=0;gate_wait=0;gated=1;gate_rc=EFS_ERR_BUSY;
   rc=mode?efs_fuse_write_buf_run(NULL,&buf,0,&fi):efs_fuse_write_run(NULL,NULL,4096,0,&fi);

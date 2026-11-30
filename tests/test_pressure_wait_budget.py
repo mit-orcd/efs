@@ -20,10 +20,14 @@ code=r'''
 #include <stdio.h>
 #include <string.h>
 #define efs_buf_pressure_wait native_pressure_wait
+/* This harness's deadlines are on its own clock, not progress.c's (test_k171_buffer_admission.py runs the real one). */
+#define efs_buf_pressure_overdue native_pressure_overdue
 #include "src/client/progress.c"
 #include "src/client/bufpool.c"
 uint64_t efs_dcache_puts_done(void){return 0;}
 #undef efs_buf_pressure_wait
+#undef efs_buf_pressure_overdue
+static int efs_buf_pressure_overdue(void){return 0;}
 #define FUSE_PRESSURE_CONTENDED 1
 #define HELD_BYTES (32u << 20)
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}

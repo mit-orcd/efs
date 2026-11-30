@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""K171: the metadata proof of an fsync starts when every COMMIT has ended or at
-the proof reserve before the real end, never for lack of progress: a COMMIT
-still running when the proof starts gets its fragments marked degraded.
+"""K171: the metadata proof of an fsync starts when every COMMIT has ended or, for
+an operation with an end, at the proof reserve before it; never for lack of
+progress: a COMMIT still running when the proof starts gets its fragments marked
+degraded.
 
 commit_group_wait of src/client/data_commit.c over the real progress.c with a
 stopped clock; then the whole proof (test_data_commit.c's slow-member case)
@@ -83,32 +84,40 @@ static void stays(struct waiter *w, uint64_t ms) {
     unsigned n = SLEPT();
     clock_by(ms, 0); UNTIL(SLEPT() > n || LOAD(w->done)); assert(!LOAD(w->done));
 }
-/* A plain fsync, 60 s: two COMMITs answer at once, B is 30 s there. A third
- * that answers at 40 s is waited for, so the proof starts with all ended; one
- * that never answers leaves the proof its reserve, at 55 s. */
-static void plain_fsync(int outer, int third_answers) {
+/* 60 s for the COMMITs: two answer at once. With an end (no scope here) a
+ * third that never answers leaves the proof its reserve, at 55 s. A plain
+ * fsync runs in a scope with no end: no reserve, the third is waited for until
+ * it answers, at 57 s too, or until its own end at 60 s. */
+static void sixty(int outer, uint64_t third_at, int answered) {
     fresh();
     uint64_t from = fake_now;
     struct waiter w = { .end = from + 60000, .outer = outer }; start(&w);
     commit_ends(1, 1); commit_ends(1, 1);
-    stays(&w, 40000);
-    if (third_answers) commit_ends(1, 0);
-    else { stays(&w, 14999); clock_by(1, 0); }
+    int reserved = !outer && !answered;
+    if (reserved) { stays(&w, 54999); clock_by(1, 0); }
+    else { stays(&w, third_at); commit_ends(answered, 0); }
     ended(&w);
-    assert(fake_now - from == (third_answers ? 40000 : 55000));
-    assert(g.completed == (third_answers ? 3u : 2u));
+    assert(fake_now - from == (reserved ? 55000 : third_at));
+    assert(g.completed == (reserved ? 2u : 3u));
 }
 /* No COMMIT ends, or one does and then nothing: B passes several times and the
- * wait stays, to the reserve. Inside an enclosing scope too, where progress.c
- * would end a wait for lack of progress. */
+ * wait stays, to the reserve. Inside an enclosing scope with no end there is no
+ * reserve: B and `deadline` pass and only the last COMMIT ends the wait. */
 static void silence_ends_nothing(int outer, int some_answer) {
     fresh();
     struct waiter w = { .end = fake_now + 10 * B, .outer = outer };
     uint64_t at = w.end - 5 * B / 2; start(&w); /* the reserve: a quarter, under 5 s */
     if (some_answer) { commit_ends(1, 1); commit_ends(0, 1); }
     for (int i = 0; i < 6; i++) stays(&w, B);
-    clock_by(at - fake_now - 1, 1); assert(!LOAD(w.done));
-    clock_by(1, 0); ended(&w);
+    if (outer) {
+        for (int i = 0; i < 6; i++) stays(&w, B);
+        while (g.completed < 2) commit_ends(0, 1);
+        commit_ends(0, 0);
+    } else {
+        clock_by(at - fake_now - 1, 1); assert(!LOAD(w.done));
+        clock_by(1, 0);
+    }
+    ended(&w);
 }
 /* Answers keep coming: the proof starts the reserve (a quarter of what was
  * left, at most 5 s) before the end all the same. */
@@ -149,9 +158,11 @@ int main(void) {
     for (int outer = 0; outer < 2; outer++)
         for (int some = 0; some < 2; some++)
             silence_ends_nothing(outer, some);
-    for (int outer = 0; outer < 2; outer++)
-        for (int third = 0; third < 2; third++)
-            plain_fsync(outer, third);
+    sixty(0, 40000, 1);
+    sixty(0, 0, 0);
+    sixty(1, 35000, 1);
+    sixty(1, 57000, 1);
+    sixty(1, 60000, 0);
     reserve(800, 200);
     reserve(40 * B, 5000);
     enclosing_end_clips();
