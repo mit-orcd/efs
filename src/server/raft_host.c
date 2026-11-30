@@ -10637,12 +10637,26 @@ static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
 /* RETIRE at the coordinator once every RESOLVE verdict is in. Best effort:
  * a lost RETIRE leaves a live decision the sweeper retires after
  * HOST_REC_AGE_NS (host_txn_decision_sweep). */
+#if EFS_FAULTS
+static __thread int host_retire_by_shrink; /* the RETIRE_DROP hook below spares a shrink's own drive */
+#endif
 static void host_txn_retire(struct efs_raft_host *h, const struct efs_txid *t,
                             uint32_t coord)
 {
     uint8_t cmd[HOST_RETIRE_LEN];
     int rc;
 
+#if EFS_FAULTS
+    /* Test hook (tests/test_k204_pin_finish.py): while EFS_FAULT_RETIRE_DROP_FILE names an existing file the finisher,
+     * the recovery pass and the decision sweep propose no TXN_RETIRE: a decided record stands, as when its coordinator
+     * stopped and no sweep has reached it. */
+    const char *drop = getenv("EFS_FAULT_RETIRE_DROP_FILE");
+    if (drop && !host_retire_by_shrink && access(drop, F_OK) == 0) {
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: fault: TXN_RETIRE not proposed\n");
+        return;
+    }
+#endif
     pack_retire(cmd, t, coord);
     rc = host_bg_propose(h, efs_raft_shard_group(coord), cmd, HOST_RETIRE_LEN, 0);
     /* Finisher and recovery threads both retire: statistics, relaxed. */
@@ -11001,6 +11015,56 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     host_txn_retire(h, &rec->t, coord);
 }
 
+/* Finish a decided transaction: RESOLVE every participant with the recorded verdict, then RETIRE.
+ * Every command is replay-safe, so this may run beside the publisher, the finisher and the sweeper;
+ * the RETIRE is proposed only after every RESOLVE answered OK. */
+static int host_decision_drive(struct efs_raft_host *h, const struct efs_txid *t,
+                               const struct efs_txn_parts *parts, uint32_t coord, int decision)
+{
+    uint8_t cmd[22];
+
+    for (uint32_t i = 0; i < parts->n; i++) {
+        pack_resolve(cmd, t, parts->shard[i], decision);
+        int rc = host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    host_txn_retire(h, t, coord);
+    return EFS_OK;
+}
+
+/* K204: a publication decided but not retired (its coordinator stopped) keeps every shrink of the
+ * file out until the decision sweep comes round, tens of seconds. A shrink finishes those it finds.
+ * An undecided one is left alone. Needs a ReadIndex of the inode's group. */
+#define HOST_PIN_FINISH 4u
+static void host_pins_finish(struct efs_raft_host *h, efs_ino_t ino)
+{
+    struct efs_txid t[HOST_PIN_FINISH];
+    struct efs_txn_parts parts[HOST_PIN_FINISH];
+    struct efs_meta_row row;
+    uint32_t n = 0, shard = efs_kv_inode_shard(ino);
+
+    if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK ||
+        efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n) != EFS_OK)
+        return; /* the shrink itself reports the state */
+    for (uint32_t i = 0; i < n; i++) {
+        int decision = EFS_TXN_UNDECIDED;
+
+        if (efs_txn_decision_get(h->kv, shard, &t[i], &decision) != EFS_OK ||
+            (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT))
+            continue; /* undecided: its publisher or the recovery pass decides it */
+#if EFS_FAULTS
+        host_retire_by_shrink = 1;
+#endif
+        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision);
+#if EFS_FAULTS
+        host_retire_by_shrink = 0;
+#endif
+        APPLY_LOG("raft-host: truncate-pin-finish ino=%llu dec=%d rc=%d\n",
+                  (unsigned long long)ino, decision, rc);
+    }
+}
+
 /* Decision sweeper (W83). A live decision older than HOST_REC_AGE_NS on a
  * shard this node leads belongs to a proposer that died (or lost its
  * RETIRE) between DECIDE and RETIRE. Its participants are in the record,
@@ -11022,9 +11086,7 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
 {
     struct efs_txn_decision_rec *recs;
     struct efs_txn_decision_page pg;
-    uint8_t cmd[22];
-    uint32_t n = 0, i, j;
-    int rc;
+    uint32_t n = 0, i;
 
     shard &= EFS_KV_SHARD_MASK;
     recs = calloc(HOST_REC_MAX, sizeof(*recs));
@@ -11048,18 +11110,8 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
                 shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
                 (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
-        for (j = 0; j < recs[i].parts.n; j++) {
-            pack_resolve(cmd, &recs[i].t, recs[i].parts.shard[j], recs[i].decision);
-            rc = host_bg_propose(h, efs_raft_shard_group(recs[i].parts.shard[j]),
-                                 cmd, 22, 1);
-            if (rc != EFS_OK)
-                break;
-        }
-        if (j < recs[i].parts.n) {
-            h->dec_sweep_fail++;
-            continue; /* retried on a later round; the decision stays live */
-        }
-        host_txn_retire(h, &recs[i].t, coord);
+        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision) != EFS_OK)
+            h->dec_sweep_fail++; /* retried on a later round; the decision stays live */
     }
     free(recs);
     if (pg.live)
@@ -24823,6 +24875,86 @@ collect:
 
 /* SETATTR SIZE (D25 protocol §2.1): one TRUNCATE entry on the inode group. */
 
+/* K204: a truncate's mark transaction holds the request's identity (ino and op id) as a shared guard on a key no row
+ * ever has, on the first participant beside the inode shard. */
+static int host_trunc_req_key(efs_ino_t ino, const struct efs_opid_req *q, const struct efs_txn_parts *parts,
+                              uint8_t *key, uint32_t *klen)
+{
+    return parts->n < 2 ? EFS_ERR_NOT_FOUND :
+        efs_kv_key_trunc_req(parts->shard[1], ino, q->id.client_uuid, q->id.session_epoch, q->id.seq, key, klen);
+}
+
+static int host_trunc_req_prepare(struct host_mtime_ctx *ctx, const struct efs_txid *t,
+                                  const struct efs_txn_parts *parts, efs_ino_t ino, const struct efs_opid_req *q)
+{
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_GUARD_WIRE] = {0}; /* observed version 0: the row is never written */
+    uint8_t cmd[18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + EFS_TXN_GUARD_WIRE];
+    uint32_t klen = 0, n = 0;
+    int rc = host_trunc_req_key(ino, q, parts, key, &klen);
+
+    if (rc == EFS_OK)
+        rc = host_prep_raw_pack(cmd, &n, EFS_TXN_GUARD, t, parts, key, klen, pay, sizeof(pay));
+    if (rc != EFS_OK)
+        return rc;
+    if (!ctx->batch.cap)
+        host_txn_batch_init(&ctx->batch, HOST_TXN_BATCH_BYTES, 0, ctx->refs, &ctx->nrefs,
+                            (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])));
+    return host_txn_batch_add(ctx->base.host, &ctx->batch, efs_raft_shard_group(parts->shard[1]), cmd, n,
+                              ctx->base.hint);
+}
+
+/* K204: a copy of this request on a member that stopped may have left its marks, which refuse this one until recovery
+ * finds them old. Finish the first unfinished transaction of this same request that holds a lane this attempt must pin:
+ * DECIDE ABORT as recovery does (PROTO: it committed), then every RESOLVE and the RETIRE. Another request's marks are
+ * not touched. Needs a ReadIndex of both groups. Returns 1 when it drove one. noinline: it holds a record-sized
+ * buffer, which would join the frame of host_truncate_lazy. */
+__attribute__((noinline))
+static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid_req *q,
+                                const struct efs_meta_pin_plan *plan, int *hint)
+{
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_TRUNC_NO_OWN")) /* a repeat leaves its own marks to the recovery pass */
+        return 0;
+#endif
+    for (uint32_t i = 0; i < plan->npins; i++) {
+        uint8_t ik[EFS_KV_KEY_MAX], key[EFS_KV_KEY_MAX], gk[EFS_KV_KEY_MAX], val[EFS_TXN_RECORD_MAX];
+        uint32_t il = 0, kl = 0, gl = 0, vl = sizeof(val);
+        struct efs_txid t;
+        struct efs_txn_parts parts;
+        struct host_resize_ctx rctx = {h, hint};
+
+        if (efs_kv_key_intent(plan->pins[i].key, plan->pins[i].klen, ik, &il) != EFS_OK ||
+            efs_kv_get(h->kv, ik, il, val, &vl) != EFS_OK ||
+            efs_txn_record_head_parse(val, vl, &t, &parts, NULL) != EFS_OK ||
+            host_trunc_req_key(ino, q, &parts, key, &kl) != EFS_OK ||
+            efs_kv_key_guard(key, kl, t.bytes, gk, &gl) != EFS_OK)
+            continue;
+        vl = sizeof(val);
+        if (efs_kv_get(h->kv, gk, gl, val, &vl) != EFS_OK)
+            continue; /* another request's */
+        int decision = EFS_TXN_ABORT;
+        int rc = host_resize_decide(&rctx, &t, &parts, EFS_TXN_ABORT);
+        if (rc == EFS_ERR_PROTO)
+            decision = EFS_TXN_COMMIT;
+        else if (rc != EFS_OK)
+            return 0; /* undecided here: the recovery pass drives it */
+        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision);
+        APPLY_LOG("raft-host: truncate-own-marks ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
+        return 1;
+    }
+    return 0;
+}
+
+/* K204: the mount drops the connection of a reply it stops waiting for. A handler that goes on after that (its member
+ * stopped and resumed) must not cut: the application may have been told the call failed. */
+static int host_caller_gone(efs_ino_t ino)
+{
+    if (!efs_tls_req_conn || !efs_conn_peer_closed(efs_tls_req_conn))
+        return 0;
+    APPLY_LOG("raft-host: truncate abandoned, its caller is gone ino=%llu\n", (unsigned long long)ino);
+    return 1;
+}
+
 /* D25 protocol §2.1: one TRUNCATE entry on the inode group. Capture the
  * row and a coherent lane EOF under ReadIndex, classify, propose, and on
  * STALE/BUSY recapture under the same opid; the receipt makes a retry of a
@@ -24890,6 +25022,8 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
+        if (rc == EFS_OK && size < ex->size)
+            host_pins_finish(h, ino); /* before the capture, which an unresolved one refuses */
         if (rc == EFS_OK)
             rc = efs_meta_apply_get_inode_tx(h->kv, ino, host_txn_coord, h, &row);
         if (rc == EFS_OK && !S_ISREG(row.mode))
@@ -24942,6 +25076,15 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
                       (unsigned long long)ino);
         if (rc != EFS_OK)
             break;
+        /* Checked before anything of another copy is touched and before anything is proposed. */
+        if (host_caller_gone(ino)) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        if (host_trunc_own_marks(h, ino, q, plan, &hint)) {
+            rc = EFS_ERR_BUSY;
+            continue; /* capture again */
+        }
         /* The lanes of the other group are pinned before the entry and resolved after it; the
          * entry is built from the captured row. */
         memset(&t, 0, sizeof(t));
@@ -24988,7 +25131,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             }
             guard.txid = txid;
             guard.parts = plan->parts;
-            /* One TXN_BATCH of exact-value PREPAREs for the other group's lanes, one wait. */
+            /* One TXN_BATCH of exact-value PREPAREs for the other group's lanes, one wait; the request's identity goes
+             * first, so no mark stands without it. */
+            rc = host_trunc_req_prepare(&pctx, &txid, &plan->parts, ino, q);
             for (uint32_t i = 0; i < plan->npins && rc == EFS_OK; i++)
                 rc = host_mtime_prepare(&pctx, &txid, &plan->parts, &plan->pins[i]);
             if (rc == EFS_OK)
@@ -25025,7 +25170,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 #if EFS_FAULTS
         host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE");
 #endif
-        rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
+        rc = host_caller_gone(ino) ? EFS_ERR_BUSY : host_propose(h, g, cmd, clen, &idx, &term, &hint);
         if (rc == EFS_OK)
             rc = host_wait_verdict(h, g, idx, term, &hint);
 #if EFS_FAULTS

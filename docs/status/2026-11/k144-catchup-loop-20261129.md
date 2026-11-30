@@ -207,7 +207,7 @@ version) `cbd27f8aa40f5c75ca7c930cc4a2f23ebd3df077afa2fbdb868a03f267e83d5e`;
 `intel2:~/efs-artifacts/k144-20261130/intel2/` `772979237fb4cbc40bd352fe57e6ec41641c3cb01b2f0ff7f975069accf3756f`.
 
 A harness that must not meet this can start children with `posix_spawn` or read in a process that starts none; whether
-efs should do anything about direct I/O is not a facts question. Reproduction, from the root of a built tree: forced on
+efs should do anything about direct I/O is open as [K214](../k/K214.md). Reproduction, from the root of a built tree: forced on
 every host with `fork_read.py 0` (`TRIALS=100`), natural with `TRIALS=1 VARIANTS=fork+store-before fork_read.py 60`
 under `MALLOC_ARENA_MAX=1`.
 

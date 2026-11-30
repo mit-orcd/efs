@@ -48,8 +48,8 @@ static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc) { (void)i; (void)
 static uint64_t waiting(void);
 /* Chunk i (inode i + 2) lives in shard i. As the real steal: off the dirty list. */
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
-                              uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
-    (void)ci; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs; (void)have;
+                              uint32_t *end, uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
+    (void)ci; (void)copy; (void)len; (void)bg; (void)seq; (void)end; (void)doff; (void)dlen; (void)obs; (void)have;
     int i = (int)ino - 2;
     uint64_t n = waiting();
     pthread_mutex_lock(&g_dcache.shard[i]);
@@ -65,8 +65,8 @@ static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32
 struct flush_pipe { int rc; };
 static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; }
 static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t x, uint8_t *copy, uint32_t len, uint64_t bg,
-                          uint64_t seq, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
-    (void)p; (void)i; (void)x; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
+                          uint64_t seq, uint32_t end, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
+    (void)p; (void)i; (void)x; (void)copy; (void)len; (void)bg; (void)seq; (void)end; (void)doff; (void)dlen; (void)obs;
     return EFS_OK;
 }
 static int flush_pipe_drain(struct flush_pipe *p) { (void)p; return EFS_OK; }

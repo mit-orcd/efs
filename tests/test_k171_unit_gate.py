@@ -46,7 +46,7 @@ void efs_buf_pressure_progress(void) {}
 static uint32_t data_chunk_size(void) { return CS; }
 /* Chunk state: every chunk has landed object ci+1; dirty[ci] unsettles it. */
 struct put_id { efs_ino_t ino; uint32_t ci; uint64_t gen; };
-struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen; int unpub; };
+struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen, committed_object, committed_seq; };
 static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER, g_dmu = PTHREAD_MUTEX_INITIALIZER;
 static struct put_id g_put[16];
 static struct dcache_ent g_ent[16];
@@ -57,9 +57,14 @@ static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; return ci; 
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &g_dmu; }
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci)
 { (void)s; (void)ino; return &g_ent[ci % 16]; }
-static int dcache_unpublished(const struct dcache_ent *e) { return e->unpub; }
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
+static __attribute__((unused)) int report_drop_chunk(efs_ino_t i, uint32_t c, int d, uint32_t *n, uint64_t *b, uint32_t *k)
+{ (void)i; (void)c; (void)d; (void)n; (void)b; (void)k; assert(0); return 0; } /* no byte is lost here */
+static __attribute__((unused)) void report_drop_rest(efs_ino_t i, uint32_t *n, uint64_t *b, uint32_t *k)
+{ (void)i; (void)n; (void)b; (void)k; assert(0); }
+void efs_client_map_opened(efs_ino_t i) { (void)i; }
+uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
 static int unit_wait_idle(efs_ino_t ino);
 ''' + unit_block.gate(w) + unit_block.block(w) + function('own_wait_expired') + r'''
 static void (*flush_hook)(int);
@@ -71,6 +76,10 @@ static int cut_runs, gated_report;
 static uint64_t cut_floor[4];
 int efs_dcache_flush_ino(efs_ino_t ino) { (void)ino; flushes++; if (flush_hook) flush_hook(flushes); return EFS_OK; }
 int efs_dcache_flush_all(void) { return efs_dcache_flush_ino(0); }
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
+int efs_client_session_fenced(void){return 0;}
 static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *resolved,
                                 struct efs_wait *applied)
 {

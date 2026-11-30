@@ -33,9 +33,12 @@ def fn(name):
 
 a = src.index('struct size_owed {')
 owed = src[a:src.index('static struct size_owed **report_owed_find', a)]
+a = src.index('struct cut_carried {')
+owed += src[a:src.index('};', a) + 3]
 owed += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved',
                                   'efs_client_append_closed', 'report_owed_keep', 'report_owed_claim',
-                                  'report_written_end', 'report_hold_file', 'report_size_hash', 'report_claim_sizes'))
+                                  'report_written_end', 'cut_carried_cmp', 'report_hold_file', 'report_cut_files',
+                                  'report_size_hash', 'report_claim_sizes'))
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -44,13 +47,24 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos;};
-struct report_held {efs_ino_t ino; uint32_t ci;};
-struct unit_sent {efs_ino_t ino;};
+struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};
 static uint64_t record_visits, cache_reads, index_allocs, hold_calls;
 static int scaling, fail_index;
 static efs_ino_t record_ino(const struct efs_chunk_rec *r){record_visits++;return r->ino;}
 static uint64_t ends[2][8];
 static uint64_t dcache_written_end(efs_ino_t ino,uint32_t ci){cache_reads++;if(scaling)return ino*100+ci;assert((ino==0||ino==7||ino==9)&&ci<8);return ends[ino==9][ci];}
+static unsigned data_chunk_size(void){return 131072;}
+static void efs_client_published_round(void){}
+static void unit_gate_cut(uint64_t f){(void)f;}
+static uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
+static uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+struct report_held;
+static __attribute__((unused)) void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,const struct efs_ino_size_rec *ir,uint32_t in,struct report_held **h,uint32_t *nh)
+{(void)c;(void)s;(void)n;(void)ir;(void)in;(void)h;(void)nh;} /* no publication unit here */
+struct cut_carried;
+static uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
+ const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static uint64_t report_snap_live(const struct dirty_snap *d){uint64_t n=0;for(uint64_t i=0;i<d->chunk_count;i++)n+=d->chunk_inos[i]!=0;return n;}
 static int report_replay_stale(efs_ino_t ino){(void)ino;return 0;}
 static int land=-1,replay_rc;
@@ -130,8 +144,8 @@ int main(void){
  for(int failure=0;failure<2;failure++){
  fail_index=failure;ends[0][0]=ends[0][1]=0;ends[1][0]=4096;
  {struct efs_chunk_rec c[4]={{.ino=7,.chunk_index=0},{.ino=9},{.ino=7,.chunk_index=1},{.ino=9,.chunk_index=0}};
-  uint64_t cq[4]={70,90,71,91};struct unit_sent u[3]={{7},{9},{7}};uint32_t n=4,nu=3,nheld=1;
-  struct report_held *held=calloc(1,sizeof(*held));held[0]=(struct report_held){11,3};
+  uint64_t cq[4]={70,90,71,91};struct unit_sent u[3]={{.ino=7},{.ino=9},{.ino=7}};uint32_t n=4,nu=3,nheld=1;
+  struct report_held *held=calloc(1,sizeof(*held));held[0]=(struct report_held){11,3,0};
   struct efs_ino_size_rec three[3]={{.ino=7},{.ino=9},{.ino=11,.mtime=5}};uint64_t c3[3]={10,20,30};
   assert(report_claim_sizes(c,cq,&n,three,c3,3,u,&nu,&held,&nheld)==3);
   assert(n==2&&c[0].ino==9&&c[1].ino==9&&cq[0]==90&&cq[1]==91&&nu==1&&u[0].ino==9);

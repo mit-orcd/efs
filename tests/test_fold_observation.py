@@ -42,6 +42,7 @@ static struct {uint64_t pressure_slots[64][16];} g_dcache;
 #define CS EFS_MIN_CHUNK_SIZE
 struct efs_client g_client;
 uint64_t efs_client_epoch_get(efs_ino_t ino) {(void)ino;return 0;}
+static uint64_t dcache_cycle_epoch(efs_ino_t ino,uint64_t observed) {(void)ino;return observed;}
 void efs_client_epoch_note(efs_ino_t ino,uint64_t e) {(void)ino;(void)e;}
 ''' + entry + r'''
 static struct dcache_ent slot;
@@ -79,9 +80,9 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
     (void)ino;(void)ci;assert(len==CS);*obs=remote;*have=1;memcpy(buf,remote_bytes,CS);return EFS_OK;
 }
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *buf,uint32_t len,
-                          uint64_t bg,uint64_t seq,uint32_t off,uint32_t span,
+                          uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,
                           const struct efs_chunk_entry *obs) {
-    (void)ino;(void)ci;(void)seq;assert(len==CS && !off && !span && obs);
+    (void)ino;(void)ci;(void)seq;assert(len==CS && !off && !span && obs);assert(end==4756); /* K201: the slot's written end */
     ++captures;memcpy(sent,buf,CS);sent_obs=*obs;sent_bg=bg;return EFS_OK;
 }
 int efs_encode_chunk(const uint8_t *buf,size_t len,size_t stripe,uint8_t *frags[EFS_NUM_FRAGMENTS]) {
@@ -166,7 +167,7 @@ static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (voi
     "dcache_put_now_budgeted"]) + r'''
 static void reset(void) {
     memset(&slot,0,sizeof(slot));memset(&map,0,sizeof(map));memset(&remote,0,sizeof(remote));
-    slot.ino=1;slot.len=CS;slot.data=malloc(CS);assert(slot.data);
+    slot.ino=1;slot.len=CS;slot.wend=4756;slot.data=malloc(CS);assert(slot.data);
     memset(slot.data,'A',CS);slot.have_base=1;slot.object_gen=7;slot.base_gen=7;
     map.generation=remote.generation=7;remote.ndelta=1;remote.delta_seq=9;
     remote.deltas[0].generation=8;remote.deltas[0].off=500;remote.deltas[0].len=4256;
@@ -201,36 +202,38 @@ static void replay_tests(void) {
 static void put_tests(void) {
     for(int i=0;i<2;i++){
         reset();alloc_error=i?EFS_ERR_DRAIN_BUDGET:EFS_ERR_NOMEM;
-        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,0,0,NULL)==alloc_error);
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL)==alloc_error);
         alloc_error=0;free(slot.data);
     }
     struct efs_chunk_entry before;
     reset();map=remote;map.generation=200;before=map;
     slot.snap_seq=50;slot.object_seq=50;slot.object_gen=200;slot.image_epoch=6;
-    slot.committed_seq=50;slot.committed_object=200;
+    slot.committed_seq=50;slot.committed_object=200;slot.stored_end=4096;
     memset(slot.data,'N',CS);
     uint8_t *older=malloc(CS);assert(older);memset(older,'O',CS);
-    assert(dcache_put_now_budgeted(1,0,older,CS,EFS_CHUNK_BASE_UNCOND,10,0,0,NULL)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,older,CS,EFS_CHUNK_BASE_UNCOND,10,CS,0,0,NULL)==EFS_OK);
     assert(!replacements && !notes && !dirty_marks && !memcmp(&map,&before,sizeof(map)));
-    assert(released_given_up==1 && !released_landed && slot.object_seq==50);
+    assert(released_given_up==1 && !released_landed && slot.object_seq==50 && slot.stored_end==4096);
     for(unsigned i=0;i<CS;i++)assert(slot.data[i]=='N');
     free(older);free(slot.data);
     reset();remote.ndelta=EFS_CHUNK_DELTA_MAX;race=1;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,0,0,NULL)==EFS_OK);
-    assert(notes==1 && noted_n==0 && noted_seq==0);free(slot.data);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL)==EFS_OK);
+    assert(notes==1 && noted_n==0 && noted_seq==0 && slot.stored_end==CS);free(slot.data);
     reset();map=remote;map.ndelta=EFS_CHUNK_DELTA_MAX;
     /* D25: an UNCOND whole image without a view carries the epoch its slot
      * image was formed at, so the server can refuse one older than a
      * peer's truncate. */
     slot.image_epoch=3;expect_tag=3;noted_tag=0;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,EFS_CHUNK_BASE_UNCOND,1,0,0,NULL)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,EFS_CHUNK_BASE_UNCOND,1,CS,0,0,NULL)==EFS_OK);
+    assert(slot.stored_end==CS);
     assert(notes==1 && noted_n==EFS_CHUNK_DELTA_MAX && noted_seq==9 && noted_tag==3);
     assert(slot.object_publish_epoch==3 && (slot.object_publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH));
     expect_tag=UINT64_MAX;free(slot.data);
     reset();map=remote;before=map;add_error=EFS_ERR_NOMEM;
     slot.object_seq=17;slot.nrange=1;slot.roff[0]=100;slot.rlen[0]=64;
     memset(slot.data+100,'N',64);
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,100,64,NULL)==EFS_ERR_STALE);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL)==EFS_ERR_STALE);
+    assert(!slot.stored_end);
     assert(!notes && !dirty_marks && !replacements && !memcmp(&map,&before,sizeof(map)));
     assert(puts_sent==1 && released_given_up==1 && !released_landed); /* span ticket abandoned */
     assert(!slot.object_delta_len && slot.object_seq==17);
@@ -240,7 +243,8 @@ static void put_tests(void) {
     remote.read_view.count=1;remote.read_view.fence_epoch=6;
     before=remote; /* image fetched against this list, table subsequently grew */
     memcpy(slot.data,remote_bytes,CS);
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,100,64,&before)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,&before)==EFS_OK);
+    assert(slot.stored_end==164); /* the full-image re-PUT keeps the snapshot's end */
     assert(notes==1 && !noted_off && !noted_len && noted_n==1 && noted_seq==9);
     /* K13: the span ticket cannot publish a full image; the same body is
      * re-PUT under its own full-image ticket and the span ticket abandoned. */
@@ -250,7 +254,8 @@ static void put_tests(void) {
     assert(slot.object_publish_epoch==6 &&
            slot.object_publish_flags==(EFS_CHUNK_REC_F_CAPTURED_EPOCH|EFS_CHUNK_REC_F_FRESH_OBJECT));free(slot.data);
     reset();put_error=EFS_ERR_IO;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,100,64,NULL)==EFS_ERR_IO);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL)==EFS_ERR_IO);
+    assert(!slot.stored_end);
     assert(!notes && !dirty_marks && !replacements && !released_landed);free(slot.data);
 }
 int main(void) {

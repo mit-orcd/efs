@@ -212,6 +212,39 @@ int efs_meta_pub_pinned(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     return any ? EFS_ERR_BUSY : EFS_OK;
 }
 
+struct pub_owners { struct efs_txid *t; struct efs_txn_parts *parts; uint32_t cap, n; int rc; };
+static int pub_owner_cb(void *user, const uint8_t *key, uint32_t klen,
+                        const uint8_t *val, uint32_t vlen)
+{
+    struct pub_owners *a = user;
+    (void)key;
+    if (klen != PUB_PIN_KEY_LEN)
+        return 0;
+    a->rc = efs_txn_record_head_parse(val, vlen, &a->t[a->n], &a->parts[a->n], NULL);
+    if (a->rc != EFS_OK)
+        return 1;
+    return ++a->n == a->cap;
+}
+
+int efs_meta_pub_pins(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs_txid *t,
+                      struct efs_txn_parts *parts, uint32_t cap, uint32_t *n)
+{
+    struct pub_owners a = {t, parts, cap, 0, EFS_OK};
+    uint8_t pref[24];
+
+    if (!kv || !ino || !t || !parts || !cap || !n)
+        return EFS_ERR_INVAL;
+    *n = 0;
+    pub_pin_prefix(ino, gen, pref);
+    int rc = efs_kv_scan_prefix(kv, pref, sizeof(pref), pub_owner_cb, &a);
+    if (a.rc != EFS_OK)
+        return a.rc;
+    if (rc < 0)
+        return rc;
+    *n = a.n;
+    return EFS_OK;
+}
+
 struct pub_reach { uint64_t off; int rc; };
 static int pub_reach_cb(void *user, const uint8_t *key, uint32_t klen,
                         const uint8_t *val, uint32_t vlen)
