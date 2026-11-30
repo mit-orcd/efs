@@ -118,34 +118,44 @@ has no `PREPARE`, and a lane without a row has no lane image.
 
 **Piece 2** (`below`, `past`): the note below. Not built.
 
-### How a refusal becomes `EIO` (code, with the lines of `below-3`)
+### How a refusal becomes `EIO` (code, and the traced runs)
 
 1. Mount A sends a `REPORT`. A `PREPARE` meets B's intent (`below`) or bound (`past`). The server aborts A's
    transaction and answers `EBUSY`.
-2. A's RPC layer sends the same publication id again after 50, 100, 200 ms (`EFS_BUSY_PACE_MS`; `report-receipt`
-   `attempts=2..4`). The report loop does not see these.
-3. Once the abort is decided, that resend is answered `STALE`: the server's own abort coming back.
+2. A's RPC layer sends the same publication id again after 50, 100, 200 ms and so on (`EFS_BUSY_PACE_MS`;
+   `report-receipt` `attempts=`). The report loop does not see these.
+3. A resend whose `PREPARE`s are all accepted goes on to commit, finds the transaction already decided `ABORT`
+   (`txn-commit ... decide rc=-7 (finisher abort)`, a line only reached with every `PREPARE` accepted) and is answered
+   `STALE`.
 4. The report loop sees only `STALE`. Two such rounds with the same records and the same chunk view:
    `report-no-progress`, and `fsync()` returns -1 `EIO`.
 
-### Proposed (client only)
+In the two last rounds of each of the 10 traced `below` and `past` runs (20 rounds) the answers were one or more -13,
+then -14, with a `finisher abort` line within 20 ms before the -14 (matched by time; the line names no transaction).
+**So what refused each of those rounds had cleared by a later resend, in `past` too, and A lost to its own earlier
+abort.** Once an attempt is refused, no resend of that id can succeed.
 
-The `REPORT` send tells its caller that it was answered `EBUSY` before the `STALE`. The loop rebuilds under a new id as
-today, but such a round does not enter the no-progress comparison (as a `EBUSY` resend in the loop itself already does
-not). No new timer and no raised bound: the pace is the two existing pauses, the end is the existing 8 s budget or wait
-scope. The mount is told of no event; it asks again.
+### Proposed
+
+After it has aborted a transaction for a refused `PREPARE`, the server answers "aborted, nothing applied from this unit:
+send again under a new id" instead of `EBUSY` (a new reply status; only when the `ABORT` is recorded, else `EBUSY` as
+today). The mount mints a new publication id for the same records and sends them after the existing `EBUSY` pause. Such
+a round is not a `STALE` round: no replay, no no-progress count. No new timer and no raised bound; the end is the
+existing 8 s budget or wait scope. The mount is told of no event; it asks again.
+
+Files: `src/server/raft_host.c` (`host_pub_unit_commit` and the `REPORT` reply); `src/client/write.c` and
+`src/client/inode_rpc.c` (reserved client files, K171 session). Not read: how a receipt (W155) and a partly applied
+`REPORT` take the new status.
 
 | B | A's `fsync()` with this change |
 |---|---|
 | idle, or pausing so that its transaction or reservation ends inside the budget (an idle appender publishes within about 1 s, [K129](../k/K129.md)) | 0 |
-| `below`, B appending without pause | 0 once one attempt meets no intent; whether every flush does within the budget is not measured |
-| `past`, and `beside` after piece 1, B appending without pause | by reading `EIO` at the end of the budget: the bound refuses while any reservation of B is open, and such an appender has one nearly all the time (how nearly: not measured) |
-| B dead with a reservation open | `EIO`; K129's published limit stands (appenders 25.5 s, operator fence) |
-| A dies on the way | nothing is held: each refused transaction is aborted |
+| appending without pause (`below`, `past`, `beside` after piece 1) | 0 once the first attempt of some new id meets no refusal. The traced runs show refusals clearing between resends; how often a first attempt gets through is not measured, so 5 of 5 is not shown |
+| dead with a reservation open | `EIO` at the budget; K129's published limit stands (appenders 25.5 s, operator fence) |
+| (A dies on the way) | nothing is held: each refused transaction is aborted |
 
-**So this change alone is not expected to meet the row's invariant under the looping appender of `past` and `beside`.**
-There the appender has to give way: something records that A waits, new reservations are refused until the open ones
-end, and it goes away on A's success, on A giving up and with A's session. Not designed; needs a ruling.
+If first attempts do not get through often enough, the appender has to give way (new reservations refused while a mount
+waits): a second change, not designed.
 
 ### Limits of piece 1
 
@@ -154,9 +164,10 @@ end, and it goes away on A's success, on A giving up and with A's session. Not d
 - **(b), by reading, not measured:** the coordinating server drives a publication, so a dead mount alone leaves none
   undecided. A pin stays undecided only if that server (or its lead) stops between `PREPARE` and decision and no resend
   arrives. The inode group's recovery pass then looks at the shard 5 s after its first `PREPARE` and every 5 s after
-  (pass every 1 s, 64 shards a pass) and aborts a record 5 s old: about 5 to 11 s, inside the appender's 25.5 s. The age
-  counts from the publication id's mint time, the mount's clock (used while within 30 s of the server's), so a mount
-  clock ahead delays it by the difference; thousands of due shards would queue at 64 a second. A decided, unresolved
+  (pass every 1 s, 64 shards a pass) and aborts a record 5 s old: about 5 to 11 s with the clocks together, inside the
+  appender's 25.5 s. **The age counts from the publication id's mint time, which is the mount's clock** (taken as it is
+  while within 30 s of the server's): a mount clock ahead by d delays the abort to about d + 5 to d + 11 s, up to 35 to
+  41 s, **past 25.5 s from d of about 15 to 20 s**. Thousands of due shards would queue at 64 a second. A decided, unresolved
   publication is finished by the decision sweep on the same pace. The refusal ends at the decision (aborted pins do not
   count). A finished transaction's pin refuses nothing: committed and applied claims are within the size, aborted and
   reclaimed ones are skipped (unit cases `test_finished_transactions`).
@@ -176,16 +187,18 @@ Code `d74b54f6e` (branch `claude/k211-reserve`, not merged) with the log lines o
 |---|---|---|
 | `same`: 6 servers; a 512 KiB `pwrite()` + `fsync()` held after its `PREPARE`s, the coordinating server killed, the client resends | 5 | the two surviving members of the inode's group met the standing pin: same epoch and claim, accepted; `fsync()` 0 after 1.1 s; another mount reads the bytes |
 | `skew`: the same, the resend's pin claiming 4096 more | 5 | pin answered `EFS_ERR_STALE`; `fsync()` 0 after 1.1 s; bytes exact; no `report-no-progress`, no `report-loop` line |
-| `census`, 60 s: two mounts `pwrite()` + `fsync()` one file, a third `ftruncate()`s it, publications aborted after `PREPARE` in windows, 8 of the runs giving one chunk up (K201) | 10 | 597 transaction ids, 51 attempted twice or more; 0 of those with two claims, 1 with two content epochs; no pin apply met a standing pin (each such resend followed an abort) |
+| `census`, 60 s: two mounts `pwrite()` + `fsync()` one file, a third `ftruncate()`s it, publications aborted after `PREPARE` in windows, 8 of the runs giving one chunk up | 10 | 597 transaction ids, 51 attempted twice or more; 0 of those with two claims, 1 with two content epochs; no pin apply met a standing pin (each such resend followed an abort) |
 
 By reading: the claim is `host_size_claim(size record, publish epoch)`, one value for every stage of a file; the client
 sends the same records under one id and mints a new id when it rebuilds after `STALE`. So one id can get another claim
 only with another content epoch, which each record of the attempt refused before this change. The claim is also the
 `new_size` of every stage record, so a resend with another one is `STALE` there as well (unit case `test_pin_resend`).
 
-Limits: the differing claim was injected, into the pin only. After a given-up chunk the faulted mount answered `EIO` for
-the rest of its run despite a `truncate()` (its log says `lost=-1`, no lost byte recorded by the fault hook; not
-analysed), so each of those 8 runs saw one K201 cut. Run: in a copy of a built tree,
+Limits: the differing claim was injected, into the pin only. **The census exercised no K201 cut:** after its given-up
+chunk the faulted mount answered `EIO` for the rest of the run despite a `truncate()` (its log says `lost=-1`, no lost
+byte recorded by the fault hook; not analysed), so it sent no later `REPORT` with a cut claim. **No writer used
+`O_APPEND`**, so the owed-end branch of `host_size_claim` never ran: an append record resent across a content-epoch
+change is covered by the reading only. Run: in a copy of a built tree,
 `python3 scripts/evidence/k211/resend_hooks.py .`, `make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd
 tests/faults/fullwait-client`, then `python3 scripts/evidence/k211/resend_claim.py same|skew|census 60` with
 `PYTHONPATH` holding the port-confining `sitecustomize.py`. Logs:
