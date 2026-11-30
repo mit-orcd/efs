@@ -28777,10 +28777,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
     set_inode_rc(out, rc, hint);
 }
 
-/* K165: the first record whose publication meets an exclusive intent now (efs_report_blocked), and the group whose
- * apply ends it: the inode's while its row is under the intent, else the record's lane group. 0 when none does. */
+/* K165: the first record whose publication meets an exclusive intent now (efs_report_blocked), the shard that holds it
+ * (the inode's while its row is under the intent, else the record's lane shard) and the group whose apply ends it.
+ * 0 when none does. */
 static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
-                               uint8_t *group)
+                               uint8_t *group, uint32_t *shard)
 {
     for (uint32_t i = 0; i < count; i++) {
         int b;
@@ -28789,13 +28790,12 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
             recs[i].chunk_index % EFS_META_LANES == recs[i - 1].chunk_index % EFS_META_LANES)
             continue;
         b = efs_report_blocked(h->kv, recs[i].ino, recs[i].chunk_index);
-        if (b == 1)
-            *group = efs_raft_shard_group(efs_kv_inode_shard(recs[i].ino));
-        else if (b == 2)
-            *group = efs_raft_shard_group(efs_kv_lane_shard(recs[i].ino,
-                                          (uint8_t)(recs[i].chunk_index % EFS_META_LANES)));
-        if (b)
+        if (b) {
+            *shard = b == 1 ? efs_kv_inode_shard(recs[i].ino)
+                            : efs_kv_lane_shard(recs[i].ino, (uint8_t)(recs[i].chunk_index % EFS_META_LANES));
+            *group = efs_raft_shard_group(*shard);
             return 1;
+        }
     }
     return 0;
 }
@@ -28810,7 +28810,10 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
  * host_lease_intent_wait is: the loop starts no wait after one read grant (HOST_READ_TRIES x HOST_TICK_US) from the
  * request, each wait is the existing apply wait; a wait that starts just before the end lasts up to one more grant, and
  * the last rerun is a whole REPORT (its own wait up to HOST_APPLY_WAIT_CAP_US). Holds no intent; BUSY goes to the
- * client when the bound ends. */
+ * client when the bound ends.
+ * K148: an intent of a transaction whose issuing member is gone has no RESOLVE coming before the age-gated scan, so
+ * before the first wait on a shard such records are resolved here (host_recover_dead_issuers), once per shard in a row
+ * and inside the same bound for its start; its own proposals are not under it. */
 void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -28819,6 +28822,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
 {
     struct efs_raft_host *h = g_host;
     uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+    uint32_t recovered = UINT32_MAX; /* the shard last handed to the early recovery */
 
     host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
     while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&
@@ -28826,11 +28830,20 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         uint8_t g = 0;
         int hint = -1, again = 0;
 
-        while (host_report_blocked(h, recs, count, &g)) {
+        uint32_t sh = 0;
+
+        while (host_report_blocked(h, recs, count, &g, &sh)) {
             struct host_view v;
 
             if (now_us_() >= end)
                 return;
+            if (sh != recovered) {
+                recovered = sh;
+                if (host_recover_dead_issuers(h, sh)) {
+                    again = 1; /* it may have ended the intent: look again before waiting */
+                    continue;
+                }
+            }
             host_view_get(&h->gv, g, &v);
             if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
                 return;
