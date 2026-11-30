@@ -21,6 +21,7 @@ processes, retaining catalogue output order and every model assertion.
 import sys
 import contextlib
 import io
+import os
 from concurrent.futures import ProcessPoolExecutor
 import time
 from pathlib import Path
@@ -2124,10 +2125,21 @@ def execute_case(case):
                 error=error, seconds=time.monotonic() - t0)
 
 
+def effective_workers(workers):
+    # Match the outer runner's available CPU-slot charge even at jobs=1/2.
+    assert workers > 0, workers
+    cap = os.environ.get('EFS_TEST_JOBS')
+    if cap is None:
+        return workers
+    cap = int(cap)
+    assert cap > 0, 'EFS_TEST_JOBS must be positive'
+    return min(workers, cap)
+
+
 def collect_cases(cases, workers, runner=execute_case):
     # The context closes/reaps children on success, model failure, or a broken
     # worker process. Executor exceptions propagate and fail the enclosing gate.
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with ProcessPoolExecutor(max_workers=effective_workers(workers)) as pool:
         return list(pool.map(runner, cases))
 
 
@@ -2188,9 +2200,11 @@ def main(argv):
     passed = failed = 0
     t0 = time.time()
     if workers > 1:
-        print('    D39 workers: %d (independent cases; catalogue output order)' % workers)
         try:
-            passed, failed = parallel_tests(selected, workers)
+            actual_workers = effective_workers(workers)
+            print('    D39 workers: %d (requested %d; independent cases; catalogue output order)'
+                  % (actual_workers, workers))
+            passed, failed = parallel_tests(selected, actual_workers)
         except Exception as e:
             print('FAIL D39 worker pool: %s: %s' % (type(e).__name__, e))
             failed = 1

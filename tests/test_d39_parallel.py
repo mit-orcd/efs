@@ -62,6 +62,27 @@ class Parallel(unittest.TestCase):
         self.assertLessEqual(len(pids), 3)
         self.assertFalse(pids & {p.pid for p in multiprocessing.active_children()})
 
+    def test_outer_slot_cap_bounds_actual_children(self):
+        for cap in ('1', '2'):
+            with patch.dict(os.environ, {'EFS_TEST_JOBS': cap}):
+                self.assertEqual(D.effective_workers(3), int(cap))
+                with patch.object(D, 'ProcessPoolExecutor', wraps=D.ProcessPoolExecutor) as pool:
+                    results = D.collect_cases(list(range(12)), 3, identity_case)
+                pool.assert_called_once_with(max_workers=int(cap))
+            self.assertLessEqual(len({pid for _, pid in results}), int(cap))
+            self.assertTrue(all(pid != os.getpid() for _, pid in results))
+        with patch.dict(os.environ, clear=True):
+            self.assertEqual(D.effective_workers(3), 3)
+
+    def test_invalid_outer_slot_cap_fails_closed(self):
+        for cap in ('0', '-1', 'invalid', ''):
+            with patch.dict(os.environ, {'EFS_TEST_JOBS': cap}):
+                with self.assertRaises((ValueError, AssertionError)):
+                    D.collect_cases([0], 3, identity_case)
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(D.main(['--workers', '3', '-k', 'no_such_test']), 1)
+                self.assertIn('FAIL D39 worker pool', output.getvalue())
+
     def test_child_exception_and_crash_propagate_and_reap(self):
         before = {p.pid for p in multiprocessing.active_children()}
         for runner in (failed_case, crashed_case):
