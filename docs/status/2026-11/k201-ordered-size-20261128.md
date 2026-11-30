@@ -1017,6 +1017,12 @@ sockets refused (`scripts/evidence/k171/nonet.c`, fcstor009): 748 commands, 19 f
 on the earlier head `8268056ed`'s run, each in a test that needs a socket; the six that mount are run below with ports.
 Recipe: 214 budget rows, budgeted gate 1,680 of 1,750 s.
 
+Raw captures of this section, outside Git under `/Users/mike/efs-artifacts/k176-20261128/k201/` (sha256, first 16):
+`k201-fcstor004-logs-54238799f-20261129.tar.gz` `5d573d02536fa783`, `k201-fcstor009-logs-54238799f-20261129.tar.gz`
+`86a1e2077488bca3`, the traced read `k201-fcstor009-k190trace-54238799f-20261129.tar.gz` `3e2b90cc82b037e1`; the cells
+of section 13 and the runs without the call, `k201-fcstor004-logs-4883aa186-20261129h.tar.gz` `48d8578fcf7ce651`. The
+sanitizer build trees were not kept. Both hosts' run trees are deleted.
+
 ## 17. Not covered
 
 | Call | Condition | What it can return |

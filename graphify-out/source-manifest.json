@@ -662,6 +662,7 @@
     "scripts/evidence/k201/stall_sync.py": 5,
     "scripts/evidence/k201/stall_timeline.py": 2,
     "scripts/evidence/k201/stick_chunk3.py": 1,
+    "scripts/evidence/k201/trace_extend_reader.py": 2,
     "scripts/evidence/k205/count_forwards.py": 3,
     "scripts/evidence/k205/late_shrink.py": 9,
     "scripts/evidence/k205/mutants.py": 3,
@@ -3297,6 +3298,7 @@
     "scripts/evidence/k201/stall_sync.py": "5fa964800f3ae08072b41c36341eccfc491f3746649f4557199fbe060f61e0a9",
     "scripts/evidence/k201/stall_timeline.py": "06b4c722244eef7efe6b9d892427fc04eb28dd0e0637d38fbd258f7b64b05e2c",
     "scripts/evidence/k201/stick_chunk3.py": "933638ad7f9efaf51e75dd9eb8a598be6e1ae92128006139aa7719cd43e88628",
+    "scripts/evidence/k201/trace_extend_reader.py": "563167749145c62f122e90469e905fa99ce13e896e505f045ff270872249d226",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
     "scripts/evidence/k205/late_shrink.py": "90d3eeb02279658110445e42b6a93ad74a93a904791eb3eed5e9f3552c0ebb8c",
     "scripts/evidence/k205/mutants.py": "7b1e371376faa36a312885010a0b0ee2c2db437c7130926a03ab09e1f8024b98",
@@ -5242,5 +5244,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "54238799f8de2b2177388f708da364ca23289ba8"
+  "source_commit": "0f4b3fb97d1308549a94b0790eb8b623b644fd34"
 }
