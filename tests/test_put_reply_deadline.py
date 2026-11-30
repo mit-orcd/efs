@@ -21,7 +21,8 @@ code=r'''
 #include <pthread.h>
 #include <stdint.h>
 #undef EFS_IO_TIMEOUT_MS
-#define EFS_IO_TIMEOUT_MS 300
+static int io_timeout_ms=300; /* production: 30 s */
+#define EFS_IO_TIMEOUT_MS io_timeout_ms
 struct efs_conn {void *rc;int fd;};
 static struct efs_conn conns[3];
 static struct {uint32_t export_id;} g_client;
@@ -35,7 +36,8 @@ static volatile int down3;static unsigned dropped3,touched3;
 static int dcalls,w21,w23,op3;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){if(mode==21)return n==3&&dcalls++>=1;return n==3&&down3;}
 static int efs_client_op_silent(efs_node_id_t n){return n==3&&op3;}
-static int test_poll(struct pollfd *f,nfds_t n,int t){return poll(f,n,t>20?20:t);} /* a poll slice of 20 ms stands for the 2 s slice */
+static int asked_ms; /* the longest wait the code asked poll() for */
+static int test_poll(struct pollfd *f,nfds_t n,int t){if(t>asked_ms)asked_ms=t;return poll(f,n,t>20?20:t);} /* a poll slice of 20 ms stands for the 2 s slice */
 #define poll test_poll
 static void *setter(void *a){(void)a;usleep(60000);down3=1;return NULL;}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(mode==15&&n!=3)return NULL;if(n==3)dials3++;checkouts++;return &conns[n-1];}
@@ -211,6 +213,17 @@ int main(void){
   put_fragments_parallel_once(&ticket,fragments,failed,a3,q3,seq,epoch,pos);
   assert(accepts==(unsigned)(a3[0]+a3[1]+a3[2])&&accepts>=2&&!refusals);
   mode=0;
+ }
+ /* K176: two fragments are held from an earlier attempt, the third was refused as full then and gets no answer to
+  * this resend, and the call has time: after one wait of at most 2 s the attempt is OK with the slot failed hard (1),
+  * which the retry loop treats as an outage (tests/test_put_retry_budget.py). */
+ {
+  mode=1;drops=plain=ones=releases=fails=sends=checkouts=0;asked_ms=0;io_timeout_ms=30000;deadline=report_clock_ms()+30000;
+  int acked[3]={1,1,0},quota[3]={0,0,0};uint64_t seq[3]={7,8,0},epoch[3]={123,123,0},pos[3]={0,0,0};
+  int rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  assert(rc==EFS_OK&&sends==1&&acked[0]&&acked[1]&&!acked[2]&&!quota[2]&&failed[2]==1&&plain==1&&!fails);
+  assert(asked_ms==2000&&!efs_client_rpc_past_deadline());
+  mode=0;io_timeout_ms=300;
  }
  /* K106 round 3: the second refusal is read by the spin harvest (conn 1 answers on its second watch), the third
   * member is silent: the attempt ends there, it does not enter the poll on the silent member alone. */
