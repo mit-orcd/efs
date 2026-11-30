@@ -155,7 +155,10 @@ Files: `src/server/raft_host.c` (`host_pub_unit_commit` and the `REPORT` reply);
 | (A dies on the way) | nothing is held: each refused transaction is aborted |
 
 If first attempts do not get through often enough, the appender has to give way (new reservations refused while a mount
-waits): a second change, not designed.
+waits): a second change, not designed. [Limit (a)](#limit-a-measured) has the first sign that it may: beside an appender
+that never pauses, `sync` made 29 `fsync()` calls with 14 `EIO`, and in `stream` one `REPORT` of 280 records ended
+after 38 attempts and 29.7 s still answered `EBUSY`, never `STALE`. In that request nothing cleared, so a new id alone
+would not have ended it (members not traced).
 
 ### Limits of piece 1
 
