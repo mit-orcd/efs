@@ -681,6 +681,7 @@
     "scripts/evidence/k205/run_matrix.sh": 1,
     "scripts/evidence/k205/run_matrix_six.sh": 1,
     "scripts/evidence/k205/run_truncate.sh": 1,
+    "scripts/evidence/k205/series_count.py": 1,
     "scripts/evidence/k205/shutdown_probe.py": 2,
     "scripts/evidence/k205/six_analyse.py": 2,
     "scripts/evidence/k205/six_forced.py": 4,
@@ -3341,6 +3342,7 @@
     "scripts/evidence/k205/run_matrix.sh": "516aa03a92d72ccca6f8344fde770d722fa2405b6bff234ef820efbf8d38b5de",
     "scripts/evidence/k205/run_matrix_six.sh": "c5d9f811e19c07aaf369069923c27545f1c4089f251af567f82af7510985de23",
     "scripts/evidence/k205/run_truncate.sh": "4ec025d188605240e232d9bb30ac22982995bc295aabb5128d776cb2f982735d",
+    "scripts/evidence/k205/series_count.py": "5bdd47402e0ed7bc0a217e23fd42e37f3e32562b1ebccb8e2f5eabfab02fc51a",
     "scripts/evidence/k205/shutdown_probe.py": "4c2e71a99bda16dc98d7b95d6954ade37a20263103536ac01fc55ae545abd639",
     "scripts/evidence/k205/six_analyse.py": "d7880b0fdb3102c2eef331602b698838c399b682ca318c3961528b63d558ab77",
     "scripts/evidence/k205/six_forced.py": "34dfab25f3ece158ef733dd4014581502e5c1a25e67129513a78ef647170d682",
@@ -5292,5 +5294,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "51a648c179adef24d392fc0a6ff8e9b7e95fa34d"
+  "source_commit": "14c1f43548ea325bd5ac419bf604abda520a0ab1"
 }
