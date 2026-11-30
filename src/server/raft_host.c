@@ -28201,8 +28201,8 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
 #if EFS_FAULTS
         /* K209 gate (tests/test_k209_late_prepare.py): while EFS_FAULT_PUB_REPREPARE_FILE names an existing file, the
          * first record's PREPARE is proposed once more after the commit, as an older attempt's late one. One-shot. */
-        const char *again = getenv("EFS_FAULT_PUB_REPREPARE_FILE");
-        if (rc == EFS_OK && u->n && again && unlink(again) == 0) {
+        const char *redo = getenv("EFS_FAULT_PUB_REPREPARE_FILE");
+        if (rc == EFS_OK && u->n && redo && unlink(redo) == 0) {
             struct efs_meta_pub p;
 
             unpack_publication(u->cmd[0], &p, 0, 0, u->group[0]);
