@@ -284,7 +284,8 @@ int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, ui
         if (!a.found)
             return rc;
         /* The coordinator is the inode shard, so the verdict is this group's own row (apply-visibility.md). */
-        /* A retired decision, either verdict, has nothing left to apply: this is a late copy of its pin. */
+        /* A retired decision refuses nothing, also with a late stage still to apply (K209): that one waits for the
+         * reservation to end, and refusing here would hold appends under a late pin left alone. */
         uint8_t rk[EFS_KV_KEY_MAX], rv[16];
         uint32_t rl = 0, rn = sizeof(rv);
         rc = efs_kv_key_decision_retired(efs_kv_inode_shard(ino), a.t.bytes, rk, &rl);
@@ -501,8 +502,15 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
     rc = load_append_cur(kv, ino, row.generation, &cur);
     if (rc != EFS_OK)
         return rc;
-    if (cur.nopen && rd64(pay + 17) > cur.watermark)
-        return EFS_ERR_BUSY;
+    if (cur.nopen && rd64(pay + 17) > cur.watermark) {
+        /* K209: a late copy under a decided COMMIT is stored: only the pin keeps a shrink off its stage. */
+        int dec = EFS_TXN_UNDECIDED;
+        rc = efs_txn_decision_get(kv, shard, t, &dec);
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
+            return rc;
+        if (rc != EFS_OK || dec != EFS_TXN_COMMIT)
+            return EFS_ERR_BUSY;
+    }
     /* Only a first copy waits for another transaction's intent on the row: a resent one has answered above and
      * writes nothing. */
     rc = efs_txn_key_exclusive(kv, key, klen);
