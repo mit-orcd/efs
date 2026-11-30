@@ -217,6 +217,7 @@ python3 tests/test_k136_digest_verdict.py	30	1	fast suite, 30 s ceiling	test	ser
 python3 tests/test_k136_digest_kinds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the server digest names a one-kind difference for every defined key kind and counts keys; the other group and the apply cursor are not counted, a 65th kind and an over-long row are refused; five mutants are killed
 python3 tests/test_k136_stage_hint_fill.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the group leader fills the abort hint of every stage PREPARE (and of each TXN_BATCH item); a follower, a refused tag, an incompatible group and other entries are proposed unchanged
 python3 scripts/check_include_boundary.py --selftest	30	1	fast suite, 30 s ceiling	test	docs	W171 3: include boundary checker fails on a new cross-directory include
+python3 tests/faults/harness.py --self-test	30	1	fast suite, 30 s ceiling	test	harness	Fault harness refuses live-cluster and soak ports, /data1 and a used fixture root; kills only its own processes
 python3 tests/test_graph_community_labels.py	30	1	fast suite, 30 s ceiling	test	harness	Code-graph community labels
 python3 tests/test_leader_placement.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	A9: scripts/leader_placement.py parses fixed raft-status output and sums time
 python3 tests/test_env_removed.py	30	1	fast suite, 30 s ceiling	test	common	A6: a removed setting that is still set stops efsd and efs-fuse
