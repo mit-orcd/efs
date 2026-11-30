@@ -4228,7 +4228,7 @@
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/append_reserve_pause.py": "9d43092997f1a98a716afdd9582fbc045c62c905341f6593c8d85f34f2701893",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "4e49f2c893da2755e4c543d27e98f2d5744e6ae5725c78f02fc13f4fd5592ee2",
+    "tests/budgets.tsv": "2fba1f3e46daf1daf6270ef0cd5eacf17bda59b363a3af7762e24111a8235411",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "2a5346d53122bd62af5ccf40a98cabde83e65831f0301f69eb809f6b142dde92",
@@ -5464,5 +5464,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "84404a2f1ed58bc69d1a2c4ed849d69a3fe2836f"
+  "source_commit": "0e1cdf3e206e677917ba9936359f318178c3242d"
 }
