@@ -40,6 +40,7 @@ static void *test_malloc(size_t n){return fail_malloc?NULL:malloc(n);}
 #define malloc test_malloc
 #include "src/client/progress.c"
 #include "src/client/bufpool.c"
+#define BASE_STEP(rc, call) ((rc) = (call)) /* K171: its deadline is not looked at here */
 #undef malloc
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}

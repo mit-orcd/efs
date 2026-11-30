@@ -47,6 +47,7 @@ void efs_buf_pressure_progress(void){}
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#define BASE_STEP(rc, call) ((rc) = (call)) /* K171: its deadline is not looked at here */
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 #define CS EFS_MIN_CHUNK_SIZE

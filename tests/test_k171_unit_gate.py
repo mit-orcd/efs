@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171: a sync REPORT's wait for held publication units follows their writers,
 and its gate keeps later writes from holding them again. A run that holds records
-behind a cut (K201) makes the gate refuse every write ending past the floor.
+behind a cut (K201) makes the gate refuse every write ending past the floor. Also the step a read of an old chunk runs in.
 
 The real unit tracker, REPORT shaping and report_dirty_ino_complete of write.c
 over the real progress.c with a stopped clock; the REPORT run and the flush are
@@ -23,6 +23,10 @@ def function(name):
     assert m, name
     return w[m.start():w.index('\n}', m.end()) + 2] + '\n'
 
+
+# Every read of an old chunk in write.c runs in the step.
+calls = [m.start() for m in re.finditer(r'(?:efs_client_fetch_published_chunk(?:_obs)?|efs_client_overlay_span)\(', w)]
+assert len(calls) == 7 and all('BASE_STEP(' in w[:c].rsplit(';', 1)[1] for c in calls), calls
 
 code = r'''
 #include "client_internal.h"
@@ -66,6 +70,21 @@ static __attribute__((unused)) void report_drop_rest(efs_ino_t i, uint32_t *n, u
 void efs_client_map_opened(efs_ino_t i) { (void)i; }
 uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
 static int unit_wait_idle(efs_ino_t ino);
+/* The base fetch (dcache_fetch_merge_base) over a fetch that notes what it ran under. */
+static uint64_t cbase_hint(efs_ino_t i, uint32_t c, uint64_t h) { (void)i; (void)c; (void)h; return 0; }
+int efs_client_pull_chunks_range_absent(efs_ino_t i, uint32_t a, uint32_t b, uint8_t *absent)
+{ (void)i; (void)a; (void)b; *absent = 0; return EFS_OK; }
+static uint64_t fetch_deadline, fetch_steps;
+static const struct efs_progress *fetch_rec;
+int efs_client_fetch_published_chunk_obs(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n,
+                                         struct efs_chunk_entry *o, int *h)
+{
+    (void)i; (void)c; (void)b; (void)n; (void)o; (void)h;
+    fetch_deadline = deadline;
+    fetch_steps = fetch_rec ? __atomic_load_n(&fetch_rec->step_end_ms, __ATOMIC_ACQUIRE) : 0;
+    return EFS_OK;
+}
+''' + w[w.index('/* K171: read.c\'s own waits'):w.index('static int dcache_load_and_patch(')] + function('dcache_fetch_merge_base') + r'''
 ''' + unit_block.gate(w) + unit_block.block(w) + function('own_wait_expired') + r'''
 static void (*flush_hook)(int);
 static int runs, flushes;
@@ -475,9 +494,38 @@ static void cut_gates_every_write_past_the_floor(int units)
     assert(!g_unit_writers && unit_find(7, 0)->n == (uint32_t)units);
 }
 
+/* What the read of an old chunk runs under, by the writer's scope and deadline. */
+static void base_fetch(uint64_t now_deadline, int scoped, uint64_t absolute,
+                       uint64_t want_deadline, uint64_t want_step)
+{
+    struct efs_wait_scope scope;
+    struct efs_chunk_entry obs;
+    uint8_t byte;
+    int have;
+    deadline = now_deadline;
+    fetch_rec = NULL;
+    if (scoped) { efs_wait_scope_enter(&scope, absolute); fetch_rec = efs_wait_record(); }
+    assert(dcache_fetch_merge_base(1, 0, &byte, 1, &obs, &have) == EFS_OK);
+    assert(fetch_deadline == want_deadline && fetch_steps == want_step && deadline == now_deadline);
+    if (scoped) {
+        assert(!__atomic_load_n(&fetch_rec->step_end_ms, __ATOMIC_ACQUIRE)); /* the step is over */
+        assert(!__atomic_load_n(&fetch_rec->event_ms, __ATOMIC_ACQUIRE));    /* and was no progress */
+        efs_wait_scope_leave(&scope);
+    }
+    deadline = 0;
+}
+static void base_fetch_steps(void)
+{
+    uint64_t end = fake_now + EFS_WAIT_B_MS;
+    base_fetch(0, 1, 0, end, end);                          /* no deadline: one step of B */
+    base_fetch(0, 1, fake_now + 500, fake_now + 500, end);  /* cut by the scope's end */
+    base_fetch(fake_now + 700, 1, 0, fake_now + 700, 0);    /* the caller's deadline stands */
+    base_fetch(0, 0, 0, 0, 0);                              /* no scope: as before */
+}
 int main(void)
 {
     fake_now = 1000000;
+    base_fetch_steps();
     follows_writers();
     departure_moves();
     fixed_set();

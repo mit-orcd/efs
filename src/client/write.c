@@ -7598,6 +7598,35 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
  * GET+PUT — that is what capped fio rw-4k at ~100 MiB/s. Reading the base
  * once here turns later 4k patches into pure memcpy and the flush into a
  * PUT-only. */
+/* K171: read.c's own waits know only the thread deadline (with none: 30 s then
+ * ENOMEM, or an untimed wait). A writer in a wait scope that has none runs each
+ * read of an old chunk as one step ending B from here, cut by the scope's end.
+ * The step's end renews nothing: a replay that keeps reading is not progress. */
+struct base_step { uint64_t previous; struct efs_step step; };
+
+static void base_step_begin(struct base_step *b)
+{
+    const struct efs_wait_scope *sc = efs_wait_current();
+    b->previous = efs_client_rpc_deadline_ms();
+    b->step.rec = NULL;
+    if (!sc || b->previous)
+        return;
+    uint64_t end = efs_wait_now_ms() + EFS_WAIT_B_MS;
+    if (sc->absolute_ms && sc->absolute_ms < end)
+        end = sc->absolute_ms;
+    efs_client_rpc_set_deadline_ms(end);
+    efs_step_begin(&b->step, EFS_WAIT_B_MS);
+}
+
+static void base_step_end(struct base_step *b)
+{
+    efs_step_end(&b->step);
+    efs_client_rpc_set_deadline_ms(b->previous);
+}
+
+#define BASE_STEP(rc, call) do { struct base_step bs_; base_step_begin(&bs_); \
+    (rc) = (call); base_step_end(&bs_); } while (0)
+
 static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
                                  const uint8_t *src, uint32_t len, uint32_t cs)
 {
@@ -7616,9 +7645,11 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     if (efs_rdcache_get(ino, ci, chunk, cs) == 0) {
         have_base = 1;
     } else {
-        if (bg &&
-            efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK)
-            have_base = 1;
+        if (bg) {
+            int frc;
+            BASE_STEP(frc, efs_client_fetch_published_chunk(ino, ci, chunk, cs));
+            have_base = frc == EFS_OK;
+        }
         if (!have_base)
             memset(chunk, 0, cs);
     }
@@ -7820,8 +7851,12 @@ static int dcache_load_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
      * peer leftover name is the W1 first-fsync DECODE. */
     if (export_chunk_copy(ino, ci, &ce) == 0) {
         bg = ce.generation;
-        if (efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ||
-            efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK)
+        int frc;
+        BASE_STEP(frc, /* twice, in one step */
+                  efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ||
+                  efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ?
+                  EFS_OK : EFS_ERR_IO);
+        if (frc == EFS_OK)
             have_base = 1;
         else {
             /* A published chunk we could not read. Zeros plus this range
@@ -8281,8 +8316,9 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
         *have_obs = 0;
         return EFS_OK;
     }
-    return efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
-                                                have_obs);
+    BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
+                                                       have_obs));
+    return rc;
 }
 
 /* One disjoint owned range can append a span. Any overlap with a committed
@@ -10745,7 +10781,8 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
         have_obs = 1;
         rc = EFS_OK;
     } else {
-        rc = efs_client_fetch_published_chunk_obs(ino, ci, img, len, &obs, &have_obs);
+        BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, img, len, &obs,
+                                                           &have_obs));
         committed = rc == EFS_OK && have_obs ? obs.generation : 0;
     }
     if (rc == EFS_OK) {
@@ -10755,7 +10792,7 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
         d.generation = p.gen;
         memcpy(d.nodes, p.nodes, sizeof(d.nodes));
         memcpy(d.checksums, p.cks, sizeof(d.checksums));
-        rc = efs_client_overlay_span(ino, ci, img, len, &d);
+        BASE_STEP(rc, efs_client_overlay_span(ino, ci, img, len, &d));
         if (rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM ||
             rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_INVAL) {
             fprintf(stderr, "report-span-lost ino=%llu ci=%u span=%llx+%u+%u base=%llx "
@@ -10882,8 +10919,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         struct efs_chunk_entry fobs;
         int have_fobs = 0;
 
-        rc = efs_client_fetch_published_chunk_obs(ino, ci, base, len, &fobs,
-                                                  &have_fobs);
+        BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, &fobs,
+                                                           &have_fobs));
         /* The row the image was built on, not the pre-fetch table read.
          * No row = zero base = empty observation (dcache_steal_dirty). */
         if (rc == EFS_OK) {
