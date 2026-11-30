@@ -719,10 +719,8 @@
     "scripts/evidence/k209/apply_probe.py": 1,
     "scripts/evidence/k209/mutants.py": 3,
     "scripts/evidence/k209/order.py": 8,
-    "scripts/evidence/k209/refuse_hooks.py": 2,
     "scripts/evidence/k209/restage_hooks.py": 2,
     "scripts/evidence/k209/stress.py": 2,
-    "scripts/evidence/k209/stuck_resolve.py": 4,
     "scripts/evidence/k209/stuck_state.c": 3,
     "scripts/evidence/k21/seven_clients.py": 4,
     "scripts/evidence/k211/hooks.py": 8,
@@ -3403,10 +3401,8 @@
     "scripts/evidence/k209/apply_probe.py": "c9616e47c88c18994e2dd2aaefcabfa484f084b8a1bffad6403a180b95de2b09",
     "scripts/evidence/k209/mutants.py": "625647d08e2af00f7e2b7960759b255a8ad4d666f43f17a82627ad9bf352ef41",
     "scripts/evidence/k209/order.py": "96851b0630692ab5042c30a9a97a4b9bc9174dfc8c4c740a6e009b771f393ecc",
-    "scripts/evidence/k209/refuse_hooks.py": "c1a1f255ddcd017fcd6a47d3893d59d45f4a00535288785e99f8bd9c462b4389",
-    "scripts/evidence/k209/restage_hooks.py": "1641123325babe157e421ea2975b49be3da7428dcdcfa7e18df0065257d5e732",
-    "scripts/evidence/k209/stress.py": "f210067c9a49d5f26a97713367925e1c3849d455a1cc4d8d56d109b96961e846",
-    "scripts/evidence/k209/stuck_resolve.py": "c7eb5b1bdb1219c61c6fb346fe7cf5a1d7510994653e8a003a82946cb50837eb",
+    "scripts/evidence/k209/restage_hooks.py": "c80fd3ee1e9d7b66851c9aba0f0e4d1fec68c39a8f5a684f0934a7180f7e1ee8",
+    "scripts/evidence/k209/stress.py": "21d9989526af3acbf8dc9ce48272f0cb9618d0830ade62db1f1e90c721875b7b",
     "scripts/evidence/k209/stuck_state.c": "341c4861fbb9c70875261c06500975481a35c4ea51cc533aabba058218917605",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
     "scripts/evidence/k211/hooks.py": "efae595ff1d19d3102696e38668a6d886c077e72784a3bd9c03d2994dce37e66",
@@ -5335,10 +5331,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4104
+    "calls": 4097
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c8bcce303da819f5297d15489861128d87bb0cc8"
+  "source_commit": "aa19fbb0523e08d8a54842bf721a0476040d6615"
 }
