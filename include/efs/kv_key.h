@@ -70,6 +70,7 @@
 #define EFS_KV_KIND_GC       21 /* dead fragment set + per-fragment acks (L7) */
 #define EFS_KV_KIND_REAP     22 /* dead inode awaiting lane sweep + frag GC */
 #define EFS_KV_KIND_SYMLINK 59 /* FileID: immutable target bytes, atomic with CREATE */
+#define EFS_KV_KIND_TRUNC_REQ 60 /* K204: one truncate request (ino/uuid/epoch/seq); never written, only guarded */
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */
 #define EFS_KV_KIND_LANE_AUTHORITY 25 /* FileID/lane: D25 admission stamp + geometry */
 #define EFS_KV_KIND_CONTENT_FENCE 24 /* FileID + authority: durable D25 history */
@@ -124,6 +125,9 @@ int efs_kv_key_wait_window(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN]
 uint32_t efs_kv_mkdir_shard(efs_ino_t parent, const char *name, uint64_t salt);
 uint32_t efs_kv_mkdir_scattered_shard(efs_ino_t parent, const char *name,
                                     uint64_t salt);
+/* K204: the key a truncate's mark transaction guards, so a copy of the same request can find it. */
+int efs_kv_key_trunc_req(uint32_t shard, efs_ino_t ino, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                         uint32_t epoch, uint64_t seq, uint8_t *out, uint32_t *len);
 int efs_kv_key_ver(const uint8_t *orig, uint32_t olen, uint8_t *out, uint32_t *len);
 int efs_kv_key_intent(const uint8_t *orig, uint32_t olen, uint8_t *out, uint32_t *len);
 int efs_kv_key_guard(const uint8_t *orig, uint32_t olen, const uint8_t txid[16],

@@ -24783,6 +24783,86 @@ collect:
 
 /* SETATTR SIZE (D25 protocol §2.1): one TRUNCATE entry on the inode group. */
 
+/* K204: a truncate's mark transaction holds the request's identity (ino and op id) as a shared guard on a key no row
+ * ever has, on the first participant beside the inode shard. */
+static int host_trunc_req_key(efs_ino_t ino, const struct efs_opid_req *q, const struct efs_txn_parts *parts,
+                              uint8_t *key, uint32_t *klen)
+{
+    return parts->n < 2 ? EFS_ERR_NOT_FOUND :
+        efs_kv_key_trunc_req(parts->shard[1], ino, q->id.client_uuid, q->id.session_epoch, q->id.seq, key, klen);
+}
+
+static int host_trunc_req_prepare(struct host_mtime_ctx *ctx, const struct efs_txid *t,
+                                  const struct efs_txn_parts *parts, efs_ino_t ino, const struct efs_opid_req *q)
+{
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_GUARD_WIRE] = {0}; /* observed version 0: the row is never written */
+    uint8_t cmd[18u + EFS_TXN_PARTS_BYTES + 2u + EFS_KV_KEY_MAX + EFS_TXN_GUARD_WIRE];
+    uint32_t klen = 0, n = 0;
+    int rc = host_trunc_req_key(ino, q, parts, key, &klen);
+
+    if (rc == EFS_OK)
+        rc = host_prep_raw_pack(cmd, &n, EFS_TXN_GUARD, t, parts, key, klen, pay, sizeof(pay));
+    if (rc != EFS_OK)
+        return rc;
+    if (!ctx->batch.cap)
+        host_txn_batch_init(&ctx->batch, HOST_TXN_BATCH_BYTES, 0, ctx->refs, &ctx->nrefs,
+                            (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])));
+    return host_txn_batch_add(ctx->base.host, &ctx->batch, efs_raft_shard_group(parts->shard[1]), cmd, n,
+                              ctx->base.hint);
+}
+
+/* K204: a copy of this request on a member that stopped may have left its marks, which refuse this one until recovery
+ * finds them old. Finish the first unfinished transaction of this same request that holds a lane this attempt must pin:
+ * DECIDE ABORT as recovery does (PROTO: it committed), then every RESOLVE and the RETIRE. Another request's marks are
+ * not touched. Needs a ReadIndex of both groups. Returns 1 when it drove one. noinline: it holds a record-sized
+ * buffer, which would join the frame of host_truncate_lazy. */
+__attribute__((noinline))
+static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid_req *q,
+                                const struct efs_meta_pin_plan *plan, int *hint)
+{
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_TRUNC_NO_OWN")) /* a repeat leaves its own marks to the recovery pass */
+        return 0;
+#endif
+    for (uint32_t i = 0; i < plan->npins; i++) {
+        uint8_t ik[EFS_KV_KEY_MAX], key[EFS_KV_KEY_MAX], gk[EFS_KV_KEY_MAX], val[EFS_TXN_RECORD_MAX];
+        uint32_t il = 0, kl = 0, gl = 0, vl = sizeof(val);
+        struct efs_txid t;
+        struct efs_txn_parts parts;
+        struct host_resize_ctx rctx = {h, hint};
+
+        if (efs_kv_key_intent(plan->pins[i].key, plan->pins[i].klen, ik, &il) != EFS_OK ||
+            efs_kv_get(h->kv, ik, il, val, &vl) != EFS_OK ||
+            efs_txn_record_head_parse(val, vl, &t, &parts, NULL) != EFS_OK ||
+            host_trunc_req_key(ino, q, &parts, key, &kl) != EFS_OK ||
+            efs_kv_key_guard(key, kl, t.bytes, gk, &gl) != EFS_OK)
+            continue;
+        vl = sizeof(val);
+        if (efs_kv_get(h->kv, gk, gl, val, &vl) != EFS_OK)
+            continue; /* another request's */
+        int decision = EFS_TXN_ABORT;
+        int rc = host_resize_decide(&rctx, &t, &parts, EFS_TXN_ABORT);
+        if (rc == EFS_ERR_PROTO)
+            decision = EFS_TXN_COMMIT;
+        else if (rc != EFS_OK)
+            return 0; /* undecided here: the recovery pass drives it */
+        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision);
+        APPLY_LOG("raft-host: truncate-own-marks ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
+        return 1;
+    }
+    return 0;
+}
+
+/* K204: the mount drops the connection of a reply it stops waiting for. A handler that goes on after that (its member
+ * stopped and resumed) must not cut: the application may have been told the call failed. */
+static int host_caller_gone(efs_ino_t ino)
+{
+    if (!efs_tls_req_conn || !efs_conn_peer_closed(efs_tls_req_conn))
+        return 0;
+    APPLY_LOG("raft-host: truncate abandoned, its caller is gone ino=%llu\n", (unsigned long long)ino);
+    return 1;
+}
+
 /* D25 protocol §2.1: one TRUNCATE entry on the inode group. Capture the
  * row and a coherent lane EOF under ReadIndex, classify, propose, and on
  * STALE/BUSY recapture under the same opid; the receipt makes a retry of a
@@ -24904,6 +24984,15 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
                       (unsigned long long)ino);
         if (rc != EFS_OK)
             break;
+        /* Checked before anything of another copy is touched and before anything is proposed. */
+        if (host_caller_gone(ino)) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        if (host_trunc_own_marks(h, ino, q, plan, &hint)) {
+            rc = EFS_ERR_BUSY;
+            continue; /* capture again */
+        }
         /* The lanes of the other group are pinned before the entry and resolved after it; the
          * entry is built from the captured row. */
         memset(&t, 0, sizeof(t));
@@ -24950,7 +25039,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
             }
             guard.txid = txid;
             guard.parts = plan->parts;
-            /* One TXN_BATCH of exact-value PREPAREs for the other group's lanes, one wait. */
+            /* One TXN_BATCH of exact-value PREPAREs for the other group's lanes, one wait; the request's identity goes
+             * first, so no mark stands without it. */
+            rc = host_trunc_req_prepare(&pctx, &txid, &plan->parts, ino, q);
             for (uint32_t i = 0; i < plan->npins && rc == EFS_OK; i++)
                 rc = host_mtime_prepare(&pctx, &txid, &plan->parts, &plan->pins[i]);
             if (rc == EFS_OK)
@@ -24987,7 +25078,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
 #if EFS_FAULTS
         host_fault_hold_file("EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE");
 #endif
-        rc = host_propose(h, g, cmd, clen, &idx, &term, &hint);
+        rc = host_caller_gone(ino) ? EFS_ERR_BUSY : host_propose(h, g, cmd, clen, &idx, &term, &hint);
         if (rc == EFS_OK)
             rc = host_wait_verdict(h, g, idx, term, &hint);
 #if EFS_FAULTS

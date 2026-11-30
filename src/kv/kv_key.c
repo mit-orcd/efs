@@ -186,6 +186,24 @@ int efs_kv_key_wait_window(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN]
     return rc;
 }
 
+int efs_kv_key_trunc_req(uint32_t shard, efs_ino_t ino, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                         uint32_t epoch, uint64_t seq, uint8_t *out, uint32_t *len)
+{
+    int rc;
+
+    if (!uuid)
+        return EFS_ERR_INVAL;
+    rc = start(out, len, shard, EFS_KV_KIND_TRUNC_REQ, 8 + EFS_OPID_UUID_LEN + 4 + 8,
+               EFS_KV_KEY_MAX);
+    if (rc != EFS_OK)
+        return rc;
+    be64(out + 3, ino);
+    memcpy(out + 11, uuid, EFS_OPID_UUID_LEN);
+    efs_store_be32(out + 11 + EFS_OPID_UUID_LEN, epoch);
+    be64(out + 15 + EFS_OPID_UUID_LEN, seq);
+    return EFS_OK;
+}
+
 uint32_t efs_kv_mkdir_scattered_shard(efs_ino_t parent, const char *name, uint64_t salt)
 {
     uint32_t h = 2166136261u;
