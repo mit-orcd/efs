@@ -90,6 +90,24 @@ class Parallel(unittest.TestCase):
                 self.assertEqual(D.parallel_tests(selected, 3), (len(selected), 0))
             self.assertEqual(len(visited), len(set(visited)))
             return list(visited)
+        # Selection and non-divisible seed bounds remain identical for both
+        # execution paths, including empty random slices and unmatched -k.
+        for seeds in (0, 2, 7):
+            for selector in ('random_interleavings', 'neg_', 'growth', 'no_such_test'):
+                shard_cases = []
+                with patch.object(D, 'SEEDS', seeds):
+                    for shard in ((0, 1), (0, 3), (1, 3), (2, 3)):
+                        visited.clear()
+                        with patch.object(D, 'SHARD', shard), \
+                                patch.object(D, 'collect_cases', collect), \
+                                contextlib.redirect_stdout(io.StringIO()):
+                            selected = D.selected_tests(selector)
+                            self.assertEqual(D.parallel_tests(selected, 3), (len(selected), 0))
+                        if shard[1] == 1:
+                            serial_cases = list(visited)
+                        else:
+                            shard_cases.extend(visited)
+                self.assertCountEqual(shard_cases, serial_cases)
         expected = run((0, 1))
         combined = [case for i in range(3) for case in run((i, 3))]
         self.assertCountEqual(combined, expected)
