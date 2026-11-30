@@ -53,7 +53,8 @@ static void efs_client_op_silent_clear(void){op_mark3=0;}
 static int silent_dial,mark_once;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||!!(blocked_down&(1ull<<n));}
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
-static void node_note_full(efs_node_id_t n){assert(n==3);fulls++;}
+static int two_full;
+static void node_note_full(efs_node_id_t n){assert(n==3||(two_full&&n==2));fulls++;}
 static int says_full; /* K176: member 3's latest answer to this client says full */
 static __attribute__((unused)) int put_full_member(efs_node_id_t n){return says_full&&n==3;}
 /* K176: the members' full verdict (put_full.h, tests/test_k176_full_verdict.c): final from attempt final_at on. */
@@ -91,6 +92,8 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
+ /* two_full: slots 1 and 2 refuse as full, the attempt's own QUOTA. */
+ if(two_full && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){quota[1]=quota[2]=1;g_put_refusals++;return EFS_ERR_QUOTA;}
  /* full_slot: that member refuses as full after the other two ACK. */
  if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot){quota[i]=1;g_put_refusals++;}else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  /* Acks from an earlier attempt of the same object still count. */
@@ -324,7 +327,25 @@ int main(void){
   /* or until the verdict is final */
   calls=0;final_at=300;deadline=0;
   assert(PUT(&t)==EFS_ERR_QUOTA&&calls==300);
-  final_at=0;full_slot=-1;
+  final_at=0;
+  /* K171: and with neither, B after the PUT's own last acknowledgement, also while members report reclaimed room
+   * (an event of the operation: sibling). final_at only stops a loop that has no such end. */
+  calls=0;sibling=1;final_at=2000;from=stepped;n0=notes;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls>128&&calls<2000&&ENDS_B_AFTER(from)&&notes==n0);
+  /* the same for a QUOTA attempt (two full members), renewed by a fragment of its own */
+  full_slot=-1;two_full=1;ack_at=300;calls=0;from=stepped;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls<2000&&acked_ms>from&&ENDS_B_AFTER(acked_ms));
+  /* so a PUT past B from its start but not from its last acknowledgement still succeeds */
+  quota_recover_after=800;calls=0;from=stepped;
+  assert(PUT(&t)==EFS_OK&&calls==801&&stepped-from>EFS_WAIT_B_MS);
+  two_full=0;ack_at=0;sibling=0;
+  /* a PUT that succeeds under a call's 30 s still does: room returns late, with that deadline and with none */
+  full_slot=2;quota_recover_after=500;
+  for(int d=0;d<2;d++){calls=0;deadline=d?0:stepped+EFS_WAIT_B_MS;assert(PUT(&t)==EFS_OK&&calls==501&&notes==n0);}
+  /* passes that hear nothing from the full member end there too, before the 128 attempts */
+  quota_recover_after=1;degrade=1;attempt_ms=1000;calls=0;deadline=0;from=stepped;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls<=31&&stepped-from>=EFS_WAIT_B_MS&&stepped-from<EFS_WAIT_B_MS+2200&&notes==n0);
+  quota_recover_after=0;degrade=0;attempt_ms=0;final_at=0;full_slot=-1;
   /* hard failures stay at four */
   terminal=EFS_ERR_NET;hard_fail=1;calls=0;
   assert(PUT(&t)==EFS_ERR_NET&&calls==4);

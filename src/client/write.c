@@ -5351,8 +5351,9 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
-    /* In a wait scope a BUSY member does not use up the 128 attempts: those
-     * resends end when own_wait_expired does. Everything else counts as before. */
+    /* In a wait scope a BUSY member does not use up the 128 attempts, nor does a
+     * full one: those resends end when own_wait_expired does (a full member's
+     * earlier, on the members' verdict). Everything else counts as before. */
     const int scoped = efs_wait_current() != NULL;
     for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
         int had = acked[0] + acked[1] + acked[2];
@@ -5418,9 +5419,12 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, *quota_mask)) return rc;
                 if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                    (scoped && own_wait_expired(own)) ||
                     EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
-                /* K176: resends after an answered "full" end on the verdict above; unanswered ones count */
+                /* K176: resends after an answered "full" end on the verdict above, unanswered ones also count.
+                 * K171: either way none after the PUT's own wait: room reclaimed and refilled by others would
+                 * keep the verdict open for ever. */
                 counted -= !unanswered;
                 continue;
             }
@@ -5459,6 +5463,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
             if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                (scoped && own_wait_expired(own)) ||
                 EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                 return rc;
             counted--;
