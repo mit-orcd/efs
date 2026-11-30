@@ -906,6 +906,12 @@ static int caller_in_group(gid_t gid)
     return found;
 }
 
+int caller_in_inode_group(gid_t gid)
+{
+    const struct fuse_ctx *ctx = ll_ctx();
+    return !ctx || caller_in_group(gid);
+}
+
 int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
                         int mask)
 {
@@ -929,6 +935,43 @@ int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
     if ((mask & X_OK) && !(perm & 1))
         return -EACCES;
     return 0;
+}
+
+/* A sticky directory protects both the removed source and a rename victim. */
+int check_sticky(const struct efs_inode *dir, const struct efs_inode *victim)
+{
+    const struct fuse_ctx *ctx = ll_ctx();
+    if (!(dir->mode & S_ISVTX) || !ctx || ctx->uid == 0 ||
+        ctx->uid == dir->uid || ctx->uid == victim->uid)
+        return 0;
+    return -EPERM;
+}
+
+int check_sticky_name(const struct efs_inode *dir, const char *name,
+                      int missing_ok)
+{
+    struct efs_inode victim;
+    if (!(dir->mode & S_ISVTX))
+        return 0;
+    int rc = efs_client_rpc_lookup(g_client.export_id, dir->ino, name, &victim);
+    if (rc == EFS_ERR_NOT_FOUND && missing_ok)
+        return 0;
+    if (rc != EFS_OK)
+        return fuse_stat_errno(rc);
+    return check_sticky(dir, &victim);
+}
+
+/* Linux forwards the kernel-only __FMODE_EXEC flag in FUSE OPEN.flags.
+ * It requests execute access, not a user read of the binary's bytes. */
+int fuse_open_access_mask(int flags)
+{
+#ifdef __linux__
+    if (flags & 0x20) /* __FMODE_EXEC, include/linux/fs.h */
+        return X_OK;
+#endif
+    int access = flags & O_ACCMODE;
+    return (access != O_WRONLY ? R_OK : 0) |
+           (access != O_RDONLY ? W_OK : 0);
 }
 
 int check_dir_wx(const struct efs_inode *dir)
