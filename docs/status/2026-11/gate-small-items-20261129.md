@@ -256,6 +256,7 @@ spans. Whether each read repaints spans or refetches the chunk: NOTRUN.
 
 Ruling (coordinator, Nov 30): row K212, OPEN; whether it blocks alpha is put to the user. The test is not changed. The
 product option is its own task, not started.
+Measured since, with a design: [K212 page](k212-append-read-20261130.md).
 
 Reproduce: in a copy of `tests/test_report_stepdown.py`, before `ok, summary = verify(`, time `path.open('rb',
 buffering=0)` read loops of the four sizes on `path` and on a file made by `write_bytes` of the same size, then the

@@ -17,6 +17,10 @@ src = target.read_text()
 stop = '    c.stop_all()\n'
 assert src.count(stop) == 1, 'stuck_resolve.py changed: the counts have no place to run'
 src = src.replace(stop, stop + '    count_all(c.dir)\n')
+if os.environ.get('K209_KEEP'):  # keep the member logs of a run that passes too, to compare it with one that stalls
+    keep = '    keep = stuck or failed\n'
+    assert src.count(keep) == 1, 'stuck_resolve.py changed: nothing keeps the logs'
+    src = src.replace(keep, '    keep = True\n')
 
 
 def count_all(where):

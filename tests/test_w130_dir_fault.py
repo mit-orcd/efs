@@ -30,7 +30,7 @@ must restore its own direct GETATTR.
 import hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster as _Cluster, Mount, EFSD, MGMT, FUSE, SLOW, mgmt as _mgmt  # noqa: E402
+from k33_daemons import Cluster as _Cluster, Mount, EFSD, MGMT, FUSE, SLOW, mgmt as _mgmt, run_transport  # noqa: E402
 from resync_admission import request_resync  # noqa: E402
 
 for b in (EFSD, MGMT):
@@ -43,7 +43,7 @@ RESYNC_DEADLINE = int(os.environ.get('W130_RESYNC_DEADLINE', '300'))
 
 work = Path(tempfile.mkdtemp(prefix='efs-w130-', dir=os.environ.get('TMPDIR')))
 env = dict(os.environ)
-env['EFS_TRANSPORT'] = 'tcp'
+env['EFS_TRANSPORT'] = run_transport(env)
 env['EFS_FAULT_DIR_SPREAD_MIN'] = SPREAD_MIN
 env['EFS_TRACE_READDIR'] = '1'  # one bounded log line per READDIR page (K48 attribution)
 

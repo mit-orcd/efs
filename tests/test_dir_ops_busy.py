@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Task O: twenty transient RMDIR admission BUSYs must not exhaust 16 tries.
 
-Four private fault daemons; one normal FUSE client, TCP/O_DIRECT, 1 GiB/node.
+Four private fault daemons; one normal FUSE client, O_DIRECT, 1 GiB/node;
+TCP unless the run sets EFS_TRANSPORT.
 One syscall, no application retry: twenty counted pre-admission refusals then
 ordinary RMDIR. Check exact refusals, one immutable opid, and final absence.
 Stores/logs stay in TMPDIR for the runner to archive and prune; logs are emitted.
@@ -13,7 +14,7 @@ import sys
 import tempfile
 import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, Mount, fuse_ok, voters_ok  # noqa: E402
+from k33_daemons import Cluster, Mount, fuse_ok, run_transport, voters_ok  # noqa: E402
 
 if not fuse_ok():
     print('Task O directory BUSY: NOTRUN (FUSE prerequisites absent)')
@@ -21,7 +22,7 @@ if not fuse_ok():
 work = Path(tempfile.mkdtemp(prefix='efs-taskO-dir-', dir=os.environ.get('TMPDIR')))
 marker = work / 'busy-count'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-env.update(EFS_FAULT_RMDIR_BUSY_FILE=str(marker), EFS_TRANSPORT='tcp')
+env.update(EFS_FAULT_RMDIR_BUSY_FILE=str(marker), EFS_TRANSPORT=run_transport(env))
 c = Cluster(work, 'rmdir', [1, 2, 3, 4], env)
 m = None
 try:

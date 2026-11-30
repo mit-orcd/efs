@@ -7,7 +7,9 @@
  *     retired or reclaimed, or the pin is of another content epoch;
  *   - a pin that claims past the watermark of an open reservation is BUSY while its transaction is undecided, or
  *     aborted and not retired; under a decided COMMIT, or retired or reclaimed, it is stored. So is it BUSY while
- *     another transaction holds an intent on the inode row; a resent copy of a standing pin meets neither.
+ *     another transaction holds an intent on the inode row, as every transaction that moves the watermark does from
+ *     its first PREPARE to its RESOLVE; a resent copy of a standing pin meets neither;
+ *   - a release of the tail reservation (K191) leaves a hole instead where such a claim reaches into it.
  * Same fixtures and entry points as test_pub_stage.c; every shard shares one memory KV. */
 #define main pub_stage_main
 #include "test_pub_stage.c"
@@ -28,6 +30,25 @@ static int pin_claim(const struct fixture *f, const struct efs_txid *t,
     return efs_txn_apply_prepare(f->kv, EFS_TXN_PUBLISH, t, parts, key, kl, pin, sizeof(pin));
 }
 
+/* Fires once, beside the append transaction's PREPARE of a row of g_hook_kind: before it, or after it was taken. */
+static void (*g_hook)(void);
+static uint8_t g_hook_kind;
+static int g_hook_after;
+static void hook(const struct efs_meta_append_image *q, int after)
+{
+    void (*fn)(void) = g_hook;
+    if (fn && q->klen > 2 && q->key[2] == g_hook_kind && after == g_hook_after) {
+        g_hook = NULL;
+        fn();
+    }
+}
+static void arm(uint8_t kind, int after, void (*fn)(void))
+{
+    g_hook_kind = kind;
+    g_hook_after = after;
+    g_hook = fn;
+}
+
 /* Append transaction through the apply dispatch, as the host proposes it. */
 static int a_prepare(void *ctx, const struct efs_txid *t, const struct efs_txn_parts *p,
                      const struct efs_meta_append_image *q)
@@ -36,7 +57,12 @@ static int a_prepare(void *ctx, const struct efs_txid *t, const struct efs_txn_p
     uint32_t pn = 0;
     int rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn, q->expected, q->expected_len, q->op,
                                        q->value, q->new_len);
-    return rc != EFS_OK ? rc : efs_txn_apply_prepare(ctx, EFS_TXN_EXCL_VALUE, t, p, q->key, q->klen, pay, pn);
+    hook(q, 0);
+    if (rc == EFS_OK)
+        rc = efs_txn_apply_prepare(ctx, EFS_TXN_EXCL_VALUE, t, p, q->key, q->klen, pay, pn);
+    if (rc == EFS_OK)
+        hook(q, 1);
+    return rc;
 }
 static int a_decide(void *ctx, const struct efs_txid *t, const struct efs_txn_parts *p, int d)
 {
@@ -520,6 +546,207 @@ static void test_pin_resend(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* While an append transaction is between its PREPAREs and its RESOLVE: first pins of other publications. */
+static struct fixture *g_f;
+static struct efs_txid g_pin, g_late;
+static int g_rc[3];
+static void pins_in_flight(void)
+{
+    struct efs_txn_parts p = parts_for(g_f, &g_pin), q = parts_for(g_f, &g_late);
+    g_rc[0] = pin_claim(g_f, &g_pin, &p, 3ull * CS);            /* past the reservation being opened */
+    g_rc[1] = pin_claim(g_f, &g_late, &q, 3ull * CS);           /* a late pin under a decided COMMIT */
+}
+
+/* The new watermark is not readable until RESOLVE. The transaction's intent on the inode row holds first pins off
+ * for that long, so no further check is needed for it. */
+static void test_pin_beside_a_reservation_in_flight(void)
+{
+    struct fixture f;
+    uint64_t off = 0;
+
+    start(&f);
+    mint(&g_pin, 40);
+    mint(&g_late, 41);
+    struct efs_txn_parts q = parts_for(&f, &g_late);
+    decide(&f, &g_late, &q, EFS_TXN_COMMIT);
+    g_f = &f;
+    arm(EFS_KV_KIND_APPEND_RSV, 1, pins_in_flight);
+    g_rc[0] = g_rc[1] = EFS_ERR_PROTO;
+    CHECK(reserve(&f, 1, &off) == EFS_OK && !g_hook, "reservation, pins sent between its PREPARE and its RESOLVE");
+    CHECK(g_rc[0] == EFS_ERR_BUSY, "first pin past it: BUSY");
+    CHECK(g_rc[1] == EFS_ERR_BUSY, "a late one waits for the RESOLVE too");
+    CHECK(pin_claim(&f, &g_late, &q, 3ull * CS) == EFS_OK, "and is stored after it");
+    CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+    efs_kv_mem_free(f.kv);
+}
+
+static void publish_under_the_pin(struct fixture *f, const struct efs_txid *t, uint64_t claim);
+
+static void pin_before_the_row(void)
+{
+    struct efs_txn_parts p = parts_for(g_f, &g_pin);
+    g_rc[2] = pin_claim(g_f, &g_pin, &p, 3ull * CS);
+}
+
+/* The other order: after the reservation read its rows and before its first PREPARE. The pin takes no intent, so the
+ * row is prepared, and the claim check at the reservation record refuses. */
+static void test_pin_before_the_reservation_prepares(void)
+{
+    struct fixture f;
+
+    start(&f);
+    mint(&g_pin, 39);
+    struct efs_txn_parts parts = parts_for(&f, &g_pin);
+    g_f = &f;
+    g_rc[2] = EFS_ERR_PROTO;
+    arm(EFS_KV_KIND_INODE, 0, pin_before_the_row);
+    CHECK(reserve(&f, 1, NULL) == EFS_ERR_BUSY && g_rc[2] == EFS_OK, "pin stored, reservation BUSY");
+    publish_under_the_pin(&f, &g_pin, 3ull * CS);
+    CHECK(reserve(&f, 2, NULL) == EFS_OK, "granted after it");
+    efs_kv_mem_free(f.kv);
+}
+
+/* Takes the reservation of `seq` back (K191), as the server's transaction does. */
+static int abandon(struct fixture *f, uint64_t seq, uint64_t tag)
+{
+    struct efs_opid_req q = {0};
+    struct efs_txid t;
+    unsigned retired = 0;
+
+    q.id = g_appender;
+    q.id.seq = seq;
+    mint(&t, tag);
+    int rc = efs_meta_abandon_append(f->kv, f->ino, 100, &q, &t, &a_ops, f->kv, &retired);
+    CHECK(rc != EFS_OK || retired == 1, "retired");
+    return rc;
+}
+
+/* The publication that holds the pin, applied after the release: its stage was not yet on its lane. */
+static void publish_under_the_pin(struct fixture *f, const struct efs_txid *t, uint64_t claim)
+{
+    struct efs_txn_parts parts = parts_for(f, t);
+
+    CHECK(stage_one(f, t, &parts, 0xB1, claim) == EFS_OK, "its stage");
+    decide(f, t, &parts, EFS_TXN_COMMIT);
+    CHECK(efs_meta_apply_txn_resolve(f->kv, t, f->lsh1, EFS_TXN_COMMIT) == EFS_OK, "the commit applies");
+    finish(f, t, &parts, EFS_TXN_COMMIT);
+    CHECK(gen_of(f, 1) == G(1, 0xB1) && efs_meta_apply_check(f->kv) == EFS_OK, "published, check");
+}
+
+/* Two reservations open, a pin that claims into the tail one, then the tail is taken back: released, the watermark
+ * would end below the claim and the commit could never apply. It ends as a hole. */
+static void test_release_under_a_pin(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0, tail = 0, next = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK && tail == off + 100, "two reservations");
+    mint(&t, 42);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, tail + 50) == EFS_OK, "pin into the tail one");
+    CHECK(abandon(&f, 2, 43) == EFS_OK, "the tail is abandoned");
+    CHECK(reserve(&f, 3, &next) == EFS_OK && next == tail + 100, "kept as a hole: the watermark stays");
+    publish_under_the_pin(&f, &t, tail + 50);
+    efs_kv_mem_free(f.kv);
+}
+
+/* The cost of the same rule: with the tail as the only open reservation a release would take its bound away and leave
+ * nothing stuck, and it is a hole all the same. The failed append lengthens the file past the pin's claim. */
+static void test_release_of_the_only_reservation_under_a_pin(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK, "one reservation");
+    mint(&t, 50);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, off + 50) == EFS_OK, "pin into it");
+    CHECK(abandon(&f, 1, 51) == EFS_OK, "abandoned");
+    publish_under_the_pin(&f, &t, off + 50);
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK && f.row.base_size == off + 100,
+          "a hole: the size ends at the failed append's end, not at the claim");
+    efs_kv_mem_free(f.kv);
+}
+
+/* Pins that take nothing back with them: one that claims up to the reservation's start, and one of a transaction
+ * decided ABORT, not retired. */
+static void test_release_beside_pins_that_do_not_count(void)
+{
+    struct fixture f;
+    struct efs_txid t, u;
+    uint64_t off = 0, tail = 0, next = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK, "two reservations");
+    mint(&t, 47);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    mint(&u, 48);
+    struct efs_txn_parts other = parts_for(&f, &u);
+    CHECK(pin_claim(&f, &t, &parts, tail) == EFS_OK && pin_claim(&f, &u, &other, tail + 50) == EFS_OK, "two pins");
+    decide(&f, &u, &other, EFS_TXN_ABORT);
+    CHECK(abandon(&f, 2, 49) == EFS_OK && reserve(&f, 3, &next) == EFS_OK && next == tail, "released");
+    efs_kv_mem_free(f.kv);
+}
+
+static int g_tail_claim_rc;
+static uint64_t g_claim;
+static void pin_before_the_release(void)
+{
+    struct efs_txn_parts p = parts_for(g_f, &g_pin);
+    g_tail_claim_rc = pin_claim(g_f, &g_pin, &p, g_claim);
+}
+
+/* The cleanup of a revoked session takes the same reservation back: its owner is fenced first. */
+static int cleanup(struct fixture *f, uint64_t off, uint64_t tag)
+{
+    struct efs_txid t;
+    unsigned wait = 0;
+
+    mint(&t, tag);
+    CHECK(efs_session_fence_local(f->kv, f->ish, g_appender.client_uuid, 2) == EFS_OK, "fence the owner");
+    return efs_meta_finish_append_fenced(f->kv, f->ino, f->row.generation, off, g_appender.client_uuid, 1, &t,
+                                         &a_ops, f->kv, &wait);
+}
+
+/* The same pin, applied after the release read its rows and before its first PREPARE (before = 1) or while its
+ * transaction stands (before = 0). Both callers of the release: the owner's abandon, the cleanup of its session. */
+static void test_pin_during_a_release(int before, int fenced)
+{
+    struct fixture f;
+    uint64_t off = 0, tail = 0, next = 0;
+
+    start(&f);
+    /* A content epoch other than the new file's, which the release has to take from the row. */
+    CHECK(shrink(&f) == EFS_OK && epoch_fence(&f) == EFS_OK &&
+          efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK && f.row.content_epoch, "truncated once");
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK, "two reservations");
+    g_f = &f;
+    g_claim = tail + 50;
+    mint(&g_pin, 44);
+    g_tail_claim_rc = EFS_ERR_PROTO;
+    arm(before ? EFS_KV_KIND_INODE : EFS_KV_KIND_APPEND_CUR, !before, pin_before_the_release);
+    int rc = fenced ? cleanup(&f, tail, 45) : abandon(&f, 2, 45);
+    CHECK(!g_hook, "the pin was sent");
+    if (before) {
+        CHECK(g_tail_claim_rc == EFS_OK, "pin admitted");
+        CHECK(rc == EFS_ERR_BUSY, "so the release aborts");
+        uint64_t watermark = 0, frontier = 0;
+        uint32_t open = 0;
+        CHECK((fenced ? cleanup(&f, tail, 46) : abandon(&f, 2, 46)) == EFS_OK &&
+              efs_meta_apply_append_state(f.kv, f.ino, &watermark, &frontier, &open) == EFS_OK &&
+              watermark == tail + 100 && open == 1, "and the retry leaves a hole");
+        publish_under_the_pin(&f, &g_pin, g_claim);
+    } else {
+        CHECK(g_tail_claim_rc == EFS_ERR_BUSY, "under the release's transaction: BUSY");
+        CHECK(rc == EFS_OK && reserve(&f, 3, &next) == EFS_OK && next == tail, "released");
+    }
+    efs_kv_mem_free(f.kv);
+}
+
 int main(void)
 {
     test_pin_first();
@@ -533,6 +760,14 @@ int main(void)
     test_pin_retired_while_a_stage_stands();
     test_late_pin_of_a_commit_past_a_reservation();
     test_pin_resend();
+    test_pin_beside_a_reservation_in_flight();
+    test_pin_before_the_reservation_prepares();
+    test_release_under_a_pin();
+    test_release_of_the_only_reservation_under_a_pin();
+    test_release_beside_pins_that_do_not_count();
+    test_pin_during_a_release(1, 0);
+    test_pin_during_a_release(1, 1);
+    test_pin_during_a_release(0, 0);
     if (failures) {
         fprintf(stderr, "test_k211_pin_claim: %d failures\n", failures);
         return 1;
