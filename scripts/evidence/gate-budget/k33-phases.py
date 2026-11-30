@@ -2,7 +2,10 @@
 """k33-phases.py TEST [ARGS]: run a tests/k33_daemons.py cluster test and print the
 time of every harness step (start of the test to the step's start, its duration),
 the commit index of groups 0 and 2 once leaders are placed and again before the
-cluster stops (ENTRIES lines), then the total. Run from the tree under test."""
+cluster stops (ENTRIES lines), a JOIN line (joiner retries because the seed did not
+answer, and HELLOs the seed held and answered with its proposal, which only a daemon
+with the unmerged join-event product change logs), then the total.
+Run from the tree under test."""
 import functools, os, runpy, shutil, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
@@ -46,6 +49,9 @@ def place_counted(c, *a, **kw):
 
 def stop_counted(c, *a, **kw):
     entries(c, 'stop')
+    logs = ''.join(p.read_text(errors='replace') for p in c.dir.glob('n*.log'))
+    print('JOIN retries %d held %d' % (logs.count('does not answer; retrying'),
+                                       logs.count('answered with the formation proposal')), flush=True)
     return stop_all(c, *a, **kw)
 
 

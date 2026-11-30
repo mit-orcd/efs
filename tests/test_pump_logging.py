@@ -33,7 +33,8 @@ base = Path(tempfile.mkdtemp(prefix='efs-pump-logging-'))
 print('pump logging fixture:', base, flush=True)
 profile.require_reporter_startup_failure(profile.k.EFSD, base/'unsupported-stderr', base/'startup-refusal.log')
 a = argparse.Namespace(work=base/'work', output=base/'out', sink='blocked', obs=1,
-                       seconds=25, drain_seconds=10, threads=2, rate=2, slow_fsync_us=40000, versioned=True, require_progress=True)
+                       seconds=25, drain_seconds=10, threads=2, rate=2, slow_fsync_us=40000, versioned=True, require_progress=True,
+                       await_iostats=True)
 r = profile.run(a)
 assert r['verdict'] == 'PASS', r
 drained, blocked = r['phases']['drained'], r['phases']['controlled']
@@ -47,8 +48,8 @@ for n in (1, 2, 3):
     # A member prints iostats only once it has served a data op, and which member serves one depends on chunk
     # placement (3 of 24 runs under load: one member served none). Not a stuck member: it has the raft-obs and
     # batch-obs lines above and the applied prefix advanced on it. A member without the line must report zero ops.
-    # Known window: a member whose first data op falls in the last pump period (5 s) before this snapshot shows
-    # ops > 0 and no line yet; the product has no shutdown dump to wait on, so that case fails (never hides one).
+    # The line follows a member's first data op by up to one pump period (5 s), so the profile waits for it, while the
+    # members still run, on every member that reports ops (await_iostats; K216). One that never logs it fails there.
     io = (a.output / ('io-n%d.txt' % n)).read_text()
     ops = sum(map(int, re.findall(r'\bops=(\d+)', io)))
     assert 'iostats: ' in text or ops == 0, ('data ops served but no iostats line', n, ops)

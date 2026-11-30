@@ -162,6 +162,10 @@ class Cluster:
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
         store = self.dir / (store or f'n{i}')
         store.mkdir(exist_ok=True)
+        # A new store that asks its seed before the seed listens loses a whole join retry.
+        if (isinstance(join, int) and not any(store.iterdir()) and self.alive(join) and
+                join not in self.expected and '--join' not in self.procs[join].args):
+            self.wait_log(join, r'raft-host: up ')
         if join is None:
             argv = [str(EFSD), self.ep(i), str(store)]
         else:
@@ -420,6 +424,11 @@ def voters_ok(nid, v, count):
     g2 = 0xe if count >= 4 else 7
     return (v[0][1] == 7 and (v[0][0] == 1) == (nid <= 3) and v[2][1] == g2 and
             (v[2][0] == 1) == (nid in ((2, 3, 4) if count >= 4 else (1, 2, 3))))
+
+
+def run_transport(env):
+    """The transport of a test's daemons: the run's EFS_TRANSPORT (an RDMA batch sets it), TCP when it sets none."""
+    return env.get('EFS_TRANSPORT') or 'tcp'
 
 
 def fuse_ok():

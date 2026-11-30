@@ -1283,6 +1283,8 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
     rc=lanes_reach_past(stored,ino,&row,off,&past);
     if(rc!=EFS_OK || past)return rc;
     rc=efs_meta_pub_staged_past(stored,ino,row.generation,off);
+    /* K211: a pin stands before its stage applies, and a release would leave the watermark below its claim. */
+    if(rc==EFS_OK)rc=efs_meta_pub_claimed_past(stored,ino,row.generation,row.content_epoch,off);
     if(rc!=EFS_OK)return rc==EFS_ERR_BUSY?EFS_OK:rc;
     rc=lanes_reach_past(kv,ino,&row,off,&past); /* the images of the release */
     if(rc!=EFS_OK || past)return rc;
