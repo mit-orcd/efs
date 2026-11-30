@@ -11,7 +11,7 @@ from pathlib import Path
 
 ORDER = ['open', 'open_creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write', 'fsync', 'unlink', 'rename',
          'ftruncate', 'mount', 'first_stat', 'mount (halted first)', 'first_stat (halted first)']
-CONDS = [(3, c) for c in ('N1', 'N2', 'I1', 'I2', 'O1', 'O2')] + [(6, c) for c in ('N1', 'N2', 'I1', 'I2', 'O2', 'D5')]
+CONDS = [(3, c) for c in ('N1', 'N2', 'I1', 'I2', 'O1', 'O2')] + [(6, c) for c in ('N1', 'N2', 'I1', 'I2', 'O2', 'O3', 'D5')]
 TYPES = {43: 'LOOKUP', 45: 'CREATE', 47: 'GETATTR', 49: 'READDIR', 51: 'UNLINK', 63: 'SETATTR', 67: 'REPORT',
          69: 'GETCHUNKS', 83: 'HOLD', 87: 'RENAME', 107: 'WRITER_VIEW', 109: 'LANE_WRITER_VIEW', 113: 'PUBLICATION',
          125: 'CREATE_RETAINED', 151: 'DATA_COMMIT'}

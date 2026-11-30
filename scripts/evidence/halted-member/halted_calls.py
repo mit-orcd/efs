@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""python3 halted_calls.py <built tree> <members 3|6> <N1|N2|I1|I2|O1|O2|D5> <out dir> [call ...]
+"""python3 halted_calls.py <built tree> <members 3|6> <N1|N2|I1|I2|O1|O2|O3|D5> <out dir> [call ...]
 
 What one ordinary call costs on a mount while one member is halted (SIGSTOP). One private cluster on one host, used
 for one halt. The condition is the halted member's role and its number, and the group leaders are placed around it:
 
   N  it leads no group          I  it leads group 0, the group of every test file and directory (odd inode numbers)
-  O  it leads group 2           D5 (6 members) member 5, which has no metadata vote
+  O  it leads group 2 (O3: 6 members only)   D5 (6 members) member 5, which has no metadata vote
 
 The number matters: a client that has noted no leader asks member 1 first. With 6 members, member 1 has no vote in
 group 2, so O1 does not exist.
@@ -52,7 +52,7 @@ FRESH = ['mount', 'mount_halted_first']
 only = sys.argv[5:] or CALLS
 assert set(only) <= set(CALLS) or set(only) <= set(FRESH) or only == ['election'], only
 ROLE, HALT = COND[0], int(COND[1:])
-assert N in (3, 6) and (COND == 'D5' and N == 6 or ROLE in 'NIO' and HALT in (1, 2))
+assert N in (3, 6) and (COND in ('D5', 'O3') and N == 6 or ROLE in 'NIO' and HALT in (1, 2))
 assert not (N == 6 and COND == 'O1')
 if N == 3:
     a, b = [i for i in (1, 2, 3) if i != HALT]
