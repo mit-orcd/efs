@@ -229,9 +229,17 @@ on the inode row, before it looks at the mark. `row_intent.py`, apply level on a
 devel `d280f4875` and of the fix, same two lines: in the order above with such an intent held when the mark applies and
 aborted before the shrink, the mark is `BUSY` (-13), the shrink applies, the inode shard's `RESOLVE` answers `STALE`
 (-14) and the stage stays; without the intent the shrink is `BUSY`, the `RESOLVE` publishes and no stage is left. That
-state is the one that reads `EBUSY`. Not forced mounted, and neither is the order that leads there; whether the server
-sends the mark again before a shrink can apply was not read. Session K184 reports the same effect from the K211 bound
-check on its branch (its own unit probe, not repeated here). No change made.
+state is the one that reads `EBUSY`. Run on macOS only (Linux NOTRUN); not forced mounted, and neither is the order that
+leads there.
+
+By reading (`host_pub_unit_commit`, `host_pub_unit_abort`, `efs_meta_prepare_content_fence`), not run: this attempt does
+not send the refused mark again. It tries `DECIDE ABORT`, is answered by the recorded `COMMIT` and hands the transaction
+to the finisher, which sends `RESOLVE` only; the stage then races the shrink (a resent `REPORT` would propose the mark
+again). The holder can be the shrink itself: its inode-row `PREPARE` checks for marks and then takes the intent that
+refuses this one, and it has already passed that check, so letting the late mark through would not stop that shrink. The
+other condition, a retired transaction id back with a record still `ADMITTED`, is what makes this narrow, and it is not
+shown to happen. Session K184 reports the same effect from the K211 bound check on its branch (its own unit probe, not
+repeated here). No change made; open for a ruling.
 
 Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
 skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
@@ -352,7 +360,9 @@ EFS_RAFT_DBG=1` before the stress: 0 stranded, 0 stages in 36 stores, 3,435 shri
 `ftruncate()` `EBUSY` in 1 run (1 call), `fsync()` `EIO` in 1 run (4 calls). In the `EBUSY` run the three member logs
 hold 722 `truncate-pin-finish` lines, **0 with a non-zero rc** (709 decided `COMMIT`, 13 `ABORT`), and no
 `truncate-own-marks` line; in the `EIO` run 712, all rc 0. That is one `EBUSY` call, with logging that changes timing:
-it shows that this one did not come with a failed finish, not that none does.
+it shows that this one did not come with a failed finish, not that none does. `host_pins_finish` also prints nothing for
+a mark it skips (decision not readable as `COMMIT` or `ABORT`) or when it cannot list the marks, so the count says that
+every finish it logged returned 0, not that no mark stood behind that call.
 
 ## Environment and reproduction
 
@@ -431,7 +441,8 @@ unit logs. The member stores the kept runs left, the stranded ones' included, we
 
 ## Not done, limits
 
-Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
+The late mark of a retired `COMMIT` can be refused and the stage then stranded (see "The late mark can still be
+refused"): open. Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
 separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. The apply-level counts cover 4
 runs of the first hooked fix series and all 12 of the second, none without hooks; the stage scan covers every run, at its
 end only. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
