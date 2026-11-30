@@ -93,8 +93,12 @@ void ll_inval_stop(void);
 int virtual_access(efs_ino_t ino);
 int query_credentials(struct efs_msg_query_snapshot *q);
 int find_dir_fill_stat(const struct efs_inode *parent, struct stat *stbuf);
+int caller_in_inode_group(gid_t gid);
 int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
                         int mask);
+int check_sticky(const struct efs_inode *dir, const struct efs_inode *victim);
+int check_sticky_name(const struct efs_inode *dir, const char *name, int missing_ok);
+int fuse_open_access_mask(int flags);
 int check_dir_wx(const struct efs_inode *dir);
 int check_dir_x(const struct efs_inode *dir);
 void fill_stat_from_inode(struct stat *stbuf, const struct efs_inode *ino);

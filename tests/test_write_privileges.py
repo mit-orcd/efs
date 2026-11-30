@@ -1,0 +1,127 @@
+"""Direct-I/O set-ID clearing precedes bytes on both real low-level callbacks."""
+import os,pathlib,re,subprocess,tempfile
+import csrc
+from sanitize_env import cflags,wrap
+s=csrc.module('efs_fuse');root=pathlib.Path(__file__).resolve().parents[1]
+def fn(name):
+    m=re.search(r'^(?:static )?(?:int|void) '+name+r'\([^;]+?\)\n\{',s,re.M)
+    assert m,'missing '+name
+    return s[m.start():s.index('\n}',m.end())+2]
+pre=r'''
+#include <efs/metadata.h>
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+typedef uint64_t fuse_ino_t;
+typedef void *fuse_req_t;
+struct fuse_ctx{uid_t uid;gid_t gid;};
+struct fuse_file_info{uint64_t fh;int flags;};
+struct fuse_bufvec{size_t size;};
+static struct fuse_ctx ctx={100,100};
+static fuse_req_t t_req;
+static const struct fuse_ctx *ll_ctx(void){assert(t_req);return &ctx;}
+static struct efs_inode row;
+static fuse_ino_t requested_ino=42;
+static int __attribute__((unused)) virt_kind(fuse_ino_t i){return i==99;}
+static int refresh_rc,chmod_rc,chmods,writes,reply;
+static int flushes,truncates,flush_rc,truncate_rc,permission_error,truncating;
+static uint64_t truncate_deadline_seen;
+static uint64_t now_ms=1000,deadline,ceiling=31000;
+static uint64_t stats_now_ms(void){return now_ms;}
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static int efs_client_rpc_past_deadline(void){return deadline && now_ms>=deadline;}
+
+static struct {uint64_t export_id;} g_client __attribute__((unused));
+static int __attribute__((unused)) efs_client_rpc_getattr_permissions(uint64_t e,fuse_ino_t i,struct efs_inode*r){(void)e;assert(i==42);assert(deadline && deadline<=ceiling);if(truncating){assert(!flushes);truncate_deadline_seen=deadline;}*r=row;return refresh_rc;}
+static int __attribute__((unused)) efs_client_stat_refresh(fuse_ino_t i,struct efs_inode*r){(void)i;assert(truncating && !flushes);*r=row;return refresh_rc;}
+static int efs_client_chmod(fuse_ino_t i,mode_t m){assert(i==42);chmods++;if(!chmod_rc)row.mode=m;return chmod_rc;}
+static int fuse_stat_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:-EIO;}
+static int efs_rc_to_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r?-EIO:0;}
+static void lookup_memo_mutation_begin(void){}
+static void lookup_memo_mutation_end(void){}
+static void fuse_reply_err(fuse_req_t r,int e){(void)r;reply=-e;}
+static void fuse_reply_write(fuse_req_t r,size_t n){(void)r;reply=(int)n;}
+static size_t __attribute__((unused)) fuse_buf_size(struct fuse_bufvec*v){return v->size;}
+static int efs_fuse_write(void*p,const char*b,size_t n,off_t o,struct fuse_file_info*f){
+ (void)p;(void)b;assert(deadline && deadline<=ceiling);writes++;
+ if(!f || !f->fh || (f->flags&O_ACCMODE)==O_RDONLY)return -EBADF;
+ if(o<0)return -EINVAL;
+ if(n && ctx.uid && requested_ino==42){assert(!(row.mode&S_ISUID));if(row.mode&S_IXGRP)assert(!(row.mode&S_ISGID));}
+ return (int)n;
+}
+static int efs_fuse_write_buf(void*p,struct fuse_bufvec*v,off_t o,struct fuse_file_info*f){return efs_fuse_write(p,"x",v->size,o,f);}
+static int check_access(const struct efs_inode*r,uid_t u,gid_t g,int mask){(void)r;(void)u;(void)g;assert(mask==W_OK);return permission_error;}
+static int efs_append_flush_report(const char*c,efs_ino_t i){(void)c;assert(i==42);flushes++;return flush_rc;}
+static int efs_client_truncate(efs_ino_t i,uint64_t n){assert(i==42 && n==0);truncates++;if(ctx.uid){assert(!(row.mode&S_ISUID));if(row.mode&S_IXGRP)assert(!(row.mode&S_ISGID));}return truncate_rc;}
+'''
+main=r'''
+static void reset(mode_t mode){now_ms=1000;deadline=0;ceiling=31000;requested_ino=42;row.ino=42;row.mode=S_IFREG|mode;ctx.uid=100;refresh_rc=chmod_rc=chmods=writes=reply=0;flushes=truncates=flush_rc=truncate_rc=permission_error=truncating=0;truncate_deadline_seen=0;}
+static void go(int vector,size_t n,off_t off,struct fuse_file_info *f){
+ struct fuse_bufvec v={n};uint64_t saved=deadline;
+ if(vector)ll_write_buf_run((void*)1,requested_ino,&v,off,f);else ll_write_run((void*)1,requested_ino,"abc",n,off,f);
+ assert(!t_req && deadline==saved);
+}
+static int cut(struct fuse_file_info*f){
+ uint64_t saved=deadline;t_req=(void*)1;truncating=1;
+ int r=efs_fuse_truncate_ino(42,0,f);
+ truncating=0;t_req=0;assert(deadline==saved);return r;
+}
+int main(void){
+ struct fuse_file_info f={42,O_WRONLY};
+ for(int vector=0;vector<2;vector++){
+  reset(06777);go(vector,3,0,&f);assert(reply==3 && chmods==1 && writes==1 && (row.mode&07777)==0777);
+  reset(02644);go(vector,3,0,&f);assert(reply==3 && chmods==0 && (row.mode&07777)==02644);
+  reset(06755);go(vector,0,0,&f);assert(reply==0 && !chmods && (row.mode&07777)==06755);
+  reset(06755);ctx.uid=0;go(vector,3,0,&f);assert(reply==3 && !chmods && (row.mode&07777)==06755);
+  reset(06755);go(vector,3,-1,&f);assert(reply==-EINVAL && !chmods);
+  reset(06755);f.flags=O_RDONLY;go(vector,3,0,&f);assert(reply==-EBADF && !chmods);f.flags=O_WRONLY;
+  reset(06755);f.fh=0;go(vector,3,0,&f);assert(reply==-EBADF && !chmods);f.fh=42;
+  reset(06755);requested_ino=99;go(vector,3,0,&f);assert(reply==3 && !chmods);
+  reset(06755);deadline=1000;go(vector,3,0,&f);assert(reply==-EAGAIN && !chmods && !writes);
+  reset(06755);deadline=2000;ceiling=2000;go(vector,3,0,&f);assert(reply==3);
+  reset(06755);refresh_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==-EIO && !chmods && !writes);
+  reset(06755);chmod_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==-EIO && chmods==1 && !writes);
+ }
+ reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==9000);
+ reset(06777);ctx.uid=200;assert(!cut(0));assert(chmods==1 && truncates==1);
+ reset(06755);permission_error=-EACCES;assert(cut(0)==-EACCES && !chmods && !flushes && !truncates);
+ reset(06755);flush_rc=EFS_ERR_IO;assert(cut(&f)==-EIO && chmods==1 && !truncates);
+ reset(06755);refresh_rc=EFS_ERR_NET;assert(cut(&f)==-EIO && !chmods && !truncates && !flushes);
+ reset(06755);chmod_rc=EFS_ERR_NET;assert(cut(&f)==-EIO && chmods==1 && !truncates);
+ reset(02644);assert(!cut(&f));assert(!chmods && (row.mode&07777)==02644);
+ reset(06755);ctx.uid=0;assert(!cut(&f));assert(!chmods && (row.mode&07777)==06755);
+ reset(06755);deadline=1000;assert(cut(&f)==-EAGAIN && !chmods && !flushes && !truncates);
+ reset(06755);deadline=2000;ceiling=2000;assert(!cut(&f));assert(truncate_deadline_seen==2000);
+ return 0;
+}
+'''
+body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','efs_fuse_truncate_ino'])
+def run(body):
+    with tempfile.TemporaryDirectory(prefix='efs-write-privileges-') as d:
+        c=pathlib.Path(d)/'a.c';c.write_text(pre+body+main)
+        p=subprocess.run([os.environ.get('CC','cc')]+cflags()+['-O1','-g','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(c),'-o',d+'/a'],capture_output=True,text=True)
+        assert p.returncode==0,p.stderr
+        return subprocess.run(wrap()+[d+'/a'],stderr=subprocess.DEVNULL,timeout=10).returncode
+assert run(body)==0,'production write privilege clearing failed'
+mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row)','efs_client_stat_refresh((efs_ino_t)ino, &row)')),
+ ('SUID retained',body.replace('row.mode & ~S_ISUID','row.mode')),
+ ('SGID retained',body.replace('mode &= ~S_ISGID;','mode &= ~0;')),
+ ('WRITE bypass',body.replace('n = efs_client_rpc_past_deadline() ? -EAGAIN : fuse_kill_write_privileges(ino, fi, size, off);','n = efs_client_rpc_past_deadline() ? -EAGAIN : 0;')),
+ ('WRITE_BUF bypass',body.replace('n = efs_client_rpc_past_deadline() ? -EAGAIN : fuse_kill_write_privileges(ino, fi, fuse_buf_size(bufv), off);','n = efs_client_rpc_past_deadline() ? -EAGAIN : 0;')),
+ ('deadline reset',body.replace('if (previous && previous < deadline)','if (0)')),
+ ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
+ ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
+ ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
+ ('truncate budget extended',body.replace('stats_now_ms() + 8000','stats_now_ms() + 8001')),
+ ('root stripped',body.replace(' || ctx->uid == 0','')),
+ ('zero stripped',body.replace('if (!size || off < 0', '(void)size; if (off < 0'))]
+# The zero mutant still reads size so -Werror does not substitute for the oracle.
+# size remains explicitly consumed in the zero-write mutant.
+for name,m in mutants:
+    assert m!=body,name+' did not apply'
+    m=m.replace('    int n;', '    int n; (void)ino;')
+    assert run(m)!=0,name+' mutant survived'
+print('PASS direct-I/O privilege removal: both write callbacks and authorized truncate, original 30s/8s bounds, pre-mutation failure and preservation;',len(mutants),'mutants killed')

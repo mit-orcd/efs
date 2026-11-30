@@ -137,12 +137,18 @@ int efs_fuse_rename_at(fuse_ino_t parent, const char *name,
     rc = efs_client_rpc_lookup(g_client.export_id, (efs_ino_t)parent, name, &src);
     if (rc != EFS_OK)
         return fuse_stat_errno(rc);
+    rc = check_sticky(&src_parent, &src);
+    if (rc != 0)
+        return rc;
     rc = efs_client_stat_refresh((efs_ino_t)newparent, &dst_parent);
     if (rc != EFS_OK)
         return fuse_stat_errno(rc);
     wx = check_dir_wx(&dst_parent);
     if (wx != 0)
         return wx;
+    rc = check_sticky_name(&dst_parent, newname, 1);
+    if (rc != 0)
+        return rc;
     rc = efs_client_rename_at(src.ino, src_parent.ino, name,
                               dst_parent.ino, newname);
     if (rc != 0)
