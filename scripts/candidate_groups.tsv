@@ -15,7 +15,7 @@ Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is second
 Hc	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc
 He	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k118/local_rebuild.py --work {DIR}/he
 Hd	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k33/addition_under_load.py --work {DIR}/hd
-K125	tcp	3	3	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 tests/live/append_failover.py --root {DIR}/k125/run --port 19500 --rel {SRC} --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5
+K125	tcp	3	3	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 tests/live/append_failover.py --root {DIR}/k125/run --port 19500 --rel {SRC} --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5 --fsync-retry
 PN	tcp	3	3	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 scripts/evidence/k159/unconsumed_pin.py
 RH	tcp	3	5	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k164/rmdir_window.py && python3 scripts/evidence/k164/held_create_rmdir.py && python3 scripts/evidence/k164/rmdir_create_race.py && python3 scripts/evidence/k166/rename_into_rmdir.py
 SC	tcp	3	10	200	tests/budgets.tsv:95, 10 x 20 s	-	for i in 1 2 3 4 5 6 7 8 9 10; do python3 tests/test_k38_shared_chunk_pressure.py --clients 2 || exit 1; done
@@ -23,8 +23,8 @@ E3	tcp	5	10	475	tests/budgets.tsv:110 and :112, 200 + 275 s	-	python3 tests/test
 RN	tcp	3	10	600	600 s floor (mine): four fault-build reproducers of a few seconds each	-	cd {FAULTS} && python3 scripts/evidence/k165/held_pin_truncate.py && MODE=fail python3 scripts/evidence/k165/held_pin_truncate.py && python3 scripts/evidence/k165/split_drop.py && python3 scripts/evidence/k167/held_capture_open.py
 SANA	tcp	0	10	900	measured: asan list 510 s in ~/efs-artifacts/merge-wave126-20261125-node9900/san-run.log, plus its build (68 s in the Nov 25 dry run); coordinator, Nov 26	-	tests/sanitizer_check.sh asan
 SANT	tcp	0	15	1200	measured: tsan list 816 s in ~/efs-artifacts/merge-wave126-20261125-node9900/san-run.log, plus its build; coordinator, Nov 26	-	tests/sanitizer_check.sh tsan
-Hh	tcp	3	0	3600	guess (plan: see its page)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hh
-Hi	tcp	3	0	3600	guess (K038 --cases 8:2, unmeasured)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --work {DIR}/hi --cases 8:2 --no-restart-scan
+Hh	tcp	3	0	3600	guess (plan: see its page)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior --work {DIR}/hh
+Hi	tcp	3	0	3600	guess (K038 --cases 8:2, unmeasured)	-	cd {FAULTS} && python3 scripts/evidence/k18/ior_hard.py --ior $HOME/efs-tools/ior-4.0.0-ompi/bin/ior --work {DIR}/hi --cases 8:2 --no-restart-scan
 G	tcp	3	30	1800	plan page run G: 30 min; no passing whole run exists yet (dry run Nov 26, node9900: 958 s, 2 tests failed)	-	make -j16 all efsd && EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
 K111	tcp	5	30	7200	guess: 2 x 60 rounds, unmeasured	-	python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111a/run --port 19600 --members 3 --rounds 60 && python3 scripts/evidence/k111/second_kill.py --rel {SRC} --root {DIR}/k111b/run --port 19650 --members 5 --rounds 60
 ML	tcp	3	30	1800	guess (plan: 30 min assumed)	-	cd {FAULTS} && K161_SUITE=1 python3 scripts/evidence/k161/mkdir_create_loop.py

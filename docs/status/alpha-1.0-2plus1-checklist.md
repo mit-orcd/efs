@@ -271,7 +271,7 @@ Historical October 22 legend (retained):
 | K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
 | K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFY | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
-| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | FIXED | yes | [K148](k/K148.md) |
+| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | OPEN | yes | [K148](k/K148.md) |
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | FIXED | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | VERIFY | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | DECIDED | no | [K151](k/K151.md) |
@@ -332,14 +332,14 @@ Historical October 22 legend (retained):
 | K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFY | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | OPEN | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
-| K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | OPEN | yes | [K209](k/K209.md) |
+| K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | VERIFY | yes | [K209](k/K209.md) |
 | K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | OPEN | no | [K210](k/K210.md) |
 | K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | OPEN | yes | [K211](k/K211.md) |
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
-| K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | OPEN | yes | [K214](k/K214.md) |
+| K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 87 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (214 rows).
+Current counts: 78 FIXED / 21 VERIFIED / 88 VERIFY / 5 CLOSED / 6 DECIDED / 16 OPEN (214 rows).
 <!-- K-REGISTER:END -->
 
 

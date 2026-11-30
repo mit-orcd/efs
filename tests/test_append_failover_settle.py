@@ -115,3 +115,37 @@ run(close_errno=errno.EIO, fsync_errno=errno.ENOSPC)
 run(close_errno=errno.EIO, reopen_errno=errno.ESTALE)
 run(settled=False)
 run(settled=False, close_errno=errno.EIO)
+
+
+def retry(rcs, retry_s):
+    """writer_main with --fsync-retry: the injected final fsyncs fail with rcs in turn, 0 succeeding."""
+    left, results, fds = list(rcs), [], []
+
+    def fsync(fd):
+        fds.append(fd)
+        rc = left.pop(0)
+        if rc:
+            raise OSError(rc, 'injected fsync failure')
+
+    class Queue:
+        def put(self, result):
+            results.append(result)
+
+    with patch.object(af.os, 'open', lambda path, flags: 7), patch.object(af.os, 'write', lambda fd, d: len(d)), \
+            patch.object(af.os, 'close', lambda fd: None), patch.object(af.os, 'fsync', fsync), \
+            patch.object(af.time, 'sleep', lambda s: None):
+        af.writer_main(0, 'shared', 1, 0, Queue(), retry_s=retry_s)
+    r = results[0]
+    assert not left and set(fds) == {7}, (left, fds)  # same descriptor, no call after the last injected one
+    assert r['final_fsync_errno'] == rcs[-1] and r['error_count'] == bool(rcs[-1]), r
+    if retry_s is None:
+        assert 'final_fsync_calls' not in r, r
+    else:
+        assert [c[2] for c in r['final_fsync_calls']] == list(rcs), r
+    print('PASS retry', rcs, retry_s)
+
+
+retry([errno.EIO], None)
+retry([errno.EIO, errno.EIO, 0], 30)
+retry([errno.EIO, errno.ENOSPC], 30)
+retry([errno.EIO], 0)

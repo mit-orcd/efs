@@ -4,6 +4,7 @@ from decimal import Decimal
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -87,7 +88,14 @@ with tempfile.TemporaryDirectory(prefix='efs-budget-fit-') as tmp:
     budget_file = d / 'budgets.tsv'
     budget_file.write_text('command\tbudget_s\tslots\treason\n' + command + '\t10\t2\tretain this reason\n')
     runner = d / 'runner.sh'
-    runner.write_text('EXCLUSIVE=re.compile(r"never-matches")\n')
+    runner.write_text('EXCLUSIVE=re.compile(r"never-matches")\nLANE=re.compile(r"never-lane")\n'
+                      'BESIDE=re.compile(r"never-beside")\n')
+    # The exclusive phase: alone in series, then the longer of the two series that run side by side.
+    real = (root / 'scripts/make_test_summary.sh').read_text()
+    assert all(R.runner_pattern(real, n).pattern for n in ('EXCLUSIVE', 'LANE', 'BESIDE'))
+    sides = R.schedule(['x-alone', 'x-lane', 'x-beside 1', 'x-beside 2'], {}, [Decimal(v) for v in (3, 10, 4, 5)],
+                       re.compile('x-'), re.compile('lane'), re.compile('beside'))
+    assert sides['exclusive_s'] == 13.0 and sides['total_s'] == 13.0, sides
     output = d / 'fit'
     subprocess.run([sys.executable, str(root / 'scripts/refit_test_budgets.py'),
                     '--budgets', str(budget_file), '--runner', str(runner),

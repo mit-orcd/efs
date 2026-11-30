@@ -75,7 +75,8 @@ rule.
 
 **Not run (27 groups):** 22 have no option that confines their ports (`k33_daemons.free_port()` binds port 0; literal
 19500 to 20000 in the own-run `.cmds`): Ha, Hc, He, Hd, PN, RH, SC, E3, RN, SANA, SANT, Hh, Hi, G, ML, K106, LF, Hg, OT,
-OR, SIT, SIR. Hb isolates itself in a network namespace, not in the range. Q3T and Q3R: one gate
+OR, SIT, SIR. Hb is a 23rd such group and was not run (corrected Nov 30: this page said it isolates itself in a network
+namespace; its command passes no `--partition netns`, so it uses none). Q3T and Q3R: one gate
 (`fragment-integrity`) takes no port option. SK and SR take `--port-base` but run 4.5 h (this session stops at 2 h).
 None of the 27 has been shown to start on this commit, and 31 files the groups run changed since the Nov 26 dry run
 (driver `dade73e1d`).

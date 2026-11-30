@@ -636,6 +636,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
 	python3 tests/test_k_register.py
+	python3 tests/faults/harness.py --self-test
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
@@ -1710,6 +1711,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k205_prepare_stopped.py
 	python3 tests/test_k204_pin_finish.py
 	python3 tests/test_k204_own_marks.py
+	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py

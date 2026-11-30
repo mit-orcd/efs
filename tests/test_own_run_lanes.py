@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TCP = ('tcp-h01-live', 'k110-settled-tcp', 'tcp-h02', 'tcp-h03', 'tcp-h04',
        'tcp-h05', 'tcp-h06', 'tcp-h08', 'tcp-h14b', 'clean-stop')
 RDMA = ('rdma-h01', 'rdma-h02', 'tcp-h03', 'rdma-h04', 'rdma-h05', 'rdma-h06',
-        'rdma-h08', 'rdma-dirops', 'rdma-h14', 'rdma-k42-e2', 'owed-harnesses')
+        'rdma-h08', 'rdma-dirops', 'rdma-h14', 'rdma-k42-e2', 'owed-harnesses', 'k43-rdma-variant')
 STUB = '''#!/usr/bin/env python3
 import os, sys
 from pathlib import Path

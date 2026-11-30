@@ -502,6 +502,26 @@ int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t
     rc = efs_session_accept(kv, shard, session.client_uuid, session.session_epoch);
     if (rc != EFS_OK)
         return rc;
+    /* K209: a PREPARE that applies after the record was published (an older attempt's, late) writes no stage.
+     * TXN_RETIRE removes the mark over such a stage, a shrink applies, and its RESOLVE is refused until the
+     * decision is reclaimed. A retired ticket is OK only while the chunk row holds the record. */
+    struct efs_put_ticket tk;
+    uint32_t state = 0;
+    rc = efs_put_ticket_from_pub(&p, &tk);
+    if (rc == EFS_OK)
+        rc = efs_put_ticket_state(kv, &tk, &state);
+    /* INVAL: the record names no ticket; the dry run below judges it. */
+    if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_INVAL)
+        return rc;
+    if (state == EFS_PUT_TICKET_PUBLISHED)
+        return EFS_OK;
+    if (state == EFS_PUT_TICKET_RETIRED) {
+        rc = efs_meta_apply_chunk_holds(kv, p.ino, p.inode_gen, p.chunk_index, p.candidate_gen,
+                                        p.delta_off, p.delta_len, NULL);
+        if (rc == 1)
+            return EFS_OK;
+        return rc == 0 || rc == EFS_ERR_NOT_FOUND ? EFS_ERR_STALE : rc;
+    }
     /* The publish would apply now; the stage keeps every other writer of
      * this chunk out until RESOLVE, so it still applies then. */
     rc = publish_inner_as(kv, &p, NULL, &dry);

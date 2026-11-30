@@ -23,7 +23,7 @@ The PREPAREs a forwarder may send twice: which commands host_cmd_resendable take
 truncate request guard, a lane row's exact-value write of the bytes it expects), that a late copy of each,
 after COMMIT or ABORT and RETIRE, leaves the key space as it was once recovery has driven it (a lane mark of a
 committed transaction counts that row's version up by one, its bytes unchanged), a late chunk stage with a
-shrink between it and recovery (removed after ABORT; after COMMIT stranded unless K209's fix is in: K209_FIX),
+shrink between it and recovery (nothing staged for a published record, K209; removed after ABORT),
 and why any other exact value is not taken (its late copy puts the old value back). A third program runs handler.c's
 EFS_MSG_RAFT_MKFS case: a PREPARE whose sender has closed is not dispatched.
 """
@@ -535,12 +535,9 @@ static void test_k205_prepare_not_resent(void)
 }
 
 /* A late copy of a chunk stage that applies behind its transaction's verdict, then a shrink, then recovery's
- * RESOLVE; no pin comes with it, which would refuse the shrink. After ABORT (no copy applied before the verdict:
- * the resent copy is the late one) the RESOLVE removes the stage. After COMMIT (the resent copy committed, the first
- * one is late) only K209's fix helps: a PREPARE of a published record writes no stage. Without that fix the RESOLVE
- * of the shrunk file's own shard refuses the stage every time and its chunk stays BUSY. K209_FIX 0 asserts that
- * stranded state; the tree that merges the fix must set it to 1 (this case fails there until it does). */
-#define K209_FIX 0
+ * RESOLVE; no pin comes with it, which would refuse the shrink. After COMMIT (the resent copy committed, the first one
+ * is late) the record is published and nothing is staged (K209). After ABORT (no copy applied before the verdict: the
+ * resent copy is the late one) the stage is written and the RESOLVE removes it behind the shrink. */
 static void test_k205_late_stage_then_shrink(void)
 {
     for (int commit = 0; commit < 2; commit++)
@@ -567,16 +564,12 @@ static void test_k205_late_stage_then_shrink(void)
             for (uint32_t ci = 0; ci < 2; ci++) {
                 uint32_t shard = ci ? f->lsh1 : f->ish;
                 int staged = efs_meta_pub_stage_peek(f->kv, f->ino, f->row.generation, ci, NULL, NULL);
-                CHECK(staged == (commit && K209_FIX ? EFS_ERR_NOT_FOUND : EFS_OK),
-                      "the late copy stages, unless K209's fix knows the record as published");
-                /* This fixture's shrink stamps no other lane, so chunk 1's RESOLVE still applies. */
-                int stranded = commit && !K209_FIX && !ci;
-                int want = stranded ? EFS_ERR_STALE : EFS_OK;
-                CHECK(resolve(&u, shard, dec) == want && resolve(&u, shard, dec) == want, "recovery's RESOLVE");
-                CHECK(efs_meta_pub_stage_peek(f->kv, f->ino, f->row.generation, ci, NULL, NULL) ==
-                          (stranded ? EFS_OK : EFS_ERR_NOT_FOUND), "the stage left behind");
-                CHECK(efs_meta_pub_stage_visible(f->kv, f->ino, f->row.generation, ci, coord_fn, &cc, NULL) ==
-                          (stranded ? EFS_ERR_BUSY : EFS_OK), "the chunk's readers");
+                CHECK(staged == (commit ? EFS_ERR_NOT_FOUND : EFS_OK), "the late copy stages only an unpublished record");
+                CHECK(resolve(&u, shard, dec) == EFS_OK && resolve(&u, shard, dec) == EFS_OK, "recovery's RESOLVE");
+                CHECK(efs_meta_pub_stage_peek(f->kv, f->ino, f->row.generation, ci, NULL, NULL) == EFS_ERR_NOT_FOUND,
+                      "no stage left behind");
+                CHECK(efs_meta_pub_stage_visible(f->kv, f->ino, f->row.generation, ci, coord_fn, &cc, NULL) == EFS_OK,
+                      "the chunk's readers");
             }
             CHECK(gen_of(f, 0) == G(0, commit ? 0xD4 : 0xA0), "the mapping the shrink kept");
             CHECK(efs_meta_apply_check(f->kv) == EFS_OK, "check");
