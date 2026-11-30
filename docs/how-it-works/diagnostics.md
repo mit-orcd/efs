@@ -269,6 +269,7 @@ Found: 134 diagnostic keys in 324 (key, function) rows, 34 error codes; 409 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_resize_decide` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_retire_check` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_retire_park` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_retire_send` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_seed_propose` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_session_append_step` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stop_leading` | `server/raft_host` |
@@ -279,7 +280,6 @@ Found: 134 diagnostic keys in 324 (key, function) rows, 34 error codes; 409 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_txn_commit_ex` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_decision_sweep` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_txn_recover_one` | `server/raft_host` |
-| `raft-host` | `src/server/raft_host.c` | `host_txn_retire` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_ug_pin_victim` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
