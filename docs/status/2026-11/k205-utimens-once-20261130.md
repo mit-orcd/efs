@@ -289,12 +289,11 @@ reading a late first copy could do this before; a resend adds a second copy that
 
 ### Checks of the follow-ups
 
-**PASS** on `intel1` (as above), source `c1e095701`; `tests/faults/efsd` `3010b79926ae…`, `efs-fuse` `cb195e923883…`.
+**PASS** on `intel1` (as above), source `3291fc3b3`; `tests/faults/efsd` `4dcd31cde2c6…`, `efs-fuse` `4b41615d9f80…`.
 
 * 9 C unit tests and 27 Python harnesses, all rc=0; the three live gate tests PASS.
-* A healthy six-process cluster, `rates.py`, 10 s a cell: no `refused proposal` line in the 21 logs kept under the run
-  directory; the only failed calls were 32 `EBUSY` in `utimens()` x8 ([K218](../k/K218.md)). One round: not a rate
-  comparison.
+* A healthy six-process cluster, `rates.py`, 10 s a cell: no `refused proposal` line in its 6 daemon logs; the only
+  failed calls were 34 `EBUSY` in `utimens()` x8 ([K218](../k/K218.md)). One round: not a rate comparison.
 * Mutants: 25 of 25 killed, the restored tree passed. New: the group compare turned into a shard compare, the proposal
   check removed or passing a one-byte `PREPARE`, the batch check removed, either end of the kind range moved, and the
   recovery's `DROP` not proposed (existing code: it shows the new case reaches it). The five check and range mutants
@@ -305,15 +304,16 @@ reading a late first copy could do this before; a resend adds a second copy that
   shard and overruns the stub's 16 slots; the harness expects it to fail, and neither is changed here.
 * On the Mac: `make docs-check`, `test_code_graph.py` (15 tests).
 
-NOTRUN: RDMA, rate comparison, load, the full `make test-all` gate.
+NOTRUN: a raw unknown-kind `PREPARE` sent to a running `efsd`, RDMA, rate comparison, load, the full `make test-all`
+gate.
 
 Reproduce: unpack the commit on a Linux host as the header of
-[run_utimens_followups.sh](../../../scripts/evidence/k205/run_utimens_followups.sh) says, then
-`bash run_utimens_followups.sh`. The committed script differs from the one run only in its header and in naming
-`tests/mkdir_alloc_claim_gate.py` correctly (that harness was run by hand after a wrong path, rc=0). Raw logs (not in
-Git): `/Users/mike/efs-artifacts/k205-20261129/utimens-once-followups/intel1-utimens-followups-c1e095701-logs.tar.gz`,
-SHA-256 `9d818113f28a213493c6df2d01b80ad7a92942dfb539e36fbea7d28264d1db8d`. `intel1` was left with no process, mount,
-listener or tree of these runs.
+[run_utimens_followups.sh](../../../scripts/evidence/k205/run_utimens_followups.sh) says, then run it with
+`bash $HOME/efs-k205/after/scripts/evidence/k205/run_utimens_followups.sh`. Raw logs (not in Git), in
+`/Users/mike/efs-artifacts/k205-20261129/utimens-once-followups/`:
+`intel1-utimens-followups-3291fc3b3-logs.tar.gz`, SHA-256
+`df0813ed9593796113f5b99aa3b2ec8037871f262a950024bcc15768f3989aac`. `intel1` was left with no process, mount, listener
+or tree of these runs.
 
 ## Limits
 
