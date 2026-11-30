@@ -3938,6 +3938,7 @@ The two stale mounts left by the cut `test_stop_progress.py` runs were unmounted
 |---|---|---|
 | Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 142 s |
 | Mounted, full store | `test_put_quota_reclaim.py`, `test_k176_full_store.py`, `EFS_B_PHASES=full test_b_geometry.py`, `EFS_B6_MODES=full test_b6_unavailable.py`, 2 at a time | pass: 13 s, 84 s, 46 s, 94 s |
+| The `PUT` harnesses (`test_put_retry_budget.py` is a `test-long` command, not in `make test`), on `3f83e79cd`, alone, 3 times each | `time python3 tests/<name>.py` | pass: `test_put_retry_budget.py` 3.55 to 3.57 s (row 5 s; the file and `write.c` of `8aa1305bf` 3.55 s), `test_put_phase.py` 1.65 to 1.68 s (row 30 s); logs `change2-timing/` (`SHA256SUMS` `ccba7e1b6c99a029`) |
 | ASan/UBSan | a copy of `test_put_retry_budget.py` with `-fsanitize=address,undefined -fno-sanitize-recover=all` and a 60 s run limit | PASS |
 
 The other `test-long` commands above ran before this change, not after. The tree was deleted. Logs: `change2/` beside the logs above (`SHA256SUMS` `c0aa7fb4af8fcf22`).
