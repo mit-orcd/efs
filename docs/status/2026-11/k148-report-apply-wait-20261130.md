@@ -58,11 +58,19 @@ forced case, which is not built.
 fcstor011 (24 cores, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25), three members on one host, TCP, FUSE,
 Nov 30. Tree: `efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> | git apply --binary -p1`, private
 copy of the shared libfuse, `make -j20 all tests/faults/efsd libefs.a`. Tested commit **`bf37d2d99`** (`62c62d1e0`
-with devel `f1d2ead3f` merged). Binaries, sha256 prefixes: RESULT_BINARIES
+with devel `f1d2ead3f` merged). The commits
+after it on the handed-over head change documents and the graph only (devel `93154ed25`). Sha256 prefixes:
+`tests/faults/efsd` `eee5d80dac9d8512`, `efs-fuse` `238e62d773133f97`, `src/server/raft_host.c` `e9d469cc9f1be204`;
+10 build warnings.
 
 | Run | Result |
 |---|---|
-RESULT_TABLE
+| `make -j16 test` | exit 0 in 483 s (skipped lines below) |
+| ThreadSanitizer: `apply_ring` | PASS |
+| ASan + UBSan: the five harnesses named below | PASS, 5 of 5 |
+| ThreadSanitizer: the same five | 4 PASS; `test_unlink_verdict.py` does not compile (gcc refuses `atomic_thread_fence` under `-Werror`) and passes with `-Wno-tsan` |
+| `test_txn_stack_frames.py` | PASS |
+| the 90 mounted commands | 90 of 90 |
 | Mac, `bf37d2d99`: the ten harnesses that name the touched functions, `test_unlink_verdict.py`, `test_fin_abort_handoff.py`, `test_k171_report_wait.py` | 13 of 13 PASS; 11 of 11 mutants of the report wait killed |
 | Mac: `bf37d2d99`'s harness against devel `f1d2ead3f`'s `raft_host.c` | fails (no early recovery: the wait runs past the stub's 64 applies) |
 
@@ -71,17 +79,24 @@ Commands, from the tree's root, each in `unshare -rn` (loopback up; the unit and
 `EFS_SAN_ONLY=apply_ring bash tests/sanitizer_check.sh tsan`;
 `CC="gcc -g -fsanitize=address,undefined -fno-sanitize-recover=all" python3 tests/<harness>.py` and
 `CC="gcc -g -fsanitize=thread" python3 tests/<harness>.py` for `test_k165_report_wait`, `test_append_catchup_host`,
-`test_txn_decision_sweep`, `test_fin_abort_handoff`, `test_unlink_verdict`; `python3 tests/test_txn_stack_frames.py`;
+`test_txn_decision_sweep`, `test_fin_abort_handoff`, `test_unlink_verdict` (the last under ThreadSanitizer with
+`-Wno-tsan`); `python3 tests/test_txn_stack_frames.py`;
 and the 90 mounted commands of `scripts/evidence/k148/mounted.txt`, one at a time in `unshare -rnm` with
 `/dev/infiniband` masked.
 
 **RDMA is NOTRUN:** the private network namespace cannot set up an RDMA connection (`test_declaration_gate` failed at
-`server_accept` there until the devices were hidden), so every RDMA path of these runs was skipped. Skipped in
-`make test`: RESULT_NOTRUN
+`server_accept` there until the devices were hidden), so every RDMA path of these runs was skipped. Skipped lines of
+`make test`: the RDMA path of `test_declaration_gate`, `test_rdma_xprt`, the seven modes of `test_rdma_segmented`, the
+hardware cells of `test_qualify_rdma_live`, the RDMA Memcheck gate (no valgrind headers) and the cluster stop/remount
+scripts (no `~/git/cluster` on the host).
+
+The Mac negative control: `EFS_RAFT_HOST_SOURCE=<devel's raft_host.c> python3 tests/test_k165_report_wait.py`.
 
 NOTRUN also: the mounted forced case (a decided transaction of a killed member under a report), RDMA, 6 or more
 members, separate hosts.
 
 ## Evidence
 
-RESULT_EVIDENCE Runtime stores and build trees were not kept: the commit and the method rebuild them.
+Logs (not in Git): fcstor011 `~/efs-artifacts/k148-report-recovery-20261130/` (the final run in `final-bf37d2d99/`,
+three earlier runs beside it), `SHA256SUMS` sha256
+`964bdefbf22bb979339b07f6c988f37c57ccd5321da3d2f1de610aaa5c5cecd3`. Runtime stores and build trees were not kept: the commit and the method rebuild them.
