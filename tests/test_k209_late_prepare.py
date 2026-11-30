@@ -7,7 +7,8 @@ member that committed the publication proposes the first record's PREPARE once m
 B then shrinks the file to the 1 MiB written, which cuts none of those bytes. (B opens the file first: a chunk-map
 request after the repeat would wait for recovery to resolve the stage, before the shrink.)
 PASS: ftruncate() returns 0 and read() on B returns the 1 MiB A wrote. Without the change the repeat stages the record
-again, the shrink applies over it, and read() fails EBUSY for as long as the file is left alone.
+again, the shrink applies over it, and read() fails EBUSY until a later transaction retires on the inode's shard 60 s or
+more after (never, if none does).
 The shrink must come before recovery looks at a 5 s old transaction (it would clear such a stage while the record still
 resolves), so a run that is later than that fails as inconclusive.
 """

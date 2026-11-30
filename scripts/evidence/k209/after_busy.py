@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """after_busy.py: on a tree without the K209 rule, how long does the stuck file stay stuck? Runs
 tests/test_k209_late_prepare.py (which fails there with read() EBUSY) and, before its cluster stops, reads again after
-65 s without traffic, then writes and fsyncs one further chunk of the same file through a descriptor held since before
+65 s without traffic, then writes and fsyncs 1 MiB further on in the same file through a descriptor held since before
 (open() of the stuck file fails EBUSY too): its TXN_RETIRE on the inode's shard reclaims decision records retired more
 than 60 s ago. Then it reads until the written bytes come back or 30 s pass.
 Run in a built tree with the test's hook but the old src/meta/meta_apply/pub_stage.c, about 2 minutes."""
@@ -41,11 +41,11 @@ def after(cluster):
     time.sleep(65)  # not a wait for an event: whether 65 idle seconds change the answer is the measurement
     print('after: read after 65 s without traffic: %s' % read(cutter), flush=True)
     try:
-        os.pwrite(held[0], b'x' * (128 << 10), 2 << 20)
+        os.pwrite(held[0], b'x' * SIZE, 2 * SIZE)
         real_fsync(held[0])
-        print('after: pwrite() and fsync() of one further chunk: 0', flush=True)
+        print('after: pwrite() and fsync() of 1 MiB further on: 0', flush=True)
     except OSError as e:
-        print('after: pwrite() or fsync() of one further chunk: %s' % e.strerror, flush=True)
+        print('after: pwrite() or fsync() of 1 MiB further on: %s' % e.strerror, flush=True)
     start = time.monotonic()
     got = read(cutter)
     while got != 'the written bytes' and time.monotonic() - start < 30:

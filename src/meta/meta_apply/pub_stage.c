@@ -503,8 +503,8 @@ int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t
     if (rc != EFS_OK)
         return rc;
     /* K209: a PREPARE that applies after the record was published (an older attempt's, late) writes no stage.
-     * TXN_RETIRE removes the mark over such a stage, a shrink applies, and its RESOLVE is refused for ever. A
-     * retired ticket is OK only while the chunk row holds the record. */
+     * TXN_RETIRE removes the mark over such a stage, a shrink applies, and its RESOLVE is refused until the
+     * decision is reclaimed. A retired ticket is OK only while the chunk row holds the record. */
     struct efs_put_ticket tk;
     uint32_t state = 0;
     rc = efs_put_ticket_from_pub(&p, &tk);
