@@ -24,6 +24,15 @@ its own admission refusal and apply-wait expiry into the same `BUSY` its apply c
 and by no layer before it, so a forwarded refusal of any other kind skips its group, as no answer does. Telling them
 apart needs the submit reply to say so (not built).
 
+**What that leaves:** when the refusing shard sits in a group this member does not lead and its apply answers `BUSY`,
+the later shards of that group still wait for the next pass, as before this change (the finisher retries that shard in
+place, as before).
+
+**The first [K148](../k/K148.md) gap is not in this class.** There, by the one run read (K125 group, run 4), a `REPORT`
+was refused `BUSY` at the publication's apply wait while a killed member's decided transaction had not been driven at
+all: the only recovery line is the 5 s scan's, `age=5.1s -> COMMIT (resolved)`, with no refused `RESOLVE`. By reading,
+that wait never calls the early recovery; this change alters neither who drives a transaction nor when.
+
 ## Worst pass against the caller's budget
 
 One `RESOLVE` without an answer costs at most the member's own apply wait (400 ms, renewed while it applies, 2 s cap)
