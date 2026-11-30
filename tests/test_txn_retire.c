@@ -149,6 +149,18 @@ static int coord_fn(void *user, const struct efs_txid *t, uint32_t shard, int *d
     return efs_txn_decision_get(((struct coord_kv *)user)->kv, shard, t, dec);
 }
 
+/* A "once" PREPARE on a row of the coordinator's shard. */
+static int once_prepare(struct efs_kv *kv, const struct efs_txid *t, const struct efs_txn_parts *p, uint32_t coord)
+{
+    uint8_t key[EFS_KV_KEY_MAX], wire[16], val = 1;
+    uint32_t kl = 0, n = 0;
+
+    CHECK(efs_kv_key_dentry(coord, EFS_ROOT_INO, "once", key, &kl) == EFS_OK &&
+              efs_txn_encode_excl_value(wire, sizeof(wire), &n, NULL, EFS_TXN_ABSENT, EFS_TXN_PUT, &val, 1) == EFS_OK,
+          "once payload");
+    return efs_txn_apply_prepare(kv, EFS_TXN_EXCL_VALUE_ONCE, t, p, key, kl, wire, n);
+}
+
 static void test_late_participant(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -173,6 +185,7 @@ static void test_late_participant(void)
           "retired decision accepts the same verdict");
     total_records(kv, coord, &live, &retired);
     CHECK(live == 0 && retired == 1, "a retired record is a tombstone, not live");
+    CHECK(once_prepare(kv, &late, &p, coord) == EFS_ERR_STALE, "K205: a resent PREPARE after retirement is refused");
 
     /* A RETIRE of a decision that never existed mints nothing. */
     mint(&old, T0 - SEC, 2);
@@ -192,6 +205,7 @@ static void test_late_participant(void)
     /* The late participant asks: unknown, never undecided. */
     CHECK(efs_txn_decision_get(kv, coord, &late, &dec) == EFS_ERR_STALE,
           "reclaimed decision is an explicit unknown (STALE)");
+    CHECK(once_prepare(kv, &late, &p, coord) == EFS_ERR_STALE, "K205: and after the tombstone is reclaimed");
     CHECK(efs_txn_decide(kv, coord, &late, EFS_TXN_ABORT) == EFS_ERR_STALE,
           "late DECIDE ABORT cannot re-mint a reclaimed verdict");
     CHECK(efs_txn_decide(kv, coord, &late, EFS_TXN_COMMIT) == EFS_ERR_STALE,

@@ -5544,9 +5544,10 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
  * on their own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner tag only
  * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 /* K205: one PREPARE that may be sent again, because neither a second nor a late first copy can change a row: a
- * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), or an
- * exact-value write of a lane row that writes what it expects (a truncate mark). Every other exact value (utimens;
- * an append reservation, whose late copy could put a cleared append bar back) and every other kind keeps the wait. */
+ * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), an
+ * exact-value write of a lane row that writes what it expects (a truncate mark), or a "once" image (utimens), which
+ * apply refuses after the verdict or cannot match again (include/efs/txn.h). Every other exact value (an append
+ * reservation, whose late copy could put a cleared append bar back) and every other kind keeps the wait. */
 static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)
@@ -5561,6 +5562,8 @@ static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
     uint8_t row = cmd[off + 2];
     const uint8_t *v = cmd + off + klen;
     uint32_t n = clen - off - klen;
+    if (cmd[1] == EFS_TXN_EXCL_VALUE_ONCE || cmd[1] == EFS_TXN_GUARD_VALUE_ONCE)
+        return 1;
     if (cmd[1] == EFS_TXN_PUBLISH)
         return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;
     if (cmd[1] == EFS_TXN_GUARD)
@@ -22249,6 +22252,7 @@ struct host_mtime_ctx {
     struct host_resize_ctx base;
     struct host_idx_ref refs[EFS_META_LANES + 5];
     int nrefs, images;
+    int once; /* K205: utimens() prepares "once" images; its txid's coordinator is the inode shard */
     struct host_txn_batch batch;
 };
 
@@ -22258,7 +22262,7 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
 {
     struct host_mtime_ctx *ctx = user;
     uint8_t pay[9 + 2 * EFS_OPID_VAL_MAX], cmd[EFS_TXN_PREPARE_MAX]; uint32_t pn, n;
-    int kind = EFS_TXN_EXCL_VALUE, rc;
+    int kind = ctx->once ? EFS_TXN_EXCL_VALUE_ONCE : EFS_TXN_EXCL_VALUE, rc;
     if (ctx->images >= (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])))
         return EFS_ERR_INVAL;
     if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected,
@@ -22266,7 +22270,7 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
         /* K132: the session row, rewritten with its own bytes, is a shared guard. */
         wr32be(pay, image->expected_len);
         memcpy(pay + 4, image->expected, image->expected_len);
-        pn = 4u + image->expected_len; kind = EFS_TXN_GUARD_VALUE;
+        pn = 4u + image->expected_len; kind = ctx->once ? EFS_TXN_GUARD_VALUE_ONCE : EFS_TXN_GUARD_VALUE;
     } else {
         /* K121: a pin over an absent row is an exact-absent DEL intent (new_len ABSENT). */
         int del = image->new_len == EFS_TXN_ABSENT;
@@ -22305,7 +22309,15 @@ static int host_mtime_decide(void *user, const struct efs_txid *t,
         if (rc == EFS_OK) rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);
         return rc != EFS_OK ? rc : prepared;
     }
-    return host_resize_decide(&ctx->base, t, parts, decision);
+    int rc = host_resize_decide(&ctx->base, t, parts, decision);
+    /* K205: a resent PREPARE of the other group writes its intent even after recovery recorded ABORT, so this COMMIT
+     * meets that verdict. Nothing applied and nothing will: drop the intents and answer STALE (capture again). */
+    if (ctx->once && decision == EFS_TXN_COMMIT && rc == EFS_ERR_PROTO &&
+        host_aborted_busy(ctx->base.host, t, efs_txn_coordinator(t, parts), rc) == EFS_ERR_BUSY) {
+        rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);
+        return rc != EFS_OK ? rc : EFS_ERR_STALE;
+    }
+    return rc;
 }
 
 static int host_mtime_resolve(void *user, const struct efs_txid *t,
@@ -22335,8 +22347,19 @@ static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
         rc = efs_meta_capture_mtime(h->kv, ino, now_ns(), u->mask, u->mtime,
                                     u->atime, host_txn_coord, h, plan);
     if (rc == EFS_OK) {
-        fill_txid(h, &t);
-        rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
+        /* K205: the coordinator is the inode's shard, so the group that holds the inode row, the receipt and the
+         * session row sees the verdict when a PREPARE of theirs applies. */
+        uint32_t ish = efs_kv_inode_shard(ino), tries;
+        for (tries = 0; tries < 4096; tries++) {
+            fill_txid(h, &t);
+            t.bytes[8] ^= (uint8_t)tries;
+            t.bytes[9] ^= (uint8_t)(tries >> 8);
+            if (efs_txn_coordinator(&t, &plan->parts) == ish)
+                break;
+        }
+        ctx.once = 1;
+        rc = tries == 4096 ? EFS_ERR_BUSY :
+             efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
     }
     host_txn_batch_drop(&ctx.batch);
     free(plan);

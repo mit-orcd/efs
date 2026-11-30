@@ -105,8 +105,9 @@ branch takes from devel. Every command ran in a private network namespace (loopb
 | on the Mac after the devel merge | 16 harnesses exit 0, `make docs-check` exit 0; stack frames NOTRUN with clang |
 
 Not run here: the whole budgeted gate (the lead's). Rerun: [`batch_gate.sh`](../../../scripts/evidence/k204/batch_gate.sh) `N`
-with its two lists copied to `/tmp/efs-k204-N/in/` as `units.txt` and `mounted.txt`, and the patch as
-`in/after.patch.gz`; then the one TSan command above with `CC="gcc -g -fsanitize=thread -Wno-tsan"`.
+with its two lists (`scripts/evidence/k204/batch_gate_units.txt`,
+`scripts/evidence/k204/batch_gate_mounted.txt`) copied to `/tmp/efs-k204-N/in/` as `units.txt` and `mounted.txt`, and
+the patch as `in/after.patch.gz`; then the one TSan command above with `CC="gcc -g -fsanitize=thread -Wno-tsan"`.
 
 ## Placed leadership: before and after
 
@@ -201,7 +202,7 @@ What the file holds afterwards was not read.
   trials.
 * Not covered: one shrinking `ftruncate()` of 10 refused `EBUSY` after 8.0 s with one of six members stopped, the held
   request a `GETATTR` member 1 forwarded to the stopped member, so none of the three recorded causes (facts session, on
-  devel `19229fbd3`; page `k106-k202-k205-halted-member-calls-20261130.md`, on devel, not in this branch).
+  devel `19229fbd3`; [page](k106-k202-k205-halted-member-calls-20261130.md)).
 
 ## Evidence
 
