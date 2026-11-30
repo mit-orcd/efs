@@ -23,10 +23,23 @@ EFSD, MGMT, FUSE = root / 'tests/faults/efsd', root / 'efs-mgmt', root / 'efs-fu
 HOST = '127.0.0.1'
 
 
+# EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports of a test, and of the drivers it starts, in that range (shared hosts).
+# shortcut: one test at a time per range, since two processes can pick the same port; unset, the kernel picks.
+LOW, HIGH = map(int, os.environ.get('EFS_EVIDENCE_PORTS', '0-0').split('-'))
+PORTS = iter(range(LOW, HIGH + 1) if LOW else ())
+
+
 def free_port(host=HOST, udp=False):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
-        s.bind((host, 0))
-        return s.getsockname()[1]
+    for port in PORTS if LOW else (0,):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, port))
+            except OSError:
+                if not LOW:
+                    raise
+                continue
+            return s.getsockname()[1]
+    raise AssertionError(f'no free port left in {LOW}..{HIGH}')
 
 
 def free_ports(n):

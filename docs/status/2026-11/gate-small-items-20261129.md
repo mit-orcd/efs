@@ -60,3 +60,28 @@ bash scripts/evidence/gate-budget/cmd-wait.sh W "alone count nofsync tmpfs files
 Each harness step's time: `scripts/evidence/gate-budget/k33-phases.py tests/test_k96_status_slots_live.py`, run from
 the tree inside `unshare -rnm` with `lo` up. The four arms are `efsd` and `k33_daemons.py` of devel and of this branch
 in the four combinations (`efsd` `4035b1a8` devel, `9fdb673d` with the re-ask).
+
+## The K131 test's drivers and a port range
+
+Verdict: **PASS** (fcstor007, one run per arm, private namespaces). `test_k131_rename_open.py` starts two drivers
+as child processes; `gate_ports.py` replaced the harness's port picker only in its own process, so their six `efsd`
+listeners used ephemeral ports.
+
+The range now lives in `tests/k33_daemons.py`: with `EFS_EVIDENCE_PORTS=LOW-HIGH` set, `free_port` picks only from
+it, in the test and in every driver that inherits the environment. Unset, the kernel picks as before. `gate_ports.py`
+only sets the variable (default 18900 to 18999) and runs the script. Evidence scripts that replace `free_port`
+themselves are unchanged.
+
+| Arm | `efsd` processes | Distinct listening ports | Outside 18500 to 18599 | Test |
+|---|---|---|---|---|
+| unset | 6 | 6 (36407 to 51583) | 6 | PASS, 20.4 s |
+| `EFS_EVIDENCE_PORTS=18500-18599` | 6 | 5 (18500 to 18504) | 0 | PASS, 19.2 s |
+
+The second driver may reuse a port the first one released. Limit: one test at a time per range (two processes can
+pick the same port), so a parallel gate cannot share one range.
+
+Reproduce from a built tree, listing the listeners with `ss -Hltnp` while it runs:
+
+```bash
+EFS_EVIDENCE_PORTS=18500-18599 python3 tests/test_k131_rename_open.py
+```
