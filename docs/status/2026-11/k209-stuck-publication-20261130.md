@@ -1,7 +1,7 @@
 # K209: a committed write refused beside `ftruncate()`: cause and fix (Nov 30)
 
 Row: K209 (blocks alpha: yes). Cause reproduced on devel `6a0621528` (with hooks) and `442c86344` (without, with the
-K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`. **Verdict on the fix: PASS**
+K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`, on devel since wave 172 (gate `86b80a9d1`). **Verdict on the fix: PASS**
 for the unit orders, the forced mounted test, and no stranded stage in 24 series runs without hooks and 12 with (the
 same tree with the devel rule: 1 of 24 and 1 of 12; fcstor011, 3 members on one host, TCP). RDMA, 6 or more members, separate hosts: NOTRUN. The `ftruncate()` `EBUSY` and
 `fsync()` `EIO` that the same series show stay open ([K204](../k/K204.md)).
