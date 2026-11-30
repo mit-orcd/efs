@@ -104,8 +104,10 @@ cluster removes its stores.
 harness calls them FAIL. In the `second` variant (3 TCP runs, after) the calls returned 0 in 0.87 to 2.52 s.
 
 In the after-`ABORT` order the second mount's call after the release returned 0 after 0.01 to 0.05 s in 5 of 9 runs and
-after 15.0 s in the other 4 (2 TCP, 2 RDMA). In the one examined (TCP) its name lookup (message type 43) took 10.0 s in
-one attempt with member 3 stopped. The other 5 s of that run and the other three runs were **not traced**.
+after 15.0 s in the other 4 (2 TCP, 2 RDMA; 2 of 3 again [on the merge](#on-the-merge-with-devel-9a5b886d7)). The second
+mount's log of each of the 6 such runs holds one slow request: a name lookup (message type 43), one attempt, no busy
+answer, 10.0 s; none holds a slow, busy or retried `SETATTR` (type 63), the request that carries `utimens()`. The other
+5 s are in no line of those logs and are **not accounted for**.
 
 A second mount's `utimens()`: `EBUSY` was **not seen in 12 of 12 runs on idle hosts** in the measurement before this
 change and not in the runs here; neither series ran to the limit of about 76 s of busy answers (by reading).
@@ -184,15 +186,31 @@ Measured on `19229fbd3` and `ca401ff2f`, not on current devel, whose only change
 a permission `GETATTR` and does not touch admission (by reading the diff). Not fixed here (client wait code is another
 item's).
 
+## On the merge with devel `9a5b886d7`
+
+Merge `9c73f3629` (waves 178 and 179; conflicts only in `tests/budgets.tsv`, resolved as devel's file plus the one new
+row, and `graphify-out/graph.json`, rebuilt). PASS on `intel1`, TCP:
+
+* 28 of 28 unit entries: the C tests and Python harnesses listed above, plus `append_prepare_batch`,
+  `k165_report_wait`, `k194_report_resolve`, `atomic_append_host`, `report_log_coverage`, `report_partial_verdict`.
+* 18 of 18 mutants killed.
+* `scripts/evidence/k205/run_utimens_once.sh <devel> <merge> <out> 18700 forced san` with `ROUNDS_PAIR=2
+  ROUNDS_ABORT=3`, "before" being devel `9a5b886d7`: stopped leader 0.70 and 0.81 s against 30.09 s (2); with a second
+  mount 0.60 to 2.49 s against 30.09 to 30.11 s (3); `second` 0.66 to 2.51 s (3); after-`ABORT` 0 after 5.80 to 6.32 s
+  (3), the second mount's call 0.03 s once and 15.0 s twice (see [Results](#results)); the five earlier cases and the three gate
+  tests PASS; ThreadSanitizer 2 and 12 entries, AddressSanitizer with UBSan 3 and 12 entries, 0 failed.
+* On the Mac: `make docs-check`; `test_make_test_recipe` (budgeted gate 1714 s of 1750 s).
+* `efsd` / `efs-fuse` SHA-256 used in the forced runs: before `884f2f88cc55…` / `d4edd119f999…`, after
+  `a2d8ed0f6277…` / `f1adae506fea…`. Raw logs: `intel1-utimens-once-merged-9a5b886d7-logs.tar.gz`
+  `354b471ce7976aec91cb96effd7d9809a7db7eba039889f6a143cb48e309a25c`, in the directory named below.
+
+NOTRUN on the merge: RDMA, load, rates, the full `make test-all` gate.
+
 ## Limits
 
 One host per transport, loopback addresses, one stop position per order. The late-copy cells above are by reading.
-Measured against devel `19229fbd3`. Devel has moved since (`a102e2b78` at the time of writing): `git merge-tree` of this
-branch with it reports conflicts in `tests/budgets.tsv` and `graphify-out/graph.json`; `Makefile` and
-`src/server/raft_host.c` merge by themselves. With devel's `tests/budgets.tsv` plus this branch's one row after
-`test_k205_prepare_stopped`'s, `test_make_test_recipe` on the merged tree passed (budgeted gate 1714 s of 1750 s; 1693 s
-on this branch), and so did `test_mtime_prepare_batch`, `test_append_owner_guard`, `test_u4_utimens_receipt` and
-`test_k134_mtime_rerun` there (4 of 4, on the Mac). The merged tree was not built or run beyond that. NOTRUN: the after-`ABORT`
+The runs above are on devel `19229fbd3`; the merge with devel
+`9a5b886d7` is [below](#on-the-merge-with-devel-9a5b886d7). NOTRUN: the after-`ABORT`
 order on the before source (it has no resend), RDMA under load, RDMA sanitizers, RDMA append rates.
 
 Raw logs (not in Git), `/Users/mike/efs-artifacts/k205-20261129/utimens-once/`, SHA-256:
