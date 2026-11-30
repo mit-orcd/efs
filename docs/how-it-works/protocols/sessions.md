@@ -342,8 +342,10 @@ stage of the first set accepted can still be refused, or found decided ABORT
 ABORT is recorded, no resend of the id can succeed and nothing of the set
 applied or will, so the REPORT answers "aborted"
 (`EFS_INODE_RPC_REPORT_ABORTED`) instead of BUSY or STALE. The mount sends the
-same records under a new id, inside the flush budget, after a growing pause.
-A background pass stops at the third such answer, and the loop yields to a
+same records under a new id, inside the flush budget, after a pause that grows
+while the answers repeat. For a waiting caller it starts again after a STALE
+round's replay: records that waited the longest pause are mostly STALE when
+sent. A background pass stops at its third such answer, and the loop yields to a
 caller waiting for the inode; a flush that ends this way ends as EBUSY. A
 record that an earlier send did publish is not applied twice: its PUT ticket
 is keyed by the PUT identity, not the publication id. A set that stands behind

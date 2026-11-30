@@ -94,6 +94,7 @@ static int expected_cn, reply_at, transient, lock_depth, replay_result;
 /* K211, mode 8: this many sends are answered "aborted", then this many BUSY, then OK. */
 static int aborts, busy_after;
 static uint64_t sent_seq, pause_us[12];
+static const char *script; /* K211, mode 9: one answer a send, 'A' aborted, 'S' STALE, past the end OK */
 static int fake_clock_gettime(clockid_t c,struct timespec *t){(void)c;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
 #define clock_gettime fake_clock_gettime
 static uint64_t report_clock_ms(void){return now;}
@@ -111,6 +112,9 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
   if(sends)assert(p->seq==(sends<=aborts?sent_seq+1:sent_seq));
   sent_seq=p->seq;sends++;now+=send_ms;assert(sends<12);
   return sends<=aborts?EFS_ERR_REPORT_ABORTED:sends<=aborts+busy_after?EFS_ERR_BUSY:EFS_OK;}
+ if(mode==9){
+  char a=sends<(int)strlen(script)?script[sends]:0;sends++;now+=send_ms;assert(sends<12);
+  return a=='A'?EFS_ERR_REPORT_ABORTED:a=='S'?EFS_ERR_STALE:EFS_OK;}
  if(mode==7){ /* a leader that accepts and never answers: the send ends at the thread's deadline */
   sends++;assert(sends<12);
   assert(deadline==(caller_deadline?caller_deadline:now+EFS_IO_TIMEOUT_MS+n/2));
@@ -325,6 +329,13 @@ int main(void){
  reset(8,1);background=1;aborts=99;assert(run()==EFS_ERR_BUSY && sends==3 && pauses==2 && !resolves && remarks==1);
  reset(8,1);background=1;aborts=99;wanted_from=1;assert(run()==EFS_ERR_BUSY && sends==1 && !pauses);
  reset(8,1);background=1;aborts=99;wanted_in_pause=1;assert(run()==EFS_ERR_BUSY && sends==1 && pauses==1);
+ /* A caller's pace starts again after a replayed round: its records are as old as the pause before them, so at the
+  * top pace every resend is STALE. A run of aborted answers still climbs. */
+ reset(9,3);script="AAAASAAA";assert(run()==EFS_OK && sends==9 && replays==1 && pauses==8);
+ for(int k=0;k<4;k++)assert(pause_us[k]==EFS_BUSY_PACE_MS(k)*1000u);
+ for(int k=5;k<8;k++)assert(pause_us[k]==EFS_BUSY_PACE_MS(k-5)*1000u);
+ /* A background pass counts every one: it stops at the third, replays between them or not. */
+ reset(9,3);background=1;script="AASAAAAA";assert(run()==EFS_ERR_BUSY && sends==4 && replays==1);
  /* The lookup's own resend told "aborted": handled as STALE, the snapshot replayed. */
  reset(3,1);resolve_rc=EFS_ERR_REPORT_ABORTED;assert(run()==EFS_ERR_STALE && resolves==1 && replays==1 && !commits);
  }

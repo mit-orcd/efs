@@ -3372,7 +3372,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t t_rpc_ms = 0, t_replay_ms = 0, t_sleep_ms = 0;
     struct report_streak *streaks = NULL; /* K38 */
     uint64_t prev_sig = 0;                /* K122 no-progress exit */
-    uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: ids answered aborted */
+    uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: aborted answers, for a sync caller since the last replay */
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
@@ -3511,6 +3511,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     rc = replay_rc;
                     break;
                 }
+                /* K211: a caller's pace starts again after a replay, or at its top pace every resend after the pause
+                 * is STALE. A background pass keeps the count: it stops at the third. */
+                if (sync)
+                    naborted = 0;
                 t_replay_ms += report_mono_ms() - t0;
             }
             report_snapshot_lock(only_ino);
