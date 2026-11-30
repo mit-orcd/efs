@@ -38,13 +38,13 @@ def main():
         jobs=a.jobs,phase=a.phase,uptime=subprocess.check_output(['uptime'],text=True),
         environment={k:v for k,v in env.items() if k in ('TMPDIR','EFS_TEST_JOBS','EFS_FUSE_PREFIX','EFS_CLUSTER_SCRIPTS','CPATH','PKG_CONFIG_PATH','LD_LIBRARY_PATH')})
     (out/'identity.json').write_text(json.dumps(manifest,indent=2)+'\n')
-    tests=['tests/test_d39_shard_coverage.py','tests/test_gc_start_readiness.py','tests/test_k121_log_counts.py','tests/test_applied_checkpoint_processes.py']
+    tests=['tests/test_d39_shard_coverage.py','tests/test_gc_start_readiness.py','tests/test_k121_log_counts.py','tests/test_applied_checkpoint_processes.py','tests/test_d39_parallel.py']
     commands=[]
     if a.phase=='build':commands=[['make','-j16','all'],['make','-j16','efsd'],['make','-j16','test-bins']]
     if a.phase=='focused':
         commands=[['python3','-m','py_compile',*tests,'tests/test_d39_model.py','tests/test_k121_late_entry.py','tests/live/gc_reclamation.py','tests/live/applied_checkpoint_replay.py']]
         commands += [['python3',t] for t in tests]
-        commands += [['python3','tests/test_d39_model.py','--shard',str(i)+'/3'] for i in range(3)]
+        commands += [['python3','tests/test_d39_model.py','--shard',str(i)+'/3','--workers','3'] for i in range(3)]
         commands += [['python3','tests/test_d39_model.py']]
     if a.phase=='full':commands=[['bash','scripts/make_test_summary.sh'],['python3','tests/test_make_test_recipe.py'],['python3','scripts/gen_settings.py','--check'],['make','docs-check']]
     if a.phase=='live':
