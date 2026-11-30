@@ -2,8 +2,8 @@
 
 Row: K209 (blocks alpha: yes). Cause reproduced on devel `6a0621528` (with hooks) and `442c86344` (without, with the
 K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`. **Verdict on the fix: PASS**
-for the unit orders, the forced mounted test, and no stranded stage in 24 series runs without hooks and 12 with
-(fcstor011, 3 members on one host, TCP). RDMA, 6 or more members, separate hosts: NOTRUN. The `ftruncate()` `EBUSY` and
+for the unit orders, the forced mounted test, and no stranded stage in 24 series runs without hooks and 12 with (the
+same tree with the devel rule: 1 of 24 and 1 of 12; fcstor011, 3 members on one host, TCP). RDMA, 6 or more members, separate hosts: NOTRUN. The `ftruncate()` `EBUSY` and
 `fsync()` `EIO` that the same series show stay open ([K204](../k/K204.md)).
 
 ## In POSIX terms
@@ -270,15 +270,21 @@ fcstor011, Nov 30, commit `aa19fbb05`, two series at once (ports 19200-19249 and
 `83270c08131526bc`; hooked fix `aaf2c3010630953d`, `13fbffb0877bfe5d`; hooked devel rule `28ebf6931be0a616`,
 `d9f0f588dccc03af`.
 
-| | fix, 24 runs | fix hooked, 12 runs | devel rule hooked, 12 runs |
-|---|---|---|---|
-| runs with a stranded stage | 0 | 0 | **1** (run 3) |
-| member stores with a stage left at the end | 0 of 72 | 0 of 36 | 3 of 36 |
-| shrinks that returned 0 | 5,637 | 3,002 | 2,011 |
-| `fsync()` that returned 0 | 192,119 | 106,081 | 104,908 |
-| `ftruncate()` `EBUSY`, calls (runs) | 79 (9) | 44 (4) | 66 (7) |
-| `fsync()` `EIO`, calls (runs) | 6 (5) | 4 (3) | 7 (5) |
-| census: marks removed over a re-staged record | 185 | 118 | 40 |
+| | fix, 24 runs | devel rule, 24 runs | fix hooked, 12 runs | devel rule hooked, 12 runs |
+|---|---|---|---|---|
+| runs with a stranded stage | 0 | **1** (series B run 6) | 0 | **1** (run 3) |
+| member stores with a stage left at the end | 0 of 72 | 3 of 72 | 0 of 36 | 3 of 36 |
+| shrinks that returned 0 | 5,637 | 5,958 | 3,002 | 2,011 |
+| `fsync()` that returned 0 | 192,119 | 206,141 | 106,081 | 104,908 |
+| runs with at least one `ftruncate()` `EBUSY` (calls) | 9 (79) | 8 (68) | 4 (44) | 7 (66) |
+| runs with at least one `fsync()` `EIO` (calls) | 5 (6) | 8 (14) | 3 (4) | 5 (7) |
+| census: marks removed over a re-staged record | 185 | 227 | 118 | 40 |
+
+The devel-rule series without hooks ran after the fix's, on the same host. Its stranded run stopped at 67 s:
+`txn-finish coord=1 resolve sh=3019 dec=1 rc=-14`, `read()` of that file -1 `EBUSY` after 9.7 s and again 40 s later with
+no load, on each member 3 stages left, all over a published or retired record. Its Raft log was not read. Short
+builds and test runs of the merged head (at low priority) overlapped part of that series, one build of the orphan-mark
+probe part of the fix's.
 
 The census reads the order of the Raft log, not what apply did: with the fix a late `PREPARE` still stands in the log and
 writes no stage, so there a census entry is no exposure.
@@ -292,22 +298,19 @@ call; the other 8 fix and 4 devel-rule runs deleted theirs. Per member:
 | fix, 4 | 110 | **0** | 0 |
 | devel rule, 8 | 310 | 54, all with the ticket `PUBLISHED` | 40, in the stranded run |
 
-A recount of the hooked fix series, and a control without hooks (devel rule, 24 runs), were started after these; their
-results are NOTRUN here until added. At 11:50 UTC the control had finished 7 and 6 of its two series of 12; one run
-(series B, run 6) exited 1, as the stranded hooked run did, and its output has not been read: the connection to the host
-dropped.
+A recount of the hooked fix series was still running when this was written: its results are NOTRUN here until added.
 
 One `TXN_RETIRE` applied while a stage of its transaction stood on the coordinator shard: once in the 4 kept fix runs,
 twice in the 8 devel-rule ones. The line names no transaction; in the fix run it comes 2 ms after `txn-commit ...
 decide rc=-7 (finisher abort)`, a `DECIDE COMMIT` answered by a recorded `ABORT`. That run has no `STALE` refusal and
 ends with no stage.
 
-**The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** leave no stage in any of the 36 fix runs, and in the hooked pair
-the devel rule has them in more runs (`EBUSY` 7 of 12 against 4). Without hooks the fix tree shows `EBUSY` in 9 of 24
-runs, more than `442c86344` did (2 of 24); those trees also differ by what devel merged between them, the K208 client
-change included; the same-tree control for that comparison is the one not yet read. In the one member log read
-(fix run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run;
-cause not examined (K204).
+**The `ftruncate()` `EBUSY` and `fsync()` `EIO` calls** are not this defect, and the fix does not add them: on the same
+tree with the devel rule `EBUSY` comes in 8 of 24 runs without hooks (fix 9) and 7 of 12 with (fix 4), and every fix run
+ends with no stage left. `442c86344` showed it in 2 of 24; that tree differs from this one by what devel merged between
+them, the K208 client change included, and which of it raised the rate was not examined. In the one member log read (fix
+run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run; cause
+not examined (K204).
 
 ## Environment and reproduction
 
