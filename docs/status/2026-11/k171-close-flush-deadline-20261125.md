@@ -3361,3 +3361,22 @@ EFS_SAN_ONLY='k171_reclaim_count k191_owed_abandon k171_report_wait k122_report_
 ```
 
 The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated owed-abandon runs add `EFS_SAN_ONLY=k191_owed_abandon`; `asan` replaces `tsan` for the other sanitizer; the waiter entries are `EFS_SAN_ONLY` with the `waiter_cut_*` names. TSan mounted: patch a copy with `count_asks_patch.py` (`--slots 4`, or edit `PUB_SLOTS` after the first build), build with `EXTRA_DEFS=-fsanitize=thread LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=thread"`, and run each script with `EFS_TEST_TSAN=1`, `K171_FIRES=<file>` and `TSAN_OPTIONS="log_path=<file> halt_on_error=0 die_after_fork=0 detect_deadlocks=0 exitcode=66"`. Mutants: `pool_mutants.py` (no argument: all), `reclaim_mutants.py d623f15cb`, `halted_leader_mutants.py`, all in `scripts/evidence/k171/`. Cleanup: remove the copied tree.
+
+## 43. K208: `fsync()` beside another mount's shrinks (Nov 29)
+
+**In POSIX terms.** Mount A `pwrite()`s 1 MiB and calls `fsync()` while mount B calls `ftruncate()` every 0.2 s, each call cutting 4 KiB at the far end of a 1 GiB file and none of A's bytes. `pwrite()` returns the full count; `fsync()` returns -1 `EIO` after 30.0 s. Expected: 0, as without B. After one shrink, `fsync()` returns 0 about 2.4 to 3.2 s late. The bytes stay in A's cache and are published by a later flush.
+
+**Cause.** Each shrink raises the file's truncate epoch, and the server refuses every publication that captured an older one. Before sending again, A pulls the chunk rows (the reply shows the new epoch) and then asked for the writer view, which answers `BUSY` until the metadata lane is swept: 8 asks, 3,150 ms of pauses. A chunk that already has a row is sent again with the epoch pulled before that wait, so after about 15 more shrinks it is refused again, in every round.
+
+**Change** (`stale_retry_owned`, `src/client/write.c`): when a reply has shown the mount an epoch newer than the record's (`efs_client_epoch_seen`), the record is replayed at once, without the view. A file's epoch only rises, so the view could have answered only `BUSY` or a newer epoch, and both end in the same replay. No such epoch, or an incomplete table (`EFS_ERR_NOMEM`): the view is asked as before. Client only.
+
+**Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: it needs a budget row.
+
+### Criterion, written before any run of the fixed head
+
+| Run | PASS means |
+|---|---|
+| The new test on the unchanged product code (`31a9bc0f7`) | it FAILs (seen once before the change: `fsync()` `EIO` after 30.00 s in both burst cells) |
+| The new test on the fix, alone and 6 at a time | every run PASS: full counts, no errno, no stale round of 2,000 ms or more, the other mount reads A's last bytes |
+| The facts burst cell `multi:other:20:burst` (`scripts/evidence/facts/truncate_beside.py`), 60 s | base: `fsync()` `EIO` (4 of 4); fix: no failed call and no stale round of 2,000 ms or more, 4 of 4 |
+| Shrinks closer together (`K208_GAP_S` 0.05, 0.02, 0) | no criterion: measured on both, this is the case the change does not close |
