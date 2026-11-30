@@ -482,9 +482,6 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
     if (!ino || !gen || shard != efs_kv_inode_shard(ino) ||
         efs_txn_coordinator(t, parts) != shard)
         return EFS_ERR_INVAL;
-    rc = efs_txn_key_exclusive(kv, key, klen);
-    if (rc != EFS_OK)
-        return rc;
     rc = efs_meta_apply_get_inode(kv, ino, &row);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_ERR_STALE;
@@ -506,6 +503,11 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
         return rc;
     if (cur.nopen && rd64(pay + 17) > cur.watermark)
         return EFS_ERR_BUSY;
+    /* Only a first copy waits for another transaction's intent on the row: a resent one has answered above and
+     * writes nothing. */
+    rc = efs_txn_key_exclusive(kv, key, klen);
+    if (rc != EFS_OK)
+        return rc;
     head = efs_txn_record_head_pack(val, sizeof(val), t, parts);
     if (head < 0)
         return head;

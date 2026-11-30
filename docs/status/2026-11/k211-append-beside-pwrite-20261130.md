@@ -113,8 +113,17 @@ Some `below` and `past` runs also logged a committed stage refused at apply; eac
 **Piece 1** (the stuck state; built on `claude/k211-reserve`, not merged): a publication's pin carries the highest size
 claim of its stages (pin format 3, fresh cluster). A new `O_APPEND` reservation is refused `EBUSY` while a pin of the
 file at the current content epoch claims past its start and its transaction is undecided, or committed and not retired;
-a pin claiming past an open reservation's bound is refused, after a resent copy of a standing pin has answered. An earlier design with a new field in the lane `PREPARE` was dropped: a one-shard append
-has no `PREPARE`, and a lane without a row has no lane image.
+a pin claiming past an open reservation's bound is refused, and so is a pin while another transaction holds an intent
+on the inode row. Both refusals are for a first copy only: a resent copy of a standing pin has answered before them (a
+pin takes no intent, so one can arrive beside it, and the resend to a new leader of K205 relies on this answer). It
+holds while the first copy stands; after the retire a resend is a first copy. An earlier design with a new field in the
+lane `PREPARE` was dropped: a one-shard append has no `PREPARE`, and a lane without a row has no lane image.
+
+The content-epoch and generation checks stay in front of that answer. By reading, no path raises a file's content epoch
+while a pin stands (each refuses on one: `attr.c` epoch fence, `append.c` shrink, the content fence's apply and prepare in
+`lanes.c`). The row can go under a standing pin only through the reaper (`efs_meta_apply_reap_done`: no link, no lease;
+it does not look at pins), so a resend for an unlinked file whose session lost its lease would be answered `STALE`
+where the first copy got OK. Not run.
 
 **Piece 2** (`below`, `past`): the note below. Not built.
 
@@ -236,6 +245,10 @@ Logs (with the unit logs below): `~/efs-artifacts/k211-lima-20261130/`, `SHA256S
   `test_append_cleanup`, `test_append_transaction`, `test_txn`, `test_txn_retire`, `test_meta_apply`, `test_sim` exit 0.
 - Mutations: without the retired-transaction rule the late-pin case fails; with the bound check moved before the own-pin
   lookup the resent-pin cases fail.
+- Resent pin beside another transaction's intent on the inode row (`test_pin_resend`), fcstor008: with the intent check
+  in front of the lookup (as on devel) the case fails (`EBUSY` for the same pin); after the move the eight unit binaries
+  above exit 0. Without the intent check a first pin is accepted and the case fails. This move came after every mounted
+  run on this page.
 
 ## A resend under one transaction id (pin claim)
 

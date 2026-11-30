@@ -5,7 +5,8 @@
  * claim, so the inode group refuses one of the two:
  *   - a new reservation is BUSY under a pin that claims past its start, unless that transaction is known aborted,
  *     retired or reclaimed, or the pin is of another content epoch;
- *   - a pin that claims past the watermark of an open reservation is BUSY.
+ *   - a pin that claims past the watermark of an open reservation is BUSY, and so is one while another transaction
+ *     holds an intent on the inode row; a resent copy of a standing pin meets neither.
  * Same fixtures and entry points as test_pub_stage.c; every shard shares one memory KV. */
 #define main pub_stage_main
 #include "test_pub_stage.c"
@@ -387,6 +388,21 @@ static void test_pin_retired_while_a_stage_stands(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* An exclusive intent of transaction t on the inode row (rewritten as it is), through the apply dispatch. */
+static int hold_row(struct fixture *f, const struct efs_txid *t)
+{
+    uint8_t key[EFS_KV_KEY_MAX], row[1024], pay[9 + 2 * sizeof(row)];
+    uint32_t kl = 0, rl = sizeof(row), pn = 0;
+    struct efs_txn_parts parts = parts_for(f, t);
+    int rc = efs_kv_key_inode(f->ish, f->ino, key, &kl);
+
+    if (rc == EFS_OK)
+        rc = efs_kv_get(f->kv, key, kl, row, &rl);
+    if (rc == EFS_OK)
+        rc = efs_txn_encode_excl_value(pay, sizeof(pay), &pn, row, rl, EFS_TXN_PUT, row, rl);
+    return rc != EFS_OK ? rc : efs_txn_apply_prepare(f->kv, EFS_TXN_EXCL_VALUE, t, &parts, key, kl, pay, pn);
+}
+
 /* One transaction id, a second PREPARE of its pin. */
 static void test_pin_resend(void)
 {
@@ -406,6 +422,21 @@ static void test_pin_resend(void)
     CHECK(pin_claim(&f, &t, &parts, 2ull * CS) == EFS_OK, "the same pin again");
     CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_ERR_STALE, "another claim under one txid: STALE");
     CHECK(pin_claim(&f, &t, &parts, CS) == EFS_ERR_STALE, "a smaller one too");
+
+    /* A pin takes no intent, so another transaction may hold the inode row beside it. */
+    efs_kv_mem_free(f.kv);
+    start(&f);
+    mint(&t, 27);
+    parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, 2ull * CS) == EFS_OK, "pin");
+    struct efs_txid holder, later;
+    mint(&holder, 28);
+    CHECK(hold_row(&f, &holder) == EFS_OK, "another transaction's PREPARE on the inode row beside the pin");
+    CHECK(pin_claim(&f, &t, &parts, 2ull * CS) == EFS_OK, "the same pin again under that intent: OK");
+    CHECK(pin_claim(&f, &t, &parts, CS) == EFS_ERR_STALE, "another claim under that intent: STALE");
+    mint(&later, 29);
+    struct efs_txn_parts other = parts_for(&f, &later);
+    CHECK(pin_claim(&f, &later, &other, 2ull * CS) == EFS_ERR_BUSY, "a first pin under that intent: BUSY");
     efs_kv_mem_free(f.kv);
 }
 
