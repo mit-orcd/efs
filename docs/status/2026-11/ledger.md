@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K144 controls and harness measurements](ledger/20261130-009-k144-controls.md)
 - [Wave 171 merge](ledger/20261130-008-wave-171.md): **merged into devel Nov 30 (gate `29fb2b9dc`)**
 - [Wave 170 merge](ledger/20261130-007-wave-170.md): **merged into devel Nov 30 (gate `3c3839f86`)**
 - [K214 kernel matrix, K144 evidence](ledger/20261130-006-k214-kernel-matrix.md)
