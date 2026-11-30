@@ -73,6 +73,12 @@ staged again (`S`) 1 ms later. Raft log: PREPARE 62184, RESOLVE 3019 62212, PREP
 stage: chunk 46's row has the staged object, row epoch 22 against the record's 21, decision COMMIT, PUT ticket
 `PUBLISHED`.
 
+A second hit, run 10 of the same series (35.1 s, `ino=12289 ci=46`, tx `f14199ff1cc4ec1818eb886b9ef9811c`), has the same
+chain: RESOLVE 3019 22448, PREPARE again 22450 (5 participants), TXN_RETIRE 22468, shrink applies 22475, RESOLVE 3019
+refused from 22493; the same one stage in all three stores, row epoch 7 against 6, ticket `PUBLISHED`. In both new hits
+no `RESOLVE` of the re-staged shard lies between that `PREPARE` and the `TXN_RETIRE`, and no third `PREPARE` precedes it:
+the retire is the first attempt's.
+
 ### Apply order alone, no cluster, no hooks (`apply_probe.py`; macOS and fcstor011, devel and F2+F3: same output)
 
 Record A is a whole chunk in the inode's group; record B is on a lane of the other group, once as a whole chunk and once
@@ -89,10 +95,20 @@ as a span. "Stuck" = the leftover stage's `RESOLVE` is refused, the stage stays,
 In the two failing orders both records' PUT tickets read `PUBLISHED` (state 2) just before the repeated `PREPARE`. A new
 writer of record A's chunk is then answered `BUSY`.
 
-### Series: devel `6a0621528` against F2+F3 `da155996e`
+### Series with hooks: devel `6a0621528` against F2+F3 `da155996e`
 
-12 runs per tree, started Nov 30 07:37 UTC, **still running**. After run 1 (devel) and run 2 (F2+F3): devel 1 run, stuck 1,
-marks removed over a re-staged record 1; F2+F3 2 runs, stuck 0, such marks 1.
+12 runs of 150 s per tree, Nov 30 07:37-08:15 UTC, both trees at once.
+
+| | devel `6a0621528` | F2+F3 `da155996e` |
+|---|---|---|
+| runs with a stranded stage | **2 of 12** (runs 1, 10) | 0 of 12 |
+| shrinks that returned 0, all runs | 3,851 | 5,009 |
+| marks removed over a re-staged record (census) | 9, in 7 runs | 54, in 10 runs |
+| other failed calls (not stranded, not analysed) | runs 6 and 12: `ftruncate()` `EBUSY` 18 each, `fsync()` `EIO` 26 and 70, only 7 and 5 shrinks; run 1 and 10: one `fsync()` `EIO` each | run 9: `fsync()` `EIO` 6 |
+
+F2+F3 does **not** close K209: its trees still remove marks over re-staged records (more often here, per shrink 1.1%
+against 0.2%; why was not examined), and the apply probe ends the same way on it. Two stranded runs against none is too
+few to say how often such a removal ends stranded, on either tree.
 
 ## Fix proposal (not built)
 
