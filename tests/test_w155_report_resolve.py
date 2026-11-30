@@ -461,7 +461,7 @@ w = (root / 'src/client/write.c').read_text()
 run = w[w.index('static int report_dirty_ino_run('):w.index('\nint efs_client_report_dirty_ino(')]
 assert run.count('report_sent |= efs_client_rpc_last_sent();') == 1
 # every mint starts a new identity with no nodes reached
-assert len(re.findall(r'report_pubid_mint\(&pubid\);\n\s+report_sent = 0;', run)) == run.count('report_pubid_mint(&pubid);') == 2
+assert len(re.findall(r'report_pubid_mint\(&pubid\);\n\s+report_sent = 0;', run)) == run.count('report_pubid_mint(&pubid);') == 3
 a = run.index('efs_client_rpc_set_deadline_ms(outer);')
 b = run.index('rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,')
 c = run.index('if (rc == EFS_OK) {\n        /* Every rec committed')

@@ -8056,6 +8056,8 @@ static uint8_t rc_to_inode_status(int rc)
         return EFS_INODE_RPC_UNREGISTERED;
     if (rc == EFS_ERR_FOREIGN_OPEN)
         return EFS_INODE_RPC_FOREIGN_OPEN;
+    if (rc == EFS_ERR_REPORT_ABORTED)
+        return EFS_INODE_RPC_REPORT_ABORTED;
     return EFS_INODE_RPC_ERROR;
 }
 
@@ -28036,7 +28038,8 @@ static int host_wait_refs_each(struct efs_raft_host *h, struct host_idx_ref *ref
     return EFS_OK;
 }
 
-static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *t,
+/* EFS_OK: the ABORT is recorded. Any other: not known recorded (the finisher goes on with it). */
+static int host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *t,
                                 const struct efs_txn_parts *parts, uint32_t coord,
                                 int *hint)
 {
@@ -28049,11 +28052,11 @@ static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *
     if (rc == EFS_ERR_PROTO) {
         /* A twin attempt of this publication id committed it: finish that. */
         host_fin_add(h, t, parts, coord, 0);
-        return;
+        return rc;
     }
     if (rc != EFS_OK) {
         host_fin_add(h, t, parts, coord, HOST_FIN_ABORT);
-        return;
+        return rc;
     }
     host_command_cohort_begin(&cohort, h);
     for (i = 0; i < parts->n && rc == EFS_OK; i++) {
@@ -28069,16 +28072,19 @@ static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *
     /* ABORT is decided: RETIRE (and with it the pin) once resolved; else the
      * finisher re-drives the RESOLVEs from the decision. */
     host_fin_add(h, t, parts, coord, rc == EFS_OK);
+    return EFS_OK;
 }
 
 /* PREPARE entries of one set: (HOST_PUB_SET_MAX + 1) commands in
  * EFS_MD_TXN_BATCH_MAX-command entries, per group, plus a cap split. */
 #define HOST_PUB_SET_REFS 16
 
-/* nunits units from u on (host_pub_set_len) as one transaction. */
+/* nunits units from u on (host_pub_set_len) as one transaction. again (K211): the caller may be answered
+ * EFS_ERR_REPORT_ABORTED, in place of BUSY for a refused PREPARE or of STALE for a DECIDE that finds ABORT, when the
+ * ABORT is recorded; nothing of this transaction applied or will. */
 static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_unit *u,
                                 uint32_t nunits, const struct efs_opid *session,
-                                const struct efs_report_pubid *pubid, int *hint)
+                                const struct efs_report_pubid *pubid, int again, int *hint)
 {
     struct efs_txid t;
     struct efs_txn_parts parts;
@@ -28224,9 +28230,10 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         /* Decided ABORT before this attempt (recovery of an earlier attempt
          * of this publication id) or unknown: settle what this attempt
          * re-staged, and let the client rebuild a new publication. */
+        again = again && rc == EFS_ERR_PROTO && host_aborted_busy(h, &t, ish, rc) == EFS_ERR_BUSY;
         __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
-        host_pub_unit_abort(h, &t, &parts, ish, hint);
-        return EFS_ERR_STALE;
+        (void)host_pub_unit_abort(h, &t, &parts, ish, hint);
+        return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;
     }
 #if EFS_FAULTS
     host_pub_unit_active = 0;
@@ -28243,11 +28250,12 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
      * publication of the inode (a new id after STALE) was BUSY all that
      * time: EIO at its 8 s budget under the D4 plateau load (F1 follow-up,
      * tests/test_pub_unit_forward_abort.py). */
-    if (k || batch.submitted)
-        host_pub_unit_abort(h, &t, &parts, ish, hint);
+    int recorded = (k || batch.submitted) && host_pub_unit_abort(h, &t, &parts, ish, hint) == EFS_OK;
     if (raft_dbg_on() || (rc != EFS_OK && rc != EFS_ERR_BUSY))
         efs_telemetry_log(0, "raft-host: publication unit ino=%llu ci=%u n=%u units=%u rc=%d verdict=%d\n",
                 (unsigned long long)u->ino, u->ci0, stages, nunits, rc, verdict);
+    if (again && recorded && rc == EFS_OK && verdict == EFS_ERR_BUSY)
+        return EFS_ERR_REPORT_ABORTED;
     return rc != EFS_OK ? rc : verdict;
 }
 
@@ -28256,23 +28264,32 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
  * weakens progress). *lost counts STALE units; any other error stops the
  * rest. Nothing is published unless go; the list is freed either way. */
 static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit *units,
-                                  int go, const struct efs_opid *session,
+                                  int go, uint32_t count, const struct efs_opid *session,
                                   const struct efs_report_pubid *pubid, uint32_t *lost,
                                   int *hint)
 {
     int rc = EFS_OK;
+    uint32_t staged = 0;
+
+    for (const struct host_pub_unit *w = units; w; w = w->next)
+        staged += w->n;
+    /* K211: a new id for the whole REPORT is safe to ask for only when every one of its `count` records is in a set
+     * (none skipped as published, lost at packing, or published on its own before the sets), and only by the first set. */
+    int again = staged == count;
 
     while (units) {
         struct host_pub_unit *u = units, *x;
         uint32_t nset = host_pub_set_len(u), m;
-        int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, hint)
+        int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, again, hint)
                                      : EFS_OK;
+
+        again = 0;
 
         if (go && rc == EFS_OK && urc == EFS_ERR_STALE && nset > 1) {
             __atomic_fetch_add(&h->obs_pub_set_splits, 1, __ATOMIC_RELAXED);
             urc = EFS_OK;
             for (x = u, m = 0; m < nset && urc == EFS_OK; x = x->next, m++) {
-                int one = host_pub_unit_commit(h, x, 1, session, pubid, hint);
+                int one = host_pub_unit_commit(h, x, 1, session, pubid, 0, hint);
                 if (one == EFS_ERR_STALE)
                     ++*lost;
                 else
@@ -28845,7 +28862,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * cover. A STALE unit is retried by the client like a loser. */
         {
             uint32_t lost = 0;
-            int urc = host_pub_units_publish(h, units, rc == EFS_OK, session, pubid, &lost,
+            int urc = host_pub_units_publish(h, units, rc == EFS_OK, count, session, pubid, &lost,
                                              &hint);
             units = NULL;
             if (lost) {
@@ -29048,6 +29065,7 @@ static int host_report_status_rc(uint8_t status)
     case EFS_INODE_RPC_STALE: return EFS_ERR_STALE;
     case EFS_INODE_RPC_FENCED: return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
+    case EFS_INODE_RPC_REPORT_ABORTED: return EFS_ERR_REPORT_ABORTED;
     default: return EFS_ERR_IO;
     }
 }

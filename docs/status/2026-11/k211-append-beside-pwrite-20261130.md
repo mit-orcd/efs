@@ -305,11 +305,20 @@ nothing of it applied or will: send again under a new id", answered only when al
 3. Nothing of the `REPORT` answered `STALE`, at packing or at a `PREPARE`: a lost compare keeps today's answer and
    replay.
 
-Why that covers an **earlier send** of the same id (by reading; needs its unit case): later sets run only after the
-first committed or lost a compare. After a commit a resend skips those records at packing (rule 1). After a lost
-compare, a later set's record that applied is skipped too, or answers `STALE` if overwritten since (rule 3). **Not
-covered by either:** such a record published without a compare (`EFS_CHUNK_BASE_UNCOND`) and overwritten since; the unit
-case has to show what the stage `PREPARE`'s ticket check answers it under both ids.
+**An earlier send of the same id, and why asking again is safe.** Every record has its PUT ticket, named by the write
+and not by the publication id. At packing a record whose ticket is `PUBLISHED` is skipped, overwritten since or not
+(`host_pub_pack`; rule 1, `n_skip`); a retired one answers `STALE` (rule 3); a stage `PREPARE` of a published record
+answers OK and writes no stage under any transaction id; a record never published and overwritten is refused by the
+[K122](../k/K122.md) guard. So a record sent again under a new id cannot apply twice or over newer bytes, a full image
+sent without a compare (`EFS_CHUNK_BASE_UNCOND`) included: unit cases `k211_published_uncond_resent` (published,
+overwritten, same and new id), `test_k122_late_prepare` and `k209_retired`, in `test_pub_stage.c`. Left, by reading: a
+later set of an earlier send that is decided `COMMIT` and not yet resolved when the resend packs. The new status then
+says that nothing applied shortly before that set does; its records, sent again, meet the standing stage (`EBUSY`) and
+then their `PUBLISHED` tickets.
+
+**No split under the old id.** Today a set found decided `ABORT` at `DECIDE` answers `STALE`, and
+`host_pub_units_publish` then commits a set of several units unit by unit under their own transaction ids. The new
+status is its own code, so it stops the loop instead: the same records go again under the new id.
 
 Before the sets the handler also proposes lane activations and lane bootstraps; they publish none of the records. Size
 claims travel in the records' publications, and `host_report_resolve` runs only after OK or `STALE`.
