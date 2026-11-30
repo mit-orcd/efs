@@ -130,10 +130,13 @@ static int host_resize_decide(void *user, const struct efs_txid *t, const struct
         efs_txn_decide_parts(ctx->host->kv, efs_txn_coordinator(t, parts), t, parts, decision);
 }
 ''' + function('static int host_trunc_req_key(') + function('static int host_trunc_own_marks(') + r'''
+static int real_apply; /* K205: every proposal goes to the production apply, none is scripted */
 static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
                            uint32_t clen, int verdict)
 {
     (void)verdict;
+    if (real_apply)
+        return apply_txn_cmd(h, cmd, clen);
     if (cmd[0] == EFS_MD_CMD_DECIDE) {
         assert(decide_rc);
         return decide_rc;
@@ -411,6 +414,50 @@ int main(int argc, char **argv)
         }
         memset(script, 0, sizeof(script));
         decide_rc = 0;
+    }
+    /* K205: a "once" PREPARE that reaches the other group after ABORT writes an intent there. The recovery scan
+     * finds it and drops it, whether the verdict's record is live, retired or already reclaimed; the row stays. */
+    for (int state = 0; state < 3; state++) {
+        struct efs_kv *mem = efs_kv_mem_create(); assert(mem);
+        struct efs_raft_host *m = host(mem);
+        struct efs_txn_parts po = {.n = 2, .shard = {COORD, 24}};
+        struct efs_txid t = {{0}}, later = {{0}};
+        uint8_t key[EFS_KV_KEY_MAX], row[EFS_META_LANE_BYTES] = {0}, next[EFS_META_LANE_BYTES] = {0};
+        uint8_t wire[9 + 2 * EFS_META_LANE_BYTES], got[EFS_META_LANE_BYTES];
+        uint32_t kl = 0, wl = 0, gl = sizeof(got), n = 0;
+        int have = 0;
+        uint64_t born = 1000000000000ull;
+        for (uint64_t seq = 1; ; seq++) {
+            wr64be(t.bytes, born); wr64be(t.bytes + 8, seq);
+            if (efs_txn_coordinator(&t, &po) == COORD) break;
+        }
+        for (uint64_t seq = 1; ; seq++) {
+            wr64be(later.bytes, born + 100000000000ull); wr64be(later.bytes + 8, seq);
+            if (efs_txn_coordinator(&later, &po) == COORD) break;
+        }
+        row[31] = 1; next[31] = 2;
+        assert(efs_raft_shard_group(24) != efs_raft_shard_group(COORD));
+        assert(efs_kv_key_lane(24, 5, 7, 1, key, &kl) == EFS_OK && efs_kv_put(mem, key, kl, row, sizeof(row)) == EFS_OK);
+        assert(efs_txn_encode_excl_value(wire, sizeof(wire), &wl, row, sizeof(row), EFS_TXN_PUT, next, sizeof(next)) == EFS_OK);
+        assert(efs_txn_decide_parts(mem, COORD, &t, &po, EFS_TXN_ABORT) == EFS_OK);
+        if (state) assert(efs_txn_retire(mem, COORD, &t, born + 1000000000ull) == EFS_OK);
+        if (state == 2) {
+            assert(efs_txn_decide_parts(mem, COORD, &later, &po, EFS_TXN_ABORT) == EFS_OK);
+            assert(efs_txn_retire(mem, COORD, &later, born + 100000000000ull) == EFS_OK);
+        }
+        assert(efs_txn_decision_get(mem, COORD, &t, &have) == (state == 2 ? EFS_ERR_STALE : EFS_OK));
+        assert(efs_txn_apply_prepare(mem, EFS_TXN_EXCL_VALUE_ONCE, &t, &po, key, kl, wire, wl) == EFS_OK);
+        struct efs_txn_pending_rec rec[2];
+        assert(efs_txn_scan_pending(mem, 24, rec, 2, &n) == EFS_OK && n == 1 && !memcmp(&rec[0].t, &t, sizeof(t)));
+        assert(efs_txn_key_busy(mem, key, kl) == EFS_ERR_BUSY);
+        real_apply = 1;
+        host_txn_recover_one(m, 24, &rec[0]);
+        real_apply = 0;
+        assert(m->rec_fail == 0 && m->rec_unknown == (state == 2) && m->rec_resolved == (state != 2));
+        assert(efs_txn_key_busy(mem, key, kl) == EFS_OK);
+        assert(efs_kv_get(mem, key, kl, got, &gl) == EFS_OK && gl == sizeof(row) && !memcmp(got, row, gl));
+        assert(efs_txn_scan_pending(mem, 24, rec, 2, &n) == EFS_OK && n == 0);
+        free(m); efs_kv_mem_free(mem);
     }
     free(h); efs_kv_lsm_close(kv);
     puts("decision sweep: 40 blocked first, 20 later retire, blocked retried and kept live; "
