@@ -108,23 +108,58 @@ Some `below` and `past` runs also logged a committed stage refused at apply; eac
 | [K194](../k/K194.md) limit 3 | alive, completion keeps failing | the appender's `fsync()` `EIO`, data stored | No. Here B's record is never stored. |
 | [K194 page](k194-append-completion-20261128.md), "unchanged on every build" | alive | a `pwrite()` past the end of an open append's range, then `fsync()`: `EIO` | `past` is this, now traced. `below` and the stuck state are not. |
 
-## Fix design note (not built)
+## Fix, two pieces
 
-**Scope: the stuck state only.** The rule below does not make `beside` pass the row's invariant: a `pwrite()` prepared while B's reservation is open is still refused (the `past` path), and one that meets an append transaction's intent takes the `below` path. By reading, both end in `EIO` because the refused transaction is aborted and the client counts the stale answers as no progress, although the refusal would clear when B's transaction or reservation finishes. Having the writer wait for that event is a change not designed or reviewed here. Whether K211 covers those two paths or they get their own row is open with the tech lead.
+**Piece 1** (the stuck state; built on `claude/k211-reserve`, not merged): a publication's pin carries the highest size
+claim of its stages (pin format 3, fresh cluster). A new `O_APPEND` reservation is refused `EBUSY` while a pin of the
+file at the current content epoch claims past its start and its transaction is not aborted; a pin claiming past an open
+reservation's bound is refused. An earlier design with a new field in the lane `PREPARE` was dropped: a one-shard append
+has no `PREPARE`, and a lane without a row has no lane image.
 
-**Rule: no group accepts an `O_APPEND` reservation that starts below the size claimed by a publication it has stored for that file and not yet applied or dropped.**
+**Piece 2** (`below`, `past`): the note below. Not built.
 
-- **Where:** the apply of the transaction `PREPARE` of the reservation's images, on every group that gets one, with `efs_meta_pub_staged_past(kv, ino, generation, off)` (the release path already uses it at capture). Answer `EBUSY`; the reservation aborts and the client's append retry comes back.
-- **The command has to change.** The inode group's images include the reservation record, which has `off`. A lane image is only the lane record with `append_bar = off + len` (`efs_meta_execute_append`), so a group that holds lanes only never sees `off`: the lane `PREPARE` needs a new field. That apply path in `raft_host.c` is shared.
-- **Without the new field:** refusing a bar of `off + len` only while a stored stage claims past it admits a reservation that starts inside bytes A has already had decided; B's later publication would overwrite them. Rejected.
-- **Why both orders are then safe:** a group's log orders the two `PREPARE`s. Stage first, claim past `off`: the reservation is refused (new). Reservation first: a stage claiming past `off + len` is refused (today), and one claiming up to `off + len` is accepted and can apply. So every stored stage can apply, which breaks B's half of the wait.
-- **Effect:** B gets no reservation while such a stage is unresolved; after A's apply the retried reservation reads the raised lane ends, so B's bytes go after A's.
-- **Release path:** it lowers a bound and checks for stages at capture only. The same `PREPARE` rule covers it. Not seen failing.
-- **Cost:** a prefix scan per lane image (the function scans all 64 lanes; a one-lane form is needed), on the append's hot path: appends per second before and after belong to the gate.
-- **Limits to accept or fix:** (a) a mount that keeps flushing multi-chunk `pwrite()`s can make an appender retry, `EIO` after 25.5 s in the worst case: not measured. (b) A stage whose writer dies undecided delays appends too, until recovery aborts it; how long that takes against 25.5 s was not read. (c) A cross-group lane with no row yet takes no publication before its bootstrap; a bootstrap racing a reservation was not read.
-- **Rejected too:** applying a decided stage regardless of the bound (same overwrite). Placing the reservation after the staged claim without waiting: a stage that then aborts leaves a hole before the appended bytes.
-- **With [K190](../k/K190.md):** its ordered publication (rule 2) stages more files, so it needs this rule first.
-- **Test:** forced, one pass: A `pwrite()`s once and `fsync()`s while the apply of one group's decided stage is held (existing resolve fault hooks), a second mount `write()`s through `O_APPEND`, release; expect both `fsync()` 0 and the appended bytes after A's. The unforced loop is a report, not a pass condition, until the other two paths are settled.
+### How a refusal becomes `EIO` (code, with the lines of `below-3`)
+
+1. Mount A sends a `REPORT`. A `PREPARE` meets B's intent (`below`) or bound (`past`). The server aborts A's
+   transaction and answers `EBUSY`.
+2. A's RPC layer sends the same publication id again after 50, 100, 200 ms (`EFS_BUSY_PACE_MS`; `report-receipt`
+   `attempts=2..4`). The report loop does not see these.
+3. Once the abort is decided, that resend is answered `STALE`: the server's own abort coming back.
+4. The report loop sees only `STALE`. Two such rounds with the same records and the same chunk view:
+   `report-no-progress`, and `fsync()` returns -1 `EIO`.
+
+### Proposed (client only)
+
+The `REPORT` send tells its caller that it was answered `EBUSY` before the `STALE`. The loop rebuilds under a new id as
+today, but such a round does not enter the no-progress comparison (as a `EBUSY` resend in the loop itself already does
+not). No new timer and no raised bound: the pace is the two existing pauses, the end is the existing 8 s budget or wait
+scope. The mount is told of no event; it asks again.
+
+| B | A's `fsync()` with this change |
+|---|---|
+| idle, or pausing so that its transaction or reservation ends inside the budget (an idle appender publishes within about 1 s, [K129](../k/K129.md)) | 0 |
+| `below`, B appending without pause | 0 once one attempt meets no intent; whether every flush does within the budget is not measured |
+| `past`, and `beside` after piece 1, B appending without pause | by reading `EIO` at the end of the budget: the bound refuses while any reservation of B is open, and such an appender has one nearly all the time (how nearly: not measured) |
+| B dead with a reservation open | `EIO`; K129's published limit stands (appenders 25.5 s, operator fence) |
+| A dies on the way | nothing is held: each refused transaction is aborted |
+
+**So this change alone is not expected to meet the row's invariant under the looping appender of `past` and `beside`.**
+There the appender has to give way: something records that A waits, new reservations are refused until the open ones
+end, and it goes away on A's success, on A giving up and with A's session. Not designed; needs a ruling.
+
+### Limits of piece 1
+
+- **(a)** A mount that keeps flushing multi-chunk `pwrite()`s past the end delays an appender's reservation: to be
+  measured.
+- **(b), by reading, not measured:** the coordinating server drives a publication, so a dead mount alone leaves none
+  undecided. A pin stays undecided only if that server (or its lead) stops between `PREPARE` and decision and no resend
+  arrives. The inode group's recovery pass then looks at the shard 5 s after its first `PREPARE` and every 5 s after
+  (pass every 1 s, 64 shards a pass) and aborts a record 5 s old: about 5 to 11 s, inside the appender's 25.5 s. The age
+  counts from the publication id's mint time, the mount's clock (used while within 30 s of the server's), so a mount
+  clock ahead delays it by the difference; thousands of due shards would queue at 64 a second. A decided, unresolved
+  publication is finished by the decision sweep on the same pace. The refusal ends at the decision (aborted pins do not
+  count). A finished transaction's pin refuses nothing: committed and applied claims are within the size, aborted and
+  reclaimed ones are skipped (unit cases `test_finished_transactions`).
 
 ## A resend under one transaction id (pin claim)
 
