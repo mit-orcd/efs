@@ -4778,7 +4778,7 @@
     "tests/test_k206_namespace_live.py": "a10eeb4e42049614e2c5a54cedd4c1e03697dc367aa550fd403527cc054b2e45",
     "tests/test_k206_namespace_size.py": "35b2e466be866ac95e809e4a06b05ea377f2d7a3c311630c3165170de7606e4a",
     "tests/test_k208_shrink_beside_fsync.py": "15fb98ed18a14d7e60bd31ac77285e13307a7173f5a05a7fa503aba987b7a894",
-    "tests/test_k211_append_beside.py": "ea431150682265d2f2b0adfdacac9cc41593ddf2f21ca40f97ec1f797190cdeb",
+    "tests/test_k211_append_beside.py": "c46930ae715777f31906ae7fcfdca4e7c38c88044baca13a7e33aa0f0290202e",
     "tests/test_k211_pin_claim.c": "0fcba20ef6bf59441d3b7ad16a09867c0e740b55962db220dd4ae8c46f423421",
     "tests/test_k21_flock_admission.py": "de6664cdbd0c1b1d36c6589a4bb95aeb9852a39af4d127ea43655fe473944477",
     "tests/test_k21_retry_fairness.py": "3c569753641555b3735ae315e60c2388d6962c550811ef13234b85048601255a",
@@ -5340,5 +5340,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "ea92608185442156356f038107db8a4bb4008ea3"
+  "source_commit": "1416f82dfe33706d5d793cf1e1197dd4aa491619"
 }
