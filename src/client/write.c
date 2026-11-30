@@ -8614,7 +8614,7 @@ struct flush_pipe {
     uint8_t *copies[EFS_WRITE_PIPELINE];
     uint32_t lens[EFS_WRITE_PIPELINE];
     uint32_t n;
-    uint32_t ok; /* PUTs stored */
+    uint32_t ok; /* chunks with nothing left to send: stored, superseded or gone */
     int rc;
 };
 
@@ -8633,7 +8633,7 @@ static int flush_pipe_drain(struct flush_pipe *p)
     for (i = 0; i < p->n; i++) {
         int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
-        p->ok += p->jobs[i].rc == EFS_OK;
+        p->ok += rc == EFS_OK;
         /* A real error from another job must not be hidden by a budget cut. */
         if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
                                rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
@@ -11205,9 +11205,6 @@ static void *dcache_reclaim_main(void *arg)
                 st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
                                         &end, &doff, &dlen, &obs,
                                         &have_obs);
-                /* st 0: another thread took it, nothing is lost. */
-                claimed += st != 0;
-                whole += (uint32_t)(st != 0 && pwhole);
                 if (st <= 0) {
                     uint32_t s = dcache_slot(pino, pci);
                     pthread_mutex_t *mu = dcache_mu(s);
@@ -11221,10 +11218,16 @@ static void *dcache_reclaim_main(void *arg)
                     pthread_mutex_unlock(mu);
                     if (st < 0 && dcache_retire_gone(pino, pci, st))
                         continue;
-                    if (st < 0)
+                    /* st 0: another thread took it, nothing is lost. */
+                    if (st < 0) {
+                        claimed++;
+                        whole += (uint32_t)pwhole;
                         pipe.rc = st;
+                    }
                     continue;
                 }
+                claimed++;
+                whole += (uint32_t)pwhole;
                 npopped++;
                 if (flush_pipe_add(&pipe, pino, pci, copy, len, bg, seq, end, doff,
                                    dlen, have_obs ? &obs : NULL) != EFS_OK)
@@ -11240,8 +11243,9 @@ static void *dcache_reclaim_main(void *arg)
         if (refused) /* leftover whole-chunk kicks would keep it running */
             __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST);
         /* K171: a whole chunk whose take or PUT failed keeps its count. Nothing says
-         * when the next may work except a PUT that does: each of those gives one
-         * back, so a chunk is sent again at most once per stored PUT. */
+         * when the next may work except a chunk that gets done (stored, superseded or
+         * gone): each of those gives one back, so a chunk is sent again at most once
+         * per chunk done. */
         if (!refused) {
             g_reclaim.owed += claimed - stored < whole ? claimed - stored : whole;
             uint64_t back = g_reclaim.owed < stored ? g_reclaim.owed : stored;

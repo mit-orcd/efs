@@ -635,13 +635,17 @@ MUTANTS.update({
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
     'K171: drain: no known outcome is forgotten': (
-        ADMIT, '                unknown = 1;\n', '', ADMITA),
+        ADMIT, '                lost[nlost++] = ino;\n                unknown = 1;\n', '                lost[nlost++] = ino;\n', ADMITA),
+    'K171: drain: a lost file is drained again': (ADMIT, 'if (l < nlost || nlost == LOST_MAX) {', 'if (nlost == LOST_MAX) {', ADMITA),
+    'K171: drain: only one lost file is kept': (ADMIT, 'lost[nlost++] = ino;', 'lost[0] = ino; nlost = 1;', ADMITA),
+    'K171: drain: a full set drains on': (
+        ADMIT, 'if (l < nlost || nlost == LOST_MAX) {', 'if (l < nlost || (nlost == LOST_MAX && (nlost = 0))) {', ADMITA),
+    'K171: drain: a lost file met again is forgotten': (
+        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            selections++;',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            selections++;', ADMITA),
     'K171: drain: a later drain that works ends nothing': (
         ADMIT, '            unknown = 0;\n            first_held = 0;', '            first_held = 0;', ADMITA),
     'K171: drain: ends EAGAIN': (ADMIT, 'return unknown ? -EIO : -EAGAIN;', 'return (void)unknown, -EAGAIN;', ADMITA),
-    'K171: drain: the same file again in the pass': (
-        ADMIT, '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
-        '                continue;\n            }\n            if (rc != EFS_OK)', ADMITW),
     'K171: drain: no retry of a pass that published nothing': (
         ADMIT, '                efs_buf_pressure_scratch(efs_dcache_puts_done() != done);\n'
         '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
@@ -667,8 +671,13 @@ MUTANTS.update({
     'K171: claim: a lost one is forgotten': (
         PUT, 'g_reclaim.owed += claimed - stored < whole ? claimed - stored : whole;', '(void)(claimed + whole);', COUNT),
     'K171: claim: one another thread took counts as lost': (
-        PUT, '                claimed += st != 0;\n                whole += (uint32_t)(st != 0 && pwhole);',
-        '                claimed++;\n                whole += (uint32_t)pwhole;', COUNT),
+        PUT, '                    if (st < 0) {\n                        claimed++;', '                    if (st <= 0) {\n                        claimed++;', COUNT),
+    'K171: claim: a gone one counts as lost': (
+        PUT, '                    if (st < 0 && dcache_retire_gone(pino, pci, st))\n                        continue;\n',
+        '                    if (st < 0 && dcache_retire_gone(pino, pci, st)) {\n                        claimed++;\n'
+        '                        whole += (uint32_t)pwhole;\n                        continue;\n                    }\n', COUNT),
+    'K171: claim: a settled failure is owed': (
+        PUT, '        p->ok += rc == EFS_OK;', '        p->ok += p->jobs[i].rc == EFS_OK;', MEMORY),
     'K171: claim: nothing is given back': (
         PUT, '                __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);\n', '', COUNT),
     'K171: claim: all are given back at once': (
@@ -676,7 +685,7 @@ MUTANTS.update({
     'K171: claim: given back after a full refusal': (
         PUT, '        if (!refused) {\n            g_reclaim.owed', '        if (1) {\n            g_reclaim.owed', COUNT),
     'K171: claim: a stored PUT is not counted': (
-        PUT, '        p->ok += p->jobs[i].rc == EFS_OK;', '        p->ok += 0;', SHARD),
+        PUT, '        p->ok += rc == EFS_OK;', '        p->ok += 0;', SHARD),
     'K201: kick: asks while another upload is under way': (
         'src/client/write.c', '    if (put_win_busy(ino))\n        return;\n    pthread_mutex_lock', '    if (0 && put_win_busy(ino))\n        return;\n    pthread_mutex_lock', SLOTS),
     'K201: kick: a landing is not noted': (

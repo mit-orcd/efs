@@ -3,8 +3,8 @@
 dcache_reclaim_main and dcache_kick_complete of src/client/write.c, one flush
 thread; each interleaving is placed by a hook on the walk's own lock and atomic
 calls, no clock. A whole chunk whose take or PUT
-failed keeps its count until a PUT that works gives it back, once per stored
-PUT, never after a full refusal. Cases: a chunk filled behind a walk that finds nothing (also
+failed keeps its count until a chunk that gets done gives it back, once per
+chunk done, never after a full refusal; a take of a gone chunk owes nothing. Cases: a chunk filled behind a walk that finds nothing (also
 with the kick stopped between its two counts); a walk that finds nothing and no
 new chunk empties the count and parks; a second sweeper empties the count
 between a claim and the next walk; a second sweeper takes the last count first."""
@@ -46,10 +46,10 @@ static void efs_setting_u64(const char *n, uint64_t v) { (void)n; (void)v; }
 static uint32_t dcache_slot(efs_ino_t i, uint32_t x) { (void)i; (void)x; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
 static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (void)n; return 1; }
-static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc) { (void)i; (void)x; (void)rc; return 0; }
+static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc);
 static uint64_t waiting(void);
 /* Scripted failures: the next n takes or PUTs of a chunk fail; a failed PUT's drain answers put_rc. */
-static int fail_take[2], fail_put[2], gone[2], put_rc = EFS_ERR_IO;
+static int fail_take[2], fail_put[2], gone[2], vanished[2], put_rc = EFS_ERR_IO;
 static void dirty_chunk(int i);
 /* Chunk i (inode i + 2) lives in shard i. As the real steal: off the dirty list. */
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
@@ -62,11 +62,22 @@ static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32
     pthread_cond_broadcast(&ev);
     pthread_mutex_unlock(&ev_mu);
     if (fail_take[i]) { fail_take[i]--; return EFS_ERR_NOMEM; } /* it stays dirty */
+    if (vanished[i]) return EFS_ERR_NOT_FOUND; /* its file is gone: retired below */
     pthread_mutex_lock(&g_dcache.shard[i]);
     g_dcache.e[i].dirty = 0;
     g_dcache.dirty_head[i] = NULL;
     pthread_mutex_unlock(&g_dcache.shard[i]);
     return !gone[i]; /* 0: another thread took it first */
+}
+static int dcache_retire_gone(efs_ino_t ino, uint32_t x, int rc) {
+    (void)x;
+    int i = (int)ino - 2;
+    if (rc != EFS_ERR_NOT_FOUND) return 0;
+    pthread_mutex_lock(&g_dcache.shard[i]);
+    g_dcache.e[i].dirty = 0;
+    g_dcache.dirty_head[i] = NULL;
+    pthread_mutex_unlock(&g_dcache.shard[i]);
+    return 1;
 }
 struct flush_pipe { int rc; uint32_t ok; int n, chunk[2]; };
 static void flush_pipe_init(struct flush_pipe *p) { memset(p, 0, sizeof(*p)); p->rc = EFS_OK; }
@@ -255,6 +266,17 @@ int main(int argc, char **argv) {
         pthread_mutex_lock(&ev_mu);
         if (walks) { fprintf(stderr, "FAIL taken-by-another: %d walks past the claims\n", walks); exit(1); }
         pthread_mutex_unlock(&ev_mu);
+    } else if (!strcmp(argv[1], "gone")) {
+        /* The take of a chunk whose file is gone leaves nothing owed. */
+        vanished[0] = 1;
+        dirty_chunk(0);
+        start_walk(1);
+        until(&parks, p + 1);
+        expect("gone", 0, 1);
+        pthread_mutex_lock(&g_reclaim.mu);
+        uint64_t owed = g_reclaim.owed;
+        pthread_mutex_unlock(&g_reclaim.mu);
+        if (owed) { fprintf(stderr, "FAIL gone: %llu owed for a chunk that is gone\n", (unsigned long long)owed); exit(1); }
     } else if (!strcmp(argv[1], "once-per-stored")) {
         fail_put[0] = 100;
         dirty_chunk(0);
@@ -292,7 +314,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-count-') as td:
                     '-Wextra', '-Werror', '-I' + str(csrc.root / 'include'), str(p), '-o', str(p.with_suffix(''))],
                    check=True)
     bad = [n for n in ('behind', 'half-kicked', 'stale', 'claim', 'last-count', 'put-failed', 'take-failed',
-                                  'refused', 'once-per-stored', 'taken-by-another')
+                                  'refused', 'once-per-stored', 'taken-by-another', 'gone')
            if subprocess.run([str(p.with_suffix('')), n], timeout=20).returncode]
     if bad:
         raise SystemExit('K171 reclaim count FAIL: ' + ' '.join(bad))

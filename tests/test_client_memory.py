@@ -97,7 +97,8 @@ source += r'''
 static unsigned pipe_windows_closed;
 static void put_win_close(efs_ino_t ino) { (void)ino; pipe_windows_closed++; }
 static void report_idle_ask(efs_ino_t ino) { (void)ino; }
-static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc) { (void)ino; (void)ci; (void)rc; return 0; }
+static int gone_put; /* the chunk of a failed PUT no longer exists */
+static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc) { (void)ino; (void)ci; (void)rc; return gone_put; }
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     for (uint32_t i=0;i<n;i++) jobs[i].rc=EFS_ERR_IO;
     return EFS_ERR_IO;
@@ -130,6 +131,14 @@ static int flush_error, drains, trims;
 #define FUSE_PRESSURE_CONTENDED 1  /* append.h enum value */
 static int fuse_pressure_kick(void) { return 0; }
 void efs_rdcache_trim(void) { trims++; }
+/* The wait of a write() whose drain has no known outcome, without a sleep: the real wait with an end already past
+ * answers OK for a wake that is latched, and else that the bound is reached. */
+static int lost_waits;
+static int test_pressure_wait(uint64_t end) {
+    if (flush_error!=EFS_ERR_IO) return efs_buf_pressure_wait(end);
+    lost_waits++;
+    return efs_buf_pressure_wait(1);
+}
 static int fuse_pressure_flush(efs_ino_t ino) {
     drains++;
     if (flush_error) return flush_error;
@@ -150,7 +159,7 @@ static int cluster_full; /* K176 */
 int efs_client_put_cluster_full(void){return cluster_full;}
 uint64_t efs_client_put_refused(void){return 0;}int efs_client_put_full_since(uint64_t m){(void)m;return 0;}
 int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_asked(void){}
-'''+function(f,'fuse_validate_write_extent')+'\n'+function(f,'fuse_write_admit_run')+function(f,'fuse_write_full')+function(f,'fuse_write_admit')
+'''+function(f,'fuse_validate_write_extent')+'\n#define efs_buf_pressure_wait test_pressure_wait\n'+function(f,'fuse_write_admit_run')+'\n#undef efs_buf_pressure_wait\n'+function(f,'fuse_write_full')+function(f,'fuse_write_admit')
 source += r'''
 static struct dcache_ent *entry(uint32_t ci) { return dcache_find_meta(dcache_slot(1,ci),1,ci); }
 int main(void) {
@@ -179,8 +188,9 @@ int main(void) {
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;
     assert(fuse_write_admit(1,0)==-EIO);
-    /* K171: no known outcome is retried once, then waited on to the bound; EIO only then. */
-    assert(drains==2 && trims==3 && dirty_bytes==(32ull<<20));
+    /* K171: one drain of a file with no known outcome; one more pass at once, which sends nothing, then the wait to
+     * the bound, and EIO only then. */
+    assert(drains==1 && lost_waits==2 && trims==3 && dirty_bytes==(32ull<<20));
     assert(entry(0)->data[0]==42 && g_reserved==0 && g_meta_reserved==0);
     flush_error=EFS_ERR_QUOTA;
     assert(fuse_write_admit(1,0)==-ENOSPC);
@@ -309,6 +319,17 @@ int main(void) {
         dcache_drop_locked(1,ci,0);
     }
     assert(dirty_bytes==pipe_dirty_before && !g_live);
+    assert(!failed_pipe.ok);
+    {   /* K171: a failed PUT of a chunk that is gone leaves nothing to send again: counted as done. */
+        struct flush_pipe gone;flush_pipe_init(&gone);gone_put=1;
+        uint8_t *body=efs_buf_alloc(EFS_CHUNK_SIZE);assert(body);
+        assert(!dcache_store_owned(1,400,body,EFS_CHUNK_SIZE,&in));
+        entry(400)->dirty=0;entry(400)->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;
+        uint8_t *snapshot=efs_buf_alloc(EFS_CHUNK_SIZE);assert(snapshot);
+        assert(flush_pipe_add(&gone,1,400,snapshot,EFS_CHUNK_SIZE,0,7,0,0,0,NULL)==EFS_OK);
+        assert(flush_pipe_drain(&gone)==EFS_OK && gone.ok==1);
+        gone_put=0;entry(400)->pin_held=0;dcache_drop_locked(1,400,0);assert(!g_live);
+    }
     /* Typed ownership alone protects against legacy drop/replacement/reuse. */
     uint32_t owned_slot=dcache_slot(1,0);
     struct dcache_ent *owned=&g_dcache.e[owned_slot];

@@ -51,7 +51,7 @@ static void release_body(void){
 }
 static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==42 && t_drain==1);flushes++;
- if(unknown_once){unknown_once=0;return EFS_ERR_IO;}
+ if(unknown_once){unknown_once=0;inflight=1;return EFS_ERR_IO;} /* another call publishes it in the next wait */
  if(!storage_rc)release_body();
  return storage_rc;
 }
@@ -111,10 +111,11 @@ int main(void){
   assert(fuse_write_admit(262144,0)==expected[i]);
   assert(now==901 && flushes==1 && owned && deadline==30001);cleanup(0);
  }
- /* K171: a drain with no known outcome is not the write()'s error: it goes on and is admitted. */
+ /* K171: a drain with no known outcome is not the write()'s error: it waits, sends nothing more, and is admitted
+  * when another call's publication makes room. */
  reset(30001,901,0);unknown_once=1;
  assert(!fuse_write_admit(262144,0));
- assert(waits==2 && flushes==2 && now==901);cleanup(1);
+ assert(waits==2 && flushes==1 && now==901);cleanup(1);
  /* Never a known outcome and no other room: EIO, at the call's end. */
  reset(1001,0,0);efs_qlock_unlock(&stripe);locked=0;storage_rc=EFS_ERR_IO;
  assert(fuse_write_admit(262144,0)==-EIO);

@@ -47,6 +47,11 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     uint64_t unit = cs < EFS_CHUNK_SIZE ? EFS_CHUNK_SIZE : cs;
     uint64_t chunks, bytes;
     efs_ino_t after = 0;
+    /* K171: the files whose drain ended EFS_ERR_IO. This admission sends no second REPORT of them (their fsync(), their
+     * close() or the re-ask after another REPORT does); with the set full it drains no further file. */
+    enum { LOST_MAX = 64 };
+    efs_ino_t lost[LOST_MAX];
+    unsigned nlost = 0;
     int admission;
     if (efs_client_rpc_past_deadline())
         return -EAGAIN;
@@ -114,7 +119,7 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (!wait_deadline && !efs_wait_current())
         wait_deadline = stats_now_ms() + NO_DEADLINE_WAIT_MS;
     unsigned waits = 0, selections = 0, contended = 0, drained = 0;
-    int unknown = 0; /* since the last drain that worked, one ended with no known outcome */
+    int unknown = 0; /* since the last drain that worked, a file with no known outcome was met */
     /* Only a write that must wait registers: the common write takes no pool lock here. */
     efs_buf_pressure_begin(waiter);
     efs_buf_pressure_need(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
@@ -153,6 +158,14 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
             if (first_held && ino == first_held)
                 break;
             after = ino;
+            unsigned l = 0;
+            while (l < nlost && lost[l] != ino)
+                l++;
+            if (l < nlost || nlost == LOST_MAX) {
+                unknown = 1;
+                if (!first_held) first_held = ino;
+                continue;
+            }
             selections++;
             uint64_t done = efs_dcache_puts_done();
             efs_buf_pressure_scratch_arm();
@@ -177,10 +190,11 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
                 break;
             }
-            /* A drain whose REPORT has no known outcome is not this write()'s error: the file
-             * may be another one, its records stay dirty and it keeps the verdict. Try the next
-             * file; the write fails with it only if it ends without room. */
+            /* Any EFS_ERR_IO from a drain (a REPORT with no known outcome among them) is not this
+             * write()'s error: the file may be another one, its records stay dirty and it keeps the
+             * verdict. Try the next file; the write fails with it only if it ends without room. */
             if (rc == EFS_ERR_IO) {
+                lost[nlost++] = ino;
                 unknown = 1;
                 efs_buf_pressure_scratch(efs_dcache_puts_done() != done);
                 if (!first_held) first_held = ino;

@@ -18,6 +18,7 @@ code=r'''
 #include <errno.h>
 #include <stdio.h>
 #include <assert.h>
+#include <string.h>
 #include <unistd.h>
 #include <pthread.h>
 #define EFS_ERR_DRAIN_BUDGET -1000
@@ -62,12 +63,14 @@ static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;
 static int trims;
 static int trim_takes;static void efs_rdcache_trim(void){trims++;if(trim_takes)available=0;}
 static void efs_dcache_trim_metadata(void){}
-static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return no_dirty||after?0:42;}
+/* Candidates first_ino..last_ino; those below lost_below end every drain EFS_ERR_IO. */
+static efs_ino_t first_ino=42,last_ino=42,lost_below;static unsigned sent[256];
+static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){efs_ino_t n=after<first_ino?first_ino:after+1;return no_dirty||n>last_ino?0:n;}
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(const char*c,efs_ino_t ino){(void)c;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
-static int unknown_first;
-static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino==42);drains++;if(unknown_first){unknown_first=0;return EFS_ERR_IO;}if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
+static int unknown_first; /* the first file's drain is lost, then another publishes it */
+static int __attribute__((unused)) fuse_pressure_flush(efs_ino_t ino){assert(ino>=first_ino&&ino<=last_ino);drains++;sent[ino]++;if(unknown_first){unknown_first=0;first_ino++;return EFS_ERR_IO;}if(ino<lost_below)return EFS_ERR_IO;if(expire_drain)now=deadline;if(!drain_rc&&!--cohorts_to_free){available=1;high=0;}return drain_rc;}
 '''+s[a:b].replace('fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)', 'fuse_write_admit(size_t size)')+r'''
 /* The caller of that run, over a stubbed one: how a refusal on a full cluster is told. */
 #undef waiter
@@ -92,10 +95,24 @@ drain_rc=EFS_ERR_BUSY;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit);
 drain_rc=-99;assert(fuse_write_admit(1048576)==-EIO&&!credit);
 /* K171: a drain with no known outcome is not this write()'s error: it waits and is admitted when room appears */
 drain_rc=EFS_ERR_IO;waits=0;assert(!fuse_write_admit(1048576)&&credit&&waits==1);efs_buf_unreserve();
-/* and the write() fails with EIO when it ends without room */
-available=0;starved=1;deadline=1000;now=1;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);
-/* a later drain that works ends that: out of time or room is EAGAIN again */
-drain_rc=0;cohorts_to_free=1000000;unknown_first=1;now=1;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit&&!unknown_first&&now==deadline);
+/* and the write() fails with EIO when it ends without room: one drain of that file, however often it wakes */
+int lost_before=drains;
+available=0;starved=1;deadline=1000;now=1;waits=0;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);
+assert(drains==lost_before+1&&waits>1);
+/* also when that drain used up the call's time: nothing meets the file again */
+available=0;expire_drain=1;deadline=200;now=101;assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);expire_drain=0;
+/* two such files and one that drains without making room: one drain of each lost one, also after a working
+ * drain ends the cycle mark, and the errno stays EIO while they are in the way */
+drain_rc=0;cohorts_to_free=1000000;last_ino=44;lost_below=44;memset(sent,0,sizeof(sent));now=1;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline);
+assert(sent[42]==1&&sent[43]==1&&sent[44]>1);
+/* the lost file is published by another call and a later drain works: out of time or room is EAGAIN again */
+last_ino=43;lost_below=0;unknown_first=1;now=1;assert(fuse_write_admit(1048576)==-EAGAIN&&!credit&&!unknown_first&&first_ino==43&&now==deadline);
+/* more lost files than the call remembers (64): no further file is drained */
+first_ino=1;last_ino=100;lost_below=101;memset(sent,0,sizeof(sent));lost_before=drains;deadline=3000;now=1;
+assert(fuse_write_admit(1048576)==-EIO&&!credit&&now==deadline&&drains==lost_before+64);
+for(int i=1;i<=100;i++)assert(sent[i]==(i<=64));
+first_ino=last_ino=42;lost_below=0;
 starved=0;deadline=0;now=1;
 drain_rc=0;cohorts_to_free=1;assert(!fuse_write_admit(1048576)&&credit);efs_buf_unreserve();
 available=0;cohorts_to_free=3;int before=drains;
