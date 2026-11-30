@@ -10769,9 +10769,11 @@ struct host_resolve_miss {
 
 /* K209: RESOLVE every shard. A refusal by one shard's apply is passed over, so the shards behind it still
  * apply. With no answer from a group the rest of its shards would wait the same way: they are left for a
- * later pass. Returns the first failure; EFS_OK only when every shard answered OK. */
+ * later pass. Returns the first failure; EFS_OK only when every shard answered OK.
+ * stop: end at the first failure. For a drive inside an ftruncate(): the shrink is refused while the pin
+ * stands, the pin goes only at TXN_RETIRE, and the caller's time is what the later shards would take. */
 static int host_resolve_shards(struct efs_raft_host *h, const struct efs_txid *t, const uint32_t *shards,
-                               uint32_t n, int decision, struct host_resolve_miss *miss)
+                               uint32_t n, int decision, int stop, struct host_resolve_miss *miss)
 {
     unsigned silent = 0; /* groups that gave no answer, one bit each */
     int first = EFS_OK;
@@ -10799,6 +10801,8 @@ static int host_resolve_shards(struct efs_raft_host *h, const struct efs_txid *t
             silent |= group;
         }
         APPLY_LOG("raft-host: txn-resolve sh=%u dec=%d rc=%d refused=%d\n", shards[i], decision, rc, refused);
+        if (stop)
+            break;
     }
     return first;
 }
@@ -11140,7 +11144,7 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     if (j == (int)nsh)
         shards[nsh++] = shard;
     struct host_resolve_miss miss;
-    rc = host_resolve_shards(h, &rec->t, shards, nsh, dec, &miss);
+    rc = host_resolve_shards(h, &rec->t, shards, nsh, dec, 0, &miss);
     if (rc != EFS_OK) {
         h->rec_fail++;
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u resolve sh=%u "
@@ -11164,10 +11168,10 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
  * then RETIRE. Every command is replay-safe, so this may run beside the publisher, the finisher and the
  * sweeper; the RETIRE is proposed only after every RESOLVE answered OK. */
 static int host_decision_drive(struct efs_raft_host *h, const struct efs_txid *t,
-                               const struct efs_txn_parts *parts, uint32_t coord, int decision)
+                               const struct efs_txn_parts *parts, uint32_t coord, int decision, int stop)
 {
     struct host_resolve_miss miss;
-    int rc = host_resolve_shards(h, t, parts->shard, parts->n, decision, &miss);
+    int rc = host_resolve_shards(h, t, parts->shard, parts->n, decision, stop, &miss);
 
     if (rc == EFS_OK)
         host_txn_retire(h, t, coord);
@@ -11197,7 +11201,7 @@ static void host_pins_finish(struct efs_raft_host *h, efs_ino_t ino)
 #if EFS_FAULTS
         host_retire_by_shrink = 1;
 #endif
-        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision);
+        int rc = host_decision_drive(h, &t[i], &parts[i], shard, decision, 1);
 #if EFS_FAULTS
         host_retire_by_shrink = 0;
 #endif
@@ -11251,7 +11255,7 @@ static uint32_t host_txn_decision_sweep(struct efs_raft_host *h, uint32_t shard,
         efs_telemetry_log(0, "raft-host: txn-sweep shard=%u coord=%u parts=%u age=%.1fs dec=%d tx=%016llx%016llx\n",
                 shard, coord, recs[i].parts.n, (double)(now - born) / 1e9, recs[i].decision,
                 (unsigned long long)rd64be(recs[i].t.bytes), (unsigned long long)rd64be(recs[i].t.bytes + 8));
-        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision) != EFS_OK)
+        if (host_decision_drive(h, &recs[i].t, &recs[i].parts, coord, recs[i].decision, 0) != EFS_OK)
             h->dec_sweep_fail++; /* retried on a later round; the decision stays live */
     }
     free(recs);
@@ -25079,7 +25083,7 @@ static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const st
             decision = EFS_TXN_COMMIT;
         else if (rc != EFS_OK)
             return 0; /* undecided here: the recovery pass drives it */
-        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision);
+        rc = host_decision_drive(h, &t, &parts, efs_txn_coordinator(&t, &parts), decision, 1);
         APPLY_LOG("raft-host: truncate-own-marks ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
         return 1;
     }

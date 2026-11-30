@@ -56,14 +56,14 @@ static uint32_t pack_decide(uint8_t *o,const struct efs_txid *t,uint32_t c,int d
 static void pack_resolve(uint8_t *o,const struct efs_txid *t,uint32_t sh,int d){(void)t;o[0]=EFS_MD_CMD_RESOLVE;o[1]=(uint8_t)d;o[2]=(uint8_t)sh;}
 /* Scripted cluster: the coordinator group has no leader for `election` polls. */
 static int election, decided, resolved[8], propose_calls, finished_kind=-1, retired;
-static int forced_rc, bad_sh, bad_rc;
+static int forced_rc, bad_sh, bad_rc, busy_left;
 static __thread int host_verdict_read;
 static int host_bg_propose(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,int verdict){
  (void)h;(void)g;(void)n;assert(verdict==1);propose_calls++;
  if(forced_rc)return forced_rc;
  if(election>0){election--;return EFS_ERR_NOT_PRIMARY;}
  if(cmd[0]==EFS_MD_CMD_DECIDE){if(decided && decided!=cmd[1])return EFS_ERR_PROTO;decided=cmd[1];return EFS_OK;}
- assert(cmd[0]==EFS_MD_CMD_RESOLVE && decided && cmd[1]==decided);if(cmd[2]==bad_sh)return bad_rc;resolved[cmd[2]]++;return EFS_OK;
+ assert(cmd[0]==EFS_MD_CMD_RESOLVE && decided && cmd[1]==decided);if(cmd[2]==bad_sh){if(bad_rc==EFS_ERR_BUSY){host_verdict_read=1;if(busy_left--<=0){resolved[cmd[2]]++;return EFS_OK;}}return bad_rc;}resolved[cmd[2]]++;return EFS_OK;
 }
 static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)g;(void)hint;return EFS_OK;}
@@ -73,7 +73,7 @@ static int propose_wait_rc;
 static int host_propose_wait(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)g;(void)cmd;(void)n;(void)hint;return propose_wait_rc;}
 static void host_fin_add(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t c,int mode){(void)h;(void)t;(void)p;(void)c;finished_kind=mode;}
 ''' + function('static int host_resolve_send(') + '\n' + function('static void host_fin_one(') + '\n' + function('static int host_resize_decide(') + r'''
-static void reset(void){election=decided=propose_calls=retired=forced_rc=bad_sh=bad_rc=0;memset(resolved,0,sizeof(resolved));finished_kind=-1;clock_ns=0;}
+static void reset(void){election=decided=propose_calls=retired=forced_rc=bad_sh=bad_rc=busy_left=0;memset(resolved,0,sizeof(resolved));finished_kind=-1;clock_ns=0;}
 int main(void){
  struct efs_raft_host h={.fin_running=1};int hint=-1;
  struct efs_txn_parts parts={3,{1,2,5}};struct efs_txid t={{0}};
@@ -116,6 +116,12 @@ int main(void){
  assert(resolved[2]==1&&resolved[5]==1&&!retired&&h.fin_dropped==dropped+1);
  reset();decided=EFS_TXN_COMMIT;bad_sh=1;bad_rc=EFS_ERR_IO;dropped=h.fin_dropped;host_fin_one(&h,&it);
  assert(resolved[2]==1&&!resolved[5]&&!retired&&h.fin_dropped==dropped+1);
+ /* K209: BUSY from our own apply is still retried in place: the shard applies and the rest follow; one that stays
+  * BUSY holds the finisher to the item's end, nothing behind it is sent and nothing is retired. */
+ reset();decided=EFS_TXN_COMMIT;bad_sh=1;bad_rc=EFS_ERR_BUSY;busy_left=3;host_fin_one(&h,&it);
+ assert(resolved[1]==1&&resolved[2]==1&&resolved[5]==1&&retired==1);
+ reset();decided=EFS_TXN_COMMIT;bad_sh=1;bad_rc=EFS_ERR_BUSY;busy_left=1<<30;dropped=h.fin_dropped;host_fin_one(&h,&it);
+ assert(!resolved[2]&&!resolved[5]&&!retired&&h.fin_dropped==dropped+1&&clock_ns>HOST_FIN_MAX_NS);
  /* Retire-only and ordinary modes unchanged. */
  reset();it.retire_only=1;host_fin_one(&h,&it);assert(retired==1&&!propose_calls);
  reset();it.retire_only=0;decided=EFS_TXN_COMMIT;host_fin_one(&h,&it);assert(resolved[2]==1&&retired==1);

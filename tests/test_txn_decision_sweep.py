@@ -47,7 +47,7 @@ static_assert = s[sa:s.index(';', sa) + 1] + '\n'
 assert 'HOST_REC_AGE_NS' in static_assert
 
 code = ''.join(define(n) for n in ('HOST_RETIRE_LEN', 'HOST_REC_AGE_NS', 'HOST_REC_MAX',
-                                   'HOST_DEC_SCAN_WORK', 'HOST_PIN_FINISH')) + r'''
+                                   'HOST_DEC_SCAN_WORK', 'HOST_PIN_FINISH', 'HOST_DECIDE_MAX')) + r'''
 #include "efs/common.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
@@ -67,6 +67,7 @@ struct efs_raft_host {
     struct efs_txid full_txid;
     int gc_running, running;
     uint64_t dec_retired, dec_retire_fail, dec_swept, dec_sweep_fail;
+    uint64_t rec_found, rec_aborted, rec_resolved, rec_fail, rec_unknown;
     struct efs_txn_decision_scan dec_scan[EFS_KV_SHARD_MASK + 1];
 };
 static uint64_t clock_ns;
@@ -83,6 +84,7 @@ static unsigned sweep_lines; /* one txn-sweep line per decision the sweeper take
 #define NBLOCK 40
 #define NOK 20
 static unsigned blocked_tries, resolves, retires;
+static int decide_rc; /* K209: what the recovery's DECIDE ABORT answers; EFS_ERR_PROTO: already COMMIT */
 /* K209: a scripted answer for one RESOLVE shard; read = it was our own apply's verdict. */
 static struct { int rc, read; unsigned sent; } script[64];
 static __thread int host_verdict_read;
@@ -93,6 +95,8 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd, uint32_t c
     function('static void host_txn_retire(') + function('static uint64_t txid_ns(') + \
     define_block('struct host_resolve_miss {') + function('static int host_resolve_send(') + \
     function('static int host_resolve_shards(') + function('static int host_decision_drive(') + \
+    function('static uint32_t pack_decide(') + function('static void pack_drop(') + \
+    function('static void host_txn_recover_one(') + \
     function('static uint32_t host_txn_decision_sweep(') + function('static int apply_txn_cmd(') + r'''
 /* K204: the pins a shrink finds; the row and the pin scan are stand-ins, the decisions are real. */
 static struct efs_txid pin_t[HOST_PIN_FINISH];
@@ -130,6 +134,10 @@ static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t
                            uint32_t clen, int verdict)
 {
     (void)verdict;
+    if (cmd[0] == EFS_MD_CMD_DECIDE) {
+        assert(decide_rc);
+        return decide_rc;
+    }
     if (cmd[0] == EFS_MD_CMD_RESOLVE) {
         assert(clen == 22);
         uint32_t sh = rd32be(cmd + 17);
@@ -313,6 +321,12 @@ int main(int argc, char **argv)
                                               EFS_TXN_DEL, NULL, 0) == EFS_OK);
         }
         resolves = retires = 0;
+        decide_lost = 0;
+        memset(script, 0, sizeof(script));
+        script[COORD].rc = EFS_ERR_STALE; /* K209: the drive stops at the first failure */
+        assert(host_trunc_own_marks(m, 5, &mine, &plan, &hint) == 1 && script[COORD].sent == 1 &&
+               !script[OKSH].sent && !resolves && !retires);
+        memset(script, 0, sizeof(script));
         decide_lost = 1;
         assert(!host_trunc_own_marks(m, 5, &mine, &plan, &hint) && !resolves && !retires);
         decide_lost = 0;
@@ -367,11 +381,36 @@ int main(int argc, char **argv)
             script[25].rc = EFS_ERR_NOMEM; script[25].read = 1; /* a later failure is not the one returned */
             retires = 0;
             host_verdict_read = 1; /* left over from an earlier wait: must not count */
-            assert(host_decision_drive(h, &ids[0], &p, COORD, EFS_TXN_COMMIT) == k[i].rc);
+            assert(host_decision_drive(h, &ids[0], &p, COORD, EFS_TXN_COMMIT, 0) == k[i].rc);
             assert(script[24].sent == 1 && script[26].sent == (k[i].unsent ? 0u : 1u));
             assert(script[23].sent == 1 && script[25].sent == 1 && !retires);
+            /* The recovery scan goes past the same way (its record names 23, the shard it was found on). */
+            struct efs_txn_pending_rec rec = {.t = ids[0], .parts = p};
+            for (int sh = 23; sh <= 26; sh++) script[sh].sent = 0;
+            decide_rc = EFS_ERR_PROTO;
+            uint64_t failed = h->rec_fail, done = h->rec_resolved;
+            host_txn_recover_one(h, 23, &rec);
+            assert(script[24].sent == 1 && script[26].sent == (k[i].unsent ? 0u : 1u));
+            assert(script[23].sent == 1 && script[25].sent == 1 && !retires);
+            assert(h->rec_fail == failed + 1 && h->rec_resolved == done);
+            /* A shrink's pin finish stops at the first failure: nothing behind it is sent (ids[0] is COMMIT). */
+            for (int sh = 23; sh <= 26; sh++) script[sh].sent = 0;
+            pin_t[0] = ids[0]; pin_p[0] = p; pin_n = 1; row_rc = pin_rc = EFS_OK;
+            host_pins_finish(h, 5);
+            assert(script[24].sent == 1 && !script[26].sent && !script[23].sent && !script[25].sent && !retires);
+        }
+        /* Every shard answers: the recovery scan retires. */
+        {
+            struct efs_txn_pending_rec rec = {.t = ids[NBLOCK], .parts = {.n = 2, .shard = {COORD, OKSH}}};
+            memset(script, 0, sizeof(script));
+            retires = 0;
+            uint64_t done = h->rec_resolved;
+            host_txn_recover_one(h, OKSH, &rec);
+            assert(script[COORD].sent == 1 && script[OKSH].sent == 1);
+            assert(retires == 1 && h->rec_resolved == done + 1);
         }
         memset(script, 0, sizeof(script));
+        decide_rc = 0;
     }
     free(h); efs_kv_lsm_close(kv);
     puts("decision sweep: 40 blocked first, 20 later retire, blocked retried and kept live; "
