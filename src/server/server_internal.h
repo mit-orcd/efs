@@ -322,6 +322,8 @@ extern __thread uint64_t efs_tls_chunk_gen;
  * write refuses (STALE) if a superseded delete of that fragment ran since. */
 #define EFS_RETIRE_MARK_NONE UINT64_MAX
 extern __thread uint64_t efs_tls_retire_mark;
+/* K204: the connection whose SETATTR this thread is serving (NULL otherwise). */
+extern __thread const struct efs_conn *efs_tls_req_conn;
 uint64_t server_fragment_retire_mark(efs_export_id_t eid, efs_ino_t ino, uint32_t ci,
                                      uint32_t fi);
 
