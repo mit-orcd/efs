@@ -171,9 +171,20 @@ devices with writes, 9,957 and 9,956 writes/s and 112.1 MB/s each against `md0`'
 | `nvme0n1` | 0.33 | 5.82 | 13 | 7 | 0 |
 | `nvme2n1` | 0.74 | 10.74 | 38 | 15 | 17 |
 
-**One member answers later on fstor007 too** (`nvme2n1`), less than `sda` did on fcstor007. Worst `md0` samples:
-17.75 ms at +830 s, 16.68 at +655, 13.94 at +835, 10.66 at +355, and 3.3 to 6.6 ms at 180 to 231 MB/s from +300 to
-+325 s.
+**One member answers later on fstor007 too** (`nvme2n1`), less than `sda` did on fcstor007. All 17 one-sided
+samples are its: ten between +235 and +295 s (181 to 270 MB/s, 99 to 100 % busy, 1.0 to 2.1 ms against 0.1 to
+0.6 ms), 5.77 against 1.86 ms at +355, and six more of at most 1.45 ms. The worst `md0` samples are slow on **both**
+members, `nvme2n1` about twice the other. The commands are the longest running at that time, not shown to be the
+writers:
+
+| Time | `md0`, `nvme0n1`, `nvme2n1` ms | MB/s | Longest commands running (`tests/test_...`) |
+|---|---|---|---|
+| +830 | 17.75, 5.82, 10.36 | 55 | `member_limit`, `w125_harness`, `raft_ack_window`, `k114_read_sites_live`, `k206_namespace_live` (19 running) |
+| +655 | 16.68, 4.37, 10.74 | 19 | `mount_silent_member`, `k35_fsync_degraded`, `conn_idle_reap`, `k41_packer_placement`, `k33_seed_loss` (10) |
+| +835 | 13.94, 5.05, 8.24 | 53 | `member_limit`, `w125_harness`, `raft_ack_window`, `k126_victim`, `k121_unlink_link` (17) |
+| +355 | 10.66, 1.86, 5.77 | 10 | `k121_late_entry`, B6 slow, `pump_logging`, `w159_apply_wait`, B geometry full (5) |
+| +300 to +325 | 3.3 to 6.6, 1.0 to 2.6, 2.6 to 4.7 | 181 to 231 | `k121_late_entry`, B6 slow, `d4_plateau`, `k22_snapshot_import` (5 or 6) |
+| +745 | 5.90, 1.26, 3.45 | 6 | `pack_compact_progress`, `candidate_run`, `k170_open_flush`, `k171_progress`, `pack_select` (73) |
 
 | Command near its limit | Seconds | Window | Samples | MB/s | `md0` write await mean, max ms |
 |---|---|---|---|---|---|
@@ -197,8 +208,10 @@ drivers run directly, 3 runs each, median wall seconds.
 | Rename driver with one round: 3 members up, 2 mounts, teardown (includes one 0.5 s sleep) | 5.5 |
 | Its 500 rounds (11.8 minus 5.5; the driver's own timer 6.8) | 6.3 |
 | Unlink driver with one round: cluster, mounts, teardown | 5.0 |
-| Its 200 rounds (8.8 minus 5.0); 200 deliberate 20 ms sleeps are 4.0 s of it | 3.8 |
+| Its 200 rounds (8.8 minus 5.0): essentially their 200 deliberate 20 ms sleeps, 4.0 s | 3.8 |
 | Sum | **20.6** (fstor007 alone: 19.7 to 20.9 s, 3 runs) |
+
+The subtractions are good to about a second: the one-round runs alone varied from 4.9 to 6.1 s.
 
 | Beside | Rename, 500 rounds | Its loop | Unlink, 200 rounds | The two added |
 |---|---|---|---|---|

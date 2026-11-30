@@ -2,8 +2,10 @@
 """disk-members.py GATEDIR BUDGETS RUNNER MD MEMBER MEMBER [NAME...]: a gate
 host's `iostat -y -x -d -t 5` log (GATEDIR/iostat.log) against its timings.tsv.
 
-Prints each member's write await over the whole gate, the worst samples of MD
-with both members and the commands running then, and the same for the window of
+Prints each member's write await over the whole gate, the worst samples of MD and
+those where one member is much later than the other, each with both members and
+the longest commands running then (not shown to be the writers), and the same for
+the window of
 each command whose line contains a NAME. timings.tsv has no start times: they
 are replayed from the runner's rules (RUNNER: scripts/make_test_summary.sh of
 the tested tree, serial exclusive phase only) with the measured durations, so a
@@ -105,6 +107,11 @@ summary('whole gate', samples)
 print('12 worst %s samples:' % md)
 for t, d in sorted(samples, key=lambda s: -s[1][md]['wa'])[:12]:
     show(t, d)
+print('samples with one member over 1 ms and over 3 times the other:')
+for t, d in samples:
+    x, y = d[a]['wa'], d[b]['wa']
+    if max(x, y) > 1 and max(x, y) > 3 * min(x, y):
+        show(t, d)
 for n in names:
     for i, sec, c in rows:
         if n in c:
