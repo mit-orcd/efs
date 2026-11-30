@@ -2003,6 +2003,16 @@ static uint64_t report_mono_ms(void)
  * second round could send (Sep 30). Different chunks take different
  * slot locks; two chunks on one slot serialize on the slot's io lock. */
 #define REPLAY_THREADS 16
+/* K171: B has passed since the start of this wait and since its last movement:
+ * a PUT's own new acknowledgements, a REPORT's own applied records, a replay
+ * fan's replays done. The operation's record also carries other work, so it is
+ * not asked. */
+static int own_wait_expired(struct efs_wait *own)
+{
+    uint64_t until = efs_wait_until(own, NULL);
+    return until && efs_wait_now_ms() >= until;
+}
+
 struct replay_fan {
     struct stale_pair *pp;
     uint64_t n;
@@ -2011,7 +2021,7 @@ struct replay_fan {
     uint64_t deadline;
     struct efs_progress *rec; /* K171: the submitter's wait scope, if any: its record and end */
     uint64_t absolute_ms;
-    struct efs_wait over;     /* under mu: B without its progress ends the claims */
+    struct efs_wait over;     /* under mu: B without a replay done ends the claims */
     int pressure_alloc; /* the submitter's pressure scope */
     struct efs_buf_pressure_waiter *owner; /* the submitter's waiter: replay frees are its own */
     int error;
@@ -2035,7 +2045,9 @@ static void *replay_fan_thread(void *arg)
             pthread_mutex_unlock(&f->mu);
             break;
         }
-        if (efs_client_rpc_past_deadline() || efs_wait_over(&f->over)) {
+        /* Not the operation's record: a refused PUT's reclaim stamp (K176) or
+         * one PUT's acknowledgements there would renew this wait for ever. */
+        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over)) {
             if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
@@ -2045,8 +2057,10 @@ static void *replay_fan_thread(void *arg)
         pthread_mutex_unlock(&f->mu);
         int rc = dcache_replay_stale_ex(f->pp[k].ino, f->pp[k].ci,
                                         f->pp[k].absent);
-        if (rc != EFS_OK) {
-            pthread_mutex_lock(&f->mu);
+        pthread_mutex_lock(&f->mu);
+        if (rc == EFS_OK) {
+            efs_wait_moved(&f->over, efs_wait_now_ms());
+        } else {
             /* One order for a round, here and at the deadline above: a real error,
              * then a budget cut, then BUSY; the first of a rank stays. A cut returns
              * unchanged and the writer waits within its own deadline. BUSY goes to
@@ -2056,8 +2070,13 @@ static void *replay_fan_thread(void *arg)
                 (f->error == EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_DRAIN_BUDGET &&
                  rc != EFS_ERR_BUSY))
                 f->error = rc;
-            pthread_mutex_unlock(&f->mu);
+            /* With no deadline of its caller's, a full store or a hard failure
+             * ends the claims; a retry verdict leaves them to the wait above. */
+            if (!f->deadline && rc != EFS_ERR_BUSY &&
+                rc != EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_STALE)
+                f->next = f->n;
         }
+        pthread_mutex_unlock(&f->mu);
     }
     efs_buf_pressure_behalf(outer);
     efs_buf_pressure_alloc_scope(outer_alloc);
@@ -2831,15 +2850,6 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
         for (uint32_t k=0;k<in;k++)
             report_owed_keep(irecs[k].ino);
     return rc;
-}
-
-/* K171: B has passed since the start of this wait and since its last movement:
- * a PUT's own new acknowledgements, a REPORT's own applied records. The
- * operation's record also carries other work, so it is not asked. */
-static int own_wait_expired(struct efs_wait *own)
-{
-    uint64_t until = efs_wait_until(own, NULL);
-    return until && efs_wait_now_ms() >= until;
 }
 
 /* Records of the snapshot still to publish. */

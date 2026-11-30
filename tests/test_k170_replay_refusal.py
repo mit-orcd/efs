@@ -62,6 +62,7 @@ a = code.index('static int replay_fan_run(struct stale_pair *rp,uint64_t n)\n{in
 b = code.index('static uint64_t report_mono_ms', a)
 stub = code[a:b]
 code = (code[:a] + 'static int dcache_replay_stale_ex(efs_ino_t ino,uint32_t ci,int absent);\n' +
+        fn('own_wait_expired') + '\n' +
         block('struct replay_fan {', '\n};') + '\n' + fn('replay_fan_thread') + '\n' + fn('replay_fan_run') + '\n' + code[b:])
 # the wrapper's definition, not the forward declaration the source has first
 wrapper = src.index('static int dcache_replay_stale_ex(efs_ino_t ino, uint32_t ci, int absent)\n{')

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Production STALE replay fan-out: stops claiming work once its budget expires, runs its threads
-in the submitter's pressure scope, wait scope and for its waiter, claims nothing once that operation's wait is
-over, and a real error is not hidden by a budget cut. The real progress.c with a stopped clock."""
+in the submitter's pressure scope, wait scope and for its waiter, and a real error is not hidden by a budget
+cut. Without a deadline of the caller's it claims nothing after a full store or a hard failure, or after B without
+a replay done, whatever else the operation's record heard. The real progress.c with a stopped clock."""
 from pathlib import Path
 import re,subprocess,tempfile
 import linehooks
@@ -32,25 +33,20 @@ uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 int efs_client_rpc_past_deadline(void) {return __atomic_load_n(&expired,__ATOMIC_RELAXED);}
-/* The wait scope each replay must run in (NULL: not looked at), a meeting of two replays, and silence. */
-static struct efs_progress *want_rec;static uint64_t want_end,silence;static unsigned meet;
+/* The wait scope each replay must run in (NULL: not looked at), a meeting of two replays, the time one replay
+ * takes, an event it stamps on the operation's record, and what it returns. */
+static struct efs_progress *want_rec;static uint64_t want_end,silence;static unsigned meet;static int stamp,verdict;
 static int dcache_replay_stale_ex(efs_ino_t i,uint32_t ci,int absent) {(void)i;(void)absent;__sync_fetch_and_add(&calls,1);
  if(want_rec){assert(efs_wait_record()==want_rec&&efs_wait_current()->absolute_ms==want_end);while(__atomic_load_n(&calls,__ATOMIC_ACQUIRE)<meet)sched_yield();return EFS_OK;}
- if(silence){__atomic_add_fetch(&fake_now,silence,__ATOMIC_ACQ_REL);return EFS_OK;}
+ if(silence||verdict){if(silence)__atomic_add_fetch(&fake_now,silence,__ATOMIC_ACQ_REL);if(stamp)efs_wait_event();return verdict;}
  assert(deadline==12345&&alloc_scope==want_scope&&owner==want_owner);if(expire_first)__atomic_store_n(&expired,1,__ATOMIC_RELAXED);return ci?script[ci-1]:EFS_OK;}
-'''+block('stale_pair')+block('replay_fan')+fn('replay_fan_thread')+fn('replay_fan_run')+r'''
+'''+block('stale_pair')+block('replay_fan')+fn('own_wait_expired')+fn('replay_fan_thread')+fn('replay_fan_run')+r'''
 int main(void) {
  fake_now=1000;
  struct stale_pair p[64]={{0}};
  { /* Both replays, the caller's and the thread's, run in the submitter's record and under its end. */
   struct efs_wait_scope scope;efs_wait_scope_enter(&scope,9000);want_rec=efs_wait_record();want_end=9000;meet=2;
   assert(!replay_fan_run(p,2)&&calls==2&&efs_wait_current()==&scope);efs_wait_scope_leave(&scope);want_rec=NULL; }
- { /* B without progress of the operation: no further pair is claimed. */
-  struct efs_wait_scope scope;efs_wait_scope_enter(&scope,0);silence=EFS_WAIT_B_MS;calls=0;
-  assert(replay_fan_run(p,1)==EFS_OK&&calls==1);
-  struct replay_fan h={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER,.rec=efs_wait_record()};efs_wait_begin(&h.over);
-  calls=0;replay_fan_thread(&h);assert(calls==1&&h.next==1&&h.error==EFS_ERR_BUSY);
-  silence=0;efs_wait_scope_leave(&scope); }
  calls=0;deadline=12345;assert(!replay_fan_run(p,64)&&calls==64&&deadline==12345);
  expired=1;assert(replay_fan_run(p,64)==EFS_ERR_BUSY&&calls==64);
  struct replay_fan f={.pp=p,.n=64,.deadline=12345,.mu=PTHREAD_MUTEX_INITIALIZER};
@@ -78,6 +74,24 @@ int main(void) {
  expire_first=1;
  static const int first[]={EFS_ERR_DRAIN_BUDGET,EFS_ERR_IO};
  for(unsigned i=0;i<2;i++){script[0]=first[i];expired=0;calls=0;g.next=0;g.error=0;replay_fan_thread(&g);assert(g.error==first[i]&&calls==1&&g.next==1);}
+ /* K171: a caller without a deadline, as the background pressure drain (the clock moves on past 12345 here). */
+ deadline=0;expired=0;expire_first=0;
+ { struct efs_wait_scope scope;efs_wait_scope_enter(&scope,0);
+  struct replay_fan h={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER,.rec=efs_wait_record()};
+#define RUN(v) (verdict=(v),calls=0,h.next=0,h.error=0,efs_wait_begin(&h.over),replay_fan_thread(&h),calls)
+  /* A full store or a hard failure: no further pair. A retry verdict is neither. */
+  static const int hard[]={EFS_ERR_QUOTA,EFS_ERR_IO,EFS_ERR_NOMEM},retry[]={EFS_ERR_BUSY,EFS_ERR_DRAIN_BUDGET,EFS_ERR_STALE};
+  for(unsigned i=0;i<3;i++){assert(RUN(hard[i])==1&&h.error==hard[i]);assert(RUN(retry[i])==64&&h.error==retry[i]);}
+  verdict=EFS_ERR_QUOTA;calls=0;assert(replay_fan_run(p,64)==EFS_ERR_QUOTA&&calls<=REPLAY_THREADS);
+  /* B without a replay done: no further pair, also when each one stamped the record (room reclaimed, an ack). */
+  silence=EFS_WAIT_B_MS;
+  stamp=1;assert(RUN(EFS_ERR_BUSY)==1&&h.error==EFS_ERR_BUSY);
+  stamp=0;assert(RUN(EFS_ERR_BUSY)==1&&h.error==EFS_ERR_BUSY);
+  /* Replays done keep it claiming, however long each took. */
+  assert(RUN(EFS_OK)==64&&h.error==EFS_OK);
+  /* A caller with a deadline of its own goes on claiming after a refusal. */
+  silence=0;h.deadline=UINT64_MAX;assert(RUN(EFS_ERR_QUOTA)==64&&h.error==EFS_ERR_QUOTA);
+  efs_wait_scope_leave(&scope); }
  return 0;
 }
 '''
