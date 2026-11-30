@@ -60,3 +60,5 @@ Rule, written before the first run: `scripts/evidence/k204/ab_ebusy.sh` with a =
 script). Two shapes, a against b, Fisher exact two-sided p < 0.05: runs with at least one `ftruncate()` -1 `EBUSY`;
 runs where shrinks all but stop (fewer than 100 return 0; runs without `EBUSY` have about 300 or more). Also counted:
 failed recovery drives per tree. PENDING.
+
+Trace of one stuck run (after the series): `scripts/evidence/k204/trunc_hooks.py`. PENDING.
