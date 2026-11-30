@@ -245,8 +245,9 @@ other file in `tests/live`: not examined by a run.
 
 ## Whole gates and sanitizer lists
 
-Verdict: no failure that both repeats and is absent on devel, **PASS** as a comparison; every run's own gate status is
-FAIL in this namespace, devel's too; the acceptance gate on the gate hosts: **NOTRUN**.
+Verdict: three branch gates against one devel gate; no failure that is absent on devel appeared in more than one of
+them, **PASS** as a comparison. Every run's own gate status is FAIL in this namespace, devel's too; the acceptance
+gate on the gate hosts: **NOTRUN**.
 
 fcstor007 (24 cores, `md0` mirror, gcc 11.5), tree `a7332e225` against devel `21e63d19a`, each tree unpacked from the
 `6ede10a1e` base plus `git diff --binary` without `graphify-out` (`efsd` `fae190a6` branch, `e69aec69` devel;
@@ -289,8 +290,14 @@ Tests this branch touches or watches, seconds (budget); branch runs 1 to 3, then
 In the failed `test_k122_same_chunk` run, one `fsync` on each mount spent 1.69 and 1.70 s in its flush, ending 0.05 s
 apart, and neither mount logged a `report-stale` round from 40.28 to 42.23 s on the log's clock (both had been
 logging them): not the retry chain that explained earlier slow calls on this test
-([page](k122-late-report-20261111.md)). The members' logs show no leader change then (placement was 1.5 s earlier). **Cause not found.** The test starts its cluster through the changed harness; the
-repeats did not reproduce it on either tree, which does not prove the branch has no part.
+([page](k122-late-report-20261111.md)). The members' logs show no leader change then (placement was 1.5 s earlier).
+
+The stall coincides with the worst disk sample of that gate. In the 2 s `iostat` sample stamped 04:23:41Z, `md0`
+write await was 26.5 ms (the maximum of 558 samples; median 0.20, 99th percentile 2.95) at 99.9 percent utilisation:
+one mirror member (`sda`) answered in 13.5 ms (its maximum too), the other in 0.35 ms. The next sample shows a burst
+of 184 MB/s with a queue of 44. **Coincidence, not proof:** how 26 ms writes add up to 1.7 s was not traced. The test
+starts its cluster through the changed harness; neither repeat recreated a gate's load, and passing repeats do not
+prove the branch has no part.
 
 Repeat both from built trees `W/head` and `W/dev` (`one` runs a test in `unshare -rnm` with `lo` up and a private
 `TMPDIR`):
@@ -303,7 +310,7 @@ for i in $(seq 50); do for t in head dev; do one $t tests/test_posix_phase_trace
 
 Raw output (logs and result files only; trees, stores and build output removed): ORCD shared home,
 `~/efs-artifacts/gate-small-20261129/raw.tar.gz`, SHA256
-`d16caf9e4759b8a60c3d8a34e080f2551d497926dd3e0165693341ba2b2b6cbd` (578 files, list in `FILES.txt`).
+`d16caf9e4759b8a60c3d8a34e080f2551d497926dd3e0165693341ba2b2b6cbd` (578 files, list in `FILES.txt`; each gate's disk samples are its `iostat.txt`).
 
 ## Checks
 
