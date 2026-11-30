@@ -2,7 +2,7 @@
 """python3 mutants.py <tree>
 
 K205: every branch condition of the forward cut and of the pick order, broken one at a time in a copy of <tree>, must fail the unit test
-named for it. The tree needs `make libefs.a` first only if a test does. Linux or any host where those tests pass
+named for it (and the same for the K204 shrink that finishes a publication). The tree needs `make libefs.a` first only if a test does. Linux or any host where those tests pass
 unmodified (that is checked first). Output: one line per mutant, `killed`, `SURVIVED` or `NOCOMPILE` (which proves nothing); exit 1 unless every mutant is
 killed and every mutation text is found exactly once.
 """
@@ -20,6 +20,12 @@ PICK = 'python3 tests/test_query_target_route.py'
 BEAT = 'python3 tests/test_heartbeat_shutdown.py'
 HOLD = 'python3 tests/test_u4_hold_receipt.py'
 FLOCK = 'python3 tests/test_u4_flock_receipt.py'
+# K204 (a shrink finishes a decided publication); the last two need <tree> built (libefs.a).
+REUSE = 'python3 tests/test_truncate_read_reuse.py'
+SWEEP = 'python3 tests/test_txn_decision_sweep.py'
+PUB = ('{cc} -std=gnu11 -O1 -D_GNU_SOURCE -Iinclude -Isrc/common -pthread tests/test_pub_stage.c '
+       'src/meta/meta_apply/pub_stage.c libefs.a -lm -ldl -o ps.bin && ./ps.bin')
+PS = 'src/meta/meta_apply/pub_stage.c'
 M = [
     (GV, 'an election is not a move', 'return leader >= 0 && leader != w->target', 'return leader != w->target', VIEW),
     (GV, 'the target leading is not a move', 'leader >= 0 && leader != w->target &&', 'leader >= 0 &&', VIEW),
@@ -104,6 +110,27 @@ M = [
     (PP, 'a caller without a flag counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (!(ar && (!ar->cut || *ar->cut))) {', POOL),
     (PP, 'an unarmed dial counts', 'if (!(ar && ar->cut && *ar->cut)) {', 'if (ar && !(ar->cut && *ar->cut)) {', POOL),
     (PP, 'the dial is armed', 'struct efs_conn *nc = peer_connect(h, pt, ar);', 'struct efs_conn *nc = peer_connect(h, pt, NULL);', POOL),
+    (RH, 'only a shrink finishes pins', 'if (rc == EFS_OK && size < ex->size)', 'if (rc == EFS_OK)', REUSE),
+    (RH, 'an equal size is not a shrink', 'if (rc == EFS_OK && size < ex->size)', 'if (rc == EFS_OK && size <= ex->size)', REUSE),
+    (RH, 'a shrink does finish pins', '            host_pins_finish(h, ino); /* before', '            if (0) host_pins_finish(h, ino); /* before', REUSE),
+    (RH, 'a failed RESOLVE keeps the decision', 'int rc = host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);\n        if (rc != EFS_OK)\n            return rc;', '(void)host_bg_propose(h, efs_raft_shard_group(parts->shard[i]), cmd, 22, 1);', SWEEP),
+    (RH, 'a finished decision is retired', '    host_txn_retire(h, t, coord);\n    return EFS_OK;', '    return EFS_OK;', SWEEP),
+    (RH, 'an undecided pin is left alone', 'continue; /* undecided: its publisher', 'decision = EFS_TXN_ABORT; /* undecided: its publisher', SWEEP),
+    (RH, 'no row, no finish', 'if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK ||', 'if ((efs_meta_apply_get_inode(h->kv, ino, &row), 0) ||', SWEEP),
+    (RH, 'a failed pin scan finishes nothing', 'efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n) != EFS_OK)', '(efs_meta_pub_pins(h->kv, ino, row.generation, t, parts, HOST_PIN_FINISH, &n), 0))', SWEEP),
+    (PS, 'the pin scan stops at its cap', 'return ++a->n == a->cap;', '++a->n;\n    return 0;', PUB),
+    (PS, 'no room is refused', '|| !cap || !n)', '|| !n)', PUB),
+    (PS, 'a pin that does not parse is an error', 'if (a.rc != EFS_OK)\n        return a.rc;\n    if (rc < 0)', 'if (rc < 0)', PUB),
+    (RH, 'an aborted publication is finished', '(decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)', '(decision != EFS_TXN_COMMIT)', SWEEP),
+    (RH, 'a committed publication is finished', '(decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)', '(decision != EFS_TXN_ABORT)', SWEEP),
+    (RH, 'the sweep counts a failed drive', 'coord, recs[i].decision) != EFS_OK)\n            h->dec_sweep_fail++;', 'coord, recs[i].decision) == EFS_OK)\n            h->dec_sweep_fail++;', SWEEP),
+    # K204 F3: a retry ends its own marks; a handler whose caller is gone does not cut.
+    (RH, 'another request keeps its marks', 'if (efs_kv_get(h->kv, gk, gl, val, &vl) != EFS_OK)\n            continue;', 'if (0)\n            continue;', SWEEP),
+    (RH, 'a recorded commit is driven as one', '        if (rc == EFS_ERR_PROTO)\n            decision = EFS_TXN_COMMIT;\n        else if (rc != EFS_OK)\n            return 0; /* undecided', '        if (0)\n            decision = EFS_TXN_COMMIT;\n        else if (rc != EFS_OK)\n            return 0; /* undecided', SWEEP),
+    (RH, 'an unknown DECIDE drives nothing', 'return 0; /* undecided here', '(void)0; /* undecided here', SWEEP),
+    (RH, 'a driven transaction recaptures', 'rc = EFS_ERR_BUSY;\n            continue; /* capture again */', 'rc = EFS_OK; /* capture again */', REUSE),
+    (RH, 'gone caller: no marks touched', '        if (host_caller_gone(ino)) {\n            rc = EFS_ERR_BUSY;', '        if (0) {\n            rc = EFS_ERR_BUSY;', REUSE),
+    (RH, 'gone caller: no proposal', 'rc = host_caller_gone(ino) ? EFS_ERR_BUSY : host_propose(', 'rc = host_propose(', REUSE),
 ]
 
 
@@ -112,6 +139,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k205-mutants-', dir=os.environ.get('TMPDIR'))) / 'tree'
     for d in ('src', 'include', 'tests'):
         shutil.copytree(tree / d, work / d)
+    shutil.copy2(tree / 'libefs.a', work / 'libefs.a')
 
     # A mutant must fail the test's assertions, not the compile: what a removal leaves unused is not an error.
     cc = os.environ.get('CC', 'cc') + ' -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-misleading-indentation'
@@ -126,7 +154,7 @@ def main():
             return -1, False
         return r.returncode, bool(re.search(r'\.[ch]:\d+:\d+: (fatal )?error:', r.stdout))
 
-    for cmd in (VIEW, HOST, POOL, PICK, BEAT, HOLD, FLOCK):
+    for cmd in (VIEW, HOST, POOL, PICK, BEAT, HOLD, FLOCK, REUSE, SWEEP, PUB):
         assert run(cmd)[0] == 0, 'the unmodified tree fails: ' + cmd
     bad = 0
     for path, what, old, new, cmd in M:
