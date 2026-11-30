@@ -181,9 +181,13 @@ static void dirty_snap_remark_locked(struct dirty_snap *d){(void)d;assert(lock_d
  * records after a pause. */
 static unsigned asked;
 static void report_drain_again(unsigned ms){assert(!asked && !lock_depth && releases);asked=ms;}
+/* K171: only an applied publication asks for one that failed. */
+static unsigned asked_failed;
+static void report_ask_failed(void){assert(!asked_failed && !lock_depth && releases);asked_failed=1;}
 ''' + claim + yields + r'''
 static int run_loop(void);
-static int run(void){asked=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));return rc;}
+static int run(void){asked=asked_failed=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));
+ assert(asked_failed==(rc==EFS_OK));return rc;}
 static int run_loop(void){
  efs_ino_t only_ino=7,inos[8]={7,7,7,7,7,7,7,7};uint32_t idxs[8]={0,1,2,3,4,5,6,7};
  int sync=!background,pub=0,resolved=0,*resolved_stale=&resolved;

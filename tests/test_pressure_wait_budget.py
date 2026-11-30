@@ -31,7 +31,7 @@ int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 static struct efs_qlock stripe;
 static uint64_t now,deadline,ready_at;
 static unsigned waits,flushes,selected;
-static int locked,inflight,storage_rc,heal;
+static int locked,inflight,storage_rc,heal,unknown_once;
 static unsigned char *owned;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
@@ -51,6 +51,7 @@ static void release_body(void){
 }
 static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==42 && t_drain==1);flushes++;
+ if(unknown_once){unknown_once=0;inflight=1;return EFS_ERR_IO;} /* another call publishes it in the next wait */
  if(!storage_rc)release_body();
  return storage_rc;
 }
@@ -103,13 +104,22 @@ int main(void){
  reset(901,901,1);assert(fuse_write_admit(262144,0)==-EAGAIN);
  assert(now==901 && !owned && waits==1);cleanup(0);
  /* Storage refusal is not a contended stripe and is never hidden/retried. */
- const int errors[]={EFS_ERR_BUSY,EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
+ const int errors[]={EFS_ERR_BUSY,EFS_ERR_NET,EFS_ERR_QUOTA,EFS_ERR_NOMEM};
  const int expected[]={-EAGAIN,-EIO,-ENOSPC,-ENOMEM};
  for(unsigned i=0;i<4;i++){
   reset(30001,901,0);storage_rc=errors[i];
   assert(fuse_write_admit(262144,0)==expected[i]);
   assert(now==901 && flushes==1 && owned && deadline==30001);cleanup(0);
  }
+ /* K171: a drain with no known outcome is not the write()'s error: it waits and is admitted when another call's
+  * publication makes room. */
+ reset(30001,901,0);unknown_once=1;
+ assert(!fuse_write_admit(262144,0));
+ assert(waits==2 && flushes==1 && now==901);cleanup(1);
+ /* Never a known outcome and no other room: EIO, at the call's end. */
+ reset(1001,0,0);efs_qlock_unlock(&stripe);locked=0;storage_rc=EFS_ERR_IO;
+ assert(fuse_write_admit(262144,0)==-EIO);
+ assert(waits==1 && flushes==2 && now==1001 && owned);cleanup(0);
  /* K171: in a wait scope a drain's BUSY keeps the writer waiting, and with no
   * caller deadline there is no 800 ms bound. */
  for(int bounded=1;bounded>=0;bounded--){
