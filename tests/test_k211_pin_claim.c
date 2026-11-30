@@ -379,6 +379,11 @@ static void test_pin_resend(void)
     mint(&t, 25);
     struct efs_txn_parts parts = parts_for(&f, &t);
     CHECK(pin_claim(&f, &t, &parts, 2ull * CS) == EFS_OK, "pin");
+    /* A claim is part of every stage record of its attempt, so a resend with another one is STALE there too. */
+    struct efs_meta_pub p = pub_of(&f, 0, 0xA0, 0xA1);
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_OK && prep_chunk(&f, &t, &parts, &p) == EFS_OK, "a stage, twice");
+    p.new_size = 3ull * CS;
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_ERR_STALE, "the same stage with another claim: STALE");
     CHECK(reserve(&f, 1, NULL) == EFS_OK, "reservation beside it");
     CHECK(pin_claim(&f, &t, &parts, 2ull * CS) == EFS_OK, "the same pin again");
     CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_ERR_STALE, "another claim under one txid: STALE");

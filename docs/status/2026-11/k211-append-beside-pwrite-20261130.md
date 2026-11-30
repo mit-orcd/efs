@@ -126,6 +126,37 @@ Some `below` and `past` runs also logged a committed stage refused at apply; eac
 - **With [K190](../k/K190.md):** its ordered publication (rule 2) stages more files, so it needs this rule first.
 - **Test:** forced, one pass: A `pwrite()`s once and `fsync()`s while the apply of one group's decided stage is held (existing resolve fault hooks), a second mount `write()`s through `O_APPEND`, release; expect both `fsync()` 0 and the appended bytes after A's. The unforced loop is a report, not a pass condition, until the other two paths are settled.
 
+## A resend under one transaction id (pin claim)
+
+The fix keeps the publication's highest size claim in its pin. Question: can a resend of one transaction carry another
+claim, and what does the application get then? **No attempt without the injected change carried one, and when one was
+injected the application's `fsync()` returned 0** (5 of 5), with the bytes exact and no new `errno`.
+
+Code `d74b54f6e` (branch `claude/k211-reserve`, not merged) with the log lines of
+`scripts/evidence/k211/resend_hooks.py`; driver `resend_claim.py`; intel2, 6.12.0-211.67.1.el10_2, TCP, loopback.
+`tests/faults/efsd` `ee92620d5265ebe8`, `efs-fuse` `785f971a63e0369b`, `tests/faults/fullwait-client`
+`e8053307c2089099`.
+
+| Run | Runs | Result |
+|---|---|---|
+| `same`: 6 servers; a 512 KiB `pwrite()` + `fsync()` held after its `PREPARE`s, the coordinating server killed, the client resends | 5 | the two surviving members of the inode's group met the standing pin: same epoch and claim, accepted; `fsync()` 0 after 1.1 s; another mount reads the bytes |
+| `skew`: the same, the resend's pin claiming 4096 more | 5 | pin answered `EFS_ERR_STALE`; `fsync()` 0 after 1.1 s; bytes exact; no `report-no-progress`, no `report-loop` line |
+| `census`, 60 s: two mounts `pwrite()` + `fsync()` one file, a third `ftruncate()`s it, publications aborted after `PREPARE` in windows, 8 of the runs giving one chunk up (K201) | 10 | 597 transaction ids, 51 attempted twice or more; 0 of those with two claims, 1 with two content epochs; no pin apply met a standing pin (each such resend followed an abort) |
+
+By reading: the claim is `host_size_claim(size record, publish epoch)`, one value for every stage of a file; the client
+sends the same records under one id and mints a new id when it rebuilds after `STALE`. So one id can get another claim
+only with another content epoch, which each record of the attempt refused before this change. The claim is also the
+`new_size` of every stage record, so a resend with another one is `STALE` there as well (unit case `test_pin_resend`).
+
+Limits: the differing claim was injected, into the pin only. After a given-up chunk the faulted mount answered `EIO` for
+the rest of its run despite a `truncate()` (its log says `lost=-1`, no lost byte recorded by the fault hook; not
+analysed), so each of those 8 runs saw one K201 cut. Run: in a copy of a built tree,
+`python3 scripts/evidence/k211/resend_hooks.py .`, `make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd
+tests/faults/fullwait-client`, then `python3 scripts/evidence/k211/resend_claim.py same|skew|census 60` with
+`PYTHONPATH` holding the port-confining `sitecustomize.py`. Logs:
+`~/efs-artifacts/k211-pin-20261130/`, `SHA256SUMS` sha256
+`42d4b95ae5f148e6daed000099e6b3107389a1d3636bdf390a10fba93e2233bb`.
+
 ## Method
 
 Source: devel `442c86344`. Both hosts: 3 members and 3 mounts on one host over TCP loopback, one fresh cluster per run, `--quota 8G`, the store's default direct I/O on, the script's own file calls without `O_DIRECT`, daemons confined to ports 19500 to 19599 by a `sitecustomize.py`.
