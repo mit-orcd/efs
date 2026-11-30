@@ -470,8 +470,12 @@ Raw evidence is outside Git at
 `/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/test-gates-20261130`. After sealing text logs, results, source/binary
 hashes and profiles, stop only owned processes/mounts and prune task-owned
 runtime stores/build/source payloads. Exact deleted paths go in PRUNED.txt;
-shared dependencies and other sessions' work remain. Cleanup follows the
-merge and is pending at this writing. The tested source objects are preserved
+shared dependencies and other sessions' work remain. Cleanup completed after merge: 27 task-owned Linux scratch roots, six shared
+transfer archives, five private task clones and their branches, and reproducible
+local transfer/source payloads were removed. Source/owner, process and mount
+guards passed. Text evidence, profiles and verified source bundles remain;
+`PRUNED.txt` records the exact removed paths. Other sessions and shared
+dependencies were preserved. The tested source objects are preserved
 in verified source-bundles/tested-candidates.bundle; its manifest records
 exact preserved refs and SHA256s.
 Child bundles and their restore order are recorded beside it. On hosts use
