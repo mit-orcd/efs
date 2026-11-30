@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-commit-write
+"""python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-commit-write | stopped-write |
+stopped-truncate
 
 K205: the two orders of a PREPARE sent twice, forced on six members (group 0 votes on 1,2,3 and group 2 on 2,3,4),
 on one host, two mounts through member 1. Group 0 is led by member 2, which coordinates a REPORT and a truncate of
@@ -13,17 +14,23 @@ after-commit-*  A after COMMIT. Member 3 holds the forwarded PREPARE before disp
                 A tree without the refusal in handler.c (the mutant) then applies it; this script runs both and prints
                 which one happened.
 
-Every hold is a fifo; every wait is for a log line, a status answer or a returned call. Prints one JSON line
+stopped-*       The pair for before and after: member 3 holds the forwarded PREPARE before dispatch and is stopped until
+                the call has returned. Needs no hook this change adds, so it runs on the tree without it. PASS: full
+                count or 0; the duration is recorded.
+
+Every hold is a fifo; every wait is for a log line, a status answer or a returned call, except one: after-commit
+takes the rows "before" the release once four samples a second apart agree. Prints one JSON line
 `K205 forced {...}`: each call's count or errno and duration, the held and recovery lines, and for after-commit the
-group's KV position and digest on member 3 before and after the release. verdict PASS: the second mount's calls (and
-for after-commit the refusal, with the digest unchanged) are as the acceptance asks. EFS_K205_PORTS=lo-hi bounds
+kinds of group 2's rows on member 3 that the release changed (kind 46 left out). verdict PASS: the second mount's
+calls (and for after-commit the refusal, with no row changed and no recovery of that transaction) are as the
+acceptance asks. EFS_K205_PORTS=lo-hi bounds
 the listeners. Linux, FUSE. Build first: make all tests/faults/efsd."""
 import faulthandler, json, os, re, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 case = sys.argv[2]
-assert case in ('after-abort-write', 'after-abort-truncate', 'after-commit-write')
+assert case in ('after-abort-write', 'after-abort-truncate', 'after-commit-write', 'stopped-write', 'stopped-truncate')
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
@@ -59,7 +66,8 @@ bad, armed, procs = [], [], []
 
 def step(what):
     """Progress on stderr, so a run that stops short says where."""
-    print(f'step {time.monotonic():.3f} {what}', file=sys.stderr, flush=True)
+    now = time.time()
+    print(f'step {time.strftime("%H:%M:%S", time.gmtime(now))}.{int(now % 1 * 1000):03d} {what}', file=sys.stderr, flush=True)
 
 
 def path(env_name, i):
@@ -134,7 +142,9 @@ import errno, hashlib, json, os, sys, time
 path, op, arg = sys.argv[1], sys.argv[2], sys.argv[3]
 body = hashlib.shake_256(arg.encode()).digest(SIZE) if op == 'write' else b''
 r = {}
+t = time.monotonic()
 fd = os.open(path, os.O_WRONLY)
+r['open_s'] = round(time.monotonic() - t, 3)
 t = time.monotonic()
 try:
     if op == 'write':
@@ -181,23 +191,39 @@ def full(name, op, want):
         bad.append(f'{name}: {r}')
 
 
-def quiet(i, g=2):
-    """The group's applied position once it stands still and member i has all of it."""
-    end, last, same = time.monotonic() + 40, None, 0
-    while same < 5:
-        led = leader(g, i)
-        now = (k.kv_position(c, i, g), k.kv_position(c, led, g))
-        same = same + 1 if now == last and now[0][0] == now[1][1] else 0
-        last = now
-        assert time.monotonic() < end, f'group {g} never stood still: {now}'
-        time.sleep(.4)
-    return last[0]
+def caught_up(i, g=2):
+    """Member i has applied all that the group's leader, as the coordinator names it, had committed when asked."""
+    end, want = time.monotonic() + 40, None
+    while want is None or k.kv_position(c, i, g)[0] < want:
+        led = leader(g, COORD) if want is None else 0  # 0: no leader named yet
+        want = k.kv_position(c, led, g)[1] if led else want
+        assert time.monotonic() < end, f'member {i} did not apply group {g} up to {want}'
+        time.sleep(.05)
 
 
-def digest(i, g=2):
+def rows(i, g=2):
+    """{kind: 'count=.. digest=..'} of group g on member i, without kind 46: the background packing pass applies one
+    entry a second to it on an idle cluster."""
     rc, text = k.mgmt(c.env, 'kvdigest', c.ep(i), str(g))
     assert rc == 0, text
-    return [x.strip() for x in text.splitlines() if x.strip()]
+    return {x.split()[1]: x.split(' ', 2)[2] for x in text.splitlines() if x.startswith('kind ') and x.split()[1] != '46'}
+
+
+def settled(i, g=2):
+    """rows() once four samples a second apart agree (the recovery pass runs once a second)."""
+    end, last, same = time.monotonic() + 40, None, 0
+    while same < 3:
+        now = rows(i, g)
+        same = same + 1 if now == last else 0
+        last = now
+        assert time.monotonic() < end, f'group {g} never stood still: {now}'
+        time.sleep(1)
+    return last
+
+
+def changed(before, after):
+    return {x: [before.get(x), after.get(x)] for x in sorted(set(before) | set(after), key=int)
+            if before.get(x) != after.get(x)}
 
 
 faulthandler.dump_traceback_later(180, repeat=True)
@@ -259,48 +285,63 @@ try:
         os.mkfifo(gate_fifo)
         # a batch of PREPAREs: payload[1] is the batch tag 88, payload[2] its inner tag 5
         (work / 'gate').write_text(f'{MKFS_TYPE} 2 5 {gate_fifo}\n')
-        t1 = call('first', a, op, 'a')
+        t1 = call('first', a, op, 'a' if op == 'write' else 100)
         line(TARGET, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE)
         armed.append(gate_fifo)
         c.procs[TARGET].send_signal(signal.SIGSTOP)
-        out['cut'] = line(COORD, r'forward-cut cmd=88 sub=5 group=2 to=%d .*why=\w+' % (TARGET - 1))
+        if case.startswith('after-commit'):
+            out['cut'] = line(COORD, r'forward-cut cmd=88 sub=5 group=2 to=%d .*why=\w+' % (TARGET - 1))
         done(t1, 'first')
         full('first', op, SIZE)
+        if case.startswith('stopped'):
+            out['cuts'] = [x[:200] for x in re.findall(r'[^\n]*forward-cut [^\n]*', c.last_run(COORD))]
         c.procs[TARGET].send_signal(signal.SIGCONT)
-        quiet(TARGET)
+    if case.startswith('stopped'):
+        release(gate_fifo)
+    elif case.startswith('after-commit'):
+        caught_up(TARGET)
         lead(2, TARGET, (COORD, TARGET, THIRD))
-        out['position_before'] = quiet(TARGET)
-        out['digest_before'] = digest(TARGET)
+        before = settled(TARGET)
         arm(REPLY, TARGET)  # only a copy that is dispatched and applies reaches it
+        recovered = lambda tx: [m for i in IDS for m in re.findall(rf'[^\n]*txn-recover [^\n]*tx={tx}', c.last_run(i))]
+        everyone = lambda: [m for i in IDS for m in re.findall(r'[^\n]*txn-recover [^\n]*', c.last_run(i))]
+        earlier = set(everyone())
         released = time.monotonic()
         release(gate_fifo)
         end = time.monotonic() + 30
         while not re.search(rf'forwarded PREPARE refused|host-fault: {REPLY} held', c.last_run(TARGET)):
             assert time.monotonic() < end, 'the held copy was neither refused nor applied'
             time.sleep(.02)
-        refused = re.search(r'[^\n]*forwarded PREPARE refused[^\n]*', c.last_run(TARGET))
+        refused = re.search(r'[^\n]*forwarded PREPARE refused[^\n]*tx=([0-9a-f]{32})', c.last_run(TARGET))
         out['refused'] = refused.group(0)[:300] if refused else None
         if refused:
+            tx = out['tx'] = refused.group(1)
             path(REPLY, TARGET).unlink()
             armed.remove(path(REPLY, TARGET))
-            out['position_after'] = quiet(TARGET)
-            out['digest_after'] = digest(TARGET)
-            if out['digest_after'][1:] != out['digest_before'][1:]:  # line 0 is the position
+            out['rows_changed'] = changed(before, settled(TARGET))
+            out['new_recovery_lines'] = [x[:300] for x in set(recovered(tx)) - earlier]
+            if out['rows_changed'] or out['new_recovery_lines']:
                 bad.append('the group changed after a refused copy')
             t2 = call('second', b, op, 'c')
             done(t2, 'second')
         else:
-            tx = held_tx(TARGET, REPLY)
-            out['tx'] = tx
+            tx = out['tx'] = held_tx(TARGET, REPLY)
+            out['rows_changed'] = changed(before, rows(TARGET))
             t2 = call('second', b, op, 'c')
             release(path(REPLY, TARGET))
-            done(t2, 'second')
-            out['removed'] = anywhere(rf'txn-recover .*tx={tx}')
+            end = time.monotonic() + 40
+            while not set(recovered(tx)) - earlier:
+                assert time.monotonic() < end, 'no recovery of the late record'
+                time.sleep(.02)
             out['release_to_removal_s'] = round(time.monotonic() - released, 3)
-            out['position_after'] = quiet(TARGET)
+            out['new_recovery_lines'] = [x[:300] for x in set(recovered(tx)) - earlier]
+            done(t2, 'second')
+            out['rows_left'] = changed(before, settled(TARGET))
             bad.append('the held copy was dispatched: no refusal')
         full('second', op, SIZE)
     step('read back')
+    if case.startswith('stopped'):
+        second_body = base  # no second call: a call that failed may leave the old bytes
     check = k.Mount(c, 1, 'fresh')
     data = (check.path / 'f').read_bytes()
     out['size'] = len(data)
@@ -309,7 +350,7 @@ try:
                  (first_body[n * MB:(n + 1) * MB], second_body[n * MB:(n + 1) * MB])]
         if len(data) != SIZE or wrong:
             bad.append(f'read-back: size {len(data)}, MiB neither writer wrote: {wrong}')
-    elif data not in (base[:50], base[:100]):
+    elif data not in ((base[:100], base) if case.startswith('stopped') else (base[:50], base[:100])):
         bad.append(f'read-back: size {len(data)}')
 finally:
     for p in c.procs.values():

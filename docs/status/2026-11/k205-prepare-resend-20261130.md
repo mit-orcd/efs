@@ -1,0 +1,150 @@
+# K205 path a: a forwarded PREPARE is sent again after a leader change (2026-11-30)
+
+Rows: [K205](../k/K205.md) (path a), [K204](../k/K204.md) (its open `EBUSY`). Release gate: alpha blockers. Before it: [F1 and the diagnosis](k205-k204-stopped-member-20261129.md), [K204 F3](k204-f3-20261129.md).
+
+## Verdicts
+
+| Question | Verdict |
+|---|---|
+| `write()`+`fsync()` while the leader that holds the forwarded PREPARE stops, TCP | **PASS**: on devel `442c86344` `fsync()` -1 `EIO` after 30.01 s, 3 of 3; with the change full count and 0 after 6.87 to 7.12 s, 3 of 3. |
+| `ftruncate()` (shrink), the same stop, TCP | **PASS**: on devel -1 `EBUSY` after 8.00 s, 3 of 3; with the change 0 after 0.72 to 0.94 s, 3 of 3. |
+| The same two over RDMA | **PASS**: on devel `EIO` after 30.04 to 30.07 s and `EBUSY` after 8.02 s, 3 of 3 each; with the change `fsync()` 0 after 6.72 to 6.81 s and `ftruncate()` 0 after 0.60 to 0.76 s, 3 of 3 each. |
+| The resent copy applies after recovery recorded ABORT ("B after ABORT") | **PASS** (TCP and RDMA): the second mount's same call returns the full count or 0. |
+| The first copy runs after the resent one committed ("A after COMMIT") | **PASS** (TCP 2 of 2, RDMA 2 of 2): refused at dispatch, no row changed. Without the refusal (mutant) it writes 32 chunk-stage rows (TCP 2 of 2, RDMA 1 of 1). |
+| Healthy RDMA writes, six members | **PASS**: 221 forwarded PREPARE exchanges, all answered OK, 0 refused. |
+| Truncate stop series, RDMA, three members | **PASS** as a regression check: 220 runs with a leader stopped, no errno from 57,642 `ftruncate()`, 57,842 `pwrite()`, 57,833 `fsync()`. |
+| `utimens()` and `O_APPEND` `write()` with a member stopped | **Not fixed**: their PREPAREs are not sent again; they keep the 30 s wait. |
+
+## What the application sees
+
+One member stops (its TCP stays open) while another member's `write()`/`fsync()`/`close()` or `ftruncate()` has a change forwarded to it, and the others elect a new leader.
+
+* Before: `fsync()` -1 `EIO` after 30 s; `ftruncate()` -1 `EBUSY` after 8 s. A cluster with quorum should return the full count and 0; POSIX lists no `EBUSY` for `ftruncate()`.
+* After: both succeed. `ftruncate()` returns 0 within 1 s. `fsync()` still takes about 7 s: the forwarded change was answered 4 ms after the cut, and the rest is the mount waiting for its data fragments on the stopped member until it marks that member silent (`node-waiter-cut`, `fsync-split flush_ms` 6.6 to 6.8 s, `report_ms=0`). That wait is not changed here.
+
+## The change
+
+`host_cmd_resendable` (`raft_host.c`) now also takes a PREPARE, plain or batched, when **every** member of it is one of:
+
+| PREPARE kind / key kind | What it writes | Sent again |
+|---|---|---|
+| 11 publication / 4 chunk stage, 2 inode pin | the staged image of this publication | yes |
+| 3 guard / 60 truncate request ([K204](../k/K204.md)) | a guard no row carries | yes |
+| 7 exact value / 5 lane row | only when it writes nothing: new value byte-equal to the expected one, or expected absent and `DEL` | yes |
+| 7 with differing values (`utimens`, `O_APPEND` lane images) | a new row image | **no**: a late copy puts an old value back (a lost update; unit case) |
+| 13 guard-value, 1 exclusive, everything else | | no |
+
+A forwarded PREPARE whose sender has closed the connection is not dispatched (`handler.c`, `EFS_MSG_RAFT_MKFS`): the sender reads no answer, and a cut shuts that socket (RDMA: the control socket). Log: `handler: forwarded PREPARE refused, sender closed group= tx=`. No new timer, no changed bound, no format change.
+
+## The price: a late first copy
+
+Sending the PREPARE twice lets the transaction commit while the first copy is still somewhere. Should that copy run later on a member that leads again, and pass the closed-sender test, it writes records that only the recovery pass removes:
+
+* **POSIX:** a `write()`, `fsync()` or `close()` publishing that chunk is held (retried on busy) until recovery removes the record. Measured in the mutant, where the record was already 12 s old by transaction age: removed 0.10, 0.10 and 1.55 s after it was written; the second mount's `write()`+`fsync()` took 0.14, 0.10 and 1.62 s (0.09 to 0.13 s with the refusal). Recovery counts its 5 s from the **transaction's** birth and runs once a second, so a copy that lands while the transaction is young holds the call up to about 6 s, and under a recovery backlog the call can end `EIO` at its 8 s budget (both by reading, not measured).
+* **A lane row (truncate mark):** the late copy writes the same bytes, but recovery's commit raises that row's **version counter by 1**. No version guard or exclusive PREPARE in `src/` reads a lane row's version (all `efs_txn_ver_get` users read, by reading), so nothing refuses on it. Unit case asserts exactly that difference.
+* **An inode pin alone** can stay until a shrink or the decision's reclaim (60 s or longer); only a shrink waits on it and finishes it (by reading).
+
+**How often the precondition can occur.** All of these together: the forward was cut; the old member became leader **again** (nothing hands leadership back by itself: a step-down happens on stop, retirement or an incompatible entry, a transfer only on operator request; so a second election it wins); the copy had still not been dispatched by its connection thread, although a running member dispatches a received request at once; and the closed connection was not visible (the FIN lost in a partition, or the close landing between the test and the proposal). A member that merely stops and resumes reads its queued request while it is not the leader of the newer term, where nothing can commit. In the stop series 8 forwarded PREPAREs were cut; the stopped member refused 5 of those first copies 9.1 to 9.4 s after the cut, which is the moment it resumed from its 10 s stop. For the other 3 the logs do not show what became of the first copy. No run outside the forced case showed a first copy applying after a second leader change.
+
+## Forced cases
+
+`scripts/evidence/k205/forced_prepare.py`, six members on one host, group 0 led by member 2 (it coordinates and forwards), group 2 by member 3, two mounts through member 1, an 8 MiB file. Holds are FIFOs; waits are for log lines, status answers or returned calls, with one exception: after-commit takes the "before" rows once four samples a second apart agree (an idle cluster applies one entry a second to key kind 46, packing candidates, which the comparison leaves out; seen with `efs-mgmt kvdigest <member> 2` once a second).
+
+**B after ABORT** (the resent copy applies after recovery aborted; the second mount calls at that moment):
+
+| Run | First call | Recovery | Second mount, same call |
+|---|---|---|---|
+| write, TCP | full, `fsync()` 0, about 16.4 s | ABORT at age 6.3 s | full, 0; `open()` 15.0 s, then 5.05 s |
+| write, RDMA | full, 0, 16.26 s | ABORT at 5.8 s | full, 0; `open()` 0.001 s, then 5.13 s |
+| truncate, TCP | 0, 7.31 s | ABORT at 7.0 s | 0; `open()` 15.0 s, then 0.004 s |
+| truncate, RDMA | 0, 7.75 s | ABORT at 7.7 s | 0; `open()` 0.001 s, then 0.004 s |
+
+One earlier TCP run of each also passed. The durations are the stopped member, not the record: the TCP `open()` is one `LOOKUP` sent to it (10 s) plus the mount's attempts to declare itself to it; the 5 s of the write is `fsync-split flush_ms` 5.0 to 5.1 s with `report_ms=0` (fragments placed away from it). The first write's 16 s is its report answered `rc=-14 outcome=partial` after the abort, published again, and the same fragment wait. The held reply is released as soon as the second call has started, so that call can meet the resent copy's record only until the coordinator aborts it; the removal of that record was not timed separately.
+
+**A after COMMIT** (member 3 holds the forwarded batch before dispatch and is stopped; the second copy commits; member 3 resumes and leads again; the held copy is released):
+
+| Build | Runs | Held copy | Rows of group 2 that changed | Second mount's `write()`+`fsync()` |
+|---|---|---|---|---|
+| change | TCP 2, RDMA 2 | refused, sender closed | none; no recovery line for the transaction | full, 0; 0.09 to 0.13 s |
+| mutant, refusal removed | TCP 2, RDMA 1 | applied | kind 52 (publication stage) 0 to 32 rows, removed by `txn-recover ... -> COMMIT (resolved)` | full, 0; 0.10 to 1.62 s |
+
+One further mutant run over RDMA and one TCP run of the change stopped in the driver (an unanswered "who leads" right after the resume; an idle cluster that never stood still by log position) and show nothing about the product; both driver faults are fixed.
+
+**Before and after** (`stopped-write`, `stopped-truncate`: member 3 holds the forwarded batch and is stopped until the call returns; runs on the tree without the change):
+
+| Tree | `write()`+`fsync()` | `ftruncate()` | `forward-cut` |
+|---|---|---|---|
+| devel `442c86344`, TCP, 3 each | `write()` full, `fsync()` -1 `EIO`, 30.009 to 30.010 s | -1 `EBUSY`, 8.001 to 8.002 s | none |
+| change, TCP, 3 each | full, 0, 6.87 to 7.12 s | 0, 0.72 to 0.94 s | one `cmd=88 sub=5 ... why=leader` per run |
+| devel `442c86344`, RDMA, 3 each | `write()` full, `fsync()` -1 `EIO`, 30.042 to 30.071 s | -1 `EBUSY`, 8.019 to 8.025 s | none |
+| change, RDMA, 3 each | full, 0, 6.72 to 6.81 s | 0, 0.60 to 0.76 s | one per run |
+
+## Healthy run and stop series (RDMA, fcstor006)
+
+Trees with `trace_forward.py` and `EFS_K205_ALL_PREPARE=1`, counted by `scripts/evidence/k205/series_count.py`.
+
+* Healthy writes: `six_write.py <tree> 2 3 5 0` (six members; member 5, which leads nothing, gets SIGSTOP and SIGCONT with 0 s between): PASS, about 1.6 GB per file, every call full, `fsync()`/`close()` 0, sampled read-back 0 wrong; 221 PREPARE exchanges, 0 not OK, 0 cut, **0 refused**.
+* Stop series: `run_truncate.sh`, three members, 55 runs of `0:stop` and 55 of `2:stop`, twice (220 runs; a run loops `pwrite(2 MiB)`, `fsync()`, `ftruncate(4096)` while that group's leader is stopped 10 s). No errno. Longest `ftruncate()` 6.07 s (group 0) and 2.56 s (group 2), `pwrite()` 6.06 s, `fsync()` 10.29 s (waits on the stopped member that this change does not touch). Running members: 50,112 forwarded PREPARE exchanges, holding only kinds 11/4, 11/2, 3/60 and 7/5; 16 not answered OK, of which 8 were cut by a new leader (`why=leader`, all in `2:stop`) and sent again; none waited 29 s. 5 refusals (above).
+
+The earlier `EBUSY` ([F3 page](k204-f3-20261129.md): 1 in 220 stop runs over RDMA) was a forwarded `cmd=88 sub=5` of the truncate. The line quoted there carries no member kinds and that log was not read again; by reading, the truncate's batch is the request guard (3/60) and identity lane marks (7/5), both sent again. At a rate of 1 in 220 a clean series of 220 happens by chance about 37 % of the time, so the proof here is the forced before-and-after pair, not the series.
+
+## Other checks (intel1 unless said)
+
+| Check | Result |
+|---|---|
+| `make test` | rc 0, 428 s (two earlier attempts stopped on the missing `settings.md` rows and the generated hook count; both added). NOTRUN inside it: cluster scripts absent, RDMA Memcheck (no valgrind header) |
+| `test_txn_batch_apply.py`: which PREPAREs are taken; second and late copies after COMMIT and ABORT+RETIRE; the non-identity exact value; `handler.c`'s receive case | PASS; PASS also with the harness built `-fsanitize=address,undefined` (`libefs.a` not instrumented) |
+| 18 more harnesses that compile or slice `handler.c` or the forward code, `test_k205_forward_cut.py` among them | all rc 0 |
+| `sanitizer_check.sh` asan (`rdma_handler_alignment`, `k205_forward_cut_live`) and tsan (`k205_forward_cut_live`) | PASS, 2 of 2 and 1 of 1 |
+| `mutants.py` | 131 mutants, 0 not killed |
+
+No new test file, so no new `tests/budgets.tsv` row; `test_txn_batch_apply.py`'s row is tagged `server/raft_host.txn`, which may not select it for a change in `handler.c` alone.
+
+## Limits
+
+* `utimens()` and `O_APPEND` `write()` keep the 30 s wait on a stopped member. Covering them needs the lane `seq` to move whenever the append bar changes, and their wrappers; later piece.
+* From four members up the leader cut works only where the forwarder holds a replica of the target group (as F1); elsewhere the down mark ends the wait later.
+* The closed-sender test narrows only: a lost FIN, or a close between the test and the proposal, gets through. Each forwarded PREPARE pays up to five system calls for it. Its cost was not measured.
+* The receive side drops the connection after a refusal.
+* One host per cluster, buffered I/O; RDMA on fcstor006 only. Not run: nine members, separate hosts.
+
+## Reproduce
+
+Linux, FUSE, a copy of the checkout.
+
+```
+make -C <tree> -j16 all tests/faults/efsd libefs.a
+make -C <tree> test
+python3 <tree>/tests/test_txn_batch_apply.py
+python3 <tree>/scripts/evidence/k205/mutants.py <tree>
+EFS_SAN_ONLY="rdma_handler_alignment k205_forward_cut_live" bash tests/sanitizer_check.sh asan
+EFS_SAN_ONLY="k205_forward_cut_live" bash tests/sanitizer_check.sh tsan
+python3 <tree>/scripts/evidence/k205/forced_prepare.py <tree> after-abort-write      # also after-abort-truncate, after-commit-write
+python3 <tree>/scripts/evidence/k205/forced_prepare.py <tree> stopped-write          # also stopped-truncate; and on a devel tree
+```
+
+RDMA: `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0`. `EFS_K205_PORTS=lo-hi` bounds the listeners. A devel tree for "before" takes this commit's `forced_prepare.py` and `src/`, `include/` of `442c86344`. Mutant for "A after COMMIT": in `handler.c` replace `if (tx && efs_conn_peer_closed(conn)) {` with `if (0) {`, rebuild `tests/faults/efsd`. Series, on a second copy:
+
+```
+python3 scripts/evidence/k205/trace_forward.py <traced>
+make -C <traced> -j16 all tests/faults/efsd
+export EFS_K205_ALL_PREPARE=1 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0
+EFS_K205_PORTS=<lo-hi> python3 <traced>/scripts/evidence/k205/six_write.py <traced> 2 3 5 0
+sh <traced>/scripts/evidence/k205/run_truncate.sh <traced> <out>/round1 <lo-hi> 55 "0:stop 2:stop"     # twice, <out>/round2
+python3 <traced>/scripts/evidence/k205/series_count.py <out>/round1/trunc-2-stop 2
+```
+
+Each forced run takes 1 to 2 minutes and leaves its work directory (`$TMPDIR/efs-k205f-*`); delete it when read. The series takes about 50 minutes.
+
+## Environment, identity, raw logs
+
+Source: `src/` of `51a648c17` in every "change" build (the commit adding this page changes in `include/` only the generated count `EFS_SETTINGS_FAULT_HOOKS`, 119 to 121, and nothing in `src/`); "devel" is `src/` and `include/` of `442c86344`. One host per cluster, daemons and mounts on it, `tests/faults/efsd`, quota 4G (forced), 32G (healthy writes). Linux, FUSE, buffered I/O. The after-abort runs used the driver before the after-commit rows check was rewritten; that code path did not change.
+
+| Host | `tests/faults/efsd`, `efs-fuse`, `efs-mgmt` (sha256, first 16 hex) |
+|---|---|
+| fcstor006 (24 cores, kernel 5.14, `mlx5_0`, RoCE; TCP over loopback), change | `10a7bff89654c5c5`, `914c6add285368a9`, `1df6c59569d25df5` |
+| fcstor006, devel / mutant / traced (`efsd` only differs) | `3f20293bfc29d34a` / `a2149905dc8897a1` / `02d4857fecf7546b` |
+| intel1 (8 cores, kernel 6.12, TCP loopback), change | `fd870c7f8b531f4b`, `3f4b3bb904915a80`, `e463818de930b535` |
+| intel1, devel (`efsd` only differs) | `e7ff09c5a5d8cfcc` |
+
+Listeners: 18400-18499 on fcstor006, 18700-18799 on intel1 (units and sanitizer entries: a copy whose `k33_daemons.free_port` draws from that range, not committed). Raw logs outside Git under `/Users/mike/efs-artifacts/k205-20261129/prepare/` (`SHA256SUMS` one level up): `fcstor006-prepare-resend-logs.tar.gz` `1ac5475a3122b25f` (forced runs, pair, healthy run, series, member logs, binary hashes), `intel1-prepare-pair-units-logs.tar.gz` `d2f2345c96713053` (pair, units, `make test`, sanitizer entries, mutants). Where a cell was run twice on fcstor006, the second run's result file replaced the first's (the first's figures were read from the runner's output; its member logs are kept). Both hosts' run trees were removed; no process, listener or mount of these runs remained.
