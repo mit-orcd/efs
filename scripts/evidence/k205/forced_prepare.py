@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-commit-write | stopped-write |
-stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second]
+stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second | held]
 
 K205: the two orders of a PREPARE sent twice, forced on six members (group 0 votes on 1,2,3 and group 2 on 2,3,4),
 on one host, two mounts through member 1. Group 0 is led by member 2, which coordinates a REPORT and a truncate of
@@ -23,7 +23,11 @@ stopped-utimens, stopped-append: the same pair for utimens() and for one 1 MiB w
 followed by fsync(). No cut is required (devel resends neither): what the call waited on is read from the
 forward-slow lines (a tree patched by trace_forward.py). With `second` as third argument the second mount makes the
 same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apart, from the stop until the first call
-has returned; every sample's start, errno and duration is printed. list-*: the same call with no member stopped.
+has returned; every sample's start, errno and duration is printed. `held` is `second` with the other mount's
+descriptor opened before the stop (futimens(); an O_APPEND descriptor), so no sample waits on a name lookup. list-*: the same call with no member stopped.
+EFS_K205_HOLD=<offset>:<byte> (stopped-utimens, stopped-append) holds another forwarded request than the first batch:
+1:41 REPORT_PUBLISH, 1:6 DECIDE, 2:7 a RESOLVE batch, 8:11 a publication PREPARE batch; the run is only that case if the
+coordinator's forward-slow or forward-any line names that command, because another request can carry the byte.
 With EFS_K205_ALL_FORWARD=1 in the environment of a traced build, `forwards` lists every command a member forwarded
 from the start of the measured call.
 
@@ -41,7 +45,8 @@ tree = Path(sys.argv[1]).resolve()
 case = sys.argv[2]
 assert case in ('after-abort-write', 'after-abort-truncate', 'after-commit-write', 'stopped-write', 'stopped-truncate',
                 'stopped-utimens', 'stopped-append', 'list-utimens', 'list-append')
-SECOND = sys.argv[3:] == ['second']
+HELD = sys.argv[3:] == ['held']
+SECOND = HELD or sys.argv[3:] == ['second']
 assert not sys.argv[3:] or SECOND and case in ('stopped-utimens', 'stopped-append')
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
@@ -187,6 +192,12 @@ print(json.dumps(r))
 SAMPLER = r'''
 import errno, hashlib, json, os, sys, time
 path, op, stop = sys.argv[1:4]
+held = None
+if len(sys.argv) > 4:  # open now, start the samples when argv[4] appears
+    held = os.open(path, os.O_WRONLY | (os.O_APPEND if op == 'append' else 0))
+    open(sys.argv[4] + '.ready', 'w').close()
+    while not os.path.exists(sys.argv[4]):
+        time.sleep(.01)
 start, n = time.monotonic(), 0
 while not os.path.exists(stop):
     n += 1
@@ -194,15 +205,18 @@ while not os.path.exists(stop):
     r = {'n': n, 'at': round(t - start, 3)}
     try:
         if op == 'utimens':
-            os.utime(path, ns=(SAMPLE_NS + n, SAMPLE_NS + n))
+            os.utime(path if held is None else held, ns=(SAMPLE_NS + n, SAMPLE_NS + n))
         else:
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND)
-            r['open_s'] = round(time.monotonic() - t, 3)
+            fd = held
+            if fd is None:
+                fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+                r['open_s'] = round(time.monotonic() - t, 3)
             try:
                 r['write'] = os.write(fd, hashlib.shake_256(b's%d' % n).digest(REC))
                 os.fsync(fd)
             finally:
-                os.close(fd)
+                if held is None:
+                    os.close(fd)
     except OSError as e:
         r['errno'] = errno.errorcode.get(e.errno, e.errno)
     r['seconds'] = round(time.monotonic() - t, 3)
@@ -342,15 +356,28 @@ try:
         os.mkfifo(gate_fifo)
         # Byte 1 is the command tag, 88 for a batch. Not byte 2 (the inner tag 5): in a mount's own PUT-ticket
         # admission to this member it is the first byte of the session id, so one mount in 128 was held there.
-        (work / 'gate').write_text(f'{MKFS_TYPE} 1 88 {gate_fifo}\n')
+        held = os.environ.get('EFS_K205_HOLD') if op in ('utimens', 'append') else None
+        offset, byte = (held or '1:88').split(':')
+        out['hold'] = f'{offset}:{byte}'
+        if SECOND:
+            stop, go = work / 'second-stop', work / 'second-go'
+            argv = [sys.executable, '-c', SAMPLER, str(b.path / 'f'), op, str(stop)]
+            if HELD:
+                sampler = subprocess.Popen(argv + [str(go)], stdout=subprocess.PIPE, text=True)
+                procs.append(sampler)
+                end = time.monotonic() + 30
+                while not os.path.exists(str(go) + '.ready'):
+                    assert sampler.poll() is None and time.monotonic() < end, 'the second mount did not open f'
+                    time.sleep(.01)
+        (work / 'gate').write_text(f'{MKFS_TYPE} {offset} {byte} {gate_fifo}\n')
         t1 = call('first', a, op, first_arg)
         line(TARGET, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE)
         armed.append(gate_fifo)
         c.procs[TARGET].send_signal(signal.SIGSTOP)
-        if SECOND:
-            stop = work / 'second-stop'
-            sampler = subprocess.Popen([sys.executable, '-c', SAMPLER, str(b.path / 'f'), op, str(stop)],
-                                       stdout=subprocess.PIPE, text=True)
+        if HELD:
+            go.touch()
+        elif SECOND:
+            sampler = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
             procs.append(sampler)
         if case.startswith('after-commit'):
             out['cut'] = line(COORD, r'forward-cut cmd=88 sub=5 group=2 to=%d .*why=\w+' % (TARGET - 1))
