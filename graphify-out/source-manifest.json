@@ -2248,7 +2248,7 @@
     "tests/test_pressure_signals.py": 3,
     "tests/test_pressure_wait_budget.py": 2,
     "tests/test_propose_hold_ownership.py": 1,
-    "tests/test_pub_stage.c": 30,
+    "tests/test_pub_stage.c": 39,
     "tests/test_pub_unit_forward_abort.py": 1,
     "tests/test_pub_unit_setup.py": 13,
     "tests/test_pub_units.py": 1,
@@ -2622,7 +2622,7 @@
     "docs/backlog/decision-contracts.md": "7121e53344d3c3b9a04667991a7d9b030fdd7ac1d346251171fa0c941091a5af",
     "docs/backlog/small-file-packing-default.md": "555f4f30a213b3cbc5bed6294b52bc66372c3b66b5519551f76a5469959e61e4",
     "docs/backlog/work-items.md": "805ee6bda174d6035e3b0bafddc6dd3ed7479cdee45b9a06e120d2f32adbfb16",
-    "docs/how-it-works/apply-visibility.md": "3032ab50ecfa1ec1ea1a36993195260fafc9a2e539a84d21065ba79570f30870",
+    "docs/how-it-works/apply-visibility.md": "6a9e5cf7e753f904d2e6cb8c2e6bf7c8eeb0886b158eb68d686438105e89e3a1",
     "docs/how-it-works/architecture.md": "ef3b169d45bb144265695d4ad74b698e4db02c2d9f9d57263f6867786ebc5690",
     "docs/how-it-works/design-rationale.md": "fed1250fdfcd780a8a62f695783a9aa8531217b703b44ab743eddd99625cb701",
     "docs/how-it-works/developing.md": "d964650c84fa66fdb4ea38b4500d6519bf76957538f5a1fdb4086a2f0de48c2e",
@@ -3984,7 +3984,7 @@
     "src/meta/meta_apply/namespace.h": "4af90dca70a1a1d0e858e890d1c04b9651026f75179d5c9457fb323b644959fe",
     "src/meta/meta_apply/pack.c": "2eace491c552f6f6bc05bdef6810c7eee3f1f1629c44a1aa288007ad23ea4866",
     "src/meta/meta_apply/pins.c": "e18f8a3eb66cd5879c4f9c933a8c29c6849841cab2a25aa0161748519c8dded2",
-    "src/meta/meta_apply/pub_stage.c": "1017374a7e12c1925b7a3020ee96da2a5f5089f4e8bc4b0fa00189a8b11343e2",
+    "src/meta/meta_apply/pub_stage.c": "e6e818dac3ab8a5282dd1a379969b52795da7e32fc3d73e0323b7ad0918344c8",
     "src/meta/meta_apply/pub_stage.h": "b9176eef2ccd8e27e43a823a3b80da07dc493a510c230c7743b5d53e85c7714b",
     "src/meta/meta_apply/publish.c": "1545263384bcf1a3e1db187771d4524c37c4b9389b80c9de21c293d85909e806",
     "src/meta/meta_apply/publish.h": "29c39ffb2100090cefbfc12eb00136813d375ee5d67beb267f9f9a674c559dbd",
@@ -4926,7 +4926,7 @@
     "tests/test_pressure_signals.py": "308c9bf827aed69724d755104d1eb3c46e41966583a5cd1ee5825f4f5b84d6c1",
     "tests/test_pressure_wait_budget.py": "0d04f2be7b1acdcf318d4827b9bafd8b4700008b8a1a03843c1b3134c30806d6",
     "tests/test_propose_hold_ownership.py": "af5940dd4d2aeedc583544f1dd0700c66be364cc621e2e4a4f9223fe995b2db5",
-    "tests/test_pub_stage.c": "67989acb05bb5d32dbb9263f29237eb5cccf6872a2ccc803b5fba7c87eb36635",
+    "tests/test_pub_stage.c": "eea6e8f4c04c894ce14d441e1f7f92588f22c08e4a3a1c39d1acb3f8d9925959",
     "tests/test_pub_unit_forward_abort.py": "e1cd1290f1f8dba4ab96616004161b5840ddffc057f65c3d65f17b3c6a9d8581",
     "tests/test_pub_unit_setup.py": "417c32dc0dfd20aeeda73eb55aaf8e34790633b19049b8c005c776e25825f5b4",
     "tests/test_pub_units.py": "3828f68c3fd300eaa9c5193af14fc798ed01021553399b28829a36ff7d306d1a",
@@ -5298,5 +5298,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "4b878f4bb4176af1994b5095456b5ba7772c4721"
+  "source_commit": "613e34a1f81691f1181b51504bb9493e43133ec3"
 }
