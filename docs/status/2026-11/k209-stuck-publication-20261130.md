@@ -232,14 +232,17 @@ aborted before the shrink, the mark is `BUSY` (-13), the shrink applies, the ino
 state is the one that reads `EBUSY`. Run on macOS only (Linux NOTRUN); not forced mounted, and neither is the order that
 leads there.
 
-By reading (`host_pub_unit_commit`, `host_pub_unit_abort`, `efs_meta_prepare_content_fence`), not run: this attempt does
-not send the refused mark again. It tries `DECIDE ABORT`, is answered by the recorded `COMMIT` and hands the transaction
-to the finisher, which sends `RESOLVE` only; the stage then races the shrink (a resent `REPORT` would propose the mark
-again). The holder can be the shrink itself: its inode-row `PREPARE` checks for marks and then takes the intent that
-refuses this one, and it has already passed that check, so letting the late mark through would not stop that shrink. The
-other condition, a retired transaction id back with a record still `ADMITTED`, is what makes this narrow, and it is not
-shown to happen. Session K184 reports the same effect from the K211 bound check on its branch (its own unit probe, not
-repeated here). No change made; open for a ruling.
+By reading (`host_pub_unit_commit`, `host_pub_unit_abort`, `host_truncate_lazy`, `efs_meta_apply_truncate_guarded`),
+not run: this attempt does not send the refused mark again. It tries `DECIDE ABORT`, is answered by the recorded
+`COMMIT` and hands the transaction to the finisher, which sends `RESOLVE` only; the stage then races the shrink (a
+resent `REPORT` would propose the mark again). The holder is not the shrink: a server shrink takes intents on lane rows
+of the other group only, and its inode-group entry checks the marks in the apply that cuts (`truncate_lazy_inner`). So
+the holder is some other transaction on the inode row (which kinds reach it at that moment was not listed), and a late
+mark that was let through that intent would make a later shrink's entry `BUSY`; what it does to that other transaction
+was not read. `efs_meta_prepare_content_fence` does take an inode-row intent, but no server code sends its PREPARE kind
+(`EFS_TXN_CONTENT_FENCE`); an earlier version of this paragraph named it as the shrink's path, which was wrong. The other
+condition, a retired transaction id back with a record still `ADMITTED`, is not shown to happen. Session K184 reports the
+same effect from the K211 bound check on its branch (its own unit probe, not repeated here). No change made.
 
 Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
 skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
