@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""python3 trace_patch.py <a COPY of the source tree of 524fd35d3>
+"""python3 trace_patch.py <a COPY of the source tree of 524fd35d3 or c87f9eeff (wave 182)>
 
 Diagnostic print lines for K218, never for a build that is kept or measured. Each anchor must occur exactly once.
 Mount log: `k218-cli-end` (one per SETATTR that took an operation id: seq, ino, ms, replies BUSY, result),
@@ -82,10 +82,7 @@ patch(S, '''    int rc = EFS_OK;
     if (rc == EFS_OK)
         rc = efs_meta_capture_mtime(h->kv, ino, now_ns(), u->mask, u->mtime,
                                     u->atime, host_txn_coord, h, plan);
-    if (rc == EFS_OK) {
-        fill_txid(h, &t);
-        rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
-    }''', '''    int rc = EFS_OK;
+''', '''    int rc = EFS_OK;
     const char *k218_step = "read-index";
     memset(&t, 0, sizeof(t));
     for (unsigned i = 0; i < 2 && rc == EFS_OK; ++i)
@@ -94,16 +91,17 @@ patch(S, '''    int rc = EFS_OK;
         k218_step = "capture";
         rc = efs_meta_capture_mtime(h->kv, ino, now_ns(), u->mask, u->mtime,
                                     u->atime, host_txn_coord, h, plan);
+        if (rc == EFS_OK)
+            k218_step = "execute";
     }
-    if (rc == EFS_OK) {
-        k218_step = "execute";
-        fill_txid(h, &t);
-        rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
-    }
-    if (rc != EFS_OK)
+''')
+patch(S, '''    host_txn_batch_drop(&ctx.batch);
+    free(plan);''', '''    if (rc != EFS_OK)
         fprintf(stderr, "k218-srv-once seq=%llu ino=%llu step=%s rc=%d tx=%02x%02x%02x%02x%02x%02x%02x%02x\\n",
                 (unsigned long long)q->id.seq, (unsigned long long)ino, k218_step, rc, t.bytes[0], t.bytes[1],
-                t.bytes[2], t.bytes[3], t.bytes[4], t.bytes[5], t.bytes[6], t.bytes[7]);''')
+                t.bytes[2], t.bytes[3], t.bytes[4], t.bytes[5], t.bytes[6], t.bytes[7]);
+    host_txn_batch_drop(&ctx.batch);
+    free(plan);''')
 patch(S, '''collect:
     if (rc == EFS_OK)
         rc = host_read_inode_lanes_covered(h, ino, &hint, (uint8_t)(1u << g));
@@ -120,6 +118,16 @@ patch(S, '''collect:
     set_inode_rc(out, rc, hint);''')
 
 T = 'src/meta/txn.c'
+# wave 182 and later: a refusal of the "once" check, before the compare
+for once in ('''            int rc = prepare_once_check(kv, t, p, key, klen, op, pay + 9, en, pay + 9 + bytes, vn);
+''', '''            int rc = prepare_once_check(kv, t, p, key, klen, EFS_TXN_DEL, NULL, 0, NULL, 0);
+'''):
+    if once in (tree / T).read_text():
+        patch(T, once, once + '''            if (rc != EFS_OK)
+                fprintf(stderr, "k218-apply-refused kind=once keykind=%u rc=%d tx=%02x%02x%02x%02x%02x%02x%02x%02x\\n",
+                        klen > 2 ? key[2] : 0, rc, t->bytes[0], t->bytes[1], t->bytes[2], t->bytes[3], t->bytes[4],
+                        t->bytes[5], t->bytes[6], t->bytes[7]);
+''')
 patch(T, '''        return efs_txn_prepare_excl_value(kv, t, p, key, klen, pay + 9,
                                           en, op, pay + 9 + bytes, vn);''', '''        int k218_rc = efs_txn_prepare_excl_value(kv, t, p, key, klen, pay + 9,
                                                  en, op, pay + 9 + bytes, vn);
