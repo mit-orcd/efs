@@ -1,0 +1,204 @@
+K207 diagnostic build only: not a product change. Apply to devel 0908af396 with: git apply scripts/evidence/k207/trace.patch
+diff --git a/src/client/client_internal.h b/src/client/client_internal.h
+index 08d14a3e7..5ff9348aa 100644
+--- a/src/client/client_internal.h
++++ b/src/client/client_internal.h
+@@ -1092,4 +1092,11 @@ int efs_client_map_snapshot_same(efs_ino_t ino, uint32_t ci0, uint32_t ci1,
+ /* Test hook (A8, node_cache.c): the membership view poll, 1000 ms built in. */
+ extern unsigned efs_client_view_poll_ms;
+ 
++/* K207 diagnostic build only (scripts/evidence/k207/trace.patch): one line per step, CLOCK_MONOTONIC seconds, when
++ * EFS_DCACHE_TRACE is set. role: the entry that started this thread's current flush; site: line of the PUT call. */
++extern __thread const char *k207_role;
++extern __thread int k207_site;
++int efs_dcache_trace_on(void);
++void k207(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++
+ #endif
+diff --git a/src/client/efs_fuse/append.c b/src/client/efs_fuse/append.c
+index f7acf5ea5..0694fd72d 100644
+--- a/src/client/efs_fuse/append.c
++++ b/src/client/efs_fuse/append.c
+@@ -202,9 +202,14 @@ int efs_append_flush_report(const char *caller, efs_ino_t ino)
+     struct efs_buf_pressure_waiter waiter = { 0 };
+     uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
+     int rc;
++    const char *k207_prev = k207_role;
++    k207_role = caller;
++    k207("flush-begin ino=%llu", (unsigned long long)ino);
+     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
+     rc = append_flush_room_run(caller, ino, previous, &waiter);
+     pthread_cleanup_pop(1);
++    k207("flush-end ino=%llu rc=%d", (unsigned long long)ino, rc);
++    k207_role = k207_prev;
+     efs_wait_scope_leave(&scope);
+     efs_client_rpc_set_deadline_ms(previous);
+     /* K176: no room came because nothing can be stored (fuse_write_admit's rule). */
+diff --git a/src/client/ops.c b/src/client/ops.c
+index 652d3fbd4..72c8cb4ef 100644
+--- a/src/client/ops.c
++++ b/src/client/ops.c
+@@ -1860,7 +1860,10 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
+     /* Same ino as fsync: a process-wide REPORT waits on every other
+      * file's recs (and holds report_mu). Under the posix suite that
+      * stacked two 15 s truncates + a symlink EIO abort. */
++    k207("trunc report-begin ino=%llu to=%llu local_size=%llu epoch=%llu", (unsigned long long)ino,
++         (unsigned long long)size, (unsigned long long)old_size, (unsigned long long)inode.content_epoch);
+     int report_rc = efs_client_report_dirty_ino(ino, 1);
++    k207("trunc report-end ino=%llu rc=%d", (unsigned long long)ino, report_rc);
+     if (report_rc != EFS_OK)
+         return report_rc;
+     uint64_t sec;
+@@ -1894,9 +1897,14 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
+         expect[0] = seen.revision;
+         expect[1] = seen.content_epoch;
+         expect[2] = seen.size;
++        k207("trunc setattr-send ino=%llu rev=%llu epoch=%llu size=%llu to=%llu", (unsigned long long)ino,
++             (unsigned long long)expect[0], (unsigned long long)expect[1], (unsigned long long)expect[2],
++             (unsigned long long)size);
+         rc = efs_client_rpc_setattr(g_client.export_id, ino,
+                                     EFS_SETATTR_SIZE | EFS_SETATTR_MTIME,
+                                     0, 0, 0, size, sec, nsec, 0, 0, expect, &out);
++        k207("trunc setattr-reply ino=%llu rc=%d epoch=%llu size=%llu", (unsigned long long)ino, rc,
++             rc ? 0ull : (unsigned long long)out.content_epoch, rc ? 0ull : (unsigned long long)out.size);
+         if (rc != EFS_ERR_STALE || !efs_client_rpc_deadline_ms() ||
+             efs_client_rpc_past_deadline())
+             break;
+@@ -1924,10 +1932,12 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
+     /* The dropped chunks' cached images are the pre-truncate bytes; a
+      * later extend must read them as a hole, not resurrect them. Dirty
+      * dcache slots stay (a racing write past the new EOF is newer). */
++    k207("trunc local-done ino=%llu drop=%u old_nci=%u", (unsigned long long)ino, drop, old_nci);
+     for (uint32_t ci = drop; ci < old_nci; ci++) {
+         efs_rdcache_invalidate(ino, ci);
+         efs_dcache_drop_if_clean(ino, ci);
+     }
++    k207("trunc end ino=%llu", (unsigned long long)ino);
+     return EFS_OK;
+ }
+ 
+diff --git a/src/client/write.c b/src/client/write.c
+index f12596f98..39b0c521f 100644
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -1,3 +1,4 @@
++#include <stdarg.h>
+ #include "efs/metrics.h"
+ #include "efs/settings.h"
+ #include "client_internal.h"
+@@ -3056,7 +3057,21 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
+             if (!sync && !outer)
+                 efs_client_rpc_set_deadline_ms(report_clock_ms() +
+                                                EFS_IO_TIMEOUT_MS + cn / 2);
++            for (uint32_t k = 0; k < cn; ++k)
++                k207("report-rec ino=%llu ci=%u gen=%llx base=%llx put_seq=%llu epoch=%llu flags=%x delta=%u+%u",
++                     (unsigned long long)crecs[k].ino, crecs[k].chunk_index,
++                     (unsigned long long)crecs[k].chunk_generation, (unsigned long long)crecs[k].base_gen,
++                     (unsigned long long)crecs[k].put_seq, (unsigned long long)crecs[k].publish_epoch,
++                     crecs[k].publish_flags, crecs[k].delta_off, crecs[k].delta_len);
++            for (uint32_t k = 0; k < in; ++k)
++                k207("report-size ino=%llu size=%llu mtime=%llu.%09u flags=%x owed_end=%llu owed_epoch=%llu",
++                     (unsigned long long)irecs[k].ino, (unsigned long long)irecs[k].size,
++                     (unsigned long long)irecs[k].mtime, irecs[k].mtime_nsec, irecs[k].flags,
++                     (unsigned long long)irecs[k].owed_end, (unsigned long long)irecs[k].owed_epoch);
++            k207("report-send only=%llu cn=%u in=%u sync=%d attempt=%d", (unsigned long long)only_ino, cn, in, sync,
++                 attempt);
+             rc = report_send_records(crecs, cn, irecs, in, sync, &pubid);
++            k207("report-reply only=%llu cn=%u in=%u rc=%d", (unsigned long long)only_ino, cn, in, rc);
+             if (!sync && !outer)
+                 efs_client_rpc_set_deadline_ms(0);
+             report_sent |= efs_client_rpc_last_sent();
+@@ -3542,6 +3557,7 @@ static void meta_flush_enqueue(efs_ino_t ino)
+ 
+ static void *meta_flush_main(void *arg)
+ {
++    k207_role = "meta_flush";
+     (void)arg;
+     pthread_mutex_lock(&g_client.meta_flush_mu);
+     for (;;) {
+@@ -5544,6 +5560,27 @@ int efs_dcache_trace_on(void)
+     return dcache_trace_on();
+ }
+ 
++__thread const char *k207_role = "fuse";
++__thread int k207_site;
++
++void k207(const char *fmt, ...)
++{
++    if (!dcache_trace_on())
++        return;
++    char b[640];
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    int n = snprintf(b, sizeof(b), "k207 t=%lld.%09ld th=%lx role=%s ", (long long)ts.tv_sec, ts.tv_nsec,
++                     (unsigned long)pthread_self(), k207_role);
++    va_list ap;
++    va_start(ap, fmt);
++    vsnprintf(b + n, sizeof(b) - (size_t)n - 1, fmt, ap);
++    va_end(ap);
++    size_t len = strlen(b);
++    b[len] = '\n';
++    (void)!write(2, b, len + 1);
++}
++
+ static void dcache_trace_ranges(const struct dcache_ent *e, char *buf, size_t n)
+ {
+     size_t k = 0;
+@@ -5559,10 +5596,9 @@ static void dcache_trace_ranges(const struct dcache_ent *e, char *buf, size_t n)
+         if (dcache_trace_on() && (e)) {                                        \
+             char rb_[256];                                                     \
+             dcache_trace_ranges((e), rb_, sizeof(rb_));                        \
+-            fprintf(stderr,                                                    \
+-                    "dcache ino=%llu ci=%u " fmt                               \
++            k207("dcache ino=%llu ci=%u " fmt                               \
+                     " | dirty=%d hb=%d bg=%llx obj=%llx oseq=%llu sseq=%llu"  \
+-                    " r=%s\n",                                                 \
++                    " r=%s",                                                 \
+                     (unsigned long long)(e)->ino, (e)->ci, ##__VA_ARGS__,      \
+                     (e)->dirty, (e)->have_base,                                \
+                     (unsigned long long)(e)->base_gen,                         \
+@@ -5952,6 +5988,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
+      * [delta_off, delta_len); the rest of this object is not the base. */
+     int span = delta_len > 0 && (uint64_t)delta_off + delta_len <= chunk_size &&
+                delta_len < chunk_size;
++    k207("put-begin ino=%llu ci=%u seq=%llu base=%llx delta=%u+%u site=%d", (unsigned long long)ino, ci,
++         (unsigned long long)snap_seq, (unsigned long long)base_gen, delta_off, delta_len, k207_site);
+     /* CAS expected stays on e->base_gen; this is the object write only. */
+     frag_len = stripe / 2;
+     int alloc_rc;
+@@ -6133,6 +6171,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
+         pthread_mutex_unlock(dcache_mu(sl));
+         efs_client_put_done(ino, ci, superseded);
+     }
++    k207("put-end ino=%llu ci=%u seq=%llu obj=%llx put_seq=%llu", (unsigned long long)ino, ci,
++         (unsigned long long)snap_seq, (unsigned long long)object_gen, (unsigned long long)ticket.id.seq);
+     efs_client_put_release(ticket.id.seq, 1);
+     efs_client_mark_chunk_dirty(ino, ci);
+     report_landed_note(ino);
+@@ -6155,8 +6195,10 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
+     rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
+                                   snap_seq, delta_off, delta_len, obs);
+     efs_buf_drain_leave();
++    k207("put-ret ino=%llu ci=%u seq=%llu rc=%d", (unsigned long long)ino, ci, (unsigned long long)snap_seq, rc);
+     return rc;
+ }
++#define dcache_put_now(...) (k207_site = __LINE__, dcache_put_now(__VA_ARGS__))
+ 
+ static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t ino, uint32_t ci)
+ {
+@@ -10292,6 +10334,7 @@ static int64_t reclaim_now_ns(void)
+ 
+ static void *dcache_reclaim_main(void *arg)
+ {
++    k207_role = "dcache_reclaim";
+     (void)arg;
+     pthread_mutex_lock(&g_reclaim.mu);
+     for (;;) {
+@@ -10570,6 +10613,7 @@ static struct {
+ 
+ static void *put_pool_thread(void *arg)
+ {
++    k207_role = "put_pool";
+     int si = (int)(intptr_t)arg;
+     for (;;) {
+         struct chunk_put_job *job;

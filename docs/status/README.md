@@ -24,10 +24,10 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| Efficiency follow-ups W173 | E7/D5/N1 scoped qualification PASS; full and focused source records retained. K144/K190 and broader acceptance remain OPEN. | [Current qualification](../evidence/2026-11-29-efficiency-fixes4.md) |
+| Efficiency follow-ups W173 | Scoped PASS on full `5ea4` and focused `bc32`; remote/retained-bulk cleanup complete. Local workroot cleanup follows docs merge; current broader gates stay with the register. | [Current qualification](../evidence/2026-11-29-efficiency-fixes4.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](k/K174.md) |
-| Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist and K register](alpha-1.0-2plus1-checklist.md) |
+| Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist: dated task history and K register](alpha-1.0-2plus1-checklist.md) |
 | Stopped VM soak and launcher | Source-bound root qualification PASS on `18fd1b417`; activation requires fresh admission; no restart authorization. | [Launcher qualification and cleanup](../../results/soak/launcher-root-followup-20261127.md) |
 | Stage 3 G/H | Scoped integration/capture PASS on recorded source; P1, A/B and affected acceptance gates remain open. | [Integration qualification](2026-11/stage3-gh-devel-integration-20261127.md) |
 | Prepared append admission | Scoped qualification PASS on `65615f71e`; retained failures and host limits qualify the result. Broader acceptance not implied. | [Append qualification](2026-11/append-linux-qualification-20261127.md) |

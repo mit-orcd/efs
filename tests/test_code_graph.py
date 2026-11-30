@@ -20,6 +20,23 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 
+class DocumentSections(unittest.TestCase):
+    def test_fences_crlf_and_final_heading_locations(self):
+        # Heading-like examples do not become sections; mixed fence markers
+        # cannot close one another. The final heading has no trailing newline.
+        text = ("preamble\r\n# First ###\r\n```python\r\n## hidden\r\n"
+                "~~~\r\n### still hidden\r\n```\r\n## Second\r\n"
+                "  ~~~text\r\n# hidden too\r\n  ~~~\r\n###### Final")
+        self.assertEqual(m.document_sections(text.splitlines()),
+                         [(2, "First", 1), (8, "Second", 2), (12, "Final", 6)])
+
+    def test_empty_unheaded_and_unclosed_fence(self):
+        for text in ("", "\r\n", "preamble\nplain text", "```\n# hidden"):
+            with self.subTest(text=text):
+                self.assertEqual(m.document_sections(text.splitlines()), [])
+        self.assertEqual(m.document_sections(["# Only"]), [(1, "Only", 1)])
+
+
 class GraphChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

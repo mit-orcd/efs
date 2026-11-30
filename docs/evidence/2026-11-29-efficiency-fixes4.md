@@ -1,6 +1,6 @@
 # W173 / W171 — fourth efficiency fixes and qualification
 
-**Scoped E7/D5/N1 qualification PASS. The full and focused source identities remain distinct; cleanup is pending.**
+**Scoped E7/D5/N1 qualification PASS. Full and focused sources remain distinct. Remote and retained-bulk cleanup are complete; local workroot cleanup follows the docs merge.**
 Purpose: close E7/D5 in W173 and the N1 portion of W171 from the
 [fourth review](2026-11-29-efficiency-review4.md). Three Sol light agents
 implemented and cross-reviewed [E7](2026-11-29-efficiency-e7.md),
@@ -24,7 +24,7 @@ No live speedup, whole Stage 3, hardware-RDMA or alpha acceptance is claimed.
 | Wave 161 full-suite tested freeze | `5ea4cfef69c58d89c5bde27d81b7a528f71eb75e`; tree `9d28d642360b7864826aa9c01b24734917f254c7`; incorporates canonical `0908af396baab1ae51f50920fbfb8f0c14ee84a5` (K206), integration `c2289b95ba3052bbf4e5b4a480014c75c17d1f73` and checked generated graph/architecture |
 | Wave 162 focused integration freeze | `bc32f93f7f26c17af743b3da2247d275f317a847`; tree `225bbf081daee6a67438bffaed153f384fd1166b`; incorporates canonical `bcea02e01014b77f33d84416209ba8a301a8fbae` |
 
-Current frozen inventory: **951 native commands, 90 default TSan selections,
+The full-suite frozen inventory is **951 native commands, 90 default TSan selections,
 102 default ASan/UBSan selections**. The earlier fbd inventory was 949/90/101.
 Counts alone are not execution results.
 Waves 159/160/161 include other product changes: earlier results
@@ -72,10 +72,12 @@ product code, compiler warnings or assertions.
 
 N1 restores the 58-line/ten-effort landing page. All 243 original lines and 154
 links are reversibly preserved in one dated checkpoint; structural bounds tests
-resist renamed headers. K174 remains **VERIFY / blocks alpha yes / candidate run
-owed**, after wave 130 gate `31cc06b36`; its unmerged R3 checkpoint is historical.
-K190 remains **OPEN and blocks alpha**. The original native product failure and
-prior inconclusive attribution are retained; this batch supplies no closure.
+resist renamed headers. At this qualification cutoff, K174 was **VERIFY / blocks
+alpha yes / candidate run owed**, after wave 130 gate `31cc06b36`; its unmerged R3
+checkpoint is historical. K190 was **OPEN and blocks alpha**. The original native
+product failure and prior inconclusive attribution are retained; these scoped
+checks close neither broader gate. Current verdicts belong to the
+[K register](../status/alpha-1.0-2plus1-checklist.md) and linked owners.
 
 ## Original frozen fa8 attempts — sealed, source-bound
 
@@ -324,15 +326,54 @@ all preflight/command intervals but prove neither exclusive-host use nor univers
 process visibility; preserve opaque/external records and their audit limitations.
 Final acceptance cannot follow from driver rc0, source review or missing records.
 
-Canonical merge identity and dirt-preservation/branch-reachability proofs belong
-to the external `merge-receipt.json`; the reviewed final head contains only docs
-and generated graph changes after the focused bc32 source. Cleanup is **PENDING**
-until its exact inventories, retention and use checks complete. The cleanup
-receipt will distinguish pruned reproducible files from retained evidence.
-Shared dependencies, unrelated work, canonical user dirt and the separate Windows
-soak chat remain outside cleanup. No push, deployment or soak restart is claimed.
-K144/K174/K190/K206 and unrelated candidate/hardware/performance,
-endurance/memory and broader release gates remain separately owed.
+The original canonical merge is `9451e13eb19cf0fd11e8453a15b98af1ad97f103`;
+its dirt-preservation and branch-reachability proofs are in `merge-receipt.json`.
+This docs-only follow-up starts from canonical
+`3c8386d7270a451339dee8273724138ba0956b1a`, which contains later upstream product
+changes outside this batch's qualification. No earlier run is relabeled as a run
+of that source. K144/K174/K190/K206 and other gate states above are cutoff
+history, not a live register: use the [current K register](../status/alpha-1.0-2plus1-checklist.md)
+and [November ledger](../status/2026-11/ledger.md) for later dispositions and owed
+candidate, hardware, performance, endurance/memory and broader acceptance gates.
+
+### Actual cleanup and retained evidence
+
+Cleanup outputs are under the external root
+`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/efficiency-fixes4-20261129/cleanup-preparation/`.
+`remote-cleanup-completion-n1.json` records **21/21 removed**: fourteen owned
+scratch trees and seven task transfer directories, followed by independent
+lexical/resolved-path absence checks. SHA256
+`f0832c4bbe8fd3c2a8392edc8a64ace82b28d4e273e2a009cf05850fbd000b0b`.
+The original approval refusal and partial process-visibility refusals remain.
+The initial 21-path preflight was accepted before the first removal; resumes
+retain that historical barrier and hash-bound completed prefix, while every
+remaining worker repeats fresh source/content/process/FD/mount/socket/tool
+checks. A separately reviewed, opt-in fcstor004 classifier proves root-owned
+SSH transport lineage; arbitrary application/SCREEN/PAM opacity still blocks.
+Final five helpers closed rc0 on host completion; earlier sessions also closed
+within their recorded bounds. Unrelated K201 work,
+standing services, shared dependencies and the separate Windows soak remain
+untouched; same-UID/opaque visibility limits are not universal absence proof.
+
+`local-retention-pruning-execution-1796006071533111000.json` records **5,064 exact
+files and six whole archives pruned**, with five old containers replaced by five
+verified evidence-only containers. Receipt SHA256
+`042c895add608e0c4dd9f867f7e9902be0c2e08a45a0bfcee1989fb087cf6722`.
+`PRUNED.txt` lists every removed path/hash and old-to-surviving container mapping
+(SHA256 `9c33b84cdc13491c6acee7128f1b64a0ab3282034583d694db4d9350191ea2fe`).
+All historical text/logs/results/manifests/proofs remain; original K190 case339
+retains **101 files / 10,064,522 bytes** for investigation, with every hash rechecked.
+Build/store/payload/cache exclusions require exact source/producer proof, never
+a filename suffix. The encoded cache transport was pruned only after retaining
+a complete blob/source hash index and successful comparison/run records.
+
+The final local workroot action is deliberately **after this docs merge**. Its
+outside-Git receipt at `cleanup-preparation/local-cleanup-final-receipt.json`
+will record fresh path/ref/tag/dirt/use checks and actual removal; this page
+does not claim that future action complete. Review5
+`work/efficiency-review5-20261129` and `outputs/efficiency-review5-20261129`,
+canonical user dirt and retained evidence are outside that cleanup. No push,
+deployment, other-session change or soak restart is authorized by this record.
 
 ## Reproduction — full suite on 5ea4cfef
 
