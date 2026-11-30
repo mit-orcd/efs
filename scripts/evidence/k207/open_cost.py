@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """open_cost.py [ROUNDS]: time of open(O_WRONLY|O_TRUNC) on one mount, alone and 8 at once (default 200 rounds).
+Then, alone on an empty file, its parts as separate calls: open(O_WRONLY) and ftruncate(0).
 
 Three members, one mount through member 1, which leads both groups (so runs compare), TCP. empty: the file is already empty. stored: 1 MiB written and close()d before each open().
 8 at once: 8 threads, each on its own file, released together before every open(). Prints per case the number of calls,
@@ -57,5 +58,16 @@ try:
             took.sort()
             print(f'open_cost {case} at_once {at_once}: n {len(took)} median {took[len(took) // 2]:.2f} '
                   f'worst {took[-1]:.2f} ms', flush=True)
+    opened, cut = [], []
+    for _ in range(ROUNDS):
+        t = time.monotonic()
+        fd = os.open(paths[0], os.O_WRONLY)
+        t1 = time.monotonic()
+        os.ftruncate(fd, 0)
+        opened.append((t1 - t) * 1000)
+        cut.append((time.monotonic() - t1) * 1000)
+        os.close(fd)
+    for name, took in (('open(O_WRONLY)', sorted(opened)), ('ftruncate(0)', sorted(cut))):
+        print(f'open_cost part {name}: n {len(took)} median {took[len(took) // 2]:.2f} worst {took[-1]:.2f} ms', flush=True)
 finally:
     c.stop_all()
