@@ -6,7 +6,9 @@ its caller's deadline (a client fault), `write()` on a file that never touched t
 on devel (section 6); `fsync()` and `close()` of such a file return `EIO` on both builds when they wait behind the held
 attempt (section 14). With a stopped or slow member and an unmodified client, both builds return `EAGAIN` from
 `write()` in some runs, a2 in 9 of 25 and devel in 13 of 25, a2 in no cell more often (section 13).
-`close()` can return `EIO` beside a second writer (section 12, open). **PASS** on one host for the shapes in sections 2
+`close()` returned `EIO`
+beside a second writer without K171's gate (section 12); with the gate called, 0 of 44 runs (section 16). A reader on a
+second mount following a writer still reads zeros on the merged head in some runs (section 16). **PASS** on one host for the shapes in sections 2
 to 4: where devel returned zeros below the file size, the branch's files end before the first lost byte; one shape still
 reads zeros (a lost write below a size already stored, `farfirst` in section 4). [K190](../k/K190.md): zero-block reads
 seen on `dd8dd2716`, none in the rerun after wave 158 (section 8). Multi-host cluster: **NOTRUN**. Rule:
@@ -21,6 +23,7 @@ section 6 and sections 11 to 14 on `62034dc10` against devel `510e9a496`; the re
 (devel `4e872f068` merged) or the commit named there; section 15 and the trial merge of section 12 on the builds named
 there; the fixes after the second review on `8069709ff`, devel `5ec369398` merged (section 15, last part). No protocol
 change, no sleep, no bound or existing budget raised.
+Section 16: head `54238799f`, devel `21e63d19a`. Section 13, last part: `4883aa186` against devel `3244243f0`.
 
 ## 1. The defect and the change, in POSIX terms
 
@@ -391,7 +394,7 @@ by `close()`; no error).
   reads as zeros there (the K201 defect; not read back in these runs); on the branch the file is shorter, because the
   size stops before the first such chunk.
 
-## 12. `close()` returns `EIO` beside a writer at lower offsets (open, blocks this item)
+## 12. `close()` returns `EIO` beside a writer at lower offsets (without K171's gate; with it, section 16)
 
 Healthy cluster, one new file, two threads of one mount: one writes 64 KiB `write()`s forward from offset 0, the other
 from 1.5 GiB; meanwhile the second thread's `fsync()` or `close()` (on a duplicate descriptor) every 0.5 s
@@ -518,6 +521,24 @@ from the first snapshot of a chunk to its stored record, in the mount's trace; l
 | six members, both transports | 8.5 to 9.3 | 8.4 to 8.9 |
 
 With an unmodified client a chunk can so stay unstored for the whole 40 s window, on TCP too.
+
+### The same cells on `4883aa186`, with the discard of section 15
+
+`4883aa186` (devel `3244243f0` merged) against that devel, fcstor004, `mlx5_0`, K205's
+[`run_stall.sh`](../../../scripts/evidence/k205b/run_stall.sh), builds alternating, one cluster at a time. The host was
+not idle (another workstream's runs, load about 9).
+
+| Mode | Runs per build | Runs with `EAGAIN` from a `write()`, branch / devel | Short count only, branch / devel | Neither, branch / devel |
+|---|---|---|---|---|
+| `member` (stopped) | 12 | 0 / 0 | 0 / 0 | 12 / 12 |
+| `slowput` | 9 | 6 / 3 | 2 / 6 | 1 / 0 |
+| `slowput2` (six members) | 3 | 0 / 0 | 0 / 0 | 3 / 3 |
+
+A short count was 1,048,528 of 1,048,576 bytes after about 30 s. In all 48 runs each later `fsync()` and `close()`
+returned 0, the read-back had no wrong block and the size was right. A local file system returns the full count. A run
+has errno or short on 8 of 9 against 9 of 9; `EAGAIN` came in more branch runs (6 against 3), which 9 runs do not
+separate from chance. K205b's acceptance covers the stopped member, not the slow one. Binaries `efs-fuse` /
+faults `efsd`: branch `a3f3db89d52a` / `92424d6ebc15`, devel `1f5bd2a7f6f0` / `306408469fb9`.
 
 ## 14. `fsync()` and `close()` during a one-chunk stall, a2 and devel (Nov 29)
 
@@ -916,7 +937,87 @@ same with or without it), and the written end claimed is the largest among the r
 Unit cases `committed-dirty` (reversed, with the landed `PUT`) and `given-up-redirtied` fail on `8268056ed`'s
 `write.c`; mutant `dirty-reopens-published` puts the old term back.
 
-## 16. Not covered
+## 16. Merged devel `21e63d19a` (K171's gate called): head `54238799f`
+
+Devel holds K171's commit 4. In a round of a per-file sync `REPORT` that holds records past a cut below the file's lost
+byte, this branch now calls `unit_gate_cut(published)`: a new `write()` ending past that point waits for the report, so
+the held rounds do not chase it (by K171's contract it returns `EAGAIN`, or `ENOSPC` on a full store, if its own wait
+ends first; not seen in these runs). By that contract no gate goes up for `ftruncate()`, a whole-mount sync or a caller
+without a wait scope, and a one-chunk `write()` already running is not waited for. The mounted test no longer rewrites
+a chunk to start its store: K171 does that for an idle writer.
+
+fcstor004 (24 cpus, TCP unless the test picks otherwise), head against devel `21e63d19a`. Binaries `efs-fuse` / `efsd` /
+faults `efsd` / `fullwait-client`: head `4b54228b1106` / `7150c8907f1e` / `91bb73c31b93` / `8af7975cd257`, devel
+`1098498ab483` / `3226957322cd` / `fc541578daae` / `b702e58c21da`; 10 compiler warnings each.
+
+**`close()` beside a lower writer** (`test_k201_twoends.py`, one build after the other; the devel tree gets this
+branch's copy of the test):
+
+| Shape | Build | Runs failed | `close()` calls, failed | Seconds per run |
+|---|---|---|---|---|
+| alone | head | 0 of 20 | 184, 0 | 16.7 to 19.1 |
+| alone | devel | 0 of 20 | 160, 0 | 16.6 to 19.6 |
+| 6 copies at once, 4 rounds | head | 0 of 24 | 250, 0 | 60.3 to 79.6 |
+| 6 copies at once, 4 rounds | devel | 0 of 24 | 309, 0 | 57.3 to 77.3 |
+
+No run logged a `report-sync-fail` line. Without the call (`4883aa186`, devel `3244243f0`, two batches) the same test
+failed 15 of 45 runs on this branch and 11 of 44 on the older branch head `860cf423a`: `close()` `EIO`.
+
+**`ftruncate()` beside a lower writer** (`ftruncate_beside.py`, TCP, 64 MiB per writer, 3 runs per mode and build,
+one at a time, builds alternating; modes as in section 12):
+
+| Mode | Calls per run, head / devel | Longest call s, head / devel |
+|---|---|---|
+| `ahead` | 1,013 to 1,025 / 1,017 to 1,023 | 3.83 to 3.89 / 3.83 to 3.89 |
+| `behind` | 1,014 to 1,025 / 1,023 to 1,024 | 2.93 to 3.99 / 3.89 to 3.92 |
+| `zero` | 1,023 to 1,025 / 1,007 to 1,025 | 0.01 to 1.56 / 0.02 to 0.75 |
+
+18 of 18 runs: every `ftruncate()` returned 0 (no `EBUSY`), every `write()` returned its full count, `close()` 0, no
+block that had to survive was wrong, no `report-sync-fail` line. Runs this few do not show `EBUSY` cannot happen.
+
+**Mounted tests of this item, head build**, ports 18200 to 18299, all pass:
+
+| Test | Alone | Six copies at once | Seconds per run |
+|---|---|---|---|
+| `test_k201_mounted.py` | 20 of 20 | 18 of 18 | 5.2 to 8.9 |
+| the same, `dropped` | 10 of 10 | 18 of 18 | 5.0 to 7.3 |
+| the same, `window` | 3 of 3 | - | 6.7 to 8.4 |
+| `test_k201_forced_unmount.py` | 5 of 5 | 18 of 18 | 34.7 to 36.9 |
+
+The six mounted client tests the socket filter refuses (`k90_unmount_enospc`, `k102_removed_inode_flush`,
+`b6_room_claimant`, `k38_swept_hint_live`, `k190_swept_base_live`, `k88_chunk_hints_live`): 18 of 18, three runs each.
+
+**A reader on a second mount beside the writer: not 0.** [K190](../k/K190.md)'s `extend_reader.py` (`42ec869ce`),
+`K190_CHUNKWISE=1`: client A `pwrite()`s a new file front to back in 128 KiB pieces with an `fsync()` each MiB, client B
+`pread()`s what the size grew by. fcstor009, TCP, three members, 100 s per run, head and devel in turn. A local file
+system returns the written bytes; here `pread()` returned zeros inside the size, no errno. Every file read back right at
+the end.
+
+| Run | head: reads with zeros / reads (zero bytes) | devel |
+|---|---|---|
+| 1 | 0 / 4,999 | 7 / 4,890 (2,228,224) |
+| 2 | 5 / 5,481 (917,504) | 17 / 4,831 (3,407,872) |
+| 3 | 0 / 4,967 | 3 / 4,959 (655,360) |
+
+One zero read of the head was traced ([`trace_extend_reader.py`](../../../scripts/evidence/k201/trace_extend_reader.py),
+a further run, 1 of 5,006 reads; the added logging changes timing): `pread(1048576, 4194304)` saw size 5,242,880 and
+128 KiB of zeros at chunk 34; the same call 9 ms later was right. The writer had claimed at most 4,325,376 before, below
+chunk 34. Chunk 34's `PUT` had landed, and its record went in the same sync per-file `REPORT` as the 5,242,880 claim,
+which returned success without a stale round or a resend. So in this case the size did not pass an unstored or
+unreported chunk, which is what D70's rule prevents; the zeros arise between the servers applying that `REPORT` and
+client B. **That part is not traced and no mechanism is named** (chunks 36 and 38, in the same lane group, read
+right). The lower head count is a count: it is not shown to be this branch's effect.
+
+**Unit and sanitizer runs.** 28 report and write harnesses plain, under TSan and under ASan/UBSan through a compiler
+shim, plus `meta_flush_batch`, `node_waiter_cut rdma`, the recipe check and the mutants: 87 of 88 runs pass, no sanitizer
+report; `writer_fence_merge` under ASan fails to link
+(``undefined reference to `g_client'``), on devel `21e63d19a` too. `tests/sanitizer_check.sh` on the entries that
+compile the report code: TSan PASS (22), ASan PASS (25). `drop_mutants.py`: 70 of 70 caught. `make test` with IP
+sockets refused (`scripts/evidence/k171/nonet.c`, fcstor009): 748 commands, 19 fail and 4 NOTRUN, the same 19 names as
+on the earlier head `8268056ed`'s run, each in a test that needs a socket; the six that mount are run below with ports.
+Recipe: 214 budget rows, budgeted gate 1,680 of 1,750 s.
+
+## 17. Not covered
 
 | Call | Condition | What it can return |
 |---|---|---|
@@ -927,7 +1028,9 @@ Unit cases `committed-dirty` (reversed, with the landed `PUT`) and `given-up-red
 | `read()` by another client | a chunk the background flusher does not store before a later call (section 11, devel too); with this rule the size stays before it. Not part of this change | the shorter file |
 | same | a cache entry owned by a writer state, which the cut search skips; the cases not discarded in section 15 | later bytes may publish past it |
 | `fsync()`, `close()` | a held round that ends busy inside its wait or flush | `EIO`, as before |
-| `close()`, `fsync()`, `ftruncate()` | a writer at lower offsets that goes on writing | `close()`: `EIO` after 16 rounds (section 12). `fsync()`, `ftruncate()`: not reproduced; by reading `ftruncate()` can return `EBUSY` after the same 16 rounds |
+| `ftruncate()`, a whole-mount sync | a writer at lower offsets that goes on writing: no gate goes up for them (K171's contract) | by reading, `EBUSY` after 16 held rounds; not seen (section 16, 18 of 18). `close()` and `fsync()` have the gate: no `close()` failure in 44 runs |
+| `write()` | its file's per-file report holds records behind unstored bytes and the call ends past them: it waits for that report (section 16) | by K171's contract `EAGAIN`, or `ENOSPC` on a full store, if its wait ends first; not seen |
+| `read()` by another client | beside a writer, after a `REPORT` that succeeded in full (section 16; cause not traced) | zeros inside the size, no errno; right on a later call |
 | `write()` | a chunk's store stalls longer than the call's 30 s limit while held chunks fill the cache; any file of the mount (section 6) | `EIO` |
 | `read()` after a later `ftruncate()` upward or far `pwrite()` | the claim ends inside a published chunk and the writer then dies. The path through this change's cut is closed (section 15, last part). By reading, not run: the cached size set below unpublished bytes, by an `O_APPEND` after another mount shrank the file; the late `PUT` of section 15 | the dead writer's bytes past the claim, where POSIX gives zeros |
 | `read()` on any mount | a chunk holds newer bytes when a stored `write()` in it is given up, or a running `write()` adds them before the discard (section 15, held window, the known limit). By reading, not run | bytes of the `write()` reported lost, once the chunk is stored again |
@@ -936,7 +1039,7 @@ Unit cases `committed-dirty` (reversed, with the landed `PUT`) and `given-up-red
 
 The metadata cost of the per-file table was not measured on its own.
 
-## 17. Reproduce
+## 18. Reproduce
 
 Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro.py),
 [`scripts/evidence/k201/after_unmount.py`](../../../scripts/evidence/k201/after_unmount.py),
@@ -951,7 +1054,8 @@ Scripts: [`scripts/evidence/k201/repro.py`](../../../scripts/evidence/k201/repro
 [`scripts/evidence/k201/stick_chunk3.py`](../../../scripts/evidence/k201/stick_chunk3.py),
 [`scripts/evidence/k201/stall_long.py`](../../../scripts/evidence/k201/stall_long.py),
 [`scripts/evidence/k201/stall_sync.py`](../../../scripts/evidence/k201/stall_sync.py),
-[`scripts/evidence/k201/stall_chunktime.py`](../../../scripts/evidence/k201/stall_chunktime.py).
+[`scripts/evidence/k201/stall_chunktime.py`](../../../scripts/evidence/k201/stall_chunktime.py),
+[`scripts/evidence/k201/trace_extend_reader.py`](../../../scripts/evidence/k201/trace_extend_reader.py).
 
 From the repo root of the commit, Linux with libfuse 3 (`EFS_FUSE_PREFIX` names a private prefix). Members run on
 127.0.0.1; `K201_PORTS` / `EFS_EVIDENCE_PORTS` bound the listeners. Output stays outside Git.
@@ -1006,6 +1110,12 @@ make -j16 tests/test_k88_chunk_hints; for t in k90_unmount_enospc k102_removed_i
 # section 15, held window: the harnesses of the line above, `report_span_base`, `report_orphan` and `append_prepared`
 # section 14, in the stick_chunk3.py copies (short and long); release after 10 or 40 s; also: close
 (cd <copy> && TMPDIR=<dir> K201_PORTS=18200-18299 python3 <repo>/scripts/evidence/k201/stall_sync.py $PWD fsync 40)
+# section 13, last part
+K205B_PORTS=18200-18299 K205B_MODE=slowput sh scripts/evidence/k205b/run_stall.sh <dir> 9 rdma:<branch tree> rdma:<devel tree>
+# section 16: close() series is the section 12 gate test line, repeated; the reader, with the script of 42ec869ce
+git show 42ec869ce:scripts/evidence/k190/extend_reader.py > scripts/evidence/k190/extend_reader.py   # in a copy of the tree
+K190_CHUNKWISE=1 EFS_EVIDENCE_PORTS=19600-19699 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k190/extend_reader.py 100
+python3 scripts/evidence/k201/trace_extend_reader.py scripts/evidence/k190/extend_reader.py   # then as above with K190_OUT=<dir>
 ```
 
 Host: fcstor004, Linux 5.14.0-687.39.1.el9_8, 24 CPUs, 250 GB, XFS `/tmp` (`/dev/md0`), `mlx5_0`. Members use the
