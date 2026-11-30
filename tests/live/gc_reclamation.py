@@ -401,19 +401,27 @@ def formed_status(text):
     return bool(m) and m[1]==m[2]!='0' and m[3]==m[4]==str(len(roots))
 
 def restart_grace(seconds=3):
-    """End ordinary restart grace early only on proven formed readiness.
+    """End ordinary restart grace early only on formed, recovered readiness.
 
     An unproven cluster retains the old three-second settling behavior; the
     following mount/operation gates remain responsible for failure detection.
     """
     end=time.monotonic()+seconds
+    endpoints=[f'127.0.0.1:{a.port+i}' for i in range(len(roots))]
     while True:
         remaining=end-time.monotonic()
         if remaining<=0:return
         try:
             result=subprocess.run([str(source/'efs-mgmt'),'status',f'127.0.0.1:{a.port}'],
                                   env=env,capture_output=True,text=True,timeout=remaining)
-            if result.returncode==0 and formed_status(result.stdout):return
+            if result.returncode==0 and formed_status(result.stdout):
+                # Leaders may serve reads while K36 still fences COMMIT.
+                # Both observations must fit the original settling budget.
+                remaining=end-time.monotonic()
+                if remaining<=0:return
+                recovery=subprocess.run([str(source/'efs-mgmt'),'sync-status',*endpoints],
+                                        env=env,capture_output=True,text=True,timeout=remaining)
+                if recovery.returncode==0 and recovery_fsync_ready(recovery.stdout,endpoints):return
         except (OSError,subprocess.TimeoutExpired):
             pass
         remaining=end-time.monotonic()

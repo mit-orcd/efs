@@ -19,7 +19,7 @@ class Options(SimpleNamespace):
 def functions(source):
     tree = ast.parse(source)
     selected = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                and node.name in ('start', 'serving', 'formed_status', 'restart_grace')]
+                and node.name in ('start', 'serving', 'formed_status', 'restart_grace', 'recovery_fsync_ready')]
     namespace = {'re': re}
     exec(compile(ast.Module(body=selected, type_ignores=[]), str(SOURCE), 'exec'), namespace)
     return namespace
@@ -68,12 +68,16 @@ class StartupReadiness(unittest.TestCase):
     def report(groups='2/2', members='4/4'):
         return '  leaders: '+groups+' groups on 2 distinct node(s); '+members+' members reported\n'
 
+    @staticmethod
+    def recovered(state='verified'):
+        return ''.join('127.0.0.1:%d: window 10 ms / 1 MiB\n  root: async\n  recovery %s 1 ms\n' % (19000+i,state) for i in range(4))
+
     def test_ordinary_restart_uses_bounded_grace(self):
         waits, sleeps, calls = self.run_start()
         self.assertEqual(calls, 1)
         self.assertEqual(sleeps, [])
 
-    def grace(self, reports, probe_seconds=0):
+    def grace(self, reports, probe_seconds=0, recovery=None):
         ns = functions(SOURCE.read_text())
         now = [0.0]
         sleeps, timeouts = [], []
@@ -83,7 +87,11 @@ class StartupReadiness(unittest.TestCase):
         def run(*args, **kwargs):
             timeouts.append(kwargs['timeout'])
             now[0] += min(probe_seconds, kwargs['timeout'])
-            result = reports[min(len(timeouts)-1, len(reports)-1)]
+            if args[0][1]=='sync-status':
+                self.assertEqual(args[0][2:], ['127.0.0.1:'+str(19000+i) for i in range(4)])
+                result = (0,self.recovered()) if recovery is None else recovery
+            else:
+                result = reports[min(len(timeouts)-1, len(reports)-1)]
             if isinstance(result, Exception):
                 raise result
             return SimpleNamespace(returncode=result[0], stdout=result[1])
@@ -96,7 +104,7 @@ class StartupReadiness(unittest.TestCase):
 
     def test_ready_returns_without_settling_sleep(self):
         elapsed, sleeps, timeouts = self.grace([(0, self.report())])
-        self.assertEqual((elapsed, sleeps, timeouts), (0, [], [3]))
+        self.assertEqual((elapsed, sleeps, timeouts), (0, [], [3,3]))
 
     def test_unproven_readiness_retains_original_grace(self):
         import subprocess
@@ -108,6 +116,27 @@ class StartupReadiness(unittest.TestCase):
                 self.assertEqual(elapsed, 3)
                 self.assertTrue(all(0 < timeout <= 3 for timeout in timeouts))
                 self.assertEqual(sum(sleeps), 3)
+
+    def test_formed_but_unverified_roots_keep_original_grace(self):
+        import subprocess
+        verified=self.recovered()
+        for recovery in [(0,self.recovered('running')), (0,self.recovered('none')),
+                         (0,verified.replace('19003','19004')),
+                         (0,verified.replace('  root: async','  root: async ERROR(barrier failure)',1)),
+                         (0,verified.replace('  root: async','  root: async\n    recovery uncertain: fenced',1)),
+                         (0,''), (1,verified), OSError('root probe failed'),
+                         subprocess.TimeoutExpired('sync-status',3)]:
+            with self.subTest(recovery=recovery):
+                elapsed, sleeps, timeouts = self.grace([(0,self.report())], recovery=recovery)
+                self.assertEqual(elapsed,3)
+                self.assertEqual(sum(sleeps),3)
+                self.assertTrue(all(0<timeout<=3 for timeout in timeouts))
+
+    def test_both_probes_share_one_deadline(self):
+        elapsed, sleeps, timeouts = self.grace([(0,self.report())], probe_seconds=2)
+        self.assertEqual((elapsed,sleeps,timeouts),(3,[],[3,1]))
+        elapsed, sleeps, timeouts = self.grace([(0,self.report())], probe_seconds=3)
+        self.assertEqual((elapsed,sleeps,timeouts),(3,[],[3]))
 
     def test_probe_cost_uses_remaining_grace(self):
         elapsed, sleeps, timeouts = self.grace([(1, '')], probe_seconds=2)
