@@ -1,7 +1,8 @@
 # K148: a size report blocked by a dead member's transaction finishes it before waiting (Nov 30)
 
 Row: [K148](../k/K148.md), first gap (K125 group, run 4). Release gate: NOTRUN (the lead gates the landing).
-**Verdict: PASS for the change's tests. The measured delay is not reproduced or re-measured: no mounted case forces it.**
+**Verdict: PASS for the change's tests at `bf37d2d99`; the review follow-up `ce3e0f378` (the recovery's bound) has run on
+the Mac only, its host gate is NOTRUN. The measured delay is not reproduced or re-measured: no mounted case forces it.**
 
 ## In POSIX terms
 
@@ -22,8 +23,8 @@ attempted anything. Before, only the append-barrier retirement called it.
   `HOST_REC_MAX` (32) pending records of the shard are looked at. The shard's decision row stays the only arbiter.
 * New: a report may now trigger that abort-or-finish, so an undecided transaction of a silent member can be aborted
   from this path too, under the same predicate.
-* Once per shard in a row; no bound, timer or budget changed. The recovery's own proposals are not under the report's
-  wait bound (below).
+* Once per shard in a row; no bound, timer or budget changed. Since `ce3e0f378` the recovery starts no record's drive
+  at or after the report's own bound (below).
 * Devel's `1fb17f6a8` (the same loop: a `RESOLVE` applied between the blocked check and the view needs no later apply)
   is merged. Its second blocked check now compares the **shard**, not only the group, so a shard first seen there has its
   dead issuers resolved before it is waited on; its three mutants are kept, one rewritten to that comparison.
@@ -54,12 +55,42 @@ does. So the report would be answered after one or two attempts instead of 4.83 
 
 ## Cost, not measured
 
-The report that finds such a transaction pays its recovery: up to 32 records, one after the other, on the report's
-thread. With [K209's recovery change](k209-recovery-past-refusal-20261130.md) (in the tested tree) a record costs at
-most one unanswered wait per group: 400 ms to 2 s where this member leads, and where it does not, the forward's
-transport bound (30 s) plus a 400 ms routing window. A stopped (not killed) leader of the other group is the case that
-could reach it. **Neither the forced delay nor this cost was measured (NOTRUN)**; the lead asked for the cost with the
-forced case, which is not built.
+The report that finds such a transaction pays its recovery, one record after the other on the report's thread, at most
+32 records. No record's drive starts at or after the report's own bound (one read grant, 400 ms from the request;
+`src/server/raft_host.c:27095`); a drive already started is not cut. Worst case: the bound plus one record's drive.
+With [K209's recovery change](k209-recovery-past-refusal-20261130.md) (in the tested tree) one drive costs at most one
+unanswered wait per group: 400 ms to 2 s where this member leads, and where it does not, the forward's transport bound
+(30 s) plus a 400 ms routing window. A stopped (not killed) leader of the other group is the case that could reach it.
+The other caller, the append-barrier retirement (wave 109), has no such deadline at hand and is unchanged: up to 32
+drives. **Neither the forced delay nor this cost was measured (NOTRUN)**; the forced case is not built.
+
+## A stalled issuer that is alive (by reading, `ce3e0f378`; not forced, not run)
+
+The predicate does not prove death. It takes a pending transaction a member issued, at least 500 ms old, whose issuer
+has answered no `AppendEntries` for one election timeout in every group the calling member leads and the issuer votes in
+(`src/server/raft_host.c:27036` to `:27064` and `:27088`). A member stopped, swapping or stuck on its disk that long
+meets it. The same test already ran from the append-barrier retirement (`c99ba89c5`); the report wait is a second
+caller. The age-gated scan does the same to any transaction 5 s old.
+
+* **The publication `fsync()` waits for is never taken by the early recovery.** Its transaction id is a content hash
+  with the issuer bit cleared (`:27974`) and the filter requires that bit (`:27088`). Only the 5 s scan can abort it, as
+  before: the refused `DECIDE` ends the unit as `ESTALE` between member and mount, and the mount builds a new
+  publication.
+* **`fsync()` can return -1 with `EIO` through the other transaction on its path.** For a file written with `O_APPEND`
+  the size report also removes the file's reservation barriers in a member-issued transaction (`:27165` to `:27168`),
+  which the early recovery does take. If it is aborted after its last `PREPARE` and before its `DECIDE COMMIT`, the
+  commit is answered "decided otherwise" (`EFS_ERR_PROTO`, `efs_txn_decide_parts` in `src/meta/txn.c`). Nothing on the
+  way converts it (`:21477`, `:27173` converts only `STALE`, `:28371`), the reply is the generic error status
+  (`:8050`), the mount maps that to `EIO` (`src/client/inode_rpc.c:268`), does not send the report again
+  (`src/client/write.c:3581`) and marks the records dirty again (`:3712`). **That is an errno to an application on a
+  cluster with no member down**, with one member stalled for about half a second or more.
+* **No acknowledged write is lost.** The data and size were published by their own transaction before this step; the
+  aborted one only deletes barriers, which stay for a later report. The coordinator shard's decision row is the only
+  arbiter: both sides cannot win.
+* The same shape, not traced to the syscall: the append reservation behind an `O_APPEND` `write()` (`:22045` converts
+  only `STALE`). The namespace calls (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create) turn this refusal
+  into a busy answer that the mount sends again, when the answering member's own replica shows the abort
+  (`host_aborted_busy`, `:21049`, K189).
 
 ## Tests
 
@@ -82,6 +113,9 @@ after it on the handed-over head change documents and the graph only (devel `931
 | the 90 mounted commands | 90 of 90 |
 | Mac, `bf37d2d99`: the ten harnesses that name the touched functions, `test_unlink_verdict.py`, `test_fin_abort_handoff.py`, `test_k171_report_wait.py` | 13 of 13 PASS; 11 of 11 mutants of the report wait killed |
 | Mac: `bf37d2d99`'s harness against devel `f1d2ead3f`'s `raft_host.c` | fails (no early recovery: the wait runs past the stub's 64 applies) |
+| Mac, `ce3e0f378`: the nine harnesses that name the touched functions | exit 0 (`test_txn_stack_frames.py` is NOTRUN with this compiler) |
+| Mac, `ce3e0f378`: report wait harness | PASS; 13 of 13 mutants killed, among them one for the recovery's bound. New cases: a second shard after the first is done; two shards of one group, the second first seen at the final check, which alone kills "ignore changed shard" (checked with the older two-group schedule removed) |
+| host gate of `ce3e0f378` | NOTRUN |
 
 Commands, from the tree's root, each in `unshare -rn` (loopback up; the unit and sanitizer runs as the user's own id):
 `make -j16 test` in `unshare -rnm` with an empty `/dev/infiniband` mounted over it;
