@@ -11,7 +11,8 @@ The number matters: a client that has noted no leader asks member 1 first. With 
 group 2, so O1 does not exist.
 
 Before the halt each call gets its own mount, through member 1: warmed by one 4 MiB write, fsync and read in its own
-directory; the descriptors of read(), write() and ftruncate() are opened then. 1 s after the SIGSTOP all calls start
+directory; the descriptors of read(), write(), ftruncate(), futimens() (utimens) and of the O_APPEND write() (append, on
+a 1 MiB file, its fsync() timed apart) are opened then. 1 s after the SIGSTOP all calls start
 together (pass 1: the first call that mount's application makes in the halt); 20 s after the SIGSTOP, or when its
 pass 1 has returned if that is later, each runs again on other targets (pass 2, same mount). The member is resumed
 after every call has returned, or when one has run for CAP seconds (it is reported as blocked). Naming calls runs only
@@ -47,7 +48,8 @@ k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hoo
 
 MB, CAP, SECOND = 1 << 20, 120.0, 20.0
 SAMPLE_AT = [float(x) for x in os.environ.get('EFS_HALT_SAMPLE_AT', '3.5,12').split(',')]  # call age, seconds
-CALLS = ['open', 'creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write_fsync', 'unlink', 'rename', 'ftruncate']
+CALLS = ['open', 'creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write_fsync', 'unlink', 'rename', 'ftruncate',
+         'utimens', 'append']
 FRESH = ['mount', 'mount_halted_first']
 only = sys.argv[5:] or CALLS
 assert set(only) <= set(CALLS) or set(only) <= set(FRESH) or only == ['election'], only
@@ -115,7 +117,8 @@ def read_all(fd, size):
 
 
 SIZES = {'open': 4096, 'stat': 4096, 'read_cold': 4 * MB, 'read_cached': 4 * MB, 'write_fsync': 0, 'unlink': MB,
-         'rename': MB, 'ftruncate': 4 * MB, 'mount': 4096, 'mount_halted_first': 4096, 'creat': 0}
+         'rename': MB, 'ftruncate': 4 * MB, 'utimens': MB, 'append': MB, 'mount': 4096, 'mount_halted_first': 4096,
+         'creat': 0}
 SIZES['open'] = SIZES['stat'] = int(os.environ.get('EFS_HALT_LOOKUP_BYTES', '4096'))
 res['sizes'] = {k: SIZES[k] for k in only if k in SIZES}
 
@@ -185,6 +188,16 @@ def one(call, p, mnt, targets):
     if call == 'rename':
         s, e, _ = timed(lambda: os.rename(path, path.parent / ('renamed%d' % p)))
         return [('rename', s, e, not e)]
+    if call == 'utimens':  # futimens(): no name lookup in the timed call
+        want = (1_000_000_000 + p) * 1_000_000_000
+        s, e, _ = timed(lambda: os.utime(fds[call, p], ns=(want, want)))
+        st = os.fstat(fds[call, p])
+        return [('futimens', s, e, not e and st.st_mtime_ns == want)]
+    if call == 'append':
+        s, e, n = timed(lambda: os.write(fds[call, p], body('tail', p, MB)))
+        s2, e2, _ = timed(lambda: os.fsync(fds[call, p]))
+        size = os.fstat(fds[call, p]).st_size
+        return [('append_write', s, e, n == MB), ('append_fsync', s2, e2, not e2 and size == 2 * MB)]
     s, e, _ = timed(lambda: os.ftruncate(fds[call, p], MB + 100))
     return [('ftruncate', s, e, not e)]
 
@@ -361,8 +374,8 @@ try:
         assert read_all(fd, 4 * MB) == payload('warm', 4 * MB)
         os.close(fd)
         for p in (1, 2):
-            if call in ('read_cold', 'write_fsync', 'ftruncate') or (call == 'read_cached' and p == 1):
-                flags = os.O_RDONLY if call.startswith('read') else os.O_WRONLY
+            if call in ('read_cold', 'write_fsync', 'ftruncate', 'utimens', 'append') or (call == 'read_cached' and p == 1):
+                flags = os.O_RDONLY if call.startswith('read') else os.O_WRONLY | (os.O_APPEND if call == 'append' else 0)
                 fds[call, p] = os.open(m.path / targets[call, p], flags)
         if call == 'read_cached':
             # both passes read the same file again, through the descriptor that has read it
