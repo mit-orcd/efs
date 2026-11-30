@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""K205 piece A mutants: each is one edit of a new branch condition; the named test must fail on it.
-python3 mutants.py <tree> [name...]  (the tree is restored after each; needs `make libefs.a`)."""
+"""K205 utimens() resend mutants: each is one edit of a new branch condition; the named test must fail on it.
+python3 mutants_utimens.py <tree> [name...]  (the tree is restored after each; needs `make libefs.a`)."""
 import subprocess, sys
 from pathlib import Path
 tree = Path(sys.argv[1]).resolve()
@@ -31,7 +31,8 @@ MUTANTS = [
     ('abort-not-resolved', H, 'rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);\n        return rc != EFS_OK ? rc : EFS_ERR_STALE;',
      'return EFS_ERR_STALE;', py('test_mtime_prepare_batch')),
     ('abort-stays-proto', H, 'return rc != EFS_OK ? rc : EFS_ERR_STALE;', 'return rc != EFS_OK ? rc : EFS_ERR_PROTO;', py('test_mtime_prepare_batch')),
-    ('coordinator-any', H, 'if (efs_txn_coordinator(&t, &plan->parts) == ish)\n                break;', 'break;', py('test_mtime_prepare_batch')),
+    ('coordinator-any', H, 'if (efs_txn_coordinator(&t, &plan->parts) == ish)\n                break;',
+     'if (efs_txn_coordinator(&t, &plan->parts) == ish || 1)\n                break;', py('test_mtime_prepare_batch')),
     ('once-unset', H, '        ctx.once = 1;\n', '', py('test_mtime_prepare_batch')),
 ]
 bad = []
