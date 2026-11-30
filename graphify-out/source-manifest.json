@@ -733,6 +733,7 @@
     "scripts/evidence/k209/mutants.py": 3,
     "scripts/evidence/k209/order.py": 8,
     "scripts/evidence/k209/restage_hooks.py": 2,
+    "scripts/evidence/k209/row_intent.py": 1,
     "scripts/evidence/k209/stress.py": 2,
     "scripts/evidence/k209/stuck_state.c": 3,
     "scripts/evidence/k21/seven_clients.py": 4,
@@ -3428,6 +3429,7 @@
     "scripts/evidence/k209/mutants.py": "625647d08e2af00f7e2b7960759b255a8ad4d666f43f17a82627ad9bf352ef41",
     "scripts/evidence/k209/order.py": "96851b0630692ab5042c30a9a97a4b9bc9174dfc8c4c740a6e009b771f393ecc",
     "scripts/evidence/k209/restage_hooks.py": "944ad62c9923418a458be3c7e1d589af81654113d99269d4a57937446fccb051",
+    "scripts/evidence/k209/row_intent.py": "4ecda8bb74ac79c606e8b05b50ad307ff528c4ff3bc8d5318d16c88a731b4cda",
     "scripts/evidence/k209/stress.py": "111a7a68f1f02c06b95be35679a5e007c92e4327d33c43685dac57683692dda1",
     "scripts/evidence/k209/stuck_state.c": "341c4861fbb9c70875261c06500975481a35c4ea51cc533aabba058218917605",
     "scripts/evidence/k21/seven_clients.py": "130905dfb7ac1b78d8158b88134e4a98ffff4ac966f2303581b689d4c331cc20",
@@ -5362,5 +5364,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2d6b204a2c2150dbe75e0c2caad10301fdce96e4"
+  "source_commit": "5ef8f4d1c4b89d1122ffaac2f9c8c7e3c73470b2"
 }
