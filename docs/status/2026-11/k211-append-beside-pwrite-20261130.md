@@ -157,8 +157,15 @@ and its abort leaves no stage and no pin.
 What is left, by the same probe or by reading:
 
 - A reservation can open below such a claim (a retired pin refuses nothing). The late stage's `RESOLVE` is `EBUSY`
-  while the reservation is open; after it ends, a `RESOLVE` sent again applies and the shrink works (probe). Not run:
-  whether a server sends it again by itself.
+  while the reservation is open; after it ends, a `RESOLVE` sent again applies and the shrink works (probe).
+- **The server sends that `RESOLVE` again by itself (by reading `raft_host.c`; not run).** The applied `PREPARE` marks
+  its shard, and the member leading that shard looks at it 5 s later and every 5 s while a record stands (pass every 1 s,
+  64 shards a pass). `host_txn_recover_one` proposes `DECIDE ABORT`, which a retired `COMMIT` answers `PROTO`; it then
+  sends `RESOLVE COMMIT` to every participant, stops at the first refusal, and retires once all answer OK. So the stage
+  applies about one period after the reservation ends. Exceptions: once the verdict is reclaimed (not before 60 s after
+  the retire, and only when a later retire on the inode's shard reaches it) `DECIDE` answers `STALE` and the member
+  **drops the record unapplied**; and a retired pin standing alone on the inode's shard, its verdict still readable, is
+  skipped by the pass, so only the next `ftruncate()` ends it ([K209](../k/K209.md)).
 - **When the late stage lies in the chunk the appender writes, this is the [stuck state](#the-stuck-state) again,
   reached through a late record. Unit only; not run mounted.** [`late_chunk_probe.c`](../../../scripts/evidence/k211/late_chunk_probe.c)
   (memory store; pin before and after the reservation; appender's record published directly or staged): while the
@@ -169,8 +176,9 @@ What is left, by the same probe or by reading:
   step, none after a usable grant): it ends with the appender's publication, a session fence, or the leader's cleanup,
   which waits until [no mount holds the file](#what-ends-it) (so in the nine traced stuck files). The appender's chunk
   lookup is refused too (`efs_meta_pub_stage_visible`: a committed, unapplied stage). So the appender's calls would end
-  as in the stuck state, lasting while any descriptor is open. By reading the same on devel; not run there. It needs a
-  retired `COMMIT` coming back with a never-published record while a reservation opens below its claim.
+  as in the stuck state, lasting while any descriptor is open, or until the late verdict is reclaimed and the pass
+  drops the late records (above). By reading the same on devel; not run there. It needs a retired `COMMIT` coming back
+  with a never-published record while a reservation opens below its claim.
 - Refusing the reservation instead would hold appends under a late pin left with no stage, until a shrink (reading).
 - A late pin is still refused while another transaction holds an intent on the inode row, on devel too (K209 residual,
   not changed here).
