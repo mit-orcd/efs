@@ -261,6 +261,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
+	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_unit_gate.py
