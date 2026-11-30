@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """open_cost.py [ROUNDS]: time of open(O_WRONLY|O_TRUNC) on one mount, alone and 8 at once (default 200 rounds).
 
-Three members, one mount, TCP. empty: the file is already empty. stored: 1 MiB written and close()d before each open().
+Three members, one mount through member 1, which leads both groups (so runs compare), TCP. empty: the file is already empty. stored: 1 MiB written and close()d before each open().
 8 at once: 8 threads, each on its own file, released together before every open(). Prints per case the number of calls,
 the median and the worst time of the open() call alone, in ms. Run from the root of a built tree.
 """
@@ -9,7 +9,7 @@ import os, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd() / 'tests'))
-from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
+from k33_daemons import Cluster, Mount, fuse_ok, place_leaders  # noqa: E402
 
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 200
 assert fuse_ok(), 'NOTRUN: FUSE unavailable'
@@ -38,6 +38,8 @@ try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1)
     c.wait_members([1, 2, 3], 3)
+    c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    place_leaders(c, 1)
     m = Mount(c, 1, 'w', env=env).path
     paths = [m / f'f{n}' for n in range(8)]
     for p in paths:
