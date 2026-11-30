@@ -338,8 +338,10 @@ Historical October 22 legend (retained):
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
+| K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
+| K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | OPEN | no | [K216](k/K216.md) |
 
-Current counts: 78 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 14 OPEN (214 rows).
+Current counts: 78 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 16 OPEN (216 rows).
 <!-- K-REGISTER:END -->
 
 
