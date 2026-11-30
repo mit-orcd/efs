@@ -1610,6 +1610,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
+	python3 tests/test_k207_otrunc_writer.py
 	python3 tests/test_bench_published.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py

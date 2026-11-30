@@ -365,8 +365,10 @@ void efs_fuse_init(void *userdata, struct fuse_conn_info *conn)
             conn->want |= FUSE_CAP_FLOCK_LOCKS;
 #endif
 #ifdef FUSE_CAP_ATOMIC_O_TRUNC
-        if (conn->capable & FUSE_CAP_ATOMIC_O_TRUNC)
-            conn->want |= FUSE_CAP_ATOMIC_O_TRUNC;
+        /* K207: with the truncation inside OPEN, the kernel lets write() run during it and the cut bytes come back.
+         * Declined, open(O_TRUNC) sends a size SETATTR under the inode lock, which holds write() off as for
+         * ftruncate(). libfuse asks by default, so clear it. */
+        conn->want &= ~FUSE_CAP_ATOMIC_O_TRUNC;
 #endif
 #ifdef FUSE_CAP_ASYNC_DIO
         if (conn->capable & FUSE_CAP_ASYNC_DIO)
