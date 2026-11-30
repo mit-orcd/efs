@@ -423,6 +423,9 @@
     "scripts/evidence/k121/unlink_cost.py": 2,
     "scripts/evidence/k121/utimens_cost.py": 13,
     "scripts/evidence/k122/report_loop_mutants.py": 1,
+    "scripts/evidence/k125/fsync_retry.py": 2,
+    "scripts/evidence/k125/series.sh": 2,
+    "scripts/evidence/k125/summary.py": 6,
     "scripts/evidence/k126/append_replaced.py": 7,
     "scripts/evidence/k126/bench.py": 13,
     "scripts/evidence/k126/mutants.sh": 2,
@@ -2672,11 +2675,11 @@
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "1ce0162fe075d89ba3957c13105289154fc60b229ab2d3c22660955237e87bc1",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "119ea988dcdd514401f3f456b8b897dd460ea7fb3de1d4d41ba869cf2a4399ca",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
-    "docs/using/alpha-1.0-posix.md": "825a3c3d7051dcad9ac2994efc9fd8b1b22adabfeda3bf489570a5fe0cc5bd7b",
+    "docs/using/alpha-1.0-posix.md": "037ed0d3dbfeac832afc8e352dd5078668ec08e4b95991357b413ddc462a84c7",
     "docs/using/alpha-1.0-surface.md": "eb903386f5b12ac8209a6224912cd8d5a500b391fad28207c716af105d58620e",
     "docs/using/benchmarks.md": "3f444b5bd106ee68f3588eec58db1b9f3b2561931aa7ed521eeea61a622805a9",
     "docs/using/efs-commands.md": "46d6349308feb56e1748ab85f9563d92b4c407493971f2b16275dfc3ca2ce9d0",
@@ -3106,6 +3109,9 @@
     "scripts/evidence/k121/unlink_cost.py": "7e3af5a46617d06bd8bd03d14e4d4f6ab14a0db4e4a2353c60be241efd6e9e5f",
     "scripts/evidence/k121/utimens_cost.py": "ddddb9c2a8786cd2df4271401a657aed008ba5c25df35d38880bf6bab60059ef",
     "scripts/evidence/k122/report_loop_mutants.py": "7d2a8bff026ba857a76f56f51c161fccdf76117b166f4f8df995bed60d8d53b0",
+    "scripts/evidence/k125/fsync_retry.py": "67ebb22659a99a5dec843511163808f0ad500abc93f290a0f6fe7d3dcc43c4d8",
+    "scripts/evidence/k125/series.sh": "55a6ebded48dcfec65d1210f4f4b0b6901a2b09485b96fb6f76b810ee244d7c3",
+    "scripts/evidence/k125/summary.py": "c90979a7a3616a91bea93fac7e8d176022e72ea9ecbc5f82f8c411786cd68094",
     "scripts/evidence/k126/append_replaced.py": "d8d5221fdbc9e14d8448ed5fdcf10749cb123cd451a3fb12dbbbafd9a5269bce",
     "scripts/evidence/k126/bench.py": "e23f81343ee9542b548c493aeab080f8c182fb17d45e232fb120db2c2f712e80",
     "scripts/evidence/k126/mutants.sh": "6fa1c963199acccb7ae5d4d35579ea2d28cbcd1ec32e3247b5585186dccf7dcd",
@@ -5333,10 +5339,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4126
+    "calls": 4133
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "0ad7c2c386125d6d24fea6fc5ab71776034f158d"
+  "source_commit": "f3fc5d5ccc45fd0800235ab52660a06f942521f8"
 }

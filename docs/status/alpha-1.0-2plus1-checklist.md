@@ -337,9 +337,9 @@ Historical October 22 legend (retained):
 | K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | OPEN | yes | [K211](k/K211.md) |
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
-| K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | OPEN | yes | [K214](k/K214.md) |
+| K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 87 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (214 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 87 VERIFY / 5 CLOSED / 6 DECIDED / 16 OPEN (214 rows).
 <!-- K-REGISTER:END -->
 
 
