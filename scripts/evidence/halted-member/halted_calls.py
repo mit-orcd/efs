@@ -12,7 +12,7 @@ group 2, so O1 does not exist.
 
 Before the halt each call gets its own mount, through member 1: warmed by one 4 MiB write, fsync and read in its own
 directory; the descriptors of read(), write(), ftruncate(), futimens() (utimens) and of the O_APPEND write() (append, on
-a 1 MiB file, its fsync() timed apart) are opened then. 1 s after the SIGSTOP all calls start
+a 1 MiB file, its fsync() timed apart) are opened then. 1 s after the SIGSTOP (EFS_HALT_FIRST_AT) all calls start
 together (pass 1: the first call that mount's application makes in the halt); 20 s after the SIGSTOP, or when its
 pass 1 has returned if that is later, each runs again on other targets (pass 2, same mount). The member is resumed
 after every call has returned, or when one has run for CAP seconds (it is reported as blocked). Naming calls runs only
@@ -47,6 +47,7 @@ from k33_daemons import FUSE, Cluster, Mount, NO_COPY, fuse_ok, payload, place_l
 k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hook build
 
 MB, CAP, SECOND = 1 << 20, 120.0, 20.0
+FIRST = float(os.environ.get('EFS_HALT_FIRST_AT', '1'))  # seconds after the stop at which pass 1 starts
 SAMPLE_AT = [float(x) for x in os.environ.get('EFS_HALT_SAMPLE_AT', '3.5,12').split(',')]  # call age, seconds
 CALLS = ['open', 'creat', 'stat', 'readdir', 'read_cold', 'read_cached', 'write_fsync', 'unlink', 'rename', 'ftruncate',
          'utimens', 'append']
@@ -268,7 +269,7 @@ def election(before, halted_at, seconds=12.0):
 def run_calls(mounts, targets, halted_at, offsets):
     """Start each call when it is due (pass 1: 1 s after the stop; pass 2: 20 s after it, and for a call on an old
     mount after its pass 1 returned), sample the slow ones, and resume the member when the last one has returned."""
-    waiting = [(due, p, call) for p, due in ((1, 1.0), (2, SECOND)) for call in only]
+    waiting = [(due, p, call) for p, due in ((1, FIRST), (2, SECOND)) for call in only]
     running, first_done = [], set()
     while waiting or running:
         el = time.monotonic() - halted_at
