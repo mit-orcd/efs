@@ -28,6 +28,7 @@ static const struct fuse_ctx *ll_ctx(void) {return NULL;}
 static int check_access(const struct efs_inode *p,uid_t u,gid_t g,int m) {(void)p;(void)u;(void)g;(void)m;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p) {(void)ino;p->mode=0100644;seen=deadline;return stat_rc;}
 '''+fn('efs_rc_to_errno')+r'''
+static int fuse_kill_privileges(fuse_ino_t i){(void)i;return 0;}
 static int efs_append_flush_report(const char *caller,efs_ino_t ino) {(void)caller;(void)ino;flushes++;seen=deadline;return flush_rc;}
 static int efs_client_truncate(efs_ino_t ino,uint64_t size) {(void)ino;(void)size;truncates++;return truncate_rc;}
 '''+fn('efs_fuse_truncate_run')+fn('efs_fuse_truncate_ino')+r'''

@@ -261,6 +261,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
+	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
 	python3 tests/test_k171_unit_gate.py
@@ -700,6 +701,10 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_dir_migrate_visibility.py
 	python3 tests/test_dir_migrate_route.py
 	python3 tests/test_access_permissions.py
+	python3 tests/test_five_permissions.py
+	python3 tests/test_write_privileges.py
+	python3 tests/test_permission_metadata_question.py
+	python3 tests/test_posix_identity.py
 	python3 tests/test_rename_flags.py
 	python3 tests/test_attribute_authority_errno.py
 	python3 tests/test_read_errno.py
