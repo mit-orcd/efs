@@ -74,6 +74,8 @@ unit_globals = ''.join(re.search(r'^static [^;=(]*\b' + n + r'\b[^;(]*;.*$', w, 
     'g_units', 'g_unit_mu', 'g_unit_cv', 'g_unit_sleepers', 'g_unit_writers', 'g_unit_writer_seq',
     'g_unit_gates', 'g_unit_version'))
 unit_globals += (re.search(r'^static unsigned g_unit_dead;$', w, re.M) or [''])[0] + '\n'  # absent on a base tree
+for pattern in (r'^static uint64_t g_unit_raised;.*$', r'^static __thread uint64_t t_gate_seen;$'):
+    unit_globals += (re.search(pattern, w, re.M) or [''])[0] + '\n'
 units = (re.search(r'^#define UNIT_BUCKETS.*$', w, re.M)[0] + '\n' + struct('unit_span') + struct('unit_ino') +
          struct('unit_gate') + unit_globals +
          ''.join(fn(w, n) for n in ('unit_find', 'unit_range', 'unit_gated', 'unit_wake')) +
@@ -232,7 +234,7 @@ int efs_client_append_turn_wait(struct efs_append_turn *t,unsigned ms){(void)t;(
 /* Another appender's publication, as open.c: seen without waiting, then waited for to the deadline. */
 static int publishing_now;static unsigned handoff_waits;
 static uint64_t efs_open_append_handoff(efs_ino_t i,int *publishing){(void)i;*publishing=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST);return 0;}
-static int efs_open_append_published_wait(efs_ino_t i){(void)i;
+static int efs_open_append_published_wait(efs_ino_t i,struct efs_wait *w){(void)i;(void)w;
  pthread_mutex_lock(&stub_mu);handoff_waits++;pthread_cond_broadcast(&stub_cv);
  while(__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)&&!efs_client_rpc_past_deadline())stub_wait();
  int rc=__atomic_load_n(&publishing_now,__ATOMIC_SEQ_CST)?EFS_ERR_BUSY:EFS_OK;

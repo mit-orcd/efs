@@ -34,6 +34,7 @@ source = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#define BASE_STEP(rc, call) ((rc) = (call)) /* K171: its deadline is not looked at here */
 #define DCACHE_NR 32
 #define DCACHE_SLOTS 65536
 #define DCACHE_SHARDS 64

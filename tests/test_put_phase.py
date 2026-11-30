@@ -130,6 +130,8 @@ uint64_t efs_put_phase_test_clock(int *ok){clock_calls++;*ok=1;return virtual_ns
 ''')
     # progress.c, report_clock_ms and the owner's usleep all use the virtual clock
     swap('static uint64_t stepped;\n', '')
+    swap('if(stepped)stepped+=attempt_ms;', '')
+    swap('sibling,attempt_ms;', 'sibling;')
     swap('uint64_t efs_wait_now_ms(void){struct timespec t;if(stepped)return stepped;'
          'clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}',
          'uint64_t efs_wait_now_ms(void){return virtual_ns/1000000;}')
