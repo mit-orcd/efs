@@ -51,8 +51,11 @@ from `harness-seconds.py` and the sum of `timings.tsv`.
   `faults/test_follower_bound --stalled-compactor` 4.2 and 3.2 s of 5 (devel 0.2, 0.3), `test_query_delta` with
   `EFS_QUERY_DELTA_DIRS=1` 5.3 and 4.2 s of 5 (devel 2.7, 1.9). Run alone, alternated, 5 times per tree, medians:
   `append_transaction` 2.8 and 2.8 s, `txn_retire` 10.1 and 10.2, `query_delta` 1.8 and 1.9, `follower_bound` 0.2 and
-  0.2. By inference the shorter harness tests change what runs beside them in the pool; the neighbours were not
-  measured. No row was changed.
+  0.2. For `test_query_delta`, the one of the four that the gate script times, the extra time is waiting, not work: user
+  plus system CPU 1.4 to 1.5 s in all four gates, wall 2.7 and 1.9 s on devel against 5.3 and 4.2, and over those
+  windows `md0`'s mean write latency was 0.4 and 0.7 ms against 4.7 and 6.2 (utilisation 51 and 60 % against 81 and 82;
+  2 or 3 samples each). What loaded the disk is not determined. For the other three, by inference the same: the shorter
+  harness tests change what runs beside them. No row was changed.
 - Over budget, change against devel: it adds `append_transaction` (both gates) and `query_delta` (one);
   `test_k131_rename_open` and `test_pack_compact_progress`, over in devel's first gate only, are under in both of the
   change's.
@@ -100,13 +103,13 @@ The K96 test, 15 runs per arm, beside a gate of devel (load average 18 to 42):
 - `k34_stop_put` took 38.3 s of 15 once (a gate of `80bfc0eec`), cause not established; not reproduced in 57 repeats on
   that tree.
 
-The commits are on no kept branch. The product change as patches (source, tests, scripts including `join-stop.py` and
-`join-hold-check.py`, which only work with it), on the ORCD shared home in `~/efs-artifacts/join-event-20261130/`:
+The commits are on no kept branch. The product change is kept as patches on the ORCD shared home, in
+`~/efs-artifacts/join-event-20261130/`:
 
-| Patch | Applies to | SHA256 |
-|---|---|---|
-| `join-product-80bfc0eec.diff.gz` | devel `de6538f3d` | `1d26e289225c2f7fdad872ff075f18c4194ae14dafd6ed904dc54a04b1a86e3b` |
-| `join-product-45399f8ba.diff.gz` | devel `93a80104b` | `daafeec60933c32fc3be4dc2826dcee7a7ae8bdd4158a654cf27160a2fed66c4` |
+| Patch | Applies to | Holds | SHA256 |
+|---|---|---|---|
+| `join-product-80bfc0eec.diff.gz` | devel `de6538f3d` | source and tests of the series, gates and sanitizer lists above | `1d26e289225c2f7fdad872ff075f18c4194ae14dafd6ed904dc54a04b1a86e3b` |
+| `join-product-45399f8ba.diff.gz` | devel `93a80104b` | source and tests of `45399f8ba`, with `join-stop.py` and `join-hold-check.py` (they only work with this change) | `daafeec60933c32fc3be4dc2826dcee7a7ae8bdd4158a654cf27160a2fed66c4` |
 
 Raw logs there (no stores or binaries): `base-de6538f3d.tar.gz`
 `d36ae2694e6b261bcd315c8075726515a94c158c3e4360442b5a70588f43995a`; `head-45399f8ba.tar.gz`
@@ -134,5 +137,5 @@ The suite's seconds and the failure and over-budget sets, one gate directory per
 /usr/bin/python3 scripts/evidence/gate-budget/harness-seconds.py TREE devel=G1/gate head1=G2/gate
 ```
 
-For the product table add a `wait` tree (devel's binaries with the new harness), apply the patch to `head`, and run
-with `ARMS="dev wait head"`.
+For the product table: `dev` at a patch's base, `head` with that patch applied to the base, `wait` a copy of `dev` with
+this change's `tests/k33_daemons.py`; run this change's script with `ARMS="dev wait head"`.
