@@ -423,9 +423,11 @@ the K171 stress and hook scripts as run, stores and logs of the three stranded r
 A run 11), logs of the other kept runs. The run tree `/tmp/efs-k204-9` was deleted.
 
 Captures of the fix: fcstor011 `~/efs-artifacts/k209-fix-20261130/` (`SHA256SUMS`, sha256
-`8fc1eab3d93abaca90c4b314fc8a86cab282b3910dff8b9305fdb926b2883688`; `PRUNED.txt`): unit, mutant, forced and timing logs,
+`4a723ba9dda8c8b72d25e6a1c6b1809406c2666f255f63e93707e75a2a98acc8`; `PRUNED.txt`): unit, mutant, forced and timing logs,
 the output of every series run above, the run scripts, and the member and mount logs of the kept fix and hooked runs.
-The member stores those runs left, the stranded one's included, were removed.
+`logs-late.tar.gz` and `kept-runs-control-recount-dbg.tar.gz` add the control, recount and debug-log series and the later
+unit logs. The member stores the kept runs left, the stranded ones' included, were removed, and the run tree
+`/tmp/efs-k204-10` was deleted.
 
 ## Not done, limits
 
