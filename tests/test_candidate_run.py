@@ -161,7 +161,7 @@ def batch_labels(root, command):
     words = command.split()
     if words[0].endswith('own_runs.sh'):
         names = re.search(rf'(?m)^\s*{words[-1]}\)\s+set -- (.*?);;', (root / words[0]).read_text())[1].split()
-        dirs = ('scripts/evidence/task-ey/controller/h', 'scripts/evidence/x6', 'scripts/evidence/task-gh')
+        dirs = ('scripts/evidence/task-ey/controller/h', 'scripts/evidence/x6', 'scripts/evidence/task-gh', 'scripts/evidence/task-gd/h')
         files = [next(root / d / f'{n}.cmds' for d in dirs if (root / d / f'{n}.cmds').is_file()) for n in names]
     else:
         files = [root / w for w in words if w.endswith('.cmds') and (root / w).is_file()]
@@ -203,7 +203,28 @@ class Plan(unittest.TestCase):
                                      recorded_heads(ROOT)), [])
         unanswered = [(r['row'], g) for r in cr.table(ROOT / 'scripts/candidate_plan.tsv') for g in r['groups'].split(',')
                       if g in cr.SUBLOGS and cr.gates_for(r['reps'], g) == ['-']]
-        self.assertEqual(unanswered, [('K043', 'OR')])  # rdma-h04 has no k43 repetition: a new `-` needs a ruling
+        self.assertEqual(unanswered, [])  # a new `-` needs a ruling
+
+    def test_k43_rdma_copy_stays_out_of_the_candidate_tree(self):
+        """The OR repetition runs a copy under $T that takes the batch's transport; a source line it cannot rewrite fails it."""
+        command = (ROOT / 'scripts/evidence/task-gd/h/k43-rdma-variant.cmds').read_text().rstrip('\n').split('\t')[2]
+        with tempfile.TemporaryDirectory(prefix='efs-k43-variant-') as d:
+            d = Path(d)
+            (d / 'bin').mkdir()
+            (d / 'bin/python3').write_text('#!/bin/sh\necho "$PYTHONPATH $1" > "$T/ran"\n')
+            (d / 'bin/python3').chmod(0o755)
+            (d / 'src/tests').mkdir(parents=True)
+            (d / 'src/tests/test_k43_coordinator_kill.py').write_text("env['EFS_TRANSPORT'] = 'other'\n")
+            for src, ok in ((ROOT, True), (d / 'src', False)):
+                t = d / f't{int(ok)}'
+                t.mkdir()
+                env = dict(os.environ, S=str(src), T=str(t), PATH=f'{d / "bin"}:{os.environ["PATH"]}')
+                p = subprocess.run(['bash', '-c', command], cwd=src, env=env, capture_output=True, text=True)
+                self.assertEqual((p.returncode == 0, (t / 'ran').exists()), (ok, ok), p.stderr)
+                self.assertFalse((Path(src) / 'tests/test_k43_rdma_variant.py').exists())
+            copy = (d / 't1/test_k43_rdma_variant.py').read_text()
+            self.assertIn("env['EFS_TRANSPORT'] = os.environ['EFS_TRANSPORT']", copy)
+            self.assertEqual((d / 't1/ran').read_text().split(), [f'{ROOT}/tests', str(d / 't1/test_k43_rdma_variant.py')])
 
     def test_gates_per_topology_and_recorded_heads(self):
         """A gate a cell's topology lacks (K178, K197) and a test timings.tsv cannot name (K031) are plan errors."""
