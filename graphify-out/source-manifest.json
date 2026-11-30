@@ -3597,7 +3597,7 @@
     "scripts/evidence/pump-logging/pump_logging_fsync_breakdown.sh": "0401b9f618ac264e0c93dc90a3e6e9b347700ecb610c3652c4b083595b529508",
     "scripts/evidence/pump-logging/pump_logging_fullfs.sh": "241e2182102e96a178b0a0c79620bdea3f107d23c48efbaf1824c1931dd7fda6",
     "scripts/evidence/pump-logging/pump_logging_measure.py": "a7a6b9ec1e640da301a440dec20b2b779fbcf721a0787bab8a433d3ee6e29886",
-    "scripts/evidence/pump-logging/pump_logging_profile.py": "9e6825b39ca735609a356539f67974066f63b6db2e702674a2358f10dddee763",
+    "scripts/evidence/pump-logging/pump_logging_profile.py": "b0a27744e7ae67fab9f2d576bc14eef4f740a915595bc12f1f440b0249618fa7",
     "scripts/evidence/pump-logging/pump_logging_slots.py": "10e4fb29d00e794b31415700acccbe974756ed6d3a820409a63f87502b4ccf73",
     "scripts/evidence/r3/actions.py": "95d6cc76a8e565efc3e62f6805068f67abf90197c138e8e45f308a47790d782e",
     "scripts/evidence/r3/byte_check.py": "a47940ed0a3aff0cb6f195ff646452f6fc4d6324bd25e5939765879b7d20fb00",
@@ -5048,7 +5048,7 @@
     "tests/test_pull_absent_drop.py": "0b0ee3f39fb20a753e095efeca0bf28db4305ccf8370be11d38e64ead8aa95fa",
     "tests/test_pull_deadline.py": "e1e3118294166f8d6dd55b9093c17acb35d055b41b4d9acc6f9560000b01f309",
     "tests/test_pull_group_boundary.py": "c0a8098c2aca130516feeae21f5938750b9991f265a678682f33bf86f8d2406e",
-    "tests/test_pump_logging.py": "d78407ec36ddb22c22e9dc16dbe7ef66121227469d5919cbeb6205fba963134d",
+    "tests/test_pump_logging.py": "010de63f9b2e96e2855ac9bbe09ecbc42b8891485cf06f292be1f1cadc0f7e91",
     "tests/test_put_drain.py": "17ba28e74b171e12f389b29950d22c99ced760f82cb6625d04829484ebf014d2",
     "tests/test_put_identity.py": "ce01448b0a34a11fc21a6023d40c30d51c2b4589d171738d3d850583ae9b6fca",
     "tests/test_put_orphan.c": "3d2babe0ea922f8cbea2fbe87daa56c849ba45079f641d3f25d67cefb60c372e",
@@ -5404,5 +5404,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7ffd613775008e8ba3804b09c01ee845100e1f9d"
+  "source_commit": "e0d74a62a63ba113efc6f83617aabc2c477c4ecd"
 }
