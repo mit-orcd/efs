@@ -2070,9 +2070,9 @@ static void *replay_fan_thread(void *arg)
                 (f->error == EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_DRAIN_BUDGET &&
                  rc != EFS_ERR_BUSY))
                 f->error = rc;
-            /* With no deadline of its caller's, a full store or a hard failure
+            /* In a wait scope with no deadline, a full store or a hard failure
              * ends the claims; a retry verdict leaves them to the wait above. */
-            if (!f->deadline && rc != EFS_ERR_BUSY &&
+            if (f->rec && !f->deadline && rc != EFS_ERR_BUSY &&
                 rc != EFS_ERR_DRAIN_BUDGET && rc != EFS_ERR_STALE)
                 f->next = f->n;
         }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Production STALE replay fan-out: stops claiming work once its budget expires, runs its threads
 in the submitter's pressure scope, wait scope and for its waiter, and a real error is not hidden by a budget
-cut. Without a deadline of the caller's it claims nothing after a full store or a hard failure, or after B without
-a replay done, whatever else the operation's record heard. The real progress.c with a stopped clock."""
+cut. In a wait scope it claims nothing after B without a replay done, whatever else the operation's record heard,
+and with no deadline either, nothing after a full store or a hard failure. The real progress.c with a stopped clock."""
 from pathlib import Path
 import re,subprocess,tempfile
 import linehooks
@@ -92,6 +92,9 @@ int main(void) {
   /* A caller with a deadline of its own goes on claiming after a refusal. */
   silence=0;h.deadline=UINT64_MAX;assert(RUN(EFS_ERR_QUOTA)==64&&h.error==EFS_ERR_QUOTA);
   efs_wait_scope_leave(&scope); }
+ /* ... and so does one outside any wait scope, deadline or not. */
+ { struct replay_fan u={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER};efs_wait_begin(&u.over);
+  verdict=EFS_ERR_QUOTA;calls=0;assert(!efs_wait_current());replay_fan_thread(&u);assert(calls==64&&u.error==EFS_ERR_QUOTA); }
  return 0;
 }
 '''
