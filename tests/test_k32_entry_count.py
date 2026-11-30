@@ -195,7 +195,7 @@ static struct efs_opid session;
 static struct efs_report_pubid pubid;
 static struct host_pub_unit *unit(efs_ino_t f, uint32_t ci0, uint32_t n)
 {
-    struct host_pub_unit *u = calloc(1, sizeof(*u));
+    struct host_pub_unit *u = calloc(1, sizeof(*u) + (size_t)n * HOST_REPORT_REC_LEN);
     assert(u && n <= EFS_PUB_UNIT_MAX);
     u->ino = f; u->ci0 = ci0; u->n = n;
     for (uint32_t i = 0; i < n; i++) {
@@ -301,7 +301,31 @@ int main(int argc, char **argv)
     for (unsigned k = 0; k < 70; k++) { *tail = unit(ino, 64 * k, 2); tail = &(*tail)->next; }
     assert(host_pub_set_len(head) == EFS_PUB_STAGE_RESOLVE_MAX);
     while (head) { x = head->next; free(head); head = x; }
-    printf("A checks: chunk once per set, one pin/DECIDE/RETIRE, STALE splits to units, BUSY stops, set breaks PASS\n");
+    /* K190: a set's id covers its records and claims but not their host time, so an identical resend joins it, also
+     * when the sets before it are gone from the resend; another claim or record is another transaction. */
+    {
+        struct host_pub_unit *u0 = unit(ino, 5000, 1), *u1 = unit(ino, 5001, 1), *u2 = unit(ino, 5002, 1);
+        struct efs_txid first, again;
+        struct efs_txn_parts parts;
+        u0->next = u1; u1->next = u2;
+        assert(host_pub_unit_txn(u0, 3, &session, &pubid, &first, &parts) == EFS_OK);
+        wr64be(u1->cmd[0] + 21, 12345);
+        assert(host_pub_unit_txn(u0, 3, &session, &pubid, &again, &parts) == EFS_OK);
+        assert(!memcmp(first.bytes, again.bytes, 16));
+        wr64be(u2->cmd[0] + 13, 7);
+        assert(host_pub_unit_txn(u0, 3, &session, &pubid, &again, &parts) == EFS_OK);
+        assert(memcmp(first.bytes, again.bytes, 16));
+        wr64be(u2->cmd[0] + 13, 0);
+        wr64be(u1->cmd[0] + HOST_PUBLISH_LEN, 99); /* the middle record's ticket */
+        assert(host_pub_unit_txn(u0, 3, &session, &pubid, &again, &parts) == EFS_OK);
+        assert(memcmp(first.bytes, again.bytes, 16));
+        assert(host_pub_unit_txn(u1, 2, &session, &pubid, &first, &parts) == EFS_OK);
+        u0->next = NULL; /* the resend after the first set applied */
+        assert(host_pub_unit_txn(u1, 2, &session, &pubid, &again, &parts) == EFS_OK);
+        assert(!memcmp(first.bytes, again.bytes, 16));
+        free(u0); free(u1); free(u2);
+    }
+    printf("A checks: chunk once per set, one pin/DECIDE/RETIRE, STALE splits to units, BUSY stops, set breaks, ids by records and claims PASS\n");
     efs_kv_mem_free(host.kv);
     return 0;
 }

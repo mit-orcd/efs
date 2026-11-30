@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""K190 piece 1: mutants of rule 1 and the devel control.
+
+piece1_mutants.py unit             each unit mutant in turn on this tree's raft_host.c, its test must fail; restored
+piece1_mutants.py apply NAME TREE  apply one mutant to TREE (a copy; build it and run the live test there)
+piece1_mutants.py control TREE     add to TREE (an unpacked devel) only this tree's refusal fault hook, no rule 1
+"""
+import subprocess, sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[3]
+MUTANTS = {  # name: (old, new, the test that must fail)
+    'keep-claims': ('                host_pub_cut_units(u, 1, end);\n', '                ;\n', 'tests/test_k190_cut.py'),
+    'no-move-down': ('                            from = lo;\n', '', 'tests/test_k190_cut.py'),
+    'id-without-claims': ('                hsh ^= x->cmd[i][j];\n', '                hsh ^= 0;\n',
+                          'tests/test_k32_entry_count.py'),
+    'refused-record-not-lost': ('                host_pub_cut_lose(&cut, recs[i].ino, recs[i].chunk_index);\n', '',
+                                'tests/test_k190_size_past_refused.py killed-single'),
+    'refused-unit-not-lost': ('                        host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index);\n',
+                              '                        ;\n', 'tests/test_k190_size_past_refused.py killed-units'),
+}
+
+
+def apply(tree, name):
+    path = Path(tree) / 'src/server/raft_host.c'
+    old, new, _ = MUTANTS[name]
+    text = path.read_text()
+    assert text.count(old) == 1, (name, text.count(old))
+    path.write_text(text.replace(old, new))
+
+
+def control(tree):
+    ours = (root / 'src/server/raft_host.c').read_text()
+    path = Path(tree) / 'src/server/raft_host.c'
+    text = path.read_text()
+    assert 'host_fault_report_refuse' not in text, 'TREE already has the hook'
+    a = ours.index('#if EFS_FAULTS\n/* Test-only (K190), the "every"')
+    block = ours[a:ours.index('\n/* K13:', a)]
+    c = ours.index('#if EFS_FAULTS\n    rc = activate ? EFS_OK : host_fault_report_refuse(rec);')
+    call = ours[c:ours.index('#endif\n', c) + 7]
+    for anchor, add in (('\n/* K13: every REPORT record', '\n' + block.rstrip('\n') + '\n'),
+                        ('    rc = host_pub_pack_inner(h, rec, size, hint, skip_ri, cached, session, activate,', call)):
+        assert text.count(anchor) == 1, anchor
+        text = text.replace(anchor, add + anchor)
+    path.write_text(text)
+
+
+def unit():
+    path = root / 'src/server/raft_host.c'
+    clean = path.read_bytes()
+    alive = []
+    for name, (_, _, test) in MUTANTS.items():
+        if 'size_past' in test:
+            continue
+        try:
+            apply(root, name)
+            r = subprocess.run([sys.executable] + test.split(), cwd=root, capture_output=True, text=True, timeout=240)
+        finally:
+            path.write_bytes(clean)
+        said = (r.stderr or r.stdout).strip().split('\n')
+        print(f'{name}: {test} rc={r.returncode} {"killed" if r.returncode else "SURVIVED"}: {said[-1][:160]}')
+        if not r.returncode:
+            alive.append(name)
+    assert not alive, alive
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'unit':
+        unit()
+    elif sys.argv[1] == 'apply':
+        apply(sys.argv[3], sys.argv[2])
+    elif sys.argv[1] == 'control':
+        control(sys.argv[2])
+    else:
+        sys.exit(__doc__)
