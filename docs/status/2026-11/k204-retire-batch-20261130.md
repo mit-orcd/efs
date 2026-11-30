@@ -4,7 +4,7 @@ Rows: [K204](../k/K204.md) (refused shrinks beside a writer); the cause is [the 
 Release gate: NOTRUN (the lead gates the landing). **Verdict: FAIL on one point of
 condition 2.** The clean-up lag is gone: with one member leading both groups `ftruncate()` `EBUSY` went from 39 calls in
 10 runs to 0 in 10. In that layout the writer got [`fsync()` `EIO`](#fsync-eio-beside-the-shrinks) 23 times against 9,
-and its `fsync()` p99 was 39 ms higher.
+and its `fsync()` p99 (median of the runs) was 39 ms higher.
 
 ## In POSIX terms
 
@@ -79,19 +79,41 @@ divergence. Findings, none changed in code:
 | Finding | Disposition |
 |---|---|
 | One refused retire: a forwarded batch counts all of it in `dec_retire_fail`, a local one all in `dec_retired` | counters only; documented in `apply-visibility.md` |
-| A batch refused or unanswered (`BUSY`, `NOT_PRIMARY`, timeout) leaves up to 96 decisions and marks to the sweep, which takes 32 a shard a pass (a single retire left one) | accepted, not measured on its own; the stress counts sweeper takes |
+| A batch refused or unanswered (`BUSY`, `NOT_PRIMARY`, timeout) leaves up to 96 decisions and marks to the sweep, which takes 32 a shard a pass (a single retire left one) | accepted, not measured on its own; no run of the new head had a sweeper take |
 | Shutdown can wait for two proposals (one per group) where it waited for one | accepted |
 | Finisher stack frame near the cap | gcc 11.5 `-fstack-usage`, `host_fin_thread`: 5,696 bytes, 6,832 with `EFS_FAULTS=1`, cap 8,192 |
-| 96 retires in one apply (96 scans of the shard's stages and marks) | the round time below includes it |
+| 96 retires in one apply (96 scans of the shard's stages and marks) | not measured at 96: the stress's largest round held 26 |
 | `scripts/evidence/k190/late_loss_hooks.py` and `scripts/evidence/pk/k152_instrument.py` patch a line this change removes | they reproduce on their pages' commits only |
 
 ## Tests
 
-RESULT_TESTS
+fcstor011, Nov 30, head `24f34c903` (this branch with devel `9a5b886d7`; the later commits add this page and evidence
+scripts). `git diff --binary 6ede10a1e 24f34c903` on the base tarball, `make -j20 all tests/faults/efsd libefs.a`:
+`tests/faults/efsd` `455b3eb5346da8cd`, `efs-fuse` `ed75cbb89fd94c22`, `raft_host.c` `4d8d8f6baba63cae`; 11 compiler
+warnings against 10 in the stress builds, the added one an unused variable in `tests/test_k211_pin_claim.c`, which this
+branch takes from devel. Every command ran in a private network namespace (loopback only, InfiniBand hidden).
+
+| Step | Result |
+|---|---|
+| `make -j16 test` | exit 0, 479 s; the RDMA harnesses, the RDMA memcheck gate and the cluster-script test NOTRUN |
+| `EFS_SAN_ONLY=apply_ring` TSan | PASS |
+| the 9 unit harnesses under ASan and UBSan | 9 of 9 |
+| the same under TSan | 8 of 9; `test_apply_unsupported.py` does not compile that way (gcc refuses `atomic_thread_fence` in `apply_ring.h` under `-fsanitize=thread` with `-Werror`); with `-Wno-tsan` added: exit 0, no report |
+| `test_txn_stack_frames.py` (gcc) | exit 0 |
+| `EFS_SAN_ONLY=k204_pin_finish_live` TSan | PASS |
+| the 90 listed truncate, report, rename and transaction commands | 90 of 90 |
+| on the Mac after the devel merge | 16 harnesses exit 0, `make docs-check` exit 0; stack frames NOTRUN with clang |
+
+Not run here: the whole budgeted gate (the lead's). Rerun: [`batch_gate.sh`](../../../scripts/evidence/k204/batch_gate.sh) `N`
+with its two lists copied to `/tmp/efs-k204-N/in/` as `units.txt` and `mounted.txt`, and the patch as
+`in/after.patch.gz`; then the one TSan command above with `CC="gcc -g -fsanitize=thread -Wno-tsan"`.
 
 ## Placed leadership: before and after
 
-fcstor011, Nov 30 about 20:00 to 21:06 UTC; 3 members on loopback TCP, `--quota 1G`, 2 mounts, 16 files: mount A one
+fcstor011 (24 cores, kernel 5.14.0-687.39.1.el9_8, `/tmp` on local md RAID), Nov 30 about 20:00 to 21:06 UTC. Builds
+(`tests/faults/efsd`, `efs-fuse`; 10 compiler warnings each): before `78bdaaf454da654a`, `2ba4e26e10da6015`; after
+`ef974263b8a8a4a6`, `cadc79a43d90d71e`. 3 members with no fault switched on, the store's default direct I/O, loopback
+TCP, `--quota 1G`, 2 mounts (the script's file calls without `O_DIRECT`), 16 files: mount A one
 thread a file (`pwrite()` 1 MiB, `fsync()`), mount B one `ftruncate()` every 0.3 s, 4 KiB off one file's far end in turn;
 150 s a run. Leadership of groups 0 and 2 placed before the mounts; no run changed leaders. 10, 10 and 3 pairs, all 46
 runs and the probe exit 0. Ranges are over a cell's runs.
@@ -150,14 +172,17 @@ What the file holds afterwards was not read.
 | mount's `report-no-progress` lines | 10 | 23 | 1 | 0 |
 | `fsync()` `EIO` | 9 | 23 | 1 | 0 |
 
-* **The chain.** The mount logs of the failed calls end `report-no-progress rounds=2`, `report-sync-fail ... rc=-14`.
+* **The chain.** The mount logs of the failed calls end `report-no-progress rounds=2`, `report-sync-fail ... rc=-14`
+  (every `report-no-progress` line of the 46 runs says 2 rounds).
   In the one case read in the member logs (after, one, run 6, inode 20481) each of the two rounds is a report refused
   `rc=-13` at the unit, then, on the resend under the same publication id, `txn-commit ... decide rc=-7 (finisher
   abort)` and a reply `rc=-14` (matched by time: the abort line names no transaction). This is the chain the
   [K211 page](k211-append-beside-pwrite-20261130.md#the-two-failures-without-the-stuck-state) traced for another
-  refusal: the resend loses to **its own** member's earlier abort. By reading, `host_pub_unit_commit`'s abort
-  (`host_pub_unit_abort`) records `ABORT` under the content-derived id, so no resend of that id can commit; no other
-  member's recovery is involved.
+  refusal: the resend loses to **its own** member's earlier abort. By reading: when a `PREPARE` is refused,
+  `host_pub_unit_commit` records `ABORT` for the transaction (`host_pub_unit_abort`) and answers `BUSY`; the mount sends
+  the same publication id again, whose commit meets that `ABORT` and is answered `STALE` so that the mount builds a new
+  publication; the report loop counts two such rounds as no progress. No other member's recovery is involved. In the case
+  read, the inode's next publication, 160 ms after the failed call, was applied.
 * **This change does not touch that path** (by reading): the unit's abort is proposed by the report itself, not through
   the finisher's queue, and the aborted verdict is kept after its retire. More shrinks get through, so more reports meet
   one. Why a member leading both groups turns more of them into `EIO` is not determined.
@@ -180,4 +205,8 @@ What the file holds afterwards was not read.
 
 ## Evidence
 
-RESULT_EVIDENCE
+Logs (not in Git): fcstor011 `~/efs-artifacts/k204-retire-batch-20261130/`: the stress run logs, every member and mount
+log of its 46 runs and the probe, the tables, this gate's logs and two earlier runs on earlier heads. `SHA256SUMS`
+sha256 `a8e566c409252cb65a9392029c3393ca927792e28a70afc4f73edafcbc3dded4`. Member stores, build trees and the work
+trees were deleted (`PRUNED.txt` there): the commits and the scripts rebuild them. Cleanup after a rerun:
+`~/bin/edelete --force --delete` on the run directory.

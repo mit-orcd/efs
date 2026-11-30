@@ -1,0 +1,9 @@
+test_fin_abort_handoff
+test_txn_batch_apply
+test_txn_batch_mixed
+test_host_read_deadline
+test_k165_drop_faults
+test_submit_unknown_tag
+test_txn_decision_sweep
+test_apply_unsupported
+test_k165_report_wait
