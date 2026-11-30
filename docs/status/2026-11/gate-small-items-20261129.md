@@ -1,7 +1,7 @@
 # Merge gate, second branch: near-limit tests and small items (2026-11-29)
 
 Purpose: the follow-ups of the [gate room work](gate-budget-20261129.md). Release gate: every merge into devel.
-Branch from devel `21e63d19a`; devel `48893f6a4` merged on Nov 30. No `tests/budgets.tsv` row, timeout or sleep
+Branch from devel `21e63d19a`; devel `48893f6a4` and `442c86344` merged on Nov 30. No `tests/budgets.tsv` row, timeout or sleep
 changed. **`test_k96_status_slots_live` is not fixed here**: the two cluster-formation changes of `a7332e225` were
 taken out after review (below).
 
@@ -114,7 +114,12 @@ The range now lives in `tests/k33_daemons.py`: with `EFS_EVIDENCE_PORTS=LOW-HIGH
 it, in the test and in every driver that inherits the environment. Unset, the kernel picks as before. `gate_ports.py`
 only sets the variable (default 18900 to 18999) and runs the script. Evidence scripts that replace `free_port`
 themselves are unchanged. Run again on `586f0011d`: PASS, 6 `efsd` processes, 5 distinct listening ports, none outside
-the range. Since review: a bind error other than "address in use" is raised as it is, and a low port
+the range. On `8c8e59501` (devel `442c86344` merged, which brought `EFS_EVIDENCE_REUSE` into the picker), 1 run each:
+PASS directly with the range (6 `efsd` processes, ports 18500 to 18504) and through `gate_ports.py` with
+`EFS_EVIDENCE_REUSE=1` (6 processes, ports 18500 to 18502), none outside (`efsd` `3a73b689`; logs in `range.tar.gz`
+beside `raw.tar.gz`, SHA256 `be33dc5e555cb5154d73465ee096165dd564da0a44d11a49c3cacb48c65465da`). By reading, not run:
+with `REUSE`, a child driver can take a port its parent holds and does not yet listen on, one more reason for one
+test per range. Since review: a bind error other than "address in use" is raised as it is, and a low port
 of 0 is refused (checked on the Mac: `0-5` refused, a busy port skipped, a used-up range and a foreign address
 reported).
 
@@ -382,4 +387,5 @@ fcstor007 (gcc 11.5, Python 3.9.25), private namespaces:
 | `test_get_integrity`, `test_host_outbox`, `test_k185_read`, `test_get_pool_budget`, `test_refit_test_budgets` | PASS, 1 run each |
 | `test_pub_stage` built with ASan and LeakSanitizer, devel test file | FAIL: 1,078,995 bytes leaked in 37,056 allocations |
 | The same, this branch | PASS |
+| The same on `8c8e59501`, with the test case devel added since | PASS |
 | TSan of the read-hole path with two workers | NOTRUN: no test on devel reaches it |
