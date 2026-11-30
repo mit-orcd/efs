@@ -3882,7 +3882,7 @@ Purpose: K171/K172, D64. Piece C removes the 30 s cap of `write()`, `close()` an
 | 5, append publication | `820569f4f` | None with the cap: failed publications of the file no longer restart a waiting `O_APPEND` `write()`'s 30 s |
 | 7, read of an old chunk | `442d873c0` | None with the cap: a writer with no deadline runs each such read as one step ending 30 s from its start, instead of `read.c`'s `ENOMEM` at 30 s or an untimed wait |
 | 8, `STALE` replay threads | `a8a660e48`, `9c090f049` | They work in the caller's wait scope, and claim no further chunk after 30 s without a replay done (until `9c090f049`: without progress of the operation) |
-| Review finding 1 | `9c090f049` | A background drain claims no further replay after one ended over quota or in a hard failure |
+| Review finding 1 | `9c090f049`, `31662a9a6` | A background drain claims no further replay after one ended over quota or in a hard failure |
 | Inner totals | `861550b1b` | The background pressure thread's drain is no longer cut at 30 s in all; a write-back job whose submitter has a scope and no deadline gets none (every submitter has one today) |
 
 Change 2 followed once the K176 session agreed in writing (below).
@@ -3950,9 +3950,9 @@ The other `test-long` commands above ran before this change, not after. The tree
 
 **What an application saw (by reading).** On devel the background pressure thread stops a file's drain 30 s after it started. On `aaed9705e` the drain had no end of its own while it holds the file's append stripe, so on a store that is freed and refilled it could hold it for about (chunks / 16) x 30 s or longer: `write()` on that file `-1 EAGAIN`, `fsync()` and `close()` `-1 EIO` at their own 30 s. Change 2 ends each single `PUT`, not the loop of replays around it.
 
-**The drain reaches that loop** (lines of `9c090f049`): `append.c:229` → `efs_client_report_pressure_ino` (`write.c:3865`, `:3869`) → `report_dirty_ino_complete` (`:3770`) → `report_dirty_ino_run` (`:3506`) → `report_replay_snapshot` (`:2848`) → `stale_repull_replay` (`:2455`) → `replay_fan_run`. The fan asked the operation's record, which every `PUT` acknowledgement and the reclaimed-room stamp of K176 renew, and went on claiming chunks after an error.
+**The drain reaches that loop** (lines of `31662a9a6`): `append.c:229` → `efs_client_report_pressure_ino` (`write.c:3865`, `:3869`) → `report_dirty_ino_complete` (`:3770`) → `report_dirty_ino_run` (`:3506`) → `report_replay_snapshot` (`:2848`) → `stale_repull_replay` (`:2455`) → `replay_fan_run`. The fan asked the operation's record, which every `PUT` acknowledgement and the reclaimed-room stamp of K176 renew, and went on claiming chunks after an error.
 
-**Now** (`replay_fan_thread`): the fan's own wait is renewed only by a replay that returned success, one of a set fixed when it began; nothing on the operation's record renews it. With no deadline of the caller's, a replay that ends in anything but `BUSY`, a scratch budget cut or `STALE` (so: over quota, `EIO`, `ENOMEM`, network, quorum, fence) ends the claims. A caller with a deadline claims after a failure as before. No new constant.
+**Now** (`replay_fan_thread`): the fan's own wait is renewed only by a replay that returned success, one of a set fixed when it began; nothing on the operation's record renews it. In a wait scope with no deadline, a replay that ends in anything but `BUSY`, a scratch budget cut or `STALE` (so: over quota, `EIO`, `ENOMEM`, network, quorum, fence) ends the claims. A caller with a deadline claims after a failure as before, and so does one outside any wait scope (an asynchronous `REPORT`). No new constant.
 
 **Where each loop of the background drain ends** (deadline 0):
 
@@ -3967,20 +3967,20 @@ The other `test-long` commands above ran before this change, not after. The tree
 
 So the drain ends after a finite number of such steps. It is not bounded by devel's 30 s: see the limit above. A stopped drain loses nothing: the `REPORT` merges its snapshot back and the bodies stay held. Second limit, for step 3: a replay counts only when done, so if each replay in flight takes over 30 s while its fragments are still acknowledged, the fan claims no more (`BUSY`). With the cap on, such a caller's deadline ends first.
 
-**Cases** (`test_replay_fan_budget.py`): over quota, `EIO` and `ENOMEM` stop the claims, alone and with 16 threads; `BUSY`, a budget cut and `STALE` do not; a replay that stamps the operation's record and fails `BUSY` after 30 s is the last claimed; replays that succeed after 30 s each keep it claiming; a caller with a deadline claims on. On `7a1523885` the first of these, the threaded one, the stamp one and the succeeding one fail; the others are behaviour it already had. 10 of 10 source mutants killed. `test_k170_replay_refusal.py` takes the moved helper.
+**Cases** (`test_replay_fan_budget.py`): over quota, `EIO` and `ENOMEM` stop the claims, alone and with 16 threads; `BUSY`, a budget cut and `STALE` do not; a replay that stamps the operation's record and fails `BUSY` after 30 s is the last claimed; replays that succeed after 30 s each keep it claiming; a caller with a deadline claims on, as does one outside a wait scope. On `aaed9705e` (its fan is byte-identical on `7a1523885`) the first of these, the threaded one, the stamp one and the succeeding one fail; the others are behaviour it already had. 11 of 11 source mutants killed. `test_k170_replay_refusal.py` takes the moved helper.
 
-**Runs.** Tree: merged head `5f2a7e928` (`9c090f049` with devel `524fd35d3`, which adds documents and scripts only). `xorinox`, as above; `efsd` `b04b8d2baf66226b`, `efs-fuse` `af03cd4b28073fb2`.
+**Runs.** Tree: merged head `92ed6be67` (`31662a9a6` with devel `fd1841340`, which adds documents and scripts only since the last merge with source). `xorinox`, as above; `efsd` `4b565df963a6af56`, `efs-fuse` `af28a8d3d6b68d25`. An earlier pass on `5f2a7e928`, before the stop was limited to wait scopes, gave the same results.
 
 | What | Command | Result |
 |---|---|---|
 | Build | `make -j16` | exit 0, no warning in `write.c` |
 | Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 141 s |
-| TSan, ASan/UBSan | `EFS_SAN_ONLY=replay_fan_budget bash tests/sanitizer_check.sh tsan` and `asan` | PASS |
+| TSan, ASan/UBSan | `EFS_SAN_ONLY="replay_fan_budget k170_replay_refusal" bash tests/sanitizer_check.sh tsan` and `asan` | PASS |
 | Mounted and long | `test_put_retry_budget.py`, `test_put_quota_reclaim.py`, `test_k176_full_store.py`, `test_k38_shared_chunk_pressure.py`, `test_k152_double_stale.py`, `test_k149_rename_stale_victim.py`, `test_k184_create_stale.py`, `test_client_memory.py`, `EFS_B_PHASES=full test_b_geometry.py`, one at a time | 9 of 9 PASS |
 | Tests that read `write.c` (Mac) | 63 files | 60 pass; `test_meta_flush_batch.py`, `test_node_waiter_cut.py` and `test_u1_flush_direct_mounted.py` need Linux or arguments |
-| `make docs-check` (Mac) | | exit 0 on `9c090f049` |
+| `make docs-check` (Mac) | | exit 0 on the head that holds this section |
 
-No mounted case reaches the new end: it needs a store refilled as fast as it is freed. Logs: `finding1/` beside the logs above (`SHA256SUMS` `0c6eb32995518933`). The tree on `xorinox` was deleted.
+No mounted case reaches the new end: it needs a store refilled as fast as it is freed. Logs: `finding1/` beside the logs above, the final runs in its `final/` (`SHA256SUMS` `e3d0d3b35f3a08bf`). The tree on `xorinox` was deleted.
 
 ### Owed by the later steps (from the review)
 
