@@ -77,8 +77,8 @@ operation-id record refused three times, the record held by an intent twice), wi
 The two causes add up to the busy replies in all three columns: no other busy answer and no other refused key kind was
 logged for these attempts. On `524fd35d3` three further attempts (2 RDMA, 1 TCP) met `STALE` on the same record and were
 run again by the member at once; two of those second runs were busy (counted above), one succeeded. On `c87f9eeff` no
-`STALE` was logged and the check wave 182 adds before the record's `PREPARE` refused nothing. Every `SETATTR` that got
-an id returned 0.
+`STALE` was logged, and no refusal by the check wave 182 adds to some `PREPARE`s; whether the record's `PREPARE` goes
+through that check was not traced. Every `SETATTR` that got an id returned 0.
 
 ## Why (from the trace, then the source)
 
