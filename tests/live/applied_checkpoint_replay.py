@@ -93,6 +93,55 @@ def fault_identity(processes, identities, endpoint, root, work):
     return dict(identity, endpoint=endpoint, physical_root=str(root), fixture_index=TARGET)
 
 
+def follower_transfers(statuses, target):
+    """Plan pre-fault transfers using actual member IDs, never fixture order."""
+    assert len(statuses)==4 and len({s['node_id'] for s in statuses})==4, 'incomplete owned membership'
+    selected=statuses[target]
+    assert all(row['hosted']==1 for row in selected['groups'].values()), 'fault target must host both groups'
+    def caught(status):
+        return all(row['hosted']==1 and row['role'] in ('LEADER','FOLLOWER')
+                   and not row['joint'] and not row['retired']
+                   and row['commit']>0 and row['applied']==row['commit']
+                   for row in status['groups'].values())
+    if not caught(selected):return []
+    alternates=[s for i,s in enumerate(statuses) if i!=target and caught(s)]
+    transfers=[]
+    for group,row in selected['groups'].items():
+        if row['role']!='LEADER':continue
+        assert row['leader']==selected['node_id']-1, ('leader ID basis mismatch',selected)
+        choices=[s for s in alternates if s['groups'][group]['role']=='FOLLOWER']
+        if choices:transfers.append((group,choices[0]['node_id']))
+    return transfers
+
+
+def place_follower(mgmt,endpoints,target,env,report,seconds=60):
+    """Checked operator setup, entirely within the existing admission budget."""
+    end=time.monotonic()+seconds
+    transfers=[]
+    def command(argv):
+        remaining=end-time.monotonic()
+        assert remaining>0, 'dual-group follower admission timed out'
+        return subprocess.run([str(mgmt),*argv],env=env,capture_output=True,text=True,timeout=remaining)
+    while time.monotonic()<end:
+        texts=[];statuses=[]
+        for endpoint in endpoints:
+            result=command(['raft-status',endpoint])
+            assert result.returncode==0, ('owned raft-status failed',endpoint,result.stdout,result.stderr)
+            texts.append(result.stdout);statuses.append(follower_status(result.stdout))
+        selected=statuses[target]
+        report(dict(selected,owned_status=texts,transfers=list(transfers)))
+        if selected['ready']:return selected
+        for group,member in follower_transfers(statuses,target):
+            result=command(['raft-step-down',endpoints[target],str(group),str(member)])
+            transfers.append(dict(group=group,target_member=member,rc=result.returncode,
+                                  stdout=result.stdout,stderr=result.stderr))
+            report(dict(selected,owned_status=texts,transfers=list(transfers)))
+            assert result.returncode==0 or re.search(r'\brc=-13\b',result.stdout), ('leadership transfer refused',transfers[-1])
+        remaining=end-time.monotonic()
+        if remaining>0:time.sleep(min(.25,remaining))
+    raise AssertionError('dual-group follower admission timed out')
+
+
 def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drained,servers):
     cursor_mode=os.environ.get('EFS_TEST_CURSOR_CHECKPOINT')=='1'
     target=TARGET;mgmt=Path(__file__).resolve().parents[2]/'efs-mgmt'
@@ -109,13 +158,15 @@ def exercise(args,work,roots,mount,run,start,stop,mount_client,unmount,wait,drai
     def checkpoints():
         return marker_hints(roots[target])
     root=mount/'checkpoint-replay';root.mkdir();parent_ino=root.stat().st_ino;warm=root/'warm';warm.write_bytes(b'checkpoint baseline')
-    def admitted():
-        text=run([mgmt,'raft-status',endpoint],capture_output=True,text=True).stdout
-        admission=follower_status(text)
+    endpoints=[f'127.0.0.1:{args.port+i}' for i in range(len(roots))]
+    owned_endpoints=[str(proc.args[proc.args.index('--listen')+1]) if '--listen' in proc.args
+                     else str(proc.args[1]) for proc in servers]
+    assert len(owned_endpoints)==len(set(owned_endpoints))==4 and set(owned_endpoints)==set(endpoints), 'owned endpoint mismatch'
+    def report_admission(admission):
         selected_identity.update(admission)
         (work/'applied-checkpoint-admission.json').write_text(json.dumps(selected_identity,indent=2))
-        return admission['ready']
-    wait(admitted,'checkpoint dual-group follower initial apply',60)
+    admission=place_follower(mgmt,endpoints,target,env,report_admission)
+    assert admission['ready'], admission
     time.sleep(1.2)
     baseline=checkpoints();old=hint_indexes(baseline)
     fault_log_start=len(fault_log.read_text())

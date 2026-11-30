@@ -73,6 +73,87 @@ class Oracle(unittest.TestCase):
         self.assertIn('a.applied_checkpoint_replay_only and i == applied_target', branches)
         self.assertIn('a.kv_wal_persistence_only and i == 2', branches)
 
+    @staticmethod
+    def placement():
+        def status(node, roles, hosted=(1,1)):
+            lines=['node %d root=1 salt=7 groups=2' % node]
+            for group,role,host in zip((0,2),roles,hosted):
+                leader=node-1 if role=='LEADER' else (2 if group==0 else 1)
+                lines.append(' group %d hosted=%d role=%s leader=%d term=1 commit=21 applied=21 voters=0x7 joint=0 retired=0' % (group,host,role,leader))
+            return '\n'.join(lines)+'\n'
+        return [status(1,('FOLLOWER','FOLLOWER'),(1,0)),
+                status(3,('LEADER','FOLLOWER')),
+                status(4,('FOLLOWER','FOLLOWER'),(0,1)),
+                status(2,('FOLLOWER','LEADER'))]
+
+    def test_checked_transfer_uses_actual_member_id(self):
+        statuses=[replay.follower_status(text) for text in self.placement()]
+        self.assertFalse(statuses[3]['ready'])
+        self.assertEqual(replay.follower_transfers(statuses,3),[(2,3)])
+        import copy
+        for field,value in (('hosted',0),('joint',1),('retired',1),('applied',20),('role','LEADER')):
+            changed=copy.deepcopy(statuses)
+            changed[1]['groups'][2][field]=value
+            self.assertEqual(replay.follower_transfers(changed,3),[])
+        with self.assertRaises(AssertionError):
+            replay.follower_transfers(statuses[:3],2)
+        changed=copy.deepcopy(statuses);changed[3]['groups'][0]['hosted']=0
+        with self.assertRaises(AssertionError):
+            replay.follower_transfers(changed,3)
+
+    def test_placement_checked_before_fault_arm_and_shared_budget(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        endpoints=['127.0.0.1:'+str(22500+i) for i in range(4)]
+        now=[0.0];commands=[];reports=[];transferred=[False]
+        def run(argv,**kwargs):
+            commands.append((argv,kwargs['timeout']))
+            self.assertAlmostEqual(kwargs['timeout'],60-now[0])
+            now[0]+=.1
+            if argv[1]=='raft-step-down':
+                self.assertEqual(argv[2:],[endpoints[3],'2','3'])
+                transferred[0]=True
+                return SimpleNamespace(returncode=0,stdout='raft-step-down rc=0',stderr='')
+            text=self.placement()[endpoints.index(argv[2])]
+            if transferred[0] and argv[2]==endpoints[3]:
+                text=text.replace('role=LEADER leader=1','role=FOLLOWER leader=2')
+            return SimpleNamespace(returncode=0,stdout=text,stderr='')
+        def sleep(seconds):now[0]+=seconds
+        with patch.object(replay.time,'monotonic',side_effect=lambda:now[0]), \
+                patch.object(replay.time,'sleep',side_effect=sleep), \
+                patch.object(replay.subprocess,'run',side_effect=run):
+            result=replay.place_follower('/fixture/efs-mgmt',endpoints,3,{},reports.append)
+        self.assertTrue(result['ready'])
+        self.assertTrue(reports[-1]['transfers'])
+        self.assertTrue(all(command[1] in ('raft-status','raft-step-down') for command,_ in commands))
+        # Gate arming stays after successful admission in the actual exercise.
+        tree=ast.parse(SOURCE.read_text())
+        exercise=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='exercise')
+        calls=[n for n in ast.walk(exercise) if isinstance(n,ast.Call)]
+        admission=next(n.lineno for n in calls if isinstance(n.func,ast.Name) and n.func.id=='place_follower')
+        arm=next(n.lineno for n in calls if isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name)
+                 and n.func.value.id=='gate' and n.func.attr=='touch')
+        self.assertLess(admission,arm)
+
+    def test_placement_timeout_and_unknown_transfer_fail_closed(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        endpoints=['127.0.0.1:'+str(22500+i) for i in range(4)]
+        now=[0.0];commands=[]
+        def run(argv,**kwargs):
+            commands.append(argv)
+            now[0]+=kwargs['timeout']
+            return SimpleNamespace(returncode=0,stdout=self.placement()[0],stderr='')
+        with patch.object(replay.time,'monotonic',side_effect=lambda:now[0]), \
+                patch.object(replay.subprocess,'run',side_effect=run),self.assertRaisesRegex(AssertionError,'timed out'):
+            replay.place_follower('/fixture/efs-mgmt',endpoints,3,{},lambda x:None)
+        self.assertEqual(len(commands),1)
+        def refused(argv,**kwargs):
+            if argv[1]=='raft-step-down':return SimpleNamespace(returncode=1,stdout='rc=-1',stderr='')
+            return SimpleNamespace(returncode=0,stdout=self.placement()[endpoints.index(argv[2])],stderr='')
+        with patch.object(replay.subprocess,'run',side_effect=refused),self.assertRaisesRegex(AssertionError,'transfer refused'):
+            replay.place_follower('/fixture/efs-mgmt',endpoints,3,{},lambda x:None)
+
     def test_absent_hints_require_covering_cold_cursors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
