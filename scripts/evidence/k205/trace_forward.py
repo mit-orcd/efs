@@ -8,6 +8,9 @@ Evidence runs only; not for a commit to src/ (the unit tests that slice these tw
       reply the receiver's; resend=1 when host_remote_cmd_impl picks a member and sends again.
   raft-host: forward-slow rpc=  to= ms= rc=
       one forwarded inode RPC (host_inode_rpc_peer) that took 1 s or more.
+  raft-host: forward-mark-end cmd=  sub=  group= asks= refused= ms= rc=
+      a re-sent command that a down mark cut, when it ends: asks counts exchanges, refused those refused before any
+      byte by a mark that arrived while the connection was being got (these print no forward-slow line).
   raft-host: truncate-end ino= rc= ms=
       a shrinking or growing truncate handler that ended not OK, or after 1 s or more. get/capture/pin/propose count the
       attempts that ended not OK at that step (row read, pin capture, pin PREPARE, entry).
@@ -36,7 +39,10 @@ replace_once('''        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_m
         uint64_t t0 = now_us_();
         rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);
         uint64_t us = now_us_() - t0;
-        if (us >= 1000000ull || rc != EFS_OK || rep->rc != EFS_OK)
+        int refused = rc != EFS_OK && us < 1000ull && host_submit_fwd && host_submit_fwd->lw.cut == HOST_CUT_MARK;
+        k205_asks++;
+        k205_refused += refused;
+        if (!refused && (us >= 1000000ull || rc != EFS_OK || rep->rc != EFS_OK))
             efs_telemetry_log(0,
                     "raft-host: forward-slow cmd=%u sub=%u group=%u to=%d ms=%llu rc=%d reply=%d leader_sent=%d leader_now=%d resend=%d\\n",
                     clen ? cmd[0] : 0u, clen > 1 ? cmd[1] : 0u, group, rid, (unsigned long long)(us / 1000ull), rc,
@@ -44,22 +50,16 @@ replace_once('''        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_m
                     (rc != EFS_OK || rep->rc == EFS_ERR_NOT_PRIMARY) && !host_past_deadline(&end));
         if (rc != EFS_OK) {
 ''')
-replace_once('''    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0) {
-        server_peer_conn_drop(host, port, pc);
-        return -1;
-    }
-    if (efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
-        server_peer_conn_drop(host, port, pc);
+replace_once('''    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+        efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
 ''', '''    uint64_t t0 = now_us_();
-    int io = efs_conn_send_msg(pc, req_type, req, reqlen);
-    if (io == 0)
-        io = efs_conn_recv_msg(pc, &rtype, &reply, &rlen);
+    int io = efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+             efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0;
     uint64_t us = now_us_() - t0;
     if (us >= 1000000ull)
         efs_telemetry_log(0, "raft-host: forward-slow rpc=%u to=%d ms=%llu rc=%d\\n",
-                req_type, rid, (unsigned long long)(us / 1000ull), io);
-    if (io != 0) {
-        server_peer_conn_drop(host, port, pc);
+                req_type, rid, (unsigned long long)(us / 1000ull), -io);
+    if (io) {
 ''')
 replace_once('''    free(plan);
     if (rc != EFS_OK)
@@ -127,5 +127,32 @@ replace_once('''    for (i = 0; i < n && h->gc_running && __atomic_load_n(&h->ru
     for (i = 0; i < n && h->gc_running && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
         uint64_t born = txid_ns(&recs[i].t);
         uint32_t coord''')
+replace_once('''static int host_remote_cmd_impl(''', '''static __thread unsigned k205_asks, k205_refused;
+#define K205_MARK_END(out) do { if (k205_mark) efs_telemetry_log(0, \\
+        "raft-host: forward-mark-end cmd=%u sub=%u group=%u asks=%u refused=%u ms=%llu rc=%d\\n", cmd[0], \\
+        clen > 1 ? cmd[1] : 0u, group, k205_asks - k205_a0, k205_refused - k205_r0, \\
+        (unsigned long long)((now_us_() - k205_m0) / 1000ull), (out)); } while (0)
+static int host_remote_cmd_impl(''')
+replace_once('''    struct host_fwd f = {.end_us = efs_iostats_now_us() + EFS_IO_TIMEOUT_MS * 1000ull};
+''', '''    struct host_fwd f = {.end_us = efs_iostats_now_us() + EFS_IO_TIMEOUT_MS * 1000ull};
+    uint64_t k205_m0 = now_us_();
+    unsigned k205_a0 = k205_asks, k205_r0 = k205_refused;
+    int k205_mark = 0;
+''')
+replace_once('''            if (rep->rc != EFS_ERR_NOT_PRIMARY)
+                return rep->rc;
+            led''', '''            if (rep->rc != EFS_ERR_NOT_PRIMARY) {
+                K205_MARK_END(rep->rc);
+                return rep->rc;
+            }
+            led''')
+replace_once('''        if (!f.lost)
+            return f.cut && none ? EFS_ERR_IO : rc;
+''', '''        if (!f.lost) {
+            K205_MARK_END(f.cut && none ? EFS_ERR_IO : rc);
+            return f.cut && none ? EFS_ERR_IO : rc;
+        }
+        k205_mark |= f.lw.cut == HOST_CUT_MARK;
+''')
 path.write_text(text)
 print('traced', path)

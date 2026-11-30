@@ -2,9 +2,9 @@
 """Execute LOOKUP handler and peer receive boundaries with exact new frames."""
 from pathlib import Path
 import subprocess,tempfile
+import csrc
 root=Path(__file__).resolve().parents[1]
-host=(root/'src/server/raft_host.c').read_text()
-a=host.index('static int host_inode_rpc_peer(');peer=host[a:host.index('\n}',a)+2]
+peer=csrc.inode_peer()
 handler=(root/'src/server/handler.c').read_text()
 a=handler.index('        case EFS_MSG_INODE_LOOKUP: {');case=handler[a:handler.index('        case EFS_MSG_INODE_CREATE:',a)]
 code=r'''
@@ -12,8 +12,9 @@ code=r'''
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-struct efs_raft_host {int raft_id;};
-struct efs_conn {int unused;};static struct efs_conn connection;
+struct group_views {int unused;};
+struct efs_raft_host {int raft_id;struct group_views gv;};
+struct efs_conn {int fd;};static struct efs_conn connection;
 static int delta,bad_type,drops,releases,sends,host_calls;
 static int peer_addr(struct efs_raft_host*h,int id,char*name,size_t cap,uint16_t*port){(void)h;(void)id;strncpy(name,"127.0.0.1",cap);*port=19001;return 0;}
 static struct efs_conn *server_peer_conn_get(const char*h,uint16_t p){(void)h;(void)p;return &connection;}

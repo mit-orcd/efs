@@ -940,6 +940,14 @@ uint64_t server_member_identity(uint64_t *cluster, int *formed)
 }
 
 
+void server_raft_host_peers_heard(uint32_t missed, uint32_t marked)
+{
+    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+
+    if (h)
+        host_peers_heard(&h->gv, missed, marked);
+}
+
 static int hosts_group(int raft_id, uint32_t voters)
 {
     if (raft_id < 0 || raft_id >= EFS_RAFT_MAX_PEERS)
@@ -5101,23 +5109,42 @@ static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *grou
     return 1;
 }
 
+/* K205: members that answered the last heartbeat probe come first, then those that missed it, then those
+ * marked down: a preference, so a mistaken verdict never leaves a request without a peer. A leader that did
+ * not answer, or is marked, is passed over only on a first try (skip < 0); a marked remembered one is also
+ * forgotten. Named again after another member answered, it is picked. */
 static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng,
                           int skip)
 {
-    int rid;
+    uint32_t missed, marked;
+    int rid, best = -1, rank = 3;
 
+    host_peers_get(&h->gv, &missed, &marked);
     if (ng == 1) {
         rid = host_fwd_leader_pick(h, groups[0], skip);
-        if (rid >= 0)
-            return rid;
+        if (rid >= 0) {
+            if (skip >= 0 || !((missed | marked) >> rid & 1u))
+                return rid;
+            if (marked >> rid & 1u) {
+                int old = rid;
+                (void)__atomic_compare_exchange_n(&g_fwd_leader[groups[0] >> 1], &old, -1, 0,
+                                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+            } else {
+                best = rid;
+                rank = 1;
+            }
+        }
     }
     for (rid = 0; rid < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); rid++) {
         if (rid == h->raft_id || rid == skip)
             continue;
-        if (host_peer_hosts(h, rid, groups, ng))
-            return rid;
+        int r = marked >> rid & 1u ? 2 : missed >> rid & 1u ? 1 : 0;
+        if (r < rank && host_peer_hosts(h, rid, groups, ng)) {
+            best = rid;
+            rank = r;
+        }
     }
-    return -1;
+    return best;
 }
 
 /* K168: what this member knows about a peer's liveness, as the packer's placement
@@ -5267,7 +5294,8 @@ static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 }
 
 /* K205: set by host_remote_cmd_resend around its host_remote_cmd_impl call; this thread's exchanges then
- * end when the group has another leader (group_view.h), and share one transport budget. */
+ * end when the group has another leader or the target is marked down (group_view.h), and share one
+ * transport budget. */
 struct host_fwd {
     struct host_leader_wait lw;
     uint64_t end_us; /* efs_iostats_now_us(): the 30 s transport budget of all copies together */
@@ -5437,6 +5465,11 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
      * rather than failing the client's op or parking on a chain of
      * forwards. Each retry re-reads the local replica's leader view. */
     host_deadline_us(&end, (long)HOST_READ_TRIES * HOST_TICK_US);
+    /* K205: the caller read this earlier; a member marked since then is not asked on its word alone. */
+    uint32_t missed, marked;
+    host_peers_get(&h->gv, &missed, &marked);
+    if (prefer_rid >= 0 && prefer_rid < 32 && marked >> prefer_rid & 1u)
+        prefer_rid = -1;
     for (;;) {
         /* Inherited read scope bounds routing retries; mutations keep their
          * existing uncertainty handling. */
@@ -5466,7 +5499,9 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
         int io_ms=host_submit_read_only(cmd,clen)?HOST_READ_TRIES*HOST_TICK_US/1000:EFS_IO_TIMEOUT_MS;
         rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);
         if (rc != EFS_OK) {
-            if (host_past_deadline(&end))
+            /* K205: a new mark ends this routing call: the next copy starts after it. */
+            if (host_past_deadline(&end) ||
+                (host_submit_fwd && host_submit_fwd->lw.cut == HOST_CUT_MARK))
                 return rc;
             usleep(HOST_TICK_US);
             skip = rid;
@@ -5496,14 +5531,19 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
 
 
 /* K205: the commands a forwarder may send again while an earlier copy may still apply, in either order:
- * each applies as a no-op on its own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner
- * tag only (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
+ * the two reads (session owner lookup, expiry policy), which write nothing, and four that apply as a no-op
+ * on their own done state (tests/test_txn_batch_apply.py). A TXN_BATCH holds one inner tag only
+ * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
         return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP);
+    if (cmd[0] == EFS_MD_CMD_SESSION)
+        return clen > 1 && cmd[1] == HOST_SESS_GET;
+    if (cmd[0] == EFS_MD_REQ_EXPIRY_SWITCH)
+        return clen == 1;
     return cmd[0] == EFS_MD_CMD_DECIDE || cmd[0] == EFS_MD_CMD_RESOLVE || cmd[0] == EFS_MD_CMD_DROP ||
            cmd[0] == EFS_MD_CMD_TXN_RETIRE;
 }
@@ -5528,11 +5568,12 @@ static void host_submit_self(uint8_t group, const uint8_t *cmd, uint32_t clen,
         free(payload);
 }
 
-/* K205: a resendable command does not wait out the transport bound on a member that stopped leading. The
- * exchange ends when the local replica learns another leader, and the command goes to that leader, which
- * may be this member. host_remote_cmd_impl runs once per copy, so its routing window starts again after
- * a cut; the transport bound is one budget for all copies. Once a copy was cut its outcome is unknown, so
- * anything but a verdict ends as the transport failure it would have been. */
+/* K205: a resendable command does not wait out the transport bound on a member that stopped leading or is
+ * newly marked down. The exchange ends when the local replica learns another leader, or at the mark, and the
+ * command goes to whoever the next answer names, which may be this member or the marked one again.
+ * host_remote_cmd_impl runs once per copy, so its routing window starts again after a cut; the transport
+ * bound is one budget for all copies. Once a copy was cut its outcome is unknown, so anything but a verdict
+ * ends as the transport failure it would have been. */
 static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
                                   const uint8_t *cmd, uint32_t clen,
                                   struct efs_msg_raft_mkfs_reply *rep, int prefer_rid)
@@ -5555,11 +5596,13 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
         host_submit_fwd = &f;
         int rc = host_remote_cmd_impl(h, group, cmd, clen, rep, prefer_rid);
         host_submit_fwd = NULL;
+        int none = rc != EFS_OK && (!f.replied || rc == EFS_ERR_NOT_PRIMARY); /* no verdict */
         if (!f.lost)
-            return f.cut && rc != EFS_OK && (!f.replied || rc == EFS_ERR_NOT_PRIMARY) ? EFS_ERR_IO : rc;
+            return f.cut && none ? EFS_ERR_IO : rc;
         prefer_rid = -1;
-        efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d\n",
-                cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group));
+        efs_telemetry_log(0, "raft-host: forward-cut cmd=%u sub=%u group=%u to=%d leader=%d why=%s\n",
+                cmd[0], clen > 1 ? cmd[1] : 0u, group, f.lw.target, host_local_leader(h, group),
+                f.lw.cut == HOST_CUT_MARK ? "mark" : "leader");
     }
 }
 
@@ -6474,6 +6517,40 @@ static int host_propose_wait(struct efs_raft_host *h, uint8_t group,
     return host_propose_wait_idx(h, group, cmd, clen, hint, NULL);
 }
 
+/* K205: the inode requests a down mark may end, because the caller then asks the next member while the first
+ * copy may still be served: reads, and the two changes for which a second copy in flight is shown to apply
+ * once and answer the stored verdict, since the apply reads the receipt first (tests/test_u4_hold_receipt.py,
+ * test_u4_flock_receipt.py). A change is told to carry that identity by its length (host_fwd_*). Each type
+ * listed has one sender, which tries the next member after a failed exchange. Every other request keeps the
+ * full wait. */
+static int host_inode_resendable(uint8_t req_type, uint32_t reqlen)
+{
+    switch (req_type) {
+    case EFS_MSG_INODE_GETATTR: case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_LOOKUP_PATH:
+    case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_GETCHUNKS:
+    case EFS_MSG_INODE_APPEND_HOLDERS:
+        return 1;
+    case EFS_MSG_INODE_HOLD: return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
+    /* the nonblocking lock; the longer, retained form is not covered */
+    case EFS_MSG_INODE_FLOCK:
+        return reqlen == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
+    }
+    return 0;
+}
+
+/* The exchange of one forward is over. A wait is disarmed before its connection leaves this call, and a
+ * connection that was cut, even after its reply arrived, is not pooled. */
+static void host_inode_peer_done(const char *host, uint16_t port, struct efs_conn *pc,
+                                 struct host_leader_wait *w, int ok)
+{
+    if (w)
+        host_leader_wait_disarm(w);
+    if (ok && !(w && w->cut))
+        server_peer_conn_release(host, port, pc);
+    else
+        server_peer_conn_drop(host, port, pc);
+}
+
 static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_type,
                                const void *req, uint32_t reqlen,
                                uint8_t reply_type, void *out, uint32_t outlen)
@@ -6489,29 +6566,40 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         return -1;
     if (peer_addr(h, rid, host, sizeof(host), &port) != 0)
         return -1;
-    pc = server_peer_conn_get(host, port);
-    if (!pc)
-        return -1;
-    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0) {
-        server_peer_conn_drop(host, port, pc);
-        return -1;
+    struct host_leader_wait wait, *w = NULL;
+    if (host_inode_resendable(req_type, reqlen)) {
+        w = &wait;
+        host_leader_wait_begin(w, &h->gv, HOST_WAIT_NO_GROUP);
+        w->target = rid;
+        const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, w, &w->cut};
+        pc = server_peer_conn_get_armed(host, port, &ar);
+    } else {
+        pc = server_peer_conn_get(host, port);
     }
-    if (efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
+    if (!pc)
+        goto cut_log;
+    /* A dial that was cut can still hand back its connection; a pooled one is armed here. */
+    if (w && (w->cut || host_leader_wait_arm(pc->fd, w))) {
         server_peer_conn_drop(host, port, pc);
-        return -1;
+        goto cut_log;
+    }
+    if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+        efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
+        host_inode_peer_done(host, port, pc, w, 0);
+        goto cut_log;
     }
     if (rtype == reply_type && reply_type == EFS_MSG_INODE_READDIR_REPLY &&
         outlen == sizeof(struct efs_msg_inode_readdir_reply)) {
         if (reqlen != sizeof(struct efs_msg_inode_readdir) ||
             efs_readdir_reply_for_req_ok(req, reply, rlen) != EFS_OK) {
             free(reply);
-            server_peer_conn_drop(host, port, pc);
+            host_inode_peer_done(host, port, pc, w, 0);
             return -1;
         }
         memset(out, 0, outlen);
         memcpy(out, reply, rlen);
         free(reply);
-        server_peer_conn_release(host, port, pc);
+        host_inode_peer_done(host, port, pc, w, 1);
         return 0;
     }
     /* GETCHUNKS replies are variable length (header + count records);
@@ -6522,19 +6610,23 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         memset(out, 0, outlen);
         memcpy(out, reply, rlen);
         free(reply);
-        server_peer_conn_release(host, port, pc);
+        host_inode_peer_done(host, port, pc, w, 1);
         return 0;
     }
     if (rtype != reply_type || rlen < outlen ||
         (reply_type == EFS_MSG_INODE_LOOKUP_REPLY && rlen != sizeof(struct efs_msg_inode_lookup_reply))) {
         free(reply);
-        server_peer_conn_drop(host, port, pc);
+        host_inode_peer_done(host, port, pc, w, 0);
         return -1;
     }
     memcpy(out, reply, outlen);
     free(reply);
-    server_peer_conn_release(host, port, pc);
+    host_inode_peer_done(host, port, pc, w, 1);
     return 0;
+cut_log:
+    if (w && w->cut)
+        efs_telemetry_log(0, "raft-host: forward-cut rpc=%u to=%d why=mark\n", req_type, rid);
+    return -1;
 }
 
 /* Bounce an inode RPC to a peer that hosts every listed group. Never

@@ -246,7 +246,8 @@ Merged with devel `f3ffafffd` as `805b7ed76` (one conflict, `tests/budgets.tsv`:
 
 ### Limits
 
-* Not covered: a member with no replica of the command's group (6 and 9 members) has no view to cut on; a forward to a hinted member is cut only by a newer view; the dial before the peer pool (`efs_connect_tcp` itself) is not shut down.
+* From 4 members up the cut applies only where the forwarding member holds a replica of the target group; a command forwarded from a member without one waits the full 30 s (none of the four commands did so in 24 six-member runs). A wait on a member marked down is ended by the mark: [K205 down mark](k205-down-mark-20261129.md).
+* Not covered: a forward to a hinted member is cut only by a newer view; the dial before the peer pool (`efs_connect_tcp` itself) is not shut down.
 * The mounted test covers only the batched RESOLVE: the stopped member never receives that copy, so nothing is applied twice live. No mounted case for a plain DECIDE, DROP or TXN_RETIRE, for the self-leader submit, or for a PREPARE still taking 30 s.
 * Dials cut by a view change never mark a member down; dials that fail on their own still do. A healthy pooled connection is discarded when the leader moved while the call waited for it. A second TXN_RETIRE runs the bounded tombstone reclaim again.
 * Does not address K204 causes M1 and M2, or K205 path b (client side).

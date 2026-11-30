@@ -54,7 +54,7 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  assert(!efs_meta_apply_get_inode(kv,42,&row));row.mode=0040755;assert(!efs_kv_key_inode(efs_kv_inode_shard(42),42,k,&kn));assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
  assert(hold(kv,23,16,0,2)==EFS_ERR_INVAL);row.mode=0100644;assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
  assert(hold(kv,23,16,0,2)==EFS_ERR_INVAL);close_marker(kv,17);
- efs_kv_mem_free(kv);puts("HOLD: delayed OPEN/CLOSE, byte-restart, atomic failure/close obligation, full window, fencing and guarded adoption boundary PASS");}
+ efs_kv_mem_free(kv);puts("HOLD: two copies in flight, delayed OPEN/CLOSE, byte-restart, atomic failure/close obligation, full window, fencing and guarded adoption boundary PASS");}
 '''
 host_path=Path(os.environ.get('EFS_U4_HOLD_HOST_SOURCE',root/'src/server/raft_host.c'))
 host=host_path.read_text()
@@ -65,10 +65,37 @@ group_start=host.index('    if(cmd[0]==EFS_MD_CMD_SESSION && clen>=2 && cmd[1]==
 group_end=host.index('    if(cmd[0]==EFS_MD_CMD_SESSION',group_start+5)
 apply=('static int apply_hold_record(struct efs_raft_host*h,const uint8_t*cmd,uint32_t clen,uint8_t group){if(clen<18)return EFS_ERR_UNSUPPORTED;uint8_t uuid[16];memcpy(uuid,cmd+2,16);int rc=EFS_ERR_UNSUPPORTED;'+host[group_start:group_end]+'switch(cmd[1]){'+host[case_start:case_end]+'}return rc;}\n')
 propose=r'''
-static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t len,int*hint){(void)hint;proposals++;return apply_hold_record(h,cmd,len,g);}
+/* K205: the log of two copies in flight. second_copy runs while the first copy's entry is appended and not applied;
+ * the next append applies that entry, then `between`, then its own. */
+static void (*second_copy)(void),(*between)(void);static uint8_t held[EFS_MD_SESS_HOLD_LEN];static uint32_t held_len;static int held_rc;
+static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t len,int*hint){(void)hint;proposals++;
+ if(second_copy){void(*run)(void)=second_copy;second_copy=NULL;assert(len<=sizeof(held));memcpy(held,cmd,len);held_len=len;run();assert(!held_len);return held_rc;}
+ if(held_len){held_rc=apply_hold_record(h,held,held_len,g);held_len=0;if(between){between();between=NULL;}}
+ return apply_hold_record(h,cmd,len,g);}
 '''
 host_cases=r'''
+/* K205: two copies of one identified HOLD, as after a forward cut by a down mark. The second probes before the
+ * first is applied and is applied after a later opposite edge: it must answer the stored verdict and change nothing. */
+static struct efs_meta_setattr twice;static unsigned twice_open;static int twice_rc;static uint64_t later_seq;
+static void send_copy(void){struct efs_msg_inode_reply r;server_raft_host_hold(42,twice_open,55,&twice.request,&r);twice_rc=host_rc;}
+static void opposite_edge(void){assert(!hold(g_host->kv,later_seq,0,!twice_open,1));}
+static void two_copies_in_flight(void){
+ struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1};g_host=&h;seed(h.kv,42);
+ /* seq 1: OPEN twice, CLOSE seq 2 between; seq 3 opens; seq 4: CLOSE twice, OPEN seq 5 between. */
+ for(unsigned round=0;round<2;round++){
+  unsigned open=!round;uint64_t seq=round?4:1;struct efs_msg_inode_reply first;
+  if(round)assert(!hold(h.kv,3,0,1,1));
+  twice=attrs(seq,0,0);twice_open=open;later_seq=seq+1;twice_rc=-1;second_copy=send_copy;between=opposite_edge;
+  int before=proposals;server_raft_host_hold(42,open,55,&twice.request,&first);
+  assert(proposals==before+2&&!host_rc&&!twice_rc&&first.status==EFS_INODE_RPC_OK&&!between);
+  ownership(h.kv,1,!open);
+  /* and after both finished: the probe answers, nothing is proposed */
+  twice_rc=-1;send_copy();assert(!twice_rc&&proposals==before+2);ownership(h.kv,1,!open);
+ }
+ efs_kv_mem_free(h.kv);g_host=NULL;
+}
 static void host_cases(void){
+ two_copies_in_flight();proposals=0;
  struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1};g_host=&h;seed(h.kv,42);
  struct efs_meta_setattr a=attrs(1,0,0),b=attrs(2,0,0);struct efs_msg_inode_reply reply;
  server_raft_host_hold(42,1,55,&a.request,&reply);assert(!host_rc&&proposals==1);
