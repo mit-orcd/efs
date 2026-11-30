@@ -107,6 +107,17 @@ static int stub_pins(uint64_t gen, struct efs_txid *t, struct efs_txn_parts *p, 
 #undef efs_meta_apply_get_inode
 #undef efs_meta_pub_pins
 #undef efs_kv_inode_shard
+/* K204: a truncate drives the unfinished transaction of its own request. The decision is the production
+ * efs_txn_decide_parts; `decide_lost` stands for a DECIDE whose verdict this member never got. */
+struct host_resize_ctx { struct efs_raft_host *host; int *hint; };
+static int decide_lost;
+static int host_resize_decide(void *user, const struct efs_txid *t, const struct efs_txn_parts *parts, int decision)
+{
+    struct host_resize_ctx *ctx = user;
+    return decide_lost ? EFS_ERR_NOT_PRIMARY :
+        efs_txn_decide_parts(ctx->host->kv, efs_txn_coordinator(t, parts), t, parts, decision);
+}
+''' + function('static int host_trunc_req_key(') + function('static int host_trunc_own_marks(') + r'''
 static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
                            uint32_t clen, int verdict)
 {
@@ -263,6 +274,65 @@ int main(int argc, char **argv)
         pin_rc = EFS_OK; host_pins_finish(m, 5);
         assert(resolves == 1 && retires == 1 && blocked_tries == tries + 1);
         counts(mem, &live, &retired); assert(live == 1 && retired == 1);
+        free(m); efs_kv_mem_free(mem);
+    }
+    /* 6. K204: the marks of the same request are decided ABORT and driven; a committed one is driven COMMIT; another
+     * request's marks, a transaction with no request identity and a DECIDE without a verdict are left alone. */
+    {
+        struct efs_kv *mem = efs_kv_mem_create(); assert(mem);
+        struct efs_raft_host *m = host(mem);
+        struct efs_txn_parts po = {.n = 2, .shard = {COORD, OKSH}};
+        struct efs_opid_req mine = {.id = {.client_uuid = {7}, .session_epoch = 3, .seq = 9}}, other = mine;
+        static struct efs_meta_pin_plan plan;
+        uint8_t key[EFS_KV_KEY_MAX];
+        uint32_t kl;
+        int hint = -1, have = 0;
+        other.id.seq = 10;
+        plan.npins = 2;
+        for (uint32_t i = 0; i < plan.npins; i++)
+            assert(efs_kv_key_lane(OKSH, 5, 7, (uint8_t)(i + 1), plan.pins[i].key, &plan.pins[i].klen) == EFS_OK);
+        /* ids[NBLOCK]: the other request's marks on pin 0; ids[NBLOCK + 1]: mine on pin 1. */
+        for (int c = 0; c < 2; c++) {
+            const struct efs_opid_req *q = c == 0 ? &other : &mine;
+            assert(efs_kv_key_trunc_req(OKSH, 5, q->id.client_uuid, q->id.session_epoch, q->id.seq, key, &kl) == EFS_OK);
+            assert(efs_txn_prepare_guard(mem, &ids[NBLOCK + c], &po, key, kl, 0) == EFS_OK);
+        }
+        for (int c = 0; c < 2; c++) {
+            const struct efs_meta_mtime_image *im = &plan.pins[c == 0 ? 0 : 1];
+            assert(efs_txn_prepare_excl_value(mem, &ids[NBLOCK + c], &po, im->key, im->klen, NULL, EFS_TXN_ABSENT,
+                                              EFS_TXN_DEL, NULL, 0) == EFS_OK);
+        }
+        resolves = retires = 0;
+        decide_lost = 1;
+        assert(!host_trunc_own_marks(m, 5, &mine, &plan, &hint) && !resolves && !retires);
+        decide_lost = 0;
+        assert(host_trunc_own_marks(m, 5, &mine, &plan, &hint) == 1 && resolves == 1 && retires == 1);
+        assert(efs_txn_decision_get(mem, COORD, &ids[NBLOCK + 1], &have) == EFS_OK && have == EFS_TXN_ABORT);
+        assert(efs_txn_decision_get(mem, COORD, &ids[NBLOCK], &have) == EFS_ERR_NOT_FOUND);
+        /* A different inode is a different request. */
+        assert(!host_trunc_own_marks(m, 6, &other, &plan, &hint) && resolves == 1);
+        /* The other request's own turn, on a transaction already committed: PROTO, driven COMMIT. */
+        assert(efs_txn_decide_parts(mem, COORD, &ids[NBLOCK], &po, EFS_TXN_COMMIT) == EFS_OK);
+        plan.npins = 1;
+        assert(host_trunc_own_marks(m, 5, &other, &plan, &hint) == 1 && resolves == 2 && retires == 2);
+        assert(efs_txn_decision_get(mem, COORD, &ids[NBLOCK], &have) == EFS_OK && have == EFS_TXN_COMMIT);
+        free(m); efs_kv_mem_free(mem);
+    }
+    /* A transaction that holds a pin and carries no identity is not touched. */
+    {
+        struct efs_kv *mem = efs_kv_mem_create(); assert(mem);
+        struct efs_raft_host *m = host(mem);
+        struct efs_txn_parts po = {.n = 2, .shard = {COORD, OKSH}};
+        struct efs_opid_req mine = {.id = {.client_uuid = {7}, .session_epoch = 3, .seq = 9}};
+        static struct efs_meta_pin_plan plan;
+        int hint = -1, have = 0;
+        plan.npins = 1;
+        assert(efs_kv_key_lane(OKSH, 5, 7, 1, plan.pins[0].key, &plan.pins[0].klen) == EFS_OK);
+        assert(efs_txn_prepare_excl_value(mem, &ids[NBLOCK + 3], &po, plan.pins[0].key, plan.pins[0].klen, NULL,
+                                          EFS_TXN_ABSENT, EFS_TXN_DEL, NULL, 0) == EFS_OK);
+        resolves = retires = 0;
+        assert(!host_trunc_own_marks(m, 5, &mine, &plan, &hint) && !resolves && !retires);
+        assert(efs_txn_decision_get(mem, COORD, &ids[NBLOCK + 3], &have) == EFS_ERR_NOT_FOUND);
         free(m); efs_kv_mem_free(mem);
     }
     free(h); efs_kv_lsm_close(kv);

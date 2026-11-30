@@ -77,6 +77,13 @@ M = [
     (RH, 'an aborted publication is finished', '(decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)', '(decision != EFS_TXN_COMMIT)', SWEEP),
     (RH, 'a committed publication is finished', '(decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT)', '(decision != EFS_TXN_ABORT)', SWEEP),
     (RH, 'the sweep counts a failed drive', 'coord, recs[i].decision) != EFS_OK)\n            h->dec_sweep_fail++;', 'coord, recs[i].decision) == EFS_OK)\n            h->dec_sweep_fail++;', SWEEP),
+    # K204 F3: a retry ends its own marks; a handler whose caller is gone does not cut.
+    (RH, 'another request keeps its marks', 'if (efs_kv_get(h->kv, gk, gl, val, &vl) != EFS_OK)\n            continue;', 'if (0)\n            continue;', SWEEP),
+    (RH, 'a recorded commit is driven as one', '        if (rc == EFS_ERR_PROTO)\n            decision = EFS_TXN_COMMIT;\n        else if (rc != EFS_OK)\n            return 0; /* undecided', '        if (0)\n            decision = EFS_TXN_COMMIT;\n        else if (rc != EFS_OK)\n            return 0; /* undecided', SWEEP),
+    (RH, 'an unknown DECIDE drives nothing', 'return 0; /* undecided here', '(void)0; /* undecided here', SWEEP),
+    (RH, 'a driven transaction recaptures', 'rc = EFS_ERR_BUSY;\n            continue; /* capture again */', 'rc = EFS_OK; /* capture again */', REUSE),
+    (RH, 'gone caller: no marks touched', '        if (host_caller_gone(ino)) {\n            rc = EFS_ERR_BUSY;', '        if (0) {\n            rc = EFS_ERR_BUSY;', REUSE),
+    (RH, 'gone caller: no proposal', 'rc = host_caller_gone(ino) ? EFS_ERR_BUSY : host_propose(', 'rc = host_propose(', REUSE),
 ]
 
 
