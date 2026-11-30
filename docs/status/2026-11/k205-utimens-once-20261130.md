@@ -10,7 +10,10 @@ RDMA (9 of 9 runs; on the earlier source 30.09 to 30.11 s, 9 of 9). POSIX expect
 mount read them. `O_APPEND` `write()` still returns -1 `EIO` after 30 s in this order (not changed).
 
 **Not passed, and not caused by this change:** 8 processes calling `utimens()` on 8 files through one mount of a healthy
-cluster get -1 `EBUSY` on both sources ([below](#a-healthy-cluster-returns-ebusy-to-concurrent-utimens)).
+cluster get -1 `EBUSY` on both sources ([below](#a-healthy-cluster-returns-ebusy-to-concurrent-utimens); row
+[K218](../k/K218.md)).
+
+The review's [follow-ups](#review-follow-ups) were added after the runs below.
 
 ## What changed
 
@@ -21,11 +24,13 @@ only.**
 A member that meets a `PREPARE` kind it does not know now stops the group. Before this change it did not:
 `efs_txn_apply_prepare`'s default case returned `EFS_ERR_PROTO`, which apply records as the answer to that `PREPARE`
 and moves past. The default case now returns `EFS_ERR_UNSUPPORTED` (`src/meta/txn.c:1199-1202`; that return value is
-tested by `test_txn`). What apply then does is **by reading**, not run: `src/server/raft_host.c:3993-3995` keeps the
+tested by `test_txn`). What apply then does is **by reading** (line numbers of `c2a9a89e7`), not run:
+`src/server/raft_host.c:3993-3995` keeps the
 code as the entry's result (`apply_txn_batch_cmd` returns it at once for a batch, `:3734-3736`), and `:4032-4040` calls
 `host_mark_incompatible` and returns: the applied index does not move and the group is not served. A binary built
 **before** this change still records `PROTO` for kinds 14 and 15 and goes on; nothing here can change that, and no
-store format version was raised. The proposal-time check of W140 does not look at the `PREPARE` kind.
+store format version was raised. The proposal-time check of W140 did not look at the `PREPARE` kind; it does now
+([follow-ups](#a-prepare-of-an-unknown-kind-is-refused-before-the-log)).
 
 Why the new kinds may be sent a second time when the old ones may not:
 
@@ -39,10 +44,9 @@ For that, the transaction id is drawn until the coordinator shard is the inode's
 write its intent after recovery has recorded `ABORT`; the `COMMIT` is then refused, the server resolves `ABORT` and
 captures once more (a second such refusal is `EBUSY`).
 
-Two cells that remain, **by reading**, not seen in a run: a late first copy in the other group after `ABORT` leaves an
-intent until recovery drops it; a copy for a lane that had no row at capture, applied only after `COMMIT`, `RESOLVE` and
-the file's removal, could write a row of the removed file's generation. The second needs a proposal of the old leader to
-apply after all of those.
+Two cells remain: a late first copy in the other group after `ABORT` leaves an intent until recovery drops it (a unit
+case drives that since the [follow-ups](#cells-added)), and a lane row of a removed file can be written again
+([by reading](#a-lane-row-written-again-for-a-removed-file)).
 
 ## Waits that keep the 30 s
 
@@ -181,7 +185,8 @@ window of 16 from the oldest unfinished one; one older `utimens()` that is retry
 then fails without sending anything, so the file's times are not changed by that call. Why the server answers busy was **not traced**. This also
 qualifies the "about 76 s" above, which is only the busy-answer path. The 16 is the size of the reply cache
 (`EFS_OPID_REPLY_CACHE`, [sessions](../../how-it-works/protocols/sessions.md): the window is bounded by the client's
-allowed in-flight depth); that a call fails `EBUSY` when it is full was found in no K row, decision or known-error entry.
+allowed in-flight depth). That a call fails `EBUSY` when it is full had no K row, decision or known-error entry; it is
+now [K218](../k/K218.md).
 Measured on `19229fbd3` and `ca401ff2f`, not on current devel, whose only change to `src/client/inode_rpc.c` since adds
 a permission `GETATTR` and does not touch admission (by reading the diff). Not fixed here (client wait code is another
 item's).
@@ -206,9 +211,114 @@ row, and `graphify-out/graph.json`, rebuilt). PASS on `intel1`, TCP:
 
 NOTRUN on the merge: RDMA, load, rates, the full `make test-all` gate.
 
+## Review follow-ups
+
+On devel `c87f9eeff` (wave 182, which holds `c2a9a89e7`). One product change (the proposal check), unit cases, and
+four answers. Line numbers in this section are of this change's source.
+
+### A `PREPARE` of an unknown kind is refused before the log
+
+Without the check, by reading, one such request from anything that reaches the port stops a metadata group on every
+member, and again after each restart, so no later call that needs the group is served. Now, by the unit case (the real
+gate in front of a one-member in-memory log; no such request was sent to a running `efsd`), the request is answered `EFS_ERR_PROTO`,
+nothing is appended, and the group goes on. `host_tag_bad` (`src/server/raft_host.c`) refuses a `PREPARE` whose kind
+byte `efs_txn_kind_known` (`include/efs/txn.h`: 1 to 15) rejects, or that is too short to name one; the `TXN_BATCH`
+frame check does the same for each command inside a batch. Every log append of the host sits behind that gate
+(`host_propose_impl`, `raft_host.c:6211`; both append calls, `:6283` and `:6358`, are inside it, which
+`test_submit_unknown_tag.py` asserts).
+
+**Can something outside a member submit a raw `PREPARE`? Yes: anything that can connect to the port.** `EFS_MSG_RAFT_MKFS`
+(`src/server/handler.c:1526-1541`) hands the payload to `server_raft_host_submit`, whose generic branch
+(`raft_host.c:17185`) proposes the command bytes as sent. The only check on the connection is the `CLIENT_HELLO`
+declaration of the protocol version (`src/common/protocol.c:873-927`). The check at `handler.c:1533` refuses only a
+`PREPARE` whose sender has already closed. The client (`src/client/inode_rpc.c:2361`, `:4903`) and `efs-mgmt`
+(`src/mgmt/efs_mgmt.c:1144` and others) use the same message. There is no authentication: the trusted-network limitation
+L22 ([decisions](../decisions.md)).
+
+Still able to stop a group from the same entry, **by reading**, not changed here: a `PREPARE` of a known kind whose frame
+is short or inconsistent (`apply_txn_cmd` starts from `EFS_ERR_UNSUPPORTED`, `raft_host.c:3555`), an `ALLOC_INODE`
+`PREPARE` with a payload, and other malformed commands of a known tag (W127). Not traced further: `EFS_MSG_RAFT`
+(`handler.c:1521`, `server_raft_host_inbox`, `raft_host.c:15114`) queues a Raft frame without this gate, and nothing at
+that entry identifies the sender.
+
+### The `floor-accepted` mutant
+
+It is killed: 18 of 18 stands. `test_txn_retire.c` has two new checks, one while the retired record exists (`:188`) and
+one after it is reclaimed (`:208`), and the mutant fails the second. From `mutants.log` in both `intel1` log archives
+named on this page:
+
+    floor-accepted: killed rc=1 ['FAIL tests/test_txn_retire.c:208: K205: and after the tombstone is reclaimed']
+
+### Cells added
+
+| Cell | Test | Expected |
+|---|---|---|
+| a row on a second shard of the coordinator's group (shards 1 and 3): any image, and a guard | `test_txn` | written before the verdict, `STALE` after it |
+| the op-id receipt and the session owner row after `ABORT` and after `COMMIT` of a transaction (their captured bytes still match) | `test_txn` | `STALE`, no intent; after `ABORT` the owner row stays free for a writer |
+| a late copy in the other group after `ABORT`, with the verdict's record live, retired, reclaimed | `test_txn_decision_sweep.py`, production apply | the scan for pending transactions finds the intent and `host_txn_recover_one` removes it (by `RESOLVE`; by `DROP` once reclaimed); the row keeps its bytes |
+
+### A lane row written again for a removed file
+
+**By reading**, not run. Needed, in order: a `utimens()` that captured an active lane with no row
+(`src/meta/meta_apply/mtime.c:51`; the capture allows it, how a regular file gets there was not shown); its `COMMIT` and
+`RESOLVE`; the removal of the file and the reaper's sweep of that lane; then a late copy of the `PREPARE` in the other
+group. The row is absent again, so the copy matches and writes an intent. While the decision record is still stored,
+recovery's `DECIDE ABORT` is answered `PROTO` and it resolves `COMMIT` (`raft_host.c:11126`): a lane row of the removed
+file's generation is written. (After the record is reclaimed the intent is dropped instead.)
+
+**Nothing was found that removes that row.** The only deletes of a lane row found are the reaper's lane sweeps
+(`src/meta/meta_apply/sweep.c:214`, `:293`), driven by the removed file's reap marker, and `REAP_DONE` (`sweep.c:425`)
+drops the marker without looking for lane rows. On disk: one lane row, with no size or blocks, that stays. No effect on
+a call was found; the query catalog copies every lane row of a shard (`src/meta/query_catalog.c:176`), and the readers
+of that copy were not traced further. The `PREPARE` kind used before this change compared the same bytes and read no verdict either, so by
+reading a late first copy could do this before; a resend adds a second copy that can be late.
+
+### The errno when `COMMIT` meets a recorded `ABORT`
+
+**By reading**; the host rule is a unit case (`test_mtime_prepare_batch.py`), no run produced it through a mount.
+
+* Before: the server answered `PROTO`, sent to the client as a plain error status (`rc_to_inode_status`), which the
+  client reads as `EFS_ERR_IO` (`rpc_status_to_efs`) and does not retry: `utimens()` returned -1 `EIO`, times
+  unchanged.
+* Now: the server removes the intents and runs the change once more from a new capture, in the same request. If that
+  succeeds, `utimens()` returns 0 and the times are set. If it ends `STALE` too, the server answers `BUSY` and the mount
+  sends the same request again: up to 16 busy answers a round and 8 rounds (`inode_rpc.c:3709`; fewer past a caller's
+  deadline; about 76 s of busy answers by the [measurement](k205-utimens-append-stopped-20261130.md)'s reading). If
+  every one is busy, `utimens()` returns -1 `EBUSY`, times unchanged. POSIX expects 0 and gives `utimens()` neither
+  errno.
+
+### Checks of the follow-ups
+
+**PASS** on `intel1` (as above), source `3291fc3b3`; `tests/faults/efsd` `4dcd31cde2c6…`, `efs-fuse` `4b41615d9f80…`.
+
+* 9 C unit tests and 27 Python harnesses, all rc=0; the three live gate tests PASS.
+* A healthy six-process cluster, `rates.py`, 10 s a cell: no `refused proposal` line in its 6 daemon logs; the only
+  failed calls were 34 `EBUSY` in `utimens()` x8 ([K218](../k/K218.md)). One round: not a rate comparison.
+* Mutants: 25 of 25 killed, the restored tree passed. New: the group compare turned into a shard compare, the proposal
+  check removed or passing a one-byte `PREPARE`, the batch check removed, either end of the kind range moved, and the
+  recovery's `DROP` not proposed (existing code: it shows the new case reaches it). The five check and range mutants
+  show only a Python exception line in `mutants.log`; run again, each ends on an abort of the compiled test program,
+  not a build error.
+* Sanitizers: ThreadSanitizer 2 and 18 entries, AddressSanitizer with UBSan 3 and 18 entries, 0 failed. The one report
+  file (`k165_drop_faults`, a ThreadSanitizer `SEGV`) comes from that harness's own mutant that proposes once per
+  shard and overruns the stub's 16 slots; the harness expects it to fail, and neither is changed here.
+* On the Mac: `make docs-check`, `test_code_graph.py` (15 tests).
+
+NOTRUN: a raw unknown-kind `PREPARE` sent to a running `efsd`, RDMA, rate comparison, load, the full `make test-all`
+gate.
+
+Reproduce: unpack the commit on a Linux host as the header of
+[run_utimens_followups.sh](../../../scripts/evidence/k205/run_utimens_followups.sh) says, then run it with
+`bash $HOME/efs-k205/after/scripts/evidence/k205/run_utimens_followups.sh`. Raw logs (not in Git), in
+`/Users/mike/efs-artifacts/k205-20261129/utimens-once-followups/`:
+`intel1-utimens-followups-3291fc3b3-logs.tar.gz`, SHA-256
+`df0813ed9593796113f5b99aa3b2ec8037871f262a950024bcc15768f3989aac`. `intel1` was left with no process, mount, listener
+or tree of these runs.
+
 ## Limits
 
-One host per transport, loopback addresses, one stop position per order. The late-copy cells above are by reading.
+One host per transport, loopback addresses, one stop position per order. No run applied a late copy on a live cluster;
+the late-copy cells are unit cases or by reading.
 The runs above are on devel `19229fbd3`; the merge with devel
 `9a5b886d7` is [below](#on-the-merge-with-devel-9a5b886d7). NOTRUN: the after-`ABORT`
 order on the before source (it has no resend), RDMA under load, RDMA sanitizers, RDMA append rates.
