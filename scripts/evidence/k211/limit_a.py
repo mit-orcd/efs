@@ -158,13 +158,16 @@ try:
     wrong = sum(data[BASE + k * 4 * size:BASE + k * 4 * size + size] != block(k) for k in pub['good'])
     fails = [len(re.findall(r'report-no-progress|report-sync-fail', m.text())) for m in mounts[:3]]
 
+    aborted = [x for i in (1, 2, 3) for x in re.findall(r'report-receipt (\S+) ino=\d+ .* rc=-35 ', c.log(i))]
+
     def calls(counter):
         return ' '.join(f'{"ok" if not e else "errno " + str(e)}:{n}' for e, n in sorted(counter.items())) or 'none'
     print(f'RESULT {mode} pause={pause} {secs} s | B write() {calls(app["write"])}, p50/p99/max {spread(app["wlat"])}; '
           f'B fsync() {calls(app["fsync"])}, {spread(app["slat"])}; longest B span without a durable append '
           f'{app["gap"]:.1f} s | publisher pwrite() {calls(pub["pwrite"])}; fsync() {calls(pub["fsync"])}, '
           f'{spread(pub["lat"])} | records durable {len(app["good"])}, missing or doubled {len(lost)} {lost[:5]}; blocks durable '
-          f'{len(pub["good"])}, wrong {wrong} | mount flush-failure lines A/B/C {fails}', flush=True)
+          f'{len(pub["good"])}, wrong {wrong} | mount flush-failure lines A/B/C {fails} | aborted ids '
+          f'{len(set(aborted))}', flush=True)
     assert not lost and not wrong
 except BaseException:
     traceback.print_exc()

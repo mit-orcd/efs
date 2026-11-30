@@ -164,9 +164,8 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 /* K193: namespace refusals on the object's kind; nothing was changed. */
 #define EFS_ERR_ISDIR     -33 /* EISDIR: the name is a directory and the call needs a non-directory */
 #define EFS_ERR_NOTDIR    -34 /* ENOTDIR: the name is not a directory and the call needs one */
-/* K211: a REPORT was refused and its publication id is decided ABORT: no resend of that id can succeed, the same
- * records go again under a new one. */
-#define EFS_ERR_REPORT_ABORTED -35
+/* K211: a REPORT was refused and its publication id is decided ABORT: the same records go again under a new one. */
+#define EFS_ERR_REPORT_ABORTED -35 /* the REPORT's publication id is aborted: send the records under a new id */
 
 typedef uint64_t efs_ino_t;
 

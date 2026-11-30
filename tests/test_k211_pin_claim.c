@@ -601,7 +601,6 @@ static void test_pin_before_the_reservation_prepares(void)
 
     start(&f);
     mint(&g_pin, 39);
-    struct efs_txn_parts parts = parts_for(&f, &g_pin);
     g_f = &f;
     g_rc[2] = EFS_ERR_PROTO;
     arm(EFS_KV_KIND_INODE, 0, pin_before_the_row);

@@ -6,7 +6,9 @@ efsd is used. Three members, one new file after another: mount A pwrite()s 1 MiB
 fsync()s, eight times; mount B write()s 4 KiB through an O_APPEND descriptor of the same file and fsync()s, until A is
 done. A file on which a call of either takes 15 s or returns an errno ends the run: mount C then read()s that file
 for 45 s, and the members' refused RESOLVE lines are counted. Prints the counts, the slow and failed calls (with the
-wall time each ended), what C got. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR.
+wall time each ended), what C got. In `below` and `past`, whose ranges cannot overlap, mount C also read()s each
+finished file: A's last bytes exact, 4096 'b' bytes per B write(), zeros elsewhere (K211). The last line counts the
+members' "aborted" REPORT answers per inode. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR.
 SHAPE (K211), what differs from the above:
   one     each of A's pwrite()s ends at the end of the chunk the size lies in (one chunk, at most 128 KiB)
   below   A first writes and fsync()s 8 MiB; its pwrite()s then overwrite those MiB (nothing extends the file for A)
@@ -66,6 +68,7 @@ def main():
             if shape not in ('idle', 'closed', 'below-idle'):
                 turn.set()
             began = time.monotonic()
+            blocks, b_from = {}, n['B write']  # A's offsets -> bytes; B's calls of this file
 
             def call(who, what, fn):
                 t = time.monotonic()
@@ -96,6 +99,7 @@ def main():
                             elif shape == 'past':
                                 at += 4 * MIB
                             call('A', 'pwrite', lambda: os.pwrite(fd, data, at))
+                            blocks[at] = data
                             call('A', 'fsync', lambda: os.fsync(fd))
                     finally:
                         call('A', 'close', lambda: os.close(fd))
@@ -129,6 +133,17 @@ def main():
                 t.join(130 * SLOW)
             if any(t.is_alive() for t in ts):
                 bad.append(f'a writer had not returned after 130 s on {name}')
+            if shape in ('below', 'past') and not bad:
+                got = (C.path / name).read_bytes()
+                rest = bytearray(got)
+                for at, data in blocks.items():
+                    if got[at:at + len(data)] != data:
+                        bad.append(f'{name}: A\'s bytes at {at} differ')
+                    rest[at:at + len(data)] = bytes(len(data))
+                want, seen = 4096 * (n['B write'] - b_from), rest.count(b'b')
+                if seen != want or seen + rest.count(0) != len(rest):
+                    bad.append(f'{name}: {seen} bytes of B for {want}, {len(rest) - seen - rest.count(0)} unknown')
+                n['compared'] += 1
             n['files'] += 1
         if bad:
             got = []
@@ -175,6 +190,10 @@ def main():
         for m in mounts:
             m.closing = True
             m.close()
+        aborted = collections.Counter(x for i in (1, 2, 3)
+                                      for x in re.findall(r'report-receipt \S+ ino=(\d+) .* rc=-35 ', c.log(i)))
+        print(f'append_beside: aborted answers {sum(aborted.values())} on {len(aborted)} files, most on one: '
+              f'{max(aborted.values(), default=0)}', flush=True)
         trace = os.environ.get('K190_TRACE')
         if trace and bad:
             os.makedirs(trace, exist_ok=True)
