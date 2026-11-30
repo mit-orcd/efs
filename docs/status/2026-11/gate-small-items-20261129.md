@@ -243,6 +243,68 @@ W154, and two of the files above.
 Passed: `a11_revoke_timing.py 20`, `e2_peer_stop_loop.py --runs 1 --members 3`, `member_stop_loop.py --stops 1`. Every
 other file in `tests/live`: not examined by a run.
 
+## Whole gates and sanitizer lists
+
+Verdict: no failure that both repeats and is absent on devel, **PASS** as a comparison; every run's own gate status is
+FAIL in this namespace, devel's too; the acceptance gate on the gate hosts: **NOTRUN**.
+
+fcstor007 (24 cores, `md0` mirror, gcc 11.5), tree `a7332e225` against devel `21e63d19a`, each tree unpacked from the
+`6ede10a1e` base plus `git diff --binary` without `graphify-out` (`efsd` `fae190a6` branch, `e69aec69` devel;
+`efs-fuse` `2e388d84`, `43821348`). One run at a time, in the order branch, devel, branch, branch;
+[`gate-sampled.sh`](../../../scripts/evidence/gate-budget/gate-sampled.sh) (`make test-all`, 8 jobs, private
+namespaces, tests as namespace root). Devel then moved to `72f5ef6cd` with no change under `src`, `tests` or
+`Makefile`.
+
+| Run | FAIL of 957 | Over budget | NOTRUN | Wall, s |
+|---|---|---|---|---|
+| devel | 18 | 10 | 3 | 1129 |
+| branch 1 | 19: the 18 and `test_posix_phase_trace` | 10, the same | 3 | 1114 |
+| branch 2 | 18, the same | 10, the same | 3 | 1114 |
+| branch 3 | 19: the 18 and `test_k122_same_chunk` (whole) | 11: the 10 and `test_pack_compact_progress`, 30.6 of 30 s | 3 | 1116 |
+
+- The 18 on both trees: `test_rdma_xprt`, `test_rdma_segmented` (7 modes), `test_declaration_gate`,
+  `test_soak_deep_phase_only`, `test_gate_rounds_cancel`, `test_runtime_exe_identity`, `test_qualify_driver`,
+  `test_valgrind_verdict`, `posix_expiry.py --private`, `test_server_processes`, `test_w125_harness`,
+  `test_bench_profile`. NOTRUN: the cluster stop scripts, RDMA Memcheck, the RDMA hardware runs.
+- ASan list on the branch: **PASS**, 105 run, 0 failed. TSan list: **PASS**, 93 run, 0 failed. Devel's lists: NOTRUN.
+
+Tests this branch touches or watches, seconds (budget); branch runs 1 to 3, then devel:
+
+| Test | Branch | Devel |
+|---|---|---|
+| `test_k96_status_slots_live` (10) | 8.1, 6.9, 7.1 | 9.0 |
+| `test_k131_rename_open` (30) | 23.1, 24.7, 24.1 | 25.3 |
+| `test_report_stepdown` (65) | 44.6, 47.2, 47.5 | 46.4 |
+| `test_pack_compact_progress` (30) | 29.1, 29.2, 30.6 | 28.9 |
+
+`test_pack_compact_progress` does not use the cluster harness and ran within 1.1 s of its row on devel.
+
+### The two failures only a branch gate had
+
+| Test | Failed as | Repeated, branch and devel |
+|---|---|---|
+| `test_k122_same_chunk` (whole) | longest write and `fsync` 1.82 s, bound 1.00 s; content and replica checks passed | 10 batches of 4 branch and 4 devel runs at once: 40 of 40 PASS on each; longest call median 0.22 and 0.20 s, 90th percentile 0.31 and 0.27, maximum 0.36 and 0.42 |
+| `test_posix_phase_trace` | the collected trace events differ from the expected 186 (a Python test of the POSIX suite's tracer; the branch changes none of its files) | 50 alternating runs each, one at a time: 50 of 50 PASS on each |
+
+In the failed `test_k122_same_chunk` run, one `fsync` on each mount spent 1.69 and 1.70 s in its flush, ending 0.05 s
+apart, and neither mount logged a `report-stale` round from 40.28 to 42.23 s on the log's clock (both had been
+logging them): not the retry chain that explained earlier slow calls on this test
+([page](k122-late-report-20261111.md)). The members' logs show no leader change then (placement was 1.5 s earlier). **Cause not found.** The test starts its cluster through the changed harness; the
+repeats did not reproduce it on either tree, which does not prove the branch has no part.
+
+Repeat both from built trees `W/head` and `W/dev` (`one` runs a test in `unshare -rnm` with `lo` up and a private
+`TMPDIR`):
+
+```bash
+cd W && one() { mkdir -p tmp/$3; (cd $1 && TMPDIR=$PWD/../tmp/$3 unshare -rnm sh -c 'ip link set lo up && exec timeout 120 python3 "$@"' sh $2) > $3.log 2>&1; echo "$1 $2 rc=$? $(grep -ho 'longest call [0-9.]*s' $3.log)"; }
+for b in $(seq 10); do for i in 1 2 3 4; do one head tests/test_k122_same_chunk.py k$b$i-h & one dev tests/test_k122_same_chunk.py k$b$i-d & done; wait; done
+for i in $(seq 50); do for t in head dev; do one $t tests/test_posix_phase_trace.py p$i-$t; done; done
+```
+
+Raw output (logs and result files only; trees, stores and build output removed): ORCD shared home,
+`~/efs-artifacts/gate-small-20261129/raw.tar.gz`, SHA256
+`d16caf9e4759b8a60c3d8a34e080f2551d497926dd3e0165693341ba2b2b6cbd` (578 files, list in `FILES.txt`).
+
 ## Checks
 
 fcstor007 (gcc 11.5, Python 3.9.25), private namespaces:
