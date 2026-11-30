@@ -709,6 +709,7 @@
     "scripts/evidence/k208/mutants.py": 2,
     "scripts/evidence/k208/refuse_hooks.py": 2,
     "scripts/evidence/k208/rerun.sh": 3,
+    "scripts/evidence/k208/rerun_retire.py": 1,
     "scripts/evidence/k208/rerun_slow.py": 1,
     "scripts/evidence/k208/rerun_sum.py": 1,
     "scripts/evidence/k208/stuck_resolve.py": 4,
@@ -3377,6 +3378,7 @@
     "scripts/evidence/k208/mutants.py": "6d4d6badc9799477b8ec6abf81c2c22e2b18465cead45f5a54b2692c37b06626",
     "scripts/evidence/k208/refuse_hooks.py": "ed51a38829704de7dbeb6eadd33eef4647b35af5332192a1944f3705bd937765",
     "scripts/evidence/k208/rerun.sh": "96450b6714667d50893d2f7f397fc5e5ad4242a283d429f7cbd5d0482a067f5f",
+    "scripts/evidence/k208/rerun_retire.py": "fb3a127e5838d38ea26f146db5195698c83c840fbb77e2d8a2de7efb9f181759",
     "scripts/evidence/k208/rerun_slow.py": "ba59814526b27b7f14f5235c058f836a0b951e50f86825f9d30b91bde5921cbb",
     "scripts/evidence/k208/rerun_sum.py": "478db354cfbb8ec507b620f4ec594c5b34eb36240351686980ec89cced625d1b",
     "scripts/evidence/k208/stuck_resolve.py": "980f4b50aa82bad4b2ab1f3b64945f3067a82f93bf45e3aaac2bd133ae67dadf",
@@ -5308,5 +5310,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "1bfd2f8952eae14a27d292a892f6e8ee57f8f0dc"
+  "source_commit": "741b083cca9cdb052a8be6d699301924ea19e48c"
 }
