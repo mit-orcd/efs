@@ -24,7 +24,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries; a measured condition that is not in this head cuts that to about 5 % (its counts overlap the old range). NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
 - **Sections 41 and 42 (Nov 29), `bdd897d43`:** of the review's five should-fix points, 1 (a flush thread erased or wrapped the count of waiting chunks, which made section 40's mounted test fail about 1 run in 10), 2 and 5 are fixed; 3 (a failed background REPORT) and 4 are stated limits. **PASS on `xorinox`** for the runs of section 42 (units, mounted over loopback TCP, idle test 30 of 30; TSan, ASan/UBSan and the capture on `0d2191025`; mutants on `67e12b506`). NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts; the missed-REPORT-slot ask mounted at 64 slots. Not merged into devel.
 - **K208, `fsync()` beside another mount's shrinks ([section 43](#43-k208-fsync-beside-another-mounts-shrinks-nov-29)), `1c9c186ce` on `xorinox`: FAIL (not green).** On that head alone, the new test and the facts burst cell pass; 6 of 18 runs 6 at a time exceed the latency bound without an errno. A committed publication that a shard goes on refusing for as long as watched (about 2 minutes) was hit once on devel `3c8386d72` too (a build with logging hooks; no hit on an unhooked devel build): server code, open. **Rerun on devel `442c86344` (Nov 30, [results](#rerun-on-devel-442c86344-results-and-recommendation)), merged tree `328b3aee6`: PASS against the rerun's criterion, merge recommended. The test still FAILs 10 of 18 runs 6 at a time (no errno), so it stays out of the gate.** The change is merged (wave 169).
-- **Piece C, step 1 ([section 45](#45-piece-c-step-1-the-waits-only-the-calls-30-s-ended-nov-30)), source of `517085596`: PASS on `xorinox` for units (two stale test stubs fixed and rerun), TSan, ASan/UBSan entries, 48 selected test commands and the mounted slow-member run. The calls keep their 30 s, so K171/K172 stay open. Change 2 (quota end) is not built. NOTRUN: new mounted cases, `make test-all`, gcc 11, RDMA, across hosts.**
+- **Piece C, step 1 ([section 45](#45-piece-c-step-1-the-waits-only-the-calls-30-s-ended-nov-30)), source of `517085596`: PASS on `xorinox` for units (two stale test stubs fixed and rerun), TSan, ASan/UBSan entries, 48 selected test commands and the mounted slow-member run. The calls keep their 30 s, so K171/K172 stay open. Change 2 (quota end), built after those runs (`daf5ece7c`): units 985 of 985, four mounted full-store tests and the `PUT` harness under ASan/UBSan PASS; no mounted case reaches the new end. NOTRUN: new mounted cases, `make test-all`, gcc 11, RDMA, across hosts.**
 - **Commit 5, pieces B and A, with the review fixes and the second drain of a failed file ([results](#results-of-the-second-drain-aedf50cf9)), `aedf50cf9` on devel `d6f4aee8e`: PASS on `xorinox` for units, TSan, ASan/UBSan, mounted and lost-write runs; one lost reply no longer costs a waiting `write()` 30 s and `EIO`. The full-store test time: no stable difference from devel, devel itself 104 s once against the 100 s row. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Commit 5, pieces B and A before that review ([section 44](#pieces-b-and-a-on-devel-003062e13-the-final-head)), `0e1473122` on devel `003062e13`, and again at `b62dc2229` with devel `21bcc61cf` ([wave 170](#with-devel-21bcc61cf-wave-170-tooling-merged)): PASS on `xorinox` for every row of its criterion (units, mutants, TSan, ASan/UBSan, mounted over loopback TCP). The 30 s cap of a call is not lifted (piece C, not built). NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
@@ -3877,16 +3877,19 @@ Purpose: K171/K172, D64. Piece C removes the 30 s cap of `write()`, `close()` an
 |---|---|---|
 | 6, `fsync()` proof | `f047594e7` | A plain `fsync()` whose proof calls keep succeeding after the COMMITs is no longer cut with `-1 EIO` at 60 s in all: the proof ends 30 s after its last successful answer. Each COMMIT keeps its 60 s attempt, so no member is marked for repair earlier than before. `O_SYNC` `write()` and the full-table sweep are unchanged |
 | 1, 3, admission drains and `PUT` hard failures | `1ad068e81` | None expected: both ends are the caller's own 30 s of no progress, never before its deadline today |
+| 2, over-quota resend | `daf5ece7c` | A `PUT` that members keep refusing as over quota while they report reclaimed room ends 30 s after its own last fragment acknowledgement (or its start): `ENOSPC`, as today. None expected with the cap on devel, whose `PUT`s all have a deadline no later than start + 30 s; the background pressure drain, which has none since the inner totals, ends there instead of going on |
 | 4, unit gate | `39cb32430` | A waiting `write()` is held only by the `fsync()` gates raised by its first wait; a stream of later `fsync()`s no longer holds it until its deadline |
 | 5, append publication | `820569f4f` | None with the cap: failed publications of the file no longer restart a waiting `O_APPEND` `write()`'s 30 s |
 | 7, read of an old chunk | `442d873c0` | None with the cap: a writer with no deadline runs each such read as one step ending 30 s from its start, instead of `read.c`'s `ENOMEM` at 30 s or an untimed wait |
 | 8, `STALE` replay threads | `a8a660e48` | They work in the caller's wait scope, and claim no further chunk after 30 s without progress of the operation |
 | Inner totals | `861550b1b` | The background pressure thread's drain is no longer cut at 30 s in all; a write-back job whose submitter has a scope and no deadline gets none (every submitter has one today) |
 
-Not built: change 2 (a `PUT` refused as over quota ends with `ENOSPC` 30 s after its own last acknowledgement). It needs the K176 session's agreement in writing.
+Change 2 followed once the K176 session agreed in writing (below).
 
 ### Limits
 
+- Change 2: no mounted case reaches the new end (a store that others refill as fast as it is freed); the mounted full-store tests end on the members' verdict or the call. It bounds one `PUT`: a call whose later `PUT`s keep being acknowledged goes on. The test is at every pass of both resend loops, also passes the full member leaves unanswered (K176's condition). The `PUT` harness builds with plain `cc`, so the sanitizer lists do not run it.
+- Devel's `ll_run.c` (merged with `93154ed25`) puts its own 30 s deadline around `write()` and `write_buf()`, for the privilege removal before the write: step 3 has to remove it too. `test_k171_halted_leader_abandon.py` requires a quorum-less `O_APPEND` `write()` to end within 35 s, so step 3 must keep the abandon and holder query inside the write's wait.
 - By reading, not measured: with all members hung (probes answered, requests never finished) after a good flush, `fsync()` returns `-1 EIO` after about 90 s. The ruling for step 3 asks for 60 s in that shape. One hung member: 0 after about 60 s plus the marks.
 - No new mounted case. The figures of the design note's "never answers" table are unmeasured; step 3 needs them first.
 - Change 5: progress made while waiting for the append lock between two publications is not counted, only a publication's hand-off and what is seen while following one.
@@ -3897,7 +3900,7 @@ Not built: change 2 (a `PUT` refused as over quota ends with `ENOSPC` 30 s after
 
 ### Cases
 
-Each behaviour change has a case that failed on the code before it: `test_k171_commit_wait.py`, `test_data_commit.c` (`progress`), `test_k171_buffer_admission.py`, `test_pressure_admission.py`, `test_put_retry_budget.py`, `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_replay_fan_budget.py`, `test_pressure_cohort.py`, `test_write_queue.py`. Source mutants by hand, all killed: change 6, 7; change 4, 5; change 5, 2; change 7, 7; change 8, 3; changes 1 and 3, all but one that is equivalent (`any_scope`). The inner totals have no mutant run.
+Each behaviour change has a case that failed on the code before it: `test_k171_commit_wait.py`, `test_data_commit.c` (`progress`), `test_k171_buffer_admission.py`, `test_pressure_admission.py`, `test_put_retry_budget.py`, `test_k171_unit_gate.py`, `test_k171_append_handoff.py`, `test_replay_fan_budget.py`, `test_pressure_cohort.py`, `test_write_queue.py`. Source mutants by hand, all killed: change 6, 7; change 4, 5; change 5, 2; change 7, 7; change 8, 3; changes 1 and 3, all but one that is equivalent (`any_scope`). The inner totals have no mutant run. Change 2: `test_put_retry_budget.py`, which failed on the code before it, with cases that a `PUT` succeeding under a 30 s call still succeeds (with that deadline and with none) and that one past 30 s from its start but not from its last acknowledgement succeeds; 6 of 6 source mutants killed (no end at either loop, the operation's wait, a total from the start, at once, only on passes that heard a refusal; and the old code).
 
 ### Runs (`xorinox`, Rocky 10.2, gcc 14.3.1, Python 3.12.15, 16 CPUs, loopback TCP, buffered)
 
@@ -3926,5 +3929,17 @@ Tree: `git archive` of `517085596` with four test files as of `a4c11e188`; `src/
 | Devel's later tests and the changed harnesses | 11 commands, and `test_node_waiter_cut.py` with 8 of its cases | pass (run without a case argument, `test_node_waiter_cut.py` exits 1) |
 
 The two stale mounts left by the cut `test_stop_progress.py` runs were unmounted and the tree deleted. Logs: `merged-head/` beside the logs above (`SHA256SUMS` `7a23d5173ec9f727`).
+
+### Change 2 (`daf5ece7c`, same host)
+
+`git archive` of `daf5ece7c`, `make -j16`; `efsd` `e176211d9afa0ecb`, `efs-fuse` `8263c32d3be06992`, `tests/faults/efsd` `6615afed1081ddef`.
+
+| What | Command | Result |
+|---|---|---|
+| Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 142 s |
+| Mounted, full store | `test_put_quota_reclaim.py`, `test_k176_full_store.py`, `EFS_B_PHASES=full test_b_geometry.py`, `EFS_B6_MODES=full test_b6_unavailable.py`, 2 at a time | pass: 13 s, 84 s, 46 s, 94 s |
+| ASan/UBSan | a copy of `test_put_retry_budget.py` with `-fsanitize=address,undefined -fno-sanitize-recover=all` and a 60 s run limit | PASS |
+
+The other `test-long` commands above ran before this change, not after. The tree was deleted. Logs: `change2/` beside the logs above (`SHA256SUMS` `c0aa7fb4af8fcf22`).
 
 **Not run:** `make test-all` and the other `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client.
