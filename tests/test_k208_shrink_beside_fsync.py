@@ -61,17 +61,18 @@ def main(c):
         nonlocal serial
         serial += 1
         data = content(serial, n)
+        call, t = 'pwrite', time.monotonic()
         try:
             got = os.pwrite(fd, data, off)
             if got != n:
                 bad.append(f'pwrite({n} at {off}) returned {got}')
-            t = time.monotonic()
+            call, t = 'fsync', time.monotonic()
             try:
                 os.fsync(fd)
             finally:
                 fsync_s.append(time.monotonic() - t)
         except OSError as e:
-            bad.append(f'write/fsync of {n} at {off}: {e.strerror} after {fsync_s[-1] if fsync_s else 0:.2f} s')
+            bad.append(f'{call}() of {n} at {off}: {e.strerror} after {time.monotonic() - t:.2f} s')
             return
         for k in range(0, n, CHUNK):
             want[off + k] = data[k:k + CHUNK]

@@ -3,7 +3,7 @@
 
 refuse_hooks.py TREE: rewrite TREE/src/meta/meta_apply/{pub_stage,append}.c, then build tests/faults/efsd. Every edit
 anchors on exact text and fails if the anchor is not there exactly once. A member keeps its last 65,536 publication
-events in memory and, at the first two refusals of a stage at RESOLVE COMMIT, writes the last 8,000 of them to
+events in memory and, at the first two STALE refusals of a stage at RESOLVE COMMIT, writes the last 8,000 of them to
 stderr (its log) as `k208ev ms=<realtime> <what> ino= ci= ep= tx=`:
   P pin applied (ep: the publication's epoch)   S chunk stage applied          T shrink applied (ep: the new epoch)
   V RESOLVE applying (ci: shard, ep: 1000 * decision + stages found)           R TXN_RETIRE applying (ci: shard)
@@ -87,7 +87,7 @@ edit(base / 'pub_stage.c', [
         struct efs_meta_row seen;
         memset(&seen, 0, sizeof(seen));
         int grc = efs_meta_apply_get_inode(kv, p.ino, &seen);
-        if (k208dumps < 2)
+        if (rc == EFS_ERR_STALE) /* BUSY refusals are ordinary and would use up the two dumps */
             k208ev_dump();
         fprintf(stderr, "k208ev refused ino=%llu ci=%u rc=%d why=%d lane_local=%d rec_epoch=%llu row_rc=%d "
                 "row_epoch=%llu expected=%llu candidate=%llu span=%u\\n", (unsigned long long)p.ino, p.chunk_index, rc,
