@@ -905,8 +905,13 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
      * K35 (D42): prove each stripe this client wrote to the file, COMMIT
      * on the nodes holding its fragments only; with one of them away the
      * stripe is marked degraded before success, with two away EIO. */
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
+        /* K171: the caller's deadline stays the end; a plain fsync has none. */
+        struct efs_wait_scope scope;
+        efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
         rc = efs_client_data_commit(file);
+        efs_wait_scope_leave(&scope);
+    }
     t1 = stats_now_ms();
     if (rc == EFS_ERR_QUOTA) {
         efs_fuse_log_err("fsync", rc, ino, 0, 0, NULL);

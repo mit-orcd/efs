@@ -377,12 +377,15 @@ static void *commit_one(void *arg)
  * enclosing scope's earlier one). Never earlier: the proof marks a fragment
  * whose COMMIT still runs as degraded, and a slow member answers. At the
  * reserve it must: two durable fragments take their mark while there is time.
+ * An operation with no end (a scope without one, no thread deadline) keeps no
+ * reserve: it waits for every COMMIT, each ended by its own `deadline`.
  * Answers are progress of an operation around this one. */
 static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadline)
 {
     const struct efs_wait_scope *outer = efs_wait_current();
     if (outer && outer->absolute_ms && outer->absolute_ms < deadline)
         deadline = outer->absolute_ms;
+    const int no_end = outer && !outer->absolute_ms && !efs_net_deadline_ms();
     uint64_t now = efs_wait_now_ms(), answered = 0;
     uint64_t reserve = deadline > now ? (deadline - now) / 4 : 0;
     if (reserve > 5000) reserve = 5000;
@@ -396,11 +399,11 @@ static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadl
             efs_wait_event(); /* progress of an operation around this one */
         }
         now = efs_wait_now_ms();
-        if (g->completed >= n || now >= proof_at)
+        if (g->completed >= n || (!no_end && now >= proof_at))
             break;
         /* Inside a scope a wait also ends for lack of progress: not this one. */
         efs_wait_moved(&w, now);
-        if (efs_wait_cond(&w, &g->cv, &g->mu, NULL, proof_at) != EFS_OK)
+        if (efs_wait_cond(&w, &g->cv, &g->mu, NULL, no_end ? 0 : proof_at) != EFS_OK)
             break;
     }
     pthread_mutex_unlock(&g->mu);
@@ -440,11 +443,18 @@ static int stripe_close_for_absence(struct stripe *s)
     return rc;
 }
 
-static int sweep_expired(uint64_t deadline)
+/* 0 when the clock cannot be read. */
+static uint64_t sweep_now_ms(void)
 {
     struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now)) return 1;
-    return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 >= deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
+    return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int sweep_expired(uint64_t deadline)
+{
+    uint64_t now = sweep_now_ms();
+    return !now || now >= deadline;
 }
 
 /* K125/K111: one durable fragment, one open slot `open` and one never
@@ -471,13 +481,16 @@ static int stripe_prove(efs_ino_t ino, int all)
     uint64_t target[COMMIT_NODES] = {0};
     struct stripe *snap = NULL;
     uint32_t ns = 0, cap = 0;
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now))
+    uint64_t deadline = sweep_now_ms();
+    if (!deadline)
         return EFS_ERR_IO;
-    uint64_t deadline = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 + 60000;
+    deadline += 60000; /* the COMMITs; without a scope that has no end, the proof too */
     uint64_t parent = efs_client_rpc_deadline_ms();
     if (parent && parent < deadline)
         deadline = parent;
+    /* K171: an operation with no end bounds its proof by progress instead. */
+    const struct efs_wait_scope *scope = efs_wait_current();
+    const int no_end = !parent && scope && !scope->absolute_ms;
 
     pthread_mutex_lock(&commit_mu);
     for (uint32_t b = all ? 0 : bucket_of(ino); b < STRIPE_BUCKETS; b++) {
@@ -533,6 +546,9 @@ static int stripe_prove(efs_ino_t ino, int all)
     }
     /* Do not shorten any storage RPC or reset/extend the enclosing budget. */
     commit_group_wait(&group, (unsigned)n, deadline);
+    /* One clock for the whole proof: B after its start or its last proof. */
+    if (no_end)
+        deadline = sweep_now_ms() + EFS_WAIT_B_MS;
 
     int rc = EFS_OK, expired_logged = 0;
     unsigned logged = 0, marked = 0, remaining = ns, by_history = 0, lost_frags = 0;
@@ -674,6 +690,12 @@ static int stripe_prove(efs_ino_t ino, int all)
                 pthread_mutex_unlock(&commit_mu);
                 s->ino = 0;
                 remaining--;
+                if (no_end && attempted[k]) {
+                    /* A proof call settled a stripe; nothing else renews. */
+                    deadline = sweep_now_ms() + EFS_WAIT_B_MS;
+                    efs_client_rpc_set_deadline_ms(deadline);
+                    efs_wait_event();
+                }
             }
         }
     }
