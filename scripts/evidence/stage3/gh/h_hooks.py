@@ -111,7 +111,7 @@ def instrument(files):
         s=scope(s,name,args,'GHH_PUBLISH',before=report_before,after=report_after)
     result[p]=s
     p='src/client/write.c';s=result[p]
-    s=scope(s,'dcache_put_now_budgeted','ino, ci, chunk, chunk_size, base_gen, snap_seq, delta_off, delta_len, obs','GHH_PUT','ino')
+    s=scope(s,'dcache_put_now_budgeted','ino, ci, chunk, chunk_size, base_gen, snap_seq, snap_end, delta_off, delta_len, obs','GHH_PUT','ino')
     s=scope(s,'report_dirty_ino_run','only_ino, sync, completion_deadline, resolved_stale, applied','sync ? GHH_PUBLISH : GHH_BACKGROUND_PUBLISH','only_ino')
     s=once(s,'struct pub_slot {','struct pub_slot {\n    uint64_t ghh_owner;')
     s=once(s,'        pub_slots[i].used = 1;','        pub_slots[i].used = 1;\n        pub_slots[i].ghh_owner = ghh_current();')

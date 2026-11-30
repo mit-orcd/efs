@@ -332,8 +332,13 @@ Historical October 22 legend (retained):
 | K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFY | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | OPEN | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
+| K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | OPEN | yes | [K209](k/K209.md) |
+| K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | OPEN | no | [K210](k/K210.md) |
+| K211 | pwrite() at the end of a file beside another mount's O_APPEND write(): both fsync() return EIO, and a committed write stays unapplied | client and server, publication beside an open append reservation of another client | OPEN | yes | [K211](k/K211.md) |
+| K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
+| K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 86 VERIFY / 4 CLOSED / 6 DECIDED / 12 OPEN (208 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 86 VERIFY / 4 CLOSED / 6 DECIDED / 17 OPEN (213 rows).
 <!-- K-REGISTER:END -->
 
 
