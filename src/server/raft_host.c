@@ -21595,6 +21595,25 @@ static int host_append_prepare(void *user,const struct efs_txid *t,
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
+/* K219: the decide of an append barrier retirement. A COMMIT answered PROTO with ABORT recorded: a 5 s scan (this
+ * member's own or a new leader's) or the finisher decided first. Nothing applied and nothing will: drop the intents and
+ * answer STALE, which the REPORT and the reservation turn into BUSY and run again under a new id. The DECIDE may have
+ * been forwarded, so the verdict is read behind a ReadIndex; when that fails, its answer (retried) stands. */
+static int host_retire_decide(void *user,const struct efs_txid *t,
+    const struct efs_txn_parts *parts,int decision)
+{
+    struct host_resize_ctx *ctx=user;
+    int rc=host_resize_decide(ctx,t,parts,decision);
+    if(decision!=EFS_TXN_COMMIT || rc!=EFS_ERR_PROTO)return rc;
+    uint32_t coord=efs_txn_coordinator(t,parts);
+    int seen=host_read_index(ctx->host,efs_raft_shard_group(coord),ctx->hint);
+    if(seen!=EFS_OK)return seen;
+    if(host_aborted_busy(ctx->host,t,coord,rc)!=EFS_ERR_BUSY)return rc;
+    seen=host_resize_resolve(ctx,t,parts,EFS_TXN_ABORT);
+    return seen!=EFS_OK?seen:EFS_ERR_STALE;
+}
+static const struct efs_meta_append_ops host_retire_ops={
+    host_append_prepare,host_retire_decide,host_resize_resolve};
 
 #if EFS_FAULTS
 /* K148 gate: while EFS_FAULT_RETIRE_PARK names an existing file, a barrier
@@ -21675,7 +21694,8 @@ static int host_append_reserve_decide(void *user,const struct efs_txid *t,
     }
     /* After a COMMIT proposal, preserve ambiguous errors and its finisher;
      * never turn an unknown COMMIT into ABORT. */
-    return host_resize_decide(&ctx->base,t,parts,decision);
+    return ctx->retire?host_retire_decide(&ctx->base,t,parts,decision):
+        host_resize_decide(&ctx->base,t,parts,decision);
 }
 static int host_append_reserve_resolve(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)
@@ -21831,7 +21851,7 @@ static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
         return rc==EFS_OK?EFS_ERR_BUSY:rc; /* another pass checks completion */
     }
     struct host_resize_ctx ctx={h,&hint};
-    rc=efs_meta_retire_append_barriers(h->kv,ino,NULL,&tx,&host_append_ops,&ctx);
+    rc=efs_meta_retire_append_barriers(h->kv,ino,NULL,&tx,&host_retire_ops,&ctx);
     if(rc!=EFS_OK)return rc;
     fill_txid(h,&tx);
     unsigned removed=0;
@@ -22021,7 +22041,7 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     if(closed_watermark && !remaining_open) {
         fill_txid(h,&t);
         struct host_resize_ctx ctx={h,hint};
-        rc=efs_meta_retire_append_barriers(h->kv,ino,&q->id,&t,&host_append_ops,&ctx);
+        rc=efs_meta_retire_append_barriers(h->kv,ino,&q->id,&t,&host_retire_ops,&ctx);
         if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
     }
     /* Bound this request's cleanup effort. BUSY retains the caller's identity

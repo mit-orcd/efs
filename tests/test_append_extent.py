@@ -17,7 +17,7 @@ c=r'''
 struct server {pthread_mutex_t lock;};
 struct efs_raft_host {struct server *s;struct efs_kv *kv;};
 struct host_resize_ctx {struct efs_raft_host *h;int *hint;};
-static struct efs_meta_append_ops host_append_ops;
+static struct efs_meta_append_ops host_retire_ops;
 static uint32_t chunk_size=EFS_CHUNK_SIZE;static int available=1,atomic_path=1,executions,puts;
 static uint64_t captured;
 static struct efs_export *server_export_acquire_locked(struct server *s,unsigned id){assert(s&&id==1);return available?(struct efs_export*)1:NULL;}

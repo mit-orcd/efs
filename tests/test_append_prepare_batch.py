@@ -48,7 +48,9 @@ code=r'''
 #define EFS_ERR_INVAL -1
 #define EFS_ERR_NOMEM -2
 #define EFS_ERR_IO -6
+#define EFS_ERR_PROTO -7
 #define EFS_ERR_BUSY -13
+#define EFS_TXN_UNDECIDED 0
 #define EFS_ERR_STALE -14
 #define EFS_ERR_OVERFLOW -22
 #define EFS_META_LANES 64
@@ -127,13 +129,23 @@ static int host_resize_resolve(void *user,const struct efs_txid *t,const struct 
  struct host_resize_ctx *ctx=user;assert(ctx->host&&ctx->hint&&t->id==19&&p->n==2);resolutions++;last_resolve=d;return resolve_error;
 }
 
+/* K219: the coordinator's verdict as this replica holds it. lagging: a follower that forwarded the DECIDE holds it only
+ * after a ReadIndex. */
+static unsigned reads;
+static int read_error,verdict,lagging;
+static uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *p){assert(t->id==19&&p->n==2);return 9;}
+static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){assert(h&&g==2&&hint);reads++;return read_error;}
+static int efs_txn_decision_get(void *kv,uint32_t coord,const struct efs_txid *t,int *d){
+ (void)kv;assert(coord==9&&t->id==19);if(!verdict||(lagging&&!reads))return -1;*d=verdict;return EFS_OK;
+}
+
 static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t group){return &h->r[group];}
 static int efs_raft_role(const struct efs_raft *r){return r->role;}
 static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+staged+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+helpers+r'''
+'''+cohort+'\n'+builder+'\n'+staged+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+function('host_aborted_busy')+'\n'+helpers+r'''
 
 static struct efs_raft_disk disk;
 static struct efs_raft_host host={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&disk,.r={{.role=EFS_RAFT_LEADER,.voters=7},{0},{.role=EFS_RAFT_LEADER,.voters=7}}};
@@ -143,6 +155,7 @@ static void reset(struct host_append_reserve_ctx *c,int leading) {
  memset(c,0,sizeof(*c));c->base=(struct host_resize_ctx){&host,&hint};c->leading=leading;
  syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
  guard_error=encode_error=proposal_error=wait_error=decide_error=resolve_error=0;
+ reads=0;read_error=verdict=lagging=0;
  memset(applied_error,0,sizeof(applied_error));memset(waited,0,sizeof(waited));
  memset(per_group,0,sizeof(per_group));memset(seen,0,sizeof(seen));
 }
@@ -204,6 +217,33 @@ int main(void) {
  reset(&c,0);encode_error=EFS_ERR_INVAL;assert(host_append_reserve_ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_INVAL&&!proposals&&!c.images);
  reset(&c,0);c.images=sizeof(c.refs)/sizeof(c.refs[0]);assert(host_append_reserve_ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_INVAL&&!proposals);
 
+ /* K219: a retirement's COMMIT that meets its recorded ABORT is STALE (run again), seen by a leader and by a
+  * follower that forwarded it; the intents are dropped. */
+ for(int lag=0;lag<2;lag++) {
+  ready(&c,2);c.retire=1;decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;lagging=lag;
+  assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE);
+  assert(decisions==1&&reads==1&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+  reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;lagging=lag;
+  assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+ }
+ /* PROTO with no ABORT recorded stays PROTO and resolves nothing */
+ reset(&c,0);decide_error=EFS_ERR_PROTO;
+ assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&reads==1&&!resolutions);
+ /* the verdict cannot be read: that answer, nothing resolved */
+ reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;read_error=EFS_ERR_NOT_PRIMARY;
+ assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_NOT_PRIMARY&&!resolutions);
+ reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;resolve_error=EFS_ERR_IO;
+ assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_IO&&resolutions==1);
+ /* any other answer, an ABORT, and the reservation's own decide are unchanged */
+ for(int i=0;i<2;i++) {
+  int d=i?EFS_ERR_BUSY:EFS_OK;reset(&c,0);decide_error=d;verdict=EFS_TXN_ABORT;
+  assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==d&&!reads&&!resolutions);
+ }
+ reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
+ assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_ABORT)==EFS_ERR_PROTO&&!reads&&!resolutions);
+ ready(&c,2);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
+ assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&!reads&&!resolutions);
+
  puts("append PREPARE: ordered floor/inode guards, one entry per group (64 lanes: 2 entries, not 67), every applied verdict before decision, refusal/abort cleanup and ambiguous COMMIT retention PASS");
  return 0;
 }
@@ -220,3 +260,7 @@ a=s.index('static int host_append_execute_batched(');b=s.index('\n}',a);adapter=
 assert adapter.count('&host_append_reserve_ops,&batch')==1
 assert 'efs_meta_execute_append_owned(' in adapter and '.leading=2' in adapter
 assert 'host_append_prune_batched(h,ino,&t,hint,&removed)' in body
+# K219: every barrier retirement decides through the retirement's decide
+assert s.count('&host_retire_ops,&ctx')==2 and s.count('.retire=1')==1
+calls=[l for l in s.splitlines() if 'efs_meta_retire_append_barriers(h->kv' in l]
+assert len(calls)==3 and sum('&host_retire_ops' in l or '&host_append_reserve_ops' in l for l in calls)==3,calls

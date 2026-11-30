@@ -26,7 +26,7 @@ code = r'''
 struct efs_msg_raft_mkfs_reply {int rc;};
 struct efs_raft_host {struct efs_kv *kv;};
 struct host_resize_ctx {struct efs_raft_host *h;int *hint;};
-static const struct efs_meta_append_ops host_append_ops;
+static const struct efs_meta_append_ops host_append_ops,host_retire_ops;
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=8;i;i--){p[i-1]=(uint8_t)v;v>>=8;}}
 static void host_need_both(uint8_t *g){g[0]=0;g[1]=2;}
