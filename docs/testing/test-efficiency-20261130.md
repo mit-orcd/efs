@@ -32,8 +32,12 @@ and buffered FUSE mounts per mode. It preserves each mode's default fixture
 size, per-daemon quota and internal deadlines. Modes are ordinary GC, WAL-tail
 recovery, KV-WAL persistence, applied-checkpoint replay, expiry, session append
 and deferred close. The full native recipe includes all nine K121 scenarios.
-The focused phase runs the dispatcher regression and real D39 three-shard and
-unsharded model. An outer watchdog records timeout as failure; it never converts
+The focused phase runs the dispatcher/worker regressions and real D39
+three-shard model with three bounded workers per shard, plus the unsharded
+serial model. Each native D39 shard reserves three outer-pool CPU slots; its
+existing 45/25/10-second limit is unchanged. All named tests, negative controls
+and 90 seed/topology pairs remain. The three-shard seed split is 18/9/3 at
+the default 30 seeds, with the heaviest exhaustive case on shard 0. An outer watchdog records timeout as failure; it never converts
 partial execution into PASS.
 
 Use an otherwise idle host; retain host load and competing-work observations.
