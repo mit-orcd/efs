@@ -25,6 +25,7 @@ WORKER, QUEUE, SHARD = 'test_wb_worker_budget', 'test_write_queue', 'test_put_po
 OWNER, TICKET, RPC = 'src/client/put_ticket_owner.c', 'test_k171_ticket_wait', 'test_put_ticket_rpc'
 COMPACT = 'test_put_ticket_compact'
 SLOTS, SNAP, LOOP = 'test_k171_report_wait', 'test_report_snapshot_locks', 'test_k122_report_loop'
+COUNT = 'test_k171_reclaim_count'
 BUFS, BUF, ADMIT, ADMITW = 'src/client/bufpool.c', 'test_k171_buffer_admission', 'src/client/efs_fuse/write.c', 'test_pressure_wait_budget'
 SCRATCH = 'test_k170_drain_scratch'
 APPEND, STAGE = 'src/client/efs_fuse/append.c', 'test_append_stage_order'
@@ -632,6 +633,34 @@ MUTANTS.update({
     'K191: owed: pace: no pause': (APPEND, 'early += !answered && now < until;', '(void)until;', OWED),
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
+    'K171: failed report: nothing asks': (
+        PUT, '            report_ask_failed();\n        }', '        }', LOOP),
+    'K171: failed report: asks beside the one asked before': (
+        PUT, '!(pub_retrying && (pub_has_locked(pub_retrying) || idirty_find(pub_retrying)))', '1', SLOTS),
+    'K171: failed report: one in its slot does not count': (
+        PUT, 'pub_has_locked(pub_retrying) || idirty_find', 'idirty_find', SLOTS),
+    'K171: failed report: a slot left does not end it': (
+        PUT, '        pub_retrying = 0;\n    pub_moved_locked', '        (void)0;\n    pub_moved_locked', SLOTS),
+    'K171: failed report: a published file is asked for': (
+        PUT, '                    continue; /* published since */', '                    (void)0;', SLOTS),
+    'K171: failed report: queued with no pool': (
+        PUT, 'if (g_client.meta_flush_started &&\n        !(pub_retrying', 'if (!(pub_retrying', SLOTS),
+    'K171: failed report: a file is kept twice': (
+        PUT, 'while (i < pub_failed_n && pub_failed[i] != ino)', 'while (i < pub_failed_n)', SLOTS),
+    'K171: failed report: too many are dropped': (
+        PUT, '    pub_failed_n++;\n}', '    pub_failed_n += i < PUB_SLOTS;\n}', SLOTS),
+    'K171: failed report: the marks put back are not recorded': (
+        PUT, '        if (r)\n            pub_fail_locked(ds->chunk_inos[i]);\n', '', SLOTS),
+    'K171: claim: a lost one is forgotten': (
+        PUT, 'g_reclaim.owed += claimed - stored < whole ? claimed - stored : whole;', '(void)(claimed + whole);', COUNT),
+    'K171: claim: nothing is given back': (
+        PUT, '                __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);\n', '', COUNT),
+    'K171: claim: all are given back at once': (
+        PUT, 'g_reclaim.owed < stored ? g_reclaim.owed : stored;', 'g_reclaim.owed;', COUNT),
+    'K171: claim: given back after a full refusal': (
+        PUT, '        if (!refused) {\n            g_reclaim.owed', '        if (1) {\n            g_reclaim.owed', COUNT),
+    'K171: claim: a stored PUT is not counted': (
+        PUT, '        p->ok += p->jobs[i].rc == EFS_OK;', '        p->ok += 0;', COUNT),
     'K201: kick: asks while another upload is under way': (
         'src/client/write.c', '    if (put_win_busy(ino))\n        return;\n    pthread_mutex_lock', '    if (0 && put_win_busy(ino))\n        return;\n    pthread_mutex_lock', SLOTS),
     'K201: kick: a landing is not noted': (

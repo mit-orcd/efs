@@ -2,7 +2,9 @@
 """K171: the background flush keeps its count of waiting whole chunks. Real
 dcache_reclaim_main and dcache_kick_complete of src/client/write.c, one flush
 thread; each interleaving is placed by a hook on the walk's own lock and atomic
-calls, no clock. Cases: a chunk filled behind a walk that finds nothing (also
+calls, no clock. A whole chunk whose take or PUT
+failed keeps its count until a PUT that works gives it back, once per stored
+PUT, never after a full refusal. Cases: a chunk filled behind a walk that finds nothing (also
 with the kick stopped between its two counts); a walk that finds nothing and no
 new chunk empties the count and parks; a second sweeper empties the count
 between a claim and the next walk; a second sweeper takes the last count first."""
@@ -15,6 +17,7 @@ a = s.index('#define DCACHE_RECLAIM_THREADS')
 b = s.index('static void dcache_reclaim_start(void)\n{')
 c = s.index('static void dcache_kick_complete(void)\n{')
 d = s.index('void efs_dcache_maybe_reclaim(void)\n{')
+assert 'p->ok += p->jobs[i].rc == EFS_OK;' in s  # the real drain counts what it stored; stubbed below
 code = r'''
 #include "efs/common.h"
 #include "efs/metadata.h"
@@ -46,30 +49,43 @@ static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
 static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (void)n; return 1; }
 static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc) { (void)i; (void)x; (void)rc; return 0; }
 static uint64_t waiting(void);
+/* Scripted failures: the next n takes or PUTs of a chunk fail; a failed PUT's drain answers put_rc. */
+static int fail_take[2], fail_put[2], put_rc = EFS_ERR_IO;
+static void dirty_chunk(int i);
 /* Chunk i (inode i + 2) lives in shard i. As the real steal: off the dirty list. */
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
                               uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
     (void)ci; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs; (void)have;
     int i = (int)ino - 2;
     uint64_t n = waiting();
-    pthread_mutex_lock(&g_dcache.shard[i]);
-    g_dcache.e[i].dirty = 0;
-    g_dcache.dirty_head[i] = NULL;
-    pthread_mutex_unlock(&g_dcache.shard[i]);
     pthread_mutex_lock(&ev_mu);
     taken[i]++; count_at_take[i] = n;
     pthread_cond_broadcast(&ev);
     pthread_mutex_unlock(&ev_mu);
+    if (fail_take[i]) { fail_take[i]--; return EFS_ERR_NOMEM; } /* it stays dirty */
+    pthread_mutex_lock(&g_dcache.shard[i]);
+    g_dcache.e[i].dirty = 0;
+    g_dcache.dirty_head[i] = NULL;
+    pthread_mutex_unlock(&g_dcache.shard[i]);
     return 1;
 }
-struct flush_pipe { int rc; };
-static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; }
+struct flush_pipe { int rc; uint32_t ok; int n, chunk[2]; };
+static void flush_pipe_init(struct flush_pipe *p) { memset(p, 0, sizeof(*p)); p->rc = EFS_OK; }
 static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t x, uint8_t *copy, uint32_t len, uint64_t bg,
                           uint64_t seq, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
-    (void)p; (void)i; (void)x; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
+    (void)x; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
+    assert(p->n < 2);
+    p->chunk[p->n++] = (int)i - 2;
     return EFS_OK;
 }
-static int flush_pipe_drain(struct flush_pipe *p) { (void)p; return EFS_OK; }
+static int flush_pipe_drain(struct flush_pipe *p) {
+    for (int k = 0; k < p->n; k++) {
+        int i = p->chunk[k];
+        if (fail_put[i]) { fail_put[i]--; p->rc = put_rc; dirty_chunk(i); } else p->ok++;
+    }
+    p->n = 0;
+    return p->rc;
+}
 static int parked_wait(pthread_cond_t *cv, pthread_mutex_t *m) {
     pthread_mutex_lock(&ev_mu); parks++; pthread_cond_broadcast(&ev); pthread_mutex_unlock(&ev_mu);
     return pthread_cond_wait(cv, m);
@@ -212,6 +228,30 @@ int main(int argc, char **argv) {
         until(&parks, p + 1);
         expect("claim", 0, 1);
         expect("claim", 1, 1);
+    } else if (!strcmp(argv[1], "put-failed") || !strcmp(argv[1], "take-failed") || !strcmp(argv[1], "refused")) {
+        /* Chunk 0 fails once and nothing else is stored: it stays, no walk follows. Chunk 1 is then
+         * filled: its one count goes to chunk 0, which comes first, and that stored PUT gives one back. */
+        int refused = argv[1][0] == 'r';
+        if (argv[1][0] == 't') fail_take[0] = 1; else fail_put[0] = 1;
+        if (refused) put_rc = EFS_ERR_QUOTA;
+        dirty_chunk(0);
+        start_walk(1);
+        until(&parks, p + 1);
+        expect(argv[1], 0, 1);
+        p = parks_now();
+        dirty_chunk(1);
+        dcache_kick_complete();
+        until(&parks, p + 1);
+        expect(argv[1], 0, 2);
+        expect(argv[1], 1, !refused); /* refused as full: nothing is given back (K176) */
+    } else if (!strcmp(argv[1], "once-per-stored")) {
+        fail_put[0] = 100;
+        dirty_chunk(0);
+        dirty_chunk(1);
+        start_walk(2);
+        until(&parks, p + 1);
+        expect("once-per-stored", 0, 2); /* once, and once more for the one PUT that worked */
+        expect("once-per-stored", 1, 1);
     } else {
         assert(!strcmp(argv[1], "last-count"));
         dirty_chunk(0);
@@ -240,7 +280,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-count-') as td:
     subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall',
                     '-Wextra', '-Werror', '-I' + str(csrc.root / 'include'), str(p), '-o', str(p.with_suffix(''))],
                    check=True)
-    bad = [n for n in ('behind', 'half-kicked', 'stale', 'claim', 'last-count')
+    bad = [n for n in ('behind', 'half-kicked', 'stale', 'claim', 'last-count', 'put-failed', 'take-failed',
+                                  'refused', 'once-per-stored')
            if subprocess.run([str(p.with_suffix('')), n], timeout=20).returncode]
     if bad:
         raise SystemExit('K171 reclaim count FAIL: ' + ' '.join(bad))

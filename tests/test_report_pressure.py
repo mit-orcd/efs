@@ -147,6 +147,7 @@ int main(void) {
     restored.since_ms=report_clock_ms();
     pub_slots[0].used=1; pub_slots[0].pressure_records=3;
     dirty_snap_remark_locked(&ds); /* Actual failed REPORT restore path. */
+    assert(pub_failed_n==1 && pub_failed[0]==9); /* K171: kept for a REPORT that works to ask */
     pub_release(0);
     efs_client_report_pressure_stats(&s);
     assert(s.pending_records==3 && !s.inflight_records && s.oldest_ms>=1000);

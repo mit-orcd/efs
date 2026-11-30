@@ -39,8 +39,8 @@ static int dcache_steal_dirty(efs_ino_t i, uint32_t c, uint8_t **copy, uint32_t 
     g_dcache.e[0].reclaim_claimed = 0;   /* a refused chunk is dirty and eligible again */
     return 1;
 }
-struct flush_pipe { int rc, n; };
-static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; p->n = 0; }
+struct flush_pipe { int rc, n, ok; };
+static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; p->n = p->ok = 0; }
 static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t c, uint8_t *copy, uint32_t len, uint64_t bg,
                           uint64_t seq, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
     (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
@@ -51,6 +51,7 @@ static int flush_pipe_drain(struct flush_pipe *p) {
     if (!p->n) return EFS_OK;
     pthread_mutex_lock(&ev_mu);
     sweeps++;
+    p->ok = answer == EFS_OK ? p->n : 0;
     if (answer == EFS_OK && !--room_after) { g_dcache.e[0].dirty = 0; g_dcache.dirty_bytes = 0; }
     if (sweeps >= 1000) { fprintf(stderr, "1000 sweeps: refused chunks are sent again without a kick\n"); exit(1); }
     pthread_mutex_unlock(&ev_mu);
