@@ -6,13 +6,18 @@ A=$HOME/efs-k205/after; O=$HOME/efs-k205/out; mkdir -p $O/tmp; cd $A || exit 1
 export TMPDIR=$O/tmp EFS_K205_PORTS=18700-18799 EFS_EVIDENCE_PORTS=18700-18799
 make -j8 all tests/faults/efsd > $O/build.log 2>&1; echo "build rc=$?"
 sha256sum tests/faults/efsd efs-fuse
-C="test_txn test_txn_retire test_meta_apply test_pub_stage test_k211_pin_claim test_sim test_append_cleanup test_lane_bootstrap_recovery test_mtime_barrier"
+C="test_txn test_txn_retire test_meta_apply test_pub_stage test_k211_pin_claim test_sim test_append_cleanup test_lane_bootstrap_recovery test_mtime_barrier
+ test_append_receipt test_expiry test_kv_reader_gate test_lock test_namespace_session test_retained_namespace_audit
+ test_session_fence_guard test_reduce_scan_unlocked test_session test_txn_resolve_faults"
 for t in $C; do { make -s tests/$t && timeout 600 ./tests/$t; } > $O/$t.log 2>&1; echo "$t rc=$?"; done
 P="submit_unknown_tag txn_decision_sweep close_effects k136_stage_hint_fill k165_drop_faults propose_hold_ownership
  alloc_value_guard txn_batch_apply txn_batch_mixed put_drain mtime_prepare_batch
  append_owner_guard u4_utimens_receipt k134_mtime_rerun txn_stack_frames k136_parent_lifetime pending_create_command
  txn_parts_bounds append_prepare_batch k165_report_wait k194_report_resolve atomic_append_host report_log_coverage
- report_partial_verdict txn_recovery_priority recovery_pin_owner"
+ report_partial_verdict txn_recovery_priority recovery_pin_owner apply_unsupported txn_apply_exact dir_migrate_visibility
+ host_read_deadline k161_retained_create_parent k189_still_local k32_entry_count mkdir_admission_apply namespace_bounds
+ namespace_envelope_fixture prepare_bounds prepare_cohort query_retained_orphan read_retry_budget sim_be64_d5
+ txn_coord_read_index txn_read_authority txn_read_reuse"
 for t in $P; do timeout 300 python3 tests/test_$t.py > $O/$t.log 2>&1; echo "$t rc=$?"; done
 timeout 300 python3 tests/mkdir_alloc_claim_gate.py > $O/mkdir_alloc_claim_gate.log 2>&1; echo "mkdir_alloc_claim_gate rc=$?"
 for t in test_k205_utimens_stopped test_k205_prepare_stopped test_k205_forward_cut; do
@@ -25,7 +30,7 @@ echo "refused-proposal lines: $(cat $K/n?.log | grep -c 'refused proposal tag') 
 timeout 1800 python3 scripts/evidence/k205/mutants_utimens.py . > $O/mutants.log 2>&1; echo "mutants rc=$?"; cat $O/mutants.log
 { printf '%s|tests/%s\n' txn test_txn txn_retire test_txn_retire pub_stage test_pub_stage k211_pin_claim test_k211_pin_claim sim test_sim
   for t in submit_unknown_tag txn_decision_sweep close_effects k136_stage_hint_fill k165_drop_faults propose_hold_ownership \
-    txn_batch_apply txn_batch_mixed mtime_prepare_batch append_owner_guard u4_utimens_receipt; do echo "$t|tests/test_$t.py"; done
+    txn_batch_apply txn_batch_mixed mtime_prepare_batch append_owner_guard u4_utimens_receipt apply_unsupported txn_apply_exact; do echo "$t|tests/test_$t.py"; done
   echo "k205_utimens_stopped_live|tests/test_k205_utimens_stopped.py"; echo "k205_prepare_stopped_live|tests/test_k205_prepare_stopped.py"
 } > $O/san.list
 for mode in tsan asan; do
