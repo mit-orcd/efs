@@ -647,6 +647,7 @@
     "scripts/evidence/k199/deep_rename.py": 18,
     "scripts/evidence/k199/resolve_bench.c": 2,
     "scripts/evidence/k205/count_forwards.py": 3,
+    "scripts/evidence/k205/forwards_by_type.py": 5,
     "scripts/evidence/k205/late_shrink.py": 9,
     "scripts/evidence/k205/link_probe_hold.py": 1,
     "scripts/evidence/k205/link_replay.py": 5,
@@ -3271,6 +3272,7 @@
     "scripts/evidence/k199/deep_rename.py": "3671562652abcd7ca56bb53bd2b710c000fb832b490c5f2fbb65eeea9940f56a",
     "scripts/evidence/k199/resolve_bench.c": "b339b2f1859f856fe95c2c8b658c3778e177ca8350c49b07767b38445c041b7f",
     "scripts/evidence/k205/count_forwards.py": "cf10933ef69c58231ac349d06f6bb90ade22f462ca0f6bcb21ecf1889ae8a32a",
+    "scripts/evidence/k205/forwards_by_type.py": "f8c0f4b6b5faf83135e8fb77e36ccfc4023c34c786b287a2ac1f5c04075a6066",
     "scripts/evidence/k205/late_shrink.py": "90d3eeb02279658110445e42b6a93ad74a93a904791eb3eed5e9f3552c0ebb8c",
     "scripts/evidence/k205/link_probe_hold.py": "2ca8df37cebd0195b858a3505725378129a13ad5a26a97e79a2d0b4bc98fee8b",
     "scripts/evidence/k205/link_replay.py": "d1d66e416f9cf019a4c06095236bbdfeeee1a7eaf86b098ed1e4a23f5f3052ac",
@@ -5215,10 +5217,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3979
+    "calls": 3980
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "16d967669c1bf7f0d73f1f5268652b9e05401ffe"
+  "source_commit": "f6fab03fee115d58c53f09017658c1a98ef10fa5"
 }
