@@ -601,6 +601,28 @@ Shapes, 5 runs each: `beside`, `one`, `idle`, `closed`, `below-idle` no failed c
 in the evidence directory above; `SHA256SUMS` there has sha256
 `41b8e48a3892d0711738cb95ba4b67a2883dfac9835e8638bf8ea9598f3a3344`.
 
+### Checks of the narrowing
+
+**`d0acafa00` (on devel `9a5b886d7`): units and mounted tests pass, and the seven shapes, one run each, read as before:
+`below` and `past` fail the writer's `fsync()` with `EIO` (after 0.5 and 8.2 s), the other five have no failed or slow
+call.** intel2, same configuration as above; `efsd` `f6bf8e9a0718d4de`, `efs-fuse` `57715de849d7e2af`, `efs-mgmt`
+`aeb2972da7b400e0`, `tests/faults/efsd` `2f480b01e2a4c3aa`. Units: the 9 C and 38 Python of the paragraph above, under
+`nonet`, 47 of 47. Mounted: the same 24 of 24 (`report_stepdown` 77 s, over its 65 s budget as before).
+`test_k211_pin_claim` 3 s (budget 5 s). Not run: sanitizers, fairness, `make test` and `test-long` as wholes, a mounted
+run that forces either order, a member restart.
+
+Ten one-line mutants each turn `test_k211_pin_claim` red (4 to 9 checks; clean before and after): no intent check in
+`pub_pin_prepare`; no claim check in the plan; no re-check after the `PREPARE`s; the content epoch not carried, by the
+abandon and by the session cleanup; the plan, and the re-check, asking without another open reservation; the plan
+reporting every release as the only one; the "ask again" flag dropped, by each of the two callers.
+`test_release_after_a_store_reopen` closes and reopens an LSM store between the pin and the release; it is not a member
+restart, which has no case.
+
+Evidence `~/efs-artifacts/k211-2-20261130/` (`narrow-intel2.tar.gz`: every log; `mutants-intel2.tar.gz`: the mutant
+logs and `mut.sh`; `m.sh`, the run script), `SHA256SUMS` sha256
+`25e7723fd8df41ad200248b6e3c180ecb75a8611c0a81b4bac40082ce6c3b222`. Reproduce: `bash m.sh TREE` from the directory
+holding a tree of the commit (without `graphify-out/`), then `bash mut.sh TREE`.
+
 ## A resend under one transaction id (pin claim)
 
 The fix keeps the publication's highest size claim in its pin. Question: can a resend of one transaction carry another
