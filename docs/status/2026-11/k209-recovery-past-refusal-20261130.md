@@ -108,5 +108,37 @@ change ends with 41 shrinks and no failed call; what slowed it was not examined.
 
 ## What a refused shrink meets (traced runs)
 
-`scripts/evidence/k204/trunc_hooks.py TREE` (evidence only, never merged), `make tests/faults/efsd`, the same stress
-two at a time until a pair stalls, then `scripts/evidence/k204/trunc_calls.py <run>/k208s`. PENDING.
+`scripts/evidence/k204/trunc_hooks.py TREE` (evidence only, never merged) on the after tree, `make tests/faults/efsd`,
+the same stress two at a time until a pair stalls, then `scripts/evidence/k204/trunc_calls.py <run>/k208s`. Two sets on
+fcstor011, 16:00 to 16:15 UTC (`tests/faults/efsd` `4b42fd05d7790ff0`, then `8784ba02ced057c8`, which also logs the
+caller's tuple beside the member's before and after the pin finish): 3 of 6 runs stalled, with 12, 11 and 11
+`ftruncate()` -1 `EBUSY`.
+
+**In POSIX terms:** mount B's `ftruncate()` of a file mount A keeps writing returns -1 `EBUSY` after about 8 s and the
+file keeps its size. No member holds anything the call waits for. Each request the mount sends is answered "your view
+of the file is out of date" (`STALE`), the mount looks again and resends, until its 8 s deadline.
+
+| In the stalled runs | Measured |
+|---|---|
+| calls with no request answered OK | 34; their requests ended at the precondition with `STALE` 385 times, `BUSY` (caller gone) once |
+| attempts inside one request | one: none of these calls shows a retried attempt |
+| refused requests, third stalled run | 231; median 0.71 s, p90 0.88 s; 156 finished 4 publication marks first |
+| accepted requests, same run | 32; median 0.034 s; 26 found no mark |
+| the caller's tuple, refused requests of the third run | matched the member's state before the pin finish and not after it: **220 of 232**; already moved: 12; size unchanged in all |
+| marks the pin finish met in a failed call | about 40 to 47, nearly all decided `COMMIT`, each drive ending OK |
+| mark age at that point, one run (member 1) | median 0.6 s in the first 30 s, 2.2 s afterwards, up to 12.9 s |
+
+So the request reads the file's state, spends about 0.7 s finishing up to four decided publications that still hold a
+mark (each drive is one `RESOLVE` after another, then `TXN_RETIRE`), and only then compares the caller's tuple, whose
+revision has moved by then. The next request finds four more marks and does the same. The step is `host_pins_finish`,
+added for [K204](../k/K204.md) in `d2d9a1c50` (Nov 29); every tree measured on this page and in the
+[A/B](k204-shrink-ebusy-ab-20261130.md) has it.
+
+Not determined: whether the revision is moved by the publications the request itself finishes or by mount A's new ones
+(the size does not tell them apart); why a decided publication keeps its mark for seconds; whether the shape occurs
+without the pin finish (NOTRUN).
+
+## Evidence
+
+fcstor011 `~/efs-artifacts/k209-recovery-20261130/`: the series logs, the gate's logs, the traced runs' member logs;
+`SHA256SUMS` sha256 `9dfd84d6899bc0dd28bf178d4acaeaf8d54afbf55b72648f4679a7ab858cb455`. Runtime stores and build trees were not kept: the commits and the method rebuild them.
