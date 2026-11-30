@@ -17,6 +17,6 @@ fixture=Path(tempfile.mkdtemp(prefix='efs-ao-live-',dir=os.environ.get('TMPDIR')
 started=time.monotonic()
 try:
     ao.run(SimpleNamespace(work=fixture/'work',output=fixture/'evidence',
-                           transport='tcp',bind='127.0.0.1',base_port=None,posix=False))
+                           transport=ao.k.run_transport(os.environ),bind='127.0.0.1',base_port=None,posix=False))
 finally:
     print('AO retained fixture',fixture,'elapsed_s',round(time.monotonic()-started,3),flush=True)
