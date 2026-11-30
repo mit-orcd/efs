@@ -340,6 +340,11 @@
     "scripts/evidence/gate-budget/timings.py": 5,
     "scripts/evidence/gate-budget/tomb.py": 1,
     "scripts/evidence/gate-budget/windows-report.py": 1,
+    "scripts/evidence/halted-member/halted_calls.py": 27,
+    "scripts/evidence/halted-member/open_after_abort.py": 2,
+    "scripts/evidence/halted-member/run_halted.sh": 1,
+    "scripts/evidence/halted-member/run_open_after_abort.sh": 3,
+    "scripts/evidence/halted-member/summarize.py": 6,
     "scripts/evidence/hc/put_refused_full_retry.py": 1,
     "scripts/evidence/hd/hd_gate.sh": 3,
     "scripts/evidence/hd/hd_hook.py": 0,
@@ -3040,6 +3045,11 @@
     "scripts/evidence/gate-budget/timings.py": "fe199e3dcb45b1e60ec6f1c1dcf89266d29890f18c66d93d3c6b7af0467ae3be",
     "scripts/evidence/gate-budget/tomb.py": "d3afd4979f7e802b126b82a6722ef7c90c38714c79648af839b36bf49deaea47",
     "scripts/evidence/gate-budget/windows-report.py": "d0126d97ec100852e5e2d81fe1e98ce1ad2261a5b6899bcba81b9f8c25c4dac9",
+    "scripts/evidence/halted-member/halted_calls.py": "9a78bcfbf1a794b5a6f5992ca80a408f731fa03bb46260623b3ebcea9678ff4d",
+    "scripts/evidence/halted-member/open_after_abort.py": "e07a8e90530f45ae01e7a89afd22e3cb6c430df4b6e81a763712ed15d8783bc4",
+    "scripts/evidence/halted-member/run_halted.sh": "c32ce65a4fd2fd14f02ca18d44ceb3b79ddf180a1e8fb07e33864b748410e2ca",
+    "scripts/evidence/halted-member/run_open_after_abort.sh": "ecf592de0aa4795f0c52f35cdb4d9f7214f7bd09e610e147af16d14e361a3919",
+    "scripts/evidence/halted-member/summarize.py": "8202a0b392fdc7a9015d21a0034096fd7f26734c68cdcfbfcfc4c27cad780e88",
     "scripts/evidence/hc/put_refused_full_retry.py": "a9036386cd250b014962f955b21e5a65b106627dea099a10be8306ea7f222e8c",
     "scripts/evidence/hd/hd_gate.sh": "264372d17a10298d84f501dfebbc2d513661c515bf0669ee0b705602ee16730b",
     "scripts/evidence/hd/hd_hook.py": "6497619887abeea78f90222303ed3d77b58a74404329279a6d7784c4b215f3d5",
@@ -5367,10 +5377,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4186
+    "calls": 4190
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "dbb55b9e7016c30e57d5050a793bb7a648109fdb"
+  "source_commit": "b8b40910abacaf918315bb44dbf6d1d57c21edea"
 }
