@@ -41,6 +41,9 @@ static int efs_client_put_full_since(uint64_t mark) {(void)mark;return 0;}
 static int efs_client_session_fenced(void) {return 0;}
 static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
 static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;assert(scoped());seen=deadline;calls++;return write_result;}
+/* Outside a FUSE request: the interrupt cases are below. */
+static __attribute__((unused)) void fuse_interrupt_watch(void) {}
+static __attribute__((unused)) int fuse_interrupt_end(int rc) {return rc;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
 #define FUSE_PRESSURE_CONTENDED 1
 static struct efs_qlock stripe;

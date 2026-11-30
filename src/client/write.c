@@ -2047,7 +2047,8 @@ static void *replay_fan_thread(void *arg)
         }
         /* Not the operation's record: a refused PUT's reclaim stamp (K176) or
          * one PUT's acknowledgements there would renew this wait for ever. */
-        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over)) {
+        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over) ||
+            efs_progress_cancelled(f->rec)) {
             if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
@@ -2953,7 +2954,7 @@ static int report_retry_pause(unsigned delay_us)
     if (deadline && deadline - now < (delay_us + 999u) / 1000u)
         delay_us = (unsigned)(deadline - now) * 1000u;
     usleep(delay_us);
-    return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+    return efs_client_rpc_past_deadline() || efs_wait_cancelled() ? EFS_ERR_BUSY : EFS_OK;
 }
 
 /* W77: one publication id per built REPORT; a re-send of the same records
@@ -11576,7 +11577,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     efs_client_rpc_set_deadline_ms(deadline);
     if (batch == 1 || put_pool_ensure() != 0) {
         for (i = 0; i < batch; i++) {
-            if (efs_client_rpc_past_deadline())
+            if (efs_client_rpc_past_deadline() || efs_wait_cancelled())
                 jobs[i].rc = EFS_ERR_BUSY;
             else
                 chunk_put_worker(&jobs[i]);
@@ -11603,7 +11604,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
                                     put_shard_has_room, &g_put_sh[si],
                                     deadline);
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
-        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline()) {
+        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
+            efs_wait_cancelled()) {
             pthread_mutex_unlock(&g_put_sh[si].mu);
             jobs[i].rc = shutdown ? EFS_ERR_IO :
                          room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;

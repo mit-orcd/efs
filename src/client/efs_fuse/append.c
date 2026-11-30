@@ -856,7 +856,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     {
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
-            if(efs_client_rpc_past_deadline()){rc=EFS_ERR_BUSY;break;}
+            if(efs_client_rpc_past_deadline()||efs_wait_cancelled()){rc=EFS_ERR_BUSY;break;}
             rc=append_publication_wait(ino,&held,&id);
             if(rc!=EFS_OK)break;
             if (must_probe) {

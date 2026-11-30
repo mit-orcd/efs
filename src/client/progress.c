@@ -519,6 +519,8 @@ static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
     w->plain_ms = 0;
     if (!t_scope)
         return deadline;
+    if (efs_wait_cancelled())
+        return 1; /* long past: a cancelled operation's waits are over */
     struct efs_progress *self = t_scope->rec;
     struct view v = { 0 };
     if (source) {
@@ -731,10 +733,14 @@ void efs_wait_cancel(struct efs_progress *rec)
     pthread_mutex_unlock(&state_mu);
 }
 
+int efs_progress_cancelled(const struct efs_progress *rec)
+{
+    return rec && __atomic_load_n(&rec->cancelled, __ATOMIC_ACQUIRE);
+}
+
 int efs_wait_cancelled(void)
 {
-    struct efs_progress *own = own_record();
-    return own && __atomic_load_n(&own->cancelled, __ATOMIC_ACQUIRE);
+    return efs_progress_cancelled(own_record());
 }
 
 /* On the waiter's stack, in the line under the pool's mutex. */

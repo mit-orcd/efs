@@ -278,12 +278,16 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
  * gone is passed as the slot it handed its record to. */
 void efs_wait_end(struct efs_wait *w, const struct efs_progress *source);
 
-/* Any thread: the operation that owns rec is to stop waiting. Its current and
- * later efs_wait_cond calls return EFS_ERR_BUSY; jobs that joined the record
- * go on. The caller keeps rec alive across the call.
- * efs_wait_cancelled tells the owner why it woke. */
+/* Any thread: the operation that owns rec is to stop waiting. On the owner's
+ * threads efs_wait_cond returns EFS_ERR_BUSY from then on and every wait looked
+ * at is over; jobs that joined the record go on, and an exchange in flight is
+ * not cut. A loop that pauses without a wait asks itself. The caller keeps rec
+ * alive across the call.
+ * efs_wait_cancelled tells the owner why it woke; efs_progress_cancelled asks
+ * about a record on any thread, one that joined it included. */
 void efs_wait_cancel(struct efs_progress *rec);
 int efs_wait_cancelled(void);
+int efs_progress_cancelled(const struct efs_progress *rec);
 
 /* The clock. A test builds with EFS_WAIT_HOOKS and supplies it and the one
  * blocking call, a sleep on a condition progress.c made on that clock;

@@ -580,7 +580,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
             rc = efs_client_session_admit(ticket_shard(out), &out->id);
             if (rc == EFS_OK) { tries++; continue; }
         }
-        if (rc != EFS_ERR_BUSY || efs_client_rpc_past_deadline()) break;
+        if (rc != EFS_ERR_BUSY || efs_client_rpc_past_deadline() || efs_wait_cancelled()) break;
         if (!efs_client_put_stream_full(out)) {
             /* A session or proposal answer: nothing here ends it, so pause. */
             if (tries++ >= 50) break;

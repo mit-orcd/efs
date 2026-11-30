@@ -486,8 +486,9 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
                 (unsigned long long)g_wb.admission_timeouts);
     }
     int rc = efs_line_wait(&g_wb.room, &g_wb.mu, wb_has_room, NULL, wait_end);
+    /* efs_line_wait answers OK without looking when there is room. */
     if (rc == EFS_OK && ((wait_end && stats_now_ms() >= wait_end) ||
-                         (outer && stats_now_ms() >= outer)))
+                         (outer && stats_now_ms() >= outer) || efs_wait_cancelled()))
         rc = EFS_ERR_BUSY;
     /* !ready: a stop ran to its end while this caller was in line. */
     if (g_wb.shutdown || !g_wb.ready)
