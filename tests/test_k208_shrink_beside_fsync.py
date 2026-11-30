@@ -4,17 +4,23 @@
 Three members on loopback. The file is 1 GiB; B's ftruncate() takes 4 KiB off its far end. Every shrink raises the
 file's truncate epoch, so a publication of A that captured an older one is refused and A pulls and sends again. Before
 the fix A first waited for a writer view that stays BUSY until the metadata lane is swept (2.4 to 3.2 s), and with a
-shrink every 0.2 s an overwrite lost every round: fsync() returned EIO after 30 s. Cells:
-  single    five times: B shrinks once, A overwrites one published chunk and fsync()s, B shrinks once, A overwrites
-            1 MiB (8 published chunks) and fsync()s.
-  large     once: B shrinks, A overwrites 8 MiB (64 published chunks) and fsync()s.
-  burst     B shrinks every 0.2 s for 8 s; A write()s 1 MiB blocks over the first 16 MiB and fsync()s each.
-  chunk     the same with one-chunk writes over four chunks (every write after the fourth is an overwrite).
+shrink every 0.2 s an overwrite lost every round: fsync() returned EIO after 30 s. Without that wait the rounds follow
+each other at once, and eight refused ones on a chunk with no row counted as "nothing moved": fsync() EIO after 0.5 s.
+Cells (every write() is followed by fsync()):
+  single       five times: B shrinks once, A overwrites one published chunk; B shrinks once, A overwrites 1 MiB
+               (8 published chunks).
+  large        B shrinks once, A overwrites 8 MiB (64 published chunks).
+  storm first  B shrinks back to back for 2 s; A writes 1 MiB never written before.
+  storm over   the same over 1 MiB published chunks.
+  storm mixed  the same over 1 MiB of which the first chunk is published.
+  burst        B shrinks 30 times, 0.2 s apart; A writes 1 MiB blocks round the first 8 MiB until B is done and each
+               block was written twice.
+  chunk        the same with one-chunk writes round four chunks.
 Criteria: every pwrite() returns its count and every fsync(), close() and ftruncate() succeeds; no round A logs for a
 stale publication spent PULL_BOUND_MS or more before its replay (the old wait is 2.35 s or more); in every cell A was
-refused at least once (else nothing was tested); at the end B reads A's last bytes everywhere and both mounts see the
-last size. The longest fsync() of each cell is printed, not judged. Skipped (NOTRUN, exit 0) without /dev/fuse,
-fusermount3 or efs-fuse.
+refused (at least BURST_REFUSED times in burst and chunk: else nothing was tested); at the end B reads A's last bytes
+everywhere and both mounts see the last size. The longest fsync() of each cell is printed, not judged. Skipped
+(NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
 import hashlib, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
@@ -30,7 +36,8 @@ if not fuse_ok():
     sys.exit(0)
 
 CHUNK, MIB, TOP, CUT = 128 * 1024, 1 << 20, 1 << 30, 4096
-BURST_S, GAP_S, PULL_BOUND_MS = 8.0, float(os.environ.get('K208_GAP_S', 0.2)), 2000  # the knob is for measuring
+GAP_S = float(os.environ.get('K208_GAP_S', 0.2))  # the knob is for measuring
+SHRINKS, BURST_REFUSED, PULL_BOUND_MS, STORM_S = 30, 5, 2000, 2.0
 
 
 def content(n, size):
@@ -75,7 +82,7 @@ def main(c):
         except OSError as e:
             bad.append(f'ftruncate({size}): {e.strerror}')
 
-    def cell(name, body):
+    def cell(name, body, refused=1):
         mark, n0, t0 = len(A.text()), len(fsync_s), time.monotonic()
         shrinks = body()
         text = A.text()[mark:]
@@ -85,8 +92,8 @@ def main(c):
         print(f'{name}: {len(mine)} fsync(), longest {max(mine, default=0):.3f} s; {shrinks} shrinks; {len(pulls)} '
               f'stale rounds, longest pull {max(pulls, default=0)} ms, {redone} chunks replayed; '
               f'{time.monotonic() - t0:.1f} s', flush=True)
-        if not pulls:
-            bad.append(f'{name}: A logged no stale round: the cell tested nothing')
+        if len(pulls) < refused:
+            bad.append(f'{name}: A logged {len(pulls)} stale rounds, under {refused}: the cell tested nothing')
         if any(p >= PULL_BOUND_MS for p in pulls):
             bad.append(f'{name}: {sum(p >= PULL_BOUND_MS for p in pulls)} stale rounds spent {PULL_BOUND_MS} ms or '
                        f'more before their replay, longest {max(pulls)} ms')
@@ -104,36 +111,55 @@ def main(c):
         put(16 * MIB, 8 * MIB)
         return 1
 
+    def storm(off):
+        def body():
+            made = [0]
+
+            def shrinker():
+                end = time.monotonic() + STORM_S
+                while time.monotonic() < end:
+                    shrink()
+                    made[0] += 1
+            th = threading.Thread(target=shrinker)
+            th.start()
+            try:
+                put(off, MIB)
+            finally:
+                th.join()
+            return made[0]
+        return body
+
     def burst(n, spots):
         def body():
             stop, made, errors = threading.Event(), [0], len(bad)
 
             def shrinker():
-                while not stop.wait(GAP_S):
+                while made[0] < SHRINKS and not stop.wait(GAP_S):
                     shrink()
                     made[0] += 1
             th = threading.Thread(target=shrinker)
             th.start()
-            end, k = time.monotonic() + BURST_S, 0
+            k = 0
             try:
-                while time.monotonic() < end and len(bad) == errors:
+                while (th.is_alive() or k < 2 * spots) and len(bad) == errors:
                     put(k % spots * n, n)
                     k += 1
             finally:
                 stop.set()
                 th.join()
-            if GAP_S and made[0] < BURST_S / GAP_S / 2:
-                bad.append(f'only {made[0]} shrinks in {BURST_S} s')
             return made[0]
         return body
 
     # What the single cell overwrites is published first: only a metadata lane published to can be behind the file.
-    for off, n in ((0, CHUNK), (8 * MIB, MIB), (16 * MIB, 8 * MIB)):
+    for off, n in ((0, CHUNK), (8 * MIB, MIB), (16 * MIB, 8 * MIB), (40 * MIB, CHUNK)):
         put(off, n)
     cell('single', single)
     cell('large', large)
-    cell('burst', burst(MIB, 16))
-    cell('chunk', burst(CHUNK, 4))
+    cell('storm first', storm(32 * MIB))
+    cell('storm over', storm(8 * MIB))
+    cell('storm mixed', storm(40 * MIB))  # one published chunk and seven never written, in one unit
+    cell('burst', burst(MIB, 8), BURST_REFUSED)
+    cell('chunk', burst(CHUNK, 4), BURST_REFUSED)
     for f, who in ((fd, 'A'), (cut, 'B')):
         try:
             os.close(f)
