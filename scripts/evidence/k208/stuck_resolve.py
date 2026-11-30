@@ -14,7 +14,7 @@ import collections, errno, glob, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd() / 'tests'))
-from k33_daemons import Cluster, Mount, mgmt  # noqa: E402
+from k33_daemons import Cluster, Mount, mgmt, place_leaders  # noqa: E402
 
 SECONDS = float(sys.argv[1]) if len(sys.argv) > 1 else 200
 FILES = int(sys.argv[2]) if len(sys.argv) > 2 else 8
@@ -24,29 +24,21 @@ STUCK = re.compile(rb'txn-(?:finish|recover)[^\n]*resolve sh=\d+ dec=1 rc=-14')
 
 
 def leaders(c):
-    """{group: member of the highest term that logged it became leader}, and how many such lines there are."""
-    out, lines = {}, 0
-    for g in (0, 2):
-        seen = [(int(t), i) for i in (1, 2, 3)
-                for t in re.findall(rf'raft: group={g} became leader term=(\d+)', c.log(i))]
-        out[g], lines = max(seen)[1], lines + len(seen)
-    return out, lines
-
-
-def place(c, want):
-    end = time.monotonic() + 60
-    for g, to in want.items():
-        while leaders(c)[0][g] != to:
-            assert time.monotonic() < end, f'group {g} would not move to member {to}'
-            mgmt(c.env, 'raft-step-down', c.addr(leaders(c)[0][g]), str(g), str(to))  # BUSY: asked again
-            time.sleep(0.5)  # the new leader's log line is the only sign
+    """{group: (member, term)} of groups 0 and 2, from `efs-mgmt status` once every group has one leader. Not from the
+    members' "became leader" lines: they are rate-limited, and one after a transfer can be missing."""
+    c.leader_placement(1)
+    out = mgmt(c.env, 'status', c.ep(1))[1]
+    member = {c.node_id(i): i for i in c.ports}
+    return {int(g): (member[int(n)], int(t)) for n, rest in re.findall(r'^\s+node (\d+): leads (.*)$', out, re.M)
+            for g, t in re.findall(r'group (\d+) \(term (\d+)\)', rest) if g in ('0', '2')}
 
 
 def main(c, work):
     want = os.environ.get('K204_LEADERS')
     if want:
-        place(c, dict(zip((0, 2), map(int, want.split(',')))))
-    start, lines = leaders(c)
+        for g, to in zip((0, 2), map(int, want.split(','))):
+            place_leaders(c, to, groups=(g,))
+    start = leaders(c)
     A = Mount(c, 1, 'a', env=dict(c.env, EFS_REPORT_DBG='1'))
     B = Mount(c, 2, 'b')
     stop, seen = threading.Event(), []
@@ -113,9 +105,9 @@ def main(c, work):
     busy = sum(len(re.findall(rb'report-receipt [^\n]*rc=-13 [^\n]*phase=unit', Path(p).read_bytes())) for p in logs)
     print(f'ran {ran:.1f} s; {sum(done)} fsync() 0, {shrinks[0]} shrinks, {rounds} stale rounds, {redone} chunks '
           f'replayed, {busy} unit-BUSY receipts; stuck lines {len(seen)}')
-    end_at, now = leaders(c)
-    print(f'leaders g0=n{start[0]} g2=n{start[2]} at the start, g0=n{end_at[0]} g2=n{end_at[2]} at the end, '
-          f'{now - lines} changes during the load')
+    end_at = leaders(c)
+    print(f'leaders g0=n{start[0][0]} g2=n{start[2][0]} at the start, g0=n{end_at[0][0]} g2=n{end_at[2][0]} at the end, '
+          f'{sum(end_at[g][1] - start[g][1] for g in (0, 2))} changes during the load')
     synced.sort()
     if synced:
         at_ms = lambda p: synced[min(len(synced) - 1, int(p * len(synced)))] * 1000
