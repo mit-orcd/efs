@@ -52,8 +52,25 @@ def logs(c):
     return ''.join(c.last_run(i) for i in (1, 2, 3))
 
 
+def counts(c, *patterns):
+    # One complete snapshot per observation, including matches across node boundaries.
+    # Keep findall's regex semantics; no tail bound or append-only assumption.
+    text = logs(c)
+    return tuple(len(re.findall(pat, text)) for pat in patterns)
+
+
 def count(c, pat):
-    return len(re.findall(pat, logs(c)))
+    return counts(c, pat)[0]
+
+
+def released(c, hook):
+    done, held = counts(c, hook + ' released', hook + ' held')
+    return done >= held
+
+
+def completed(c, op, began0, done0):
+    began, done = counts(c, op + ' request begin', op + ' request done')
+    return began - began0 == done - done0 > 0
 
 
 def wait_until(what, fn):
@@ -152,9 +169,9 @@ def scenario(m, chk, c, work, op, point, mode, names):
             os.fsync(h.fileno())
     lap('files changed')
     release(c, gate)
-    wait_until('every held request released', lambda: count(c, hook + ' released') >= count(c, hook + ' held'))
+    wait_until('every held request released', lambda: released(c, hook))
     wait_until('every request that began to be done',
-               lambda: count(c, op + ' request begin') - began0 == count(c, op + ' request done') - done0 > 0)
+               lambda: completed(c, op, began0, done0))
     lap('every request done')
     good = True
     for key in names:
