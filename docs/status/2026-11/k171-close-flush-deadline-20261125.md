@@ -3877,13 +3877,13 @@ Purpose: K171/K172, D64. Piece C removes the 30 s cap of `write()`, `close()` an
 |---|---|---|
 | 6, `fsync()` proof | `f047594e7` | A plain `fsync()` whose proof calls keep succeeding after the COMMITs is no longer cut with `-1 EIO` at 60 s in all: the proof ends 30 s after its last successful answer. Each COMMIT keeps its 60 s attempt, so no member is marked for repair earlier than before. `O_SYNC` `write()` and the full-table sweep are unchanged |
 | 1, 3, admission drains and `PUT` hard failures | `1ad068e81` | None expected: both ends are the caller's own 30 s of no progress, never before its deadline today |
-| 2, over-quota resend | `daf5ece7c` | A `PUT` that members keep refusing as over quota while they report reclaimed room ends 30 s after its own last fragment acknowledgement (or its start): `ENOSPC`, as today. None expected with the cap on devel, whose `PUT`s all have a deadline no later than start + 30 s; the background pressure drain has none since the inner totals: this ends one of its `PUT`s, **not** the drain around it (review finding 1, below) |
+| 2, over-quota resend | `daf5ece7c` | A `PUT` that members keep refusing as over quota while they report reclaimed room ends 30 s after its own last fragment acknowledgement (or its start): `ENOSPC`, as today. None expected with the cap on devel, whose `PUT`s all have a deadline no later than start + 30 s; the background pressure drain keeps its 30 s total (below). For step 3: this ends one of its `PUT`s, not the drain around it (review finding 1) |
 | 4, unit gate | `39cb32430` | A waiting `write()` is held only by the `fsync()` gates raised by its first wait; a stream of later `fsync()`s no longer holds it until its deadline |
 | 5, append publication | `820569f4f` | None with the cap: failed publications of the file no longer restart a waiting `O_APPEND` `write()`'s 30 s |
 | 7, read of an old chunk | `442d873c0` | None with the cap: a writer with no deadline runs each such read as one step ending 30 s from its start, instead of `read.c`'s `ENOMEM` at 30 s or an untimed wait |
 | 8, `STALE` replay threads | `a8a660e48`, `9c090f049` | They work in the caller's wait scope, and claim no further chunk after 30 s without a replay done (until `9c090f049`: without progress of the operation) |
-| Review finding 1 | `9c090f049`, `31662a9a6` | A background drain claims no further replay after one ended over quota or in a hard failure |
-| Inner totals | `861550b1b` | The background pressure thread's drain is no longer cut at 30 s in all; a write-back job whose submitter has a scope and no deadline gets none (every submitter has one today) |
+| Review finding 1 | `9c090f049`, `31662a9a6` | None with the cap. In a wait scope with no deadline the replay threads claim nothing after a failed replay; by reading, every scoped caller that reaches them has a deadline today |
+| Inner totals | `861550b1b`, `203f0c4c0` | None with the cap: a write-back job whose submitter has a scope and no deadline gets none (every submitter has one today). The pressure drain's 30 s total was removed and, by ruling, restored (`fuse_pressure_flush` is devel's); step 3 removes it |
 
 Change 2 followed once the K176 session agreed in writing (below).
 
@@ -3895,7 +3895,6 @@ Change 2 followed once the K176 session agreed in writing (below).
 - No new mounted case. The figures of the design note's "never answers" table are unmeasured; step 3 needs them first.
 - Change 5: progress made while waiting for the append lock between two publications is not counted, only a publication's hand-off and what is seen while following one.
 - Change 7: one site (`dcache_fetch_merge_base`) has a behavioural case; the other reads are checked by source (every call stands in `BASE_STEP`). Its step ends without progress, so repeated replay reads renew nothing.
-- A background drain that keeps progressing can now run past 30 s, which devel does not allow: it holds the file's append stripe, and while it does a `write()` on that file can return `-1 EAGAIN` and `fsync()` or `close()` `-1 EIO` at their own 30 s. A controlled unmount waits at most 60 s. Not exercised.
 - Change 6, read by the review and accepted (D64): a single proof step that takes 30 to 60 s (one degraded-mark RPC, or close-for-absence with the object-live check) now gives `fsync()` `-1 EIO` where the old 60 s total gave 0; the stripe stays owed and no data is lost. `fsync()` can also last past 60 s while stripes keep settling.
 - Change 6's code was written before its cases; they were then shown to fail on the devel code.
 - On macOS, `test_k170_open_flush.py` under TSan reports 6 races on the unit tracker, on devel too: the harness declares `g_unit_mu` without an initializer. Linux passes.
@@ -3954,7 +3953,7 @@ The other `test-long` commands above ran before this change, not after. The tree
 
 **Now** (`replay_fan_thread`): the fan's own wait is renewed only by a replay that returned success, one of a set fixed when it began; nothing on the operation's record renews it. In a wait scope with no deadline, a replay that ends in anything but `BUSY`, a scratch budget cut or `STALE` (so: over quota, `EIO`, `ENOMEM`, network, quorum, fence) ends the claims. A caller with a deadline claims after a failure as before, and so does one outside any wait scope (an asynchronous `REPORT`). No new constant.
 
-**Where each loop of the background drain ends** (deadline 0):
+**Where each loop of a background drain without a total ends** (step 3; today its 30 s ends it first):
 
 | Loop | End |
 |---|---|
@@ -3965,7 +3964,7 @@ The other `test-long` commands above ran before this change, not after. The tree
 | Replay fan | as above; after the last claim, the replays in flight end on their own |
 | One replay (`dcache_replay_stale_ex_budgeted`) | no retry loop: at most two reads of old objects (each 30 s from its start), then one `PUT` (30 s after its last acknowledgement), submitted once more at most as a full image |
 
-So the drain ends after a finite number of such steps. It is not bounded by devel's 30 s: see the limit above. A stopped drain loses nothing: the `REPORT` merges its snapshot back and the bodies stay held. Second limit, for step 3: a replay counts only when done, so if each replay in flight takes over 30 s while its fragments are still acknowledged, the fan claims no more (`BUSY`). With the cap on, such a caller's deadline ends first.
+So such a drain ends after a finite number of steps, not after 30 s. A stopped drain loses nothing: the `REPORT` merges its snapshot back and the bodies stay held.
 
 **Cases** (`test_replay_fan_budget.py`): over quota, `EIO` and `ENOMEM` stop the claims, alone and with 16 threads; `BUSY`, a budget cut and `STALE` do not; a replay that stamps the operation's record and fails `BUSY` after 30 s is the last claimed; replays that succeed after 30 s each keep it claiming; a caller with a deadline claims on, as does one outside a wait scope. On `aaed9705e` (its fan is byte-identical on `7a1523885`) the first of these, the threaded one, the stamp one and the succeeding one fail; the others are behaviour it already had. 11 of 11 source mutants killed. `test_k170_replay_refusal.py` takes the moved helper.
 
@@ -3982,9 +3981,28 @@ So the drain ends after a finite number of such steps. It is not bounded by deve
 
 No mounted case reaches the new end: it needs a store refilled as fast as it is freed. Logs: `finding1/` beside the logs above, the final runs in its `final/` (`SHA256SUMS` `e3d0d3b35f3a08bf`). The tree on `xorinox` was deleted.
 
+### The drain's total restored (`203f0c4c0`)
+
+Ruling after `c40c44132`: with the cap on, a background drain must not hold a file's append stripe longer than devel does. `203f0c4c0` gives `fuse_pressure_flush` devel's lines again; the replay fan's commits stay for step 3. `test_pressure_cohort.py` (a drain with no deadline, or a later one, ends 30 s from its start) and `test_write_budget.py` failed on `c40c44132`'s source and pass.
+
+Tree: merged head `a2c036323` (devel `c87f9eeff`, wave 182, no client file changed). `xorinox`, as above; `efsd` `4f5f21601eaab58c`, `efs-fuse` `b1fb0b2a9c969fb2`.
+
+| What | Command | Result |
+|---|---|---|
+| Build | `make -j16` | exit 0, no warning in `write.c` or `append.c` |
+| Units | the commands of `make -n test`, 8 at a time | 985 of 985 exit 0, 141 s |
+| Mounted and long | the nine of the table above, one at a time | 9 of 9 PASS |
+| TSan, ASan/UBSan | the two replay fan entries | PASS |
+| Tests that read the append sources (Mac) | 8 files | 8 pass |
+| `make docs-check` (Mac) | | exit 0 on the head that holds this section |
+
+Logs: `finding1/drain-total/` (`SHA256SUMS` `97212d02bafc8c6f`). The tree on `xorinox` was deleted.
+
 ### Owed by the later steps (from the review)
 
 - Step 3: with deadline 0 these waits have no end, and each needs one in the step that removes the cap: `wb_wait_idle_budget` (`writeback.c:237`, untimed condition wait; the job's deadline is 0 in a scope), `wb_lock_budget` (`open.c:618`), `get_wait_budget` (`read.c:1632`, K176's file: ask first).
+- Step 3: remove the 30 s total of `fuse_pressure_flush` (devel's lines, restored in `203f0c4c0`, with the asserts in `test_pressure_cohort.py` and `test_write_budget.py`). A drain that keeps finishing replays then holds the file's append stripe past 30 s; what a `write()`, `fsync()` or `close()` waiting for that stripe returns must be settled with the call's own end. A controlled unmount waits at most 60 s.
+- Step 3, to solve (it contradicts D64, wait while data is being acknowledged): a replay counts only when it is done, so if each replay in flight takes over 30 s while its fragments are still acknowledged, the fan claims no more (`BUSY`).
 - Step 2: with no end, a cancel makes `commit_group_wait` (`data_commit.c:383`) return before every `COMMIT` has ended; the proof could then mark degraded a fragment whose `COMMIT` is still running. Handle it there.
 
 **Not run:** `make test-all` and the other `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client.
