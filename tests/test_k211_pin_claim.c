@@ -652,6 +652,26 @@ static void test_release_under_a_pin(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* The cost of the same rule: with the tail as the only open reservation a release would take its bound away and leave
+ * nothing stuck, and it is a hole all the same. The failed append lengthens the file past the pin's claim. */
+static void test_release_of_the_only_reservation_under_a_pin(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK, "one reservation");
+    mint(&t, 50);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, off + 50) == EFS_OK, "pin into it");
+    CHECK(abandon(&f, 1, 51) == EFS_OK, "abandoned");
+    publish_under_the_pin(&f, &t, off + 50);
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK && f.row.base_size == off + 100,
+          "a hole: the size ends at the failed append's end, not at the claim");
+    efs_kv_mem_free(f.kv);
+}
+
 /* Pins that take nothing back with them: one that claims up to the reservation's start, and one of a transaction
  * decided ABORT, not retired. */
 static void test_release_beside_pins_that_do_not_count(void)
@@ -743,6 +763,7 @@ int main(void)
     test_pin_beside_a_reservation_in_flight();
     test_pin_before_the_reservation_prepares();
     test_release_under_a_pin();
+    test_release_of_the_only_reservation_under_a_pin();
     test_release_beside_pins_that_do_not_count();
     test_pin_during_a_release(1, 0);
     test_pin_during_a_release(1, 1);

@@ -190,8 +190,8 @@ The review of piece 1 (`1a4763ea9`) named two ways left to the [stuck state](#th
 **1. A reservation in flight, not seen by the pin: does not occur, nothing changed.** The concern: a first pin applies
 between the reservation's `PREPARE`s and its `RESOLVE`, when the new bound is not yet readable. The server makes a shared
 guard only of the session row (`host_owner_row_unchanged`: key kind `SESS_LOCAL`). The inode row of every transaction
-that moves the watermark (reservation, completion, release) goes out as an exact-value **intent**, even with unchanged
-bytes, before the cursor, and one `RESOLVE` of the inode shard ends both. A first pin meets that intent
+that moves the watermark (reservation, release; completion by reading) goes out as an exact-value **intent**, even with
+unchanged bytes, before the cursor, and one `RESOLVE` of the inode shard ends both. A first pin meets that intent
 (`efs_txn_key_exclusive` in `pub_pin_prepare`) and is `EBUSY` until then, the late pin of a decided `COMMIT` too; it is
 stored on a later send. In the other order (the pin first, before the inode row is prepared) the reservation's own check
 refuses it. Unit cases `test_pin_beside_a_reservation_in_flight`, `test_pin_before_the_reservation_prepares` and the
@@ -209,6 +209,13 @@ bound: its decided commit was `EBUSY` at every apply. The release now asks `efs_
 plan is made and again after its `PREPARE`s, and leaves a **hole** instead (the watermark stays; the range reads as
 zeros, as a hole completion does). A pin that claims up to the reservation's start, or of a transaction decided `ABORT`,
 keeps nothing.
+
+**The cost.** With the tail as the **only** open reservation, a release deletes the cursor and the bars, so nothing would
+be left stuck, and the fix leaves a hole there too: the size ends at the failed append's end where K191 took it back (to
+the pin's claim, once published). Unit case `test_release_of_the_only_reservation_under_a_pin`; with both claim checks
+removed its publication commits and only that size check fails. Asking only while another reservation is open would keep
+K191's size there (not built). Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a
+release under a [late pin](#late-pins) whose stage has not applied still lowers the watermark.
 
 ### Fairness, measured
 
@@ -561,6 +568,11 @@ control tree in this session (devel's counts are [above](#seven-shapes-with-piec
 Unit cases first: on piece 1's code the release cases fail (8 checks) and the in-flight cases pass. Mutants, each turning
 `test_k211_pin_claim` red: no intent check in `pub_pin_prepare`; no claim check in the release; no re-check after its
 `PREPARE`s; the content epoch not carried by the abandon, and by the session cleanup.
+
+Added after these runs: `test_release_of_the_only_reservation_under_a_pin`, on the sources of `2c9cf549e` (same host):
+`test_k211_pin_claim` PASS in 1.9 s; with both claim checks removed it fails 13 checks, that case's size check among
+them. Not run under the sanitizers. Command: `make -j8 libefs.a tests/test_k211_pin_claim`, then the binary under
+`nonet`.
 
 Evidence `~/efs-artifacts/k211-1b-20261130/` (`intel2.tar.gz`: every log of both runs; `mutants.out`, `before-fix.txt`,
 run scripts), `SHA256SUMS` sha256 `5f71507abab4fe5a8b2d44864c63121ef56a523b7852ce8dfd00b1054eb1731a`. The stores,
