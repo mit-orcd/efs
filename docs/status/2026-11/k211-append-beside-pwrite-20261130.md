@@ -1,8 +1,8 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: FAIL on devel `442c86344`; facts and a design note, nothing built, no product code changed.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). Every figure here is from this tree; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [limit (a)](#limit-a-measured)); piece 2 is a note. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
-NOTRUN: RDMA, more than one host, a killed or stopped member or mount during a failure, file content afterwards, the gate (no product code changed).
+NOTRUN: RDMA, more than one host, a killed or stopped member or mount during a failure, file content afterwards in the edge runs; for piece 1, the seven shapes, appends/s, the K129 cell and a full `make test` on the final head (after the rebase on the K209 fix).
 
 ## Edges
 
@@ -159,8 +159,9 @@ waits): a second change, not designed.
 
 ### Limits of piece 1
 
-- **(a)** A mount that keeps flushing multi-chunk `pwrite()`s past the end delays an appender's reservation: to be
-  measured.
+- **(a)** A mount that keeps flushing multi-chunk `pwrite()`s past the end delays an appender's reservation:
+  [measured](#limit-a-measured), no appender error, longest `write()` 1.3 s. Nothing in the rule queues the appender, so
+  these are observed waits, not a bound.
 - **(b), by reading, not measured:** the coordinating server drives a publication, so a dead mount alone leaves none
   undecided. A pin stays undecided only if that server (or its lead) stops between `PREPARE` and decision and no resend
   arrives. The inode group's recovery pass then looks at the shard 5 s after its first `PREPARE` and every 5 s after
@@ -172,13 +173,74 @@ waits): a second change, not designed.
   count). A finished transaction's pin refuses nothing: a late copy of an aborted, retired or reclaimed transaction's pin is
   skipped, and committed and applied claims are within the size (unit cases `test_finished_transactions`).
 
+## Limit (a), measured
+
+POSIX terms: with piece 1, **no `write()` or `fsync()` of the appender failed** in 9 runs of 60 s beside mounts that
+kept writing past the end; its longest `write()` was 1.34 s and its longest span without a durable append 1.4 s (the
+appender's own limit is 25.5 s). **The writer's `fsync()` still returns -1 `EIO` in 5 of those 9 runs** (the `past`
+shape, piece 2). On devel `fdea83805` none of the 3 shapes tried finished, with the stuck state's mount lines.
+
+Driver [`limit_a.py`](../../../scripts/evidence/k211/limit_a.py)` 60 MODE PAUSE`: mount B appends 64 bytes +
+`fsync()`, waits PAUSE seconds, again. `sync`: mount A `pwrite()`s 512 KiB past the end + `fsync()` back to back; `big`:
+2 MiB; `stream`: no `fsync()` until the end; `two`: mounts A and C each as `sync`; `four`: two such threads on each.
+Every record and block whose `fsync()` returned 0 read back once and exact from a fourth mount.
+
+| Mode | PAUSE | B appends | B `write()` median, max | B longest span | Writers' `fsync()`: `EIO` of all |
+|---|---|---|---|---|---|
+| `none` (B alone) | 0.2 | 228 | 15, 125 ms | 0.2 s | no writer |
+| `sync` | 0.2 | 175 | 93, 262 ms | 0.3 s | 0 of 1196 |
+| `big` | 0.2 | 182 | 47, 303 ms | 0.5 s | 0 of 657 |
+| `stream` | 0.2 | 131 | 136, 671 ms | 0.8 s | 0 of 1 |
+| `two` | 0.2 | 148 | 145, 970 ms | 1.0 s | 13 of 1728 |
+| `four` | 0.2 | 139 | 151, 1337 ms | 1.4 s | 3 of 1840 |
+| `sync` | 0 | 852 | 23, 211 ms | 0.3 s | 14 of 29 |
+| `two` | 0 | 748 | 24, 332 ms | 0.5 s | 39 of 128 |
+| `four` | 0 | 801 | 23, 258 ms | 0.4 s | 11 of 120 |
+| `stream` | 0 | 1051 | 18, 160 ms | 0.2 s | 0 of 1 |
+| `two` (no appender) | off | none | | | 0 of 2963 |
+| `four` (no appender) | off | none | | | 0 of 4103 |
+
+- Beside an appender that never pauses the writers are slowed hard: `sync` made 29 `fsync()` calls (15 returned 0)
+  against 1196, and one `four` `fsync()` took 17.4 s.
+- In the 5 runs with `EIO` the failed writer flushes log `report-no-progress rounds=2` and `rc=-14`, as in the traced
+  `past` runs; members were not traced. `two` and `four` without the appender had no failure (`sync` has no such
+  control).
+- `stream`: mount A logged 1 (PAUSE 0.2) and 3 (PAUSE 0) failure lines for background flushes. With PAUSE 0 one
+  `REPORT` was answered `EBUSY` for 29.8 s (38 attempts) and logged `report-sync-fail rc=-1`, outcome unknown. No
+  `pwrite()` and not the final `fsync()` returned an error, and every block read back exact.
+- Devel `fdea83805`, `sync` 0.2, `two` 0.2, `sync` 0: no run finished within 160 s. In each, mount B's flush failed
+  (`dcache-flush-fail stage=put rc=-13`) and mount A logged a `report-sync-fail` after 30 s; the driver was killed, so
+  there are no counts (log directories ending `-334141`).
+- Limits: one run a cell; the waits include plain load (the run does not separate them from refused reservations); one
+  host.
+
+Run: intel2, 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1, Python 3.12.15, 3 servers and the mounts on one host, TCP
+loopback, xfs, `--quota 20G`, ports 19500 to 19599. Normal build (no fault hooks) of `88cd22f98`: `efsd`
+`44bc8b4c8008bea0`, `efs-fuse` `8607de5ef1863eb3`, `efs-mgmt` `ede5b66eb5ab1cb9`; devel: `1cd4f86f7f7c709a`,
+`fe8302449cf15362`, `d5c1c2f6bb201a55`. The first six rows ran the driver before the `off` choice was added. In a built
+tree: `make -j8 efsd efs-fuse efs-mgmt`, then `python3 scripts/evidence/k211/limit_a.py 60 sync 0.2` with `PYTHONPATH`
+holding the port-confining `sitecustomize.py`; it removes its mounts and servers, its directory under `TMPDIR` stays.
+Logs (with the unit logs below): `~/efs-artifacts/k211-lima-20261130/`, `SHA256SUMS` sha256
+`83fce093ae2642f8de6dee38e31ba387c005c1c9594849ceb8a4e581eaaee2dd`.
+
+## Checks of piece 1
+
+- Forced mounted case `tests/test_k211_append_beside.py` (publication held after `PREPARE`, then after commit): fcstor008,
+  `35821450b`, 8 copies at once, 3 rounds, 24 of 24 pass, 3.5 to 6.0 s; `tests/faults/efsd` `2d5c8320dae3da5d`,
+  `efs-fuse` `4fb556bdf6073b43`. Logs `~/efs-artifacts/k211-rows-20261130/`, `SHA256SUMS` sha256
+  `8b7693a9205ad89171748d816410d587754948244f22422e278bcc506491a5c5`.
+- intel2, `d0c309345` plus the change committed as `35821450b`: `test_k211_pin_claim`, `test_pub_stage`,
+  `test_append_cleanup`, `test_append_transaction`, `test_txn`, `test_txn_retire`, `test_meta_apply`, `test_sim` exit 0.
+- Mutations: without the retired-transaction rule the late-pin case fails; with the bound check moved before the own-pin
+  lookup the resent-pin cases fail.
+
 ## A resend under one transaction id (pin claim)
 
 The fix keeps the publication's highest size claim in its pin. Question: can a resend of one transaction carry another
 claim, and what does the application get then? **No attempt without the injected change carried one, and when one was
 injected the application's `fsync()` returned 0** (5 of 5), with the bytes exact and no new `errno`.
 
-Code `d74b54f6e` (branch `claude/k211-reserve`, not merged) with the log lines of
+Code `d74b54f6e` (since rebased to `a5b68857c`; branch `claude/k211-reserve`, not merged) with the log lines of
 `scripts/evidence/k211/resend_hooks.py`; driver `resend_claim.py`; intel2, 6.12.0-211.67.1.el10_2, TCP, loopback.
 `tests/faults/efsd` `ee92620d5265ebe8`, `efs-fuse` `785f971a63e0369b`, `tests/faults/fullwait-client`
 `e8053307c2089099`.
