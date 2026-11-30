@@ -17,7 +17,8 @@ Parked, then S seconds (0.6 to 2.0 over the runs):
 Nothing is asked of member 1 while it is parked: a leader transfer or a raft-status request waits for the park to end.
 A run whose park lasted 5 s or more also meets the 5 s transaction scan: its line says so. Printed per run: what each
 fsync() returned and after how long, the bytes read back through a fresh mount, the recoveries the members logged and
-member 1's lines for the refused transaction, and mount A's report- and efs_rc lines. Exit 0 when every run reached its end; an errno is a result, not a
+member 1's lines for the refused transaction, and mount A's report- and efs_rc lines; after an errno in
+append, A appends the record once more and the file is read again. Exit 0 when every run reached its end; an errno is a result, not a
 failure of the script.
 """
 import collections, errno, os, re, shutil, signal, sys, tempfile, threading, time
@@ -178,6 +179,24 @@ def one(n, stop_s):
         said = a.text()[seen:]
         print('        mount A: %s; %s' % (dict(collections.Counter(re.findall(r'\breport-[a-z-]+', said))) or 'no report- line',
               re.findall(r'[^\n]*efs_rc=-?\d+[^\n]*', said) or 'no efs_rc line'), flush=True)
+        if shape == 'append' and ra[0][0] != '0':  # what a program that writes its record again after the errno gets
+            rr = []
+
+            def again():
+                fd = os.open(a.path / name, os.O_WRONLY | os.O_APPEND)
+                assert os.write(fd, body_a) == len(body_a)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            t = call(rr, again)
+            t.join(timeout=120)
+            assert not t.is_alive(), 'the second write()+fsync() still running after 120 s'
+            s = Mount(c, 3, 'mntS')
+            mounts.append(s)
+            data = (s.path / name).read_bytes()
+            print('        A writes the record again: %s; size %d, A record x%d' %
+                  (rr[0][0], len(data), data.count(body_a)), flush=True)
     finally:
         if stopped:
             os.kill(stopped, signal.SIGCONT)
