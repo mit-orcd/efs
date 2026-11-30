@@ -3860,4 +3860,4 @@ Binaries (`sha256`, first 16 digits): head `efs-fuse` `8b5dfdafb04e884e`, `efsd`
 
 ### With devel `e0d74a62a` (wave 175) merged: the criterion, written before its host runs
 
-Head `8e2b57d45`. From devel: server changes for K205 and K211 (pin format 3); no client file. `xorinox`. PASS means: the sliced unit list at 8 jobs passes or fails as on devel `e0d74a62a`; the 21 mounted tests above and devel's new `test_k205_prepare_stopped.py` and `test_k211_append_beside.py` pass, 23 of 23. The sanitizer, lost-write and `unknown_drain.py` runs are not repeated: no client file changed.
+Head `8e2b57d45`. From devel: server changes for K205 and K211 (pin format 3), two shared headers (`meta_apply.h`, `settings.h`), nothing under `src/client/`. `xorinox`. PASS means: the sliced unit list at 8 jobs passes or fails as on devel `e0d74a62a`; the 21 mounted tests above and devel's new `test_k205_prepare_stopped.py` and `test_k211_append_beside.py` pass, 23 of 23. The sanitizer, lost-write and `unknown_drain.py` runs are not repeated: nothing under `src/client/` changed.
