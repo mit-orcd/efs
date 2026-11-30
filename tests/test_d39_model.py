@@ -9,10 +9,10 @@ require the failure that section's review predicted.
 
 Usage: python3 tests/test_d39_model.py [-k substring] [--seeds N] [--shard I/N]
 
---shard I/N runs every N-th test from the I-th (0-based) and, inside the
-randomized search, every N-th seed: the N shards together run every test
-and every seed exactly once (the test recipe runs three shards as three
-commands so the pool overlaps this CPU-bound suite).
+--shard I/N runs every N-th ordinary test from the I-th (0-based). The
+randomized test runs on every shard, each with every N-th seed, covering
+each (seed, topology) pair exactly once across the shards. Its name thus
+appears in each shard; all other test names have exactly one owner.
 """
 import sys
 import time
@@ -1860,6 +1860,8 @@ def random_interleavings():
             tot['runs'] += 1
             for k in ('faults', 'ops', 'restarts', 'handoffs', 'stale', 'busy'):
                 tot[k] += r[k]
+    print('    random coverage: seeds %s, topologies 3/4/5, %d seed/topology pairs'
+          % (list(range(SHARD[0], SEEDS, SHARD[1])), tot['runs']))
     print('    random search: %(runs)d schedules, %(faults)d injected faults (%(restarts)d restarts), '
           '%(ops)d client operations, %(handoffs)d obligation handoffs, %(stale)d stale refusals, '
           '%(busy)d BUSY admissions' % tot + ', %.1fs' % (time.time() - t0))
@@ -2078,7 +2080,9 @@ def main(argv):
     for idx, fn in enumerate(TESTS):
         if k and k not in fn.__name__:
             continue
-        if idx % SHARD[1] != SHARD[0]:
+        # Seed partitioning belongs to random_interleavings itself. Applying
+        # the test partition too silently drops every other shard's seeds.
+        if fn is not random_interleavings and idx % SHARD[1] != SHARD[0]:
             continue
         t = time.time()
         try:
