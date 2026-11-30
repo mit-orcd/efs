@@ -23,6 +23,17 @@ int main(void)
     uint64_t d3 = e.sequence;
     assert(!efs_wb_error_sync(&e, &d3, 0));
     assert(!efs_wb_error_resolve(&e));
+    /* K201: bytes discarded for good reach every description that has not seen it, also one that recovered. */
+    efs_wb_error_lose(&e);
+    assert(e.lost == e.sequence && !e.unresolved);
+    assert(efs_wb_error_sync(&e, &d1, 1));
+    assert(!efs_wb_error_sync(&e, &d1, 1));
+    assert(efs_wb_error_sync(&e, &d2, 0));
+    efs_wb_error_add(&e);
+    assert(efs_wb_error_resolve(&e));
+    assert(!efs_wb_error_sync(&e, &d1, 1)); /* a recovered error after the loss was seen stays hidden */
+    uint64_t d4 = e.sequence;
+    assert(!efs_wb_error_sync(&e, &d4, 0)); /* opened after: nothing to tell */
 
     struct efs_wb_cycle_state c = {0};
     for (int i = 0; i < 7; ++i)

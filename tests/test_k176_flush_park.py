@@ -34,16 +34,16 @@ static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
 static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (void)n; return full_chunk; }
 static int dcache_retire_gone(efs_ino_t i, uint32_t c, int rc) { (void)i; (void)c; (void)rc; return 0; }
 static int dcache_steal_dirty(efs_ino_t i, uint32_t c, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
-                              uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
-    (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs; (void)have;
+                              uint32_t *end, uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
+    (void)end; (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs; (void)have;
     g_dcache.e[0].reclaim_claimed = 0;   /* a refused chunk is dirty and eligible again */
     return 1;
 }
 struct flush_pipe { int rc, n, ok; };
 static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; p->n = p->ok = 0; }
 static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t c, uint8_t *copy, uint32_t len, uint64_t bg,
-                          uint64_t seq, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
-    (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
+                          uint64_t seq, uint32_t end, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
+    (void)end; (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
     p->n++;
     return EFS_OK;
 }

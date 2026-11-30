@@ -51,6 +51,7 @@ struct group_views {
     /* K205: armed leader exchanges. Leaf lock; a publisher takes it after view_mu is released. */
     pthread_mutex_t leader_mu;
     struct host_leader_wait *leader_waits;
+    uint32_t peers_missed, peers_marked; /* host_peers_heard; written under leader_mu, read anywhere */
     /* Sleepers (host_wait_applied, host_read_index) sleep under cv_mu, not
      * h->mu: their predicate is the published view, and the pump takes cv_mu
      * only to scan and count. */

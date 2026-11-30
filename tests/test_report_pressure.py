@@ -68,6 +68,10 @@ static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) { (void)ino;
 uint64_t efs_client_rpc_resolve_budget_ms(void) { return 8000; }
 int efs_client_rpc_past_deadline(void) { return deadline && report_clock_ms()>=deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t value) { deadline=value; }
+static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
+static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
+static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
+int efs_client_session_fenced(void){return 0;}
 static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *resolved,
                                 struct efs_wait *applied) {
     (void)applied;

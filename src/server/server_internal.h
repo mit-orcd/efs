@@ -322,6 +322,8 @@ extern __thread uint64_t efs_tls_chunk_gen;
  * write refuses (STALE) if a superseded delete of that fragment ran since. */
 #define EFS_RETIRE_MARK_NONE UINT64_MAX
 extern __thread uint64_t efs_tls_retire_mark;
+/* K204: the connection whose SETATTR this thread is serving (NULL otherwise). */
+extern __thread const struct efs_conn *efs_tls_req_conn;
 uint64_t server_fragment_retire_mark(efs_export_id_t eid, efs_ino_t ino, uint32_t ci,
                                      uint32_t fi);
 
@@ -464,6 +466,9 @@ void server_heartbeat_apply_locked(struct efsd_server *s);
 int server_raft_host_start(struct efsd_server *s);
 void server_raft_host_stop(void);
 void server_raft_host_fence_wake(void);   /* stop: shut down the storage-fence workers waiting on a member */
+/* K205: the heartbeat's verdict after a cycle, bit = node id - 1 (group_view.h host_peers_heard). Called
+ * with no lock held. */
+void server_raft_host_peers_heard(uint32_t missed, uint32_t marked);
 /* K1/W145: handlers close their connection before the next request. */
 void server_handlers_begin_stop(void);
 int server_handlers_stopping(void);

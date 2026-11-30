@@ -59,7 +59,7 @@ static uint64_t dcache_object_seq_of(efs_ino_t ino,uint32_t ci) {(void)ino;(void
 static unsigned done_calls;static uint64_t done_object;
 void efs_client_put_done(efs_ino_t ino,uint32_t ci,uint64_t object) {(void)ino;(void)ci;if(object){done_calls++;done_object=object;}}
 ''' + '\n'.join([fn(current,'rec_ticket'), fn(current,'putid_note'), fn(readers,'putid_fill'),
-    fn(current,'dcache_unpublished'), fn(readers,'dcache_object_of'),
+    fn(readers,'dcache_object_of'),
     fn(current,'report_fill_owned')]) + r'''
 static efs_node_id_t nodes[3]={1,2,3};
 static uint8_t checksums[3][EFS_HASH_SIZE];

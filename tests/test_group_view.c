@@ -19,7 +19,9 @@
  * deadline has passed leaves no slot occupied and the floor as it was; a
  * wake with no sleeper changes nothing; the K205 leader wait shuts the armed
  * socket of its own group on another leader only, refuses to arm after such a
- * move, and never touches a disarmed one.
+ * move, and never touches a disarmed one; the heartbeat's down mark shuts and
+ * refuses waits on a marked target, a missed probe alone cuts nothing, and a
+ * wait without a group ignores publishes.
  *
  * A blocked mode-0 sleeper is counted by group_view_waiting and woken by a
  * publish that satisfies it (the main thread knows the sleeper is inside its
@@ -415,6 +417,64 @@ static void test_leader_wait_cuts_on_another_leader_only(void)
     free_views(gv);
 }
 
+static void test_leader_wait_heartbeat_mark(void)
+{
+    struct group_views *gv = new_views();
+    struct host_leader_wait grouped, loose, other;
+    uint32_t missed, marked;
+    int g[2], l[2], o[2];
+
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, g) && !socketpair(AF_UNIX, SOCK_STREAM, 0, l) &&
+           !socketpair(AF_UNIX, SOCK_STREAM, 0, o));
+    host_peers_get(gv, &missed, &marked);
+    assert(!missed && !marked);
+    publish_leader(gv, 1, 1, 4);
+    host_leader_wait_begin(&grouped, gv, GROUP);
+    host_leader_wait_begin(&loose, gv, HOST_WAIT_NO_GROUP);
+    host_leader_wait_begin(&other, gv, HOST_WAIT_NO_GROUP);
+    grouped.target = loose.target = 3;
+    other.target = 2;
+    assert(!host_leader_wait_arm(g[0], &grouped) && !host_leader_wait_arm(l[0], &loose) &&
+           !host_leader_wait_arm(o[0], &other));
+    host_peers_heard(gv, 1u << 3, 0); /* a missed probe cuts nothing */
+    host_peers_get(gv, &missed, &marked);
+    assert(missed == 8 && !marked && !grouped.cut && !loose.cut && open_socket(g[1]) && open_socket(l[1]));
+    publish_leader(gv, 1, 2, 5); /* no publish ends a wait without a group */
+    assert(grouped.cut == HOST_CUT_LEADER && !loose.cut && open_socket(l[1]));
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(loose.cut == HOST_CUT_MARK && !open_socket(l[1]) && !other.cut && open_socket(o[1]));
+    assert(grouped.cut == HOST_CUT_LEADER); /* the first cause stays */
+    host_leader_wait_disarm(&grouped);
+    host_leader_wait_disarm(&loose);
+    /* a mark that stood at begin ends nothing: the target is asked, and the next cycles leave it alone */
+    close(l[0]); close(l[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, l));
+    host_leader_wait_begin(&loose, gv, HOST_WAIT_NO_GROUP);
+    loose.target = 3;
+    assert(!host_leader_wait_arm(l[0], &loose) && !loose.cut);
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(!loose.cut && open_socket(l[1]));
+    /* answered, then marked again: a new mark, and it cuts */
+    host_peers_heard(gv, 0, 0);
+    assert(!loose.cut);
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(loose.cut == HOST_CUT_MARK && !open_socket(l[1]) && !other.cut && open_socket(o[1]));
+    host_leader_wait_disarm(&loose);
+    /* a mark that arrived between begin and arm is refused, and the socket never linked */
+    close(l[0]); close(l[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, l));
+    host_peers_heard(gv, 0, 0);
+    host_leader_wait_begin(&loose, gv, HOST_WAIT_NO_GROUP);
+    loose.target = 3;
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(host_leader_wait_arm(l[0], &loose) && loose.cut == HOST_CUT_MARK);
+    host_peers_heard(gv, 1u << 2, 1u << 2);
+    assert(other.cut == HOST_CUT_MARK && !open_socket(o[1]) && open_socket(l[1]));
+    host_leader_wait_disarm(&other);
+    close(g[0]); close(g[1]); close(l[0]); close(l[1]); close(o[0]); close(o[1]);
+    free_views(gv);
+}
+
 static void test_leader_wait_arm_refuses_and_disarm_releases(void)
 {
     struct group_views *gv = new_views();
@@ -509,6 +569,7 @@ int main(int argc, char **argv)
     RUN(test_wake_without_sleeper_changes_nothing);
     RUN(test_blocked_sleeper_is_counted_and_woken);
     RUN(test_leader_wait_cuts_on_another_leader_only);
+    RUN(test_leader_wait_heartbeat_mark);
     RUN(test_leader_wait_arm_refuses_and_disarm_releases);
     if (g_list)
         return 0;

@@ -70,7 +70,7 @@ static uint8_t cks[3][EFS_HASH_SIZE];
 static unsigned settled, fetches, overlays, nput, wb_errors, commits;
 static int fetch_rc, overlay_rc;
 static uint64_t put_bg, put_seq, next_object=0x1000, seqctr=10;
-static uint32_t put_off, put_len;
+static uint32_t put_off, put_len, put_end;
 static uint8_t put_img[LEN];
 static struct efs_chunk_delta overlay_d;
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t o,uint64_t seq){(void)ino;(void)ci;(void)o;(void)seq;return 0;}
@@ -86,6 +86,11 @@ static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci)
 static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci)
 {struct dcache_ent *e=dcache_find_meta(s,ino,ci);return e&&e->data?e:NULL;}
 static void dcache_pin_release(struct dcache_ent *e){e->pin_held=0;}
+static uint64_t loss_at,loss_end;
+static void wb_error_given_up(efs_ino_t ino){(void)ino;}
+static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
+static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end){(void)ino;(void)ci;(void)at;(void)end;return 0;} /* no unit */
+int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end){assert(ino==INO);loss_at=at;loss_end=end;return 1;}
 void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
 void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
@@ -132,9 +137,9 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
                       const struct efs_put_ticket *ticket);
 /* The PUT lands: putid_note and the slot record, as dcache_put_now_budgeted. */
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_t len,uint64_t bg,
-                          uint64_t seq,uint32_t doff,uint32_t dlen,const struct efs_chunk_entry *obs)
+                          uint64_t seq,uint32_t end,uint32_t doff,uint32_t dlen,const struct efs_chunk_entry *obs)
 {
- assert(len==LEN);nput++;put_bg=bg;put_seq=seq;put_off=doff;put_len=dlen;memcpy(put_img,chunk,len);
+ put_end=end;assert(len==LEN);nput++;put_bg=bg;put_seq=seq;put_off=doff;put_len=dlen;memcpy(put_img,chunk,len);
  uint64_t object=++next_object;
  struct efs_put_ticket t={.object=object,.id={.seq=object},.inode_gen=1,.fragment_len=LEN/2,.member_mask=7};
  putid_note(ino,ci,object,seq,nodes,cks,doff,dlen,0,0,obs,bg,&t);
@@ -210,11 +215,12 @@ int main(void)
  /* rebuild: A is the slot's newest object, its body gone (no slot body). */
  reset();slot.ino=INO;slot.ci=CI;slot.object_gen=SPAN_A;slot.object_seq=5;slot.snap_seq=5;
  slot.object_delta_off=SPAN_OFF;slot.object_delta_len=SPAN_LEN;slot.object_span_base_gen=OLD_BASE;
- slot.base_gen=OLD_BASE;
+ slot.base_gen=OLD_BASE;slot.stored_end=SPAN_OFF+SPAN_LEN;
  land_span_a();
  built=round_after_stale(&rc,&rec);
  no_stale_resend(built,&rec,"rebuild");
  assert(rc==EFS_OK&&fetches==1&&overlays==1&&nput==1&&!wb_errors);
+ assert(put_end==SPAN_OFF+SPAN_LEN); /* K201: the rebuilt object holds what the old one stored */
  assert(overlay_d.generation==SPAN_A&&overlay_d.off==SPAN_OFF&&overlay_d.len==SPAN_LEN&&
         overlay_d.nodes[0]==1&&overlay_d.nodes[2]==3);
  assert(put_bg==NEW_BASE&&put_off==SPAN_OFF&&put_len==SPAN_LEN&&put_seq>=5);
@@ -235,12 +241,14 @@ int main(void)
  /* lost: A's own object is gone. Fail closed, release the identity. */
  reset();slot.ino=INO;slot.ci=CI;slot.object_gen=SPAN_A;slot.object_seq=5;slot.snap_seq=5;
  slot.object_delta_off=SPAN_OFF;slot.object_delta_len=SPAN_LEN;slot.object_span_base_gen=OLD_BASE;
- land_span_a();overlay_rc=EFS_ERR_NOT_FOUND;
+ slot.wend=SPAN_OFF+SPAN_LEN;land_span_a();overlay_rc=EFS_ERR_NOT_FOUND;
  built=round_after_stale(&rc,&rec);
  no_stale_resend(built,&rec,"lost");
  assert(rc==EFS_OK&&!built&&!nput&&wb_errors==1);
  assert(slot.committed_object==SPAN_A&&slot.committed_seq==5&&!dcache_unpublished(&slot));
  assert(settled==1);
+ /* K201: and the chunk's written bytes are noted as given up, so no claim passes them */
+ assert(loss_at==(uint64_t)CI*LEN&&loss_end==loss_at+SPAN_OFF+SPAN_LEN);
 
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;

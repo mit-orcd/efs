@@ -45,9 +45,13 @@ claim = ''
 if 'report_claim_sizes(' in src:
     a = src.index('struct size_owed {')
     claim = src[a:src.index('static struct size_owed **report_owed_find', a)]
+    if 'struct cut_carried {' in src:
+        a = src.index('struct cut_carried {')
+        claim += src[a:src.index('};', a) + 3]
     claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_under',
                                       'report_owed_published', 'report_owed_claim', 'report_written_end',
-                                      'report_hold_file', 'report_size_hash', 'report_claim_sizes')
+                                      'cut_carried_cmp', 'report_hold_file', 'report_cut_files', 'report_size_hash',
+                                      'report_claim_sizes')
                       if n + '(' in src)
 # After the adapters: it reads pub_wanted.
 yields = fn('report_yields') if 'report_yields(' in src else ''
@@ -66,7 +70,7 @@ code = r'''
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 ''' + helpers_k171 + r'''
-struct unit_sent {efs_ino_t ino;}; struct report_held {efs_ino_t ino; uint32_t ci;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
@@ -139,6 +143,18 @@ static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
+static __attribute__((unused)) unsigned data_chunk_size(void){return 131072;}
+static __attribute__((unused)) void efs_client_published_round(void){}
+static __attribute__((unused)) void unit_gate_cut(uint64_t f){(void)f;}
+static __attribute__((unused)) uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
+static __attribute__((unused)) uint64_t efs_client_published(efs_ino_t i,uint64_t *lost){(void)i;*lost=UINT64_MAX;return 0;}
+struct report_held;
+static __attribute__((unused)) void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,const struct efs_ino_size_rec *ir,uint32_t in,struct report_held **h,uint32_t *nh)
+{(void)c;(void)s;(void)n;(void)ir;(void)in;(void)h;(void)nh;} /* no publication unit here */
+struct cut_carried;
+static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
+ const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
+static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
 static void dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
@@ -155,7 +171,7 @@ static int dcache_trace_on(void){return 0;}
 static void cbase_note(struct efs_chunk_rec *r){(void)r;commits++;}
 static int dcache_note_committed(efs_ino_t i,uint32_t c,uint64_t b,uint64_t g,uint64_t s){(void)i;(void)c;(void)b;(void)g;(void)s;return 0;}
 static void report_units_published(struct unit_sent *u,uint32_t n){(void)u;(void)n;}
-static void report_units_remark(struct report_held *h,uint32_t n){(void)h;(void)n;}
+static uint32_t report_units_remark(struct report_held *h,uint32_t n){(void)h;return n;}
 static __attribute__((unused)) void pub_release(int p){(void)p;releases++;}
 static __attribute__((unused)) void report_release(int p,efs_ino_t i,const struct dirty_snap *d){(void)p;(void)i;(void)d;releases++;}
 static __attribute__((unused)) int pub_wanted(int p){(void)p;return marked || (wanted_from && sends>=wanted_from);}

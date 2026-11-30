@@ -198,6 +198,9 @@ with lib.cluster('trunc', member_env=member_env) as (work, c, m):
                     re.findall(r'truncate not applied ino=%d rc=(-?\d+)' % ino, text))),
                 state_moved=len(re.findall(r'truncate refused: state moved since the caller looked ino=%d\b' % ino,
                                            text)),
+                # K204: publications a shrink finished itself, by "decision rc" (0 on a tree without that change)
+                pin_finish=dict(collections.Counter(
+                    re.findall(r'truncate-pin-finish ino=%d (dec=-?\d+ rc=-?\d+)' % ino, text))),
                 unit_abort_lines=dict(collections.Counter(
                     re.findall(r'publication unit ino=%d ci=\d+ n=\d+ units=\d+ rc=(-?\d+ verdict=-?\d+)' % ino,
                                text))))

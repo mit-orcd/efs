@@ -152,8 +152,8 @@ def group_view_header():
 
 
 def forward_decls():
-    """K205: struct server_peer_arm, struct host_leader_wait and struct host_fwd with its thread
-    variable, which host_rpc_submit uses; the harness defines the functions."""
+    """K205: the wait and cut constants, struct server_peer_arm, struct host_leader_wait and struct
+    host_fwd with its thread variable, which host_rpc_submit uses; the harness defines the functions."""
     a_h = (root / 'src/server/server_internal.h').read_text()
     v = module('group_view')
     r = module('raft_host')
@@ -162,10 +162,35 @@ def forward_decls():
         a = text.index('struct %s {' % name)
         return text[a:text.index('\n};', a) + 4]
 
+    h = module('group_view')
+    d = h.index('#define HOST_WAIT_NO_GROUP')
+    defines = h[d:h.index('\n', h.index('#define HOST_CUT_MARK')) + 1]
+
     b = r.index('struct host_fwd {')
     end = 'static __thread struct host_fwd *host_submit_fwd;\n'
-    return (struct(a_h, 'server_peer_arm') + struct(v, 'host_leader_wait') +
+    return (defines + struct(a_h, 'server_peer_arm') + struct(v, 'host_leader_wait') +
             r[b:r.index(end, b) + len(end)])
+
+
+def inode_peer():
+    """K205: host_inode_rpc_peer with the product helpers it calls, over a leader wait that never cuts. The
+    harness declares struct efs_raft_host with a struct group_views gv, struct efs_conn with an fd, and the
+    pool functions."""
+    r = module('raft_host')
+
+    def func(sig):
+        a = r.index(sig)
+        return r[a:r.index('\n}', a) + 3]
+    return ('#include <stdint.h>\n' + forward_decls().split('struct host_fwd {')[0] + r"""
+static void host_leader_wait_begin(struct host_leader_wait *w,struct group_views *gv,uint8_t g)
+{*w=(struct host_leader_wait){.gv=gv,.group=g,.fd=-1,.target=-1};}
+static int host_leader_wait_arm(int fd,void *wait){(void)fd;(void)wait;return 0;}
+static void host_leader_wait_disarm(void *wait){(void)wait;}
+static struct efs_conn *server_peer_conn_get_armed(const char *h,uint16_t p,const struct server_peer_arm *ar)
+{(void)ar;return server_peer_conn_get(h,p);}
+#define efs_telemetry_log(...) ((void)0)
+""" + func('static int host_inode_resendable(') + func('static void host_inode_peer_done(') +
+            func('static int host_inode_rpc_peer('))
 
 
 def group_view_func(name):
@@ -174,8 +199,9 @@ def group_view_func(name):
     a = s.index('\n' + 'void ' + name + '(', s.index('#include "group_view.h"')) + 1
     body = s[a:s.index('\n}', a) + 2]
     if name == 'host_publish_view':  # with the K205 waiter cut it calls
-        a = s.index('static int leader_moved(')
-        b = s.index('static void leader_waits_cut(')
-        cut = s[b:s.index('\n}', b) + 2]
-        body = '#include <sys/socket.h>\n' + s[a:s.index('\n}', a) + 2] + '\n' + cut + '\n' + body
+        cut = ''
+        for sig in ('static int leader_moved(', 'static void wait_cut(', 'static void leader_waits_cut('):
+            a = s.index(sig)
+            cut += s[a:s.index('\n}', a) + 2] + '\n'
+        body = '#include <sys/socket.h>\n' + cut + body
     return body
