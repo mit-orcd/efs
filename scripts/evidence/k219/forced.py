@@ -17,10 +17,10 @@ Parked, then S seconds (0.6 to 2.0 over the runs):
 Nothing is asked of member 1 while it is parked: a leader transfer or a raft-status request waits for the park to end.
 A run whose park lasted 5 s or more also meets the 5 s transaction scan: its line says so. Printed per run: what each
 fsync() returned and after how long, the bytes read back through a fresh mount, the recoveries the members logged and
-member 1's lines for the refused transaction. Exit 0 when every run reached its end; an errno is a result, not a
+member 1's lines for the refused transaction, and mount A's report- and efs_rc lines. Exit 0 when every run reached its end; an errno is a result, not a
 failure of the script.
 """
-import errno, os, re, shutil, signal, sys, tempfile, threading, time
+import collections, errno, os, re, shutil, signal, sys, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path.cwd()
@@ -116,6 +116,7 @@ def one(n, stop_s):
         if not alone:
             assert os.pwrite(fb, body_b, FAR) == REC
         marks = {i: len(c.log(i)) for i in (1, 2, 3)}
+        seen = len(a.text())
         stop_at = time.monotonic()
         if case in ('stop', 'scan'):
             os.kill(c.procs[1].pid, signal.SIGSTOP)
@@ -174,6 +175,9 @@ def one(n, stop_s):
             print('        %s' % note, flush=True)
         print('        recoveries logged: %s' % (recov or 'none'), flush=True)
         print('        member 1: %s' % ((why + fail) or 'no refused report line'), flush=True)
+        said = a.text()[seen:]
+        print('        mount A: %s; %s' % (dict(collections.Counter(re.findall(r'\breport-[a-z-]+', said))) or 'no report- line',
+              re.findall(r'[^\n]*efs_rc=-?\d+[^\n]*', said) or 'no efs_rc line'), flush=True)
     finally:
         if stopped:
             os.kill(stopped, signal.SIGCONT)
