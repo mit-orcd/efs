@@ -86,7 +86,7 @@
     "scripts/check_put_lifecycle.py": 1,
     "scripts/client.sh": 14,
     "scripts/client_processes.py": 40,
-    "scripts/d4_progress.py": 66,
+    "scripts/d4_progress.py": 68,
     "scripts/dead_symbols.sh": 1,
     "scripts/decoder_check.py": 2,
     "scripts/decoder_source.py": 3,
@@ -2786,7 +2786,7 @@
     "scripts/check_put_lifecycle.py": "c826d860f3709eebd8718e74fb2ad43621a089063c75df72c364f860d984f933",
     "scripts/client.sh": "72cbc9216f4029c0cc653651eaf2372ba28ef90d204c0d4ee246f2c4630d9c69",
     "scripts/client_processes.py": "932476d26bf4a98969e5977d91522a08653fb6b5d1f9a2c029b503a958e161e0",
-    "scripts/d4_progress.py": "7607b872303cd3eef3b52e2c8fa53717a8ec95db492e7b4883cb7b3fec275a63",
+    "scripts/d4_progress.py": "7587700454a345d605b664a89c2f8414d0021b6d857225ae172a1ff05d3e964a",
     "scripts/dead_symbols.sh": "74a9b1c2d33c320406ce6e02c5a00567875caffbeae786407c8f5a8eda85213d",
     "scripts/decoder_check.py": "d6ef4e09acd7bbf282685a5e4d4cda872ceff2a046619088e9adea8018793dda",
     "scripts/decoder_source.py": "dde7f8a2989233b7e951afc6bd0582df74fdf544935486e5628dd46518894143",
@@ -5372,5 +5372,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "dbb55b9e7016c30e57d5050a793bb7a648109fdb"
+  "source_commit": "d2c79940f40f313f81bc5d9b99773505509e8bb1"
 }
