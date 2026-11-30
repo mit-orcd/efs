@@ -750,6 +750,8 @@
     "scripts/evidence/k211/hooks.py": 8,
     "scripts/evidence/k211/join.py": 2,
     "scripts/evidence/k211/refusals.py": 2,
+    "scripts/evidence/k212/read_cost.py": 6,
+    "scripts/evidence/k212/summarize.py": 2,
     "scripts/evidence/k22/k22_snapshot_import.sh": 6,
     "scripts/evidence/k29/k29_append_entry_count.py": 1,
     "scripts/evidence/k32/k32_load_check.sh": 1,
@@ -3457,6 +3459,8 @@
     "scripts/evidence/k211/hooks.py": "efae595ff1d19d3102696e38668a6d886c077e72784a3bd9c03d2994dce37e66",
     "scripts/evidence/k211/join.py": "412adce14c32857f0c38e6e2e5011b3f4af0a77ea4889e58c2577f4e0d4cdd2f",
     "scripts/evidence/k211/refusals.py": "2780984a3ca62586b81bda3a955fd9c09c64994e99340a491616a75465a0bf88",
+    "scripts/evidence/k212/read_cost.py": "e6acc3fe79b0cf4b71279d3481d5497d5f9fbdada9e097333c62bcdc1e34004c",
+    "scripts/evidence/k212/summarize.py": "3a60892ca9a618217fe30e0e4885481482a20d437d5be430702bd9a305adcca6",
     "scripts/evidence/k22/k22_snapshot_import.sh": "725ac7f487efa6f77e6093c560910283022140b3012c7a830a705539de8d2b87",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
     "scripts/evidence/k32/k32_load_check.sh": "54401b9c66bfacba88ab6ce16fa37456428783b3b8c56a74752fd798c5092cd5",
@@ -5381,10 +5385,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4191
+    "calls": 4196
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d6f4aee8e387df525a7a33feaa9f868af7b2bcce"
+  "source_commit": "8a7bb2663bb32be375ddb7f121b1d93fae7b8ed3"
 }

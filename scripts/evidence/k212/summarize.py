@@ -36,6 +36,7 @@ for key, runs in rows.items():
                 '{:.0f}'.format(t['get_bytes'] / calls / 1024)]
         out += ['{:.0f}'.format(t[n] / calls / 1000) for n in ('read_ns', 'get_ns', 'decode_ns', 'repaint_cpu_ns')]
         out += [str(t['hits']), str(t['misses']), '/'.join(str(t[f'gets_node{i}']) for i in (1, 2, 3))]
+        out += ['hits_changed=' + str(t['hits_changed']), 'hits_failed=' + str(t['hits_failed'])]
         out += ['base=' + str(t['base']), 'fetch_us_per_miss={:.0f}'.format(t['fetch_ns'] / max(t['misses'], 1) / 1000),
                 'job_minus_repaint_us={:.0f}'.format((t['job_ns'] - t['repaint_ns'] - t['fetch_ns']) / calls / 1000),
                 'read_minus_job_us={:.0f}'.format((t['read_ns'] - t['job_ns']) / calls / 1000),

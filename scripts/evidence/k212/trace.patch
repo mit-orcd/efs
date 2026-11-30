@@ -1,5 +1,5 @@
 diff --git a/src/client/read.c b/src/client/read.c
-index f9ce83af6..82257a59a 100644
+index f9ce83af6..0b95c18ac 100644
 --- a/src/client/read.c
 +++ b/src/client/read.c
 @@ -19,6 +19,48 @@
@@ -14,7 +14,7 @@ index f9ce83af6..82257a59a 100644
 +enum { K_READS, K_READ_NS, K_REFS, K_PULLS, K_PULL_NS, K_JOBS, K_JOB_NS, K_JOB_CPU_NS, K_HITS, K_REPAINT_NS,
 +       K_REPAINT_CPU_NS, K_MISSES, K_FETCH_NS, K_BASE, K_BASE_NS, K_SPANS, K_SPAN_BYTES, K_SPAN_NS, K_GETS,
 +       K_GET_BYTES, K_GET_NS, K_DECODE_NS, K_PUT_OWNED, K_PUT_OWNED_SPANS, K_NODE, K_NODE_NS = K_NODE + 8,
-+       K_NDELTA = K_NODE_NS + 8, K_N = K_NDELTA + 9 };
++       K_NDELTA = K_NODE_NS + 8, K_HIT_CHANGED = K_NDELTA + 9, K_HIT_FAILED, K_N };
 +static uint64_t *k_c;
 +__attribute__((constructor)) static void k_open(void)
 +{
@@ -127,10 +127,13 @@ index f9ce83af6..82257a59a 100644
      acq = rdcache_acquire(job->ino, job->ci, job->chunk, chunk_size);
      if (acq < 0) {
          job->rc = acq;
-@@ -1677,10 +1740,14 @@ static void *chunk_get_worker(void *arg)
+@@ -1677,10 +1740,22 @@ static void *chunk_get_worker(void *arg)
          /* The cached image is the base. Spans published after it was
           * stored are not in it; paint them or the read hides a peer
           * (peer_overlap_pwrite_chunk_straddle). */
++        uint8_t *k_before = malloc(chunk_size); /* what the cache held, before the repaint */
++        if (k_before)
++            memcpy(k_before, job->chunk, chunk_size);
 +        uint64_t kt = k_ns(CLOCK_MONOTONIC), kc = k_ns(CLOCK_THREAD_CPUTIME_ID);
          job->rc = cached_key && cached_key == rdcache_map_gen(job->ino, job->ci)
              ? overlay_chunk_deltas_ce(job->ino, job->ci, job->chunk,
@@ -139,10 +142,15 @@ index f9ce83af6..82257a59a 100644
 +        k_add(K_HITS, 1);
 +        k_add(K_REPAINT_NS, k_ns(CLOCK_MONOTONIC) - kt);
 +        k_add(K_REPAINT_CPU_NS, k_ns(CLOCK_THREAD_CPUTIME_ID) - kc);
++        if (job->rc != EFS_OK || !k_before)
++            k_add(K_HIT_FAILED, 1);
++        else if (memcmp(k_before, job->chunk, chunk_size) != 0)
++            k_add(K_HIT_CHANGED, 1);
++        free(k_before);
          if (job->rc == EFS_OK) {
              /* Own unpublished bytes last, as after a fetch: a peer's span painted over them hid them. */
              efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
-@@ -1734,8 +1801,11 @@ static void *chunk_get_worker(void *arg)
+@@ -1734,8 +1809,11 @@ static void *chunk_get_worker(void *arg)
       * row: its nodes are zero. */
      struct efs_chunk_entry observed;
      int have_observed = 0;
@@ -154,7 +162,7 @@ index f9ce83af6..82257a59a 100644
      uint64_t observed_key = have_observed ? efs_chunk_read_key(&observed) : 0;
      if (job->rc == EFS_OK) {
          efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
-@@ -1766,10 +1836,14 @@ static void *get_job_run(void *arg)
+@@ -1766,10 +1844,14 @@ static void *get_job_run(void *arg)
      if (previous && previous < deadline)
          deadline = previous;
      efs_client_rpc_set_deadline_ms(deadline);
@@ -169,7 +177,7 @@ index f9ce83af6..82257a59a 100644
      efs_client_rpc_set_deadline_ms(previous);
      return NULL;
  }
-@@ -2331,7 +2405,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
+@@ -2331,7 +2413,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
      uint32_t rci0 = (uint32_t)(offset / cs), rci1 = (uint32_t)((offset + size - 1) / cs) + 1;
      int sequential = size >= cs || (t_seq_ino == ino && offset == t_seq_next);
      if (!efs_client_map_fresh(ino, rci0, rci1) &&
@@ -178,7 +186,7 @@ index f9ce83af6..82257a59a 100644
              refresh_end(rci0, rci1, sequential, inode.size)) != EFS_OK)
          return 0;
      int window_rc = efs_dcache_put_win_wait(ino);
-@@ -2382,6 +2456,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
+@@ -2382,6 +2464,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
      t_seq_next = offset + size;
      maybe_prefetch((t_seq_run >= 2) || (size >= cs), ino, offset + size,
                     inode.size);
@@ -186,7 +194,7 @@ index f9ce83af6..82257a59a 100644
      return got;
  }
  
-@@ -2501,7 +2576,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
+@@ -2501,7 +2584,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
           * path paints spans onto a decoded-cache hit; this 2 KiB path
           * must not return that hit raw (peer_overlap_pwrite_chunk_straddle). */
          int prc = efs_client_map_fresh(ino, ci, ci + 1) ? EFS_OK
@@ -195,7 +203,7 @@ index f9ce83af6..82257a59a 100644
          if (prc != EFS_OK && prc != EFS_ERR_NOT_FOUND)
              return prc;
          if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
-@@ -2619,7 +2694,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
+@@ -2619,7 +2702,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                  }
              }
              if (miss0 != UINT32_MAX) {
@@ -204,7 +212,7 @@ index f9ce83af6..82257a59a 100644
                      refresh_end(miss0, miss1 + 1, want_pf, file_size));
                  pthread_mutex_lock(&g_client.idx_mu);
                  if (prc != EFS_OK) {
-@@ -2711,6 +2786,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
+@@ -2711,6 +2794,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
  int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len)
  {
      EFS_METRIC_SCOPE(EM_READ);
@@ -212,7 +220,7 @@ index f9ce83af6..82257a59a 100644
      int asked = 0;
      for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
          int moved = 0;
-@@ -2733,6 +2809,8 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
+@@ -2733,6 +2817,8 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
                  continue;
              }
          }

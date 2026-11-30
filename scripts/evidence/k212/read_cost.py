@@ -28,7 +28,8 @@ NAMES = ('reads read_ns zero_copy pulls pull_ns jobs job_ns job_cpu_ns hits repa
          'fetch_ns base base_ns spans span_bytes span_ns gets get_bytes get_ns decode_ns put_owned '
          'put_owned_spans').split()
 NAMES += [f'gets_node{i}' for i in range(8)] + [f'get_ns_node{i}' for i in range(8)]
-NAMES += [f'jobs_ndelta{i}' for i in range(9)]  # the order of enum in trace.patch
+NAMES += [f'jobs_ndelta{i}' for i in range(9)]
+NAMES += ['hits_changed', 'hits_failed']  # the order of enum in trace.patch
 TICK = os.sysconf('SC_CLK_TCK')
 
 assert fuse_ok(), 'NOTRUN: FUSE unavailable'
