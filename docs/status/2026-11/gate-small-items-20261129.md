@@ -85,3 +85,171 @@ Reproduce from a built tree, listing the listeners with `ss -Hltnp` while it run
 ```bash
 EFS_EVIDENCE_PORTS=18500-18599 python3 tests/test_k131_rename_open.py
 ```
+
+## `test_k131_rename_open`: what would remove waits
+
+Verdict: formation faster for both drivers, **PASS**; the two further candidates are measured or estimated and **not
+applied**; which wait stretches the test on fstor007: **NOTRUN**. All fcstor007, private namespaces.
+
+Formation change above on this test's drivers, 5 runs per arm, alternating, medians (minimum to maximum), seconds:
+
+| Driver | Arm | Start to leaders placed | Whole driver |
+|---|---|---|---|
+| rename (500 rounds) | devel | 3.77 (2.97 to 3.78) | 12.28 (11.65 to 12.66) |
+| rename | this branch | 2.42 (2.42 to 2.91) | 10.80 (10.68 to 11.28) |
+| unlink (200 rounds) | devel | 3.77 (3.47 to 4.16) | 9.99 (9.50 to 12.32) |
+| unlink | this branch | 2.42 (2.12 to 2.92) | 8.65 (8.05 to 9.08) |
+
+The rename loop, 6.8 and 6.6 s, is unchanged.
+
+### Syncs and Raft entries in the rename loop
+
+3 runs per setting, medians; entries are the commit index of both groups from leader placement to stop; syncs are
+summed over all processes ([`k131-syncs.sh`](../../../scripts/evidence/gate-budget/k131-syncs.sh)).
+
+| Setting | Loop, s | Opens on mount B | Entries | `raft.log` syncs | `kv/wal` syncs |
+|---|---|---|---|---|---|
+| one round, no opener | 0.0 | 0 | 40 | 186 | 157 |
+| 500 replaces, no opener | 2.4 | 0 | 8,544 | 25,622 | 24,959 |
+| 1,000 replaces (`f` and `g`), no opener | 5.0 | 0 | 17,041 | 51,099 | 49,965 |
+| 500, read-only opener | 2.6 | 1,075 | 10,692 | 31,171 | 29,278 |
+| 500, write-only opener | 3.1 | 3,502 | 17,544 | 49,986 | 46,519 |
+| 500, `O_CREAT` opener | 3.0 | 3,319 | 16,907 | 48,230 | 44,790 |
+| 1,000, truncating opener | 5.9 | 4,417 | 32,105 | 90,989 | 82,177 |
+| the test: 1,000, four openers | 6.7 | 19,097 | 43,276 | 115,290 | 100,163 |
+
+- **17.0 entries per replace** (create, 4 KiB write, close, rename over), both writer rows. Which commands they are:
+  NOTRUN.
+- **Entries per open and close**, against the writer row of the same run: read-only 2.0, `O_CREAT` 2.5, write-only 2.6,
+  truncating 3.4, and 1.4 in the test, where openers of one file share a mount's open. By reading, the first open of a
+  file on a mount commits a lease OPEN and the last close its release (`efs_open_acquire_fileid_run` in
+  `src/client/efs_fuse/open.c`; the request is built in `src/client/inode_rpc.c`). Reads commit too.
+- The openers add 26,235 of the 43,276 entries but 1.7 s of the 6.7 s alone: the loop is mostly mount A's own chain.
+- Syncs: about one `raft.log` and one `kv/wal` `fdatasync` per entry per member without openers (64 to 65 us each
+  here), 0.9 and 0.8 in the test. Whether an operation waits for both in turn is NOTRUN; under disk load the loop was
+  as long as one member's `raft.log` syncs alone ([room page](gate-budget-20261129.md#what-test_k131_rename_openpy-waits-for)).
+
+### Candidates
+
+| What | Removes | Measured or estimated | State |
+|---|---|---|---|
+| Test: one cluster for both drivers | A formation, two mounts and a stop | A one-round run of the rename driver, which is that overhead, takes 4.3 s (3.9 to 4.3, 3 runs, with process start): about 4 s of 19.5. Estimate | Not built |
+| Test: unlink driver's 200 sleeps of 20 ms replaced by "each opener has completed one open" | Fixed sleeps | Table below | **Not applied: it covers less** |
+| Product: fewer entries per replace, or a cheaper open lease | Syncs under disk load | Not studied; the lease request is in `inode_rpc.c` | Proposal |
+
+Not proposed, because they hide the wait: a larger row or more slots, fewer rounds, throttled openers, stores on tmpfs.
+
+The sleep replacement, 5 runs per cell, all rc 0 and no bad errno, medians (minimum to maximum); wall includes the
+driver's own cluster:
+
+| Beside | Driver | Wall, s | Raced rounds of 200 | Opens |
+|---|---|---|---|---|
+| nothing | as committed | 8.90 (7.99 to 11.43) | 127 (114 to 129) | 9,048 |
+| nothing | replaced | 5.84 (5.60 to 8.39) | 71 (46 to 79) | 2,738 |
+| 16 busy loops | as committed | 8.68 (8.66 to 9.07) | 122 (105 to 128) | 6,521 |
+| 16 busy loops | replaced | 6.30 (5.86 to 9.58) | 100 (95 to 110) | 2,733 |
+| 7 write and sync loops | as committed | 9.82 (9.31 to 12.67) | 104 (98 to 106) | 3,446 |
+| 7 write and sync loops | replaced | 7.20 (6.89 to 10.78) | 149 (141 to 156) | 1,861 |
+
+The replaced driver is `unlink_open.py` with an event per opener, set after its first completed open, and
+`for e in looping.values(): e.wait(10)` in place of `time.sleep(0.02)`.
+
+Reproduce (`W` as for `cmd-wait.sh`, with `k33-phases.py` and `cmd-wait.sh` in it):
+
+```bash
+bash scripts/evidence/gate-budget/k131-syncs.sh W 3
+```
+
+Before and after: run `k33-phases.py scripts/evidence/k126/rename_open.py` (with
+`K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=500`) and `.../k131/unlink_open.py` in `unshare -rnm`, alternating
+`tests/k33_daemons.py` and `tests/faults/efsd` of devel (`bb2c5b1a`) and of this branch (`d9e0ab24`).
+
+## Small items
+
+| Item | Change | Check |
+|---|---|---|
+| `chunk_get_worker` counted read holes in two plain `static` variables shared by the GET workers | `src/client/read.c`: relaxed atomics, and a compare-and-swap so one worker prints the line of each second | [Checks](#checks) |
+| `tests/test_pub_stage.c` failed LeakSanitizer: three cases never freed their store | Three `efs_kv_mem_free` calls | [Checks](#checks) |
+| `scripts/refit_test_budgets.py` added the whole exclusive phase in series, 68 s above the recipe check ([room page](gate-budget-20261129.md)) | It reads `LANE` and `BESIDE` from the runner as the recipe check does; kept, since its own test and the calibration pages use it | `tests/test_refit_test_budgets.py` PASS (new lane case); on today's recipe with declared budgets both models give 1643 s (pool 1389, exclusive 254) |
+
+`test_k190_size_past`, which the counter kept off the TSan list, is on the unmerged branch
+`claude/k190-size-past-refused`; its list entry belongs to that branch.
+
+## `test_report_stepdown`: where its time goes
+
+Verdict: cause of the long tail found, **PASS**; nothing changed; the run on intel2 (71.2 s against its 65 s row):
+**NOTRUN**. fcstor007, private namespaces, 3 runs, seconds:
+
+| Run | Cluster formed | Fixed step-down schedule | Final check of the file (`verify`) | Whole test |
+|---|---|---|---|---|
+| 1 | 1.5 | 28.1 | 13.7 | 45.0 |
+| 2 | 1.7 | 28.1 | 16.2 | 48.5 |
+| 3 | 1.9 | 28.1 | 14.5 | 46.2 |
+
+The schedule is seven waits of `GAP_S` by design (one leader change per bound). In four further runs `verify` spends
+12.3 to 14.7 s reading the file 4 KiB at a time (`scan`), and a whole-file read of the same 10.6 to 11.4 MB takes
+0.15 to 0.27 s.
+
+### Product finding: small reads of a file written by appends
+
+2 runs, the same mount unless named; the appended file is the test's (four writers, 4 KiB `O_APPEND` records), the
+plain file has the same size and was written by one `write()`. Seconds to read the whole file with the given `read()`
+size:
+
+| File | 4 KiB | 32 KiB | 128 KiB | 1 MiB |
+|---|---|---|---|---|
+| appended | 13.6, 14.1 | 1.72, 1.79 | 0.45, 0.46 | 0.157, 0.153 |
+| plain | 0.18, 0.18 | 0.024, 0.023 | 0.008, 0.007 | 0.007, 0.008 |
+| appended, second mount, first and repeated 4 KiB read | 13.8, 14.5 and 13.8, 14.4 | | | |
+| plain, second mount, first and repeated 4 KiB read | 0.17, 0.20 and 0.11, 0.15 | | | |
+
+A `read()` of the appended file costs about 4.6 to 5.7 ms at any size up to one chunk (61 to 72 us for 4 KiB of the
+plain file), and a repeat gains nothing. File sizes: 12.07 and 10.45 MB. By reading, not measured: every open sets
+`direct_io`, so each `read()` reaches the client, and on a read-cache hit `chunk_get_worker` paints every span of the
+chunk's mapping again (`overlay_chunk_deltas_ce`), one fetch per span; the zero-copy path skips chunks that have
+spans. Whether each read repaints spans or refetches the chunk: NOTRUN.
+
+| Option | Effect | Cost |
+|---|---|---|
+| Test: `scan` reads in large blocks | About 13 s of the 45 to 48 on fcstor007 (estimate) | The harness is shared with the append tests; the test stops reading an appended file in small pieces |
+| Product: a cache hit does not repaint spans its image already holds | The test's tail and every small reader of an appended file | A read-consistency change (an image stored by the writer still needs the repaint); needs a design and a review |
+
+Reproduce: in a copy of `tests/test_report_stepdown.py`, before `ok, summary = verify(`, time `path.open('rb',
+buffering=0)` read loops of the four sizes on `path` and on a file made by `write_bytes` of the same size, then the
+same through `Mount(c, 2, 'mnt2')`.
+
+## Stale live tests (list only, nothing changed)
+
+fcstor007, private namespaces with `/data1` and `/data2` hidden, one run each, test files as on devel.
+
+| Failed here | What failed |
+|---|---|
+| `client_report_many_inodes.c` | No longer compiles: too few arguments to `efs_client_put_fragments_parallel` (the other 30 C files in `tests/live` pass `gcc -fsyntax-only`) |
+| `get_pair_deadline.py` | Its slice of `read.c` no longer compiles (`get_pair_start` undeclared) |
+| `io_stats_smoke.py` | Disk counter assertion (known on devel since `595b1266d`) |
+| `ticket_put_cluster.py` | `EADDRINUSE`: it binds the ports its own cluster holds |
+| `publication_pending.py` | `efsd` refuses `--node-id` (removed, K33) |
+| `query_publication.py` | The same; it also sets `EFS_COMMANDS_SERVER` (removed, D42) |
+| `checkpoint_sync_fault.py` | The same options and variables (also `EFS_RAFT_BATCH_NOOP`); its default work directory is under `/data1` |
+
+Stale by reading, not run: each starts `efsd` with `--node-id` (several also with `--direct-io`), which `efsd` refuses,
+or expects it in a running daemon's command line: `rdma_snapshot_lag.py`, `rdma_degraded_read.py`,
+`rdma_async_commit.py`, `rdma_four_node_qualification.sh`, `w154_rebuild_on_return.py`, `gc_retained_table.py`,
+`gate_k28_five_node.sh`, `server_shutdown.py`, `raft_read_freshness.py` (two unit tests read its source),
+`reclaim_crash.py`, `replay_close_cleanup.py`, `private_intel_queue_pause.py`, `orcd_qvote/experiment.py`,
+`orcd_qvote/finalize.py`, `orcd_raft_kv/runner.py`. `gate_rounds.py` runs `tests/test_put_hint.py`, retired under
+W154, and two of the files above.
+
+Passed: `a11_revoke_timing.py 20`, `e2_peer_stop_loop.py --runs 1 --members 3`, `member_stop_loop.py --stops 1`. Every
+other file in `tests/live`: not examined by a run.
+
+## Checks
+
+fcstor007 (gcc 11.5, Python 3.9.25), private namespaces:
+
+| Check | Result |
+|---|---|
+| `test_get_integrity`, `test_host_outbox`, `test_k185_read`, `test_get_pool_budget`, `test_refit_test_budgets` | PASS, 1 run each |
+| `test_pub_stage` built with ASan and LeakSanitizer, devel test file | FAIL: 1,078,995 bytes leaked in 37,056 allocations |
+| The same, this branch | PASS |
+| TSan of the read-hole path with two workers | NOTRUN: no test on devel reaches it |

@@ -322,6 +322,7 @@
     "scripts/evidence/gate-budget/expiry-run.sh": 3,
     "scripts/evidence/gate-budget/gate-report.py": 2,
     "scripts/evidence/gate-budget/gate-sampled.sh": 2,
+    "scripts/evidence/gate-budget/k131-syncs.sh": 1,
     "scripts/evidence/gate-budget/k131-wait.sh": 6,
     "scripts/evidence/gate-budget/k33-phases.py": 6,
     "scripts/evidence/gate-budget/load-effect.sh": 3,
@@ -2939,6 +2940,7 @@
     "scripts/evidence/gate-budget/expiry-run.sh": "67edbee9e8eb86237156af22c2c798141937654205f8a289562c2cd8e5472e42",
     "scripts/evidence/gate-budget/gate-report.py": "239a4f79eb5b19bab0f3e8a469fbe990e2c04a49951e1e602fb05a0e00921326",
     "scripts/evidence/gate-budget/gate-sampled.sh": "a16889ae41b2e8b631bc15d4f1053b990b15e00674894e3ad780388975291a52",
+    "scripts/evidence/gate-budget/k131-syncs.sh": "525120227cccf1ac141b3d9d707836b73f8fb3571210b2d047a2c47d0192ef98",
     "scripts/evidence/gate-budget/k131-wait.sh": "c2d9f39236f8875a595f24fadc997268d19e3bffe6890f085a0585c7bfdaedaa",
     "scripts/evidence/gate-budget/k33-phases.py": "5b770310e355eca56bd15880fafca015251be1c49621778d28a6f8e478171108",
     "scripts/evidence/gate-budget/load-effect.sh": "a9b28714a64e083db980888ed7d64948902bf808e084927484e45b0abb7938c1",
@@ -5206,5 +5208,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "70f099afd29530f7ee3e07e37187ef994a4305bc"
+  "source_commit": "67686e6abc4f4a3d84525aa88b73f637541bf31a"
 }
