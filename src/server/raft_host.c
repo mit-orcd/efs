@@ -28752,10 +28752,18 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
 
             if (now_us_() >= end)
                 return;
+            again = 1;
             host_view_get(&h->gv, g, &v);
+            /* Capture the apply floor before the final blocked predicate.
+             * A RESOLVE between the first check and this view may already
+             * have cleared the intent; waiting for a later apply would then
+             * spend a grant with no work left to wake us. A different blocked
+             * authority needs its own floor, not this group's. */
+            uint8_t blocked_group = 0;
+            if (!host_report_blocked(h, recs, count, &blocked_group) || blocked_group != g)
+                continue;
             if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
                 return;
-            again = 1;
         }
         if (!again)
             return;
