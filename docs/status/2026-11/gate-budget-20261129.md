@@ -153,6 +153,115 @@ Raw output: `~/efs-artifacts/gate-budget-merge-20261129/` on ORCD (43 files, wit
 of `SHA256SUMS` `45fe890b92df42e54cf7127565c964990e33bab2372f9d505e7f7c345ba247eb`). `efsd` `bc14f1ac`, `efs-fuse`
 `7641b176`; `merged.diff.gz` against base `6ede10a1e` `344a8505`. RDMA neighbours and gate hosts: **NOTRUN**.
 
+## fstor007 disk samples and the K131 test (wave 162)
+
+Facts only: no test, row or product file changed. Which resource stretches `test_k131_rename_open.py` on fstor007
+itself: **NOTRUN**.
+
+### Disk beside a whole gate on fstor007
+
+One gate (wave 162 second run, `0de3a7ab6`, 1046 s), its own `iostat -y -x -d -t 5` log, 209 samples, 112 MB/s mean.
+Command windows are replayed from `timings.tsv` (the replayed total equals the gate's 1046 s) and are good to a few
+seconds. The members of `md0` are inferred, `/proc/mdstat` was not read: `nvme0n1` and `nvme2n1` are the only other
+devices with writes, 9,957 and 9,956 writes/s and 112.1 MB/s each against `md0`'s 9,979 and 112.1.
+
+| Device, write await | Mean | Max | Samples over 1 ms | Over 2 ms | Over 1 ms and 3 times the other |
+|---|---|---|---|---|---|
+| `md0` | 1.02 | 17.75 | 45 | 21 | |
+| `nvme0n1` | 0.33 | 5.82 | 13 | 7 | 0 |
+| `nvme2n1` | 0.74 | 10.74 | 38 | 15 | 17 |
+
+**One member answers later on fstor007 too** (`nvme2n1`), less than `sda` did on fcstor007. Worst `md0` samples:
+17.75 ms at +830 s, 16.68 at +655, 13.94 at +835, 10.66 at +355, and 3.3 to 6.6 ms at 180 to 231 MB/s from +300 to
++325 s.
+
+| Command near its limit | Seconds | Window | Samples | MB/s | `md0` write await mean, max ms |
+|---|---|---|---|---|---|
+| `test_k131_rename_open` | 28.8 | +751 to +780 | 6 | 126 | 0.60, 1.71 |
+| `test_k96_status_slots_live` | 10.6 | +527 to +538 | 3 | 188 | 0.89, 1.57 |
+| `test_txn_retire` | 6.5 | +839 to +846 | 3 | 50 | 0.60, 1.41 |
+| `test_kv_lsm`, `query_delta` DIRS | 4.2, 4.0 | +847 to +852 | 2 | 144 | 1.52, 1.63 |
+| `test_memory_rule` | 2.7 | +842 to +845 | 1 | 21 | 0.12, 0.12 |
+
+None of these windows holds a sample over 2 ms; a 5 s average hides shorter stalls. The flush columns read 0 on all
+three devices for the whole log, so flush latency cannot be read there. The 17,174 writes/s in the K131 window include
+the test's own. The 30.7 s run (first run of wave 162) has no disk log.
+
+### What `test_k131_rename_open.py` waits for
+
+Head `d472c967f` (product sources of devel `bcea02e01`), fcstor007, private network and mount namespaces, the two
+drivers run directly, 3 runs each, median wall seconds.
+
+| Part of the test, alone | Seconds |
+|---|---|
+| Rename driver with one round: 3 members up, 2 mounts, teardown (includes one 0.5 s sleep) | 5.5 |
+| Its 500 rounds (11.8 minus 5.5; the driver's own timer 6.8) | 6.3 |
+| Unlink driver with one round: cluster, mounts, teardown | 5.0 |
+| Its 200 rounds (8.8 minus 5.0); 200 deliberate 20 ms sleeps are 4.0 s of it | 3.8 |
+| Sum | **20.6** (fstor007 alone: 19.7 to 20.9 s, 3 runs) |
+
+| Beside | Rename, 500 rounds | Its loop | Unlink, 200 rounds | The two added |
+|---|---|---|---|---|
+| nothing | 11.8 | 6.8 | 8.8 (8.8 to 12.3) | 20.6 |
+| nothing, durability calls no-ops | 9.1 | 5.1 | 11.3 (7.9 to 12.3) | 20.4 |
+| 7 loops writing, syncing, renaming 64 KiB files | 27.0 | 20.2 | 11.9 | 38.9 |
+| the same, no-ops | 11.8 | 6.6 | 9.8 | 21.6 |
+| 2 loops writing and syncing 1 MiB blocks | 111.8 | 104.6 | 21.2 | 133.0 |
+| the same, no-ops | 14.4 | 8.3 | 10.7 | 25.1 |
+| 16 busy loops | 15.1 | 10.3 | 9.1 | 24.2 |
+
+- **Under disk write load the test waits in its members' durability calls**, mostly in the rename loop. With the calls
+  no-ops that loop is 6.6 and 8.3 s instead of 20.2 and 104.6. It stays 1.5 and 3.2 s above the no-op loop alone; the
+  control leaves `syncfs` real (a candidate for that rest, not measured). The preload reached the members: a traced run
+  counts no `fsync`, `fdatasync` or `sync_file_range` with it, only `syncfs`.
+- **CPU load alone also stretches the rename loop**, 6.8 to 10.3 s.
+- fstor007 gates take 23.9 to 30.7 s: between the busy-loop case here (24.2) and the small-file case (38.9). My
+  namespace gates on fcstor007 took 23.6 to 29.3 s (7 runs).
+- The one-round runs move little: medians 4.0 to 6.8 s, highest beside the 1 MiB loops (6.8 and 6.3 against 5.5 and
+  5.0). The one-round unlink run exits 1 in some runs with `race-not-exercised`, expected with one round; every full
+  run exits 0.
+
+Calls and time per call, counted by a preload library without tracing, rename driver with 500 rounds, 3 further
+runs per case, medians, summed over the three members (the time per call is a mean):
+
+| Beside | Loop, s | `raft.log` `fdatasync` calls, µs each | `kv/wal` `fdatasync` calls, µs each | `syncfs` calls, ms each | One member's `raft.log` calls times time per call, s |
+|---|---|---|---|---|---|
+| nothing | 7.0 | 116,856, 83 | 102,180, 82 | 88, 2.4 | 3.2 |
+| 64 KiB file loops | 23.4 | 94,644, 670 | 64,439, 780 | 296, 9.0 | 21.1 |
+| 1 MiB block loops | 118.0 | 94,243, 3,606 | 69,575, 3,794 | 1,388, 44.4 | 113 |
+
+- **The rename loop under disk load is as long as one member's `raft.log` syncs one after the other** (21.1 of
+  23.4 s, 113 of 118 s). That they run one after the other is an inference from these figures, not read in the code.
+  A third of the calls is taken as one member's share (a traced run gave 39,003 to 41,702 per member). About 31,000
+  calls per member mean that each 0.1 ms added per call adds about 3 s.
+- Per round that is roughly 60 to 80 `raft.log` syncs on each member, for 2 file creations, 2 renames and 2 small
+  writes. The opener threads complete about 18,500 opens in the loop, some of them with `O_TRUNC` or `O_CREAT`;
+  that they cause most of the syncs is likely, not measured.
+- Tracing with `strace` makes the loop 68 to 124 s instead of 6.8, so no time or count from a traced run is used here
+  beyond the zero counts and the per-member split.
+
+Phase split on fstor007, to run in a built tree there (the rename driver's printed `seconds` is its loop;
+`K126_ROUNDS=1` and `K131_UNLINK_ROUNDS=1` give the other parts):
+
+```bash
+time env K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=500 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k126/rename_open.py
+```
+
+```bash
+time python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k131/unlink_open.py
+```
+
+Reproduce: `scripts/evidence/gate-budget/disk-members.py GATEDIR budgets.tsv runner.sh md0 nvme0n1 nvme2n1 NAME...`
+(`tests/budgets.tsv` and `scripts/make_test_summary.sh` of the gate's commit; python 3.9, standard library), and
+`scripts/evidence/gate-budget/k131-wait.sh W` with `W/tree` built (`make -j24`, then
+`make tests/faults/efsd efs-mgmt`), and `scripts/evidence/gate-budget/replay.py`,
+`scripts/evidence/gate-budget/nofsync.c` and `scripts/evidence/gate-budget/synccount.c` copied into `W`. The timing
+table ran with the script before its sync-count part was added. Binaries: `tests/faults/efsd` `1a93ed46`, `efs-fuse`
+`461defc6`, `efs-mgmt` `29f79dd5`; diff against base `6ede10a1e` `75baab7b`. Raw output:
+`~/efs-artifacts/gate-budget-k131-20261129/` on ORCD (sha256 of `SHA256SUMS`
+`b046c54055d57031512b2ded0ad264ffa5a01f5cbe4c3ab1e40e25a9383d00eb`). The two commands above were run with one round
+each on fcstor007; neither on fstor007.
+
 ## Source, environment, method
 
 - Tested source of the analysis: devel `0f0a1c05b`, built with `make -j24 test-bins` against `$HOME/efs-deps/libfuse`.
