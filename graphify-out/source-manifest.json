@@ -811,6 +811,10 @@
     "scripts/evidence/read-two-clients/eof_noquorum.py": 4,
     "scripts/evidence/read-two-clients/lock_order.py": 3,
     "scripts/evidence/read-two-clients/posix2_local.py": 1,
+    "scripts/evidence/s2r/build.sh": 7,
+    "scripts/evidence/s2r/plan_static.py": 7,
+    "scripts/evidence/s2r/portwatch.py": 4,
+    "scripts/evidence/s2r/run_groups.sh": 1,
     "scripts/evidence/s6/copy_attempt.sh": 1,
     "scripts/evidence/s6/copy_decoder.sh": 1,
     "scripts/evidence/s6/dry_run_host.sh": 7,
@@ -3426,6 +3430,10 @@
     "scripts/evidence/read-two-clients/eof_noquorum.py": "727298a7ad4cff9dee78d13255e88604a239aecc2f3b1bc27828db09da19b29e",
     "scripts/evidence/read-two-clients/lock_order.py": "7b9704c581821acfeb8dda3458c74fbb5a04ab1b8e9cb3c142b7a6ca24894946",
     "scripts/evidence/read-two-clients/posix2_local.py": "6882d380afc15c794688eeeb4efb3a0e1fdb68ffd9386feb670d0b4217158720",
+    "scripts/evidence/s2r/build.sh": "64710bac5de41372fbb74ade57da6239948f5449742e99733d11dc0fa7f3b5aa",
+    "scripts/evidence/s2r/plan_static.py": "e7ff228da5d4cd431fe2f7a27c5b79610825df74e323ba68bc62080ba81edf0c",
+    "scripts/evidence/s2r/portwatch.py": "910777b22dc589e89cee9530886b59757e22575908e8d4e882ebf753037c1f99",
+    "scripts/evidence/s2r/run_groups.sh": "0862f0f9c424d45ef2711b0c998507f3c69ce9036ad1705c8afa43cce2aae7d2",
     "scripts/evidence/s6/copy_attempt.sh": "0befc09234e67b8d45f2794b2b3dd50d52d886b4d4ffcf170de62fcb2fdf6d52",
     "scripts/evidence/s6/copy_decoder.sh": "03a17ebe2ef952629a4c779eaf9f7984355fa7d5cd718fef2dd78f8783ad523c",
     "scripts/evidence/s6/dry_run_host.sh": "d1d7080ec47cc90718bb549054e1ba5b8c73f5433669f725186d4386345cfa64",
@@ -5197,10 +5205,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 3970
+    "calls": 3981
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5608c1cf5ff1265d862bbeb7482fb9d3a8352002"
+  "source_commit": "21e63d19a5f482cf05aeaf0ae516dab641f730ef"
 }
