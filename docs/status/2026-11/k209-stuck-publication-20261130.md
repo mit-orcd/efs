@@ -354,7 +354,7 @@ leftover stage would hide. The devel-rule series was not recounted.
 tree with the devel rule `EBUSY` comes in 8 of 24 runs without hooks (fix 9) and 7 of 12 with (fix 4), and every fix run
 ends with no stage left. `442c86344` showed it in 2 of 24; that tree differs from this one by what devel merged between
 them, the K208 client change included. A paired series since did not show that change to be the rise
-([A/B](k204-shrink-ebusy-ab-20261130.md)). In the one member log read (fix
+([A/B](k204-shrink-ebusy-ab-20261130.md)). Recovery past a refused shard: [page](k209-recovery-past-refusal-20261130.md). In the one member log read (fix
 run 1), `txn-recover` and `txn-sweep` lines run at about 34 per 10 s from the first `EBUSY` to the end of the run; cause
 not examined (K204).
 

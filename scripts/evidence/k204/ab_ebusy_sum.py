@@ -31,6 +31,14 @@ def fisher(a, n, b, m):
 for t, rows in res.items():
     print(f'TOTAL {t}: runs {len(rows)}, with EBUSY {sum(r[4] > 0 for r in rows)}, EBUSY calls {sum(r[4] for r in rows)}, shrinks 0 {sum(r[3] for r in rows)}, '
           f'runs with <100 shrinks {sum(r[3] < 100 for r in rows)}, with EIO {sum(r[5] > 0 for r in rows)} (calls {sum(r[5] for r in rows)}), fsync0 {sum(r[2] for r in rows)}, stuck runs {sum(r[6] > 0 for r in rows)}')
+for t, rows in res.items(): # the lines stress.py prints about recovery drives, where the tree's copy has them
+    drive = {}
+    for r in rows:
+        s = open(f'{R}/{t}-run{r[0]}.log', errors='replace').read()
+        for k, n in re.findall(r"'(\w+)': (\d+)", ''.join(re.findall(r'^recovery drives .*$', s, re.M))):
+            drive[k] = drive.get(k, 0) + int(n)
+    if drive:
+        print(f'DRIVES {t}: {drive}')
 a, b = res['a'], res['b']
 print('Fisher two-sided p (runs with EBUSY):', fisher(sum(r[4] > 0 for r in a), len(a), sum(r[4] > 0 for r in b), len(b)))
 print('Fisher two-sided p (runs with <100 shrinks):', fisher(sum(r[3] < 100 for r in a), len(a), sum(r[3] < 100 for r in b), len(b)))
