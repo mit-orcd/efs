@@ -12,7 +12,11 @@ their buffer addresses were not recorded. No store written on purpose is needed:
 `malloc` arena got 52,572 wrong reads of 240,800 while forking, none of 295,746 with `posix_spawn`. The first hit: one
 wrong read in the 4,742 rounds (949 runs) of series 1 to 6 on three hosts, with stores, logs and bytes kept
 ([below](#the-hit-nov-30-in-posix-terms)). The loops wrote less than the Nov 29 failing run
-([rates](#write-rate-against-the-failing-run)).
+([rates](#write-rate-against-the-failing-run)). Outside efs the same trials fail on a small FUSE file system with direct
+I/O and, in one of the cells, on NFS 4 with `O_DIRECT` on the same RHEL 9 kernel
+([controls](#outside-efs-the-same-trials-on-other-file-systems)); a 7.0 kernel did not show it. With the test harness
+no longer copying the process, the loop that gave wrong reads gave none
+([harness change](#the-harness-change-test-processes-no-longer-forked-by-copy)).
 
 ## The hit (Nov 30), in POSIX terms
 
@@ -176,7 +180,31 @@ Where the bytes were wrong: `fstor007`, by 4,096-byte pieces of the buffer, 101 
 1 the last page with the other file's bytes in it. The first version records only the shortest wrong start: in its 20
 most frequent shapes (38,516 of the 52,572) the wrong bytes reach the file's last byte. That heap neighbours in the same
 arena are what stores into the buffer's page is inference (stores were not traced). The `fcstor013` run shared the host
-with the forking E3 loop (load average about 54 at its start). Natural runs on `intel2` and `amd`: NOTRUN.
+with the forking E3 loop (load average about 54 at its start). Natural run on `intel2`: NOTRUN.
+
+**Newer kernel** (`amd`, 7.0.0-43-generic, Python 3.14.4, `587e15d2c`, `MALLOC_ARENA_MAX=1`, 600 s per row, the
+committed `fork_read.py`, sha256 `04cc8970fc11...7745`, which makes `subprocess.run` copy the process there):
+
+| children by | reads | children | wrong reads |
+|---|---|---|---|
+| `subprocess.run` (copying `clone`) | 395,422 | 377,061 | 0 |
+| `posix_spawn` | 507,206 | 939,968 | 0 |
+
+The forced control before it was one trial (`fork()` and a first-page store: right). That the children of the first row
+were copies is not traced in this run (under `strace` the setuid `fusermount3` cannot mount); the same call traced
+alone on the host gives `clone` without `CLONE_VM`, and without `preexec_fn` `clone3` with `CLONE_VM` and
+`CLONE_VFORK`:
+
+```bash
+strace -f -e trace=clone,clone3,vfork python3 -c "import subprocess; subprocess.run(['/bin/true']); subprocess.run(['/bin/true'], preexec_fn=lambda: None)"
+```
+
+Binaries: `efs-fuse` `b8923714a25be77bcdd1d533571bc93617e166822d7f7e29b4b7e083098c79a6`, `efs-mgmt`
+`37fac2d3fbae6e7af9358de3ad15feea713ae4954bf76f48996badc62471880b`, `tests/faults/efsd`
+`4c6cf02fdbee81737c5cab8dbef989bcab737114b0dd0b83fca9044febb278b1`. Logs:
+`amd:~/efs-artifacts/k144-20261130/amd-natural/`, `SHA256SUMS` sha256
+`dcd5ed958bd3d74d2b34bb5a9a165750147c5060192fa02b6621069040890d02`. So the loop that gave 52,572 wrong reads on
+`fcstor013` gave none on 7.0.
 
 What this shows and does not. On the RHEL 9 kernels tested (5.14.0-687.39.1 and .66.1) a program that forks while one
 of its threads reads from an efs mount can get, with success and the full count, the earlier content of its own memory in
@@ -206,8 +234,12 @@ Logs, each directory with `SHA256SUMS` (sha256 of that file):
 version) `cbd27f8aa40f5c75ca7c930cc4a2f23ebd3df077afa2fbdb868a03f267e83d5e`;
 `intel2:~/efs-artifacts/k144-20261130/intel2/` `772979237fb4cbc40bd352fe57e6ec41641c3cb01b2f0ff7f975069accf3756f`.
 
-A harness that must not meet this can start children with `posix_spawn` or read in a process that starts none; whether
-efs should do anything about direct I/O is open as [K214](../k/K214.md). Reproduction, from the root of a built tree: forced on
+A harness that must not meet this can start children with `posix_spawn` or read in a process that starts none
+([the harness change](#the-harness-change-test-processes-no-longer-forked-by-copy)); [K214](../k/K214.md) was opened
+for the application side, which was [already recorded](#recorded-before-w121-k10-d40). The committed `fork_read.py`
+(sha256 `04cc8970fc11...7745`) differs from the one measured above in what its `forced()` function accepts (buffer
+offset, open flags, a callback; added for the [controls](#outside-efs-the-same-trials-on-other-file-systems)) and in
+the natural loop's first row, which now calls `subprocess.run` itself and copies the process on 3.10 and later too. Reproduction, from the root of a built tree: forced on
 every host with `fork_read.py 0` (`TRIALS=100`), natural with `TRIALS=1 VARIANTS=fork+store-before fork_read.py 60`
 under `MALLOC_ARENA_MAX=1`.
 
@@ -226,6 +258,182 @@ unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python
 On a host without user namespaces, run each through
 [`gate_ports.py`](../../../scripts/evidence/k185/gate_ports.py) with `EFS_EVIDENCE_PORTS` set to free ports (`amd`:
 18600 to 18699, `EFS_EVIDENCE_REUSE=1`).
+
+## Recorded before: W121, K10, D40
+
+Found on Oct 16 on the same el9 kernel (5.14.0-687.39.1) and written up as
+[W121](../2026-10/orcd-w121-fork-read-20261016.md): reader threads beside `fork()` got 86,629 wrong reads of 433,368,
+with `posix_spawn` 0 of 486,164; the FUSE daemon was traced to reply with the right bytes. [K10](../k/K010.md) is
+DECIDED by [D40](../decisions.md#d40--alpha-10-scope-decisions-taken-oct-23-user-in-one-pass): a known limitation of
+alpha 1.0, documented with its trigger ([row P2](../../using/alpha-1.0-posix.md)), no client workaround. It names the
+upstream fix `738adade96b2` ("fuse: Fix missing FOLL_PIN for direct-io"); its reproducer is
+[`fork_repro.py`](../../../tests/live/orcd_raft_kv/fork_repro.py). So the second hit, and by inference the other five
+wrong reads, are W121 met by a test process that was never isolated from it. New here: which page of the buffer and
+which store it takes, the same trials on el10 6.12 (whose `fuse.ko` imports the pinning call) and on 7.0 (0 of 100;
+other kernel versions, not one kernel with and without the patch, so W121's A/B remains open; `fork_repro.py` itself was
+NOTRUN on them), and the controls below.
+
+## Outside efs: the same trials on other file systems
+
+[`fork_other.py`](../../../scripts/evidence/k144/fork_other.py) (sha256 `5a7ba83e6b21...0b33`) on `fcstor013`
+(5.14.0-687.39.1.el9_8, Python 3.9.25, transparent huge pages `never`), 100 trials per cell:
+
+- **FUSE, not efs:** [`tinyfs.c`](../../../scripts/evidence/k144/tinyfs.c) (sha256 `1a6d377bd0a1...2a9f`), one
+  read-only file of 47,831 bytes served from memory by libfuse, with `direct_io` and, as a second run, with the page
+  cache. The read is held by `SIGSTOP` of that process, as in the efs trials.
+- **Local file system:** a file of 64 MiB less 1,000 bytes on xfs (`/dev/md0`) and on NFS 4, opened with `O_DIRECT`,
+  read into the buffer at byte 1,536. `O_DIRECT` requires 512-byte alignment there, which still leaves bytes 0 to 1,535
+  of the first page free for the program's own data, so the sharing that efs readers meet is possible. Nothing holds the
+  read: a trial counts only if the page the store concerns did not yet hold the file's bytes after the child and the
+  store (NOTRUN otherwise).
+
+| during the call | FUSE `direct_io` (tinyfs) | FUSE page cache (tinyfs) | xfs `O_DIRECT` | NFS 4 `O_DIRECT` |
+|---|---|---|---|---|
+| nothing; `fork()` alone | right | right | right | right |
+| store alone, first page / middle page | right | right | NOTRUN | NOTRUN (1 first-page trial counted: right) |
+| store alone, last page | right | right | right | right |
+| `fork()`, store in the first page | **100 wrong: bytes 0 to 2,895 old** | right | NOTRUN | NOTRUN |
+| `fork()`, store past the range, last page | **100 wrong: bytes 43,856 to 47,830 old** | right | right | **100 wrong: the last 536 bytes (67,107,328 to 67,107,863) old** |
+| `fork()`, store inside, a middle page | **100 wrong: bytes 19,280 to 23,375 old** | right | 2 right, 98 NOTRUN | NOTRUN |
+| `posix_spawn()`, store in the first page | right | right | NOTRUN | NOTRUN |
+| `posix_spawn()`, store past the range | right | right | right | right |
+| `posix_spawn()`, store inside | right | right | 32 right, 68 NOTRUN | NOTRUN |
+
+- **FUSE, not efs:** the same three cells fail on a file system of some seventy lines with `direct_io`: success, full
+  count, no errno, and bytes 0 to 2,895, bytes 43,856 to 47,830 or bytes 19,280 to 23,375 still old. With the page cache
+  every cell is right. So what efs replies is not needed for it.
+- **NFS 4 with `O_DIRECT` does it too** (`vers=4.2`, `rsize=65536`): `fork()` and one store past the range left the last
+  partial page of a successful 64 MiB read old, 100 of 100; the same store without a child, or after `posix_spawn()`:
+  100 right each. `nfs.ko` imports `iov_iter_get_pages_alloc2`, not the pinning call. The cells with the first and a
+  middle page are NOTRUN on NFS: that data had landed before the store. So this is not particular to FUSE or efs: it is
+  direct I/O on this kernel where the pages are not pinned. On NFS the program asks for `O_DIRECT`, which `open(2)`
+  warns about; on efs it does not ask, because efs sets direct I/O itself.
+- **xfs:** the cell that fails on FUSE and NFS with the last page was right 100 of 100, that page still unfilled at the
+  store. Not observable: whether the kernel had already taken its reference on that page when the child was started; a
+  reference taken afterwards gives a right result on any kernel. The first-page cells are NOTRUN (data landed first in
+  all trials). That xfs pins its pages is inference from `xfs.ko`'s symbols, which include `iov_iter_extract_pages`.
+
+```bash
+TRIALS=100 unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u scripts/evidence/k144/fork_other.py /tmp fuse buffered local"
+```
+
+For the NFS column: `TRIALS=100 python3 -u scripts/evidence/k144/fork_other.py DIR local`, `DIR` on the NFS mount.
+Logs, `fcstor013` and the ORCD shared home, `~/efs-artifacts/k144-20261130/fcstor013/ctl/` (`xfs.log`, `nfs.log`,
+`id.txt`; `SHA256SUMS` sha256 `cf04dfe7c1f0ac0c7a122a6881bf8f2d33484d53351bbadc5afb79c3fa3fdacb`).
+
+## The harness change: test processes no longer forked by copy
+
+Branch `claude/k144-harness-spawn`, commit `22f918705` (on wave 170, `21bcc61cf`), `tests/k33_daemons.py` only: `efs-mgmt`, the daemon and mount
+starts, `fuser` and `fusermount3` get `close_fds=False` and an absolute program path below Python 3.10, which makes
+`subprocess` of 3.9 use `posix_spawn` (3.10 and later use `vfork` by themselves and are unchanged).
+
+**System calls** ([`spawn_strace.py`](../../../scripts/evidence/k144/spawn_strace.py), `fcstor013`, Python 3.9.25, the
+`587e15d2c` build with the old `k33_daemons.py` and with that tree's file carrying the change as first written, same
+binaries; the commit differs from the measured file in a comment and in what wave 170 changed beside it):
+
+| tree | starts | how |
+|---|---|---|
+| before (`26c1ba7475...`) | 16 | 16 of 16 `clone` with `CLONE_CHILD_CLEARTID\|CLONE_CHILD_SETTID\|SIGCHLD`: copies (`efsd` 3, `efs-fuse` 2, `efs-mgmt` 7, `fuser` 1, `fusermount3` 3) |
+| after (`61ebf9e22d...`) | 19 | 19 of 19 `clone3` with `CLONE_VM\|CLONE_VFORK`: no copy (`efs-mgmt` 10) |
+| old, again (`26c1ba7475...`, Nov 30 06:06) | 19 | 19 of 19 copies |
+| **the committed file** (`3c2774cb2ac1...`, same time) | 19 | **19 of 19** `clone3` with `CLONE_VM\|CLONE_VFORK` |
+
+**The forking loop** (`K144_SHAPE=6 K144_SHAPE_FORK=1 K144_KEEP_GOING=1`, two E3 loops, no neighbours, 3,600 s, both
+trees side by side on `fcstor013`):
+
+| tree | runs | rounds | runs with a wrong read |
+|---|---|---|---|
+| before (old `k33_daemons.py`) | 33 | 165 | 0 |
+| after (the change as first written) | 34 | 170 | 0 |
+
+**This comparison shows nothing about the change:** the unchanged tree did not reproduce either. The earlier rate was
+one hit in 15 whole rounds of one such loop, a single event, taken while more loops loaded the host; here two loops
+ran per tree, 05:25 to 06:26 EST. The comparison that does show it is below. Both trees' runs ended rc 0.
+
+```bash
+python3 scripts/evidence/k144/spawn_strace.py
+```
+
+```bash
+K144_SHAPE=6 K144_SHAPE_FORK=1 K144_KEEP_GOING=1 NEIGHBOURS= sh scripts/evidence/k144/loop.sh /tmp/k144-out /tmp/k144-run 2 3600
+```
+
+(`spawn_strace.py` inside the same `unshare` line as above.) Logs: `~/efs-artifacts/k144-20261130/fcstor013/`
+`spawn-before/` and `spawn-after/`, `spawn.SHA256SUMS` sha256 `1e864fe55ea74be125aea6edd8f205c7c5271e0f5f84b8ec8695f7f5b35c336b`.
+
+**The loop that does reproduce it, with and without the change** (`fcstor013`, `587e15d2c` binaries, `MALLOC_ARENA_MAX=1`,
+300 s per row, the two trees side by side beside the loops above; `fork_read.py` as of `21bcc61cf`, sha256
+`40b6bd035ffe...aea3`, whose first natural row starts its children through the harness's `k.mgmt`):
+
+| tree | children through the harness: reads / children | **wrong reads** | `posix_spawn` row: reads / children | wrong |
+|---|---|---|---|---|
+| old `k33_daemons.py` (`26c1ba7475...`) | 48,850 / 124,660 | **36,870** | 57,242 / 253,267 | 0 |
+| committed (`3c2774cb2ac1...`) | 56,698 / 214,419 | **0** | 58,410 / 253,034 | 0 |
+
+The forced control (explicit `fork()`, first-page store, one trial) was wrong in both trees (bytes 0 to 2,895 old).
+The loop exercises the harness's `efs-mgmt` calls beside a read; daemon and mount starts during a read are covered by
+the system calls above only. `fork_wide.py` starts its children itself, so the change cannot show there. Binaries:
+`efs-fuse` `25fc1a2c7790635bce13283c48f8e1a31242136df470375bdb842494906c6a75`, `efs-mgmt`
+`7bf7342be066d542ccfd830ecba2ea76fbbdc20b1034e21639513d95395202fb`, `tests/faults/efsd`
+`b7fc2de46c6db163e4dd914a5192e345c7a75fda592d83ea2d603be8b1709859`. Logs: `~/efs-artifacts/k144-20261130/fcstor013/harness-natural/`,
+`SHA256SUMS` sha256 `70a70eeea9a9ee7d2b477e1472d6c3b59531364968aea2851df05cef19119979`. From the root of a built tree,
+with that `fork_read.py` and the `k33_daemons.py` under test:
+
+```bash
+git show 21bcc61cf:scripts/evidence/k144/fork_read.py > scripts/evidence/k144/fork_read.py
+```
+
+```bash
+MALLOC_ARENA_MAX=1 TRIALS=1 VARIANTS=fork+store-before unshare -rnmpf --mount-proc --kill-child sh -c "ip link set lo up && exec python3 -u -B scripts/evidence/k144/fork_read.py 300"
+```
+
+`fork_read.py`'s natural loop now starts its children with `subprocess.run` itself, copying the process on every
+Python, so that it keeps forking after this change.
+
+**Inherited descriptors** ([`inherited_fds.py`](../../../scripts/evidence/k144/inherited_fds.py), `fcstor013`, GNU
+Make 4.3, Python 3.9.25; a `sleep 15` stands for a daemon that outlives its test, started as the harness starts one).
+With `close_fds=False` such a process keeps every inheritable descriptor of the test; its output goes to a log, so
+descriptors 1 and 2 are never the runner's.
+
+| test run by | the test holds | the left process keeps beyond 0 to 2 | the runner returns after |
+|---|---|---|---|
+| the python block of `make_test_summary.sh` (the gate) | 0, 1, 2 | nothing | 0.06 s |
+| `make -j4`, a plain recipe line | 0, 1, 2 | nothing | 0.06 s |
+| `make -j4`, a recursive line (`+` or `$(MAKE)`) | 0 to 4 (3 and 4: the jobserver pipe) | **3 and 4** | **15.04 s: `make` waits until the left process exits** |
+| the same, `close_fds=True` (the old harness) | 0 to 4 | nothing | 0.06 s |
+
+The gate's runner starts every command with `close_fds=True`, so nothing above 2 reaches a test, and it waits only on
+its own output pipe, which a daemon does not hold. The 13 recursive recipe lines of the Makefile at `40ecc90ff` only
+call `$(MAKE)`; the tests of those sub-makes run from plain lines. So, by reading, no gate or `make` target of this tree
+can be kept waiting; a new recipe line that runs a daemon test with `+`, or on a line naming `$(MAKE)`, could be. Descriptor 0
+(the runner's own input) is inherited as before. Not measured: GNU Make 4.4. Python 3.10 and later are unchanged by
+the commit. Run from the root of a tree: `python3 scripts/evidence/k144/inherited_fds.py`.
+
+Limits: Python 3.9's `os.posix_spawn` holds the interpreter lock until the child's `execve()` returns. The full gate
+was NOTRUN on the branch by this session.
+
+### Harnesses never isolated from W121
+
+How it was isolated before: [`orcd_qvote/workload.py`](../../../tests/live/orcd_qvote/workload.py) starts its query
+processes before any mounted-I/O thread; [`exclusive_create_visibility.py`](../../../tests/live/exclusive_create_visibility.py)
+`--spawn` starts its writers with `posix_spawn`; the Stage 2 D3 queries go through `spawn_capture` of
+[`stage2_helpers.py`](../../../scripts/stage2_helpers.py)
+([Task X](../2026-10/k52-immediate-readback-20261028.md)). With the change above, the tests whose only process starts are
+those of `k33_daemons.py` are covered too, E3 among them. By reading of the sources (a scan of `tests/` and `scripts/`
+without `scripts/evidence/` for threads that read beside process starts; nothing traced), these start processes of their
+own while a thread of the same process reads a mount, and are unchanged:
+
+- [`scripts/d4_progress.py`](../../../scripts/d4_progress.py): the main thread runs `efs-mgmt` (or `ssh`) status calls
+  during the load while the foreground thread reads whole files back. This is the D4 qualification harness.
+- [`tests/live/gc_reclamation.py`](../../../tests/live/gc_reclamation.py) with `--replication-pressure` (no gate fixture
+  sets it): a thread of `pressure_phases` runs `efs-mgmt raft-status` while the pool workers of
+  [`tiny_sustained.py`](../../../tests/live/tiny_sustained.py) read with `read_bytes()`.
+- [`tests/live/nfs_publication_stress.py`](../../../tests/live/nfs_publication_stress.py) (workers run `cp` while others
+  `read_bytes()`) when its directory is on an efs mount; through an NFS client's page cache it is not exposed.
+
+On purpose, to reproduce it: [`fork_repro.py`](../../../tests/live/orcd_raft_kv/fork_repro.py) `fork`,
+[`k52_readback.py`](../../../tests/live/k52_readback.py) `--reader in-process`, and `exclusive_create_visibility.py`
+without `--spawn` (`w121_exclusive_fork` of the ORCD live suites).
 
 ## The sighting, in POSIX terms
 

@@ -4,6 +4,7 @@
 # failing gate window (gate-budget, fcstor007 gate 3). Every loop has its own user, network, mount and pid namespace
 # (as that gate had), so no host port is used, and its own TMPDIR under RUN. OUT gets one log per run and runs.tsv.
 # The first wrong read stops every loop (OUT/stop) and its work directory is packed to OUT/hit-*.tar.gz.
+# K144_KEEP_GOING=1 (env) only counts a wrong read in runs.tsv: no stop, nothing packed.
 # SECONDS: no new run starts after it. NEIGHBOURS= (env) replaces the neighbour list, empty for none.
 # PORTS=LOW-HIGH (env), for a host that refuses unprivileged user namespaces: no namespaces; every loop runs through
 # scripts/evidence/k185/gate_ports.py on its own 12 ports of that range. A timed-out test may then leave daemons: look.
@@ -32,7 +33,7 @@ e3_loop() {
         hit=0
         grep -qE 'K144 HIT|served wrong reads|mismatch len=' "$OUT/e3-$w-$n.log" && hit=1
         printf 'e3\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$w" "$n" "$rc" "$(($(date +%s) - s))" "$rounds" "$hit" "$s" >> "$OUT/runs.tsv"
-        if [ $hit = 1 ]; then
+        if [ $hit = 1 ] && [ -z "${K144_KEEP_GOING:-}" ]; then
             touch "$OUT/stop"
             tar czf "$OUT/hit-$w-$n.tar.gz" -C "$T" . && echo "packed hit-$w-$n.tar.gz" >> "$OUT/e3-$w-$n.log"
         fi
