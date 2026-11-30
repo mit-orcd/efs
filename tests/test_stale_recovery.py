@@ -157,6 +157,7 @@ static void swept_hint_check(struct dirty_snap *ds) {
  * file older than a shown epoch, in either order, replays both without the view; no such record (none shown, equal,
  * older, an incomplete table, another file's) asks the view once as before. */
 /* `bare` names the records (bit 0, bit 1) that captured no epoch: they carry 0. */
+static efs_ino_t k208_only; /* the round's only_ino; 0 = all files */
 static void k208_bare(unsigned bare,efs_ino_t other,uint64_t first,uint64_t second,uint64_t shown,uint64_t shown_two,
                       int rc,unsigned asks,unsigned replayed_want) {
     efs_ino_t inos[2]={1,other};uint32_t cis[2]={0,1};struct dirty_snap ds={2,inos,cis};
@@ -170,7 +171,7 @@ static void k208_bare(unsigned bare,efs_ino_t other,uint64_t first,uint64_t seco
     owner=(struct put_id){.ino=1,.ci=0,.gen=10,.seq=11,.put_seq=81,.file_generation=22,.publish_epoch=first};
     authority=(struct efs_msg_inode_writer_view_reply){.generation=22,.authority_epoch=first};
     reset();attr_reads=0;attr_error=0;ticket_live=1;seen_epoch=shown;seen_two=shown_two;seen_rc=rc;
-    assert(!stale_repull_replay(&ds,0,sent,sent_seq,2)&&!commits);
+    assert(!stale_repull_replay(&ds,k208_only,sent,sent_seq,2)&&!commits);
     assert(attr_reads==asks&&replays==replayed_want);
     seen_epoch=seen_two=0;seen_rc=EFS_OK;
 }
@@ -191,6 +192,8 @@ static void k208_check(void) {
     k208_round(1,4,3,5,0,EFS_ERR_NOMEM,1,1);
     k208_round(2,4,3,4,4,EFS_OK,1,1); /* another file's older record leaves this one asked and kept */
     k208_round(2,3,4,4,4,EFS_OK,1,2); /* and this file's older record does not pass to the next, which is asked */
+    /* An only_ino round: the lower file's older record is in the sent table alone, and passes nothing. */
+    k208_only=2;k208_round(2,3,4,4,4,EFS_OK,1,1);k208_only=0;
 }
 int main(void) {
     cbase_check();
