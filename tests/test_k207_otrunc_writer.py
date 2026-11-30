@@ -9,10 +9,13 @@ Then the truncating call and the write() are waited for, the fault goes off, fsy
 the size, ftruncate()s past both chunks and reads: chunk 1 is zeros (it was written before the truncation), chunk 8
 holds either zeros or, if the size already covered it, the second write()'s bytes.
 Without the kernel's lock around the truncation (atomic O_TRUNC) the second write() returns inside the flush, stays in
-the cache over the cut and the next flush publishes it above the size: the O_TRUNC rounds fail. The ftruncate() rounds
-are the control; they pass either way. Skipped (NOTRUN) without FUSE.
+the cache over the cut and the next flush publishes it above the size: each O_TRUNC round fails. The ftruncate() round
+is the control; it passes either way.
+Then open(O_TRUNC) permissions, on the mount and on a local directory, which must answer alike: O_RDONLY|O_TRUNC
+truncates a writable file and is EACCES on one the caller may not write (skipped as root, who may).
+Every round and the permissions are run before the test judges them. Skipped (NOTRUN) without FUSE.
 """
-import os, tempfile, threading, time
+import errno, os, tempfile, threading, time
 from pathlib import Path
 
 import k33_daemons
@@ -42,6 +45,27 @@ def call(out, fn, *args):
         out.append(e)
 
 
+def permissions(d):
+    got = []
+    for n, (mode, access) in enumerate([(0o644, 'O_RDONLY'), (0o444, 'O_RDONLY'), (0o444, 'O_WRONLY'),
+                                        (0o222, 'O_RDONLY'), (None, 'O_WRONLY')]):
+        p = d / f'perm{n}'
+        if mode is not None:
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            assert os.write(fd, bytes([1]) * N4) == N4
+            os.close(fd)
+            os.chmod(p, mode)
+        try:
+            # mode None: the name is new, and the mode it is created with does not refuse its creator
+            os.close(os.open(p, getattr(os, access) | os.O_TRUNC | (os.O_CREAT if mode is None else 0), 0o444))
+            answer = 'ok'
+        except OSError as e:
+            answer = errno.errorcode[e.errno]
+        got.append((mode and oct(mode), access, answer, os.stat(p).st_size))
+    return got
+
+
+bad = []
 try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1, extra_env={'EFS_FAULT_DEST_FILE': str(fault)})
@@ -86,10 +110,22 @@ try:
         finally:
             os.close(ofd)
         want = second if size >= END else bytes(N4)
-        assert got[FIRST:FIRST + N4] == bytes(N4), (name, how, 'bytes written before the truncation are back', size)
-        assert got[SECOND:END] == want, (name, how, 'cut bytes are back above the size', size)
-        assert not any(got[:FIRST]) and not any(got[FIRST + N4:SECOND]), (name, how, 'bytes nobody wrote')
-        print(f'K207 round {n} {how}: size {size} after fsync()/close()')
+        why = [text for ok, text in (
+            (got[FIRST:FIRST + N4] == bytes(N4), 'bytes written before the truncation are back'),
+            (got[SECOND:END] == want, 'cut bytes are back above the size'),
+            (not any(got[:FIRST]) and not any(got[FIRST + N4:SECOND]), 'bytes nobody wrote')) if not ok]
+        print(f'K207 round {n} {how}: size {size} after fsync()/close(): {", ".join(why) or "ok"}', flush=True)
+        bad += [(name, how, text, size) for text in why]
+    if os.geteuid() == 0:
+        print('K207 permissions: NOTRUN as root')
+    else:
+        (work / 'local').mkdir()
+        local, mounted = permissions(work / 'local'), permissions(w.path)
+        for here, there in zip(local, mounted):
+            print(f'K207 open(O_TRUNC) mode {here[0]} {here[1]}: local {here[2:]} mount {there[2:]}', flush=True)
+            if here != there:
+                bad.append(('permissions', here, there))
+    assert not bad, bad
     print('K207 O_TRUNC writer PASS')
 finally:
     c.stop_all()
