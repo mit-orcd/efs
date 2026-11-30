@@ -36,8 +36,10 @@ if not fuse_ok():
     sys.exit(0)
 
 CHUNK, MIB, TOP, CUT = 128 * 1024, 1 << 20, 1 << 30, 4096
-GAP_S = float(os.environ.get('K208_GAP_S', 0.2))  # the knob is for measuring
-SHRINKS, BURST_REFUSED, PULL_BOUND_MS, STORM_S = 30, 5, 2000, 2.0
+# The two knobs are for measuring: the gap between shrinks in burst and chunk, and how long a storm lasts.
+GAP_S = float(os.environ.get('K208_GAP_S', 0.2))
+STORM_S = float(os.environ.get('K208_STORM_S', 2.0))
+SHRINKS, BURST_REFUSED, PULL_BOUND_MS = 30, 5, 2000
 
 
 def content(n, size):
