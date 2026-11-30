@@ -320,6 +320,9 @@ int efs_client_rpc_symlink(efs_export_id_t export_id, efs_ino_t parent,
                            struct efs_inode *out);
 int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
                            struct efs_inode *out);
+/* Read authority for DAC only; no content-epoch or victim-hint adoption. */
+int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
+                                     struct efs_inode *out);
 int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
                             uint8_t *target, uint32_t *length);
 /* Local-first getattr (open fd). RPC only on a table miss. */

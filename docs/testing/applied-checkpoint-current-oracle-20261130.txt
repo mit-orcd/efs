@@ -1,0 +1,70 @@
+Coordinator note: the local hand-back below is historical. See
+ test-efficiency-20261130.md for final Linux source identities, actual reruns,
+ original failures and remaining gates. Source 477557c3170621ab42fd229475045d32627ae8b2
+ passed default and explicit-cursor replay on fcstor009 with mandatory cold
+ atomic-KV proofs. Both recorded marker_write_EIO=false; neither claims live
+ marker-error fallback execution. The existing native fallback tests remain.
+
+Current-format applied-checkpoint live oracle
+
+Purpose: repair the applied-checkpoint replay release gate's stale assumption
+that applied.0/applied.2 must exist even when a validated atomic KV cursor makes
+an external marker redundant. Source: 23be371828caab5e7e64eb009a6107a89ec51688,
+based on bca098aa3ec5df705d7c86b7fcb4e687ab0d6f94. No product code changed.
+
+Verdict: PASS local deterministic fixture/native extracted-function checks;
+Linux live recovery NOTRUN here. This is not a live recovery or speed verdict.
+
+Environment: macOS arm64, local Python 3.14, system C compiler; no daemon
+binary/build, FUSE, transport, direct I/O, cluster storage or remote activity.
+Fixtures use temporary directories, two optional complemented marker records,
+two cold cursor rows, and intercepted execution of the actual pre-restart
+control-flow slice. Tests remove their temporary files automatically.
+
+From the source repository root, run:
+  python3 tests/test_applied_checkpoint_oracle.py
+  python3 tests/test_applied_checkpoint_processes.py
+  python3 tests/test_applied_interval.py
+  python3 tests/test_applied_cursor.py
+  python3 tests/test_cursor_checkpoint.py
+  python3 tests/test_make_test_recipe.py
+  python3 -m py_compile tests/live/applied_checkpoint_replay.py tests/test_applied_checkpoint_oracle.py
+All exited zero locally. Oracle fixtures: 4 PASS; process identity: 8 PASS.
+Recipe bound: 1712 / 1750 seconds at eight jobs; all recipe commands covered.
+Both changed Python files additionally parse with ast feature_version=(3, 9).
+Actual Python 3.9 execution remains a Linux qualification requirement.
+
+The baseline nested checkpoints() from bca098aa3 raises FileNotFoundError on
+an empty current-format fixture. The candidate treats absent hints only as
+provisional zero, validates each present 16-byte complemented hint, retains
+raw-hint equality while the fault is armed, and requires a successful native
+stopped-follower cold KV cursor read before restart. Exactly groups 0 and 2
+must each have a positive cursor beyond the old hint and covering its entire
+captured applied mutation frontier. The native reader validates complemented
+cursor encodings. No missing/malformed/duplicate/short proof is a pass.
+
+Five independent in-memory mutants were killed by the oracle fixtures:
+skip hint validation; skip applied frontier coverage; accept duplicate cursor
+rows; bypass mandatory pre-restart cursor validation; count a stale pre-arm
+interposer log as an observed write failure. To reproduce, replace the relevant
+assertion/control-flow line with a no-op (or remove the fault_log_start slice)
+and rerun tests/test_applied_checkpoint_oracle.py; each must fail.
+
+Existing rename/link/chmod/truncate/delete/fsync, exact warm/cold payload,
+inode/link-count/mode and follower offline cold-KV checks remain. Final evidence
+records hint presence, hint values, applied frontiers, cold cursors, and whether
+an interposed marker EIO was actually observed after fault-arm. A cursor-only
+proof never claims a marker write occurred. Native interval/cursor tests retain
+non-cursor marker write/error/fallback coverage. No timeout/attempt increases.
+
+Remaining qualification: on an authorized isolated Linux four-daemon fixture,
+build the normal EFS binaries and provide a C compiler for the harness-built interposer,
+then run tests/live/gc_reclamation.py --applied-checkpoint-replay-only with the
+usual private --root/--mount/--peer-mount arguments; no fault daemon is required.
+Run default and EFS_TEST_CURSOR_CHECKPOINT=1 modes, retain both actual exit
+statuses and applied-checkpoint-replay.json/cold-cursor evidence. The unchanged
+harness handles private process/mount cleanup. Parent runs these live cases,
+recipe/full gates, graph and docs checks. A live failure remains FAIL/NOTRUN.
+
+Raw local validation and mutant text (outside Git):
+outputs/test-efficiency-fixes-20261130/applied-oracle/

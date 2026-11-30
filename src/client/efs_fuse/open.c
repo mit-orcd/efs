@@ -1505,12 +1505,7 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         return open_gone_errno(lrc);
     {
         const struct fuse_ctx *ctx = ll_ctx();
-        int accmode = fi ? (fi->flags & O_ACCMODE) : O_RDONLY;
-        int mask = 0;
-        if (accmode != O_WRONLY)
-            mask |= R_OK;
-        if (accmode != O_RDONLY)
-            mask |= W_OK;
+        int mask = fuse_open_access_mask(fi ? fi->flags : O_RDONLY);
         if (mask && ctx && check_access(&row, ctx->uid, ctx->gid, mask) != 0)
             return -EACCES;
     }
