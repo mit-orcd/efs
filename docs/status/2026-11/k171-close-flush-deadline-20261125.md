@@ -23,6 +23,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **The owed abandon's pace and the halted leader over RDMA ([section 39](#39-s3-the-owed-abandons-pace-and-the-halted-leader-over-rdma-nov-29)), `a9bd9dfb1`: the worker's sleep backoff is replaced by a paced wait that events end, PASS on `xorinox` for the runs listed. Over RDMA on `fcstor005` an owed abandon was answered 15.0 s after the quorum returned, and `open()` and `mkdir()` begun then succeeded only after 30.1 s, with the change and without it: the test's 20 s bound FAILS there. NOTRUN: `make test`, `make test-all`, a cluster across hosts.**
 - **The idle writer's REPORT ([section 40](#40-the-idle-writer-a-files-report-is-asked-for-when-its-last-upload-ends-nov-29)), `d623f15cb`: PENDING-VERIFY, the trigger provisional. On `xorinox` mutants, TSan and ASan/UBSan entries and 19 mounted tests PASS; 260 of 264 parallel test commands PASS, the other 4 alone (cap or load). The new mounted test FAILs about 1 run in 10 in its setup: devel's reclaim threads can lose a whole chunk's upload. Small files send about 24 % more REPORTs when uploads are quick, no more Raft entries; a measured condition that is not in this head cuts that to about 5 % (its counts overlap the old range). NOTRUN: gcc 11, `make test-all`, RDMA, a cluster across hosts.**
 - **Sections 41 and 42 (Nov 29), `bdd897d43`:** of the review's five should-fix points, 1 (a flush thread erased or wrapped the count of waiting chunks, which made section 40's mounted test fail about 1 run in 10), 2 and 5 are fixed; 3 (a failed background REPORT) and 4 are stated limits. **PASS on `xorinox`** for the runs of section 42 (units, mounted over loopback TCP, idle test 30 of 30; TSan, ASan/UBSan and the capture on `0d2191025`; mutants on `67e12b506`). NOTRUN: gcc 11, `make test-all`, `node9900`, `fstor007`, RDMA, a cluster across hosts; the missed-REPORT-slot ask mounted at 64 slots. Not merged into devel.
+- **K208, `fsync()` beside another mount's shrinks ([section 43](#43-k208-fsync-beside-another-mounts-shrinks-nov-29)), `1c9c186ce` on `xorinox`: FAIL (not green).** On that head alone, the new test and the facts burst cell pass; 6 of 18 runs 6 at a time exceed the latency bound without an errno. A committed publication that a shard goes on refusing for as long as watched (about 2 minutes) was hit once on devel `3c8386d72` too (a build with logging hooks; no hit on an unhooked devel build): server code, open.
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -3361,3 +3362,124 @@ EFS_SAN_ONLY='k171_reclaim_count k191_owed_abandon k171_report_wait k122_report_
 ```
 
 The mounted and idle tests run as `python3 tests/test_<name>.py`; the repeated owed-abandon runs add `EFS_SAN_ONLY=k191_owed_abandon`; `asan` replaces `tsan` for the other sanitizer; the waiter entries are `EFS_SAN_ONLY` with the `waiter_cut_*` names. TSan mounted: patch a copy with `count_asks_patch.py` (`--slots 4`, or edit `PUB_SLOTS` after the first build), build with `EXTRA_DEFS=-fsanitize=thread LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=thread"`, and run each script with `EFS_TEST_TSAN=1`, `K171_FIRES=<file>` and `TSAN_OPTIONS="log_path=<file> halt_on_error=0 die_after_fork=0 detect_deadlocks=0 exitcode=66"`. Mutants: `pool_mutants.py` (no argument: all), `reclaim_mutants.py d623f15cb`, `halted_leader_mutants.py`, all in `scripts/evidence/k171/`. Cleanup: remove the copied tree.
+
+## 43. K208: `fsync()` beside another mount's shrinks (Nov 29)
+
+**In POSIX terms.** Mount A `pwrite()`s 1 MiB and calls `fsync()` while mount B calls `ftruncate()` every 0.2 s, each call cutting 4 KiB at the far end of a 1 GiB file and none of A's bytes. `pwrite()` returns the full count; `fsync()` returns -1 `EIO` after 30.0 s. Expected: 0, as without B. After one shrink, `fsync()` returns 0 about 2.4 to 3.2 s late. The bytes stay in A's cache and are published by a later flush.
+
+**Cause.** Each shrink raises the file's truncate epoch, and the server refuses every publication that captured an older one. Before sending again, A pulls the chunk rows (the reply shows the new epoch) and then asked for the writer view, which answers `BUSY` until the metadata lane is swept: 8 asks, 3,150 ms of pauses. A chunk that already has a row is sent again with the epoch pulled before that wait, so after about 15 more shrinks it is refused again, in every round.
+
+**Change** (`src/client/write.c`, client only; three parts, each after a run that showed the need):
+
+1. *No view for a record already behind* (`stale_repull_replay`). When a reply has shown the mount an epoch newer than the record's (`efs_client_epoch_seen`), the record is replayed at once. A file's epoch only rises, so the writer view could have answered only `BUSY` or a newer epoch, and both end in the same replay. No such epoch, or an incomplete table (`EFS_ERR_NOMEM`): the view is asked as before.
+2. *Its siblings too.* When such a record captured its epoch, the server refused the whole unit, so the other records of that file in the same pull replay as well. Part 1 alone left one `fsync()` at 2.4 to 3.2 s in 5 of 10 rounds of the `single` cell: in one traced round a `GETCHUNKS` reply arrived during the flush, 1 of 8 uploads carried the newer epoch, that record asked the view alone and held the unit. A record that captured no epoch cannot have been refused for it and pulls nobody along.
+3. *A shrink counts as movement* (`dcache_cycle_epoch`). A chunk with no row reports generation, epoch and span count 0 for every refused round, so 8 rounds counted as "nothing moved" and `fsync()` returned `EIO`. The 3.15 s waits had spaced those rounds over more than 25 s; without them `EIO` came after 0.54 to 0.59 s, where the unchanged code returned 0 after 4.96 s in the `storm mixed` cell. The epoch a cycle is judged under is now the newest one a reply showed.
+
+Cost: while shrinks continue, the rounds are not paced. In the `storm over` and `storm mixed` cells (B shrinks back to back for 2 s) `fsync()` returned when the storm ended (2.07 to 2.13 s), after A had sent 25 to 35 refused rounds and uploaded 200 to 280 chunks again to publish 8. A file whose epoch keeps rising never counts as stalled; the 30 s bound of `fsync()` stays.
+
+**Test** `tests/test_k208_shrink_beside_fsync.py` (mounted, three members on loopback TCP; cells in its header). Not wired into `make test-all`: it needs a budget row. Unit cases in `tests/test_stale_recovery.py`, `tests/test_wb_runtime.py` and `tests/test_k38_stale_span_replay.py`; `scripts/evidence/k208/mutants.py` kills 11 of 11 mutants (macOS).
+
+**Stress** `scripts/evidence/k208/stuck_resolve.py`: several files written and `fsync()`ed on one mount while another shrinks them in turn. It looks for a committed publication that a shard refuses at `RESOLVE` (`resolve sh=N dec=1 rc=-14`), seen in mounted runs of the fixed builds and of devel (below). `scripts/evidence/k208/refuse_hooks.py` (evidence only, never merged) makes a scratch tree's members log the reason and the order of pins, stages, shrinks and retires at such a refusal.
+
+### Criterion, written before any run of the fixed head
+
+| Run | PASS means |
+|---|---|
+| The new test on the unchanged product code (`31a9bc0f7`) | it FAILs (seen once before the change: `fsync()` `EIO` after 30.00 s in both burst cells) |
+| The new test on the fix, alone and 6 at a time | every run PASS: full counts, no errno, no stale round of 2,000 ms or more, the other mount reads A's last bytes |
+| The facts burst cell `multi:other:20:burst` (`scripts/evidence/facts/truncate_beside.py`), 60 s | base: `fsync()` `EIO` (4 of 4); fix: no failed call and no stale round of 2,000 ms or more, 4 of 4 |
+| Shrinks closer together (`K208_GAP_S` 0.05, 0.02, 0) | no criterion: measured on both, this is the case the change does not close |
+
+### Results
+
+**Verdict: not green.** The criterion's second row FAILs. The first and third rows PASS.
+
+| Criterion row | Verdict | Measured on the merged head |
+|---|---|---|
+| New test on the unchanged code | PASS (it fails) | `31a9bc0f7`: FAIL after 70 s. Devel `3c8386d72`: FAIL after 67 s, stale rounds waited 2,357 to 3,157 ms, the burst cells logged 3 and 4 rounds, no errno |
+| New test on the fix, alone | PASS | 6 of 6, 28 to 29 s each. Longest `fsync()`: `single` 0.129 s, `large` 0.378 s, `storm first` 2.86 s (2 and 3 rounds in the two runs over 2 s, pull at most 2 ms), `storm over` and `storm mixed` 2.13 s (the storm lasts 2 s), `burst` 0.297 s, `chunk` 0.141 s; longest pull 18 ms. Before the merge, `83f5179be` (same `write.c`), alone: 10 of 11 PASS, 1 `fsync()` `EIO` after 30 s (the refused publication below) |
+| New test on the fix, 6 at a time | **FAIL** | 12 of 18 PASS (166 s in all). 6 runs had 1 or 2 stale rounds of 3,151 to 3,186 ms, none an errno; longest `fsync()` 10.7 s |
+| Facts burst cell, 60 s | PASS | 4 of 4: 553, 576, 572, 584 `fsync()` all 0, longest 482, 350, 366, 308 ms, 215 to 218 stale rounds, longest pull 19 ms, `close()` 0. `31a9bc0f7`: 4 of 4 `EIO` after 30 s, 17 or 18 writes each, longest pull 3,165 to 3,173 ms |
+
+Gaps below 0.2 s, one run each on the merged head and on devel:
+
+| `K208_GAP_S` | Head | Head, longest `fsync()` in `burst` / `chunk` | Devel `3c8386d72` |
+|---|---|---|---|
+| 0.05 | PASS, 20 s | 0.85 / 0.32 s | FAIL (waits), 56 s |
+| 0.02 | PASS, 19 s | 2.06 / 0.10 s | FAIL (waits), 59 s |
+| 0 | PASS, 17 s | 1.06 / 0.58 s | FAIL (waits), 58 s |
+
+**The six loaded failures.** All were read. Each of their 7 long rounds follows a member's `report-receipt ... rc=-14 outcome=partial` for the unit, with no `pub-stale` line before it; 6 of the 7 also follow `txn-commit coord=1 ... decide rc=-7 (finisher abort)`. Inference, not traced: the unit was aborted for another reason than an older epoch while its records carried the current one, so change 1 does not apply and the pull waits for the writer view as before.
+
+**Earlier FAILs, all before the fixed head was complete** (each produced the next part of the change): part 1 alone, `single` 2.36 to 3.16 s in 5 of 10 rounds; parts 1 and 2, `fsync()` `EIO` after 0.59 s with gap 0 (unchanged code: `EIO` `publish-stalled` after 28.9 s); `storm mixed` `EIO` after 0.54 s (unchanged code: 0 after 4.96 s); on `ad38dd526`, 6 at a time: 5 of 18 PASS, 11 failed only a rate check the test no longer has, 1 `fsync()` `EIO` (`publish-stalled` on never-written chunks), 1 `read()` `EBUSY` (the stuck publication below).
+
+**Residue: back-to-back shrinks for 35 s** (`K208_STORM_S=35`, one run each, both FAIL). Head: `storm over` and `storm mixed` `fsync()` `EIO` after 30.0 s (439 and 586 refused rounds, 3,512 and 4,688 chunks uploaded again), `storm first` 0 after 0.63 s. Devel: `storm first` and `storm mixed` `EIO` after 30.0 and 28.7 s, `storm over` 0 after 0.27 s. Both log `report-resolve ... outcome unknown after the bound`. On both, later calls on the same file failed although B no longer shrank: head `fsync()` `EIO` after 0.09 and 0.01 s, devel `pwrite()` `EIO`, both `close()` `EIO`. At the end B read other bytes than A's last successful writes in 2 of 82 chunks on the head, at the offsets of two failed calls (devel's printed list stops before that line). Why the later calls fail is not traced.
+
+### A committed publication that a shard refuses (pre-existing on devel, server code, open)
+
+**In POSIX terms.** A `pwrite()`s and `fsync()`s several files while B `ftruncate()`s them in turn, cutting none of A's bytes. B's `read()` of one such file then returns -1 `EBUSY` after 9.7 s, and again 40 s later with no writer and no shrink running. Expected: the bytes. In the devel run no `pwrite()`, `fsync()` or `ftruncate()` had failed (972 `fsync()` returned 0). In other runs `fsync()` returned `EIO` after 30 s, again and again for about 2 minutes.
+
+**On disk and in the logs.** The transaction was decided COMMIT; one shard answers `RESOLVE` with `STALE` and keeps the stage (`pub_stage_commit` keeps it on every refusal), and `txn-recover` retries about every 5 s: 14 refusal lines in the 66 s to the second read. Seen only on a shard of the inode's own metadata group (3019, 2691, 1, 1285). The one traced refusal (all 3 members): `ci=44 why=1 rec_epoch=7 row_epoch=8`: at `RESOLVE` the row's truncate epoch is newer than the staged record's. Either a shrink moved the row after the publication was pinned, which the inode pin should prevent, or the stage was accepted already old; not traced. The `read()` that failed was of chunk 0; the refused record was chunk 44. How long it lasts beyond about 2 minutes is not known. `docs/status/2026-11/k190-reader-unused-lane-20261129.md` shows what an injected stuck stage does to a reader.
+
+| Hit | Build | Seen as |
+|---|---|---|
+| Test run, 6 at a time | `ad38dd526` | `read()` on B `EBUSY` (sh=2691) |
+| Test run | `83f5179be` | `fsync()` `EIO` after 30 s, repeatedly (sh=3019) |
+| Stress, 8 files, at 52 s | `83f5179be` | `read()` on B `EBUSY` (sh=1) |
+| Stress, 16 files, gap 0.3 s, at 69 s | **devel `3c8386d72`**, logging hooks only | `read()` on B `EBUSY` twice (sh=1285) |
+
+Hits per mounted runs seen: `ad38dd526` 1 of 18 loaded test runs; `83f5179be` 1 of 11 test runs and 1 of 4 stress runs; merged head 0 of 29 test runs (logs of passing runs are not kept) and 0 of 6 hooked stress runs; `31a9bc0f7` 0 of 4 test and 0 of 4 stress runs; devel `3c8386d72` 0 of 5 test runs and 1 of 6 hooked stress runs. K208 lets many more publications through beside shrinks, so it likely meets this more often; the counts are too small and unlike to give a rate. No refusal line was found in the member logs of the failed criterion runs on the merged head that were kept.
+
+### Stress counts
+
+`stuck_resolve.py`, `ftruncate()` gap 0.02 s unless stated. "ok" is `fsync()` calls that returned 0.
+
+| Series | Head | Base or devel |
+|---|---|---|
+| 8 files, 200 s, `83f5179be` and `31a9bc0f7`, run 1 | 4,966 ok, 757 shrinks, 2 `EIO` | 5,075 ok, 24 shrinks, 25 `EIO`, 25 `ftruncate()` `EBUSY` |
+| run 2 | 4,725 ok, 425 shrinks, 7 `EIO`, 3 `EBUSY` | 97 ok, 4,267 shrinks, 47 `EIO` |
+| run 3 | stuck at 52 s (1,267 ok, 229 shrinks, no failed call) | 84 ok, 4,285 shrinks, 48 `EIO` |
+| 32 files, 150 s, merged head and devel `3c8386d72`, hooked, 4 pairs, no hit (the one shrinking thread sits about 8 s in each `ftruncate()` that returns `EBUSY`, so these test few shrinks) | 5,685 to 5,810 ok, 8 to 21 `EIO`, 17 to 19 `EBUSY`, 7 to 17 shrinks | 5,698 to 5,806 ok, 6 to 12 `EIO`, 19 `EBUSY`, 5 to 12 shrinks |
+| hunt, hooked, 150 s, head 8 files, devel 16 files gap 0.3 s, round 1 | 1,793 ok, 240 shrinks, 1 `EIO` | 2,163 ok, 220 shrinks, 1 `EIO`, 1 `EBUSY` |
+| round 2 | 2,523 ok, 513 shrinks, 1 `EIO` | stuck at 69 s (table above) |
+
+The `EIO`s that came after 0.8 to 9 s are on both sides; the ones read (`report-no-progress rounds=2`) are retained records refused twice. The head had more of them in some pairs (one 100 s, 32-file trial of `83f5179be` against `31a9bc0f7`: 14 `EIO` and 10 `EBUSY` against 3 and 1, with 50 against 319 shrinks; the four hooked pairs: 48 against 36, ranges overlap). Neither a difference nor its absence is established. The `ftruncate()` `EBUSY` is on both sides.
+
+### What stays open
+
+- Shrinks that keep coming faster than one publication, for 30 s: `fsync()` `EIO` (needs server code).
+- The loaded-run failures, a unit refused while (inferred) its records carry the current epoch: the pull waits for the writer view, about 3.15 s each time. Not traced; whether the fix is in the client or the server is not known.
+- Two writers and an unswept metadata lane: the view stays `BUSY` as before (needs server code).
+- The refused committed publication above (server code).
+
+### Reproduce
+
+Linux with FUSE, from the root of the built tree; loopback TCP, 3 members, buffered, private ports. Host: `xorinox` (Rocky 10, gcc 14.3, 16 cores). Built with `make -j16 tests/faults/efsd efs-fuse efs-mgmt tests/faults/fullwait-client` (4 warnings). For the devel runs the K208 test file was copied into the devel tree.
+
+```bash
+python3 tests/test_k208_shrink_beside_fsync.py
+```
+```bash
+seq 18 | xargs -P6 -I{} sh -c 'python3 tests/test_k208_shrink_beside_fsync.py > run{}.log 2>&1 || echo BAD {}'
+```
+```bash
+EFS_EVIDENCE_PORTS=19000-19199 python3 scripts/evidence/k185/gate_ports.py scripts/evidence/facts/truncate_beside.py --seconds 60 --cells multi:other:20:burst,multi:other:20:burst
+```
+```bash
+K208_GAP_S=0.3 python3 scripts/evidence/k208/stuck_resolve.py 150 16
+```
+
+The unchanged-code runs: the same commands in a tree of `31a9bc0f7` or `3c8386d72` with the test file copied in. A passing test removes its directory under `$TMPDIR`; a failing test, and the stress after a hit or a failed call, print `logs kept in DIR`: copy the logs, then remove DIR. The hooked trees: `python3 -I scripts/evidence/k208/refuse_hooks.py TREE`, then `make` in TREE. The devel hit was recorded with the hooks of `b021e8f41`, which dump at the first two refusals of any kind; the script now dumps only at `STALE` ones, and that version has not run.
+
+| Build | `efs-fuse` sha256 | faults `efsd` sha256 |
+|---|---|---|
+| merged head `1c9c186ce` (`write.c` `e525e312…`) | `80ac5f208abaa017…` | `31fc514666f9ccd1…` |
+| merged head, hooked | `d7bff022cf37784c…` | `f9f37302f4a04d65…` |
+| devel `3c8386d72` (`write.c` `43912987…`) | `4dec3f7d128089ea…` | `1b83747fe5de042a…` |
+| devel, hooked | `321924a287b88f49…` | `709e2751980e69ce…` |
+| `83f5179be` | `1479cfd0…` | `a23b6558…` |
+| `31a9bc0f7` | `7caeee2c…` | `9035db8c…` |
+
+The criterion runs used the test file of `99ab89b04` (sha256 `4da317bf…`). Its failure message now names the failing call and that call's duration (before, a failed `pwrite()` printed the previous `fsync()`'s time); with that file (`15fb98ed…`) one more run on the merged head PASSed in 29 s.
+
+Raw logs (and the stopped stores of the devel hit, kept while the refusal above is open) are on the Mac in `/Users/mike/efs-artifacts/k208-20261129/`, sha256 in its `SHA256SUMS`: `xorinox-logs-criterion.tar.xz` `cfd3b391…`, `xorinox-logs-final-k208.tar.xz` `74095748…` (the run logs again, with the last run), `xorinox-stuck-devel-stores-3s7aljml.tar.xz` `c0cc6125…`, `xorinox-logs-series2-hunt.tar.xz` `24496c92…`, `xorinox-stress-series1.tar.gz` `3ded0e9b…`, `xorinox-orphan-run7-jjry41fd.tar.gz` `27f1e450…`.
