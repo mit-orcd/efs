@@ -20,8 +20,9 @@ stopped-*       The pair for before and after: member 3 holds the forwarded PREP
                 (without that cut the run proves nothing and fails); the duration is recorded.
 
 stopped-utimens, stopped-append: the same pair for utimens() and for one 1 MiB write() on an O_APPEND descriptor
-followed by fsync(). No cut is required (devel resends neither): what the call waited on is read from the
-forward-slow lines (a tree patched by trace_forward.py). With `second` as third argument the second mount makes the
+followed by fsync(). stopped-utimens requires the same cut as stopped-write, so on a tree without the utimens resend it
+FAILs and still records the call. stopped-append requires none (nothing resends its reservation): what the call waited
+on is read from the forward-slow lines (a tree patched by trace_forward.py). With `second` as third argument the second mount makes the
 same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apart, from the stop until the first call
 has returned; every sample's start, errno and duration is printed. `held` is `second` with the other mount's
 descriptor opened before the stop (futimens(); an O_APPEND descriptor), so no sample waits on a name lookup. list-*: the same call with no member stopped.
@@ -388,7 +389,7 @@ try:
         if case.startswith('stopped'):
             out['cuts'] = [x[:200] for x in re.findall(r'[^\n]*forward-cut [^\n]*', c.last_run(COORD))]
             # The hold takes the first batch of any inner tag: only a cut PREPARE batch shows the call waited on it.
-            if op in ('write', 'truncate') and not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
+            if op in ('write', 'truncate', 'utimens') and not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
                 bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
     if case.startswith('stopped'):
