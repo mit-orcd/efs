@@ -2210,6 +2210,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
     /* Classify each chunk against the freshly pulled committed gen. */
     efs_ino_t judged = 0; /* K208: the file `passed` is about; sx and pp are both sorted by inode */
     uint32_t at = 0;
+    uint64_t newest = 0; /* the epoch a reply showed for it, 0 = none known */
     int passed = 0;
     i = 0;
     while (i < n) {
@@ -2287,18 +2288,20 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             i = j;
             continue;
         }
-        /* K208: a file's epoch only rises. When a reply has shown a newer one than any record of this file in the
-         * round captured, a truncate refused the unit: the writer view answers BUSY (up to 3.15 s of pauses) until the
-         * lane is swept, so the file's records are replayed without it, those at the new epoch too. */
+        /* K208: a file's epoch only rises. A record older than the newest a reply showed replays without the writer
+         * view, which can only answer BUSY (up to 3.15 s of pauses, until the lane is swept) or that newer epoch. When
+         * such a record captured its epoch, a truncate refused the unit and the file's other records replay too. */
         if (pp[i].ino != judged) {
             uint64_t seen;
             judged = pp[i].ino;
+            newest = efs_client_epoch_seen(judged, &seen) == EFS_OK ? seen : 0;
             passed = 0;
-            if (efs_client_epoch_seen(judged, &seen) == EFS_OK)
-                for (; at < nsent && sx[at].ino <= judged; at++)
-                    passed |= sx[at].ino == judged && sent[sx[at].idx].publish_epoch < seen;
+            for (; at < nsent && sx[at].ino <= judged; at++)
+                passed |= sx[at].ino == judged && sent[sx[at].idx].publish_epoch < newest &&
+                          (sent[sx[at].idx].publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH);
         }
-        int owned_retry=passed ? 0 : stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
+        int owned_retry = passed || obj.publish_epoch < newest ? 0 :
+                          stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
         if (owned_retry) {
             retained++;

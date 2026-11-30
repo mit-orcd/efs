@@ -4,7 +4,7 @@ from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
-w=(root/'src/client/write.c').read_text()
+w=Path(os.environ.get('WB_WRITE_SOURCE',root/'src/client/write.c')).read_text()
 f=csrc.module('efs_fuse')
 def function(text,name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',text,re.M)

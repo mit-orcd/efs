@@ -79,7 +79,7 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
 {assert(ino==1&&((ci==0&&object==10&&seq==81)||(ci==1&&object==11&&seq==82)));ticket_checks++;return ticket_live;}
 static struct put_id *putid_find(efs_ino_t ino,uint32_t ci) {return owner.ino==ino&&owner.ci==ci?&owner:NULL;}
 static int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
-{assert((ino==1&&ci==0)||(ino==2&&ci==1));assert(gen==22);attr_reads++;*out=authority;return attr_error;}
+{assert((ino==1||ino==2)&&ci<2&&gen==22);attr_reads++;*out=authority;return attr_error;}
 '''+(function('span_refused',current)+'\n' if 'static int span_refused(' in current else '')+function('stale_retry_owned',current)+'\n'+function('stale_pair_cmp')+'\n'+function('stale_sent_cmp')+'\n'+function('stale_repull_replay')+r'''
 static void reset(void) {
     memset(&map,0,sizeof(map));map.generation=7;
@@ -156,13 +156,15 @@ static void swept_hint_check(struct dirty_snap *ds) {
 /* K208: two records, the first one the host would keep (its put_id stands, the view matches). A record of the same
  * file older than a shown epoch, in either order, replays both without the view; no such record (none shown, equal,
  * older, an incomplete table, another file's) asks the view once as before. */
-static void k208_round(efs_ino_t other,uint64_t first,uint64_t second,uint64_t shown,uint64_t shown_two,int rc,
-                       unsigned asks,unsigned replayed_want) {
+/* `bare` names the records (bit 0, bit 1) that captured no epoch: they carry 0. */
+static void k208_bare(unsigned bare,efs_ino_t other,uint64_t first,uint64_t second,uint64_t shown,uint64_t shown_two,
+                      int rc,unsigned asks,unsigned replayed_want) {
     efs_ino_t inos[2]={1,other};uint32_t cis[2]={0,1};struct dirty_snap ds={2,inos,cis};
     for(unsigned i=0;i<2;i++){
         sent[i]=(struct efs_chunk_rec){.ino=i?other:1,.chunk_index=i,.chunk_generation=10+i,.base_gen=EFS_CHUNK_BASE_UNCOND,
           .put_seq=81+i,.file_generation=22,.publish_epoch=i?second:first,
           .publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT|EFS_CHUNK_REC_F_CAPTURED_EPOCH};
+        if(bare&(1u<<i)){sent[i].publish_epoch=0;sent[i].publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;}
         sent_seq[i]=11;
     }
     owner=(struct put_id){.ino=1,.ci=0,.gen=10,.seq=11,.put_seq=81,.file_generation=22,.publish_epoch=first};
@@ -172,7 +174,14 @@ static void k208_round(efs_ino_t other,uint64_t first,uint64_t second,uint64_t s
     assert(attr_reads==asks&&replays==replayed_want);
     seen_epoch=seen_two=0;seen_rc=EFS_OK;
 }
+static void k208_round(efs_ino_t other,uint64_t first,uint64_t second,uint64_t shown,uint64_t shown_two,int rc,
+                       unsigned asks,unsigned replayed_want) {
+    k208_bare(0,other,first,second,shown,shown_two,rc,asks,replayed_want);
+}
 static void k208_check(void) {
+    k208_bare(2,1,4,0,4,0,EFS_OK,1,1); /* a record with no captured epoch replays, its sibling is asked and kept */
+    k208_bare(1,1,0,4,4,0,EFS_OK,1,2); /* the same, first in the round */
+    k208_bare(3,1,0,0,4,0,EFS_OK,0,2); /* only such records: nobody is asked */
     k208_round(1,4,3,4,0,EFS_OK,0,2); /* the older record second: the first is not asked about either */
     k208_round(1,3,4,4,0,EFS_OK,0,2); /* the older record first */
     k208_round(1,3,3,4,0,EFS_OK,0,2); /* both older */
