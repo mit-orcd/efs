@@ -26,6 +26,9 @@ PRE = r'''
 #endif
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { uint64_t fh; };
+struct fuse_ctx { uid_t uid; };
+static struct fuse_ctx context={100};
+static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
 #define FUSE_SET_ATTR_GID 4
@@ -54,7 +57,11 @@ int main(void)
     assert(go(FUSE_SET_ATTR_UID, 0, -ENOENT, 0, 0, 0) == -ESTALE);
     assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 0) == -ESTALE);
     /* a handle comes with an ftruncate; a mode beside its size (a set-id file, if the kernel keeps the bit killing) */
-    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -ENOENT, 0, 0, 0, 1) == -ENOENT);
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -ENOENT, 0, 1) == -ENOENT);
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, 0, 0, 1) == 0);
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -EACCES, 0, 0) == -EACCES);
+    context.uid=0;assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EIO, 0, 0, 0, 1)==-EIO);context.uid=100;
+    assert(go(FUSE_SET_ATTR_MODE, -ENOENT, 0, 0, 0, 1)==-ENOENT);
     assert(go(FUSE_SET_ATTR_MODE, -EPERM, 0, 0, 0, 0) == -EPERM);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_MTIME, 0, 0, 0, 0, 0) == 0);
     assert(go(FUSE_SET_ATTR_SIZE, 0, 0, -ENOENT, 0, 0) == -ENOENT);   /* truncate maps its own, in namespace.c */
@@ -72,7 +79,8 @@ def run(f):
         shutil.rmtree(d, ignore_errors=True)
 fails = []
 if run(fn) != 0: fails.append('real code')
-muts = (('handle too', fn.replace('&& !(fi && fi->fh)', '')),
+muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', '')),
+        ('handle too', fn.replace('&& !(fi && fi->fh)', '')),
         ('chmod unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi)', 'efs_fuse_chmod_ino(ino, attr->st_mode)')),
         ('chown unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi)', 'efs_fuse_chown_ino(ino, uid, gid)')),
         ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')))
@@ -80,4 +88,4 @@ for n, m in muts:
     if m == fn: fails.append('mutant did not apply: ' + n)
     elif run(m) == 0: fails.append('mutant survived: ' + n)
 if fails: print('FAIL', fails); sys.exit(1)
-print('PASS k167 setattr: ESTALE without a handle for chmod, chown, utimens; ENOENT beside an ftruncate; 4 mutants killed')
+print('PASS k167 setattr: ESTALE without a handle for chmod, chown, utimens; ENOENT beside an ftruncate; 5 mutants killed')
