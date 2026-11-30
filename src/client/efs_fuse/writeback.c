@@ -500,7 +500,10 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
         wb_job_release_buf(copy, free_base, buf_cap);
         return rc; /* not enqueued; no worker owns caller state */
     }
-    g_wb.q[g_wb.tail].deadline = outer ? outer : stats_now_ms() + 30000;
+    /* The job's total: the submitter's deadline. With none, none in a wait
+     * scope (K171: the job's waits end on progress), else 30 s. */
+    g_wb.q[g_wb.tail].deadline = outer ? outer :
+        efs_wait_current() ? 0 : stats_now_ms() + 30000;
     g_wb.q[g_wb.tail].ino = ino;
     g_wb.q[g_wb.tail].offset = offset;
     g_wb.q[g_wb.tail].size = size;

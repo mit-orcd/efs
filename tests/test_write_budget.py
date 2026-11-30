@@ -59,7 +59,7 @@ static int pressure(void) {return fuse_pressure_flush(42);}
 static void flushes(void) {
  int (*entry[2])(void)={flush_report,pressure};
  for(int i=0;i<2;i++) {
-  deadline=0;seen=0;assert(entry[i]()==8-i&&seen==31000&&!deadline&&!efs_wait_current());
+  deadline=0;seen=0;assert(entry[i]()==8-i&&seen==(i?0:31000)&&!deadline&&!efs_wait_current()); /* K171: a pressure drain has no total of its own */
   deadline=1100;assert(entry[i]()==8-i&&seen==1100&&deadline==1100&&!efs_wait_current());
   /* Inside another entry's scope, as at the unit cap. */
   struct efs_wait_scope outer;efs_wait_scope_enter(&outer,deadline);

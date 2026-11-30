@@ -235,13 +235,11 @@ static int pressure_flush_locked(efs_ino_t ino)
 
 int fuse_pressure_flush(efs_ino_t ino)
 {
+    /* K171: no total of its own. The drain ends with the caller's deadline, if
+     * any, or B after it last made progress. */
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
-    efs_wait_scope_enter(&scope, deadline);
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, previous);
     struct efs_qlock *amu = append_mu(ino);
     /* Reclaim may choose another inode. Never spend the write's entire
      * budget waiting behind a close/append (or another pressure drainer).
