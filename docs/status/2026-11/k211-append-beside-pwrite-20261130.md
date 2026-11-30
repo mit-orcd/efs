@@ -1,8 +1,8 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [seven shapes, first read](#seven-shapes-with-piece-1-first-read), [limit (a)](#limit-a-measured)); piece 2 is a note. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); piece 2 is a note. On `50e48ec1a` the stuck shape passes 5 of 5 and `below` and `past` still fail 5 of 5, so the verdict stays FAIL. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
-NOTRUN: RDMA, more than one host, a killed or stopped member or mount during a failure, file content afterwards in the edge runs; for piece 1 on the final head (after the rebase on the K209 fix): the acceptance run of the seven shapes, appends/s, the K129 cell and a full `make test`.
+NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts.
 
 ## Edges
 
@@ -103,10 +103,24 @@ Some `below` and `past` runs also logged a committed stage refused at apply; eac
 
 | Item | Appender | What fails | Same as here? |
 |---|---|---|---|
-| [K129](../k/K129.md), published limit | killed, reservation open | another mount's `pwrite()` at the reserved end: `fsync()` `EIO` after 30 s; `O_APPEND` `write()` `EIO` after 25.5 s; `ftruncate()` `EBUSY`, until an operator fences | The stuck state is not covered by it: both clients live and no fence is needed. A shared mechanism is not excluded: the bound checks are the same two lines, and its 30 s is the stuck state's figure; the `PREPARE`-refused flushes here fail sooner. Its [cell](facts-four-findings-20261129.md#4-a-dead-appender) was not rerun or traced. |
+| [K129](../k/K129.md), published limit | killed, reservation open | another mount's `pwrite()` at the reserved end: `fsync()` `EIO` after 30 s; `O_APPEND` `write()` `EIO` after 25.5 s; `ftruncate()` `EBUSY`, until an operator fences | The stuck state is not covered by it: both clients live and no fence is needed. A shared mechanism is not excluded: the bound checks are the same two lines, and its 30 s is the stuck state's figure; the `PREPARE`-refused flushes here fail sooner. Its [cell](facts-four-findings-20261129.md#4-a-dead-appender) is [unchanged by piece 1](#the-k129-cell). |
 | [K194](../k/K194.md) limit 2 | alive, does not publish | another appender's `O_APPEND` `write()` `EIO` after about 26 s | No. Here B tries to publish and is blocked by A's stage; A is not an appender. |
 | [K194](../k/K194.md) limit 3 | alive, completion keeps failing | the appender's `fsync()` `EIO`, data stored | No. Here B's record is never stored. |
 | [K194 page](k194-append-completion-20261128.md), "unchanged on every build" | alive | a `pwrite()` past the end of an open append's range, then `fsync()`: `EIO` | `past` is this, now traced. `below` and the stuck state are not. |
+
+### The K129 cell
+
+**Piece 1 changes neither outcome.** 3 runs a cell, the same on devel `514ec4cf3` and `50e48ec1a`: mount A is killed
+with 8 reservations open; B's `pwrite()` of 128 KiB at the reserved end (`just`) gets -1 `EIO` from `fsync()` after
+30.0 s and again from `close()`; B's `O_APPEND` `write()` (`append`) gets -1 `EIO` after 25.85 to 25.90 s. A's 8 synced
+records read back. In `just` each build logs 738 `open-append` refusals (the watermark check in `publish.c`) and no
+refused transaction `PREPARE`, so piece 1's pin check is not on that path; `append` logs none of the traced lines.
+
+intel2, on copies of both trees patched by `trace_hooks.py` and [`k211/hooks.py`](../../../scripts/evidence/k211/hooks.py),
+`make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd`; head `tests/faults/efsd` `91b519d64d67a689`, `efs-fuse`
+`6f97bb18c7971927`; devel `150738ae4252d393`, `36c2253fe51d7218`;
+[`dead_appender.py`](../../../scripts/evidence/facts/dead_appender.py)` --runs 3 --cells CELL` with
+`EFS_EVIDENCE_PORTS=19500-19599`. Logs with the [shape runs](#seven-shapes-with-piece-1).
 
 ## Fix, two pieces
 
@@ -219,32 +233,50 @@ would not have ended it (members not traced).
   skipped (unit cases `test_finished_transactions`). A late pin can claim past the size
 ([late pins](#late-pins)).
 
-## Seven shapes with piece 1, first read
+## Seven shapes with piece 1
 
-**`beside` ran 5 of 5 with no failed or slow call (unpatched: 5 of 5 `EIO` on both mounts); `below` and `past` still
-fail the writer's `fsync()` with `EIO`, 5 of 5 (piece 2).** This is not the acceptance run: that one comes on the head
-rebased onto the K209 fix.
+**`beside` ran 5 of 5 with no failed or slow call; devel `514ec4cf3` in the same session failed it 5 of 5, both mounts'
+`fsync()` and `close()` returning -1 `EIO` after 30 s. `below` and `past` still fail the writer's `fsync()` with `EIO`,
+5 of 5 on both (piece 2), so the row does not close.** Head `50e48ec1a`.
 
-| Shape | Runs with a failed or slow call: unpatched | with piece 1 | Files per run, piece 1 | Appends per run, piece 1 |
+| Shape | Runs with a failed or slow call: devel | with piece 1 | Files per run, piece 1 | Appends per run, piece 1 |
 |---|---|---|---|---|
-| `beside` | 5 of 5 | 0 of 5 | 5 to 10 | 675 to 928 |
-| `below` | 5 of 5 | 5 of 5: A `fsync()` `EIO` after 0.8 to 2.1 s | 1 to 3 | 8 to 90 |
-| `past` | 5 of 5 | 5 of 5: A `fsync()` `EIO` after 0.3 to 3.0 s | 1 | 5 to 76 |
-| `one` | 0 of 5 | 0 of 5 | 19 to 24 | 1446 to 1611 |
-| `idle` | 0 of 5 | 0 of 5 | 129 to 132 | 129 to 132 |
-| `closed` | 0 of 5 | 0 of 5 | 116 to 132 | 116 to 132 |
-| `below-idle` | 0 of 5 | 0 of 5 | 92 to 95 | 92 to 95 |
+| `beside` | 5 of 5: [stuck state](#the-stuck-state), 30.0 s | 0 of 5 | 5 to 9 | 702 to 850 |
+| `below` | 5 of 5: A `fsync()` `EIO` after 0.4 to 0.8 s | 5 of 5: A `fsync()` `EIO` after 0.4 to 2.1 s | 1 to 2 | 12 to 28 |
+| `past` | 5 of 5: A `fsync()` `EIO` after 0.4 to 8.2 s | 5 of 5: A `fsync()` `EIO` after 1.2 to 8.2 s | 1 | 22 to 149 |
+| `one` | 0 of 5 | 0 of 5 | 18 to 25 | 1418 to 1606 |
+| `idle` | not run | 0 of 5 | 127 to 132 | 127 to 132 |
+| `closed` | not run | 0 of 5 | 126 to 132 | 126 to 132 |
+| `below-idle` | not run | 0 of 5 | 94 to 96 | 94 to 96 |
 
-In the 10 failed runs no call of B failed, mount C's first two and last `read()` of the file succeeded within 0.2 s
-(39 to 45 reads in 45 s), and the members logged no refused `RESOLVE` of a commit: no sign of the
-[stuck state](#the-stuck-state). File content was not compared. As a first look at append counts: the `one` runs made
-1427 to 1550 appends unpatched (`442c86344`) and 1446 to 1611 with piece 1; the bases differ, so this is not the
-before-and-after figure.
+- With piece 1, no call of B failed in the 10 failed runs; mount C's first two and last `read()` of the file succeeded
+  within 0.2 s (40 to 45 reads in 45 s); no member logged a refused `RESOLVE` of a commit in any run.
+- Devel `beside`: members logged 81 to 201 refused `RESOLVE`s (`EBUSY`) a run; mount C's `read()` was -1 `EBUSY` after
+  38.8 and 58.1 s in 2 runs, and its first data came after 0.8 to 67.9 s in the others.
+- Appends beside a writer that stays in one chunk (`one`, 60 s a run), round by round: piece 1 1486, 1439, 1418, 1606,
+  1458; devel 1400, 1604, 1543, 1465, 1435. The ranges overlap. Piece 1 ran first in every pair (1-minute load at its
+  start 1.2 to 6.9, at devel's 3.3 to 6.8). File content was not compared in the shape runs.
 
-Run: intel2, as the [edge table](#edges) (same driver, 60 s, shape order turning), source `0595201d9` (before the pin
-change `ea9260818` and before K209), `make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client`,
-`efsd` `510c7af9f9b2e68b`, `efs-fuse` `133e30ea49db8933`. Logs `~/efs-artifacts/k211-edge-20261130/`, `SHA256SUMS`
-sha256 `d8627868bbba1555a221ecf80f7498f62728f58301b2d8429f6993328b0e2207`.
+Run: intel2, 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1, Python 3.12.15, 3 servers and the mounts on one host, TCP
+loopback, xfs, one fresh cluster per run, `--quota 8G`, ports 19500 to 19599. Normal build,
+`make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd`: head `efsd` `1ae9a3afdeb6c841`, `efs-fuse` `015f516e87546e12`;
+devel `514ec4cf3` with the head's driver, `389b5f541d9a1213`, `10be700140914a62`; the driver prints the binaries that
+ran. `EFS_EVIDENCE_PORTS=19500-19599 EFS_EVIDENCE_REUSE=1 timeout -k 5 285 python3
+scripts/evidence/k190/append_beside.py 60 SHAPE`; 5 rounds, head then devel for each of the four shapes both ran,
+shape order turning: 55 runs, each exit 0, no kernel error. An earlier read on `0595201d9`, before the pin change and
+K209, gave the same outcomes (`~/efs-artifacts/k211-edge-20261130/`, `SHA256SUMS` sha256
+`d8627868bbba1555a221ecf80f7498f62728f58301b2d8429f6993328b0e2207`).
+
+**An appender alone shows no clear cost.** Mount B appends 64 bytes + `fsync()` back to back for 60 s, no other writer
+(`limit_a.py 60 none 0`), normal builds as above (`efs-mgmt` `aaf101efc50c3275`, devel `cd821a3b616001c6`), run order
+head, devel, devel, head, head, devel. Appends: piece 1 1235, 1256, 1271; devel 1360, 1257, 1255. Medians 1256 and
+1257; the one devel run of 1360 stands 7 to 10 % above the other five. Median `write()` 14 ms in every run but that one
+(12 ms). Three runs a side do not exclude a small cost. By reading, every reservation now reads the file's pin rows;
+what a long history of deleted pins adds to that was not measured.
+
+Logs, run scripts and outputs of the shape runs, these runs and the K129 cell:
+`~/efs-artifacts/k211-acc-20261130/intel2/`, `SHA256SUMS` sha256
+`5c65afdb59c830ecceddf8ac70c6b6dc36fefcf892642151e0f5a66ed29dddfb`.
 
 ## Limit (a), measured
 
@@ -288,8 +320,10 @@ Every record and block whose `fsync()` returned 0 read back once and exact from 
 - Limits: one run a cell; the waits include plain load (the run does not separate them from refused reservations); one
   host.
 
-Run: intel2, 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1, Python 3.12.15, 3 servers and the mounts on one host, TCP
-loopback, xfs, `--quota 20G`, ports 19500 to 19599. Normal build (no fault hooks) of `88cd22f98`: `efsd`
+Run (before the pin change and the K209 merge; of this table only the appender alone was
+[repeated on the final head](#seven-shapes-with-piece-1), back to back): intel2, 6.12.0-211.67.1.el10_2, 8 CPUs,
+gcc 14.3.1, Python 3.12.15, 3 servers and the mounts on one host, TCP loopback, xfs, `--quota 20G`, ports 19500 to
+19599. Normal build (no fault hooks) of `88cd22f98`: `efsd`
 `44bc8b4c8008bea0`, `efs-fuse` `8607de5ef1863eb3`, `efs-mgmt` `ede5b66eb5ab1cb9`; devel: `1cd4f86f7f7c709a`,
 `fe8302449cf15362`, `d5c1c2f6bb201a55`. The first six rows ran the driver before the `off` choice was added. In a built
 tree: `make -j8 efsd efs-fuse efs-mgmt`, then `python3 scripts/evidence/k211/limit_a.py 60 sync 0.2` with `PYTHONPATH`
