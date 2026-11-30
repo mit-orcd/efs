@@ -1,19 +1,21 @@
-# K209: a committed write refused for good beside `ftruncate()`: cause (Nov 30)
+# K209: a committed write refused beside `ftruncate()`: cause and fix (Nov 30)
 
-Row: K209 (blocks alpha: yes). **Verdict: FAIL, reproduced on devel `6a0621528` (with hooks) and `442c86344` (without,
-with the K204 F2+F3 fixes in); cause found; nothing fixed.**
+Row: K209 (blocks alpha: yes). **Verdict: VERDICT_PENDING.** Cause reproduced on devel `6a0621528` (with hooks) and
+`442c86344` (without, with the K204 F2+F3 fixes in); fixed in `52569c160` on branch `claude/k209-stuck-publication-8bdca0`.
 
 ## In POSIX terms
 
 Mount A `pwrite()`s 1 MiB and `fsync()`s; mount B `ftruncate()`s the same file, cutting none of A's bytes. From then on
-`read()` of that file on B returns -1 `EBUSY` after 9.7 s, and again 40 s later with no writer and no shrink. POSIX: the
-bytes. The failing `read()` is at offset 0 while the refused record is a 128 KiB chunk further in: by the code
+`read()` of that file on B returns -1 `EBUSY` after 9.7 s, and again 40 s later with no writer and no shrink (forced
+run: still `EBUSY` after 65 idle seconds, and `open()` for write on the mount that wrote it fails `EBUSY` too). POSIX:
+the bytes. It ends only if a transaction retires on the inode's shard 60 s or more after the refused one (see "How long
+it lasts"). The failing `read()` is at offset 0 while the refused record is a 128 KiB chunk further in: by the code
 (`host_getchunks_collect`) one such record anywhere in the range a chunk-map request collects makes the whole reply
 `BUSY`. How many bytes of the file that covers was not measured. A further write to the stuck chunk
 cannot be published (apply-level probe below: `BUSY`; session K171 saw `fsync()` -1 `EIO` after 30 s, repeatedly). On disk
 the written bytes **are** the file's current bytes (the chunk row holds the new object). A leftover staged copy of that
-publication hides them, and every try to finish it is refused. By the code (`pub_stage_commit`) only deleting the file
-removes it; unlink was not run.
+publication hides them, and every try to finish it is refused. Besides the reclaim below, by the code
+(`pub_stage_commit`) deleting the file removes it; unlink was not run.
 
 ## Cause
 
@@ -31,7 +33,8 @@ removes it; unlink was not run.
    `host_pins_finish`): which proposed it is not told apart. By the code a third attempt with fewer participants under
    the same transaction id can do it too (the kept hit's `TXN_RETIRE` fits that or the finisher).
 5. A shrink now finds no mark and applies. The leftover stage's `RESOLVE` meets `publish_inner_as`, which refuses an old
-   truncate epoch (`why=1`) **before** it looks for a replay. `pub_stage_commit` keeps the stage on every refusal.
+   truncate epoch (`why=1`) **before** it looks for a replay. `pub_stage_commit` keeps the stage on every refusal, and
+   recovery repeats the `RESOLVE` about every 5 s.
 
 A record on a lane of the **other** group is stranded too, in two ways. A sub-chunk record (a span) is tested against
 the lane's epoch first (`why=3`) and is refused like the one above (apply-level probe only: the stress writes whole
@@ -152,22 +155,79 @@ marks, which could be it. The trees differ in more than F2+F3: `da155996e` stand
 K205 forward-cut changes that `6a0621528` has; `442c86344` has both, plus K201, and ran without hooks. The stranded
 outcome, counted separately, is 2 of 12, 0 of 12 and 1 of 24 runs: too few for any rate.
 
-## Fix proposal (not built)
+## How long it lasts
 
-In `efs_meta_apply_publication_stage`, before the dry run, apply the host's own ticket rule in log order: ticket
-`PUBLISHED`: answer OK and **write no stage** (there is nothing left to do; its `RESOLVE` then finds nothing). A retired
-ticket must write no stage either, but **what to answer is open**: `STALE` is what `host_pub_pack` says, while today such
-a repeat answers OK through the dry run; what the mount would then see was neither traced nor exercised (K171's stranded
-record read retired, after the fact). Every other state as now. One function, no format change, same result on every member (tickets
-are in the same shard's group as the stage).
+A retired decision is kept 60 s (`EFS_TXN_DECISION_RETAIN_NS`) and removed only by a later `TXN_RETIRE` on the same
+coordinator shard. Until then recovery's `DECIDE ABORT` is answered "decided COMMIT" and the refused `RESOLVE` repeats.
+After it, the answer is "unknown", and recovery drops the stage as a straggler; the file then reads the bytes, which the
+chunk row holds. A shard with no further publication or namespace transaction keeps it for as long as it stays so.
+Measured with `after_busy.py` on the forced test with devel's rule: `read()` `EBUSY` after 9.65 s; at once again; after
+65 s without traffic still `EBUSY`; then `pwrite()` + `fsync()` of 1 MiB further on in the same file, through a
+descriptor opened before: 0; the read 4.8 s later returned the bytes, and a member logged `txn-recover shard=1 coord=1
+unknown decision (reclaimed) -> drop rc=0` after 18 `resolve sh=1 dec=1 rc=-14`. A first try with 128 KiB further on
+reclaimed nothing in the 38 s watched: no transaction of it showed on shard 1 in the Raft log. One run each. How often a
+busy file recovers in a real workload was not measured.
 
-Why it closes the case: a stage then exists only for an unpublished record; every attempt includes each unpublished record,
-so its shard is a participant, and `TXN_RETIRE` follows only that shard's successful `RESOLVE` after the record was
-published. The same test covers the other group's lanes (span or whole chunk). F2 and F3 do not close it: F2's own `RESOLVE` then `TXN_RETIRE` has the same gap.
+## Fix (`52569c160`)
 
-Not proposed: having `TXN_RETIRE` keep the mark while a stage of the transaction stands (a scan of up to the mark's
-participant shards at each retire); a second guard if wanted. Tests owed with the fix: the two failing orders, whole
-chunk and span, in `tests/test_pub_stage.c` (expect no stage, shrink applies, next writer OK; retired ticket: no stage), mutants.
+`efs_meta_apply_publication_stage` (`src/meta/meta_apply/pub_stage.c`), after the session check and only when no stage
+of the chunk stands, reads the record's PUT ticket, a row of the same lane shard, before its dry run. Ticket
+`PUBLISHED`: OK, **no stage**. Ticket retired: **no stage**; OK while the chunk row holds the record
+(`efs_meta_apply_chunk_holds`, the replay rule `publish_inner_as` uses, so a span folded into a later image counts),
+else `STALE`. Every other state goes to the dry run as before. No format change.
+
+Why it closes the case: a record that is already published can no longer be staged, so `TXN_RETIRE` cannot remove a
+mark over such a stage. Both lane groups pass through this one function. F2 and F3 do not close it: F2's own `RESOLVE`
+then `TXN_RETIRE` had the same gap.
+
+### Each answer, and what follows
+
+"Before" is `442c86344`'s source under the same unit cases (`test_k209_late_prepare`).
+
+| Late `PREPARE` meets | Before | Fixed | After it |
+|---|---|---|---|
+| published, row holds the record | OK, **stage written** | OK | the attempt decides and resolves with nothing staged there; `REPORT` OK; `fsync()` 0 |
+| published, since overwritten or behind a truncate | `STALE` by code (`why=2`, `why=1`) | OK | as above: the record was applied and is not published again |
+| retired, row holds it (folded span included) | OK, stage written | OK | the mount settled the ticket, so no call of its waits for this answer |
+| retired, held, behind a truncate | `STALE` `why=1` | OK | same |
+| retired, an image since overwritten; abandoned, never published | `STALE` | `STALE` | the unit aborts, a set is retried unit by unit, `REPORT` `STALE`; as above no call waits |
+| `REJECTED`; never admitted; a record naming no ticket | `STALE`; `NOT_FOUND`; dry run | same | unchanged |
+| a record whose body differs from its stored ticket | OK, stage written | `PROTO` | no mount reaches it: `host_pub_pack` reads the same ticket first and refuses |
+
+Why no call waits on a retired ticket: the mount retires a ticket only once it is settled (acknowledged, superseded or
+failed; [put lifecycle](../../how-it-works/put-lifecycle.md) §5), and a revoked session is refused before the ticket
+is read. Had a mount been waiting, `STALE` makes it pull the chunk map again; a record whose object the server holds
+counts as done (`stale_repull_replay`), and otherwise it uploads the chunk anew, since a retired ticket is not
+`ADMITTED` (`stale_retry_owned`), and `fsync()` goes on to 0. Read from the code; no mounted run forces this case.
+No new errno.
+
+An abandoned order seen by K171 without hooks (abort rounds, the same `PREPARE` again, a `DECIDE COMMIT` that is
+refused, `TXN_RETIRE`, the shrink, then the abort `RESOLVE`) is another path: the record was never published, its
+ticket is `ADMITTED`, so the rule does not apply and the stage is written as before. The probe's `re-prepare` line
+ends the same on both sources: commit `DECIDE` -7, the abort `RESOLVE`s remove both stages, reads and the next writer 0.
+
+Not in this fix: a second guard in `TXN_RETIRE`; the trigger (`BUSY` from the other group's `RESOLVE`, the flush
+skipping the rest); recovery returning at the first refused shard. A store already stranded stays stranded.
+
+## Tests of the fix
+
+TESTS_PENDING
+
+## Forced mounted test
+
+`tests/test_k209_late_prepare.py` (3 members, 2 mounts, `EFS_FAULTS` daemon). New one-shot hook
+`EFS_FAULT_PUB_REPREPARE_FILE` in `host_pub_unit_commit`: after a unit's commit, its first record's `PREPARE` is
+proposed once more. Mount B opens the file before A writes; a chunk-map request after the repeat waits until recovery
+resolves the stage (about 8 s), before the shrink, and the state is then gone (first try on devel's rule: the test
+failed as inconclusive). Its `PREPARE` lands after `TXN_RETIRE` in the run read from the Raft log; the order named in
+the cause (between `RESOLVE` and `TXN_RETIRE`) leaves the same state in the apply probe.
+
+| Tree | Result |
+|---|---|
+| fix | FORCED_FIX |
+| the same with devel's `pub_stage.c` | `ftruncate()` 0, then `read()` -1 `EBUSY` after 9.65 s; members log `resolve sh=1 dec=1 rc=-14` |
+
+FORCED_TIMING
 
 ## Environment and reproduction
 
@@ -179,10 +239,29 @@ fcstor011 (24 cores, `/tmp` on local md RAID), 3 members and 2 FUSE mounts on 12
 `492264df4913c2e0`, `9e76512bbd19c4f8`; F2+F3 `a8cb6bc129daf579`, `c8da4fd378f14622`. Without hooks, `442c86344` built the
 same way minus `refuse_hooks.py`: `5ecb76b4a0a93854`, `a066ffce4bd5b84d`.
 
+Stress, in a built tree (the runs above passed the then-separate script as `stress.py`'s first argument; it now takes
+`scripts/evidence/k209/stuck_resolve.py`, copied from `claude/k208-fsync-beside-shrink` at `7357c2ff8`). With hooks:
+first `python3 -I scripts/evidence/k209/refuse_hooks.py TREE`, then, for the apply-level counts of the fix series,
+`python3 -I scripts/evidence/k209/restage_hooks.py TREE`, then `make tests/faults/efsd`. `K209_STATE` names a built
+`stuck_state` and makes the run scan a copy of each member's store.
+
 ```bash
-# in a built tree; stuck_resolve.py from claude/k208-fsync-beside-shrink
-K208_GAP_S=0.3 EFS_EVIDENCE_PORTS=19200-19249 timeout -k 30 420 python3 -u scripts/evidence/k185/gate_ports.py \
-  $PWD/scripts/evidence/k209/stress.py /path/to/stuck_resolve.py 150 16
+K208_GAP_S=0.3 EFS_EVIDENCE_PORTS=19200-19249 K209_STATE=/path/to/stuck_state timeout -k 30 420 python3 -u scripts/evidence/k185/gate_ports.py $PWD/scripts/evidence/k209/stress.py 150 16
+```
+
+Unit mutants (13, of the rule; `libefs.a` built), the forced test, and the duration probe (the test's hook with devel's
+`pub_stage.c`):
+
+```bash
+python3 scripts/evidence/k209/mutants.py $PWD
+```
+
+```bash
+unshare -rnm sh -c 'ip link set lo up && exec python3 tests/test_k209_late_prepare.py'
+```
+
+```bash
+unshare -rnm sh -c 'ip link set lo up && exec python3 scripts/evidence/k209/after_busy.py'
 ```
 
 ```bash
@@ -203,8 +282,8 @@ A run 11), logs of the other kept runs. The run tree `/tmp/efs-k204-9` was delet
 
 ## Not done, limits
 
-Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. No fix built. RDMA, 6 or more
-members, separate hosts: NOTRUN. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
+Why the other group's `RESOLVE` answers `BUSY` beside a shrink (the trigger) is not traced. RDMA, 6 or more members,
+separate hosts: NOTRUN. The mount's side of a `STALE` answer for a retired ticket is read from the code only. A census `restaged` count includes `PREPARE`s after a refused `RESOLVE`; `retired over a
 restage` is the exposure that a shrink can then hit. It counts only stages in the coordinator's group (the group that
 logs the `TXN_RETIRE`), so a stranded span on the other group's lane would not show in it, and it reads only the entries
 a log still holds.
