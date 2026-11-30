@@ -31,7 +31,7 @@ def main():
     before=tracked();assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT,text=True)
     env=dict(os.environ,TMPDIR=str(scratch),EFS_TEST_JOBS=str(a.jobs),EFS_BUILD_JOBS='16',
              EFS_GIT_ID=sha,EFS_GIT_DESCRIBE=sha,EFS_GIT_BRANCH='agent/test-eff-integration')
-    for key in ('EFS_TEST_TARGET','EFS_TEST_CMD_TIMEOUT','EFS_TEST_TSAN','EFS_TEST_SANITIZE','EFS_SANITIZE','EFS_LEAK_WRAP'):
+    for key in ('EFS_TEST_TARGET','EFS_TEST_CMD_TIMEOUT','EFS_TEST_TSAN','EFS_TEST_SANITIZE','EFS_SANITIZE','EFS_LEAK_WRAP','EFS_TEST_CURSOR_CHECKPOINT','PYTHONPATH','LD_PRELOAD','MAKEFLAGS'):
         assert not env.get(key),('unexpected override',key)
     manifest=dict(source=sha,tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],cwd=ROOT,text=True).strip(),
         files=before,host=platform.node(),python=platform.python_version(),platform=platform.platform(),
@@ -54,6 +54,8 @@ def main():
         for i,mode in enumerate(modes):
             cmd=['python3','tests/live/gc_reclamation.py','--root',str(scratch/'a'),'--root',str(scratch/'b'),'--port',str(22500+i*20)]+mode
             commands.append(cmd)
+    manifest['binaries_before']={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ('efsd','efs-fuse','efs-mgmt','tests/faults/efsd') if (ROOT/name).is_file()}
+    (out/'identity.json').write_text(json.dumps(manifest,indent=2)+'\n')
     rows=[]
     for i,cmd in enumerate(commands):
         assert tracked()==before,'tracked source changed during qualification'
