@@ -1,12 +1,15 @@
 # Merge gate, second branch: near-limit tests and small items (2026-11-29)
 
 Purpose: the follow-ups of the [gate room work](gate-budget-20261129.md). Release gate: every merge into devel.
-Branch from devel `21e63d19a`. No `tests/budgets.tsv` row, timeout or sleep changed.
+Branch from devel `21e63d19a`; devel `48893f6a4` merged on Nov 30. No `tests/budgets.tsv` row, timeout or sleep
+changed. **`test_k96_status_slots_live` is not fixed here**: the two cluster-formation changes of `a7332e225` were
+taken out after review (below).
 
 ## `test_k96_status_slots_live` and cluster formation
 
-Verdict: formation faster, **PASS** (measured on fcstor007); under its 10 s row on fstor007 under gate load:
-**NOTRUN**, and not guaranteed by this saving.
+Verdict: **not fixed**. A cluster start can lose about a second less, but only with a product change that this branch
+does not make ([proposal](#proposal-the-seed-tells-a-waiting-joiner-when-its-proposal-is-fixed)). Under its 10 s row
+on fstor007 under gate load: **NOTRUN**.
 
 Where the test's time goes, devel, fcstor007, private namespaces, 3 runs per case, medians:
 
@@ -27,39 +30,70 @@ Where the test's time goes, devel, fcstor007, private namespaces, 3 runs per cas
   1 MiB fixture was left out of a later merge (`3f6fe1067`).
 - Outside the round: formation 2.3 s, leader placement about 0.8 s, stop 0.6 to 0.8 s, remove 0.2 s.
 
-**Formation waited on two timers.** The joiners are started with the seed and ask before it listens, so they ask
+**Formation waits on two timers.** The joiners are started with the seed and ask before it listens, so they ask
 again 1 s later. The seed proposes formation once the joined set has been quiet for 1 s (product design, kept), and
-a joiner learned the proposal only at its next ask, again 1 s apart: the two raced, and `wait_members` read 1.3, 2.3
+a joiner learns the proposal only at its next ask, again 1 s apart: the two race, and `wait_members` reads 1.3, 2.3
 or 3.3 s.
 
-| Change | Where |
-|---|---|
-| A new store is started only after its seed logged `raft-host: up` (a readiness wait on the log; restarts, joiners as targets and members with an armed exit fault unchanged) | `tests/k33_daemons.py` |
-| A joiner asks every 100 ms while the cluster is forming, every second otherwise as before | `src/server/efsd.c` `join_as_new` |
+Two changes were tried in `a7332e225` and are **taken out**:
 
-The K96 test, 6 runs per arm, medians (minimum to maximum), seconds:
+- The poll: a joiner asked every 100 ms while its cluster was forming (`src/server/efsd.c` `join_as_new`). It lowers
+  a retry interval in the product's join path and polls ten times a second for as long as formation is pending,
+  indefinitely if it stalls: a timing change (review, Nov 30).
+- The harness wait: `tests/k33_daemons.py` started a new store only after its seed had logged `raft-host: up`. Alone
+  it does not pay.
 
-| Arm | `wait_members` | Start to both leaders placed | Whole test |
-|---|---|---|---|
-| devel | 2.35 (2.34 to 2.36) | 3.62 (3.40 to 3.73) | 6.88 (6.76 to 7.03) |
-| harness wait only | 2.32 (1.32 to 2.32) | 2.93 (2.74 to 3.74) | 6.12 (6.02 to 6.95) |
-| joiner re-ask only | 2.45 (2.44 to 2.45) | 3.50 (2.99 to 3.82) | 6.71 (6.40 to 7.00) |
-| **both** | **1.42 (1.42 to 1.42)** | **2.33 (2.03 to 2.52)** | **5.45 (5.30 to 5.82)** |
+fcstor007, private namespaces, arms alternated, no other load, medians (minimum to maximum), seconds. Devel is
+`48893f6a4`; the third arm is the two changes together.
 
-Outside tests, a cluster formed by hand also learns its proposal within 0.1 s instead of up to 1 s. Cost: a joiner
-that waits for more nodes asks ten times a second until the cluster forms. 125 test files import the harness; see the
-gates below.
+| Driver (runs) | Measure | Devel | Harness wait only | Wait and poll |
+|---|---|---|---|---|
+| K96 test (15) | start to leaders placed | 3.19 (2.88 to 4.01) | 2.91 (2.22 to 3.72) | 2.51 (2.01 to 3.13) |
+| K96 test | whole | 6.59 (6.19 to 7.31) | 6.29 (5.42 to 7.24) | 5.63 (5.23 to 6.42) |
+| K96 test | `wait_members` | 2.34 (2.33 to 2.35) | 2.32 (1.32 to 2.33) | 1.42 (1.42 to 1.43) |
+| K131 rename driver (8) | start to leaders placed | 3.42 (2.56 to 4.36) | 3.42 (3.01 to 3.52) | 2.37 (2.12 to 2.92) |
+| K131 rename driver | whole | 11.91 (11.13 to 15.60) | 11.99 (11.68 to 14.62) | 10.84 (10.62 to 11.14) |
+| K131 unlink driver (8) | start to leaders placed | 3.37 (2.96 to 4.16) | 3.51 (3.02 to 3.82) | 2.52 (2.11 to 2.62) |
+| K131 unlink driver | whole | 9.38 (8.79 to 12.33) | 9.44 (8.84 to 12.39) | 8.56 (8.05 to 11.40) |
 
-Reproduce, with `W/tree` built (`make -j24 test-bins`, `make efsd efs-bench efs-mgmt`) and `replay.py`, `nofsync.c`,
-`synccount.c` in `W`:
+The wait alone changes nothing on two of the three drivers and 0.3 s of the median on the third, with overlapping
+ranges. In an earlier series of 6 runs the poll alone did not save the second either (K96 whole 6.71 against 6.88).
+
+### Proposal: the seed tells a waiting joiner when its proposal is fixed
+
+Not built.
+
+- Today the seed answers a joiner's HELLO at once, "pending" (`server_member_hello_join`, `raft_host.c`), persists
+  its proposal after the quiet second (`host_seed_propose`), and the joiner learns it at its next HELLO.
+- Event form: the seed holds a pending joiner's HELLO and answers it when the proposal is persisted, and no later
+  than a bound inside the joiner's receive timeout. No new message and no faster polling. The other form, the seed
+  connecting to the joiner, needs more: a joiner binds its endpoint before its first HELLO but, by reading, serves
+  nothing on it while joining.
+- To study first: what a held reply costs the seed (a connection and a handler per waiting joiner), the candidate
+  freshness window (`HOST_CAND_FRESH_US` counts HELLO arrivals), the joiner's receive timeout and its stop signal.
+- It also needs the harness wait above: a joiner that asks before the seed listens still loses its 1 s retry, and an
+  answer cannot be held by a seed that is not there.
+- Saving per cluster start: **about 0.7 to 1.05 s** (median start to leaders placed, the three drivers above). The
+  poll arm stands in for the event; an event could save up to 0.1 s more (estimate).
+
+Reproduce: three built trees of `48893f6a4`; give the second `tests/k33_daemons.py` of `a7332e225`
+(`git show a7332e225:tests/k33_daemons.py`), the third that file and `src/server/efsd.c` of `a7332e225`
+(`git show a7332e225:src/server/efsd.c`), then `make efsd tests/faults/efsd`. Per run, from each tree in turn, with
+`K` this branch's `scripts/evidence/gate-budget/k33-phases.py` (the rename driver also takes
+`K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=500`):
+
+```bash
+unshare -rnm sh -c 'ip link set lo up && exec python3 -u K tests/test_k96_status_slots_live.py'
+unshare -rnm sh -c 'ip link set lo up && exec python3 -u K scripts/evidence/k126/rename_open.py'
+unshare -rnm sh -c 'ip link set lo up && exec python3 -u K scripts/evidence/k131/unlink_open.py'
+```
+
+The table of where the time goes: `W/tree` built (`make -j24 test-bins`, `make efsd efs-bench efs-mgmt`), `replay.py`,
+`nofsync.c` and `synccount.c` in `W`:
 
 ```bash
 bash scripts/evidence/gate-budget/cmd-wait.sh W "alone count nofsync tmpfs files:7 stream:2 cpu:16" 3 /usr/bin/python3 -u tests/test_k96_status_slots_live.py
 ```
-
-Each harness step's time: `scripts/evidence/gate-budget/k33-phases.py tests/test_k96_status_slots_live.py`, run from
-the tree inside `unshare -rnm` with `lo` up. The four arms are `efsd` and `k33_daemons.py` of devel and of this branch
-in the four combinations (`efsd` `4035b1a8` devel, `9fdb673d` with the re-ask).
 
 ## The K131 test's drivers and a port range
 
@@ -70,7 +104,9 @@ listeners used ephemeral ports.
 The range now lives in `tests/k33_daemons.py`: with `EFS_EVIDENCE_PORTS=LOW-HIGH` set, `free_port` picks only from
 it, in the test and in every driver that inherits the environment. Unset, the kernel picks as before. `gate_ports.py`
 only sets the variable (default 18900 to 18999) and runs the script. Evidence scripts that replace `free_port`
-themselves are unchanged.
+themselves are unchanged. Since review: a bind error other than "address in use" is raised as it is, and a low port
+of 0 is refused (checked on the Mac: `0-5` refused, a busy port skipped, a used-up range and a foreign address
+reported).
 
 | Arm | `efsd` processes | Distinct listening ports | Outside 18500 to 18599 | Test |
 |---|---|---|---|---|
@@ -88,19 +124,10 @@ EFS_EVIDENCE_PORTS=18500-18599 python3 tests/test_k131_rename_open.py
 
 ## `test_k131_rename_open`: what would remove waits
 
-Verdict: formation faster for both drivers, **PASS**; the two further candidates are measured or estimated and **not
-applied**; which wait stretches the test on fstor007: **NOTRUN**. All fcstor007, private namespaces.
-
-Formation change above on this test's drivers, 5 runs per arm, alternating, medians (minimum to maximum), seconds:
-
-| Driver | Arm | Start to leaders placed | Whole driver |
-|---|---|---|---|
-| rename (500 rounds) | devel | 3.77 (2.97 to 3.78) | 12.28 (11.65 to 12.66) |
-| rename | this branch | 2.42 (2.42 to 2.91) | 10.80 (10.68 to 11.28) |
-| unlink (200 rounds) | devel | 3.77 (3.47 to 4.16) | 9.99 (9.50 to 12.32) |
-| unlink | this branch | 2.42 (2.12 to 2.92) | 8.65 (8.05 to 9.08) |
-
-The rename loop, 6.8 and 6.6 s, is unchanged.
+Verdict: **no change to this test**; the candidates below are measured or estimated and **not applied**; which wait
+stretches the test on fstor007: **NOTRUN**. All fcstor007, private namespaces. The two tables below were measured on
+the trees of `a7332e225`, with the formation changes since taken out; they describe the loop after the cluster has
+formed.
 
 ### Syncs and Raft entries in the rename loop
 
@@ -135,6 +162,7 @@ summed over all processes ([`k131-syncs.sh`](../../../scripts/evidence/gate-budg
 |---|---|---|---|
 | Test: one cluster for both drivers | A formation, two mounts and a stop | A one-round run of the rename driver, which is that overhead, takes 4.3 s (3.9 to 4.3, 3 runs, with process start): about 4 s of 19.5. Estimate | Not built |
 | Test: unlink driver's 200 sleeps of 20 ms replaced by "each opener has completed one open" | Fixed sleeps | Table below | **Not applied: it covers less** |
+| Product: the formation event [above](#proposal-the-seed-tells-a-waiting-joiner-when-its-proposal-is-fixed) | One lost retry per driver start | About 0.85 to 1.05 s per driver (the poll arm standing in) | Proposal |
 | Product: fewer entries per replace, or a cheaper open lease | Syncs under disk load | Not studied; the lease request is in `inode_rpc.c` | Proposal |
 
 Not proposed, because they hide the wait: a larger row or more slots, fewer rounds, throttled openers, stores on tmpfs.
@@ -160,10 +188,6 @@ Reproduce (`W` as for `cmd-wait.sh`, with `k33-phases.py` and `cmd-wait.sh` in i
 bash scripts/evidence/gate-budget/k131-syncs.sh W 3
 ```
 
-Before and after: run `k33-phases.py scripts/evidence/k126/rename_open.py` (with
-`K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=500`) and `.../k131/unlink_open.py` in `unshare -rnm`, alternating
-`tests/k33_daemons.py` and `tests/faults/efsd` of devel (`bb2c5b1a`) and of this branch (`d9e0ab24`).
-
 ## Small items
 
 | Item | Change | Check |
@@ -172,8 +196,9 @@ Before and after: run `k33-phases.py scripts/evidence/k126/rename_open.py` (with
 | `tests/test_pub_stage.c` failed LeakSanitizer: three cases never freed their store | Three `efs_kv_mem_free` calls | [Checks](#checks) |
 | `scripts/refit_test_budgets.py` added the whole exclusive phase in series, 68 s above the recipe check ([room page](gate-budget-20261129.md)) | It reads `LANE` and `BESIDE` from the runner as the recipe check does; kept, since its own test and the calibration pages use it | `tests/test_refit_test_budgets.py` PASS (new lane case); on today's recipe with declared budgets both models give 1643 s (pool 1389, exclusive 254) |
 
-`test_k190_size_past`, which the counter kept off the TSan list, is on the unmerged branch
-`claude/k190-size-past-refused`; its list entry belongs to that branch.
+No sanitizer list changed: `tests/sanitizer_check.sh` is as on devel. The test this counter keeps off the TSan list,
+`test_k190_size_past`, is on the unmerged branch `claude/k190-size-past-refused`. Adding it to the list is that
+branch's change and was not done or run here.
 
 ## `test_report_stepdown`: where its time goes
 
@@ -243,7 +268,9 @@ W154, and two of the files above.
 Passed: `a11_revoke_timing.py 20`, `e2_peer_stop_loop.py --runs 1 --members 3`, `member_stop_loop.py --stops 1`. Every
 other file in `tests/live`: not examined by a run.
 
-## Whole gates and sanitizer lists
+## Whole gates and sanitizer lists on `a7332e225`
+
+These runs had the two formation changes that have since been taken out.
 
 Verdict: three branch gates against one devel gate; no failure that is absent on devel appeared in more than one of
 them, **PASS** as a comparison. Every run's own gate status is FAIL in this namespace, devel's too; the acceptance

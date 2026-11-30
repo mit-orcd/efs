@@ -3947,7 +3947,7 @@
     "src/server/directory_sync_group.h": "86197866926b98ce04d883cc5280b7297455893dba574f96367b1a23844dca35",
     "src/server/discovery.c": "1d1d2f9a46edbe0ed3b09e255321de27a5b3b7384d1c39cc696528ad82c7310a",
     "src/server/discovery.h": "42eba5f77ae8279252a1b600beb2ec366d78c636c11b5396a9a0d3d0ddfdaccb",
-    "src/server/efsd.c": "f2a3c399593ce046652265a6b6d770783fa922308b20d65430c24a604240e4e2",
+    "src/server/efsd.c": "9b755db2017d3997327ab0a0ced04823e01e083510213f769886e9e748758d13",
     "src/server/group_view.c": "9dcf2577987faca947c2afb3ad1bd256996ba86d82a637bbe63edc95dfda5fb5",
     "src/server/group_view.h": "3c61e867edf15da8dc74ef283e7de91be14e1b422320ef9b07853f5a60add776",
     "src/server/group_view_impl.h": "e0a567427138283028ec9fdb094f2fd2df2e22fd30d00010ca81dcccc4eced49",
@@ -4018,7 +4018,7 @@
     "tests/fuse_client_remount.sh": "8e93bf94b5e55242a304ebd3680d671c7634941685544eb472ae01d7f704c367",
     "tests/k120_flock_resend.c": "5433698a67d8edba2f5fd34aec3158cc7ded0d3940591652df929844b3251737",
     "tests/k171_wait_stubs.h": "f6b6db2222ea33a01f99102487e40ce36cde93d6ee6940d4c398fb61f7dc6eec",
-    "tests/k33_daemons.py": "ba863b687c89459eab4eabf31483866f2f303c07d2c2d8cf4df710ee08d3319d",
+    "tests/k33_daemons.py": "29ab5f2e1ef64c93f27140e773d83c569f7b9111101a253c496f538fefb57085",
     "tests/k37_events.py": "6be9379f663470bc08d060bf5489130fc118549464ae9e18501cae4973eee119",
     "tests/leak_check.sh": "f6f34c2db655d5a8ccea505281615f800090c4a8437aa85c47e16b7a33646add",
     "tests/linehooks.py": "6911dcb1ba546dc4862b8cf09adc233b9e7c76db6b20b69d15870c0031797a4f",
@@ -5208,5 +5208,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "27b3ba90ab316277f667c3e89a85a14911ddd7ba"
+  "source_commit": "f05fd34a3b8ad18ba77e05ad30590821bd1f5409"
 }

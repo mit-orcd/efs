@@ -809,10 +809,9 @@ static int join_discover(struct efsd_server *s, struct efs_disc_answer *out, int
 /* K33 (M4', M5): a joining store has no node id. Find a peer (the seed,
  * or one found by discovery), choose this node's endpoint (--listen, or
  * the address of the interface that reaches the peer with the peer's
- * service port) and bind it, then say HELLO again (each 100 ms while the
- * cluster is forming, else each second) until the cluster gives this store a
- * node id: a promise for the seed's formation proposal, or the committed
- * revision of its addition (both persisted).
+ * service port) and bind it, then say HELLO every second until the
+ * cluster gives this store a node id: a promise for the seed's formation
+ * proposal, or the committed revision of its addition (both persisted).
  * 0 (admitted; s->rejoin_addr names the peer), 1 (refused or nothing to
  * join: exit 1) or 2 (stopped by a signal). */
 static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t seed_port,
@@ -914,7 +913,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
             else if (rc == EFS_JOIN_PENDING)
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr, "join: waiting at %s:%u: cluster %016llx is forming (%u "
-                        "joined; formation needs %u); retrying\n", host, port,
+                        "joined; formation needs %u); retrying every second\n", host, port,
                         (unsigned long long)note.cluster, note.count, EFS_FORMATION_MIN);
             else
                 /* sync: startup, before the reporter exists */
@@ -929,9 +928,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
         }
         if (rc != EFS_JOIN_PENDING && !seed_host)
             continue; /* the next endpoint found, or discover again */
-        /* A forming cluster fixes its proposal after one quiet second: ask often, so this
-         * store learns it then and not up to a second later. */
-        join_pause(s, rc == EFS_JOIN_PENDING && !note.formed ? 100 : 1000);
+        join_pause(s, 1000);
     }
     return 2;
 }

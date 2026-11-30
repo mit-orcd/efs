@@ -15,7 +15,7 @@ source built with EFS_FAULTS, so the tests can interrupt a handoff
 (EFS_FAULT_MEMBER_EXIT) and stop GC (EFS_FAULT_GC_DISABLE). ./efsd carries
 neither hook.
 """
-import _thread, os, re, signal, socket, subprocess, sys, threading, time
+import _thread, errno, os, re, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -26,6 +26,8 @@ HOST = '127.0.0.1'
 # EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports of a test, and of the drivers it starts, in that range (shared hosts).
 # shortcut: one test at a time per range, since two processes can pick the same port; unset, the kernel picks.
 LOW, HIGH = map(int, os.environ.get('EFS_EVIDENCE_PORTS', '0-0').split('-'))
+if 'EFS_EVIDENCE_PORTS' in os.environ and LOW < 1:
+    raise ValueError(f"EFS_EVIDENCE_PORTS={os.environ['EFS_EVIDENCE_PORTS']}: LOW must be at least 1")
 PORTS = iter(range(LOW, HIGH + 1) if LOW else ())
 
 
@@ -34,8 +36,8 @@ def free_port(host=HOST, udp=False):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
             try:
                 s.bind((host, port))
-            except OSError:
-                if not LOW:
+            except OSError as e:
+                if not LOW or e.errno != errno.EADDRINUSE:
                     raise
                 continue
             return s.getsockname()[1]
@@ -149,10 +151,6 @@ class Cluster:
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
         store = self.dir / (store or f'n{i}')
         store.mkdir(exist_ok=True)
-        # A new store that asks its seed before the seed listens loses a whole join retry.
-        if (isinstance(join, int) and not any(store.iterdir()) and self.alive(join) and
-                join not in self.expected and '--join' not in self.procs[join].args):
-            self.wait_log(join, r'raft-host: up ')
         if join is None:
             argv = [str(EFSD), self.ep(i), str(store)]
         else:
