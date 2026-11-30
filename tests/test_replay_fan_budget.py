@@ -5,6 +5,7 @@ over, and a real error is not hidden by a budget cut. The real progress.c with a
 from pathlib import Path
 import re,subprocess,tempfile
 import linehooks
+from sanitize_env import cflags, timeout, wrap
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/write.c').read_text()
 def fn(name):
  m=re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{',s,re.M);return s[m.start():s.index('\n}',m.end())+2]
@@ -83,6 +84,6 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='efs-replay-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-D_GNU_SOURCE','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-DEFS_WAIT_HOOKS','-DEFS_WAIT_B_MS=1000u',
-  '-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
- subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
+  '-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))]+cflags(),check=True)
+ subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(5))
 print('STALE replay fanout: inherited deadline, expired admission, mid-run stop, prior-error retention, pressure scope, owner and error precedence PASS')
