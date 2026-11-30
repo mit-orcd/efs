@@ -319,6 +319,11 @@ outcome.
   loop's tail skips `report resolve` for it (that id's receipt would read `unknown`); after `EBUSY`, a lost reply, or a
   budget that ends with a send outstanding, the resolve runs as today.
 - To list at the build: every other user of the `REPORT` reply.
+- From the K171 session (its piece C, by reading `0ab43251a`, nothing built): the new branch goes back through the
+  loop top, where the wait scope's end is checked, with no inner loop, and the aborted reply does not count as applied
+  progress; once piece C drops the call totals a mounted call has no RPC deadline, so `report_retry_pause` always
+  returns OK. These rounds must not raise `attempt` either, or the next `EBUSY` or network error after seven of them
+  ends the call at once.
 
 **What this does and does not give.** `fsync()` returns 0 on the first new id whose `PREPARE`s all pass: no intent of
 another transaction on its rows, and for `past` no open reservation below its claim, on the inode row and on every lane
@@ -578,6 +583,19 @@ Evidence `~/efs-artifacts/k211-1b-20261130/` (`intel2.tar.gz`: every log of both
 run scripts), `SHA256SUMS` sha256 `5f71507abab4fe5a8b2d44864c63121ef56a523b7852ce8dfd00b1054eb1731a`. The stores,
 trees and builds on intel2 were deleted; they come from the commits and the scripts. The scripts: `run.sh` (head
 `286937bf1`, units, mounted, then the fairness runs on the probe copy), `m.sh` (the merged head), `mut.sh`.
+
+**Wave 176 merged: head `a262159e5` (devel `0ab43251a`, which changes only the client's `write.c` files in source):
+107 of 107 steps exit 0 and the seven shapes read as above.** Same host and ports; normal `efsd` `bfb57535d859a087`,
+`efs-fuse` `4c0f995f811b98c7`, `efs-mgmt` `b6dbbec4bf552b77`, `tests/faults/efsd` `ad61c03091e83800`. Units 9 C and 38
+Python under `nonet` (the 24 above; the added case is in `test_k211_pin_claim`; plus `client_memory`,
+`k122_report_loop`, `k170_drain_scratch`, `k171_reclaim_count`, `k171_report_wait`, `k176_flush_park`,
+`k38_stale_span_replay`, `pressure_admission`, `pressure_contention`, `pressure_wait_budget`, `put_pool_budget`,
+`report_pressure`, `report_snapshot_locks`, `stale_recovery`), the same 24 mounted tests (`report_stepdown` 74 s).
+Shapes, 5 runs each: `beside`, `one`, `idle`, `closed`, `below-idle` no failed call (writer `fsync()` per run 56 to 80,
+120 to 200, and 126 to 132, 127 to 131, 93 to 97 files); `below` writer `fsync()` `EIO` 5 of 5 after 0.4 to 2.1 s, `past`
+5 of 5 after 0.3 to 4.1 s. Not repeated on this head: sanitizers, fairness. Script `m2.sh`, logs `intel2-w176.tar.gz`
+in the evidence directory below; `SHA256SUMS` there now has sha256
+`41b8e48a3892d0711738cb95ba4b67a2883dfac9835e8638bf8ea9598f3a3344`.
 
 ## A resend under one transaction id (pin claim)
 
