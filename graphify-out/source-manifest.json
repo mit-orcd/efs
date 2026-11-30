@@ -3465,7 +3465,7 @@
     "scripts/evidence/s2r/build.sh": "64710bac5de41372fbb74ade57da6239948f5449742e99733d11dc0fa7f3b5aa",
     "scripts/evidence/s2r/plan_static.py": "e7ff228da5d4cd431fe2f7a27c5b79610825df74e323ba68bc62080ba81edf0c",
     "scripts/evidence/s2r/portwatch.py": "902eeffa13265222a90fbf0f24118c3dd61787a102b328953af6133a3ec2cd8d",
-    "scripts/evidence/s2r/run_groups.sh": "c220806490559351418e6884a590e7735682b4522130f649e50d4ff100aa4fcf",
+    "scripts/evidence/s2r/run_groups.sh": "72d7369cf14bee0f74697818ed05fc1b8f29eeaf3f5fda027466c1b9a73b7293",
     "scripts/evidence/s6/copy_attempt.sh": "0befc09234e67b8d45f2794b2b3dd50d52d886b4d4ffcf170de62fcb2fdf6d52",
     "scripts/evidence/s6/copy_decoder.sh": "03a17ebe2ef952629a4c779eaf9f7984355fa7d5cd718fef2dd78f8783ad523c",
     "scripts/evidence/s6/dry_run_host.sh": "d1d7080ec47cc90718bb549054e1ba5b8c73f5433669f725186d4386345cfa64",
@@ -5242,5 +5242,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "06312ac9bda233417b662633d2bae283cf5f422a"
+  "source_commit": "c2227ecec938435fa55f81280185837663533619"
 }
