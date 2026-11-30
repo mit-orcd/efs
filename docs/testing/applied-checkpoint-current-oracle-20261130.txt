@@ -1,3 +1,10 @@
+Coordinator note: the local hand-back below is historical. See
+ test-efficiency-20261130.md for final Linux source identities, actual reruns,
+ original failures and remaining gates. Source 477557c3170621ab42fd229475045d32627ae8b2
+ passed default and explicit-cursor replay on fcstor009 with mandatory cold
+ atomic-KV proofs. Both recorded marker_write_EIO=false; neither claims live
+ marker-error fallback execution. The existing native fallback tests remain.
+
 Current-format applied-checkpoint live oracle
 
 Purpose: repair the applied-checkpoint replay release gate's stale assumption

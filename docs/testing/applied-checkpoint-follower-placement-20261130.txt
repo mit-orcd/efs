@@ -1,3 +1,13 @@
+Coordinator note: the local hand-back below is historical. The later
+ explicit-cursor run at 4ed73d58e failed because its selected dual-hosting child
+ became group 2 leader. Source 477557c3170621ab42fd229475045d32627ae8b2 adds checked
+ pre-fault raft-step-down to an actual discovered member ID, within the same
+ shared 60 s admission deadline, followed by mandatory dual-group FOLLOWER proof.
+ Exact process, endpoint, store and fault scope remain fixed. Its default Linux
+ replay exercised a real transfer and passed; explicit-cursor replay passed
+ without needing one. See test-efficiency-20261130.md for full qualification,
+ source identities, original failures and open gates.
+
 Applied-checkpoint follower fixture admission repair
 
 Source: db3f9403c11cdf9046f00fb1bb6ec8f4d4848dc8, based on
