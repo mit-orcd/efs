@@ -234,6 +234,13 @@ static void given_up_cases(void) {
         reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;g_dcache.e[0].wend=CS;
         memset(g_dcache.e[0].data+550,'F',150);lost_byte=600;want_end=0;flush_again(direct);
         check("given up: whole image");carried(600,CS,0);carried(550,600,'F');carried(0,550,'O');assert(sent_end==600);
+        /* A whole image that was patched is still stored whole: what an earlier write() put below the byte survives,
+         * also where every recorded range lies past it. */
+        for(int past=0;past<2;past++) {
+            reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;failed_write(past?550:600);
+            g_dcache.e[0].wend=CS;want_end=0;flush_again(direct);check("given up: patched whole image");
+            carried(past?550:600,CS,0);carried(0,550,'O');if(!past)carried(550,600,'F');assert(sent_end==(past?550:600));
+        }
         /* Route 2: a running write() re-dirties the discardable chunk. */
         reset();failed_write(600);g_dcache.e[0].object_gen=g_dcache.e[0].committed_object=9;
         memset(g_dcache.e[0].data+10,'N',4);g_dcache.e[0].roff[3]=10;g_dcache.e[0].rlen[3]=4;g_dcache.e[0].nrange=4;
@@ -246,6 +253,9 @@ static void given_up_cases(void) {
                assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&en,&d,&dl,&o,&h)==0); }
         assert(!nputs&&!opens&&!closes&&!releases&&!dirty_bytes);
         assert(!g_dcache.e[0].dirty&&!g_dcache.e[0].on_dirty&&!g_dcache.e[0].pin_held);
+        /* The cached copy loses this client's bytes past the byte and no others. */
+        for(unsigned j=550;j<700;j++)assert(!g_dcache.e[0].data[j]);
+        assert(g_dcache.e[0].data[549]=='O'&&g_dcache.e[0].data[700]=='O');
         assert(g_dcache.e[0].committed_object==9&&g_dcache.e[0].committed_seq==g_dcache.e[0].object_seq);
         /* No cut: no byte given up, one at or past this entry's end, or the whole chunk past it (a REPORT holds it). */
         const uint64_t keep[3]={UINT64_MAX,700,0};

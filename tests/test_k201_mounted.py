@@ -42,7 +42,8 @@ the rule: scripts/evidence/k201/repro.py late).
   second mount reads 300 bytes.
 - tail (run by name, no gate row): window's writes, but the held PUT is never released: the hook ends it after 8 s as a
   failure before it sends, and the chunk is dirtied again with the given-up bytes in it. close() and fsync() return EIO,
-  ftruncate(300) succeeds, and both mounts read zeros from the old size 100 up; below it the written bytes. Then
+  ftruncate(300) succeeds, and both mounts read zeros from the old size 100 up; bytes 50 to 99 are the given-up write()'s, below 50 those stored
+  before it. Then
   ftruncate(100) ends the error.
 Arguments: the cases to run (default all but dropped, window and tail). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
@@ -83,7 +84,7 @@ def held_writer(name):
 
 
 def shape(v):
-    return v[0], ''.join(f'{chr(c) if c else "0"}x{len(list(g))} ' for c, g in itertools.groupby(v[1])).strip()
+    return v[0], ''.join(f'{chr(c) if c else "NUL"}x{len(list(g))} ' for c, g in itertools.groupby(v[1])).strip()
 
 
 def result(call, *args):
@@ -381,7 +382,7 @@ try:
         got = [flushed[0], result(os.fsync, fd)]
         if case == 'tail':
             grow = [result(os.ftruncate, fd, 300), result(os.fsync, fd)]
-            kept = b'1' * 50 + b'2' * 50 + bytes(200)
+            kept = b'2' * 50 + bytes(200)  # from byte 50 on; below it, either writer's stored bytes
             there, here = see(other, case), os.pread(fd, 400, 0)
             cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
                    result(os.close, fd)]
@@ -389,9 +390,10 @@ try:
             print(f'K217 tail: close()/fsync() {got}; ftruncate(300)/fsync() {grow}, other mount {shape(there)}, writer '
                   f'{shape((len(here), here))}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
             assert got[1] == 'EIO' and grow == ['OK', 'EIO'], ('tail', 'errors', got, grow)
-            assert there == (300, kept), ('tail', 'zeros above the old size on the other mount', shape(there))
-            assert here == kept, ('tail', 'zeros above the old size on the writer', shape((len(here), here)))
-            assert cut == ['OK'] * 4 and grown == (300, kept[:100] + b'3' * 200), ('tail', 'afterwards', cut, shape(grown))
+            assert there[0] == 300 and there[1][50:] == kept, ('tail', 'zeros above the old size, other mount', shape(there))
+            assert here[50:] == kept, ('tail', 'zeros above the old size on the writer', shape((len(here), here)))
+            assert there[1][:50] in (b'0' * 50, b'1' * 50) and cut == ['OK'] * 4 and \
+                grown == (300, there[1][:100] + b'3' * 200), ('tail', 'afterwards', cut, shape(grown))
             os.close(release)
             w.close()
             continue

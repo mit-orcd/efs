@@ -8439,10 +8439,11 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nrange,
     *sp = rlen[0];
 }
 
-/* D71/K217: a re-dirtied copy of the chunk that holds the lost byte would store given-up bytes above the size. Cuts
- * the entry there, to a partial image: a store overlays only its own ranges on the published base. 0: nothing of this
- * client's is left below the byte, and the entry is left clean, to be discarded. Every PUT of a cached body asks this
- * before it copies. Caller holds the slot's mutex. */
+/* D71/K217: a re-dirtied copy of the chunk that holds the lost byte would store given-up bytes above the size. Zeroes
+ * this client's bytes from that byte on and ends its ranges there; how the entry is stored stays as it was, and a whole
+ * image (an unconditional store sends all of it, patched or not) stays whole. 0: nothing of this client's is left below
+ * the byte, and the entry is left clean, to be discarded. Every PUT of a cached body asks this before it copies. Caller
+ * holds the slot's mutex. */
 static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
 {
     uint64_t base = (uint64_t)e->ci * data_chunk_size(), lost = efs_client_lost_byte(e->ino);
@@ -8450,24 +8451,20 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     if (lost <= base || lost - base >= e->wend || efs_writer_state_owned(e->writer))
         return 1;
     uint32_t cut = (uint32_t)(lost - base);
-    uint8_t n = 0;
-    if (!e->nrange) { /* a whole image */
-        e->roff[0] = 0;
-        e->rlen[0] = e->len;
-        e->nrange = 1;
-    }
+    int whole = e->base_gen == EFS_CHUNK_BASE_UNCOND || !e->nrange, own = whole;
+    if (whole)
+        memset(e->data + cut, 0, e->len - cut);
     for (uint8_t i = 0; i < e->nrange; i++) {
-        if (e->roff[i] >= cut)
-            continue;
-        e->rlen[n] = e->rlen[i] < cut - e->roff[i] ? e->rlen[i] : cut - e->roff[i];
-        e->roff[n++] = e->roff[i];
+        uint32_t end = e->roff[i] + e->rlen[i], from = e->roff[i] > cut ? e->roff[i] : cut;
+        if (end > from) {
+            memset(e->data + from, 0, end - from);
+            e->rlen[i] -= end - from;
+        }
+        own |= e->rlen[i] != 0;
     }
-    e->nrange = n;
     e->wend = cut;
-    e->have_base = 0;
-    e->base_gen = 0;
     ++e->mutation;
-    if (n)
+    if (own)
         return 1;
     e->committed_object = e->object_gen;
     e->committed_seq = e->object_seq;

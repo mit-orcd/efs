@@ -298,8 +298,8 @@ int main(void)
   free(slot.data);shown=shown_by_put=0;
  }
  /* D71: a re-dirtied body holds bytes of a given-up write() from byte 600 on. 0: two ranges, 1: a whole image,
-  * 2: nothing of this client's below the byte. */
- for(int shape=0;shape<3;shape++){
+  * 2: nothing of this client's below the byte, 3: a whole image that was patched. */
+ for(int shape=0;shape<4;shape++){
   reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.dirty=1;
   memset((uint8_t *)slot.data+550,'F',150);lost_byte=(uint64_t)CI*LEN+600;slot.wend=700;
   slot.object_gen=SPAN_A;slot.object_seq=slot.snap_seq=5;
@@ -307,13 +307,14 @@ int main(void)
   else{slot.base_gen=OLD_BASE;slot.nrange=1;slot.roff[0]=550;slot.rlen[0]=150;}
   if(shape==0){slot.nrange=2;slot.roff[1]=100;slot.rlen[1]=4;}
   if(shape==2){slot.roff[0]=600;slot.rlen[0]=100;}
+  if(shape==3){slot.have_base=1;slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.wend=LEN;}
   assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK);
   if(shape==2){assert(!nput&&!fetches&&!slot.dirty&&!dcache_unpublished(&slot));}
   else{
    assert(nput==1);
    for(uint32_t i=0;i<LEN;i++){
-    int own=shape==1?i<600:(i>=100&&i<104)||(i>=550&&i<600);
-    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):'P'));
+    int own=shape==1?i<600:(i>=100&&i<104&&!shape)||(i>=550&&i<600);
+    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):shape==1?0:'P'));
    }
    assert(put_end==600&&put_bg==NEW_BASE);
   }
