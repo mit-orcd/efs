@@ -172,3 +172,4 @@ K191	b	G	test_k191_owed_abandon,test_k191_one_file,test_k191_late_reserve,test_k
 K209	b	G	test_k209_late_prepare,test_pub_stage	-	-	tcp	3	30
 K207	b	G	test_k207_otrunc_writer	-	-	tcp	3	30
 K216	b	G	test_pump_logging	-	-	tcp	3	30
+K212	b	G	test_k212_append_read	-	-	tcp	3	30
