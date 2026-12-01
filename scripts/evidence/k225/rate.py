@@ -3,9 +3,11 @@
 
   rewrite  256 MiB stored, then four passes of 1 MiB sequential write()s over it with no fsync() between; one fsync()
   patch    64 MiB, four passes of: write() a whole 128 KiB chunk, write() 4 KiB of it at 8192; fsync() after each pass
+  synced   the same with all whole write()s of a pass, fsync(), then all the 4 KiB ones, fsync()
 
 One line per cell: MiB/s of the timed part, the client's report-stale lines and the sum of their replayed= counts.
-Usage (tree built with `make all`): scripts/evidence/k185/gate_ports.py scripts/evidence/k225/rate.py"""
+Usage (tree built with `make all`): scripts/evidence/k185/gate_ports.py scripts/evidence/k225/rate.py [CELL..]
+Without a CELL: rewrite and patch."""
 import os, re, shutil, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -32,7 +34,11 @@ def cell(m, name, size, passes, step):
             assert os.pwrite(fd, data[:step], off) == step
             if name == 'patch':
                 assert os.pwrite(fd, data[-4096:], off + 8192) == 4096
-        if name == 'patch':
+        if name == 'synced':
+            os.fsync(fd)
+            for off in range(0, size, step):
+                assert os.pwrite(fd, data[-4096:], off + 8192) == 4096
+        if name != 'rewrite':
             os.fsync(fd)
     os.fsync(fd)
     s = time.monotonic() - t0
@@ -50,8 +56,8 @@ try:
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
     m = Mount(c, 1, 'mnt')
-    cell(m, 'rewrite', 256 * MIB, 4, MIB)
-    cell(m, 'patch', 64 * MIB, 4, CS)
+    for name in sys.argv[1:] or ['rewrite', 'patch']:
+        cell(m, name, *((256 * MIB, 4, MIB) if name == 'rewrite' else (64 * MIB, 4, CS)))
 finally:
     c.stop_all()
     if sys.exc_info()[0] is None:
