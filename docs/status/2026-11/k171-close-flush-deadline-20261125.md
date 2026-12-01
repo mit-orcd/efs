@@ -4791,3 +4791,31 @@ Fix directions, sized: a fixed share of workers kept out of the pool does **not*
 - Foreign pid namespace: the early path trusts `/proc/<pid>` for the FUSE request pid; the mount can compare `readlink /proc/self/ns/pid` with the namespace of the mount process and, when `/proc/<pid>` is absent or `NSpid` shows nested pids, refuse the early path. Not built.
 
 Reproduce: `python3 tests/test_k171_exit_overwrite.py` (needs `make efsd efs-fuse tests/faults/efsd`); `scripts/evidence/k171/killed_overwrite.py <tree> flock|open`, `scripts/evidence/k171/parked_workers.py <tree>`. Raw logs stay on xorinox `~/efs-k171/log` until collected; NOTRUN: gate hosts, sanitizers on the new code, `make test` on this head.
+
+## 53. Step 3: the plain-`open()` window is step 3's; `max_threads` ends the stall (Dec 1)
+
+**Verdict: the open window is a REGRESSION of step 3 (devel is right, 2 of 2 on xorinox); the worker stall is gone at `max_threads` 128 and 256 (one run each).**
+Logs (text, outside Git): `/Users/mike/efs-artifacts/k171-change1-20261127/step3-release-gate/` (`SHA256SUMS` sha256 prefix `9ccb765bd80163b1`). The `xorinox` tree and binaries were removed after the runs (`edelete`); every binary is rebuilt from the commit.
+
+### Plain `open()` after a `SIGKILL`: devel against step 3
+Same driver as section 52, mode `open` (`scripts/evidence/k171/killed_overwrite.py <tree> 1 open`), A holds 98,304 dirty bytes, PUTs delayed 20 s, `SIGKILL`; B on the other mount `open()`s with no lock, `pwrite()`s `B`, `close()`s; both mounts read 30 s after the kill.
+
+| Build | A's `waitpid()` returns | B bytes read, both mounts |
+|---|---|---|
+| devel `e6d3a2457` (2 rounds) | 20.06, 20.07 s | 98,304 of 98,304, both |
+| step 3 before the release gate (2 rounds) | 0.00 s | 0 of 98,304, both |
+| step 3 with the release gate (`eded1ef5e`, 2 rounds) | 0.00 s | 0 of 98,304, both |
+
+On this kernel the exiting task waits for the reply to its `FLUSH` even with `SIGKILL` pending, so on devel B cannot start before A's flush has ended (its bytes then are older and B's later write wins). The early reply is the cause: A is gone at once and B can store before A's flush behind publishes. So this is not a devel defect, and step 3 may not give the early reply while a foreign `open()` can follow.
+What a member could hold, by reading (not built): (a) an `OPEN` for write by another mount waits while another session's lease has a flush behind (the lease `CLOSE` already waits for it since section 52), which needs the member to know the flush is running (a new row or flag set at the early reply) and a hold in the `OPEN` path; (b) A's late store conditional on the generation A last saw, so it is refused once B has stored: the members do not refuse it today (the red runs), and a conditional whole-chunk REPORT is a member change. Either is a server piece; without one, the choice is devel's order (reply after the flush) for a progressing cluster, at the price of a `SIGKILL`ed process staying until its flush ends or gives up.
+
+### Worker threads (item 2)
+The mount runs 32 libfuse workers (idle 8, `main.c`); a worker costs a stack mapping and one receive buffer (the mount's `max_read` is 512 KiB, so about 1 MiB or less per busy worker, by reading, not measured) and exits when idle beyond 8. Same cell as section 52 (64 writers waiting for room, PUT 8 s, 32 MiB cache, one prober), head `7dabfd0dc13a647e`, `-o max_threads=N` after the mount's own options (`EFS_K171_MAX_THREADS`):
+
+| `max_threads` | probes in 60 s | longest `stat()` | longest `open()`+`read()` | writers | longest `write()` |
+|---|---|---|---|---|---|
+| 32 (section 52) | 1 | 0.00 s | 106.51 s | 64 of 64 | 98.4 s |
+| 128 | 347 | 0.00 s | 0.03 s | 64 of 64 | 66.5 s |
+| 256 | 346 | 0.00 s | 0.02 s | 64 of 64 | 66.5 s |
+
+It holds in this cell, so parking the request is not needed for it. Limit: the workers are not freed, only more of them exist; with more waiting writers than `max_threads` minus a few the stall returns (192 writers at 128 was not run). The bound is the processes and threads that write at the same time, not a time. No kernel limit was in the way (background-request limits apply to async requests; the writes are synchronous). Proposal, not built: default `max_threads` 128 (`main.c`, both places), the flush-behind slots (workers/4, at most 8) unchanged.

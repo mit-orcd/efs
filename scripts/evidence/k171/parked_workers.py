@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171: writers waiting for cache room hold their FUSE workers; what does another process on the mount see?
 
-    python3 parked_workers.py <built tree> [<writers> [<window s>]]       (default 64 writers, 60 s)
+    python3 parked_workers.py <built tree> [<writers> [<window s>]]       (default 64 writers, 60 s); EFS_K171_MAX_THREADS=N sets the mount's libfuse max_threads
 
 Three loopback daemons, two mounts (the tree's tests/k33_daemons.py; TCP). The first mount has the smallest write
 cache (EFS_DCACHE_HARD_BYTES 32 MiB) and every fragment PUT is answered after 8 s, so uploads progress and each
@@ -25,6 +25,11 @@ def main():
     sys.path.insert(0, str(tree / 'tests'))
     import k33_daemons as k
     work = Path(tempfile.mkdtemp(prefix='efs-k171-parked-', dir=os.environ.get('TMPDIR')))
+    if os.environ.get('EFS_K171_MAX_THREADS'):  # a wrapper that adds -o max_threads=N after the mount's own options
+        wrap = work / 'efs-fuse-wrap'
+        wrap.write_text('#!/bin/sh\nexec %s "$@" -o max_threads=%s\n' % (k.FUSE, os.environ['EFS_K171_MAX_THREADS']))
+        wrap.chmod(0o755)
+        k.FUSE = wrap
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
