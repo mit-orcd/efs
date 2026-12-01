@@ -15,7 +15,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "16f7d62d0bfb19f2346d62fe1fec946d965a5598"
+      "source_commit": "7383eae3f98bb8bd73a45a1936a5b562def27958"
     }
   },
   "links": [
@@ -535916,7 +535916,7 @@
       "relation": "contains",
       "source": "scripts_evidence_two_restart_summarize",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L185",
+      "source_location": "L206",
       "target": "scripts_evidence_two_restart_summarize_selftest",
       "weight": 1.0
     },
@@ -535962,7 +535962,7 @@
       "relation": "calls",
       "source": "scripts_evidence_two_restart_summarize_one",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L93",
+      "source_location": "L96",
       "target": "scripts_evidence_two_restart_summarize_marked",
       "weight": 1.0
     },
@@ -535974,7 +535974,7 @@
       "relation": "calls",
       "source": "scripts_evidence_two_restart_summarize_one",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L145",
+      "source_location": "L159",
       "target": "scripts_evidence_two_restart_summarize_span",
       "weight": 1.0
     },
@@ -535986,7 +535986,7 @@
       "relation": "calls",
       "source": "scripts_evidence_two_restart_summarize_one",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L54",
+      "source_location": "L55",
       "target": "scripts_evidence_two_restart_summarize_stamp",
       "weight": 1.0
     },
@@ -536020,7 +536020,7 @@
       "relation": "calls",
       "source": "scripts_evidence_two_restart_summarize_selftest",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L190",
+      "source_location": "L211",
       "target": "scripts_evidence_two_restart_summarize_marked",
       "weight": 1.0
     },
@@ -536032,7 +536032,7 @@
       "relation": "calls",
       "source": "scripts_evidence_two_restart_summarize_selftest",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L186",
+      "source_location": "L207",
       "target": "scripts_evidence_two_restart_summarize_span",
       "weight": 1.0
     },
@@ -536044,7 +536044,7 @@
       "relation": "calls",
       "source": "scripts_evidence_two_restart_summarize_selftest",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L187",
+      "source_location": "L208",
       "target": "scripts_evidence_two_restart_summarize_stamp",
       "weight": 1.0
     },
@@ -1473472,7 +1473472,7 @@
       "id": "scripts_evidence_two_restart_summarize_selftest",
       "label": "selftest()",
       "source_file": "scripts/evidence/two-restart/summarize.py",
-      "source_location": "L185"
+      "source_location": "L206"
     },
     {
       "_callable": true,
