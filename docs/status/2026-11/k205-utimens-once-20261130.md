@@ -235,9 +235,9 @@ declaration of the protocol version (`src/common/protocol.c:873-927`). The check
 (`src/mgmt/efs_mgmt.c:1144` and others) use the same message. There is no authentication: the trusted-network limitation
 L22 ([decisions](../decisions.md)).
 
-Still able to stop a group from the same entry, **by reading**, not changed here: a `PREPARE` of a known kind whose frame
-is short or inconsistent (`apply_txn_cmd` starts from `EFS_ERR_UNSUPPORTED`, `raft_host.c:3555`), an `ALLOC_INODE`
-`PREPARE` with a payload, and other malformed commands of a known tag (W127). Not traced further: `EFS_MSG_RAFT`
+Still able to stop a group from the same entry in this change, **by reading**: a malformed `PREPARE` of a known kind
+(refused by the [second follow-up](#a-malformed-prepare-of-a-known-kind)) and other malformed commands of a known tag
+(W127, not changed). Not traced further: `EFS_MSG_RAFT`
 (`handler.c:1521`, `server_raft_host_inbox`, `raft_host.c:15114`) queues a Raft frame without this gate, and nothing at
 that entry identifies the sender.
 
@@ -314,6 +314,107 @@ Reproduce: unpack the commit on a Linux host as the header of
 `intel1-utimens-followups-3291fc3b3-logs.tar.gz`, SHA-256
 `df0813ed9593796113f5b99aa3b2ec8037871f262a950024bcc15768f3989aac`. `intel1` was left with no process, mount, listener
 or tree of these runs.
+
+## A malformed `PREPARE` of a known kind
+
+Second follow-up, from the review of the check above; source `1d0c30fee` on `6380d5d56`.
+
+**By reading**, one such request, from anything that reaches the port, stopped a metadata group on every member and
+again after each restart, so no later call that needs that group was served. Now it is answered `EFS_ERR_PROTO`, nothing is appended
+and the group goes on. Shown by unit cases; no such request was sent to a running `efsd`. A correct client's calls do
+not change: **by reading**, what is refused is what apply stopped on before.
+
+One decoder, `efs_txn_prepare_decode` (`include/efs/txn.h`), now serves apply (`apply_txn_cmd`), the proposal check
+(`host_tag_bad`) and the batch frame check. It refuses:
+
+* a frame shorter than the header through the key;
+* a participant count of 0 or over 144, or a key length over 320;
+* an unknown kind;
+* an `ALLOC_INODE` `PREPARE` with a payload, or with a key that is not a shard's allocator row
+  (`efs_txn_alloc_key_ok`, also used by `efs_meta_apply_alloc_prepare`).
+
+A payload that another kind rejects passes: it is a verdict (`PROTO`) that the log advances past.
+
+Still able to stop a group, **by reading** `src/meta` and `src/kv`:
+
+* a well-formed `ALLOC_INODE` `PREPARE` that meets stored rows it cannot use (`efs_meta_apply_alloc_prepare` answers
+  `PROTO`, which `src/meta/txn.c` turns into `UNSUPPORTED`; other raw requests could write such rows);
+* any command whose apply meets a stored value that does not decode (`lsm_decode_error`, `src/kv/kv_lsm.c`);
+* a `TXN_BATCH` whose command answers `TXN_FULL` or `TXN_VALUE` (`raft_host.c:3715`, `:4013`; named by the review,
+  older than this change; whether a legitimate batch can reach it was not examined);
+* malformed commands of other tags, and the `EFS_MSG_RAFT` entry above.
+
+The first two depend on stored rows, which the proposal check does not see. The symlink and long-value gate of a
+`PREPARE` (`efs_kv_lsm_require_reader`) answers OK, `INVAL` or an I/O error, none of which stops a group. Raw
+requests that reach any of these are under L22.
+
+#### A shard that finds no free inode number
+
+Review question, **by reading** at `f3adf54cf`; nothing run. Verdict: no sequence of file system calls found that
+reaches it, so no row is proposed.
+
+* **Size.** An inode number has 64 bits (`common.h:168`), the low 12 naming the shard (`kv_key.h:11`, `:91`): 2^52,
+  about 4.5 x 10^15, per shard. At 10^6 creates a second, all on one shard, that is about 142 years.
+* **The `NOMEM` is not that end.** `alloc_next_free` answers it when 4,096 numbers in a row, from the shard's stored
+  next number, are in use: a live row or a non-zero transaction version (`meta_apply/init.c:37-90`).
+* **Calls do not build that run.** Each path that writes a new inode row moves the next number past it in the same
+  apply: file `create()` and one-group `mkdir()` (`create.c:316`, `:709`), the hashed-directory `create()`
+  (`raft_host.c:23115`, compared with the value it read), the cross-group `mkdir()` (reserved at `init.c:536-545`,
+  committed by the same shard's `RESOLVE` as the new row); `mkfs` sets the root shard's (`init.c:330-346`), and a
+  proposer's number is taken only at or above it (`init.c:106-135`). In `txn.c` only a `COMMIT` writes a version
+  (`:2258`, `:2277`, `:2352`), so a failed or aborted `mkdir()` uses up no number. A snapshot install leaves the group's keys equal
+  to the image (`kv_snap.c:765` deletes the others). The comment at `init.c:50-53` (from `42501c7fe`) also names a
+  rewind after `unlink()`; no `unlink()` path writes that row now. Left: a damaged row, a raw request (L22), or a
+  member whose stored shard already differs from the others (not proved impossible).
+* **If it happened.** The cross-group `mkdir()` reaches the apply without a lookup first (`raft_host.c:21291`); the
+  other creates only if the leader's number does not hold at apply (below). The apply writes
+  nothing and does not move the applied index (`raft_host.c:3974`, `raft.c:643-647`). It does **not** mark the group
+  incompatible (`raft_host.c:4013` lists `UNSUPPORTED`, `TXN_FULL`, `TXN_VALUE`); the entry is retried on later Raft
+  traffic and fails the same way on every member holding the same rows. The call's wait for the apply ends `BUSY` within
+  2 s (`raft_host.c:107`), as would any wait for a later index of that group; `mkdir()` does not get `ENOSPC`. No log
+  line was found on this path, and the errno the mount reports after its retries was not traced.
+* The other creates look the number up on the leader first (`raft_host.c:20000`, `:22982`, `:23343`) and, when the
+  leader's own rows give none, fail before the log. A file `create()` or one-group `mkdir()` entry carries that number;
+  on a member where it is below the stored next number or in use, the apply searches again (`create.c:219`, `:636`,
+  `init.c:135`) and can answer `NOMEM` on that member alone. The mount maps `NOMEM` to `ENOMEM` (`efs_fuse/namespace.c:422`); whether the reply carries `NOMEM` that far
+  was not traced.
+
+### Checks
+
+**PASS** on `intel1` (as above), source `1d0c30fee`; `tests/faults/efsd` `dc15ca3ef41b…`, `efs-fuse` `3d03f8dd1e8e…`.
+
+* 19 C unit tests and 45 Python harnesses: rc=0. They are the harnesses a search found to slice the changed functions
+  or to include `efs/txn.h` directly; includes through another header were not followed. `make all` built. One of them, `tests/faults/test_reduce_scan_unlocked`, first failed to build because the script named the
+  wrong target; it passed when built under its own name.
+* Live: the three `K205` gate tests PASS. In `rates.py` (healthy cluster, 10 s a cell) no daemon log has a `refused
+  proposal` line; the only failed calls were 31 `EBUSY` in `utimens()` x8 ([K218](../k/K218.md)). A search of those
+  three tests and `rates.py` finds no `mkdir`, so `test_k189_mkdir_exclusive.py` (three members, five cases, a separate
+  build of the same source: efsd `a8811b82ada0…`) was run too: PASS. The one place in `src` that sends an
+  `ALLOC_INODE` `PREPARE` is `host_mkdir_alloc_reserve` (`raft_host.c:21291`), called by the `mkdir()` transaction
+  (`:23375`); which of the live calls went through it is not logged.
+* Mutants: 38 of 38 killed, each by a failing check or an abort of the compiled test; the restored tree passed. In the
+  first round the two mutants that remove the proposal check and the batch check stopped on a compiler warning, which
+  tests nothing; they were rewritten to compile and all 38 run again.
+* Sanitizers: the standard entries (ThreadSanitizer 2, AddressSanitizer with UBSan 3) and 18 of 20 listed entries
+  passed under ThreadSanitizer, 19 of 20 under AddressSanitizer. The other three stops were in two harnesses added to
+  the list for this change: under ThreadSanitizer `apply_unsupported` and `txn_apply_exact` did not compile (gcc
+  refuses the fence in `apply_ring.h` under `-Werror`), and AddressSanitizer reported 24 leaks in `txn_apply_exact`,
+  all allocated by the harness's own `dump_cb`. Run again with `-Wno-tsan` and with leak detection off: rc=0, no
+  report. With `-Wno-tsan` ThreadSanitizer does not see ordering made by that fence.
+* On the Mac: `make docs-check`, `test_code_graph.py`.
+
+NOTRUN: a malformed `PREPARE` sent to a running `efsd`, RDMA, rate comparison, load, the full `make test-all` gate.
+
+Reproduce as above with [run_utimens_followups.sh](../../../scripts/evidence/k205/run_utimens_followups.sh); for the
+live `mkdir()` cases, in the built tree: `EFS_EVIDENCE_PORTS=18700-18799 python3 scripts/evidence/k185/gate_ports.py
+tests/test_k189_mkdir_exclusive.py`. The script's unit target and sanitizer entries were corrected after this run, and
+the corrected script was not run as a whole. Raw logs (not in Git), in
+`/Users/mike/efs-artifacts/k205-20261129/prepare-decode/`, SHA-256:
+
+* `intel1-prepare-decode-1d0c30fee-logs.tar.gz` `7f763808e84c6129939b6b86199b3237269c1b5add2be736a78152816d0aad0a`
+* `intel1-prepare-decode-mkdir-1d0c30fee-logs.tar.gz` `f55d573e51da88146419ffce5af71804601bb942c4fbb86f474f2f2f8bf516d3`
+
+`intel1` was left with no process, mount, listener or tree of these runs.
 
 ## Limits
 

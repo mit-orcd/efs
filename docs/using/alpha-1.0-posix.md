@@ -114,7 +114,7 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
   on one mount are seen on the other without a remount; races on `O_EXCL`,
   rename, unlink and hard links end with one winner and consistent state;
   overlapping and extending writes from both sides give the bytes POSIX
-  requires (all 72 `peer_*` cases; 68 in the dated runs).
+  requires (all 72 `peer_*` cases; 68 in the dated runs). Known exception: `rename()` onto a name that another client is unlinking at that moment can fail with `ENOENT` and leave the source in place (K221).
 - **Durability across an orderly remount:** closed files with or without
   `fsync`, multi-chunk and sparse files, truncates, renames, unlinks, hard
   links, symlinks, modes, setgid inheritance, sizes and `mtime` (all 27
