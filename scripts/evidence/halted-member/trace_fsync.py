@@ -8,6 +8,8 @@ EFS_K205_ALL_FORWARD=1 for the member-to-member exchanges. Lines (ms = the step'
           k204 rpc type= nid= rc= ms=            one request/reply exchange of 50 ms or more
   member: k204 submit group= cmd= sub= rc= hint= ms=   a submitted command: sessions, PUT tickets, or 500 ms or more
           k204 put-upload fi= rc= ms=            one fragment upload
+          k204 dial port= ok= ms= caller_dl= armed=   a pooled peer dial (connect and hello) that failed or took 50 ms or
+                                                  more; caller_dl=1: the caller had a deadline, armed=1: a mark can cut it
 """
 import sys
 from pathlib import Path
@@ -75,6 +77,12 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                           cmd, sub, out->rc, out->leader_hint, ms);
 }
 ''')
+edit('src/server/peer_pool.c', '            struct efs_conn *nc = peer_connect(h, pt, ar);\n',
+     '            uint64_t k204_t = peer_now_ms();\n'
+     '            struct efs_conn *nc = peer_connect(h, pt, ar);\n'
+     '            if (!nc || peer_now_ms() - k204_t >= 50)\n'
+     '                efs_telemetry_log(0, "k204 dial port=%u ok=%d ms=%llu caller_dl=%d armed=%d\\n", pt, nc != NULL,\n'
+     '                                  (unsigned long long)(peer_now_ms() - k204_t), caller_dl != 0, ar != NULL);\n')
 P = 'src/server/put_upload.c'
 edit(P, '    int rc=put_upload(s,body,bytes,path_used);\n',
      '    struct timespec k204_a,k204_b;clock_gettime(CLOCK_MONOTONIC,&k204_a);\n'
