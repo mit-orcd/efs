@@ -112,10 +112,27 @@ struct efs_raft_host { struct efs_kv *kv; };
 static int read_rc, get_rc, recorded, proofs, reads, proven;
 __attribute__((unused)) static uint8_t efs_raft_shard_group(uint32_t shard) { return (uint8_t)(shard + 100); }
 __attribute__((unused)) static int host_read_index(struct efs_raft_host *h, uint8_t group, int *hint)
-{ (void)h; proofs++; if (group != 109 || !hint) return EFS_ERR_INVAL; proven = !read_rc; return read_rc; }
+{
+    (void)h;
+    proofs++;
+    if (group != 109 || !hint)
+        return EFS_ERR_INVAL;
+    proven = !read_rc;
+    return read_rc;
+}
 int efs_txn_decision_get(struct efs_kv *kv, uint32_t coord, const struct efs_txid *t, int *decision)
-{ (void)kv; (void)t; reads++; if (coord != 9) return EFS_ERR_INVAL; if (!proven) return EFS_ERR_NOT_FOUND;
-  if (!get_rc) *decision = recorded; return get_rc; }
+{
+    (void)kv;
+    (void)t;
+    reads++;
+    if (coord != 9)
+        return EFS_ERR_INVAL;
+    if (!proven)
+        return EFS_ERR_NOT_FOUND;
+    if (!get_rc)
+        *decision = recorded;
+    return get_rc;
+}
 CHECK
 static int bad;
 static void is(const char *what, int rc, int prc, int grc, int dec, int want, int want_proofs, int want_reads)
