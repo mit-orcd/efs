@@ -30,6 +30,8 @@ MUTANTS = [
     ('the left shards are not recorded', PARALLEL,
      '            st->left[sh / 64u] |= 1ull << (sh % 64u);\n', ''),
     ('a stop after a certified wait keeps its reason', PARALLEL, '    if (stop && reason) {', '    if (0) {'),
+    ('a stopping BUSY reports its reply salt', PARALLEL,
+     'st->reason = stop ? 0 : reason ? reason : r->salt;', 'st->reason = reason ? reason : r->salt;'),
     ('shards left unfinished are not listed', PARALLEL,
      '            todo[units[i].word] |= units[i].mask & ~stage.visited[units[i].word];', ';'),
     ('a refused shard counts as unfinished', PARALLEL,

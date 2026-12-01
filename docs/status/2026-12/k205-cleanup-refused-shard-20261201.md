@@ -30,7 +30,7 @@ server keeps refusing the cleanup of F1's shard for 20 s:
 
 | | devel | fix |
 | --- | --- | --- |
-| `fence` | exit 1 after 20.1 s, names F1's shard only | the same, and one `session cleanup refused` line per shard left |
+| `fence` | exit 1 after 20.1 s, names F1's shard only | the same, and one `session cleanup refused` line per further shard left (the first is the stop line's) |
 | mount B, `write()` with `O_APPEND` on F2 | -1 `EIO` after 26.0 s, nothing stored, file size unchanged | returns 4096 at once |
 | a second `fence` (refusal still there), a third (gone) | exit 0 in 0.1 s each; F2 still refused | exit 0; F2 already free |
 | what ends the `EIO` | `raft-session cleanup-appends <A> <old epoch> <F2's shard>` | not needed |
@@ -64,7 +64,8 @@ nothing) no longer stops the stage: the unit goes on to its next shard and the w
 * No wait is longer and no timer is new. After one refusal has used its 20 s, a step that begins later is tried once:
   its certified refusal is its answer. A step already waiting keeps its 20 s.
 * The revoke still fails (exit 1, the same `session cleanup incomplete` line). It adds
-  `session cleanup refused: epoch=<E> shard=<S>` per shard left (`efs: ...` and `refused=<n>` from a mount's unmount).
+  `session cleanup refused: epoch=<E> shard=<S>` per shard left after the first, which the stop line names (`efs: ...`
+  and `refused=<n>` from a mount's unmount; the follow-up below adds the uuid).
   A lease-phase refusal skips that shard's append phase (by reading).
 
 ## Follow-up after the review (branch `claude/k205-followups`)
@@ -81,7 +82,12 @@ nothing) no longer stops the stage: the unit goes on to its next shard and the w
   stage is listed too, since that shard is not clean.
 * **The refused lines carry the uuid**, and the first refused shard, which the stop line already names, is not printed a
   second time.
-* Checks: `test_session_revoke_parallel.py` (the unfinished set, the reason and the printed lines, with a stub that
+* **A BUSY that stops the stage is no certificate:** its reply salt is never printed as the reason, so an uncertified
+  `BUSY` after a certified wait reads `uncertified-busy` (not `outcome-unknown`: nothing says whether the step applied
+  or what the wait was), and only a stop with no answer after a certified wait reads `outcome-unknown waited=<reason>`.
+* The lines are written under the stream's lock, so a mount's other threads cannot split one.
+* Checks, on `intel1` (x86-64, gcc 14.3.1) for the code and the unit scripts, on the Mac for the mutants script:
+  `test_session_revoke_parallel.py` (the unfinished set, the reason and the printed lines, with a stub that
   gives an uncertified `BUSY` no certified salt), `test_session_fence_finish.py` mode 4, `test_k114_read_sites.py` and
   the mutants script: 18 of 18 refused (13 before, five new).
 

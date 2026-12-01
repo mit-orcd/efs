@@ -247,7 +247,7 @@ static void sess_stage_fail(struct sess_stage *st, int stop, int rc, uint32_t sh
         st->waited = reason;
         reason = 0;
     }
-    st->reason = reason ? reason : r->salt;
+    st->reason = stop ? 0 : reason ? reason : r->salt; /* a BUSY that stops is no certificate: its salt says nothing */
     st->last = *r;
 }
 
@@ -605,17 +605,21 @@ void efs_session_revoke_report(FILE *f, const char *pfx, const uint8_t uuid[EFS_
 
     for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
         snprintf(hex + 2 * i, 3, "%02x", uuid[i]);
+    flockfile(f); /* one line is many calls; a mount's stderr is shared with its other threads */
     /* The first refused shard is the one the stop line names. */
     for (uint32_t sh = 0; sh < EFS_SESSION_BITS; sh++)
         if ((res->left[sh / 64] >> (sh % 64) & 1) && sh != res->shard)
             fprintf(f, "%ssession cleanup refused: uuid=%s epoch=%u shard=%u (another fence does not clean it)\n",
                     pfx, hex, res->old_epoch, sh);
-    if (!res->unfinished)
+    if (!res->unfinished) {
+        funlockfile(f);
         return;
+    }
     fprintf(f, "%ssession cleanup unfinished: uuid=%s epoch=%u shards=%u list=", pfx, hex, res->old_epoch,
             res->unfinished);
     for (uint32_t sh = 0, n = 0; sh < EFS_SESSION_BITS; sh++)
         if (res->todo[sh / 64] >> (sh % 64) & 1)
             fprintf(f, n++ ? ",%u" : "%u", sh);
     fprintf(f, "; resume each with cleanup-leases and cleanup-appends <uuid> <epoch> <shard>\n");
+    funlockfile(f);
 }

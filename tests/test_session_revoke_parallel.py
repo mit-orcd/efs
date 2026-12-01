@@ -87,7 +87,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
             if(uncertified||(late==2&&refused_calls[sh]==2)){r->index=5;failed_once=1;}
             if(late==1&&refused_calls[sh]==2){failed_once=1;pthread_mutex_unlock(&mu);leave();return r->rc=EFS_ERR_NET;}
             pthread_mutex_unlock(&mu);leave();
-            r->salt=r->index?0xdead:EFS_MD_SESSION_APPEND_WAIT_OPEN; /* an uncertified BUSY carries no certified salt */
+            r->salt=EFS_MD_SESSION_APPEND_WAIT_OPEN; /* even an uncertified BUSY may carry a certified-looking salt */
             return r->rc=EFS_ERR_BUSY;
         }
         cleaned[sh][1]++;
