@@ -1,6 +1,6 @@
 #!/bin/bash
 # k106-fcstor013-live.sh <dir> <tag> <group>...: the live tests the K106 ruling names, on <dir>/tree, one at a time,
-# logs in <dir>/<tag>/. Groups: false-cut, load, halt, k34k35, inflight, sites. Tests that pin TCP run through
+# logs in <dir>/<tag>/. Groups: units, false-cut, load, halt, k34k35, inflight, sites, rebuild. Tests that pin TCP run through
 # scripts/evidence/k205b/live_over.py, which sets the transport, counts the client log lines and checks the RDMA mounts.
 D=$1 TAG=$2; shift 2
 export EFS_FUSE_PREFIX=$D/fuse2 LD_LIBRARY_PATH=$D/fuse2/lib EFS_RDMA_DEV=mlx5_0 EFS_EVIDENCE_PORTS=20000-20099
@@ -13,7 +13,7 @@ over() { # transport log-name test-path-under-tests [args]; an NAME=value before
   echo "rc=$rc $(( $(date +%s) - s ))s $tr $n $(grep -E '^live_over [^ ]+ ' $O/$n-$tr.log | sed 's/.*transport=[a-z]* rc=[0-9]* //')"
   grep -q 'Exception in thread' $O/$n-$tr.log && echo "    NOTRUN: a driver thread died"
   grep -qE '^(threads=[0-9]+ pulse=1|pulse=1).* pulses=0\b' $O/$n-$tr.log && echo "    NOTRUN: no pulse delivered"
-  grep -hE '^threads=|^pulse=|^K106 |client log:|PASS|error thread|AssertionError|FAIL' $O/$n-$tr.log | head -5 | cut -c1-420 | sed 's/^/    /'
+  grep -hE '^threads=|^pulse=|^K106 |^REBUILD |^  count over|^  last status|client log:|PASS|error thread|AssertionError|FAIL' $O/$n-$tr.log | head -6 | cut -c1-420 | sed 's/^/    /'
 }
 plain() { # transport log-name command...: a test that takes the run's EFS_TRANSPORT
   local tr=$1 n=$2; shift 2; local s=$(date +%s)
@@ -36,6 +36,10 @@ smoke) over tcp false-cut-append test_k114_false_cut.py append; over rdma false-
 final-load) for tr in tcp rdma; do over $tr healthy16-pulse-final K106_PULSE=1 ../scripts/evidence/task-gg/healthy_load.py
             over $tr moves-pulse-final K106_PULSE=1 ../scripts/evidence/task-gg/leader_moves.py; done ;;
 final-halt) for r in 1 2 3; do for tr in tcp rdma; do over $tr halt-final-r$r test_k106_halt_fsync_live.py; done; done ;;
+units) all=$(sed -n 's/^\tpython3 tests\/test_node_waiter_cut.py \([a-z_]*\).*/\1/p' Makefile); echo "waiter-cut scenarios in the make recipe: $(echo $all | wc -w)"
+       for c in $all; do plain tcp waiter-$c python3 tests/test_node_waiter_cut.py $c; done ;;
+rebuild) for r in $(seq 1 15); do over tcp rebuild5.5-r$r K106_STOP_S=5.5 ../scripts/evidence/k106/rebuild_after_stall.py; done
+         for r in 1 2 3; do over tcp rebuild8-r$r K106_STOP_S=8 ../scripts/evidence/k106/rebuild_after_stall.py; done ;;
 halt) for r in 1 2 3 4 5; do for tr in tcp rdma; do over $tr halt-r$r test_k106_halt_fsync_live.py; done; done ;;
 k34k35) for tr in tcp rdma; do for t in k34_stop_put k35_fsync_degraded; do plain $tr $t python3 tests/test_$t.py; done; done
         plain tcp k35_placement python3 tests/test_k35_placement.py ;;
