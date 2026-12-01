@@ -30,6 +30,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Piece C, step 3 ([section 48](#48-piece-c-step-3-as-built-dec-1)), `e79404e9d` on `xorinox`: PASS for what ran: with every `PUT` answered after 8 or 20 s, `write()`, `fsync()` and `close()` that need more than 30 s succeed (devel fails them at 30 s). On a silent cluster a `close()` that waits behind another thread's drain now takes 56.5 s (devel 30 s), open for a ruling. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts. One unit test fails on this host on devel too (`test_txn_stack_frames.py`).**
 - **Piece C, step 3 after the rulings and the review ([section 49](#49-piece-c-step-3-after-the-rulings-and-the-review-dec-1)), `b43c11b26` on `xorinox`: PASS for what ran. On a silent cluster `write()`, `fsync()` and `close()`, also behind other work, fail after about 30 s; a killed `write()` blocked on the set-ID attribute read ends after 4 s (devel 28 s). Not built: a killed process still waits in its exit's `close()`. Longer than devel: a non-root `write()` whose mode change gets no answer (by reading), and an `O_APPEND` `write()` that keeps publishing. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Step 3 after wave 204 and the Dec 1 rulings ([section 50](#50-step-3-slow-report-cases-chmod-resends-first-uploads-a-killed-process-dec-1)), `cc2ed0598` on `xorinox` and `intel2`: PASS for what ran, with three exceptions: a killed process's record locks are not released before its early reply (NOT MET, [K226](../k/K226.md)); after a silence longer than 30 s the bytes it had written do not reach the store by themselves (FAIL, devel too); and the head then leaves 11 of 40 files in that state against devel's 2. NOTRUN: `make test-all` on the final head, gate hosts, gcc 11, RDMA, across hosts, a root mount.**
+- **Step 3 on wave 213 ([section 51](#51-step-3-on-wave-213-the-early-reply-releases-record-locks-the-replay-trace-dec-1)), `0555e1676` on `xorinox` and `intel2`: PASS for what ran: record locks are released before a killed process's early reply (K226 first piece); `make test-all` on `intel2` 997 commands, 0 FAIL, 11 NOTRUN. Still open from section 50: after a silence longer than 30 s its bytes wait for a later call (FAIL, devel too), 11 of 40 files against devel's 2. NOTRUN: gate hosts, gcc 11, RDMA, across hosts, a root mount.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -4578,11 +4579,11 @@ Purpose: K171/K172, D64: wave 204's gate result and the rulings on section 49. B
 
 ### Condition not met: record locks
 
-The ruling's condition (a killed process's record locks are released before or with the early reply) **is not met: the reason is K226**: on this branch, as on devel, no `close()`, exit or `kill -9` releases a `fcntl()` record lock, so this change moves no lock release (drivers: `scripts/evidence/k171/lockwait.py`, `scripts/evidence/k171/lockprobe.py`). K226's release at `FLUSH` is on another branch; where both are present, the early reply's path has to run it before it answers, and a lock holder killed on a silent cluster then waits for that release's own bound.
+The ruling's condition (a killed process's record locks are released before or with the early reply) **is not met: the reason is K226**: on this branch, as on devel, no `close()`, exit or `kill -9` releases a `fcntl()` record lock, so this change moves no lock release (drivers: `scripts/evidence/k171/lockwait.py`, `scripts/evidence/k171/lockprobe.py`). K226's release at `FLUSH` is on another branch; where both are present, the early reply's path has to run it before it answers, and a lock holder killed on a silent cluster then waits for that release's own bound. **Met since the merge with K226's first piece: [section 51](#51-step-3-on-wave-213-the-early-reply-releases-record-locks-the-replay-trace-dec-1).**
 
 ### Cache room: the bound
 
-At most one renewal per cached body (its first acknowledged `PUT`) plus one per commit that returns a body's room. A body that failed its `REPORT`, is dirtied again and uploaded again renews nothing. Calls admitted before a head waits, and write-back jobs they queued, can still add bodies while it waits (they allocate without a reservation); no new reservation is granted then, so that set is finite. The ruling asked to close this if it could be; it is not closed. Not traced: whether a replay after a refused `REPORT` can empty a cached entry and store the body again, which would renew once more. Unit cases show each claim with a mutant of the code; they were not run against `980a7c1c2` or `b037ff4b0` themselves.
+At most one renewal per cached body (its first acknowledged `PUT`) plus one per commit that returns a body's room. A body that failed its `REPORT`, is dirtied again and uploaded again renews nothing. Calls admitted before a head waits, and write-back jobs they queued, can still add bodies while it waits (they allocate without a reservation); no new reservation is granted then, so that set is finite. The ruling asked to close this if it could be; it is not closed. The replay after a refused `REPORT`, not traced here, is traced in [section 51](#51-step-3-on-wave-213-the-early-reply-releases-record-locks-the-replay-trace-dec-1): it cannot renew again. Unit cases show each claim with a mutant of the code; they were not run against `980a7c1c2` or `b037ff4b0` themselves.
 
 ### `chmod()` and `utimens()` on a silent cluster
 
@@ -4673,3 +4674,70 @@ python3 scripts/evidence/k171/pool_mutants.py 'step 3:' 'entry:'
 ```
 
 The control build takes `efs_buf_pressure_renew(); /* K171/D64` in `src/client/write.c` as `(void)0;`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-outcome2/` (`SHA256SUMS` `79338e8a6373ea3b`).
+
+## 51. Step 3 on wave 213: the early reply releases record locks; the replay trace (Dec 1)
+
+Purpose: K171/K172 and K226: the rulings on section 50. Branch `claude/k171-step3`, tested source `0555e1676` (devel `878f6c814`, wave 213, merged). Where this section differs from section 50, this one holds. Verdict: **PASS for what ran: a `SIGKILL`ed process's record locks are released before its early reply (section 50's NOT MET is met, for K226's first piece), and the killed-process cases give section 50's results. Section 50's other two exceptions stand: after a silence longer than 30 s the bytes a killed process had written wait for a later call (FAIL, devel too), and this step then leaves 11 of 40 files in that state against devel's 2.** `make test-all` through the summary script on that source: 997 commands, 0 FAIL, 11 NOTRUN (no RDMA device, no valgrind header). NOTRUN besides: gate hosts, gcc 11, RDMA, a cluster across hosts, a mount run by root, and section 50's mutant and sanitizer selections on this source. [Runs of section 51](#runs-of-section-51).
+
+### Record locks at the early reply
+
+- `ll_flush_run` runs K226's release (`efs_fuse_plock_flush`) before the early reply, while the file handle is still the request's. `tests/test_k171_exit_flush.py` and `tests/test_k226_record_lock_release.py` hold the case, the second with a mutant that drops the release.
+- **The order this gives, accepted (Dec 1):** the locks are released with the early reply, before the killed process's bytes are published, so a process on another mount that was waiting for the lock can take it and read older bytes; the holder was killed and its unsynced bytes carry no promise.
+- **On a silent cluster** the killed holder now waits for the release's own 30 s before it is gone; the early reply does not shorten that. The release is then given up (`flush-lock ... rc=-13`) and K226's remaining limit applies (in the runs below the request was applied when the members resumed, and the waiter got the lock).
+
+### Cache room: the replay trace
+
+**A replay after a refused `REPORT` cannot renew the wait again**, so the set of renewals under a waiting head is the finite one, accepted with this count (Dec 1): at most one renewal for each body cached when the head's wait began or stored afterwards by a call admitted before it, plus one for each commit of a record.
+
+By reading, with a name-level call graph over `src/client` on `0555e1676` merged with `claude/k225-patched-image` `353a02897` (no conflict):
+
+- A body renews at its first acknowledged `PUT` (`dcache_body_first_put`). Only `dcache_take` clears that mark, and only when the entry holds no body.
+- `dcache_take` is reached from `write()`, from the write-back and `PUT`-pool jobs a `write()` queued, and from the append commit inside a `write()`; every `write()` takes its reservation (`fuse_write_admit`) before it stores. The flush pipe shares the `PUT` pool, but its jobs are marked `flush_put` and return after the `PUT`, without storing.
+- No path leads to it from `stale_repull_replay`, `dcache_replay_stale_ex` or `replay_span_without_body`. A replay uploads through `dcache_put_now`: a marked body renews nothing; an entry whose body went before any `PUT` of it was acknowledged can spend that body's one renewal, not a second.
+- The two places that put a body back after a failed flush `PUT` assign it without clearing the mark.
+- K225's change (the whole-image base chain and `dcache_cycle_sent`) adds no way to store a body.
+
+No mounted case drives a replay under a waiting head.
+
+### Files behind a killed process (not changed here)
+
+After 70 s of silence and `kill -9`, files not visible on a second mount 130 s later: devel **2 of 40**, this step **11 of 40** (again on `0555e1676`: files 0 to 10). Their bytes stay on the mount, and an `fsync()`, `close()`, memory pressure or the unmount publishes them (measured: `fsync()` on each of the four tried, the unmount in the one-file case; `close()` and pressure by reading). Ruled Dec 1: a retry of a failed flush behind, hung on the next answered metadata exchange, is its own piece after this one and no condition of it.
+
+### Merging with wave 214
+
+K225 and this branch merge without a conflict, and `tests/test_k38_stale_span_replay.py` then fails to link (`efs_buf_pressure_renew`): K225's version of the harness takes the real `dcache_note_committed`, which on this branch renews the cache-room wait. Whichever lands second adds one substitution to that harness (`.replace('efs_buf_pressure_renew();', '(void)0;')`); with it the test passes on the merged tree (Mac).
+
+### Runs of section 51
+
+`xorinox` (Rocky 10.2, gcc 14.3.1, x86_64, 16 CPUs, Python 3.12.15), three members and the mounts on one host, TCP over loopback, buffered; source copied with `git archive`. `0555e1676`: `efs-fuse` `dcefd7c7f84bfcdf`, `efsd` `8db6225cc3b2bf31`; control, the same tree without the release line before the early reply: `efs-fuse` `cb2e3be8160bd4f7`.
+
+| What | Result |
+|---|---|
+| `test_k226_lock_release_mounted.py`, 20 rounds, on one mount and across two | PASS: 200 of 200 granted (close, second descriptor, `dup()`, exit, `kill -9`), at most 11 ms |
+| the same, control, 3 rounds, 5 s wait, report mode | `kill -9`: 0 of 3 granted on each mount (6 of 30 blocked), as required; the other 24 granted |
+| `killed_holder.py <tree> 5 45`, then `45 45`: lock holder with 98,304 unflushed bytes, `kill -9`, all members silent | members back after 5 s (1 run): gone 5.07 s, second mount has the lock at 5.09 s and reads the 98,304 bytes. Back after 45 s (3 runs): gone 30.00 to 30.01 s, lock at 45.12 to 45.13 s, **reads 0 bytes** |
+| `test_k171_cap_removed.py stopped`, 5 runs (section 50's head in brackets) | PASS 5 of 5; the killed writer gone after 26.39, 26.54, 26.59, 26.59, 28.76 s (26.59 x 4, 28.15); blocking `write()` `EIO` after 30.36 to 30.56 s (30.55 to 30.56); `fsync()` and `close()` 30.09 to 30.75 s (30.09 to 30.35; 30.75 also occurs in `log/stopped-h-1.log` among section 50's logs, an earlier head of this branch) |
+| `interrupt_mounted.py slow-usr1 fsync fsync fsync`, twice | the call left the kernel and the process was gone together after 18.06, 18.03, 18.04, 28.01, 28.01, 18.03 s (section 50's head 19.60, 28.01 x 4; one `PUT` round or two, as on devel there); each run's later files written, synced and read |
+| `test_k226_record_lock_release.py --mutants`; it and `test_k171_exit_flush.py` under TSan and under ASan/UBSan (Mac) | 21 of 21 killed; PASS |
+
+Killed-process cases (`killed_mounted.py`, one run each; every run ended 0 and both mounts unmounted with exit 0), seconds, section 50's head in brackets:
+
+| Case | Gone | The bytes on the second mount |
+|---|---|---|
+| All members silent, `kill -9`, back after 5 s | 0.01 (0.01) | visible 5.29 (5.63) |
+| 20 s `PUT`s: `kill -9`; with `dup()` and a forked child; `O_APPEND` | 0.01, 0.01, 0.01 | empty when gone; visible 20.37, 20.34, 20.40 (20.37, 20.35, 20.41) |
+| same: `kill -9` inside `close()`; `SIGTERM`; `SIGABRT`; two normal exits | 18.01; 20.02; 20.35; 20.02, 20.02 | the bytes when gone |
+| same, file unlinked first | 0.01 | stores 6 MiB before, 7 MiB 45 s after the kill |
+| Silent, back after 45 s | 0.01 | not visible after 170.2 s; visible after `fsync()` |
+| same, then the first mount unmounted | 0.01 | the unmount ends 0 (0.22 s) and the second mount reads the bytes |
+| 40 dirty files, back after 70 s | 70.87 | 11 of 40 not visible after 130 s: files 0 to 10 |
+
+Reproduce, in a tree built as in section 50:
+
+```
+EFS_K226_ROUNDS=20 python3 tests/test_k226_lock_release_mounted.py
+EFS_K226_REPORT=1 EFS_K226_ROUNDS=3 EFS_K226_WAIT_S=5 python3 tests/test_k226_lock_release_mounted.py   # control
+python3 scripts/evidence/k171/killed_holder.py $PWD 5 45                                                  # then: 45 45
+```
+
+The control removes the line `efs_fuse_plock_flush(ino, fi); /* K226: a killed ...` from `src/client/efs_fuse/ll_run.c`. The other commands are section 50's.
