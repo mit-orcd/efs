@@ -6,6 +6,7 @@ EFS_K205_ALL_FORWARD=1 for the member-to-member exchanges. Lines (ms = the step'
   mount:  k204 admit ci= nodes= rc= ms=          one PUT ticket admission
           k204 put-try ci= try= nodes= rc= acked= failed= ms=   one attempt at the fragments (bit masks by slot)
           k204 rpc type= nid= rc= ms=            one request/reply exchange of 50 ms or more
+          k204 commit nid= rc= ms=               one member's DATA_COMMIT of 50 ms or more
   member: k204 submit group= cmd= sub= rc= hint= ms=   a submitted command: sessions, PUT tickets, or 500 ms or more
           k204 put-upload fi= rc= ms=            one fragment upload
           k204 dial port= ok= ms= caller_dl= armed=   a pooled peer dial (connect and hello) that failed or took 50 ms or
@@ -39,6 +40,16 @@ edit(W, '        rc = put_fragments_parallel_once(ticket, fragments, failed, ack
      '                chunk_index, attempt, (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2], rc, acked[0],\n'
      '                acked[1], acked[2], failed[0], failed[1], failed[2],\n'
      '                (unsigned long long)(report_clock_ms() - k204_t));\n')
+D = 'src/client/data_commit.c'
+edit(D, '    efs_client_rpc_set_deadline_ms(j->deadline);\n    j->rc = EFS_ERR_NET;\n',
+     '    efs_client_rpc_set_deadline_ms(j->deadline);\n    j->rc = EFS_ERR_NET;\n'
+     '    uint64_t k204_t = efs_wait_now_ms();\n')
+edit(D, '    efs_client_rpc_set_deadline_ms(saved);\n    pthread_mutex_lock(&j->group->mu);\n',
+     '    efs_client_rpc_set_deadline_ms(saved);\n'
+     '    if (efs_wait_now_ms() - k204_t >= 50)\n'
+     '        fprintf(stderr, "k204 commit nid=%u rc=%d ms=%llu\\n", (unsigned)j->node, j->rc,\n'
+     '                (unsigned long long)(efs_wait_now_ms() - k204_t));\n'
+     '    pthread_mutex_lock(&j->group->mu);\n')
 R = 'src/client/inode_rpc.c'
 # The one-voter exchange (timed from before the send) and the two-voter one, which carries submits (from the send).
 LINE = ('            fprintf(stderr, "k204 rpc type=%u nid=%u rc=%d ms=%llu\\n", type, nid, rc,\n'
