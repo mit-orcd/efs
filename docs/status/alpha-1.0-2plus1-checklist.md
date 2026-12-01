@@ -349,8 +349,9 @@ Historical October 22 legend (retained):
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFY | no | [K223](k/K223.md) |
 | K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | OPEN | yes | [K224](k/K224.md) |
 | K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | OPEN | yes | [K225](k/K225.md) |
+| K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | OPEN | yes | [K226](k/K226.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 19 OPEN (225 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 20 OPEN (226 rows).
 <!-- K-REGISTER:END -->
 
 
