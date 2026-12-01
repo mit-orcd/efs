@@ -1137,7 +1137,7 @@ Change: on that path the ticket is read again. PUBLISHED: the record is held, `E
 | forced, mounted: [`test_k211_pack_apply_race.py`](../../../tests/test_k211_pack_apply_race.py) `20` | 20 of 20: `fsync()` 0, a second mount reads the bytes, each round met the apply, no `admitted-held` line |
 | the same, second ticket read removed, `5` | 5 of 5 `fsync()` `EIO` after 0.08 to 0.11 s, five `admitted-held` lines |
 | the resend after the apply was met | applied on the second send in 8 rounds; in 12 the second send answered BUSY in the unit phase and the third applied |
-| unit, no IP sockets: `k194_report_resolve`, `k32_entry_count`, `dir_migrate_visibility`, `report_units_fast`, `report_resolved_retry`, `report_partial_verdict`, `publication_host`, `publication_rpc`, `publication_session_rpc`, `mkdir_alloc_claim_gate` | all exit 0 |
+| unit, no IP sockets: `k194_report_resolve`, `k32_entry_count`, `dir_migrate_visibility`, `report_units_fast`, `report_resolved_retry`, `report_partial_verdict`, `publication_host`, `publication_rpc`, `publication_session_rpc`, `mkdir_alloc_claim_gate` | all exit 0, no NOTRUN or SKIP line |
 | mounted: `pub_unit_forward_abort`, `k209_late_prepare`, `k189_commit_aborted`, `k211_append_beside`, `settings_listing` | all exit 0, no NOTRUN line |
 
 intel2: Linux 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1, Python 3.12.15; 3 members and 2 mounts on one host over TCP loopback, ports 19500 to 19599, the store's default direct I/O. First 16 hex digits of sha256, `efsd` / `tests/faults/efsd` / `efs-fuse`: with the change `517644dc4e03e4ac` / `1b49f7ed78a010b1` / `30b3811a7cc2d855`; read removed `f388bfbcb42c7794` / `bc8f9262fb60c9fa` / `a3a0489b493f9cba`.
@@ -1148,16 +1148,16 @@ Reproduce: [`eio.sh`](../../../scripts/evidence/k211/eio.sh) `build`, then `race
 
 ## Several `write()` calls per `fsync()`, and which member admits
 
-**Verdict: FAIL on devel `a502ddd8b`: with split leaders, a writer past the size of a file another mount appends to waits longer than 5 s in `fsync()` in 8 of 9 runs, up to 23.0 s; no errno.** Measured for [piece 3](#piece-2-built)'s design; nothing built. Source: `a502ddd8b` with `unit_refusal_hooks.py` and `bar_window.py patch` ([`bar_window.py`](../../../scripts/evidence/k211/bar_window.py)), [`append_beside.py`](../../../scripts/evidence/k190/append_beside.py) with `K211_B_WRITES=N` (the appender's `write()` calls per `fsync()`; it never pauses), leaders `K204_LEADERS=1,3`, 3 runs of 60 s per cell on intel2 (a run ends at the first call of 15 s or more); `efsd` `1321169970957557`. Tabulated by [`writes_table.py`](../../../scripts/evidence/k211/writes_table.py) and [`refusal_split.py`](../../../scripts/evidence/k211/refusal_split.py).
+**Verdict: FAIL on devel `a502ddd8b`: with split leaders, a writer past the size of a file another mount appends to waits longer than 5 s in `fsync()` in 8 of 9 runs, up to 23.0 s; no errno.** Measured for the design of piece 3; nothing of it is built. Source: `a502ddd8b` with `unit_refusal_hooks.py` and `bar_window.py patch` ([`bar_window.py`](../../../scripts/evidence/k211/bar_window.py)), [`append_beside.py`](../../../scripts/evidence/k190/append_beside.py) with `K211_B_WRITES=N` (the appender's `write()` calls per `fsync()`; it never pauses), leaders `K204_LEADERS=1,3`, 3 runs of 60 s per cell on intel2 (a run ends at the first call of 15 s or more); `efsd` `1321169970957557`. Tabulated by [`writes_table.py`](../../../scripts/evidence/k211/writes_table.py) and [`refusal_split.py`](../../../scripts/evidence/k211/refusal_split.py).
 
-| Shape, N | Writer's longest `fsync()` per run, s | Writer REPORTs answered aborted, per `fsync()` | Of those, with a reservation open | Appender's reservations granted while one of its own was open |
-|---|---|---|---|---|
-| past, 1 | 4.5, 5.3, 7.7 | 1.79 | 183 of 458 | 0 of 2,218 |
-| past, 4 | 6.1, 9.5, 23.0 | 2.55 | 312 of 428 | 3,052 of 4,188 |
-| past, 16 | 9.6, 13.5, 15.1 | 4.01 | 260 of 289 | 4,492 of 4,832 |
-| below, 1 | 1.9, 1.0, 1.1 | 0.42 | 0 of 359 | 0 of 1,093 |
-| below, 4 | 2.0, 1.2, 1.1 | 0.50 | 0 of 358 | 1,423 of 1,972 |
-| below, 16 | 1.1, 1.0, 1.9 | 0.54 | 0 of 334 | 2,405 of 2,624 |
+| Shape, N | Writer's longest `fsync()` per run, s | Writer REPORTs answered aborted, per `fsync()` | Of those, with a reservation open | Appender's reservations granted while one of its own was open | File with a reservation open or a bar standing, ms: median / max |
+|---|---|---|---|---|---|
+| past, 1 | 4.5, 5.3, 7.7 | 1.79 | 183 of 458 | 0 of 2,218 | 51 / 260 |
+| past, 4 | 6.1, 9.5, 23.0 | 2.55 | 312 of 428 | 3,052 of 4,188 | 135 / 285 |
+| past, 16 | 9.6, 13.5, 15.1 | 4.01 | 260 of 289 | 4,492 of 4,832 | 374 / 694 |
+| below, 1 | 1.9, 1.0, 1.1 | 0.42 | 0 of 359 | 0 of 1,093 | 75 / 204 |
+| below, 4 | 2.0, 1.2, 1.1 | 0.50 | 0 of 358 | 1,423 of 1,972 | 213 / 472 |
+| below, 16 | 1.1, 1.0, 1.9 | 0.54 | 0 of 334 | 2,405 of 2,624 | 695 / 1,179 |
 
 The appender's longest `write()` was 0.46 s; none of its REPORTs was answered aborted; no call returned an error in the 18 runs.
 
