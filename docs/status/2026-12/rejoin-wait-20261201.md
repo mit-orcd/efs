@@ -96,8 +96,56 @@ done. By reading, the dial is not armed with a cut flag, so the stop cannot end 
 fixed here. (The `--silent2` case, repeated by mistake first, passed 80 of 80 on each tree.)
 
 The [K109 page](../2026-11/k109-stalled-member-unmount-20261110.md) already records about 30 s of the `--sigstop` stop
-as spent in the raft-host phase on the frozen member, not attributed (45.5 s on its devel). The stacks above fit it;
-that it is the same wait was not shown. No K row or known-errors entry names it (Dec 1 search).
+as spent in the raft-host phase on the frozen member, not attributed (45.5 s on its devel). The series below shows
+that in orderly stops that time is this dial. No K row or known-errors entry names it (Dec 1 search).
+
+## Reproducer of the K109 stop (devel `b781e3508`, Dec 1)
+
+Linux, from a source tree to be tested; needs `eu-stack`, unprivileged user namespaces and libfuse (the script sets
+`EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse`). It writes the untracked `tests/live/k109_dbg.py` into the tree. About 7
+minutes. Not on a host that is running a gate.
+
+```bash
+EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse make -j24 efsd efs-fuse efs-bench efs-mgmt tests/faults/efsd
+```
+
+```bash
+python3 scripts/evidence/rejoin-wait/k109-dbg-patch.py .
+```
+
+```bash
+O=/tmp/efs-gate-k109rep K109_DRIVER=k109_dbg.py K109_CASE='--sigstop --runs 1 --keep' bash scripts/evidence/rejoin-wait/k109-rep.sh 7 16 "$PWD"
+```
+
+7 rounds of 16 runs at once (the earlier series ran two trees, 8 each, 14 rounds). `$O/results` ends in the counts.
+`K109_DUMP_AT='5'` (or `'10 42'`) also samples the stops that will end in order; a sample moves their end (below).
+
+| fcstor007, `b781e3508`, 16 at once | Runs | Forced (exit 3, `raft-host`) | Orderly stop, s: min / median / max | Samples with a sender dialing |
+| --- | --- | --- | --- | --- |
+| the command above (sample at 42 s) | 112 | 13 | 35.1 / 35.4 / 35.6 | at 42 s: 13 of 13 |
+| `K109_DUMP_AT='10 42'` | 112 | 6 | 45.1 / 45.3 / 45.5 | at 10 s: 112 of 112; at 42 s: 6 of 6 |
+| `K109_DUMP_AT=5`, 16 runs | 16 | 0 | 40.1 / 40.4 / 40.6 | at 5 s: 16 of 16 |
+
+"A sender dialing": one thread with both `host_sender` and `efs_conn_declare` on its stack. A sampled orderly stop
+(read at 5 s): that thread in `recv`, the teardown thread joining in `server_raft_host_stop`.
+
+Taking a sample stops the process for a moment, the `recv` with its receive timeout returns `EINTR`, `efs_recv_all`
+retries it, and the 30 s start again. So the orderly stop ends later by the time of the sample (35.4 s, 40.4 s at 5,
+45.3 s at 10): its length is set by that one `recv`. About 30 s of every orderly `--sigstop` stop is this wait; the
+rest holds the 5 s parked exit record. The forced counts of sampled series are not comparable with unsampled ones.
+
+The gates' own runs of `tests/test_k109_stalled_member_unmount.py`, waves 183 to 202 (`timings.tsv`, `tsan.log`,
+`asan.log` under ORCD `~/efs-artifacts/merge-wave*`):
+
+| Lane | Runs | Failed | Seconds: min / median / max | Not run |
+| --- | --- | --- | --- | --- |
+| `make test-all`, fstor007 and node9900 (one re-run) | 39 | 0 | 78.1 / 79.9 / 83.1 (row 125) | node9900, waves 192 and 193 |
+| TSan, node9900 (one wave twice) | 18 | 0 | 94 / 97 / 98 | waves 188, 192, 193 |
+| ASan, node9901 | 20 | 0 | 79 / 80 / 82 | none |
+
+No run failed or stood out in time. That each of them holds the 30 s wait is inferred from the series above; the gates
+keep no stop times for a passing run, and no stack was taken there. A lower forced rate in the gates (one run at a time
+among other tests) is not immunity. Raw: ORCD `~/efs-artifacts/k109-repro-20261201/` (`SHA256SUMS`).
 
 ## Reproduce
 

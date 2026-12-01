@@ -3905,8 +3905,8 @@
     "scripts/evidence/read-two-clients/lock_order.py": "7b9704c581821acfeb8dda3458c74fbb5a04ab1b8e9cb3c142b7a6ca24894946",
     "scripts/evidence/read-two-clients/posix2_local.py": "6882d380afc15c794688eeeb4efb3a0e1fdb68ffd9386feb670d0b4217158720",
     "scripts/evidence/rejoin-wait/gate.sh": "fa3442e07dcddecdc1b937e755ab69ddec9d873cdf875a620218c6edc88965c3",
-    "scripts/evidence/rejoin-wait/k109-dbg-patch.py": "0b02f1b0c9ddb8e5a45e2f7cbc1cb3ec784debb4562aaff24300a09c4c59de13",
-    "scripts/evidence/rejoin-wait/k109-rep.sh": "a264bf2f662d53eaad9b38c2708cda54750e6844b6ba43d06143bd5ee81d24aa",
+    "scripts/evidence/rejoin-wait/k109-dbg-patch.py": "ba51cf6a7b04342478ce962a10b7c055a8d3c165604b83bcbd1333ae5940888e",
+    "scripts/evidence/rejoin-wait/k109-rep.sh": "761222e0b7cfc5e929c09ac28167d4c99736351e36b7fad26ed3b8602339a688",
     "scripts/evidence/rejoin-wait/load.sh": "735022c24bb8ddfd1a206a57d6a1ad9ffc8c4d154a426bc18e2bd238c3a5ab21",
     "scripts/evidence/rejoin-wait/run.sh": "5f6a539ca53f9c87fbfca1cc0e24bfee70151b98d45350606372674b628039c6",
     "scripts/evidence/rename-unlink/force.py": "3d8f97a61e59d10fc5a783f760eedacc39d17e867a626bf5c0c68c9d8c5018ff",
@@ -5747,5 +5747,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3e33799f22c215d5e65cfa295346d031ad8e8ba6"
+  "source_commit": "273a4543bd8f11c7f97e22f08de5e6929e8dc4de"
 }
