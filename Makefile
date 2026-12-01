@@ -371,6 +371,7 @@ test-report-pressure:
 	python3 tests/test_k35_placement.py
 	python3 tests/test_put_tcp_frame.py
 	python3 tests/test_put_window_deadline.py
+	python3 tests/test_harness_build.py
 	python3 tests/test_put_window_callers.py ok
 	python3 tests/test_put_window_callers.py fail
 	python3 tests/test_put_window_callers.py retired
@@ -914,6 +915,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_start_readiness.py
 	python3 tests/test_gc_preferred_placement.py
 	python3 tests/test_k121_log_counts.py
+	python3 tests/test_k33_log_generations.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
 	python3 tests/test_d39_parallel.py
@@ -1820,6 +1822,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_raft_rotate_stall.py
 	python3 tests/test_leak_gate.py
 	python3 tests/test_sanitizer_gate.py
+	python3 tests/test_sanitizer_run.py
 	python3 tests/test_append_sequence.py
 	./tests/test_store_durability
 	python3 tests/test_storage_root_inventory.py

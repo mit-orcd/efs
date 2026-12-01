@@ -43,6 +43,7 @@ static void lookup_memo_mutation_begin(void) {begins++;}
 static void lookup_memo_mutation_end(void) {ends++;}
 static void wb_job_release_buf(char *p,char *base,size_t n) {(void)base;(void)n;free(p);freed++;}
 static struct efs_progress *submitter; /* the job's record */
+static int write_rc,kill_in_write; /* what the stored job answers, its call killed meanwhile */
 int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p) {(void)i;(void)o;(void)n;assert(*p=='X'&&deadline&&!efs_client_rpc_past_deadline());writes++;
  /* An unaligned job holds the inode stripe, and its waiters follow it. */
  assert(stripe.held&&stripe.holder==submitter);
@@ -50,7 +51,7 @@ int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p)
  assert(efs_wait_record()==submitter&&g_wb.work[0].rec==submitter);
  /* Watched for a drain of the inode, no longer as a queued job. */
  assert(g_wb.running[0].rec==submitter&&!g_wb.queued[0].rec&&g_wb.busy_seq[0]==5);
- efs_wait_event();return EFS_OK;}
+ efs_wait_event();if(kill_in_write)efs_wait_cancel(submitter);return write_rc;}
 static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t off,size_t n,const char *p) {(void)op;(void)rc;(void)i;(void)off;(void)n;(void)p;}
 const char *efs_strerror(int rc) {(void)rc;return "error";}
 '''
@@ -58,7 +59,7 @@ for name in ['wb_ranges_overlap','wb_claim_span','wb_overlap_inflight','wb_wait_
 code+=r'''
 static void run(int overlap,int locked,int expired) {
  int done=0,rc=EFS_OK;pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
- g_wb.head=0;g_wb.count=1;g_wb.shutdown=1;g_wb.nworkers=2;g_wb.err=0;
+ g_wb.head=0;g_wb.count=1;g_wb.shutdown=1;g_wb.nworkers=2;g_wb.err=0;g_wb.err_ino=0;
  g_wb.busy_ino[1]=overlap?42:0;g_wb.busy_len[1]=overlap?131072:0;
  char *p=malloc(1);*p='X';
  g_wb.q[0]=(struct efs_wb_job){.ino=42,.size=1,.buf=p,.done=&done,.done_rc=&rc,.done_cv=&cv,.deadline=stats_now_ms()+(expired?0:20),.rec=submitter,.seq=5};
@@ -73,8 +74,20 @@ static void run(int overlap,int locked,int expired) {
  assert(!g_wb.work[0].rec&&!g_wb.running[0].rec&&!g_wb.queued[0].rec&&!efs_wait_current());
  assert(done&&deadline==777&&!g_wb.count&&!g_wb.inflight&&!g_wb.inflight_bytes&&!g_wb.queued_bytes&&!g_wb.busy_ino[0]);
  assert(stats_now_ms()-start<200);
- assert(rc==((overlap||locked||expired)?EFS_ERR_BUSY:EFS_OK));
+ assert(rc==((overlap||locked||expired)?EFS_ERR_BUSY:write_rc));
  pthread_cond_destroy(&cv);
+}
+/* K171: a job that ends BUSY because its call was cancelled answers that call alone: no sticky error is left
+ * for another call's fsync() of the inode. Any other failure, and BUSY without a cancel, stays sticky. */
+static int dying(int tid) {return tid==7;}
+static void *one_run(void *arg) {(void)arg;run(0,0,0);return NULL;}
+static void cancelled_job(int result,int kill,int asked,int sticky) {
+ struct efs_wait_scope s;efs_wait_scope_enter(&s,0);submitter=efs_wait_record();
+ write_rc=result;kill_in_write=kill;
+ if(asked)efs_wait_cancel_ask(submitter,dying,7); /* an interrupt not yet looked at */
+ pthread_t t;assert(!pthread_create(&t,NULL,one_run,NULL)&&!pthread_join(t,NULL));
+ assert(g_wb.err==sticky&&g_wb.err_ino==(sticky?42:0));
+ efs_wait_scope_leave(&s);write_rc=EFS_OK;kill_in_write=0;
 }
 /* A producer standing in line while the worker pops. */
 static int queue_empty(const void *a) {(void)a;return !g_wb.count;}
@@ -91,6 +104,10 @@ int main(void) {assert(!efs_qlock_init(&stripe));run(1,0,0);run(0,1,0);run(0,0,1
  pthread_t t;assert(!pthread_create(&t,NULL,scoped_run,NULL)&&!pthread_join(t,NULL));
  assert(freed==8&&writes==2&&submitter->event_ms);
  efs_wait_scope_leave(&s);
+ cancelled_job(EFS_ERR_BUSY,1,0,EFS_OK);
+ cancelled_job(EFS_ERR_BUSY,0,1,EFS_OK);
+ cancelled_job(EFS_ERR_BUSY,0,0,EFS_ERR_BUSY);
+ cancelled_job(EFS_ERR_IO,1,0,EFS_ERR_IO);
  pthread_t waiter;g_wb.count=1;unsigned sleeps=SLEPT();
  assert(!pthread_create(&waiter,NULL,in_line,NULL));
  UNTIL(SLEPT()>sleeps); /* asleep in line */
@@ -101,4 +118,4 @@ with tempfile.TemporaryDirectory(prefix='efs-wb-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-DEFS_WAIT_HOOKS','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('WB worker: overlap/stripe/expired budgets, inherited TLS and exact completion cleanup PASS')
+print('WB worker: overlap/stripe/expired budgets, inherited TLS, exact completion cleanup and a cancelled job without a sticky error PASS')

@@ -2047,7 +2047,8 @@ static void *replay_fan_thread(void *arg)
         }
         /* Not the operation's record: a refused PUT's reclaim stamp (K176) or
          * one PUT's acknowledgements there would renew this wait for ever. */
-        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over)) {
+        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over) ||
+            efs_progress_cancelled(f->rec)) {
             if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
@@ -2953,7 +2954,7 @@ static int report_retry_pause(unsigned delay_us)
     if (deadline && deadline - now < (delay_us + 999u) / 1000u)
         delay_us = (unsigned)(deadline - now) * 1000u;
     usleep(delay_us);
-    return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+    return efs_client_rpc_past_deadline() || efs_wait_cancelled() ? EFS_ERR_BUSY : EFS_OK;
 }
 
 /* W77: one publication id per built REPORT; a re-send of the same records
@@ -10547,6 +10548,21 @@ static void export_forget_unreported(efs_ino_t ino, uint32_t ci)
     efs_client_unlock_dir(ino);
 }
 
+/* K217: bytes this mount discarded may sit in a cached chunk image. The count moves first, so a fetch that laid them
+ * over its image and stores it after the invalidate sees it moved (chunk_get_worker). */
+static uint64_t g_dcache_discards;
+
+uint64_t efs_dcache_discards(void)
+{
+    return __atomic_load_n(&g_dcache_discards, __ATOMIC_ACQUIRE);
+}
+
+static void dcache_forget_images(efs_ino_t ino, uint32_t ci)
+{
+    __atomic_add_fetch(&g_dcache_discards, 1, __ATOMIC_RELEASE);
+    efs_rdcache_invalidate(ino, ci);
+}
+
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
@@ -10556,11 +10572,12 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
     struct dcache_ent *e;
-    int noted = 0;
+    int noted = 0, settled;
 
     pthread_mutex_lock(&g_unit_mu);
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
+    settled = !e; /* K217: nothing newer of the chunk is left to publish */
     if (!e) /* nothing says how far its bytes reached: the whole chunk */
         end = base + data_chunk_size();
     if (e && e->object_gen == gen && e->object_seq == seq) {
@@ -10571,15 +10588,39 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         e->committed_seq = seq;
         if (!e->dirty && !e->data && e->pin_held)
             dcache_pin_release(e);
+        /* shortcut: with an older PUT of the chunk in flight the cached copy stays; drop it when that PUT ends. */
+        settled = !e->dirty && !e->snapshots && !efs_writer_state_owned(e->writer);
     }
     if (end)
         noted = efs_client_lost_note(ino, base, end);
+    int drop = settled && !noted;
     pthread_mutex_unlock(dcache_mu(s));
-    if (end && unit_kill(ino, ci, &at, &end)) /* and a unit goes from its first byte */
+    if (end && unit_kill(ino, ci, &at, &end)) { /* and a unit goes from its first byte */
         noted |= efs_client_lost_note(ino, at, end);
+        drop = 0; /* K201 discards a dead unit whole, at the next claim */
+    }
     pthread_mutex_unlock(&g_unit_mu);
     if (noted)
         wb_error_given_up(ino);
+    /* K217: no lost byte for K201 to discard from, so the cached copies go here, or read() on this mount keeps showing
+     * bytes nobody publishes: the body, the read cache's image and the row naming the given-up object. */
+    if (drop) {
+        pthread_mutex_lock(dcache_mu(s));
+        e = dcache_find_meta(s, ino, ci);
+        if (e && e->object_gen == gen && e->object_seq == seq && !e->dirty && !e->snapshots &&
+            !efs_writer_state_owned(e->writer)) { /* still nothing newer */
+            if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
+                e->stalled = 0;
+                wb_error_record_resolve(ino);
+            }
+            dcache_pin_release(e);
+        }
+        pthread_mutex_unlock(dcache_mu(s));
+        putid_drop_snapshot(ino, ci, gen, seq); /* first: a pull keeps a row an identity still owns */
+        dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
+        dcache_forget_images(ino, ci);
+        efs_client_map_opened(ino);             /* the next read() asks for the row again */
+    }
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.
@@ -10705,7 +10746,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
         dcache_drop_locked(ino, ci, 0);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
-    efs_rdcache_invalidate(ino, ci);
+    dcache_forget_images(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     int still = dcache_find_meta(s, ino, ci) != NULL;
     pthread_mutex_unlock(dcache_mu(s));
@@ -11489,7 +11530,8 @@ static void *put_pool_thread(void *arg)
 
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
-        if (efs_client_rpc_past_deadline()) {
+        /* K171: a job not started when its operation is cancelled stays so. */
+        if (efs_client_rpc_past_deadline() || efs_progress_cancelled(job->rec)) {
             job->rc = EFS_ERR_BUSY;
         } else {
             efs_client_put_cohort_enter(&job->bp->cohort);
@@ -11578,7 +11620,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     efs_client_rpc_set_deadline_ms(deadline);
     if (batch == 1 || put_pool_ensure() != 0) {
         for (i = 0; i < batch; i++) {
-            if (efs_client_rpc_past_deadline())
+            if (efs_client_rpc_past_deadline() || efs_wait_cancelled())
                 jobs[i].rc = EFS_ERR_BUSY;
             else
                 chunk_put_worker(&jobs[i]);
@@ -11605,7 +11647,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
                                     put_shard_has_room, &g_put_sh[si],
                                     deadline);
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
-        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline()) {
+        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
+            efs_wait_cancelled()) {
             pthread_mutex_unlock(&g_put_sh[si].mu);
             jobs[i].rc = shutdown ? EFS_ERR_IO :
                          room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;

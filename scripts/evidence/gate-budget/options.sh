@@ -2,7 +2,8 @@
 # options.sh WORK: size two candidate fixes for the near-limit unit tests, alone
 # and beside the disk load that reproduces the gate figure (files, 7 loaders):
 # fixture on a tmpfs, and no 1 ms pause in the yielding KV scan. Run under
-# `unshare -rnm` (the tmpfs mount is private to that namespace).
+# `setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child`
+# (the tmpfs mount stays inside that namespace).
 W=$(cd "$1" && pwd) || exit 2
 cd "$W/tree" || exit 2
 export TMPDIR=$W/tmp; mkdir -p "$TMPDIR" "$W/opt" "$W/shm"

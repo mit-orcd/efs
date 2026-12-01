@@ -501,6 +501,14 @@ int fuse_kill_write_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
     if (!size || off < 0 || !fi || !fi->fh ||
         (fi->flags & O_ACCMODE) == O_RDONLY)
         return 0;
+    /* K220: no permission question when the row this mount holds shows no set-ID bit; no row or no mode: ask.
+     * shortcut: a bit another client set that no reply has shown this mount is not cleared; the metadata member
+     * clearing at REPORT closes that (K220 design, option C). */
+    const struct fuse_ctx *ctx = ll_ctx();
+    struct efs_inode held;
+    if (ctx && ctx->uid != 0 && efs_client_stat_local((efs_ino_t)ino, &held) == EFS_OK &&
+        S_ISREG(held.mode) && !(held.mode & (S_ISUID | S_ISGID)))
+        return 0;
     return fuse_kill_privileges(ino);
 }
 

@@ -29,6 +29,8 @@ on is read from the forward-slow lines (a tree patched by trace_forward.py). Wit
 same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apart, from the stop until the first call
 has returned; every sample's start, errno and duration is printed. `held` is `second` with the other mount's
 descriptor opened before the stop (futimens(); an O_APPEND descriptor), so no sample waits on a name lookup. list-*: the same call with no member stopped.
+EFS_K205_LATE=follower|leader (stopped-*) releases the held request later than the resume; EFS_K205_AFTER=<regex>
+waits for a line of member 3 after the release.
 EFS_K205_HOLD=<offset>:<byte> (stopped-utimens, stopped-append) holds another forwarded request than the first batch:
 1:41 REPORT_PUBLISH, 1:6 DECIDE, 2:7 a RESOLVE batch, 8:11 a publication PREPARE batch; the run is only that case if the
 coordinator's forward-slow or forward-any line names that command, because another request can carry the byte.
@@ -398,7 +400,14 @@ try:
                 bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
     if case.startswith('stopped'):
+        late = os.environ.get('EFS_K205_LATE')
+        if late:  # release only once member 3 applied what group 2 committed; `leader`: and leads group 2 again
+            caught_up(TARGET)
+            if late == 'leader':
+                lead(2, TARGET, (COORD, TARGET, THIRD))
         release(gate_fifo)
+        if os.environ.get('EFS_K205_AFTER'):  # wait for member 3's line about the released copy
+            out['after'] = line(TARGET, os.environ['EFS_K205_AFTER'])
         if SECOND:
             text, _ = sampler.communicate(timeout=90)
             assert sampler.returncode == 0, f'second mount sampler: exit {sampler.returncode}'

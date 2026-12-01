@@ -240,11 +240,13 @@ static uint64_t efs_chunk_read_key(const struct efs_chunk_entry*e){return e->key
 static int rdcache_acquire(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,uint64_t*p){(void)i;(void)c;(void)d;(void)n;if(!acq)*p=hit_published;return acq;}
 static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 7;}
 static int overlay_chunk_deltas_ce(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,const struct efs_chunk_entry*e){(void)i;(void)c;(void)b;(void)n;(void)e;repaints++;return EFS_OK;}
-static int efs_dcache_overlay(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n){(void)i;(void)c;(void)b;(void)n;return own;}
-static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+static uint64_t discards;static int discard_at,invalidations; /* K217: 1 cached bytes discarded during the overlay, 2 during the store */
+static uint64_t efs_dcache_discards(void){return discards;}
+static int efs_dcache_overlay(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n){(void)i;(void)c;(void)b;(void)n;if(discard_at==1)discards++;return own;}
+static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(puts_seen||discard_at==0);invalidations++;}
 static void rdcache_cancel(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 static int efs_client_fetch_published_chunk_obs(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*have){(void)i;(void)c;(void)b;(void)n;o->key=7;*have=1;return EFS_OK;}
-static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;(void)owned;assert(observed==7);puts_seen++;put_published=published;return 0;}
+static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;(void)owned;assert(observed==7);puts_seen++;if(discard_at==2)discards++;put_published=published;return 0;}
 ''' + fn(read, 'static void *chunk_get_worker(void *arg)\n{') + r'''
 int main(void){
  uint8_t chunk[8];
@@ -253,6 +255,9 @@ int main(void){
   acq=0;hit_published=flags[k];repaints=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&repaints==(flags[k]!=7));}
  for(own=0;own<2;own++)for(int owned=0;owned<2;owned++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.owned=owned,.chunk=chunk};
   acq=1;puts_seen=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&put_published==!own);}
+ /* K217: an image stored after cached bytes were discarded is dropped again; one with no discard since is kept. */
+ for(discard_at=0;discard_at<3;discard_at++)for(int owned=0;owned<2;owned++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.owned=owned,.chunk=chunk};
+  acq=1;own=1;puts_seen=invalidations=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&invalidations==(discard_at!=0));}
  return 0;
 }
 '''
