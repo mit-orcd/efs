@@ -216,13 +216,13 @@ Tests: `tests/test_k38_report_bound.py` `tests/test_k122_report_loop.py` `tests/
 
 ## Stale replay
 
-Does: When the server answers STALE, the chunk is re-pulled and this client's ranges are replayed onto the committed base (`dcache_replay_stale_ex*`, in parallel by `replay_fan_*`); `stale_*` decide which records to resend and `replay_span_without_body` handles a span whose body is gone. Before a whole body is stored again, `replay_unheard` reads the PUT ticket verdict of the image sent and not accepted (`dcache_note_answered` records that its REPORT was answered).
+Does: When the server answers STALE, the chunk is re-pulled and this client's ranges are replayed onto the committed base (`dcache_replay_stale_ex*`, in parallel by `replay_fan_*`); `stale_*` decide which records to resend and `replay_span_without_body` handles a span whose body is gone. Before a whole body is stored again, `replay_unheard` reads the PUT ticket verdict of the image sent and not accepted (records that its REPORT was answered).
 
 State: slot fields under `shard_io` then `dcache_mu`; `replay_fan` has a per-run mutex.
 
 Entry points: `report_replay_stale`, `dcache_replay_stale_ex`.
 
-Functions: `stale_pair_cmp` `report_mono_ms` `replay_fan_thread` `replay_fan_run` `stale_sent_cmp` `span_refused` `stale_retry_owned` `stale_repull_replay` `report_replay_snapshot` `report_replay_stale` `replay_span_without_body` `dcache_note_answered` `replay_unheard` `dcache_replay_stale_ex_budgeted` `dcache_replay_stale_ex`
+Functions: `stale_pair_cmp` `report_mono_ms` `replay_fan_thread` `replay_fan_run` `stale_sent_cmp` `span_refused` `stale_retry_owned` `stale_repull_replay` `report_replay_snapshot` `report_replay_stale` `replay_span_without_body` `replay_unheard` `dcache_replay_stale_ex_budgeted` `dcache_replay_stale_ex`
 
 Logs: `dcache ... stale-class`, `report-stale`, `report-replay`, `report-span-lost`, `dcache ... replay-span`, `dcache ... replay committed=`.
 
