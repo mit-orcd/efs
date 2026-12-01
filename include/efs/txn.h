@@ -68,6 +68,9 @@
  * it, is accepted only as a lane row whose new bytes raise `seq` (else PROTO), so a copy after COMMIT never matches. */
 #define EFS_TXN_EXCL_VALUE_ONCE 14
 #define EFS_TXN_GUARD_VALUE_ONCE 15
+/* K218: REDUCE_OPID that a late copy cannot apply after the verdict, as the kinds above: the utimens() receipt. Its
+ * key must lie in the coordinator's group (else PROTO). Pending ones do not refuse each other. */
+#define EFS_TXN_REDUCE_OPID_ONCE 16
 /* W77: one chunk's publication staged under the request-wide decision
  * (chunk key), or the FileID truncate pin (inode key). meta_apply.h. */
 #define EFS_TXN_ALLOC_INODE 12 /* apply selects and exclusively reserves one inode */
@@ -257,7 +260,7 @@ int efs_txn_dseq_observe(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
 /* Is `kind` a PREPARE kind efs_txn_apply_prepare has a case for? Any other stops the group at apply (W127). */
 static inline int efs_txn_kind_known(int kind)
 {
-    return kind >= EFS_TXN_EXCL && kind <= EFS_TXN_GUARD_VALUE_ONCE;
+    return kind >= EFS_TXN_EXCL && kind <= EFS_TXN_REDUCE_OPID_ONCE;
 }
 
 /* A shard's allocator row, the only key an ALLOC_INODE PREPARE may name. */

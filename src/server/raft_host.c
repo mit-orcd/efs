@@ -5526,8 +5526,8 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
  * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 /* K205: one PREPARE that may be sent again, because neither a second nor a late first copy can change a row: a
  * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), an
- * exact-value write of a lane row that writes what it expects (a truncate mark), or a "once" image (utimens), which
- * apply refuses after the verdict or cannot match again (include/efs/txn.h). Every other exact value (an append
+ * exact-value write of a lane row that writes what it expects (a truncate mark), or a "once" image or receipt
+ * (utimens), which apply refuses after the verdict or cannot match again (include/efs/txn.h). Every other exact value (an append
  * reservation, whose late copy could put a cleared append bar back) and every other kind keeps the wait. */
 static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
 {
@@ -5543,7 +5543,7 @@ static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
     uint8_t row = cmd[off + 2];
     const uint8_t *v = cmd + off + klen;
     uint32_t n = clen - off - klen;
-    if (cmd[1] == EFS_TXN_EXCL_VALUE_ONCE || cmd[1] == EFS_TXN_GUARD_VALUE_ONCE)
+    if (cmd[1] == EFS_TXN_EXCL_VALUE_ONCE || cmd[1] == EFS_TXN_GUARD_VALUE_ONCE || cmd[1] == EFS_TXN_REDUCE_OPID_ONCE)
         return 1;
     if (cmd[1] == EFS_TXN_PUBLISH)
         return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;
@@ -22275,7 +22275,11 @@ static int host_mtime_prepare(void *user, const struct efs_txid *t,
     int kind = ctx->once ? EFS_TXN_EXCL_VALUE_ONCE : EFS_TXN_EXCL_VALUE, rc;
     if (ctx->images >= (int)(sizeof(ctx->refs) / sizeof(ctx->refs[0])))
         return EFS_ERR_INVAL;
-    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected,
+    if (image->reduce) {
+        /* K218: the receipt is a reduce record, so the pending utimens() of one mount do not refuse each other. */
+        kind = EFS_TXN_REDUCE_OPID_ONCE; pn = image->new_len;
+        memcpy(pay, image->value, pn);
+    } else if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected,
                                  image->expected_len, image->value, image->new_len)) {
         /* K132: the session row, rewritten with its own bytes, is a shared guard. */
         wr32be(pay, image->expected_len);
@@ -25055,25 +25059,18 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
         else if(cov){set_inode_rc(out,EFS_ERR_STALE,hint);return;}
     }
     if(rc==EFS_OK) {
-        uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];uint32_t kn=0,vn=sizeof(value);
-        struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};
-        rc=efs_kv_key_opid(efs_kv_inode_shard(ino),q->id.client_uuid,q->id.session_epoch,key,&kn);
-        if(rc==EFS_OK)rc=efs_txn_read(h->kv,key,kn,host_txn_read_coord,&txn,value,&vn);
-        if(rc==EFS_ERR_NOT_FOUND)rc=EFS_OK;
-        else if(rc==EFS_OK) {
-            struct efs_opid_reply receipt;int known=efs_opid_probe(value,vn,&q->id,&receipt);
-            if(known<0)rc=known;
-            else if(known) {
-                if(receipt.rc!=EFS_OK){set_inode_rc(out,receipt.rc,hint);return;}
-                int present=efs_meta_apply_get_inode_tx(h->kv,ino,host_txn_read_coord,&txn,&row);
-                if(present==EFS_ERR_NOT_FOUND){set_inode_rc(out,EFS_OK,hint);out->inode.ino=ino;return;}
-                if(present!=EFS_OK){set_inode_rc(out,present,hint);return;}
-                goto collect;
-            }
-        }
-        if(rc!=EFS_OK && txn.unhosted_coordinator) {
-            uint8_t need[2];host_need_both(need);
-            host_fwd_setattr(h,ino,mask,0,0,0,0,mtime,mtime_nsec,atime,atime_nsec,q,out,need,2);return;
+        /* K218: a committed utimens() whose receipt is still a pending reduce record is replayed from that record;
+         * an undecided one, or an exclusive intent on the window, answers BUSY. */
+        struct efs_opid_reply receipt;
+        int known=host_opid_replay(h,efs_kv_inode_shard(ino),q,&receipt);
+        if(known<0)rc=known;
+        else if(known) {
+            if(receipt.rc!=EFS_OK){set_inode_rc(out,receipt.rc,hint);return;}
+            struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};
+            int present=efs_meta_apply_get_inode_tx(h->kv,ino,host_txn_read_coord,&txn,&row);
+            if(present==EFS_ERR_NOT_FOUND){set_inode_rc(out,EFS_OK,hint);out->inode.ino=ino;return;}
+            if(present!=EFS_OK){set_inode_rc(out,present,hint);return;}
+            goto collect;
         }
     }
     int row_found=0;memset(&row,0,sizeof(row));
