@@ -3186,7 +3186,7 @@
     "scripts/evidence/gate-budget/gate-report.py": "239a4f79eb5b19bab0f3e8a469fbe990e2c04a49951e1e602fb05a0e00921326",
     "scripts/evidence/gate-budget/gate-sampled.sh": "5ab7d94f169c644e8e22fbc11c19f5a8720db8bd328abc887f17e8993eb0fc27",
     "scripts/evidence/gate-budget/harness-seconds.py": "872e3a46ebc11192f11ad26b7fbaa1a3919fe66a77cbe7e6710e667e0b07c33b",
-    "scripts/evidence/gate-budget/headroom.py": "8535fcdb2777d7ba936fc06401ea16530a28cf206cd5c5d80bba06e5e28a40c9",
+    "scripts/evidence/gate-budget/headroom.py": "ad3102b6dc155aad0e3cec5aa87bf50337bf3ce03551f90834c263c3cea995da",
     "scripts/evidence/gate-budget/join-series.sh": "612dd8c395b1ab288ba3ca7ab4b0edec763352024193e37d086be0d9c6deaee6",
     "scripts/evidence/gate-budget/k131-syncs.sh": "525120227cccf1ac141b3d9d707836b73f8fb3571210b2d047a2c47d0192ef98",
     "scripts/evidence/gate-budget/k131-wait.sh": "56567a93c34f4ce1dde1fde1230c7aa1eb3d73bb28327d6d486fe87ad53c1fe1",
@@ -4451,7 +4451,7 @@
     "src/wire/wire.c": "1ec4eae9cc90ae4b4f9ce1668f478f2710b36a5391e8cf4b09b8a839f6ddd626",
     "tests/append_reserve_pause.py": "9d43092997f1a98a716afdd9582fbc045c62c905341f6593c8d85f34f2701893",
     "tests/b6_full_oracle.py": "21603c554fb69fca8728a13dddde8fb9d4b24874f27bfe58ed9b09e87ca6d9a3",
-    "tests/budgets.tsv": "5124d4812947379dee2440bdc09d41ae7d67561ed1cc215cd5de504f8d138af4",
+    "tests/budgets.tsv": "7d1f494dd88abff0a5d3246a6f6b24d97e209ffc1134a99d8c0f4ede6fa80458",
     "tests/clean_cluster.sh": "46985882b3a9503f3a3da4cd138dda21ea4cacc04211fbb1d9d312f54280b2ed",
     "tests/cluster.sh": "606f5dba9552323a0b0d0bad91e40d6e74a98f55a8c4dbcfa3253f60468d3304",
     "tests/csrc.py": "2a5346d53122bd62af5ccf40a98cabde83e65831f0301f69eb809f6b142dde92",
@@ -5223,7 +5223,7 @@
     "tests/test_lookup_path_authority.py": "e9f222d806b9663dff52e0bac85c7d40ac6fa52d277ce16f1527c2c8128bd191",
     "tests/test_lookup_read_group.py": "d4348cf67e6ee604ec02b983919ac5ba45b9376c63576e90cbc2ee9f8dd5a1e6",
     "tests/test_lookup_replacement.py": "b489e12dd58c6dcf26e3720f012e47affcecc0794c820d7b956db35831dd4094",
-    "tests/test_make_test_recipe.py": "4a7c7e0dc4b82d25e101d1d593301566c574e0fd465eabac422313311f2fb159",
+    "tests/test_make_test_recipe.py": "bed3965b5dfe595dc8ea3d2582d85971146cea5ef555e59cc69c96dfb3bdff73",
     "tests/test_make_test_summary_runner.py": "74f70fbc4a0344a9a708df7cc71a545df72280c367ba4851bc6efd78091f05b4",
     "tests/test_map_fresh_open.py": "08c18cb7b0b4428a0a63f2ca6ee5703c9dc245fe681ce8b54354f0555bae5a47",
     "tests/test_member_limit.py": "ef9dac9f73620e46edf000a752917216bb80ec913f79c897048fce526f008d9b",
@@ -5699,5 +5699,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "c2c22a08011edb68c99b3bb1569160bd1b5b9c3c"
+  "source_commit": "cecc58c26e6466d1ed9b31882e1720f1608b3d0a"
 }
