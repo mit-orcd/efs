@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K190 piece 1: mutants of rule 1 and the devel control.
 
-piece1_mutants.py unit             each unit mutant in turn on this tree's raft_host.c, its test must fail; restored
+piece1_mutants.py unit             each unit mutant in turn on this tree's source, its test must fail; restored
 piece1_mutants.py apply NAME TREE  apply one mutant to TREE (a copy; build it and run the live test there)
 piece1_mutants.py control TREE     add to TREE (an unpacked devel) only this tree's refusal fault hook, no rule 1
 """
@@ -14,7 +14,9 @@ MUTANTS = {  # name: (old, new, the test that must fail[, the file if not raft_h
     'claim-at-boundary': ('                end = reach;\n', '                (void)0;\n', 'tests/test_k190_cut.py'),
     'owed-end-ignored': (' && size && !size->owed_end ?', ' && size ?', 'tests/test_k190_cut.py'),
     'no-written-end': ('crecs[c].written_len = (uint32_t)', 'crecs[c].written_len = 0 * (uint32_t)',
-                       'tests/test_k190_size_past_refused.py killed-sparse', 'src/client/write.c'),
+                       'tests/test_k188_written_end.py', 'src/client/write.c'),
+    'written-len-zero-is-nothing': ('r[i].written_len && size ? r[i].written_len', 'size ? r[i].written_len',
+                                    'tests/test_k190_cut.py'),
     'no-move-down': ('                            from = lo;\n', '', 'tests/test_k190_cut.py'),
     'id-without-claims': ('                hsh ^= x->cmd[i][j];\n', '                hsh ^= 0;\n',
                           'tests/test_k32_entry_count.py'),
@@ -65,12 +67,12 @@ def control(tree):
 
 
 def unit():
-    path = root / 'src/server/raft_host.c'
-    clean = path.read_bytes()
     alive = []
-    for name, (_, _, test, *_) in MUTANTS.items():
+    for name, (_, _, test, *file) in MUTANTS.items():
         if 'size_past' in test or '.py' not in test:  # live cases and C tests: apply, build and run by hand
             continue
+        path = root / (file[0] if file else 'src/server/raft_host.c')
+        clean = path.read_bytes()
         try:
             apply(root, name)
             r = subprocess.run([sys.executable] + test.split(), cwd=root, capture_output=True, text=True, timeout=240)

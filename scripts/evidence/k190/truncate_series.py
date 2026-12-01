@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K190: two writers rewrite one file while a third mount shrinks and re-extends it and a fourth reads it.
 
-truncate_series.py SECONDS OUT.json [--forced]    run from a built tree (it uses that tree's binaries and harness)
+truncate_series.py SECONDS OUT.json [--forced|--otrunc|--rename]    run from a built tree (its binaries and harness)
 truncate_series.py --self-check        the rules below on hand-made histories, no cluster
 
 Three members on one host. 16 chunks of 128 KiB; writer 0 owns the lower half of every chunk, writer 1 the upper
@@ -15,6 +15,16 @@ prepare_stale need epoch_refusal_log.py applied to the tree before its build.
 --forced (this branch's daemon, or one given the pause by stall_probe.py): around each shrink the pause file of EFS_FAULT_REPORT_PAUSE_FILE names the file,
 so a REPORT that lost a record waits between its pack, cut included, and its proposal while the ftruncate(S) runs. The
 file goes away when the call returns, or after 1 s (held_truncates counts those).
+
+--otrunc: the shrink is open(O_WRONLY|O_TRUNC) and close() by the third mount (S = 0); the rest is unchanged.
+
+--rename: no truncate. The third mount creates a file with a full first image, fsync()s it and rename()s it over the
+name while both writers write and fsync() on their descriptors; they go on doing so on the replaced file for up to
+0.3 s after the call returned, then close and open the name again. The reader opens each file before it is replaced and
+reads it through that descriptor until FRESH_S after both writers left it. Each file is judged by itself, with no
+truncate: lost (a short read counts) and wrong_place (bytes of a pass another file got). victim_writes_after and
+victim_reads_after count the calls on a replaced file that started after its rename() returned; apply_busy_victim the
+publications of a replaced file an apply refused as busy (the rename's pin among the causes; 0: not seen to meet it).
 
 Judged (everything else a read shows is allowed):
   stale        bytes at or past S, from a pass whose fsync() returned before that ftruncate(S) was called, in a read
@@ -35,7 +45,7 @@ At the end the truncator leaves the file at 2 MiB, the writers fsync(), the read
 finding, an errno or a wrong end the mounts' and members' logs stay beside OUT.json. Exit 1 on an errno, a hung thread
 or a wrong end; findings do not change the exit status.
 """
-import bisect, json, os, random, shutil, struct, sys, tempfile, threading, time
+import bisect, collections, json, os, random, shutil, struct, sys, tempfile, threading, time
 from pathlib import Path
 
 CS, CHUNKS, HALF, BLOCK, SYNC_EVERY = 128 * 1024, 16, 64 * 1024, 4096, 8
@@ -183,14 +193,18 @@ def self_check():
     both[(CS + HALF) // BLOCK] = word(1, 0, 1)  # the other writer's bytes higher up
     assert check([shrink], w, [(13.0, 13.1, both)])[0]['own_zeros'] == 0
     assert check([], writes(), [(1.0, 1.1, image(b0=word(1, 0, 0)))])[0]['wrong_place'] == 1
+    # --rename: a pass this file never got; a replaced file read short after its fsync()
+    assert check([], writes(), [(1.0, 1.1, image(b0=word(0, 7, 0)))])[0]['wrong_place'] == 1
+    assert check([], writes(), [(5.0, 5.1, cut(image(), 0))])[0]['lost'] == blocks
     print('self-check PASS')
 
 
 def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
     from k33_daemons import Cluster, Mount, fuse_ok
-    seconds, out, forced = float(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:] == ['--forced']
-    assert fuse_ok() and sys.argv[3:] in ([], ['--forced'])
+    seconds, out, mode = float(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+    assert fuse_ok() and mode in ([], ['--forced'], ['--otrunc'], ['--rename'])
+    forced, otrunc, rename = (mode == [f'--{m}'] for m in ('forced', 'otrunc', 'rename'))
     work = Path(tempfile.mkdtemp(prefix='efs-k190-trunc-', dir=os.environ.get('TMPDIR'))).resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
@@ -221,18 +235,20 @@ def main():
             errors.append(f'{what}: errno {e.errno} after {mono() - t:.3f} s at {time.time():.3f}')
             return False
 
+    def sync(w, fd, pending):
+        t = mono()
+        ok = attempt(f'writer {w}: fsync', lambda: os.fsync(fd))
+        if ok:
+            for rec in pending:
+                rec[3] = mono()
+        syncs.append(round(mono() - t, 4))
+        pending.clear()
+        return ok
+
     def writer(w, stop):
         try:
             fd = os.open(mounts[f'w{w}'].path / 'shared', os.O_WRONLY)
             p, pending = 0, []
-
-            def sync():
-                t = mono()
-                if attempt(f'writer {w}: fsync', lambda: os.fsync(fd)):
-                    for rec in pending:
-                        rec[3] = mono()
-                syncs.append(round(mono() - t, 4))
-                pending.clear()
             seen = 0
             while not stop.is_set():
                 p += 1
@@ -250,10 +266,10 @@ def main():
                     rec[2] = mono()
                     pending.append(rec)
                     if len(pending) == SYNC_EVERY:
-                        sync()
+                        sync(w, fd, pending)
                     if stop.is_set():
                         break
-            sync()
+            sync(w, fd, pending)
             attempt(f'writer {w}: close', lambda: os.close(fd))
         except Exception as e:  # noqa: BLE001 - every thread's failure is reported
             errors.append(f'writer {w}: {e!r}')
@@ -265,7 +281,7 @@ def main():
             ino = os.fstat(fd).st_ino
             while not stop.is_set():
                 time.sleep(rng.uniform(0.05, 0.2))
-                s = rng.randrange(0, (SIZE - CS) // BLOCK) * BLOCK
+                s = 0 if otrunc else rng.randrange(0, (SIZE - CS) // BLOCK) * BLOCK
                 if forced:
                     pause.with_suffix('.new').write_text(str(ino))
                     pause.with_suffix('.new').rename(pause)
@@ -273,7 +289,11 @@ def main():
                     release.start()
                     time.sleep(0.03)  # REPORTs that lost a record arrive at the gate
                 k = dict(s=s, a=mono(), b=INF, g=INF, ok=False)
-                k['ok'] = attempt(f'ftruncate({s})', lambda: os.ftruncate(fd, s))
+                if otrunc:
+                    k['ok'] = attempt('open(O_TRUNC)', lambda: os.close(
+                        os.open(mounts['t'].path / 'shared', os.O_WRONLY | os.O_TRUNC)))
+                else:
+                    k['ok'] = attempt(f'ftruncate({s})', lambda: os.ftruncate(fd, s))
                 k['b'] = mono()
                 if forced:
                     release.cancel()
@@ -289,26 +309,112 @@ def main():
         except Exception as e:  # noqa: BLE001
             errors.append(f'truncator: {e!r}')
 
+    def read_fd(fd, r0):
+        data = b''
+        while len(data) < SIZE:
+            part = os.pread(fd, SIZE - len(data), len(data))
+            if not part:
+                break
+            data += part
+        r1 = mono()
+        words = [struct.unpack_from('<Q', data, x)[0] for x in range(0, len(data) // 8 * 8, BLOCK)]
+        return (r0, r1, words + [0] * (SIZE // BLOCK - len(words))), data
+
     def read(path):
         r0 = mono()
         fd = os.open(path, os.O_RDONLY)
         try:
-            data = b''
-            while len(data) < SIZE:
-                part = os.pread(fd, SIZE - len(data), len(data))
-                if not part:
-                    break
-                data += part
+            return read_fd(fd, r0)
         finally:
             os.close(fd)
-        r1 = mono()
-        words = [struct.unpack_from('<Q', data, x)[0] for x in range(0, len(data) // 8 * 8, BLOCK)]
-        return (r0, r1, words + [0] * (SIZE // BLOCK - len(words))), data
 
     def reader(stop):
         try:
             while not stop.is_set():
                 reads.append(read(mounts['r'].path / 'shared')[0])
+        except Exception as e:  # noqa: BLE001
+            errors.append(f'reader: {e!r}')
+
+    # --rename: the file the name stands for, the one the reader holds, per writer the one it holds; per file its
+    # writes and the reads of it
+    current, reader_on, writer_on, turn, renames = [0], [None], [None, None], [0], []
+    files, seen_in = {}, collections.defaultdict(list)
+
+    def first_image(path):
+        with open(path, 'wb') as f:
+            f.write(b''.join(block(w, 0, ch) for ch in range(CHUNKS) for w in (0, 1)))
+            f.flush()
+            os.fsync(f.fileno())
+            ino = os.fstat(f.fileno()).st_ino
+        t = mono()
+        files[ino] = {(w, ch): [[0, t, t, t]] for w in (0, 1) for ch in range(CHUNKS)}
+        return ino
+
+    def renamer(stop):
+        rng = random.Random(os.urandom(8))
+        try:
+            while not stop.is_set():
+                if reader_on[0] != current[0]:
+                    time.sleep(0.01)  # every file is open at the reader before it is replaced
+                    continue
+                time.sleep(rng.uniform(0.05, 0.2))
+                new = mounts['t'].path / f'next{len(renames)}'
+                ino = first_image(new)
+                k = dict(victim=current[0], ino=ino, a=mono(), b=INF, ok=False)
+                k['ok'] = attempt('rename', lambda: os.rename(new, mounts['t'].path / 'shared'))
+                k['b'] = mono()
+                renames.append(k)
+                if k['ok']:
+                    current[0] = ino
+                time.sleep(rng.uniform(0.05, 0.3))  # the writers still on the replaced file
+                turn[0] += 1
+        except Exception as e:  # noqa: BLE001
+            errors.append(f'renamer: {e!r}')
+
+    def writer_renamed(w, stop):
+        try:
+            p = 0
+            while not stop.is_set():
+                seen = turn[0]
+                fd = os.open(mounts[f'w{w}'].path / 'shared', os.O_WRONLY)
+                writer_on[w] = ino = os.fstat(fd).st_ino
+                pending, ok = [], True
+                while ok and turn[0] == seen and not stop.is_set():
+                    p += 1
+                    for ch in range(CHUNKS):
+                        if not ok or turn[0] != seen or stop.is_set():
+                            break
+                        rec = [p, mono(), INF, INF]
+                        files[ino][(w, ch)].append(rec)
+                        ok = attempt(f'writer {w}: pwrite ino {ino}', lambda: os.pwrite(
+                            fd, block(w, p, ch), ch * CS + w * HALF) == HALF or errors.append(f'writer {w}: short write'))
+                        rec[2] = mono()
+                        pending.append(rec)
+                        if ok and len(pending) == SYNC_EVERY:
+                            ok = sync(w, fd, pending)
+                if ok:
+                    sync(w, fd, pending)
+                attempt(f'writer {w}: close ino {ino}', lambda: os.close(fd))
+                writer_on[w] = None
+        except Exception as e:  # noqa: BLE001
+            errors.append(f'writer {w}: {e!r}')
+
+    def reader_renamed(stop):
+        try:
+            while not stop.is_set():
+                fd = os.open(mounts['r'].path / 'shared', os.O_RDONLY)
+                try:
+                    reader_on[0] = ino = os.fstat(fd).st_ino
+                    quiet = None
+                    while not stop.is_set():
+                        last = quiet is not None and mono() - quiet > FRESH_S + 0.1
+                        seen_in[ino].append(read_fd(fd, mono())[0])
+                        if last:
+                            break
+                        left = ino != current[0] and ino not in writer_on
+                        quiet = (quiet or mono()) if left else None
+                finally:
+                    os.close(fd)
         except Exception as e:  # noqa: BLE001
             errors.append(f'reader: {e!r}')
 
@@ -321,15 +427,12 @@ def main():
         # every mount is up before any thread reads one: a process start beside a read can corrupt its buffer
         for name, node in (('w0', 1), ('w1', 2), ('t', 3), ('r', 1)):
             mounts[name] = Mount(c, node, name, env=env)
-        with open(mounts['t'].path / 'shared', 'wb') as f:
-            f.write(b''.join(block(w, 0, ch) for ch in range(CHUNKS) for w in (0, 1)))
-            f.flush()
-            os.fsync(f.fileno())
-        t0 = mono()
-        writes.update({(w, ch): [[0, t0, t0, t0]] for w in (0, 1) for ch in range(CHUNKS)})
+        current[0] = first_image(mounts['t'].path / 'shared')
+        writes.update(files[current[0]])  # one file unless --rename: the same lists
         quit_t, quit_w, quit_r = threading.Event(), threading.Event(), threading.Event()
+        third, write, look = (renamer, writer_renamed, reader_renamed) if rename else (truncator, writer, reader)
         threads = [threading.Thread(target=f, args=a, daemon=True) for f, a in
-                   ((truncator, (quit_t,)), (writer, (0, quit_w)), (writer, (1, quit_w)), (reader, (quit_r,)))]
+                   ((third, (quit_t,)), (write, (0, quit_w)), (write, (1, quit_w)), (look, (quit_r,)))]
         for t in threads:
             t.start()
         time.sleep(seconds)
@@ -344,7 +447,7 @@ def main():
             mounts['fresh'] = Mount(c, 2, 'fresh', env=env)
             path = mounts['fresh'].path / 'shared'
             time.sleep(FRESH_S * 2)  # the writers' last fsync() is then past the freshness window
-            reads.append(read(path)[0])
+            (seen_in[current[0]] if rename else reads).append(read(path)[0])
             for w in (0, 1):
                 fd = os.open(mounts[f'w{w}'].path / 'shared', os.O_WRONLY)
                 for ch in range(CHUNKS):
@@ -356,7 +459,18 @@ def main():
             want = b''.join(block(w, 1 << 32, ch) for ch in range(CHUNKS) for w in (0, 1))
             if data != want or os.stat(path).st_size != SIZE:
                 wrong_end = [len(data), os.stat(path).st_size]
-        count, examples, inside = check(shrinks, writes, reads)
+        if rename:
+            count, examples, inside = collections.Counter(), [], 0
+            for ino, per_file in files.items():
+                got, ex, _ = check([], per_file, seen_in[ino])
+                count.update(got)
+                count.update({k: 0 for k in got})  # keep the zero counts
+                examples += [dict(e, ino=ino) for e in ex][:20 - len(examples)]
+            count = {k: count[k] for k in got}
+            reads = [r for v in seen_in.values() for r in v]
+        else:
+            count, examples, inside = check(shrinks, writes, reads)
+        replaced = [k for k in renames if k['ok']]
         text = ''.join(m.text() for m in mounts.values())
         logs = ''.join(c.log(i) for i in (1, 2, 3))
         one = c.log(1).splitlines()  # every member applies every entry: one member's lines count each refusal once
@@ -367,7 +481,13 @@ def main():
         syncs.sort()
         summary = dict(
             count, truncates=sum(k['ok'] for k in shrinks), reads=len(reads), reads_shrunk=inside,
-            writes=sum(len(v) - 1 for v in writes.values()), fsyncs=len(syncs),
+            writes=sum(len(v) - 1 for f in (files.values() if rename else [writes]) for v in f.values()),
+            renames=len(replaced),
+            victim_writes_after=sum(r[1] > k['b'] for k in replaced for v in files[k['victim']].values() for r in v),
+            victim_reads_after=sum(r[0] > k['b'] for k in replaced for r in seen_in[k['victim']]),
+            apply_busy_victim=sum('raft-host: apply publish rc=-13 ' in x and
+                                  any(f' ino={k["victim"]} ' in x for k in replaced) for x in one),
+            fsyncs=len(syncs),
             fsync_p99=syncs[int(.99 * len(syncs))] if syncs else -1, fsync_max=syncs[-1] if syncs else -1,
             errors=len(errors), hung=hung, wrong_end=len(wrong_end),
             pub_cut=logs.count('raft-host: pub-cut '), pub_excused=logs.count('raft-host: pub-excused '),
@@ -379,7 +499,8 @@ def main():
             report_stale=text.count('report-stale: chunks='), report_stuck=text.count('report-stuck '),
             no_progress=text.count('report-no-progress'))
         out.write_text(json.dumps({'summary': summary, 'errors': errors[:200], 'wrong_end': wrong_end,
-                                   'examples': examples, 'shrinks': shrinks, 'wall_minus_monotonic': time.time() - mono()},
+                                   'examples': examples, 'shrinks': shrinks, 'renames': renames,
+                                   'wall_minus_monotonic': time.time() - mono()},
                                   default=str))
         print('SERIES ' + json.dumps(summary), flush=True)
         for e in errors[:5]:

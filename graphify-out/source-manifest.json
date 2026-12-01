@@ -685,7 +685,7 @@
     "scripts/evidence/k190/stuck_stage.py": 9,
     "scripts/evidence/k190/trace_hooks.py": 4,
     "scripts/evidence/k190/truncate_attribute.py": 1,
-    "scripts/evidence/k190/truncate_series.py": 19,
+    "scripts/evidence/k190/truncate_series.py": 24,
     "scripts/evidence/k191/fence_smoke.sh": 3,
     "scripts/evidence/k192/intel2.sh": 6,
     "scripts/evidence/k192/refusal.py": 8,
@@ -3544,7 +3544,7 @@
     "scripts/evidence/k190/extend_reader.py": "58c679d52ba66377d96fe59381b41eeef406bb2dbb1419a39f2c1f32a9b79185",
     "scripts/evidence/k190/late_loss_hooks.py": "3fdb94f8055f3818d03881faade03ef5f5efd812930240f0cb3b380aa0cad928",
     "scripts/evidence/k190/noexempt.py": "7b34009c937ca66dfcb4552b30d5cfafaefc36053ada4e3a894f0419cd9d335d",
-    "scripts/evidence/k190/piece1_mutants.py": "72c60284e27fe8537a6489b781b33bf48aaa1dec70fa4206e77cdf2a66c191bc",
+    "scripts/evidence/k190/piece1_mutants.py": "af936db81a82f3c8da0262c657407141bd41390bc9e05c7d634265dabbd4b6c7",
     "scripts/evidence/k190/reader_mutants.py": "5c35e83c2740bbada0ef4b12d2a5fbf288440f1d42ae508f2074b4b6942f4691",
     "scripts/evidence/k190/rule3_run.sh": "4bd8845b8e83e06edca23e2ddaa2251346a42fb6d0e6f43e6f9e4da3f77527bf",
     "scripts/evidence/k190/shared_series.py": "b369525e33cc6e3d69bc7b4175b81828ca68a03626d2905d16483fb40c41f9ff",
@@ -3553,7 +3553,7 @@
     "scripts/evidence/k190/stuck_stage.py": "eb7d46c46d94391b8ba7d4f6c92779692fa7c4e29975c5b8fe744035cab21684",
     "scripts/evidence/k190/trace_hooks.py": "ea132104087369ce417d83e2257becd056b5c699348aa2a09eee1a00455927d9",
     "scripts/evidence/k190/truncate_attribute.py": "22e8605c96993d2a477a2054b5a049eae292bba3f4c583ebb1d1ac3324aec14c",
-    "scripts/evidence/k190/truncate_series.py": "d7b13a408ad327ab45f50b2a1c59519b8bcb3b4e0f52c0c6d2be2cb1c63e5be6",
+    "scripts/evidence/k190/truncate_series.py": "a87d9c2fd812fbf3f20d089c5e5fbfbd8e85db8955a2854905be2dd5d21137f9",
     "scripts/evidence/k191/fence_smoke.sh": "83d0d5a22e2b3ffc4dee46d63d957ba26ec3e7d69ce162148f43129fa07a7101",
     "scripts/evidence/k192/intel2.sh": "d485694eb0592b0a13c6771bb410cd81ed081d508124868e37b6aaab8755f424",
     "scripts/evidence/k192/refusal.py": "dfba4a2c710b0ab7a152a810f5302092eea6c522744385943f4e88883a86e1fb",
@@ -5104,7 +5104,7 @@
     "tests/test_k187_held_read_grow.py": "b312ad8c4804eef2c37eac0681fa5af7bdd5aefb490e6dc0a574542bb6717110",
     "tests/test_k188_flush_after_truncate.py": "ef823b6acd8011dd9633279d0689c77172acb8b61b111f6a08fb82fd6e50d349",
     "tests/test_k188_held_append.py": "60d31b2ab12825227d93fec1d68f9a47474b13dbfe5724cc1801363a54f452d4",
-    "tests/test_k188_written_end.py": "9b1f8fe696168c02be256c27d5603fbb1caa61d3368c78d718efe8a9b73fa1c4",
+    "tests/test_k188_written_end.py": "1287f012b8a0d3af23904913344b9d68b4b3a30d00a138219991fea3cfccd66c",
     "tests/test_k189_commit_aborted.py": "ce7edcf661d4e20bc8207e96c25d83abf9c285ae5db95355f236b9aa5a0fe426",
     "tests/test_k189_mkdir_exclusive.py": "4c33a398f52e2ef71e580d508ab8798e97bcd2fe6d0efc7d07bee4e5eebd8fd8",
     "tests/test_k189_name_matrix.py": "05dc0e46aba27a1a1eec67aaa1a8a3fe59e4a706b6e00ea7c0a18632793db0dc",
@@ -5703,11 +5703,11 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4572,
+    "calls": 4573,
     "rationale_for": 1
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "aee23379602813dd9324fa3f504ab09fe640d9c7"
+  "source_commit": "a07ecfc15055c41a2784b9ec6aa779674ec25c6a"
 }
