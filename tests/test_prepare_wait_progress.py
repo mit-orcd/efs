@@ -109,7 +109,7 @@ static int host_command_cohort_add(struct efs_raft_host*h,struct host_idx_ref*r,
 '''+(counter.group(0) if counter else '')+'\n'+fn('host_wait_applied_mode')+fn('host_wait_applied_own')+r'''
 static int host_wait_verdict(struct efs_raft_host*h,uint8_t g,uint64_t idx,uint64_t term,int*hint)
 {(void)term;return host_wait_applied_own(h,g,idx,hint);}
-'''+fn('host_propose_wait_idx_impl')+fn('host_propose_wait_idx')+fn('host_propose_wait')+fn('host_prep_raw')+fn('host_append_prepare_ref')+fn('host_append_prepare')+r'''
+'''+fn('host_propose_wait_idx_impl')+fn('host_propose_wait_idx')+fn('host_propose_wait')+fn('host_prep_raw')+fn('host_append_prepare_ref')+fn('host_append_prepare_here')+fn('host_append_prepare')+r'''
 int main(void){
  struct efs_raft_host h={0};int hint=-1;struct host_resize_ctx ctx={&h,&hint};
  struct efs_txid t={0};struct efs_txn_parts parts={0};struct efs_meta_append_image im={.klen=11};

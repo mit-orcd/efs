@@ -21671,13 +21671,19 @@ static int host_append_prepare_pack(const struct efs_txid *t,
 /* An append transaction reads this member's store after its PREPAREs: the re-check of a release (K191, K211) and the
  * lease check of a close step. A PREPARE answered OK that this member did not apply cannot support that read, so it
  * is EBUSY here: the transaction aborts and its caller runs it again (K211). */
+static int host_append_prepare_here(void *user,const struct efs_txid *t,
+                                     const struct efs_txn_parts *parts,
+                                     const struct efs_meta_append_image *im,int once)
+{
+    unsigned unapplied=host_ok_unapplied;
+    int rc=host_append_prepare_ref(user,t,parts,im,once,NULL);
+    return rc==EFS_OK && host_ok_unapplied!=unapplied?EFS_ERR_BUSY:rc;
+}
 static int host_append_prepare(void *user,const struct efs_txid *t,
                                 const struct efs_txn_parts *parts,
                                 const struct efs_meta_append_image *im)
 {
-    unsigned unapplied=host_ok_unapplied;
-    int rc=host_append_prepare_ref(user,t,parts,im,0,NULL);
-    return rc==EFS_OK && host_ok_unapplied!=unapplied?EFS_ERR_BUSY:rc;
+    return host_append_prepare_here(user,t,parts,im,0);
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
@@ -21747,7 +21753,7 @@ static int host_append_reserve_prepare(void *user,const struct efs_txid *t,
 {
     struct host_append_reserve_ctx *ctx=user;
     if(ctx->leading) {
-        int rc=host_append_prepare_ref(&ctx->base,t,parts,im,ctx->once,NULL);
+        int rc=host_append_prepare_here(&ctx->base,t,parts,im,ctx->once);
         if(rc==EFS_OK)--ctx->leading;
         return rc;
     }

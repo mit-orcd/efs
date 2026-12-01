@@ -17,7 +17,7 @@ for c in slow fenced session overwrite; do live k121_$c tests/test_k121_late_tru
 live k188_rewrite tests/test_k188_held_append.py rewrite
 live k188_cut tests/test_k188_held_append.py cut
 live k188_cases tests/test_k188_held_append.py open closed stale-cut lost relen held
-{ for t in txn txn_retire meta_apply append_transaction query_catalog; do echo "$t|tests/test_$t"; done
+{ for t in txn txn_retire meta_apply append_transaction append_cleanup query_catalog; do echo "$t|tests/test_$t"; done
   for t in append_cohort append_prepare_batch append_owner_guard append_extent mtime_prepare_batch \
     prepare_wait_progress; do echo "$t|tests/test_$t.py"; done
   for t in k205_forward_cut k205_prepare_stopped k205_utimens_stopped; do echo "${t}_live|tests/test_$t.py"; done
@@ -33,7 +33,7 @@ for mode in tsan asan; do
   EFS_SAN_LOGDIR=$L EFS_SAN_ONLY="meta_apply" timeout 1500 bash tests/sanitizer_check.sh $mode > "$O/san-$mode.log" 2>&1
   echo "san $mode build rc=$? $(grep '^VERDICT' "$O/san-$mode.log")"
   (cd "$L/build" && make -s -j8 EXTRA_DEFS="$f" LDFLAGS="-lpthread -lm -ldl -libverbs $s" \
-      tests/test_txn tests/test_txn_retire tests/test_append_transaction tests/test_query_catalog > "$O/san-$mode-bins.log" 2>&1
+      tests/test_txn tests/test_txn_retire tests/test_append_transaction tests/test_append_cleanup tests/test_query_catalog > "$O/san-$mode-bins.log" 2>&1
     echo "san $mode bins rc=$?"
     PATH=$O/shim-$mode:$PATH EFS_SAN_LIST=$O/san.list EFS_SAN_LOGDIR=$L-own timeout 1500 bash tests/sanitizer_check.sh $mode) \
     > "$O/san-$mode-own.log" 2>&1

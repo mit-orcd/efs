@@ -11,6 +11,8 @@ APPEND = "src/meta/meta_apply/append.c"
 LANES = "src/meta/meta_apply/lanes.c"
 TXN = "tests/test_txn"
 APP = "tests/test_append_transaction"
+CLEAN = "tests/test_append_cleanup"
+PLAN = "src/meta/append_plan.c"
 HOST = "src/server/raft_host.c"
 BATCH = "tests/test_append_prepare_batch.py"
 GUARD = "tests/test_append_owner_guard.py"
@@ -27,14 +29,19 @@ MUTANTS = [
     ("counter rise not accepted", LANES, RAISES, RAISES.replace(" || now.bar_gen > old.bar_gen", ""), TXN),
     ("sequence rise not accepted", LANES, RAISES, RAISES.replace("now.seq > old.seq || ", ""), TXN),
     ("counter not stored", ROWS, "be64(p + 88, l->bar_gen);", "be64(p + 88, 0);", APP),
+    ("clear leaves the counter", APPEND, "    append_bar_put(ln, 0);\n", "    ln->append_bar = 0;\n", APP),
+    ("cleanup STALE not certified", PLAN, "(c->refused==EFS_ERR_BUSY || c->refused==EFS_ERR_STALE)",
+     "(c->refused==EFS_ERR_BUSY)", CLEAN),
     ("old 88-byte row accepted", ROWS, "if (n != LANE_VAL && (n < 24 || n > 48))",
      "if (n != LANE_VAL && n != 88 && (n < 24 || n > 48))", TXN),
     ("guard stays plain", HOST, "*kind=once?EFS_TXN_GUARD_VALUE_ONCE:EFS_TXN_GUARD_VALUE;",
      "*kind=EFS_TXN_GUARD_VALUE;", GUARD),
     ("image stays plain", HOST, "*kind=once?EFS_TXN_EXCL_VALUE_ONCE:EFS_TXN_EXCL_VALUE;",
      "*kind=EFS_TXN_EXCL_VALUE;(void)once;", GUARD),
-    ("leading guards sent plain", HOST, "host_append_prepare_ref(&ctx->base,t,parts,im,ctx->once,NULL)",
-     "host_append_prepare_ref(&ctx->base,t,parts,im,0,NULL)", BATCH),
+    ("leading guards sent plain", HOST, "host_append_prepare_here(&ctx->base,t,parts,im,ctx->once)",
+     "host_append_prepare_here(&ctx->base,t,parts,im,0)", BATCH),
+    ("leading guards unchecked", HOST, "host_append_prepare_here(&ctx->base,t,parts,im,ctx->once)",
+     "host_append_prepare_ref(&ctx->base,t,parts,im,ctx->once,NULL)", BATCH),
     ("buffered images sent plain", HOST, "host_append_prepare_pack(t,parts,im,ctx->once,cmd,&n,&group)",
      "host_append_prepare_pack(t,parts,im,0,cmd,&n,&group)", BATCH),
     ("reservation context not once", HOST, ".leading=2,.once=1};", ".leading=2};", BATCH),
@@ -70,8 +77,8 @@ for name, path, old, new, test in MUTANTS:
     lines = (ran.stdout + ran.stderr).strip().splitlines()
     print("%s: %s (rc=%d) %s" % ("SURVIVED" if ran.returncode == 0 else "killed", name, ran.returncode,
                                  lines[-1][:140] if lines else ""))
-subprocess.run(["make", "-s", TXN, APP], check=True)
-for test in (TXN, APP):
+subprocess.run(["make", "-s", TXN, APP, CLEAN], check=True)
+for test in (TXN, APP, CLEAN):
     subprocess.run(["./" + test], check=True, capture_output=True)
 for test in (BATCH, GUARD, EXTENT, MTIME):
     subprocess.run([sys.executable, test], check=True, capture_output=True)

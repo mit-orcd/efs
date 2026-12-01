@@ -24,7 +24,7 @@ EOF
   echo "proof $mode rc=$? $(grep '^VERDICT' $O/proof-$mode-run.log)"
   cat $O/proof-$mode.log
   for b in efsd tests/faults/efsd efs-fuse tests/test_txn tests/test_txn_retire tests/test_meta_apply \
-      tests/test_append_transaction tests/test_query_catalog; do
+      tests/test_append_transaction tests/test_append_cleanup tests/test_query_catalog; do
     echo "built $mode $b init=$(nm $B/$b 2>/dev/null | grep -c __${mode}_init)"; done
 done
 echo PROOF-DONE
