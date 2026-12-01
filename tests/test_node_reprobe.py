@@ -11,6 +11,8 @@ code=r'''
 #include "client_internal.h"
 #include "efs/network.h"
 #include <assert.h>
+#include <errno.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>

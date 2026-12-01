@@ -2,7 +2,7 @@
 """Production pool checkout includes spurious wakeups and late connects in one budget."""
 from pathlib import Path
 import subprocess,tempfile
-root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');c=s.index('static int node_cut_slot_locked(');f=s[c:s.index('\n}',c)+3]+s[a:s.index('\n}',a)+2]
+root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');c=s.index('static int node_cut_slot_locked(');q=s.index('static int node_reply_queued(');f=s[c:s.index('enum { NODE_EX_FAILED')]+s[q:s.index('\n}',q)+3]+s[a:s.index('\n}',a)+2]
 na=s.index('void efs_client_node_note_fail(');note=s[na:s.index('\n}',na)+2]
 ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3]
 # The member-view waits of the same file are not built here: same clock, by source.
@@ -112,9 +112,11 @@ int main(void) {
  declare_rc=EFS_ERR_NET;declare_advance=5000;late=5;advance=0;deadline=monotonic_ms()+1000;
  assert(!efs_client_conn_get(1)&&!g_client.conn_busy[0][0]);
  assert(g_client.node_fail_streak[0]==EFS_NODE_DOWN_FAILS-1&&!g_client.node_down_until_ms[0]);
- deadline=0;advance=0;
+ /* ... and over the whole local bound one is enough, from a clean streak: the member is marked and probed. */
+ deadline=0;advance=0;g_client.node_fail_streak[0]=0;assert(!probes);
  assert(!efs_client_conn_get(1)&&!g_client.conn_busy[0][0]);
- assert(g_client.node_fail_streak[0]==EFS_NODE_DOWN_FAILS&&g_client.node_down_until_ms[0]>monotonic_ms()&&g_client.node_mute[0]);
+ assert(g_client.node_fail_streak[0]==EFS_NODE_DOWN_FAILS&&g_client.node_down_until_ms[0]>monotonic_ms()&&g_client.node_mute[0]&&probes==1);
+ probes=0;
  /* A declaration cut at once (a reset, a refusal) counts within the budget but is not silence: no mute. */
  g_client.node_down_until_ms[0]=0;g_client.node_fail_streak[0]=EFS_NODE_DOWN_FAILS-1;g_client.node_mute[0]=0;
  declare_rc=EFS_ERR_NET;declare_advance=0;late=5;deadline=0;advance=0;
