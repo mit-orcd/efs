@@ -5,7 +5,7 @@ fin_sum.py <run>/k208s    (the member logs n1.log to n3.log): the 10 s table of 
 fin_sum.py --runs ROOT    (ROOT/log/runN.log and ROOT/t/N/efs-k208s-*/k208s): one line per run, with the member that
                           leads each group; busy is the finisher thread's work from 10 s to 140 s, over those 130 s
 Times in ms. decided>retired is how long a decided transaction kept its mark: from the DECIDE's answer to the first
-TXN_RETIRE that returned 0. resolved>taken is the time an item waited in the finisher's queue.
+TXN_RETIRE that returned 0. A round is one finisher proposal: one TXN_RETIRE, or one TXN_BATCH of them.
 """
 import re
 import sys
@@ -50,19 +50,20 @@ def marks(rows):
 
 
 def runs(root):
-    print('run shrinks ftruncate()-EBUSY sweeps | group leaders | per finishing member: decided/s, finisher TXN_RETIRE '
-          'p50/p90 ms (forwarded of all), queue max/at 140 s, queued max s, decided>retired p50/max ms, polled, drop, '
-          'full, never retired | busy | lines lost')
+    print('run shrinks ftruncate()-EBUSY sweeps fsync() | leaders | per finishing member: decided/s, finisher round '
+          'p50/p90 ms (forwarded of all), retires a round p50/max, queue max/at 140 s, queued max s, decided>retired '
+          'p50/p90/max ms, polled, drop, full, never retired | busy | lines lost')
     for out in sorted(root.glob('log/run*.log'), key=lambda f: int(f.stem[3:])):
         n_run, text = int(out.stem[3:]), out.read_text(errors='replace')
         d = next(root.glob(f't/{n_run}/efs-k208s-*/k208s'))
         sh = re.search(r' (\d+) shrinks', text)[1]
         eb = re.search(r'(\d+) x ftruncate\(\): EBUSY', text)
         sw = re.search(r"'sweep_takes': (\d+)", text)[1]
-        leaders, cells = [], []
+        fs = re.search(r'fsync\(\) ms p50 (\d+), p90 (\d+), p99 (\d+), max (\d+)', text)
+        leaders = re.search(r'leaders (g0=n\d g2=n\d) at the start, (g0=n\d g2=n\d) at the end, (\d+)', text)
+        leaders = f'{leaders[1]} -> {leaders[2]} ({leaders[3]} changes)' if leaders else '?'
+        cells = []
         for log in sorted(d.glob('n[0-9].log')):
-            leaders += [f'{log.stem}:g{g}' for g in re.findall(r'group=(\d+) became leader',
-                                                                log.read_text(errors='replace'))]
             rows, lost = parse(log)
             items = [r for r in rows if r['ev'] == 'item']
             if not items:
@@ -70,17 +71,21 @@ def runs(root):
             t0 = rows[0]['t']
             body = [r for r in items if 10 <= r['t'] - t0 <= 140]
             fr = [r for r in rows if r['ev'] == 'retire' and r['who'] == 'fin']
-            ret = [int(r['us']) / 1000 for r in fr]
+            rounds = {(r['t'], r['g']): r for r in fr}.values() # one per proposal
+            ret = [int(r['us']) / 1000 for r in rounds]
+            sizes = [int(r['n']) for r in rounds]
             decided, retired = marks(rows)
             life = [(retired[k] - v) * 1000 for k, v in decided.items() if k in retired]
             cells.append(
                 f"{log.stem}: {len(decided) / 150:.0f}/s, {q(ret, .5):.1f}/{q(ret, .9):.1f} "
-                f"({sum(r['lead'] == '0' for r in fr)}/{len(fr)}), {max(int(r['qlen']) for r in items)}/"
+                f"({sum(r['lead'] == '0' for r in rounds)}/{len(ret)}), {q(sizes, .5)}/{max(sizes, default=0)}, "
+                f"{max(int(r['qlen']) for r in items)}/"
                 f"{int(body[-1]['qlen']) if body else 0}, {max(int(r['qwait_us']) for r in items) / 1e6:.2f}, "
-                f"{q(life, .5):.0f}/{max(life, default=0):.0f}, {sum(r['polls'] != '0,0,0' for r in items)}, "
+                f"{q(life, .5):.0f}/{q(life, .9):.0f}/{max(life, default=0):.0f}, {sum(r['polls'] != '0,0,0' for r in items)}, "
                 f"{sum(int(r['drop']) for r in items)}, {sum(r['ev'] == 'full' for r in rows)}, "
                 f"{len(decided) - len(life)} | {sum(int(r['run_us']) for r in body) / 130e6:.0%} | {lost}")
-        print(f"{n_run:2} {sh:>4} {eb[1] if eb else 0:>3} {sw:>4} | {' '.join(leaders)} | {' ;; '.join(cells)}")
+        print(f"{n_run:2} {sh:>4} {eb[1] if eb else 0:>3} {sw:>4} {'/'.join(fs.groups()) if fs else '?'} | "
+              f"{leaders} | {' ;; '.join(cells)}")
 
 
 if sys.argv[1] == '--runs':
