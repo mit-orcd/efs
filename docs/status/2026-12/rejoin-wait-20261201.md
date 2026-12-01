@@ -39,6 +39,8 @@ loopback, TCP, one private network namespace per run, member stores on `/tmp`.
 | Mutant: stop does not wake the wait | FAIL as wanted (the 100 ms assertion) |
 | Mutant: stop does not clear `running` | FAIL as wanted (the join hangs to the 15 s case limit) |
 | TSan entries `member_limit`, `k96_status_slots_live` | 3 of 3 PASS each |
+| The 100 ms bound under load: 48 copies of the heartbeat test at once, 5 rounds (`load.sh`) | 240 of 240 plain, 240 of 240 TSan flags, 240 of 240 ASan + UBSan flags |
+| The unit's TSan and ASan list entries | 3 of 3 PASS each |
 
 Member stop times, seconds, median (min to max) of 10 runs each, base and branch alternated; the setup probe of the K96
 work (no writers: start, wait for members and voters, place two leaders, stop). `stop N` is the wait for member N after
@@ -63,7 +65,8 @@ is claimed for that test.
 
 ## Reproduce
 
-`scripts/evidence/rejoin-wait/run.sh` (header: the three inputs and the work directory). The probe is
+`scripts/evidence/rejoin-wait/run.sh` (header: the three inputs and the work directory), then `load.sh` in the same
+directory. The probe is
 `git show 804eaea3e:scripts/evidence/k96/k96-setup-probe.py`. About 9 minutes. Raw logs and inputs: ORCD
 `~/efs-artifacts/rejoin-wait-20261201/` (`SHA256SUMS`); no build trees are kept.
 
