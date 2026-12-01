@@ -7,7 +7,7 @@
 #   make -j8 all tests/faults/efsd
 # Each run prints the report lines of members 2, 3 and 4 in time order. The append is sent from an unaligned buffer
 # (two requests): one aligned request publishes with the append itself and sends no REPORT_PUBLISH.
-# CASE=stopped-scatter: two pwrite()s and one fsync(), a report with more than one record.
+# CASE=stopped-scatter: three pwrite()s and one fsync(), a report with more than one record.
 export EFS_K205_UNALIGNED=1
 tree=$1 out=$2 ports=$3 tr=$4 runs=$5
 for order in ${ORDERS-at-once follower leader}; do

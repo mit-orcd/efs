@@ -28096,6 +28096,34 @@ static int host_pub_batch_finish(struct efs_raft_host *h, struct host_pub_batch 
     return host_pub_batch_propose(h, b, hint);
 }
 
+/* Proposes a report's batches; returns the first refusal. K205: a forwarded batch waits for its commit, and when the
+ * leadership has meanwhile come to this member, that commit needs this member's log, which the report's hold keeps
+ * unwritten: the wait then ends only at its bound. So the batches this member leads go in first, under the hold (*held),
+ * then the hold is released (*held 0, *log_rc the write's verdict; nothing more is proposed behind a failed write),
+ * then the forwarded ones. */
+static int host_report_submit(struct efs_raft_host *h, struct host_pub_batch *bat, int *held, int *hint, int *log_rc)
+{
+    unsigned away = 0; /* bit per batch: forwarded while this member holds its log */
+    int rc = EFS_OK;
+
+    for (int bi = 0; *held && bi < HOST_NGROUPS; bi++)
+        away |= (unsigned)(bat[bi].len && host_local_leader(h, bat[bi].group) != h->raft_id) << bi;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        if (pass && away) {
+            *held = 0;
+            *log_rc = host_report_release(h, 1);
+        }
+        for (int bi = 0; *log_rc == EFS_OK && bi < HOST_NGROUPS; bi++) {
+            if (((away >> bi) & 1u) != pass)
+                continue;
+            int frc = host_pub_batch_finish(h, &bat[bi], hint);
+            if (rc == EFS_OK)
+                rc = frc;
+        }
+    }
+    return rc;
+}
+
 /* Wait for the LAST proposed entry (indices in one group are monotonic, so
  * every earlier one is applied too), then read EVERY entry's verdict. A
  * ring miss (entry evicted from the HOST_APPLY_RC_RING before we looked,
@@ -29442,35 +29470,16 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 fail_rc = rc;
             }
         }
-        /* K205: a batch this member forwards must not wait under its own log hold. The hold keeps this member's log
-         * from being written, and the leader it forwards to, or becomes, may need exactly this member to commit. */
-        for (bi = 0; held && bi < HOST_NGROUPS; bi++)
-            if (bat[bi].len && host_local_leader(h, bat[bi].group) != h->raft_id) {
-                held = 0;
-                int early_rc = host_report_release(h, 1);
-                if (early_rc != EFS_OK) { /* nothing is proposed behind a failed log write */
-                    for (bi = 0; bi < HOST_NGROUPS; bi++)
-                        host_pub_batch_reset(&bat[bi]);
-                    if (rc == EFS_OK) {
-                        rc = early_rc;
-                        fail_phase = "log-sync";
-                        fail_rc = rc;
-                    }
-                }
-            }
         t_fin0 = now_us_();
-        for (bi = 0; bi < HOST_NGROUPS; bi++) {
-            int frc = host_pub_batch_finish(h, &bat[bi], &hint);
-
-            if (rc == EFS_OK && frc != EFS_OK) {
-                fail_phase = "finish";
-                fail_rc = frc;
-            }
-            if (rc == EFS_OK)
-                rc = frc;
+        int sync_rc = EFS_OK;
+        int frc = host_report_submit(h, bat, &held, &hint, &sync_rc);
+        if (rc == EFS_OK && frc != EFS_OK) {
+            fail_phase = "finish";
+            fail_rc = frc;
+            rc = frc;
         }
         t_submitted = now_us_();
-        int sync_rc = host_report_release(h, held);
+        if (sync_rc == EFS_OK) sync_rc = host_report_release(h, held);
         t_synced = now_us_();
         if (sync_rc != EFS_OK) {
             rc = sync_rc;

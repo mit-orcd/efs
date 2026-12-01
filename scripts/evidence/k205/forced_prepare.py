@@ -30,7 +30,8 @@ on is read from the forward-slow lines (a tree patched by trace_forward.py). Wit
 same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apart, from the stop until the first call
 has returned; every sample's start, errno and duration is printed. `held` is `second` with the other mount's
 descriptor opened before the stop (futimens(); an O_APPEND descriptor), so no sample waits on a name lookup. list-*: the same call with no member stopped.
-stopped-scatter: two 4 KiB pwrite()s four chunks apart and one fsync(), so one size report carries more than one record.
+stopped-scatter: 4 KiB pwrite()s into chunks 0, 1 and 3 and one fsync(): a size report of three records, one for the
+coordinator's group and two in one forwarded command.
 EFS_K205_LATE=follower|leader (stopped-*) releases the held request later than the resume; EFS_K205_AFTER=<regex>
 waits for a line member 3 logs after the release.
 EFS_K205_HOLD=<offset>:<byte> (stopped-utimens, stopped-append, stopped-scatter) holds another forwarded request than the first batch:
@@ -82,7 +83,7 @@ assert k.fuse_ok(), 'FUSE unavailable'
 IDS = (1, 2, 3, 4, 5, 6)
 COORD, TARGET, THIRD = 2, 3, 4
 MB, SIZE = 1 << 20, 8 << 20
-SCATTER = (4096, 4 * MB + 4096)  # stopped-scatter's two pwrite()s
+SCATTER = tuple(i * MB // 8 + 4096 for i in (0, 1, 3))  # stopped-scatter's pwrite()s: chunk 0 in group 0, 1 and 3 in group 2
 REPLY, RESEND = 'EFS_FAULT_PREPARE_HOLD_REPLY_FILE', 'EFS_FAULT_FWD_HOLD_RESEND_FILE'
 MKFS_TYPE = 95  # EFS_MSG_RAFT_MKFS
 SET_NS, SAMPLE_NS, REC = 1700000000000000001, 1600000000000000000, 4096
@@ -268,7 +269,7 @@ op_key = {'truncate': 'ftruncate', 'utimens': 'utimens'}
 
 def full(name, op, want):
     r = out[name]
-    count = {'write': want, 'append': MB, 'scatter': 2 * REC}.get(op)
+    count = {'write': want, 'append': MB, 'scatter': len(SCATTER) * REC}.get(op)
     ok = 'errno' not in r and 'close_errno' not in r and (r.get('write') == count and r.get('fsync') == 0
                                                           if count else r.get(op_key[op]) == 0)
     if not ok:
@@ -517,7 +518,7 @@ try:
         for at in SCATTER:
             want[at:at + REC] = k.payload('a', REC)
         if data != want and (out['first'].get('fsync') == 0 or len(data) != SIZE):
-            bad.append(f'read-back: size {len(data)}, differs from both pwrite()s applied')
+            bad.append(f'read-back: size {len(data)}, differs from every pwrite() applied')
     elif op == 'write':
         wrong = [n for n in range(len(data) // MB) if data[n * MB:(n + 1) * MB] not in
                  (first_body[n * MB:(n + 1) * MB], second_body[n * MB:(n + 1) * MB])]
