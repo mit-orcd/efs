@@ -46,7 +46,7 @@ static void *admit(void *arg) {
         c->rc = efs_buf_reserve_request(c->bytes, 0);
         if (c->rc != EFS_ERR_BUSY) break;
         if (c->storm) { efs_buf_pressure_progress(); STORE(c->stormed, 1); sched_yield(); }
-        c->rc = efs_buf_pressure_wait(c->end);
+        c->rc = efs_buf_pressure_wait(LOAD(c->end)); /* the main thread ends an unscoped wait by it */
         if (c->rc != EFS_OK) break;
     }
     efs_buf_pressure_end(&w);

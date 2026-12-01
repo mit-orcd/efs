@@ -1659,6 +1659,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
 	python3 tests/test_k171_halted_leader_abandon.py
+	python3 tests/test_k171_cap_removed.py slow
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
