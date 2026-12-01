@@ -34,13 +34,37 @@ the old removal). The local size is therefore the one that travels in the size r
 mount's own writes. The ghost row is dropped by the existing last-close reclaim (`efs_client_stage_evict_ino`) once
 no descriptor and no dirty data is left. The member's check is not relaxed.
 
+## Victims with two links, and victims nobody has open
+
+- Hard-linked victim, mounted (`test_k231_open_unlinked.py hardlink`, amd): a file with links `a` and `b`, a descriptor
+  open on `b` and then (second round) on `a`, the first name and the table's canonical row; a file is renamed over
+  that name. PASS both rounds: `fstat(fd).st_nlink` is 1, a write of 200 bytes past the old end, `fsync()` 0, exact
+  read back through the descriptor and through the other link, `close()` 0, no refused REPORT in the log. (A victim
+  with two links takes the old removal path, as before: its other link keeps the data on the member.)
+- Not open at the rename: `efs_client_rename_at` now calls `efs_client_stage_evict_ino(victim)` after the rename
+  (the same reclaim `close()` runs), which drops a ghost that is not dirty, pinned or open. Measured with a debug
+  print: for a victim the local table knows by name, the row is gone right after the call (`get` NOT_FOUND). With a
+  victim that is open the row stays and goes at the last close.
+- The loop of 10,000 rename-overs (`scripts/evidence/k231/rename_rows.py`, a build that prints the files table's
+  `inode_count` every 1000 renames) shows +1 row per rename, 10,001 after 10,000, with the reclaim call and 10,002
+  without it. Those are not ghosts: after the first round the local table no longer finds the victim by name
+  (`lookup` -3 at the rename), so no ghost is made and the previous file's row stays as a cached live row with a stale
+  `nlink` until the staging-cache evictor (cap `EFS_CLIENT_META_MB`) takes it. This is how the table behaved before the
+  change too (the count does not depend on it); the bound by the cap was not measured here.
+- Other-mount rename over a file this mount has open (K167's case): NOTRUN.
+
 ## Other records that can refuse a whole REPORT (by reading)
 
 After the fix a REPORT that carries unrelated files is still refused whole (INVAL, retained, resent) by: a unit chain
 that crosses inodes, exceeds `EFS_PUB_UNIT_MAX` or repeats a chunk (`host_pub_units_valid`); a size record with an
 owed end of 0 and an epoch (`owed_end`); an unknown flag; a malformed chunk record (`pack-invalid`); a chunk record
 without a size record. None of these is produced by a sequence of POSIX calls on a healthy mount that we know of; the
-last one was the one that rename produced. The client keeps the batch and resends it; per-file REPORTs carry one inode
+last one was the one that rename produced. Client-side ways a chunk record can still leave without its size record (found by the review, to be fixed on their
+own branch): the repair list of the report builder is full (`EFS_REPORT_REPAIR_MAX`), or its GETATTR fails with
+something other than NOT_FOUND (`write.c` about 3385); and a hard-linked victim loses its other links' rows on
+rename (`efs_export_unlink`, devel behaviour, not widened by this change). Until then those two sequences can still
+produce the refusal.
+The client keeps the batch and resends it; per-file REPORTs carry one inode
 only, so another file's flush is not held by it. The 30 s wait of an unrelated flush (`append-wait-timeout`) was
 seen in 1 of 3 devel runs and 0 of 3 fixed runs; with 0 refused REPORTs on the fix it has no cause left, but 3 runs
 do not prove it gone.
@@ -57,6 +81,7 @@ name sees the old or the new file). Neither covers this mount's own local row.
 | direct: the same with `unlink()` | PASS | PASS (5 runs, 2 to 4 s) |
 | `rename_open.py same` with writes, 500 renames, four open modes (driver case) | exit 1 in 20 of 20 | exit 0 in 20 of 20 (7 to 8 s) |
 | kept runs: `no size record` / `efs_rc=-5` in the logs | 1,129, 1,051, 1,028 / 361, 318, 269 | 0, 0, 0 / 0, 0, 0 |
+| 8 jobs at once (amd, 8 processes, disjoint ports): rename, unlink, hardlink, driver | n/a | 3 to 4 s, 3 to 4 s, 3 s, 10 s (three drivers) |
 | unit `test_hardlink_alias` (ghost kept, victim with another link removed as before) | assertion fails | PASS |
 
 The driver's `bad_content` count is high in both builds: the writer modes overwrite the tags the reader looks for; the
@@ -73,9 +98,8 @@ EFS_EVIDENCE_PORTS=... K126_KEEP=1 K126_ROUNDS=500 K131_WRITE=1 K131_MODES=rdonl
 ```
 Linux with FUSE, loopback TCP; clean the run directory and mounts after. The devel column: run the same commands on
 a tree with `src/meta/metadata.c` from `05aab9b0c`. Tests are in the `make test-long` list with budget rows
-(5 s, 5 s, 10 s measured idle on amd, x1.25 rounded; not measured at 8 jobs).
+(rename 5 s, unlink 5 s, hardlink 5 s, driver 15 s; measured with 8 of them at once on amd, x1.25 rounded).
 
 ## Limits
 
-One host, loopback TCP. Not run: other mounts renaming over (K167's case), a hard-linked victim mounted, `make test-long`,
-sanitizers, RDMA. Raw outputs: Mac `/Users/mike/efs-artifacts/k231-20261201/` (`SHA256SUMS`); not in Git.
+One host, loopback TCP. Not run: other mounts renaming over (K167's case), `make test-long`, RDMA. Raw outputs: Mac `/Users/mike/efs-artifacts/k231-20261201/` (`SHA256SUMS`); not in Git.

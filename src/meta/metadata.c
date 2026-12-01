@@ -3448,7 +3448,7 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
             if (cv && cv->count > 0)
                 return EFS_ERR_NOT_EMPTY;
         }
-        /* K231: the last link of a file that is renamed over stays as a nameless ghost row (as unlink keeps it), so a
+        /* K231: the last link of a non-directory (file, symlink, device) that is renamed over stays as a nameless ghost row (as unlink keeps it), so a
          * descriptor still open on it keeps its size and chunks until its last close; removing the row left that file's
          * dirty chunks without a size record and the member refused every REPORT that carried them. */
         if (!dst_dir && dst_copy.nlink <= 1 && inode_ptr(ex, dst_copy.ino) == inode_at(ex, dpos)) {
