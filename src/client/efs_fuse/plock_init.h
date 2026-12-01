@@ -38,6 +38,8 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op);
 /* K226: remove the closing owner's record locks on the file (FLUSH), after the data flush. */
 void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi);
+/* K226, second piece: the retry worker's visit to the releases no member answered. BUSY while any is owed. */
+int efs_fuse_plock_owed_pass(void);
 extern int g_fuse_ready_wr;
 int efs_fuse_wait_ready(int rfd, pid_t child, int timeout_ms);
 void efs_fuse_init(void *userdata, struct fuse_conn_info *conn);

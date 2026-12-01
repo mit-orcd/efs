@@ -61,6 +61,8 @@ static pthread_cond_t srv_cv=PTHREAD_COND_INITIALIZER;
 static unsigned releases,whole_releases,grants;
 static int fail_rc,fail_count;           /* the next releases answer this, and remove nothing */
 static uint64_t last_owner,last_start,last_end;
+static int gate_on,gate_entered;         /* a grant waits inside the member until the gate is opened */
+static void (*after_release)(void);      /* runs once, after the next release of any range was applied */
 static void (*after_part)(void);         /* runs once, after the next release of one range was applied */
 static __thread uint64_t deadline;
 static uint64_t clock_ms=1000,deadline_seen;
@@ -82,9 +84,11 @@ static int efs_open_lock_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint6
   for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner &&
      ((!start && end==UINT64_MAX) || (rec[i].start==start && rec[i].end==end)))rec[i].used=0;
   pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);
+  if(after_release){void (*h)(void)=after_release;after_release=NULL;h();}
   if(after_part && (start || end!=UINT64_MAX)){void (*h)(void)=after_part;after_part=NULL;h();}
   return EFS_OK;
  }
+ if(gate_on){__atomic_store_n(&gate_entered,1,__ATOMIC_RELEASE);pthread_cond_broadcast(&srv_cv);while(gate_on)pthread_cond_wait(&srv_cv,&srv);}
  int ex_lock=!!(op&EFS_FLOCK_EX),slot=-1;
  if(op&EFS_FLOCK_WAIT)for(int i=0;i<NREC;i++)if(!flight[i].used){slot=i;flight[i].used=1;flight[i].ino=ino;
    flight[i].owner=owner;flight[i].start=start;flight[i].end=end;break;}
@@ -146,6 +150,11 @@ static void *wait_run(void *p){struct waiter *w=p;w->rc=setlk(w->ino,w->owner,F_
  __atomic_store_n(&w->done,1,__ATOMIC_RELEASE);return NULL;}
 static void settle(void){struct timespec t={0,20000000};nanosleep(&t,NULL);}
 static struct waiter *parked;
+static struct waiter *late;static pthread_t late_t;
+static void open_gate_and_join(void){pthread_mutex_lock(&srv);gate_on=0;pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);
+ pthread_join(late_t,NULL);}
+static void *late_run(void *p){struct waiter *w=p;w->rc=setlk(w->ino,w->owner,F_WRLCK,w->start,w->len,0);
+ __atomic_store_n(&w->done,1,__ATOMIC_RELEASE);return NULL;}
 static void settle(void);
 static void grant_now(void){foreign_end();for(int i=0;i<500 && !__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE);i++){settle();}
  assert(__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE));}
@@ -206,10 +215,46 @@ int main(void){
  /* No answer: close() returns the data result, the table forgets the locks (the server decides for later requests),
   * and the next close() of the owner asks again. */
  reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_NET;fail_count=1;
- flush_of(f,A);assert(reply_rc==0 && releases==1 && held(f,A)==1 && !efs_client_ino_has_plock(f));
+ flush_of(f,A);assert(reply_rc==0 && releases==1 && held(f,A)==1 && efs_client_ino_has_plock(f) && "rows dropped with the release failed");
  assert(setlk(f,B,F_WRLCK,0,0,0)==-EAGAIN);flush_of(f,B);
- flush_of(f,A);assert(held(f,A)==0);
+ flush_of(f,A);assert(held(f,A)==0 && !efs_client_ino_has_plock(f));
  {unsigned n=releases;flush_of(f,A);assert(releases==n);}
+ /* K226, second piece: the owner never closes again (exit, kill): the retry worker's visit sends the release again,
+  * and says BUSY while it still gets no answer. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_NET;fail_count=2;
+ flush_of(f,A);assert(held(f,A)==1);
+ assert(efs_fuse_plock_owed_pass()==EFS_ERR_BUSY && held(f,A)==1 && efs_client_ino_has_plock(f));
+ assert(efs_fuse_plock_owed_pass()==EFS_OK && held(f,A)==0 && !efs_client_ino_has_plock(f) && "an owed release was never sent again");
+ {unsigned n=releases;assert(efs_fuse_plock_owed_pass()==EFS_OK && releases==n);flush_of(f,A);assert(releases==n);}
+ /* A waiter of another owner on this mount is granted when the owed release is answered. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_NET;fail_count=1;flush_of(f,A);
+ {struct waiter w={f,B,0,0,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));settle();
+  assert(!__atomic_load_n(&w.done,__ATOMIC_ACQUIRE));assert(efs_fuse_plock_owed_pass()==EFS_OK);finish(&w,t);}
+ flush_of(f,B);
+ /* The owner's next request waits for the owed release: it is not removed by it afterwards. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;fail_count=2;flush_of(f,A);assert(held(f,A)==1);
+ assert(setlk(f,A,F_WRLCK,200,50,0)==-EAGAIN && held(f,A)==1);
+ assert(!setlk(f,A,F_WRLCK,200,50,0) && held(f,A)==1);
+ assert(efs_fuse_plock_owed_pass()==EFS_OK && held(f,A)==1 && "the owed release removed a lock taken after the close");
+ flush_of(f,A);assert(held(f,A)==0);
+ /* A grant the members applied during the release is held and has a row of a later number: it keeps the mark. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));
+ {struct waiter w={f,A,200,50,-1,0};
+  pthread_mutex_lock(&srv);gate_on=1;__atomic_store_n(&gate_entered,0,__ATOMIC_RELEASE);pthread_mutex_unlock(&srv);
+  late=&w;assert(!pthread_create(&late_t,NULL,late_run,&w));
+  for(int i=0;i<500 && !__atomic_load_n(&gate_entered,__ATOMIC_ACQUIRE);i++)settle();
+  assert(__atomic_load_n(&gate_entered,__ATOMIC_ACQUIRE));
+  after_release=open_gate_and_join;flush_of(f,A);
+  assert(w.rc==0 && held(f,A)==1 && efs_client_ino_has_plock(f) && "a grant applied during the release lost its mark");}
+ flush_of(f,A);assert(held(f,A)==0 && "a lock granted during a close() was never removed (race)");
+ /* More held ranges than the release can name one by one (a thread of the owner waits): the one left over stays
+  * owed, and the owed release removes it once the wait is over. */
+ reset();for(int i=0;i<EFS_LOCK_CAP+1;i++)assert(!setlk(f,A,F_WRLCK,i*10,5,0));foreign(f,1000,1100);
+ {struct waiter w={f,A,1000,100,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));
+  for(int i=0;i<500 && !in_flight();i++){settle();}assert(in_flight());
+  flush_of(f,A);assert(held(f,A)>=1 && efs_client_ino_has_plock(f) && "ranges past the array were forgotten");
+  foreign_end();finish(&w,t);}
+ assert(efs_fuse_plock_owed_pass()==EFS_OK);flush_of(f,A);assert(held(f,A)==0);
  /* The release carries a deadline of its own and gives the caller's back. */
  reset();assert(!setlk(f,A,F_WRLCK,0,0,0));flush_of(f,A);
  assert(deadline_seen==stats_now_ms()+EFS_IO_TIMEOUT_MS && efs_client_rpc_deadline_ms()==0);
@@ -260,23 +305,28 @@ MUTANTS = {
     'no release at FLUSH': (1, FLUSH_CALL, ''),
     'release before the data flush': (1, '    rc = efs_fuse_flush_ino(ino, fi);\n' + FLUSH_CALL,
                                       FLUSH_CALL + '    rc = efs_fuse_flush_ino(ino, fi);\n'),
-    'release only when a row names a lock': (0, '    pthread_mutex_unlock(&g_plock_mu);\n\n    uint64_t previous',
-                                             '    pthread_mutex_unlock(&g_plock_mu);\n    if (!n) return;\n\n'
-                                             '    uint64_t previous'),
     'release for every owner': (0, '    if (!m) {\n        pthread_mutex_unlock(&g_plock_mu);\n        return;\n    }\n'
                                    '    asked = m->asked;', '    asked = m ? m->asked : 0;'),
     'flock domain': (0, UN, '    const uint32_t op = EFS_FLOCK_UN;\n'),
-    'wrong owner': (0, 'rc = efs_open_lock_call(g_client.export_id, inum, op, plock_rpc_owner(fi), 0, ~(uint64_t)0, NULL);',
+    'wrong owner': (0, 'rc = efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, 0, ~(uint64_t)0, NULL);',
                     'rc = efs_open_lock_call(g_client.export_id, inum, op, owner, 0, ~(uint64_t)0, NULL);'),
     'BUSY not asked again': (0, '        if (rc != EFS_ERR_BUSY)\n            break;\n', '        break;\n'),
-    'a waiting thread waited out': (0, '        parts = plock_owner_asking(inum, owner);\n', ''),
-    'no release beside a waiting thread': (0, '    if (parts) {\n', '    if (0) {\n'),
-    'rows kept': (0, '    plock_rows_drop(inum, owner, 0, OFF_MAX);\n', ''),
-    'no wake-up': (0, '    pthread_cond_broadcast(&g_plock_cv); /* after the server release, as for F_UNLCK */\n', ''),
-    'mark dropped after a failure': (0, '    if (rc == EFS_OK && !parts)\n', '    if (!parts)\n'),
-    'mark dropped beside a waiting thread': (0, '    if (rc == EFS_OK && !parts)\n', '    if (rc == EFS_OK)\n'),
-    'mark never dropped': (0, '        plock_mark_drop(inum, owner, asked);\n    pthread_cond',
-                           '        (void)asked;\n    pthread_cond'),
+    'ranges past the array forgotten': (0, '        rc = more ? EFS_ERR_BUSY : EFS_OK;\n', '        rc = more ? EFS_OK : EFS_OK;\n'),
+    'a waiting thread waited out': (0, '        *parts = plock_owner_asking(inum, owner);\n', ''),
+    'no release beside a waiting thread': (0, '    if (*parts) {\n', '    if (0) {\n'),
+    'rows kept': (0, '    int left = plock_rows_drop_upto(inum, owner, snap);\n', '    int left = 0;\n    (void)snap;\n'),
+    'rows of a later grant dropped': (0, '            if (p->seq <= seq) {\n', '            if (p->seq <= seq || 1) {\n'),
+    'no wake-up': (0, '    pthread_cond_broadcast(&g_plock_cv);\n}\n\n/* The release was not answered',
+                   '}\n\n/* The release was not answered'),
+    'rows dropped when the release failed': (0, '    if (rc == EFS_OK)\n        plock_released(inum, owner, asked, snap);\n'
+                                               '    else\n        owed = plock_owe(inum, owner, rpc_owner, asked, snap);\n',
+                                               '    plock_released(inum, owner, asked, snap);\n'),
+    'failed release not owed': (0, '    else\n        owed = plock_owe(inum, owner, rpc_owner, asked, snap);\n', '    else\n        owed = 0;\n'),
+    'mark dropped beside a later grant': (0, '    if (!left)\n', '    if (left >= 0)\n'),
+    'mark never dropped': (0, '        plock_mark_drop(inum, owner, asked);\n    struct efs_plock_owed',
+                           '        (void)asked;\n    struct efs_plock_owed'),
+    'owed release not awaited by the next request': (0, '    if (plock_owed_settle(inum, owner) != EFS_OK)\n        return -EAGAIN;',
+                                                     '    (void)plock_owed_settle(inum, owner);\n    if (0)\n        return -EAGAIN;'),
     'partial F_UNLCK drops the mark': (0, 'if (rc == EFS_OK && !rs && re == ~(uint64_t)0)', 'if (rc == EFS_OK)'),
     'failed F_UNLCK drops the mark': (0, 'if (rc == EFS_OK && !rs && re == ~(uint64_t)0)',
                                       'if (!rs && re == ~(uint64_t)0)'),

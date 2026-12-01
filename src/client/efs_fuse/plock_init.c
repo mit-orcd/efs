@@ -15,12 +15,14 @@ struct efs_plock {
     off_t start;
     off_t end;
     int type;
+    uint64_t seq; /* g_plock_seq when the row was made: a release removes only rows it knew of */
     struct efs_plock *next;
 };
 
 static pthread_mutex_t g_plock_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_plock_cv = PTHREAD_COND_INITIALIZER;
 static struct efs_plock *g_plocks;
+static uint64_t g_plock_seq;
 
 /* K226: one mark per (inode, lock owner) that asked for a record lock since its locks on the file were last removed
  * whole. A FLUSH removes only for a marked owner. The rows above cannot say that: the server drops a record only
@@ -74,6 +76,42 @@ static void plock_rows_drop(efs_ino_t ino, uint64_t owner, off_t start, off_t en
         pp = &(*pp)->next;
     }
 }
+
+/* Forget the owner's rows made up to `seq`, and say whether it has any left. g_plock_mu. */
+static int plock_rows_drop_upto(efs_ino_t ino, uint64_t owner, uint64_t seq)
+{
+    struct efs_plock **pp = &g_plocks;
+    int left = 0;
+
+    while (*pp) {
+        struct efs_plock *p = *pp;
+        if (p->ino == ino && p->owner == owner) {
+            if (p->seq <= seq) {
+                *pp = p->next;
+                free(p);
+                continue;
+            }
+            left = 1;
+        }
+        pp = &(*pp)->next;
+    }
+    return left;
+}
+
+/* K226, second piece: a release the members did not answer is owed. The retry worker (open.c's pass) sends it again
+ * until it is answered, and the owner's next request for a lock on the file waits for it, so a release sent late
+ * never removes a lock the owner took after its close. Rows and mark stay until it is answered. */
+struct efs_plock_owed {
+    efs_ino_t ino;
+    uint64_t owner;     /* the FUSE lock owner */
+    uint64_t rpc_owner; /* its identity at the members */
+    uint64_t asked;     /* the mark's value when the close read it */
+    uint64_t seq;       /* rows up to this one are the ones the release is for */
+    struct efs_plock_owed *next;
+};
+#define PLOCK_OWED_MAX 256
+static struct efs_plock_owed *g_plock_owed;
+static unsigned g_plock_nowed; /* written under g_plock_mu; read bare: 0 means nothing is owed */
 
 /* Client-cache design Part A, pin rule 3: a row with live byte-range lock
  * records is unevictable (a lock owner's later unlock must find the row). */
@@ -256,12 +294,15 @@ static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
         n->start = start;
         n->end = end;
         n->type = lock->l_type;
+        n->seq = ++g_plock_seq;
         n->next = g_plocks;
         g_plocks = n;
         pthread_mutex_unlock(&g_plock_mu);
         return 0;
     }
 }
+
+static int plock_owed_settle(efs_ino_t inum, uint64_t owner);
 
 int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
                               struct flock *lock, int sleep)
@@ -297,6 +338,8 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
         return efs_rc_to_errno(rc);
     }
 
+    if (plock_owed_settle(inum, owner) != EFS_OK)
+        return -EAGAIN; /* the owner's earlier close is not yet answered: this lock could not be told from it */
     /* Mark before the request: a grant whose answer is lost is held too. */
     pthread_mutex_lock(&g_plock_mu);
     m = *plock_mark_link(inum, owner);
@@ -331,19 +374,164 @@ static int plock_owner_asking(efs_ino_t ino, uint64_t owner)
     return asking;
 }
 
+/* One release of the owner's record locks on the file, made up to row `snap`: the whole file at once; a full
+ * identity window is waited for when `wait`. While another thread of the owner has a request in flight the whole
+ * file is refused (its range is part of it): then each held range is released by itself, once. *parts says so.
+ * The release has a deadline of its own and gives the caller's back. A mount that no longer holds the file (STALE,
+ * NOT_FOUND) has nothing to release: the members drop a file's records at its last close. */
+static int plock_release(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uint64_t snap, int wait, int *parts)
+{
+    uint64_t held[EFS_LOCK_CAP][2];
+    unsigned n = 0;
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = stats_now_ms() + EFS_IO_TIMEOUT_MS;
+    if (previous && previous < deadline)
+        deadline = previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    const uint32_t op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;
+    int rc;
+    *parts = 0;
+    for (;;) {
+        uint64_t sig = efs_client_opid_sig(); /* before the attempt, as in efs_fuse_flock_ino */
+        rc = efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, 0, ~(uint64_t)0, NULL);
+        if (rc != EFS_ERR_BUSY)
+            break;
+        *parts = plock_owner_asking(inum, owner);
+        uint64_t now = stats_now_ms();
+        if (*parts || !wait || now >= deadline)
+            break;
+        efs_client_opid_wait_changed(sig, (unsigned)(deadline - now));
+    }
+    if (*parts) {
+        pthread_mutex_lock(&g_plock_mu);
+        int more = 0;
+        for (struct efs_plock *p = g_plocks; p; p = p->next)
+            if (p->ino == inum && p->owner == owner && p->seq <= snap) {
+                if (n == EFS_LOCK_CAP) {
+                    more = 1; /* more held ranges than the array: not all can be named, the release is owed */
+                    break;
+                }
+                held[n][0] = (uint64_t)p->start;
+                held[n][1] = p->end == OFF_MAX ? ~(uint64_t)0 : (uint64_t)p->end;
+                n++;
+            }
+        pthread_mutex_unlock(&g_plock_mu);
+        rc = more ? EFS_ERR_BUSY : EFS_OK;
+        for (unsigned i = 0; i < n; i++) {
+            int one = efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, held[i][0], held[i][1], NULL);
+            if (one != EFS_OK && one != EFS_ERR_STALE && one != EFS_ERR_NOT_FOUND)
+                rc = one;
+        }
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc == EFS_ERR_STALE || rc == EFS_ERR_NOT_FOUND ? EFS_OK : rc;
+}
+
+/* The release was answered: the rows it was for go, the mark with them unless the owner asked again, has a request in
+ * flight (its mark is busy) or took a lock since (a grant that came in during the release is held and has a row of a
+ * later number). The waiters on the
+ * mount's table are woken after the members applied it. g_plock_mu. */
+static void plock_released(efs_ino_t inum, uint64_t owner, uint64_t asked, uint64_t snap)
+{
+    int left = plock_rows_drop_upto(inum, owner, snap);
+    if (!left)
+        plock_mark_drop(inum, owner, asked);
+    struct efs_plock_owed **pp = &g_plock_owed;
+    while (*pp && ((*pp)->ino != inum || (*pp)->owner != owner))
+        pp = &(*pp)->next;
+    if (*pp) {
+        struct efs_plock_owed *e = *pp;
+        *pp = e->next;
+        free(e);
+        __atomic_store_n(&g_plock_nowed, g_plock_nowed - 1, __ATOMIC_RELEASE);
+    }
+    pthread_cond_broadcast(&g_plock_cv);
+}
+
+/* The release was not answered: it is owed (one entry per owner and file; a later close replaces its numbers).
+ * Without room the mark alone stays and the owner's next close asks again. g_plock_mu. */
+static int plock_owe(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uint64_t asked, uint64_t snap)
+{
+    struct efs_plock_owed *e = g_plock_owed;
+    while (e && (e->ino != inum || e->owner != owner))
+        e = e->next;
+    if (!e) {
+        if (g_plock_nowed >= PLOCK_OWED_MAX || !(e = calloc(1, sizeof(*e))))
+            return 0;
+        e->ino = inum;
+        e->owner = owner;
+        e->next = g_plock_owed;
+        g_plock_owed = e;
+        __atomic_store_n(&g_plock_nowed, g_plock_nowed + 1, __ATOMIC_RELEASE);
+    }
+    e->rpc_owner = rpc_owner;
+    e->asked = asked;
+    e->seq = snap;
+    return 1;
+}
+
+/* Send an owed release again, once, without waiting for a window. */
+static int plock_owed_try(const struct efs_plock_owed *e)
+{
+    int parts, rc = plock_release(e->ino, e->owner, e->rpc_owner, e->seq, 0, &parts);
+
+    if (rc == EFS_OK) {
+        pthread_mutex_lock(&g_plock_mu);
+        plock_released(e->ino, e->owner, e->asked, e->seq);
+        pthread_mutex_unlock(&g_plock_mu);
+    }
+    return rc;
+}
+
+/* The retry worker's visit (open.c, every pass). BUSY while something is still owed. */
+int efs_fuse_plock_owed_pass(void)
+{
+    struct efs_plock_owed todo[16];
+    unsigned n = 0;
+
+    if (!__atomic_load_n(&g_plock_nowed, __ATOMIC_ACQUIRE))
+        return EFS_OK;
+    pthread_mutex_lock(&g_plock_mu);
+    for (struct efs_plock_owed *e = g_plock_owed; e && n < 16; e = e->next) {
+        todo[n] = *e;
+        todo[n++].next = NULL;
+    }
+    pthread_mutex_unlock(&g_plock_mu);
+    for (unsigned i = 0; i < n; i++)
+        (void)plock_owed_try(&todo[i]);
+    return __atomic_load_n(&g_plock_nowed, __ATOMIC_ACQUIRE) ? EFS_ERR_BUSY : EFS_OK;
+}
+
+/* A new request of an owner whose release is owed waits for it: sent late, that release would remove the new lock. */
+static int plock_owed_settle(efs_ino_t inum, uint64_t owner)
+{
+    struct efs_plock_owed copy;
+    int found = 0;
+
+    if (!__atomic_load_n(&g_plock_nowed, __ATOMIC_ACQUIRE))
+        return EFS_OK;
+    pthread_mutex_lock(&g_plock_mu);
+    for (struct efs_plock_owed *e = g_plock_owed; e; e = e->next)
+        if (e->ino == inum && e->owner == owner) {
+            copy = *e;
+            found = 1;
+            break;
+        }
+    pthread_mutex_unlock(&g_plock_mu);
+    return found ? plock_owed_try(&copy) : EFS_OK;
+}
+
 /* K226: FLUSH. The kernel sends one for every close() of a descriptor, in exit and kill too, with the closing
  * process's lock owner: POSIX removes all of that process's record locks on the file there. flock() locks belong to
- * the open file description and wait for RELEASE. One release of the whole file; a full identity window is waited
- * for. While another thread of the owner has a request in flight the whole file is refused (its range is part of
- * it): then each held range is released by itself, once. A release that fails is logged and leaves the mark, so the
- * owner's next close() asks again; nothing else does (K226, second piece). */
+ * the open file description and wait for RELEASE. A release no member answered is owed and sent again by the retry
+ * worker (second piece): the rows stay, the inode stays pinned, and the owner's next lock request waits for it. */
 void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
 {
     if (!fi || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
         return;
     efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
-    uint64_t owner = fi->lock_owner, asked, held[EFS_LOCK_CAP][2];
-    unsigned n = 0;
+    uint64_t owner = fi->lock_owner, rpc_owner = plock_rpc_owner(fi), asked, snap;
+    int parts, owed = 0;
 
     pthread_mutex_lock(&g_plock_mu);
     struct efs_plock_mark *m = *plock_mark_link(inum, owner);
@@ -352,52 +540,19 @@ void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
         return;
     }
     asked = m->asked;
-    for (struct efs_plock *p = g_plocks; p && n < EFS_LOCK_CAP; p = p->next)
-        if (p->ino == inum && p->owner == owner) {
-            held[n][0] = (uint64_t)p->start;
-            held[n][1] = p->end == OFF_MAX ? ~(uint64_t)0 : (uint64_t)p->end;
-            n++;
-        }
+    snap = g_plock_seq;
     pthread_mutex_unlock(&g_plock_mu);
 
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + EFS_IO_TIMEOUT_MS;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    const uint32_t op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;
-    int rc, parts = 0;
-    for (;;) {
-        uint64_t sig = efs_client_opid_sig(); /* before the attempt, as in efs_fuse_flock_ino */
-        rc = efs_open_lock_call(g_client.export_id, inum, op, plock_rpc_owner(fi), 0, ~(uint64_t)0, NULL);
-        if (rc != EFS_ERR_BUSY)
-            break;
-        parts = plock_owner_asking(inum, owner);
-        uint64_t now = stats_now_ms();
-        if (parts || now >= deadline)
-            break;
-        efs_client_opid_wait_changed(sig, (unsigned)(deadline - now));
-    }
-    if (parts) {
-        rc = EFS_OK;
-        for (unsigned i = 0; i < n; i++) {
-            int one = efs_open_lock_call(g_client.export_id, inum, op, plock_rpc_owner(fi),
-                                         held[i][0], held[i][1], NULL);
-            if (one != EFS_OK)
-                rc = one;
-        }
-    }
-    efs_client_rpc_set_deadline_ms(previous);
-
+    int rc = plock_release(inum, owner, rpc_owner, snap, 1, &parts);
     pthread_mutex_lock(&g_plock_mu);
-    plock_rows_drop(inum, owner, 0, OFF_MAX);
-    if (rc == EFS_OK && !parts)
-        plock_mark_drop(inum, owner, asked);
-    pthread_cond_broadcast(&g_plock_cv); /* after the server release, as for F_UNLCK */
+    if (rc == EFS_OK)
+        plock_released(inum, owner, asked, snap);
+    else
+        owed = plock_owe(inum, owner, rpc_owner, asked, snap);
     pthread_mutex_unlock(&g_plock_mu);
     if (rc != EFS_OK)
-        fprintf(stderr, "flush-lock ino=%llu rc=%d: record locks of a closed descriptor may stay held\n",
-                (unsigned long long)inum, rc);
+        fprintf(stderr, "flush-lock ino=%llu rc=%d: record locks of a closed descriptor %s\n",
+                (unsigned long long)inum, rc, owed ? "are owed, sent again until answered" : "may stay held");
 }
 
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
@@ -492,6 +647,7 @@ void efs_fuse_init(void *userdata, struct fuse_conn_info *conn)
 {
     (void)userdata;
     efs_dcache_init();
+    efs_open_set_retry_hook(efs_fuse_plock_owed_pass);
     efs_open_retry_start();
     (void)efs_client_view_start();
     /* Timeouts are per lookup/getattr reply (always 0). There is no

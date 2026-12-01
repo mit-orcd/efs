@@ -426,8 +426,10 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
     if(rc==EFS_OK)rc=open_wait_barrier(r,owner,op,start,end,0);
     if(rc!=EFS_OK){pthread_mutex_unlock(edge);return rc;}
     if((op&EFS_FLOCK_FCNTL) && !(op&EFS_FLOCK_WAIT)) {
-        rc=efs_client_rpc_flock_range(export_id,ino,op,owner,start,end,out);
-        pthread_mutex_unlock(edge);return rc;
+        /* K226: no ledger is kept for it, so the stripe is not needed across the RPC: with silent members a release
+         * held it for the whole 30 s and every other open() of an inode on it waited. */
+        pthread_mutex_unlock(edge);
+        return efs_client_rpc_flock_range(export_id,ino,op,owner,start,end,out);
     }
     struct efs_open_wait *w=NULL;
     if(!(op&EFS_FLOCK_FCNTL)) {
@@ -1045,6 +1047,9 @@ static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
  * can consume the entire pass while an older abandoned CREATE owns the
  * slot that would unblock it. Reserve half the pass for CREATE proof;
  * neither queue may starve the other or extend the caller's deadline. */
+static int (*g_owed_hook)(void);
+void efs_open_set_retry_hook(int (*hook)(void)) { g_owed_hook = hook; }
+
 int efs_open_retry_pass(uint64_t deadline)
 {
 #if EFS_FAULTS
@@ -1081,6 +1086,8 @@ int efs_open_retry_pass(uint64_t deadline)
     }
     efs_client_rpc_set_deadline_ms(deadline);
     int create_rc = efs_pending_create_drain();
+    if (create_rc == EFS_OK && g_owed_hook)
+        create_rc = g_owed_hook(); /* K226: record-lock releases no member answered */
     efs_client_rpc_set_deadline_ms(previous);
     if (lease_rc == EFS_OK && append_abandon_owed(0))
         lease_rc = EFS_ERR_BUSY; /* K191: a controlled stop is refused */

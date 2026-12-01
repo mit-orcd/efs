@@ -130,6 +130,8 @@ struct efs_pending_create {
     struct efs_pending_create *next;
 };
 
+/* K226: one more visit the retry worker's pass makes (plock_init.c's owed releases); EFS_OK, or BUSY while owed. */
+void efs_open_set_retry_hook(int (*hook)(void));
 pthread_mutex_t *open_edge_mu(efs_ino_t ino);
 int efs_close_note(efs_ino_t ino, int *leased);
 int efs_open_release_pending(efs_ino_t ino);
