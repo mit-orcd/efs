@@ -1,3 +1,4 @@
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
@@ -3397,7 +3398,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t t_rpc_ms = 0, t_replay_ms = 0, t_sleep_ms = 0;
     struct report_streak *streaks = NULL; /* K38 */
     uint64_t prev_sig = 0;                /* K122 no-progress exit */
-    uint32_t nstreaks = 0, nstuck = 0;
+    uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: aborted answers, for a sync caller since the last replay */
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
@@ -3414,7 +3415,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
      * STALE rounds is not a bound. The bounds are the 8 s budget of a sync
      * caller, or in a wait scope its wait for applied records (at that end
      * it gets EIO, report-loop below), the async cut at attempt 2 and the
-     * attempt 7 cut of every non-STALE error. */
+     * attempt 7 cut of every non-STALE error. Rounds under a new id after an
+     * aborted one (K211) end at the same budget and count towards neither cut. */
     for (int attempt = 0; ; attempt++) {
         if (sync) {
             struct timespec ts;
@@ -3468,6 +3470,29 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             nbusy++;
         if (rc == EFS_OK)
             break;
+        if (rc == EFS_ERR_REPORT_ABORTED) {
+            /* K211: that id is decided ABORT and applied nothing: no resend of it can succeed, the same records go
+             * again under a new one, at the BUSY pace. What the caller gets if none gets through is BUSY. These
+             * rounds do not count towards the cuts on attempt; a background pass stops at the third. */
+            rc = EFS_ERR_BUSY;
+            naborted++;
+            report_pubid_mint(&pubid);
+            report_sent = 0; /* nothing of the new id is sent, and the old one applied nothing: nothing to resolve */
+            if ((!sync && naborted >= 3) || report_yields(sync, pub, only_ino, rounds, cn, rc))
+                break;
+            uint64_t sleep0 = report_clock_ms();
+            int pause_rc = report_retry_pause(EFS_BUSY_PACE_MS(naborted - 1) * 1000u);
+            t_sleep_ms += report_clock_ms() - sleep0;
+            if (pause_rc != EFS_OK) {
+                hit_budget = 1;
+                break;
+            }
+            if (report_yields(sync, pub, only_ino, rounds, cn, rc))
+                break;
+            prev_sig = 0; /* not two STALE rounds in a row */
+            attempt--;
+            continue;
+        }
         if (rc == EFS_ERR_STALE) {
             /* Inode records are immutable in this detached snapshot. With
              * no chunk to repull/replay, another send cannot change a
@@ -3512,6 +3537,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     rc = replay_rc;
                     break;
                 }
+                /* K211: a caller's pace starts again after a replay, or at its top pace every resend after the pause
+                 * is STALE. A background pass keeps the count: it stops at the third. */
+                if (sync)
+                    naborted = 0;
                 t_replay_ms += report_mono_ms() - t0;
             }
             report_snapshot_lock(only_ino);
@@ -3659,6 +3688,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
+        /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
+        if (rc == EFS_ERR_REPORT_ABORTED)
+            rc = EFS_ERR_STALE;
         *resolved_stale = 0;
         if (sent_rc != EFS_ERR_STALE && rc == EFS_ERR_STALE) {
             /* PARTIAL is definite, never an acknowledgement. Reconcile the
