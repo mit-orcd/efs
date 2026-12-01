@@ -51,7 +51,7 @@ static int test_shutdown(int fd,int how);
 #undef pthread_cond_timedwait
 #undef pthread_cond_signal
 static int stop_in_connect;
-int efs_connect_tcp(const char *host,uint16_t port){(void)host;(void)port;connects++;connect_dl=dl;
+int efs_connect_tcp(const char *host,uint16_t port){(void)host;(void)port;__atomic_add_fetch(&connects,1,__ATOMIC_SEQ_CST);connect_dl=dl;
  if(stop_in_connect)server_peer_pool_stop();
  return live_fd;}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
@@ -71,7 +71,7 @@ static int shut[16],shuts,parked;
 static int was_shut(int fd){for(int i=0;i<shuts;i++)if(shut[i]==fd)return 1;return 0;}
 static int test_shutdown(int fd,int how){assert(how==SHUT_RDWR);pthread_mutex_lock(&shut_mu);assert(shuts<16);
  shut[shuts++]=fd;pthread_cond_broadcast(&shut_cv);pthread_mutex_unlock(&shut_mu);return 0;}
-int efs_conn_declare_server(struct efs_conn *c){declares++;declare_dl=dl;if(cut_in_declare)test_cut=1;
+int efs_conn_declare_server(struct efs_conn *c){__atomic_add_fetch(&declares,1,__ATOMIC_SEQ_CST);declare_dl=dl;if(cut_in_declare)test_cut=1;
  if(stop_in_declare){server_peer_pool_stop();return 0;} /* the reply arrived just before the stop */
  if(!park_declare)return declare_rc;
  pthread_mutex_lock(&shut_mu);parked++;pthread_cond_broadcast(&shut_cv);
