@@ -9,7 +9,7 @@ runs it again. In an OK round every file is resolved and a failure answers itsel
 resolves nothing, and there is no limit on the number of files.
 K211: host_pub_pack over the same scripted tickets: the apply that publishes a record (mapping and PUBLISHED ticket in
 one batch, a unit's RESOLVE under a resend) may land between its two reads; the record is then held, not PROTO (which
-the mount reports as fsync() EIO). A rejected ticket is STALE at either read; a failed first read is itself. The
+the mount reports as fsync() EIO). A rejected ticket is STALE at the first read and PROTO at the second; a failed first read is itself. The
 test-only hook that forces that race (host_fault_pub_race_hold/release) is released only by a pack of the held unit's
 file and waits holding no mutex. The source mutants at the end must each fail.
 Usage: test_k194_report_resolve.py (a few seconds)."""
@@ -145,10 +145,11 @@ int main(int argc, char **argv)
     assert(pack(0, 0, EFS_ERR_NOT_FOUND, &n) == EFS_ERR_PROTO);
     assert(pack(0, 0, EFS_ERR_IO, &n) == EFS_ERR_IO);
     /* A rejected ticket (K122 late image, a deleted file, the owner's settle) loses at the first read, nothing packed.
-     * The second read answers it STALE too; by put_ticket.c no apply gets there, a rejected ticket published nothing. */
+     * The second read (the mapping names the object) answers PROTO: no apply gets there, a rejected ticket published
+     * nothing, and STALE would let the mount count the record committed. */
     reset(); first.state = EFS_PUT_TICKET_REJECTED;
     assert(pack(5, 0, EFS_OK, &n) == EFS_ERR_STALE && !n && !inner.calls && held_reads == 1);
-    assert(pack(0, EFS_PUT_TICKET_REJECTED, EFS_OK, &n) == EFS_ERR_STALE && !n && inner.calls == 1);
+    assert(pack(0, EFS_PUT_TICKET_REJECTED, EFS_OK, &n) == EFS_ERR_PROTO && !n && inner.calls == 1);
     /* A failed first read: another body under this identity (PROTO, test_put_ticket.c) is never "held". */
     first.rc = EFS_ERR_PROTO; assert(pack(5, 0, EFS_OK, &n) == EFS_ERR_PROTO && !n && !inner.calls);
     first.rc = EFS_ERR_NOT_FOUND; assert(pack(5, 0, EFS_OK, &n) == EFS_ERR_INVAL && !n && !inner.calls);
@@ -222,15 +223,15 @@ MUTANTS = {
     'k211-one-read': ('if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;\n        if', 'if'),
     'k211-any-state-held': ('if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;\n',
                             'if (rc == EFS_OK) return EFS_OK;\n'),
-    'k211-settled-proto': ('if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {\n            host_pub_stale_note',
+    'k211-settled-proto': ('if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED && state != EFS_PUT_TICKET_REJECTED) {\n            host_pub_stale_note',
                            'if (0) {\n            host_pub_stale_note'),
     'k211-read-error-proto': ('if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) return rc;\n        /* A mapping',
                               '/* A mapping'),
     'k211-first-rejected': ('\n    if (state != EFS_PUT_TICKET_ADMITTED) {\n        host_pub_stale_note',
                             '\n    if (state != EFS_PUT_TICKET_ADMITTED && state != EFS_PUT_TICKET_REJECTED) {\n'
                             '        host_pub_stale_note'),
-    'k211-second-rejected': ('if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {',
-                             'if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED && state != EFS_PUT_TICKET_REJECTED) {'),
+    'k211-second-rejected': ('if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED && state != EFS_PUT_TICKET_REJECTED) {',
+                             'if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {'),
     'k211-first-read-error': ('    if (rc != EFS_OK) return rc;\n    if (state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;\n',
                               '    if (state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;\n'),
     'k211-race-any-file': (' || host_pub_race.ino != ticket->ino', ''),
