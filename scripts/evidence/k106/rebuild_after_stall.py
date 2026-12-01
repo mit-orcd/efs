@@ -3,16 +3,18 @@
 members, one mount with K106_THREADS (16) writers (create, 256 KiB write, fsync, close); 10 s in, member 3 (leader of
 both metadata groups) gets SIGSTOP for K106_STOP_S (5.5) s while a second mount is started, then SIGCONT. The writers
 stop at the SIGCONT; once their last call and the second mount's write have returned both mounts are unmounted. From the
-SIGCONT on, `efs-mgmt status` at member 1 is polled until it counts 0 degraded chunks. One line per run: client
-degraded acknowledgements and node-dial-silent / node-waiter-cut lines, the count as seen, seconds from the SIGCONT to the
-first 0 after the writers ended, and the deltas of the leaders' rebuilt / retired / failures counters. REBUILT needs
-acknowledgements, final count 0, rebuilt = acknowledgements, retired unchanged and as many `rebuilt ino=` member log
-lines; NOHIT is a run without an acknowledgement. Linux, FUSE, no root. From the repository root:
+SIGCONT on, `efs-mgmt status` at member 1 is polled until it counts 0 degraded chunks. One line per run: the
+mounts' degraded reports (degraded.py) and node-dial-silent / node-waiter-cut lines, the count as seen, seconds from the
+SIGCONT to the first 0 after the writers ended, and the deltas of the leaders' rebuilt / retired / failures counters.
+REBUILT needs a report, final count 0, rebuilt = the members' `rebuilt ino=` lines (at least as many as reported), no
+retired mark and no stripe a mount named that no member rebuilt; NOHIT is a run with no degraded stripe at all. Linux, FUSE, no root. From the repository root:
   TMPDIR=<dir> [K106_STOP_S=5.5] python3 scripts/evidence/k106/rebuild_after_stall.py   (about 30 s; at most 150 s)"""
 import os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'task-gg'))
+import degraded  # noqa: E402
 
 THREADS = int(os.environ.get('K106_THREADS', 16)); STOP_S = float(os.environ.get('K106_STOP_S', 5.5))
 SIZE = 256 * 1024; DRAIN_MAX = 120
@@ -20,20 +22,12 @@ work = Path(tempfile.mkdtemp(prefix='efs-k106-rebuild-', dir=os.environ.get('TMP
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = 'tcp'
 c = k.Cluster(work, 'c', (1, 2, 3), env)
-ACK = r'degraded acknowledgement, fragment'
-
-
-def acks(text):
-    return len(re.findall(ACK, text)) + sum(map(int, re.findall(r'(\d+) more degraded acknowledgements', text)))
+GEN = r'gen=([0-9a-f]+) [^\n]*(?:' + degraded.LINE + ')'
+REBUILT = r'raft-host: rebuilt ino=\d+ ci=\d+ gen=([0-9a-f]+)'
 
 
 def status():
-    """(count or None while a group leader has not reported, rebuilt, retired, failures, the line)."""
-    out = k.mgmt(env, 'status', c.ep(1))[1]
-    m = re.search(r'^Degraded chunks: (\d+|unknown) .*rebuilt=(\d+) retired=(\d+) failures=(\d+)', out, re.M)
-    if not m:
-        return None, None, None, None, 'no degraded line'
-    return (None if m[1] == 'unknown' else int(m[1])), int(m[2]), int(m[3]), int(m[4]), m[0]
+    return degraded.status(k, env, c)
 
 
 try:
@@ -70,13 +64,13 @@ try:
     [t.start() for t in ts]
     time.sleep(10)
     before = status()
-    assert before[0] == 0, before[4]
+    assert before[0] == 0, before
     os.kill(c.procs[3].pid, signal.SIGSTOP)
     stopped = time.monotonic()
     second = threading.Thread(target=second_mount); second.start()
     first_ack = None
     while time.monotonic() - stopped < STOP_S:
-        if first_ack is None and acks(m.text()):
+        if first_ack is None and degraded.client(m.text()):
             first_ack = time.monotonic() - stopped
         time.sleep(0.05)
     os.kill(c.procs[3].pid, signal.SIGCONT)
@@ -89,7 +83,7 @@ try:
             for x in [m] + late:
                 x.close()
             unmounted = time.monotonic() - cont
-        if first_ack is None and acks(m.text()):
+        if first_ack is None and degraded.client(m.text()):
             first_ack = time.monotonic() - stopped
         last = status()
         at = time.monotonic() - cont
@@ -101,7 +95,8 @@ try:
             break
         time.sleep(0.2)
     logs = [x.text() for x in [m] + late]
-    n_ack = sum(map(acks, logs))
+    n_ack = sum(map(degraded.client, logs))
+    named = {g for x in logs for g in re.findall(GEN, x)}  # a summarized line names no stripe
     # the count may reach 0 before the unmount ends: take the first 0 of the unbroken run of zeros at the end
     first_zero = None
     for at, n, r in reversed(seen):
@@ -109,20 +104,20 @@ try:
             break
         first_zero = at
     c.stop_all()
-    lines = sum(len(re.findall(r'raft-host: rebuilt ino=', (c.dir / f'n{i}.log').read_text(errors='replace')))
-                for i in (1, 2, 3))
+    rebuilt = [g for i in (1, 2, 3) for g in re.findall(REBUILT, (c.dir / f'n{i}.log').read_text(errors='replace'))]
+    lines, left = len(rebuilt), len(named - set(rebuilt))
     d = [None if last[i] is None else last[i] - before[i] for i in (1, 2, 3)]
     dial = sum(x.count('node-dial-silent') for x in logs)
     cut = sum(x.count('node-waiter-cut') for x in logs)
-    verdict = ('NOHIT' if not n_ack else
-               'REBUILT' if zero is not None and d[0] == n_ack == lines and d[1] == 0 else 'FAIL')
-    print(f'REBUILD {verdict} stop={STOP_S}s acks={n_ack} dial-silent={dial} waiter-cut={cut} ops={ops[0]} '
+    verdict = ('NOHIT' if zero is not None and not n_ack and d[0] == d[1] == lines == 0 else
+               'REBUILT' if zero is not None and d[0] == lines >= n_ack > 0 and d[1] == 0 and not left else 'FAIL')
+    print(f'REBUILD {verdict} stop={STOP_S}s client-reported={n_ack} reported-not-rebuilt={left} dial-silent={dial} waiter-cut={cut} ops={ops[0]} '
           f'errors={len(errs)} {errs[:3]} first-ack=+{"-" if first_ack is None else f"{first_ack:.2f}"}s after SIGSTOP; '
           f'zero=+{"never" if zero is None else f"{first_zero:.2f}"}s after SIGCONT; unmounted=+'
           f'{"-" if unmounted is None else f"{unmounted:.2f}"}s max-count={max((n or 0 for _, n, _ in seen), default=0)} '
           f'rebuilt=+{d[0]} retired=+{d[1]} failures=+{d[2]} rebuilt-log-lines={lines}')
     print('  count over time (s after SIGCONT, degraded, rebuilt):', seen[:6], '...' if len(seen) > 12 else '', seen[6:][-6:])
-    print('  last status:', last[4])
+    print('  last status (pending, rebuilt, retired, failures):', last)
     assert verdict != 'FAIL', 'a degraded stripe was not accounted for by a rebuild'
 finally:
     for p in c.procs.values():
