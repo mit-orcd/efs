@@ -16,7 +16,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "14e5376e741a610ee8e4ffe61d13b8eedb6a02de"
+      "source_commit": "a3a19e4421530d3ae6b83587a0cf3fad96e2458f"
     }
   },
   "links": [
@@ -41588,8 +41588,8 @@
       "relation": "contains",
       "source": "efs:file:docs/how-it-works/write-path-map.md",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L307",
-      "target": "efs:section:docs/how-it-works/write-path-map.md:307"
+      "source_location": "L308",
+      "target": "efs:section:docs/how-it-works/write-path-map.md:308"
     },
     {
       "confidence": "EXTRACTED",
@@ -323846,8 +323846,26 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
+      "target": "src_client_efs_fuse_append_efs_append_flush_report_run"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L305",
       "target": "src_client_put_phase_add"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_put_ticket_owner_efs_client_put_done"
     },
     {
       "confidence": "EXTRACTED",
@@ -323900,8 +323918,53 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
+      "target": "src_client_write_chunk_put_worker"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
       "target": "src_client_write_dcache_drop_locked"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L305",
+      "target": "src_client_write_dcache_drop_locked"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_dcache_flush_all_slots"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_dcache_flush_complete"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_dcache_flush_ino_pass"
     },
     {
       "confidence": "EXTRACTED",
@@ -323927,7 +323990,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
       "target": "src_client_write_dcache_flush_slot_inner_budgeted"
     },
     {
@@ -323954,7 +324017,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
       "target": "src_client_write_dcache_given_up_drop"
     },
     {
@@ -324026,7 +324089,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
       "target": "src_client_write_dcache_io_mu"
     },
     {
@@ -324116,7 +324179,16 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
+      "target": "src_client_write_dcache_mu"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L305",
       "target": "src_client_write_dcache_mu"
     },
     {
@@ -324143,6 +324215,15 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_dcache_reclaim_main"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
       "source_location": "L293",
       "target": "src_client_write_dcache_replay_stale_ex_budgeted"
     },
@@ -324152,8 +324233,17 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L303",
       "target": "src_client_write_dcache_snapshot_done"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_dcache_steal_dirty_budgeted"
     },
     {
       "confidence": "EXTRACTED",
@@ -324206,8 +324296,35 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_efs_dcache_maybe_reclaim"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
       "source_location": "L296",
       "target": "src_client_write_export_chunk_gen_of"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_flush_pipe_add"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:287",
+      "source_file": "docs/how-it-works/write-path-map.md",
+      "source_location": "L303",
+      "target": "src_client_write_put_pool_run"
     },
     {
       "confidence": "EXTRACTED",
@@ -324332,7 +324449,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/how-it-works/write-path-map.md:287",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L304",
+      "source_location": "L305",
       "target": "src_meta_metadata_efs_export_present_add"
     },
     {
@@ -324384,90 +324501,90 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L314",
+      "source_location": "L315",
       "target": "src_client_client_internal_efs_append_stage"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L319",
+      "source_location": "L320",
       "target": "src_client_write_efs_client_append_stage_alloc"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L319",
+      "source_location": "L320",
       "target": "src_client_write_efs_client_append_stage_commit"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L319",
+      "source_location": "L320",
       "target": "src_client_write_efs_client_append_stage_enter"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L319",
+      "source_location": "L320",
       "target": "src_client_write_efs_client_append_stage_free"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L319",
+      "source_location": "L320",
       "target": "src_client_write_efs_client_append_stage_leave"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L312",
+      "source_location": "L313",
       "target": "src_common_rdma_message_reserve"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L321",
+      "source_location": "L322",
       "target": "src_common_rdma_message_reserve"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L310",
+      "source_location": "L311",
       "target": "src_meta_pack_mapping_slot"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "source": "efs:section:docs/how-it-works/write-path-map.md:308",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L314",
+      "source_location": "L315",
       "target": "src_meta_pack_mapping_slot"
     },
     {
@@ -1388259,11 +1388376,11 @@
       "community_label_version": 1,
       "community_name": "Client \u00b7 Write publication \u00b7 src/client/write.c",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/how-it-works/write-path-map.md:307",
+      "id": "efs:section:docs/how-it-works/write-path-map.md:308",
       "kind": "document_section",
       "label": "Prepared append admission",
       "source_file": "docs/how-it-works/write-path-map.md",
-      "source_location": "L307"
+      "source_location": "L308"
     },
     {
       "_origin": "semantic",

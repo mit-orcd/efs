@@ -2843,13 +2843,13 @@
     "docs/how-it-works/test-hosts.md": "487dae0c753831b03a489a6ead53fd5b3f9910414dd3480313ef8efb3c39ddad",
     "docs/how-it-works/testing.md": "5faad4664ec1b28e9832aca39251f43c3db8411aafc6cb409a095284c8b2c2a9",
     "docs/how-it-works/verification.md": "f6903aae01af5eac47ef837a31544d2033f505803fc9066daadac5198ff9c270",
-    "docs/how-it-works/write-path-map.md": "34f220e3cc04e676cf2bc8d9501e8cec2171865f307437a42c9769dbcf0beda2",
+    "docs/how-it-works/write-path-map.md": "ea3e2ae5e4571eda963aba89ad3d3c0928319bf2faaaabc540572b88359e5238",
     "docs/operations/runbooks.md": "0794184671348626a05380aeca58e9b26c64f4413cd9f6e6893e347b12a486e9",
     "docs/status/2026-10/alpha-1.0-node-addition-20261023.md": "c76ddd28ebefa81863b586dd6b4e49bcefd1b7e09765044bed38a78bdd3c48fb",
     "docs/status/2026-10/d39-consolidated-model-20261023.md": "68211f94877f2acbf05645ba2ef455c9f320cde460e821371b534451284f8bcc",
     "docs/status/2026-10/graph-defects-20261028.md": "31623e048ee8241bd7d4bc8ab0884358f64ee17dd33b7b5c6445086a67406de3",
     "docs/status/2026-10/w100-eof-contract-20261013.md": "f8d0ef05a9b9d02a7118405d4bce0d6c4dbe4975b5138880b74a7cd995c2190c",
-    "docs/status/alpha-1.0-2plus1-checklist.md": "e635afa6c2b0c05af63e650ac478dc32fd4b67227cf01eabaff1db911e0aa5db",
+    "docs/status/alpha-1.0-2plus1-checklist.md": "51f728917b6d9e2a00c5f4f61287599fc59d08b4ff15c2db8bdc1eeee473c658",
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
@@ -5693,5 +5693,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "14e5376e741a610ee8e4ffe61d13b8eedb6a02de"
+  "source_commit": "a3a19e4421530d3ae6b83587a0cf3fad96e2458f"
 }
