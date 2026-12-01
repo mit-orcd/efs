@@ -5900,7 +5900,7 @@ struct dcache_ent {
     /* K225: nonzero while the body holds a whole write() that no accepted REPORT covers: the first snapshot sequence
      * that includes it. Until then every byte of the chunk is this client's, also after a patch. */
     uint64_t whole_seq;
-    uint64_t sent_whole; /* K225: the first object of that whole write() a REPORT named; 0 none, or replayed since */
+    uint64_t sent_whole; /* K225: this client's object that the next whole image rests on; 0: it goes UNCOND */
     uint64_t snap_seq;
     uint32_t snapshots; /* detached copies keep the order watermark alive through ACK */
     uint64_t object_seq;
@@ -9146,8 +9146,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             (!seq || e->snap_seq <= seq)) {
             /* Keep every snapshot for recovery until matching REPORT.
              * Concurrent dirty ranges remain overlaid on the image. */
-            /* K225: also not when this copy was taken before a REPORT gave the entry a base. */
-            if (e->base_gen != EFS_CHUNK_BASE_UNCOND && slot_bg != EFS_CHUNK_BASE_UNCOND)
+            if (e->base_gen != EFS_CHUNK_BASE_UNCOND)
                 e->base_gen = slot_bg;
             dcache_install_image(e, copy, len, seq);
         }
@@ -10546,7 +10545,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
         /* K225: the whole write() is stored; what waits after it owns only its own ranges. */
         int whole_ended = e->whole_seq && object_seq >= e->whole_seq;
         if (whole_ended)
-            e->whole_seq = e->sent_whole = 0;
+            e->whole_seq = 0;
         /* This object's ranges are committed. A later pwrite must record
          * only its own bytes: keeping the previous span made a STALE
          * replay paint the old image over a peer's exclusive range
@@ -10558,9 +10557,14 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
          * that newer snapshot's own publication has a verdict. */
         int owns_body = hit && e->snap_seq <= object_seq && !e->dirty &&
                         !efs_writer_state_owned(e->writer);
-        /* ... and is a compare-and-swap on that image, never UNCOND over another mount's later bytes. */
-        if (whole_ended && !owns_body && gen)
-            e->base_gen = gen;
+        /* K225: a later image of what still waits rests on the newest object known stored; with nothing waiting the
+         * chain ends. */
+        if ((whole_ended || e->sent_whole) && !e->whole_seq) {
+            if (owns_body)
+                e->sent_whole = 0;
+            else if (gen)
+                e->sent_whole = gen;
+        }
         if (owns_body) {
             e->nrange = 0;
             e->wend = e->stored_end = 0;
@@ -10591,9 +10595,11 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     return hit;
 }
 
-/* The record as it is about to be sent. K225: only the first object of a whole write() is UNCOND. A later one rests on
- * that first one, learned of or not: if it was never stored, or another mount wrote since, the STALE answer replays.
- * One REPORT of a file at a time: the first one's answer was handled before this send. */
+/* The record as it is about to be sent, its base still the entry's. K225: of an UNCOND entry only the first object of a
+ * whole write() goes UNCOND. A later image is a compare-and-swap on an object of this client, learned of or not, and
+ * claims no span: if that object was never stored, or another mount stored anything since, the STALE answer replays. A
+ * replay's object goes on the base it was built on, with the spans it read. One REPORT of a file at a time: an answer,
+ * if one came, was handled before this send. */
 static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
 {
     uint32_t s = dcache_slot(r->ino, r->chunk_index);
@@ -10601,17 +10607,16 @@ static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
     struct dcache_ent *e = dcache_find_meta(s, r->ino, r->chunk_index);
     if (e && seq && e->pending_seq == seq && e->object_seq == seq)
         e->pending_sent = 1;
-    if (e && seq && !r->delta_len) {
-        if (r->base_gen == EFS_CHUNK_BASE_UNCOND && e->whole_seq && seq >= e->whole_seq) {
-            if (!e->sent_whole)
-                e->sent_whole = r->chunk_generation;
-            else if (e->sent_whole != r->chunk_generation)
-                r->base_gen = e->sent_whole;
-        }
-        /* An image made UNCOND that now has a base names no span over it: a later one is not its to fold. */
-        if (r->base_gen != EFS_CHUNK_BASE_UNCOND && e->object_gen == r->chunk_generation &&
-            e->object_span_base_gen == EFS_CHUNK_BASE_UNCOND)
+    if (e && seq && !r->delta_len && e->base_gen == EFS_CHUNK_BASE_UNCOND &&
+        (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
+        uint64_t on = e->object_gen == r->chunk_generation ? e->object_span_base_gen : EFS_CHUNK_BASE_UNCOND;
+        if (on == EFS_CHUNK_BASE_UNCOND && e->sent_whole && e->sent_whole != r->chunk_generation) {
+            r->base_gen = e->sent_whole;
             r->delta_base_n = 0, r->delta_base_seq = 0;
+        } else {
+            r->base_gen = on;
+            e->sent_whole = r->chunk_generation;
+        }
     }
     pthread_mutex_unlock(dcache_mu(s));
 }
@@ -11104,7 +11109,6 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     nrange = e->nrange;
     have_base = e->have_base;
     int whole = e->whole_seq != 0;
-    e->sent_whole = 0; /* the replayed image rests on what is fetched below, not on a refused one */
     object_gen = e->object_gen;
     span_off = e->object_delta_off;
     span_len = e->object_delta_len;

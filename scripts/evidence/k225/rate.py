@@ -4,6 +4,7 @@
   rewrite  256 MiB stored, then four passes of 1 MiB sequential write()s over it with no fsync() between; one fsync()
   patch    64 MiB, four passes of: write() a whole 128 KiB chunk, write() 4 KiB of it at 8192; fsync() after each pass
   synced   the same with all whole write()s of a pass, fsync(), then all the 4 KiB ones, fsync()
+  tomb     patch, on a file each chunk of which first carried a 4 KiB span (stored whole, 4 KiB, whole, each synced)
 
 One line per cell: MiB/s of the timed part, the client's report-stale lines and the sum of their replayed= counts.
 Usage (tree built with `make all`): scripts/evidence/k185/gate_ports.py scripts/evidence/k225/rate.py [CELL..]
@@ -28,11 +29,16 @@ def cell(m, name, size, passes, step):
         for off in range(0, size, MIB):
             assert os.pwrite(fd, data, off) == MIB
         os.fsync(fd)
+    if name == 'tomb':
+        for n in (step, 4096, step):
+            for off in range(0, size, step):
+                assert os.pwrite(fd, data[:n], off) == n
+            os.fsync(fd)
     mark, t0 = len(m.text()), time.monotonic()
     for _ in range(passes):
         for off in range(0, size, step):
             assert os.pwrite(fd, data[:step], off) == step
-            if name == 'patch':
+            if name in ('patch', 'tomb'):
                 assert os.pwrite(fd, data[-4096:], off + 8192) == 4096
         if name == 'synced':
             os.fsync(fd)

@@ -2,7 +2,8 @@
 """K225 follow-up: another mount's ftruncate() between a whole-chunk write() and its refused PUT. Is a patched whole
 image treated as an unpatched one is? Three members, loopback; mount A is tests/faults/fullwait-client with its PUT held.
 Steps: A stores 128 KiB 'A'; A pwrite()s 128 KiB 'C' (PUT held), patched: then 4 KiB 'D' at 8192; B ftruncate(N),
-fsync(); the PUT is released; A fsync(), close(). Prints every result and what both mounts then read.
+fsync(); the PUT is released; A fsync(), close(). 'stored': patched, and 'C' is stored (B reads it) while the image
+with the patch is held; then B's ftruncate(). Prints every result and what both mounts then read.
 Run from a built tree: python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k225/truncate.py"""
 import errno, itertools, os, re, sys, tempfile, time
 from pathlib import Path
@@ -39,8 +40,8 @@ try:
     a = Mount(c, 1, 'mnta', env=dict(env, EFS_DCACHE_TRACE='1', EFS_FAULT_U1_HOLD=str(hold)))
     for rnd in range(int(os.environ.get('ROUNDS', 2))):
         for size in (0, SMALL, 2 * CS):
-            for patched in (False, True):
-                name = f'{"patched" if patched else "unpatched"}-{size}-{rnd}'
+            for mode in ('unpatched', 'patched', 'stored'):
+                name = f'{mode}-{size}-{rnd}'
                 fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
                 assert os.pwrite(fd, b'A' * CS, 0) == CS
                 os.fsync(fd)
@@ -54,8 +55,21 @@ try:
                 while not Path(f'{fifo}.ready').exists():
                     assert time.monotonic() < end, (name, 'no PUT reached the hold')
                     time.sleep(0.01)
-                if patched:
+                if mode != 'unpatched':
                     assert os.pwrite(fd, b'D' * SMALL, 8192) == SMALL
+                if mode == 'stored':
+                    first = release
+                    fifo = work / f'{name}.release2'
+                    os.mkfifo(fifo)
+                    release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+                    hold.write_text(f'detached 0 {fifo}\n')
+                    os.write(first, b'R')
+                    end = time.monotonic() + 5
+                    while (b.path / name).read_bytes() != b'C' * CS:
+                        assert time.monotonic() < end, (name, 'the whole write was not stored while its patch waited')
+                        for _ in range(512):  # every 4096th close() REPORTs every file, waiting for no PUT
+                            os.close(os.open(a.path / f'unpatched-0-{rnd}', os.O_RDONLY))
+                    os.close(first)  # the patched image's PUT waits for the byte written below
                 other = os.open(b.path / name, os.O_RDWR)
                 cut = [call(os.ftruncate, other, size), call(os.fsync, other), call(os.close, other)]
                 os.write(release, b'R')

@@ -1,0 +1,128 @@
+# K225: a whole-chunk write() that was patched before fsync() is stored whole (Dec 1)
+
+Purpose: [K225](../k/K225.md), blocks alpha: yes. Verdict: PENDING. Full gate NOTRUN. Client only: no protocol, store or
+`REPORT` format change, no new wait or constant, no new fault setting (`EFS_FAULT_U1_HOLD` gains the phases `reply` and
+`take`).
+
+## Behaviour, in POSIX terms
+
+One mount, healthy cluster. A 128 KiB chunk holds a small write that is stored and not yet folded; then `pwrite()` of the
+whole chunk `C`, `pwrite()` of 4 KiB `D` at 8192, `fsync()` 0, `close()` 0. `read()` on both mounts:
+
+| shape | before (devel) | with this change (POSIX) |
+|---|---|---|
+| over a stored chunk `A`, after a 4 KiB `B` | `B`x4096 `A`x4096 `D`x4096 `A`x118784 | `C`x8192 `D`x4096 `C`x118784 |
+| the same on a new file | `B` NULx4096 `D` NULx118784 | the same as above |
+| `B` written by a second mount | as the first row | the same as above |
+| controls: no patch; `fsync()` before the patch; no `B` | correct | correct |
+
+## Cases and the serial order each stored result corresponds to
+
+`E` is mount B's `pwrite()`, `fsync()` 0, `close()` 0: 4 KiB at 65536 (`small`) or the whole chunk. Mount A's `PUT`s,
+one flush before its copy and one `REPORT` answer are held (`tests/faults/fullwait-client`, `EFS_FAULT_U1_HOLD`). Every
+`fsync()` and `close()` returns 0 in every case, and every byte is read back on both mounts. "Order" lists the calls so
+that each byte holds the last of them that covers it.
+
+| case | what happens | before (devel with the two hold phases) | order |
+|---|---|---|---|
+| `after-small` | A's `C` stored and read by B, B writes, A stores `D` | right | `C`, `D`, `E` |
+| `after-full` | the same, whole chunk | `C` with `D` over all of `E` | `C`, `E`, `D` |
+| `unlearned` | as `after-full`, `D`'s image copied before A acts on the answer for `C` | `C` with `D` over all of `E` | `C`, `E`, `D` |
+| `before-small` | B writes before `C` is stored | `A` back, `C` lost | `E`, `C`, `D` |
+| `before-full` | the same, whole chunk | right | `E`, `C`, `D` |
+| `unreported` | A's 4 KiB `B` in its `PUT`, B writes `E`, A writes `C`, not yet copied by a flush; `B`'s record is refused | `C`x4096 `E`x126976 | `B`, `E`, `C` |
+| `span`, `newfile`, `peer` | the table above | wrong, above | call order |
+| `whole`, `synced`, `nospan` | controls | right | call order |
+
+- `before-*`: A's `write()` is stored after `E`, so its bytes win although B's call came after A's `pwrite()` had
+  returned. B had read nothing of `C`. One local file system would order them the other way; unflushed writes are ordered
+  at the flush here ([K200](../k/K200.md)).
+- `after-full`, `unlearned`: `D` is stored after `E` for the same reason. `E` alone would be legal too. Not legal, and
+  what happened before: `C` with `D` over the whole chunk, 126,976 bytes of B's acknowledged `write()` gone.
+
+## The rule: a chain of compare-and-swaps
+
+Only the first object of a whole `write()` is stored unconditionally. Every later image of the cached chunk goes whole,
+on condition that the chunk still holds an object of this client (the first one; once an answer names a newer one, that
+one), and claims no span. It cannot overwrite another mount's bytes: the store accepts it only when nothing else was
+stored in between. When it refuses, the client lays the ranges it has written over the published chunk, or the whole
+image while no accepted `REPORT` covers the whole `write()`, and stores that result on condition that the chunk is still
+the one it fetched (before this change the store of such a merge was unconditional).
+
+| previous object when the next image is sent | what the store answers | what the chunk ends with | unit case | mounted |
+|---|---|---|---|---|
+| committed, and the client knows | accepted if the chunk holds that object and has no span record; else `STALE` | accepted: the image. `STALE`: the ranges over the published chunk | `test_client_memory` "committed and known"; `test_k38_stale_span_replay` steps 3, 4 | `after-small`, `after-full`, `synced` |
+| committed, the client has not acted on the answer when it copies | the same: the `REPORT`s of one file are sent one at a time, so at the next send the answer has been handled | the same | `test_client_memory` "no verdict for 22" | `unlearned` |
+| given up, refused or never stored | `STALE`: the chunk does not hold it | the whole image over the published chunk while the whole `write()` is not covered; later, the ranges | `test_client_memory` "given up"; `test_k38_stale_span_replay` steps 0 to 2 | not forced |
+
+## The ranges
+
+A refused image is merged from the entry's ranges, so they must hold every byte written since the published object of
+this client. By reading `write.c`, they are emptied only: when a whole `write()` is installed or the body of a failed
+full `PUT` is put back (the whole chunk is then owned, `whole_seq`); when a new partial body replaces the old one (its
+range is added at once); when an accepted `REPORT` covers the newest copy and nothing is waiting; when a clean body
+moves to the read cache, or a typed-writer entry's published or clipped body is dropped. Not at the send, not at the `PUT`. Mutants
+"clear ranges at send" and "clear ranges at commit" (clear although a later patch waits) are each caught by
+`test_k38_stale_span_replay`.
+
+## Another mount's ftruncate()
+
+PENDING.
+
+## Change (internals)
+
+`struct dcache_ent` gains two fields, both in `write.c`.
+
+- `whole_seq`: nonzero while the body holds a whole `write()` that no accepted `REPORT` covers; the first snapshot
+  sequence that includes it. While set, `dcache_replay_stale_ex_budgeted` stores the whole body, whatever ranges or span
+  the entry lists. A given-up object does not clear it. This replaces the
+  [K217 tail page](../2026-11/k217-tail-20261201.md)'s "a partial one overlays its ranges" for a patched whole image.
+- `sent_whole`: the object the next unconditional image of the entry rests on. `dcache_cycle_sent` notes the first object
+  of a whole `write()` and a replay's object, and rewrites every other image made unconditionally to that base with an
+  empty span list. `dcache_note_committed` moves it to the newest object an answer named while ranges still wait, and
+  clears it when nothing waits. The decision is made at send time: two `PUT`s of one chunk can be in flight, so a copy
+  does not know the generation before it. The entry itself stays unconditional.
+- A replay's object of such an entry was already built on a fetched base (`object_span_base_gen`), but its record carried
+  the entry's unconditional base. It now carries the base and the span list it was built on. The first version of the
+  chain did not do this: the replayed record was rewritten to the refused base again and `fsync()` returned `EIO` (host
+  run, `span` shape, 5 of 5), found by the mounted test before the hand-over.
+
+| `REPORT` record of an entry that holds a whole image | base | claims over spans |
+|---|---|---|
+| first image of a whole `write()` (unchanged) | unconditional | the client's table |
+| a later image: before | unconditional | the client's table |
+| a later image: after | this client's earlier object | none |
+| a replayed image: before | unconditional | the spans the replay read |
+| a replayed image: after | the object the replay fetched (0: no row) | the spans the replay read |
+
+In every row the object is the whole chunk.
+
+The size and written-length claims are unchanged. An object that was never sent is never published, so the next one is
+still sent as the first and no refused round is added. K130's one refused round for a rewrite over a span is unchanged.
+
+## Rate
+
+PENDING.
+
+## Evidence
+
+Scripts: [rewrite_patch.py](../../../scripts/evidence/k225/rewrite_patch.py) (the first reproducer),
+[truncate.py](../../../scripts/evidence/k225/truncate.py), [rate.py](../../../scripts/evidence/k225/rate.py).
+Numbers PENDING.
+
+## Not closed
+
+By reading unless a run is named.
+
+- A's `REPORT` is accepted and the answer is lost for good (its `fsync()` already failed at the deadline), B then writes
+  the chunk, A patches it and calls `fsync()`: the image is refused and the replay stores A's whole image over B's
+  `write()`, as on devel. A resend of the same `REPORT` normally brings the answer.
+- A chunk that ever carried a span keeps a record of it, and the store refuses a conditional image that does not list
+  it. A later image of a whole `write()` on such a chunk costs one refused round and is then stored. Rate above.
+- Another mount that stores the chunk between a replay's fetch and its `REPORT` now costs a further refused round;
+  repeated for the 16 rounds of one call it ends as it does for a partly written chunk. Before, the replay overwrote it.
+- Ranges stay listed until nothing waits, so a later replay can lay bytes this client had already stored over another
+  mount's newer `write()` of those bytes. A partly written chunk does the same; before this change the whole chunk was
+  overwritten.
+- A ninth disjoint range turns a partly written chunk into one unconditional image; unchanged.
+- Not run: two hosts, RDMA, a replay after a K170 pressure `REPORT` mounted.

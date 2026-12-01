@@ -286,38 +286,65 @@ int main(void) {
     assert(efs_writer_state_free(e->writer)==EFS_OK);e->writer=NULL;
     assert(dcache_note_committed(1,0,12,12,20));
     assert(!e->data&&!g_live&&!e->wend);
-    /* K225: only the first object of a whole write() is UNCOND; later ones rest on it, learned of or not. */
+    /* K225: only the first object of a whole write() is UNCOND. A later image of the entry is a compare-and-swap on an
+     * object of this client that claims no span: the first one, until a verdict names a newer one. A replay's object goes
+     * on the base it was built on, with its view. */
     {
         p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
         assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
         e=entry(0);e->whole_seq=30;
         struct efs_chunk_rec r={.ino=1,.chunk_index=0};
+/* as the REPORT builds it: the entry's base, the view stored with the object */
 #define SENT(object,made_on,seq) (e->object_gen=(object),e->object_seq=(seq),e->object_span_base_gen=(made_on), \
         r.chunk_generation=(object),r.base_gen=e->base_gen,r.delta_len=0,r.delta_base_n=1,r.delta_base_seq=9, \
         dcache_cycle_sent(&r,(seq)))
 #define IS(base,n) assert(r.base_gen==(base)&&r.delta_base_n==(n)&&r.delta_base_seq==((n)?9u:0u))
-        SENT(20,EFS_CHUNK_BASE_UNCOND,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* before the write() */
+#define WHOLE(object,seq) SENT(object,EFS_CHUNK_BASE_UNCOND,seq)
+        WHOLE(20,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* before the write() */
+        SENT(18,77,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* an older one on a base, too */
         r.delta_len=4;r.base_gen=EFS_CHUNK_BASE_UNCOND;r.chunk_generation=19;dcache_cycle_sent(&r,31);
-        assert(!e->sent_whole&&r.base_gen==EFS_CHUNK_BASE_UNCOND); /* a span is no image of it */
-        SENT(21,EFS_CHUNK_BASE_UNCOND,30);IS(EFS_CHUNK_BASE_UNCOND,1);assert(e->sent_whole==21);
-        SENT(21,EFS_CHUNK_BASE_UNCOND,30);IS(EFS_CHUNK_BASE_UNCOND,1); /* the same one again */
-        SENT(22,EFS_CHUNK_BASE_UNCOND,31);IS(21,0);
-        SENT(22,EFS_CHUNK_BASE_UNCOND,31);IS(21,0);assert(e->sent_whole==21);
-        /* the first one's verdict while the patch waits: the entry rests on it */
+        assert(!e->sent_whole&&r.base_gen==EFS_CHUNK_BASE_UNCOND);       /* a span is no image of it */
+        WHOLE(21,30);IS(EFS_CHUNK_BASE_UNCOND,1);assert(e->sent_whole==21);
+        WHOLE(21,30);IS(EFS_CHUNK_BASE_UNCOND,1);                        /* the same one again */
+        /* the one before is given up, or stored with no answer: the next rests on it either way */
+        WHOLE(22,31);IS(21,0);
+        WHOLE(22,31);IS(21,0);assert(e->sent_whole==21);
+        assert(!dcache_note_committed(1,0,18,18,29));assert(e->sent_whole==21&&e->whole_seq==30); /* an older verdict */
+        /* committed and known, the patch waits: the entry stays UNCOND and keeps its range */
         e->nrange=1;e->roff[0]=4;e->rlen[0]=4;e->snap_seq=31;
         assert(!dcache_note_committed(1,0,21,21,30));
-        assert(!e->whole_seq&&!e->sent_whole&&e->base_gen==21&&e->nrange==1&&e->data);
-        SENT(22,EFS_CHUNK_BASE_UNCOND,31);IS(21,0); /* a copy taken before the verdict */
-        SENT(23,21,32);IS(21,1);                    /* one made on a base keeps its view */
-        e->object_gen=22;e->object_span_base_gen=EFS_CHUNK_BASE_UNCOND;r.chunk_generation=99;r.base_gen=21;
-        r.delta_base_n=1;r.delta_base_seq=9;dcache_cycle_sent(&r,31);IS(21,1); /* not the entry's object */
-        /* a new whole write() starts again */
-        e->sent_whole=21;dcache_apply_init(e,&full);assert(!e->sent_whole&&e->whole_seq);
-        /* a stored whole image with nothing waiting still leaves for the read cache or goes */
-        e->whole_seq=40;e->sent_whole=25;e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;e->nrange=0;
-        e->object_gen=25;e->object_seq=40;e->snap_seq=40;
+        assert(!e->whole_seq&&e->sent_whole==21&&e->base_gen==EFS_CHUNK_BASE_UNCOND&&e->nrange==1&&e->data);
+        WHOLE(22,31);IS(21,0);
+        WHOLE(23,32);IS(21,0);assert(e->sent_whole==21);                 /* no verdict for 22 yet */
+        e->snap_seq=32;assert(!dcache_note_committed(1,0,22,22,31));assert(e->sent_whole==22);
+        assert(!dcache_note_committed(1,0,0,22,31));assert(e->sent_whole==22); /* no object named: unchanged */
+        WHOLE(24,33);IS(22,0);
+        /* a replay's object, built on a fetched base, keeps that base and view, and the next rests on it */
+        SENT(25,77,34);IS(77,1);assert(e->sent_whole==25);
+        SENT(25,77,34);IS(77,1);
+        WHOLE(26,35);IS(25,0);
+        e->object_gen=99;r.chunk_generation=26;r.base_gen=e->base_gen;r.delta_base_n=1;r.delta_base_seq=9;
+        e->object_span_base_gen=77;dcache_cycle_sent(&r,35);IS(25,0);    /* another object's base is not this one's */
+        /* no chain: an unconditional entry with no whole write() is sent as before */
+        e->sent_whole=0;WHOLE(24,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
+        SENT(24,77,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
+        /* a new whole write() starts again, and its replay's object counts while it is pending */
+        e->sent_whole=5;dcache_apply_init(e,&full);assert(!e->sent_whole&&e->whole_seq);e->whole_seq=36;
+        SENT(27,77,36);IS(77,1);assert(e->sent_whole==27);
+        WHOLE(28,37);IS(27,0);
+        SENT(29,0,38);IS(0,1);assert(e->sent_whole==29);                 /* a replay on an empty row */
+        /* committed with nothing waiting: the chain ends and the body goes; a later patch is not an UNCOND image */
+        e->whole_seq=40;e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;e->nrange=0;
+        e->object_gen=31;e->object_seq=40;e->snap_seq=40;
         unsigned kept=rd_images;
-        assert(dcache_note_committed(1,0,25,25,40));assert(!e->data&&!g_live&&rd_images==kept);
+        assert(dcache_note_committed(1,0,31,31,40));assert(!e->data&&!g_live&&rd_images==kept&&!e->sent_whole);
+        p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
+        assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));e=entry(0);
+        assert(e->base_gen!=EFS_CHUNK_BASE_UNCOND&&!e->sent_whole&&!e->whole_seq);
+        e->sent_whole=5;SENT(30,e->base_gen,41);IS(e->base_gen,1);assert(e->sent_whole==5); /* on a base: no chain */
+        e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;dcache_pin_release(e);
+        efs_buf_free(e->data,EFS_CHUNK_SIZE);e->data=NULL;e->len=0;e->have_base=0;e->object_gen=0;
+#undef WHOLE
 #undef SENT
 #undef IS
     }
