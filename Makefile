@@ -1127,6 +1127,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_files_vanish.py
 	python3 tests/test_rename_budget.py
 	python3 tests/test_k206_namespace_size.py
+	python3 tests/test_k224_table_race.py
 	./tests/test_namespace_session
 	./tests/test_session
 	./tests/test_erasure
@@ -1634,6 +1635,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
+	python3 tests/test_k201_mounted.py window tail
 	python3 tests/test_k217_dropped_read.py
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
