@@ -90,7 +90,7 @@ affected. It needs a damaged journal first. A fix is not proposed.
 
 README:
 
-> - [Forced stop in reclaim or usage-flush](2026-12/forced-stop-reclaim-usage-20261201.md) (Dec 1): 18 forced stops,
+> - `2026-12/forced-stop-reclaim-usage-20261201.md`, linked as "Forced stop in reclaim or usage-flush" (Dec 1): 18 forced stops,
 >   nothing lost (hooked build). Beside it: an interrupted reclaim-journal rebuild is never resumed (harness, 6 of 6).
 
 K36 row:
