@@ -5166,7 +5166,7 @@
     "tests/test_k88_chunk_hints.c": "ea84624309d7beec0760f27f3584b97e419cd81703a63a80f55ed926ad96945e",
     "tests/test_k88_chunk_hints_live.py": "7f835588b0d61f39063771257ba66d94c13a66c22f6855134160a9e76ab2ca1f",
     "tests/test_k90_unmount_enospc.py": "a29a11f5e9b88255f3be39fa4400d03b17d9ec8116c503631725fd07a49bd67b",
-    "tests/test_k96_status_slots_live.py": "e0e28b7afc52da5dc8d7fcc7af408c45251566943a761b1240f8eced27c027ca",
+    "tests/test_k96_status_slots_live.py": "374d17990e0638599fa08dcd64821a05abe0c7a73b6c50ec0905bd508b39ec8e",
     "tests/test_k_register.py": "da674b22450f59b222ec5f30472b281985bd5058af1d9823455403591cc14d3f",
     "tests/test_kv.c": "369579ffc98da87b3cfd1657bcfd5ebd51d38f33e866f4e17bbfb46daf2a577d",
     "tests/test_kv_block_hash.c": "a1bf30fd1f615815b4a2e9293a0b9d4232a7521a8859dd1d17877812da18cb80",
@@ -5695,5 +5695,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "531aec418eb85c8cef65faebfa48807bfad21479"
+  "source_commit": "7d3f3563fe5eb509feb4c97443f28841900fa9a3"
 }

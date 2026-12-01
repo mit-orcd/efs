@@ -31,6 +31,7 @@ env = {key: value for key, value in os.environ.items() if not key.startswith('EF
 env['EFS_TRANSPORT'] = 'tcp'
 work = Path(tempfile.mkdtemp(prefix='efs-k96-', dir=os.environ.get('TMPDIR')))
 c = k.Cluster(work, 'k96', [1, 2, 3], env)
+c.poll_max = .05   # a look is one to three efs-mgmt calls of 2 ms; the writers start up to an old poll sooner
 t0 = time.time()
 
 
