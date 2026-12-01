@@ -1,0 +1,101 @@
+# The 3.15 s `fsync()` after another mount shrinks the file: which wait it is and what ends it (Dec 1)
+
+**Verdict: PASS for the trace. The wait is the writing mount's own retry schedule for one question it asks the member
+(eight asks, pauses 50, 100, 200, 400, 800, 800, 800 ms = 3,150 ms); nothing ends it but running out of asks. Every ask
+of the slow calls was refused for one reason: the asked metadata lane had not yet taken the file's content epoch.
+No product change.** Row: [K190](../k/K190.md). The same wait was recorded by [K208](../k/K208.md) ("rounds of
+3.15 s", owed) and first seen for K190 on the [piece 1 page](../2026-11/k190-piece1-cut-20261130.md#a-315-s-fsync-in-the-forced-runs).
+
+## What an application sees
+
+Two mounts rewrite one file and `fsync()` it; a third mount shrinks it with `ftruncate()` and extends it again, about
+three times a second. Now and then one `fsync()` of a writer returns **0 after about 3.2 s** instead of about 0.1 s;
+both writers at the same moment. No errno, the bytes are stored, the read-back is exact. POSIX expects 0; it puts no
+bound on the time.
+
+## Method
+
+Devel `b781e3508` plus log lines only, applied to a throwaway tree by
+[`epoch_refusal_log.py`](../../../scripts/evidence/k190/epoch_refusal_log.py),
+[`view_path_patch.py`](../../../scripts/evidence/k208/view_path_patch.py) and
+[`view_trace.py`](../../../scripts/evidence/k190/view_trace.py): every writer-view ask of a mount with the answer, the
+member's reason for each refusal, every change of a lane's content epoch with its cause, every shrink and sweep step.
+Load: [`truncate_series.py`](../../../scripts/evidence/k190/truncate_series.py)` 60 OUT --forced` (16 chunks of
+128 KiB; each shrink pauses the writers' publication that lost a record until the `ftruncate()` returned), one run at a
+time, 20 runs. Counted by [`view_trace_sum.py`](../../../scripts/evidence/k190/view_trace_sum.py): a
+slow call is a mount's flush round with `pull_ms` of 3,000 or more; calls of one run ending within 0.1 s are one
+episode.
+
+`--forced` shrinks with `ftruncate()` and cannot be combined with `--otrunc`; by reading, `open(O_TRUNC)` reaches the
+member as the same shrink of the content epoch. The one unforced 3.22 s call under `--otrunc` on the piece 1 page was
+**not** traced.
+
+## Results
+
+20 runs of 60 s: 3,491 shrinks, 220,753 reads, 61,921 `fsync()` calls, all 0; no thread hung, every end state read back
+exact; `stale`, `lost`, `own_zeros_synced`, `wrong_place` none (`own_zeros`, the transient state before `fsync()`
+returns, 2,999 blocks, as on the piece 1 page). 6 episodes in 5 runs, both writers each time: 12 slow flush rounds
+(`pull_ms` 3,151 to 3,157). The longest `fsync()` was 3.22 to 3.26 s in the 5 runs with an episode, at most 0.21 s in
+the other 15.
+
+| Run, episode | Chunk asked | Asks, answers (both writers) | Refusal reason | File epoch ahead of the lane, first to last refusal | Shrinks during the wait |
+|---|---|---|---|---|---|
+| 4 | 8 | 8, all `BUSY` | lane epoch | 1 to 10 | 9 |
+| 5 | 14 | 8, all `BUSY` | lane epoch | 1 to 10 | 9 |
+| 8 | 14 | 8, all `BUSY` | lane epoch | 1 to 9 | 8 |
+| 11 | 10 | 8, all `BUSY` | lane epoch | 1 to 8 | 7 |
+| 20, first | 8 | 8, all `BUSY` | lane epoch | 1 to 10 | 9 |
+| 20, second | 10 | 8, all `BUSY` | lane epoch | 1 to 10 | 9 to 10 |
+
+- In all 12 calls the members logged no change of the asked lane between the first ask and the eighth. The next
+  change came 6 to 24 ms after the call's eighth ask, always a publication (only the two writers publish).
+- The sweep, which would also move the lane, proposed nothing during any slow call: the target it saw was never
+  older than 27 ms.
+- **The other 244 view calls of the runs:** 94 were answered at the first ask; 149 were refused once and answered at
+  the second (50 ms); 1 at the third. In all 150 a publication into the lane had moved it meanwhile. Only the 12 slow
+  calls ended `BUSY`. So the state is two-sided: either someone else publishes into the lane within the first pauses, or
+  nobody does until the asks run out.
+- 103,968 report sends: 0 answered `BUSY`, no publication id sent twice. The runs had 344 `pub-cut` log lines
+  against 6 episodes.
+
+## Which wait, and what ends it
+
+- **The wait.** `stale_retry_owned` asks the member for the current view of a chunk (`efs_client_rpc_writer_view`).
+  On `BUSY` it pauses and asks again, eight times in all. In the slow calls the asks went out at 0, 50, 150, 350, 750,
+  1,550, 2,350 and 3,151 ms and each was answered `BUSY`.
+- **The refusal.** `efs_meta_get_writer_chunk_view_tx`: the lane's content epoch differs from the file's. Each shrink
+  moves the file's epoch on; a lane takes it when something is written to that lane (here: a publication applying),
+  or when the member's sweep or a fence reaches it. During a slow call the gap grew from 1 to as much as 10.
+- **Why nothing changes it meanwhile.** In every episode both writers asked about the same chunk, and the next
+  change of its lane was a publication a few milliseconds after the waiting ended: their own, held back while they
+  asked. The sweep waits until it has seen one target for 2 s (`TRUNC_SWEEP_MIN_AGE_NS`) and each shrink is a new
+  target; the shrinks went on during the wait.
+- **What ends it.** The eighth refusal. The mount then replays and the writers publish again; the lane takes the
+  file's epoch with that publication, 6 to 24 ms after the eighth ask.
+- **The event to wait on.** The only event that changes the answer is the asked lane taking the file's epoch, and in
+  this state no one else delivers it. So the pace is waiting for something only the waiter would do. Two directions,
+  **not designed, not built**: the member brings a lagging lane up to the file's epoch before answering, or it says
+  "lane behind" and the mount replays at once. Both touch the member; the mount's rule from K208 (skip the question
+  when a reply showed a newer epoch) did not end these calls. Whether either is safe against a concurrent shrink was
+  not checked.
+
+## Limits
+
+fcstor009 (kernel 5.14.0-687.39.1.el9_8, 24 CPUs, gcc 11.5.0, Python 3.9.25, `/tmp` on XFS, private libfuse), three
+members on one host, TCP, default member I/O. Binaries (sha256, first 16): `efs-fuse` `c4911d05f93c8479`, `efs-mgmt`
+`918e9cf52501a090`, `tests/faults/efsd` `6aa91cbaba93bfce`; sources compared with the commit by blob hash (5,230 files,
+0 differ) before the log patches; build 3 compiler warnings, none in the added lines. The logging itself may change how
+often the state occurs (6 episodes in 20 runs here; the piece 1 runs without this logging: 12 in 14 forced runs). Forced by a pause that only the
+test build has; how often a user meets it is not measured. NOTRUN: `--otrunc`, RDMA, separate hosts, six members.
+
+## Reproduce
+
+Linux with FUSE, `~/bin/edelete`, `EFS_FUSE_PREFIX` where libfuse is older than 3.12, ports in
+`EFS_EVIDENCE_PORTS`. In a copy of `b781e3508`: run the three patch scripts above on it (each takes the tree), then
+`make efs-fuse efs-mgmt tests/faults/efsd`, then with `EFS_REPORT_DBG=1 EFS_EVIDENCE_REUSE=1` repeat
+`python3 scripts/evidence/k190/truncate_series.py 60 DIR/run-N.json --forced` (the traced copy keeps every run's logs
+beside the result) and read them with `python3 scripts/evidence/k190/view_trace_sum.py DIR`
+(`--self-check` runs without a cluster). Remove the tree with `edelete --force --delete`. Host scripts
+(`setup11-`, `run11-fcstor009.sh`), every log, the summary output, the source diff against `6ede10a1e` and the
+manifest: `~/efs-artifacts/k190-20261130/writer-view/` in the ORCD home, `SHA256SUMS` sha256
+`667aa7c2b131c69afbfb0b85335f5d71ddbcda87237a0d8f4d41c5fbeecafbcb`. The run tree on fcstor009 was deleted.
