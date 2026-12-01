@@ -10571,7 +10571,7 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
     struct dcache_ent *e;
-    int noted = 0, settled, stalled = 0;
+    int noted = 0, settled;
 
     pthread_mutex_lock(&g_unit_mu);
     pthread_mutex_lock(dcache_mu(s));
@@ -10593,24 +10593,28 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     if (end)
         noted = efs_client_lost_note(ino, base, end);
     int drop = settled && !noted;
-    if (drop && e) {
-        stalled = e->stalled; /* its pending error ends with the entry; the caller recorded the loss */
-        e->stalled = 0;
-        dcache_pin_release(e);
-    }
     pthread_mutex_unlock(dcache_mu(s));
     if (end && unit_kill(ino, ci, &at, &end)) { /* and a unit goes from its first byte */
         noted |= efs_client_lost_note(ino, at, end);
         drop = 0; /* K201 discards a dead unit whole, at the next claim */
     }
     pthread_mutex_unlock(&g_unit_mu);
-    if (stalled)
-        wb_error_record_resolve(ino);
     if (noted)
         wb_error_given_up(ino);
     /* K217: no lost byte for K201 to discard from, so the cached copies go here, or read() on this mount keeps showing
      * bytes nobody publishes: the body, the read cache's image and the row naming the given-up object. */
     if (drop) {
+        pthread_mutex_lock(dcache_mu(s));
+        e = dcache_find_meta(s, ino, ci);
+        if (e && e->object_gen == gen && e->object_seq == seq && !e->dirty && !e->snapshots &&
+            !efs_writer_state_owned(e->writer)) { /* still nothing newer */
+            if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
+                e->stalled = 0;
+                wb_error_record_resolve(ino);
+            }
+            dcache_pin_release(e);
+        }
+        pthread_mutex_unlock(dcache_mu(s));
         putid_drop_snapshot(ino, ci, gen, seq); /* first: a pull keeps a row an identity still owns */
         dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
         dcache_forget_images(ino, ci);

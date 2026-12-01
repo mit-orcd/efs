@@ -370,6 +370,11 @@ int main(void){
  {const uint32_t c[1]={3};shaped(&r,c,1);}
  CHECK(r.ir[0].size==4*CS&&carries(&r,3)&&dead(&r)==2);
  CHECK(!remark(&r)&&cached(7)==1&&entry(7,3)&&forgot==2&&reopened==1&&!spans()&&!g_unit_dead&&losses==1);
+ /* K217: a unit's member is K201's to discard; its pin and its pending error stay until then. */
+ begin("unit-below-stalled");efs_client_published_note(7,0,4*CS);
+ {struct dcache_ent *e=landed(7,1,CS);static char body;e->data=&body;e->pin_held=1;e->stalled=1;}span(1,2);
+ dcache_identity_abandon(7,1,101,1);
+ CHECK(entry(7,1)&&entry(7,1)->stalled&&entry(7,1)->pin_held&&!resolved&&!reopened&&!invalid);
  /* A dead unit merged with a later write()'s: units 1-2 and 2-3 became 1-3. All three go, each with the writeback error
   * its writer's fsync() reports; the separate unit 5-6 is published. */
  begin("unit-merged");efs_client_published_note(7,0,8*CS);for(uint32_t ci=1;ci<=6;ci++)if(ci!=4)landed(7,ci,CS);
