@@ -5,9 +5,10 @@ Rows [K230](../k/K230.md) (many-file drain) and [K190](../k/K190.md), piece C of
 one host, intel2). Not run: fsync()/close() at these sizes, the shared PREPARE/DECIDE waves, a gate, TSan, a second
 host.** K230 stays open: the drain is not faster (below).
 
-Tested source: branch `claude/k190-piece-c`, head `fcd269546` (devel `05aab9b0c` merged; code commits `62a1c5a02`,
-`20b65f6b3`, `cdac704cd`, `0643fa5b4`). Baseline: devel `05aab9b0c` built the same way (`make efsd efs-fuse efs-mgmt`,
-3 warnings each).
+Tested source: branch `claude/k190-piece-c` (devel `8b6744d0a` merged; code commits `62a1c5a02`, `20b65f6b3`, `cdac704cd`,
+`0643fa5b4`, `0587e0e3c`). The intel2 series of the table below ran on `fcd269546`, the head before `0587e0e3c`, which
+replaced the unmount's wait (change 3); the mounted case at the end ran on the final one. Baseline: devel built the same
+way (`make efsd efs-fuse efs-mgmt`, 3 warnings each).
 
 ## What a program sees
 
@@ -45,20 +46,45 @@ clean (before the shared-hands defect was understood, so luck-dependent). The fi
 2. `report_dirty_ino_complete`: a whole-mount REPORT with no deadline gets 8 s for each held round, only after a round
    that applied records; a round that applied nothing ends the attempt (D64). A caller with a deadline or one file is
    unchanged.
-3. `efs_client_report_idle()` and the unmount loop (`efs_fuse/main.c`): OK from the REPORT counts only when nothing is
-   dirty and no REPORT is in flight; otherwise the loop retries for up to 60 s and ends with `UNMOUNT DATA LOSS`.
+3. The unmount drain (`efs_fuse/main.c`, `efs_client_drain_wait` in `write.c`): after each REPORT the loop asks whether
+   the mount is drained: nothing dirty, no REPORT in flight. If REPORTs are in flight it waits for a slot to be released
+   (`pub_cv`, which every release broadcasts); if none is, it runs the next REPORT (after at most 200 ms when the last
+   one failed, so a fast refusal does not spin). It gives up when the files not stored (dirty plus the snapshots of REPORTs
+   in flight) and the chunks not put have not gone down for 30 s; REPORTs that re-mark do not count as progress.
+   No fixed 60 s, no sleep.
+4. The loss is said once, after `efs_client_shutdown()`, whose last whole-mount REPORT (`efs_client_stop_meta_flush`)
+   is no longer ignored: `UNMOUNT DATA LOSS: N files not stored after the last REPORT (no progress for 30 s: data rc=..
+   (K chunks not put), metadata rc=.. (M files not published))`. If the drain gave up and the last REPORT then stored the
+   rest, the line is the information line "the drain gave up ... the last REPORT stored what was left" and the exit status
+   stays unclean (1). Metadata in flight now says metadata, not data.
+
+**What `umount(2)` returns:** 0 in every case. efs-fuse's destroy runs after the kernel has unmounted, so neither a
+failed drain nor a loss reaches the caller of `umount`; the daemon's exit status (1 when unclean) and the log line are
+the only signals.
 
 ## Answers to the review
 
 - **Single-chunk files** (no units) are not capped by this code. Measured on the first-form head (`cdac704cd`): 4,096 and
   10,000 files of one chunk drained in 3.4 to 11.6 s, no failed REPORT, none over 8 s, all files read back (devel
   likewise). Their REPORTs stay small (largest 374 records) because writes of one chunk are reported as they land.
+- **The cap counts only records of files with units.** Files without units and records outside units always go, so a
+  REPORT can exceed 768 records. Largest seen with 10,000 single-chunk files on intel2: 374 records, 3.4 to 11.6 s for
+  the whole drain, no REPORT near 8 s; other shapes (many plain records dirtied at once) are not measured and could pass
+  8 s at 4 to 5 ms a record from about 1,600 records. Follow-up, not in this change.
 - **fsync() and close()** run on their own inode (`only_ino` non-zero), wait for the inode's slot and publish what
   accumulated; they do not join a whole-mount REPORT and an errno comes from their own run (code read; not run at these sizes).
 - **Starvation:** files are taken in inode order, so under writes that re-dirty more than 768 records of low inodes
   between REPORTs, the highest inodes of the background path wait. Bounded only by fsync(), close(), the 4,096-operation
   kick and the unmount, which all take the file whatever its position. Not fixed here; a cursor would.
-- **Owed tests:** the unit cases cover the cap (record count, a file once, the first file above the cap, 6 mutants killed),
+- **Mounted case** (`tests/test_k190_unmount_hold.py`, budgets row 50 s: intel2 alone 27 to 30 s, four at once 35 to 39 s):
+  the fault client (`EFS_FAULT_REPORT_HOLD`, `tests/faults/fullwait-client`) makes the first background whole-set REPORT keep
+  1,024 files (one 3-chunk `write()` each) for 10 s and then fail, and the first synchronous REPORT after it with files
+  fail; SIGTERM arrives during the hold. Head: all 1,024 files read back whole. The same tree with devel's `main.c`:
+  68 of 1,024 short, no loss line. (Run on `0587e0e3c`; a hold of 4 s was too short: the stop reached the drain after
+  it ended.)
+- **First file above the cap:** unit case with a file of 832 records (13 units): it goes alone and whole, the next file
+  is held (mutant without the first-file guard killed).
+- **Owed tests (earlier):** the unit cases cover the cap (record count, a file once, the first file above the cap, 6 mutants killed),
   the no-progress end and the per-round 8 s (K171 deadline harness, mutant killed), and the held-file kick (flag and
   source). The unmount loop (Linux-only) has source checks plus the live series; no deterministic harness of a later round
   failing at unmount exists.
@@ -92,6 +118,12 @@ The traces that located the defect used a temporary `fprintf` at the unmount loo
 - One host and one load; 10 runs each; intel2 costs 4 to 5 ms a record.
 - The 768 is derived on intel2; on a slower host a REPORT of 768 records may still pass 5 s.
 - The no-loss result rests on the runs above plus the code argument; the defect is intermittent.
+
+## Stale text for the lead
+
+K230's owners line says "a cap of 256 such files per report"; it should say "a cap of 768 records of whole files per
+report, and an unmount that waits for REPORTs in flight". The design page ([k190-piece3-design-20261201.md](k190-piece3-design-20261201.md),
+line 117) still says 256 files with two or more records; it is the design, left as written.
 
 ## Proposed row text (not edited)
 
