@@ -46,6 +46,7 @@ static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci) {
 }
 static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci) { return dcache_find(s,ino,ci); }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
+static uint64_t dcache_seq_now(void) { return 40; }
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s) { (void)s;e->on_dirty=0; }
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty=e->on_dirty=1; }
 static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }

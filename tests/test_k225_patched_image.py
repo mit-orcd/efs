@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""K225 on real daemons: after fsync() returns 0, a whole-chunk write() that was patched before it is stored. Three
+members, loopback, two mounts. Every pwrite()/fsync()/close() must return 0; both mounts then read the expected bytes.
+
+One mount's writes (the second mount writes where it says so):
+  span      a stored chunk, a 4 KiB write (published as a span); whole chunk, 4 KiB patch of it, fsync()
+  newfile   the same without the stored chunk
+  peer      the 4 KiB write is the second mount's
+  whole     controls: no patch (K130) ...
+  synced    ... fsync() between the whole write and the patch ...
+  nospan    ... no 4 KiB write first
+Mount A's PUT held (tests/faults/fullwait-client), mount B writes 4 KiB ('small') or the whole chunk ('full'):
+  after-*   A's whole write is stored while its patch waits, then B writes and fsync()s, then A fsync()s: B's bytes stay
+            (a 'full' B may or may not lie under A's patch; none of A's whole write may come back)
+  before-*  B writes while A's whole write is not yet stored: A's fsync() is the later store and its bytes win
+Cases by name in argv, all without one. Skipped (NOTRUN) without FUSE.
+"""
+import errno, itertools, os, re, sys, tempfile, threading, time
+from pathlib import Path
+import k33_daemons
+from k33_daemons import Cluster, Mount, fuse_ok
+
+if not fuse_ok():
+    print('K225 patched whole image: NOTRUN (FUSE unavailable)')
+    raise SystemExit(0)
+CS, SMALL, AT, FAR = 128 * 1024, 4096, 8192, 65536
+# name -> (steps as (writer 0|1, byte, offset, length, fsync afterwards), a refused PUT must have been replayed)
+PLAIN = {
+    'span': ([(0, 'A', 0, CS, 1), (0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], True),
+    'newfile': ([(0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], True),
+    'peer': ([(0, 'A', 0, CS, 1), (1, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], True),
+    'whole': ([(0, 'A', 0, CS, 1), (0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 1)], True),
+    'synced': ([(0, 'A', 0, CS, 1), (0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 1), (0, 'D', AT, SMALL, 1)], False),
+    'nospan': ([(0, 'A', 0, CS, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], False),
+}
+HELD = ['after-small', 'after-full', 'before-small', 'before-full']
+CASES = sys.argv[1:] or list(PLAIN) + HELD
+assert set(CASES) <= set(PLAIN) | set(HELD), CASES
+work = Path(tempfile.mkdtemp(prefix='efs-k225-', dir=os.environ.get('TMPDIR')))
+env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
+c = Cluster(work, 'k225', [1, 2, 3], env)
+
+
+def runs(v):
+    return ' '.join(f'{chr(b) if b else "NUL"}x{len(list(g))}' for b, g in itertools.groupby(v))
+
+
+def call(fn, *args):
+    try:
+        fn(*args)
+        return 'OK'
+    except OSError as e:
+        return errno.errorcode[e.errno]
+
+
+def put(image, byte, off, n):
+    image.extend(bytes(max(0, off + n - len(image))))
+    image[off:off + n] = byte.encode() * n
+
+
+def check(name, mounts, wants, note=''):
+    got = [(m.path / name).read_bytes() for m in mounts]
+    ok = got[0] == got[1] and any(got[0] == bytes(w) for w in wants)
+    print(f'K225 {name}: {"ok" if ok else "WRONG"}{note}: second mount {runs(got[1])}'
+          + ('' if got[0] == got[1] else f'; writer mount {runs(got[0])}')
+          + ('' if ok else f'; POSIX: {runs(wants[0])}'), flush=True)
+    if not ok:
+        bad.append(name)
+
+
+def replays(m, mark):
+    return len(re.findall(r'report-stale: .* replayed=[1-9]', m.text()[mark:]))
+
+
+def plain(name, a, b):
+    steps, refused = PLAIN[name]
+    fds, image, got, mark = {}, bytearray(), [], len(a.text())
+    for who, byte, off, n, sync in steps:
+        if who not in fds:
+            fds[who] = os.open((a, b)[who].path / name, os.O_RDWR | os.O_CREAT, 0o644)
+        assert os.pwrite(fds[who], byte.encode() * n, off) == n, (name, byte)
+        put(image, byte, off, n)
+        if sync:
+            got.append(call(os.fsync, fds[who]))
+            if who:
+                got.append(call(os.close, fds.pop(who)))
+    got += [call(os.close, fd) for fd in fds.values()]
+    assert set(got) == {'OK'}, (name, 'errors', got)
+    n = replays(a, mark)
+    check(name, (a, b), [image], f', {n} replayed REPORT round(s)')
+    # without a refusal the span shapes show nothing
+    assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
+
+
+def held(name, a, b, hold):
+    when, kind = name.split('-')
+    off, n = (FAR, SMALL) if kind == 'small' else (0, CS)
+
+    def arm(tag):
+        fifo = work / f'{name}-{tag}.release'
+        os.mkfifo(fifo)
+        fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        hold.write_text(f'detached 0 {fifo}\n')
+        return fifo, fd
+
+    def reached(fifo):
+        end = time.monotonic() + 5
+        while not Path(f'{fifo}.ready').exists():
+            assert time.monotonic() < end, (name, 'no PUT reached the hold', a.text()[-3000:])
+            time.sleep(0.01)
+
+    def other():
+        fd = os.open(b.path / name, os.O_RDWR)
+        got = [call(os.pwrite, fd, b'E' * n, off), call(os.fsync, fd), call(os.close, fd)]
+        assert got == ['OK'] * 3, (name, 'the second mount', got)
+
+    fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+    assert os.pwrite(fd, b'A' * CS, 0) == CS
+    os.fsync(fd)
+    mark = len(a.text())
+    first = arm(1)
+    assert os.pwrite(fd, b'C' * CS, 0) == CS  # a whole chunk: write-behind stores it with no further call
+    reached(first[0])
+    assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
+    image = bytearray(b'C' * CS)
+    done = []
+    sync = threading.Thread(target=lambda: done.append(call(os.fsync, fd)))
+    if when == 'after':
+        second = arm(2)  # whatever next stores the chunk waits here
+        os.write(first[1], b'R')
+        end = time.monotonic() + 5
+        k = 0
+        while (b.path / name).read_bytes() != bytes(image):  # until the whole write is the stored one
+            assert time.monotonic() < end, (name, 'the whole write was not stored while its patch waited')
+            for _ in range(512):  # every 4096th close() of an unchanged file REPORTs every file, waiting for no PUT
+                os.close(os.open(a.path / 'g', os.O_RDONLY))
+                k += 1
+        other()
+        sync.start()
+        reached(second[0])
+        os.write(second[1], b'R')
+        put(image, 'E', off, n)
+        put(image, 'D', AT, SMALL)
+        wants = [image]
+        if kind == 'full':
+            wants.append(bytearray(b'E' * CS))
+    else:
+        other()
+        sync.start()
+        os.write(first[1], b'R')
+        put(image, 'D', AT, SMALL)
+        wants = [image]
+    sync.join(30)
+    assert not sync.is_alive(), (name, 'fsync() did not return')
+    got = done + [call(os.close, fd)]
+    assert got == ['OK'] * 2, (name, 'errors', got)
+    check(name, (a, b), wants, f', {replays(a, mark)} replayed REPORT round(s)')
+    os.close(first[1])
+    if when == 'after':
+        os.close(second[1])
+
+
+bad = []
+t0 = time.time()
+try:
+    c.start(1); c.start(2, join=1); c.start(3, join=1)
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: formed: 3 members')
+    c.wait_members([1, 2, 3], 3)
+    b = Mount(c, 2, 'mntb')
+    if set(CASES) & set(PLAIN):
+        a = Mount(c, 1, 'mnt')
+        for name in [x for x in CASES if x in PLAIN]:
+            plain(name, a, b)
+    if set(CASES) & set(HELD):
+        hold = work / 'hold'
+        normal = k33_daemons.FUSE
+        k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+        a = Mount(c, 1, 'mnta', env=dict(env, EFS_DCACHE_TRACE='1', EFS_FAULT_U1_HOLD=str(hold)))
+        k33_daemons.FUSE = normal
+        (a.path / 'g').write_bytes(b'g')
+        for name in [x for x in CASES if x in HELD]:
+            held(name, a, b, hold)
+    assert not bad, bad
+    print(f'K225 patched whole image, {len(CASES)} cases: PASS ({time.time() - t0:.1f} s)')
+finally:
+    c.stop_all()
+    if sys.exc_info()[0] is not None:
+        print('kept', work)
+    else:
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)

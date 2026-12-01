@@ -89,6 +89,7 @@ void efs_buf_free(void *p,uint32_t n){(void)n;free(p);}
 int dcache_fetch_merge_base(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t n,struct efs_chunk_entry *o,int *h){(void)i;(void)c;memset(b,'A',n);memset(o,0,sizeof(*o));o->generation=7;*h=1;return EFS_OK;}
 void dcache_ensure(void){}
 void dcache_pin_add(struct dcache_ent *e){if(!e->pin_held){e->pin_held=1;pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;}}
+uint64_t dcache_seq_now(void){return 40;}
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
 void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;*off=*len=0;}
 int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}

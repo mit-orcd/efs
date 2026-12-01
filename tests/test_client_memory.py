@@ -268,17 +268,19 @@ int main(void) {
     struct dcache_init full={.full=1};
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
     e=entry(0);e->dirty=0;e->on_dirty=0;e->object_gen=12;e->object_seq=20;
+    /* K225: the whole write() is in snapshots from the next sequence on; only an accepted one of those ends that. */
+    assert(e->whole_seq==dcache_seq_now()+1);e->whole_seq=20;
     assert(e->wend==EFS_CHUNK_SIZE);
     dcache_flush_keep(1,0,p,EFS_CHUNK_SIZE,1,20);
     assert(e->data==p&&e->data[0]==77&&e->pin_held&&dcache_keep_on_drop(e));
     e->stalled=1;
     dcache_drop_locked(1,0,0);assert(e->data==p); /* even explicit cache drop */
     e->stalled=0;
-    assert(!dcache_note_committed(1,0,12,12,19));assert(e->data==p);
+    assert(!dcache_note_committed(1,0,12,12,19));assert(e->data==p&&e->whole_seq==20);
     e->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(e->writer);
     e->writer->ranges.bytes.count=1;
     assert(dcache_note_committed(1,0,12,12,20));
-    assert(e->data==p && e->writer && dcache_keep_on_drop(e));
+    assert(e->data==p && e->writer && dcache_keep_on_drop(e) && !e->whole_seq);
     e->writer->ranges.bytes.count=0;
     assert(efs_writer_state_free(e->writer)==EFS_OK);e->writer=NULL;
     assert(dcache_note_committed(1,0,12,12,20));
@@ -335,10 +337,10 @@ int main(void) {
     uint32_t owned_slot=dcache_slot(1,0);
     struct dcache_ent *owned=&g_dcache.e[owned_slot];
     /* K201: a slot taken for another chunk keeps no end of the one it held. */
-    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;
+    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;owned->whole_seq=3;
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
     assert(dcache_take(owned,1,0,p,EFS_CHUNK_SIZE)==EFS_OK);
-    assert(!owned->wend && !owned->stored_end);
+    assert(!owned->wend && !owned->stored_end && !owned->whole_seq);
     owned->dirty=0;owned->on_dirty=0;dcache_pin_release(owned);dcache_note_dirty_bytes(-(int64_t)EFS_CHUNK_SIZE);
     efs_buf_free(owned->data,EFS_CHUNK_SIZE);owned->data=NULL;owned->len=0;owned->have_base=0;
     owned->ino=1;owned->ci=0;
