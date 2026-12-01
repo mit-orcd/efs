@@ -103,3 +103,13 @@ a tree with `src/meta/metadata.c` from `05aab9b0c`. Tests are in the `make test-
 ## Limits
 
 One host, loopback TCP. Not run: other mounts renaming over (K167's case), `make test-long`, RDMA. Raw outputs: Mac `/Users/mike/efs-artifacts/k231-20261201/` (`SHA256SUMS`); not in Git.
+
+## Piece 2, item 1: a victim with another link (Dec 1)
+
+`efs_export_rename` removed a victim that had another link with `efs_export_unlink`, which drops every alias row and the
+chunks: the other name then lost its size and data (fsync EIO, st_size 4,096, wrong blocks). It now removes only the
+victim's name through `efs_export_unlink_name_ex(.., keep_last=1)`, as `unlink()` does; the other link keeps its row,
+size and chunks with a link count of one. Unit: `tests/test_hardlink_alias.c`. Acceptance: the Facts witness driver
+`scripts/evidence/k231/rename_open.py` (from `claude/k231-witness-facts`, f66fa8a55), 100 rounds per cell on amd, three
+loopback members, FUSE, `EFS_EVIDENCE_PORTS=19500-19599`: `link one`, `link two`, `rename two`, `unlink one`: 0 of 100
+rounds fail in each (devel and piece 1: `link` 100 of 100). Report-builder and ghost-lifetime items are not done.
