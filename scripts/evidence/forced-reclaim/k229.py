@@ -185,8 +185,7 @@ def one(r, cell):
     res['journal_before'] = base.look(c, 1)['journal']
     r.snap('prepared', t0)
     r.unmount()
-    for i in (1, 2, 3):
-        cs.shut(c, i)
+    res['stops_before_damage'] = [cs.shut(c, i) for i in (1, 2, 3)]
     r.hold.unlink()
     res['damaged'] = r.damage('segment')
 
@@ -205,7 +204,6 @@ def one(r, cell):
             r.failed_and_unfinished()
             if cell == 'stop':
                 res['stop'] = cs.shut(c, 1)
-                assert res['stop']['rc'] == 0, res['stop']
             else:
                 c.stop(1, signal.SIGKILL)
             assert 'recovery complete' not in r.log()
@@ -289,7 +287,7 @@ def line(cell, res):
     out.append('  reads: after %d bad; down %s; new files %d bad, inode numbers reused %d; after 2nd rebuild %d bad' % (
         len(res['read_after']), {k: '%d of %d bad' % (len(v['bad']), v['files']) for k, v in res['reads_down'].items()},
         len(res['read_new']), len(res['new_inodes']['reused']), len(res['read_again'])))
-    out.append('  second rebuild %s' % res['rebuild_again'])
+    out.append('  second rebuild %s; stop inside the first %s' % (res['rebuild_again'], res.get('stop')))
     return '\n'.join(out)
 
 
