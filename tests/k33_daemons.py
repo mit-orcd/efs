@@ -87,6 +87,8 @@ def mgmt(env, *args):
 
 
 class Cluster:
+    poll_max = 1.0   # longest sleep between two looks in the formation and placement waits; a test may lower its own
+
     def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
         self.dir = work / name
         self.dir.mkdir()
@@ -328,7 +330,7 @@ class Cluster:
                 if all(want(i, got[i]) for i in ids):
                     return got
             self.check_alive()
-            time.sleep(0.3)
+            time.sleep(min(0.3, self.poll_max))
         raise AssertionError(f'voters never settled: {got}\n' +
                              '\n'.join(self.last_run(i)[-1500:] for i in ids))
 
@@ -378,7 +380,7 @@ class Cluster:
                 assert len(led) == int(m.group(2)) and len(set(led.values())) == int(m.group(3)), out
                 return led
             self.check_alive()
-            time.sleep(0.5)
+            time.sleep(min(0.5, self.poll_max))
         raise AssertionError('leader placement never settled:\n' + out)
 
     def wait_members(self, ids, count, timeout=60):
@@ -391,13 +393,13 @@ class Cluster:
             except AssertionError as e:
                 last = {'error': str(e)}
                 self.check_alive()
-                time.sleep(0.3)
+                time.sleep(min(0.3, self.poll_max))
                 continue
             tabs = [{k: v[0] for k, v in t.items()} for t in last.values()]
             if all(t == tabs[0] for t in tabs) and sorted(tabs[0]) == list(range(1, count + 1)):
                 assert len(set(tabs[0].values())) == count, tabs[0]
                 return tabs[0]
-            time.sleep(0.3)
+            time.sleep(min(0.3, self.poll_max))
         raise AssertionError(f'members never settled at {count}: {last}')
 
 
