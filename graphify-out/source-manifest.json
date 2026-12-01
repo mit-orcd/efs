@@ -665,6 +665,7 @@
     "scripts/evidence/k189/step2.sh": 7,
     "scripts/evidence/k190/append_beside.py": 6,
     "scripts/evidence/k190/append_self.py": 4,
+    "scripts/evidence/k190/epoch_refusal_log.py": 2,
     "scripts/evidence/k190/extend_reader.py": 3,
     "scripts/evidence/k190/late_loss_hooks.py": 5,
     "scripts/evidence/k190/noexempt.py": 1,
@@ -675,6 +676,7 @@
     "scripts/evidence/k190/small_read.py": 2,
     "scripts/evidence/k190/stuck_stage.py": 9,
     "scripts/evidence/k190/trace_hooks.py": 4,
+    "scripts/evidence/k190/truncate_series.py": 19,
     "scripts/evidence/k191/fence_smoke.sh": 3,
     "scripts/evidence/k192/intel2.sh": 6,
     "scripts/evidence/k192/refusal.py": 8,
@@ -3484,16 +3486,18 @@
     "scripts/evidence/k189/step2.sh": "5e1cfcc37d4fdf3161d56046d7cbf1ebaab85d90c0fdde22cf7064de7670ae47",
     "scripts/evidence/k190/append_beside.py": "fdde1ff5b9d21815c3e7baef8bd40fa9b1d90e149083c9e95d970d1be81d587f",
     "scripts/evidence/k190/append_self.py": "80cf1c80ae1afc3fbd4efffa6c71dcf6c6f6756d77b82cea8513dc1ddcfc72b5",
+    "scripts/evidence/k190/epoch_refusal_log.py": "932de0e1711ec6dde384e662a131a2ce8cc03d1a124c33e77a3579c8e1805cb6",
     "scripts/evidence/k190/extend_reader.py": "58c679d52ba66377d96fe59381b41eeef406bb2dbb1419a39f2c1f32a9b79185",
     "scripts/evidence/k190/late_loss_hooks.py": "3fdb94f8055f3818d03881faade03ef5f5efd812930240f0cb3b380aa0cad928",
     "scripts/evidence/k190/noexempt.py": "7b34009c937ca66dfcb4552b30d5cfafaefc36053ada4e3a894f0419cd9d335d",
     "scripts/evidence/k190/piece1_mutants.py": "72c60284e27fe8537a6489b781b33bf48aaa1dec70fa4206e77cdf2a66c191bc",
     "scripts/evidence/k190/reader_mutants.py": "5c35e83c2740bbada0ef4b12d2a5fbf288440f1d42ae508f2074b4b6942f4691",
     "scripts/evidence/k190/rule3_run.sh": "4bd8845b8e83e06edca23e2ddaa2251346a42fb6d0e6f43e6f9e4da3f77527bf",
-    "scripts/evidence/k190/shared_series.py": "be669cebaf146ed85481f24f9ec5c494fa70d82061cd204d69d0e5b8fb6fb020",
+    "scripts/evidence/k190/shared_series.py": "b369525e33cc6e3d69bc7b4175b81828ca68a03626d2905d16483fb40c41f9ff",
     "scripts/evidence/k190/small_read.py": "b389eee17ae5dc42464999a98297acc10e81c17b25a4557de9f4d9829086dde1",
     "scripts/evidence/k190/stuck_stage.py": "eb7d46c46d94391b8ba7d4f6c92779692fa7c4e29975c5b8fe744035cab21684",
     "scripts/evidence/k190/trace_hooks.py": "ea132104087369ce417d83e2257becd056b5c699348aa2a09eee1a00455927d9",
+    "scripts/evidence/k190/truncate_series.py": "53d422a4a1847c47ec7c0100335489ea4d23582a45787e529673d9772b1c95ff",
     "scripts/evidence/k191/fence_smoke.sh": "83d0d5a22e2b3ffc4dee46d63d957ba26ec3e7d69ce162148f43129fa07a7101",
     "scripts/evidence/k192/intel2.sh": "d485694eb0592b0a13c6771bb410cd81ed081d508124868e37b6aaab8755f424",
     "scripts/evidence/k192/refusal.py": "dfba4a2c710b0ab7a152a810f5302092eea6c522744385943f4e88883a86e1fb",
@@ -5605,10 +5609,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4500
+    "calls": 4507
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "cc9c5fe5a7e38a11b7f2e47a1a422426809667d7"
+  "source_commit": "7bff55b35435e3a3ce72cee96f12787c586901e6"
 }
