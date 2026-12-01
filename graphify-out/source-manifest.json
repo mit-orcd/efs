@@ -667,6 +667,7 @@
     "scripts/evidence/k190/late_loss_hooks.py": 5,
     "scripts/evidence/k190/piece1_mutants.py": 4,
     "scripts/evidence/k190/reader_mutants.py": 2,
+    "scripts/evidence/k190/shared_series.py": 7,
     "scripts/evidence/k190/small_read.py": 2,
     "scripts/evidence/k190/stuck_stage.py": 9,
     "scripts/evidence/k190/trace_hooks.py": 4,
@@ -3440,6 +3441,7 @@
     "scripts/evidence/k190/late_loss_hooks.py": "3fdb94f8055f3818d03881faade03ef5f5efd812930240f0cb3b380aa0cad928",
     "scripts/evidence/k190/piece1_mutants.py": "1249e965698645ceefb93fd751f456668ff17fad2c103f8cfec940d0468ad899",
     "scripts/evidence/k190/reader_mutants.py": "5c35e83c2740bbada0ef4b12d2a5fbf288440f1d42ae508f2074b4b6942f4691",
+    "scripts/evidence/k190/shared_series.py": "bbd5408536b443c3be7220a8b1ce72a5061b28359631a99e5dd8781eee75fd72",
     "scripts/evidence/k190/small_read.py": "b389eee17ae5dc42464999a98297acc10e81c17b25a4557de9f4d9829086dde1",
     "scripts/evidence/k190/stuck_stage.py": "eb7d46c46d94391b8ba7d4f6c92779692fa7c4e29975c5b8fe744035cab21684",
     "scripts/evidence/k190/trace_hooks.py": "ea132104087369ce417d83e2257becd056b5c699348aa2a09eee1a00455927d9",
@@ -5513,10 +5515,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4383
+    "calls": 4390
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "4ec15c3532478f682d3ea5eaff68b968dd0a31aa"
+  "source_commit": "0a087bf5265df4e5c19b7f455206057127bfdb2e"
 }
