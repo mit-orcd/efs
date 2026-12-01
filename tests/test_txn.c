@@ -1408,6 +1408,82 @@ static void test_once_value_prepare(void)
     efs_kv_mem_free(kv);
 }
 
+/* K218: the utimens() receipt (kind 16). Pending ones of one window do not refuse each other; a late copy is refused
+ * after the verdict; a fenced session prepares none. */
+static void test_once_receipt(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid a, b, c;
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_opid_req q = {.id = {.session_epoch = 1}};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 4242}, got;
+    uint8_t window[EFS_KV_KEY_MAX], far[EFS_KV_KEY_MAX], owner[EFS_KV_KEY_MAX], row[EFS_KV_KEY_MAX + 256];
+    uint8_t guard[4 + 256], first[EFS_TXN_REDUCE_OPID_WIRE], second[sizeof(first)], third[sizeof(first)];
+    uint32_t wl = 0, fl = 0, ol = 0, rn = 256, coord, n;
+
+    tid(&a, 90);
+    coord = efs_txn_coordinator(&a, &p);
+    for (n = 91, tid(&b, (uint8_t)n); n < 200 && efs_txn_coordinator(&b, &p) != coord; )
+        tid(&b, (uint8_t)++n);
+    for (n++, tid(&c, (uint8_t)n); n < 255 && efs_txn_coordinator(&c, &p) != coord; )
+        tid(&c, (uint8_t)++n);
+    q.id.client_uuid[0] = 9;
+    CHECK(efs_txn_coordinator(&b, &p) == coord && efs_txn_coordinator(&c, &p) == coord &&
+              efs_raft_shard_group(coord) != efs_raft_shard_group(3 - coord) &&
+              efs_session_establish(kv, coord, q.id.client_uuid, 1) == EFS_OK &&
+              efs_kv_key_opid(coord, q.id.client_uuid, 1, window, &wl) == EFS_OK &&
+              efs_kv_key_opid(3 - coord, q.id.client_uuid, 1, far, &fl) == EFS_OK &&
+              efs_kv_key_sess_local(coord, q.id.client_uuid, owner, &ol) == EFS_OK &&
+              efs_kv_get(kv, owner, ol, row, &rn) == EFS_OK, "once receipt: session and keys");
+    guard[0] = guard[1] = 0; guard[2] = (uint8_t)(rn >> 8); guard[3] = (uint8_t)rn; memcpy(guard + 4, row, rn);
+    q.id.seq = 1; efs_txn_encode_opid(first, &q, &rep);
+    q.id.seq = 2; efs_txn_encode_opid(second, &q, &rep);
+    q.id.seq = 3; efs_txn_encode_opid(third, &q, &rep);
+#define RECEIPT(t, pay) efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, t, &p, window, wl, pay, sizeof(first))
+#define OWNER(t) efs_txn_apply_prepare(kv, EFS_TXN_GUARD_VALUE_ONCE, t, &p, owner, ol, guard, 4 + rn)
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, far, fl, first, sizeof(first)) == EFS_ERR_PROTO,
+          "once receipt: a window outside the coordinator's group");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, window, wl, first, sizeof(first) - 1) ==
+              EFS_ERR_PROTO, "once receipt: short payload");
+    /* the host's order is owner row then receipt; both orders must stand, they share one guard record */
+    CHECK(OWNER(&a) == EFS_OK && RECEIPT(&a, first) == EFS_OK && RECEIPT(&a, first) == EFS_OK && OWNER(&a) == EFS_OK,
+          "once receipt: both copies before the verdict");
+    CHECK(RECEIPT(&b, second) == EFS_OK && OWNER(&b) == EFS_OK && RECEIPT(&c, third) == EFS_OK && OWNER(&c) == EFS_OK,
+          "once receipt: pending receipts of one window do not refuse each other");
+    CHECK(efs_txn_opid_busy(kv, window, wl, 1) == EFS_ERR_BUSY && efs_txn_opid_busy(kv, window, wl, 2) == EFS_ERR_BUSY &&
+              efs_txn_opid_busy(kv, window, wl, 4) == EFS_OK, "once receipt: only its own sequence is busy");
+    struct efs_txid writer;
+    tid(&writer, 201);
+    CHECK(efs_txn_prepare_excl_value(kv, &writer, &p, owner, ol, row, rn, EFS_TXN_PUT, row, rn) == EFS_ERR_BUSY,
+          "once receipt: the session row stays guarded");
+    CHECK(efs_txn_decide(kv, coord, &a, EFS_TXN_COMMIT) == EFS_OK && RECEIPT(&a, first) == EFS_ERR_STALE,
+          "once receipt: late copy after COMMIT, unresolved");
+    CHECK(efs_txn_resolve(kv, &a, coord, EFS_TXN_COMMIT) == EFS_OK && RECEIPT(&a, first) == EFS_ERR_STALE &&
+              efs_txn_opid_busy(kv, window, wl, 1) == EFS_OK &&
+              efs_meta_apply_opid_probe(kv, coord, &(struct efs_opid){.client_uuid = {9}, .session_epoch = 1, .seq = 1},
+                                        &got) == 1 && got.ino == 4242,
+          "once receipt: folded once; a late copy after RESOLVE leaves no record");
+    CHECK(efs_txn_decide(kv, coord, &b, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(kv, &b, coord, EFS_TXN_ABORT) == EFS_OK && RECEIPT(&b, second) == EFS_ERR_STALE &&
+              efs_txn_opid_busy(kv, window, wl, 2) == EFS_OK &&
+              efs_meta_apply_opid_probe(kv, coord, &(struct efs_opid){.client_uuid = {9}, .session_epoch = 1, .seq = 2},
+                                        &got) == 0,
+          "once receipt: a late copy after ABORT leaves no record");
+    CHECK(efs_txn_decide(kv, coord, &c, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_resolve(kv, &c, coord, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_prepare_excl_value(kv, &writer, &p, owner, ol, row, rn, EFS_TXN_PUT, row, rn) == EFS_OK &&
+              efs_txn_resolve(kv, &writer, coord, EFS_TXN_ABORT) == EFS_OK,
+          "once receipt: the session row is free after the holders end");
+    CHECK(efs_session_fence_local(kv, coord, q.id.client_uuid, 2) == EFS_OK, "once receipt: fence");
+    for (n = 202, tid(&a, (uint8_t)n); n < 255 && efs_txn_coordinator(&a, &p) != coord; )
+        tid(&a, (uint8_t)++n);
+    CHECK(efs_txn_coordinator(&a, &p) == coord && RECEIPT(&a, first) == EFS_ERR_FENCED,
+          "once receipt: a fenced session prepares none");
+#undef RECEIPT
+#undef OWNER
+    efs_kv_mem_free(kv);
+}
+
 static void test_full_fence_transaction(void)
 {
     enum { AUTHORITIES = EFS_TXN_MAX_PART + 1, KEYS = AUTHORITIES * 2 };
@@ -1790,6 +1866,7 @@ int main(int argc, char **argv)
     RUN(test_exact_value_prepare);
     RUN(test_guard_value_prepare);
     RUN(test_once_value_prepare);
+    RUN(test_once_receipt);
     RUN(test_decision_item);
     RUN(test_exact_prepare_bounds);
     RUN(test_extended_guard_reduce_envelopes);

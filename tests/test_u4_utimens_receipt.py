@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """K114 UTIMENS: actual capture/execute/owned receipt and current row codecs.
 
-Prepare/decide/resolve use a deterministic exact-image staging seam over the
-real memory KV. This is not a live distributed transaction or LSM durability
+Prepare/decide/resolve use a deterministic staging seam over the real memory KV
+(exact-image compare; K218: the receipt is staged unchecked and folded at RESOLVE). This is not a live distributed transaction or LSM durability
 qualification. Session authority and transaction read visibility are seams.
 """
 from pathlib import Path
@@ -31,12 +31,12 @@ code=r'''
 #include <sys/stat.h>
 #define INO_VAL EFS_META_INO_BYTES
 #define LANE_VAL EFS_META_LANE_BYTES
-static int admission,receipt_intent,blocked,total_prepares,staged_count,fail_at,check_guard=1,commits,aborts,hold_resolve,committed_pending;
+static int admission,receipt_intent;static uint64_t receipt_seq;static int blocked,total_prepares,staged_count,fail_at,check_guard=1,commits,aborts,hold_resolve,committed_pending;
 int efs_session_accept(struct efs_kv*kv,uint32_t shard,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t epoch){(void)kv;(void)shard;assert(u[0]==1&&epoch==1);return admission;}
 int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
 static uint64_t cover_op; /* K150: seqs up to this are below the acknowledged floor */
 int efs_session_floor_covers(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,int sp,uint64_t seq){(void)kv;(void)sh;(void)u;(void)e;(void)sp;return cover_op&&seq<=cover_op;} /* K150: nothing collected here */
-int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)n;return blocked||(receipt_intent&&k[2]==EFS_KV_KIND_OPID)?EFS_ERR_BUSY:EFS_OK;}
+int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)n;(void)k;return blocked?EFS_ERR_BUSY:EFS_OK;} /* K218: a pending receipt is not exclusive */
 int efs_txn_key_busy(struct efs_kv*kv,const uint8_t*k,uint32_t n){return efs_txn_key_exclusive(kv,k,n);}
 '''+ls+bytes_code+fn(rows,'void pack_inode(')+fn(rows,'int unpack_inode(')+fn(rows,'void pack_lane(')+fn(rows,'int unpack_lane(')+fn(rows,'int lane_adopt(')+r'''
 static int intent_dir;
@@ -48,6 +48,8 @@ int efs_txn_read_ex(struct efs_kv*kv,const uint8_t*k,uint32_t kn,efs_txn_coord_f
 int efs_txn_pending_recheck(const struct efs_txn_pending*p,efs_txn_coord_fn coord,void*ctx,int*moved){(void)p;(void)coord;(void)ctx;*moved=0;return 0;}
 static int meta_write_batch(struct efs_kv*kv,const struct efs_kv_item*it,uint32_t n){if(blocked)return EFS_ERR_BUSY;return efs_kv_batch(kv,it,n);}
 '''+init[init.index('int opid_hosted('):init.index('\nint efs_meta_apply_mkfs(')]+fn(lanes,'int resize_parts_add(')+fn(lanes,'int resize_lane_read(')+mtime[mtime.index('int efs_meta_capture_mtime('):]+fn(attr,'int fence_lane_bits(')+fn(attr,'static int utimens_lane_upd(')+fn(attr,'static uint64_t utimens_own_bits(')+fn(attr,'int efs_meta_apply_utimens(')+fn(owned,'static int session_owner_capture(')
+txn=(root/'src/meta/txn.c').read_text();code+='static void be64(uint8_t*,uint64_t);\n' if 'static inline void be64(' not in bytes_code else ''
+code+=fn(txn,'void efs_txn_encode_opid(')
 a=owned.index('struct mtime_owner_context {');b=owned.index('\nstruct finish_image',a);code+=owned[a:b]
 adapter=False
 if 'int efs_meta_execute_mtime_identified(' not in owned:
@@ -58,18 +60,23 @@ int efs_meta_execute_mtime_identified(struct efs_kv*kv,const struct efs_meta_mti
 code+=r'''
 static struct efs_opid_req request(uint64_t seq,uint64_t ack){struct efs_opid_req q={.id={.client_uuid={1},.session_epoch=1,.seq=seq},.ack=ack};return q;}
 static int coordinator(void*ctx,const struct efs_txid*t,uint32_t shard,int*d){(void)ctx;(void)t;(void)shard;*d=EFS_TXN_COMMIT;return 0;}
-struct staged {uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];uint32_t kn,n;};static struct staged staged[EFS_META_LANES+3];
+struct staged {uint8_t key[EFS_KV_KEY_MAX],value[EFS_OPID_VAL_MAX];uint32_t kn,n;int reduce;};static struct staged staged[EFS_META_LANES+3];
 static int prepare(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*parts,const struct efs_meta_mtime_image*im){(void)t;(void)parts;struct efs_kv*kv=ctx;total_prepares++;
  if(fail_at&&total_prepares==fail_at)return EFS_ERR_STALE;
- uint8_t current[EFS_OPID_VAL_MAX];uint32_t n=sizeof(current);int rc=efs_kv_get(kv,im->key,im->klen,current,&n);
- if(im->expected_len==EFS_TXN_ABSENT){if(rc!=EFS_ERR_NOT_FOUND)return EFS_ERR_STALE;}else if(rc||n!=im->expected_len||memcmp(current,im->expected,n))return EFS_ERR_STALE;
+ if(im->reduce)assert(im->key[2]==EFS_KV_KIND_OPID&&im->expected_len==EFS_TXN_ABSENT&&im->new_len==EFS_TXN_REDUCE_OPID_WIRE);
+ else{assert(im->key[2]!=EFS_KV_KIND_OPID);uint8_t current[EFS_OPID_VAL_MAX];uint32_t n=sizeof(current);int rc=efs_kv_get(kv,im->key,im->klen,current,&n);
+ if(im->expected_len==EFS_TXN_ABSENT){if(rc!=EFS_ERR_NOT_FOUND)return EFS_ERR_STALE;}else if(rc||n!=im->expected_len||memcmp(current,im->expected,n))return EFS_ERR_STALE;}
  assert(staged_count<EFS_META_LANES+3&&im->new_len<=EFS_OPID_VAL_MAX);
- struct staged*s=&staged[staged_count++];memcpy(s->key,im->key,im->klen);s->kn=im->klen;memcpy(s->value,im->value,im->new_len);s->n=im->new_len;
- if(im->key[2]==EFS_KV_KIND_OPID){receipt_intent=1;if(check_guard){struct efs_opid_req q=request(60,0);struct efs_opid_reply reply={.rc=0,.ino=42};struct efs_kv_item it;uint8_t key[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];assert(opid_item(kv,efs_kv_inode_shard(42),&q,&reply,key,v,&it)==EFS_ERR_BUSY);}}
+ struct staged*s=&staged[staged_count++];memcpy(s->key,im->key,im->klen);s->kn=im->klen;memcpy(s->value,im->value,im->new_len);s->n=im->new_len;s->reduce=im->reduce;
+ if(im->reduce){receipt_intent=1;receipt_seq=rd64(im->value);if(check_guard){struct efs_opid_req q=request(receipt_seq+1,rd64(im->value+28));struct efs_opid_reply reply={.rc=0,.ino=42};struct efs_kv_item it;uint8_t key[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];assert(opid_item(kv,efs_kv_inode_shard(42),&q,&reply,key,v,&it)==1);}} /* another operation's receipt folds beside it */
  return 0;}
 static int decide(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*p,int d){(void)ctx;(void)t;(void)p;if(d==EFS_TXN_COMMIT){commits++;committed_pending=1;}else aborts++;return 0;}
-static int resolve(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*p,int d){(void)t;(void)p;int rc=0;if(d==EFS_TXN_COMMIT && hold_resolve)return EFS_ERR_BUSY;if(d==EFS_TXN_COMMIT){struct efs_kv_item items[EFS_META_LANES+3];for(int i=0;i<staged_count;i++)items[i]=(struct efs_kv_item){EFS_KV_PUT,staged[i].key,staged[i].kn,staged[i].value,staged[i].n};rc=efs_kv_batch(ctx,items,staged_count);}if(!rc||d==EFS_TXN_ABORT){staged_count=0;receipt_intent=0;committed_pending=0;}return rc;}
+static int resolve(void*ctx,const struct efs_txid*t,const struct efs_txn_parts*p,int d){(void)t;(void)p;int rc=0;if(d==EFS_TXN_COMMIT && hold_resolve)return EFS_ERR_BUSY;if(d==EFS_TXN_COMMIT){struct efs_kv_item items[EFS_META_LANES+3];static uint8_t folded[EFS_OPID_VAL_MAX];for(int i=0;i<staged_count;i++){struct staged*s=&staged[i];items[i]=(struct efs_kv_item){EFS_KV_PUT,s->key,s->kn,s->value,s->n};if(!s->reduce)continue;
+ uint8_t cur[EFS_OPID_VAL_MAX];uint32_t cn=sizeof(cur),fn=sizeof(folded);int got=efs_kv_get(ctx,s->key,s->kn,cur,&cn);if(got==EFS_ERR_NOT_FOUND)cn=0;else assert(!got);
+ struct efs_opid_req q={.id={.session_epoch=1,.seq=rd64(s->value)},.ack=rd64(s->value+28)};memcpy(q.id.client_uuid,s->key+3,EFS_OPID_UUID_LEN);struct efs_opid_reply reply={.seq=q.id.seq,.ino=rd64(s->value+12)};
+ assert(!efs_opid_fold(cur,cn,q.id.client_uuid,1,&q,&reply,folded,&fn));items[i].val=folded;items[i].vlen=fn;}rc=efs_kv_batch(ctx,items,staged_count);}if(!rc||d==EFS_TXN_ABORT){staged_count=0;receipt_intent=0;committed_pending=0;}return rc;}
 static const struct efs_meta_mtime_ops ops={prepare,decide,resolve};
+int efs_txn_opid_busy(struct efs_kv*kv,const uint8_t*k,uint32_t kn,uint64_t seq){(void)kv;(void)k;(void)kn;return blocked||(receipt_intent&&seq==receipt_seq)?EFS_ERR_BUSY:EFS_OK;}
 static void seed(struct efs_kv*kv,efs_ino_t ino,int directory){struct efs_meta_row r={.ino=ino,.generation=1,.mode=directory?0040755:0100644,.nlink=1,.base_mtime=900,.mtime_gen=1,.content_epoch=10,.layout=directory?EFS_META_LAYOUT_HASHED:EFS_META_LAYOUT_LOCAL,.active_lanes=directory?0:6,.used_shards=directory?6:0};uint8_t key[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];uint32_t kn=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(ino),ino,key,&kn));pack_inode(v,&r);assert(!efs_kv_put(kv,key,kn,v,INO_VAL));for(uint8_t lane=1;lane<=2;lane++){struct lane_rec l={.max_end=999,.max_mtime=900,.seq=10,.fenced_epoch=directory?777:8,.mtime_gen=1,.append_bar=8,.present=7};assert(!efs_kv_key_lane(efs_kv_lane_shard(ino,lane),ino,1,lane,key,&kn));pack_lane(v,&l);assert(!efs_kv_put(kv,key,kn,v,LANE_VAL));}assert(!efs_kv_key_sess_local(efs_kv_inode_shard(ino),(const uint8_t[16]){1},key,&kn));uint8_t owner[EFS_SESS_LOCAL_VAL]={0,0,0,1};assert(!efs_kv_put(kv,key,kn,owner,sizeof(owner)));}
 static int change(struct efs_kv*kv,efs_ino_t ino,uint64_t seq,uint64_t ack,uint64_t time){struct efs_meta_mtime_plan*plan=malloc(sizeof(*plan));assert(plan);int rc=efs_meta_capture_mtime(kv,ino,123,EFS_META_SET_MTIME,time,0,coordinator,NULL,plan);if(!rc){struct efs_opid_req q=request(seq,ack);struct efs_txid tx={{(uint8_t)seq}};rc=efs_meta_execute_mtime_identified(kv,plan,&q,&tx,&ops,kv);}free(plan);return rc;}
 static void current_time(struct efs_kv*kv,efs_ino_t ino,uint64_t expected,uint64_t generation){struct efs_meta_row r;assert(!efs_meta_apply_get_inode(kv,ino,&r));assert(r.base_mtime==expected&&r.mtime_gen==generation);}
@@ -101,15 +108,15 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42,0);
  struct efs_meta_utimens wrong={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1,.expect_gen=pre.generation+99,.request=request(7,0)};
  assert(efs_meta_apply_utimens(kv,42,8,&wrong)==EFS_ERR_STALE&&efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&wrong.request.id,&orep)==0);
  struct efs_meta_utimens bare={.mask=EFS_META_SET_MTIME,.mtime=1,.mtime_gen=1};assert(efs_meta_apply_utimens(kv,42,6,&bare)==EFS_ERR_STALE);
- efs_kv_mem_free(kv);puts("UTIMENS: receipt/inode/lanes share staged COMMIT, regular/directory duplicate replay, intent guard, full window, failed prepare, byte-restart and ATIME PASS");}
+ efs_kv_mem_free(kv);puts("UTIMENS: receipt/inode/lanes share staged COMMIT, regular/directory duplicate replay, committed unresolved replay, receipt folds beside a pending one, full window, failed prepare, byte-restart and ATIME PASS");}
 '''
 import test_u4_hold_receipt as hf
 host_path=Path(os.environ.get('EFS_U4_MTIME_HOST_SOURCE',root/'src/server/raft_host.c'));host=host_path.read_text()
-support=hf.host_support+'\n#define HOST_UTIMENS_LEN 109\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)\n'
+support=hf.host_support.replace('struct efs_kv*kv;int running;};','struct efs_kv*kv;int running;uint64_t obs_opid_replay;int telemetry;};\n#define efs_telemetry_printf(...) ((void)0)\n')+'\n#define HOST_UTIMENS_LEN 109\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)\n'
 extra=r'''
 struct host_txn_read_context {struct efs_raft_host*host;uint8_t covered;int unhosted_coordinator;};
 static int host_txn_read_coord(void*ctx,const struct efs_txid*t,uint32_t sh,int*d){(void)ctx;(void)t;(void)sh;*d=EFS_TXN_COMMIT;return 0;}
-int efs_txn_read(struct efs_kv*kv,const uint8_t*k,uint32_t kn,efs_txn_coord_fn coord,void*ctx,uint8_t*v,uint32_t*n){(void)coord;(void)ctx;if(committed_pending){for(int i=0;i<staged_count;i++)if(staged[i].kn==kn&&!memcmp(staged[i].key,k,kn)){assert(*n>=staged[i].n);*n=staged[i].n;memcpy(v,staged[i].value,*n);return 0;}}return efs_kv_get(kv,k,kn,v,n);}
+int efs_txn_opid_replay(struct efs_kv*kv,const uint8_t*k,uint32_t kn,uint64_t seq,efs_txn_coord_fn coord,void*ctx,struct efs_opid_reply*rep){(void)kv;(void)k;(void)kn;(void)coord;(void)ctx;if(!receipt_intent||seq!=receipt_seq)return 0;if(!committed_pending)return EFS_ERR_BUSY;memset(rep,0,sizeof(*rep));rep->seq=seq;return 1;}
 int efs_meta_apply_get_inode_tx(struct efs_kv*kv,efs_ino_t ino,efs_txn_coord_fn coord,void*ctx,struct efs_meta_row*r){(void)coord;(void)ctx;return efs_meta_apply_get_inode(kv,ino,r);}
 static uint64_t now_ns(void){return 123;}
 static void host_need_both(uint8_t*g){g[0]=0;g[1]=2;}
@@ -152,7 +159,7 @@ static void host_cases(void){
 }
 '''
 position=code.index('int main(void)')
-code=code[:position]+support+extra+fn(host,'static int apply_utimens_cmd(')+fn(host,'static int pack_utimens_cmd(')+propose+fn(host,'static void host_utimens(')+host_cases+code[position:]
+code=code[:position]+support+extra+fn(host,'static int host_opid_replay(')+fn(host,'static int apply_utimens_cmd(')+fn(host,'static int pack_utimens_cmd(')+propose+fn(host,'static void host_utimens(')+host_cases+code[position:]
 code=code.replace(' efs_kv_mem_free(kv);puts(', ' efs_kv_mem_free(kv);host_cases();puts(')
 def run(d):
  p=d/'utimens.c';p.write_text(code);exe=d/'utimens';cmd=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function']+cflags()+['-I'+str(root/'include'),str(p),str(root/'src/sim/opid.c'),str(root/'src/kv/kv_mem.c'),str(root/'src/kv/kv_key.c'),'-o',str(exe)]
