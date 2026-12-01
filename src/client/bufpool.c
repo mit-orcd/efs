@@ -333,6 +333,8 @@ int efs_buf_pressure_overdue(void)
         return 0;
     pthread_mutex_lock(&g_bp_mu);
     efs_wait_moved(&w->wait, w->moved_ms);
+    efs_wait_operation_moved(w->moved_ms);
+    efs_wait_operation_stalled(&w->wait); /* asked before a drain: it shares this B */
     uint64_t until = efs_wait_until(&w->wait, NULL);
     int over = until && efs_wait_now_ms() >= until &&
                (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata));

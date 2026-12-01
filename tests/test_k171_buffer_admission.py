@@ -201,6 +201,24 @@ static void an_acknowledged_put_renews_the_queue(void) {
     advance(B / 10, 0); end(&never); assert(never.rc == EFS_ERR_BUSY);
     quiet();
 }
+/* A drain the writer runs itself is asked about first: its waits get what is left of the writer's B, not another. */
+static void a_drain_shares_the_waiters_b(void) {
+    hold_mb(30);
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    struct efs_buf_pressure_waiter w = {0};
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(20 * MB, 0);
+    uint64_t t = fake_now;
+    __atomic_add_fetch(&fake_now, B / 2, __ATOMIC_ACQ_REL);
+    assert(!efs_buf_pressure_overdue());
+    struct efs_wait drain;
+    efs_wait_begin(&drain);
+    assert(efs_wait_until(&drain, NULL) == t + B);
+    efs_buf_pressure_end(&w);
+    efs_wait_scope_leave(&scope);
+    quiet();
+}
 static void notifications_do_not_carry_past_the_bound(void) {
     hold_mb(30);
     struct writer a = { .bytes = 20 * MB, .scoped = 1, .storm = 1 };
@@ -277,6 +295,7 @@ int main(void) {
     only_a_new_low_renews_the_head();
     the_heads_progress_renews_those_behind();
     an_acknowledged_put_renews_the_queue();
+    a_drain_shares_the_waiters_b();
     notifications_do_not_carry_past_the_bound();
     at_the_expiry_the_heads_room_comes_first();
     overdue_is_asked_without_sleeping();
