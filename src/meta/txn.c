@@ -1393,29 +1393,35 @@ static int txn_scan_kinds(struct efs_kv *kv, uint32_t shard,
 
 int efs_txn_drop(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard)
 {
-    struct drop_acc a;
+    struct drop_acc *a;
     int rc;
 
     if (!kv || !t)
         return EFS_ERR_INVAL;
-    memset(&a, 0, sizeof(a));
-    a.t = *t;
-    a.shard = shard;
-    a.kv = kv;
+    /* Heap: with a receipt's pending row it outgrows this thread's frame limit. NOMEM retries the apply. */
+    a = calloc(1, sizeof(*a));
+    if (!a)
+        return EFS_ERR_NOMEM;
+    a->t = *t;
+    a->shard = shard;
+    a->kv = kv;
     /* K199: a shard can hold more of one transaction's records than a page (a chunk stage each, up to
      * EFS_PUB_STAGE_RESOLVE_MAX). Each page is deleted before the next scan; in an apply scope all pages commit
      * with the entry. */
     do {
-        a.n = 0;
-        a.more = 0;
-        a.pend_used = 0;
-        rc = txn_scan_kinds(kv, shard, drop_cb, &a);
-        if (a.rc != EFS_OK)
-            return a.rc;
-        if (rc != EFS_OK && !a.more)
-            return rc;
-        rc = a.n ? efs_kv_batch(kv, a.it, a.n) : EFS_OK;
-    } while (rc == EFS_OK && a.more);
+        a->n = 0;
+        a->more = 0;
+        a->pend_used = 0;
+        rc = txn_scan_kinds(kv, shard, drop_cb, a);
+        if (a->rc != EFS_OK) {
+            rc = a->rc;
+            break;
+        }
+        if (rc != EFS_OK && !a->more)
+            break;
+        rc = a->n ? efs_kv_batch(kv, a->it, a->n) : EFS_OK;
+    } while (rc == EFS_OK && a->more);
+    free(a);
     return rc;
 }
 
