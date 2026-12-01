@@ -203,6 +203,9 @@ MUTANTS = {
         'if (pressure_head_locked()) pressure_head_locked()->moved_ms = now;', BUF),
     'K171: step 3: admission: a return keeps a request that never fits': (
         BUFS, '*r = pressure_head_locked(); r; r = r->next)', '*r = g_pressure_waiters; r; r = r->next)', BUF),
+    'K171: step 3: admission: an acknowledged PUT renews the queue': (
+        'src/client/write.c', '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    dcache_snapshot_done(',
+        '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    if (job->rc == EFS_OK)\n        efs_buf_pressure_returned();\n    dcache_snapshot_done(', MEMORY),
     'K171: step 3: admission: a commit that returns a body renews nobody': (
         'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)', '    if (hit)', MEMORY),
     'K171: step 3: admission: a commit that returns no body renews the queue': (

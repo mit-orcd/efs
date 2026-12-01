@@ -242,6 +242,19 @@ int main(void) {
      * none), so PUTs whose REPORT fails renew nothing. Its request fits: no new low of what it is short of. */
     struct efs_buf_pressure_waiter queued={0};
     efs_buf_pressure_begin(&queued);efs_buf_pressure_need(EFS_CHUNK_SIZE,0);
+    {   /* An acknowledged PUT returns no room: not its first, nor the one after a re-dirty (its REPORT failed). */
+        uint8_t *body=efs_buf_alloc(EFS_CHUNK_SIZE);assert(body);
+        assert(!dcache_store_owned(1,401,body,EFS_CHUNK_SIZE,&in));
+        for(int again=0;again<2;again++) {
+            entry(401)->dirty=0;entry(401)->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;
+            uint8_t *copy=efs_buf_alloc(EFS_CHUNK_SIZE);assert(copy);
+            struct chunk_put_job acked={.ino=1,.ci=401,.rc=EFS_OK,.flush_seq=7};
+            assert(dcache_flush_complete(&acked,&copy,EFS_CHUNK_SIZE)==EFS_OK && !copy);
+            assert(!queued.moved_ms && entry(401)->data==body);
+            entry(401)->dirty=1;dirty_bytes+=EFS_CHUNK_SIZE;
+        }
+        entry(401)->pin_held=0;dcache_drop_locked(1,401,0);
+    }
     e->dirty=1;assert(!queued.moved_ms&&dcache_note_committed(1,0,0,10,7)&&!queued.moved_ms&&e->data);
     e->dirty=0;
     assert(dcache_note_committed(1,0,0,10,7));
