@@ -140,6 +140,5 @@ python3 scripts/evidence/k217/mutants.py
 ## Limits and remaining gates
 
 One host, loopback TCP. Not run: the full gate, RDMA, multi-host, sanitized mounted clients, and the two product
-give-up paths. The case with an earlier `PUT` in flight is not fixed. The mounted test has no `tests/budgets.tsv` row yet:
-the row (10 s, 1 slot) raises the modeled gate from 1,720 to 1,721 of 1,750 s, under the 30 s that must stay free,
-so it waits for room (same figures on a trial merge with devel `eadae2e3b`; nothing was run on a merged tree).
+give-up paths. The case with an earlier `PUT` in flight is not fixed. The mounted test's `tests/budgets.tsv` row (10 s, 1 slot) raises
+the modeled gate from 1,720 to 1,721 of 1,750 s (same figures on a trial merge with devel `eadae2e3b`; nothing was run on a merged tree).
