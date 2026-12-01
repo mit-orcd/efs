@@ -9,8 +9,8 @@ from pathlib import Path
 tree = Path(sys.argv[1]).resolve()
 W = 'tests/test_node_waiter_cut.py'
 TESTS = [[W, c] for c in ('dial_marks', 'dial_all_threads', 'dial_first', 'dial_deadline', 'dial_cut', 'dial_marked',
-                          'dial_answered', 'dial_answered_silent', 'halted', 'answers_dial', 'answers_exchange',
-                          'answers_probe')] + \
+                          'dial_answered', 'dial_answered_silent', 'halted', 'dial_cuts_waits', 'answers_dial',
+                          'answers_exchange', 'answers_probe')] + \
     [['tests/test_node_probe_exchange.py'], ['tests/test_conn_checkout_budget.py'], ['tests/test_node_reprobe.py']]
 MUTANTS = {
     'dial: queued reply counts as silence': (' &&\n                                                     !node_reply_queued(fd)));', '));'),
@@ -23,6 +23,8 @@ MUTANTS = {
     'probe asks once': ('            continue;\n        }\n        break; /* conn_lock held */', '            pthread_mutex_lock(&g_client.conn_lock[p->idx]);\n        }\n        break; /* conn_lock held */'),
     'probe ignores a cleared mark': (' &&\n                   (g_client.node_down_until_ms[p->idx] > 0 ||\n                    '
                                      '(g_client.node_noaccept[p->idx] && !NODE_ANSWERED_SINCE(p->idx, p->from)))) {', ') {'),
+    'mark ends no wait': ('            *waits += node_cut_slot_locked(idx, s, g_client.conn[idx][s]->fd);', '            (void)waits;'),
+    'mark ends an uncuttable conn': ('else if (g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s])', 'else if (g_client.conn[idx][s])'),
     'answers: a dial marks anyway': ('NODE_ANSWERED_SINCE(idx, dial_from)) {', 'NODE_ANSWERED_SINCE(idx, dial_from) && 0) {'),
     'answers: an exchange marks anyway': ('NODE_ANSWERED_SINCE(idx, asked)) {', 'NODE_ANSWERED_SINCE(idx, asked) && 0) {'),
     'answers: an older reply counts for a dial': ('NODE_ANSWERED_SINCE(idx, dial_from)', 'NODE_ANSWERED_SINCE(idx, dial_from - 100000)'),

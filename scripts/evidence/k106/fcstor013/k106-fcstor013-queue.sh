@@ -1,0 +1,18 @@
+#!/bin/bash
+# k106-fcstor013-queue.sh <root> <stage>...: the measurements of the K106 queue rule, one at a time. Trees under <root>:
+# new (the branch), after (devel), before (devel with node_cache.c of 676afdb54), each built with k106-fcstor013-b.sh;
+# new and after-or-before carry scripts/evidence/k106/emfile.py of the branch. Stage logs: <root>/q-<stage>.log.
+R=$1 H=$HOME; shift
+L="K106_WINDOW=120 K106_THREADS=4 K106_LOGS=$R/logs"
+emfile() { bash $H/k106-fcstor013-emfile.sh $R $1 before after new; }
+stage() { local n=$1; shift; echo "STAGE $n start $(date -u +%T)"; "$@" > $R/q-$n.log 2>&1; echo "STAGE $n rc=$? $(date -u +%T)"; }
+for s in "$@"; do case $s in
+follower) echo "3 $L K106_BURST=12 K106_LEAD=1" | stage follower emfile follower.log ;;
+leader) echo "2 $L K106_BURST=12 K106_LEAD=3" | stage leader emfile leader.log ;;
+controls) printf '%s\n' "1 $L K106_BURST=0 K106_LEAD=1" "1 $L K106_BURST=12 K106_LEAD=1 K106_MODE=prlimit" | stage controls emfile controls.log ;;
+live) stage live bash $H/k106-fcstor013-live.sh $R/new live units false-cut final-halt k34k35 final-load inflight sites ;;
+forced) stage forced bash $H/k106-fcstor013-forced.sh $R/new forced ;;
+m13) stage m13 bash $H/k106-fcstor013-m13.sh $R/new ;;
+*) echo "unknown stage $s"; exit 2 ;;
+esac; done
+echo ALL-QUEUE-DONE
