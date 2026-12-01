@@ -57,12 +57,13 @@ def main():
         fds = [os.open(m.path / f'w{i}', os.O_WRONLY | os.O_CREAT, 0o644) for i in range(writers)]
         stop = threading.Event()
         samples, results = [], []
+        cur = [None]  # start of the prober's call in flight
 
         def prober():
             for i in range(400):
                 if stop.is_set():
                     break
-                t = time.monotonic()
+                t = cur[0] = time.monotonic()
                 os.stat(m.path / 'probe' / f'p{i}')
                 t1 = time.monotonic()
                 fd = os.open(m.path / 'probe' / f'p{i}', os.O_RDONLY)
@@ -71,6 +72,7 @@ def main():
                 t2 = time.monotonic()
                 assert len(data) == 4096
                 samples.append((t, t1 - t, t2 - t1))
+                cur[0] = None
                 time.sleep(0.05)
 
         def writer(fd, n):
@@ -101,12 +103,17 @@ def main():
         wts = [threading.Thread(target=writer, args=(fd, n)) for n, fd in enumerate(fds)]
         for t in wts:
             t.start()
-        time.sleep(window)
+        for tick in range(int(window // 20)):  # live lines: a stalled prober never ends its call
+            time.sleep(20)
+            age = time.monotonic() - cur[0] if cur[0] else 0.0
+            fails = [r for r in results if r[1]]
+            print(f'{20 * (tick + 1)} s: {len([x for x in samples if x[0] >= t0])} probes finished, call in flight for {age:.1f} s; '
+                  f'writers: {len(fails)} failed {sorted({r[1] for r in fails})}, {len(results) - len(fails)} finished', flush=True)
         proc1 = mount_proc()
         stop.set()
-        pt.join()
         during = [s for s in samples if s[0] >= t0]
         slow(False)
+        pt.join(120)
         for t in wts:
             t.join()
         print(f'before the writers: {len(quiet)} probes, longest stat {max(s[1] for s in quiet):.3f} s, '
