@@ -17,7 +17,8 @@ mount reads exactly the bytes written; it is looked for only while the cluster a
   append             20 s PUTs; O_APPEND writer, SIGKILL
   unlinked           20 s PUTs; the file is unlinked before the writes (24 MiB), SIGKILL; bytes under the members'
                      directories before the writes and 45 s after the kill
-  many               40 files, all members SIGSTOPped, SIGKILL; stat() on the mount at 2 and 20 s; resume after 70 s
+  many               40 files, all members SIGSTOPped, SIGKILL; stat() on the mount at 2 and 20 s; resume after 70 s;
+                     prints the signal's UTC time, the numbers of the files left and every log line
 
 Prints figures; asserts nothing about them. The exit status of each efs-fuse at unmount is printed. Works under
 $TMPDIR (deleted at the end); needs /dev/fuse, fusermount3 and built efsd, efs-mgmt, efs-fuse. One invocation must
@@ -128,6 +129,8 @@ def main():
                 time.sleep(2)
                 assert p.poll() is None
             start = time.monotonic()
+            if case == 'many':
+                print(f'{case}: signal at {time.strftime("%H:%M:%S", time.gmtime())} UTC', flush=True)
             if case == 'exit':
                 p.stdin.write('exit\n')
                 p.stdin.flush()
@@ -181,7 +184,7 @@ def main():
                     time.sleep(0.2)
                 if left:
                     print(f'{case}: {len(left)} of {count} files not on the second mount after '
-                          f'{time.monotonic() - start:.1f} s', flush=True)
+                          f'{time.monotonic() - start:.1f} s' + (f': {sorted(left)}' if case == 'many' else ''), flush=True)
                     for i, name in list(left.items())[:0 if case == 'silent45u' else 4]:
                         try:
                             fd = os.open(m.path / name, os.O_WRONLY)
@@ -203,9 +206,10 @@ def main():
             lines = [x for x in m.text()[seen:].splitlines()
                      if any(w in x for w in ('flush-meta', 'sync-fail', 'report-sync', 'flush-behind', 'dcache-inode-gone',
                                              'force-discard', 'AddressSanitizer'))]
-            for x in lines[:4]:
+            shown = len(lines) if case == 'many' else 4
+            for x in lines[:shown]:
                 print(f'    {x[:200]}', flush=True)
-            if len(lines) > 4:
+            if len(lines) > shown:
                 print(f'    ({len(lines)} such lines)', flush=True)
             c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
             if case == 'silent45u':
