@@ -48,6 +48,7 @@ static uint64_t g_puts_done;
 #include <unistd.h>
 #include <pthread.h>
 void efs_buf_pressure_progress(void){}
+static unsigned published;void efs_buf_pressure_published(void){published++;}
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -217,9 +218,11 @@ int main(void){
   struct dcache_ent *e=&g_dcache.e[0];pthread_mutex_lock(&mu);e->committed_object=e->object_gen;e->committed_seq=e->object_seq;
   dcache_pin_release(e);assert(e->pin_held);pthread_mutex_unlock(&mu);assert(dcache_snapshot_superseded(7,0,old.flush_seq));
   put_error=zero?EFS_ERR_IO:EFS_OK; /* late failure after newer ACK is obsolete */
+  unsigned before=published;
   pthread_mutex_lock(&delayed.lock);delayed.release=1;pthread_cond_broadcast(&delayed.cv);pthread_mutex_unlock(&delayed.lock);
   assert(!pthread_join(late,NULL));pthread_mutex_destroy(&delayed.lock);pthread_cond_destroy(&delayed.cv);
   assert(!delayed.copy&&!windows&&!e->snapshots&&!e->pin_held);exact(e->data,zero?0:'B');
+  assert(published-before==(unsigned)!zero); /* K171: the acknowledged PUT, not the failed one a newer ACK made moot */
  }
  reset();memset(p,'B',CS);put_error=EFS_ERR_IO;
  struct chunk_put_job j={.ino=7,.buf=(char *)p,.end=CS};chunk_put_worker(&j);
@@ -230,7 +233,7 @@ int main(void){
  reset();alloc_failure=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&!g_dcache.e[0].snapshots&&lost==1); /* steal refused: bytes stay dirty, no error */exact(g_dcache.e[0].data,'B');assert(g_dcache.e[0].dirty);
  alloc_failure=0;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&last_order);exact(g_dcache.e[0].data,'B');
  reset();another_owner=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&j.deferred&&windows==1&&!puts);
- other.rc=EFS_ERR_IO;assert(dcache_flush_complete(&other,&other_copy,other.flush_len)==EFS_ERR_IO);assert(!windows&&g_dcache.e[0].dirty);exact(g_dcache.e[0].data,'B');
+ unsigned unpublished=published;other.rc=EFS_ERR_IO;assert(dcache_flush_complete(&other,&other_copy,other.flush_len)==EFS_ERR_IO);assert(!windows&&g_dcache.e[0].dirty&&published==unpublished);exact(g_dcache.e[0].data,'B');
  legacy_tests(0);legacy_tests(1);legacy_tests(2);legacy_tests(3);
  free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;free(p);
  puts("U1 owned worker: order, zero bytes, ACK lifetime, allocation/PUT failure and retry PASS");return 0;

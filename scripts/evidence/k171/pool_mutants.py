@@ -196,6 +196,17 @@ MUTANTS = {
     'admission: a notification alone carries a wait past its bound': (
         BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc',
         'if (!w->changed)\n                    rc', BUF),
+    'K171: step 3: admission: an acknowledged PUT is no progress': (
+        BUFS, '        r->moved_ms = now;\n    pressure_changed_locked(1);', '        (void)now;\n    pressure_changed_locked(1);', BUF),
+    'K171: step 3: admission: only the head learns of an acknowledged PUT': (
+        BUFS, 'for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)\n        r->moved_ms = now;',
+        'if (pressure_head_locked()) pressure_head_locked()->moved_ms = now;', BUF),
+    'K171: step 3: admission: a PUT keeps a request that never fits': (
+        BUFS, '*r = pressure_head_locked(); r; r = r->next)', '*r = g_pressure_waiters; r; r = r->next)', BUF),
+    'K171: step 3: admission: the flush does not report its PUT': (
+        'src/client/write.c', '    if (job->rc == EFS_OK)\n        efs_buf_pressure_published();\n', '', 'test_u1_owned_write'),
+    'K171: step 3: admission: a failed PUT counts as progress': (
+        'src/client/write.c', '    if (job->rc == EFS_OK)\n        efs_buf_pressure_published();', '    efs_buf_pressure_published();', 'test_u1_owned_write'),
     'admission: a scoped drain BUSY fails the write': (
         ADMIT, 'if (rc == EFS_ERR_BUSY && efs_wait_current())', 'if (0 && rc == EFS_ERR_BUSY && efs_wait_current())', ADMITW),
     'admission: a scoped drain BUSY leaves the scratch wait armed': (

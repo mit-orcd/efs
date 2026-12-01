@@ -8731,6 +8731,8 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
         __atomic_add_fetch(&g_puts_done, 1, __ATOMIC_RELAXED);
     efs_buf_free(*copy, len);
     *copy = NULL;
+    if (job->rc == EFS_OK)
+        efs_buf_pressure_published();
     dcache_snapshot_done(job->ino, job->ci);
     put_win_close(job->ino);
     report_idle_ask(job->ino);

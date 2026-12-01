@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171: writers short of buffer room are admitted in order of registration, the
-head's wait is renewed by a new low of what it is short of, and demand reads and
-drains allocate whoever is queued.
+head's wait is renewed by a new low of what it is short of, every queued wait by
+an acknowledged PUT, and demand reads and drains allocate whoever is queued.
 
 The real pool of bufpool.c over the real progress.c with a stopped clock. The
 admission loop of efs_fuse/write.c is not here (test_pressure_wait_budget.py).
@@ -171,6 +171,29 @@ static void the_heads_progress_renews_those_behind(void) {
     assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
     quiet();
 }
+/* The head's mark can be taken before its own drain's copies: use then comes down under acknowledged PUTs without
+ * reaching it. Each is progress, for those behind too; use that goes up and down without one is not. */
+static void an_acknowledged_put_renews_the_queue(void) {
+    hold_mb(14);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1 };
+    struct writer b = { .bytes = 20 * MB, .scoped = 1 };
+    block(&a); block(&b);                    /* the mark: short 2 */
+    hold_mb(30);                             /* short 18 */
+    for (int i = 0; i < 4; i++) {            /* 17 .. 14 */
+        advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+        drop(); efs_buf_pressure_published(); advance(0, 2);
+    }
+    advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+    drop(); drop(); hold_mb(30); drop(); advance(0, 2);
+    advance(B / 10, 0); end(&a); end(&b);    /* B after the last PUT */
+    assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
+    /* One that never fits holds nobody out: the PUTs of the others' writes do not keep it. */
+    struct writer never = { .bytes = 40 * MB, .scoped = 1 };
+    block(&never);
+    advance(9 * B / 10, 1); efs_buf_pressure_published(); advance(0, 1);
+    advance(B / 10, 0); end(&never); assert(never.rc == EFS_ERR_BUSY);
+    quiet();
+}
 static void notifications_do_not_carry_past_the_bound(void) {
     hold_mb(30);
     struct writer a = { .bytes = 20 * MB, .scoped = 1, .storm = 1 };
@@ -246,10 +269,11 @@ int main(void) {
     a_reservation_renews_those_behind();
     only_a_new_low_renews_the_head();
     the_heads_progress_renews_those_behind();
+    an_acknowledged_put_renews_the_queue();
     notifications_do_not_carry_past_the_bound();
     at_the_expiry_the_heads_room_comes_first();
     overdue_is_asked_without_sleeping();
-    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead or the head's new low PASS");
+    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead, the head's new low or an acknowledged PUT PASS");
     return 0;
 }
 '''
