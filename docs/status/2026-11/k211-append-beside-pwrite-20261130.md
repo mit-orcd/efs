@@ -1,8 +1,8 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: PASS with one limit on `claude/k211-2b` at `20095c86e` ([on the merged head](#on-the-merged-head-20095c86e)), not merged: `below` and `past` 5 of 5 and `beside` with no failed call, but in ten further `past` runs one `fsync()` returned 0 only after 16.1 s (those ten ran with the metadata groups led apart; an earlier head took 18.1 s in a limit run with one member leading both). FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open.** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: PASS with one limit on `claude/k211-2b` at `513e82b3d` ([on the merged head](#on-the-merged-head-513e82b3d)), not merged when this was written: `below` and `past` 5 of 5 and `beside` with no failed call, but on `20095c86e`, in ten further `past` runs, one `fsync()` returned 0 only after 16.1 s (those ten ran with the metadata groups led apart; an earlier head took 18.1 s in a limit run with one member leading both). FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open and blocks alpha (coordinator's call) until a third piece bounds how long the writer is refused ([what refuses it](#what-refused-each-send-513e82b3d)).** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
-NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs; for piece 2: sanitizers, fairness, `make test` and `test-long` as wholes, the [shrink case's](#beside-another-mounts-shrinks-k208) `EIO`, and devel after `eadae2e3b`.
+NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs; for piece 2: sanitizers, fairness, `make test` and `test-long` as wholes, the [shrink case's](#beside-another-mounts-shrinks-k208) `EIO`, and devel after `448c7ee80`.
 
 ## Edges
 
@@ -213,10 +213,17 @@ keeps nothing.
 **The only open reservation is released** (narrowed on `claude/k211-1c`, a coordinator ruling). With no lower reservation
 OPEN a release deletes the cursor and the bars, so nothing bounds the publication and nothing would be left stuck. 1b as
 landed asked about claims there too and left a hole: a failed `O_APPEND` `write()` grew `st_size`, which
-[K191](../k/K191.md) did not. Now `st_size` does not grow; once the other publication applies, it is that publication's
-claim. Until then a new `O_APPEND` reservation is `EBUSY`, as under any claim past its start (the mount asks again; how
+[K191](../k/K191.md) did not. Where nothing else already reaches into the range (see below), `st_size`
+does not grow; once the other publication applies, it is that publication's claim. Until then a new `O_APPEND` reservation is `EBUSY`, as under any claim past its start (the mount asks again; how
 long a mounted writer waits there was not measured). Where an earlier reservation ended while the tail was open, the tail
 is still the only open one and is released the same way.
+
+**What the narrowing does not reach (review, by reading, not run; [K191](../k/K191.md)'s ground, no new row).** Only the
+claim check was narrowed. `append_release` in `append.c` still keeps the range, for any number of open reservations, when
+a lane already reaches past its start (`lanes_reach_past`) or a stage past it stands (`efs_meta_pub_staged_past`). So
+when mount B's `O_APPEND` `write()` fails while mount A's `pwrite()` into B's range is staged or published, the release
+is refused and the range completes as a hole: `stat()` shows the range's end (offset plus length) and `read()` returns
+zeros above A's end. This was so before the narrowing too.
 
 Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a release under a
 [late pin](#late-pins) whose stage has not applied still lowers the watermark.
@@ -887,7 +894,79 @@ Five more split `past` runs with every `REPORT` logged (`EFS_RECEIPT_TRACE=1`): 
 row, 2.5 to 8.6 s; [`report_streaks.py`](../../../scripts/evidence/k211/report_streaks.py)) **the appender's `REPORT`s on the same file kept applying**, 28 to 99 of them in a streak, 10.8 to
 18.2 a second, never more than 0.25 s apart, none refused (the runs average 11.2 to 11.7 a second). So the writer is
 refused while the appender proceeds: nothing queues the two, and a new id gets through only when it finds the file's
-rows free. Which record refused each send is not logged, and a streak as long as the 16.1 s call's (15.2 s) did not recur.
+rows free. Which record refused each send was not logged on this head (see
+[what refused each send](#what-refused-each-send-513e82b3d)), and a streak as long as the 16.1 s call's (15.2 s) did not
+recur.
+
+### On the merged head `513e82b3d`
+
+**Devel `448c7ee80` (waves 191 to 193, with K217's change in `write.c` and K219's rerun in `raft_host.c`) merged: no
+call in the mounted set returned an errno and no shape had a failed or slow call.** intel2 as above; `efsd`
+`cd3947d8b054b105`, `efs-fuse` `1a62cbc1c02ce2ac`, `efs-mgmt` `a1ec07018df2dda1`, `tests/faults/efsd`
+`a0ed2d92c41fbd20`. Units: 265 steps, 245 exit 0, the other 20 the mounted ones that `nonet` refuses. Mounted 27 of 27
+(`report_stepdown` 66 s). Devel harnesses that the list lacks exit 0 (the two that `nonet` refuses,
+`k217_dropped_read` and `k212_append_read`, run mounted), as do the 22 cases of `test_node_waiter_cut.py`. Build
+warnings: the same six lines. No kernel error. Counts on the merged tree: `EFS_SETTINGS_FAULT_HOOKS` 126, sanitizer list
+asan 113, tsan 100. Sanitizers not run on this head by this session.
+
+| Shape, 5 runs each | Failed or slow call | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|---|
+| `below` | none | 272, 264, 288, 256, 264 | 384, 390, 363, 367, 334 | 123 (9), 139 (14), 147 (9), 118 (9), 77 (7) |
+| `past` | none | 72, 72, 80, 88, 80 | 900, 745, 656, 827, 695 | 142 (27), 168 (27), 143 (26), 143 (28), 142 (24) |
+| `beside` | none | 56, 56, 72, 88, 56 | 793, 729, 847, 873, 735 | 256 (49), 221 (43), 293 (42), 340 (39), 248 (44) |
+
+`below` and `past` compared the content of every finished file. **K129 cell**, unchanged: `just` 3 of 3, B's `fsync()`
+and `close()` -1 `EIO` after 30.0 s; `append` 3 of 3, `write()` -1 `EIO` after 25.86 to 25.87 s, `fsync()` and `close()`
+0; A's synced records present, size 1048576. The only split-leader runs on this head are the
+[logged ones](#what-refused-each-send-513e82b3d); limit (a) and the shrink series were not repeated.
+
+### What refused each send (`513e82b3d`)
+
+**Every refused publication id met a size bound that the appends set, a row held by one of the appender's own
+transactions, or both. None met another publication.** In POSIX terms: the writer's `fsync()` waits while (1) an
+`O_APPEND` reservation below the end of its `pwrite()` is open, and after the last one ends while its bar is still on
+the chunk's lane row, or (2) the appender's short transaction holds the file's inode row or the chunk's lane row. Nothing queues the writer, so an appender that never pauses can keep one or
+the other true for many sends in a row.
+
+Shape `past`, members 1 and 3 each leading a group, 10 runs of 60 s on the merged tree plus the log lines of
+[`unit_refusal_hooks.py`](../../../scripts/evidence/k211/unit_refusal_hooks.py): no failed or slow call; writer
+`fsync()` 104, 64, 80, 80, 96, 88, 64, 88, 80, 88; appender 660, 760, 720, 710, 752, 702, 691, 678, 741, 655;
+"aborted" answers (most on one file) 175 (18), 160 (30), 161 (29), 160 (21), 180 (27), 168 (28), 139 (43), 164 (25),
+158 (27), 153 (22). All 1,618 "aborted" answers were joined to their refused `PREPARE`s
+([`report_refusals.py`](../../../scripts/evidence/k211/report_refusals.py)); none is left without a named check.
+
+| What the refused `PREPARE`s of one id met | Ids | Share |
+|---|---|---|
+| The reservations' bound only | 687 | 42% |
+| The bound on one record, another transaction's intent on another | 422 | 26% |
+| Intents only | 509 | 31% |
+
+The bound is held in two places. The **cursor** on the inode's shard refuses while a reservation is open: the
+watermark test for a chunk (`publish.c:314`, in 563 ids; by reading, a chunk whose lane is in the inode's group) and at
+the publication's pin on the inode row (`pub_stage.c:524`, 563). The **append bar** stamped on a lane row refuses by
+itself (`publish.c:385`, 1,016). In 546 ids the bar refused a chunk while the pin was not refused by the cursor: in 420
+of them the pin met an intent instead (`pub_stage.c` tests the cursor first), in 419 of those the intent of the
+retirement that removes the bars, and in 126 the pin passed. By reading, these are sends where no open reservation
+bounded the write any more and a bar not yet retired still did; so an open count of 0 is not yet enough for the writer.
+
+An intent (`efs_txn_key_exclusive`, `txn.c:268`) was met by 931 ids. Its holder, by the rows it had prepared: a new
+reservation (397), the retirement of the append bars (512; cursor, inode, lane and session rows), and a step with the
+cursor, a reservation row and the inode row (22; by its rows a completion, not traced further). The longest run of consecutive refused ids on one file
+was 7 to 15 a run (8, 13, 13, 11, 7, 9, 15, 10, 11, 10, runs 1 to 10), shorter than the 22 of the
+[16.1 s call](#on-the-merged-head-20095c86e), and each held ids that met the bound.
+
+Not shown: `below` here (its writes are under the size, so by the rule the bound cannot refuse them; earlier traces
+show [intents](#the-two-failures-without-the-stuck-state)), and which refusal came first within one id.
+
+By reading, for the next piece (nothing built):
+- **A refused writer leaves no claim behind.** A pin the cursor refuses is not written, and `efs_meta_pub_claimed_past`
+  ignores the pins of an aborted transaction. So the rule "a new reservation waits for that publication" has nothing to
+  see after a refusal; holding reservations for the writer needs a record that outlives the refused id, and an end for
+  it when the writer gives up or its mount dies.
+- Holding new reservations lets the open ones end, which clears the cursor's test; the writer still has to get past the
+  bars until their retirement commits, and past that retirement's intents.
+- A reservation refused by the pin rule prepares the inode, cursor and receipt rows before the reservation row refuses
+  it, so it would still leave short intents for the writer to meet.
 
 
 ### Beside another mount's shrinks (K208)
@@ -922,7 +1001,22 @@ first run. Both trees hold devel `b471fcad3` with K204's batched retire.
   not one and clears the comparison. So that chain cannot complete while the conditions of the new status hold.
 - Not covered, by reading: a flush with a record outside the publication sets (a one-chunk record beside a unit, or one
   already published), a refusal of a later set of a large flush, and a refused resend answered `STALE` for another
-  reason. K208's other failure (`EIO` at 30 s under shrinks back to back) was not run.
+  reason. A single-record publication is one of these. All of them keep the earlier path, the resend's loss to its own
+  abort included. K208's other failure (`EIO` at 30 s under shrinks back to back) was not run. **K208 stays as it is.**
+
+### What an aborted id leaves behind
+
+Each "aborted" answer is one transaction decided `ABORT`, and one refused call can leave many (22 in the 16.1 s call).
+By reading: before it answers, `host_pub_unit_abort` (`raft_host.c`) has the `ABORT` recorded on the inode's shard,
+proposes a `RESOLVE` to every participant, which drops that transaction's intents and stages, and hands it to the
+finisher. Once every `RESOLVE` has applied the finisher retires it (`TXN_RETIRE`): the decision becomes a retired record
+and the transaction's pins are deleted with it (`efs_meta_apply_txn_retire`, `pub_stage.c`). A step that fails is driven
+again by the finisher; recovery covers a leader that is gone. A retired record is kept 60 s
+(`EFS_TXN_DECISION_RETAIN_NS`) and deleted by a later retirement on the same shard, so on an idle shard it stays until
+the next one. A copy of a `PREPARE` that arrives after all this is the ground of [K209](../k/K209.md) (fixed: a
+repeated `PREPARE` of a published record writes no stage) and [K215](../k/K215.md) (parked: late copies of committed
+transactions). A late copy under an aborted and retired transaction was not traced or run; each aborted id is one more
+transaction that could have one.
 
 ### Evidence and reproduction
 
@@ -974,6 +1068,25 @@ bash piece2_limits.sh p7h
 The split `past` runs were built from `p7`; add `EFS_RECEIPT_TRACE=1 K190_KEEP=1 K190_TRACE=DIR` for the logged ones.
 Before and after: `K204_LEADERS=1,3 bash piece2_shrink.sh 4 BEFORE AFTER`, and `limit_a.py` or `append_beside.py` with
 `K204_LEADERS=1,3`, both trees patched with the two hook scripts.
+
+`~/efs-artifacts/k211-4-20261201/` holds `513e82b3d`: `p8-logs.tar.gz` (units, mounted set, shapes, K129 cell),
+`p8h-logs.tar.gz` (the ten logged runs with their member logs), `refusals.out`, the run scripts `chain8.sh` and
+`chain9.sh`; `SHA256SUMS` sha256 `45d4e4b8d7ef9e206d94603d7f848eb1bcedf07becc06ee254663d1ede62034b`. The run directory
+on intel2 (source trees, builds, member stores) is deleted (`PRUNED.txt`). To reproduce, in
+a directory holding that tree as `p8` and a second copy as `p8h`, with the two refusal scripts and `nonet` beside them:
+
+```
+export EFS_EVIDENCE_PORTS=19500-19599 EFS_EVIDENCE_REUSE=1
+bash piece2_tests.sh p8 units
+bash piece2_tests.sh p8 mounted
+(cd p8 && python3 scripts/evidence/facts/dead_appender.py --runs 3 --cells just)
+(cd p8 && python3 scripts/evidence/facts/dead_appender.py --runs 3 --cells append)
+python3 unit_refusal_hooks.py p8h && make -C p8h -j8 efsd efs-fuse efs-mgmt
+for i in 1 2 3 4 5 6 7 8 9 10; do (cd p8h && EFS_RECEIPT_TRACE=1 K204_LEADERS=1,3 K190_KEEP=1 \
+  K190_TRACE="$PWD/../trace-refuse-past-$i" \
+  timeout -k 5 290 python3 scripts/evidence/k190/append_beside.py 60 past); done
+python3 report_refusals.py p8 trace-refuse-past-*
+```
 
 ## A resend under one transaction id (pin claim)
 
