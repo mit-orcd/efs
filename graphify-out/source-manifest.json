@@ -793,6 +793,7 @@
     "scripts/evidence/k211/pin_window.py": 1,
     "scripts/evidence/k211/refusals.py": 2,
     "scripts/evidence/k211/report_ids_hooks.py": 2,
+    "scripts/evidence/k211/report_streaks.py": 1,
     "scripts/evidence/k211/resend_claim.py": 7,
     "scripts/evidence/k211/resend_hooks.py": 2,
     "scripts/evidence/k211/unit_answer_hooks.py": 1,
@@ -3600,6 +3601,7 @@
     "scripts/evidence/k211/pin_window.py": "e5b4a30dac93961e3b62b9c4c4e93bb015b386bf7874e6727e81e3c78a679e35",
     "scripts/evidence/k211/refusals.py": "2780984a3ca62586b81bda3a955fd9c09c64994e99340a491616a75465a0bf88",
     "scripts/evidence/k211/report_ids_hooks.py": "34e0b8e26ecc78d61fff41a5516066fc49d051cb7bbd5328991a8d71c21d1583",
+    "scripts/evidence/k211/report_streaks.py": "a8ba0a6a137d11a72bee708f546468ebc135f5124036aa115bffc1f2a51b8997",
     "scripts/evidence/k211/resend_claim.py": "4491002f1d375bf2aa55494814dc0d4936a938a2109626ffb21b98f869935b6f",
     "scripts/evidence/k211/resend_hooks.py": "5431a78a79d82353d398b2a7939df24e2003b495024671f4a956ce272b5a0896",
     "scripts/evidence/k211/unit_answer_hooks.py": "5aa0e9034ec92d29e8bd59e9c067b2de3eb192f4fb28f621d625c8a70dc0e282",
@@ -5586,5 +5588,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "64575bc95be58c9491447248169e6e9e131d135e"
+  "source_commit": "9ff23bb31eb1c2d4484f02b86ba943f1c18bee74"
 }
