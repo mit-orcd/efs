@@ -668,6 +668,25 @@ int main(void){
   filled(&r);CHECK(r.n==(unsigned)!none&&r.ir[0].size==size&&r.nheld==held&&gone(&r)==marked);
   (void)remark(&r);CHECK(cached(7)==(unsigned)!none);
  }
+ /* K217: write() W1 stored past the published size (100) and unreported, then W2 past it too, stored with W1's bytes
+  * and given up while an older copy is in flight. Naming W1's object notes no byte and W2's is carried; giving up W2's
+  * marks it done in the same call. Dirty again, nothing is left below the byte: no record, nothing claimed. */
+ begin("given-up-above");efs_client_published_note(7,2,100);
+ {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,150);e->data=image;e->len=CS;e->pin_held=1;
+  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;e->wend=e->stored_end=200;e->object_gen=101;e->object_seq=e->snap_seq=2;e->snapshots=1;
+  dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX);
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==200);
+  dcache_identity_abandon(7,0,101,2);CHECK(efs_client_lost_byte(7)==100&&e->committed_object==101&&e->committed_seq==2);
+  e->snapshots=0;e->dirty=1;filled(&r);CHECK(!r.n&&!r.ir[0].size);
+  CHECK(!dcache_cut_at_lost(e,0)&&!e->dirty&&e->committed_object==101&&e->committed_seq==2);
+  filled(&r);CHECK(!r.n&&!r.ir[0].size);(void)remark(&r);CHECK(!cached(7));}
+ /* The state no call above leaves, made by hand: the object unreported beside the byte. Before the cut its record is
+  * carried with a claim at the published size; after it, no record and nothing claimed. */
+ begin("above-unreported");efs_client_published_note(7,2,100);
+ {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,200);e->data=image;e->len=CS;e->pin_held=1;e->dirty=1;
+  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;CHECK(efs_client_lost_note(7,0,200));
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.ir[0].size==100);
+  CHECK(!dcache_cut_at_lost(e,0));filled(&r);CHECK(!r.n&&!r.ir[0].size);(void)remark(&r);CHECK(!cached(7));}
  begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */
  {pthread_t other[2];CHECK(!pthread_create(&other[0],NULL,replies,NULL));CHECK(!pthread_create(&other[1],NULL,discards,NULL));
   for(int k=0;k<2000;k++)report(&r,ends,2);

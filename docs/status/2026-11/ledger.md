@@ -4,6 +4,14 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 218 merge](ledger/20261201-027-wave-218.md): **merged into devel Dec 1 (gate `021d6d4c0`)**
+- [Documents merge 192: a regression of wave 214](ledger/20261201-026-docs-192.md): **merged into devel Dec 1**
+- [Wave 214 merge](ledger/20261201-025-wave-214.md): **merged into devel Dec 1 (gate `63c28eeeb`)**
+- [Wave 213 merge](ledger/20261201-024-wave-213.md): **merged into devel Dec 1 (gate `f2e41b957`)**
+- [Documents merge 191](ledger/20261201-023-docs-191.md): **merged into devel Dec 1**
+- [Test and documents merge 190](ledger/20261201-022-docs-190.md): **merged into devel Dec 1**
+- [Stage 2 rehearsal on `af2ca471a`](ledger/20261201-021-stage2-rehearsal.md): **finished Dec 1; not qualification, no row moves on it.**
+- [Wave 212 merge](ledger/20261201-020-wave-212.md): **merged into devel Dec 1 (gate `cb68e8289`)**
 - [Documents merge 189](ledger/20261201-019-docs-189.md): **merged into devel Dec 1**
 - [Wave 211 merge](ledger/20261201-018-wave-211.md): **merged into devel Dec 1 (gate `af8290320`)**
 - [Wave 210 merge](ledger/20261201-017-wave-210.md): **merged into devel Dec 1 together with wave 211, on that wave's gate (`af8290320`; its tree contains this one)**

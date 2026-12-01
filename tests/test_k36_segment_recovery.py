@@ -273,7 +273,11 @@ try:
     fence_hold.write_text('hold\n')
     c.restart(3, extra_env={'EFS_FAULT_RECOVERY_HOLD_FILE': str(fence_hold)})
     up(c, 3)
-    st = wait_recovery(c, 3, lambda s: s['phase'] == 'fence', 'at the fence')
+    # Entering the fence phase precedes publication of the fault-hold reason.
+    # Wait for the hold itself before checking the fenced operations below.
+    st = wait_recovery(c, 3, lambda s: s['state'] == 'running' and s['phase'] == 'fence'
+                       and s['reason'] == 'held by EFS_FAULT_RECOVERY_HOLD_FILE',
+                       'held at the fence')
     assert st['state'] == 'running' and 'held by' in st['reason'], st
     assert st['missing'] == 2 and st['marked'] == 1 and st['already_marked'] == 1, st
     assert st['unrecoverable'] == 0 and st['waiting'] == 2, st

@@ -96,7 +96,7 @@ static void sess_pack_hdr(uint8_t *payload, uint8_t group, uint8_t sub,
  * successful reply, and the durable epoch floor preserves replay safety. */
 int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
                                 const uint8_t uuid[EFS_OPID_UUID_LEN],
-                                uint32_t old_epoch, uint32_t shard, int appends,
+                                uint32_t old_epoch, uint32_t shard, int appends, int once,
                                 struct efs_msg_raft_mkfs_reply *reply,
                                 uint64_t *last_wait_reason)
 {
@@ -142,11 +142,16 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
             (rc == EFS_ERR_BUSY && efs_session_cleanup_retry_ok(reply, appends))) {
             last_wait=rc==EFS_ERR_BUSY ? reply->salt : 0;
             refused=rc==EFS_ERR_NOT_PRIMARY;
+            if (once && !refused) { /* the certified refusal is the answer */
+                if (last_wait_reason) *last_wait_reason=last_wait;
+                break;
+            }
             usleep(50000);
             continue;
         }
         if (rc != EFS_OK) {
             result=rc;
+            if (rc==EFS_ERR_BUSY) last_wait=0; /* uncertified: the step may have applied */
             if (rc==EFS_ERR_NET && last_wait && efs_net_remaining_ms(0x7fffffff)<=0)
                 result=EFS_ERR_BUSY; /* exhausted wait, never a completed cleanup */
             break;
@@ -187,15 +192,24 @@ struct sess_unit {
     uint64_t mask;
 };
 
+/* sess_item_step: every shard of the unit was attempted and at least one stayed
+ * refused (recorded in the stage). Not an EFS code. */
+#define SESS_REFUSED 1
+
 /* One stage of work spread over rpc->parallel workers, one unit per item:
  * the fence stage runs FENCE_LOC+ACK, the cleanup stage one probe
  * (EFS_MD_REQ_SESSION_CLEANUP_PROBE) and both cleanup phases for every
  * shard the probe could not prove empty. Items are independent within a stage; the stages stay ordered by
  * the caller. Concurrent proposals share their group's fsync, so a session
  * with thousands of touched shards no longer pays one commit latency per
- * shard and step (A11 finding 1). The first failure stops new items;
- * in-flight items finish. Every step is idempotent, so a partial stage
- * stays resumable by a later fence. */
+ * shard and step (A11 finding 1). A failure stops new items; in-flight
+ * items finish. Every step is idempotent.
+ * K205: in the cleanup stage a shard the server keeps refusing (a certified
+ * BUSY) is not such a failure: the other shards are still cleaned, so one of
+ * them does not keep a dead session's OPEN reservations. After the first
+ * refusal a later one is not waited for. The shards left are reported; a
+ * later fence cleans only its own old epoch, so they are resumed with
+ * cleanup-leases and cleanup-appends. */
 struct sess_stage {
     const struct efs_session_rpc *rpc;
     const uint8_t *uuid;
@@ -207,11 +221,29 @@ struct sess_stage {
     pthread_mutex_t mu;
     uint32_t next, done, pending, probe_failed;
     int rc;
+    int stop;         /* take no further item */
+    uint32_t refused; /* cleanup shards left refused */
+    uint64_t left[EFS_SESSION_BITS / 64];
     uint32_t failed;
     uint64_t reason; /* salt of the reply that failed the stage */
     const char *phase;
     struct efs_msg_raft_mkfs_reply last;
 };
+
+/* Record what the stage reports (shard, phase, reason, reply): the first refusal,
+ * replaced by the first failure that stops the stage. Under st->mu. */
+static void sess_stage_fail(struct sess_stage *st, int stop, int rc, uint32_t shard, const char *phase,
+                            uint64_t reason, const struct efs_msg_raft_mkfs_reply *r)
+{
+    if (stop ? st->stop : st->rc != EFS_OK)
+        return;
+    st->stop |= stop;
+    st->rc = rc;
+    st->failed = shard;
+    st->phase = phase;
+    st->reason = reason ? reason : r->salt;
+    st->last = *r;
+}
 
 static int sess_item_step(struct sess_stage *st, uint32_t i,
                           struct efs_msg_raft_mkfs_reply *r, const char **phase,
@@ -242,18 +274,29 @@ static int sess_item_step(struct sess_stage *st, uint32_t i,
             __atomic_fetch_add(&st->probe_failed, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&st->pending, (uint32_t)__builtin_popcountll(pending), __ATOMIC_RELAXED);
         *phase = "cleanup";
+        int held = EFS_OK;
         for (uint32_t b = 0; b < 64; b++) {
             uint32_t sh = u->word * 64u + b;
             if (!(pending >> b & 1))
                 continue;
             *failed = sh;
-            rc = efs_session_cleanup_bounded(st->rpc, st->uuid, st->old_epoch, sh, 0, r, last_wait_reason);
+            int once = __atomic_load_n(&st->refused, __ATOMIC_RELAXED) != 0;
+            rc = efs_session_cleanup_bounded(st->rpc, st->uuid, st->old_epoch, sh, 0, once, r, last_wait_reason);
             if (rc == EFS_OK)
-                rc = efs_session_cleanup_bounded(st->rpc, st->uuid, st->old_epoch, sh, 1, r, last_wait_reason);
-            if (rc != EFS_OK)
+                rc = efs_session_cleanup_bounded(st->rpc, st->uuid, st->old_epoch, sh, 1, once, r, last_wait_reason);
+            if (rc == EFS_OK)
+                continue;
+            /* No answer, no leader or an unknown outcome stops the stage. */
+            if (rc != EFS_ERR_BUSY || r->rc != EFS_ERR_BUSY || !*last_wait_reason)
                 return rc;
+            pthread_mutex_lock(&st->mu);
+            sess_stage_fail(st, 0, rc, sh, *phase, *last_wait_reason, r);
+            st->left[sh / 64u] |= 1ull << (sh % 64u);
+            __atomic_store_n(&st->refused, st->refused + 1, __ATOMIC_RELAXED);
+            pthread_mutex_unlock(&st->mu);
+            held = SESS_REFUSED;
         }
-        return EFS_OK;
+        return held;
     }
     memset(payload, 0, sizeof(payload));
     sess_pack_hdr(payload, group, EFS_MD_SESS_FENCE_LOC, st->uuid);
@@ -286,22 +329,19 @@ static void *sess_stage_worker(void *arg)
         int rc;
 
         pthread_mutex_lock(&st->mu);
-        i = st->rc == EFS_OK && st->next < st->n ? st->next++ : st->n;
+        i = !st->stop && st->next < st->n ? st->next++ : st->n;
         pthread_mutex_unlock(&st->mu);
         if (i >= st->n)
             break;
         uint64_t last_wait_reason=0;
         rc = sess_item_step(st, i, &r, &phase, &failed, &last_wait_reason);
         pthread_mutex_lock(&st->mu);
-        if (st->rc==EFS_OK) st->last = r; /* retain the first failing reply */
-        if (rc != EFS_OK && st->rc == EFS_OK) {
-            st->rc = rc;
-            st->failed = failed;
-            st->phase = phase;
-            st->reason = last_wait_reason ? last_wait_reason : r.salt;
-        }
-        if (rc == EFS_OK)
+        if (rc == EFS_OK) {
+            if (st->rc == EFS_OK) st->last = r; /* retain the first failing reply */
             st->done += (uint32_t)__builtin_popcountll(st->units[i].mask);
+        } else if (rc != SESS_REFUSED) {
+            sess_stage_fail(st, 1, rc, failed, phase, last_wait_reason, &r);
+        }
         done = st->done;
         pthread_mutex_unlock(&st->mu);
         if (rc == EFS_OK && st->rpc->progress)
@@ -413,6 +453,7 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     int rc;
     const char *phase = "begin";
 
+    memset(&stage, 0, sizeof(stage)); /* read at out: on every path */
     ssh = efs_kv_session_shard(uuid);
     memset(payload, 0, sizeof(payload));
     sess_pack_hdr(payload, efs_raft_shard_group(ssh), EFS_MD_SESS_BEGIN, uuid);
@@ -529,6 +570,8 @@ out:
         res->cleaned = cleaned;
         res->probe_failed = probe_failed;
         res->reason = reason;
+        res->refused = stage.refused;
+        memcpy(res->left, stage.left, sizeof(res->left));
     }
     return rc;
 }

@@ -357,6 +357,11 @@ static void report_path(void)
     report_admit(kv, &q, &u);
     assert(efs_meta_apply_publish(kv, &q) == EFS_ERR_STALE);
     assert(efs_put_ticket_get(kv, &u, &state) == EFS_OK && state == EFS_PUT_TICKET_ADMITTED);
+    /* K211: the REPORT pack reads the ticket by this call: another body under the same identity is refused, while
+     * ADMITTED here and once PUBLISHED below. */
+    struct efs_put_ticket other = u;
+    other.checksums[0][0] ^= 1;
+    assert(efs_put_ticket_state(kv, &other, &state) == EFS_ERR_PROTO && !state);
     q.expected_gen = p.candidate_gen;
     struct efs_put_ticket again;
     assert(efs_put_ticket_from_pub(&q, &again) == EFS_OK && !memcmp(&again, &u, sizeof(u)));
@@ -366,6 +371,7 @@ static void report_path(void)
     struct efs_meta_pub forged = q;
     forged.ch.checksums[0][0] ^= 1;
     assert(efs_meta_apply_publish(kv, &forged) == EFS_ERR_PROTO);
+    assert(efs_put_ticket_state(kv, &other, &state) == EFS_ERR_PROTO && !state);
     /* Settle in stream order: the second cannot retire before the first. */
     assert(efs_put_ticket_settle(kv, &u) == EFS_ERR_BUSY);
     assert(efs_put_ticket_get(kv, &u, &state) == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED);

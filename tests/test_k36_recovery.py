@@ -310,7 +310,10 @@ try:
     hold.write_text('hold\n')
     c.restart(3, extra_env={'EFS_FAULT_RECOVERY_HOLD_FILE': str(hold)})
     up(c, 3)
-    st = wait_status(c, 3, lambda s: s['phase'] == 'fence')
+    # Entering the fence phase precedes publication of the fault-hold reason.
+    # Wait for the hold itself before checking the fenced operations below.
+    st = wait_status(c, 3, lambda s: s['state'] == 'running' and s['phase'] == 'fence'
+                     and s['reason'] == 'held by EFS_FAULT_RECOVERY_HOLD_FILE')
     assert st['state'] == 'running' and 'held by' in st['reason'], st
     # W154 rebuilds a mark as soon as the heartbeat sees its missing node up,
     # so the mark step 3 wrote can be rebuilt onto node 3 (the PUT takes the
