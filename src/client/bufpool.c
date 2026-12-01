@@ -273,14 +273,17 @@ void efs_buf_pressure_progress(void)
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
 }
-/* K171/D64: a record committed and its body's room came back. A queued head
- * keeps every other reservation out, so the bytes left to publish do not grow:
- * each such return is progress toward the head's turn and toward those queued
- * behind it. A body returns once, and PUTs whose REPORT fails return nothing.
- * The head's new low alone misses it: its mark can be older than the drain
- * copies that raised the use. A request that never fits is no head and holds
- * nobody out, so one ahead of the head is not renewed. */
-void efs_buf_pressure_returned(void)
+/* K171/D64: a cached body's bytes reached the members (its first acknowledged
+ * PUT), or its record committed and its room came back. A queued head keeps
+ * every other reservation out, so what can still be cached is bounded (the
+ * calls admitted before it and those queued ahead): each is progress toward the
+ * head's turn and toward those queued behind it. A body renews once for its PUT
+ * (dcache_ent.room_noted) and its room returns once per commit, so PUTs and
+ * REPORTs that go on failing run out of renewals. The head's new low alone misses
+ * both: its mark can be older than the drain copies that raised the use. A
+ * request that never fits is no head and holds nobody out, so one ahead of the
+ * head is not renewed. */
+void efs_buf_pressure_renew(void)
 {
     if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);

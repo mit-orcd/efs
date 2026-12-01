@@ -242,7 +242,7 @@ int main(void) {
      * none), so PUTs whose REPORT fails renew nothing. Its request fits: no new low of what it is short of. */
     struct efs_buf_pressure_waiter queued={0};
     efs_buf_pressure_begin(&queued);efs_buf_pressure_need(EFS_CHUNK_SIZE,0);
-    {   /* An acknowledged PUT returns no room: not its first, nor the one after a re-dirty (its REPORT failed). */
+    {   /* A completed PUT returns no room (the first upload renews inside the PUT: test_fold_observation.py). */
         uint8_t *body=efs_buf_alloc(EFS_CHUNK_SIZE);assert(body);
         assert(!dcache_store_owned(1,401,body,EFS_CHUNK_SIZE,&in));
         for(int again=0;again<2;again++) {
@@ -253,6 +253,14 @@ int main(void) {
             assert(!queued.moved_ms && entry(401)->data==body);
             entry(401)->dirty=1;dirty_bytes+=EFS_CHUNK_SIZE;
         }
+        /* K171: a new body in the entry may renew once again; a replacement of the one it holds may not. */
+        entry(401)->room_noted=1;
+        uint8_t *next=efs_buf_alloc(EFS_CHUNK_SIZE);assert(next);
+        assert(!dcache_store_owned(1,401,next,EFS_CHUNK_SIZE,&in)&&entry(401)->data==next&&entry(401)->room_noted);
+        efs_buf_free(entry(401)->data,entry(401)->len);entry(401)->data=NULL;dirty_bytes-=EFS_CHUNK_SIZE;entry(401)->dirty=0;
+        entry(401)->on_dirty=0;
+        next=efs_buf_alloc(EFS_CHUNK_SIZE);assert(next);
+        assert(!dcache_store_owned(1,401,next,EFS_CHUNK_SIZE,&in)&&!entry(401)->room_noted);
         entry(401)->pin_held=0;dcache_drop_locked(1,401,0);
     }
     e->dirty=1;assert(!queued.moved_ms&&dcache_note_committed(1,0,0,10,7)&&!queued.moved_ms&&e->data);

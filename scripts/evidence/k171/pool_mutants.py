@@ -203,17 +203,17 @@ MUTANTS = {
         'if (pressure_head_locked()) pressure_head_locked()->moved_ms = now;', BUF),
     'K171: step 3: admission: a return keeps a request that never fits': (
         BUFS, '*r = pressure_head_locked(); r; r = r->next)', '*r = g_pressure_waiters; r; r = r->next)', BUF),
-    'K171: step 3: admission: an acknowledged PUT renews the queue': (
+    'K171: step 3: admission: every completed PUT renews the queue': (
         'src/client/write.c', '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    dcache_snapshot_done(',
-        '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    if (job->rc == EFS_OK)\n        efs_buf_pressure_returned();\n    dcache_snapshot_done(', MEMORY),
+        '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    if (job->rc == EFS_OK)\n        efs_buf_pressure_renew();\n    dcache_snapshot_done(', MEMORY),
     'K171: step 3: series: the receipt lookup gets a wait of its own': (
         'src/client/write.c', 'efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);',
         'efs_client_rpc_set_deadline_ms(completion_deadline);', LOOP),
     'K171: step 3: admission: a commit that returns a body renews nobody': (
-        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)', '    if (hit)', MEMORY),
+        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_renew();\n    else if (hit)', '    if (hit)', MEMORY),
     'K171: step 3: admission: a commit that returns no body renews the queue': (
-        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)\n        efs_buf_pressure_progress();',
-        '    if (hit)\n        efs_buf_pressure_returned();', MEMORY),
+        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_renew();\n    else if (hit)\n        efs_buf_pressure_progress();',
+        '    if (hit)\n        efs_buf_pressure_renew();', MEMORY),
     'K171: step 3: setattr: each resend has its own wait only': (
         'src/client/inode_rpc.c', 't < 8 && !efs_wait_over(&w); t++', 't < 8 && !efs_client_rpc_past_deadline(); t++',
         'test_k171_setattr_wait'),
@@ -221,6 +221,16 @@ MUTANTS = {
         'src/client/inode_rpc.c', 't < 8 && !efs_wait_over(&w); t++',
         't < 8 && !efs_client_rpc_past_deadline() && (!efs_wait_current() || efs_wait_current()->follow_only ||'
         ' efs_wait_now_ms() < w.since_ms + EFS_WAIT_B_MS); t++', 'test_k171_setattr_wait'),
+    'K171: step 3: upload: no PUT of a body renews the queue': (
+        'src/client/write.c', '    e->room_noted = 1;\n    return first;', '    e->room_noted = 1;\n    (void)first;\n    return 0;', BUF),
+    'K171: step 3: upload: every PUT renews the queue': (
+        'src/client/write.c', 'int first = !e->room_noted;', 'int first = 1;', BUF),
+    'K171: step 3: upload: the PUT path tells the pool nothing': (
+        'src/client/write.c', '            efs_buf_pressure_renew(); /* K171/D64', '            (void)0; /* K171/D64', 'test_fold_observation'),
+    'K171: step 3: upload: a new body keeps the old mark': (
+        'src/client/write.c', '    if (!e->data)\n        e->room_noted = 0;', '    if (0)\n        e->room_noted = 0;', MEMORY),
+    'K171: step 3: upload: a replaced body renews again': (
+        'src/client/write.c', '    if (!e->data)\n        e->room_noted = 0;', '    e->room_noted = 0;', MEMORY),
     'K171: step 3: series: a queue wait leaves no stall': (
         'src/client/progress.c', '    ms_raise(&rec->stalled_ms, advanced_at(rec, w->from_ms));', '    (void)rec;\n    (void)w;', 'test_k171_progress'),
     'K171: step 3: series: a wait starts at now, stalled or not': (
@@ -1000,7 +1010,8 @@ def judge(item):
     rc, err = run(test, path, source.replace(old, new))
     # A build error would prove nothing.
     killed = rc is None or (rc != 0 and 'error:' not in err and any(
-        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired', 'SIGSEGV')))
+        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired', 'SIGSEGV',
+                           'SIGABRT'))) # an assert whose text the harness printed to stdout
     why = ('time limit' if rc is None else 'hang' if 'TimeoutExpired' in err else
            'crash' if 'SIGSEGV' in err else 'assertion')
     return killed, name, f'{test}: {why}', err
