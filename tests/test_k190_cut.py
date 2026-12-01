@@ -3,8 +3,10 @@
 
 Compiles the real functions of src/server/raft_host.c: the per-group batch (push buffers, finish proposes in entries
 of HOST_PUB_BATCH_N records), the cut (nothing from the unit holding the first refused record past the file's size on,
-claims lowered to the kept records' written end; a refusal the size covers cuts nothing) and the placement of what is
-left. The proposals, the append state and the size read are stubs.
+claims lowered to the kept records' written end; a refusal the size covers cuts nothing), the narrowed claim (a plain
+record the file's size covers claims no more than it) and the placement of what is left. The narrowed claim is run
+through host_report_once's own statements between the pack and the proposals, so a source without it fails on the size
+the file would show. The proposals, the append state, the row and the size reads are stubs.
 """
 import os, shlex, subprocess, tempfile
 from pathlib import Path
@@ -46,6 +48,13 @@ batch = part('struct host_pub_batch {', '/* Close only our hold') + fn('static i
 unit = part('struct host_pub_unit {', '\n/* ')
 idx = part('struct host_idx_ref {', '\n};') + '\n};\n'
 cut = part('/* ---- K190: a REPORT raises no file', "/* The default export's chunk size")
+once = fn('static void host_report_once(')
+last = 'host_pub_cut_lose(&cut, u->ino, rd32be(u->cmd[j] + 9), UINT64_MAX);\n'
+a = once.index(last) + len(last)
+before_propose = once[a:once.index('#if EFS_FAULTS\n        efs_ino_t paused', a)]
+b = once.index('int prc = cut.rc', a)
+propose_gate = once[b:once.index('t_fin0 = now_us_();', b)]
+has_row = 'const struct efs_meta_row *row;' in unit
 
 code = r'''
 #include "efs/meta_apply.h"
@@ -80,11 +89,12 @@ static int host_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *c
     return EFS_OK;
 }
 static efs_ino_t append_ino;
-static int append_rc;
+static int append_rc, append_reads;
 int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *watermark, uint64_t *frontier,
                                 uint32_t *nopen)
 {
     (void)kv; (void)watermark; (void)frontier;
+    append_reads++;
     if (append_rc)
         return append_rc;
     if (ino != append_ino)
@@ -94,7 +104,8 @@ int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *wate
 }
 /* the size the file already has: nothing, unless a case says otherwise */
 static uint64_t floor_size, floor_lanes, floor_epoch = 3, floor_gen = 9;
-static int floor_rc, floor_reads;
+static int floor_rc, floor_reads, row_rc, row_reads;
+static const struct efs_meta_row *floor_row;
 int efs_meta_apply_size_floor(struct efs_kv *kv, efs_ino_t ino, uint64_t lanes,
                               uint64_t *generation, uint64_t *epoch, uint64_t *size)
 {
@@ -104,9 +115,33 @@ int efs_meta_apply_size_floor(struct efs_kv *kv, efs_ino_t ino, uint64_t lanes,
     *generation = floor_gen; *epoch = floor_epoch; *size = floor_size;
     return floor_rc;
 }
+int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out)
+{
+    (void)kv; (void)ino;
+    row_reads++;
+    memset(out, 0, sizeof(*out));
+    out->generation = floor_gen; out->content_epoch = floor_epoch;
+    return row_rc;
+}
+int efs_meta_apply_row_floor(struct efs_kv *kv, efs_ino_t ino, const struct efs_meta_row *row,
+                             uint64_t lanes, uint64_t *size)
+{
+    (void)kv; (void)ino;
+    floor_reads++;
+    floor_row = row;
+    floor_lanes = lanes;
+    *size = row->base_size > floor_size ? row->base_size : floor_size;
+    return floor_rc;
+}
 ''' + batch + unit + r'''
 #define CS (128u * 1024u)
+#define HAS_ROW ''' + ('1' if has_row else '0') + '\n' + ('#define SET_ROW(u, r) ((u)->row = (r))' if has_row else
+                                         '#define SET_ROW(u, r) ((void)(u), (void)(r))') + r'''
+static int fail_malloc;
+static void *test_malloc(size_t n) { return fail_malloc ? NULL : malloc(n); }
+#define malloc test_malloc
 ''' + cut + r'''
+#undef malloc
 static struct efs_raft_host host;
 static struct efs_opid session = {.client_uuid = {1}, .session_epoch = 7, .seq = 1};
 static struct host_pub_batch bat[HOST_NGROUPS];
@@ -128,6 +163,7 @@ static void reset(void)
     memset(&c, 0, sizeof(c));
     append_ino = 0; append_rc = 0; entries = seen_n = fail_at = 0;
     floor_size = floor_lanes = 0; floor_epoch = 3; floor_gen = 9; floor_rc = floor_reads = 0;
+    row_rc = row_reads = append_reads = 0; floor_row = NULL;
 }
 static void command(uint8_t *cmd, efs_ino_t ino, uint32_t ci, uint64_t claim)
 {
@@ -200,6 +236,54 @@ static void gone(efs_ino_t ino, uint32_t from, uint32_t to)
     for (uint32_t ci = from; ci < to; ci++) { uint64_t got; assert(!packed(ino, ci, &got)); }
 }
 static void apply(void) { host_pub_cut_apply(&host, &c, &units, CS); }
+static uint32_t host_report_chunk_size(struct efs_raft_host *h) { (void)h; return CS; }
+/* host_report_once's statements between the pack and the proposals */
+#define cut c
+static void narrow(void)
+{
+    struct efs_raft_host *h = &host;
+''' + before_propose + r'''}
+#undef cut
+/* host_report_once's statements from the cut's verdict to the proposals */
+static int gate_rc, gate_fail_rc;
+static const char *gate_phase;
+#define cut c
+static void gate(void)
+{
+    int rc = EFS_OK, fail_rc = EFS_OK, bi;
+    const char *fail_phase = "";
+    ''' + propose_gate + r'''
+    gate_rc = rc; gate_phase = fail_phase; gate_fail_rc = fail_rc;
+    c.v = NULL; /* freed above */
+}
+#undef cut
+/* the size the file shows once its old size was had and, of the packed records, all but those of chunk lost apply
+ * (only: those of that chunk alone) */
+static uint64_t shown(uint64_t had, uint32_t chunk, int only)
+{
+    for (struct host_pub_unit *u = units; u; u = u->next)
+        for (uint32_t i = 0; i < u->n; i++)
+            if ((rd32be(u->cmd[i] + 9) == chunk) == only && rd64be(u->cmd[i] + 13) > had)
+                had = rd64be(u->cmd[i] + 13);
+    return had;
+}
+/* every packed claim still covers its own record's whole chunk */
+static void covers(void)
+{
+    for (struct host_pub_unit *u = units; u; u = u->next)
+        for (uint32_t i = 0; i < u->n; i++)
+            assert(rd64be(u->cmd[i] + 13) >= (uint64_t)(rd32be(u->cmd[i] + 9) + 1) * CS);
+}
+/* the file's row as the REPORT cached it, on every unit of file ino */
+static struct efs_meta_row cached_row;
+static void cached(efs_ino_t ino)
+{
+    memset(&cached_row, 0, sizeof(cached_row));
+    cached_row.generation = 9; cached_row.content_epoch = 3;
+    for (struct host_pub_unit *u = units; u; u = u->next)
+        if (u->ino == ino)
+            SET_ROW(u, &cached_row);
+}
 /* "ino:ci " of every unit of a list */
 static const char *listed(const struct host_pub_unit *u)
 {
@@ -413,8 +497,140 @@ int main(void)
     assert(host_pub_place(&units, bat) == EFS_OK && !units && !strcmp(batched(), "50:1 "));
     assert(rd64be(bat[1].len ? bat[1].buf + HOST_REPORT_PREFIX_LEN + 13 : bat[0].buf + HOST_REPORT_PREFIX_LEN + 13) ==
            2ull * CS);
+    /* the narrowed claim: a 4-chunk file, chunk 0 rewritten and chunk 5 written, both records claiming 6 chunks.
+     * While only the rewrite is applied the file keeps its size (a claim of 6 chunks there shows chunk 5 unwritten:
+     * read() answers zeros) */
     reset();
-    puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement PASS");
+    single(60, 0, 6ull * CS); single(60, 5, 6ull * CS); floor_size = 4ull * CS;
+    narrow();
+    assert(shown(4ull * CS, 0, 1) == 4ull * CS);
+    assert(shown(4ull * CS, 5, 0) == 4ull * CS); /* the record past the size lost at apply */
+    assert(shown(4ull * CS, 5, 1) == 6ull * CS && shown(4ull * CS, UINT32_MAX, 0) == 6ull * CS);
+    covers();
+    /* of a 4-chunk file, plain records inside it claim 4 chunks, one past it keeps its claim; the floor is read over
+     * the lanes of the file's own records (chunk 69 is lane 5) and the cached row is not read again */
+    reset();
+    single(60, 0, 100ull * CS); single(60, 69, 100ull * CS); single(60, 3, 100ull * CS); single(61, 7, 100ull * CS);
+    floor_size = 4ull * CS; cached(60);
+    narrow();
+    is(60, 0, 1, floor_size); is(60, 3, 4, floor_size); is(60, 69, 70, 100ull * CS); is(61, 7, 8, 100ull * CS);
+    assert(floor_reads == 1 && floor_lanes == (1ull << 0 | 1ull << 3 | 1ull << 5));
+    assert(append_reads == 1 && (!HAS_ROW || (!row_reads && floor_row == &cached_row)));
+    /* the floor starts from the size of the row the REPORT cached, not of one read again */
+    reset();
+    single(60, 0, full); single(60, 5, full); cached(60); cached_row.base_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, 4ull * CS); is(60, 5, 6, full);
+    /* a file the REPORT caches no row of is read once. A cached row of another epoch or FileID than the command's
+     * leaves the claims: a guard, since the pack checks each record against this row and the apply is what refuses a
+     * record whose file changed since */
+    reset();
+    single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, floor_size); assert(row_reads == 1);
+    for (uint32_t why = 0; why < 2 && HAS_ROW; why++) {
+        reset();
+        single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS; cached(60);
+        if (why) cached_row.generation = 10; else cached_row.content_epoch = 4;
+        narrow();
+        is(60, 0, 1, full); is(60, 5, 6, full);
+    }
+    /* a floor below the size the file really has (4 chunks, the lane of chunk 3 not read as far): only less is
+     * lowered, and no claim goes below its own record */
+    reset();
+    single(60, 0, 6ull * CS); single(60, 3, 6ull * CS); single(60, 5, 6ull * CS); floor_size = 2ull * CS;
+    narrow();
+    is(60, 0, 1, floor_size); is(60, 3, 4, 6ull * CS); is(60, 5, 6, 6ull * CS);
+    covers();
+    assert(shown(4ull * CS, UINT32_MAX, 0) == 6ull * CS);
+    /* a file's units need not be adjacent: another file's records between them, and its multi-record unit last */
+    reset();
+    single(60, 0, full); single(61, 0, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, floor_size); is(61, 0, 1, full); is(60, 5, 6, full);
+    reset();
+    single(60, 0, 30ull * CS); single(61, 0, 30ull * CS); single(61, 29, 30ull * CS); unit(60, 20, 30ull * CS);
+    floor_size = 10ull * CS;
+    narrow();
+    is(60, 0, 1, floor_size); is(60, 20, 28, 30ull * CS); is(61, 0, 1, floor_size); is(61, 29, 30, 30ull * CS);
+    /* a unit of four chunks with one record left, that of chunk 2, publishes as a plain record and counts as one */
+    reset();
+    { struct host_pub_unit *u = unit_n(60, 2, 1, full); u->ci0 = 0; }
+    single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 2, 3, floor_size); is(60, 5, 6, full);
+    assert(floor_lanes == (1ull << 2 | 1ull << 5));
+    /* ending at the size is inside it; one byte past, or an end the record does not tell, is past it */
+    for (uint32_t why = 0; why < 3; why++) {
+        reset();
+        part_chunk(60, 3, why == 2 ? 0 : 100 + why, 0, full); single(60, 5, full); floor_size = 3ull * CS + 100;
+        narrow();
+        is(60, 3, 4, why ? full : floor_size); is(60, 5, 6, full);
+    }
+    /* a claim is never raised */
+    reset();
+    single(60, 0, CS); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, CS);
+    /* left whole: a multi-record unit, while its plain neighbour is lowered */
+    reset();
+    unit(60, 0, 30ull * CS); single(60, 9, 30ull * CS); single(60, 29, 30ull * CS); floor_size = 10ull * CS;
+    narrow();
+    is(60, 0, 8, 30ull * CS); is(60, 9, 10, floor_size); is(60, 29, 30, 30ull * CS);
+    /* left whole: no record past the size, so no other record would carry the claim, or none inside it (a sequential
+     * writer): the append state is not read. A file's one unit: nothing is read */
+    reset();
+    single(60, 0, full); single(60, 1, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 2, full); assert(!append_reads);
+    reset();
+    single(60, 4, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 4, 6, full); assert(!append_reads);
+    reset();
+    single(60, 0, full); single(61, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, full); is(61, 5, 6, full); assert(!floor_reads && !row_reads);
+    /* each file by its own records: the one with none past the size is not lowered by its neighbour's */
+    reset();
+    single(60, 0, full); single(60, 1, full); single(61, 0, full); single(61, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 2, full); is(61, 0, 1, floor_size); is(61, 5, 6, full);
+    /* left whole: an owed append end on either record, an open reservation or its read failing, an unread size or row,
+     * and a command of another epoch or FileID than the row read */
+    for (uint32_t why = 0; why < 9; why++) {
+        reset();
+        floor_size = 4ull * CS;
+        part_chunk(60, 0, CS, why == 0, full);
+        part_chunk(60, 5, CS, why == 1, full);
+        if (why == 2) append_ino = 60;
+        if (why == 3) append_rc = EFS_ERR_IO;
+        if (why == 4) floor_rc = EFS_ERR_IO;
+        if (why == 5) row_rc = EFS_ERR_IO;
+        if (why == 6) floor_epoch = 4;
+        if (why == 7) floor_gen = 10;
+        narrow();
+        is(60, 0, 1, why == 8 ? floor_size : full); is(60, 5, 6, full);
+    }
+    /* no memory for the by-file list: the call answers ENOMEM before it reads or lowers anything, and the REPORT
+     * batches nothing */
+    reset();
+    single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS;
+    fail_malloc = 1;
+    narrow();
+    fail_malloc = 0;
+    assert(c.rc == EFS_ERR_NOMEM && !floor_reads);
+    is(60, 0, 1, full); is(60, 5, 6, full);
+    gate();
+    assert(gate_rc == EFS_ERR_NOMEM && gate_fail_rc == EFS_ERR_NOMEM && !strcmp(gate_phase, "size-cut"));
+    assert(!batched()[0] && !entries);
+    reset();
+    single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    gate();
+    assert(gate_rc == EFS_OK && strstr(batched(), "60:0 ") && strstr(batched(), "60:5 "));
+    reset();
+    puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement, narrowed claim PASS");
     return 0;
 }
 '''

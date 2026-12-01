@@ -223,7 +223,8 @@ static void host_retire_send(struct efs_raft_host *h, uint8_t group, const uint8
     + function('static int apply_txn_cmd(') + function('static uint32_t txn_batch_shard(') \
     + function('static int txn_batch_frame_check(') + function('static int apply_txn_batch_cmd(') \
     + function('static uint32_t pack_prep_raw(') + function('static int host_prepare_resendable(') \
-    + function('const uint8_t *server_raft_host_prepare_txid(') + function('static int host_cmd_resendable(') \
+    + function('const uint8_t *server_raft_host_prepare_txid(') + csrc.report_resend_rule(s) \
+    + function('static int host_cmd_resendable(') \
     + function('static void host_txn_retire_many(') + r'''
 #define SAME(kv, call, want, what)                                                          \
     do {                                                                                    \
@@ -775,6 +776,37 @@ static void test_k205_prepare_rule(void)
     CHECK(!server_raft_host_prepare_txid(a.cmd, a.len), "a DECIDE");
 }
 
+/* K205: a size report may be sent twice when every record is ticketed and none settles a deleted file's ticket. */
+static void test_k205_report_rule(void)
+{
+    static uint8_t cmd[HOST_REPORT_PREFIX_LEN + 2 * HOST_REPORT_REC_LEN + 1];
+    const uint32_t one = HOST_REPORT_PREFIX_LEN + HOST_REPORT_REC_LEN, two = one + HOST_REPORT_REC_LEN;
+    cmd[0] = EFS_MD_CMD_REPORT_PUBLISH;
+    for (uint32_t off = HOST_REPORT_PREFIX_LEN; off < two; off += HOST_REPORT_REC_LEN) {
+        cmd[off] = EFS_MD_CMD_PUBLISH;
+        cmd[off + HOST_PUBLISH_LEN - 1] = HOST_PUB_F_TICKETED;
+    }
+    for (uint32_t cut = 0; cut <= two + 1; cut++) {
+        uint8_t *exactly = malloc(cut ? cut : 1);
+        memcpy(exactly, cmd, cut);
+        CHECK(host_cmd_resendable(exactly, cut) == (cut == one || cut == two), "whole records only");
+        free(exactly);
+    }
+    for (uint32_t off = HOST_REPORT_PREFIX_LEN; off < two; off += HOST_REPORT_REC_LEN) {
+        uint8_t *flags = &cmd[off + HOST_PUBLISH_LEN - 1];
+        *flags = (uint8_t)~HOST_PUB_F_REJECT_GONE;
+        CHECK(host_cmd_resendable(cmd, two), "the other flags do not matter");
+        *flags = (uint8_t)~HOST_PUB_F_TICKETED & (uint8_t)~HOST_PUB_F_REJECT_GONE;
+        CHECK(!host_cmd_resendable(cmd, two), "a record without a ticket");
+        *flags = HOST_PUB_F_TICKETED | HOST_PUB_F_REJECT_GONE;
+        CHECK(!host_cmd_resendable(cmd, two), "a record that settles a deleted file's ticket");
+        *flags = HOST_PUB_F_TICKETED;
+        cmd[off] = EFS_MD_CMD_PREPARE;
+        CHECK(!host_cmd_resendable(cmd, two), "a record that is not a publication");
+        cmd[off] = EFS_MD_CMD_PUBLISH;
+    }
+}
+
 #define BATCH(u) apply_txn_batch_cmd(&(u)->h, sent, sent_len, sent_group)
 
 /* K204: three decided transactions with a pin each, on two stores built alike. */
@@ -849,6 +881,7 @@ int main(void)
 {
     test_k204_retire_batch();
     test_k205_prepare_rule();
+    test_k205_report_rule();
     test_k205_prepare_replay();
     test_k205_prepare_not_resent();
     test_k205_late_stage_then_shrink();

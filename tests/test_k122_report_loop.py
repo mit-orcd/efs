@@ -149,6 +149,9 @@ int efs_export_get_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci,struct e
  (void)e;(void)ino;(void)ci;memset(ce,0,sizeof(*ce));ce->generation=10;
  if(mode==1)ce->delta_seq=replays;return 0;
 }
+/* K224: write.c's locked table read; the locking is test_report_snapshot_locks.py's. */
+static __attribute__((unused)) int report_get_chunk(efs_ino_t only,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *ce){
+ (void)only;return efs_export_get_chunk(&g_client.export,ino,ci,ce);}
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t s){(void)i;(void)c;(void)s;assert(0);}
 static uint64_t dcache_base_gen_of(efs_ino_t i,uint32_t c,int x){(void)i;(void)c;(void)x;return EFS_CHUNK_BASE_UNCOND;}
 static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint64_t *s,const efs_node_id_t *n){

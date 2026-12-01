@@ -59,7 +59,7 @@ if not fuse_ok():
     print('K201 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
 ALL = ['new', 'killed', 'overwrite', 'hole', 'rewrite', 'dropped', 'window', 'tail']
-CASES = sys.argv[1:] or ALL[:5]  # dropped has its own gate row; window and tail have none, run by name
+CASES = sys.argv[1:] or ALL[:5]  # dropped has its own gate row, window and tail share one
 assert set(CASES) <= set(ALL), CASES
 BLK, N = 1 << 17, 8
 SIZE, TAIL = N * BLK, b'x'

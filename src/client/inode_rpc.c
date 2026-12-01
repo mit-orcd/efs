@@ -2449,6 +2449,11 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
             rpc_forget_leader(body[0],nid,reply.leader_hint>=0?(efs_node_id_t)(reply.leader_hint+1):0);
             target=reply.leader_hint>=0 && (efs_node_id_t)(reply.leader_hint+1)!=nid ?
                 (efs_node_id_t)(reply.leader_hint+1):0;
+            /* K232: a caller with a deadline or wait scope follows a hint naming another member at once; past the
+             * 16 attempts it is paused on too (K171: two members naming each other). One without (mount startup)
+             * keeps all eight paced attempts: against a stale hint to a stopped member every second attempt is a
+             * lost exchange, and unpaused refusals would halve the wait it has for the election. */
+            if (bounded && target && attempt < 15) continue;
         } else if (reply.rc!=EFS_ERR_BUSY && reply.rc!=EFS_ERR_NO_QUORUM) {
             if (reply.rc==EFS_ERR_FENCED) efs_client_session_fence(reply.rc);
             return reply.rc;
@@ -5183,7 +5188,10 @@ int efs_client_session_end(void)
     /* K42: a cleanup stop names its shard and the server's reason. */
     char stop[96]="";
     if (rc!=EFS_OK && !strcmp(res.phase,"cleanup"))
-        snprintf(stop,sizeof(stop)," shard=%u reason=%s",res.shard,res.reason);
+        snprintf(stop,sizeof(stop)," shard=%u reason=%s refused=%u",res.shard,res.reason,res.refused);
+    for (uint32_t sh=0;rc!=EFS_OK && sh<EFS_SESSION_BITS;sh++)
+        if (res.left[sh/64]>>(sh%64)&1)
+            fprintf(stderr,"efs: session cleanup refused: epoch=%u shard=%u\n",res.old_epoch,sh);
     fprintf(stderr,"efs: session revoked at unmount: epoch=%u touched=%u rc=%d "
             "ms=%llu fence_ms=%llu cleanup_ms=%llu cleaned=%u probe_failed=%u%s%s%s\n",
             id.session_epoch,res.ntouch,rc,(unsigned long long)res.total_ms,
