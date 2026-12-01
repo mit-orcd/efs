@@ -1,7 +1,7 @@
 # K225: a whole-chunk write() that was patched before fsync() is stored whole (Dec 1)
 
-Purpose: [K225](../k/K225.md), blocks alpha: yes. Verdict: PASS for the cases, harnesses and `make test` below; the
-rate series is a second step; full gate NOTRUN. Client only: no protocol, store or
+Purpose: [K225](../k/K225.md), blocks alpha: yes. Verdict: PASS for the cases, harnesses and `make test` below, with a
+measured rate cost on chunks that carried a span (0.82 of devel in that cell); full gate NOTRUN. Client only: no protocol, store or
 `REPORT` format change, no new wait or constant, no new fault setting (`EFS_FAULT_U1_HOLD` gains the phases `reply` and
 `take`).
 
@@ -115,12 +115,26 @@ still sent as the first and no refused round is added. K130's one refused round 
 
 ## Rate
 
-A first series, three runs of one cell, on the chain one test-only commit before the head: `tomb` (64 MiB, four passes
-of a whole 128 KiB `pwrite()` plus a 4 KiB one and `fsync()`, on chunks that each carried a span), medians 88.3 MiB/s
-against 106.3 on devel `14e68cbd0` (0.83), 14 to 18 refused-round log lines a run against 0 (301 to 368 records
-replayed). Fresh-file cells `rewrite` and `patch` had no refused round. Accepted by the lead for this change: stored
-bytes come first, and [K130](../k/K130.md) already costs a refused round on such chunks. The six-run series of the four
-cells on the head is PENDING.
+[rate.py](../../../scripts/evidence/k225/rate.py), release daemons, one mount, six runs of each build, order
+alternating. `rewrite`: 256 MiB, four passes of 1 MiB `pwrite()`s, one `fsync()`. `patch`: 64 MiB, four passes of a
+whole 128 KiB `pwrite()` plus a 4 KiB one in it, `fsync()` per pass. `synced`: the same with an `fsync()` between the
+two. `tomb`: as `patch`, on chunks that each carried a span before. MiB/s as median (lowest to highest); "refused" is
+`report-stale` log lines per run, "replayed" records per run; the pairs are the two runs made side by side.
+
+| cell | devel `14e68cbd0` | this change | ratio of medians; pairs | refused, before / after | replayed, before / after |
+|---|---|---|---|---|---|
+| `rewrite` | 130.8 (118.4 to 165.2) | 124.0 (112.8 to 169.9) | 0.95; 0.93 to 1.07, 3 of 6 below 1 | 0 / 0 | 0 / 0 |
+| `patch` | 111.3 (101.9 to 136.1) | 106.5 (97.1 to 132.4) | 0.96; 0.89 to 1.01, 5 of 6 below 1 | 0 / 0 | 0 / 0 |
+| `synced` | 28.6 (26.1 to 32.5) | 29.5 (25.2 to 30.9) | 1.03; 0.94 to 1.06, 2 of 6 below 1 | 17 to 22 / 17 to 25 | 1285 to 1462 / 1068 to 1455 |
+| `tomb` | 111.3 (99.5 to 137.9) | 91.4 (80.7 to 108.6) | 0.82; 0.76 to 0.87, 6 of 6 below 1 | 0 / 15 to 18 | 0 / 219 to 337 |
+
+- `patch` and `rewrite` refuse no round on either build. `patch` is 4 percent lower by median with 5 of 6 pairs below 1;
+  the lowest-to-highest spans of the two builds overlap, and an earlier six-run series of a scratch form of the chain against an earlier
+  devel went the other way (119.0 against 104.8). No cost is established there, and none is excluded below about that
+  size.
+- `tomb` is the price of the conditional store on chunks with span history, accepted by the lead for this change: stored
+  bytes come first, and [K130](../k/K130.md) already costs a refused round on such chunks.
+- `synced` refuses rounds on devel as well.
 
 ### Why the store refuses the swap on a chunk that ever had a span
 
@@ -138,11 +152,12 @@ with the previous object is empty too). Either is a separate piece with its own 
 
 Product code `e5bdb42f0` (devel merged at `230166f89`; `src` and `include` there equal `14e68cbd0` but for this change).
 fcstor004: 24 cpus, 250 GB, gcc 11, Python 3.9.25, FUSE 3 built from source, three members and two mounts on one host,
-TCP loopback, stores on local disk, release daemons plus the fault builds. SHA-256 prefixes of the head's `efsd`,
-`efs-fuse`, `tests/faults/efsd`, `tests/faults/fullwait-client`: `12e235446b3e` `9fb6025ae98b` `3f878d27f759`
-`4ceae63eef5f`. Red runs: devel `2a36b7ac9` plus the two hold phases (`d63902729fda` `4bfe05432cb5` `d367ff4c0589`
-`fa0cf4295703`); the `ftruncate()` and first `tomb` "before": devel `14e68cbd0` (`541f6998c17d` `e92849c6fa09`
-`61465ac96b74` `0ec3af223bd9`).
+TCP loopback, stores on local disk, release daemons plus the fault builds. SHA-256 prefixes of `efsd`, `efs-fuse`,
+`tests/faults/efsd`, `tests/faults/fullwait-client` for the head's mounted, rate and `ftruncate()` runs: `26b2f8a6913a`
+`9a7dc7370d41` `c16687c9e683` `f2eeaa5b1e1b` (read from the tree after `make test`, which left other binaries than the
+first build with `EFS_GIT_ID` set; the source did not change). Red runs: devel `2a36b7ac9` plus the two hold phases
+(`d63902729fda` `4bfe05432cb5` `d367ff4c0589` `fa0cf4295703`); the `ftruncate()` and rate "before": devel `14e68cbd0`
+(`541f6998c17d` `e92849c6fa09` `61465ac96b74` `0ec3af223bd9`).
 
 ```
 make -j16 all tests/faults/efsd tests/faults/fullwait-client
@@ -154,13 +169,13 @@ make test
 
 - Mounted test on the head: 12 of 12 cases in 5 of 5 runs, 4.5 to 5.1 s wall. New `test-long` row 8.25 s (1.5 times the
   slowest of ten runs of this code, 5.34 s).
-- `ftruncate()` table and first `tomb` series: the chain one test-only commit and one guard (a span's answer does not
-  move the chain) before the head.
+- `ftruncate()` table: run again on the head, 18 result lines identical to the run before the last guard (a span's
+  answer does not move the chain).
 - `make test`: exit 0, 735 s. `py_compile` under Python 3.9 of the changed Python files: ok.
-- TSan and ASan with UBSan, no report: `test_k38_stale_span_replay`, `test_client_memory`, `test_wb_runtime`,
-  `test_fold_observation`, `test_load_merge_race`, `test_partial_uncond`, `test_u1_owned_write`; gate entries
-  `put_window_callers_*` and `k170_replay_refusal`. `test_client_memory` and, TSan only, `test_writer_fence_merge` ran on
-  the Mac (clang); `test_writer_fence_merge` does not link under ASan on devel either.
+- TSan and ASan with UBSan, no report: `test_k38_stale_span_replay`, `test_client_memory` (ASan by `--sanitize`, TSan
+  by a `CC` wrapper), `test_wb_runtime`, `test_fold_observation`, `test_load_merge_race`, `test_partial_uncond`,
+  `test_u1_owned_write`; gate entries `put_window_callers_*` and `k170_replay_refusal`. TSan only:
+  `test_writer_fence_merge`, which does not link under ASan on devel either.
 - Mutants of the changed lines: 37 of 37 caught (Mac). The new unit cases fail against the first form of this branch
   (`39f2704ca`); against devel they do not compile (new fields), so devel is shown red by the mounted runs.
 - [rewrite_patch.py](../../../scripts/evidence/k225/rewrite_patch.py) is the first reproducer.
