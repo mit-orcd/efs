@@ -21910,7 +21910,7 @@ static int host_append_authority(struct efs_raft_host *h,int *hint)
     return host_read_index_pair(h,groups[0],groups[1],hint);
 }
 #if EFS_FAULTS
-static int host_fault_append_hold(efs_ino_t ino);
+static int host_fault_append_hold(efs_ino_t ino,uint32_t shard);
 #endif
 static int host_session_append_step(struct efs_raft_host *h,const uint8_t *cmd,
     uint32_t clen,uint8_t group,int *hint,uint64_t *empty)
@@ -21918,7 +21918,7 @@ static int host_session_append_step(struct efs_raft_host *h,const uint8_t *cmd,
     *empty=0;
     if(clen!=25)return EFS_ERR_INVAL;
 #if EFS_FAULTS
-    if(host_fault_append_hold(0)) {
+    if(host_fault_append_hold(0,rd32be(cmd+21))) {
         *empty=EFS_MD_SESSION_APPEND_WAIT_OPEN;return EFS_ERR_BUSY;
     }
 #endif
@@ -27229,8 +27229,9 @@ static __thread const char *host_resolve_why;
  * reservations: another session's revoke cleanup then meets a standing
  * foreign OPEN, as an append in flight on a loaded cluster leaves it
  * (ino 0: none). While it reads "cleanup", every revoke append cleanup step
- * answers that wait instead (a foreign OPEN outlasting the budget). */
-static int host_fault_append_hold(efs_ino_t ino)
+ * answers that wait instead (a foreign OPEN outlasting the budget);
+ * "cleanup <shard>" holds the step of that shard alone. */
+static int host_fault_append_hold(efs_ino_t ino,uint32_t shard)
 {
     const char *gate=getenv("EFS_FAULT_APPEND_HOLD_FILE");
     if(!gate || !*gate)return 0;
@@ -27241,6 +27242,9 @@ static int host_fault_append_hold(efs_ino_t ino)
     fclose(f);
     if(!strncmp(word,"cleanup",7)) {
         static int noted;
+        char *end;
+        unsigned long only=strtoul(word+7,&end,10);
+        if(end!=word+7 && only!=shard)return 0;
         if(!ino && !__atomic_exchange_n(&noted,1,__ATOMIC_RELAXED))
             /* sync: test-only fault or debug hook */
             fprintf(stderr,"raft-host: EFS_FAULT_APPEND_HOLD_FILE holds append cleanup\n");
@@ -27347,7 +27351,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     efs_ino_t ino=size->ino;
     uint64_t watermark=0;uint32_t open=0;
 #if EFS_FAULTS
-    if(host_fault_append_hold(ino)){host_resolve_why="fault-hold";return EFS_ERR_BUSY;}
+    if(host_fault_append_hold(ino,0)){host_resolve_why="fault-hold";return EFS_ERR_BUSY;}
 #endif
     host_resolve_why="state";
     int rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
