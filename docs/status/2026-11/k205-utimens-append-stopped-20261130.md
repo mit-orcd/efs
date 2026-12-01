@@ -11,7 +11,8 @@ The `utimens()` part is fixed on a later branch: [`utimens()` with a stopped mem
   count. 18 of 18 runs, TCP and RDMA.
 * `utimens()` returns 0, but only after 30.1 s. 18 of 18 runs.
 * An `O_APPEND` `write()` that has returned its full count can get `EIO` from `fsync()` after 30 s, although the bytes
-  are in the file when read afterwards (the held command is `REPORT_PUBLISH`; 1 run on each transport).
+  are in the file when read afterwards (the held command is `REPORT_PUBLISH`; 1 run on each transport, and
+  [9 of 9 more on TCP at `042fdb605`](#the-held-size-report-dispatched-later-devel-042fdb605-tcp)).
 * A second mount's `utimens()` on the same file: `EBUSY` was not seen in 12 of 12 runs on idle hosts, and the runs did
   not go to the limit, about 76 s of busy answers by reading. Its calls waited up to 6.6 s and returned 0.
 * A second mount's `O_APPEND` `write()` on a descriptor it already held also returned `EIO` after 30 s (6 of 6).
@@ -121,8 +122,8 @@ How the record got into the file with `REPORT_PUBLISH` held: 3 ms (RDMA) and 5 m
 member 2 forwarded a `REPORT_PUBLISH` to the new group 2 leader, member 4, and was answered OK. That was **before** the
 held copy was released (13 ms and 56 ms before), so the held copy did not publish the record. The script's `close()`
 follows the failed `fsync()` and returned 0; that it sent this second request, and so before `SIGCONT`, is by reading
-(the mount logs nothing). The two request bodies were not compared, and what the held copy did when it was dispatched
-afterwards was not examined.
+(the mount logs nothing). The two request bodies and the later dispatch of the held copy were examined in a
+[later series](#the-held-size-report-dispatched-later-devel-042fdb605-tcp).
 
 Commands a healthy call forwards from member 2 (one run per transport): `utimens()` one lane `PREPARE` batch and one
 `RESOLVE` batch, and `DECIDE` with `TXN_RETIRE` when the transaction's coordinator shard is in group 2. The 1 MiB
@@ -154,3 +155,111 @@ Raw logs (not in Git), `/Users/mike/efs-artifacts/k205-20261129/utimens-append/`
 SHA-256 `60150cb18c040f2e4ced1cd532543701d6856c0c8ac68b19db0b391f806a7a8f`,
 `fcstor006-utimens-append-rdma-logs.tar.gz`
 SHA-256 `205e2d84bb862eb4a81c6dc9201dbec9d8d97640620bb43507dd8f4496511c67`.
+
+## The held size report, dispatched later (devel `042fdb605`, TCP)
+
+Purpose: what the member that held the forwarded `REPORT_PUBLISH` does with it once it runs again. This is the
+condition on sending that command a second time from the server. Item [K205](../k/K205.md).
+
+**Verdict: the defect is still FAIL (9 of 9: `write()` returns 1,048,576, `fsync()` returns -1 `EIO` after 30.1 to
+30.2 s, the file is 9,437,184 bytes with the appended record once). In none of the 9 did the late copy publish
+anything.** Nothing is fixed here.
+
+Setup as in "What was run": `intel1`, kernel 6.12.0-211.67.1.el10_2, 8 CPUs, TCP over loopback, ports 18700 to 18799,
+six members, 4 GiB quota each, buffered I/O. The 1 MiB `O_APPEND` `write()` and `fsync()` ran with member 3 holding
+the forwarded `REPORT_PUBLISH` (`HOLDS=stopped-append/1:41`) and stopped until the call had returned. The held request
+was released after `SIGCONT` in three orders, 3 runs each: at once; after member 3 had applied what group 2 committed
+(`follower`); after it also led group 2 again (`leader`).
+
+Source: `042fdb605` plus the log lines of `trace_forward.py` and `trace_report_copy.py`. Member numbers inside those
+lines count from 0.
+
+| Runs | Build: `tests/faults/efsd`, `efs-fuse` SHA-256 |
+|---|---|
+| the 9 below | `ea4e49501b8968eb6f29923aebd936fca7050335f26edee3efa1af5a1a39a62e`, `c4c9eb9d26a1b23fb5c29903b9d4a5328d7c80f45e45414db0880c205eddc616` |
+| 1 run that also printed the command bytes (`leader`; no ticket line yet) | `4e2abdfbfe3dc837…`, `43ccefce61a4264f…` |
+| 6 earlier runs, 2 per order, fewer log lines; same answers | `534093d5dbf14445…`, `43ccefce61a4264f…` |
+
+The version line of all three builds carries the first build's time (incremental builds).
+
+In all 9, a second `REPORT_PUBLISH` of the same PUT ticket had been appended by group 2's new leader (member 2 or 4)
+and had applied with 0 **before** the release.
+
+| Order, runs | The held copy on member 3 | Applied |
+|---|---|---|
+| at once, run 1 | its published view still said leader; it appended the command to its log at the old term (index 131, term 2) and answered `EFS_ERR_NOT_PRIMARY` | no apply line for it on any member by the end of the run |
+| at once, runs 2 and 3 | answered `EFS_ERR_NOT_PRIMARY` with no leader named; nothing appended (run 2's view still said leader: that it had stepped down before the log call is by reading) | no |
+| `follower`, 3 | view follower; answered `EFS_ERR_NOT_PRIMARY`; nothing appended | no |
+| `leader`, 3 | appended in its new term | `EFS_ERR_STALE` on members 2, 3 and 4; the PUT ticket was already retired at that apply |
+
+* A member serving a forwarded command does not forward it again: a follower answers `EFS_ERR_NOT_PRIMARY`
+  (`raft_host.c:6399`, and the leader-only answer at `:17139`).
+* The `STALE` apply: by reading, `apply_report_publish_cmd` (`raft_host.c:3501`) checks each record's session without
+  writing, and `publish_ticketed` (`publish.c:768`) returns `STALE` for a ticket that is neither admitted nor published
+  before it writes. "Published nothing" rests on that, the verdict and the read-back; no row digest was compared.
+* The bytes were compared in one run: both 239 bytes, differing only inside the record's `now` stamp (the second is
+  29.996 s later). Elsewhere only the two checksums were seen to differ.
+
+For a second copy sent by the server (identical bytes), **by reading, not forced**: if the resend applies first, the
+held copy is refused, discarded, answered 0 with no change while the ticket is published (`publish.c:780`), or `STALE`
+once it is retired. If the held copy applies first, the resend finds the ticket published and is answered 0, as long as
+the ticket has not been retired; the owner retires it after it learns the outcome, and the other retiring paths
+(session revocation) were not examined. **Open:** a lost compare leaves the ticket admitted and the owner may retry the
+same object against a newer base; that no later state lets the old copy's compare succeed is not shown.
+
+Reproduce, on a copy of a tree at `042fdb605` or later with the four scripts of this commit
+(`forced_prepare.py`, `trace_forward.py`, `trace_report_copy.py`, `run_report_copy.sh` under `scripts/evidence/k205/`):
+
+```sh
+python3 scripts/evidence/k205/trace_forward.py .
+python3 scripts/evidence/k205/trace_report_copy.py .
+make -j8 all tests/faults/efsd
+sh scripts/evidence/k205/run_report_copy.sh "$PWD" /tmp/k205-report 18700-18799 tcp 3
+```
+
+Every run prints `RUN ... rc=1` (the case fails on the `EIO`); the series ends with `REPORT-COPY-DONE`, and each run's
+`LISTENERS-END` was 0. Not run: RDMA; a held report under a plain `write()`. intel1 was left with no process, listener,
+mount or run tree. Raw logs (not in Git): `/Users/mike/efs-artifacts/k205-20261129/report-copy/`
+`intel1-report-copy-042fdb605-logs.tar.gz`, SHA-256
+`a7f277817a98019ece57227661a589f9e1017c10f5c75e8951ae110db621752a`.
+
+## The append's lane `PREPARE` and the lane sequence (by reading, `042fdb605`)
+
+Nothing was run. The question is whether a late second copy of the first lane `PREPARE` of an `O_APPEND` `write()` can
+be refused by the rule used for `utimens()`: the lane row's sequence number must rise.
+
+* Today it does not rise. The append sets and clears the lane's append bar (capture `append.c:872`, its check at
+  apply `:967`, `:669`, `:1184`, `:1307`, `:1445`) and leaves the sequence alone; only an epoch adoption in the same
+  image raises it (`rows.c:171`).
+* So a lane row can return to the captured bytes: a present row with no bar, bar set by the reservation, then cleared
+  when the append ends with none of its bytes in that lane and no other change. A late copy that compares the whole row
+  would match. A row that did not exist is not removed again. Not forced.
+* For a lane of the group that does not hold the inode, the rule would refuse today's image even the first time
+  (`lanes.c:710`).
+
+Readers: every `unpack_lane()` call in `src/` outside `src/sim` (31), plus the uses of the numbers they pass on. An
+extra increment keeps every **order** comparison true: the late-image check and its stamps (`publish.c:167`,
+`:199`-`:214`, `:519`, `:710`, `put_ticket.c:386`, `pack.c:192`, `src/server/packer.c:367`, `chunk.c:483`) and
+`lanes.c:710`. A number already written into a span or pack-candidate row (`publish.c:501`; compared at `:466`, `:469`,
+`pack.c:458`) does not move. An increment can add a refusal where the lane's number is compared for **equality** across a
+window:
+
+| Reader | Answer when it moved |
+|---|---|
+| `stat()`'s two collections (`attr.c:120`, `:164`) | `BUSY` when the attempts run out |
+| an append's end-of-file collection (`append.c:155`, `:616`) | `BUSY` |
+| content fence prepare (`lanes.c:264`) | `STALE` |
+| lane bootstrap (`lanes.c:623`; already `BUSY` under a bar, `:626`) | `STALE` |
+| the lane pins of `truncate()`, `unlink()` and the guarded decision (`pins.c:150`; only lanes of the inode's group) | `STALE` |
+| the `stat` revision, 1 + the sum of the sequences (`attr.c:202`): the `unlink()`/`rename()` victim guard (`protocol.h:1333`) and the `truncate()` guard (`:1525`) | `STALE` |
+
+The other decoding sites write the number or do not use it; checks that compare whole row bytes (`chunk.c:252`,
+`lanes.c:687`, the writer view, a transaction's expected value) already see the bar change. Other consumers of the
+`stat` revision were not traced.
+
+Candidate, not built: the append's lane image raises the sequence **only for lanes outside the inode's group**, the same
+in capture and in the apply's check, with the overflow guard; the inode's group refuses a late copy by the decision
+record. The pins then see no change; the other readers above can be refused once more by another mount's append, at a
+rate not measured. After set and clear the number is one higher, so a late copy is `STALE`. After an append whose
+`PREPARE` never committed, a late copy in the other group is still accepted and leaves an intent that recovery removes,
+as for `utimens()`. Open: the later lane `PREPARE`s of the same append (completion), and `src/sim`.
