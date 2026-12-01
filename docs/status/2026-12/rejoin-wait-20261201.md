@@ -95,6 +95,10 @@ can end with exit status 3 instead of 0 after 50 s; the log says `put_sync`, `re
 done. By reading, the dial is not armed with a cut flag, so the stop cannot end it before its 30 s receive timeout; not
 fixed here. (The `--silent2` case, repeated by mistake first, passed 80 of 80 on each tree.)
 
+The [K109 page](../2026-11/k109-stalled-member-unmount-20261110.md) already records about 30 s of the `--sigstop` stop
+as spent in the raft-host phase on the frozen member, not attributed (45.5 s on its devel). The stacks above fit it;
+that it is the same wait was not shown. No K row or known-errors entry names it (Dec 1 search).
+
 ## Reproduce
 
 `scripts/evidence/rejoin-wait/run.sh` (header: the three inputs and the work directory), then
