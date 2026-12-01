@@ -50,6 +50,22 @@ def others(path, typ):
     return got
 
 
+def probe(path, typ, start, length):
+    """What a second process gets from F_GETLK for [start, start+length): (type, l_start, l_len) of the lock it names."""
+    r, wr = os.pipe()
+    pid = os.fork()
+    if not pid:
+        fd = os.open(path, os.O_RDWR)
+        res = struct.unpack('hhqqi', fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack('hhqqi', typ, 0, start, length, 0)))
+        os.write(wr, repr((res[0], res[2], res[3])).encode())
+        os._exit(0)
+    os.close(wr)
+    got = eval(os.read(r, 100).decode())
+    os.close(r)
+    os.waitpid(pid, 0)
+    return got
+
+
 def slots(first, last):
     return list(range(first // SLOT, (last + 1) // SLOT))
 
@@ -98,6 +114,23 @@ def main():
                     setlk(fd, U, lo, hi - lo + 1)
                     os.close(fd)  # close() removes what is left
                     expect(f'close after unlock {case}', fd, path, W, [])
+                # boundaries that are not slot edges: F_GETLK names the remaining ranges, not only a type
+                fd, path = fresh(f'edge-{m.path.name}')
+                setlk(fd, W, 0, 100)
+                setlk(fd, U, 33, 14)  # frees 33-46
+                got = probe(path, W, 0, 100)
+                assert got == (W, 0, 33), f'{where}: GETLK over 0-99 names {got}, POSIX (W, 0, 33)'
+                got = probe(path, W, 33, 67)
+                assert got == (W, 47, 53), f'{where}: GETLK over 33-99 names {got}, POSIX (W, 47, 53)'
+                assert probe(path, W, 33, 14)[0] == U, f'{where}: bytes 33-46 are free'
+                assert probe(path, W, 32, 2)[0] == W and probe(path, W, 46, 2)[0] == W, f'{where}: bytes 32 and 46 are held'
+                setlk(fd, R, 50, 7)  # downgrade 50-56 inside the tail
+                got = probe(path, R, 47, 53)
+                assert got == (W, 47, 3), f'{where}: GETLK for a read over 47-99 names {got}, POSIX (W, 47, 3)'
+                got = probe(path, W, 50, 7)
+                assert got == (R, 50, 7), f'{where}: GETLK for a write over 50-56 names {got}, POSIX (R, 50, 7)'
+                os.close(fd)
+                n += 1
                 # upgrade of part of a read lock
                 fd, path = fresh(f'up-{m.path.name}')
                 setlk(fd, R, 0, 100)

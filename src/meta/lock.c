@@ -322,7 +322,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     struct efs_kv_item it[LOCK_ITEMS];
     struct lock_piece pieces[LOCK_ITEMS];
     uint64_t ns, ne;
-    int i, n, rc, exact = 0, rem = 0;
+    int i, n, rc, exact = 0, over = 0, rem = 0;
 
     if (!kv || !req || req->ino == 0 ||
         (req->type != EFS_LOCK_SH && req->type != EFS_LOCK_EX))
@@ -357,9 +357,11 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
         }
     }
     for (i = 0; i < a.n; i++)
-        if (owner_eq(&req->owner, &a.recs[i].owner) && a.recs[i].start == ns && a.recs[i].end == ne &&
-            a.recs[i].type == req->type)
-            exact = 1;
+        if (owner_eq(&req->owner, &a.recs[i].owner) && a.recs[i].start == ns && a.recs[i].end == ne) {
+            over = 1; /* the new record has this key: it takes the old one's slot, of whatever type */
+            if (a.recs[i].type == req->type)
+                exact = 1;
+        }
     n = lock_cut(&a, req, it, LOCK_ITEMS - 1, pieces, ns, ne, 1);
     if (n < 0)
         return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
@@ -370,7 +372,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
         return lock_complete(kv,req,waiting,EFS_OK,NULL,0);
     {
         int dels = n - rem;
-        if ((uint32_t)(a.n - dels + rem + (exact ? 0 : 1)) > EFS_LOCK_CAP)
+        if ((uint32_t)(a.n - dels + rem + 1 - over) > EFS_LOCK_CAP)
             return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
     }
     if (lock_put(&it[n], &pieces[LOCK_ITEMS - 1], req, ns, ne, req->type) != EFS_OK)

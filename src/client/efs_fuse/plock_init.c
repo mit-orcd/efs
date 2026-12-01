@@ -23,8 +23,8 @@ static pthread_cond_t g_plock_cv = PTHREAD_COND_INITIALIZER;
 static struct efs_plock *g_plocks;
 
 /* K226: one mark per (inode, lock owner) that asked for a record lock since its locks on the file were last removed
- * whole. A FLUSH removes only for a marked owner. The rows above cannot say that: the server drops a record only
- * for its exact range or for the whole file, so after a partial F_UNLCK it holds one that no row names. */
+ * whole. A FLUSH removes only for a marked owner. The rows above cannot say that: a request that failed or was
+ * answered after the rows were cut may leave a record at the member that no row names. */
 struct efs_plock_mark {
     efs_ino_t ino;
     uint64_t owner;

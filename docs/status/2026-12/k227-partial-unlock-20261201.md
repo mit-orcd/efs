@@ -34,7 +34,7 @@ rows and dropped any row a request touched. Nothing on disk is involved.
 |---|---|
 | `src/meta/lock.c` `efs_lock_release` | Every own record the request overlaps is deleted; the parts outside the request are written back as records of the old type. One Raft entry, one KV batch, as before. |
 | `src/meta/lock.c` `lock_grant` | Same cut; own records of the request's type that it overlaps are united with it (one record), so the records of one owner never overlap. |
-| `src/meta/lock.c` limits | A cut that leaves more than `EFS_LOCK_CAP` (32) records of the owner, or does not fit the batch, is refused with `ENOLCK` (POSIX allows it for `F_UNLCK` and the lock requests). The batch and the receipt array hold two more entries than before. |
+| `src/meta/lock.c` limits | A cut that leaves more than `EFS_LOCK_CAP` (32) records on the file in that domain (the cap counts all owners, not one), or does not fit the batch, is refused with `ENOLCK` (POSIX allows it for `F_UNLCK` and the lock requests). The batch and the receipt array hold two more entries than before. |
 | `plock_init.c` `plock_rows_drop` | The mount's rows are cut the same way (they feed the local conflict test, the pin of a locked inode, and the release by range at a `close()` beside a waiting thread); a grant replaces the owner's rows over its range. |
 
 An unlock of the whole file, the release at `close()` (K226) and a lock that names the same range and type as a record
@@ -84,10 +84,17 @@ file's last close drops every record, K226), `F_OFD_GETLK`. Proposed row text fo
 - README line, linking this page: "K227: partial `F_UNLCK`, upgrade and downgrade of part of a record lock: PASS on the
   branch, not yet on devel."
 
+## Review fixes (Dec 1, tech lead's list)
+
+- A type change of an exact own record at the cap returned `ENOLCK` (the new record takes the old one's key, but the count added one); fixed in `lock_grant` (`over`), unit case `test_partial_cap_and_eof` (red before).
+- Unit cases added: `ENOLCK` at the cap with the original lock unchanged (new range and split), `EAGAIN` that leaves older own pieces, unlock of a lock to end of file, exact type change at the cap.
+- `test_lock` runs under ASan and UBSan in the gate (`tests/sanitizer_check.sh`, `EXPECTED['asan']` 117).
+- The mounted case now also checks `l_start` and `l_len` of `F_GETLK` at edges that are not slot edges (33-46 freed, 50-56 downgraded).
+
 ## Not changed, not run
 
 Adjacent same-type ranges are not merged into one record (they are stored as two; `F_GETLK` reports the first conflicting
-record, which can be a part of a POSIX-merged lock). The 32-record cap now also bounds what a split can leave. NOTRUN:
+record, which can be a part of a POSIX-merged lock: after `F_WRLCK` 0-9 and `F_WRLCK` 10-19, `F_GETLK` over 0-19 names 0-9 where POSIX reports one lock of 20 bytes). Joining them would cost one more scan and cut per grant (the neighbours' records are read already) and would let a split of a joined lock need up to two more slots at the cap; not done here, row text proposed with the K227 text. The 32-record cap now also bounds what a split can leave. NOTRUN:
 two hosts, RDMA, `F_SETLKW` waiters woken by a partial unlock (the existing wake-up is unchanged and runs after every
 unlock), a leader change during the cut, a mount run by root. `make test-all` and the gate hosts are the coordinator's.
 

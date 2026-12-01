@@ -338,9 +338,73 @@ static void test_partial_unlock_and_replace(void)
     }
     efs_kv_mem_free(kv);
 }
+
+/* K227 review: the cap of EFS_LOCK_CAP records per file and domain counts the records after the request. */
+static void test_partial_cap_and_eof(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    efs_ino_t ino = 0;
+    struct efs_meta_row row;
+    struct efs_lock_req a, b;
+    uint64_t g;
+    unsigned i;
+
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "q", &ino) == EFS_OK, "create");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK, "row");
+    g = row.generation;
+    CHECK(establish(kv, ino, 1) == EFS_OK && establish(kv, ino, 2) == EFS_OK, "owners");
+    /* A: the cap's worth of disjoint records, the first shared, the others exclusive */
+    for (i = 0; i < EFS_LOCK_CAP; i++) {
+        fill_req(&a, ino, g, EFS_LOCK_FCNTL, i ? EFS_LOCK_EX : EFS_LOCK_SH, 10 * i, 10 * i + 5, EFS_LOCK_PROC, 1, 1);
+        CHECK(efs_lock_grant(kv, &a) == EFS_OK, "fill");
+    }
+    CHECK(efs_lock_count(kv, ino, g) == EFS_LOCK_CAP, "full");
+    /* the type of an exact own record changes at the cap: it needs no new slot */
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 0, 5, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "exact type change at the cap");
+    CHECK(!can(kv, ino, g, EFS_LOCK_SH, 0, 5) && efs_lock_count(kv, ino, g) == EFS_LOCK_CAP, "now exclusive, same count");
+    /* a record more is refused and nothing changes */
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 1000, 1005, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_grant(kv, &a) == EFS_ERR_NOLCK, "one more: ENOLCK");
+    CHECK(can(kv, ino, g, EFS_LOCK_EX, 1000, 1005) && efs_lock_count(kv, ino, g) == EFS_LOCK_CAP, "unchanged after ENOLCK");
+    /* a type change inside a record needs two more slots: refused, the lock stays whole */
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_SH, 12, 13, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_grant(kv, &a) == EFS_ERR_NOLCK, "split at the cap: ENOLCK");
+    CHECK(!can(kv, ino, g, EFS_LOCK_SH, 10, 15) && !can(kv, ino, g, EFS_LOCK_SH, 12, 13) &&
+          efs_lock_count(kv, ino, g) == EFS_LOCK_CAP, "the record is whole after ENOLCK");
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 0, ~(uint64_t)0, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_release(kv, &a) == EFS_OK && efs_lock_count(kv, ino, g) == 0, "clear");
+
+    /* a refused request leaves the owner's older pieces as they were */
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_SH, 0, 10, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "A 0-10");
+    a.start = 50, a.end = 60;
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "A 50-60");
+    fill_req(&b, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 20, 30, EFS_LOCK_PROC, 2, 2);
+    CHECK(efs_lock_grant(kv, &b) == EFS_OK, "B 20-30");
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 0, 100, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_grant(kv, &a) == EFS_ERR_AGAIN, "A refused over B");
+    CHECK(efs_lock_count(kv, ino, g) == 3 && !can(kv, ino, g, EFS_LOCK_EX, 0, 10) && can(kv, ino, g, EFS_LOCK_SH, 0, 10) &&
+          !can(kv, ino, g, EFS_LOCK_EX, 50, 60), "A's pieces intact after AGAIN");
+    fill_req(&b, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 0, ~(uint64_t)0, EFS_LOCK_PROC, 2, 2);
+    CHECK(efs_lock_release(kv, &b) == EFS_OK, "B clear");
+    a.start = 0, a.end = ~(uint64_t)0;
+    CHECK(efs_lock_release(kv, &a) == EFS_OK, "A clear");
+
+    /* a lock to the end of the file (l_len 0), released from the middle on */
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 50, ~(uint64_t)0, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "A 50-end");
+    a.start = 60;
+    CHECK(efs_lock_release(kv, &a) == EFS_OK, "unlock 60-end");
+    CHECK(!can(kv, ino, g, EFS_LOCK_EX, 50, 60) && can(kv, ino, g, EFS_LOCK_EX, 60, 70) &&
+          can(kv, ino, g, EFS_LOCK_EX, 1000000, ~(uint64_t)0) && efs_lock_count(kv, ino, g) == 1, "50-60 left, the end free");
+    efs_kv_mem_free(kv);
+}
 int main(void)
 {
     test_partial_unlock_and_replace();
+    test_partial_cap_and_eof();
     test_rejection_floor();
     test_wait_window_real_session();
     test_wait_window_cap();
