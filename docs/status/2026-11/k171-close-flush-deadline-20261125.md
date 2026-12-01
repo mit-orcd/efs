@@ -29,6 +29,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Commit 5, pieces B and A before that review ([section 44](#pieces-b-and-a-on-devel-003062e13-the-final-head)), `0e1473122` on devel `003062e13`, and again at `b62dc2229` with devel `21bcc61cf` ([wave 170](#with-devel-21bcc61cf-wave-170-tooling-merged)): PASS on `xorinox` for every row of its criterion (units, mutants, TSan, ASan/UBSan, mounted over loopback TCP). The 30 s cap of a call is not lifted (piece C, not built). NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Piece C, step 3 ([section 48](#48-piece-c-step-3-as-built-dec-1)), `e79404e9d` on `xorinox`: PASS for what ran: with every `PUT` answered after 8 or 20 s, `write()`, `fsync()` and `close()` that need more than 30 s succeed (devel fails them at 30 s). On a silent cluster a `close()` that waits behind another thread's drain now takes 56.5 s (devel 30 s), open for a ruling. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts. One unit test fails on this host on devel too (`test_txn_stack_frames.py`).**
 - **Piece C, step 3 after the rulings and the review ([section 49](#49-piece-c-step-3-after-the-rulings-and-the-review-dec-1)), `b43c11b26` on `xorinox`: PASS for what ran. On a silent cluster `write()`, `fsync()` and `close()`, also behind other work, fail after about 30 s; a killed `write()` blocked on the set-ID attribute read ends after 4 s (devel 28 s). Not built: a killed process still waits in its exit's `close()`. Longer than devel: a non-root `write()` whose mode change gets no answer (by reading), and an `O_APPEND` `write()` that keeps publishing. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
+- **Step 3 after wave 204 and the Dec 1 rulings ([section 50](#50-step-3-slow-report-cases-chmod-resends-first-uploads-a-killed-process-dec-1)), `cc2ed0598` on `xorinox` and `intel2`: PASS for what ran, with three exceptions: a killed process's record locks are not released before its early reply (NOT MET, [K226](../k/K226.md)); after a silence longer than 30 s the bytes it had written do not reach the store by themselves (FAIL, devel too); and the head then leaves 11 of 40 files in that state against devel's 2. NOTRUN: `make test-all` on the final head, gate hosts, gcc 11, RDMA, across hosts, a root mount.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -4548,3 +4549,127 @@ python3 scripts/evidence/k171/interrupt_mounted.py $PWD silent setid
 python3 scripts/evidence/k171/pool_mutants.py "step 3:" "entry:"
 EFS_TEST_TARGET=test EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh
 ```
+
+
+## 50. Step 3: slow report cases, chmod resends, first uploads, a killed process (Dec 1)
+
+Purpose: K171/K172, D64: wave 204's gate result and the rulings on section 49. Branch `claude/k171-step3`. Where this section differs from sections 48 and 49, this one holds. Head `cc2ed0598` (devel `f6776ed5b` merged); client sources unchanged from `008a96ae3`. Verdict: **PASS for what ran on the cases of the rulings, with three exceptions: the record-lock condition of the killed process is NOT MET (K226); the bytes a killed process had written do not reach the store by themselves after a silence longer than 30 s (FAIL on devel and on the head); and on such a cluster the head leaves more files in that state than devel (11 of 40 against 2).** NOTRUN: `make test-all` as one run on the final head, the gate hosts, gcc 11, RDMA, a cluster across hosts, a mount run by root. [Runs of section 50](#runs-of-section-50).
+
+**Corrects section 49:** its "killed writer gone after 28.3 s" (silent cluster) timed a writer that had no bytes of a returned `write()`, so it measured that `write()` alone and no exit flush; the case was changed (`e4af2ae20`) and the figures below replace it.
+
+### What changed
+
+| Commit | Change | What a caller sees |
+|---|---|---|
+| `5f7fe710e` | The receipt lookup after an unanswered `REPORT` ends where that `REPORT`'s wait does | A `close()` whose `REPORT` gets no answer fails after 30 s, not 60 s: the cause of the five `test_k122_late_report.py` cases at 76 s (a wait in series from section 48, not the extra `REPORT`) |
+| `7806827dd` | One wait over the resends of one `SETATTR` | Only a call inside a wait scope: the set-ID removal of a non-root `write()`. It ends 30 s after the last progress, not up to 8 x 30 s. `chmod()`, `chown()`, `utimens()`, `truncate()` are unchanged |
+| `d4251e96f` | A cached body's first acknowledged `PUT` renews the cache-room wait, once until that body commits | A `write()` queued for room behind another thread's drain is no longer refused while first uploads keep arriving |
+| `e47a7704e` | A `SIGKILL`ed process's exit `FLUSH` is answered before the flush | Below |
+
+### A killed process (what changes, in POSIX terms)
+
+- **Which calls.** None that a process can observe: only the `close()` the kernel makes for a process that exits because of `SIGKILL` (`kill -9` and the out-of-memory killer). The mount reads `/proc/<caller>/stat` and answers first only when the task is exiting (`PF_EXITING`) and its exit code is the bare signal 9.
+- **Unchanged.** A normal exit, `exit(9)`, `SIGTERM`, every signal that dumps core (`SIGSEGV`, `SIGABRT`, ...: exit code has the core bit, or, with core dumps off, is that signal's number), and every explicit `close()`, one that a `SIGKILL` lands in included (it waits as before). When a normal `close()` or exit has returned, another mount reads the bytes, as before.
+- **A second process, another mount.** `waitpid()` returns the killed process at once; its bytes may become visible later than that, and a later `write()` by another mount to the same bytes, made in that gap, can be overwritten when the killed writer's bytes are published. Before, the same order needed a failed `close()`.
+- **Not lost by this change.** The flush that ran before the reply runs after it, on the same worker, without the file handle. If it fails (no answer for 30 s) it logs `flush-meta stage=behind ino=...`; the bytes stay dirty in the mount and the inode's error state is as after a failed `close()`. **Nothing retries them on its own**: they are published by a later `fsync()` or `close()` of that file on this mount, by memory pressure or by the unmount (below; devel behaves the same after its failed exit `close()`). If the file was unlinked and removed meanwhile, its unpublished bytes are dropped: nothing can read them.
+- **One difference in errors.** A descriptor that shares the killed process's open file description (inherited over `fork()`) can be told a write-back error that the killed process's `close()` would have taken. Other `open()`s of the file report what they reported before.
+- **Bounds.** One flush per file; a second exit `FLUSH` of the file (several descriptors, `dup()`, `fork()`) is answered at once and gets one more pass. At most a quarter of the mount's workers run such flushes at once, never more than 8, and none with fewer than 4 workers (8 with the default 32); further exit `FLUSH`es wait as before, so a process killed with many dirty files on a silent cluster still waits.
+- **Where it stays as before.** The caller is not visible in the mount's pid namespace (pid 0), its `stat` cannot be read, or the mount may not `ptrace`-read it (the kernel then shows exit code 0: a mount running as an ordinary user and another user's process). Measured with one user for mount and writer; a root mount was not run.
+
+### Condition not met: record locks
+
+The ruling's condition (a killed process's record locks are released before or with the early reply) **is not met: the reason is K226**: on this branch, as on devel, no `close()`, exit or `kill -9` releases a `fcntl()` record lock, so this change moves no lock release (drivers: `scripts/evidence/k171/lockwait.py`, `scripts/evidence/k171/lockprobe.py`). K226's release at `FLUSH` is on another branch; where both are present, the early reply's path has to run it before it answers, and a lock holder killed on a silent cluster then waits for that release's own bound.
+
+### Cache room: the bound
+
+At most one renewal per cached body (its first acknowledged `PUT`) plus one per commit that returns a body's room. A body that failed its `REPORT`, is dirtied again and uploaded again renews nothing. Calls admitted before a head waits, and write-back jobs they queued, can still add bodies while it waits (they allocate without a reservation); no new reservation is granted then, so that set is finite. Unit cases show each claim with a mutant of the code; they were not run against `980a7c1c2` or `b037ff4b0` themselves.
+
+### `chmod()` and `utimens()` on a silent cluster
+
+`scripts/evidence/k171/setattr_silent.py <tree>`, `xorinox`, one run per build (devel `e7c7a374f`, head), all members stopped: `chmod()` returned `-1 EIO` after **35.09 s** and `utimens()` `-1 EIO` after **44.64 s**, the same to 0.01 s on both. Neither call takes a wait scope, so this change does not reach them. The one scoped caller is the set-ID removal inside a `write()`: its resends now share one wait. A resend answered `EBUSY` records no progress; by reading, the last send can begin just before that wait ends and gets its own `B`, so the bound there is about 60 s at most (`tests/test_k171_setattr_wait.py` holds the cases; this corner was not run mounted).
+
+### Measured, killed processes
+
+`xorinox`, devel `e7c7a374f` against the head's product code (client sources of `008a96ae3`); `gone` is from the signal until the process can be waited for, `visible` until the second mount reads exactly the bytes written (looked for only while the members answer).
+
+**The two series the ruling asked for, 5 runs each, seconds:**
+
+| Case | devel | head |
+|---|---|---|
+| Silent cluster, `kill -9` of a writer blocked in `write()` for cache room, with bytes of a returned `write()` (`test_k171_cap_removed.py stopped`): gone | 56.03, 58.04, 56.03, 56.02, 58.05 | 26.59, 26.59, 28.15, 26.59, 26.59 |
+| `PUT`s answered after 20 s, `kill -9` in `fsync()` after a handled signal (`interrupt_mounted.py <tree> slow-usr1 fsync`): the call left the kernel | 18.09, 28.01, 18.08, 28.00, 28.00 | 19.60, 28.01, 28.00, 28.01, 28.01 |
+| Same runs: gone | 48.09, 58.01, 48.08, 58.01, 58.01 | 19.60, 28.01, 28.00, 28.01, 28.01 |
+
+- In the first row the killed writer on the head is still running a drain for cache room; it goes when that drain's request in flight ends.
+- In each run of the second series, both builds, a new file and then the killed writer's own file were written, synced and read back afterwards.
+- The other calls of the `stopped` runs (all `PASS`): blocking `write()` `EIO` after 30.00 to 30.01 s on devel and **30.55 to 30.56 s** on the head, `fsync()` and `close()` 30.00 s against **30.09 to 30.35 s**. The head's calls end `B` after the last advance, not after their start; which advance falls in their first 0.6 s was not isolated.
+
+**Each other case once per build** (`killed_mounted.py`; every run ended 0, both mounts unmounted with exit 0):
+
+| Case | Gone, devel / head | The bytes on the second mount, devel / head |
+|---|---|---|
+| All members silent, `kill -9`, members back after 5 s | 5.03 / **0.01** | visible 5.25 / 5.63 |
+| 20 s `PUT`s, `kill -9` | 20.01 / **0.01** | when gone: the bytes / **an empty file**; visible 20.24 / 20.37 |
+| same, three descriptors and a forked child, group killed | 20.02 / **0.01** | when gone: the bytes / **empty**; visible 20.24 / 20.35 |
+| same, `O_APPEND`, `kill -9` | 20.02 / **0.01** | when gone: the bytes / **empty**; visible 20.26 / 20.41 |
+| same, `kill -9` inside an explicit `close()` | 18.02 / 18.01 | when gone: the bytes, both |
+| same, `SIGTERM`; `SIGABRT`; normal exit (two runs) | 20.02 / 20.02; 20.35 / 20.29; 20.02, 20.02 / 20.01, 20.02 | when gone: the bytes, both |
+| same, file unlinked before 24 MiB of writes, `kill -9` | 30.01 / 0.01 | stores 6 MiB before the writes, 7 MiB 45 s after the kill, both |
+| Silent, `kill -9`, **members back after 45 s** | 30.01 / 0.01 | **not visible after 170 s, both**; visible after `fsync()` on the first mount |
+| same, then the first mount unmounted (70 s later) | 30.01 / 0.01 | not visible after 70 s, both; the unmount ends 0 (0.27 / 0.22 s) and the second mount reads the bytes |
+
+**40 dirty files, silent cluster, `kill -9`, members back after 70 s** (case `many`, two runs per build):
+
+| | devel | head |
+|---|---|---|
+| Gone | 71.06, 71.03 s | 70.84, 70.88 s |
+| Files not visible 130 s after the kill | **2 of 40, both runs** | **11 of 40, both runs** |
+
+In the head's second run (files 0 to 10 left) the mount log shows why: about 30 s after the kill the eight flushes behind early replies (files 0 to 7) and the ninth file's waiting `FLUSH` fail together; the exit goes on, one more file goes behind and the next waits, and both fail about 60 s after the kill; the rest succeed once the members answer. So **on a silent cluster each 30 s fails up to nine files where devel fails one** (devel's second run: file 0 fails about 30 s after the kill, file 1 about 60 s after it). The failed files' bytes stay dirty on the mount, and `fsync()` on it published each file that was tried (the first four).
+
+**So the ruling's check, that bytes written before the kill reach the store once the cluster answers, holds for a silence shorter than the flush's 30 s and not for a longer one, on devel and on this head: past it nothing on the mount retries by itself.**
+
+### Limits
+
+- Record locks (K226), above.
+- `O_APPEND` rounds (ruled Dec 1: no count). A `write()` waits while other descriptors keep taking the file's publication units; nothing orders the descriptors, so one can be passed over for as long as the others advance (the gap [K211](../k/K211.md) has between a writer and an appender). It ends `B` after the last advance of anything it waits on (`tests/test_append_reserve_budget.py`: refused rounds go on past 400 while their flushes advance, then end `B` after the last advance, or `B` after the start when none does).
+- Nothing retries a failed flush behind an early reply, and on a silent cluster each 30 s fails up to nine of a killed process's files (above).
+- `fsync()`, `close()` and the blocking `write()` of the silent-cluster case end up to 0.56 s later than on devel (above).
+- A killed writer that is running a drain for cache room stays until that drain's request in flight ends (below).
+- The out-of-memory killer's signal is `SIGKILL`, so by reading it is covered; not run. A core-dumping signal waits as before (`SIGABRT` run below).
+- NOTRUN: a mount run by root, a writer of another user, gcc 11, `make test-all` as one run, RDMA, a cluster across hosts.
+
+### Runs of section 50
+
+`xorinox` and `intel2`: Rocky 10.2, gcc 14.3.1, x86_64, `xorinox` with Python 3.12.15 and 16 CPUs; three members and the mounts on one host, TCP over loopback, buffered; source copied with `git archive`. Binaries (`sha256`, first 16): series on `xorinox`, head `efs-fuse` `c6361423e56d123f`, `efsd` `18951bc24bd8afa8`; devel `e7c7a374f` `bfdeeb22ef2cd585`, `f6ba4606bd70e0eb`; control without the first-`PUT` renewal `efs-fuse` `cd31ba0040eaafe2`; final head `efs-fuse` `c26c11b3a8b10ea2`, `efsd` `6912ded399c4b447`.
+
+| What | Tree | Result |
+|---|---|---|
+| `test_k171_cap_removed.py slowqueue`, 5 runs: two writers, the second queued behind the first's drain (8 s `PUT`s) | head | PASS 5 of 5, every `write()` returns its count: first writer done after 54.20 to 70.26 s, second 76.42 to 136.23 s; longest `write()` 54.18 s |
+| the same with the first-`PUT` renewal taken out of the source | control | FAIL, as required: the first writer `EIO` after 38.13 s, 1 run |
+| `test_k171_cap_removed.py stopped`, 5 runs; `interrupt_mounted.py slow-usr1 fsync`, 5 runs; `killed_mounted.py` groups; `setattr_silent.py` | head, devel | above |
+| Unit and harness tests of every test file this branch changes, `test_k171_*`, `test_append_*`, 8 at a time | `4bf82639b` | 59 of 59 PASS |
+| Mounted: `test_k129_dead_appender`, `test_k137_foreign_hold`, `test_k171_halted_leader_abandon`, `test_k191_late_reserve`, `test_k171_idle_kick`, `test_k171_cap_removed.py` `stopped` and `slow` | `4bf82639b` | PASS (`idle_kick` first ended 1 at setup, its fault client not built; PASS once built) |
+| Mutants: `pool_mutants.py` `step 3:`, `entry:`; then `identity:`, `REPORT:`, `writeback:`, `admission:`, `lookup:`, `K171: drain:` | `4bf82639b`, second set with `d98ecab42` | 63 of 63 and 112 of 112 killed. Two patterns this branch had outdated are fixed in `d98ecab42`; six whose pattern does not occur exactly once, on devel either, were left out |
+| `held_unit_mutants.py` and the gate test `test_k171_unit_gate.py`, both in the versions of branch `claude/k171-unit-gate-wake` (`c0be68143`, not on this branch) | `4bf82639b` | 33 of 33 killed; the test's binary 112,000 runs, 32 at a time: 0 failed |
+| TSan 22 entries; ASan/UBSan 24 entries (`EFS_SAN_ONLY`: those whose test this branch changes, and `k171_*`) | `4bf82639b` | PASS |
+| `make test-all` through `scripts/make_test_summary.sh`, 8 jobs, devel's rows of `e7c7a374f` | `008a96ae3`, devel `e7c7a374f`; `intel2` | head 995 commands, 3 FAIL, 11 NOTRUN, 17 over their rows, 1,149 s; devel 992, 2, 11, 15, 1,133 s. FAIL on both: `test_txn_stack_frames.py` (gcc 14), `test_u4_wait_queue.py` (this run put `TMPDIR` inside the tree). Head only: `test_append_stage_order.py`, stale substitutions of this branch, fixed `a543e31aa`, PASS |
+| `test_b6_unavailable.py` full, in a pool of the long rows, 10 runs per build | same, `intel2` | PASS 20 of 20. The one failure of section 49 (an unlink freed 69,632 bytes, not 65,536) did not recur under this load, which is lighter than the full gate; not attributed |
+| `tests/test_make_test_recipe.py`, `test_sanitizer_run.py`, `scripts/gen_settings.py --check` | `4bf82639b` | PASS; budgeted gate 1,614 of 1,750 s |
+
+**Gate times.** The five `test_k122_late_report.py` rows (70 s), `intel2` pool, head: 43.9 to 46.3 s (devel 43.8 to 45.0): the 76 s of wave 204 was the receipt lookup's wait in series (`5f7fe710e`). `test_k129_dead_appender.py` (40 s) takes about 4.6 s longer than devel, and `4aebc428b` is the commit: at its parent the second mount's `write()` is refused after 25.9 to 26.1 s (test 29.1 to 30.1 s), at it after 30.0 s (33.2 to 34.1 s), 3 runs each.
+
+**Over devel's present rows** (wave 212), head only, in the pool run above: `test_k128_utimens_writer.py` 22.1 of 20 (alone, 3 runs: 13.3 to 14.5, devel 13.6 to 14.2), `test_k22_snapshot_import.py` 161.8 of 153.5 (alone 108.3 to 137.5, devel 109.0 to 110.5), `test_pub_unit_forward_abort.py` 8.8 of 7.75 (alone 4.0 to 5.6, devel 4.3 to 5.2). Over their rows on both builds there: `test_b_geometry.py` `grow-a`, `grow-b`, `test_k131_rename_open.py`, `test_stop_progress.py`, `test_k22_leader_admission.py`, `test_k96_status_slots_live.py`, `test_ao_readdir_live.py`, two `test_k122_same_chunk.py`, `test_query_delta`, `test_query_disk_io`, `test_query_dirty_fallback_negative.py`, `test_kv_lsm`, `test_append_transaction`, `test_raft_store`, `test_storage_principles.py`.
+
+Reproduce, in a built tree (`make -j16 efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client`):
+
+```
+python3 tests/test_k171_cap_removed.py slowqueue          # and: stopped, slow
+python3 scripts/evidence/k171/interrupt_mounted.py $PWD slow-usr1 fsync fsync fsync
+python3 scripts/evidence/k171/killed_mounted.py $PWD silent5 kill term      # then: silent45 abrt exit;
+                                                          # exit close dup; append unlinked; many; silent45u
+python3 scripts/evidence/k171/setattr_silent.py $PWD
+python3 scripts/evidence/k171/pool_mutants.py 'step 3:' 'entry:'
+```
+
+The control build takes `efs_buf_pressure_renew(); /* K171/D64` in `src/client/write.c` as `(void)0;`. Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-outcome2/` (`SHA256SUMS` `79338e8a6373ea3b`).
