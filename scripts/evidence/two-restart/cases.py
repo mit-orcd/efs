@@ -32,12 +32,19 @@ BLOCK = 4 << 20
 
 
 def chunk(tree, size):
+    """Two edits: the default chunk size, and the client's assertion that it is 128 KiB (its parity buffer reserve is
+    chunks times the pipeline depth, so it grows with the chunk). Not a supported build: only what a run reads back and
+    what recovery verifies is trusted."""
     assert size & (size - 1) == 0 and 128 << 10 <= size <= 128 << 20
-    p = tree / 'include' / 'efs' / 'common.h'
-    s = p.read_text()
-    old = '#define EFS_DEFAULT_CHUNK_SIZE (128 * 1024)\n'
-    assert s.count(old) == 1, 'the define is not the expected one'
-    p.write_text(s.replace(old, '#define EFS_DEFAULT_CHUNK_SIZE (%d)\n' % size))
+    for name, old, new in (
+            ('include/efs/common.h', '#define EFS_DEFAULT_CHUNK_SIZE (128 * 1024)\n',
+             '#define EFS_DEFAULT_CHUNK_SIZE (%d)\n' % size),
+            ('src/client/bufpool.c', '_Static_assert(EFS_CHUNK_SIZE == 128 * 1024, '
+             '"BUF_PARITY_RESERVE assumes 128 KiB chunks: re-derive it");\n', '')):
+        p = tree / name
+        s = p.read_text()
+        assert s.count(old) == 1, 'not the expected line in %s' % name
+        p.write_text(s.replace(old, new))
 
 
 def block(seed, n):
