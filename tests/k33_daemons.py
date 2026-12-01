@@ -15,7 +15,7 @@ source built with EFS_FAULTS, so the tests can interrupt a handoff
 (EFS_FAULT_MEMBER_EXIT) and stop GC (EFS_FAULT_GC_DISABLE). ./efsd carries
 neither hook.
 """
-import _thread, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
+import _thread, codecs, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -96,6 +96,7 @@ class Cluster:
         self.ports = dict(zip(ids, free_ports(len(ids))))
         self.held = [h for h in (hold_port(self.hosts.get(i, HOST), p) for i, p in self.ports.items()) if h]
         self.procs = {}
+        self._log_starts = {}
         self.mounts = []      # live Mounts of this cluster, unmounted by stop_all
         self.mount_logs = []  # every mount ever made, for stop_all's transport lines
         self.expected = set() # nodes whose death the test arranged (expect_exit)
@@ -189,8 +190,13 @@ class Cluster:
             self._wd = threading.Thread(target=self._watch, daemon=True)
             self._wd.start()
         with open(self.dir / f'n{i}.log', 'a') as log:
-            log.write(f'\n==== start {time.time():.3f} {" ".join(argv)}\n')
+            before = os.fstat(log.fileno())
+            marker = f'\n==== start {time.time():.3f} {" ".join(argv)}\n'
+            log.write(marker)
             log.flush()
+            if not hasattr(self, '_log_starts'):
+                self._log_starts = {}
+            self._log_starts[i] = before, marker.replace('\r\n', '\n').replace('\r', '\n')
             self.procs[i] = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT,
                                              env=dict(self.env, **(extra_env or {})), **NO_COPY)
         return self.procs[i]
@@ -199,6 +205,19 @@ class Cluster:
         return (self.dir / f'n{i}.log').read_text(errors='replace')
 
     def last_run(self, i):
+        start = getattr(self, '_log_starts', {}).get(i)
+        if start is not None:
+            before, marker = start
+            with (self.dir / f'n{i}.log').open(errors='replace') as log:
+                # The marker starts with a newline, a decoder boundary for these
+                # encodings. Other locales still get the full-file text semantics.
+                if (os.path.samestat(before, os.fstat(log.fileno())) and
+                        codecs.lookup(log.encoding).name in ('ascii', 'utf-8')):
+                    log.seek(before.st_size)
+                    text = log.read()
+                    # A truncate and regrow may preserve both the inode and size.
+                    if text.startswith(marker):
+                        return text.rsplit('==== start', 1)[-1]
         return self.log(i).rsplit('==== start', 1)[-1]
 
     def wait_log(self, i, pattern, timeout=30, run=True, count=1):

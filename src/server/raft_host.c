@@ -21654,12 +21654,14 @@ static int host_append_prepare(void *user,const struct efs_txid *t,
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
-/* K219: the decide of an append barrier retirement. A COMMIT answered PROTO with ABORT recorded: a 5 s scan (this
- * member's own or a new leader's) or the finisher decided first. Nothing applied and nothing will: drop the intents and
- * answer STALE, which the REPORT and the reservation turn into BUSY and run again under a new id. The DECIDE may have
- * been forwarded, so the verdict is read behind a ReadIndex; when that fails, its answer (retried) stands. The record
- * may be reclaimed by then (the read answers STALE): the id can never be decided again, so that is run again too. */
-static int host_retire_decide(void *user,const struct efs_txid *t,
+/* K219: the decide of every append transaction that is run again after STALE: barrier retirement, reservation,
+ * completion, batched cleanup and close. A COMMIT answered PROTO with ABORT recorded: a 5 s scan (this member's own or
+ * a new leader's) or the finisher decided first. Nothing applied and nothing will: drop the intents and answer STALE,
+ * which the REPORT and the append turn into BUSY (the close pass tries again) and run again under a new id. The DECIDE
+ * may have been forwarded, so the verdict is read behind a ReadIndex; when that fails, its answer (retried) stands. The
+ * record may be reclaimed by then (the read answers STALE): the id can never be decided again, so that is run again
+ * too. */
+static int host_append_rerun_decide(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)
 {
     struct host_resize_ctx *ctx=user;
@@ -21675,7 +21677,7 @@ static int host_retire_decide(void *user,const struct efs_txid *t,
     return seen!=EFS_OK?seen:EFS_ERR_STALE;
 }
 static const struct efs_meta_append_ops host_retire_ops={
-    host_append_prepare,host_retire_decide,host_resize_resolve};
+    host_append_prepare,host_append_rerun_decide,host_resize_resolve};
 
 #if EFS_FAULTS
 /* K148 gate: while EFS_FAULT_RETIRE_PARK names an existing file, a barrier
@@ -21709,7 +21711,7 @@ static void host_retire_park(struct efs_raft_host *h)
 struct host_append_reserve_ctx {
     struct host_resize_ctx base;
     struct host_idx_ref refs[EFS_META_LANES+5+EFS_META_APPEND_COMPLETE_MAX];
-    int nrefs,leading,images,retire;
+    int nrefs,leading,images,retire; /* retire: selects only the EFS_FAULTS hold hooks */
     struct host_txn_batch batch;
 };
 static int host_append_reserve_prepare(void *user,const struct efs_txid *t,
@@ -21746,6 +21748,9 @@ static int host_append_reserve_decide(void *user,const struct efs_txid *t,
     ctx->nrefs=ctx->images=0;
 #if EFS_FAULTS
     if(ctx->retire && decision==EFS_TXN_COMMIT && prepared==EFS_OK)host_retire_park(ctx->base.host);
+    /* K219 gate: the reservation's decide, held after its PREPAREs. */
+    if(!ctx->retire && !ctx->leading && decision==EFS_TXN_COMMIT && prepared==EFS_OK)
+        host_fault_hold_file("EFS_FAULT_RESERVE_HOLD_DECIDE_FILE");
 #endif
     if(decision==EFS_TXN_COMMIT && (prepared!=EFS_OK || ctx->leading)) {
         /* COMMIT has not been proposed. A late PREPARE refusal must take the
@@ -21756,8 +21761,7 @@ static int host_append_reserve_decide(void *user,const struct efs_txid *t,
     }
     /* After a COMMIT proposal, preserve ambiguous errors and its finisher;
      * never turn an unknown COMMIT into ABORT. */
-    return ctx->retire?host_retire_decide(&ctx->base,t,parts,decision):
-        host_resize_decide(&ctx->base,t,parts,decision);
+    return host_append_rerun_decide(&ctx->base,t,parts,decision);
 }
 static int host_append_reserve_resolve(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)
@@ -21998,7 +22002,11 @@ static int host_append_batch_decide(void *user,const struct efs_txid *t,
             return rc;
         }
     }
-    return host_resize_decide(&c->base,t,parts,decision);
+#if EFS_FAULTS
+    /* K219 gate: a batched append transaction's decide, held after its PREPAREs. */
+    if(decision==EFS_TXN_COMMIT)host_fault_hold_file("EFS_FAULT_BATCH_HOLD_DECIDE_FILE");
+#endif
+    return host_append_rerun_decide(&c->base,t,parts,decision);
 }
 static int host_append_batch_resolve(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)

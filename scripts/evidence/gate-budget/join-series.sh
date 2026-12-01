@@ -11,8 +11,8 @@ mkdir -p "$OUT" "$W/tmp"
 one() { # arm name script [VAR=value...]
     local arm=$1 n=$2 t=$3; shift 3
     mkdir -p "$W/tmp/$n"
-    (cd "$W/$arm" && env "$@" TMPDIR="$W/tmp/$n" PYTHONUNBUFFERED=1 unshare -rnm sh -c \
-        'ip link set lo up && exec timeout 120 python3 -u "$0" "$1"' "$K" "$t") > "$OUT/$n.log" 2>&1
+    (cd "$W/$arm" && exec env "$@" TMPDIR="$W/tmp/$n" PYTHONUNBUFFERED=1 setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child sh -c \
+        'ip link set lo up && timeout 120 python3 -u "$0" "$1"; exit $?' "$K" "$t") > "$OUT/$n.log" 2>&1
     echo "$n rc=$?" >> "$OUT/rc.txt"
 }
 for i in $(seq "$RUNS"); do

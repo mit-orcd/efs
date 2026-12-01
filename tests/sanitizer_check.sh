@@ -28,8 +28,12 @@
 #                     (skips the copy and build; for reruns)
 #   EFS_SAN_TIMEOUT   per-entry timeout in seconds (default 3600)
 #   EFS_SAN_LOGDIR    where reports and the build go (default: fresh under
-#                     $TMPDIR, deleted on PASS, kept on FAIL)
+#                     $TMPDIR, deleted on PASS, kept on FAIL), with entry
+#                     output and report files under entries-* per run
+#   TMPDIR            parent of isolated entry scratch (retained on failure)
 #   EFS_SAN_JOBS      build parallelism (default nproc)
+#   EFS_SAN_RUN_JOBS  audited entry parallelism: 2 (default) or 1 (serial)
+#   EFS_TEST_HARNESS_CACHE  cache directory override (empty disables reuse)
 #   CC                compiler (default gcc as the Makefile)
 #
 # Commands may start with VAR=value words (environment for that entry). A
@@ -56,6 +60,7 @@ else
     mkdir -p "$LOGDIR" || exit 2
     OWN_LOGDIR=0
 fi
+LOGDIR="$(cd "$LOGDIR" && pwd)" || exit 2
 
 case "$MODE" in
 tsan)
@@ -415,101 +420,7 @@ else
 fi
 cd "$RUNDIR" || exit 2
 
-# Count the reports of one entry from its log_path files.
-classify() {   # $1 name, $2 rc
-    local name=$1 rc=$2 n
-    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "timeout after ${TIMEOUT}s"; return; fi
-    case "$MODE" in
-    tsan)
-        n=$(cat "$LOGDIR/$name".tsan.* 2>/dev/null | grep -c '^WARNING: ThreadSanitizer:')
-        [ "$n" -gt 0 ] && { echo "$n ThreadSanitizer reports"; return; } ;;
-    asan)
-        # Which log_path a report lands in depends on the toolchain (gcc has
-        # two runtimes, clang one that takes the last parsed option set),
-        # and a binary without log_path prints to stderr (.out): read all.
-        n=$(cat "$LOGDIR/$name".asan.* "$LOGDIR/$name".ubsan.* "$LOGDIR/$name.out" 2>/dev/null | grep -c '^==[0-9]*==ERROR: AddressSanitizer')
-        [ "$n" -gt 0 ] && { echo "$n AddressSanitizer errors"; return; }
-        n=$(cat "$LOGDIR/$name".asan.* "$LOGDIR/$name".ubsan.* "$LOGDIR/$name.out" 2>/dev/null | grep -c '^==[0-9]*==ERROR: LeakSanitizer')
-        [ "$n" -gt 0 ] && { echo "$n LeakSanitizer reports"; return; }
-        n=$(cat "$LOGDIR/$name".asan.* "$LOGDIR/$name".ubsan.* "$LOGDIR/$name.out" 2>/dev/null | grep -c 'runtime error:')
-        [ "$n" -gt 0 ] && { echo "$n UBSan errors"; return; } ;;
-    esac
-    if [ "$rc" != 0 ]; then echo "test rc=$rc"; return; fi
-    echo ok
-}
-
-# First report of a failed entry, so the failure is actionable.
-show_first() {   # $1 name
-    local f
-    for f in "$LOGDIR/$1".tsan.* "$LOGDIR/$1".asan.* "$LOGDIR/$1".ubsan.* "$LOGDIR/$1.out"; do
-        [ -s "$f" ] || continue
-        if grep -q 'WARNING: ThreadSanitizer:\|ERROR: AddressSanitizer\|ERROR: LeakSanitizer\|runtime error:' "$f"; then
-            echo "--- $f"; sed -n '1,40p' "$f"; return
-        fi
-    done
-}
-
-run=0; failed=0; t_all=$(date +%s)
-while IFS='|' read -r name cmd; do
-    case "$name" in ''|'#'*) continue;; esac
-    if [ -n "${EFS_SAN_ONLY:-}" ]; then
-        case " $EFS_SAN_ONLY " in *" $name "*) ;; *) continue;; esac
-    fi
-    run=$((run + 1)); t0=$(date +%s)
-    out="$LOGDIR/$name.out"
-    envs=(); read -r -a words <<<"$cmd"
-    while [ "${#words[@]}" -gt 0 ] && [[ ${words[0]} =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
-        envs+=("${words[0]}"); words=("${words[@]:1}")
-    done
-    case "$MODE" in
-    tsan)
-        # die_after_fork=0: the KV, Raft and session unit tests fork
-        # crash-simulation children that open a store (and so start a
-        # compactor thread); TSan kills such a child by default and the
-        # parent's child-status checks fail without any race.
-        # detect_deadlocks=0: libtsan's lock-order detector aborts (CHECK
-        # sanitizer_deadlock_detector.h:67) when one thread holds more than
-        # 64 mutexes, and that abort's stack print self-deadlocks in
-        # pthread_getattr_np -> realloc (gcc 14 libtsan, glibc 2.39): the
-        # efs-fuse metadata fetch holds every inode lock stripe at once and
-        # never mounted. Data-race detection is unaffected; lock-order
-        # inversions are not reported by this gate (a stated limit).
-        envs+=("TSAN_OPTIONS=log_path=$LOGDIR/$name.tsan halt_on_error=0 die_after_fork=0 detect_deadlocks=0 exitcode=66 ${TSAN_OPTIONS:-}"
-               "EFS_TEST_TSAN=1") ;;
-    asan)
-        # verify_asan_link_order=0: the W159 slow-fsync LD_PRELOAD interposer
-        # loads before libasan in the daemons that test_pump_logging starts.
-        envs+=("ASAN_OPTIONS=log_path=$LOGDIR/$name.asan $LSAN detect_stack_use_after_return=1 verify_asan_link_order=0 exitcode=66 ${ASAN_OPTIONS:-}"
-               "UBSAN_OPTIONS=log_path=$LOGDIR/$name.ubsan print_stacktrace=1 halt_on_error=1 exitcode=67 ${UBSAN_OPTIONS:-}"
-               "EFS_TEST_SANITIZE=1" "EFS_SANITIZE=1") ;;
-    esac
-    case "${words[0]}" in
-    *.py) prog=(python3 "${words[@]}") ;;
-    *)    prog=("${words[@]}") ;;
-    esac
-    env "${envs[@]}" ${TO[@]+"${TO[@]}"} "${prog[@]}" >"$out" 2>&1
-    rc=$?
-    reason=$(classify "$name" "$rc")
-    dt=$(( $(date +%s) - t0 ))
-    if [ "$reason" = ok ]; then
-        echo "PASS $name (${dt}s)"
-    else
-        failed=$((failed + 1))
-        echo "FAIL $name: $reason (${dt}s)"
-        show_first "$name"
-        tail -5 "$out"
-    fi
-done <<<"$LIST"
-
-total=$(( $(date +%s) - t_all ))
-if [ "$run" -eq 0 ]; then
-    echo "VERDICT: FAIL (no entries selected)"
-    exit 1
-fi
-if [ "$failed" -eq 0 ]; then
-    echo "VERDICT: PASS ($run run, 0 failed, ${total}s)"
-    [ "$OWN_LOGDIR" = 1 ] && rm -rf "$LOGDIR"
-    exit 0
-fi
-echo "VERDICT: FAIL ($run run, $failed failed, ${total}s; logs in $LOGDIR)"
-exit 1
+# The supervisor owns every entry (including serial barriers) and is the
+# foreground process, so a signal to this gate reaches the supervisor.
+exec python3 "$HERE/tests/sanitizer_run.py" "$MODE" "$LOGDIR" "$OWN_LOGDIR" \
+    "$TIMEOUT" "${LSAN:-}" ${TO[@]+"${TO[@]}"} <<<"$LIST"

@@ -240,15 +240,19 @@ int main(void) {
  assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_NOT_PRIMARY&&!resolutions);
  reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;resolve_error=EFS_ERR_IO;
  assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_IO&&resolutions==1);
- /* any other answer, an ABORT, and the reservation's own decide are unchanged */
+ /* any other answer and an ABORT are unchanged */
  for(int i=0;i<2;i++) {
   int d=i?EFS_ERR_BUSY:EFS_OK;reset(&c,0);decide_error=d;verdict=EFS_TXN_ABORT;
   assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==d&&!reads&&!resolutions);
  }
  reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
  assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_ABORT)==EFS_ERR_PROTO&&!reads&&!resolutions);
+ /* the reservation's own decide is the same one: its COMMIT behind a recorded ABORT is run again, behind none it
+  * stays PROTO */
  ready(&c,2);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
- assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&!reads&&!resolutions);
+ assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&reads==1&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+ ready(&c,2);decide_error=EFS_ERR_PROTO;
+ assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&reads==1&&!resolutions);
 
  puts("append PREPARE: ordered floor/inode guards, one entry per group (64 lanes: 2 entries, not 67), every applied verdict before decision, refusal/abort cleanup and ambiguous COMMIT retention PASS");
  return 0;

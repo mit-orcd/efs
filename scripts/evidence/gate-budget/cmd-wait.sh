@@ -38,7 +38,7 @@ for run in $(seq $N); do
                  done; sleep 2;;
         esac
         before=$(written); s=$(date +%s.%N)
-        TMPDIR=$t unshare -rnm sh -c "$setup"' && exec timeout 300 "$@"' sh "${wrap[@]}" "$@" > "$O/$tag.log" 2>&1; rc=$?
+        TMPDIR=$t setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child sh -c "$setup"' && timeout 300 "$@"; exit $?' sh "${wrap[@]}" "$@" > "$O/$tag.log" 2>&1; rc=$?
         e=$(date +%s.%N); after=$(written)
         unload
         counts=$(/usr/bin/python3 -c 'import glob, struct, sys
