@@ -191,6 +191,17 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
 
 /* Live handler threads (accept path). Used to cap concurrent conns. */
 static volatile int g_live_conns;
+/* K106: 1 while the listener cannot take a new connection (descriptors, memory or the connection cap): the leader of a
+ * group that cannot be dialed is reachable only over connections already held, and heartbeats keep the followers from
+ * electing another. Set where accept() is refused; cleared by an accept that succeeds and by a probe that finds a
+ * descriptor free (the listener's own poll timeout), so it never outlives the cause for want of traffic. */
+static volatile int g_accept_starved;
+int server_accept_starved(void) { return __atomic_load_n(&g_accept_starved, __ATOMIC_ACQUIRE); }
+static void accept_starved_set(int on, const char *why)
+{
+    if (__atomic_exchange_n(&g_accept_starved, on, __ATOMIC_ACQ_REL) != on)
+        efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d)\n", on ? "set" : "cleared", why, g_live_conns);
+}
 /* Registered before thread creation, removed before close. Shutdown never
  * operates on a stale descriptor that another thread may have reused. */
 static pthread_mutex_t g_conn_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1624,7 +1635,16 @@ int main(int argc, char **argv)
             efs_telemetry_log(0, "listener poll: %s\n", strerror(errno));
             break;
         }
-        if (!ready) continue;
+        if (!ready) {
+            if (server_accept_starved()) { /* nobody is dialing: is a descriptor free? */
+                int probe = dup(server.listen_fd);
+                if (probe >= 0) {
+                    close(probe);
+                    accept_starved_set(0, "descriptor free");
+                }
+            }
+            continue;
+        }
         struct sockaddr_storage addr;
         socklen_t addrlen = sizeof(addr);
         int fd = accept(server.listen_fd, (struct sockaddr *)&addr, &addrlen);
@@ -1645,6 +1665,7 @@ int main(int argc, char **argv)
                 efs_telemetry_log(0,
                         "accept: %s (live_conns=%d); backing off\n",
                         strerror(errno), g_live_conns);
+                accept_starved_set(1, strerror(errno));
                 usleep(10 * 1000);
                 continue;
             }
@@ -1666,11 +1687,13 @@ int main(int argc, char **argv)
         if (live > EFS_SERVER_MAX_CONNS) {
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);
+            accept_starved_set(1, "connection cap");
             /* Over-cap: back off like EMFILE so a conn storm doesn't spin. */
             usleep(10 * 1000);
             continue;
         }
 
+        accept_starved_set(0, "accepted");
         if (!conn_register(fd)) {
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);
