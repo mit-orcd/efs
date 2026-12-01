@@ -1720,6 +1720,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_client_refresh.py rename
 	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k149_rename_stale_victim.py
+	python3 tests/test_k221_rename_unlinked_dest.py
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
