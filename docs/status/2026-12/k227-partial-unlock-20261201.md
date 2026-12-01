@@ -51,7 +51,8 @@ loopback, buffered I/O). Source: devel `05aab9b0c` plus this change (head in the
 | `tests/test_k227_partial_unlock_mounted.py`, one run, both mounts | FAIL at the first partial unlock: "refused slots [0..9], POSIX [5..9]" (1 of 1) | PASS, 50 checks |
 | same, eight copies at once, three rounds | not run | 24 of 24 PASS, 2.7 to 5.2 s each (alone 4.1 s) |
 | `test_lock` under ThreadSanitizer and under AddressSanitizer+UBSan | not run | PASS, no report |
-| `make test` | (see the hand-over note) | (see the hand-over note) |
+| `make test` (`fcstor006`, `make -j8 test`, source = this change) | not run | rc 0; the first run stopped at `test_k226_record_lock_release.py` (its server stub removed exact ranges only: the stub now cuts like the member), the second passed whole |
+| `test_k226_record_lock_release.py`: plain, `--mutants`, TSan, ASan | PASS | PASS, 20 of 20 mutants killed, no report |
 
 The mounted case: process A holds a lock on bytes 0-99 of a file in ten slots of ten bytes; a forked process, on A's
 mount and on the second mount in turn, asks `F_GETLK` and a non-blocking `F_SETLK` (write and read) for every slot after
