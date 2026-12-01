@@ -28181,6 +28181,7 @@ struct host_pub_unit {
     efs_ino_t ino;
     uint32_t ci0, n;
     uint64_t far; /* K190: its furthest record, chunk << 32 | the bytes of it the writer wrote (UINT32_MAX: unknown) */
+    uint8_t owed; /* K190: the file's size record carries an append end (K194), which far does not reach */
     uint8_t group[EFS_PUB_UNIT_MAX];
     uint8_t cmd[][HOST_REPORT_REC_LEN]; /* room for the unit's records: one for a plain record (K190) */
 };
@@ -28761,6 +28762,7 @@ static void host_pub_unit_reach(struct host_pub_unit *u, const struct efs_chunk_
 
     if (far > u->far)
         u->far = far;
+    u->owed |= size && size->owed_end;
 }
 
 /* How far the n records at r of one file reach, packed or not, as host_pub_unit.far; UINT64_MAX when no size covers
@@ -28945,6 +28947,36 @@ static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, 
             efs_telemetry_log(0, "raft-host: pub-cut ino=%llu claim=%llu to=%llu from ci=%u dropped=%u\n",
                               (unsigned long long)ino, (unsigned long long)claim, (unsigned long long)end, from,
                               dropped);
+    }
+}
+
+/* K190: a plain record the file's published size already covers claims no more than that size, so of a file's records
+ * only one past it raises the size. The size read is a floor (within a content epoch it only grows): too low only
+ * leaves a claim as it was. Claims stay for a file with one unit, an owed append end, an open append reservation or no
+ * unit past the floor, and for every multi-record unit: its id hashes its claims, so a re-sent REPORT must carry the
+ * same ones whatever the size is by then. */
+static void host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit *u, uint32_t cs)
+{
+    for (struct host_pub_unit *next; u; u = next) {
+        uint64_t gen, epoch, size;
+        uint32_t open = 0;
+        int owed = u->owed, past = 0, rc;
+        struct host_pub_unit *x;
+
+        for (next = u->next; next && next->ino == u->ino; next = next->next)
+            owed |= next->owed;
+        if (u->next == next || owed)
+            continue;
+        rc = efs_meta_apply_append_state(h->kv, u->ino, NULL, NULL, &open);
+        if ((rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) || open ||
+            efs_meta_apply_size_floor(h->kv, u->ino, ~0ull, &gen, &epoch, &size) != EFS_OK)
+            continue;
+        for (x = u; x != next; x = x->next)
+            past |= host_pub_far_end(x->far, cs) > size;
+        for (x = u; past && x != next; x = x->next)
+            if (x->n == 1 && host_pub_far_end(x->far, cs) <= size &&
+                rd64be(x->cmd[0] + HOST_PUB_EPOCH_AT) == epoch && rd64be(x->cmd[0] + HOST_PUB_INODE_GEN_AT) == gen)
+                host_pub_cut_units(x, 1, size);
     }
 }
 
@@ -29404,8 +29436,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         for (struct host_pub_unit *u = units; rc != EFS_OK && u; u = u->next)
             for (j = 0; u->n > 1 && j < u->n; j++)
                 host_pub_cut_lose(&cut, u->ino, rd32be(u->cmd[j] + 9), UINT64_MAX);
+        uint32_t cs = units ? host_report_chunk_size(h) : 0;
         if (cut.n && units)
-            host_pub_cut_apply(h, &cut, &units, host_report_chunk_size(h));
+            host_pub_cut_apply(h, &cut, &units, cs);
+        if (cut.rc == EFS_OK)
+            host_pub_narrow(h, units, cs);
 #if EFS_FAULTS
         efs_ino_t paused = cut.n && host_fault_report_paused(cut.v[0].ino) ? cut.v[0].ino : 0;
         if (paused) {

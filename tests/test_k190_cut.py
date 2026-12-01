@@ -3,8 +3,9 @@
 
 Compiles the real functions of src/server/raft_host.c: the per-group batch (push buffers, finish proposes in entries
 of HOST_PUB_BATCH_N records), the cut (nothing from the unit holding the first refused record past the file's size on,
-claims lowered to the kept records' written end; a refusal the size covers cuts nothing) and the placement of what is
-left. The proposals, the append state and the size read are stubs.
+claims lowered to the kept records' written end; a refusal the size covers cuts nothing), the narrowed claim (a plain
+record the file's size covers claims no more than it) and the placement of what is left. The proposals, the append state
+and the size read are stubs.
 """
 import os, shlex, subprocess, tempfile
 from pathlib import Path
@@ -200,6 +201,7 @@ static void gone(efs_ino_t ino, uint32_t from, uint32_t to)
     for (uint32_t ci = from; ci < to; ci++) { uint64_t got; assert(!packed(ino, ci, &got)); }
 }
 static void apply(void) { host_pub_cut_apply(&host, &c, &units, CS); }
+static void narrow(void) { host_pub_narrow(&host, units, CS); }
 /* "ino:ci " of every unit of a list */
 static const char *listed(const struct host_pub_unit *u)
 {
@@ -413,11 +415,66 @@ int main(void)
     assert(host_pub_place(&units, bat) == EFS_OK && !units && !strcmp(batched(), "50:1 "));
     assert(rd64be(bat[1].len ? bat[1].buf + HOST_REPORT_PREFIX_LEN + 13 : bat[0].buf + HOST_REPORT_PREFIX_LEN + 13) ==
            2ull * CS);
+    /* the narrowed claim: of a 4-chunk file, a plain record inside it claims 4 chunks, one past it keeps its claim */
     reset();
-    puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement PASS");
+    single(60, 0, full); single(60, 5, full); single(60, 3, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, floor_size); is(60, 3, 4, floor_size); is(60, 5, 6, full);
+    assert(floor_reads == 1 && floor_lanes == ~0ull);
+    /* ending at the size is inside it; one byte past, or an end the record does not tell, is past it */
+    for (uint32_t why = 0; why < 3; why++) {
+        reset();
+        part_chunk(60, 3, why == 2 ? 0 : 100 + why, 0, full); single(60, 5, full); floor_size = 3ull * CS + 100;
+        narrow();
+        is(60, 3, 4, why ? full : floor_size); is(60, 5, 6, full);
+    }
+    /* a claim is never raised */
+    reset();
+    single(60, 0, CS); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, CS);
+    /* left whole: a multi-record unit, while its plain neighbour is lowered */
+    reset();
+    unit(60, 0, 30ull * CS); single(60, 9, 30ull * CS); single(60, 29, 30ull * CS); floor_size = 10ull * CS;
+    narrow();
+    is(60, 0, 8, 30ull * CS); is(60, 9, 10, floor_size); is(60, 29, 30, 30ull * CS);
+    /* left whole: no record past the size, so no other record would carry the claim; and a file's one unit, unread */
+    reset();
+    single(60, 0, full); single(60, 1, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 2, full);
+    reset();
+    single(60, 0, full); single(61, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, full); is(61, 5, 6, full); assert(!floor_reads);
+    /* each file by its own records: the one with none past the size is not lowered by its neighbour's */
+    reset();
+    single(60, 0, full); single(60, 1, full); single(61, 0, full); single(61, 5, full); floor_size = 4ull * CS;
+    narrow();
+    is(60, 0, 2, full); is(61, 0, 1, floor_size); is(61, 5, 6, full);
+    /* left whole: an owed append end on either record, an open reservation or its read failing, an unread size, and a
+     * command of another epoch or FileID than the size read */
+    for (uint32_t why = 0; why < 8; why++) {
+        reset();
+        append_ino = 0; append_rc = 0; floor_size = 4ull * CS;
+        part_chunk(60, 0, CS, why == 0, full);
+        part_chunk(60, 5, CS, why == 1, full);
+        if (why == 2) append_ino = 60;
+        if (why == 3) append_rc = EFS_ERR_IO;
+        if (why == 4) floor_rc = EFS_ERR_IO;
+        if (why == 5) floor_epoch = 4;
+        if (why == 6) floor_gen = 10;
+        narrow();
+        is(60, 0, 1, why == 7 ? floor_size : full); is(60, 5, 6, full);
+    }
+    reset();
+    puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement, narrowed claim PASS");
     return 0;
 }
 '''
+once = fn('static void host_report_once(')
+assert (once.index('host_pub_cut_apply(h, &cut') < once.index('host_pub_narrow(h, units, cs);') <
+        once.index('host_pub_place(&units, bat)')), 'host_report_once does not narrow the claims before it proposes'
 with tempfile.TemporaryDirectory(prefix='efs-k190-cut-') as work:
     path = Path(work) / 'test.c'
     path.write_text(code)
