@@ -56,7 +56,7 @@ int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t a,uint32_t b,uint
 #define RDCACHE_STRIPES 1
 struct rdcache_ent {
     efs_ino_t ino; uint32_t ci; uint8_t *data; uint32_t len,tick;
-    uint64_t gen; int pending,pins;
+    uint64_t gen; int published,pending,pins;
 };
 static struct { struct rdcache_ent e[1][RDCACHE_WAYS];
     uint32_t tick; pthread_cond_t cv[1]; } g_rdcache;
@@ -146,12 +146,15 @@ int main(void) {
     uint64_t captured_key=efs_chunk_read_key(&map);
     map.read_view.parts[0].len++;
     assert(captured_key!=rdcache_map_gen(1,0));
-    assert(!rdcache_put_inner(1,0,buf,CS,0,captured_key));
-    assert(g_rdcache.e[0][0].gen==captured_key);
+    assert(!rdcache_put_inner(1,0,buf,CS,0,captured_key,1));
+    assert(g_rdcache.e[0][0].gen==captured_key&&g_rdcache.e[0][0].published);
     assert(g_rdcache.e[0][0].gen!=rdcache_map_gen(1,0));
     g_rdcache.e[0][0].pins=1;
     uint8_t *owned=malloc(CS);assert(owned);
-    assert(!rdcache_put_inner(1,0,owned,CS,1,rdcache_map_gen(1,0)));
+    assert(!rdcache_put_inner(1,0,owned,CS,1,rdcache_map_gen(1,0),0));
+    assert(g_rdcache.e[0][0].published); /* a pinned way keeps its bytes and what they are */
+    g_rdcache.e[0][0].pins=0;
+    assert(!rdcache_put_inner(1,0,buf,CS,0,captured_key,0)&&!g_rdcache.e[0][0].published);
     free(owned);free(g_rdcache.e[0][0].data);
     free(buf);puts("fence reads: mixed ages, dead-object skips, refresh failure, view keys and wire validation PASS");
 }

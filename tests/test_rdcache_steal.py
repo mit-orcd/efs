@@ -92,7 +92,7 @@ static void put(efs_ino_t ino, uint32_t ci)
 {
     static uint8_t src[LEN];
     memset(src, (int)(uint8_t)ci, sizeof(src));
-    (void)rdcache_put_inner(ino, ci, src, LEN, 0, 0);
+    (void)rdcache_put_inner(ino, ci, src, LEN, 0, 0, 0);
 }
 int main(void)
 {
@@ -102,7 +102,7 @@ int main(void)
     budget = 64;
     for (uint32_t i = 1; i <= 64; i++) {
         uint8_t bytes[LEN]; memset(bytes, (int)i, sizeof(bytes));
-        assert(!rdcache_put_inner((uint64_t)i * 4096 + 1, 0, bytes, LEN, 0, 0));
+        assert(!rdcache_put_inner((uint64_t)i * 4096 + 1, 0, bytes, LEN, 0, 0, 0));
     }
     assert(live == 64 && cached_bodies() == 64);
     for (uint32_t i = 1; i <= 64; i++) {

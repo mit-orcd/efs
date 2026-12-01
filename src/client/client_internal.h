@@ -64,6 +64,8 @@ int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope *
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
 void efs_buf_pressure_unlock(struct efs_qlock *stripe);
 void efs_buf_pressure_progress(void);
+/* In a wait scope: has the wait below ended? Asked without sleeping, between the drains a write() runs. */
+int efs_buf_pressure_overdue(void);
 /* Sleep until this waiter's notification. EFS_ERR_BUSY: at end_ms (0 none) or
  * the thread deadline, or, in a wait scope, B after the registration or the last
  * movement of moved_ms. Not a cancellation point. */
@@ -679,10 +681,12 @@ void efs_client_unit_end(efs_ino_t ino, uint64_t offset, uint64_t len,
 int efs_client_unit_wait_writers(efs_ino_t ino);
 /* Wait until begin would accept this write, following the REPORTs it waits
  * for. w is zeroed before the first call; one write keeps it across its
- * retries and ends it (efs_wait_end) if since_ms is set. EFS_ERR_BUSY: gave
- * up. */
+ * retries. From its first wait only the gates raised by then hold it, in begin
+ * too. EFS_ERR_BUSY: gave up. */
 int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
                               struct efs_wait *w);
+/* The write is over, waited or not: on its thread, after its last pass. */
+void efs_client_unit_gate_end(struct efs_wait *w);
 /* Phase 2b: snapshot the dirty set and report it to the primary (the flush
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);
@@ -816,8 +820,8 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
  * whose dcache body is gone). EFS_ERR_NET: a fragment was unreachable. */
 int efs_client_overlay_span(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                             uint32_t len, const struct efs_chunk_delta *d);
-/* Overlay dirty dcache bytes onto a fetched/zero chunk (have_base=0 ranges). */
-void efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
+/* Overlay dirty dcache bytes onto a fetched/zero chunk (have_base=0 ranges). 1 = a byte of buf was replaced. */
+int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
 int efs_dcache_flush_all(void);
 int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);

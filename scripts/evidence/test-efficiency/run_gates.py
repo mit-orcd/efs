@@ -28,17 +28,18 @@ def main():
     assert not out.is_relative_to(ROOT) and not scratch.is_relative_to(ROOT)
     out.mkdir(parents=True,exist_ok=False);scratch.mkdir(parents=True,exist_ok=True)
     sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    branch=subprocess.check_output(['git','rev-parse','--abbrev-ref','HEAD'],cwd=ROOT,text=True).strip()
     before=tracked();assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT,text=True)
     env=dict(os.environ,TMPDIR=str(scratch),EFS_TEST_JOBS=str(a.jobs),EFS_BUILD_JOBS='16',
-             EFS_GIT_ID=sha,EFS_GIT_DESCRIBE=sha,EFS_GIT_BRANCH='agent/test-eff-integration')
+             EFS_GIT_ID=sha,EFS_GIT_DESCRIBE=sha,EFS_GIT_BRANCH=branch)
     for key in ('EFS_TEST_TARGET','EFS_TEST_CMD_TIMEOUT','EFS_TEST_TSAN','EFS_TEST_SANITIZE','EFS_SANITIZE','EFS_LEAK_WRAP','EFS_TEST_CURSOR_CHECKPOINT','PYTHONPATH','LD_PRELOAD','MAKEFLAGS'):
         assert not env.get(key),('unexpected override',key)
-    manifest=dict(source=sha,tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],cwd=ROOT,text=True).strip(),
+    manifest=dict(source=sha,branch=branch,tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],cwd=ROOT,text=True).strip(),
         files=before,host=platform.node(),python=platform.python_version(),platform=platform.platform(),
         jobs=a.jobs,phase=a.phase,uptime=subprocess.check_output(['uptime'],text=True),
         environment={k:v for k,v in env.items() if k in ('TMPDIR','EFS_TEST_JOBS','EFS_FUSE_PREFIX','EFS_CLUSTER_SCRIPTS','CPATH','PKG_CONFIG_PATH','LD_LIBRARY_PATH')})
     (out/'identity.json').write_text(json.dumps(manifest,indent=2)+'\n')
-    tests=['tests/test_d39_shard_coverage.py','tests/test_gc_start_readiness.py','tests/test_k121_log_counts.py','tests/test_applied_checkpoint_processes.py','tests/test_d39_parallel.py','tests/test_applied_checkpoint_oracle.py']
+    tests=['tests/test_d39_shard_coverage.py','tests/test_gc_start_readiness.py','tests/test_gc_preferred_placement.py','tests/test_k121_log_counts.py','tests/test_applied_checkpoint_processes.py','tests/test_d39_parallel.py','tests/test_applied_checkpoint_oracle.py']
     commands=[]
     if a.phase=='build':commands=[['make','-j16','all'],['make','-j16','efsd'],['make','-j16','test-bins']]
     if a.phase=='focused':

@@ -56,6 +56,7 @@ static struct {
 static struct seg { struct efs_pack_object o; uint8_t *image; int unreadable; } seg[NSEG];
 static struct file { struct efs_pack_ref ref; uint32_t len; int held, gone, delta, unlinked; } file[NFILE];
 static uint32_t nseg, nfile, reads, outputs, attempts;
+static uint64_t held_checked[NFILE];
 static int fail_output;
 static uint64_t clock_ns = 1000000 * S;
 static uint64_t pk_now_ns(void) { return clock_ns; }
@@ -143,7 +144,18 @@ int efs_meta_pack_candidate(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, stru
     return EFS_OK;
 }
 int efs_lease_any(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
-{ (void)kv; (void)gen; return file[ino - 100].held; }
+{
+    (void)kv; (void)gen;
+    uint32_t i = (uint32_t)(ino - 100);
+    /* Frozen time and unchanged held state: the pass-over filter must prevent
+     * revalidating this source until the model advances time. Detect a broken
+     * filter on its first repeated refusal, before all 256 batch passes. */
+    if (file[i].held) {
+        assert(held_checked[i] != clock_ns && "held source revalidated without time advancing");
+        held_checked[i] = clock_ns;
+    }
+    return file[i].held;
+}
 '''
 
 compact = line('#define PK_SEG_WORK ') + fn('struct pk_file {', '\n};\n') + fn('static int pk_file_cmp(') + r'''
@@ -234,6 +246,7 @@ static void reset(void)
 {
     for (uint32_t i = 0; i < nseg; i++) free(seg[i].image);
     nseg = nfile = reads = outputs = attempts = 0;
+    memset(held_checked, 0, sizeof(held_checked));
     fail_output = cancel_rc = 0; cancel_bad = 0;
     free(pk.g[0].stuck); memset(&pk.g[0], 0, sizeof(pk.g[0]));
 }
@@ -520,10 +533,14 @@ with tempfile.TemporaryDirectory(prefix='efs-pack-progress-') as d:
             assert c2.count('> EFS_SEGMENT_MAX_SIZE) break;') == 1
         x = build(d, c2, a2, f'm{n}')
         try:
-            r = subprocess.run([x], capture_output=True, timeout=20).returncode
+            result = subprocess.run([x], capture_output=True, timeout=20)
+            r = result.returncode
         except subprocess.TimeoutExpired:
             r = 'timeout'
         assert r != 0, f'mutant survived: {name}'
+        if name == 'the scan ignores passed-over segments':
+            assert r != 'timeout', 'the repeated held-source refusal must fail deterministically'
+            assert b'held source revalidated without time advancing' in result.stderr, result.stderr
 print('pack compaction progress: past unmovable candidates and back to them, sources taken whole or not at all, '
       'dead bytes never grow, lone underfilled segment, backoff ends a batch, own pending admissions abandoned, '
       f'failed cancel resumed and stepped over; {len(MUTANTS)} mutants killed PASS')

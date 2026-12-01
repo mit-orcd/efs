@@ -4,6 +4,14 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 188 merge](ledger/20261130-028-wave-188.md): **merged into devel Nov 30 (gate `8f79de77b`)**
+- [Wave 186 merge](ledger/20261130-027-wave-186.md): **merged into devel Nov 30 (gate `f5d474bdc`)**
+- [K220 on a real network, gate room proposal, K176 limit](ledger/20261130-026-k220-network-gate-room.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
+- [K219 forced, K190 plan](ledger/20261130-025-k219-forced-k190-plan.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
+- [Wave 185 merge](ledger/20261130-024-wave-185.md): **merged into devel Nov 30 (gate `54ab8c21b`)**
+- [Wave 184 merge](ledger/20261130-023-wave-184.md): **merged into devel Nov 30 (gate `85ef89734`)**
+- [Non-root write() cost (row K220), K218 traced](ledger/20261130-022-write-getattr-k218-trace.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
+- [Wave 183 merge](ledger/20261130-021-wave-183.md): **merged into devel Nov 30 (gate `8e9fe1607`)**
 - [Wave 182 merge](ledger/20261130-020-wave-182.md): **merged into devel Nov 30 (gate `73f46aa14`)**
 - [Halted-member facts, rows K218 and K219](ledger/20261130-019-halted-member-facts.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 179 merge](ledger/20261130-018-wave-179.md): **merged into devel Nov 30 (gate `b5273cb1a`)**

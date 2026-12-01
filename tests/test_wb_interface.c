@@ -88,7 +88,8 @@ int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size,
                                   const char *buf)
 {
     (void)offset; (void)size;
-    assert(buf[0] == 'X' && t_deadline);
+    /* K171: a job has no total only when its submitter, in a scope, had none. */
+    assert(buf[0] == 'X' && (t_deadline || efs_wait_current()));
     pthread_mutex_lock(&gate_mu);
     put_calls++;
     seen_absolute = efs_wait_current() ? efs_wait_current()->absolute_ms : 0;

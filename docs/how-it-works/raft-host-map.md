@@ -246,13 +246,13 @@ Tests: `tests/test_append_prepare_batch.py` `tests/test_prepare_cohort.py` `test
 
 ## Transaction recovery and finisher
 
-Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log; the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
+Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log and retires the queued decisions, one `TXN_BATCH` per coordinator group (`host_fin_take`, `host_txn_retire_many`); the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
 
 State: the finisher ring under `h->fin_mu` with `fin_cv`; `h->rec_mark[]` under `h->rec_mu` (set by the apply path under `h->mu`, read by the GC thread); `rec_hot_next`/`rec_cold_next` are GC-thread cursors; decision-sweep continuations are GC-thread-only.
 
 Entry points: none public.
 
-Functions: `host_fin_add` `host_txn_retire` `host_resolve_send` `host_resolve_shards` `host_fin_one` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_decision_drive` `host_pins_finish` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
+Functions: `host_fin_add` `host_retire_send` `host_txn_retire` `host_txn_retire_many` `host_resolve_send` `host_resolve_shards` `host_fin_one` `host_fin_take` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_decision_drive` `host_pins_finish` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
 
 Logs: `raft-host` lines from `host_fin_one`, `host_txn_recover_one`
 
@@ -290,11 +290,11 @@ Tests: `tests/test_dir_migrate_route.py` `tests/test_dir_migrate_visibility.py`
 
 Does: The O_APPEND write path: reserve and prepare, decide, resolve, the atomic single-shard form, the batched form for a session's close-step, the transaction form and the abandon. `server_raft_host_append` serialises appenders per inode with a lock stripe and chooses between the forms.
 
-State: `host_append_locks[]` (a stripe of mutexes, initialised once under `host_append_once`; `server_raft_host_append` takes one per inode with `pthread_mutex_trylock` and answers BUSY when taken, then runs `host_append_owner` with it held); `host_append_queue` (K142, the leader-local ordered wait of `append_queue.c`: its own mutex, taken by the gate and nothing else, never with `h->mu` held); `host_append_ops` and `host_append_reserve_ops` are const tables; the rest is per call.
+State: `host_append_locks[]` (a stripe of mutexes, initialised once under `host_append_once`; `server_raft_host_append` takes one per inode with `pthread_mutex_trylock` and answers BUSY when taken, then runs `host_append_owner` with it held); `host_append_queue` (K142, the leader-local ordered wait of `append_queue.c`: its own mutex, taken by the gate and nothing else, never with `h->mu` held); `host_append_ops`, `host_retire_ops` (the barrier retirement: a COMMIT that meets its recorded ABORT is answered STALE, K219) and `host_append_reserve_ops` are const tables; the rest is per call.
 
 Entry points: `server_raft_host_append` `server_raft_host_append_holders`
 
-Functions: `host_append_extent` `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_session_admit_covered` `host_append_probe` `host_owner_row_unchanged` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_holds_open` `host_append_gate` `host_append_gate_done` `host_fault_aq_pause` `host_fault_append_reserve` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold` `host_fwd_append_holders` `server_raft_host_append_holders`
+Functions: `host_append_extent` `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_session_admit_covered` `host_append_probe` `host_owner_row_unchanged` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_retire_decide` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_holds_open` `host_append_gate` `host_append_gate_done` `host_fault_aq_pause` `host_fault_append_reserve` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold` `host_fwd_append_holders` `server_raft_host_append_holders`
 
 Logs: `append-abandon` (host_append_abandon); `raft-host` lines from `host_session_append_step`, `host_fault_append_hold`
 

@@ -206,7 +206,8 @@ static int efs_append_flush_report(const char *c,efs_ino_t ino) {(void)c;(void)i
 static uint64_t efs_open_append_handoff(efs_ino_t ino,int *publishing) {
  (void)ino;*publishing=(wait_at==PUBLICATION && armed()) || (me->park_woken && me->slept && !me->waited);return 0;
 }
-static int efs_open_append_published_wait(efs_ino_t ino) {
+static int efs_open_append_published_wait(efs_ino_t ino, struct efs_wait *w) {
+  (void)w;
  (void)ino;assert(!me->stripe_held && !me->staged);park();return EFS_OK;
 }
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,
