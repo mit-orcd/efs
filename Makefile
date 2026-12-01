@@ -310,6 +310,10 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_first
 	python3 tests/test_node_waiter_cut.py dial_answered
 	python3 tests/test_node_waiter_cut.py dial_answered_silent
+	python3 tests/test_node_waiter_cut.py dial_cuts_waits
+	python3 tests/test_node_waiter_cut.py answers_dial
+	python3 tests/test_node_waiter_cut.py answers_exchange
+	python3 tests/test_node_waiter_cut.py answers_probe
 	python3 tests/test_node_waiter_cut.py rdma
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_k190_cut.py
