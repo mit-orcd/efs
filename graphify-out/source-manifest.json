@@ -1127,6 +1127,9 @@
     "scripts/evidence/throughput-decay/test_stage_a_scope.py": 8,
     "scripts/evidence/throughput-decay/trace_windows.py": 4,
     "scripts/evidence/truncate-ebusy/capture.py": 11,
+    "scripts/evidence/two-restart/restart.py": 15,
+    "scripts/evidence/two-restart/summarize.py": 7,
+    "scripts/evidence/two-restart/trace.py": 2,
     "scripts/evidence/u1/probe_incomparable_order.py": 3,
     "scripts/evidence/u1/qualify_local.py": 6,
     "scripts/evidence/u1/seqwrite_compare.py": 4,
@@ -3936,6 +3939,9 @@
     "scripts/evidence/throughput-decay/test_stage_a_scope.py": "4f17fd168880c38edff9d3799ca161b9369bd78ee808c67eed62a0901e135aee",
     "scripts/evidence/throughput-decay/trace_windows.py": "c9664bf1ee75c5c2f1e6defa3b68cecd5d3103a47863bcbe9a35d430a62b1d26",
     "scripts/evidence/truncate-ebusy/capture.py": "9a8d30a0c6e850b0e3600c1a1751e77e9b6349b6743c633f8f148ce67f432517",
+    "scripts/evidence/two-restart/restart.py": "f41f7bde282c22bddc577f65db96f4996c0739c5d689b73b87ce841ba9bd26d7",
+    "scripts/evidence/two-restart/summarize.py": "e0e02c512daf2c50388fc941d9a368fabfbb48050f7f111ba9b108d9c57beac4",
+    "scripts/evidence/two-restart/trace.py": "0674798029833de43a93905013db20be234d5aa180a57bf2b14a209871fbba63",
     "scripts/evidence/u1/probe_incomparable_order.py": "d868d62b5f1c47601f4490d40fb7add746ed6b2077e667a9e374c5d600ed4336",
     "scripts/evidence/u1/qualify_local.py": "c653b7f69f257a574a158ba1c76179e0d6ba18e713f238e38fa4bbad6e4b1887",
     "scripts/evidence/u1/seqwrite_compare.py": "4f3ea5d1294a70b19fe1275f2bdf91598a5fcbc34d55ed4eb2f20da80980f1e9",
@@ -5585,10 +5591,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4449
+    "calls": 4463
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "4ea94628abfba35ac59b9d1af254b118e61c83b4"
+  "source_commit": "16f7d62d0bfb19f2346d62fe1fec946d965a5598"
 }
