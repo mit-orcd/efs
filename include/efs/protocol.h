@@ -474,7 +474,7 @@ struct efs_msg_pack_compact_reply {
  * 7 = the REPORT size record carries the owed append end and its epoch (K194);
  * 8 = the PUT reply carries whether room can come back and what was reclaimed (K176);
  * 9 = metadata replies carry "is a directory" and "not a directory" (K193);
- * 10 = the reservation request carries the time its caller has left (K211). */
+ * 10 = the reservation request carries the time its caller has left, and flags (K211). */
 #define EFS_PROTOCOL_VERSION 10u /* the reservation request carries its remaining time */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
@@ -1563,12 +1563,17 @@ struct efs_msg_inode_append {
     efs_export_id_t export_id;
     efs_ino_t ino;
     uint64_t len;
-    /* K211: milliseconds left of the caller's deadline at this send, stamped by
-     * the client's RPC loop on every send; 0 = no deadline stated or none left.
-     * Not part of the operation's identity: resends carry different values. */
+    /* K211: both fields are zeroed by whoever builds the request and written by
+     * the client's RPC loop on its own copy before each send. Neither is part of
+     * the operation's identity: resends of one operation carry different values.
+     * remaining_ms: left of the caller's deadline at this send; 0 = no deadline
+     * stated, or none left: never to be parked. */
     uint32_t remaining_ms;
-    uint32_t reserved; /* zero */
+    uint32_t flags; /* EFS_APPEND_F_* */
 };
+/* This call has followed a member's NOT_PRIMARY hint; set on every later send
+ * of the same call. */
+#define EFS_APPEND_F_HINTED 1u
 _Static_assert(sizeof(struct efs_msg_inode_append) == 32, "append request layout");
 /* K15/W64: len | EFS_APPEND_ABANDON abandons the identity in the ACK suffix
  * (same uuid/epoch/seq, same length) after its reserve outcome stayed

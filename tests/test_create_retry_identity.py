@@ -2,7 +2,8 @@
 """Production CREATE wrapper and retry loop preserve identity and real errors.
 Network outcomes and the identity allocator are mocked; request packing,
 CREATE construction, routing retry loop and status mapping are production code.
-The same loop stamps an O_APPEND reservation's remaining time on every send (K211).
+The same loop stamps an O_APPEND reservation's remaining time on every send and
+flags the sends that follow a hint (K211).
 """
 from pathlib import Path
 import re, subprocess, tempfile
@@ -39,7 +40,7 @@ static unsigned g_group_leader[2];
 static unsigned mode,sends,begins,ends,pauses;
 static unsigned char original[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];static uint32_t original_len;
 static int active;
-static uint64_t deadline_ms;static unsigned appends;static uint32_t stamped[4];
+static uint64_t deadline_ms;static unsigned appends,script;static uint32_t stamped[4],flagged[4];
 #define APPEND_LEN (sizeof(struct efs_msg_inode_append)+EFS_APPEND_ACK_LEN)
 static unsigned char append_first[APPEND_LEN];
 static void opid_retry_ack(void *packet,uint32_t length){(void)packet;(void)length;}
@@ -72,8 +73,8 @@ uint32_t efs_export_shard_of(efs_ino_t ino,uint32_t bits){return ino&((1u<<bits)
 int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *req,uint32_t len){
  if(type==EFS_MSG_INODE_APPEND){
   assert(c==&connection&&len==APPEND_LEN&&appends<4);unsigned char now[APPEND_LEN];memcpy(now,req,len);
-  size_t at=offsetof(struct efs_msg_inode_append,remaining_ms);
-  memcpy(&stamped[appends],now+at,4);memset(now+at,0,4);
+  struct efs_msg_inode_append a;memcpy(&a,now,sizeof(a));
+  stamped[appends]=a.remaining_ms;flagged[appends]=a.flags;a.remaining_ms=a.flags=0;memcpy(now,&a,sizeof(a));
   if(!appends)memcpy(append_first,now,len);else assert(!memcmp(append_first,now,len));
   appends++;sends++;return mode==0&&sends==1?-1:0;
  }
@@ -86,12 +87,14 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *req,uint32_t l
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **payload,uint32_t *len){
  assert(c==&connection&&active);
  if(mode==1&&sends==1)return -1;
+ if(script==1&&sends==2)return -1; /* a hint, then the reply lost */
  struct efs_msg_inode_reply *r=calloc(1,sizeof(*r));assert(r);
  *payload=r;*len=sizeof(*r);*type=appends?EFS_MSG_INODE_APPEND_REPLY:EFS_MSG_INODE_CREATE_REPLY;
  r->inode.ino=42;r->inode.parent=1;strcpy(r->inode.name,"unique");
  if(mode==4)r->status=EFS_INODE_RPC_EXIST;
  else if(mode==5||(mode==2&&sends==1))r->status=EFS_INODE_RPC_BUSY;
- else if(mode==3&&sends==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}
+ else if((mode==3||script==1)&&sends==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}
+ else if(script==2&&sends==1)r->status=EFS_INODE_RPC_NOT_PRIMARY; /* no hint to follow */
  return 0;
 }
 '''
@@ -134,28 +137,32 @@ int main(void){
  target[1]=0;
  assert(efs_client_rpc_symlink(1,1,"unique",target,2,0,0,NULL)==EFS_ERR_INVAL);
  assert(begins==before&&checks==session_checks&&sends==0);
- /* K211: send loss, reply loss and a redirect; each send carries the time left then. */
- for(mode=0;mode<4;mode++){
-  if(mode==2)continue;
+ /* K211: send loss, reply loss, a hint, a hint then a lost reply, a refusal without a hint; each send carries
+  * the time left then, and exactly the sends after a followed hint carry the flag. Every call starts clear. */
+ for(unsigned run=0;run<5;run++){
+  static const struct{unsigned mode,script,sends,flags[3];} want[5]={{0,0,2,{0,0}},{1,0,2,{0,0}},{3,0,2,{0,1}},{9,1,3,{0,1,1}},{9,2,2,{0,0}}};
+  mode=want[run].mode;script=want[run].script;
   unsigned char packet[APPEND_LEN],kept[APPEND_LEN];memset(packet,0,sizeof(packet));
   ((struct efs_msg_inode_append*)packet)->len=4096;memcpy(kept,packet,sizeof(packet));
   struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
   deadline_ms=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u+30000;
   sends=appends=0;struct efs_msg_inode_reply r;active=1;
   assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL)==EFS_OK);
-  assert(appends==2&&stamped[0]>25000&&stamped[0]<=30000);
-  assert(stamped[1]<=stamped[0]-1000&&stamped[1]>stamped[0]-5000);
+  assert(appends==want[run].sends&&stamped[0]>25000&&stamped[0]<=30000);
+  for(unsigned i=0;i<appends;i++)assert(flagged[i]==want[run].flags[i]);
+  for(unsigned i=1;i<appends;i++)assert(stamped[i]<=stamped[i-1]-1000&&stamped[i]>stamped[i-1]-5000);
   assert(!memcmp(packet,kept,sizeof(packet))); /* the caller's request is not written */
  }
+ script=0;
  for(unsigned past=0;past<2;past++){ /* no deadline, and one already passed: 0 */
   unsigned char packet[APPEND_LEN];memset(packet,0,sizeof(packet));
   ((struct efs_msg_inode_append*)packet)->remaining_ms=77;
   deadline_ms=past;mode=9;sends=appends=0;struct efs_msg_inode_reply r;
   assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL)==EFS_OK);
-  assert(appends==1&&stamped[0]==0);
+  assert(appends==1&&stamped[0]==0&&flagged[0]==0);
  }
  deadline_ms=0;active=0;
- puts("CREATE retry identity: send/recv loss, BUSY, leader redirect, real EEXIST and exhausted BUSY for files/directories/maximum symlinks; invalid targets rejected before admission PASS");puts("APPEND remaining time stamped per send PASS");return 0;
+ puts("CREATE retry identity: send/recv loss, BUSY, leader redirect, real EEXIST and exhausted BUSY for files/directories/maximum symlinks; invalid targets rejected before admission PASS");puts("APPEND remaining time stamped per send, followed hint flagged PASS");return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-retry-') as d:

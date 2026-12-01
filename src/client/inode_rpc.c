@@ -1221,10 +1221,11 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         (type==EFS_MSG_INODE_UNLINK && req_len==sizeof(mutation.unlink)+EFS_OPID_WIRE_LEN) ||
         (type==EFS_MSG_INODE_LINK && req_len==sizeof(mutation.link)+EFS_OPID_WIRE_LEN) ||
         (type==EFS_MSG_INODE_RENAME_AT && req_len==sizeof(mutation.rename)+EFS_OPID_WIRE_LEN);
-    /* K211: an append request is re-stamped with the time left before each send. */
-    int timed_append = type == EFS_MSG_INODE_APPEND &&
+    /* K211: before each send an append request is re-stamped with the time left, and says once this call has followed a hint. */
+    int stamped_append = type == EFS_MSG_INODE_APPEND &&
         req_len == sizeof(mutation.append) + EFS_APPEND_ACK_LEN;
-    if (identified_create || timed_append) { memcpy(create_retry,req,req_len);req=create_retry; }
+    int hinted = 0; /* this call has followed a NOT_PRIMARY hint */
+    if (identified_create || stamped_append) { memcpy(create_retry,req,req_len);req=create_retry; }
     /* A caller deadline bounds transient admission/routing refusals. A
      * fixed attempt count can expire first while the quorum is progressing.
      * Deadline-less library callers retain the existing finite cap. */
@@ -1253,13 +1254,17 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         }
         efs_metric_end(&pool_metric);
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
-        if (timed_append) { /* after the connection: a dial spends the caller's time */
+        if (stamped_append) { /* after the connection: a dial spends the caller's time */
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
             uint64_t now = (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
             uint64_t end = efs_client_rpc_deadline_ms(), left = end > now ? end - now : 0;
-            uint32_t ms = left > UINT32_MAX ? UINT32_MAX : (uint32_t)left;
-            memcpy(create_retry + offsetof(struct efs_msg_inode_append, remaining_ms), &ms, sizeof(ms));
+            struct efs_msg_inode_append a;
+            memcpy(&a, create_retry, sizeof(a));
+            a.remaining_ms = left > UINT32_MAX ? UINT32_MAX : (uint32_t)left;
+            if (hinted)
+                a.flags |= EFS_APPEND_F_HINTED;
+            memcpy(create_retry, &a, sizeof(a));
         }
         struct efs_metric_scope send_metric = efs_metric_begin(EM_RPC_SEND);
         int metric_send_rc = conn ? efs_conn_send_msg(conn, type, req, req_len) : -1;
@@ -1476,6 +1481,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             bypass_read_cache = 1;
             continue;
         }
+        hinted = 1;
         rpc_forget_leader(efs_raft_shard_group(shard), nid, r->primary_id);
         target = r->primary_id;
     }
