@@ -4819,3 +4819,37 @@ The mount runs 32 libfuse workers (idle 8, `main.c`); a worker costs a stack map
 | 256 | 346 | 0.00 s | 0.02 s | 64 of 64 | 66.5 s |
 
 It holds in this cell, so parking the request is not needed for it. Limit: the workers are not freed, only more of them exist; with more waiting writers than `max_threads` minus a few the stall returns (192 writers at 128 was not run). The bound is the processes and threads that write at the same time, not a time. No kernel limit was in the way (background-request limits apply to async requests; the writes are synchronous). Proposal, not built: default `max_threads` 128 (`main.c`, both places), the flush-behind slots (workers/4, at most 8) unchanged.
+
+## 54. Step 3: the early reply to a killed process's FLUSH is removed; `max_threads` 128 (Dec 1)
+
+**Verdict: PASS for what ran (`xorinox` mounted series, `intel2` `make test` and sanitizer runs below); supersedes the early reply of sections 48 to 53 (their numbers stay as the record of what it did).**
+Source `cb2a8c229` (devel `0b52686da`, wave 219, merged after the runs: documents, server and test changes outside the client files; the unit counts were rechecked on the merge). `efs-fuse` built on both hosts from the commit.
+
+### What is deleted
+`efs_fuse_flush_early`, `efs_fuse_flush_behind`, `efs_fuse_flush_behind_ino`, the `g_behind` slots and their cap (workers/4, at most 8), `efs_fuse_flush_workers`, the `/proc/<pid>/stat` exit check (`stat_killed_exiting`, `caller_killed_exiting`; the foreign pid-namespace question goes with it), the release gate for the flock and the lease CLOSE in `open.c` (the file is `e6d3a2457`'s again), the early branch of `ll_flush_run` (and with it the lookup-memo hold that belonged to it; the memo is held across `FLUSH` as on devel), `tests/test_k171_exit_flush.py` and its two sanitizer entries (catalogue 116 ASan, 102 TSan), 11 mutants of `pool_mutants.py`, the early-reply case of `test_k226_record_lock_release.py` (the file is devel's again). Source: `write.c` -113, `write.h` -9, `ll_run.c` -10, `open.c` -18 lines. The record locks are released at `FLUSH` after the data, as K226's piece does on devel. Kept from step 3: the cache-room renewal, `SETATTR` waits, stage rounds, and step 2's rule for `write()` and `fsync()`.
+`tests/test_k171_exit_overwrite.py` stays as the guard (half the files with `flock()`, half plain `open()`).
+
+### Why
+On this kernel the exiting task waits for the reply to its `FLUSH` even with `SIGKILL` pending (section 53: devel `waitpid()` after 20.06 s, second mount reads all of B's bytes; early reply: gone at once, 0 of B's bytes). Stored-data order comes before a prompt kill.
+
+### Results (`xorinox`, 3 daemons, two mounts, TCP, PUTs 20 s unless said)
+| Case | Result |
+|---|---|
+| `test_k171_exit_overwrite.py`, 8 files (4 `flock()`, 4 plain `open()`), `xorinox` and `intel2` | PASS: 0 of 16 reads other than B's bytes; second mount in after 40.1 s (8 exit flushes of 20 s PUTs, two rounds); `close()` at most 0.05 s |
+| `killed_mounted.py many` (40 files, members stopped, `SIGKILL`, resume after 70 s), 2 runs | **2 of 40** files not on the second mount after 130 s, both runs (step 3 with the early reply: 11 of 40; devel 2 of 40) |
+| `kill`: gone / reach | 20.02 s / 20.24 s; the second mount read the bytes when it was gone |
+| `close` (`SIGKILL` 2 s into an explicit `close()`) | gone 18.01 s, reach 18.23 s |
+| `dup` (three descriptors and a forked child, both killed) | gone 20.02 s, reach 20.24 s |
+| `silent5` (members stopped, back after 5 s) | gone 5.02 s, bytes reach 5.24 s |
+| `silent45` (back after 45 s) | gone **30.39 s**, status -9; the bytes were **not** on the second mount 170 s later; `fsync()` on the first mount published them |
+
+### What it costs (the limit, for the row)
+A process killed with unflushed data is gone only when its flush ends: 20 s in the 20 s-PUT case, at most B (30 s) after the cluster's last progress on a silent one (measured 30.39 s), and as long as a slow cluster keeps progressing (no total of its own). Step 2's rule (a pending `SIGKILL` ends the waits of `write()` and `fsync()`) does **not** reach the exit `FLUSH`: it has no interrupt watch, on devel either, so only the lack of progress ends it; its error (`EIO`) goes nowhere and the bytes stay dirty until a later `fsync()`, `close()`, memory pressure or unmount (the retry piece). A prompt kill with ordering kept needs a member to hold a foreign write `OPEN` while another session's flush is owed, or the late store made conditional on the generation the writer last saw (section 53): a later piece, not step 3.
+
+### Workers (`max_threads` default 128, idle 8 unchanged)
+`main.c`, both places (`efs_fuse_worker_config`, the option string); `test_fuse_workers.py` and `test_fuse_worker_options.py` say 128. Cost measured, 100 writers waiting for room on the first mount (PUT 8 s, 32 MiB cache): threads 14 before, 164 at the end of the 60 s window; resident memory 19 MiB before, 90 MiB at the end, so about 0.7 MiB per parked worker (the writers' own buffers included); the prober's longest `stat()` 0.00 s, `open()`+`read()` 0.02 s over 347 probes; 100 of 100 writers finished, longest `write()` 66.4 s. **Past the limit:** with 192 writers waiting the prober got no answer in the 290 s the run was allowed (the run was killed by its timeout; the leftover `efs-fuse` process was stopped by its pid): the stall of section 52 returns once the waiting writers outnumber the workers, as the limit of a thread count.
+
+### Gate (`intel2`, Rocky Linux 10, 8 CPUs, `EFS_TEST_JOBS=8`, source `cb2a8c229`)
+`make test`: 1000 commands, FAIL 2 (1207 s): `test_u4_wait_queue.py` (PASS alone, rerun; it needs the default `TMPDIR`) and `test_k201_mounted.py window tail` (`the hold ended before the look`: PASS 1 of 2 alone on the head; 6 of 6 PASS on the head in a later series against 6 of 6 FAIL on devel `0b52686da` built on the same host, so not caused by this change; cause not looked into). NOTRUN 11 (RDMA, valgrind: host limits). `test_k226_record_lock_release.py` plain, under TSan and under ASan/UBSan PASS; `test_k226_lock_release_mounted.py` PASS (5 s). Sanitizer gate: see the hand-over note (run after this text was written). Not run: `make test-all`, gcc 11, RDMA, other hosts.
+
+Reproduce: `scripts/evidence/k171/killed_mounted.py <tree> many | kill close dup | silent5 silent45`; `scripts/evidence/k171/parked_workers.py <tree> <writers> 60` (`EFS_K171_MAX_THREADS=N` for another limit). Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-release-gate/` (`SHA256SUMS`). The `xorinox` and `intel2` trees are removed after the runs.
