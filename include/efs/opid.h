@@ -66,6 +66,8 @@ void efs_opid_window_init(struct efs_opid_window *w,
 int efs_opid_lookup(const struct efs_opid_window *w, const struct efs_opid *id,
                     struct efs_opid_reply *out);
 
+/* A result at or below the watermark with no cached entry is one an acknowledgement covered: it is not stored
+ * (a lookup answers it as acknowledged) and EFS_OK is returned (K218). */
 int efs_opid_complete(struct efs_opid_window *w, const struct efs_opid *id,
                       const struct efs_opid_reply *reply);
 
