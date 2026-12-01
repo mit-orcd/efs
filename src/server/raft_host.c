@@ -11210,7 +11210,8 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
     for (j = 0; j < (int)nsh; j++)
         if (shards[j] == shard)
             break;
-    if (j == (int)nsh)
+    int unnamed = j == (int)nsh;
+    if (unnamed)
         shards[nsh++] = shard;
     struct host_resolve_miss miss;
     rc = host_resolve_shards(h, &rec->t, shards, nsh, dec, 0, &miss);
@@ -11219,6 +11220,11 @@ static void host_txn_recover_one(struct efs_raft_host *h, uint32_t shard,
         efs_telemetry_log(0, "raft-host: txn-recover shard=%u resolve sh=%u "
                 "dec=%d rc=%d refused=%u unanswered=%u (retry next pass)\n", shard, miss.sh, dec, rc,
                 miss.refused, miss.unanswered);
+        /* K148: the scan will not retry a younger record until it is HOST_REC_AGE_NS old, and a REPORT may be
+         * waiting on it: the finisher follows the group's next leader. It retires after `parts`, so a record
+         * found on a shard it does not name stays with the scan. */
+        if (miss.unanswered && !unnamed && now_ns() < txid_ns(&rec->t) + HOST_REC_AGE_NS)
+            host_fin_add(h, &rec->t, &rec->parts, coord, 0);
         return;
     }
     __atomic_fetch_add(&h->rec_resolved, 1, __ATOMIC_RELAXED);
