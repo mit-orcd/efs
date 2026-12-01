@@ -275,13 +275,20 @@ Archive SHA-256 values:
 | `f4-rdma.tar.gz` | `08795a55476c11fcdb68b8acd3fa36c7fd3ea5a1f03a11190930a2937064c9eb` |
 | `f4-harness-focused.tar.gz` | `84ce7d10a091aa7e4ca8da1abb852613bb9b536b87f3618356ceec6e74408d55` |
 
-Cleanup is scheduled after the reviewed merge. Preserve these sealed text
-archives, failures, manifests and source bundles; remove task-owned stores,
-generated payloads, dependency/build copies, transfer archives and private
-checkouts only after their source/ownership and inactive-process/mount checks.
-The external `cleanup-plan.json` names the exact paths; `PRUNED.txt` and cleanup
-receipts will record actual deletions. Shared dependencies and other sessions'
-work are excluded.
+Cleanup after the reviewed devel merge removed 35 task-owned Linux
+scratch trees, 8 reproducible source-transfer archives and the three completed
+agent checkouts. Source identities, tracked cleanliness, ownership and absence
+of active processes/mounts were checked before remote removal. Local source
+payloads and transfer copies were pruned after their metadata was preserved.
+Sealed text archives, original failures, measurements, manifests and verified
+source bundles remain at the external evidence location above. `PRUNED.txt`
+lists removed paths and cleanup receipts record the checks. Shared dependencies,
+other sessions' work and canonical uncommitted files were preserved.
+
+The integration checkout is retained only until this cleanup note is delivered
+and its final source bundle verified. `cleanup-local-integration.json` and
+`cleanup-complete.json` record that final removal; no task branch was created
+in the canonical repository.
 
 ## Remaining scope
 
