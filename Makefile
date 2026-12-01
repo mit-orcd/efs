@@ -1128,6 +1128,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_files_vanish.py
 	python3 tests/test_rename_budget.py
 	python3 tests/test_k206_namespace_size.py
+	python3 tests/test_k224_table_race.py
 	./tests/test_namespace_session
 	./tests/test_session
 	./tests/test_erasure
