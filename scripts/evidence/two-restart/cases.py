@@ -326,7 +326,7 @@ def one_run(k, c, a, worker, bulk, verify, down_s, quota, res):
 
 def run(k, tree, out, env, gib, cell, runs):
     assert cell in RESTART_CELLS or cell in ('one', 'bulk', 'stop-recovering')
-    quota = '%dG' % (2 * gib + 8)
+    quota = '%dG' % (2 * gib + (32 if cell.endswith('load') else 8))  # removed load files are reclaimed late
     down_s = float(os.environ.get('EFS_DOWN_S', '10'))
     result = {'gib_per_member': gib, 'cell': cell, 'runs': []}
     save = lambda: (out / 'result.json').write_text(json.dumps(result, indent=1))
