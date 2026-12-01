@@ -4,7 +4,7 @@ Item [K205](../k/K205.md). It follows the
 [reservation half](k205-append-once-20261201.md), which left the size report
 (`REPORT_PUBLISH`) of an `O_APPEND` `write()` waiting 30 s on a stopped member.
 
-**Verdict: PASS for the forced orders on TCP; RDMA, the gate hosts and `make test-all` NOTRUN.**
+**Verdict: PASS for the forced orders on TCP and RDMA; the gate hosts and `make test-all` NOTRUN.**
 
 ## What an application sees
 
@@ -19,7 +19,7 @@ it is resumed after the call has returned. Both calls are one process on one mou
 POSIX allows `fsync()` to fail when the data cannot be made durable. Here two of the group's three members were up the
 whole time and a new leader was elected in under a second.
 
-`fsync()` still takes 6.6 to 7.3 s while the member stays stopped. That is the data path: the fragment `PUT` to the
+`fsync()` still takes 6.6 to 7.3 s (TCP; 6.63 to 6.87 s on RDMA) while the member stays stopped. That is the data path: the fragment `PUT` to the
 stopped member is waited for before the chunk is marked degraded (`fsync-split flush_ms` is the whole call, then
 `2 of 3 durable; marked degraded`). Not changed here.
 
@@ -34,10 +34,12 @@ stopped member is waited for before the chunk is marked degraded (`fsync-split f
   Before, a forwarded batch that came back to this member (it became the leader) waited for a commit that needed this
   member's own log: the wait ended only at its 400 ms bound, and the report answered `BUSY`, outcome unknown. The
   number of log writes is unchanged; the order against the forward differs. Rates were not measured.
+  This second change alters no measured `fsync()` result: without it, with the first change, `fsync()` returned 0 in
+  8 of 8 runs in the same time. What it removes is the 400 ms `BUSY` and the mount's retry (3 of those 8 runs).
 
 A first version of the second change (commit `ae952f879`) gave as its reason that any new leader may need this
-member's log. That is wrong: a follower writes its log while a report holds it, and the build without that change
-passed the three-record case 3 of 3. `c97326bd7` replaces it.
+member's log. That is wrong: a follower writes its log while a report holds it, and `ae952f879` built without that
+change passed the two-record case (the three-record case's predecessor) 3 of 3. `c97326bd7` replaces it.
 
 No format change.
 
@@ -65,26 +67,99 @@ The two conditions set for this change:
 2. **Whether a `STALE` answer to the resend can reach the caller as an errno.** By reading `src/client/write.c`: the
    report loop answers `STALE` by taking the map again and replaying, never with an errno. A forward that was cut and
    got no verdict returns `EIO` to the member, and the mount then asks for the report's recorded outcome; `fsync()`
-   fails only if that stays unknown. No forced run reached either: every resend answered `OK`.
+   fails only if that stays unknown. This is by reading only. On `c97326bd7` no run produced a `STALE`
+   or a failed resend, and the one mounted order in which a resend meets its own committed copy was not forced.
+
+What the `STALE` replay does to an `O_APPEND` `write()`, by reading `stale_repull_replay`: a record the pulled chunk
+row shows as applied leaves the report; any other is rebuilt for the same chunk and range. No new append reservation
+is taken there, so the bytes cannot land at a second offset. Not exercised by these runs.
 
 ## Results
 
-Host `intel1` (x86-64, 8 CPUs, gcc 14.3.1, Rocky), six `efsd` on loopback TCP, two mounts, buffered I/O, ports 18700
-to 18799. Trees are `git archive` of a commit with the two trace patches applied; the binaries carry no build ID.
+Each run: six `efsd` on one host, two mounts, buffered I/O, one `fsync()` caller, the member holding the forwarded
+report stopped until the call returned. Trees carry the two trace patches; the binaries carry no build ID. "Without
+the ordering" is `c97326bd7` with `if (pass && away) {` made `if (pass && away && 0) {`. Release orders: the held copy
+released at once, once the member caught up as a follower, and once it leads the group again.
 
-@@RESULTS@@
+### TCP: `intel1` (x86-64, 8 CPUs, gcc 14.3.1, Rocky 10.2, kernel 6.12.0-211.67.1.el10_2), ports 18700 to 18799
 
-In every release order the held first copy, released after the call had returned, changed nothing: released at once or
-once the member had caught up as a follower it answers `NOT_PRIMARY`; released when the member leads again it is
-appended, and its apply answers `STALE` (the ticket was settled).
+| tree | case | release orders | runs | `fsync()` |
+| --- | --- | --- | --- | --- |
+| `c97326bd7` | three records | all three | 9 | 0 in 9, 6.55 to 7.32 s |
+| `c97326bd7` | append | all three | 9 | 0 in 9, 6.74 to 7.16 s |
+| devel `73b759e8a` | three records | at once | 3 | -1 `EIO` in 3, 30.002 to 30.003 s |
+| devel `73b759e8a` | append | all three | 9 | -1 `EIO` in 9, 30.12 to 30.14 s |
+| devel `73b759e8a` | two records | at once | 3 | -1 `EIO` in 3, 30.0 s |
+| `c97326bd7` without the ordering | three records | at once | 8 | 0 in 8, 6.56 to 7.23 s |
+| `ae952f879` (superseded) | two records and append | all three | 18 | 0 in 18 |
+| `ae952f879` without its ordering change | two records | at once | 3 | 0 in 3, 6.6 to 7.3 s |
+
+The forwarded frames were 457 bytes (two records) in the three-record case and 239 bytes (one record) in the append.
+
+* On `c97326bd7` the resend came to the forwarder itself (it had become the leader) in 9 of 18 runs: three records 6
+  of 9, append 3 of 9. Each applied 1 to 3 ms after its append; no report receipt was negative and the mount resolved
+  no report. Resends to another leader answered `OK`.
+* Without the ordering, 3 of 8 resends came to the forwarder itself: each applied 401 ms after its append, the report
+  answered `BUSY` (-13), outcome unknown, and the mount retried.
+
+### RDMA: `fcstor006` (24 CPUs, gcc 11.5.0, `mlx5_0`, Ethernet link layer), ports 18400 to 18499
+
+| tree | case | release orders | runs | `fsync()` |
+| --- | --- | --- | --- | --- |
+| `c97326bd7` | three records | at once, leader (3 each) | 6 | 0 in 6 |
+| `c97326bd7` | append | at once | 3 | 0 in 3 |
+| devel `73b759e8a` | three records | at once | 3 | -1 `EIO` in 3, 30.004 to 30.007 s |
+| devel `73b759e8a` | append | at once | 3 | -1 `EIO` in 3, 30.047 to 30.052 s |
+
+The nine runs on `c97326bd7` took 6.63 to 6.87 s. The resend came to the forwarder itself in 5 of 9 (0 to 1 ms from
+append to apply); no report receipt was negative and the mount resolved no report. The follower release order was not
+run on RDMA.
+
+### The held first copy
+
+In no run did the held copy, released after the call had returned, change anything:
+
+| released | answer |
+| --- | --- |
+| at once, or as a caught-up follower | `NOT_PRIMARY` |
+| at once, on RDMA, two of the three-record runs | `BUSY`: the resumed member still believed it led, appended in its old term, was overtaken, and the entry never applied (the one apply seen after it is the resent copy) |
+| when the member leads again | appended; the apply answers `STALE` (the ticket was settled) |
+
+### Binaries (sha256, `efsd` / `efs-fuse` / `efs-mgmt`)
+
+```
+TCP devel 73b759e8a
+95edc7ef21455b03425c8d9e5725a50a002cb44a5fb381b549cfb3b73b738c72
+54b00248658a402a289815050107c7a92dc5237e89832cac499833d688274977
+98498a4c45a649fda699a88202f7c358ad901f0d08c1bdfd2dce3ca0e31b35b9
+TCP c97326bd7
+2477212eaf2deb2b35c59cf7b434d69202e8b581bc170da47a497aca45d3a6c8
+eb1ebb243aa31211193320d99104c5b76da80f35b68189c5d5ba197062eb04ef
+9b971ec8df17b3112e05aef58d348b48f2e607b2178e942a3f7901cf21e1c035
+TCP c97326bd7 without the ordering (efsd)
+b2e7116f3042170ad3f84fa5a8e4863d454e8872ddee2e94ba1e1d56bde0b49f
+RDMA c97326bd7
+274026cd50e74df2ba9fa6dc23bb8a904e89a69b623835ca0b036b9a9655c784
+7174a9825fd1957551d04a99de7181e5c92536301b06023507214e5cbec70880
+b915fd9ece8bc3fd64bd29ecfbacb475ba7e2f389f3a310ed106df37fbe5ee45
+RDMA devel 73b759e8a
+8727a7b09d18d23602225c8b9841f85efbaa5872969894571037fc56a12db7ce
+01c7111f13a022c5f70dd31eea5f2bbd5bec5c34b5f11fd37b7a34010035f5ba
+2f2073b6d09fd5699ced14d7b5221d2d685a536fbd84f1e8b4670e1dd8fe72e0
+```
+
+### Checks
 
 @@CHECKS@@
 
 ## Not covered
 
+* A report holding a record that settles a deleted file's ticket is still not sent again. By reading, `fsync()` of a
+  file in that report (the deleted one, or another sharing the frame) can still return -1 `EIO` after 30 s when the
+  member holding it stops, as on devel. Not forced.
 * The order "the first copy committed, then the resend" is covered by the apply test only (`published`, second apply
   `OK`); no mounted run forces it.
-* RDMA, gate hosts, `make test-all`, rates.
+* Gate hosts, `make test-all`, rates; the follower release order on RDMA.
 * A failed log write at the early release is covered by the slice test, not by a run.
 * A batch led by this member when the order is chosen that loses its leadership before it is proposed is forwarded
   under the hold, as before.
@@ -104,6 +179,11 @@ ORDERS="at-once follower leader" CASE=stopped-scatter sh scripts/evidence/k205/r
 The out directory must not exist. For the devel rows copy `forced_prepare.py` and `run_report_copy.sh` from this
 commit into the devel tree. The build "without the ordering" is the tree with `if (pass && away) {` in
 `host_report_submit` changed to `if (pass && away && 0) {`. Remove the trees and out directories afterwards.
+
+On RDMA the same commands take `rdma` and your port range (here
+`... run_report_copy.sh "$PWD" /tmp/k205-report 18400-18499 rdma 3`). On `fcstor006` the tree was the unpacked
+`efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit>`, built with `EFS_FUSE_PREFIX` set to the
+host's libfuse; the devel tree there took `forced_prepare.py` and `run_report_copy.sh` from `c97326bd7`.
 
 Unit checks: `make tests/test_k122_late_report && ./tests/test_k122_late_report`, `python3
 tests/test_txn_batch_apply.py`, `python3 tests/test_report_log_coverage.py`, and in a disposable built tree `python3
