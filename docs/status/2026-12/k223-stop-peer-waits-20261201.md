@@ -112,6 +112,16 @@ and run the harness: exit 0, the mutant survives (with the case, it fails on the
 (`case45.sh`, its output, the patches), `SHA256SUMS` sha256
 `de761b389357a1b2b73ed637c56e66f778fda5ff614497d1dc554d6653e00d15`.
 
+**PASS** on the commit that carries that comment (`0ce05b609`: devel `14e68cbd0`, the comment and the paragraph above;
+no product change), fcstor011, gcc 11.5.0, Python 3.9.25: `py_compile` and the harness; the harness 40 of 40 clean under
+ThreadSanitizer and 40 of 40 under ASan/UBSan; `mutants.py` 12 of 12 killed, `handshake after stop` on the case's
+assertion. Full gate NOTRUN. Reproduce: [`build.sh`](../../../scripts/evidence/k219/build.sh) `RUNDIR head`, source
+`RUNDIR/env`, then in `RUNDIR/head` run `python3 tests/test_peer_pool_deadline.py` (40 times each with
+`CC="gcc -fsanitize=thread -fno-sanitize-recover=all"` and with `-fsanitize=address,undefined`) and, in a private network
+namespace, `python3 scripts/evidence/k223/mutants.py RUNDIR/head`; delete `RUNDIR`. `tests/faults/efsd` sha256 prefix
+`3f4b55b16d2f5238`, `efs-fuse` `75dc35d6a3a7fcf4`. fcstor011 `~/efs-artifacts/k223-case-20261201/checks.tar.gz`,
+`SHA256SUMS` sha256 `3c7832a6607799cb61ed87c55d3a699e2c1bfb422e311e34351066ddfcccb356`.
+
 Commands: [`followups.sh`](../../../scripts/evidence/k223/followups.sh) `RUNDIR` (its header lists the inputs; build
 and patches as under Method, `devel` and `head`). About 15 minutes. The `head` tree of the checks was built from a patch
 without `docs/`, which fails the settings inventory check, so `make test` ran on a tree from the full patch (`full`, same
