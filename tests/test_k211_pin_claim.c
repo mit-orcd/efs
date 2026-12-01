@@ -9,12 +9,17 @@
  *     aborted and not retired; under a decided COMMIT, or retired or reclaimed, it is stored. So is it BUSY while
  *     another transaction holds an intent on the inode row, as every transaction that moves the watermark does from
  *     its first PREPARE to its RESOLVE; a resent copy of a standing pin meets neither;
- *   - a release of the tail reservation (K191) leaves a hole instead where such a claim reaches into it.
+ *   - a release of the tail reservation (K191) leaves a hole instead where such a claim reaches into it and a lower
+ *     reservation stays open; the only open one is released.
  * Same fixtures and entry points as test_pub_stage.c; every shard shares one memory KV. */
 #define main pub_stage_main
 #include "test_pub_stage.c"
 #undef main
 #include "efs/kv_key.h"
+#include "efs/kv_lsm.h"
+#include <dirent.h>
+#include <unistd.h>
+#include "test_tmpdir.h"
 
 static struct efs_opid g_appender;
 
@@ -596,7 +601,6 @@ static void test_pin_before_the_reservation_prepares(void)
 
     start(&f);
     mint(&g_pin, 39);
-    struct efs_txn_parts parts = parts_for(&f, &g_pin);
     g_f = &f;
     g_rc[2] = EFS_ERR_PROTO;
     arm(EFS_KV_KIND_INODE, 0, pin_before_the_row);
@@ -652,24 +656,150 @@ static void test_release_under_a_pin(void)
     efs_kv_mem_free(f.kv);
 }
 
-/* The cost of the same rule: with the tail as the only open reservation a release would take its bound away and leave
- * nothing stuck, and it is a hole all the same. The failed append lengthens the file past the pin's claim. */
+static int cursor_is(const struct fixture *f, uint64_t watermark, uint32_t open)
+{
+    uint64_t w = 0, frontier = 0;
+    uint32_t n = 0;
+    return efs_meta_apply_append_state(f->kv, f->ino, &w, &frontier, &n) == EFS_OK && w == watermark && n == open;
+}
+
+/* st_size: the row's size and every lane's end, as stat() collects them. */
+static uint64_t size_of(const struct fixture *f)
+{
+    struct coord_ctx cc = {f->kv, 0};
+    struct efs_meta_stat st;
+    return efs_meta_apply_getattr(f->kv, f->ino, coord_fn, &cc, &st) == EFS_OK ? st.size : 0;
+}
+
+/* With the tail as the only open reservation the cursor and its bars go with it: nothing bounds the publication, so
+ * the range is taken back (K191) and the failed append leaves no length behind. */
 static void test_release_of_the_only_reservation_under_a_pin(void)
 {
     struct fixture f;
     struct efs_txid t;
-    uint64_t off = 0;
+    uint64_t off = 0, next = 0;
 
     start(&f);
     CHECK(reserve(&f, 1, &off) == EFS_OK, "one reservation");
     mint(&t, 50);
     struct efs_txn_parts parts = parts_for(&f, &t);
     CHECK(pin_claim(&f, &t, &parts, off + 50) == EFS_OK, "pin into it");
-    CHECK(abandon(&f, 1, 51) == EFS_OK, "abandoned");
+    CHECK(abandon(&f, 1, 51) == EFS_OK && size_of(&f) == off, "released: the size does not grow");
+    CHECK(reserve(&f, 2, NULL) == EFS_ERR_BUSY, "a new reservation waits for that publication");
     publish_under_the_pin(&f, &t, off + 50);
-    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK && f.row.base_size == off + 100,
-          "a hole: the size ends at the failed append's end, not at the claim");
+    CHECK(size_of(&f) == off + 50 && reserve(&f, 3, &next) == EFS_OK && next == off + 50,
+          "the size is its claim, and the next reservation starts there");
     efs_kv_mem_free(f.kv);
+}
+
+/* The same where an earlier reservation ended while this one was open: the cursor still goes with the last one. */
+static void test_release_of_the_last_open_reservation_under_a_pin(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0, tail = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK, "two reservations");
+    CHECK(efs_meta_apply_append_resolve(f.kv, f.ino, off, EFS_META_APPEND_ABORTED_HOLE) == EFS_OK &&
+          cursor_is(&f, tail + 100, 1), "the lower one ends first");
+    mint(&t, 60);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, tail + 50) == EFS_OK, "pin into the open one");
+    CHECK(abandon(&f, 2, 61) == EFS_OK && size_of(&f) == tail && cursor_is(&f, 0, 0), "released, no cursor left");
+    publish_under_the_pin(&f, &t, tail + 50);
+    CHECK(size_of(&f) == tail + 50, "the size is its claim");
+    efs_kv_mem_free(f.kv);
+}
+
+/* Committed and not yet applied: the claim counts. */
+static void test_release_under_a_committed_pin(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0, tail = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK, "two reservations");
+    mint(&t, 52);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, tail + 50) == EFS_OK && stage_one(&f, &t, &parts, 0xB1, tail) == EFS_OK,
+          "pin into the tail one, a stage that claims nothing past it");
+    decide(&f, &t, &parts, EFS_TXN_COMMIT);
+    CHECK(abandon(&f, 2, 53) == EFS_OK && cursor_is(&f, tail + 100, 1), "a hole: the watermark stays");
+    finish(&f, &t, &parts, EFS_TXN_COMMIT);
+    CHECK(gen_of(&f, 1) == G(1, 0xB1) && efs_meta_apply_check(f.kv) == EFS_OK, "and the commit applies");
+    efs_kv_mem_free(f.kv);
+}
+
+/* The hole stays after its publication aborts: the file shrinks over it and takes the next append. */
+static void test_hole_whose_pin_aborts(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0, tail = 0, next = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK, "two reservations");
+    mint(&t, 54);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, tail + 50) == EFS_OK, "pin");
+    CHECK(abandon(&f, 2, 55) == EFS_OK && cursor_is(&f, tail + 100, 1), "a hole");
+    decide(&f, &t, &parts, EFS_TXN_ABORT);
+    finish(&f, &t, &parts, EFS_TXN_ABORT);
+    CHECK(efs_meta_apply_append_resolve(f.kv, f.ino, off, EFS_META_APPEND_ABORTED_HOLE) == EFS_OK &&
+          size_of(&f) == tail + 100, "the last open one ends: the hole counts in the size");
+    CHECK(shrink(&f) == EFS_OK && epoch_fence(&f) == EFS_OK && size_of(&f) == CS / 2, "ftruncate");
+    CHECK(reserve(&f, 3, &next) == EFS_OK && next == CS / 2, "the next append starts at the new size");
+    CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+    efs_kv_mem_free(f.kv);
+}
+
+static int copy_row(void *to, const uint8_t *key, uint32_t klen, const uint8_t *val, uint32_t vlen)
+{
+    return efs_kv_put(to, key, klen, val, vlen) != EFS_OK;
+}
+
+/* The release plan reads stored rows only: the same answer from a store written out, closed and opened again. */
+static void test_release_after_a_store_reopen(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    uint64_t off = 0, tail = 0;
+    struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    char dir[EFS_TEST_PATH];
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK && reserve(&f, 2, &tail) == EFS_OK, "two reservations");
+    mint(&t, 56);
+    struct efs_txn_parts parts = parts_for(&f, &t);
+    CHECK(pin_claim(&f, &t, &parts, tail + 50) == EFS_OK, "pin");
+    efs_test_path(dir, sizeof(dir), "efs-k211-reopen-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "scratch directory");
+    struct efs_kv *disk = efs_kv_lsm_open(dir, &cfg);
+    CHECK(disk && efs_kv_scan(f.kv, copy_row, disk) == EFS_OK, "write out");
+    if (!disk)
+        return;
+    efs_kv_lsm_close(disk);
+    efs_kv_mem_free(f.kv);
+    f.kv = efs_kv_lsm_open(dir, &cfg);
+    CHECK(f.kv != NULL, "reopen");
+    if (!f.kv)
+        return;
+    CHECK(abandon(&f, 2, 57) == EFS_OK && cursor_is(&f, tail + 100, 1), "a hole");
+    publish_under_the_pin(&f, &t, tail + 50);
+    efs_kv_lsm_close(f.kv);
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d)) != NULL;) {
+        char path[EFS_TEST_PATH + 256];
+        if (e->d_name[0] == '.')
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        CHECK(unlink(path) == 0, "store file removed");
+    }
+    if (d)
+        closedir(d);
+    CHECK(rmdir(dir) == 0, "scratch directory removed");
 }
 
 /* Pins that take nothing back with them: one that claims up to the reservation's start, and one of a transaction
@@ -717,7 +847,7 @@ static int cleanup(struct fixture *f, uint64_t off, uint64_t tag)
 static void test_pin_during_a_release(int before, int fenced)
 {
     struct fixture f;
-    uint64_t off = 0, tail = 0, next = 0;
+    uint64_t off = 0, tail = 0;
 
     start(&f);
     /* A content epoch other than the new file's, which the release has to take from the row. */
@@ -734,16 +864,35 @@ static void test_pin_during_a_release(int before, int fenced)
     if (before) {
         CHECK(g_tail_claim_rc == EFS_OK, "pin admitted");
         CHECK(rc == EFS_ERR_BUSY, "so the release aborts");
-        uint64_t watermark = 0, frontier = 0;
-        uint32_t open = 0;
-        CHECK((fenced ? cleanup(&f, tail, 46) : abandon(&f, 2, 46)) == EFS_OK &&
-              efs_meta_apply_append_state(f.kv, f.ino, &watermark, &frontier, &open) == EFS_OK &&
-              watermark == tail + 100 && open == 1, "and the retry leaves a hole");
+        CHECK((fenced ? cleanup(&f, tail, 46) : abandon(&f, 2, 46)) == EFS_OK && cursor_is(&f, tail + 100, 1),
+              "and the retry leaves a hole");
         publish_under_the_pin(&f, &g_pin, g_claim);
     } else {
         CHECK(g_tail_claim_rc == EFS_ERR_BUSY, "under the release's transaction: BUSY");
-        CHECK(rc == EFS_OK && reserve(&f, 3, &next) == EFS_OK && next == tail, "released");
+        uint64_t next = 0;
+        CHECK(rc == EFS_OK && cursor_is(&f, tail, 1), "released");
+        CHECK(fenced || (reserve(&f, 3, &next) == EFS_OK && next == tail), "and the next reservation gets it");
     }
+    efs_kv_mem_free(f.kv);
+}
+
+/* The only open reservation, and a pin applied after the release read its rows: the release still commits. */
+static void test_pin_during_a_lone_release(int fenced)
+{
+    struct fixture f;
+    uint64_t off = 0;
+
+    start(&f);
+    CHECK(reserve(&f, 1, &off) == EFS_OK, "one reservation");
+    g_f = &f;
+    g_claim = off + 50;
+    mint(&g_pin, 58);
+    g_tail_claim_rc = EFS_ERR_PROTO;
+    arm(EFS_KV_KIND_INODE, 0, pin_before_the_release);
+    CHECK((fenced ? cleanup(&f, off, 59) : abandon(&f, 1, 59)) == EFS_OK && !g_hook, "released");
+    CHECK(g_tail_claim_rc == EFS_OK && size_of(&f) == off, "pin admitted, the size does not grow");
+    publish_under_the_pin(&f, &g_pin, g_claim);
+    CHECK(size_of(&f) == off + 50, "the size is its claim");
     efs_kv_mem_free(f.kv);
 }
 
@@ -764,10 +913,17 @@ int main(void)
     test_pin_before_the_reservation_prepares();
     test_release_under_a_pin();
     test_release_of_the_only_reservation_under_a_pin();
+    test_release_of_the_last_open_reservation_under_a_pin();
+    test_release_under_a_committed_pin();
+    test_hole_whose_pin_aborts();
+    test_release_after_a_store_reopen();
     test_release_beside_pins_that_do_not_count();
     test_pin_during_a_release(1, 0);
     test_pin_during_a_release(1, 1);
     test_pin_during_a_release(0, 0);
+    test_pin_during_a_release(0, 1);
+    test_pin_during_a_lone_release(0);
+    test_pin_during_a_lone_release(1);
     if (failures) {
         fprintf(stderr, "test_k211_pin_claim: %d failures\n", failures);
         return 1;

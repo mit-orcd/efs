@@ -79,6 +79,7 @@ struct efs_raft_disk {unsigned depth;};
 #define EFS_ERR_NOT_PRIMARY -10
 struct efs_raft_host {pthread_mutex_t mu;void *kv;struct efs_raft_disk *disk;struct efs_raft r[3];};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
+static __thread unsigned host_ok_unapplied; /* K211: host_append_prepare reads it; nothing here counts */
 struct efs_meta_append_image {uint8_t key[64];uint32_t klen,expected_len,new_len;int op;uint8_t expected[1024],value[1024];};
 struct efs_meta_append_ops {
  int (*prepare)(void *,const struct efs_txid *,const struct efs_txn_parts *,const struct efs_meta_append_image *);
