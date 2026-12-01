@@ -294,10 +294,12 @@ static int dcache_cycle_verdict(efs_ino_t ino, uint32_t ci,
 
 
 /* chunk_keys / chunks realloc under set/reserve. Lookups must hold idx_mu. */
-static int export_chunk_exists(efs_ino_t ino, uint32_t ci)
+static int export_chunk_exists(efs_ino_t ino, uint32_t ci, int *grow)
 {
     pthread_mutex_lock(&g_client.idx_mu);
     int ok = (efs_export_get_chunk(&g_client.export, ino, ci, NULL) == 0);
+    if (ok)
+        *grow = efs_export_needs_chunk_grow(&g_client.export);
     pthread_mutex_unlock(&g_client.idx_mu);
     return ok;
 }
@@ -6495,16 +6497,17 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
      * that stale rdcache entry and loses the just-written update. */
     efs_rdcache_invalidate(ino, ci);
 
-    if (!export_chunk_exists(ino, ci)) {
+    int grow = 0;
+    if (!export_chunk_exists(ino, ci, &grow)) {
         int room = efs_client_ensure_meta_room(0, 1);
         if (room != EFS_OK) {
             efs_client_put_release(ticket.id.seq, 0);
             return room;
         }
+        pthread_mutex_lock(&g_client.idx_mu); /* K224: the test reads the chunk count, capacity and index of the table */
+        grow = efs_export_needs_chunk_grow(&g_client.export);
+        pthread_mutex_unlock(&g_client.idx_mu);
     }
-    pthread_mutex_lock(&g_client.idx_mu); /* K224: the test reads the chunk count, capacity and index of the table */
-    int grow = efs_export_needs_chunk_grow(&g_client.export);
-    pthread_mutex_unlock(&g_client.idx_mu);
     if (grow)
         export_reserve_chunks_locked(4096);
     uint32_t obs_n = 0;

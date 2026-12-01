@@ -13,6 +13,7 @@ row 258 (the inode index is freed and rebuilt):
   rootidx  lookup of "/" against the root table's inode index being freed (waits inside free())
   extra    the write path's dirty-chunk count against the same (no forced wait: it queues on the table lock first,
            so only the thread sanitizer sees it every time)
+  coalesce the real PUT lookup/grow/reserve decision, including ensure mutation, BUSY and allocation refusal
   held     efs_client_stat_local, which takes both locks: the control
   watch    (Linux) the lock check of sanitizer and fault builds, armed with efs-fuse's own idx_mu_held (main.c):
            a locked read passes, an unlocked read of the root table and of a shard table each end in abort()
@@ -120,8 +121,10 @@ static void free_between_reads(void *p)
 }
 static __thread int writer;
 static int wait_in_realloc, wait_in_free;
+static int coalesce_alloc_refuse;
 void *k224_realloc(void *p, size_t n)
 {
+    if (coalesce_alloc_refuse) return NULL;
     if (writer && wait_in_realloc && p && tab && p == (void *)tab->ino_slabs) {
         size_t old = tab->ino_slab_n * sizeof(struct efs_ino_slab);
         void *q = malloc(n);
@@ -272,6 +275,101 @@ static int watch(void)
 #else
 static int watch(void) { printf("watch    NOTRUN (Linux only)\n"); return 0; }
 #endif
+'''
+# Extract the actual PUT decision block as well as its actual helpers. The
+# boundary stops before the unchanged later chunk installation/RPC work.
+a = write.index('    if (!export_chunk_exists(ino, ci')
+if write[write.rfind('\n', 0, a - 1) + 1:a].strip() == 'int grow = 0;':
+    a = write.rfind('\n', 0, a - 1) + 1
+b = write.index('    uint32_t obs_n = 0;', a)
+coalesce = r"""
+#include <assert.h>
+static int ci_held, ci_locks, table_held, table_locks;
+static int lookups, grow_reads, reserves, kicks, releases, mutate_at_kick;
+static int ci_lock(pthread_mutex_t *mu)
+{
+    assert(mu == &g_client.idx_mu && !ci_held);
+    int rc = pthread_mutex_lock(mu); assert(!rc); ci_held = 1; ci_locks++; return rc;
+}
+static int ci_unlock(pthread_mutex_t *mu)
+{
+    assert(mu == &g_client.idx_mu && ci_held); ci_held = 0;
+    return pthread_mutex_unlock(mu);
+}
+void efs_client_table_lock(void) { assert(!ci_held && !table_held); table_held=1; table_locks++; }
+void efs_client_table_unlock(void) { assert(!ci_held && table_held); table_held=0; }
+static int ci_get(struct efs_export *ex,efs_ino_t ino,uint32_t c,struct efs_chunk_entry *out)
+{ assert(ci_held); lookups++; return efs_export_get_chunk(ex,ino,c,out); }
+static int ci_grow(const struct efs_export *ex)
+{ assert(ci_held); grow_reads++; return efs_export_needs_chunk_grow(ex); }
+static int ci_reserve(struct efs_export *ex,uint64_t n)
+{ assert(ci_held && table_held && n==4096); reserves++; return efs_export_reserve_chunks(ex,n); }
+void efs_client_put_release(uint64_t seq,int landed)
+{ assert(!ci_held && !table_held && seq==77 && !landed); releases++; }
+void efs_client_stage_evict_kick(void)
+{
+    assert(!ci_held && !table_held); kicks++;
+    if (mutate_at_kick) {
+        efs_node_id_t nodes[EFS_NUM_FRAGMENTS]={0};
+        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]={{0}};
+        assert(efs_export_set_chunk(&g_client.export,999,999,nodes,sums)==EFS_OK);
+    }
+}
+#define pthread_mutex_lock ci_lock
+#define pthread_mutex_unlock ci_unlock
+#define efs_export_get_chunk ci_get
+#define efs_export_needs_chunk_grow ci_grow
+#define efs_export_reserve_chunks ci_reserve
+""" + function(write,'export_chunk_exists') + '\n' + function(write,'export_reserve_chunks_locked') + '\n' + function(ops,'efs_client_ensure_meta_room') + r"""
+static int coalesce_put(efs_ino_t ino,uint32_t ci)
+{
+    struct { struct { uint64_t seq; } id; } ticket = {{77}};
+""" + write[a:b] + r"""
+    return EFS_OK;
+}
+#undef pthread_mutex_lock
+#undef pthread_mutex_unlock
+#undef efs_export_get_chunk
+#undef efs_export_needs_chunk_grow
+#undef efs_export_reserve_chunks
+static void coalesce_reset(unsigned count)
+{
+    efs_export_free(&g_client.export); efs_export_init(&g_client.export,1,"coalesce");
+    efs_node_id_t nodes[EFS_NUM_FRAGMENTS]={0};
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]={{0}};
+    for(unsigned n=0;n<count;n++)
+        assert(efs_export_set_chunk(&g_client.export,10+n,n,nodes,sums)==EFS_OK);
+    ci_held=ci_locks=table_held=table_locks=lookups=grow_reads=reserves=kicks=releases=mutate_at_kick=coalesce_alloc_refuse=0;
+    g_client.write_readonly=0; g_client.last_err=0;
+}
+static int coalesce_test(void)
+{
+    /* Present row: both real reads share one lock. Capacity/index growth
+     * remains a hint; no table pointer survives the critical section. */
+    coalesce_reset(1); assert(!efs_export_needs_chunk_grow(&g_client.export));
+    assert(coalesce_put(10,0)==EFS_OK && ci_locks==1 && lookups==1 && grow_reads==1 && !kicks && !reserves);
+    coalesce_reset(16); assert(efs_export_needs_chunk_grow(&g_client.export));
+    assert(coalesce_put(10,0)==EFS_OK && ci_locks==2 && table_locks==1 && reserves==1 && !kicks);
+    assert(g_client.export.chunk_count==16 && g_client.export.chunk_capacity>=4112);
+    /* Missing row with room, and a real table change during ensure. */
+    coalesce_reset(1);
+    assert(coalesce_put(555,0)==EFS_OK && ci_locks==2 && grow_reads==1 && kicks==1 && !reserves);
+    coalesce_reset(15); mutate_at_kick=1;
+    assert(coalesce_put(555,0)==EFS_OK && ci_locks==3 && kicks==1 && reserves==1 && table_locks==1);
+    assert(g_client.export.chunk_count==16 && g_client.export.chunk_capacity>=4112);
+    /* Actual ensure BUSY path releases exactly the existing ticket. */
+    coalesce_reset(1); g_client.write_readonly=1;
+    assert(coalesce_put(555,0)==EFS_ERR_BUSY && g_client.last_err==EFS_ERR_BUSY);
+    assert(ci_locks==1 && releases==1 && !kicks && !grow_reads && !reserves);
+    /* Reserve's existing void/ignored-NOMEM policy is preserved. */
+    coalesce_reset(16); uint64_t cap=g_client.export.chunk_capacity; coalesce_alloc_refuse=1;
+    assert(coalesce_put(10,0)==EFS_OK && reserves==1 && table_locks==1);
+    assert(g_client.export.chunk_capacity==cap && g_client.export.chunk_count==16 && !releases);
+    coalesce_alloc_refuse=0; assert(!ci_held && !table_held);
+    coalesce_reset(0); printf("coalesce real table/order/error/allocation: PASS\n"); return 0;
+}
+"""
+code += coalesce + r'''
 
 int main(int argc, char **argv)
 {
@@ -279,7 +377,9 @@ int main(int argc, char **argv)
     pthread_mutex_init(&g_client.idx_mu, NULL);
     for (int i = 0; i < EFS_DIR_LOCKS; i++) pthread_mutex_init(&stripe[i], NULL);
     efs_export_init(&g_client.export, 1, "x");
-    int bad = 0, want_watch = argc < 3;
+    int want_coalesce = argc < 3;
+    for (int a = 2; a < argc; a++) want_coalesce |= !strcmp(argv[a], "coalesce");
+    int bad = want_coalesce ? coalesce_test() : 0, want_watch = argc < 3;
     for (int a = 2; a < argc; a++) want_watch |= !strcmp(argv[a], "watch");
     if (want_watch) { bad |= watch(); fflush(stdout); }
     for (cell = 0; cell < CELLS; cell++) {
