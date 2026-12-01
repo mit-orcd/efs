@@ -101,6 +101,5 @@ int main(int argc, char **argv)
     assert(pwrite(fd, &x, 1, 20) == 1 && !close(fd));
     run("first start", damaged_start, 1);
     run("second start", next_start, 1);
-    printf("roots left for the caller to delete: %s %s\n", roots[0], roots[1]);
-    return 0;
+    return 0; /* test_tmpdir.h removes the roots when this process exits */
 }
