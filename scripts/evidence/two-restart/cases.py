@@ -77,29 +77,41 @@ def bulk_look(path, size, seed):
 
 
 def load_write(prefix, stopfile):
-    """Write, fsync and remove 256 MiB files until the stop file exists; print what failed."""
-    data, files, written, errors, n = os.urandom(BLOCK), 0, 0, {}, 0
+    """Write, fsync, close and remove 256 MiB files until the stop file exists. Prints one record per file (when it
+    began) and, per failed call and per short write(), its name, result and wall-clock start and end."""
+    data, files, n = os.urandom(BLOCK), [], 0
     while not os.path.exists(stopfile):
         path, fd, n = '%s-%d' % (prefix, n), None, n + 1
+        rec = {'begun': time.time(), 'written': 0, 'bad': []}
+        files.append(rec)
+
+        def call(name, f, *args):
+            a = time.time()
+            try:
+                got = f(*args)
+            except OSError as e:
+                rec['bad'].append([name, r.name_of(e), a, time.time()])
+                raise
+            if name == 'write' and got != len(args[1]):
+                rec['bad'].append([name, 'short %d' % got, a, time.time()])
+            return got
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            fd = call('open', os.open, path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             for _ in range(LOAD_FILE // BLOCK):
-                written += os.write(fd, data)
+                rec['written'] += call('write', os.write, fd, data)
                 if os.path.exists(stopfile):
                     break
-            os.fsync(fd)
-            os.close(fd)
+            call('fsync', os.fsync, fd)
+            call('close', os.close, fd)
             fd = None
-            files += 1
-            os.unlink(path)
-        except OSError as e:
-            errors[r.name_of(e)] = errors.get(r.name_of(e), 0) + 1
+            call('unlink', os.unlink, path)
+        except OSError:
             if fd is not None:
                 try:
-                    os.close(fd)
+                    call('close', os.close, fd)
                 except OSError:
                     pass
-    print(json.dumps({'files': files, 'bytes': written, 'errors': errors}))
+    print(json.dumps(files))
 
 
 def all_answer(k, c):
@@ -191,6 +203,9 @@ def restart_run(k, c, a, worker, cell, down_s, quota, res):
     if loaders:
         loadstop.touch()
         res['load'] = [json.loads(p.communicate(timeout=300)[0]) for p in loaders]
+        for x in (x for files in res['load'] for x in files):
+            x['begun'] = round(x['begun'] - t0_wall, 3)
+            x['bad'] = [[a, b, round(c_ - t0_wall, 3), round(d - t0_wall, 3)] for a, b, c_, d in x['bad']]
     recs, off = got['files'], t0 - base
     for x in recs:
         for call in x['calls']:
@@ -438,15 +453,28 @@ def against_fence(pairs):
 
 
 def report_load(runs):
-    loads = [x for y in runs for x in y.get('load', [])]
-    if loads:
-        errors = {}
-        for x in loads:
-            for key, n in x['errors'].items():
-                errors[key] = errors.get(key, 0) + n
-        print('  load writers: MiB written per run %s; files finished %d; errors %s' %
-              (span([sum(x['bytes'] for x in y['load']) / (1 << 20) for y in runs]), sum(x['files'] for x in loads),
-               errors))
+    loads = [y for y in runs if y.get('load')]
+    if not loads:
+        return
+    files = [(y, x) for y in loads for writer in y['load'] for x in writer]
+    print('  load writers: MiB written per run %s; files %d (%d begun from t0 on)' %
+          (span([sum(x['written'] for writer in y['load'] for x in writer) / (1 << 20) for y in loads]), len(files),
+           sum(x['begun'] >= 0 for _, x in files)))
+    for label, late in (('begun before t0', False), ('begun from t0 on', True)):
+        kinds = {}
+        for _, x in files:
+            for name, got, a, b in x['bad']:
+                if (a >= 0) == late:
+                    kinds.setdefault('%s %s' % (name, got.split()[0]), []).append((a, b))
+        for key, at in sorted(kinds.items()):
+            print('  calls %s: %s: %d; began %s; returned %s; took %s' %
+                  (label, key, len(at), span([a for a, _ in at]), span([b for _, b in at]),
+                   span([b - a for a, b in at])))
+        if not kinds:
+            print('  calls %s: none failed or short' % label)
+    print('  runs with a failed load call: %d of %d; files with one: %d' %
+          (sum(any(x['bad'] for writer in y['load'] for x in writer) for y in loads), len(loads),
+           sum(bool(x['bad']) for _, x in files)))
 
 
 def report_recovering(runs):
