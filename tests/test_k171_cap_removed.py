@@ -193,10 +193,9 @@ def stopped(c, m, faults):
         time.sleep(2)  # the forced condition: the process is inside a write() that has nowhere to go
         assert victim.poll() is None, 'setup: the victim ended before the kill'
         victim.kill()
-        killed = time.monotonic()
-        report('stopped', legs)
-        victim.wait(timeout=120 * k.SLOW)
-        print(f'K171 cap removed [stopped] killed writer: gone after {time.monotonic() - killed:.2f} s', flush=True)
+        # Its own leg: waited for after the others, it could not be seen to be gone before them.
+        gone = Leg('killed writer, until gone', lambda: victim.wait(timeout=120 * k.SLOW))
+        report('stopped', legs + [gone])
         for name, a in at.items():
             said('stopped', name, a)
         assert [leg.got for leg in legs] == ['EAGAIN', 'EIO', 'EIO', 'EIO', 'EIO'], 'errno on a silent cluster'

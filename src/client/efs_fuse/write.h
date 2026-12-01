@@ -30,5 +30,12 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
 int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
                               struct fuse_file_info *fi);
 int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi);
+/* K171: the FLUSH of a SIGKILLed process's exit. Before the reply: WAITS (serve
+ * it with efs_fuse_flush_ino), JOINED (answer 0, another thread's flush covers
+ * it) or a slot >= 0 (answer 0, then efs_fuse_flush_behind(slot)). */
+#define FUSE_FLUSH_WAITS (-1)
+#define FUSE_FLUSH_JOINED (-2)
+int efs_fuse_flush_early(fuse_ino_t ino, struct fuse_file_info *fi, int tid);
+void efs_fuse_flush_behind(int slot);
 
 #endif
