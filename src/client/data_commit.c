@@ -546,6 +546,19 @@ static int stripe_prove(efs_ino_t ino, int all)
     }
     /* Do not shorten any storage RPC or reset/extend the enclosing budget. */
     commit_group_wait(&group, (unsigned)n, deadline);
+    if (efs_wait_cancelled()) {
+        /* K171: a COMMIT may still run. Nothing is folded, marked or closed:
+         * every stripe stays recorded for the next proof. */
+        for (int i = 0; i < n; i++) {
+            if (started[i])
+                pthread_join(th[i], NULL);
+            free(jobs[i].hist);
+        }
+        pthread_mutex_destroy(&group.mu);
+        free(attempted);
+        free(snap);
+        return EFS_ERR_BUSY;
+    }
     /* One clock for the whole proof: B after its start or its last proof. */
     if (no_end)
         deadline = sweep_now_ms() + EFS_WAIT_B_MS;

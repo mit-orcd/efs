@@ -21654,13 +21654,13 @@ static int host_append_prepare(void *user,const struct efs_txid *t,
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
-/* K219: the decide of every append transaction that is run again after STALE: barrier retirement, reservation,
- * completion, batched cleanup and close. A COMMIT answered PROTO with ABORT recorded: a 5 s scan (this member's own or
- * a new leader's) or the finisher decided first. Nothing applied and nothing will: drop the intents and answer STALE,
- * which the REPORT and the append turn into BUSY (the close pass tries again) and run again under a new id. The DECIDE
- * may have been forwarded, so the verdict is read behind a ReadIndex; when that fails, its answer (retried) stands. The
- * record may be reclaimed by then (the read answers STALE): the id can never be decided again, so that is run again
- * too. */
+/* K219: the decide of the append transactions that are run again after STALE: barrier retirement, reservation, batched
+ * cleanup and batched close (the fenced, session-cleanup and abandon/fence ones keep host_append_ops). A COMMIT
+ * answered PROTO with ABORT recorded: a 5 s scan (this member's own or a new leader's) or the finisher decided first.
+ * Nothing applied and nothing will: drop the intents and answer STALE, which the REPORT and the append turn into BUSY
+ * (the close pass tries again) and run again under a new id. The DECIDE may have been forwarded, so the verdict is read
+ * behind a ReadIndex; when that fails, its answer (retried) stands. The record may be reclaimed by then (the read
+ * answers STALE): the id can never be decided again, so that is run again too. */
 static int host_append_rerun_decide(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)
 {
@@ -21740,6 +21740,11 @@ static int host_append_reserve_decide(void *user,const struct efs_txid *t,
 {
     struct host_append_reserve_ctx *ctx=user;
     int sent=EFS_OK;
+#if EFS_FAULTS
+    /* K219 gate: the reservation held between its leading guards and the flush of its buffered PREPAREs. */
+    if(!ctx->retire && !ctx->leading && decision==EFS_TXN_COMMIT && ctx->batch.cap)
+        host_fault_hold_file("EFS_FAULT_RESERVE_HOLD_FLUSH_FILE");
+#endif
     if(decision==EFS_TXN_COMMIT && !ctx->leading && ctx->batch.cap)
         sent=host_txn_batch_flush(ctx->base.host,&ctx->batch,ctx->base.hint);
     host_txn_batch_drop(&ctx->batch);
