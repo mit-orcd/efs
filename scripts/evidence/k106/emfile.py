@@ -10,7 +10,7 @@ any build. K106_MODE=prlimit: the real thing, member 3's descriptor limit lowere
 and outbound connects fail too.
 
 K106_LOGS=<dir> keeps the daemon and mount logs there. Stripes: distinct object generations in the members' `raft-host: rebuilt` lines plus marks still pending (the clients'
-lines are capped at 100/s). Dials: member 3's listen queue (`ss`), which holds every connection made and not accepted,
+lines are capped at 100/s). Dials: member 3's listen queue (/proc/net/tcp), which holds every connection made and not accepted,
 whatever the client build; it stops near the backlog (512). Linux, FUSE, no root. From the repository root:
   TMPDIR=<dir> [EFS_EVIDENCE_PORTS=20000-20099 EFS_EVIDENCE_REUSE=1] python3 scripts/evidence/k106/emfile.py"""
 import datetime, errno, os, re, resource, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -55,11 +55,29 @@ c = k.Cluster(work, 'c', (1, 2, 3), env)
 stopping = threading.Event()
 
 
+# No subprocess between the start of the window and the last writer: a child inherits the writers' open files on the
+# mount, its exec closes them, and that close() waits in the mount's flush, with a starved leader for minutes.
+def sockets():
+    """(local port, remote port, state, receive queue, inode) of every IPv4 TCP socket."""
+    for line in Path('/proc/net/tcp').read_text().splitlines()[1:]:
+        f = line.split()
+        yield (int(f[1].split(':')[1], 16), int(f[2].split(':')[1], 16), f[3], int(f[4].split(':')[1], 16), f[9])
+
+
 def queued():
     """Connections made to member 3 and not accepted: the listen socket's receive queue."""
-    out = subprocess.run(['ss', '-Hltn', f'sport = :{c.ports[3]}'], capture_output=True, text=True).stdout.split()
-    return int(out[1]) if out else -1
+    return next((q for lp, _, st, q, _ in sockets() if lp == c.ports[3] and st == '0A'), -1)
 
+
+def mount_conns(pid):
+    """Established connections of process pid to member 3."""
+    mine = set()
+    for fd in os.listdir(f'/proc/{pid}/fd'):
+        try:
+            mine.add(os.readlink(f'/proc/{pid}/fd/{fd}'))
+        except FileNotFoundError:
+            pass
+    return sum(1 for _, rp, st, _, ino in sockets() if rp == c.ports[3] and st == '01' and f'socket:[{ino}]' in mine)
 
 try:
     for i in (1, 2, 3):
@@ -116,6 +134,14 @@ try:
         resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
         print(f'  prlimit: member 3 had {len(used)} descriptors, soft limit {old[0]} -> {low}')
     begin, wall = time.monotonic(), time.time()
+    rows = []  # (s into the window, mount connections to member 3, listen queue)
+
+    def sample():
+        for tick in range(10, WINDOW + 1, 10):
+            time.sleep(max(0, begin + tick - 0.2 - time.monotonic()))
+            rows.append((tick, mount_conns(m.p.pid), queued()))
+
+    sampler = threading.Thread(target=sample); sampler.start()
     extra_threads, queue, full, next_burst, burst_no = [], [], None, begin + 1, 0
     while (now := time.monotonic()) < begin + WINDOW:
         if BURST and now >= next_burst:
@@ -135,11 +161,14 @@ try:
         flag.unlink()
     else:
         resource.prlimit(pid, resource.RLIMIT_NOFILE, old)
+    starved = time.monotonic() - begin
+    assert starved < WINDOW + 5, f'member 3 was starved for {starved:.0f} s, not {WINDOW}'
+    sampler.join(30)
     stopping.set()
     [t.join(120) for t in steady + extra_threads]
     hung = sum(t.is_alive() for t in steady + extra_threads)
     drained, t0 = None, time.monotonic()
-    while time.monotonic() - t0 < 300:  # about 200 rebuilds/s; the count below needs no 0
+    while time.monotonic() - t0 < 120:  # the count below (rebuilt + pending) needs no 0
         s = degraded.status(k, env, c)
         if s[0] == 0:
             drained = time.monotonic() - end
@@ -180,7 +209,7 @@ try:
     for x in win:
         if x[1] >= 4.9:
             slow_by[x[2]] = slow_by.get(x[2], 0) + 1
-    print(f'EMFILE mode={MODE} lead={LEAD} threads={THREADS}+{BURST}x{burst_no} window={WINDOW}s '
+    print(f'EMFILE mode={MODE} lead={LEAD} threads={THREADS}+{BURST}x{burst_no} window={starved:.0f}s '
           f'stripes={stripes} ({stripes * 60 / WINDOW:.1f}/min; pending={last[0]} retired={last[2]} failures={last[3]}) '
           f'drained=+{"never" if drained is None else f"{drained:.1f}"}s after accept resumed')
     print(f'  files-closed-in-window={done} ({done / WINDOW:.0f}/s) calls={len(win)} >=1.9s={slow(1.9)} >=4.9s={slow(4.9)} '
@@ -191,6 +220,20 @@ try:
     print(f'  mount: dial-silent={log.count("node-dial-silent")} at={[f"+{x:.1f}" for x in marked_at[:8]]} '
           f'waiter-cut={log.count("node-waiter-cut")} '
           f'degraded-lines={degraded.client(log)} why={why}')
+    # the PUT's own degraded line, one per stripe it acknowledged on two (the capped ones come as a count)
+    acks = [(datetime.datetime.fromisoformat(t + '+00:00').timestamp() - wall, int(n or 1)) for t, n in
+            re.findall(r'^([0-9T:.-]+)Z put_fragments(?:: (\d+) more degraded| [^\n]*degraded acknowledgement, fragment)',
+                       log, re.M)]
+    print('  10 s buckets (end, files closed, PUTs acknowledged on two of three, per 2 per file, calls >=4.9 s ended, '
+          'mount connections to member 3, listen queue):')
+    for tick, conns, q in rows:
+        lo, hi = begin + tick - 10, begin + tick
+        files_in = sum(1 for x in calls if x[2] == 'close' and not x[3] and lo <= x[0] + x[1] < hi)
+        deg = sum(n for at, n in acks if tick - 10 <= at < tick)
+        slow_in = sum(1 for x in calls if x[1] >= 4.9 and lo <= x[0] + x[1] < hi)
+        print(f'    +{tick:>3}s files={files_in} degraded={deg} frac={"-" if not files_in else f"{deg / (2 * files_in):.2f}"} '
+              f'slow={slow_in} conns={conns} queue={q}')
+    print(f'  PUT-degraded-total={sum(n for _, n in acks)}')
     print(f'  member 3: accept-refused-lines={logs[2].count("backing off")} '
           f'rebuilt-lines={[x.count("raft-host: rebuilt ") for x in logs]}')
 finally:

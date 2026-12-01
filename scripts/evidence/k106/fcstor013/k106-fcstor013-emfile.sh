@@ -10,7 +10,7 @@ while read -r n vars; do
   for i in $(seq "$n"); do
     for t in "${trees[@]}"; do
       echo "=== $(date +%T) tree=$t run=$i $vars" >> "$LOG"
-      (cd "$D/$t/tree" && env TMPDIR="$D/tmp" $vars timeout 600 python3 scripts/evidence/k106/emfile.py) >> "$LOG" 2>&1 < /dev/null
+      (cd "$D/$t/tree" && env TMPDIR="$D/tmp" $vars timeout -s INT -k 60 900 python3 scripts/evidence/k106/emfile.py) >> "$LOG" 2>&1 < /dev/null
       echo "rc=$?" >> "$LOG"
     done
   done

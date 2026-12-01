@@ -1,5 +1,5 @@
 diff --git a/src/client/node_cache.c b/src/client/node_cache.c
-index 6b9736c56..9227bcfc1 100644
+index 6b9736c56..06bb2f5f4 100644
 --- a/src/client/node_cache.c
 +++ b/src/client/node_cache.c
 @@ -543,12 +543,32 @@ static int node_index_or_await(efs_node_id_t id)
@@ -48,7 +48,7 @@ index 6b9736c56..9227bcfc1 100644
                  }
                  int newly = 0, dials = 0;
 -                if (whole) {
-+                if (whole && node_answers_locked(idx, dial_from)) {
++                if (silent && !redial && node_answers_locked(idx, dial_from)) {
 +                    ; /* K106: it answers old connections: no mark and no count */
 +                } else if (whole) {
                      newly = node_mark_silent_locked(idx, now, &dials); /* K106: one is enough, as for a waiter */
