@@ -4372,6 +4372,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
         efs_client_node_note_fail(nid);
         return -1;
     }
+    efs_client_node_note_reply(nid); /* K106: BUSY, quota and stale replies too */
     if (status == EFS_PUT_CHUNK_STALE) {
         efs_client_conn_release(nid, conn);
         return -3;

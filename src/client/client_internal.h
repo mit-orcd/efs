@@ -201,6 +201,13 @@ struct efs_client {
     int node_probe_fd[EFS_MAX_NODES]; /* the running probe's socket, -1 none: shutdown cuts it short */
     int node_probe_stop; /* shutdown began: no probe starts or re-arms (atomic) */
     int node_mute[EFS_MAX_NODES]; /* last contact: TCP accepted, declaration unanswered */
+    /* K106: a hello went unanswered while the member's replies on other conns kept arriving (a server out of file
+     * descriptors): checkouts take or queue for the conns held and open none, until a hello is answered. */
+    int node_noaccept[EFS_MAX_NODES];
+    int64_t node_reply_ms[EFS_MAX_NODES]; /* when a reply from the member was last accepted (atomic) */
+/* A hello silent since `since` while a reply was accepted since then says the member takes no new connection, not that
+ * it is gone. A reply still unread does not count: it may be older than the hello. */
+#define NODE_ANSWERED_SINCE(i, since) (__atomic_load_n(&g_client.node_reply_ms[i], __ATOMIC_RELAXED) >= (since))
     /* K106 (a): conns whose owner waits for a replay-safe reply (a verdict may
      * cut them), the one waiter running the exchange, and when the last ended. */
 #define CONN_WAIT_CUT 2 /* conn_wait: 0 no wait, 1 an owner waits for a reply, 2 a verdict shut the socket */
@@ -1018,6 +1025,8 @@ void efs_client_conn_invalidate_node(efs_node_id_t node_id);
 /* Track peer liveness for the down-mark (connect / I/O success or failure). */
 void efs_client_node_note_ok(efs_node_id_t node_id);
 void efs_client_node_note_fail(efs_node_id_t node_id);
+/* K106: a reply arrived, whatever its verdict (BUSY, quota): proof of life that clears no down mark. */
+void efs_client_node_note_reply(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
 /* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
