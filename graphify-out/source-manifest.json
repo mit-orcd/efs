@@ -809,6 +809,8 @@
     "scripts/evidence/k48/k48_attribution_loop.sh": 2,
     "scripts/evidence/k48/k48_store_scan.c": 3,
     "scripts/evidence/k88/bench_chunk_hints.py": 2,
+    "scripts/evidence/k96/k96-mount-puts.py": 4,
+    "scripts/evidence/k96/k96-mount-puts.sh": 4,
     "scripts/evidence/k99/k99_tsan_reps.sh": 3,
     "scripts/evidence/measurement/analyze_counter_profile.py": 3,
     "scripts/evidence/measurement/bench_published_par.sh": 1,
@@ -3592,6 +3594,8 @@
     "scripts/evidence/k48/k48_attribution_loop.sh": "460c884f2c57ca9f837c9a1f8934f141502ca5c2383fd60cc5ed367a19165034",
     "scripts/evidence/k48/k48_store_scan.c": "201dbabc28d66b2929db93f5665a3dae92c5e0f66ab827d40552f4797db8af8d",
     "scripts/evidence/k88/bench_chunk_hints.py": "4d104a2d3a4e8ccb6a131b88553ef257c1f968e94868978c7a5d890fcdcebb44",
+    "scripts/evidence/k96/k96-mount-puts.py": "6aa3e4a7daa79990378fb0b1e64f47905bb1551d528c489687d3f46af2870a0c",
+    "scripts/evidence/k96/k96-mount-puts.sh": "4e37d67c6c310acd42f4cbb6752f81067a1609b721c6e9bc36e9c8bba2aa9b17",
     "scripts/evidence/k99/k99_tsan_reps.sh": "599c5c5177583b61b9d19e337db7c217432e2d676e284e7fb1e932c3bc1d694a",
     "scripts/evidence/measurement/analyze_counter_profile.py": "59d5d426638755cbcafae0cfc90e5c61051b561d1465dbf391caaec75027b42b",
     "scripts/evidence/measurement/bench_published_par.sh": "50c6b24a5f1ced3c6c76dc345302b5adb6f3c85cb501f3f50ded0e7d37fc9255",
@@ -5533,10 +5537,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4385
+    "calls": 4387
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "347d454009e4ef2e3e3651654b614f17cf03830a"
+  "source_commit": "59788ec399d1647d8261276a7233db84d69f9590"
 }
