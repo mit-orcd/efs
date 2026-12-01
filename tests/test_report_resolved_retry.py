@@ -126,7 +126,6 @@ code=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#define EFS_WAIT_B_MS 30000u
 struct dirty_snap {int owned;};
 struct efs_chunk_rec {uint64_t generation;};
 struct efs_ino_size_rec {efs_ino_t ino;uint64_t size;};
@@ -202,9 +201,9 @@ int main(void){
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
  now=40000;run_outer=90000;expect_deadline=90000;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==1);
- /* K171: a replay of B or more is told apart: the recovery run then sends one REPORT past the wait's end. */
- now=40000;run_outer=0;expect_deadline=0;replayed=0;replay_takes=EFS_WAIT_B_MS;
- assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==2);
+ /* K171: how long that replay took changes nothing: the recovery has the wait's time and no more. */
+ now=40000;run_outer=0;expect_deadline=0;replayed=0;replay_takes=30000;
+ assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==1&&renewed==1);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''

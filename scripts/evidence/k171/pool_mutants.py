@@ -427,7 +427,7 @@ MUTANTS = {
     'REPORT: the loop narrows the deadline in a scope': (
         PUT, 'if (!applied && (!outer || outer > budget0 + 8000ull))', 'if (!outer || outer > budget0 + 8000ull)', LOOP),
     'REPORT: the loop ends at 8 s in a scope': (
-        PUT, '(applied ? !spare && own_wait_expired(applied)\n                         : now >= budget0 + 8000ull)',
+        PUT, '(applied ? own_wait_expired(applied)\n                         : now >= budget0 + 8000ull)',
         '(now >= budget0 + 8000ull)', LOOP),
     'REPORT: its wait is never begun': (PUT, 'efs_wait_begin(applied);', '(void)0;', LOOP),
     'REPORT: a replay acknowledgement renews it': (
@@ -448,7 +448,7 @@ MUTANTS = {
     'REPORT: a new publication keeps the old wait': (
         PUT, 'applied->since_ms = 0; /* the next run begins its own */', '', HELD),
     'REPORT: a recovery is sent after its wait is over': (
-        PUT, ' ||\n            (applied && resolved_stale == 1 && own_wait_expired(applied)))', ')', HELD),
+        PUT, ' ||\n            (applied && resolved_stale && own_wait_expired(applied)))', ')', HELD),
     'REPORT: an async publication gets a wait': (
         PUT, 'sync && efs_wait_current() ? &own : NULL', 'efs_wait_current() ? &own : NULL', HELD),
     'writeback: a queued job is not watched': (
@@ -637,15 +637,10 @@ MUTANTS.update({
         'if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */\n                if (slot < 0) { rc = EFS_ERR_BUSY; break; }\n            }', RESERVE),
     'step 3: the reservation loop has no end of its own': (
         APPEND, '||(end&&stats_now_ms()>=end)){', '){', RESERVE),
-    'step 3: a long replay gets no REPORT': (PUT, '? !spare && own_wait_expired(applied)', '? own_wait_expired(applied)', LOOP),
-    'step 3: every long replay gets one': (PUT, 'long_round && spared != applied->seen_ms + 1 && own', 'long_round && own', LOOP),
-    'step 3: a short replay gets one': (PUT, 'int spare = applied && long_round && ', 'int spare = applied && ', LOOP),
-    'step 3: a recovery run forgets the long replay': (
-        PUT, 'int long_round = after_long;', 'int long_round = 0; (void)after_long;', LOOP),
-    'step 3: a resolved long replay reads as short': (
-        PUT, '*resolved_stale=took>=EFS_WAIT_B_MS?2:1;', '{ *resolved_stale=1; (void)took; }', 'test_report_resolved_retry'),
-    'step 3: the recovery after a long replay is not run': (
-        PUT, 'resolved_stale == 1 && own_wait_expired', 'resolved_stale && own_wait_expired', HELD),
+    'step 3: a long replay round buys one more REPORT': (
+        PUT, '(applied ? own_wait_expired(applied)', '(applied ? !(rounds == 1 && t_replay_ms >= 1000) && own_wait_expired(applied)', LOOP),
+    'step 3: a recovery run gets a REPORT after its wait': (
+        PUT, '(applied ? own_wait_expired(applied)', '(applied ? rounds && own_wait_expired(applied)', LOOP),
 })
 
 # K191: an unanswered abandon stays owed; no later reservation and no lease CLOSE

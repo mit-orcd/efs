@@ -76,7 +76,6 @@ struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_
 static int two,holds;
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
-static int after_long_replay; /* the recovery run after a PARTIAL whose replay took B or more */
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
 /* K171: what a send and a replay take, which replay rounds (a bit each) find a
  * record applied, and what the resolve is answered with. */
@@ -204,7 +203,7 @@ static int run(void){asked=asked_failed=0;int rc=run_loop();assert(asked==(rc==E
  assert(asked_failed==(rc==EFS_OK));return rc;}
 static int run_loop(void){
  efs_ino_t only_ino=7,inos[8]={7,7,7,7,7,7,7,7};uint32_t idxs[8]={0,1,2,3,4,5,6,7};
- int sync=!background,pub=0,resolved=0,*resolved_stale=&resolved;const int after_long=after_long_replay;(void)after_long;
+ int sync=!background,pub=0,resolved=0,*resolved_stale=&resolved;
  uint64_t completion_deadline=scoped?deadline:17000; /* as report_dirty_ino_complete passes it */
  struct efs_wait *applied=scoped?&own_wait:NULL;
  assert(expected_cn<=8);
@@ -223,7 +222,7 @@ static int run_loop(void){
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
  aborts=busy_after=0;sent_seq=0;
- after_long_replay=0;scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -271,18 +270,29 @@ int main(void){
  assert(landed_at && now>=landed_at+1000 && now<landed_at+1500 && sends==5 && remarks==1);
  /* The caller's deadline still clips it. */
  reset(1,6);replay_ms=800;land=31;assert(run_scoped(2500)==EFS_ERR_STALE && sends==2 && now<3500);
- /* K171 step 3: one replay round that outlasts B (a slow store, its PUTs acknowledged) is followed by one
-  * more REPORT, which here finds the record applied ... */
- reset(1,1);replay_ms=2000;reply_at=2;assert(run_scoped(0)==EFS_OK && sends==2 && replays==1 && commits==1);
- /* ... once: with that REPORT STALE too, the next such round is the last. */
- reset(1,1);replay_ms=2000;assert(run_scoped(0)==EFS_ERR_STALE && sends==2 && replays==2 && remarks==1 && !commits);
+ /* K171 step 3: only a record of this REPORT found applied buys more time, never the length of a round.
+  * A round that outlasts B and applied one: exactly one more REPORT, which here finds the rest applied ... */
+ reset(1,2);replay_ms=2000;land=1;reply_at=2;assert(run_scoped(0)==EFS_OK && sends==2 && replays==1 && commits==1);
+ /* ... or, STALE with its own long round applying nothing, was the last. */
+ reset(1,2);replay_ms=2000;land=1;assert(run_scoped(0)==EFS_ERR_STALE && sends==2 && replays==2 && !commits);
+ /* A long round that applied nothing, its PUTs acknowledged, ends the call: nothing more is sent. */
+ reset(1,1);replay_ms=2000;reply_at=2;assert(run_scoped(0)==EFS_ERR_STALE && sends==1 && replays==1 && remarks==1 && !commits);
+ /* A writer that wins every round buys nothing: two rounds applied a record, so three sends. */
+ reset(1,4);replay_ms=2000;land=3;assert(run_scoped(0)==EFS_ERR_STALE && sends==3 && replays==3 && remarks==1 && !commits);
  /* A caller's deadline that the replay passed still ends it. */
- reset(1,1);replay_ms=2000;reply_at=2;assert(run_scoped(2500)==EFS_ERR_STALE && sends==1 && !commits);
- /* The same for the recovery run after a lost reply resolved PARTIAL, its wait already at its end: one REPORT. */
- for(int after=0;after<2;after++){
-  reset(1,1);reply_at=1;after_long_replay=after;
+ reset(1,2);replay_ms=2000;land=1;reply_at=2;assert(run_scoped(2500)==EFS_ERR_STALE && sends==1 && !commits);
+ /* A recovery run whose wait is over sends nothing, however the run before it ended: no bound is
+  * counted per run. */
+ {reset(1,1);reply_at=1;
   struct efs_wait_scope s;efs_wait_scope_enter(&s,0);scoped=1;efs_wait_begin(&own_wait);now+=1000;
-  assert((run()==EFS_OK)==after && sends==after);
+  assert(run()!=EFS_OK && !sends && remarks==1);
+  efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);}
+ /* The long replay of a resolved PARTIAL leaves the wait running only if it found a record applied: what
+  * report_dirty_ino_complete asks before the recovery run. */
+ for(int landed=0;landed<2;landed++){
+  reset(6,2);send_ms=400;replay_ms=2000;land=landed;resolve_rc=EFS_ERR_STALE;
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);scoped=1;
+  assert(run()==EFS_ERR_STALE && resolves==1 && replays==1 && own_wait_expired(&own_wait)==!landed);
   efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);}
  /* After 1 s behind another REPORT and with less than 1 s left no new
   * publication is sent, a first or a rebuilt one; the records stay marked. */
