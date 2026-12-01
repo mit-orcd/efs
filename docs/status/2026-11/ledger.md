@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 195 merge](ledger/20261130-038-wave-195.md): **merged into devel Nov 30 (gate `eda268b6d`)**
 - [Gate room totals, K96 write-size evidence](ledger/20261130-037-gate-room-k96-evidence.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 193 merge](ledger/20261130-036-wave-193.md): **merged into devel Nov 30 (gate `9cea66acf`)**
 - [Wave 192 merge](ledger/20261130-035-wave-192.md): **merged into devel Nov 30 (gate `9cea66acf`)**

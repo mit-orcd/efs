@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 134 diagnostic keys in 325 (key, function) rows, 34 error codes; 409 `fprintf(stderr` calls carry no key and are not listed.
+Found: 134 diagnostic keys in 325 (key, function) rows, 35 error codes; 409 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -45,6 +45,7 @@ Found: 134 diagnostic keys in 325 (key, function) rows, 34 error codes; 409 `fpr
 | -32 | `EFS_ERR_TXN_VALUE` | a transaction record value is over the record bound |
 | -33 | `EFS_ERR_ISDIR` | EISDIR: the name is a directory and the call needs a non-directory |
 | -34 | `EFS_ERR_NOTDIR` | ENOTDIR: the name is not a directory and the call needs one |
+| -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
 
 ## Diagnostic keys
 

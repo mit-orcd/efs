@@ -336,6 +336,23 @@ path already makes idempotent (a committed record skips, a W77 unit joins
 its deterministic transaction). A duplicate that reaches a host while the
 first attempt still runs there joins it instead of running beside it.
 
+**A publication id that was aborted (K211).** In a REPORT whose records all
+publish in staged sets, the first set can be refused (another mount's
+transaction on a row of the set, whether this member or the other group's leader
+refused the PREPARE), or found decided ABORT (the finisher or recovery). Once
+that ABORT is recorded, no resend of the id can succeed and nothing of the set
+applied or will, so the REPORT answers "aborted"
+(`EFS_INODE_RPC_REPORT_ABORTED`) instead of BUSY or STALE. The mount sends the
+same records under a new id, inside the flush budget, after a pause that grows
+while the answers repeat. For a waiting caller it starts again after a STALE
+round's replay: records that waited the longest pause are mostly STALE when
+sent. A background pass stops at its third such answer, and the loop yields to a
+caller waiting for the inode; a flush that ends this way ends as EBUSY. A
+record that an earlier send did publish is not applied twice: its PUT ticket
+is keyed by the PUT identity, not the publication id. A set that stands behind
+other units, and a REPORT split into single units, never answer this. The
+resolution above maps an "aborted" answer to its resend to STALE (replay).
+
 Only an outcome still unknown when the window ends is an error (EIO for a
 flush or close), and the client line says so with the request identity
 (`report-resolve id=… outcome=unknown`, `inode-rpc: resolve … outcome=unknown`).
