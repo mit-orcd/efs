@@ -105,7 +105,8 @@ def main():
                             cnt['close_call'] = cnt.get('close_call', 0) + 1
                     with lock:
                         cnt['wc_hist'][bucket((time.time() - t_wc) * 1000)] += 1
-        ths = [threading.Thread(target=reader, args=(m,)) for m in MODES for _ in range(READERS)]
+        # daemon: a rename() or write() that raises below must end the run, not leave the readers looping
+        ths = [threading.Thread(target=reader, args=(m,), daemon=True) for m in MODES for _ in range(READERS)]
         for th in ths:
             th.start()
         t0 = time.monotonic()
@@ -138,6 +139,8 @@ def main():
             print('kept', work)
             return 0
     finally:
+        if 'stop' in locals():
+            stop.set()
         c.stop_all()
     subprocess.run(['rm', '-rf', str(work)])
     return 0
