@@ -35,6 +35,7 @@ static void efs_export_present_add(int *ex,efs_ino_t ino,int which,int delta){(v
                  'report_snapshot_lock(0);dcache_uncount_extra(ino);report_snapshot_unlock(0);dcache_uncount_extra(ino);'
                  'assert(counted==4);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);')
 reads = read_run = ''
+assert 'static int report_get_chunk(' in s and 'static int report_get_inode(' in s, 'K224: the table-read helpers are gone'
 if 'static int report_get_chunk(' in s:
     # K224: each table read of a snapshot holds idx_mu: a per-file one all through, a whole-set one for that read.
     def reader(name):
