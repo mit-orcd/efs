@@ -8061,23 +8061,22 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
  * dcache mutex held. idx then dcache is the order the flush path uses. */
 static void dcache_account_extra(efs_ino_t ino, uint32_t ci)
 {
-    int in_table;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
-    struct dcache_ent *e;
 
     /* K224: idx_mu is held until the row is counted; the lookup walks the table. */
     efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
-    in_table = (efs_export_get_chunk(&g_client.export, ino, ci, NULL) == 0);
-    pthread_mutex_lock(mu);
-    e = dcache_find(s, ino, ci);
-    int count = e && !e->present_extra && e->dirty && !in_table;
-    if (count)
-        e->present_extra = 1;
-    pthread_mutex_unlock(mu);
-    if (count)
-        efs_export_present_add(&g_client.export, ino, 1, 1);
+    if (efs_export_get_chunk(&g_client.export, ino, ci, NULL) != 0) {
+        pthread_mutex_lock(mu);
+        struct dcache_ent *e = dcache_find(s, ino, ci);
+        int count = e && !e->present_extra && e->dirty;
+        if (count)
+            e->present_extra = 1;
+        pthread_mutex_unlock(mu);
+        if (count)
+            efs_export_present_add(&g_client.export, ino, 1, 1);
+    }
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(ino);
 }
