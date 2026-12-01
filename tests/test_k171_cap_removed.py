@@ -13,7 +13,8 @@ slow     Every member answers a fragment PUT only after 20 s (EFS_FAULT_DEST_FIL
          the four succeeds after more than 30 s, and another mount reads every byte. With the cap: -1 at 30 s.
 stopped  Evidence, not a gate row. All three members are SIGSTOPped; one mount has the smallest write cache (32 MiB).
          On it an O_NONBLOCK write() loop, then a blocking one, a close() of a file the pressure drain holds and a writer
-         that is SIGKILLed in a write(); on a second mount, with nothing in their way, fsync() and close(). Asserted:
+         that is SIGKILLed in a write(), one earlier write() of it returned on the silent cluster (its exit has bytes to
+         flush); on a second mount, with nothing in their way, fsync() and close(). Asserted:
          the errnos only (EIO; EAGAIN for O_NONBLOCK). Printed: each duration.
 slowroom Evidence. The 32 MiB cache, every fragment PUT answered after 8 s: blocking write()s wait for room behind
          uploads that progress, one of them for more than 30 s, and all succeed. With the cap: -1 EAGAIN at 30 s.
@@ -48,7 +49,10 @@ import os, sys
 fd = os.open(sys.argv[1], os.O_WRONLY)
 print('open', flush=True)
 sys.stdin.readline()
-for i in range(64):
+os.pwrite(fd, bytes(128 * 1024), 0)
+print('dirty', flush=True)
+sys.stdin.readline()
+for i in range(1, 64):
     print('call', flush=True)
     os.pwrite(fd, bytes(128 * 1024), i * 128 * 1024)
 '''
@@ -179,6 +183,10 @@ def stopped(c, m, faults):
     for i in (1, 2, 3):
         c.procs[i].send_signal(signal.SIGSTOP)
     try:
+        victim.stdin.write(b'dirty\n')
+        victim.stdin.flush()
+        # One write() that returns, before any other call fills the cache: the process has bytes only its mount holds.
+        assert victim.stdout.readline() == b'dirty\n'
         for fd in (*alone.values(), behind):
             assert os.pwrite(fd, os.urandom(LEN), OFF) == LEN
         at = {n: calls() for n in ('nonblock write', 'blocking write')}
