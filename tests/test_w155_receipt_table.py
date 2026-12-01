@@ -59,6 +59,10 @@ int main(void){
  next_rc=EFS_ERR_BUSY;next_proposed=0;
  assert(efs_receipt_run(&t,&k,42,3,100,exec_fn,NULL,&how,&r)==EFS_ERR_BUSY && how==EFS_RECEIPT_RAN && r.attempts==2 && r.outcome==EFS_RECEIPT_OUT_UNKNOWN);
  next_rc=EFS_OK;assert(efs_receipt_run(&t,&k,42,3,100,exec_fn,NULL,&how,&r)==EFS_OK && r.attempts==3 && r.outcome==EFS_RECEIPT_OUT_APPLIED && execs==3);
+ /* K211: an aborted-id answer is not stored: a duplicate runs again and finds the decision itself */
+ reset();k=key(8);next_rc=EFS_ERR_REPORT_ABORTED;
+ assert(efs_receipt_run(&t,&k,42,3,100,exec_fn,NULL,&how,&r)==EFS_ERR_REPORT_ABORTED && r.outcome==EFS_RECEIPT_OUT_UNKNOWN);
+ assert(efs_receipt_run(&t,&k,42,3,100,exec_fn,NULL,&how,&r)==EFS_ERR_REPORT_ABORTED && how==EFS_RECEIPT_RAN && execs==2 && r.attempts==2);
  /* a duplicate of a running attempt joins it and takes its result */
  reset();pthread_t a1,a2;struct arg x={.k=key(3),.join=5000,.hold=1},y={.k=key(3),.join=5000};
  assert(!pthread_create(&a1,NULL,runner,&x));wait_entered(&x);
