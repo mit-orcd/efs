@@ -5133,7 +5133,7 @@
     "tests/test_k21_retry_fairness.py": "3c569753641555b3735ae315e60c2388d6962c550811ef13234b85048601255a",
     "tests/test_k22_leader_admission.py": "fe4935585477b5c1091fec940bfc3a22588a5361805dd9f9dfb9d9afa9b81787",
     "tests/test_k22_snapshot_import.py": "4cb4371b4dbc12c7eb1f84c9503d1cd05c256c899ffc22539fc175f9a2eb26f3",
-    "tests/test_k32_entry_count.py": "89e8dd497c09c0ee53fcf7a06d2fe75d761ce9ea64eb98c8afabb500ea18fd37",
+    "tests/test_k32_entry_count.py": "4230cea0b91e191fbd9d73667549673f84eb6b62c8a601d9d3cf1e8d312d1a3b",
     "tests/test_k33_autoid.py": "2e63de9e9bf23062bb39bd81973e1f34e01bf5f3f698d881e409b57d6da0b8a7",
     "tests/test_k33_bookkeeping.py": "21b6f7d5cd057bfe4a81140db0f3446b4e02c4e9eebf9400bd8e6960e56baaf1",
     "tests/test_k33_client_view.py": "e5d61ca1666c7143aec68a48144246bd5d8d590953bdff2e671457c7acb2e24a",
@@ -5697,5 +5697,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7ea34d9b88677a02e56307f202c283f60b5dbb75"
+  "source_commit": "94eeb5e5afbf7b0f994373afd794ce74a1f4748c"
 }
