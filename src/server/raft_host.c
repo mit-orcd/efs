@@ -21114,7 +21114,9 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 }
 
 /* After a COMMIT answered PROTO: is the transaction decided against it? The DECIDE may have been forwarded and this
- * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned.
+ * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned and
+ * leaves *aborted untouched. On a follower that read is not one 400 ms bound: the request to the group's leader, which
+ * proves a round, then this member's own 400 ms apply wait (about 0.8 to 1.2 s).
  * *aborted: 1 = ABORT is recorded; 2 = the record is reclaimed (STALE: the id can never be decided again); else 0.
  * Reclaimed means "verdict unknown" (dec_lookup, txn.c). A DECIDE answers PROTO only over another recorded verdict, so
  * the callers that take 2 as aborted need this only for a PROTO from the RESOLVE after it: a COMMIT is not reclaimed
@@ -28355,10 +28357,11 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
          * of this publication id) or unknown: settle what this attempt
          * re-staged, and let the client rebuild a new publication. */
         /* K189: a new id only for an ABORT read behind a ReadIndex (the one wait this adds; no lock or log hold is
-         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice. */
-        int aborted = 0, at = -1;
+         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice.
+         * `== EFS_OK` is redundant, a failed read leaving aborted 0; it states the rule here. */
+        int aborted = 0, hh = -1; /* the ReadIndex's hint; the answers below carry none */
         again = again && rc == EFS_ERR_PROTO &&
-                host_commit_aborted(h, &t, ish, &at, &aborted) == EFS_OK && aborted == 1;
+                host_commit_aborted(h, &t, ish, &hh, &aborted) == EFS_OK && aborted == 1;
         __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
         (void)host_pub_unit_abort(h, &t, &parts, ish, hint);
         return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;

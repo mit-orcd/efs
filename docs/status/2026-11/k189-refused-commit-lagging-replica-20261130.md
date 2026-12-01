@@ -36,7 +36,9 @@ deadline, so the case needs a member that is slow rather than silent: a silent o
 if the member's own copy showed the `ABORT`. The commit had been forwarded to the leader of the coordinator's group, and
 the executing member had not applied the record yet.
 
-`host_commit_aborted` does a ReadIndex of the coordinator's group (400 ms bound, existing) and then reads the record.
+`host_commit_aborted` does a ReadIndex of the coordinator's group and then reads the record. On a follower that read is
+not one 400 ms bound but the request to the group's leader and then this member's own 400 ms apply wait, about 0.8 to
+1.2 s (by reading; not measured).
 The append path (K219) used the same two steps inline and now calls it. After a `PROTO` commit:
 
 | record behind the ReadIndex | name calls | append, truncate plans | `utimens()` |
