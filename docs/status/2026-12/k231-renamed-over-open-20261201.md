@@ -1,6 +1,6 @@
 # K231: a file renamed over keeps its size for the descriptors still open on it (Dec 1)
 
-**Verdict: PASS** for the fix on `amd` (three loopback TCP members, one mount, FUSE). `make test`, `make test-long`, RDMA and
+**Verdict: PASS** for the fix on `amd` (three loopback TCP members, one mount, FUSE). `make test` on amd (rc 0, 642 s; its two link failures were harness stubs, fixed in `ac0bb0bce`), TSan (102 run) and ASan (116 run) on the pre-merge tree: one failure each, `k170_drain_scratch` (TSan, a 200 ms `waited` assertion in the write-pressure deadline case, code K231 does not touch) and `k206_namespace_size` (ASan, the same missing stub, fixed in `ac0bb0bce`; not re-run on amd). `make test-long`, RDMA and
 separate hosts are NOTRUN. Row [K231](../k/K231.md) (blocks alpha: yes).
 
 ## What was wrong (POSIX terms)
