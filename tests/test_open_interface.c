@@ -94,6 +94,8 @@ int efs_client_wait_reset(struct efs_client_wait_request*r)
 {(void)r;assert(0);return EFS_ERR_INVAL;}
 int efs_client_wait_submit_rpc(void*c,const struct efs_client_wait_request*r,int cancel,int*known)
 {(void)c;(void)r;(void)cancel;(void)known;assert(0);return EFS_ERR_INVAL;}
+int efs_client_wait_interrupt(const struct efs_client_wait_request*r)
+{(void)r;assert(0);return EFS_ERR_INVAL;}
 int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,
     uint64_t owner,uint64_t a,uint64_t b,struct efs_msg_inode_reply*out)
 {(void)ex;(void)ino;(void)op;(void)owner;(void)a;(void)b;(void)out;assert(0);return EFS_ERR_INVAL;}
