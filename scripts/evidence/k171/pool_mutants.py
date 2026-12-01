@@ -214,6 +214,13 @@ MUTANTS = {
     'K171: step 3: admission: a commit that returns no body renews the queue': (
         'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)\n        efs_buf_pressure_progress();',
         '    if (hit)\n        efs_buf_pressure_returned();', MEMORY),
+    'K171: step 3: setattr: each resend has its own wait only': (
+        'src/client/inode_rpc.c', 't < 8 && !efs_wait_over(&w); t++', 't < 8 && !efs_client_rpc_past_deadline(); t++',
+        'test_k171_setattr_wait'),
+    'K171: step 3: setattr: the resends share one total, progress or not': (
+        'src/client/inode_rpc.c', 't < 8 && !efs_wait_over(&w); t++',
+        't < 8 && !efs_client_rpc_past_deadline() && (!efs_wait_current() || efs_wait_current()->follow_only ||'
+        ' efs_wait_now_ms() < w.since_ms + EFS_WAIT_B_MS); t++', 'test_k171_setattr_wait'),
     'K171: step 3: series: a queue wait leaves no stall': (
         'src/client/progress.c', '    ms_raise(&rec->stalled_ms, advanced_at(rec, w->from_ms));', '    (void)rec;\n    (void)w;', 'test_k171_progress'),
     'K171: step 3: series: a wait starts at now, stalled or not': (
