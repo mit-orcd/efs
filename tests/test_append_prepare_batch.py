@@ -18,7 +18,7 @@ def function(name):
  a=s.index('static int '+name+'(');return s[a:s.index('\n}',a)+2]
 start=s.index('static int host_owner_row_unchanged(')
 end=s.index('static int host_append_authority(',start)
-helpers=s[start:end]
+helpers=function('host_commit_aborted')+'\n'+s[start:end]
 ca=s.index('#define HOST_CMD_COHORT_MAX');cb=s.index('/* DECIDE COMMIT at the coordinator',ca)
 cohort=s[ca:cb]
 ba=s.index('#define HOST_TXN_BATCH_BYTES');bb=s.index('static int host_txn_commit_ex(',ba)
