@@ -2,7 +2,8 @@
 
 Row: [K148](../k/K148.md). Release gate: NOTRUN. No code change.
 **Verdict: TRACED. Both waits are the client's bound for a member that stops answering ([K106](../k/K106.md)): 1 s of
-silence, then one 5 s exchange that gets no answer. Neither waits on the abandoned transaction.**
+silence, then one 5 s exchange that gets no answer. Neither 6 s is a wait on the abandoned transaction** (that wait is
+the 1.05 to 1.93 s of `fsync()`'s size report, ended by the early recovery).
 
 ## In POSIX terms
 
@@ -14,9 +15,14 @@ again only when mount B's `fsync()` has returned (case `stop` of `scripts/eviden
 | mount A `rename(D/s, D/F)`, sent to X | 0 | 6.05 s in the call | X's reply, until A declares X silent; then the same request to the new leader |
 | mount B `fsync()` of `D/F` | 0; `pwrite()` had returned its full count | report time + 6.0 s | the size report (1.05 to 1.93 s), **then** X's answer to the durability request (`DATA_COMMIT`), until B declares X silent |
 
-On disk after `fsync()`: the chunk is durable on the two running members and the stripe carries a degraded mark, which
-the rebuild clears when X returns (the mark and rebuild by reading here;
-`tests/test_k35_fsync_degraded.py` covers them). This is what POSIX requires of the two calls; the cost is time.
+On disk after `fsync()`: the chunk is durable on the two running members and the stripe carries a degraded mark (logged
+in the 6 runs below), which the rebuild clears when X returns (by reading;
+`tests/test_k35_fsync_degraded.py` covers it). This is what POSIX requires of the two calls; the cost is time.
+
+Recorded bounds: this is the wait [K106](../k/K106.md) put in place (probe after 1 s, one 5 s exchange; its invariant is
+that nothing waits the 30 s transport timeout or fails, and its runs' slowest call took 6.5 s). The 3 s bound in
+[K148](../k/K148.md)'s history is for a size report across a leader change, met here (1.05 to 1.93 s). No shorter
+recorded bound on these two calls was found in those two rows; the rest of the register was not searched for one.
 
 An operator sees it as: the first call of **each mount** that waits on a frozen member takes about 6 s. Mounts do not
 share the verdict (one node cache per process). Within one mount the verdict marks the member down for 30 s, with a
@@ -37,8 +43,8 @@ is the same 6 s).
 
 ## Figures
 
-From the 20 recorded runs of Dec 1 (`out/head-stop.log` of the [wave 202 hand-over](k148-resolve-handoff-20261201.md);
-driver times, from the moment X holds the transaction):
+From the 20 recorded runs of Dec 1 (`out/head-stop.log` of the [wave 206 hand-over](k148-resolve-handoff-20261201.md),
+tree `43e61f059` with that page's test files; driver times, from the moment X holds the transaction):
 
 | Quantity | min to max, s (20 runs) |
 | --- | --- |
@@ -87,8 +93,8 @@ EFS_K189_KEEP=1 sh scripts/evidence/k189/split.sh RUNDIR devel 6 stop
 ```
 
 Expected: `rename() was in the call 6.06 s` in each run; the mount logs under `RUNDIR/tmp/efs-k189-*/c/`. Clean up by
-deleting `RUNDIR`. The 20-run figures come from the recorded driver lines of the earlier series (product code of that
-page's head), not from this build.
+deleting `RUNDIR`. The 20-run figures come from the recorded driver lines of that earlier series (`43e61f059`, `efsd`
+`adfe45e22b1c805f`, `efs-fuse` `d218c43fb1dbd41b`), not from this build.
 
 ## Evidence
 
