@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 209 merge](ledger/20261201-016-wave-209.md): **merged into devel Dec 1 (gate `d0337ac69`)**
+- [Wave 208 merge](ledger/20261201-015-wave-208.md): **merged into devel Dec 1 (gate `3f8ee80fe`)**
 - [Restart cases with data on the stores; K36 does not block alpha](ledger/20261201-014-recovery-cases.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**
 - [Wave 207 merge](ledger/20261201-013-wave-207.md): **merged into devel Dec 1 (gate `244e1dc48`)**
 - [K148 stopped-member trace, K106 member out of descriptors](ledger/20261201-012-k148-stop-k106-emfile.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**

@@ -101,7 +101,7 @@ in-memory KV, without sockets, FUSE or fragment stores:
 4. Retry the original first span. It returns OK and becomes a live delta over
    the later full-image base.
 
-[Output](round6-span-replay-output.txt): old generation 209, later base 242,
+Output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round6-span-replay-output.txt`): old generation 209, later base 242,
 retry status 0, one reintroduced live old span. **Exit 1 is the expected failing
 safety assertion**, not a passing release gate. The result was repeated against
 a frozen source/header snapshot. Its

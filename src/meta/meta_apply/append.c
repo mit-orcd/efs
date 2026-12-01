@@ -95,13 +95,20 @@ int load_append_cur(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return efs_kv_decode_result(kv, key, klen, unpack_append_cur(val, vlen, c));
 }
 
+/* Every change of a lane's append bar goes through here (K205: rows.h bar_gen). */
+static void append_bar_put(struct lane_rec *ln, uint64_t w)
+{
+    ln->append_bar = w;
+    ++ln->bar_gen;
+}
+
 static int append_bar_set(struct lane_rec *ln, void *arg)
 {
     uint64_t w = *(const uint64_t *)arg;
 
     if (ln->append_bar == w)
         return 0;
-    ln->append_bar = w;
+    append_bar_put(ln, w);
     return 1;
 }
 
@@ -110,7 +117,7 @@ static int append_bar_clr(struct lane_rec *ln, void *arg)
     (void)arg;
     if (ln->append_bar == 0)
         return 0;
-    ln->append_bar = 0;
+    append_bar_put(ln, 0);
     return 1;
 }
 
@@ -869,7 +876,8 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
         image = &out->images[i];
         rc = unpack_lane(image->value, image->new_len, &stamp);
         if (rc != EFS_OK) return rc;
-        stamp.append_bar = cur.watermark; pack_lane(image->value, &stamp);
+        if (stamp.bar_gen == UINT64_MAX) return EFS_ERR_OVERFLOW;
+        append_bar_put(&stamp, cur.watermark); pack_lane(image->value, &stamp);
     }
     rc = efs_txn_pending_recheck(&pending, coord, ctx, &moved);
     return rc != EFS_OK ? rc : moved ? EFS_ERR_BUSY : EFS_OK;
@@ -962,9 +970,9 @@ int efs_meta_execute_append(const struct efs_meta_append_plan *plan,
             if (before.fenced_epoch > row.content_epoch)
                 return EFS_ERR_INVAL;
             (void)lane_adopt(&before, row.content_epoch);
-            if (reservation.off < before.max_end)
+            if (reservation.off < before.max_end || before.bar_gen == UINT64_MAX)
                 return EFS_ERR_INVAL;
-            before.append_bar = cursor.watermark;
+            append_bar_put(&before, cursor.watermark);
             uint8_t value[LANE_VAL]; pack_lane(value, &before);
             if (memcmp(value, image->value, LANE_VAL)) return EFS_ERR_INVAL;
             rc = efs_kv_key_lane(efs_kv_lane_shard(row.ino, lane), row.ino,

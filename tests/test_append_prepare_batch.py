@@ -28,9 +28,9 @@ if os.environ.get('EFS_APPEND_BATCH_PER_IMAGE')=='1':
  helpers=helpers[:a]+'''static int host_append_reserve_prepare(void *user,const struct efs_txid *t,
  const struct efs_txn_parts *parts,const struct efs_meta_append_image *im) {
  struct host_append_reserve_ctx *ctx=user;
- if(ctx->leading){int rc=host_append_prepare(&ctx->base,t,parts,im);if(rc==EFS_OK)--ctx->leading;return rc;}
+ if(ctx->leading){int rc=host_append_prepare_here(&ctx->base,t,parts,im,ctx->once);if(rc==EFS_OK)--ctx->leading;return rc;}
  if(ctx->nrefs>=(int)(sizeof(ctx->refs)/sizeof(ctx->refs[0])))return EFS_ERR_INVAL;
- int rc=host_append_prepare_ref(&ctx->base,t,parts,im,&ctx->refs[ctx->nrefs]);
+ int rc=host_append_prepare_ref(&ctx->base,t,parts,im,0,&ctx->refs[ctx->nrefs]);
  if(rc==EFS_OK)++ctx->nrefs;
  return rc;
 }'''+helpers[b:]
@@ -61,6 +61,8 @@ code=r'''
 #define EFS_TXN_MAX_PART 64
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_GUARD_VALUE 13
+#define EFS_TXN_EXCL_VALUE_ONCE 14
+#define EFS_TXN_GUARD_VALUE_ONCE 15
 #define EFS_TXN_PUT 0
 #define EFS_TXN_ABSENT UINT32_MAX
 #define EFS_KV_KIND_SESS_LOCAL 14
@@ -77,7 +79,8 @@ struct efs_raft_disk {unsigned depth;};
 #define EFS_ERR_NOT_PRIMARY -10
 struct efs_raft_host {pthread_mutex_t mu;void *kv;struct efs_raft_disk *disk;struct efs_raft r[3];};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
-static __thread unsigned host_ok_unapplied; /* K211: host_append_prepare reads it; nothing here counts */
+static __thread unsigned host_ok_unapplied; /* K211: host_append_prepare_here reads it */
+static int guard_unapplied; /* the synchronous PREPARE answered OK without this member's apply */
 struct efs_meta_append_image {uint8_t key[64];uint32_t klen,expected_len,new_len;int op;uint8_t expected[1024],value[1024];};
 struct efs_meta_append_ops {
  int (*prepare)(void *,const struct efs_txid *,const struct efs_txn_parts *,const struct efs_meta_append_image *);
@@ -90,6 +93,7 @@ static unsigned syncs,proposals,images,checks,waits,decisions,resolutions,per_gr
 static int guard_error,encode_error,proposal_error,wait_error,decide_error,resolve_error;
 static int applied_error[128],last_decision,last_resolve;
 static uint64_t waited[2];
+static unsigned plain_kind,once_kind;
 static int efs_txn_encode_excl_value(uint8_t *pay,uint32_t cap,uint32_t *pn,
  const uint8_t *expected,uint32_t en,int op,const uint8_t *value,uint32_t vn) {
  assert(cap>=4&&expected&&value&&en==1&&vn==1&&op==3);*pn=4;memset(pay,0,4);return encode_error;
@@ -97,14 +101,14 @@ static int efs_txn_encode_excl_value(uint8_t *pay,uint32_t cap,uint32_t *pn,
 /* [PREPARE][image id][shard] */
 static uint32_t pack_prep_raw(uint8_t *cmd,int kind,const struct efs_txid *t,
  const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn) {
- assert(kind==7&&t->id==19&&p->n==2&&kl==4&&pay&&pn==4);cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
+ assert((kind==7||kind==14)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==4);if(kind==14)once_kind++;else plain_kind++;cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
 }
 static uint8_t efs_raft_shard_group(uint32_t shard) {return shard%2?2:0;}
 static void image_seen(const uint8_t *cmd,uint32_t n,uint8_t g){
  assert(n==3&&cmd[0]==EFS_MD_CMD_PREPARE&&efs_raft_shard_group(cmd[2])==g);seen[cmd[1]]++;images++;per_group[g]++;
 }
 static int host_propose_wait(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,int *hint) {
- (void)h;assert(g==0||g==2);assert(cmd&&n==3&&cmd[0]==EFS_MD_CMD_PREPARE);*hint=1;syncs++;return guard_error;
+ (void)h;assert(g==0||g==2);assert(cmd&&n==3&&cmd[0]==EFS_MD_CMD_PREPARE);*hint=1;syncs++;if(guard_unapplied)host_ok_unapplied++;return guard_error;
 }
 static int host_propose(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint) {
  (void)h;assert(g==0||g==2);assert(cmd&&n>=3);*hint=1;proposals++;
@@ -154,8 +158,8 @@ static struct efs_txid tx={19};static struct efs_txn_parts parts={2};static int 
 static struct efs_meta_append_image image={.klen=4,.expected_len=1,.new_len=1,.op=3};
 static void reset(struct host_append_reserve_ctx *c,int leading) {
  memset(c,0,sizeof(*c));c->base=(struct host_resize_ctx){&host,&hint};c->leading=leading;
- syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
- guard_error=encode_error=proposal_error=wait_error=decide_error=resolve_error=0;
+ syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;plain_kind=once_kind=0;
+ guard_error=encode_error=proposal_error=wait_error=decide_error=resolve_error=guard_unapplied=0;
  reads=0;read_error=verdict=lagging=reclaimed=0;
  memset(applied_error,0,sizeof(applied_error));memset(waited,0,sizeof(waited));
  memset(per_group,0,sizeof(per_group));memset(seen,0,sizeof(seen));
@@ -180,6 +184,11 @@ int main(void) {
  assert(proposals==2&&images==67&&per_group[0]==34&&per_group[2]==33);
  for(unsigned i=0;i<67;i++)assert(seen[i]==1);
  assert(waits==2&&checks==2&&decisions==1&&last_decision==EFS_TXN_COMMIT);
+ assert(plain_kind==69&&!once_kind); /* K205: a context without once, as a retirement's, sends no "once" form */
+ /* K205: the reservation's context sends every PREPARE, both guards included, in the "once" form. */
+ reset(&c,2);c.once=1;
+ for(unsigned i=0;i<6;i++){image.key[1]=i%2;image.key[2]=(uint8_t)i;assert(!host_append_reserve_ops.prepare(&c,&tx,&parts,&image));}
+ assert(!host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&syncs==2&&once_kind==6&&!plain_kind);
  /* A caller's open cohort is neither used nor flushed by the decision. */
  reset(&c,0);struct host_command_cohort captured;
  host_command_cohort_begin(&captured,&host);
@@ -214,6 +223,12 @@ int main(void) {
  ready(&c,2);assert(!host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_ABORT)&&!proposals&&!waits&&last_decision==EFS_TXN_ABORT);
  reset(&c,2);guard_error=EFS_ERR_STALE;assert(host_append_reserve_ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_STALE&&c.leading==2&&!proposals&&!c.images);
  assert(!host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_ABORT)&&!waits&&last_decision==EFS_TXN_ABORT);
+ /* K211: a leading PREPARE answered OK that this member did not apply is EBUSY, once-only or not. */
+ for(int once=0;once<2;once++) {
+  reset(&c,2);c.once=once;guard_unapplied=1;
+  assert(host_append_reserve_ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_BUSY&&c.leading==2&&!proposals&&!c.images);
+  assert((once?once_kind:plain_kind)==1);
+ }
  reset(&c,2);assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_INVAL&&last_decision==EFS_TXN_ABORT&&last_resolve==EFS_TXN_ABORT);
  reset(&c,0);encode_error=EFS_ERR_INVAL;assert(host_append_reserve_ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_INVAL&&!proposals&&!c.images);
  reset(&c,0);c.images=sizeof(c.refs)/sizeof(c.refs[0]);assert(host_append_reserve_ops.prepare(&c,&tx,&parts,&image)==EFS_ERR_INVAL&&!proposals);
@@ -273,7 +288,9 @@ assert 'host_append_execute_batched(h,plan,q,&t,hint)' in body
 a=s.index('static int host_append_execute_batched(');b=s.index('\n}',a);adapter=s[a:b]
 # K5: every append is session-owned; only the owned execution remains.
 assert adapter.count('&host_append_reserve_ops,&batch')==1
-assert 'efs_meta_execute_append_owned(' in adapter and '.leading=2' in adapter
+assert 'efs_meta_execute_append_owned(' in adapter and '.leading=2,.once=1' in adapter
+# K205: only the reservation's context is a once context
+assert s.count('.once=1')==1
 assert 'host_append_prune_batched(h,ino,&t,hint,&removed)' in body
 # K219: every barrier retirement decides through the retirement's decide
 assert s.count('&host_retire_ops,&ctx')==2 and s.count('.retire=1')==1

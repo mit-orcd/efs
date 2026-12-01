@@ -1,0 +1,15 @@
+diff --git a/src/client/efs_fuse/namespace.c b/src/client/efs_fuse/namespace.c
+index 014ef7af1..cdb7c9453 100644
+--- a/src/client/efs_fuse/namespace.c
++++ b/src/client/efs_fuse/namespace.c
+@@ -506,8 +506,8 @@ int fuse_kill_write_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
+      * clearing at REPORT closes that (K220 design, option C). */
+     const struct fuse_ctx *ctx = ll_ctx();
+     struct efs_inode held;
+-    if (ctx && ctx->uid != 0 && efs_client_stat_local((efs_ino_t)ino, &held) == EFS_OK &&
+-        S_ISREG(held.mode) && !(held.mode & (S_ISUID | S_ISGID)))
++    (void)held; /* measurement control only, never product: no row read, nothing cleared */
++    if (ctx && ctx->uid != 0)
+         return 0;
+     return fuse_kill_privileges(ino);
+ }

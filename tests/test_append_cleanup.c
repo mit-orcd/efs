@@ -806,6 +806,42 @@ static void dead_inode_retired(void)
  efs_kv_mem_free(kv);
 }
 
+/* K205: between a fenced step's capture and its PREPARE of a lane row, that row's bar is set and cleared: only
+ * bar_gen (the last 8 bytes) differs. The real compare answers STALE; the step is the certified BUSY ABORTED that the
+ * revoke repeats (efs_session_cleanup_bounded), with the row kept, and the next capture finishes it. */
+static unsigned lane_races,lane_stale;
+static int prepare_lane_raced(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                              const struct efs_meta_append_image *q)
+{
+ int race=!lane_races && q->klen>2 && q->key[2]==EFS_KV_KIND_LANE && q->expected_len==EFS_META_LANE_BYTES;
+ if(race) {
+  uint8_t lane[EFS_META_LANE_BYTES];uint32_t n=sizeof(lane);
+  assert(efs_kv_get(ctx,q->key,q->klen,lane,&n)==EFS_OK && n==sizeof(lane) && !memcmp(lane,q->expected,n));
+  assert(lane[n-1]<254);lane[n-1]+=2;assert(efs_kv_put(ctx,q->key,q->klen,lane,n)==EFS_OK);
+  ++lane_races;
+ }
+ int rc=prepare(ctx,t,p,q);
+ if(race)lane_stale+=rc==EFS_ERR_STALE;
+ return rc;
+}
+static void fenced_lane_bar_race(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t shard=efs_kv_inode_shard(ino),open;uint64_t size;
+ struct efs_opid_req a=identity(42,1,0);
+ uint64_t off=grant(kv,ino,&a);
+ assert(efs_session_fence_local(kv,shard,a.id.client_uuid,2)==EFS_OK);
+ const struct efs_meta_append_ops raced={prepare_lane_raced,decide,resolve};
+ struct efs_txid t=next_tx();append_wait=99;lane_races=lane_stale=0;
+ assert(efs_meta_finish_append_fenced(kv,ino,gen,off,a.id.client_uuid,1,&t,&raced,kv,&append_wait)==EFS_ERR_BUSY);
+ assert(lane_races==1 && lane_stale==1 && append_wait==EFS_META_APPEND_WAIT_ABORTED);
+ assert(row_there(kv,ino,gen,off) && watermark_of(kv,ino)==208 && next_row(kv,ino,&a)==off);
+ assert(fenced_step(kv,ino,gen,off,&a)==EFS_OK && append_wait==EFS_META_APPEND_WAIT_NONE);
+ assert(!row_there(kv,ino,gen,off) && !watermark_of(kv,ino));
+ state(kv,ino,&open,&size);assert(!open && size==200 && efs_meta_apply_check(kv)==EFS_OK);
+ efs_kv_mem_free(kv);
+}
+
 /* K155: the listing of sessions with OPEN rows: one real holder with three
  * rows, nine crafted ones (the API admits one holder at a time), cap 8 sets
  * `more`, a larger cap lists all, and a cursor whose count the scan cannot
@@ -851,6 +887,7 @@ int main(void)
  fenced_lost_reply();
  abandoned_lost_reply();
  fenced_rows_highest_first();
+ fenced_lane_bar_race();
  abandon_order();
  published_range_stays();
  published_tail_hole_takes_no_lane();
@@ -870,6 +907,7 @@ int main(void)
  dead_inode_retired();
  puts("append cleanup (K15/W64, K191): lost reply retired by fence or abandon, unpublished tail released, else a hole, late completion/replay refused, completion never overtaken, live owner untouched PASS");
  puts("append cleanup (K42 reopened): a dead inode's rows of the revoked session are deleted by the step itself, not left to the reaper; the other session's rows and the reap completion stay PASS");
+ puts("append cleanup (K205): a lane row whose bar was set and cleared after the capture refuses the fenced step STALE: BUSY ABORTED, rows kept, the next step finishes PASS");
  puts("append cleanup (K155): the holders listing: tallies per session, cap 8 sets more, a cursor that cannot be accounted for is BUSY PASS");
  puts("append cleanup (K112): rows of the revoked session wholly below min(base_size, frontier) retire under a foreign OPEN; other sessions, other epochs, straddling and higher rows stay; pages of 8 PASS");
  puts("append cleanup (K42): a row of the revoked session above the floor waits on a foreign OPEN (named), aborted PREPARE named (also with a failed ABORT decide) PASS");
