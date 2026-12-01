@@ -808,6 +808,9 @@ first run. Both trees hold devel `b471fcad3` with K204's batched retire.
 `shrink-logs.tar.gz` (the earlier series), `p2-intel2.tar.gz` (`7cb6947a4`, with the mutant logs and the 19.6 s run's
 traces), `c1-logs.tar.gz`, and the run scripts; `SHA256SUMS` sha256
 `77f420bd00dedb668715a86e77ff40b08af18a069c05ca7ce2d6058c790c38cf`.
+`7cb6947a4` is on no branch since piece 2 was replayed on the narrowing; it is in `k211-2-c6f8c80a6.bundle` beside the
+logs, sha256
+`40ee8648907e5469b3792f6e8b1993d05b3cc4882ff96901183ddcde34625d39`.
 Member stores and build trees are not kept. The run scripts as committed
 ([`piece2_tests.sh`](../../../scripts/evidence/k211/piece2_tests.sh),
 [`piece2_limits.sh`](../../../scripts/evidence/k211/piece2_limits.sh),
