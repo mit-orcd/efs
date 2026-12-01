@@ -121,6 +121,11 @@ This commit over devel: **0.85** on the 18-round medians (0.84 on rounds 1 to 6)
 runs without a stall. An earlier series of the first version (`5b4f64943` against devel `73b759e8a`) gave 0.91, 0.97 and
 1.02, with 11 stalled runs against devel's 8.
 
+**The comparison on runs without a stall (1.00) is the valid one.** Whether a run stalls is chance at the mount (K232: the
+mount served before group 2 had its first leader, [page](k232-leader-hint-20261201.md)), so a median over all runs
+measures that chance, not the change. The script now waits for a leader of both groups before it mounts; the numbers
+here were taken without that wait.
+
 Whether the change makes the stall more frequent, 100 runs a tree of `stream_rate.py 16 16 128` (16 MiB and one
 `fsync()`, trees alternating; scratch copies that skip the script's 6 s counter wait), every run correct:
 
@@ -133,7 +138,8 @@ Whether the change makes the stall more frequent, 100 runs a tree of `stream_rat
 41 against 48 is within chance (Fisher exact, two-sided, p = 0.39): the 10 against 6 above is not repeated. A 6- or
 18-round median on this host cannot judge a 0.95 target while the stall hits about every second run.
 
-**Seen on devel too, not this row; the wait is not named.** The first `fsync()` of a new file, 16 MiB written, returns
+**Seen on devel too, not this row. Named later the same day: K232, see [its page](k232-leader-hint-20261201.md); the
+reading below is superseded.** The first `fsync()` of a new file, 16 MiB written, returns
 0, bytes correct, in about 0.07 s or else only after 0.77 to 0.83 s, 1.59 to 1.63 s or (once) 2.38 s; no run of the
 100-run series lay between 0.2 and 0.75 s. The mount's `fsync-split` line puts it all in `flush_ms`, which spans the
 whole call (the fragment writes, the `REPORT` and the data commit; its `report_ms` is taken after all of them and reads
@@ -153,7 +159,8 @@ whole call (the fragment writes, the `REPORT` and the data commit; its `report_m
   while another call waited for it.
 - The 800 ms bound in `efs_fuse/write.c` is for a `write()` without a deadline, not this path.
 
-One log line in each of the two retry pauses and about ten of the 5 s runs should name the request. No row until then.
+One log line in each of the two retry pauses and about ten of the 5 s runs were to name the request: they did, it is the
+mount's `ESTABLISH` of a group-2 shard, refused with `NOT_PRIMARY` while that group has no leader.
 
 ## Reproduce
 
