@@ -9685,27 +9685,29 @@ static uint32_t load_desired(struct efs_raft_host *h, uint8_t group,
 
 static int save_desired(struct efs_raft_host *h, uint8_t group, uint32_t voters)
 {
-    char path[EFS_MAX_PATH], tmp[EFS_MAX_PATH];
+    char path[EFS_MAX_PATH];
     uint8_t buf[4];
-    int fd;
+    int fd, rc = EFS_ERR_IO;
 
     desired_path(h, group, path, sizeof(path));
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    /* The second path is on the heap: two of them exceed the frame limit (K182). */
+    size_t n = strlen(path) + sizeof(".tmp");
+    char *tmp = malloc(n);
+    if (!tmp)
+        return EFS_ERR_NOMEM;
+    snprintf(tmp, n, "%s.tmp", path);
     wr32be(buf, voters);
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0)
-        return EFS_ERR_IO;
-    if (write(fd, buf, 4) != 4 || fsync(fd) != 0) {
+    if (fd >= 0) {
+        int written = write(fd, buf, 4) == 4 && fsync(fd) == 0;
         close(fd);
-        unlink(tmp);
-        return EFS_ERR_IO;
+        if (written && rename(tmp, path) == 0)
+            rc = EFS_OK;
+        else
+            unlink(tmp);
     }
-    close(fd);
-    if (rename(tmp, path) != 0) {
-        unlink(tmp);
-        return EFS_ERR_IO;
-    }
-    return EFS_OK;
+    free(tmp);
+    return rc;
 }
 
 /* cfg_voters is C_old (bootstrap map). efs_raft_new overlays persisted
