@@ -4487,7 +4487,7 @@ Each mounted script removes its work directory when it passes (`K171_KEEP=1` kee
 
 ## 49. Piece C step 3 after the rulings and the review (Dec 1)
 
-Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `claude/k171-step3`, tested head `b43c11b26` (devel `4002430fe`, wave 206, merged). Verdict: **PASS for what ran** on `xorinox`; the killed process's exit `close()` is not built; two limits are longer than devel; NOTRUN: `make test-all` as one run, gcc 11, RDMA, a cluster across hosts. [Runs of section 49](#runs-of-section-49). Where this section differs from section 48, this one holds.
+Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `claude/k171-step3`, tested head `b43c11b26` (devel `4002430fe`, wave 206, merged). Verdict: **PASS for what ran** on `xorinox`; the killed process's exit `close()` is not built; two limits are longer than devel; NOTRUN: `make test-all` as one run, the TSan and ASan entries outside the client's, gcc 11, RDMA, a cluster across hosts. [Runs of section 49](#runs-of-section-49). Where this section differs from section 48, this one holds.
 
 ### What changed
 
@@ -4496,7 +4496,7 @@ Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `clau
 | `a76a3f4ca`, `1d17cbd04` | Waits in series: the time an operation spends stalled in a queue (a file's lock, the cache-room line) counts against the wait it begins next; a drain a queued writer runs shares that writer's wait | On a silent cluster a blocking `write()` behind another writer and a `close()` behind the pressure drain fail after about 30 s again (58.4 and 57.1 s before) |
 | `de33cd031` | A drain's exchange cut because the writer's own wait is over is that wait's refusal | `O_NONBLOCK` `write()` answers `EAGAIN` there, not `EIO` |
 | `980a7c1c2` | The cache-room wait is renewed when a committed record's body comes back, not when a `PUT` is acknowledged | A blocked `write()` whose `REPORT`s all fail ends 30 s after the last room actually freed. Limit below |
-| `af1ffc06b` | The two write entries remove set-user-ID and set-group-ID themselves, inside the wait scope, after the interrupt registration | `kill -9` ends the attribute read (unit case with a stubbed removal); a blocking `write()` no longer answers `EBUSY` or `EAGAIN` from it. The removal is still before any byte of that `write()` is taken |
+| `af1ffc06b` | The two write entries remove set-user-ID and set-group-ID themselves, inside the wait scope, after the interrupt registration | `kill -9` ends the attribute read (mounted: the process is gone after 4.1 s, devel 28.0 s); a blocking `write()` no longer answers `EBUSY` or `EAGAIN` from it. The removal is still before any byte of that `write()` is taken |
 | `73a79a712` | No extra `REPORT` after a long replay round (`662685897`'s source change taken back) | A `fsync()`, `close()` or `O_SYNC` `write()` whose replay round takes 30 s or more and applies none of its records returns `-1 EIO` there, although its uploads were acknowledged; the bytes stay with write-back. A round that applies a record gives 30 s more from its end. The same before the recovery after a lost reply |
 | `4aebc428b` | In a wait scope the `O_APPEND` reservation loop has no count of rounds | `write()` beside another mount's open `O_APPEND` reservation: `-1 EIO` about 29 to 30 s after the call last moved (about 26 s before); no reservation is sent with under 1 s left |
 
@@ -4515,7 +4515,7 @@ Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `clau
 
 ### Not built: a killed process still waits in its exit's `close()`
 
-The review asks that a process whose blocked call its pending `SIGKILL` ended does not wait in the exit's `FLUSH`. The design is with the lead; nothing of it is in this head. As measured before: on a silent cluster the process is gone after about 28 s (sources of `1d17cbd04`); with every `PUT` answered after 20 s and 4 MiB unflushed, a process killed in `fsync()` after a handled signal was gone after 68 to over 100 s (section 48; devel 58 s).
+The review asks that a process whose blocked call its pending `SIGKILL` ended does not wait in the exit's `FLUSH`. The design is with the lead; nothing of it is in this head. As measured before: on a silent cluster the process is gone after about 28 s (sources of `1d17cbd04`); with every `PUT` answered after 20 s and 4 MiB unflushed, a process killed in `fsync()` after a handled signal was gone after 68 to over 100 s on the heads of section 48 (devel 58 s), and after 48.2 s in the one run at `b43c11b26`.
 
 ### Runs of section 49
 
@@ -4534,9 +4534,11 @@ The review asks that a process whose blocked call its pending `SIGKILL` ended do
 | TSan 37 and ASan/UBSan 42 client entries (`EFS_SAN_ONLY`) | A | PASS |
 | `test_k171_buffer_admission.py`: TSan 20 runs, ASan/UBSan | B | PASS (the harness holds devel's race fix and this branch's cases) |
 | `pool_mutants.py "identity:" "REPORT:"`, then `"step 3:" "entry:"`, then the `admission:` ones changed here | A | 58 of 58, 44 of 44 and 6 of 6 killed (the sets overlap) |
+| `interrupt_mounted.py slow-usr1 fsync`, one run | B | The call left after 28.0 s, the process was gone after 48.2 s |
+| `test_b6_unavailable.py` full beside 16 busy loops and a disk writer, one run each | B, devel | PASS 120 s, PASS 147 s. Its one FAIL above (in the pool, tree A: an unlink on the full member freed 69,632 bytes, not 65,536) is not attributed |
 | Mac: `make docs-check`; code graph rebuild and `test_code_graph.py`; changed Python files under 3.9.6 | B | PASS |
 
-Gate time: `tests/test_make_test_recipe.py` 1,690 of 1,750 s, 60 s free. Logs: `/Users/mike/efs-artifacts/k171-step3-20261201/rulings/` (`SHA256SUMS` `dc52c296f756491f`). Six patterns of `pool_mutants.py` and one of `held_unit_mutants.py` do not match their sources on devel either (not run).
+Gate time: `tests/test_make_test_recipe.py` 1,690 of 1,750 s, 60 s free. Logs: `/Users/mike/efs-artifacts/k171-step3-20261201/rulings/` (`SHA256SUMS` `5a85b1ca2278a6b8`). Six patterns of `pool_mutants.py` and one of `held_unit_mutants.py` do not match their sources on devel either (not run).
 
 Reproduce, in a built tree (`make -j16`, `make tests/faults/efsd tests/faults/symlink-replay-client efs-mgmt`), the last mounted row as a non-root user:
 
