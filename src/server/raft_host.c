@@ -21114,7 +21114,9 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 }
 
 /* After a COMMIT answered PROTO: is the transaction decided against it? The DECIDE may have been forwarded and this
- * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned.
+ * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned and
+ * leaves *aborted untouched. On a follower that read is not one 400 ms bound: the request to the group's leader, which
+ * proves a round, then this member's own 400 ms apply wait (about 0.8 to 1.2 s).
  * *aborted: 1 = ABORT is recorded; 2 = the record is reclaimed (STALE: the id can never be decided again); else 0.
  * Reclaimed means "verdict unknown" (dec_lookup, txn.c). A DECIDE answers PROTO only over another recorded verdict, so
  * the callers that take 2 as aborted need this only for a PROTO from the RESOLVE after it: a COMMIT is not reclaimed
@@ -27214,20 +27216,24 @@ static int host_peer_silent(struct efs_raft_host *h, int peer)
 }
 
 /* Up to HOST_REC_MAX (32) records of the shard are recovered here, one after the
- * other and synchronously, on the REPORT path that called. Returns the number
- * attempted: host_txn_recover_one may fail on a proposal and leave the record to
- * the scan, so the caller retries once whatever the outcome. */
-static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
+ * other and synchronously, on the REPORT path that called. None starts at or
+ * after end (now_us_ clock; UINT64_MAX: no bound); one started runs out its own
+ * proposals. Returns the number attempted: host_txn_recover_one may fail on a
+ * proposal and leave the record to the scan, so the caller retries once
+ * whatever the outcome. */
+static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard, uint64_t end)
 {
-    struct efs_txn_pending_rec recs[HOST_REC_MAX];
+    struct efs_txn_pending_rec *recs = malloc(HOST_REC_MAX * sizeof(*recs)); /* 19 KB: not on the stack */
     int8_t silent[EFS_RAFT_MAX_PEERS];
     uint64_t now = now_ns();
     uint32_t n = 0, i;
     int done = 0;
 
     memset(silent, -1, sizeof(silent)); /* the verdict, once per issuer */
-    if (efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK)
+    if (!recs || efs_txn_scan_pending(h->kv, shard, recs, HOST_REC_MAX, &n) != EFS_OK) {
+        free(recs);
         return 0;
+    }
     for (i = 0; i < n; i++) {
         uint64_t born = txid_ns(&recs[i].t), hi;
         int peer;
@@ -27241,9 +27247,12 @@ static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t shard)
             silent[peer] = (int8_t)host_peer_silent(h, peer);
         if (!silent[peer])
             continue;
+        if (now_us_() >= end)
+            break;
         host_txn_recover_one(h, shard, &recs[i]);
         done++;
     }
+    free(recs);
     return done;
 }
 
@@ -27315,7 +27324,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
         /* K148: a BUSY from the intents of a transaction whose issuer is gone
          * is resolved here once, not by the age-gated scan. */
         if((rc!=EFS_ERR_BUSY && rc!=EFS_ERR_STALE) || again ||
-           !host_recover_dead_issuers(h,efs_kv_inode_shard(ino)))
+           !host_recover_dead_issuers(h,efs_kv_inode_shard(ino),UINT64_MAX))
             return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
     }
 }
@@ -28449,10 +28458,11 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
          * of this publication id) or unknown: settle what this attempt
          * re-staged, and let the client rebuild a new publication. */
         /* K189: a new id only for an ABORT read behind a ReadIndex (the one wait this adds; no lock or log hold is
-         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice. */
-        int aborted = 0, at = -1;
+         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice.
+         * `== EFS_OK` is redundant, a failed read leaving aborted 0; it states the rule here. */
+        int aborted = 0, hh = -1; /* the ReadIndex's hint; the answers below carry none */
         again = again && rc == EFS_ERR_PROTO &&
-                host_commit_aborted(h, &t, ish, &at, &aborted) == EFS_OK && aborted == 1;
+                host_commit_aborted(h, &t, ish, &hh, &aborted) == EFS_OK && aborted == 1;
         __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
         (void)host_pub_unit_abort(h, &t, &parts, ish, hint);
         return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;
@@ -29452,10 +29462,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
     set_inode_rc(out, rc, hint);
 }
 
-/* K165: the first record whose publication meets an exclusive intent now (efs_report_blocked), and the group whose
- * apply ends it: the inode's while its row is under the intent, else the record's lane group. 0 when none does. */
+/* K165: the first record whose publication meets an exclusive intent now (efs_report_blocked), the shard that holds it
+ * (the inode's while its row is under the intent, else the record's lane shard) and the group whose apply ends it.
+ * 0 when none does. */
 static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
-                               uint8_t *group)
+                               uint8_t *group, uint32_t *shard)
 {
     for (uint32_t i = 0; i < count; i++) {
         int b;
@@ -29464,13 +29475,12 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
             recs[i].chunk_index % EFS_META_LANES == recs[i - 1].chunk_index % EFS_META_LANES)
             continue;
         b = efs_report_blocked(h->kv, recs[i].ino, recs[i].chunk_index);
-        if (b == 1)
-            *group = efs_raft_shard_group(efs_kv_inode_shard(recs[i].ino));
-        else if (b == 2)
-            *group = efs_raft_shard_group(efs_kv_lane_shard(recs[i].ino,
-                                          (uint8_t)(recs[i].chunk_index % EFS_META_LANES)));
-        if (b)
+        if (b) {
+            *shard = b == 1 ? efs_kv_inode_shard(recs[i].ino)
+                            : efs_kv_lane_shard(recs[i].ino, (uint8_t)(recs[i].chunk_index % EFS_META_LANES));
+            *group = efs_raft_shard_group(*shard);
             return 1;
+        }
     }
     return 0;
 }
@@ -29485,7 +29495,10 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
  * host_lease_intent_wait is: the loop starts no wait after one read grant (HOST_READ_TRIES x HOST_TICK_US) from the
  * request, each wait is the existing apply wait; a wait that starts just before the end lasts up to one more grant, and
  * the last rerun is a whole REPORT (its own wait up to HOST_APPLY_WAIT_CAP_US). Holds no intent; BUSY goes to the
- * client when the bound ends. */
+ * client when the bound ends.
+ * K148: an intent of a transaction whose issuing member is gone has no RESOLVE coming before the age-gated scan, so
+ * before the first wait on a shard such records are resolved here (host_recover_dead_issuers), once per shard in a row.
+ * No record's drive starts after the same bound; the proposals of the one running when it ends are not cut. */
 void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -29494,6 +29507,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
 {
     struct efs_raft_host *h = g_host;
     uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
+    uint32_t recovered = UINT32_MAX; /* the shard last handed to the early recovery */
 
     host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
     while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&
@@ -29501,20 +29515,29 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
         uint8_t g = 0;
         int hint = -1, again = 0;
 
-        while (host_report_blocked(h, recs, count, &g)) {
+        uint32_t sh = 0;
+
+        while (host_report_blocked(h, recs, count, &g, &sh)) {
             struct host_view v;
 
             if (now_us_() >= end)
                 return;
             again = 1;
+            if (sh != recovered) {
+                recovered = sh;
+                if (host_recover_dead_issuers(h, sh, end))
+                    continue; /* it may have ended the intent: look again before waiting */
+            }
             host_view_get(&h->gv, g, &v);
             /* Capture the apply floor before the final blocked predicate.
              * A RESOLVE between the first check and this view may already
              * have cleared the intent; waiting for a later apply would then
              * spend a grant with no work left to wake us. A different blocked
-             * authority needs its own floor, not this group's. */
+             * authority needs its own floor, not this group's (K148: a different
+             * shard, so that its dead issuers are resolved before it is waited on). */
             uint8_t blocked_group = 0;
-            if (!host_report_blocked(h, recs, count, &blocked_group) || blocked_group != g)
+            uint32_t blocked_shard = 0;
+            if (!host_report_blocked(h, recs, count, &blocked_group, &blocked_shard) || blocked_shard != sh)
                 continue;
             if (!v.has || host_wait_applied(h, g, v.applied + 1, &hint) != EFS_OK)
                 return;
