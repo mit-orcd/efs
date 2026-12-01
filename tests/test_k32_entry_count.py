@@ -330,18 +330,18 @@ static void k211(void)
     assert(!read_indexes); /* a STALE COMMIT reads nothing */
     /* K189: the new status only for an ABORT read behind one ReadIndex. A failed read or a reclaimed record is unknown
      * (the decision may be COMMIT: a new id would publish the bytes twice): STALE, so the set splits. */
-    reset(); recorded_abort(4000, 4); commit_verdict = EFS_ERR_PROTO;
+    reset(); recorded_abort(2000, 4); commit_verdict = EFS_ERR_PROTO;
     splits = host.obs_pub_set_splits;
-    assert(report(ino, 4000, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && read_indexes == 1 &&
+    assert(report(ino, 2000, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && read_indexes == 1 &&
            host.obs_pub_set_splits == splits);
-    reset(); recorded_abort(4100, 4); commit_verdict = EFS_ERR_PROTO; read_index_rc = EFS_ERR_NOT_PRIMARY;
-    assert(report(ino, 4100, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
+    reset(); recorded_abort(2100, 4); commit_verdict = EFS_ERR_PROTO; read_index_rc = EFS_ERR_NOT_PRIMARY;
+    assert(report(ino, 2100, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
            host.obs_pub_set_splits == splits + 1);
     /* Beside a record outside the sets nothing is asked. */
-    reset(); recorded_abort(4300, 4); commit_verdict = EFS_ERR_PROTO;
-    assert(report(ino, 4300, 4, 1, &lost) == EFS_OK && !read_indexes && host.obs_pub_set_splits == splits + 2);
-    reset(); recorded_abort(4200, 4); reclaim_last_abort(); commit_verdict = EFS_ERR_PROTO;
-    assert(report(ino, 4200, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
+    reset(); recorded_abort(2300, 4); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 2300, 4, 1, &lost) == EFS_OK && !read_indexes && host.obs_pub_set_splits == splits + 2);
+    reset(); recorded_abort(2200, 4); reclaim_last_abort(); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 2200, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
            host.obs_pub_set_splits == splits + 3);
     printf("A K211: the new status only for the first set of a whole REPORT with its ABORT recorded PASS\n");
 }
@@ -554,8 +554,11 @@ def build_run(d, name, src, defs, args_list, libs):
                    [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     out = []
     for a in args_list:
-        out += subprocess.run([str(exe)] + a, check=True, timeout=60, capture_output=True,
-                              text=True).stdout.splitlines()
+        run = subprocess.run([str(exe)] + a, timeout=60, capture_output=True, text=True)
+        if run.returncode:  # show the failed assertion
+            sys.stderr.write(run.stderr[-4000:])
+        run.check_returncode()
+        out += run.stdout.splitlines()
     return out
 lib = [str(root / 'libefs.a')]
 rows = []
