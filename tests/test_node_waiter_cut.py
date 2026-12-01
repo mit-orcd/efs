@@ -179,7 +179,7 @@ static int64_t monotonic_ms(void);
 enum{SILENT,ANSWER};static int mode,declares,gated;static int64_t deadline_abs;
 static sem_t entered,go;static pthread_t runner;
 #define DECLARES __atomic_load_n(&declares,__ATOMIC_SEQ_CST)
-static int peer[2];static int refuse,mark_in_connect,late_answer,queued,slot_waits;static __thread int mine; /* a test thread: any other is the background probe */
+static int peer[2];static int refuse,mark_in_connect,late_answer,queued,slot_waits;static int64_t connect_mark;static __thread int mine; /* a test thread: any other is the background probe */
 static sem_t probed;static __thread int hang,answered;static sem_t dialing;
 static int redial_silent,seen_mute;static int64_t seen_down;static sem_t redialing,redial_go;
 int efs_conn_peer_closed(const struct efs_conn *c){(void)c;return 0;}
@@ -191,7 +191,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(vo
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){char x;if(recv(c->fd,&x,1,0)!=1)return -1;*t=0;*p=NULL;*n=0;return 0;}
 int efs_connect_tcp(const char *h,uint16_t p){if(!mine){sem_post(&probed);errno=ECONNREFUSED;return -1;} /* a probe here only has to be seen starting */
  if(refuse){errno=ECONNREFUSED;return -1;}assert(!strcmp(h,"10.0.0.2")&&p==1234);assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));
- if(mark_in_connect){g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=monotonic_ms()+30000;}return peer[0];}
+ if(mark_in_connect){g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=connect_mark=monotonic_ms()+20000;}return peer[0];}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;return (struct efs_conn *)(intptr_t)(fd+1);}
@@ -375,6 +375,7 @@ int main(int argc,char **argv){
    mode=SILENT;mark_in_connect=1;g_client.node_probe_after_ms[0]=INT64_MAX;
    g=efs_client_conn_get(3);
    assert(!g&&DECLARES==0&&efs_client_op_silent(3)&&!g_client.conn_busy[0][0]&&!g_client.conn_dial_fd[0][0]);
+   assert(g_client.node_down_until_ms[0]==connect_mark&&g_client.node_fail_streak[0]==1);   /* a refused dial is no new evidence */
   }else{
    mode=ANSWER;g=efs_client_conn_get(3);
    assert(g&&DECLARES==1&&!g_client.node_mute[0]&&!g_client.node_fail_streak[0]&&!g_client.node_down_until_ms[0]&&!efs_client_op_silent(3));

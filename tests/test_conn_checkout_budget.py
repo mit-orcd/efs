@@ -2,7 +2,7 @@
 """Production pool checkout includes spurious wakeups and late connects in one budget."""
 from pathlib import Path
 import subprocess,tempfile
-root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');c=s.index('static int node_cut_slot_locked(');q=s.index('static int node_reply_queued(');f=s[c:s.index('enum { NODE_EX_FAILED')]+s[q:s.index('\n}',q)+3]+s[a:s.index('\n}',a)+2]
+root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();a=s.index('struct efs_conn *efs_client_conn_get(');c=s.index('static int node_cut_slot_locked(');q=s.find('static int node_reply_queued(');f=s[c:s.index('enum { NODE_EX_FAILED')]+(s[q:s.index('\n}',q)+3] if q>=0 else '')+s[a:s.index('\n}',a)+2]
 na=s.index('void efs_client_node_note_fail(');note=s[na:s.index('\n}',na)+2]
 ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3]
 # The member-view waits of the same file are not built here: same clock, by source.
