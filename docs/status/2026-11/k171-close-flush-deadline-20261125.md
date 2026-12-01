@@ -4013,6 +4013,8 @@ Logs: `finding1/drain-total/` (`SHA256SUMS` `97212d02bafc8c6f`). The tree on `xo
 
 Purpose: K171/K172, D64, step 2 of piece C: the interrupt, **with the 30 s cap still on**. Ruling: an interrupt acts only on a pending `SIGKILL`; an ordinary signal must not turn a write into an error. Branch `claude/k171-step2`.
 
+**Verdict** (`xorinox` only): head C's build, units, TSan, ASan/UBSan, source mutants and 82 mounted `test-long` commands PASS; the mounted kill runs pass the script's checks; `make test-all` and the release gate NOTRUN.
+
 ### What the kernel tells the mount (probe)
 
 `python3 scripts/evidence/k171/interrupt_probe.py <empty directory>`, which builds `scripts/evidence/k171/interrupt_probe.c` (a one-file filesystem that holds `write()` and logs interrupts). `xorinox`, Linux 6.12.0-211.67.1.el10_2, libfuse 3.16.2. Log `interrupt-probe-xorinox.log` in the evidence directory below.
