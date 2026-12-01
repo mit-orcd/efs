@@ -26,7 +26,7 @@ static struct efs_conn live_conn;
 static pthread_cond_t *last_signal;
 static int watch_signal(pthread_cond_t *cv){last_signal=cv;return 0;}
 int efs_net_remaining_ms(int cap){return remaining<0?cap:remaining<cap?remaining:cap;}
-static uint64_t dl,connect_dl;
+static uint64_t dl,connect_dl,declare_dl;
 uint64_t efs_net_deadline_ms(void){return dl;}
 void efs_net_set_deadline_ms(uint64_t d){dl=d;}
 /* K223: with real_wait the caller sleeps on the pool's own condition variable. */
@@ -71,7 +71,7 @@ static int shut[16],shuts,parked;
 static int was_shut(int fd){for(int i=0;i<shuts;i++)if(shut[i]==fd)return 1;return 0;}
 static int test_shutdown(int fd,int how){assert(how==SHUT_RDWR);pthread_mutex_lock(&shut_mu);assert(shuts<16);
  shut[shuts++]=fd;pthread_cond_broadcast(&shut_cv);pthread_mutex_unlock(&shut_mu);return 0;}
-int efs_conn_declare_server(struct efs_conn *c){declares++;if(cut_in_declare)test_cut=1;
+int efs_conn_declare_server(struct efs_conn *c){declares++;declare_dl=dl;if(cut_in_declare)test_cut=1;
  if(stop_in_declare){server_peer_pool_stop();return 0;} /* the reply arrived just before the stop */
  if(!park_declare)return declare_rc;
  pthread_mutex_lock(&shut_mu);parked++;pthread_cond_broadcast(&shut_cv);
@@ -185,9 +185,22 @@ int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
   * the caller's budget, and the caller's deadline is restored after it. */
  p->fail_streak=0;p->down_until_ms=0;dl=7;before=connects;assert(!server_peer_read_conn_get("127.0.0.1",17432) && connects==before+1);
  assert(connect_dl+100>=peer_now_ms()+EFS_CONNECT_TIMEOUT_SEC*1000 && dl==7);
- dl=0;assert(!server_peer_read_conn_get("127.0.0.1",17432) && connects==before+2 && !connect_dl);
+ /* K106: a dial whose caller set no deadline ends its whole setup, connect and hello, at the connect bound: a member out
+  * of descriptors completes TCP and never answers the hello. */
+ dl=0;assert(!server_peer_read_conn_get("127.0.0.1",17432) && connects==before+2);
+ assert(connect_dl && connect_dl+100>=peer_now_ms()+EFS_CONNECT_TIMEOUT_SEC*1000 && connect_dl<=peer_now_ms()+EFS_CONNECT_TIMEOUT_SEC*1000 && !dl);
  dl=peer_now_ms()+10000;uint64_t longer=dl;  /* a longer caller budget is never shortened */
  assert(!server_peer_read_conn_get("127.0.0.1",17432) && connects==before+3 && connect_dl==longer && dl==longer);dl=0;
+ /* The private dials (heartbeat, Raft sender, join, fence) and the pooled one: the hello runs under the bound, a
+  * caller's shorter deadline is kept, a longer one is not cut, and the caller's scope is restored. */
+ live_fd=1000;declare_rc=-1;rdma_on=0;
+ dl=0;declare_dl=0;assert(!server_peer_conn_new("127.0.0.1",17432) && !dl);
+ assert(declare_dl && declare_dl+100>=peer_now_ms()+EFS_CONNECT_TIMEOUT_SEC*1000 && declare_dl<=peer_now_ms()+EFS_CONNECT_TIMEOUT_SEC*1000);
+ dl=7;assert(!server_peer_conn_new("127.0.0.1",17432) && declare_dl==7 && dl==7);
+ dl=longer;assert(!server_peer_conn_new("127.0.0.1",17432) && declare_dl==longer && dl==longer);dl=0;
+ p->fail_streak=0;p->down_until_ms=0;p->busy[0]=0;p->conn[0]=NULL;declare_dl=0;
+ assert(!server_peer_conn_get("127.0.0.1",17432) && declare_dl && declare_dl<=peer_now_ms()+EFS_CONNECT_TIMEOUT_SEC*1000 && !dl);
+ p->fail_streak=0;p->down_until_ms=0;declare_rc=0;live_fd=-1;
  /* K100: in auto mode only an upgrade that failed before its request went
   * out (or that the peer refused) stays TCP; one that broke after the send
   * may have left the peer on RDMA, so the connection is destroyed. */
@@ -224,7 +237,7 @@ int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  puts("peer pool: auto-mode upgrade broken after its send destroys the connection, an unsent or refused one stays tcp (K100) PASS");
  puts("peer pool: a dial its caller cut or refused does not count toward the down cooldown, every other failed dial does (K205) PASS");
  puts("peer pool: heartbeat ends a connect cooldown without creating slots PASS");
- puts("peer pool: pooled setup on at least the connect bound, a longer caller budget kept, caller deadline restored (K94) PASS");
+ puts("peer pool: pooled setup on at least the connect bound, a longer caller budget kept, caller deadline restored (K94), a dial without one ends its hello at the bound (K106) PASS");
  puts("peer pool: scoped wait12ms, unchanged unscoped5s, expired refusal, retained slot ownership and live checkout/release, saturated mutation pool, two isolated proof slots, STATUS slots apart from proofs (DQ) and class wakes PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-peer-deadline-') as t:
