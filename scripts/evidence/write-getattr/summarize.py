@@ -38,13 +38,15 @@ for cell in CELLS:
             print('| %s | %s | %s | %d | %s | %s | %s |' %
                   (cell, who, build, len(r), med([x['writes_per_s'] for x in r]), med([x['mb_per_s'] for x in r]),
                    med([x['mb_per_s_with_fsync'] for x in r])))
-print('\n| cell | writer | after/before, median calls/s |')
-print('|---|---|---|')
+print('\n| cell | writer | after/before, median calls/s | after/before, median MB/s to close() |')
+print('|---|---|---|---|')
 for cell in CELLS:
     for who in ('nonroot', 'root'):
-        a, b = ([x['writes_per_s'] for x in rate.get((cell, build, who), [])] for build in ('after', 'before'))
+        a, b = (rate.get((cell, build, who), []) for build in ('after', 'before'))
         if a and b:
-            print('| %s | %s | %.3f |' % (cell, who, statistics.median(a) / statistics.median(b)))
+            print('| %s | %s | %s |' % (cell, who, ' | '.join(
+                '%.3f' % (statistics.median(x[k] for x in a) / statistics.median(x[k] for x in b))
+                for k in ('writes_per_s', 'mb_per_s_with_fsync'))))
 
 count = load('count')
 print('\n| cell | writer | build | write() calls | GETATTR sent in the write() phase | per call | mean reply wait, us '
@@ -56,11 +58,23 @@ for cell in CELLS:
             a, b, i = (c['probe'][k] for k in ('before', 'after', 'idle'))
             n = b['getattr'] - a['getattr']
             idle = i['getattr'] - b['getattr']
-            ga = [b['members_ga_gafwd'][m][0] - a['members_ga_gafwd'][m][0] for m in '123']
-            fwd = sum(b['members_ga_gafwd'][m][1] - a['members_ga_gafwd'][m][1] for m in '123')
-            print('| %s | %s | %s | %d | %d%s | %.3f | %s | %d/%d/%d | %d |' %
+            remote = not a['members_ga_gafwd']  # members on another host (K220): their counters are not read
+            ga = ['-' if remote else b['members_ga_gafwd'][m][0] - a['members_ga_gafwd'][m][0] for m in '123']
+            fwd = '-' if remote else sum(b['members_ga_gafwd'][m][1] - a['members_ga_gafwd'][m][1] for m in '123')
+            print('| %s | %s | %s | %d | %d%s | %.3f | %s | %s/%s/%s | %s |' %
                   (cell, who, build, c['writes'], n, ' (probe %d)' % idle if idle else '', n / c['writes'],
                    '%.0f' % ((b['getattr_us'] - a['getattr_us']) / n) if n else '-', *ga, fwd))
+wired = [(k, v) for k, v in rate.items() if k[0] != 'unlinked' and 'wire_write_phase' in v[0]]
+if wired:  # what left this host while the write()s ran, as a multiple of the bytes written
+    print('\n| cell | writer | build | network device sent / written | RDMA port sent / written |')
+    print('|---|---|---|---|---|')
+    for cell in CELLS:
+        for build, who in WHO:
+            for k, v in wired:
+                if k == (cell, build, who):
+                    print('| %s | %s | %s | %s |' % (cell, who, build, ' | '.join(
+                        med([x['wire_write_phase'].get(n, 0) / (x['writes'] * x['size']) for x in v])
+                        for n in ('net_tx_bytes', 'ib_port_xmit_data'))))
 print('\nfile modes:', sorted({c['file_mode'] for v in count.values() for c in v if 'file_mode' in c}))
 for build, who in WHO:
     print('unlinked-open', build, who, count.get(('unlinked', build, who)))
