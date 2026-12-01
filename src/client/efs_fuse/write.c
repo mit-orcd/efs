@@ -545,6 +545,55 @@ static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
     return rc ? rc : written;
 }
 
+/* K171: a signal pending on the thread, from its /proc status file. */
+static int status_sigkill_pending(FILE *status)
+{
+    char line[256];
+    while (fgets(line, sizeof(line), status))
+        if (!strncmp(line, "SigPnd:", 7))
+            return (int)(strtoull(line + 7, NULL, 16) >> (SIGKILL - 1) & 1);
+    return 0;
+}
+
+/* Thread tid, blocked in the request being served. An unreadable file says no:
+ * the call stays as it was. */
+static int sigkill_pending(int tid)
+{
+    char path[32];
+    snprintf(path, sizeof(path), "/proc/%d/status", tid);
+    FILE *status = fopen(path, "re");
+    if (!status)
+        return 0;
+    int pending = status_sigkill_pending(status);
+    fclose(status);
+    return pending;
+}
+
+/* libfuse calls this once for an interrupted request, under that request's lock.
+ * Only a pending SIGKILL ends the call's waits: an ordinary signal must not turn
+ * a write into an error. The kernel sends no second interrupt for a SIGKILL
+ * that follows a handled signal, so from here on every look reads again. */
+static void fuse_call_interrupted(fuse_req_t req, void *rec)
+{
+    efs_wait_cancel_ask(rec, sigkill_pending, (int)fuse_req_ctx(req)->pid);
+    efs_progress_cancelled(rec);
+}
+
+/* Inside the call's wait scope, no lock held: the callback may run here. */
+static void fuse_interrupt_watch(void)
+{
+    if (t_req)
+        fuse_req_interrupt_func(t_req, fuse_call_interrupted, efs_wait_record());
+}
+
+/* Before that scope is left: unregistering waits out a running callback. */
+static int fuse_interrupt_end(int rc)
+{
+    if (t_req)
+        fuse_req_interrupt_func(t_req, NULL, NULL);
+    return rc < 0 && efs_wait_cancelled() ? -EINTR : rc;
+}
+
 int efs_fuse_write(const char *path, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
@@ -557,9 +606,11 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
      * scope still ends where the deadline does. */
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, deadline);
+    fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -878,9 +929,11 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
      * scope still ends where the deadline does. */
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, deadline);
+    fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
     rc = efs_fuse_sync_write_result(rc, fi);
+    rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
@@ -944,7 +997,13 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
 int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
                               struct fuse_file_info *fi)
 {
-    return fuse_fsync_run(ino, isdatasync, fi, "fsync");
+    /* K171: one record for the flush and the proof, so one cancel ends both. */
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    fuse_interrupt_watch();
+    int rc = fuse_interrupt_end(fuse_fsync_run(ino, isdatasync, fi, "fsync"));
+    efs_wait_scope_leave(&scope);
+    return rc;
 }
 
 int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)

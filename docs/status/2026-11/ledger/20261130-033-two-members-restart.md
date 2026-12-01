@@ -1,0 +1,3 @@
+# Two members restarted: fsync() of a new file
+
+[Facts](../../alpha-1.0-2plus1-checklist.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**, one coordinator session. Merged: `claude/facts-two-member-restart` at `614f42a10` (facts session). [K36](../../k/K036.md): with two of three members killed and restarted, `fsync()` of a new file returns `EIO` until both have finished their verified recovery (14 of 60 runs, 23 of 2,400 files, last failed call 0.89 s after all members answered; 0 of 60 with one member killed); the data was stored on all three and a later `fsync()` returned 0. Covered by D42 and the published limit P15; no new row, and not K34 or K39. Owed: the length of that window on a store with data. Nothing built.

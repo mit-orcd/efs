@@ -3792,6 +3792,7 @@ int efs_export_upsert_namespace(struct efs_export *ex, const struct efs_inode *r
         row.mtime = held.mtime;
         row.mtime_nsec = held.mtime_nsec;
         row.content_epoch = held.content_epoch;
+        row.mode |= held.mode & (S_ISUID | S_ISGID); /* K220: only this mount's chmod removes a held bit */
     }
     return efs_export_upsert_inode(ex, &row);
 }

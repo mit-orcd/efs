@@ -115,6 +115,8 @@ static void append_owed_settle(struct append_owed *o,int answered);
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;}
+static int cancelled,cancel_in_rpc;
+static __attribute__((unused)) int efs_wait_cancelled(void) {return cancelled;}
 static void usleep(unsigned micros) {
  NO_UNSENT_IDENTITY;
  if(other_held)assert(pthread_mutex_trylock(&stripe.m)==EBUSY);
@@ -181,6 +183,7 @@ static void efs_client_append_reserved(efs_ino_t ino,uint64_t epoch) {(void)ino;
 
 static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *end,uint64_t *start,uint64_t *epoch) {
  (void)export;(void)ino;assert(q->id.seq==42 && inflight==1 && !owed_now && file_held);calls++;wired=1;
+ if(cancel_in_rpc)cancelled=1;
  if(calls==pub_after){open_ref.append_pub=&other_pub;clear_publish_on_wait=1;}
  if(rpc_expires)now=deadline;
  now+=rpc_takes;last_foreign=0;
@@ -249,6 +252,7 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
 '''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+sent_decls()+fn('append_publication_wait')+fn('append_identity_take')+too_late()+fn('append_release_sent')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
  now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=0;
+ cancelled=cancel_in_rpc=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  fake_scope=fake_stall=0;rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
  assert(!file_held||owed_kept); /* the case before left no hold behind */
@@ -439,6 +443,12 @@ int main(void) {
  /* K191: the last probe found the file free and the reserve after it was not sent: nothing exists, EAGAIN. */
  assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==ends && !inflight && calls==abandons);
  assert(granted);
+ /* K171: a cancelled writer (its process is being killed) sends nothing more. Before the first round: no identity,
+  * nothing to abandon. While a reservation is out: no further round, and the identity is abandoned. */
+ reset();deadline=100000;cancelled=1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && !calls && !begins && !ends && !abandons);free_stripe();
+ reset();deadline=100000;cancel_in_rpc=1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && ends==1 && abandons==1);free_stripe();
  return 0;
 }
 '''

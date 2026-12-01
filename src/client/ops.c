@@ -1273,7 +1273,12 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
          * when its size is taken, a newer one when the sizes agree, and
          * unchanged when unpublished data refused a shrink. */
         int newer_epoch = same && rpc->content_epoch > local.content_epoch;
-        if (grow || (take_mtime && same) || shrink || nlink_changed || newer_epoch) {
+        /* K220: write() asks about set-ID bits only when the held row shows one. A bit in any reply goes in and no
+         * reply takes it out: no field of the row orders two readings of a mode (chmod moves neither mtime nor
+         * content_epoch, and ctime here is also stamped by this client's clock). This mount's chmod removes it. */
+        uint32_t setid = rpc->mode & (S_ISUID | S_ISGID) & ~local.mode;
+        local.mode |= setid;
+        if (grow || (take_mtime && same) || shrink || nlink_changed || newer_epoch || setid) {
             if (grow || shrink)
                 local.size = rpc->size;
             if (grow || shrink || newer_epoch) {
@@ -1413,9 +1418,12 @@ int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out)
         *out = local;
         return EFS_OK;
     }
-    if (rpc.nlink != local.nlink) {
+    /* K220: stat() shows this reply's mode even when the row is not adopted below (unpublished data). */
+    uint32_t setid = rpc_ok == EFS_OK ? rpc.mode & (S_ISUID | S_ISGID) & ~local.mode : 0;
+    if (rpc.nlink != local.nlink || setid) {
         struct efs_inode cur;
 
+        local.mode |= setid;
         local.nlink = rpc.nlink;
         if (rpc_ok == EFS_OK)
             local.ctime = rpc.ctime;
@@ -1423,6 +1431,7 @@ int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out)
         pthread_mutex_lock(&g_client.idx_mu);
         if (efs_export_get_inode(&g_client.export, ino, &cur) == 0) {
             cur.nlink = local.nlink;
+            cur.mode |= setid;
             if (rpc_ok == EFS_OK)
                 cur.ctime = rpc.ctime;
             (void)efs_export_upsert_inode(&g_client.export, &cur);
@@ -1853,7 +1862,8 @@ static int setattr_rpc_dual_apply(efs_ino_t ino, uint32_t mask, uint32_t mode,
      * chmod of one file does not wait out a 9-job write REPORT. */
     if (mask & (EFS_SETATTR_SIZE | EFS_SETATTR_MTIME | EFS_SETATTR_ATIME))
         (void)efs_client_report_dirty_ino(ino, 1);
-    struct efs_inode out;
+    struct efs_inode out, held;
+    uint32_t held_before = efs_client_stat_local(ino, &held) == EFS_OK ? held.mode & (S_ISUID | S_ISGID) : 0;
     int rc = efs_client_rpc_setattr(g_client.export_id, ino, mask, mode,
                                     uid, gid, size, mtime, mtime_nsec, atime,
                                     atime_nsec, NULL, &out);
@@ -1887,13 +1897,18 @@ static int setattr_rpc_dual_apply(efs_ino_t ino, uint32_t mask, uint32_t mode,
         out.atime = atime;
         out.atime_nsec = atime_nsec;
     }
-    if (mask & EFS_SETATTR_MODE)
-        efs_export_set_mode(&g_client.export, ino, mode);
+    if (mask & EFS_SETATTR_MODE) {
+        /* K220: a set-ID bit that reached the held row while this request was out may be newer than it. */
+        uint32_t arrived = have_cur ? cur.mode & (S_ISUID | S_ISGID) & ~held_before : 0;
+        efs_export_set_mode(&g_client.export, ino, mode | arrived);
+    }
     if (mask & (EFS_SETATTR_UID | EFS_SETATTR_GID))
         efs_export_set_owner(&g_client.export, ino, uid, gid);
     if (!(mask & (EFS_SETATTR_MODE | EFS_SETATTR_UID | EFS_SETATTR_GID))) {
         if (!have_cur || out.size != cur.size || out.content_epoch != cur.content_epoch)
             efs_client_map_opened(ino); /* K185 */
+        if (have_cur)
+            out.mode |= cur.mode & (S_ISUID | S_ISGID); /* K220: only chmod removes a held bit */
         efs_export_upsert_inode(&g_client.export, &out);
     }
     if (mask & EFS_SETATTR_MTIME) {
@@ -2039,6 +2054,9 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         efs_export_drop_chunks_from(&g_client.export, ino, drop);
     }
     efs_client_map_opened(ino); /* K185: chunks below the cut may predate a peer's rewrite */
+    struct efs_inode held;
+    if (efs_export_get_inode(&g_client.export, ino, &held) == 0)
+        out.mode |= held.mode & (S_ISUID | S_ISGID); /* K220: only chmod removes a held bit */
     efs_export_upsert_inode(&g_client.export, &out);
     efs_client_stage_touch(ino);
     pthread_mutex_unlock(&g_client.idx_mu);

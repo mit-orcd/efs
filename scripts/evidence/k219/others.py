@@ -2,7 +2,7 @@
 """K219: the other transactions that decide after their PREPAREs, each held past the 5 s transaction scan.
 
 From the root of a built tree (tests/faults/efsd, efs-fuse):
-    python3 scripts/evidence/k219/others.py truncate|unlink|reserve|reserve-unaligned|batch [runs] [first] [control]
+    python3 scripts/evidence/k219/others.py truncate|unlink|reserve|reserve-unaligned|reserve-early|batch [runs] [first] [control]
 Each run: a fresh three-member cluster on loopback TCP, member 1 leads both groups; every member has the hold hook (a
 FIFO, armed after the setup; control: never armed). The call under test runs on mount A:
   truncate  ftruncate() of a 16 MiB file to 4,096 bytes; held after its marks, before the TRUNCATE entry.
@@ -12,6 +12,7 @@ FIFO, armed after the setup; control: never armed). The call under test runs on 
             PREPAREs, before its DECIDE.
   reserve-unaligned  one write() of 1 MiB from an ordinary buffer after the four writers' appends, then fsync(): the
             kernel sends two requests; the same hold.
+  reserve-early  as reserve; held after the reservation's leading PREPAREs, before its other PREPAREs are proposed.
   batch     as reserve without the 1 MiB write; held before the DECIDE of a batched append transaction (a pruning step).
 The hold ends when a member has logged a recovery ABORT, or after 13 s. Printed per run: whether the hold was reached,
 each call's result (0, an errno or a short count) and time, what a fresh mount then reads, the recoveries, member 1's refusal lines and mount A's error
@@ -31,7 +32,8 @@ first = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 control = len(sys.argv) > 4 and sys.argv[4] == 'control'
 HOOK = {'truncate': 'EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE', 'unlink': 'EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE',
         'reserve': 'EFS_FAULT_RESERVE_HOLD_DECIDE_FILE',
-        'reserve-unaligned': 'EFS_FAULT_RESERVE_HOLD_DECIDE_FILE', 'batch': 'EFS_FAULT_BATCH_HOLD_DECIDE_FILE'}[kind]
+        'reserve-unaligned': 'EFS_FAULT_RESERVE_HOLD_DECIDE_FILE', 'batch': 'EFS_FAULT_BATCH_HOLD_DECIDE_FILE',
+        'reserve-early': 'EFS_FAULT_RESERVE_HOLD_FLUSH_FILE'}[kind]
 assert fuse_ok()
 REC = 4096
 BIG = 16 << 20
@@ -83,7 +85,7 @@ def one(n):
         fd = None
         if kind != 'unlink':
             fd = os.open(path, os.O_WRONLY | (os.O_APPEND if APPEND else 0))
-        if kind == 'reserve':
+        if kind in ('reserve', 'reserve-early'):
             prior = mmap.mmap(-1, 1 << 20)  # page-aligned: one request
             prior.write(b'p' * (1 << 20))
             assert os.write(fd, prior) == 1 << 20
