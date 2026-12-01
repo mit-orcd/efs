@@ -51,14 +51,16 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
+from harness_build import build_harness
 case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_silent','dial_thread','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_counted','dial_answered','dial_answered_silent','rdma'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
 def build(d,code):
- p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
- return str(p.with_suffix(''))
+ flags=['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include',
+        str(root/'tests/k171_wait_stubs.h'), '-pthread'] + cflags()
+ flags+=['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client')]
+ return build_harness(Path(d)/'t.c',code,CC,flags)
 if case=='gating':
  code=r'''
 #include "client_internal.h"

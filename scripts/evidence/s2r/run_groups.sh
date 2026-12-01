@@ -3,8 +3,9 @@
 # Usage: run_groups.sh SHA9 GROUP... Nothing is qualified. Environment: RDMA_DEV, RDMA_IP (rdma groups).
 # The groups file is a private copy of the candidate tree's, with only port options added (diff saved beside the logs).
 # Groups with a port option are confined to 19300-19399; the others listen on ephemeral ports (Q3T, Q3R: one gate has
-# no port option) or on their own literal 19500-19699 (OT, OR). portwatch.py stops an attempt on a forbidden listener.
-# G, SANA and SANT are not run by this script. Logs carry the SHA: an attempt at
+# no port option) or on their own literal 19500-19699 (OT, OR). portwatch.py stops an attempt on a forbidden listener, and
+# for G also on a listener off loopback. G runs only with no efsd or efs-fuse of this user, and with the build values
+# exported: its make would otherwise rebuild the tree as "unknown". SANA and SANT are not run by this script. Logs carry the SHA: an attempt at
 # another build never overwrites an earlier one. Hh and Hi get the OpenMPI IOR of build_ior.sh if the tree passes none.
 set -u
 SHA=$1; shift
@@ -43,7 +44,11 @@ EOF
 diff $S/scripts/candidate_groups.tsv $W/groups.tsv > $A/groups.tsv.diff
 for G in "$@"; do
   X= T=tcp CONF=confined
+  unset EFS_GIT_ID EFS_GIT_DESCRIBE EFS_GIT_BRANCH
   case $G in
+    G) CONF=loopback
+       ! pgrep -u $(id -u) -x 'efsd|efs-fuse' >/dev/null || { echo "G SETUP: efsd or efs-fuse already runs" | tee -a $A/runs.log; continue; }
+       export EFS_GIT_ID=$SHA EFS_GIT_DESCRIBE=$SHA EFS_GIT_BRANCH=candidate ;;
     DC) X="--copy-to $A/dc-copy" ;;
     K125|K111|Q6T|Q9T|SK) ;;
     Q6R|Q9R|SR) T=rdma ;;
