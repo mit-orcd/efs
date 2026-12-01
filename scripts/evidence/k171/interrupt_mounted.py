@@ -12,7 +12,8 @@ released, seen as VmSize gone from its status file), and `reaped`, which also ho
 `signal` instead sends SIGUSR1 (handled) at 1 s to a thread in the call, resumes the members at 5 s and wants
 the call to succeed. After each case the members are brought back, a new file is written, synced and read, and then
 another process opens the writer's own file, writes more (appends, for `append`), calls fsync() and reads: what the
-writer's calls that returned had written must be there. A failure of either is printed, not asserted.
+writer's calls that returned had written must be there. A failure of either is printed with the mount's lines, not
+asserted, and tried once more.
 Works under $TMPDIR (deleted at the end); needs /dev/fuse, fusermount3 and built efsd, efs-mgmt, efs-fuse.
 """
 import ctypes
@@ -28,6 +29,8 @@ from pathlib import Path
 
 LEN = 1 << 20
 LIMIT_S = 100
+WHY = ('peers live', 'durable; need', 'sync-fail', 'sync-error', 'flush-meta', 'I/O error', 'report-resolve',
+       'dcache-flush-fail')
 # What the writer writes before the cluster stops answering, in calls that return.
 FIRST = {'osync': b'', 'fsync': bytes(range(251)) * (4 * LEN // 251), 'append': b'first'}
 
@@ -151,38 +154,53 @@ def main():
                 for line in [x for x in said.splitlines() if 'retry-stop' in x or 'write-admission-fail' in x][:8]:
                     print(f'    {line[:230]}', flush=True)
             voters()
-            after = m.path / f'after{n}'
-            data = os.urandom(LEN)
-            try:
-                with open(after, 'wb') as f:
+            data, step = os.urandom(LEN), ['']
+
+            def new_file(again):
+                path = m.path / f'after{n}-{again}'
+                step[0] = 'write'
+                with open(path, 'wb') as f:
                     f.write(data)
                     f.flush()
+                    step[0] = 'fsync'
                     os.fsync(f.fileno())
-                assert after.read_bytes() == data
-                print(f'{mode} {op}: afterwards a new file was written, synced and read', flush=True)
-            except OSError as e:
-                # Seen on builds without the interrupt too: the mount still holds the members that came back as down.
-                print(f'{mode} {op}: afterwards a new file failed errno={e.errno}', flush=True)
-            began, step = time.monotonic(), 'open'
-            try:
+                step[0] = 'read'
+                assert path.read_bytes() == data
+                return ''
+
+            def own_file(again):
+                step[0] = 'open'
                 fd = os.open(m.path / f'{op}{n}', os.O_RDWR | (os.O_APPEND if op == 'append' else 0))
-                step, at = 'write', 16 * LEN
-                if op == 'append':
-                    assert os.write(fd, data[:4096]) == 4096
-                else:
-                    assert os.pwrite(fd, data[:4096], at) == 4096
-                step = 'fsync'
-                os.fsync(fd)
-                step = 'read'
-                size = os.fstat(fd).st_size
-                at = size - 4096 if op == 'append' else at
-                assert os.pread(fd, len(FIRST[op]), 0) == FIRST[op] and os.pread(fd, 4096, at) == data[:4096]
-                os.close(fd)
-                print(f'{mode} {op}: afterwards its own file was written, synced and read, size {size}, '
-                      f'{time.monotonic() - began:.2f} s', flush=True)
-            except (OSError, AssertionError) as e:
-                print(f'{mode} {op}: afterwards its own file failed at {step} errno={getattr(e, "errno", None)} '
-                      f'{time.monotonic() - began:.2f} s', flush=True)
+                try:
+                    step[0], at = 'write', 16 * LEN
+                    if op == 'append':
+                        assert os.write(fd, data[:4096]) == 4096
+                    else:
+                        assert os.pwrite(fd, data[:4096], at) == 4096
+                    step[0] = 'fsync'
+                    os.fsync(fd)
+                    step[0] = 'read'
+                    size = os.fstat(fd).st_size
+                    at = size - 4096 if op == 'append' else at
+                    assert os.pread(fd, len(FIRST[op]), 0) == FIRST[op] and os.pread(fd, 4096, at) == data[:4096]
+                finally:
+                    os.close(fd)
+                return f', size {size}'
+
+            for label, check in (('a new file', new_file), ('its own file', own_file)):
+                for again in (1, 2):
+                    seen, began = len(m.text()), time.monotonic()
+                    try:
+                        note = check(again)
+                        print(f'{mode} {op}: afterwards {label} was written, synced and read{note}, try {again}, '
+                              f'{time.monotonic() - began:.2f} s', flush=True)
+                        break
+                    except (OSError, AssertionError) as e:
+                        # Seen on builds without the interrupt too, just after members came back.
+                        print(f'{mode} {op}: afterwards {label} failed at {step[0]} errno={getattr(e, "errno", None)}, '
+                              f'try {again}, {time.monotonic() - began:.2f} s', flush=True)
+                        for line in [x for x in m.text()[seen:].splitlines() if any(w in x for w in WHY)][:5]:
+                            print(f'    {line[:230]}', flush=True)
         for line in m.text().splitlines():
             if 'progress-contract' in line or 'AddressSanitizer' in line:
                 raise AssertionError(line)
