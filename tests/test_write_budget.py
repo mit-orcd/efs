@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The production data entry points (FUSE write and write_buf, the flush+REPORT
-and the pressure flush) scope one inherited call budget, and run in a wait scope
-(K171) that ends where that budget does."""
+and the pressure flush) set no total of their own (K171, D64): they keep a
+caller's deadline, run in a wait scope that ends only where that deadline does,
+and a write() without O_NONBLOCK never answers EAGAIN."""
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
@@ -62,7 +63,7 @@ static int pressure(void) {return fuse_pressure_flush(42);}
 static void flushes(void) {
  int (*entry[2])(void)={flush_report,pressure};
  for(int i=0;i<2;i++) {
-  deadline=0;seen=0;assert(entry[i]()==8-i&&seen==31000&&!deadline&&!efs_wait_current());
+  deadline=0;seen=1;assert(entry[i]()==8-i&&!seen&&!deadline&&!efs_wait_current()); /* no total of its own */
   deadline=1100;assert(entry[i]()==8-i&&seen==1100&&deadline==1100&&!efs_wait_current());
   /* Inside another entry's scope, as at the unit cap. */
   struct efs_wait_scope outer;efs_wait_scope_enter(&outer,deadline);
@@ -73,10 +74,16 @@ static void flushes(void) {
 int main(void) {
  assert(!efs_qlock_init(&stripe));
  flushes();
- assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&seen==31000&&!deadline);
+ seen=1;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&!seen&&!deadline);
  deadline=1100;assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO&&seen==1100&&deadline==1100);
- deadline=1000;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EAGAIN&&deadline==1000&&calls==2);
- assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EAGAIN&&deadline==1000&&calls==2);
+ /* D64: what the run could not do in time or room is EIO, and EAGAIN only with O_NONBLOCK; no other errno moves. */
+ deadline=0;struct fuse_file_info nb={.flags=O_NONBLOCK};
+ write_result=-EAGAIN;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO);
+ assert(efs_fuse_write(NULL,NULL,1,0,&nb)==-EAGAIN&&efs_fuse_write_buf(NULL,NULL,0,&nb)==-EAGAIN);
+ write_result=-ENOSPC;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-ENOSPC);
+ /* A caller's deadline already past: the same two answers, and nothing runs. */
+ deadline=1000;calls=0;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO);
+ assert(efs_fuse_write(NULL,NULL,1,0,&nb)==-EAGAIN&&efs_fuse_write_buf(NULL,NULL,0,&nb)==-EAGAIN&&deadline==1000&&!calls);
  deadline=0;write_result=4096;struct fuse_file_info fi={0};
  assert(efs_fuse_write(NULL,NULL,4096,0,&fi)==4096 && !sync_calls && !deadline);
  fi.flags=O_DSYNC;
@@ -98,10 +105,10 @@ with tempfile.TemporaryDirectory(prefix='efs-write-budget-') as d:
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
  result=subprocess.run([str(p.with_suffix(''))],capture_output=True,text=True)
  assert result.returncode==0,result.stderr
- assert result.stderr.count('write-admission-fail ')==2
+ assert result.stderr.count('write-admission-fail ')==4
  assert 'entry=write stage=entry-deadline ino=42 size=1' in result.stderr
  assert 'entry=write_buf stage=entry-deadline ino=42 size=0' in result.stderr
- assert result.stderr.count('rc=-'+str(__import__('errno').EAGAIN))==2
+ assert result.stderr.count('rc=-'+str(__import__('errno').EAGAIN))==4 # the line names the refusal, not the errno answered
 print('data call budgets and wait scopes: all four entries, nested restoration, synchronous publication/failure and expired refusal PASS')
 
 # Exercise the actual admission wrappers as well as the public deadline scopes.

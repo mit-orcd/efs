@@ -314,6 +314,10 @@ int main(void) {
  reset();fake_scope=1;begin_failure=1;deadline=0;begin_release_after=60;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && begins==60 && id_waits==59 && calls==1 && now>EFS_WAIT_B_MS+1000);pthread_mutex_unlock(&stripe.m);
  reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
+ /* K171 step 3: no caller deadline. A reservation answered BUSY only after B is waited for once: what ends the
+  * write() is the lack of progress, not the count of 400 rounds; the sent reservation is abandoned. */
+ reset();fake_scope=1;deadline=0;rpc_takes=EFS_WAIT_B_MS;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && !inflight);free_stripe();
  reset();accept_after=1;extent_failure=1;
  granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
  /* K191: nobody will write that range: it is abandoned, owed from under the stripe. */

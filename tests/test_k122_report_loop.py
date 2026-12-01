@@ -256,6 +256,11 @@ int main(void){
  assert(landed_at && now>=landed_at+1000 && now<landed_at+1500 && sends==5 && remarks==1);
  /* The caller's deadline still clips it. */
  reset(1,6);replay_ms=800;land=31;assert(run_scoped(2500)==EFS_ERR_STALE && sends==2 && now<3500);
+ /* K171 step 3: one replay round that outlasts B (a slow store, its PUTs acknowledged) is followed by one
+  * more REPORT, which here finds the record applied ... */
+ reset(1,1);replay_ms=2000;reply_at=2;assert(run_scoped(0)==EFS_OK && sends==2 && replays==1 && commits==1);
+ /* ... once: with that REPORT STALE too, the next such round is the last. */
+ reset(1,1);replay_ms=2000;assert(run_scoped(0)==EFS_ERR_STALE && sends==2 && replays==2 && remarks==1 && !commits);
  /* After 1 s behind another REPORT and with less than 1 s left no new
   * publication is sent, a first or a rebuilt one; the records stay marked. */
  reset(1,6);replay_ms=800;land=31;waited_ms=1000;assert(run_scoped(4500)==EFS_ERR_BUSY && sends==4 && now<4500);
