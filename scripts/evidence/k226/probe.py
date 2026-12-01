@@ -15,6 +15,8 @@ tests/k33_daemons.py; TCP); works under $TMPDIR (deleted at the end). Prints fig
     probe.py <built tree> open         a thread of one process on A's mount waits in F_SETLKW (the second mount holds
                                        the range); another process then calls open() on the file, on A's mount and on
                                        the second one: what it returns and after how long
+    probe.py <built tree> partial      A locks bytes 0 to 99 and unlocks 0 to 49, its descriptor open: what the unlock
+                                       returns, and what the second mount gets for each half
     probe.py <built tree> owners       prints the "k226-owner" lines of A's mount log while one process locks,
                                        closes a second open(), a dup(), and forks. Needs an efs-fuse built with, as the
                                        first statement of efs_fuse_setlk_ino and of efs_fuse_plock_flush:
@@ -33,11 +35,11 @@ import time
 from pathlib import Path
 
 
-def take(path):
+def take(path, length=0, start=0):
     fd = os.open(path, os.O_RDWR)
     try:
-        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.lockf(fd, fcntl.LOCK_UN)  # on devel the close() below would keep it
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, length, start)
+        fcntl.lockf(fd, fcntl.LOCK_UN, length, start)  # on devel the close() below would keep it
         return 'got'
     except OSError as e:
         return errno.errorcode.get(e.errno, str(e.errno))
@@ -187,6 +189,16 @@ def main():
                     os.close(keep)
                 for x in [x for x in a.text().splitlines() if 'flush-lock' in x][:4]:
                     print(f'    {x[:200]}', flush=True)
+            elif mode == 'partial':
+                fd = os.open(a.path / 'f', os.O_RDWR | os.O_CREAT, 0o644)
+                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 100, 0)
+                for start in (0, 50):
+                    print(f'before: second mount, bytes {start} to {start + 49}: {take(b.path / "f", 50, start)}')
+                fcntl.lockf(fd, fcntl.LOCK_UN, 50, 0)
+                print('A: F_UNLCK of bytes 0 to 49 returned 0')
+                for start in (0, 50):
+                    print(f'after: second mount, bytes {start} to {start + 49}: {take(b.path / "f", 50, start)}', flush=True)
+                os.close(fd)
             elif mode == 'open':
                 (a.path / 'f').write_bytes(b'x')
                 h = child('holder', b.path / 'f')
