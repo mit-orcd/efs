@@ -21,6 +21,11 @@ the restart, unless named otherwise.
   bulk                   as one, but what is written from t0 is one file of EFS_BULK_GIB (2) GiB
 chunk: rewrite EFS_DEFAULT_CHUNK_SIZE in a COPY of a tree, for a measurement build only (`make clean`, build, then run
 window.py on it). The product has no setting for it.
+Forced stops: with EFS_FORCE_PARK=packer|raft-host every SIGTERM of a member ends in the daemon's own forced path
+(exit 3 at its deadline). <tree>/efsd must then be the fault-hook build (`make tests/faults/efsd`, copied over efsd).
+packer is the product's test hook and stops before the PUT-sync barrier; raft-host stops after it and exists only after
+`cases.py park <copy of a tree>` (one added line before the host stop's first step, so the Raft host itself runs on
+until the deadline; `make tests/faults/efsd` again). Not `conn`: that hook parks every connection that closes.
 EFS_EVIDENCE_PORTS=lo-hi is required; stores are deleted with EFS_RUN_RM. Linux, FUSE.
 """
 import hashlib, json, os, re, signal, subprocess, sys, threading, time
@@ -51,6 +56,14 @@ def chunk(tree, size):
         s = p.read_text()
         assert s.count(old) == 1, 'not the expected line in %s' % name
         p.write_text(s.replace(old, new))
+
+
+def park(tree):
+    """One added line: the test hook that parks a worker, in the Raft host stop phase."""
+    p = tree / 'src/server/efsd.c'
+    s, old = p.read_text(), '    server_peer_pool_stop(); /* K223'
+    assert s.count(old) == 1, 'not the expected line in efsd.c'
+    p.write_text(s.replace(old, '    server_shutdown_fault_park("raft-host"); /* measurement build */\n' + old))
 
 
 def block(seed, n):
@@ -646,6 +659,8 @@ def main():
     selftest()
     if mode == 'chunk':
         return chunk(Path(args[0]).resolve(), int(args[1]))
+    if mode == 'park':
+        return park(Path(args[0]).resolve())
     if mode == 'report':
         for a in args:
             report(Path(a))
@@ -659,6 +674,8 @@ def main():
     out.mkdir(parents=True)
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
+    if os.environ.get('EFS_FORCE_PARK'):
+        env['EFS_FAULT_SHUTDOWN_PARK'] = os.environ['EFS_FORCE_PARK']
     run(k, tree, out, env, int(args[2]), args[3], int(args[4]))
 
 
