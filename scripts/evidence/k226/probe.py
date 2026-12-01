@@ -5,9 +5,12 @@ tests/k33_daemons.py; TCP); works under $TMPDIR (deleted at the end). Prints fig
     probe.py <built tree> posix        the flock and fcntl cases of tests/posix (one mount, then two)
     probe.py <built tree> watch <s>    B blocked in F_SETLKW, on the second mount and on A's, A gets SIGKILL: is B
                                        granted within <s> s? Then A's mount is unmounted: is the second mount's B?
-    probe.py <built tree> silent       every member SIGSTOPped, A calls close(): when it returns and with what; the
+    probe.py <built tree> silent [alone]
+                                       every member SIGSTOPped, A calls close(): when it returns and with what; the
                                        members resume, and the second mount asks for the lock after 5 and 45 s, then
-                                       once more after A has opened and closed the file again
+                                       once more after A has opened and closed the file again. The second mount keeps
+                                       the file open meanwhile; "alone": it does not, so A's close() is the last open
+                                       of the file anywhere (the server drops every lock of a file then)
     probe.py <built tree> open         a thread of one process on A's mount waits in F_SETLKW (the second mount holds
                                        the range); another process then calls open() on the file, on A's mount and on
                                        the second one: what it returns and after how long
@@ -33,6 +36,7 @@ def take(path):
     fd = os.open(path, os.O_RDWR)
     try:
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.lockf(fd, fcntl.LOCK_UN)  # on devel the close() below would keep it
         return 'got'
     except OSError as e:
         return errno.errorcode.get(e.errno, str(e.errno))
@@ -155,6 +159,8 @@ def main():
                 h = child('holder', a.path / 'f')
                 procs.append(h)
                 assert line(h, 30) == 'locked'
+                keep = None if sys.argv[3:] == ['alone'] else os.open(b.path / 'f', os.O_RDWR)
+                print(f'second mount {"keeps no" if keep is None else "keeps an"} open descriptor of the file', flush=True)
                 print(f'second mount before: {take(b.path / "f")}', flush=True)
                 for i in (1, 2, 3):
                     c.procs[i].send_signal(signal.SIGSTOP)
@@ -170,6 +176,8 @@ def main():
                 h.stdin.write('again\n')
                 assert line(h, 60) == 'again'
                 print(f'second mount after A opened and closed the file again: {take(b.path / "f")}', flush=True)
+                if keep is not None:
+                    os.close(keep)
                 for x in [x for x in a.text().splitlines() if 'flush-lock' in x][:4]:
                     print(f'    {x[:200]}', flush=True)
             elif mode == 'open':
