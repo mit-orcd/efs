@@ -43,16 +43,19 @@ uint32_t efs_kv_session_shard(const uint8_t uuid[EFS_OPID_UUID_LEN]){assert(uuid
 static int efs_client_rpc_past_deadline(void){return expired;}
 static uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 void efs_client_session_fence(int rc);
-static struct efs_conn *efs_client_conn_get(efs_node_id_t n){assert(n==3);return &connection;}
+static efs_node_id_t asked; /* the member the next reply comes from */
+static int ping_pong,hint; /* the hint a redirect carries; ping_pong: the other of members 1 and 3 */
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n){assert(n==1||n==3);asked=n;return &connection;}
 /* K34: a failed exchange re-picks a voter (skip the one that failed). */
 static unsigned peer_retries;
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard,efs_node_id_t *nid,efs_node_id_t skip)
-{routing=shard;(void)skip;*nid=1;return &connection;}
+{routing=shard;(void)skip;*nid=asked=1;return &connection;}
 static void rpc_retry_peer(uint32_t shard,efs_node_id_t nid,efs_node_id_t *target,efs_node_id_t *skip,int failed)
 {(void)shard;(void)failed;*target=0;*skip=nid;peer_retries++;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
-static int rpc_writer_retry_pause(unsigned n){(void)n;return EFS_OK;}
+static unsigned pauses,first_pause;
+static int rpc_writer_retry_pause(unsigned n){if(!pauses++)first_pause=n;return EFS_OK;}
 static unsigned leader_notes;static efs_node_id_t noted_leader;
 static void rpc_note_leader(uint8_t g,efs_node_id_t n){assert(g==0 || g==2);leader_notes++;noted_leader=n;}
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;}
@@ -74,7 +77,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
  assert(awaited==1);awaited=0;   /* K106: exactly one node-waiter verdict per session command, before its receive */
  if(concurrent_start)usleep(20000);
  (void)c;struct efs_msg_raft_mkfs_reply r={.leader_hint=-1};
- if(redirect){redirect--;r.rc=EFS_ERR_NOT_PRIMARY;r.leader_hint=2;}
+ if(redirect){redirect--;r.rc=EFS_ERR_NOT_PRIMARY;r.leader_hint=ping_pong?(asked==1?2:0):hint;}
  else if(busy){busy--;r.rc=EFS_ERR_BUSY;}
  else if(failure)r.rc=failure;
  else if(!fail_receive) {
@@ -91,6 +94,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
 }
 ''' + 'static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaited++;}\n' + s[a:b] + r'''
 static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;fake_scope=fake_stall=fake_events=0;
+ pauses=first_pause=0;ping_pong=0;hint=2;
  g_client.session_started=1;g_client.session_fenced=0;}
 #define ACTIVE1 (1|((uint64_t)EFS_SESSION_ACTIVE<<32))
 static void *start_worker(void *arg){(void)arg;return (void *)(intptr_t)efs_client_session_check();}
@@ -138,6 +142,20 @@ int main(void)
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_PROTO && calls==1);
  reset();existing=1;query_salt=ACTIVE1;redirect=1;busy=1;
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && calls==5 && stage==3);
+ /* K232: a NOT_PRIMARY naming another member is followed with no pause; one
+  * naming the refuser, or nobody, is paused on. */
+ reset();existing=1;query_salt=ACTIVE1;redirect=1;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && calls==4 && !pauses);
+ reset();existing=1;query_salt=ACTIVE1;redirect=1;hint=0;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && calls==4 && pauses==1);
+ reset();existing=1;query_salt=ACTIVE1;redirect=1;hint=-1;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && calls==4 && pauses==1);
+ /* Two members naming each other: paced from the 16th attempt (K171) in a
+  * scope; with no scope or deadline the eight attempts are all unpaused. */
+ reset();existing=1;query_salt=ACTIVE1;ping_pong=1;redirect=20;fake_scope=1;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && calls==23 && pauses==5 && first_pause==15);
+ reset();existing=1;query_salt=ACTIVE1;ping_pong=1;redirect=99;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_BUSY && calls==8 && !pauses && !stage);
  reset();failure=EFS_ERR_STALE;
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_STALE && calls==1 && !stage && !g_client.session_fenced);
  reset();existing=1;query_salt=ACTIVE1;fail_receive=99;

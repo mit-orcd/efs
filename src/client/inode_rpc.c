@@ -2449,6 +2449,10 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
             rpc_forget_leader(body[0],nid,reply.leader_hint>=0?(efs_node_id_t)(reply.leader_hint+1):0);
             target=reply.leader_hint>=0 && (efs_node_id_t)(reply.leader_hint+1)!=nid ?
                 (efs_node_id_t)(reply.leader_hint+1):0;
+            /* K232: a hint naming another member is followed at once; past the
+             * 16 attempts it is paused on too (K171: two members naming each
+             * other). */
+            if (target && attempt < 15) continue;
         } else if (reply.rc!=EFS_ERR_BUSY && reply.rc!=EFS_ERR_NO_QUORUM) {
             if (reply.rc==EFS_ERR_FENCED) efs_client_session_fence(reply.rc);
             return reply.rc;
