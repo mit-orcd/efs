@@ -48,7 +48,7 @@ the applied one. No `pwrite()` or `fsync()` of B returned an error in any run (6
 
 ### Cause
 
-Measured with a throwaway edit ([`probe.py`](../../../scripts/evidence/k148/probe.py)): in `host_aborted_busy`, read
+Measured with a throwaway edit (`scripts/evidence/k148/probe.py` at `1d57d1fa8`): in `host_aborted_busy`, read
 the decision, take a ReadIndex of the coordinator's group, read it again. In the 10 runs that kept member logs, X's
 replica had **no record before (`NOT_FOUND`) and `ABORT` after**; X answered busy, mount A sent the call again and
 `rename()` returned 0. With that edit `rename()` returned 0 in `brief` 20 of 20 and in `stop` 10 of 10. The coordinator
@@ -199,11 +199,12 @@ Host, build and namespaces as above. Trees: devel `97a764cc1` and the merge `32d
 [`build.sh`](../../../scripts/evidence/k219/build.sh) `RUNDIR 'devel head'`. Sha256 prefixes: `tests/faults/efsd`
 devel `f7a4046366e9ee24`, merged `91a949f80b81ecc3`; `efs-fuse` `011e9458d2038e02`, `d16681ffc149bae6`;
 `src/server/raft_host.c` `e1899b6ccbcc66cd`, `881e0493d877337b`. Hold: `EFS_FAULT_NAME_HOLD_PREPARED_FILE`.
-Series: [`split.sh`](../../../scripts/evidence/k148/split.sh) `RUNDIR TREE 10`, which runs
-[`split.py`](../../../scripts/evidence/k148/split.py) `brief|stop|kill`. The second `rename()` and the call's length
+Series: `split.sh RUNDIR TREE 10`, which runs
+`split.py brief|stop|kill`. The second `rename()` and the call's length
 were added to the driver after the series and measured by ten more `brief` runs on the merged tree. Merged-tree checks
-and the probe: [`checks.sh`](../../../scripts/evidence/k148/checks.sh) `RUNDIR`, with
-[`probe.py`](../../../scripts/evidence/k148/probe.py) (a throwaway edit, not part of the change) as `RUNDIR/in/probe.py`.
+and the probe: `checks.sh RUNDIR`, with
+`probe.py` (a throwaway edit, not part of the change) as `RUNDIR/in/probe.py`. All four are the files of
+`scripts/evidence/k148/` at `1d57d1fa8`; the driver is now [`../k189/split.py`](../../../scripts/evidence/k189/split.py).
 Clean up by deleting `RUNDIR`.
 
 | Run on `32d5be84d` (merged) | Result |
