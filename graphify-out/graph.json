@@ -16,7 +16,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "64f4657f6d5173c1642d476b6777d75d85abd7d6"
+      "source_commit": "57058bbe5382cbcfbfd2ae71244262e27422530d"
     }
   },
   "links": [
@@ -417912,7 +417912,7 @@
       "source": "scripts_evidence_enomem_admission_test_workload",
       "source_file": "scripts/evidence/enomem-admission/test_workload.py",
       "source_location": "L3",
-      "target": "efs:import-boundary:ambiguous_python_import_a95c964f55db",
+      "target": "efs:import-boundary:ambiguous_python_import_013e370fe5a9",
       "weight": 1.0
     },
     {
@@ -427376,7 +427376,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:contextlib",
       "weight": 1.0
     },
@@ -427388,7 +427388,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:glob",
       "weight": 1.0
     },
@@ -427400,7 +427400,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:gzip",
       "weight": 1.0
     },
@@ -427412,7 +427412,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:heapq",
       "weight": 1.0
     },
@@ -427424,7 +427424,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:io",
       "weight": 1.0
     },
@@ -427436,7 +427436,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:math",
       "weight": 1.0
     },
@@ -427448,7 +427448,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -427460,7 +427460,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:re",
       "weight": 1.0
     },
@@ -427472,7 +427472,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:runpy",
       "weight": 1.0
     },
@@ -427484,7 +427484,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:statistics",
       "weight": 1.0
     },
@@ -427496,7 +427496,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:subprocess",
       "weight": 1.0
     },
@@ -427508,7 +427508,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:sys",
       "weight": 1.0
     },
@@ -427520,7 +427520,7 @@
       "relation": "imports",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L11",
+      "source_location": "L13",
       "target": "efs:import-boundary:tarfile",
       "weight": 1.0
     },
@@ -427531,7 +427531,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L35",
+      "source_location": "L38",
       "target": "scripts_evidence_gate_budget_headroom_collect",
       "weight": 1.0
     },
@@ -427542,7 +427542,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L30",
+      "source_location": "L33",
       "target": "scripts_evidence_gate_budget_headroom_noted",
       "weight": 1.0
     },
@@ -427553,7 +427553,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L68",
+      "source_location": "L71",
       "target": "scripts_evidence_gate_budget_headroom_rank",
       "weight": 1.0
     },
@@ -427565,7 +427565,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_collect",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L59",
+      "source_location": "L62",
       "target": "scripts_evidence_gate_budget_headroom_collect_one",
       "weight": 1.0
     },
@@ -427576,7 +427576,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom_collect",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L40",
+      "source_location": "L43",
       "target": "scripts_evidence_gate_budget_headroom_collect_one",
       "weight": 1.0
     },
@@ -427588,7 +427588,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L137",
+      "source_location": "L140",
       "target": "scripts_evidence_gate_budget_headroom_noted",
       "weight": 1.0
     },
@@ -427600,7 +427600,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L209",
+      "source_location": "L221",
       "target": "scripts_evidence_gate_budget_headroom_rank_at",
       "weight": 1.0
     },
@@ -427611,7 +427611,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L204",
+      "source_location": "L216",
       "target": "scripts_evidence_gate_budget_headroom_rank_at",
       "weight": 1.0
     },
@@ -427623,7 +427623,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L114",
+      "source_location": "L117",
       "target": "scripts_evidence_gate_budget_headroom_rank_git",
       "weight": 1.0
     },
@@ -427634,7 +427634,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L110",
+      "source_location": "L113",
       "target": "scripts_evidence_gate_budget_headroom_rank_git",
       "weight": 1.0
     },
@@ -427646,7 +427646,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L171",
+      "source_location": "L181",
       "target": "scripts_evidence_gate_budget_headroom_rank_lowered",
       "weight": 1.0
     },
@@ -427657,7 +427657,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L165",
+      "source_location": "L175",
       "target": "scripts_evidence_gate_budget_headroom_rank_lowered",
       "weight": 1.0
     },
@@ -427669,7 +427669,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L130",
+      "source_location": "L133",
       "target": "scripts_evidence_gate_budget_headroom_rank_script",
       "weight": 1.0
     },
@@ -427680,7 +427680,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L118",
+      "source_location": "L121",
       "target": "scripts_evidence_gate_budget_headroom_rank_script",
       "weight": 1.0
     },
@@ -427692,7 +427692,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L99",
+      "source_location": "L102",
       "target": "scripts_evidence_gate_budget_headroom_rank_total",
       "weight": 1.0
     },
@@ -427703,7 +427703,7 @@
       "relation": "contains",
       "source": "scripts_evidence_gate_budget_headroom_rank",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L74",
+      "source_location": "L77",
       "target": "scripts_evidence_gate_budget_headroom_rank_total",
       "weight": 1.0
     },
@@ -427715,7 +427715,7 @@
       "relation": "calls",
       "source": "scripts_evidence_gate_budget_headroom_rank_at",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L208",
+      "source_location": "L220",
       "target": "scripts_evidence_gate_budget_headroom_rank_total",
       "weight": 1.0
     },
@@ -945927,7 +945927,7 @@
       "source": "tests_live_orcd_raft_kv_runner",
       "source_file": "tests/live/orcd_raft_kv/runner.py",
       "source_location": "L14",
-      "target": "efs:import-boundary:ambiguous_python_import_cb6906ef26f1",
+      "target": "efs:import-boundary:ambiguous_python_import_5358430ebe14",
       "weight": 1.0
     },
     {
@@ -1161402,7 +1161402,7 @@
       "relation": "imports",
       "source": "tests_test_make_test_recipe",
       "source_file": "tests/test_make_test_recipe.py",
-      "source_location": "L151",
+      "source_location": "L154",
       "target": "efs:import-boundary:heapq",
       "weight": 1.0
     },
@@ -1161472,7 +1161472,7 @@
       "relation": "contains",
       "source": "tests_test_make_test_recipe",
       "source_file": "tests/test_make_test_recipe.py",
-      "source_location": "L134",
+      "source_location": "L137",
       "target": "tests_test_make_test_recipe_pattern",
       "weight": 1.0
     },
@@ -1381018,9 +1381018,9 @@
       "community": 1,
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Sanitize env",
-      "id": "efs:import-boundary:ambiguous_python_import_a95c964f55db",
+      "id": "efs:import-boundary:ambiguous_python_import_013e370fe5a9",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_a95c964f55db",
+      "label": "ambiguous_python_import_013e370fe5a9",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
@@ -1381028,9 +1381028,9 @@
       "community": 380,
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Runner",
-      "id": "efs:import-boundary:ambiguous_python_import_cb6906ef26f1",
+      "id": "efs:import-boundary:ambiguous_python_import_5358430ebe14",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_cb6906ef26f1",
+      "label": "ambiguous_python_import_5358430ebe14",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
@@ -1436099,7 +1436099,7 @@
       "id": "scripts_evidence_gate_budget_headroom_collect",
       "label": "collect()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L35"
+      "source_location": "L38"
     },
     {
       "_callable": true,
@@ -1436111,7 +1436111,7 @@
       "id": "scripts_evidence_gate_budget_headroom_collect_one",
       "label": "one()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L40"
+      "source_location": "L43"
     },
     {
       "_callable": true,
@@ -1436123,7 +1436123,7 @@
       "id": "scripts_evidence_gate_budget_headroom_noted",
       "label": "noted()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L30"
+      "source_location": "L33"
     },
     {
       "_callable": true,
@@ -1436135,7 +1436135,7 @@
       "id": "scripts_evidence_gate_budget_headroom_rank",
       "label": "rank()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L68"
+      "source_location": "L71"
     },
     {
       "_callable": true,
@@ -1436147,7 +1436147,7 @@
       "id": "scripts_evidence_gate_budget_headroom_rank_at",
       "label": "at()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L204"
+      "source_location": "L216"
     },
     {
       "_callable": true,
@@ -1436159,7 +1436159,7 @@
       "id": "scripts_evidence_gate_budget_headroom_rank_git",
       "label": "git()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L110"
+      "source_location": "L113"
     },
     {
       "_callable": true,
@@ -1436171,7 +1436171,7 @@
       "id": "scripts_evidence_gate_budget_headroom_rank_lowered",
       "label": "lowered()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L165"
+      "source_location": "L175"
     },
     {
       "_callable": true,
@@ -1436183,7 +1436183,7 @@
       "id": "scripts_evidence_gate_budget_headroom_rank_script",
       "label": "script()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L118"
+      "source_location": "L121"
     },
     {
       "_callable": true,
@@ -1436195,7 +1436195,7 @@
       "id": "scripts_evidence_gate_budget_headroom_rank_total",
       "label": "total()",
       "source_file": "scripts/evidence/gate-budget/headroom.py",
-      "source_location": "L74"
+      "source_location": "L77"
     },
     {
       "_origin": "ast",
@@ -1662219,7 +1662219,7 @@
       "id": "tests_test_make_test_recipe_pattern",
       "label": "pattern()",
       "source_file": "tests/test_make_test_recipe.py",
-      "source_location": "L134"
+      "source_location": "L137"
     },
     {
       "_origin": "ast",
