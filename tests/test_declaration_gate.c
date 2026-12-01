@@ -10,7 +10,8 @@
  * only request served before a declaration; a declaration naming any other
  * version is answered EFS_ERR_PROTO and refused, even on a declared
  * connection; the exact version is accepted and the next request served; a
- * client refuses a server that answers with another version. */
+ * client refuses a server that answers with another version. The gate records
+ * whether the accepted declaration came from a daemon (EFS_HELLO_F_SERVER). */
 #include "efs/network.h"
 #include "efs/protocol.h"
 #include "efs/rdma.h"
@@ -333,6 +334,40 @@ static void test_connect_declared(void)
     close(lfd);
 }
 
+static void *server_declare_thread(void *arg)
+{
+    struct declare_job *j = arg;
+    j->rc = efs_conn_declare_server(j->conn);
+    return NULL;
+}
+
+/* The gate keeps who declared: a daemon, then (redeclaring) a client. */
+static void test_server_bit(void)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct efs_conn *cli = efs_conn_wrap_tcp(sv[0], 0);
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    CHECK(cli && srv, "wrap");
+    struct efs_decl_gate g = {0};
+    struct efs_msg_client_hello bad = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION + 1, EFS_HELLO_F_SERVER};
+    CHECK(efs_conn_send_msg(cli, EFS_MSG_CLIENT_HELLO, &bad, sizeof(bad)) == 0, "send");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE && !g.server, "a refused declaration names nobody");
+    { uint8_t t = 0; void *rep = NULL; uint32_t n = 0;
+      CHECK(efs_conn_recv_msg(cli, &t, &rep, &n) == 0, "refusal reply"); free(rep); }
+    for (int server = 1; server >= 0; server--) {
+        struct declare_job j = { sv[0], cli, -1 };
+        pthread_t th;
+        CHECK(pthread_create(&th, NULL, server ? server_declare_thread : conn_declare_thread, &j) == 0,
+              "declare thread");
+        CHECK(serve_one(srv, &g, NULL) == EFS_GATE_ANSWERED, "declaration answered");
+        pthread_join(th, NULL);
+        CHECK(j.rc == EFS_OK && g.declared && g.server == server, "the gate records the declaring end");
+    }
+    efs_conn_destroy(cli);
+    efs_conn_destroy(srv);
+}
+
 struct upgrade_req { struct efs_conn *c; int rc; };
 static void *upgrade_thread(void *arg)
 {
@@ -379,6 +414,7 @@ int main(void)
     test_policy();
     test_tcp_path();
     test_client_refuses_other_version();
+    test_server_bit();
     test_connect_declared();
     int rdma = test_rdma_path();
     printf("test_declaration_gate: OK (protocol %u, TCP PASS, RDMA %s)\n",

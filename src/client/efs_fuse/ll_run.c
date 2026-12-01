@@ -364,6 +364,7 @@ void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     t_req = req;
     int early = efs_fuse_flush_early(ino, fi, (int)fuse_req_ctx(req)->pid);
     if (early != FUSE_FLUSH_WAITS) {
+        efs_fuse_plock_flush(ino, fi); /* K226: a killed process's locks go before the reply */
         /* K171: req is gone with the reply, and fi's handle may be too. */
         t_req = NULL;
         fuse_reply_err(req, 0);
@@ -372,6 +373,7 @@ void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
         return;
     }
     rc = efs_fuse_flush_ino(ino, fi);
+    efs_fuse_plock_flush(ino, fi); /* K226: after the data, whatever its result */
     lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);

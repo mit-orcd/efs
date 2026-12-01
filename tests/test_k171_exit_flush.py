@@ -82,6 +82,9 @@ static int efs_append_flush_report(const char *caller, efs_ino_t ino)
 static void lookup_memo_mutation_begin(void);
 static void lookup_memo_mutation_end(void);
 static void fuse_reply_err(fuse_req_t req, int err);
+static int plocks, plocks_at_reply; /* K226: the release, which needs the handle */
+static void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
+{ (void)ino; assert(efs_file_handle(fi)->ino == 3); plocks++; }
 ''' + function(llrun, 'll_flush_run') + r'''
 /* "pid (comm) S ..." with field 9 = flags and field 52 = exit_code. */
 static char *line_for(const char *comm, unsigned long flags, const char *code, int fields)
@@ -199,6 +202,7 @@ static void fuse_reply_err(fuse_req_t req, int err)
     replies++;
     reply_err = err;
     flushes_at_reply = flushes;
+    plocks_at_reply = plocks;
     if (releasing) { /* the kernel's RELEASE, at once: the handle is gone */
         struct efs_file_handle *h = efs_file_handle(releasing);
         efs_wb_description_close(h->errors);
@@ -233,6 +237,7 @@ static void release_first(void)
     flush_rc = EFS_ERR_NET;
     ll_flush_run(&req, 99, &fi); /* 99: only the handle knows the inode */
     assert(replies == 1 && reply_err == 0 && flushes_at_reply == 0 && flushes == 1);
+    assert(plocks == 1 && plocks_at_reply == 1);
     assert(!memo && !t_req);
     releasing = NULL;
     /* A FLUSH that is not a killed exit's: after the flush, with its error. */
@@ -243,6 +248,7 @@ static void release_first(void)
     flush_rc = EFS_OK;
     ll_flush_run(&req, 99, &fi);
     assert(replies == 3 && reply_err == 0 && flushes_at_reply == 3 && !memo && !t_req);
+    assert(plocks == 3);
     close_file(&fi);
     puts("K171 exit flush: answered 0 before the flush, which runs with the handle released; others as before PASS");
 }

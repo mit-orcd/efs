@@ -165,6 +165,7 @@ session_latch|tests/test_session_latch_tsan.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (the tests build with -Wno-tsan: the fences are K153's).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py
+k226_record_lock_release|tests/test_k226_record_lock_release.py
 k170_replay_refusal|tests/test_k170_replay_refusal.py
 write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
@@ -304,6 +305,7 @@ u1_owned_write|tests/test_u1_owned_write.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py
+k226_record_lock_release|tests/test_k226_record_lock_release.py
 k170_replay_refusal|tests/test_k170_replay_refusal.py
 write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).

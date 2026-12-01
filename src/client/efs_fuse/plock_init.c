@@ -4,6 +4,7 @@
 #include "support.h"
 #include "open.h"
 #include "append.h"
+#include "efs/lock.h"
 
 /* In-memory POSIX byte-range locks. Overlapping exclusive ranges conflict
  * even for the same lock-owner: that matches the suite (two fds, one
@@ -20,6 +21,59 @@ struct efs_plock {
 static pthread_mutex_t g_plock_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_plock_cv = PTHREAD_COND_INITIALIZER;
 static struct efs_plock *g_plocks;
+
+/* K226: one mark per (inode, lock owner) that asked for a record lock since its locks on the file were last removed
+ * whole. A FLUSH removes only for a marked owner. The rows above cannot say that: the server drops a record only
+ * for its exact range or for the whole file, so after a partial F_UNLCK it holds one that no row names. */
+struct efs_plock_mark {
+    efs_ino_t ino;
+    uint64_t owner;
+    uint64_t asked; /* g_plock_asked at the owner's latest request */
+    unsigned busy;  /* requests of the owner not yet returned */
+    struct efs_plock_mark *next;
+};
+static struct efs_plock_mark *g_plock_marks;
+static uint64_t g_plock_asked;
+static unsigned g_plock_nmarks; /* written under g_plock_mu; read bare: 0 means a FLUSH has nothing to do */
+
+/* The link that holds the mark, or the list's NULL end. g_plock_mu. */
+static struct efs_plock_mark **plock_mark_link(efs_ino_t ino, uint64_t owner)
+{
+    struct efs_plock_mark **link = &g_plock_marks;
+
+    while (*link && ((*link)->ino != ino || (*link)->owner != owner))
+        link = &(*link)->next;
+    return link;
+}
+
+/* Forget the mark unless the owner asked again since `asked` was read. g_plock_mu. */
+static void plock_mark_drop(efs_ino_t ino, uint64_t owner, uint64_t asked)
+{
+    struct efs_plock_mark **link = plock_mark_link(ino, owner), *m = *link;
+
+    if (!m || m->busy || m->asked != asked)
+        return;
+    *link = m->next;
+    free(m);
+    __atomic_store_n(&g_plock_nmarks, g_plock_nmarks - 1, __ATOMIC_RELEASE);
+}
+
+/* Forget the owner's rows that overlap [start, end). g_plock_mu. */
+static void plock_rows_drop(efs_ino_t ino, uint64_t owner, off_t start, off_t end)
+{
+    struct efs_plock **pp = &g_plocks;
+
+    while (*pp) {
+        struct efs_plock *p = *pp;
+        if (p->ino == ino && p->owner == owner &&
+            p->start < end && start < p->end) {
+            *pp = p->next;
+            free(p);
+            continue;
+        }
+        pp = &(*pp)->next;
+    }
+}
 
 /* Client-cache design Part A, pin rule 3: a row with live byte-range lock
  * records is unevictable (a lock owner's later unlock must find the row). */
@@ -139,42 +193,14 @@ int efs_fuse_getlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
     return 0;
 }
 
-int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
-                              struct flock *lock, int sleep)
+static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
+                       struct flock *lock, int sleep, uint64_t rs, uint64_t re)
 {
-    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
     uint64_t owner = fi ? fi->lock_owner : 0;
-    uint64_t rs, re;
-    off_t start, end;
+    off_t start = (off_t)rs;
+    off_t end = (re == ~(uint64_t)0) ? OFF_MAX : (off_t)re;
     uint32_t op;
     int rc;
-
-    plock_range_u64(lock, inum, &rs, &re);
-    start = (off_t)rs;
-    end = (re == ~(uint64_t)0) ? OFF_MAX : (off_t)re;
-    if (lock->l_type == F_UNLCK) {
-        op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;
-        rc = efs_open_lock_call(g_client.export_id, inum, op,
-                                        plock_rpc_owner(fi), rs, re, NULL);
-        pthread_mutex_lock(&g_plock_mu);
-        struct efs_plock **pp = &g_plocks;
-        while (*pp) {
-            struct efs_plock *p = *pp;
-            if (p->ino == inum && p->owner == owner &&
-                plock_overlap(p->start, p->end, start, end)) {
-                *pp = p->next;
-                free(p);
-                continue;
-            }
-            pp = &(*pp)->next;
-        }
-        /* Blocking setlk waits on this cond instead of returning EAGAIN.
-         * Wake it only after the server release has been applied, so the
-         * waiter's follow-up GRANT does not see the lock we just dropped. */
-        pthread_cond_broadcast(&g_plock_cv);
-        pthread_mutex_unlock(&g_plock_mu);
-        return efs_rc_to_errno(rc);
-    }
 
     /* F_SETLKW must block in the daemon. Returning EAGAIN here made the
      * kernel fail the syscall at once (fcntl_byte_range_lock: the waiter
@@ -235,6 +261,143 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
         pthread_mutex_unlock(&g_plock_mu);
         return 0;
     }
+}
+
+int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
+                              struct flock *lock, int sleep)
+{
+    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
+    uint64_t owner = fi ? fi->lock_owner : 0;
+    struct efs_plock_mark *m;
+    uint64_t rs, re, asked;
+    off_t start, end;
+    uint32_t op;
+    int rc;
+
+    plock_range_u64(lock, inum, &rs, &re);
+    start = (off_t)rs;
+    end = (re == ~(uint64_t)0) ? OFF_MAX : (off_t)re;
+    if (lock->l_type == F_UNLCK) {
+        pthread_mutex_lock(&g_plock_mu);
+        m = *plock_mark_link(inum, owner);
+        asked = m ? m->asked : 0;
+        pthread_mutex_unlock(&g_plock_mu);
+        op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;
+        rc = efs_open_lock_call(g_client.export_id, inum, op,
+                                        plock_rpc_owner(fi), rs, re, NULL);
+        pthread_mutex_lock(&g_plock_mu);
+        plock_rows_drop(inum, owner, start, end);
+        if (rc == EFS_OK && !rs && re == ~(uint64_t)0)
+            plock_mark_drop(inum, owner, asked);
+        /* Blocking setlk waits on this cond instead of returning EAGAIN.
+         * Wake it only after the server release has been applied, so the
+         * waiter's follow-up GRANT does not see the lock we just dropped. */
+        pthread_cond_broadcast(&g_plock_cv);
+        pthread_mutex_unlock(&g_plock_mu);
+        return efs_rc_to_errno(rc);
+    }
+
+    /* Mark before the request: a grant whose answer is lost is held too. */
+    pthread_mutex_lock(&g_plock_mu);
+    m = *plock_mark_link(inum, owner);
+    if (!m) {
+        m = calloc(1, sizeof(*m));
+        if (!m) {
+            pthread_mutex_unlock(&g_plock_mu);
+            return -ENOLCK;
+        }
+        m->ino = inum;
+        m->owner = owner;
+        m->next = g_plock_marks;
+        g_plock_marks = m;
+        __atomic_store_n(&g_plock_nmarks, g_plock_nmarks + 1, __ATOMIC_RELEASE);
+    }
+    m->asked = ++g_plock_asked;
+    m->busy++;
+    pthread_mutex_unlock(&g_plock_mu);
+    rc = plock_grant(inum, fi, lock, sleep, rs, re);
+    pthread_mutex_lock(&g_plock_mu);
+    m->busy--; /* a busy mark is never freed */
+    pthread_mutex_unlock(&g_plock_mu);
+    return rc;
+}
+
+static int plock_owner_asking(efs_ino_t ino, uint64_t owner)
+{
+    pthread_mutex_lock(&g_plock_mu);
+    struct efs_plock_mark *m = *plock_mark_link(ino, owner);
+    int asking = m && m->busy;
+    pthread_mutex_unlock(&g_plock_mu);
+    return asking;
+}
+
+/* K226: FLUSH. The kernel sends one for every close() of a descriptor, in exit and kill too, with the closing
+ * process's lock owner: POSIX removes all of that process's record locks on the file there. flock() locks belong to
+ * the open file description and wait for RELEASE. One release of the whole file; a full identity window is waited
+ * for. While another thread of the owner has a request in flight the whole file is refused (its range is part of
+ * it): then each held range is released by itself, once. A release that fails is logged and leaves the mark, so the
+ * owner's next close() asks again; nothing else does (K226, second piece). */
+void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    if (!fi || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
+        return;
+    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
+    uint64_t owner = fi->lock_owner, asked, held[EFS_LOCK_CAP][2];
+    unsigned n = 0;
+
+    pthread_mutex_lock(&g_plock_mu);
+    struct efs_plock_mark *m = *plock_mark_link(inum, owner);
+    if (!m) {
+        pthread_mutex_unlock(&g_plock_mu);
+        return;
+    }
+    asked = m->asked;
+    for (struct efs_plock *p = g_plocks; p && n < EFS_LOCK_CAP; p = p->next)
+        if (p->ino == inum && p->owner == owner) {
+            held[n][0] = (uint64_t)p->start;
+            held[n][1] = p->end == OFF_MAX ? ~(uint64_t)0 : (uint64_t)p->end;
+            n++;
+        }
+    pthread_mutex_unlock(&g_plock_mu);
+
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = stats_now_ms() + EFS_IO_TIMEOUT_MS;
+    if (previous && previous < deadline)
+        deadline = previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    const uint32_t op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;
+    int rc, parts = 0;
+    for (;;) {
+        uint64_t sig = efs_client_opid_sig(); /* before the attempt, as in efs_fuse_flock_ino */
+        rc = efs_open_lock_call(g_client.export_id, inum, op, plock_rpc_owner(fi), 0, ~(uint64_t)0, NULL);
+        if (rc != EFS_ERR_BUSY)
+            break;
+        parts = plock_owner_asking(inum, owner);
+        uint64_t now = stats_now_ms();
+        if (parts || now >= deadline)
+            break;
+        efs_client_opid_wait_changed(sig, (unsigned)(deadline - now));
+    }
+    if (parts) {
+        rc = EFS_OK;
+        for (unsigned i = 0; i < n; i++) {
+            int one = efs_open_lock_call(g_client.export_id, inum, op, plock_rpc_owner(fi),
+                                         held[i][0], held[i][1], NULL);
+            if (one != EFS_OK)
+                rc = one;
+        }
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+
+    pthread_mutex_lock(&g_plock_mu);
+    plock_rows_drop(inum, owner, 0, OFF_MAX);
+    if (rc == EFS_OK && !parts)
+        plock_mark_drop(inum, owner, asked);
+    pthread_cond_broadcast(&g_plock_cv); /* after the server release, as for F_UNLCK */
+    pthread_mutex_unlock(&g_plock_mu);
+    if (rc != EFS_OK)
+        fprintf(stderr, "flush-lock ino=%llu rc=%d: record locks of a closed descriptor may stay held\n",
+                (unsigned long long)inum, rc);
 }
 
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
