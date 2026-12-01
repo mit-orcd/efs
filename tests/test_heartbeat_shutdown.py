@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interrupt the real heartbeat wait, but join in-flight work before host free."""
+"""Interrupt the real heartbeat and rejoin waits, but join in-flight work before host free."""
 from pathlib import Path
 import os
 import shlex
@@ -9,12 +9,13 @@ from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
 text = Path(os.environ.get('EFS_HEARTBEAT_SOURCE', root / 'src/server/cluster.c')).read_text()
-wait_start = text.index('static int heartbeat_wait(')
+wait_start = text.index('static int stop_wait(')
 thread_start = text.index('static void *heartbeat_thread(', wait_start)
 start = text.index('void server_start_heartbeat(')
 assert 'if (!heartbeat_wait(s))' in text[thread_start:start]
 assert 'usleep(EFS_HEARTBEAT_MS' not in text[thread_start:start]
 end = text.index('/* Rejoin thread:', start)
+rejoin = text[text.index('static void *rejoin_thread(', end):]
 efsd = (root / 'src/server/efsd.c').read_text()
 stop = efsd[efsd.index('static int sd_raft('):efsd.index('static int sd_peers(')]
 assert stop.index('server_stop_heartbeat(s)') < stop.index('server_raft_host_stop()')
@@ -22,6 +23,7 @@ code = r'''
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
 void efs_telemetry_log(int critical, const char *format, ...) {
@@ -35,7 +37,20 @@ static int interval_ms=10000;
 struct efsd_server {
  int running;pthread_t heartbeat_tid;int heartbeat_started;
  pthread_mutex_t heartbeat_lock;pthread_cond_t heartbeat_wake;
+ pthread_t rejoin_tid;int rejoin_started;pthread_mutex_t rejoin_lock;pthread_cond_t rejoin_wake;
+ pthread_mutex_t lock;unsigned node_count;int rejoin_announce;char rejoin_addr[64];
+ unsigned short rejoin_port;int join_refused;
 };
+/* The rejoin thread's peers: an unformed node whose HELLO is never answered. */
+#define EFS_JOIN_REFUSED_FORMED (-2)
+static int attempts,timed_waits;
+static int server_raft_host_formed(void) {return 0;}
+static int server_join_cluster(struct efsd_server *s,const char *a,unsigned short p) {
+ (void)s;(void)a;(void)p;__atomic_add_fetch(&attempts,1,__ATOMIC_ACQ_REL);return -1;
+}
+static int server_rejoin_cluster(struct efsd_server *s) {return server_join_cluster(s,"",0);}
+static void server_nodes_mark_dirty(struct efsd_server *s) {(void)s;}
+static void server_nodes_flush_dirty(struct efsd_server *s) {(void)s;}
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int entered,release,exited,joined,fail_spawn,mode;
@@ -49,6 +64,7 @@ static int observed_timedwait(pthread_cond_t *c,pthread_mutex_t *m,const struct 
   if(seen_due)assert(due->tv_sec==first_due.tv_sec && due->tv_nsec==first_due.tv_nsec);
   else {first_due=*due;seen_due=1;}
  }
+ __atomic_add_fetch(&timed_waits,1,__ATOMIC_RELEASE); /* m held: a stop cannot signal before the wait */
  return pthread_cond_timedwait(c,m,due);
 }
 #define pthread_cond_timedwait observed_timedwait
@@ -56,7 +72,7 @@ static void *heartbeat_thread(void *);
 static int efsd_pthread_create(pthread_t *tid,void *(*fn)(void *),void *arg) {
  return fail_spawn ? EAGAIN : pthread_create(tid,NULL,fn,arg);
 }
-''' + text[wait_start:thread_start] + text[start:end] + r'''
+''' + text[wait_start:thread_start] + text[start:end] + rejoin + r'''
 static void *heartbeat_thread(void *arg) {
  struct efsd_server *s=arg;
  pthread_mutex_lock(&mu);entered=1;pthread_cond_broadcast(&cv);
@@ -126,6 +142,20 @@ int main(void) {
  pthread_t notifier;assert(!pthread_create(&notifier,NULL,spurious,&server));
  check_wait(&server);pthread_join(notifier,NULL);
  pthread_cond_destroy(&server.heartbeat_wake);pthread_mutex_destroy(&server.heartbeat_lock);
+ /* A stop during the rejoin pause ends it: before the first attempt
+  * (announce=0) and between two attempts (announce=1). */
+ assert(!pthread_mutex_init(&server.lock,NULL));
+ fail_spawn=1;server_start_rejoin(&server);assert(!server.rejoin_started);server_stop_rejoin(&server);
+ fail_spawn=0;
+ for(int announce=0;announce<2;announce++) {
+  server.rejoin_announce=announce;attempts=timed_waits=0;
+  __atomic_store_n(&server.running,1,__ATOMIC_RELEASE);
+  server_start_rejoin(&server);assert(server.rejoin_started);
+  while(!__atomic_load_n(&timed_waits,__ATOMIC_ACQUIRE))usleep(100);
+  double t=now();server_stop_rejoin(&server);
+  assert(now()-t<0.1 && !server.rejoin_started && attempts==announce);
+ }
+ pthread_mutex_destroy(&server.lock);
  return 0;
 }
 '''
@@ -174,4 +204,4 @@ with tempfile.TemporaryDirectory(prefix='efs-heartbeat-stop-') as directory:
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + [
         '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-pthread', str(source), '-o', str(binary)], check=True)
     subprocess.run(wrap() + [str(binary)], check=True, timeout=15)
-print('heartbeat shutdown: prompt wake, stop-before-wait, spurious wakes, monotonic cadence, in-flight drain, failed start and repeated stop PASS')
+print('heartbeat shutdown: prompt wake, stop-before-wait, spurious wakes, monotonic cadence, in-flight drain, failed start and repeated stop PASS; rejoin pause ended by stop within 100 ms PASS')

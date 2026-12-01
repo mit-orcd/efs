@@ -64,6 +64,32 @@ def proof(*said):
         del os.environ['MEMBER_PROOF']
     return err.getvalue()
 
+def stop_order():
+    """stop_all() on stand-in members: (what happened, the processes)."""
+    seen = []
+
+    class Member:
+        def __init__(self, i, code=None, hangs=False):
+            self.i, self.code, self.hangs = i, code, hangs
+        def poll(self): return self.code
+        def send_signal(self, sig): seen.append(('signal', self.i, sig))
+        def kill(self): seen.append(('kill', self.i)); self.hangs = False
+        def wait(self, timeout=None):
+            if self.hangs:
+                raise subprocess.TimeoutExpired('efsd', timeout)
+            seen.append(('wait', self.i, timeout is None or timeout <= 30 * k.SLOW))
+            self.code = 0
+
+    c = object.__new__(k.Cluster)
+    c.procs = {1: Member(1, hangs=True), 2: Member(2), 3: Member(3, code=0)}  # 3 has already exited
+    c.held, c.notes, c._wd_stop, c._cleanup_mounts = [], [], threading.Event(), lambda: None
+    c.stop_all()
+    return seen, c.procs
+
+term = signal.SIGTERM
+assert stop_order() == ([('signal', 1, term), ('signal', 2, term), ('kill', 1), ('wait', 1, True), ('wait', 2, True)], {})
+print('fixture stop_all: every live member signalled before any wait, a hanging one killed, an exited one left PASS')
+
 rdma, tcp = 'efsd: transport rdma: rdma on mlx5_0 (TCP carries setup)', 'efsd: transport tcp (EFS_TRANSPORT=tcp)'
 assert cr.rep_unshown(proof(rdma, rdma), 'mlx5_0') == ''
 assert 'transport tcp' in cr.rep_unshown(proof(rdma, tcp), 'mlx5_0')

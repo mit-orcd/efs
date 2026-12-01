@@ -232,6 +232,41 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
     return EFS_ERR_BUSY;
 }
 
+int efs_meta_apply_size_floor(struct efs_kv *kv, efs_ino_t ino, uint64_t lanes,
+                              uint64_t *generation, uint64_t *epoch, uint64_t *size)
+{
+    struct efs_meta_row row;
+    int rc;
+
+    if (!kv || !ino || !generation || !epoch || !size)
+        return EFS_ERR_INVAL;
+    rc = efs_meta_apply_get_inode(kv, ino, &row);
+    if (rc != EFS_OK)
+        return rc;
+    *generation = row.generation;
+    *epoch = row.content_epoch;
+    *size = row.base_size;
+    for (lanes &= row.active_lanes; lanes; lanes &= lanes - 1) {
+        uint8_t lane = (uint8_t)__builtin_ctzll(lanes);
+        uint8_t key[EFS_KV_KEY_MAX], val[LANE_VAL];
+        uint32_t kl = 0, vn = sizeof(val);
+        struct lane_rec ln;
+
+        rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, row.generation, lane, key, &kl);
+        if (rc == EFS_OK)
+            rc = efs_kv_get(kv, key, kl, val, &vn);
+        if (rc == EFS_ERR_NOT_FOUND)
+            continue;
+        if (rc == EFS_OK)
+            rc = efs_kv_decode_result(kv, key, kl, unpack_lane(val, vn, &ln));
+        if (rc != EFS_OK)
+            return rc;
+        if (ln.fenced_epoch == row.content_epoch) /* D25, as stat() */
+            *size = max_u64(*size, ln.max_end);
+    }
+    return EFS_OK;
+}
+
 /* Push a per-lane update across a bitmap: the epoch fence and utimens'
  * mtime_gen. A bit with no lane record yet is
  * skipped — the first write to that lane will observe the row and stamp

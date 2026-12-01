@@ -76,7 +76,13 @@ static int stale_repull_replay(struct dirty_snap *d,efs_ino_t ino,const struct e
 static uint32_t claim(const struct efs_chunk_rec *r,uint32_t cn,struct efs_ino_size_rec *ir,uint64_t *cap,uint32_t in){
  struct efs_chunk_rec c[40];uint64_t seq[40]={0};struct report_held *held=NULL;uint32_t nheld=0,nsent=0,n=cn;
  assert(cn<=40);memcpy(c,r,cn*sizeof(*c));
- in=report_claim_sizes(c,seq,&n,ir,cap,in,NULL,&nsent,&held,&nheld);assert(n==cn&&!nheld);return in;
+ in=report_claim_sizes(c,seq,&n,ir,cap,in,NULL,&nsent,&held,&nheld);assert(n==cn&&!nheld);
+ /* K190: a host may excuse a refused record whose written_len the file's size covers, so it is never below the own
+  * written end in the chunk: that end, or 0 (the whole chunk) with no end or no memory for the claim's index. */
+ for(uint32_t k=0;k<n;k++){
+  uint64_t end=ends[c[k].ino==9][c[k].chunk_index],want=end&&!fail_index?end-(uint64_t)c[k].chunk_index*131072:0;
+  assert(c[k].written_len==want);}
+ return in;
 }
 int main(void){
  const uint64_t cs=131072,high=cs+4096;
@@ -194,7 +200,8 @@ int main(void){
   }
   free(c);free(sizes);free(caps);free(seqs);free(held);scaling=0;
  }
- puts("K188 written end: own end claimed, an applied append claim owed with its epoch, no-end records held PASS");
+ puts("K188 written end: own end claimed, an applied append claim owed with its epoch, no-end records held, "
+      "K190 written_len PASS");
  return 0;
 }
 '''

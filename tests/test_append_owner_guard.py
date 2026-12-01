@@ -79,6 +79,7 @@ mcode = r'''
 #define EFS_TXN_GUARD_VALUE 13
 #define EFS_TXN_EXCL_VALUE_ONCE 14
 #define EFS_TXN_GUARD_VALUE_ONCE 15
+#define EFS_TXN_REDUCE_OPID_ONCE 16
 #define EFS_TXN_PUT 0
 #define EFS_TXN_DEL 1
 #define EFS_TXN_ABSENT UINT32_MAX
@@ -92,12 +93,12 @@ mcode = r'''
 struct efs_txid {int x;};struct efs_txn_parts {int n;};struct efs_raft_host {int x;};
 struct host_idx_ref {int x;};
 struct host_txn_batch {int cap;int n;};
-struct efs_meta_mtime_image {uint8_t key[64];uint32_t klen,expected_len,new_len;uint8_t expected[64],value[64];};
+struct efs_meta_mtime_image {uint8_t key[64];uint32_t klen,expected_len,new_len;uint8_t expected[64],value[64];;uint8_t reduce;};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
 static void wr32be(uint8_t *p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
-static int last_kind,last_pn,enc_calls;
+static int last_kind,last_pn,enc_calls;static uint8_t last_pay[64];
 static int host_prep_raw_pack(uint8_t *cmd,uint32_t *n,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
-  const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn){(void)cmd;(void)t;(void)p;(void)key;(void)kl;(void)pay;last_kind=kind;last_pn=(int)pn;*n=1;return EFS_OK;}
+  const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn){(void)cmd;(void)t;(void)p;(void)key;(void)kl;assert(pn<=sizeof(last_pay));memcpy(last_pay,pay,pn);last_kind=kind;last_pn=(int)pn;*n=1;return EFS_OK;}
 static void host_txn_batch_init(struct host_txn_batch *b,int bytes,int x,struct host_idx_ref *r,int *nr,int cap){(void)bytes;(void)x;(void)r;(void)nr;(void)cap;b->cap=1;}
 static int host_txn_batch_add(struct efs_raft_host *h,struct host_txn_batch *b,uint8_t g,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)g;(void)cmd;(void)n;(void)hint;b->n++;return EFS_OK;}
 static uint8_t efs_raft_shard_group(uint32_t shard){return (uint8_t)(shard&1);}
@@ -115,6 +116,9 @@ int main(void){
  ctx.once=1; /* K205: the same choice, in the kinds that may be sent twice */
  assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_EXCL_VALUE_ONCE);
  im.key[2]=EFS_KV_KIND_SESS_LOCAL;assert(host_mtime_prepare(&ctx,&t,&p,&im)==EFS_OK && last_kind==EFS_TXN_GUARD_VALUE_ONCE);
+ /* K218: the receipt image goes as its own reduce record, the bytes as captured, whatever its key or op */
+ struct efs_meta_mtime_image rec={.klen=23,.expected_len=EFS_TXN_ABSENT,.new_len=36,.reduce=1};for(int i=0;i<36;i++)rec.value[i]=(uint8_t)(i+3);
+ enc_calls=0;assert(host_mtime_prepare(&ctx,&t,&p,&rec)==EFS_OK && last_kind==EFS_TXN_REDUCE_OPID_ONCE && last_pn==36 && !memcmp(last_pay,rec.value,36) && !enc_calls);
  return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-owner-guard-') as d:

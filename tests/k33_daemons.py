@@ -278,16 +278,25 @@ class Cluster:
         p = self.procs.pop(i, None)
         if p and p.poll() is None:
             p.send_signal(sig)
-            try:
-                p.wait(timeout=30 * SLOW)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+            self._reap(p, time.monotonic() + 30 * SLOW)
+
+    def _reap(self, p, due):
+        """Wait until `due` for a signalled process, then kill it."""
+        try:
+            p.wait(timeout=max(0, due - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
 
     def stop_all(self):
         self._cleanup_mounts()
-        for i in list(self.procs):
-            self.stop(i)
+        # Signal every member before waiting for any, so their shutdowns overlap; each still has 30 s from its signal.
+        live = [p for p in (self.procs.pop(i) for i in list(self.procs)) if p.poll() is None]
+        for p in live:
+            p.send_signal(signal.SIGTERM)
+        due = time.monotonic() + 30 * SLOW
+        for p in live:
+            self._reap(p, due)
         for h in self.held:
             h.close()
         self.held = []

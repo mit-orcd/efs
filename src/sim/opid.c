@@ -104,6 +104,11 @@ int efs_opid_complete(struct efs_opid_window *w, const struct efs_opid *id,
     if (id->session_epoch != w->session_epoch ||
         !uuid_eq(id->client_uuid, w->client_uuid))
         return EFS_ERR_STALE;
+    /* K218: a result that arrives after an acknowledgement covered it is not stored. So every stored id is above the
+     * highest acknowledgement applied here and, the mount never sending one more than the cache size past its
+     * acknowledgement, at most that far above it: a call still unanswered always has room. */
+    if (id->seq <= w->highest_contiguous_seq && !cache_find(w, id->seq, NULL))
+        return EFS_OK;
     rec = *reply;
     rec.seq = id->seq;
     rc = cache_put(w, &rec);
