@@ -36,11 +36,14 @@ static int lost_decision(void *ctx,const struct efs_txid *t,const struct efs_txn
 
 /* K218: identified utimens() calls of one session on files of one inode shard, prepared as host_mtime_prepare does. */
 enum { RUN, HOLD_UNDECIDED, HOLD_COMMITTED };
-struct held { struct efs_kv *kv; int hold; unsigned prepared; struct efs_txid t; struct efs_txn_parts parts; };
+struct held { struct efs_kv *kv; int hold; unsigned prepared; struct efs_txid t; struct efs_txn_parts parts;
+              void (*inside)(void *); void *peer; };
 static int ident_prepare(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
                          const struct efs_meta_mtime_image *q)
 {
-    struct held *h=ctx;h->prepared++;h->t=*t;h->parts=*p;
+    struct held *h=ctx;
+    if(h->inside){void (*run)(void *)=h->inside;h->inside=NULL;run(h->peer);} /* before this call's first PREPARE */
+    h->prepared++;h->t=*t;h->parts=*p;
     if(q->reduce)return efs_txn_apply_prepare(h->kv,EFS_TXN_REDUCE_OPID_ONCE,t,p,q->key,q->klen,q->value,q->new_len);
     uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t n;
     if(q->expected_len==q->new_len && !memcmp(q->expected,q->value,q->new_len)) { /* K132: the session row */
@@ -101,6 +104,32 @@ static int racing_get(void *ctx,const uint8_t *k,uint32_t n,uint8_t *v,uint32_t 
 static int racing_scan(void *ctx,const uint8_t *p,uint32_t n,
     int (*cb)(void *,const uint8_t *,uint32_t,const uint8_t *,uint32_t),void *u)
 { struct racing *r=ctx;return r->kv->ops->scan_prefix(r->kv->ctx,p,n,cb,u); }
+/* A second copy of a request, started after the first passed the pending check and the probe. */
+struct copy { struct held a; efs_ino_t ino; uint64_t seq, ack; int hold, rc; };
+static void other_copy(void *ctx)
+{
+    struct copy *c=ctx;c->rc=utimens_as(&c->a,c->a.kv,c->ino,c->seq,c->ack,c->hold);
+}
+/* Only the inode row's exact image, whose mtime_gen only rises, refuses the later PREPAREs: the second receipt record
+ * alone is accepted. */
+static void two_copies(struct efs_kv *kv,efs_ino_t ino,uint64_t seq)
+{
+    uint32_t sh=efs_kv_inode_shard(ino);uint8_t uuid[EFS_OPID_UUID_LEN]={1},key[EFS_KV_KEY_MAX];uint32_t kn=0;
+    assert(efs_session_establish(kv,sh,uuid,1)==EFS_OK && efs_kv_key_opid(sh,uuid,1,key,&kn)==EFS_OK);
+    for(int hold=RUN;hold<=HOLD_COMMITTED;hold++,seq++) {
+        struct efs_meta_row before,after;assert(efs_meta_apply_get_inode(kv,ino,&before)==EFS_OK);
+        struct copy c={.a={.kv=kv},.ino=ino,.seq=seq,.ack=seq-1,.hold=hold};
+        struct held b={.kv=kv,.inside=other_copy,.peer=&c};
+        int rc=utimens_as(&b,kv,ino,seq,seq-1,RUN);
+        assert(c.rc==(hold==RUN?EFS_OK:EFS_ERR_IO));
+        assert(rc==(hold==RUN?EFS_ERR_STALE:EFS_ERR_BUSY) && b.prepared==3); /* owner, receipt, refused inode */
+        if(hold==HOLD_UNDECIDED)assert(decide(kv,&c.a.t,&c.a.parts,EFS_TXN_COMMIT)==EFS_OK);
+        if(hold!=RUN)assert(resolve(kv,&c.a.t,&c.a.parts,EFS_TXN_COMMIT)==EFS_OK);
+        assert(efs_meta_apply_get_inode(kv,ino,&after)==EFS_OK && after.mtime_gen==before.mtime_gen+1);
+        struct efs_opid_req q=identity(seq,0);struct efs_opid_reply r={0};
+        assert(efs_txn_opid_busy(kv,key,kn,seq)==EFS_OK && efs_meta_apply_opid_probe(kv,sh,&q.id,&r)==1 && r.rc==EFS_OK);
+    }
+}
 static void identified(void)
 {
     enum { N=17 };
@@ -147,6 +176,8 @@ static void identified(void)
     assert(efs_kv_get(kv,key,kn,win,&wn)==EFS_OK && efs_opid_window_unpack(&w,win,wn)==EFS_OK && w.ncache==16);
     for(uint64_t seq=11;seq<=26;seq++)assert(recorded(kv,seq));
     assert(utimens_as(&h,kv,f[16],27,26,RUN)==EFS_OK && recorded(kv,27));
+    efs_ino_t dir=0;assert(efs_meta_apply_mkdir(kv,&a,EFS_ROOT_INO,S_IFDIR|0755,"d",&dir)==EFS_OK);
+    two_copies(kv,f[0],28);two_copies(kv,dir,31);
     efs_kv_mem_free(kv);
 }
 static void bootstrap(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,unsigned id)
