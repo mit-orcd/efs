@@ -146,8 +146,10 @@ reclaimed rows). `fcstor011`, gcc 11.5.0: test PASS in 0.03 s, no warning in the
 Unit, publication (`tests/test_k32_entry_count.py`, on the merged tree with devel wave 195): recorded `ABORT`:
 "aborted", one ReadIndex; failed ReadIndex and reclaimed record: not "aborted"; a REPORT with a record outside the sets:
 no ReadIndex. Red on the merged tree without the change (`raft_host.c` of `2d19c0a92`): the failed ReadIndex case fails,
-and, run alone, the reclaimed case fails; both pass with it. `scripts/evidence/k189/report_mutants.py`: takes a
-reclaimed record, ignores the failed read, never asks for a new id: all three killed. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
+and, run alone, the reclaimed case fails; both pass with it. `scripts/evidence/k189/report_mutants.py`, three
+edits, all killed: taking a reclaimed record fails the reclaimed case; never asking for a new id fails K211's
+recorded-`ABORT` case; asking for one unless the record is reclaimed fails the existing no-record case first, so the
+failed-ReadIndex case is shown only by the red run. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
 (`test_mtime_prepare_batch.py`): call 1 meets a recorded or reclaimed `ABORT`, call 2 commits other times, the rerun
 applies call 1 after call 2.
 
