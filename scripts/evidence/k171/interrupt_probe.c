@@ -107,7 +107,11 @@ static void op_write(fuse_req_t req, fuse_ino_t ino, const char *buf, size_t siz
     fuse_req_interrupt_func(req, interrupted, "write");
     usleep((useconds_t)env_ms("HOLD_MS") * 1000); /* a probe: the hold is the subject */
     fuse_req_interrupt_func(req, NULL, NULL);
-    fprintf(stderr, "t=%ld write reply ctx.pid=%d\n", now_ms(), pid);
+    /* What a second read finds, long after the one interrupt. */
+    char status[512], path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", pid);
+    status_fields(path, status, sizeof(status));
+    fprintf(stderr, "t=%ld write reply ctx.pid=%d status read again:%s\n", now_ms(), pid, status);
     fuse_reply_write(req, size);
 }
 
