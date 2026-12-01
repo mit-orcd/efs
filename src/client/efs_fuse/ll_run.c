@@ -383,6 +383,7 @@ void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     lookup_memo_mutation_begin();
     t_req = req;
     rc = efs_fuse_flush_ino(ino, fi);
+    efs_fuse_plock_flush(ino, fi); /* K226: after the data, whatever its result */
     lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
