@@ -16,11 +16,11 @@ stop    SIGTERM to efs-fuse with every file open: the unmount drain publishes wh
 
 Then a fresh mount on another member reads every file back.
 
-K190_READERS=N (stop cases): a mount on another member is up before the SIGTERM and N threads, each over its own share
+K190_READERS=N (stop cases): a mount on another member is up before the first write() and N threads, each over its own share
 of the files, loop open(), fstat(), pread() to the end, fstat(), close() until the writer's efs-fuse has gone, then
-once more. A second line per case counts the reads by what they showed (see judge), the errnos and the longest time per
+once more. The first pass ends before the writing starts. A second line per case counts the reads by what they showed (see judge), the errnos and the longest time per
 call, and how far apart the files were first seen whole. With EFS_RAFT_OBS=1 it also prints the members' last
-publication-unit counters. The reader samples: a state shorter than one of its passes can be missed. K190_LOGS=DIR keeps
+publication-unit counters (read 6 s after the case). The reader samples: a state shorter than one of its passes can be missed. K190_LOGS=DIR keeps
 the members' logs and the writer mount's log of each case there.
 
 One line per case: write phase and sync step wall seconds, per-call times, errno counts, read-back counts, the writer
@@ -179,10 +179,7 @@ def case(c, env, run, mode, files):
             for at in range(0, len(data), step):
                 assert os.pwrite(fds[n], data[at:at + step], at) == step, 'short write'
 
-        began = time.monotonic()
-        writes = each(names, THREADS, write, errors, 150 * SLOW)
-        write_s = time.monotonic() - began
-        if nread:
+        if nread:  # before the first write(): a background REPORT publishes files long before the stop
             watch = Mount(c, 2, f'{name}-watch', env=env)
             wants = {n: content(n) for n in names}
             for i in range(nread):
@@ -191,7 +188,13 @@ def case(c, env, run, mode, files):
                 threads.append(threading.Thread(target=reader_thread, daemon=True,
                                                 args=(watch.path, names[i::nread], wants, done, outs[-1])))
                 threads[-1].start()
-            time.sleep(1.0)  # reads of the unpublished files before the stop
+            end = time.monotonic() + 60 * SLOW
+            while not all(o['passes_ms'] for o in outs):  # every file read once while empty
+                assert time.monotonic() < end, 'the first pass of the readers did not end'
+                time.sleep(0.01)
+        began = time.monotonic()
+        writes = each(names, THREADS, write, errors, 150 * SLOW)
+        write_s = time.monotonic() - began
         began = time.monotonic()
         if mode in ('fsync', 'pfsync'):
             calls = each(names, 1 if mode == 'fsync' else THREADS, lambda n: os.fsync(fds[n]), errors, 150 * SLOW)
@@ -238,6 +241,8 @@ def case(c, env, run, mode, files):
     finally:
         r.close()
 
+    if os.environ.get('EFS_RAFT_OBS'):
+        time.sleep(6)  # the members print their counters every 5 s
     logs = ''.join(c.log(i)[marks[i - 1]:] for i in (1, 2, 3))
     nrec = sorted(int(x) for x in re.findall(r'report-split nrec=(\d+)', logs) if int(x) >= 256)
     phases = [(int(n), int(t) / 1000.0, int(u) / 1000.0) for n, t, u in
@@ -245,11 +250,12 @@ def case(c, env, run, mode, files):
     total = [t for _, t, _ in phases]
     big = ' '.join(f'{n}/{t:.0f}/{u:.0f}' for n, t, u in sorted(phases, reverse=True)[:4] if n >= 256)
     fails = [int(x) for x in re.findall(r'report-sync-fail .*?total_ms=(\d+)', client)]
+    late = collections.Counter(re.findall(r'report-resolve .*?outcome=(\w+)', client)).most_common()
     print(f'{name}: chunks={CHUNKS} one_write={int(ONE)} write_s={write_s:.3f} file_write_n/med/max_ms={stats(writes)} '
           f'sync_s={sync_s:.3f} call_n/med/max_ms={stats(calls)} exit={exit_status} errors={dict(errors)} '
           f'read={dict(read)} sync-fail={len(fails)} sync-fail>=8s={sum(x >= 8000 for x in fails)} '
           f'slot-timeout={client.count("report-slot-timeout")} budget-expired={client.count("outcome not known")} '
-          f'late-outcomes={collections.Counter(re.findall(r"report-resolve .*?outcome=(\w+)", client)).most_common()} '
+          f'late-outcomes={late} '
           f'admission-timeout={client.count("report-admission timeout")} '
           f'pressure={client.count("report-pressure ")} stale-rounds={client.count("report-stale: ")} '
           f'report-stuck={client.count("report-stuck ")} no-progress={client.count("report-no-progress")} '
