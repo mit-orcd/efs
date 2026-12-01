@@ -2,7 +2,8 @@
 
 Row: [K223](../k/K223.md). Release gate: NOTRUN (the lead gates the landing).
 **Verdict: PASS for the lead's acceptance: 0 forced stops of 112 beside a frozen member and every orderly stop 5.1 to
-5.6 s (all under 10 s). Devel in the same series: 5 forced of 112, orderly 35.1 to 35.6 s. RDMA NOTRUN.**
+5.6 s (all under 10 s). Devel in the same series: 5 forced of 112, orderly 35.1 to 35.6 s. Over RDMA (follow-up run):
+0 forced of 20, orderly 5.2 to 5.6 s.**
 
 ## In operator terms
 
@@ -39,6 +40,10 @@ those showed a GC pass of 5.4 s (superseded run, archived).
   without an RPC deadline, and ends with `EAGAIN` (no deadline) or `ETIMEDOUT` (deadline) as before. Timeout values
   and the uninterrupted path are unchanged. Cost: one monotonic clock read per such wait.
 
+* Follow-ups (`b7698e7f1`): the stop also wakes every caller waiting for a busy pool slot (before, each dropped
+  connection woke one, which returned without waking the next, and the others slept up to 5 s while the stop joined
+  their threads), and a dial the stop refuses no longer calls `connect()` first.
+
 ## Result
 
 `--sigstop` case (node 3 stopped, then `SIGTERM` to node 1), 8 runs at once per tree, trees interleaved, unsampled.
@@ -51,6 +56,62 @@ those showed a GC pass of 5.4 s (superseded run, archived).
 | `tests/test_k109_stalled_member_unmount.py` alone, 3 runs, s | 78.6, 75.5, 76.3 | **48.1, 48.0, 46.3** |
 
 All 224 runs: the only 5 failures are devel's forced stops. The gate's row for the K109 test (125 s) is unchanged.
+
+## Over RDMA (follow-up run)
+
+The same `--sigstop` case with the RDMA transport on hardware (node9900, `mlx5_0`; members and mount on its loopback
+addresses, TCP carrying the setup), one cluster at a time, the two trees interleaved.
+
+| | before K223 (`09c8e12f6`) | with the follow-ups (`b7698e7f1`) |
+|---|---|---|
+| stops | 20 | 20 |
+| forced (exit 3, `raft-host`) | 2 | **0** |
+| orderly stop, s: min to max | 34.8 to 35.3 (18) | **5.2 to 5.6** (20) |
+
+All three members logged `transport rdma: rdma on mlx5_0` in all 40 runs, and no log records a failed upgrade. Whether
+a particular stop caught an exchange waiting on the completion queue is not measured; by reading, an RDMA reply wait
+polls the connection's TCP socket and ends when it reads end of file (`message_pause`, `tcp_retired` in
+`src/common/rdma.c`), which a local `shutdown()` produces. The host was not quiet: the wave 208 gate ran on it from
+08:30:20 EST to past the end of the series (08:28:52 to 08:44:45).
+
+Method: node9900 (192 cpus, RHEL 9.8, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0), no namespaces, buffered I/O, FUSE,
+ports 19201 to 19203 and 19299. Trees built as under Method with [`build.sh`](../../../scripts/evidence/k219/build.sh)
+`RUNDIR 'pre head'`, then [`rdma-stop.sh`](../../../scripts/evidence/k223/rdma-stop.sh) `RUNDIR 20` (it sets the
+driver's transport to `rdma`; `EFS_RDMA_DEV=mlx5_0`). About 17 minutes. `tests/faults/efsd` sha256 prefix `pre`
+`6aa7a0c3bb3fc264`, `head` `262fb87c5f9a93bb`; `efs-fuse` `f63367795a538b31`, `0b7571ade4734bba`. Evidence:
+node9900 `~/efs-artifacts/k223-followups-20261201/rdma.tar.gz` (patches, scripts, build, per-run driver, member and
+mount logs; no stores), sha256 `75d0a52911a5ef0d500558e97dd43c77a606e7bd82c496ced62ac91322a28c5e`. Run directory
+deleted.
+
+## Checks of the follow-ups
+
+fcstor011, devel `f12ce47fc` against `ed4e452a1` (`b7698e7f1` is the product change; `ed4e452a1` fixes the new test stub,
+which did not compile under `-Werror` in a first run whose harness, sanitizer, mutant and `make test` lines are void).
+
+| Check | Result |
+|---|---|
+| `tests/test_peer_pool_deadline.py` on devel's `peer_pool.c` | FAIL at the first new assertion (`connect()` after the stop) |
+| the same on the change | PASS, 0.14 s |
+| 12 mutants of `mutants.py`, 12 killed; among them the broadcast removed (the three waiters time out) and the check before `connect()` removed | PASS |
+| the harness 40 times under ThreadSanitizer, 40 times under ASan/UBSan | 40 of 40 clean each |
+| `tests/test_declaration_gate_handler.py` (also includes `peer_pool.c`) | PASS |
+| `tests/test_k109_stalled_member_unmount.py` alone, 3 runs | PASS, 46.6 to 47.3 s |
+| the five stop-path sanitizer entries listed under Tests, TSan and ASan | 1 of 1 each |
+| `make -k -j16 test` | exit 0, 489 s |
+
+The TCP series of 112 was not repeated; the RDMA series above ran on `b7698e7f1`.
+
+New cases in the harness: three callers waiting for a slot of one class all return at the stop, none by its 5 s bound;
+a stop that begins during `connect()` starts no handshake; after the stop no `connect()` is made (the earlier assertion
+allowed it).
+
+Commands: [`followups.sh`](../../../scripts/evidence/k223/followups.sh) `RUNDIR` (its header lists the inputs; build
+and patches as under Method, `devel` and `head`). About 15 minutes. The `head` tree of the checks was built from a patch
+without `docs/`, which fails the settings inventory check, so `make test` ran on a tree from the full patch (`full`, same
+commit). `tests/faults/efsd` sha256 prefix devel `f258028c6186eb9f`, head `23d41178700ab874`, full `e45f4b9f954267e1`;
+`efs-fuse` `31026ab039083de4`, `49899d7e4eaa5c0e`, `51e67349b41db660`. Evidence: fcstor011 `~/efs-artifacts/k223-followups-20261201/`, `SHA256SUMS`
+sha256 `4ba14da33ca003f7457e41ef41fcffbf7b06af797660dae8f583aec3793b4f8a` (`checks.tar.gz`, `rdma.tar.gz`, and the void
+first run as `superseded-harness-compile.tar.gz`). Run directories deleted.
 
 ## What the receive change does to callers
 
@@ -78,10 +139,24 @@ stack dump on efs-fuse (`SIGUSR1`, which sends `SIGUSR2` to every thread), `SIGI
 
 "None seen": a search of the deadline setters, not a walk of every caller's thread.
 
+This is about signal stops only. A VM pause or a suspend delivers no signal, so no receive returns `EINTR` and the new
+code does not run.
+
+## A finisher item cut by the stop (by reading)
+
+The finisher is the background thread that resends a transaction's unanswered resolve messages ([K148](../k/K148.md)).
+The stop ends the peer waits first, joins the recovery thread, and only then stops the finisher. A resolve in flight to
+another member ends as a network error: the finisher logs `txn-finish ... resolve ... (recovery)`, drops the item and
+retires nothing; or it sees the host stopping and returns. Its queue is in memory and is gone at exit. What the
+transaction left is in replicated state (the decision record, intents on shards not yet resolved), so nothing is lost:
+the leader of each shard's group finds it once the mark made when the record was applied is 5 s old, resolves it with
+the recorded verdict (an undecided one is aborted) and retires it; a restarted member marks every shard and walks them
+once. Until then a call that meets an intent is answered busy; a size report so blocked may start the recovery sooner.
+
 ## Not covered
 
-* RDMA: an upgraded connection keeps its TCP socket, which the stop shuts; that this ends an RDMA completion wait was
-  not shown. NOTRUN.
+* A `connect()` already running when the stop begins still ends only at its own bound (2 s).
+* RDMA beyond the series above: separate hosts, and a forced case of a stop during an RDMA exchange.
 * Peer waits in earlier stop phases (rejoin, recovery, packer) and in the handler drain are as before.
 * The stop now also cuts exchanges its own threads have with healthy members.
 * Other receive loops (`efs_send_all`, RDMA waits) were not looked at for the same restart.
