@@ -179,6 +179,14 @@ default leader placement no call returned an errno and none was slow, 15 of 15 r
 | `past` | 200, 232, 192, 248, 296 | 4108, 4003, 4721, 3925, 3754 | 217 (24), 273 (19), 212 (23), 246 (15), 282 (21) |
 | `beside` | 360, 392, 440, 400, 224 | 4153, 4603, 4639, 4607, 4183 | 447 (22), 385 (18), 421 (19), 421 (19), 333 (25) |
 
+With the two metadata groups led by members 1 and 3 (`K204_LEADERS=1,3`), again no failed or slow call, 15 of 15:
+
+| Shape | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|
+| `below` | 856, 840, 848, 784, 824 | 1859, 1766, 1719, 1927, 1789 | 250 (7), 255 (10), 230 (6), 280 (9), 260 (7) |
+| `past` | 168, 160, 160, 208, 232 | 3922, 3897, 3943, 3774, 3857 | 222 (25), 193 (22), 213 (26), 223 (18), 230 (21) |
+| `beside` | 304, 352, 336, 336, 336 | 3999, 4148, 4149, 4027, 4005 | 439 (32), 426 (19), 455 (22), 406 (21), 420 (16) |
+
 `below` and `past` compared the content of every finished file. The counts are not comparable with
 [K211's runs](k211-append-beside-pwrite-20261130.md#on-the-merged-head-513e82b3d) (another host).
 
