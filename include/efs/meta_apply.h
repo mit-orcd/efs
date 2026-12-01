@@ -104,6 +104,7 @@ int efs_meta_apply_lane_bootstrap(struct efs_kv *kv, const struct efs_txid *t,
 struct efs_meta_mtime_image {
     uint8_t key[EFS_KV_KEY_MAX];
     uint32_t klen, expected_len, new_len;
+    uint8_t reduce; /* K218: the receipt: value[] is a REDUCE_OPID record, folded at RESOLVE; nothing is compared */
     uint8_t expected[EFS_OPID_VAL_MAX], value[EFS_OPID_VAL_MAX];
 };
 struct efs_meta_mtime_plan {

@@ -1,5 +1,6 @@
 /* Exact-image mtime fencing, publication races, and durable decision recovery. */
 #include "efs/meta_apply.h"
+#include "efs/session.h"
 #include "efs/kv_lsm.h"
 #include <assert.h>
 #include <dirent.h>
@@ -33,6 +34,121 @@ static int lost_decision(void *ctx,const struct efs_txid *t,const struct efs_txn
     return EFS_ERR_IO; /* durable decision, lost acknowledgement */
 }
 
+/* K218: identified utimens() calls of one session on files of one inode shard, prepared as host_mtime_prepare does. */
+enum { RUN, HOLD_UNDECIDED, HOLD_COMMITTED };
+struct held { struct efs_kv *kv; int hold; unsigned prepared; struct efs_txid t; struct efs_txn_parts parts; };
+static int ident_prepare(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                         const struct efs_meta_mtime_image *q)
+{
+    struct held *h=ctx;h->prepared++;h->t=*t;h->parts=*p;
+    if(q->reduce)return efs_txn_apply_prepare(h->kv,EFS_TXN_REDUCE_OPID_ONCE,t,p,q->key,q->klen,q->value,q->new_len);
+    uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t n;
+    if(q->expected_len==q->new_len && !memcmp(q->expected,q->value,q->new_len)) { /* K132: the session row */
+        pay[0]=pay[1]=pay[2]=0;pay[3]=(uint8_t)q->expected_len;memcpy(pay+4,q->expected,q->expected_len);
+        return efs_txn_apply_prepare(h->kv,EFS_TXN_GUARD_VALUE_ONCE,t,p,q->key,q->klen,pay,4+q->expected_len);
+    }
+    assert(efs_txn_encode_excl_value(pay,sizeof(pay),&n,q->expected,q->expected_len,EFS_TXN_PUT,q->value,q->new_len)==EFS_OK);
+    return efs_txn_apply_prepare(h->kv,EFS_TXN_EXCL_VALUE_ONCE,t,p,q->key,q->klen,pay,n);
+}
+static int ident_decide(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
+{
+    struct held *h=ctx;
+    if(d==EFS_TXN_COMMIT && h->hold==HOLD_UNDECIDED)return EFS_ERR_IO;
+    return decide(h->kv,t,p,d);
+}
+static int ident_resolve(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
+{
+    struct held *h=ctx;
+    if(d==EFS_TXN_COMMIT && h->hold==HOLD_COMMITTED)return EFS_ERR_IO;
+    return resolve(h->kv,t,p,d);
+}
+static const struct efs_meta_mtime_ops ident_ops={ident_prepare,ident_decide,ident_resolve};
+static struct efs_opid_req identity(uint64_t seq,uint64_t ack)
+{
+    struct efs_opid_req q={.id={.client_uuid={1},.session_epoch=1,.seq=seq},.ack=ack};return q;
+}
+/* Capture on the real KV, execute on `view` (the same KV, or the racing wrapper). */
+static int utimens_as(struct held *h,struct efs_kv *view,efs_ino_t ino,uint64_t seq,uint64_t ack,int hold)
+{
+    static unsigned id=20;
+    struct efs_meta_mtime_plan *plan=malloc(sizeof(*plan));assert(plan);
+    assert(efs_meta_capture_mtime(h->kv,ino,600,EFS_META_SET_MTIME,1000+seq,0,decision,h->kv,plan)==EFS_OK);
+    struct efs_txid t={{0}};id++;t.bytes[0]=(uint8_t)id;t.bytes[1]=(uint8_t)(id>>8);
+    struct efs_opid_req q=identity(seq,ack);h->hold=hold;h->prepared=0;
+    int rc=efs_meta_execute_mtime_identified(view,plan,&q,&t,&ident_ops,h);
+    free(plan);return rc;
+}
+static void finish(struct held *h,const struct efs_txid *t,const struct efs_txn_parts *p)
+{
+    assert(decide(h->kv,t,p,EFS_TXN_COMMIT)==EFS_OK && resolve(h->kv,t,p,EFS_TXN_COMMIT)==EFS_OK);
+}
+static int recorded(struct efs_kv *kv,uint64_t seq)
+{
+    struct efs_opid_req q=identity(seq,0);struct efs_opid_reply r={0};
+    return efs_meta_apply_opid_probe(kv,1,&q.id,&r)==1 && r.rc==EFS_OK && r.ino;
+}
+/* A KV that resolves the held transaction right after the first read of the receipt window (row or intent). */
+struct racing { struct efs_kv *kv; struct held *a; struct efs_txid t; struct efs_txn_parts parts;
+                uint8_t row[EFS_KV_KEY_MAX],intent[EFS_KV_KEY_MAX]; uint32_t rn,in; int fired; };
+static int racing_get(void *ctx,const uint8_t *k,uint32_t n,uint8_t *v,uint32_t *vn)
+{
+    struct racing *r=ctx;int rc=r->kv->ops->get(r->kv->ctx,k,n,v,vn);
+    if(!r->fired && ((n==r->rn && !memcmp(k,r->row,n)) || (n==r->in && !memcmp(k,r->intent,n)))) {
+        r->fired=1;assert(resolve(r->a->kv,&r->t,&r->parts,EFS_TXN_COMMIT)==EFS_OK);
+    }
+    return rc;
+}
+static int racing_scan(void *ctx,const uint8_t *p,uint32_t n,
+    int (*cb)(void *,const uint8_t *,uint32_t,const uint8_t *,uint32_t),void *u)
+{ struct racing *r=ctx;return r->kv->ops->scan_prefix(r->kv->ctx,p,n,cb,u); }
+static void identified(void)
+{
+    enum { N=17 };
+    struct efs_kv *kv=efs_kv_mem_create();assert(kv);struct efs_meta_attrs a={1000,1000,100};
+    efs_ino_t f[N];uint8_t uuid[EFS_OPID_UUID_LEN]={1};
+    assert(efs_meta_apply_init(kv,1)==EFS_OK);
+    for(unsigned i=0;i<N;i++) {
+        char name[8];snprintf(name,sizeof(name),"f%u",i);
+        assert(efs_meta_apply_create_file(kv,&a,EFS_ROOT_INO,S_IFREG|0644,name,&f[i])==EFS_OK);
+        assert(efs_kv_inode_shard(f[i])==1);
+    }
+    assert(efs_session_establish(kv,1,uuid,1)==EFS_OK);
+    struct held first={.kv=kv},h={.kv=kv};uint8_t key[EFS_KV_KEY_MAX];uint32_t kn=0;
+    assert(efs_kv_key_opid(1,uuid,1,key,&kn)==EFS_OK);
+
+    /* A second call prepares and commits while the first call's receipt is pending. */
+    assert(utimens_as(&first,kv,f[0],1,0,HOLD_UNDECIDED)==EFS_ERR_IO);
+    assert(utimens_as(&h,kv,f[1],2,0,RUN)==EFS_OK && recorded(kv,2));
+    /* One execution per request: the pending request again prepares nothing. */
+    assert(utimens_as(&h,kv,f[0],1,0,RUN)==EFS_ERR_BUSY && !h.prepared);
+    assert(decide(kv,&first.t,&first.parts,EFS_TXN_COMMIT)==EFS_OK);
+    /* Committed, not resolved: the receipt replays, and the request does not run again. */
+    struct efs_opid_reply r={0};
+    assert(efs_txn_opid_replay(kv,key,kn,1,decision,kv,&r)==1 && r.rc==EFS_OK && r.ino==f[0]);
+    assert(utimens_as(&h,kv,f[0],1,0,RUN)==EFS_ERR_BUSY && !h.prepared);
+    assert(resolve(kv,&first.t,&first.parts,EFS_TXN_COMMIT)==EFS_OK && recorded(kv,1));
+    assert(utimens_as(&h,kv,f[0],1,0,RUN)==EFS_OK && !h.prepared);
+
+    /* The first call resolves between the two reads of a second copy of it: no second execution. */
+    assert(utimens_as(&first,kv,f[0],3,0,HOLD_COMMITTED)==EFS_ERR_IO);
+    struct racing race={.kv=kv,.a=&first,.t=first.t,.parts=first.parts,.rn=kn};
+    memcpy(race.row,key,kn);assert(efs_kv_key_intent(key,kn,race.intent,&race.in)==EFS_OK);
+    struct efs_kv_ops ops_view=*kv->ops;ops_view.get=racing_get;ops_view.scan_prefix=racing_scan;
+    struct efs_kv view={0};view.ops=&ops_view;view.ctx=&race;
+    assert(utimens_as(&h,&view,f[0],3,0,RUN)==EFS_OK && race.fired && !h.prepared);
+
+    /* Sixteen ids pending (seq 11..26, ack 10): the seventeenth is refused with nothing prepared, and resolving
+     * in reverse order records all sixteen. */
+    static struct held many[16];
+    for(unsigned i=0;i<16;i++) {many[i].kv=kv;assert(utimens_as(&many[i],kv,f[i],11+i,10,HOLD_UNDECIDED)==EFS_ERR_IO);}
+    assert(utimens_as(&h,kv,f[16],27,10,RUN)==EFS_ERR_BUSY && !h.prepared);
+    for(unsigned i=16;i--;)finish(&many[i],&many[i].t,&many[i].parts);
+    uint8_t win[EFS_OPID_VAL_MAX];uint32_t wn=sizeof(win);struct efs_opid_window w;
+    assert(efs_kv_get(kv,key,kn,win,&wn)==EFS_OK && efs_opid_window_unpack(&w,win,wn)==EFS_OK && w.ncache==16);
+    for(uint64_t seq=11;seq<=26;seq++)assert(recorded(kv,seq));
+    assert(utimens_as(&h,kv,f[16],27,26,RUN)==EFS_OK && recorded(kv,27));
+    efs_kv_mem_free(kv);
+}
 static void bootstrap(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,unsigned id)
 {
     struct efs_meta_lane_bootstrap q; struct efs_txid t={{0}};t.bytes[0]=id;
@@ -179,4 +295,4 @@ static void lagging_lane(void)
     uint64_t le=0;assert(efs_meta_get_lane_epoch(kv,ino,gen,17,&le)==EFS_OK && le==1);
     free(plan);efs_kv_mem_free(kv);
 }
-int main(void){lagging_lane();unit();recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}
+int main(void){lagging_lane();unit();identified();recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}

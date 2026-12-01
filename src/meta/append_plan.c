@@ -117,25 +117,29 @@ static int mtime_execute_owned(struct efs_kv *kv,const struct efs_meta_mtime_pla
     if(q) {
         if(!efs_opid_req_valid(q) || !q->id.session_epoch || q->ack>=q->id.seq ||
            plan->images[0].klen!=11 || plan->images[0].key[2]!=EFS_KV_KIND_INODE)return EFS_ERR_INVAL;
+        rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,c.receipt.key,&c.receipt.klen);
+        /* The pending check comes before the probe: a RESOLVE between them is then seen by the probe (K218). */
+        if(rc==EFS_OK)rc=efs_txn_opid_busy(kv,c.receipt.key,c.receipt.klen,q->id.seq);
+        if(rc!=EFS_OK)return rc;
         struct efs_opid_reply reply={0};
         rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&reply);
         if(rc<0)return rc;
         if(rc)return reply.rc;
-        rc=efs_kv_key_opid(shard,q->id.client_uuid,q->id.session_epoch,c.receipt.key,&c.receipt.klen);
-        if(rc==EFS_OK)rc=efs_txn_key_busy(kv,c.receipt.key,c.receipt.klen);
-        if(rc!=EFS_OK)return rc;
-        uint32_t bytes=sizeof(c.receipt.expected),cur=0;
-        rc=efs_kv_get(kv,c.receipt.key,c.receipt.klen,c.receipt.expected,&bytes);
-        if(rc==EFS_ERR_NOT_FOUND){rc=EFS_OK;c.receipt.expected_len=EFS_TXN_ABSENT;}
-        else if(rc==EFS_OK){c.receipt.expected_len=bytes;cur=bytes;}
+        uint8_t window[EFS_OPID_VAL_MAX],folded[EFS_OPID_VAL_MAX];
+        uint32_t bytes=sizeof(folded),cur=sizeof(window);
+        rc=efs_kv_get(kv,c.receipt.key,c.receipt.klen,window,&cur);
+        if(rc==EFS_ERR_NOT_FOUND){rc=EFS_OK;cur=0;}
         if(rc!=EFS_OK)return rc;
         reply.rc=EFS_OK;reply.ino=efs_load_be64(plan->images[0].key+3);
-        bytes=sizeof(c.receipt.value);
-        rc=efs_opid_fold(c.receipt.expected,cur,q->id.client_uuid,q->id.session_epoch,
-                          q,&reply,c.receipt.value,&bytes);
+        /* K114: refused unless the window can record it. Receipts still pending are not in the window; they fit
+         * with this one as long as no seq is more than the reply cache past its ack (the mount's id window). */
+        if(q->id.seq-q->ack>EFS_OPID_REPLY_CACHE)return EFS_ERR_BUSY;
+        rc=efs_opid_fold(window,cur,q->id.client_uuid,q->id.session_epoch,q,&reply,folded,&bytes);
         if(rc==EFS_ERR_NOMEM)return EFS_ERR_BUSY;
         if(rc!=EFS_OK)return rc;
-        c.receipt.new_len=bytes;c.record=1;
+        efs_txn_encode_opid(c.receipt.value,q,&reply);
+        c.receipt.new_len=EFS_TXN_REDUCE_OPID_WIRE;c.receipt.expected_len=EFS_TXN_ABSENT;
+        c.receipt.reduce=1;c.record=1;
     }
     rc=session_owner_capture(kv,shard,id->client_uuid,id->session_epoch,
         c.owner.key,&c.owner.klen,c.owner.expected,&c.owner.expected_len);
