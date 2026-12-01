@@ -4463,10 +4463,11 @@ One row added: `test_k171_cap_removed.py slow` (60 s, 2 slots; four solo runs 45
 | `interrupt_mounted.py` `slow`, `slow-usr1` `fsync osync append` | as `b037ff4b0`, every waiter renewed | `slow`: gone 18.2 to 78.1 s. `slow-usr1 fsync`: over the old 60 s bound, which the script no longer asserts for `slow` |
 | `test_k171_buffer_admission.py` under TSan, 20 runs | `e6c33374f` | PASS (the plain read of `end` in the harness, found by a gate, is atomic now) |
 | That test, `test_u1_owned_write.py`, `test_put_window_callers.py`, three pressure and drain tests: plain, TSan, ASan/UBSan switches | `b037ff4b0` | PASS |
+| 36 TSan and 42 ASan/UBSan entries of the client (`EFS_SAN_ONLY`, `tests/sanitizer_check.sh`) | `6771496bc` | PASS |
 | `pool_mutants.py "K171: step 3" "identity:" "REPORT:" "step 3:"` | `e6c33374f` | 77 of 77 killed |
 | Mac: the 21 admission mutants, and the five of `b037ff4b0` | `b037ff4b0` | killed |
 
-Six mutant patterns of `pool_mutants.py` and one of `held_unit_mutants.py` did not match their sources at the merge base already (not run). Not run: the TSan and ASan lists as a whole.
+Six mutant patterns of `pool_mutants.py` and one of `held_unit_mutants.py` did not match their sources at the merge base already (not run). Not run: the other TSan and ASan entries.
 
 "As `b037ff4b0`, every waiter renewed" is that commit before the renewal was bounded to the head's queue. Reproduce, in a built tree (`make -j16`, `make tests/faults/efsd tests/faults/symlink-replay-client efs-mgmt`):
 
@@ -4477,4 +4478,4 @@ python3 scripts/evidence/k171/pool_mutants.py "K171: step 3" "identity:" "REPORT
 EFS_TEST_TARGET=test EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh
 ```
 
-Each mounted script removes its work directory when it passes (`K171_KEEP=1` keeps it) and keeps it when it fails. Logs and the room trace: `/Users/mike/efs-artifacts/k171-step3-20261201/` (`SHA256SUMS` `c7445381503b4c95`).
+Each mounted script removes its work directory when it passes (`K171_KEEP=1` keeps it) and keeps it when it fails. Logs and the room trace: `/Users/mike/efs-artifacts/k171-step3-20261201/` (`SHA256SUMS` `b163af8ec7e31400`).
