@@ -340,11 +340,41 @@ Still able to stop a group, **by reading** `src/meta` and `src/kv`:
 * a well-formed `ALLOC_INODE` `PREPARE` that meets stored rows it cannot use (`efs_meta_apply_alloc_prepare` answers
   `PROTO`, which `src/meta/txn.c` turns into `UNSUPPORTED`; other raw requests could write such rows);
 * any command whose apply meets a stored value that does not decode (`lsm_decode_error`, `src/kv/kv_lsm.c`);
+* a `TXN_BATCH` whose command answers `TXN_FULL` or `TXN_VALUE` (`raft_host.c:3715`, `:4013`; named by the review,
+  older than this change; whether a legitimate batch can reach it was not examined);
 * malformed commands of other tags, and the `EFS_MSG_RAFT` entry above.
 
 The first two depend on stored rows, which the proposal check does not see. The symlink and long-value gate of a
 `PREPARE` (`efs_kv_lsm_require_reader`) answers OK, `INVAL` or an I/O error, none of which stops a group. Raw
 requests that reach any of these are under L22.
+
+#### A shard that finds no free inode number
+
+Review question, **by reading** at `f3adf54cf`; nothing run. Verdict: no sequence of file system calls found that
+reaches it, so no row is proposed.
+
+* **Size.** An inode number has 64 bits (`common.h:168`), the low 12 naming the shard (`kv_key.h:11`, `:91`): 2^52,
+  about 4.5 x 10^15, per shard. At 10^6 creates a second, all on one shard, that is about 142 years.
+* **The `NOMEM` is not that end.** `alloc_next_free` answers it when 4,096 numbers in a row, from the shard's stored
+  next number, are in use: a live row or a non-zero transaction version (`meta_apply/init.c:37-90`).
+* **Calls do not build that run.** Each path that writes a new inode row moves the next number past it in the same
+  apply: file `create()` and one-group `mkdir()` (`create.c:316`, `:709`), the hashed-directory `create()`
+  (`raft_host.c:23115`, compared with the value it read), the cross-group `mkdir()` (reserved at `init.c:536-545`,
+  committed by the same shard's `RESOLVE` as the new row); `mkfs` sets the root shard's (`init.c:330-346`), and a
+  proposer's number is taken only at or above it (`init.c:106-135`). In `txn.c` only a `COMMIT` writes a version
+  (`:2258`, `:2277`, `:2352`), so a failed or aborted `mkdir()` uses up no number. A snapshot install leaves the group's keys equal
+  to the image (`kv_snap.c:765` deletes the others). The comment at `init.c:50-53` (from `42501c7fe`) also names a
+  rewind after `unlink()`; no `unlink()` path writes that row now. Left: a damaged row, a raw request (L22), or a
+  member whose stored shard already differs from the others (not proved impossible).
+* **If it happened.** Only the cross-group `mkdir()` would put it in the log (`raft_host.c:21291`). The apply writes
+  nothing and does not move the applied index (`raft_host.c:3974`, `raft.c:643-647`). It does **not** mark the group
+  incompatible (`raft_host.c:4013` lists `UNSUPPORTED`, `TXN_FULL`, `TXN_VALUE`); the entry is retried on later Raft
+  traffic and fails the same way on every member holding the same rows. The call's wait for the apply ends `BUSY` within
+  2 s (`raft_host.c:107`), as would any wait for a later index of that group; `mkdir()` does not get `ENOSPC`. No log
+  line was found on this path, and the errno the mount reports after its retries was not traced.
+* The other creates look the number up on the leader first (`raft_host.c:20000`, `:22982`, `:23343`) and fail before
+  the log. The mount maps `NOMEM` to `ENOMEM` (`efs_fuse/namespace.c:422`); whether the reply carries `NOMEM` that far
+  was not traced.
 
 ### Checks
 
