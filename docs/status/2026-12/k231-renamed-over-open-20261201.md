@@ -1,0 +1,81 @@
+# K231: a file renamed over keeps its size for the descriptors still open on it (Dec 1)
+
+**Verdict: PASS** for the fix on `amd` (three loopback TCP members, one mount, FUSE). `make test`, `make test-long`, RDMA and
+separate hosts are NOTRUN. Row [K231](../k/K231.md) (blocks alpha: yes).
+
+## What was wrong (POSIX terms)
+
+One mount. Thread A has `open(f)` and `write()`s 16 bytes (buffered); thread B calls `rename(tmp, f)`. POSIX: the old
+file is unlinked but stays a whole file through A's descriptor until the last `close()`: `write()` returns its count,
+`fsync(fd)` 0, `fstat(fd).st_size` is what was written, `close()` 0.
+
+On devel `05aab9b0c` the renaming thread's `close()` of `tmp` (its own file) returned `EIO` in 3 of 3 pinned runs
+(`rename_open.py` now names the failing call), the driver ended with an error in 20 of 20 runs, and the direct case
+below gets `EIO` from `fsync(fd)` on the old descriptor. After it, the descriptors of the old file got `EIO` from `close()` (346 in one run).
+
+## Cause
+
+- Client: `efs_export_rename` (`src/meta/metadata.c`) removed the victim's whole row (`efs_export_unlink`), where
+  `unlink()` keeps a nameless ghost row (`nlink` 0) for open descriptors. The file's dirty chunk stayed in the dirty set
+  with no row, so `report_dirty_ino_run` (`src/client/write.c`, the inode loop: "unlinked before the report; skip")
+  sent no size record for it, and the fallback loop skips inodes that are in the dirty set.
+- Member: `host_report_once` (`src/server/raft_host.c`, pack loop) refuses a whole REPORT when a chunk record has no size
+  record for an inode whose row is live (it is: the file is open): `pack-nosize`, answered invalid argument (-5), log
+  line `raft-host: REPORT rec ino=N ci=C has no size record; rejecting batch`. Every other INVAL site on the path was
+  logged and none fired.
+- Counts, one run: 224 inodes rejected by the member = 224 the client skipped for "no local row" = 224 in the client's
+  `flush-meta ... efs_rc=-5` lines; 1,026 refused REPORTs; 346 `close()` EIO; 5 of 7 runs ended in EIO.
+
+## The change
+
+The last link of a regular file that is renamed over stays as a nameless ghost row with its size and chunks, exactly
+as `unlink` keeps it, and only when the victim's row is the table's canonical row and it has no other link (otherwise
+the old removal). The local size is therefore the one that travels in the size record: it is never older than this
+mount's own writes. The ghost row is dropped by the existing last-close reclaim (`efs_client_stage_evict_ino`) once
+no descriptor and no dirty data is left. The member's check is not relaxed.
+
+## Other records that can refuse a whole REPORT (by reading)
+
+After the fix a REPORT that carries unrelated files is still refused whole (INVAL, retained, resent) by: a unit chain
+that crosses inodes, exceeds `EFS_PUB_UNIT_MAX` or repeats a chunk (`host_pub_units_valid`); a size record with an
+owed end of 0 and an epoch (`owed_end`); an unknown flag; a malformed chunk record (`pack-invalid`); a chunk record
+without a size record. None of these is produced by a sequence of POSIX calls on a healthy mount that we know of; the
+last one was the one that rename produced. The client keeps the batch and resends it; per-file REPORTs carry one inode
+only, so another file's flush is not held by it. The 30 s wait of an unrelated flush (`append-wait-timeout`) was
+seen in 1 of 3 devel runs and 0 of 3 fixed runs; with 0 refused REPORTs on the fix it has no cause left, but 3 runs
+do not prove it gone.
+
+Already stated elsewhere, not decided again: [K167](../k/K167.md) (a file renamed over by another mount stays writable
+through open descriptors: the member no longer removes a row with an open lease) and [K131](../k/K131.md) (open of the
+name sees the old or the new file). Neither covers this mount's own local row.
+
+## Results (amd, the fix tree on devel `05aab9b0c`; summaries in the pack named below)
+
+| case | devel | fix |
+| --- | --- | --- |
+| direct: rename over the open file, write past the old end, `fsync` / `fstat` / read back / `close` (20 rounds) | `EIO` at `fsync(fd)` | PASS (5 runs, 3 to 4 s) |
+| direct: the same with `unlink()` | PASS | PASS (5 runs, 2 to 4 s) |
+| `rename_open.py same` with writes, 500 renames, four open modes (driver case) | exit 1 in 20 of 20 | exit 0 in 20 of 20 (7 to 8 s) |
+| kept runs: `no size record` / `efs_rc=-5` in the logs | 1,129, 1,051, 1,028 / 361, 318, 269 | 0, 0, 0 / 0, 0, 0 |
+| unit `test_hardlink_alias` (ghost kept, victim with another link removed as before) | assertion fails | PASS |
+
+The driver's `bad_content` count is high in both builds: the writer modes overwrite the tags the reader looks for; the
+test asserts errors only.
+
+## Reproduce
+
+```
+make tests/faults/efsd efs-fuse efs-mgmt tests/test_hardlink_alias
+./tests/test_hardlink_alias
+EFS_EVIDENCE_PORTS=19900-19999 TMPDIR=/tmp/<run dir> python3 tests/test_k231_open_unlinked.py rename   # also: unlink, driver
+EFS_EVIDENCE_PORTS=... K126_KEEP=1 K126_ROUNDS=500 K131_WRITE=1 K131_MODES=rdonly,wronly,trunc,creat \
+  python3 scripts/evidence/k126/rename_open.py same        # names the failing call; grep the logs for the counts above
+```
+Linux with FUSE, loopback TCP; clean the run directory and mounts after. The devel column: run the same commands on
+a tree with `src/meta/metadata.c` from `05aab9b0c`. Tests are in the `make test-long` list with budget rows
+(5 s, 5 s, 10 s measured idle on amd, x1.25 rounded; not measured at 8 jobs).
+
+## Limits
+
+One host, loopback TCP. Not run: other mounts renaming over (K167's case), a hard-linked victim mounted, `make test-long`,
+sanitizers, RDMA. Raw outputs: Mac `/Users/mike/efs-artifacts/k231-20261201/` (`SHA256SUMS`); not in Git.

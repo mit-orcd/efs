@@ -3429,13 +3429,11 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
 
     struct efs_inode_mem dst_copy;
     int have_dst = 0;
-    {
-        uint64_t dpos = 0;
-        if (name_idx_get(ex, new_parent, new_name, &dpos) == 0 &&
-            inode_at(ex, dpos)->ino != ino) {
-            dst_copy = (*inode_at(ex, dpos));
-            have_dst = 1;
-        }
+    uint64_t dpos = 0;
+    if (name_idx_get(ex, new_parent, new_name, &dpos) == 0 &&
+        inode_at(ex, dpos)->ino != ino) {
+        dst_copy = (*inode_at(ex, dpos));
+        have_dst = 1;
     }
 
     if (have_dst) {
@@ -3450,9 +3448,23 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
             if (cv && cv->count > 0)
                 return EFS_ERR_NOT_EMPTY;
         }
-        /* efs_export_unlink swap-removes the destination entry, which can
-         * move or overwrite the entry `src` points to. Re-find it after. */
-        efs_export_unlink(ex, dst_copy.ino);
+        /* K231: the last link of a file that is renamed over stays as a nameless ghost row (as unlink keeps it), so a
+         * descriptor still open on it keeps its size and chunks until its last close; removing the row left that file's
+         * dirty chunks without a size record and the member refused every REPORT that carried them. */
+        if (!dst_dir && dst_copy.nlink <= 1 && inode_ptr(ex, dst_copy.ino) == inode_at(ex, dpos)) {
+            struct efs_inode_mem *v = inode_at(ex, dpos);
+            rollup_sub_under(ex, new_parent, &dst_copy);
+            child_idx_del(ex, new_parent, dpos);
+            parent_touch(ex, new_parent);
+            name_idx_del(ex, new_parent, inamep(ex, v));
+            v->nlink = 0;
+            inode_set_name(ex, v, "");
+            v->parent = 0;
+        } else {
+            /* efs_export_unlink swap-removes the destination entry, which can
+             * move or overwrite the entry `src` points to. Re-find it after. */
+            efs_export_unlink(ex, dst_copy.ino);
+        }
         src = inode_ptr(ex, ino);
         if (!src)
             return EFS_ERR_NOT_FOUND;
