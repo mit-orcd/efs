@@ -42,7 +42,9 @@ ending the error, hard links and sentence 2: by reading (`efs_fuse_write`, `efs_
   shows both writes and the next store publishes both (K201's known limit). If the newer one is given up too, the table
   applies.
 - **Left open: an earlier `PUT` of the chunk still in flight at the give-up:** the cached copy stays, so `read()` can
-  go on returning the given-up bytes as before this change, and nothing added here drops it later (`shortcut:` comment in `dcache_identity_abandon`). By reading; unit case `below-kept-flying` asserts that it
+  go on returning the given-up bytes as before this change, and nothing added here drops it later (by
+  reading: while that `PUT` runs the bytes are laid over every fetch, and an image cached then can be served until the
+  chunk's row changes; no case runs past the `PUT`'s end) (`shortcut:` comment in `dcache_identity_abandon`). By reading; unit case `below-kept-flying` asserts that it
   stays.
 - **A chunk that belongs to a multi-chunk `write()` with a given-up member:** every member is discarded by K201 at the
   file's next report, not at the give-up (by reading; unit cases `unit-below`, `unit-merged`).
