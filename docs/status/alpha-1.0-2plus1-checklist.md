@@ -357,8 +357,9 @@ Historical October 22 legend (retained):
 | K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | OPEN | yes | [K231](k/K231.md) |
 | K232 | On a mount made within about 1 s of a new cluster's formation the first fsync() of a new file takes 0.8 or 1.6 s: the client paces its retries while one metadata group has no leader, and pauses before following a leader hint | client, session commands: paced retries on "not the leader" (time; no errno) | OPEN | no | [K232](k/K232.md) |
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | OPEN | no | [K233](k/K233.md) |
+| K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | OPEN | yes | [K234](k/K234.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 96 VERIFY / 5 CLOSED / 6 DECIDED / 26 OPEN (233 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 96 VERIFY / 5 CLOSED / 6 DECIDED / 27 OPEN (234 rows).
 <!-- K-REGISTER:END -->
 
 
