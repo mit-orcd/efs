@@ -143,9 +143,44 @@ reclaimed rows). `fcstor011`, gcc 11.5.0: test PASS in 0.03 s, no warning in the
 
 Unit, publication (`tests/test_k32_entry_count.py`, on the merged tree with devel wave 195): recorded `ABORT`:
 "aborted", one ReadIndex; failed ReadIndex and reclaimed record: not "aborted"; a REPORT with a record outside the sets:
-no ReadIndex. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
+no ReadIndex. Red on the merged tree without the change (`raft_host.c` of `2d19c0a92`): the failed ReadIndex case fails,
+and, run alone, the reclaimed case fails; both pass with it. `scripts/evidence/k189/report_mutants.py`: takes a
+reclaimed record, ignores the failed read, never asks for a new id: all three killed. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
 (`test_mtime_prepare_batch.py`): call 1 meets a recorded or reclaimed `ABORT`, call 2 commits other times, the rerun
 applies call 1 after call 2.
+
+## On the merged tree (devel `3b80fe4ba`, wave 195)
+
+Source of `7ea34d9b8` (the publication change included); the K148 tree adds `src/` and `tests/` of
+`97a764cc1..32d5be84d`. Same host and setup. Fault-build binaries (SHA-256, first 16 hex digits):
+
+| tree | `tests/faults/efsd` | `efs-fuse` | `raft_host.c` |
+|---|---|---|---|
+| fix | `b066a6f9038f44be` | `6692ee9cb82a6cd6` | `edfe021357276c77` |
+| fix + K148 | `39c07881338de36b` | `53c9fa1ca79aa955` | `b6f4a784a2b1cbef` |
+
+| tree, case | runs | refused commit | A's `rename()` | time in the call |
+|---|---|---|---|---|
+| fix `lag` | 20 | 20 | **0, 20** | 6.8 to 8.0 s |
+| fix + K148 `brief` | 20 | 20 | **0, 20** | 1.0 to 2.0 s |
+| fix `brief` | 20 | 0 | 0, 20 | 2.8 to 3.2 s |
+
+In all 60 the second mount's `fsync()` returned 0, `D` held only `F` with the source's byte, and a third mount's later
+`rename("D/s", "D/G")` returned `ENOENT`. Not repeated here: devel, `lag` with K148, the competing-rename cases.
+
+### K211 shapes ([K211](../k/K211.md))
+
+`scripts/evidence/k190/append_beside.py 60 SHAPE` on the fix tree (`efsd` `0a60ee6d86c0719d`), 5 runs a shape. With the
+default leader placement no call returned an errno and none was slow, 15 of 15 runs:
+
+| Shape | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|
+| `below` | 784, 856, 840, 672, 872 | 2330, 1693, 1840, 2146, 1711 | 366 (8), 226 (6), 265 (7), 298 (8), 240 (6) |
+| `past` | 200, 232, 192, 248, 296 | 4108, 4003, 4721, 3925, 3754 | 217 (24), 273 (19), 212 (23), 246 (15), 282 (21) |
+| `beside` | 360, 392, 440, 400, 224 | 4153, 4603, 4639, 4607, 4183 | 447 (22), 385 (18), 421 (19), 421 (19), 333 (25) |
+
+`below` and `past` compared the content of every finished file. The counts are not comparable with
+[K211's runs](k211-append-beside-pwrite-20261130.md#on-the-merged-head-513e82b3d) (another host).
 
 ## Reproduce
 
@@ -164,6 +199,10 @@ sh $RUNDIR/in/checks.sh $RUNDIR fix
 make tests/test_mtime_barrier && ./tests/test_mtime_barrier
 make libefs.a && python3 scripts/evidence/k205/mutants_utimens.py .
 python3 scripts/evidence/k189/report_mutants.py .
+# in the built fix tree, inside a private network and mount namespace as split.sh makes one; the second line with the
+# metadata groups led by members 1 and 3
+EFS_EVIDENCE_PORTS=19200-19299 EFS_EVIDENCE_REUSE=1 timeout -k 5 285 python3 scripts/evidence/k190/append_beside.py 60 past
+K204_LEADERS=1,3 EFS_EVIDENCE_PORTS=19200-19299 EFS_EVIDENCE_REUSE=1 timeout -k 5 285 python3 scripts/evidence/k190/append_beside.py 60 past
 ```
 
 Each run builds and removes its own cluster under `TMPDIR`; delete `RUNDIR` afterwards. Logs of these runs are on
