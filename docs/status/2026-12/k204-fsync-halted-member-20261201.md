@@ -72,16 +72,19 @@ No DATA_COMMIT of 50 ms or more was logged in any of the 61 runs (the line has n
 
 ### Longest traced call: 11.06 s (6 members, stopped member 2 leads group 0)
 
-| From, to | Wait | Ended by |
-| --- | --- | --- |
-| 1.01 to 7.01 | mount asks member 2: PUT admissions (5,993 ms) and its fragments | mount's node cut |
-| 1.01 to 1.41 | member 6 asks member 2 for ticket status | 400 ms read bound |
-| 7.01 to 7.41 | the first attempts for those three chunks, which also hold member 6's busy answers, go on | the end of a 2 s slice (F3); their replacements succeed by 7.47 |
-| 7.06 to 7.91 | member 1 asks member 2 for ticket status, two tries | 400 ms each, busy to the mount |
-| 7.47 to 9.47, 7.96 to 9.97 | the same, on new connections | 2 s connect bound |
-| 9.47 to 11.47 | the same; member 1 marks member 2 down at 10.44 | 2 s connect bound, 1.03 s past the mark |
-| 10.02 to 12.02 | the same | 2 s connect bound, **1.575 s past the mark** |
-| 12.07 | member 1 asks member 3, the leader: answered; `fsync()` returns 0 | |
+| From, to | Wait | Ended by | Kind |
+| --- | --- | --- | --- |
+| 1.01 to 7.01 | mount asks member 2: PUT admissions (5,993 ms) and its fragments | mount's node cut | progress detection |
+| 1.01 to 1.41 | member 6 asks member 2 for ticket status | 400 ms read bound | fixed, member not yet known stopped |
+| 7.01 to 7.41 | the first attempts for those three chunks go on | the end of a 2 s slice (F3); their replacements succeed by 7.47 | mark noticed late |
+| 7.06 to 7.91 | member 1 asks member 2 for ticket status, two tries | 400 ms each, busy to the mount | fixed, member not yet marked by member 1 |
+| 7.47 to 9.47, 7.96 to 9.97 | the same, on new connections | 2 s connect bound | fixed, member not yet marked by member 1 |
+| 9.47 to 11.47 | the same; member 1 marks member 2 down at 10.44 | 2 s connect bound | **fixed, 1.03 s past the mark (F2)** |
+| 10.02 to 12.02 | the same | 2 s connect bound | **fixed, 1.575 s past the mark (F2)** |
+| 12.07 | member 1 asks member 3, the leader: answered; `fsync()` returns 0 | | |
+
+Member 1 asks member 2 during the whole call although member 2 was never the leader of group 2 (F1); the mount knew
+from 7.01 that member 2 was stopped.
 
 ### Longest untraced call: 12.31 s (stopped member 2 leads group 2)
 
@@ -89,7 +92,8 @@ Logged: group 2 has a new leader at 0.70; the mount cuts member 2 at 7.01; membe
 from 7.42 on; members mark member 2 down between 10.04 and 11.97 (member 1: 11.97); the mount places the last two
 chunks elsewhere at 13.27 and 13.32 and `fsync()` returns 0 at 13.32; member 1 refuses those two fragments at 13.42 and
 13.47, 1.45 to 1.50 s after its own mark. That these were the same 2 s connection attempts is inferred from the traced
-runs (this run has no timing lines).
+runs (this run has no timing lines). The mount's own 2 s drain ended the last wait; member 1's attempt, begun before its
+mark, was still open when `fsync()` returned.
 
 ## Why member 1 asks the stopped member (F1)
 
@@ -108,10 +112,18 @@ bound on the stopped member and answers busy; the mount asks member 1 again.
 
 - Healthy cluster, same mistake: in the 26 traced I2 and N2 runs, before the stop member 1 sent 128 of 336 group 2
   status forwards to member 2, which was not the leader; each was answered "not leader" and sent on.
+- Member 1 logged the retirement in all 55 traced six-member runs. In the nine runs of the second traced set (which log
+  each `host_pick_peer` choice, `scripts/evidence/halted-member/fsync_route.py`), 51 of 51 failed forwards of member 1 to
+  the stopped member were made without asking `host_pick_peer`: the caller's hint was used. 14 of 14 failed forwards of
+  members 5 and 6, which are not retired, were its choice: they asked the stopped member before enough heartbeats had
+  missed, which is detection. A retired replica given no hint takes the same choice as they do
+  (`host_remote_cmd_impl`: `host_local_leader` is -1, then `host_pick_peer`).
 - Traced, 24 slow runs: upload refusals only by a retired replica in 15, by it and member 6 in 3, only by member 6 in
   2, none in 4. Every one of the 23 refusing member and group pairs sent its failed forwards only to the stopped member.
-  Member 6 logs no retired replica; why it asks the stopped member was not established, and the candidate below may not
-  change it.
+  So the refusals of member 1 are the hint path (shown by the trace); that the hint is the frozen leader rests on the
+  code and on the runs in which member 1 had group 2 status traffic before the stop: in 12 of those 19 runs (I2, N2, O3)
+  it asked member 2 first and was answered "not leader". Runs without such traffic say nothing either way. Member 6's
+  refusals are the choice path; why it picks member 2 was not established, and the candidate below does not change it.
 - Untraced, 39 slow runs: refusals only by a retired replica in 23, with a member that is not retired among them in 5,
   none in 11.
 
