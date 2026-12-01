@@ -3,12 +3,19 @@
 [K205](../k/K205.md), [K129](../k/K129.md), [K42](../k/K042.md). Correction to one paragraph of the
 [append page](k205-append-once-20261201.md).
 
-**Verdict: PASS for the forced order (devel fails it, the fix passes), for 20 rounds beside a live appender and for the
-unit tests and mutants; the full unit run is in "Results"; gate hosts, `make test-all` and a revoke with many refused
-shards NOTRUN.** Baseline `72dcdf81f` (devel `59783a5de` plus a test-only hold that can name one shard, and the
-script); fix `5fc5684f0`. One later change to product code, not in the runs below unless named: the
-client's new `efs: session cleanup refused` line prints the revoke's old epoch (`res.old_epoch`) where `5fc5684f0`
-printed the mount's own session epoch; the two differ only if another coordinator fenced in between.
+**Verdict: PASS for the forced order (devel fails it, the fix passes), for 20 rounds beside a live appender, for the
+mutants and for the sanitizer entries of the touched files; the full unit run has one failure, which devel has too
+([K182](../k/K182.md) frame limit); gate hosts, `make test-all` and a revoke with many refused shards NOTRUN.**
+
+Commits to reproduce from, on devel `fcd3fe178`: baseline `021509c2e` (devel plus a test-only hold that can name one
+shard, and the script's first form), fix `5af0121c3`, then `dcad6558d` (this page, the runbook, and one product line:
+the client's new `efs: session cleanup refused` line prints the revoke's old epoch, `res.old_epoch`, where `5af0121c3`
+prints the mount's own session epoch; the two differ only if another coordinator fenced in between).
+
+The live runs used the same changes before two rebases, on devel `59783a5de`: `72dcdf81f` (baseline) and `5fc5684f0`
+(fix). The unit run and the sanitizer entries used `408d88fbf` (on devel `e7c7a374f`), which differs from `dcad6558d` in
+documents and evidence scripts only. Devel's changes between `59783a5de` and `e7c7a374f` include K217's client write
+path (`src/client/write.c`), which the live runs did not have.
 
 ## What failed, in POSIX terms
 
@@ -76,10 +83,17 @@ was not tried at all once the stage had stopped.
   every shard refused, a stopping failure after a refusal, an uncertified `BUSY`, one and 16 workers.
   `test_session_cleanup_cli.py`: the try-once rule.
 * [cleanup_mutants.py](../../../scripts/evidence/k205/cleanup_mutants.py): 11 of 11 mutants refused (Mac).
-* Sanitizers: @SAN@ Run by hand: `test_session_cleanup_cli.py`'s client half PASS with AddressSanitizer and UBSan; its
-  server half is refused on devel too, by AddressSanitizer (stack use after return, `server.c:108`) and by UBSan
-  (`server.c:47`, null member address).
-* Full unit run: @MAKETEST@
+* Sanitizer entries on `intel1`, `tests/sanitizer_check.sh` with `EFS_SAN_ONLY`: ThreadSanitizer `session_latch` and
+  `revoke_parallel` PASS; AddressSanitizer with UBSan `revoke_parallel` PASS (`session_latch` has no entry there).
+  Run by hand: `test_session_cleanup_cli.py`'s client half PASS with AddressSanitizer and UBSan; its server half is
+  refused on devel too, by AddressSanitizer (stack use after return, `server.c:108`) and by UBSan (`server.c:47`, null
+  member address).
+* Full unit run on VM `efs1` (aarch64, gcc 15.2.1), tree `408d88fbf`, temp files under the home directory (the fault
+  harness refuses `/data1`): `make` rc 0; `make -i test` ran every command in 591 s with 14 `NOTRUN` lines. One command
+  failed: `test_txn_stack_frames.py`, `save_desired` 8240 bytes against 8192, a devel failure whose fix is not on this
+  branch. The revoke, management-cleanup and `test_put_drain.py` lines PASS. `efsd` `83358d2510c89991…`, `efs-fuse`
+  `120e57663d806ff1…`, `efs-mgmt` `cc30676c2885a9fd…`. An earlier plain `make test` of `5fc5684f0` stopped at the same
+  test after 469 s.
 
 ## Correction to the append page
 
@@ -102,8 +116,8 @@ lane rows compare that row too, so a bar-only change is not one a real transacti
 
 ## Reproduce
 
-Linux with FUSE, from a tree of the commit named (baseline `72dcdf81f` has the script's first form; the `natural` mode
-is in `5fc5684f0`'s copy, which also runs on the baseline build):
+Linux with FUSE, from a tree of the commit named (the baseline has the script's first form; the `natural` mode is in the
+fix's copy, which also runs on the baseline build):
 
 ```sh
 make -j8 efsd efs-fuse efs-mgmt tests/faults/efsd
@@ -114,14 +128,14 @@ EFS_EVIDENCE_PORTS=18700-18799 python3 tests/test_k129_dead_appender.py
 EFS_SAN_ONLY='revoke_parallel session_latch' bash tests/sanitizer_check.sh tsan
 EFS_SAN_ONLY=revoke_parallel bash tests/sanitizer_check.sh asan
 python3 scripts/evidence/k205/cleanup_mutants.py
-make test
+make -i test    # then look for "(ignored)" lines
 ```
 
 The script removes its cluster tree when it finishes and prints where it kept it otherwise. Binaries (SHA-256):
 baseline `efs-mgmt` `ed4d10ddd3e59399…`, `efs-fuse` `d1c6d66e1242793e…`,
 `tests/faults/efsd` `be4f4b4b9c7c1313…`; fix `43f0bf7eda00a775…`, `755585b50bc39c68…`, `24f7ef5bbf88739e…`.
 
-Raw logs outside Git, `/Users/mike/efs-artifacts/k205-20261129/starve/`, SHA-256:
+Raw logs outside Git, `/Users/mike/efs-artifacts/k205-20261129/starve/` (`SHA256SUMS` there lists all), SHA-256:
 
 * `before-72dcdf81f.log` `39202caf419de070b52f82ef80c59ec51cd69ea460ae31ebbe7d83235f17806c`
 * `starve-after.log` `ed03957eb95e674a235017c251e09a3b12c7655e44dd5f915fe8c9494ee5882f`
@@ -129,3 +143,6 @@ Raw logs outside Git, `/Users/mike/efs-artifacts/k205-20261129/starve/`, SHA-256
 * `natural-after.log` `c317885bf8362bad8684a4d1dbd4cd2093ca457e8e23ef5f7020fdbc1b2eb4ce`
 * `live-existing.log` `9ab147be4465ad4521e704d89d2960c842b61a43ce865600b77468e0ce7b2ba1`
 * `san.log` `cea9fb704b3aed453a14c688f7880d49eff9e745d2f2fe1fb3838e8f3baa22b8`
+* `intel1-sanitizer-tsan-408d88fbf.log` `c727439f149cf6633223ef9f51956ac130f3a37610fe069f03b0b65675eb51fb`
+* `intel1-sanitizer-asan-408d88fbf.log` `055d3164d28581f1506569c90980d52b89f264ccfc11f2c34cfd8ee2b91a47ff`
+* `efs1-maketest-408d88fbf.log` `6732064a5c413f26867aea5ad848db310a5e909f6f00a55854fe3c38874243fa`
