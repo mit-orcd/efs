@@ -545,6 +545,14 @@ static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
     return rc ? rc : written;
 }
 
+/* D64: EAGAIN is the answer of a write() on an O_NONBLOCK descriptor alone. A
+ * blocking one that got no room and no progress is EIO. The inner sites keep
+ * -EAGAIN: K176's ENOSPC and quota mappings read it. */
+static int fuse_write_errno(int rc, const struct fuse_file_info *fi)
+{
+    return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;
+}
+
 /* K171: a signal pending on the thread, from its /proc status file. */
 static int status_sigkill_pending(FILE *status)
 {
@@ -598,21 +606,16 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    /* K171: waits of this thread and its jobs end by lack of progress; the
-     * scope still ends where the deadline does. */
+    /* K171: no total of its own: waits of this thread and its jobs end by lack of
+     * progress; a caller's deadline is still the scope's end. */
     struct efs_wait_scope scope;
-    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
-    rc = efs_fuse_sync_write_result(rc, fi);
+    rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
-    efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
 
@@ -921,21 +924,16 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
                               off_t offset, struct fuse_file_info *fi)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    /* K171: waits of this thread and its jobs end by lack of progress; the
-     * scope still ends where the deadline does. */
+    /* K171: no total of its own: waits of this thread and its jobs end by lack of
+     * progress; a caller's deadline is still the scope's end. */
     struct efs_wait_scope scope;
-    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
-    rc = efs_fuse_sync_write_result(rc, fi);
+    rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
-    efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
 

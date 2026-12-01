@@ -28,10 +28,9 @@ from k33_daemons import Cluster, Mount, MGMT, fuse_ok  # noqa: E402
 
 REC = 4096
 LOW_S = 5.0  # well above a live owner's publication (about 1.2 s) and any instant refusal
-src = (Path(__file__).resolve().parents[1] / 'src/client/efs_fuse/write.c').read_text()
-DEADLINE_S = int(re.search(r'int efs_fuse_write\(.*?stats_now_ms\(\) \+ (\d+)', src, re.S).group(1)) / 1000
 ATTEMPT_S = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)',
                           (Path(__file__).resolve().parents[1] / 'include/efs/common.h').read_text()).group(1)) / 1000
+DEADLINE_S = ATTEMPT_S  # K171: a write() has no total; B (the attempt bound) without progress ends it
 
 
 def body(who, i):

@@ -33,7 +33,7 @@ static int fuse_fsync_run(int ino,int data,struct fuse_file_info *fi,const char 
 static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
-static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
+static __attribute__((unused)) void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
 /* K176: nothing is refused as full here (test_k170_open_flush.py covers that). */
 static uint64_t efs_client_put_refused(void) {return 0;}
@@ -45,7 +45,7 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 /* Outside a FUSE request: the interrupt cases are below. */
 static __attribute__((unused)) void fuse_interrupt_watch(void) {}
 static __attribute__((unused)) int fuse_interrupt_end(int rc) {return rc;}
-'''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
+'''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('fuse_write_errno')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
 #define FUSE_PRESSURE_CONTENDED 1
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(uint64_t ino) {(void)ino;return &stripe;}
@@ -277,7 +277,7 @@ static int fuse_fsync_run(fuse_ino_t ino,int data,struct fuse_file_info *fi,cons
  phases++;return sync_result;}
 ''' + parser + maybe('sigkill_pending').replace('fopen(', 'status_fopen(') + \
     maybe('fuse_call_interrupted').replace('fopen(', 'status_fopen(') + maybe('fuse_interrupt_watch') + maybe('fuse_interrupt_end') + \
-    fn('efs_fuse_sync_write_result') + fn('efs_fuse_write') + fn('efs_fuse_write_buf') + fn('efs_fuse_fsync_ino') + r'''
+    fn('efs_fuse_sync_write_result') + fn('fuse_write_errno') + fn('efs_fuse_write') + fn('efs_fuse_write_buf') + fn('efs_fuse_fsync_ino') + r'''
 #define KILL_PENDING "Name:\tcp\nSigPnd:\t0000000000000100\nShdPnd:\t0000000000000000\n"
 static void reset(const char *text) {
  req.func=NULL;req.interrupted=req.sets=req.clears=0;later=NULL;saw_before=at_once=0;status=text;opens=runs=arrive=sync_arrive=saw_cancel=sync_saw=phases=0;sync_result=0;result=-EIO;t_req=&req;}

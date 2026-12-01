@@ -54,9 +54,12 @@ static struct efs_inode current = {.ino=12, .mode=S_IFREG|0644, .nlink=1};
 static int failure, stat_failure, vk;
 static void check_active(void) { assert(g_lookup_memo_active > 0); }
 static uint64_t rpc_deadline;
-static uint64_t stats_now_ms(void){return 1000;}
+static __attribute__((unused)) uint64_t stats_now_ms(void){return 1000;}
 static uint64_t efs_client_rpc_deadline_ms(void){return rpc_deadline;}
-static void efs_client_rpc_set_deadline_ms(uint64_t d){rpc_deadline=d;}
+static __attribute__((unused)) void efs_client_rpc_set_deadline_ms(uint64_t d){rpc_deadline=d;}
+struct efs_wait_scope{int unused;};
+static void efs_wait_scope_enter(struct efs_wait_scope*s,uint64_t end){(void)s;(void)end;}
+static void efs_wait_scope_leave(struct efs_wait_scope*s){(void)s;}
 static int efs_client_rpc_past_deadline(void){return 0;}
 static size_t fuse_buf_size(struct fuse_bufvec *b){(void)b;return 4;}
 static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size_t n,off_t o){
