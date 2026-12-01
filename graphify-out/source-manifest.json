@@ -838,7 +838,9 @@
     "scripts/evidence/k220/leader_write.py": 11,
     "scripts/evidence/k220/mount_check.py": 9,
     "scripts/evidence/k220/net_members.py": 1,
+    "scripts/evidence/k220/perf_write.py": 7,
     "scripts/evidence/k220/run_leader.sh": 1,
+    "scripts/evidence/k220/run_rates_profile.sh": 2,
     "scripts/evidence/k220/summarize_leader.py": 2,
     "scripts/evidence/k29/k29_append_entry_count.py": 1,
     "scripts/evidence/k32/k32_load_check.sh": 1,
@@ -1261,7 +1263,7 @@
     "scripts/evidence/w172/counter_abort_baseline.c": 1,
     "scripts/evidence/write-getattr/run_write.sh": 1,
     "scripts/evidence/write-getattr/summarize.py": 3,
-    "scripts/evidence/write-getattr/write_rate.py": 17,
+    "scripts/evidence/write-getattr/write_rate.py": 21,
     "scripts/evidence/x6/own_runs.sh": 2,
     "scripts/evidence/x6/run_cmds.sh": 1,
     "scripts/gen_diagnostics.py": 11,
@@ -3698,7 +3700,9 @@
     "scripts/evidence/k220/leader_write.py": "e867b7f0137fcebe8264974ae5f3d0838088074eac338d431fc3eb779aea72f1",
     "scripts/evidence/k220/mount_check.py": "70e0f02a14df4b56b58e7c732b50992bd9fc36e225291f891c9d5765570e8ae7",
     "scripts/evidence/k220/net_members.py": "fa9d2d7019c0c8540622d8486508820ee8e1a3640b4e5e5dc3363b0369a83478",
+    "scripts/evidence/k220/perf_write.py": "9cb12d98b5a573fd718e0368006b233d2a840338d00a0de3511d9872d79537ef",
     "scripts/evidence/k220/run_leader.sh": "ea7f7bb30ef4f3f2fb8ef5cc6b7b1197f486a9a04c298e0cd0835b22ab953b77",
+    "scripts/evidence/k220/run_rates_profile.sh": "d8e7dab47af0a1ee01912a9a628d75e57f83f34f755aef82bf5e37a9a0a5e6a8",
     "scripts/evidence/k220/summarize_leader.py": "ea274de583902e0b185d1c3dfebd39dcce6b4a34e580b61b7833fecf6280805a",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
     "scripts/evidence/k32/k32_load_check.sh": "54401b9c66bfacba88ab6ce16fa37456428783b3b8c56a74752fd798c5092cd5",
@@ -4121,7 +4125,7 @@
     "scripts/evidence/w172/counter_abort_baseline.c": "ce339c97c16b0f925d4a93558f3f4f1e2cc4204fe30d8fbb729b4b3b449c2215",
     "scripts/evidence/write-getattr/run_write.sh": "8da73b8a1ee6cca1c0b579c9dbd867257057208d5b6b2e0dd3bb3aa6edae6f36",
     "scripts/evidence/write-getattr/summarize.py": "a69e4ad5b7343be683a398d5ce9f217339acabc84aedf7869460aa4b148e541b",
-    "scripts/evidence/write-getattr/write_rate.py": "73729ac0b38cfdfa6f00ffcb0833f2fdc682a1a4b6d5cb9584470d96f1bbf2cb",
+    "scripts/evidence/write-getattr/write_rate.py": "696c12445f81be06221b60782369b9991fd8929550c69e5f9b772c43a8fa42d8",
     "scripts/evidence/x6/own_runs.sh": "e939235fd46433b05fd39ea9b030858618e1e08819b4013470591ae85c87b84d",
     "scripts/evidence/x6/run_cmds.sh": "058e76a00010787e321563b51fd637e9eebd3a0827344f09c0de1efe5fc82407",
     "scripts/gen_diagnostics.py": "2eb88d3cfc5b63bfa6e17ee03665d200996438145a05b7070cf6aeb1031b8fb8",
@@ -5687,11 +5691,11 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4544,
+    "calls": 4550,
     "rationale_for": 1
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "64f4657f6d5173c1642d476b6777d75d85abd7d6"
+  "source_commit": "9c037595a98e2af5a15e37fdb1e936fc02c91ee7"
 }
