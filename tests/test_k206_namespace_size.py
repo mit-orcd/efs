@@ -38,6 +38,7 @@ int efs_client_rpc_past_deadline(void){return 0;}
 static uint64_t now(void){return 42;}
 void efs_client_stage_pin(efs_ino_t i){(void)i;}
 void efs_client_stage_unpin(efs_ino_t i){(void)i;}
+void efs_client_stage_evict_ino(efs_ino_t i){(void)i;} /* K231 */
 void efs_client_stage_touch(efs_ino_t i){(void)i;}
 void efs_client_map_opened(efs_ino_t i){(void)i;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}
