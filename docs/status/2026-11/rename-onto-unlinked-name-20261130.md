@@ -1,15 +1,17 @@
 # `rename()` returns `ENOENT` when another mount `unlink()`s the destination during the call (Nov 30)
 
-The two-mount suite's `peer_rename_vs_unlink_dst` was seen to fail once in 6 suite runs on devel `0ab43251a` (K212
-session). This page repeats it on devel `d60ecf587`. No product change, no release gate; **no K row or decision covers
-it**.
+The two-mount suite's `peer_rename_vs_unlink_dst` was seen to fail once in 6 suite runs on devel `0ab43251a`, a build
+without trace lines ([K212 page](k212-append-read-20261130.md), "Two-mount suite"). This page repeats it on devel
+`d60ecf587`; `042fdb605` (wave 186), merged afterwards, changes `raft_host.c` only in the proposal check, not in the
+rename, and was not run. No product change, no release gate; **no K row or decision covers it**.
 
 **Verdict: FAIL, reproduced without any hold: 3 of 212 runs of the whole two-mount suite** (a fresh cluster each), the
 sighting's setting, with trace lines in the daemon. With the leader's rename held after it has read the destination's
 inode row, and the destination unlinked from the other mount meanwhile, `rename("a","b")` returns `ENOENT` in **9 of 9**
 forced runs. Two different reads inside the rename can produce it. The case alone (80 runs) and a 60 s paired loop of
-the two calls (8,651 rounds, two runs) did not hit it. The sighting kept no daemon or mount log, so which of the two
-reads it took cannot be told.
+the two calls (8,651 rounds, two runs) did not hit it; they ran the daemon without trace lines on one long-lived cluster
+each, the suite runs a traced daemon on a fresh cluster, and those differences were not separated. The sighting kept no
+daemon or mount log, so which of the two reads it took cannot be told.
 
 ## In POSIX terms
 
@@ -92,18 +94,16 @@ error (its port range ran out, so no cluster started for run 33), corrected for 
 | member 3, member 3 | 40 of 40 pass | 4,425 rounds: `rename` 0 failures, `unlink` 0 failures |
 | member 1, member 2 | 40 of 40 pass | 4,226 rounds: 0, 0 |
 
-After every successful paired rename `a` was gone and `b` was the new content or absent. In the paired loop the leader
-refused the other mount's `unlink()` once with `EFS_ERR_STALE` (retried, then 0) at least 29 and 42 times, so the two
-calls did overlap in the server (a lower bound: those log lines are rate limited). How often the unlink committed
-between the rename's two reads was not measured.
+After every successful paired rename `a` was gone and `b` was the new content or absent. How often the two calls
+overlapped inside the server in this loop was not measured.
 
 A second loop (A creates `a` and renames it, B calls `unlink("b")` freely, 60 s each) is **no test of this case**: its
 successful unlinks equal its successful renames (9,108 and 9,402), so no rename found a `b` to replace.
 
 ## Rows and decisions
 
-None found: searched the K rows, `decisions.md`, `known-errors.md`, the work queue and the
-[POSIX limits page](../../using/alpha-1.0-posix.md). The code on the failing path belongs to [K121](../k/K121.md) and
+None found: searched `docs/status` (K rows, decisions, known errors, work queue, pages, at `042fdb605`) and the
+[POSIX limits page](../../using/alpha-1.0-posix.md); the K212 page records the sighting without a row. The code on the failing path belongs to [K121](../k/K121.md) and
 [K126](../k/K126.md) ([D53](../decisions.md)) and to [K165](../k/K165.md) ([D57](../decisions.md)); none of the three
 says anything about this errno from `rename()` (the one `ENOENT` in K165 is a writer's).
 Nearest otherwise: [K149](../k/K149.md) (the same read must follow its group's ReadIndex; its test uses the hold used
@@ -144,8 +144,9 @@ directory under `TMPDIR`, named on their last line; delete it after use.
 
 ## Not run
 
-RDMA, members on separate hosts, six or more members (where the destination's lanes can be on another member), a build
-of `0ab43251a`, the host and load of the sighting.
+The suite series on a daemon without trace lines, RDMA, members on separate hosts, six or more members (where the
+destination's lanes can be on another member), a build of `0ab43251a` or `042fdb605` (`trace.py` patches the latter's
+file; not compiled), the host and load of the sighting.
 
 ## Evidence
 
