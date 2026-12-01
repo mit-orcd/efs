@@ -49,7 +49,7 @@ int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 static struct efs_conn second_conn;
 struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;if(fd<0)return NULL;
  struct efs_conn *c=fd==1001?&second_conn:&live_conn;c->fd=fd;return c;}
-void efs_conn_destroy(struct efs_conn *conn){(void)conn;destroys++;}
+void efs_conn_destroy(struct efs_conn *conn){(void)conn;__atomic_add_fetch(&destroys,1,__ATOMIC_SEQ_CST);} /* two dials end at once */
 int efs_conn_peer_closed(const struct efs_conn *conn){(void)conn;return 0;}
 int efs_rdma_available(void){return rdma_on;}
 int efs_rdma_client_upgrade(struct efs_conn *conn){(void)conn;return upgrade_rc;}
