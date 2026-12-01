@@ -3946,8 +3946,8 @@
     "scripts/evidence/read-two-clients/lock_order.py": "7b9704c581821acfeb8dda3458c74fbb5a04ab1b8e9cb3c142b7a6ca24894946",
     "scripts/evidence/read-two-clients/posix2_local.py": "6882d380afc15c794688eeeb4efb3a0e1fdb68ffd9386feb670d0b4217158720",
     "scripts/evidence/rejoin-wait/gate.sh": "fa3442e07dcddecdc1b937e755ab69ddec9d873cdf875a620218c6edc88965c3",
-    "scripts/evidence/rejoin-wait/k109-dbg-patch.py": "0b02f1b0c9ddb8e5a45e2f7cbc1cb3ec784debb4562aaff24300a09c4c59de13",
-    "scripts/evidence/rejoin-wait/k109-rep.sh": "a264bf2f662d53eaad9b38c2708cda54750e6844b6ba43d06143bd5ee81d24aa",
+    "scripts/evidence/rejoin-wait/k109-dbg-patch.py": "ba51cf6a7b04342478ce962a10b7c055a8d3c165604b83bcbd1333ae5940888e",
+    "scripts/evidence/rejoin-wait/k109-rep.sh": "761222e0b7cfc5e929c09ac28167d4c99736351e36b7fad26ed3b8602339a688",
     "scripts/evidence/rejoin-wait/load.sh": "735022c24bb8ddfd1a206a57d6a1ad9ffc8c4d154a426bc18e2bd238c3a5ab21",
     "scripts/evidence/rejoin-wait/run.sh": "5f6a539ca53f9c87fbfca1cc0e24bfee70151b98d45350606372674b628039c6",
     "scripts/evidence/rename-unlink/force.py": "3d8f97a61e59d10fc5a783f760eedacc39d17e867a626bf5c0c68c9d8c5018ff",
@@ -5166,7 +5166,7 @@
     "tests/test_k170_replay_refusal.py": "6d3e5c65dffdb5e7089507f221a1da60c3f48c6d8943c09da5682662db6cd333",
     "tests/test_k171_append_handoff.py": "72f09fd549fff8986e15f0417bedbbb49d8bc0fba047d4429a3f26605d99a77d",
     "tests/test_k171_append_identity.py": "f9cbe1e26e8610954c841a4e40dd16137e515f90a3acc56dcfde4aa9831f0ff6",
-    "tests/test_k171_buffer_admission.py": "b8e49b628d3f28cd45b215cc1d4d6cea8765ebac255c46235df574c5d8db8afe",
+    "tests/test_k171_buffer_admission.py": "ffd37a5c645d884132f747f1ef4ed0580dbdad746dadd54eca24b4c2e3ec15cb",
     "tests/test_k171_close_slow_put.py": "39a5f75871aabe0da47c94d4f39d8496cabada388d0c76a8475ae880b839909a",
     "tests/test_k171_commit_wait.py": "0e8ef2bb6e6498c31e344d06554f31e6908ee0cc7f5d6d180281e294274678a3",
     "tests/test_k171_fixture_barrier.py": "f62fb25775e279ea432d6f14383b806eb12375bf93c10810f32f5d06a60e1223",
@@ -5795,5 +5795,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "72667f5b57e8010278e9fae91cc3761e56de75b0"
+  "source_commit": "3d9b30ba8c54831e4566f601aba0b04459f19e90"
 }

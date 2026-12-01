@@ -16,7 +16,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "72667f5b57e8010278e9fae91cc3761e56de75b0"
+      "source_commit": "3d9b30ba8c54831e4566f601aba0b04459f19e90"
     }
   },
   "links": [
@@ -421668,7 +421668,7 @@
       "source": "scripts_evidence_enomem_admission_test_workload",
       "source_file": "scripts/evidence/enomem-admission/test_workload.py",
       "source_location": "L3",
-      "target": "efs:import-boundary:ambiguous_python_import_864945913958",
+      "target": "efs:import-boundary:ambiguous_python_import_d18c437078f9",
       "weight": 1.0
     },
     {
@@ -529148,7 +529148,7 @@
       "relation": "defines",
       "source": "scripts_evidence_rejoin_wait_k109_rep",
       "source_file": "scripts/evidence/rejoin-wait/k109-rep.sh",
-      "source_location": "L6",
+      "source_location": "L9",
       "target": "scripts_evidence_rejoin_wait_k109_rep_efs_fuse_prefix",
       "weight": 1.0
     },
@@ -529159,7 +529159,7 @@
       "relation": "defines",
       "source": "scripts_evidence_rejoin_wait_k109_rep",
       "source_file": "scripts/evidence/rejoin-wait/k109-rep.sh",
-      "source_location": "L8",
+      "source_location": "L11",
       "target": "scripts_evidence_rejoin_wait_k109_rep_ld_library_path",
       "weight": 1.0
     },
@@ -957009,7 +957009,7 @@
       "source": "tests_live_orcd_raft_kv_runner",
       "source_file": "tests/live/orcd_raft_kv/runner.py",
       "source_location": "L14",
-      "target": "efs:import-boundary:ambiguous_python_import_3e9286135c81",
+      "target": "efs:import-boundary:ambiguous_python_import_020b54ca01b3",
       "weight": 1.0
     },
     {
@@ -1395746,9 +1395746,9 @@
       "community": 414,
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Runner",
-      "id": "efs:import-boundary:ambiguous_python_import_3e9286135c81",
+      "id": "efs:import-boundary:ambiguous_python_import_020b54ca01b3",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_3e9286135c81",
+      "label": "ambiguous_python_import_020b54ca01b3",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
@@ -1395756,9 +1395756,9 @@
       "community": 3,
       "community_label_version": 1,
       "community_name": "Tools \u00b7 K132 load",
-      "id": "efs:import-boundary:ambiguous_python_import_864945913958",
+      "id": "efs:import-boundary:ambiguous_python_import_d18c437078f9",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_864945913958",
+      "label": "ambiguous_python_import_d18c437078f9",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
@@ -1496939,7 +1496939,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/rejoin-wait/k109-rep.sh",
-      "source_location": "L6"
+      "source_location": "L9"
     },
     {
       "_origin": "ast",
@@ -1496954,7 +1496954,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/rejoin-wait/k109-rep.sh",
-      "source_location": "L8"
+      "source_location": "L11"
     },
     {
       "_origin": "ast",
