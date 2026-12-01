@@ -40,7 +40,13 @@ and two existing tests before the merge. The merge guard refused the stale
 expected devel head without modifying it. F4 integrates that wave and repeats
 all required gates, including the full native catalogue containing both K205
 callers. Earlier source identities and measurements above remain unchanged.
-Subsequent delivery edits are evidence/status text and their generated copies only.
+After F4, upstream `31af46be6e5d2513809ee7e9b2b32e7078e8ddf4` added
+documentation and standalone evidence scripts under gate-budget, K218, K96 and
+Stage 2. Product, Makefile, tests and the executed qualification drivers are
+unchanged. Those changed scripts are not called by these gate catalogues; no
+new host-runtime verdict is claimed for them. The graph and documentation
+checks were rerun after integration. Final evidence/status edits and their
+generated copies do not change tested runtime inputs.
 
 Frozen qualification drivers verify all tracked source hashes before and after,
 and record native binary SHA-256 identities. Sanitizer audits also verify every
@@ -285,7 +291,7 @@ and the current K219/K221/K222 dispositions remain with their owners. The
 [previous qualification](test-gates-20261130.md) retains its own tested source,
 failures and open gates. New optional K205 investigation modes are not claimed.
 
-The current graph has 29,587 nodes and 120,204 edges, with 4,483 unresolved calls;
+The current graph has 29,599 nodes and 120,222 edges, with 4,479 unresolved calls;
 protocol.h still has a partial parser region and only 4 of 26 paraphrases reach
 the intended owner. All eight known-owner checks and 15 graph tests passed.
 These limitations remain visible; graph edges are navigation, not runtime proof.

@@ -92,9 +92,12 @@ on base `21e63d19a`, which does not differ under `src` (`f16166bf`); and that tr
 `K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=500`):
 
 ```bash
-unshare -rnm sh -c 'ip link set lo up && exec python3 -u K tests/test_k96_status_slots_live.py'
-unshare -rnm sh -c 'ip link set lo up && exec python3 -u K scripts/evidence/k126/rename_open.py'
-unshare -rnm sh -c 'ip link set lo up && exec python3 -u K scripts/evidence/k131/unlink_open.py'
+setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child \
+  sh -c 'ip link set lo up && python3 -u K tests/test_k96_status_slots_live.py; exit $?'
+setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child \
+  sh -c 'ip link set lo up && python3 -u K scripts/evidence/k126/rename_open.py; exit $?'
+setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child \
+  sh -c 'ip link set lo up && python3 -u K scripts/evidence/k131/unlink_open.py; exit $?'
 ```
 
 The table of where the time goes: `W/tree` built (`make -j24 test-bins`, `make efsd efs-bench efs-mgmt`), `replay.py`,
@@ -366,11 +369,11 @@ of 184 MB/s with a queue of 44. **Coincidence, not proof:** how 26 ms writes add
 starts its cluster through the changed harness; neither repeat recreated a gate's load, and passing repeats do not
 prove the branch has no part.
 
-Repeat both from built trees `W/head` and `W/dev` (`one` runs a test in `unshare -rnm` with `lo` up and a private
+Repeat both from built trees `W/head` and `W/dev` (`one` runs a test in private namespaces with `lo` up and a private
 `TMPDIR`):
 
 ```bash
-cd W && one() { mkdir -p tmp/$3; (cd $1 && TMPDIR=$PWD/../tmp/$3 unshare -rnm sh -c 'ip link set lo up && exec timeout 120 python3 "$@"' sh $2) > $3.log 2>&1; echo "$1 $2 rc=$? $(grep -ho 'longest call [0-9.]*s' $3.log)"; }
+cd W && one() { mkdir -p tmp/$3; (cd $1 && TMPDIR=$PWD/../tmp/$3 exec setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child sh -c 'ip link set lo up && timeout 120 python3 "$@"; exit $?' sh $2) > $3.log 2>&1; echo "$1 $2 rc=$? $(grep -ho 'longest call [0-9.]*s' $3.log)"; }
 for b in $(seq 10); do for i in 1 2 3 4; do one head tests/test_k122_same_chunk.py k$b$i-h & one dev tests/test_k122_same_chunk.py k$b$i-d & done; wait; done
 for i in $(seq 50); do for t in head dev; do one $t tests/test_posix_phase_trace.py p$i-$t; done; done
 ```

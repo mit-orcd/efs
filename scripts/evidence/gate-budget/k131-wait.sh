@@ -33,7 +33,7 @@ drive() { # LOG TMP DRIVER ROUNDS [WRAPPER...]
     py=scripts/evidence/k131/unlink_open.py; [ $drv = rename ] && py=scripts/evidence/k126/rename_open.py
     mkdir -p "$t"
     TMPDIR=$t K131_MODES=rdonly,wronly,trunc,creat K126_ROUNDS=$rounds K131_UNLINK_ROUNDS=$rounds \
-        unshare -rnm sh -c 'ip link set lo up && exec timeout 300 "$@"' sh "$@" /usr/bin/python3 $py > "$log" 2>&1
+        setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child sh -c 'ip link set lo up && timeout 300 "$@"; exit $?' sh "$@" /usr/bin/python3 $py > "$log" 2>&1
 }
 for run in $(seq $N); do
     for case in alone alone-nofsync files:7 files:7-nofsync stream:2 stream:2-nofsync cpu:16; do
