@@ -3953,7 +3953,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             } else if (rc == EFS_OK && (outer || !only_ino)) {
                 /* K190 piece C: a whole-mount REPORT without a deadline (the unmount drain) gets 8 s for each REPORT
                  * too, after a round that applied records; its first deadline otherwise ends the later REPORTs of a
-                 * drain the 256-file cap splits. */
+                 * drain the 768-record cap splits. */
                 uint64_t deadline = report_clock_ms() + 8000;
                 completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
                 if (outer && outer < completion_deadline)

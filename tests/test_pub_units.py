@@ -35,16 +35,16 @@ uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 struct put_id { efs_ino_t ino; uint32_t ci; uint64_t gen; };
 struct dcache_ent { int dirty, stalled; uint64_t snap_seq, object_seq, object_gen, committed_object, committed_seq; };
 static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER, g_dmu = PTHREAD_MUTEX_INITIALIZER;
-static struct put_id g_put[128];
-static struct dcache_ent g_ent[128];
-static int g_has_ent[128];
+static struct put_id g_put[1024];
+static struct dcache_ent g_ent[1024];
+static int g_has_ent[1024];
 static struct put_id *putid_find(efs_ino_t ino, uint32_t ci)
-{ return (ino == 7 || ino >= 100) && ci < 128 && g_put[ci].gen ? &g_put[ci] : NULL; }
+{ return (ino == 7 || ino >= 100) && ci < 1024 && g_put[ci].gen ? &g_put[ci] : NULL; }
 static void dcache_ensure(void) {}
 static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; return ci; }
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &g_dmu; }
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci)
-{ (void)s; return ino == 7 && ci < 128 && g_has_ent[ci] ? &g_ent[ci] : NULL; }
+{ (void)s; return ino == 7 && ci < 1024 && g_has_ent[ci] ? &g_ent[ci] : NULL; }
 static unsigned marks;
 void efs_client_mark_chunk_dirty(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; marks++; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
@@ -198,23 +198,46 @@ int main(void)
         assert(ns == FILES - 381 && n == 2 * (FILES - 381) && nh == 0 && !t_shape_capped);
         free(sent); sent = NULL; ns = 0;
     }
+    /* A first file above the cap goes alone and whole; the next file waits for the following REPORT. */
+    {
+        enum { BIG = 832 };
+        static struct efs_chunk_rec big[BIG + 2]; static uint64_t bigseq[BIG + 2];
+        struct efs_unit_writer w;
+        free(sent); sent = NULL; ns = 0; free(held); held = NULL; nh = 0;
+        for (uint32_t ci = 20; ci < 20 + BIG; ci++) { landed(ci, 0xE); big[ci - 20] = rec(5000, ci, 0xE); }
+        landed(0, 0xA); landed(1, 0xB);
+        for (uint32_t k = 0; k < BIG / 64; k++) { /* a unit spans at most EFS_PUB_UNIT_MAX chunks: 13 of them */
+            uint64_t off = (20 + 64 * (uint64_t)k) * CS;
+            assert(efs_client_unit_begin(5000, off, 64 * (uint64_t)CS, &w) == EFS_OK);
+            efs_client_unit_end(5000, off, 64 * (uint64_t)CS, &w);
+        }
+        assert(efs_client_unit_begin(5001, 0, 2 * CS, &w) == EFS_OK);
+        efs_client_unit_end(5001, 0, 2 * CS, &w);
+        big[BIG] = rec(5001, 0, 0xA); big[BIG + 1] = rec(5001, 1, 0xB);
+        t_shape_capped = 0;
+        n = shape(big, bigseq, BIG + 2, &sent, &ns, &held, &nh);
+        assert(ns == BIG / 64 && sent[0].ino == 5000 && sent[ns - 1].ino == 5000 && n == BIG && nh == 2 && held[0].ino == 5001 && t_shape_capped);
+    }
     free(sent);
     puts("publication units: merge, cap, hold, whole-unit framing, retirement and dead units PASS");
     return 0;
 }
 '''
 assert 'else if (!sync && t_shape_capped) {\n' in s and 'meta_flush_enqueue_in(0, 10);' in s.split('else if (!sync && t_shape_capped) {')[1][:400]
-# K190 piece C: the unmount drain is done only when nothing is dirty and no REPORT is in flight (source check; the live
-# proof is scripts/evidence/k190/run_drain_pair.sh).
+# K190 piece C: the unmount drain ends only when nothing is dirty and no REPORT is in flight, waits on the slots and
+# gives up after no progress (source check; the mounted proof is tests/test_k190_unmount_hold.py).
 m = (root / 'src/client/efs_fuse/main.c').read_text()
-assert 'if (efs_client_report_idle())\n                    break;\n                drc = EFS_ERR_BUSY;' in m
-assert 'idle = !pub_slots[i].used;' in s and 'idle = g_idirty_n == 0 && !g_client.meta_dirty;' in s
+assert 'efs_client_drain_wait(&dw, data_left,' in m and 'usleep' not in m.split('efs_stop_phase("draining"')[1][:2500]
+assert 'efs_client_shutdown_unstored()' in m and 'UNMOUNT DATA LOSS: %llu files not stored' in m
+assert 'if (!inflight && !g_idirty_n && !g_client.meta_dirty && !failed) {' in s and 'efs_wait_cond(&w, &pub_cv,' in s.split('int efs_client_drain_wait')[1]
+assert 'g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&inflight);' in s
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                     '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p),
                     str(root / 'src/client/progress.c'), '-o', str(p.with_suffix(''))], check=True)
-    out = subprocess.run([str(p.with_suffix(''))], check=True, timeout=10,
-                         capture_output=True, text=True).stdout
+    run = subprocess.run([str(p.with_suffix(''))], timeout=10, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr[-1500:]
+    out = run.stdout
     print(out.strip())
