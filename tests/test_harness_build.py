@@ -4,7 +4,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import tempfile
 from unittest.mock import patch
@@ -12,7 +11,7 @@ from unittest.mock import patch
 import harness_build
 from harness_build import build_harness
 
-CC = shlex.split(os.environ.get('CC', 'cc'))
+CC = ['cc']  # The reuse fixture needs a direct system compiler.
 SOURCE = '''#include "outer.h"
 #include <stdio.h>
 int linked(void);
@@ -37,9 +36,9 @@ def check_cache(root):
             if not k.startswith('EFS_TEST_') and k != 'EFS_LEAK_WRAP'}
     run = subprocess.run
 
-    def build(case, *, source=SOURCE, extra_flags=(), reuse=True):
+    def build(case, *, source=SOURCE, compiler=CC, extra_flags=(), reuse=True):
         with tempfile.TemporaryDirectory(dir=root) as scratch:
-            exe = build_harness(Path(scratch) / 'test.c', source, CC,
+            exe = build_harness(Path(scratch) / 'test.c', source, compiler,
                                 flags + list(extra_flags), [str(linked)], reuse=reuse)
             out = run([exe, case], check=True, capture_output=True, text=True).stdout.strip()
             return Path(exe), out
@@ -79,11 +78,14 @@ def check_cache(root):
             # Instrumentation flags are checked independently above. The
             # mode itself also partitions artifacts even with identical argv.
             assert build('mode')[0] != first
+        with patch.dict(os.environ, EFS_TEST_SANITIZE='1'):
+            assert build('asan')[0] != first
         with patch.dict(os.environ, EFS_LEAK_WRAP='valgrind'):
             assert build('memcheck')[0] != first
 
         # Each override and opt-out takes the original non-cache path.
         assert cache not in build('override', reuse=False)[0].parents
+        assert cache not in build('wrapper', compiler=['env', *CC])[0].parents
         with patch.dict(os.environ, EFS_TEST_HARNESS_CACHE=''):
             assert cache not in build('opt-out')[0].parents
 
