@@ -66,10 +66,13 @@ What the two calls wait on was not traced.
   leader but does not answer can hold it for the transport bound (30 s), as the publisher's hand-offs already could.
   Concurrent reports can hand over one record several times (RESOLVE is replay-safe); a full queue counts `fin_full`
   and drops a hand-off, the publisher's included, leaving it to the scan. Neither was forced or measured.
-* A RESOLVE answered with any other error (`NET`, `IO`) is dropped by the finisher as before and left to the scan. The
-  5 failures in this session and the 6 archived ones of wave 202 were all `NOT_PRIMARY`.
+* The finisher retries only `BUSY` and `NOT_PRIMARY`: a RESOLVE at a dead leader answered with a network or I/O error
+  ends the item, and the scan is what is left. The `kill` runs did not meet that: the recovery's unanswered RESOLVE was
+  `NOT_PRIMARY` (`rc=-15`) in all 15 runs that logged one (10 with the change, 5 on devel), as in the 6 archived ones of
+  wave 202. The answers the finisher itself got were not kept.
 * An abort that cannot be decided (the coordinator's group has no leader) still waits for the scan; not seen here.
-* The finisher drops an item when this member does not host the coordinator's group (possible from 6 members).
+* From 6 members a member may not host the coordinator's group. The finisher then drops the item, so the hand-off does
+  nothing there and the scan stays the fallback. Three members all host every group: the runs here could not meet it.
 * A truncate's own marks and a shrink's pin finish do not hand over.
 * A killed member's transaction already decided but not resolved was not forced.
 
