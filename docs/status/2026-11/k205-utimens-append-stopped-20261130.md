@@ -187,7 +187,7 @@ and had applied with 0 **before** the release.
 
 | Order, runs | The held copy on member 3 | Applied |
 |---|---|---|
-| at once, run 1 | its published view still said leader; it appended the command to its log at the old term (index 131, term 2) and answered `EFS_ERR_NOT_PRIMARY` | no apply line for it on any member by the end of the run |
+| at once, run 1 | its published view still said leader; it appended the command to its log at the old term (index 131, term 2) and answered `EFS_ERR_NOT_PRIMARY` | no apply line for it on any member by the end of the run; the new leader had already applied index 190, so by the log's rule index 131 holds another entry |
 | at once, runs 2 and 3 | answered `EFS_ERR_NOT_PRIMARY` with no leader named; nothing appended (run 2's view still said leader: that it had stepped down before the log call is by reading) | no |
 | `follower`, 3 | view follower; answered `EFS_ERR_NOT_PRIMARY`; nothing appended | no |
 | `leader`, 3 | appended in its new term | `EFS_ERR_STALE` on members 2, 3 and 4; the PUT ticket was already retired at that apply |
