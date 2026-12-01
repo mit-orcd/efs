@@ -13,7 +13,7 @@ released, seen as VmSize gone from its status file), and `reaped`, which also ho
 the call to succeed. After each case the members are brought back, a new file is written, synced and read, and then
 another process opens the writer's own file, writes more (appends, for `append`), calls fsync() and reads: what the
 writer's calls that returned had written must be there. A failure of either is printed with the mount's lines, not
-asserted, and tried once more.
+asserted, and tried again 2 s later (5 tries in all).
 Works under $TMPDIR (deleted at the end); needs /dev/fuse, fusermount3 and built efsd, efs-mgmt, efs-fuse.
 """
 import ctypes
@@ -29,6 +29,7 @@ from pathlib import Path
 
 LEN = 1 << 20
 LIMIT_S = 100
+TRIES = 5
 WHY = ('peers live', 'durable; need', 'sync-fail', 'sync-error', 'flush-meta', 'I/O error', 'report-resolve',
        'dcache-flush-fail')
 # What the writer writes before the cluster stops answering, in calls that return.
@@ -188,7 +189,7 @@ def main():
                 return f', size {size}'
 
             for label, check in (('a new file', new_file), ('its own file', own_file)):
-                for again in (1, 2):
+                for again in range(1, TRIES + 1):
                     seen, began = len(m.text()), time.monotonic()
                     try:
                         note = check(again)
@@ -201,6 +202,8 @@ def main():
                               f'try {again}, {time.monotonic() - began:.2f} s', flush=True)
                         for line in [x for x in m.text()[seen:].splitlines() if any(w in x for w in WHY)][:5]:
                             print(f'    {line[:230]}', flush=True)
+                        if again < TRIES:
+                            time.sleep(2)  # a returned member's recovery takes seconds
         for line in m.text().splitlines():
             if 'progress-contract' in line or 'AddressSanitizer' in line:
                 raise AssertionError(line)
