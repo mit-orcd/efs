@@ -4013,7 +4013,7 @@ Logs: `finding1/drain-total/` (`SHA256SUMS` `97212d02bafc8c6f`). The tree on `xo
 
 Purpose: K171/K172, D64, step 2 of piece C: the interrupt, **with the 30 s cap still on**. Ruling: an interrupt acts only on a pending `SIGKILL`; an ordinary signal must not turn a write into an error. Branch `claude/k171-step2`.
 
-**Verdict** (`xorinox` only): head C's build, units, TSan, ASan/UBSan, source mutants and 82 mounted `test-long` commands PASS; head D (C and the lookup line) build, units, 7 mounted commands and its mounted kill and control runs PASS, its sanitizers and mutants of other files not repeated; head E (D and the write-back fix the review asked for) build, units, the new case under TSan and ASan/UBSan, its mutants, the mounted two-writer case (fails before 3 of 3, passes 3 of 3) and the mounted kill and control runs PASS; `make test-all` and the release gate NOTRUN.
+**Verdict** (`xorinox` only): head C's build, units, TSan, ASan/UBSan, source mutants and 82 mounted `test-long` commands PASS; head D (C and the lookup line) build, units, 7 mounted commands and its mounted kill and control runs PASS, its sanitizers and mutants of other files not repeated; head E (D and the write-back fix the review asked for) build, units, the new case under TSan and ASan/UBSan, its mutants, the mounted two-writer case (fails before 3 of 3, passes 3 of 3) and the mounted kill and control runs PASS; head F (E with devel `eadae2e3b` merged) build, units, the two-writer case and a `down` kill run PASS; `make test-all` and the release gate NOTRUN.
 
 ### What the kernel tells the mount (probe)
 
@@ -4125,6 +4125,7 @@ The race found in a new case: the queued-job case cancelled before the first job
 | C | `75e7028e5`: devel `042fdb605` (wave 186: `read.c`, `write.c`, `raft_host.c`) merged; documents only up to `f9590b27a` | `66a8f23bc8751a08`, `470dbecfad89c725` |
 | D | `19e73ff17`: C and the line in the report-receipt lookup with its cases; the later commits change only this page | `b09ba7c2c8bdd906`, `5f592ebabcc72361` |
 | E | `821fe19bf`: D, the write-back fix (`d7860695a`) and the two-writer script; the later commits change only this page | `075fed666196998a`, `7e25a9d1d3c469af`; `EFS_FAULTS=1` trees: E `1bc240ce9be2257e`, `a8aa995d55bf29de`, and `4c6a1e56d` (without the fix) `1c38b6e2ac36883b`, `852600b3b9788b92` |
+| F | `b05e1bfb9`: E and devel `eadae2e3b` (wave 188: server, `txn.h`, tests; nothing under `src/client`); the later commits change only this page | `c69efb8ca335228f`, `3d4ba105e70fd19d`; `EFS_FAULTS=1`: `dfd6309e60fced39`, `444c35b7ac345ade` |
 | devel | `59788ec39`, the baseline of every mounted figure | `9574f602e5cdff8e`, `c1c7bd1de65c82b2` |
 
 Tree by `git archive` or a diff applied to it with checksums compared; `make -j16` and `make tests/faults/efsd`.
@@ -4149,6 +4150,7 @@ Tree by `git archive` or a diff applied to it with checksums compared; `make -j1
 | E | Source mutants of the fix, on the Mac | | 4 of 4 killed |
 | `4c6a1e56d`, E | Mounted, two writers of one file (`EFS_FAULTS=1` trees) | `two_writers_mounted.py <tree> 3` | **without the fix 3 of 3 rounds fail**: B's `fsync()` `-1 EIO` 18.5 to 19.3 s after it began, with the mount's `writeback: resource busy ... ino=<file>` and `flush-prepare-fail ... stage=writeback`. **E 3 of 3 pass**: B's `fsync()`, next `pwrite()`, `fsync()` and `close()` succeed, its bytes read back on another mount, one `writeback: cancelled` line a round. B's `fsync()` took 18.6 s (it waits for A's job), A was reaped 17.6 s after the kill |
 | E | Mounted kill and control | `interrupt_mounted.py` `down fsync osync`, `slow osync fsync`, `signal fsync osync` | kill: `down` 0.36 / 30.36 and 28.01 / 28.01; `slow` 18.02 / 48.03 and 18.08 / 48.07; control calls return in full (5.29, 5.25 s) |
+| F | Build, units, mounted | `make -j16`; the commands of `make -n test`; `two_writers_mounted.py <tree> 3`; `interrupt_mounted.py <tree> down fsync osync` | no warning in `src/client`; all 806 commands exit 0 (135 s); 3 of 3 rounds pass (B's `fsync()` 18.5 to 18.6 s); kill 0.36 / 30.36 and 28.01 / 28.01 |
 
 The one slow control (`fsync()` 6.83 s; 5.2 to 5.3 s on earlier heads) did not follow the line: five more runs took 5.21 to 5.98 s, and ten each of D and of D without the line, one after the other, 5.17 to 5.30 and 5.21 to 5.38 s. **No mounted run is known to have had a kill arrive during the lookup**: that rests on cases O and Q.
 
@@ -4251,4 +4253,4 @@ On the Mac at head C the changed tests pass, run through their eleven Python har
 
 **Not run:** `make test-all`, the other 140 `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, a mounted case of a `write()` cut while it waits for cache room or in a line. No budget row was written.
 
-Logs: `/Users/mike/efs-artifacts/k171-piece-c-step2-20261130/` (`xorinox/` the earlier heads, `xorinox-merged/` heads A to C, A's in `old-3889/`; `SHA256SUMS` sha256 `04c453ee10dc842e`; `mac/` holds the mutant scripts and their output). Head D: its subdirectory `xorinox-line/`, with its own `SHA256SUMS`, sha256 `af1133a4610c8807`. Head E: `xorinox-wbcut/` (sha256 of its `SHA256SUMS` `3aa7604d177be38d`) and `mac-wbcut/`, the mutants and the case failing without the fix (`0ec5af55082d28f7`).
+Logs: `/Users/mike/efs-artifacts/k171-piece-c-step2-20261130/` (`xorinox/` the earlier heads, `xorinox-merged/` heads A to C, A's in `old-3889/`; `SHA256SUMS` sha256 `04c453ee10dc842e`; `mac/` holds the mutant scripts and their output). Head D: its subdirectory `xorinox-line/`, with its own `SHA256SUMS`, sha256 `af1133a4610c8807`. Head E: `xorinox-wbcut/` (sha256 of its `SHA256SUMS` `3aa7604d177be38d`) and `mac-wbcut/`, the mutants and the case failing without the fix (`0ec5af55082d28f7`). Head F: `xorinox-merged-b05e/` (`96147d91558f88bc`).
