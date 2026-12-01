@@ -37,6 +37,7 @@ int efs_client_rpc_past_deadline(void){return 0;}
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 static __attribute__((unused)) uint64_t stats_now_ms(void){return 1;}
 static __attribute__((unused)) int efs_pending_create_drain(void){return EFS_OK;}
+static __attribute__((unused)) int (*g_owed_hook)(void);
 static __attribute__((unused)) int append_abandon_owed(efs_ino_t ino){(void)ino;return 0;}
 '''
 src += s[a:b]

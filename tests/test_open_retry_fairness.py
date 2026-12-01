@@ -24,6 +24,7 @@ static int efs_open_drain_pending(void){leases++;if(unadmitted)return EFS_ERR_AG
 static int append_abandon_owed(unsigned long long ino){(void)ino;return 0;}
 static int sender_passes;static void append_abandon_pass(void){sender_passes++;}
 static int efs_pending_create_drain(void){creates++;assert(now<budget);return create_rc;}
+static int (*g_owed_hook)(void);
 '''+s[a:b]+r'''
 int main(void) {
  now=100;budget=0;consume=1;

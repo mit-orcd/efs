@@ -379,7 +379,16 @@ static int plock_owner_asking(efs_ino_t ino, uint64_t owner)
  * file is refused (its range is part of it): then each held range is released by itself, once. *parts says so.
  * The release has a deadline of its own and gives the caller's back. A mount that no longer holds the file (STALE,
  * NOT_FOUND) has nothing to release: the members drop a file's records at its last close. */
-static int plock_release(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uint64_t snap, int wait, int *parts)
+static int plock_call(int owed, efs_ino_t inum, uint32_t op, uint64_t rpc_owner, uint64_t start, uint64_t end)
+{
+    /* A release that is owed is sent after the descriptors are gone: the mount holds no open row of the file then,
+     * and efs_open_lock_call would answer STALE without asking anyone. */
+    return owed ? efs_client_rpc_flock_range(g_client.export_id, inum, op, rpc_owner, start, end, NULL)
+                : efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, start, end, NULL);
+}
+
+static int plock_release(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uint64_t snap, int wait, int owed,
+                         int *parts)
 {
     uint64_t held[EFS_LOCK_CAP][2];
     unsigned n = 0;
@@ -393,7 +402,7 @@ static int plock_release(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uin
     *parts = 0;
     for (;;) {
         uint64_t sig = efs_client_opid_sig(); /* before the attempt, as in efs_fuse_flock_ino */
-        rc = efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, 0, ~(uint64_t)0, NULL);
+        rc = plock_call(owed, inum, op, rpc_owner, 0, ~(uint64_t)0);
         if (rc != EFS_ERR_BUSY)
             break;
         *parts = plock_owner_asking(inum, owner);
@@ -418,7 +427,7 @@ static int plock_release(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uin
         pthread_mutex_unlock(&g_plock_mu);
         rc = more ? EFS_ERR_BUSY : EFS_OK;
         for (unsigned i = 0; i < n; i++) {
-            int one = efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, held[i][0], held[i][1], NULL);
+            int one = plock_call(owed, inum, op, rpc_owner, held[i][0], held[i][1]);
             if (one != EFS_OK && one != EFS_ERR_STALE && one != EFS_ERR_NOT_FOUND)
                 rc = one;
         }
@@ -473,7 +482,7 @@ static int plock_owe(efs_ino_t inum, uint64_t owner, uint64_t rpc_owner, uint64_
 /* Send an owed release again, once, without waiting for a window. */
 static int plock_owed_try(const struct efs_plock_owed *e)
 {
-    int parts, rc = plock_release(e->ino, e->owner, e->rpc_owner, e->seq, 0, &parts);
+    int parts, rc = plock_release(e->ino, e->owner, e->rpc_owner, e->seq, 0, 1, &parts);
 
     if (rc == EFS_OK) {
         pthread_mutex_lock(&g_plock_mu);
@@ -543,7 +552,7 @@ void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
     snap = g_plock_seq;
     pthread_mutex_unlock(&g_plock_mu);
 
-    int rc = plock_release(inum, owner, rpc_owner, snap, 1, &parts);
+    int rc = plock_release(inum, owner, rpc_owner, snap, 1, 0, &parts);
     pthread_mutex_lock(&g_plock_mu);
     if (rc == EFS_OK)
         plock_released(inum, owner, asked, snap);

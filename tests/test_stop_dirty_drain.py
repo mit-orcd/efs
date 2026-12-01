@@ -109,6 +109,7 @@ static int efs_dcache_drain_pending(void) {rounds++;return drain_rc;}
 static int efs_client_report_dirty(int sync) {assert(sync);return report_rc;}
 static int create_pending;
 static int efs_pending_create_drain(void){return create_pending?-13:EFS_OK;}
+static int (*g_owed_hook)(void);
 static int efs_open_drain_pending(void) {return lease_pending?-16:EFS_OK;}
 static int owed; /* K191: an abandon is owed */
 static int append_abandon_owed(unsigned long long ino) {(void)ino;return owed;}

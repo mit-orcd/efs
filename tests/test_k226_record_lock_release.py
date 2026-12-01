@@ -70,8 +70,8 @@ static int overlap(uint64_t a,uint64_t b,uint64_t c,uint64_t d){return a<d && c<
 static unsigned held(efs_ino_t ino,uint64_t owner){unsigned n=0;pthread_mutex_lock(&srv);
  for(int i=0;i<NREC;i++)n+=rec[i].used && rec[i].ino==ino && rec[i].owner==(g_client.flock_token^owner);
  pthread_mutex_unlock(&srv);return n;}
-static int efs_open_lock_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t start,uint64_t end,
-                              struct efs_msg_inode_reply *out)
+static int srv_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t start,uint64_t end,
+                    struct efs_msg_inode_reply *out)
 {
  (void)out;assert(ex==1 && (op&EFS_FLOCK_FCNTL)); /* K226 sends nothing in the flock() domain */
  if(!start && !end)end=UINT64_MAX;
@@ -107,8 +107,15 @@ static int efs_open_lock_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint6
  if(slot>=0)flight[slot].used=0;
  grants++;pthread_mutex_unlock(&srv);return EFS_OK;
 }
+static int ref_gone;                    /* the mount no longer holds the file open: efs_open_lock_call refuses (STALE) */
 static int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t s,uint64_t e,
-                                      struct efs_msg_inode_reply *out){(void)ex;(void)ino;(void)op;(void)owner;(void)s;(void)e;(void)out;return EFS_OK;}
+                                      struct efs_msg_inode_reply *out){return srv_call(ex,ino,op,owner,s,e,out);}
+static int efs_open_lock_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t start,uint64_t end,
+                              struct efs_msg_inode_reply *out)
+{
+ if(ref_gone)return EFS_ERR_STALE;
+ return srv_call(ex,ino,op,owner,start,end,out);
+}
 static uint64_t stats_now_ms(void){return __atomic_load_n(&clock_ms,__ATOMIC_RELAXED);}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -144,7 +151,7 @@ static void foreign(efs_ino_t ino,uint64_t s,uint64_t e){pthread_mutex_lock(&srv
  pthread_mutex_unlock(&srv);}
 static void foreign_end(void){pthread_mutex_lock(&srv);rec[NREC-1].used=0;pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);}
 static int in_flight(void){int n=0;pthread_mutex_lock(&srv);for(int i=0;i<NREC;i++)n+=flight[i].used;pthread_mutex_unlock(&srv);return n;}
-static void reset(void){memset(rec,0,sizeof(rec));releases=whole_releases=waits=0;fail_count=0;data_rc=0;}
+static void reset(void){memset(rec,0,sizeof(rec));releases=whole_releases=waits=0;fail_count=0;data_rc=0;ref_gone=0;}
 struct waiter {efs_ino_t ino;uint64_t owner;off_t start,len;int rc,done;};
 static void *wait_run(void *p){struct waiter *w=p;w->rc=setlk(w->ino,w->owner,F_WRLCK,w->start,w->len,1);
  __atomic_store_n(&w->done,1,__ATOMIC_RELEASE);return NULL;}
@@ -222,7 +229,7 @@ int main(void){
  /* K226, second piece: the owner never closes again (exit, kill): the retry worker's visit sends the release again,
   * and says BUSY while it still gets no answer. */
  reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_NET;fail_count=2;
- flush_of(f,A);assert(held(f,A)==1);
+ flush_of(f,A);assert(held(f,A)==1);ref_gone=1; /* the process has gone: the mount holds no open row of the file */
  assert(efs_fuse_plock_owed_pass()==EFS_ERR_BUSY && held(f,A)==1 && efs_client_ino_has_plock(f));
  assert(efs_fuse_plock_owed_pass()==EFS_OK && held(f,A)==0 && !efs_client_ino_has_plock(f) && "an owed release was never sent again");
  {unsigned n=releases;assert(efs_fuse_plock_owed_pass()==EFS_OK && releases==n);flush_of(f,A);assert(releases==n);}
@@ -308,10 +315,11 @@ MUTANTS = {
     'release for every owner': (0, '    if (!m) {\n        pthread_mutex_unlock(&g_plock_mu);\n        return;\n    }\n'
                                    '    asked = m->asked;', '    asked = m ? m->asked : 0;'),
     'flock domain': (0, UN, '    const uint32_t op = EFS_FLOCK_UN;\n'),
-    'wrong owner': (0, 'rc = efs_open_lock_call(g_client.export_id, inum, op, rpc_owner, 0, ~(uint64_t)0, NULL);',
-                    'rc = efs_open_lock_call(g_client.export_id, inum, op, owner, 0, ~(uint64_t)0, NULL);'),
+    'wrong owner': (0, 'rc = plock_call(owed, inum, op, rpc_owner, 0, ~(uint64_t)0);',
+                    'rc = plock_call(owed, inum, op, owner, 0, ~(uint64_t)0);'),
     'BUSY not asked again': (0, '        if (rc != EFS_ERR_BUSY)\n            break;\n', '        break;\n'),
     'ranges past the array forgotten': (0, '        rc = more ? EFS_ERR_BUSY : EFS_OK;\n', '        rc = more ? EFS_OK : EFS_OK;\n'),
+    'owed release asks the open row': (0, '    return owed ? efs_client_rpc_flock_range(', '    return owed && 0 ? efs_client_rpc_flock_range('),
     'a waiting thread waited out': (0, '        *parts = plock_owner_asking(inum, owner);\n', ''),
     'no release beside a waiting thread': (0, '    if (*parts) {\n', '    if (0) {\n'),
     'rows kept': (0, '    int left = plock_rows_drop_upto(inum, owner, snap);\n', '    int left = 0;\n    (void)snap;\n'),
