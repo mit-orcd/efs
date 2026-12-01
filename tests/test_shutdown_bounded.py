@@ -225,18 +225,24 @@ void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
-struct efsd_server {pthread_t rejoin_tid;int rejoin_started;};
+struct efsd_server {int running;pthread_t rejoin_tid;int rejoin_started;
+ pthread_mutex_t rejoin_lock;pthread_cond_t rejoin_wake;};
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static unsigned entered,released,departed,join_calls,done,fail_create;
+#ifdef __APPLE__ /* the fake worker never waits on the clock */
+#define pthread_condattr_setclock(a,c) 0
+#endif
 static void *rejoin_thread(void *s){(void)s;pthread_mutex_lock(&mu);entered=1;pthread_cond_broadcast(&cv);
  while(!released)pthread_cond_wait(&cv,&mu);
  departed=1;pthread_mutex_unlock(&mu);return NULL;}
 static int efsd_pthread_create(pthread_t*t,void*(*fn)(void*),void*s){return fail_create?1:pthread_create(t,NULL,fn,s);}
 static int observed_join(pthread_t t,void**r){__atomic_add_fetch(&join_calls,1,__ATOMIC_RELEASE);return pthread_join(t,r);}
 #define pthread_join observed_join
-""" + fn(cluster, 'void server_start_rejoin(') + fn(cluster, 'void server_stop_rejoin(') + r"""
+""" + fn(cluster, 'static int stop_wait_init(') + fn(cluster, 'static void stop_wake(') + \
+    fn(cluster, 'static void stop_wait_destroy(') + fn(cluster, 'void server_start_rejoin(') + fn(cluster, 'void server_stop_rejoin(') + r"""
 #undef pthread_join
 static void *stopper(void*s){server_stop_rejoin(s);__atomic_store_n(&done,1,__ATOMIC_RELEASE);return NULL;}
 int main(void){struct efsd_server s={0};
