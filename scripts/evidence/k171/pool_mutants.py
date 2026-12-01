@@ -196,17 +196,32 @@ MUTANTS = {
     'admission: a notification alone carries a wait past its bound': (
         BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc',
         'if (!w->changed)\n                    rc', BUF),
-    'K171: step 3: admission: an acknowledged PUT is no progress': (
+    'K171: step 3: admission: a returned body is no progress': (
         BUFS, '        r->moved_ms = now;\n    pressure_changed_locked(1);', '        (void)now;\n    pressure_changed_locked(1);', BUF),
-    'K171: step 3: admission: only the head learns of an acknowledged PUT': (
+    'K171: step 3: admission: only the head learns of a returned body': (
         BUFS, 'for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)\n        r->moved_ms = now;',
         'if (pressure_head_locked()) pressure_head_locked()->moved_ms = now;', BUF),
-    'K171: step 3: admission: a PUT keeps a request that never fits': (
+    'K171: step 3: admission: a return keeps a request that never fits': (
         BUFS, '*r = pressure_head_locked(); r; r = r->next)', '*r = g_pressure_waiters; r; r = r->next)', BUF),
-    'K171: step 3: admission: the flush does not report its PUT': (
-        'src/client/write.c', '    if (job->rc == EFS_OK)\n        efs_buf_pressure_published();\n', '', 'test_u1_owned_write'),
-    'K171: step 3: admission: a failed PUT counts as progress': (
-        'src/client/write.c', '    if (job->rc == EFS_OK)\n        efs_buf_pressure_published();', '    efs_buf_pressure_published();', 'test_u1_owned_write'),
+    'K171: step 3: admission: a commit that returns a body renews nobody': (
+        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)', '    if (hit)', MEMORY),
+    'K171: step 3: admission: a commit that returns no body renews the queue': (
+        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)\n        efs_buf_pressure_progress();',
+        '    if (hit)\n        efs_buf_pressure_returned();', MEMORY),
+    'K171: step 3: series: a queue wait leaves no stall': (
+        'src/client/progress.c', '    ms_raise(&rec->stalled_ms, advanced_at(rec, w->from_ms));', '    (void)rec;\n    (void)w;', 'test_k171_progress'),
+    'K171: step 3: series: a wait starts at now, stalled or not': (
+        'src/client/progress.c', '            w->from_ms = stalled;', '            (void)stalled;', 'test_k171_progress'),
+    'K171: step 3: series: a stall outlives the next advance': (
+        'src/client/progress.c', 'if (stalled && advanced_at(t_scope->rec, stalled) == stalled)', 'if (stalled)', 'test_k171_progress'),
+    'K171: step 3: series: room that came nearer is no advance': (
+        BUFS, '        efs_wait_operation_moved(w->moved_ms); /* room came nearer */\n', '', BUF),
+    'K171: step 3: series: the room wait leaves no stall': (
+        BUFS, '    efs_wait_operation_stalled(&w->wait);\n    pthread_mutex_unlock', '    pthread_mutex_unlock', BUF),
+    'K171: step 3: series: an admission drain gets a whole new B': (
+        BUFS, '    efs_wait_operation_stalled(&w->wait); /* asked before a drain: it shares this B */\n', '', BUF),
+    'K171: step 3: series: a cut drain is a storage error': (
+        ADMIT, 'if (rc == EFS_ERR_NET && !efs_client_rpc_past_deadline() && efs_buf_pressure_overdue())', 'if (0)', ADMITW),
     'admission: a scoped drain BUSY fails the write': (
         ADMIT, 'if (rc == EFS_ERR_BUSY && efs_wait_current())', 'if (0 && rc == EFS_ERR_BUSY && efs_wait_current())', ADMITW),
     'admission: a scoped drain BUSY leaves the scratch wait armed': (

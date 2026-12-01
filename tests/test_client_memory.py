@@ -238,7 +238,17 @@ int main(void) {
     e->object_gen=10;e->object_seq=7;e->stored_end=110;
     assert(!dcache_note_committed(1,0,0,9,6) && e->data==p);
     assert(e->wend==110);
+    /* K171: a queued writer's wait is renewed by a commit that returns the body (above, the re-dirtied slot returned
+     * none), so PUTs whose REPORT fails renew nothing. Its request fits: no new low of what it is short of. */
+    struct efs_buf_pressure_waiter queued={0};
+    efs_buf_pressure_begin(&queued);efs_buf_pressure_need(EFS_CHUNK_SIZE,0);
+    e->dirty=1;assert(!queued.moved_ms&&dcache_note_committed(1,0,0,10,7)&&!queued.moved_ms&&e->data);
+    e->dirty=0;
     assert(dcache_note_committed(1,0,0,10,7));
+    assert(queued.moved_ms);
+    assert(dcache_note_committed(1,0,0,10,7));queued.moved_ms=0;
+    assert(dcache_note_committed(1,0,0,10,7)&&!queued.moved_ms); /* and a body returns once */
+    efs_buf_pressure_end(&queued);
     assert(!e->data && !e->nrange && !dcache_keep_on_drop(e) && !g_live);
     assert(!e->wend); /* K188: applied, and the slot holds nothing newer */
     assert(!e->stored_end); /* K201: and no end of what it held */

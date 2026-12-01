@@ -8734,8 +8734,6 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
         __atomic_add_fetch(&g_puts_done, 1, __ATOMIC_RELAXED);
     efs_buf_free(*copy, len);
     *copy = NULL;
-    if (job->rc == EFS_OK)
-        efs_buf_pressure_published();
     dcache_snapshot_done(job->ino, job->ci);
     put_win_close(job->ino);
     report_idle_ask(job->ino);
@@ -10457,7 +10455,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
 {
     uint32_t s;
     struct dcache_ent *e;
-    int hit = 0;
+    int hit = 0, returned = 0;
     uint8_t *rd_img = NULL;
     uint32_t rd_len = 0;
 
@@ -10502,6 +10500,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
         int owns_body = hit && e->snap_seq <= object_seq && !e->dirty &&
                         !efs_writer_state_owned(e->writer);
         if (owns_body) {
+            returned = e->data != NULL; /* freed below, or reclaimable in the rdcache */
             e->nrange = 0;
             e->wend = e->stored_end = 0;
             dcache_pin_release(e);
@@ -10526,7 +10525,9 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     pthread_mutex_unlock(dcache_mu(s));
     dcache_img_to_rdcache(ino, ci, rd_img, rd_len);
     /* A committed bodyless entry can release its metadata charge now. */
-    if (hit)
+    if (returned)
+        efs_buf_pressure_returned();
+    else if (hit)
         efs_buf_pressure_progress();
     return hit;
 }
