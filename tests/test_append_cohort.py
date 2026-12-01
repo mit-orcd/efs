@@ -12,7 +12,9 @@ batch=s[c:d]
 start=batch.index('static int host_append_execute_batched(')
 end=batch.index('\n}',start)+2
 batch=batch[:start]+batch[end:]
-e=s.index('static int host_append_rerun_decide(');decide=s[e:s.index('\n}',e)+3]
+decide=''
+for name in ('static int host_commit_aborted(','static int host_append_rerun_decide('):
+    e=s.index(name);decide+=s[e:s.index('\n}',e)+3]
 code=r'''
 #include "efs/raft.h"
 #include "efs/meta_apply.h"

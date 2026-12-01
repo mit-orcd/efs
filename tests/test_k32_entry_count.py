@@ -51,7 +51,7 @@ unpack = fn('static void unpack_publication(') + fn('static void unpack_report_t
 packs = fn('static uint32_t pack_prep_raw(') + '#define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)\n' + \
     fn('static uint32_t pack_decide(') + fn('static void pack_resolve(')
 cohort = s[s.index('#define HOST_CMD_COHORT_MAX'):s.index('/* DECIDE COMMIT at the coordinator')]
-batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(') + fn('static int host_aborted_busy(')
+batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(') + fn('static int host_commit_aborted(') + fn('static int host_aborted_busy(')
 rawpack = s[s.index('#define HOST_STAGED_TXNS'):s.index('/* noinline, here and on host_prep_async')] + fn('static int host_prep_raw_pack(')
 # ends where the REPORT's resolve pass begins (K194), which has its own test
 w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('/* K194: 1 when every record of ino')]
@@ -102,6 +102,11 @@ static uint64_t now_us_(void) { return now_ns() / 1000; }
 static int raft_dbg_on(void) { return 0; }
 static struct efs_raft *group_raft(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return NULL; }
 static int host_report_release(struct efs_raft_host *h, int held) { (void)h; (void)held; return EFS_OK; }
+/* K189: the ReadIndex before a PROTO COMMIT's verdict is read: its answer and how often it was asked. */
+static int read_index_rc;
+static unsigned read_indexes;
+static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint)
+{ (void)h; (void)g; (void)hint; read_indexes++; return read_index_rc; }
 /* ---- the counted Raft layer ---- */
 enum { PREP, DECIDE, RESOLVE, RETIRE, KINDS };
 static unsigned ent[3][KINDS], cmds[3][KINDS];
@@ -231,7 +236,7 @@ static struct host_pub_unit *unit(efs_ino_t f, uint32_t ci0, uint32_t n)
 }
 static void reset(void) { memset(ent, 0, sizeof(ent)); memset(cmds, 0, sizeof(cmds)); memset(staged, 0, sizeof(staged));
     resolved_parts = 0; decide_abort = 0; cur_have = 0; stale_ci = busy_ci = -1; abort_verdict = commit_verdict = EFS_OK;
-    fin_other = 0; forward_group = -1; }
+    fin_other = 0; forward_group = -1; read_index_rc = EFS_OK; read_indexes = 0; }
 /* K211: `sets` units of one file from chunk ci0, published as a REPORT of `extra` records beyond theirs. */
 static int report(efs_ino_t f, uint32_t ci0, unsigned units_n, unsigned extra, uint32_t *lost)
 {
@@ -241,6 +246,7 @@ static int report(efs_ino_t f, uint32_t ci0, unsigned units_n, unsigned extra, u
     *lost = 0; cur_have = 0;
     return host_pub_units_publish(&host, head, 1, 8 * units_n + extra, &session, &pubid, lost, &hint);
 }
+static struct efs_txid last_abort;
 /* The ABORT of the set `units_n` units from ci0 recorded in the store, as recovery or the finisher leaves it. */
 static void recorded_abort(uint32_t ci0, unsigned units_n)
 {
@@ -250,7 +256,21 @@ static void recorded_abort(uint32_t ci0, unsigned units_n)
     struct efs_txn_parts parts;
     assert(host_pub_unit_txn(head, units_n, &session, &pubid, &t, &parts) == EFS_OK);
     assert(efs_txn_decide_parts(host.kv, efs_kv_inode_shard(ino), &t, &parts, EFS_TXN_ABORT) == EFS_OK);
+    last_abort = t;
     while (head) { struct host_pub_unit *x = head->next; free(head); head = x; }
+}
+/* A RETIRE past the retention drops that record: its verdict is unknown from here on. */
+static void reclaim_last_abort(void)
+{
+    const uint32_t c = efs_kv_inode_shard(ino);
+    uint64_t later = efs_txid_ns(&last_abort) + 2 * EFS_TXN_DECISION_RETAIN_NS;
+    struct efs_txid other = {{0}};
+    int seen = 0;
+    memcpy(other.bytes, &later, 8);
+    assert(efs_txn_retire(host.kv, c, &last_abort, 1) == EFS_OK);
+    assert(efs_txn_decide(host.kv, c, &other, EFS_TXN_ABORT) == EFS_OK);
+    assert(efs_txn_retire(host.kv, c, &other, 1 + 2 * EFS_TXN_DECISION_RETAIN_NS) == EFS_OK);
+    assert(efs_txn_decision_get(host.kv, c, &last_abort, &seen) == EFS_ERR_STALE);
 }
 static void k211(void)
 {
@@ -307,6 +327,22 @@ static void k211(void)
     assert(report(ino, 3800, 4, 0, &lost) == EFS_OK && host.obs_pub_set_splits == splits + 2);
     reset(); recorded_abort(3900, 4); commit_verdict = EFS_ERR_STALE;
     assert(report(ino, 3900, 4, 0, &lost) == EFS_OK && host.obs_pub_set_splits == splits + 3);
+    assert(!read_indexes); /* a STALE COMMIT reads nothing */
+    /* K189: the new status only for an ABORT read behind one ReadIndex. A failed read or a reclaimed record is unknown
+     * (the decision may be COMMIT: a new id would publish the bytes twice): STALE, so the set splits. */
+    reset(); recorded_abort(2000, 4); commit_verdict = EFS_ERR_PROTO;
+    splits = host.obs_pub_set_splits;
+    assert(report(ino, 2000, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && read_indexes == 1 &&
+           host.obs_pub_set_splits == splits);
+    reset(); recorded_abort(2100, 4); commit_verdict = EFS_ERR_PROTO; read_index_rc = EFS_ERR_NOT_PRIMARY;
+    assert(report(ino, 2100, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
+           host.obs_pub_set_splits == splits + 1);
+    /* Beside a record outside the sets nothing is asked. */
+    reset(); recorded_abort(2300, 4); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 2300, 4, 1, &lost) == EFS_OK && !read_indexes && host.obs_pub_set_splits == splits + 2);
+    reset(); recorded_abort(2200, 4); reclaim_last_abort(); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 2200, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
+           host.obs_pub_set_splits == splits + 3);
     printf("A K211: the new status only for the first set of a whole REPORT with its ABORT recorded PASS\n");
 }
 static unsigned total(void) { unsigned t = 0; for (int g = 0; g < 3; g++) for (int k = 0; k < KINDS; k++) t += ent[g][k]; return t; }
@@ -518,8 +554,11 @@ def build_run(d, name, src, defs, args_list, libs):
                    [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     out = []
     for a in args_list:
-        out += subprocess.run([str(exe)] + a, check=True, timeout=60, capture_output=True,
-                              text=True).stdout.splitlines()
+        run = subprocess.run([str(exe)] + a, timeout=60, capture_output=True, text=True)
+        if run.returncode:  # show the failed assertion
+            sys.stderr.write(run.stderr[-4000:])
+        run.check_returncode()
+        out += run.stdout.splitlines()
     return out
 lib = [str(root / 'libefs.a')]
 rows = []
