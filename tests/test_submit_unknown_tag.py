@@ -106,6 +106,7 @@ log = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
@@ -125,6 +126,26 @@ static int propose(struct efs_raft *r,const uint8_t *cmd,uint32_t clen,uint64_t 
     return efs_raft_propose(r,cmd,clen,idx);
 }
 static uint64_t last_index(struct efs_raft_store *st){uint64_t i=0,t=0;assert(st->last(st,&i,&t)==EFS_OK);return i;}
+/* [PREPARE][kind][txid:16][n:1][shard:4]*n[klen:2][key][payload]: txid bytes 1..16, shard i is i+1, the key opens with
+ * `ks` and `kk`. Returns the length; f is zeroed past it. */
+static uint8_t f[2048];
+static uint32_t mk(int kind,unsigned n,uint32_t klen,unsigned ks,int kk,uint32_t plen){
+    uint32_t at=19+4*n;
+    memset(f,0,sizeof f);f[0]=EFS_MD_CMD_PREPARE;f[1]=(uint8_t)kind;f[18]=(uint8_t)n;
+    for(unsigned i=0;i<16;i++)f[2+i]=(uint8_t)(i+1);
+    for(unsigned i=0;i<n;i++)f[19+4*i+3]=(uint8_t)(i+1);
+    f[at]=(uint8_t)(klen>>8);f[at+1]=(uint8_t)klen;at+=2;
+    if(klen>=2){f[at]=(uint8_t)(ks>>8);f[at+1]=(uint8_t)ks;}
+    if(klen>=3)f[at+2]=(uint8_t)kk;
+    return at+klen+plen;
+}
+/* What the gate lets through, the real apply never answers with the code that stops a group. */
+static void passes(uint32_t len){
+    struct efs_txn_prepare_cmd c;struct efs_kv *kv=efs_kv_mem_create();assert(kv);
+    assert(!host_tag_refused(0,f,len) && efs_txn_prepare_decode(f,len,&c)==EFS_OK);
+    assert(efs_txn_apply_prepare(kv,c.kind,&c.t,&c.p,c.key,c.klen,c.pay,c.plen)!=EFS_ERR_UNSUPPORTED);
+    efs_kv_mem_free(kv);
+}
 int main(void){
     struct efs_raft_store *st=efs_raft_mem_create();assert(st);
     struct efs_raft_cfg cfg={0};
@@ -192,16 +213,44 @@ int main(void){
     rb[36]=28;assert(host_tag_refused(0,rb,rn-1));
     rb[36]=30;assert(host_tag_refused(0,rb,rn+1));rb[36]=29;
     assert(!host_tag_refused(0,rb,rn));
-    /* K205: a PREPARE of a kind the apply does not know would halt the group too: refused alike, alone or as any
-     * command of a batch, and one too short to name a kind. Every known kind passes. */
-    uint8_t prep[2]={EFS_MD_CMD_PREPARE,0};
+    /* K205: a PREPARE the apply cannot decode would halt the group too: refused alike, nothing appended. Every known
+     * kind in a well-formed frame passes (the frame names an allocator row and carries no payload, so kind 12 too). */
     uint64_t last=last_index(st),none=91;
+    uint32_t len;
+#define REFUSED(L) assert(host_tag_refused(0,f,(L)) && propose(r,f,(L),&none)==EFS_ERR_PROTO && none==91 && last_index(st)==last)
     for(int kind=0;kind<256;kind++){
-        prep[1]=(uint8_t)kind;
-        assert(host_tag_refused(0,prep,sizeof prep)==!(kind>=1 && kind<=15));
-        if(kind<1 || kind>15) assert(propose(r,prep,sizeof prep,&none)==EFS_ERR_PROTO);
+        len=mk(kind,1,3,5,EFS_KV_KIND_ALLOC,0);
+        if(kind>=1 && kind<=15) passes(len); else REFUSED(len);
     }
-    assert(propose(r,prep,1,&none)==EFS_ERR_PROTO && none==91 && last_index(st)==last);
+    /* header: every cut up to the end of the key is refused, a cut payload is the kind's own verdict */
+    len=mk(EFS_TXN_EXCL,2,5,1,EFS_KV_KIND_INODE,7);
+    for(uint32_t cut=1;cut<len;cut++){
+        uint8_t *x=malloc(cut);assert(x);memcpy(x,f,cut); /* exact size: a sanitizer sees a read past the frame */
+        assert(host_tag_refused(0,x,cut)==(cut<len-7));free(x);
+        if(cut<len-7) REFUSED(cut); else passes(cut);
+    }
+    struct efs_txn_prepare_cmd c;
+    assert(efs_txn_prepare_decode(f,len,&c)==EFS_OK && c.kind==EFS_TXN_EXCL && !memcmp(c.t.bytes,f+2,16) &&
+           c.p.n==2 && c.p.shard[0]==1 && c.p.shard[1]==2 && c.klen==5 && c.key==f+29 && c.plen==7 && c.pay==f+34);
+    REFUSED(mk(EFS_TXN_EXCL,0,3,1,EFS_KV_KIND_INODE,40));
+    passes(mk(EFS_TXN_EXCL,EFS_TXN_MAX_PART,3,1,EFS_KV_KIND_INODE,0));
+    REFUSED(mk(EFS_TXN_EXCL,EFS_TXN_MAX_PART+1,3,1,EFS_KV_KIND_INODE,0));
+    passes(mk(EFS_TXN_EXCL,1,EFS_KV_KEY_MAX,1,EFS_KV_KIND_INODE,0));
+    REFUSED(mk(EFS_TXN_EXCL,1,EFS_KV_KEY_MAX+1,1,EFS_KV_KIND_INODE,0));
+    /* the allocator PREPARE: no payload, and only a shard's allocator row */
+    passes(mk(EFS_TXN_ALLOC_INODE,1,3,EFS_KV_SHARD_MASK,EFS_KV_KIND_ALLOC,0));
+    const struct{uint32_t klen;unsigned ks;int kk;uint32_t plen;}alloc_bad[]={
+        {3,1,EFS_KV_KIND_ALLOC,1},{2,1,0,0},{4,1,EFS_KV_KIND_ALLOC,0},{3,1,EFS_KV_KIND_INODE,0},
+        {3,EFS_KV_SHARD_MASK+1,EFS_KV_KIND_ALLOC,0}};
+    for(unsigned i=0;i<sizeof alloc_bad/sizeof alloc_bad[0];i++)
+        REFUSED(mk(EFS_TXN_ALLOC_INODE,1,alloc_bad[i].klen,alloc_bad[i].ks,alloc_bad[i].kk,alloc_bad[i].plen));
+    /* inside a batch too: two allocator PREPAREs pass, one with a payload byte does not */
+    uint8_t ab[4+2*(2+28)+1]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2};
+    len=mk(EFS_TXN_ALLOC_INODE,1,3,2,EFS_KV_KIND_ALLOC,0);assert(len==28);
+    for(unsigned i=0;i<2;i++){ab[4+i*30+1]=28;memcpy(ab+4+i*30+2,f,28);}
+    assert(!host_tag_refused(0,ab,sizeof ab-1));
+    ab[4+30+1]=29;
+    assert(host_tag_refused(0,ab,sizeof ab) && propose(r,ab,sizeof ab,&none)==EFS_ERR_PROTO && last_index(st)==last);
     /* two well-formed PREPAREs: tag, kind, txid, one part, a two-byte key */
     uint8_t pb[4+2*(2+27)]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2};
     for(unsigned i=0;i<2;i++){uint8_t *c=pb+4+i*29;c[1]=27;c[2]=EFS_MD_CMD_PREPARE;c[3]=EFS_TXN_EXCL_VALUE_ONCE;c[20]=1;c[26]=2;}
