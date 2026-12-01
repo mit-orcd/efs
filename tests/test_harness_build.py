@@ -115,7 +115,10 @@ def check_link_and_make_syntax(root):
         obj = root / 'impl.o'
         archive = root / 'libfixture.a'
         source = 'int impl(void); int main(void) { return impl(); }'
-        flags = ['-L' + str(root), '-lfixture']
+        # GNU ld visits archives left to right. The helper puts flags
+        # before the generated TU, so seed the symbol before -lfixture.
+        flags = ['-Wl,-u,impl'] if sys.platform.startswith('linux') else []
+        flags += ['-L' + str(root), '-lfixture']
         for expected in (1, 2):
             impl.write_text(f'int impl(void) {{ return {expected}; }}\n')
             subprocess.run(CC + ['-c', str(impl), '-o', str(obj)], check=True)
