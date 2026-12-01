@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-abort-utimens | after-commit-write |
-stopped-write | stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second | held]
+"""python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-abort-utimens |
+after-abort-append | after-commit-write | stopped-write | stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second | held]
 
 K205: the two orders of a PREPARE sent twice, forced on six members (group 0 votes on 1,2,3 and group 2 on 2,3,4),
 on one host, two mounts through member 1. Group 0 is led by member 2, which coordinates a REPORT and a truncate of
@@ -49,7 +49,8 @@ from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 case = sys.argv[2]
-assert case in ('after-abort-write', 'after-abort-truncate', 'after-abort-utimens', 'after-commit-write', 'stopped-write', 'stopped-truncate',
+assert case in ('after-abort-write', 'after-abort-truncate', 'after-abort-utimens', 'after-abort-append',
+                'after-commit-write', 'stopped-write', 'stopped-truncate',
                 'stopped-utimens', 'stopped-append', 'list-utimens', 'list-append')
 HELD = sys.argv[3:] == ['held']
 SECOND = HELD or sys.argv[3:] == ['second']
@@ -342,12 +343,12 @@ try:
         assert held_tx(THIRD, REPLY) == tx, 'the copy that applied is another transaction'
         applied = time.monotonic()
         out['b_applied'] = line(THIRD, f'host-fault: {REPLY} held')
-        t2 = call('second', b, op, {'write': 'c', 'truncate': 50, 'utimens': SET_NS + 1}[op])
+        t2 = call('second', b, op, {'write': 'c', 'append': 'c', 'truncate': 50, 'utimens': SET_NS + 1}[op])
         release(path(REPLY, THIRD))
         done(t2, 'second')
         out['second_done_after_apply_s'] = round(time.monotonic() - applied, 3)
         done(t1, 'first')
-        if op == 'utimens':  # its resent copy met the ABORT, so the call runs again and returns 0
+        if op in ('utimens', 'append'):  # its resent copy met the ABORT, so the call runs again and returns 0
             full('first', op, SIZE)
         full('second', op, SIZE)
         c.procs[TARGET].send_signal(signal.SIGCONT)
@@ -467,6 +468,8 @@ try:
     elif op == 'append':
         records = {k.payload('a', MB): 'first'}
         records.update({k.payload(f's{x["n"]}', REC): x['n'] for x in samples})
+        if case == 'after-abort-append':
+            records[k.payload('c', MB)] = 'second'
         at, found = SIZE, []
         while at < len(data):
             for rec, name in records.items():
@@ -480,6 +483,8 @@ try:
                 at += zeros or len(data)
         out['appended'] = found
         must = [x['n'] for x in samples if 'errno' not in x] + (['first'] if out['first'].get('fsync') == 0 else [])
+        if case == 'after-abort-append':
+            must.append('second')
         if data[:SIZE] != base or any(found.count(x) != 1 for x in must) or \
                 any(str(x).startswith(('zeros', 'unknown')) or found.count(x) > 1 for x in found):
             bad.append(f'read-back: size {len(data)}, appended {found}, acknowledged {must}')

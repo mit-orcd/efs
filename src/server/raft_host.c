@@ -5526,9 +5526,9 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
  * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 /* K205: one PREPARE that may be sent again, because neither a second nor a late first copy can change a row: a
  * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), an
- * exact-value write of a lane row that writes what it expects (a truncate mark), or a "once" image (utimens), which
- * apply refuses after the verdict or cannot match again (include/efs/txn.h). Every other exact value (an append
- * reservation, whose late copy could put a cleared append bar back) and every other kind keeps the wait. */
+ * exact-value write of a lane row that writes what it expects (a truncate mark), or a "once" image (utimens, an
+ * append reservation), which apply refuses after the verdict or cannot match again (include/efs/txn.h). Every other
+ * exact value (an append's retirement, completion or cleanup) and every other kind keeps the wait. */
 static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (clen < 19 || cmd[0] != EFS_MD_CMD_PREPARE || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART)
@@ -7722,6 +7722,20 @@ static void fill_txid(struct efs_raft_host *h, struct efs_txid *t)
 
     memcpy(t->bytes, &a, 8);
     memcpy(t->bytes + 8, &b, 8);
+}
+
+/* K205: a txid whose coordinator is `shard`, so the group that holds that shard's rows sees the verdict when a
+ * "once" PREPARE of theirs applies (include/efs/txn.h). */
+static int host_txid_on(struct efs_raft_host *h, const struct efs_txn_parts *parts, uint32_t shard, struct efs_txid *t)
+{
+    for (uint32_t tries = 0; tries < 4096; tries++) {
+        fill_txid(h, t);
+        t->bytes[8] ^= (uint8_t)tries;
+        t->bytes[9] ^= (uint8_t)(tries >> 8);
+        if (efs_txn_coordinator(t, parts) == shard)
+            return EFS_OK;
+    }
+    return EFS_ERR_BUSY;
 }
 
 /* A status with no inode-RPC code reaches the client as EFS_INODE_RPC_ERROR,
@@ -21606,15 +21620,15 @@ static int host_owner_row_unchanged(const uint8_t *key, uint32_t klen, int op,
  * until every guard holder has resolved, not by an intent conflict; the
  * session's own transactions no longer exclude one another. */
 static int host_append_image_payload(const struct efs_meta_append_image *im,
-    uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind)
+    int once,uint8_t *pay,uint32_t cap,uint32_t *pn,int *kind)
 {
     if(host_owner_row_unchanged(im->key,im->klen,im->op,im->expected,im->expected_len,
                                 im->value,im->new_len)) {
         if(cap<4u+im->expected_len)return EFS_ERR_INVAL;
         wr32be(pay,im->expected_len);memcpy(pay+4,im->expected,im->expected_len);
-        *pn=4u+im->expected_len;*kind=EFS_TXN_GUARD_VALUE;return EFS_OK;
+        *pn=4u+im->expected_len;*kind=once?EFS_TXN_GUARD_VALUE_ONCE:EFS_TXN_GUARD_VALUE;return EFS_OK;
     }
-    *kind=EFS_TXN_EXCL_VALUE;
+    *kind=once?EFS_TXN_EXCL_VALUE_ONCE:EFS_TXN_EXCL_VALUE;
     return efs_txn_encode_excl_value(pay,cap,pn,im->expected,im->expected_len,
                                      im->op,im->value,im->new_len);
 }
@@ -21623,12 +21637,12 @@ static int host_append_image_payload(const struct efs_meta_append_image *im,
 static int host_append_prepare_ref(void *user,const struct efs_txid *t,
                                 const struct efs_txn_parts *parts,
                                 const struct efs_meta_append_image *im,
-                                struct host_idx_ref *ref)
+                                int once,struct host_idx_ref *ref)
 {
     struct host_resize_ctx *ctx=user;
     uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;
     int kind=EFS_TXN_EXCL_VALUE;
-    int rc=host_append_image_payload(im,pay,sizeof(pay),&pn,&kind);
+    int rc=host_append_image_payload(im,once,pay,sizeof(pay),&pn,&kind);
     if(rc!=EFS_OK)return rc;
     uint32_t shard=((uint32_t)im->key[0]<<8)|im->key[1];
     return host_prep_raw(ctx->host,shard,kind,t,parts,
@@ -21637,11 +21651,11 @@ static int host_append_prepare_ref(void *user,const struct efs_txid *t,
 /* The same exact-image PREPARE, encoded for a TXN_BATCH entry. */
 static int host_append_prepare_pack(const struct efs_txid *t,
     const struct efs_txn_parts *parts,const struct efs_meta_append_image *im,
-    uint8_t *cmd,uint32_t *n,uint8_t *group)
+    int once,uint8_t *cmd,uint32_t *n,uint8_t *group)
 {
     uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t pn;
     int kind=EFS_TXN_EXCL_VALUE;
-    int rc=host_append_image_payload(im,pay,sizeof(pay),&pn,&kind);
+    int rc=host_append_image_payload(im,once,pay,sizeof(pay),&pn,&kind);
     if(rc!=EFS_OK)return rc;
     *group=efs_raft_shard_group(((uint32_t)im->key[0]<<8)|im->key[1]);
     return host_prep_raw_pack(cmd,n,kind,t,parts,im->key,im->klen,pay,pn);
@@ -21650,7 +21664,7 @@ static int host_append_prepare(void *user,const struct efs_txid *t,
                                 const struct efs_txn_parts *parts,
                                 const struct efs_meta_append_image *im)
 {
-    return host_append_prepare_ref(user,t,parts,im,NULL);
+    return host_append_prepare_ref(user,t,parts,im,0,NULL);
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
@@ -21712,6 +21726,7 @@ struct host_append_reserve_ctx {
     struct host_resize_ctx base;
     struct host_idx_ref refs[EFS_META_LANES+5+EFS_META_APPEND_COMPLETE_MAX];
     int nrefs,leading,images,retire; /* retire: selects only the EFS_FAULTS hold hooks */
+    int once; /* K205: the reservation's PREPAREs may be sent again; its coordinator is the inode's shard */
     struct host_txn_batch batch;
 };
 static int host_append_reserve_prepare(void *user,const struct efs_txid *t,
@@ -21719,14 +21734,14 @@ static int host_append_reserve_prepare(void *user,const struct efs_txid *t,
 {
     struct host_append_reserve_ctx *ctx=user;
     if(ctx->leading) {
-        int rc=host_append_prepare(&ctx->base,t,parts,im);
+        int rc=host_append_prepare_ref(&ctx->base,t,parts,im,ctx->once,NULL);
         if(rc==EFS_OK)--ctx->leading;
         return rc;
     }
     if(ctx->images>=(int)(sizeof(ctx->refs)/sizeof(ctx->refs[0])))
         return EFS_ERR_INVAL;
     uint8_t cmd[EFS_TXN_PREPARE_MAX];uint32_t n;uint8_t group;
-    int rc=host_append_prepare_pack(t,parts,im,cmd,&n,&group);
+    int rc=host_append_prepare_pack(t,parts,im,ctx->once,cmd,&n,&group);
     if(rc!=EFS_OK)return rc;
     if(!ctx->batch.cap)
         host_txn_batch_init(&ctx->batch,HOST_TXN_BATCH_BYTES,0,ctx->refs,&ctx->nrefs,
@@ -22028,7 +22043,7 @@ static int host_append_execute_batched(struct efs_raft_host *h,
      * cross-shard path. Only the independently eligible atomic entry bypasses
      * this adapter; completion and tag52 catch-up retain their own guards.
      * Every append is session-owned (K5): there is no unregistered path. */
-    struct host_append_reserve_ctx batch={.base={h,hint},.leading=2};
+    struct host_append_reserve_ctx batch={.base={h,hint},.leading=2,.once=1};
     return efs_meta_execute_append_owned(h->kv,plan,q,t,&host_append_reserve_ops,&batch);
 }
 
@@ -22135,8 +22150,9 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     rc=efs_meta_capture_append(h->kv,ino,len,q,host_txn_coord,h,plan);
     if(rc==EFS_OK)rc=host_append_extent(h,plan->offset,len);
     if(rc==EFS_OK) {
-        *offset=plan->offset;fill_txid(h,&t);
-        rc=host_append_atomic_eligible(h,plan) ?
+        *offset=plan->offset;
+        rc=host_txid_on(h,&plan->parts,efs_kv_inode_shard(ino),&t);
+        if(rc==EFS_OK)rc=host_append_atomic_eligible(h,plan) ?
             host_append_execute_atomic(h,plan,q,hint):
             host_append_execute_batched(h,plan,q,&t,hint);
         /* Exact-image conflicts are retryable; capture's retired identity
@@ -22370,19 +22386,11 @@ static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
         rc = efs_meta_capture_mtime(h->kv, ino, now_ns(), u->mask, u->mtime,
                                     u->atime, host_txn_coord, h, plan);
     if (rc == EFS_OK) {
-        /* K205: the coordinator is the inode's shard, so the group that holds the inode row, the receipt and the
-         * session row sees the verdict when a PREPARE of theirs applies. */
-        uint32_t ish = efs_kv_inode_shard(ino), tries;
-        for (tries = 0; tries < 4096; tries++) {
-            fill_txid(h, &t);
-            t.bytes[8] ^= (uint8_t)tries;
-            t.bytes[9] ^= (uint8_t)(tries >> 8);
-            if (efs_txn_coordinator(&t, &plan->parts) == ish)
-                break;
-        }
+        /* K205: the coordinator is the inode's shard: the inode row, the receipt and the session row are there. */
+        rc = host_txid_on(h, &plan->parts, efs_kv_inode_shard(ino), &t);
         ctx.once = 1;
-        rc = tries == 4096 ? EFS_ERR_BUSY :
-             efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
+        if (rc == EFS_OK)
+            rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
     }
     host_txn_batch_drop(&ctx.batch);
     free(plan);
