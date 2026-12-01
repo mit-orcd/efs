@@ -28,9 +28,9 @@ does. The normative text is the linked section, never this page.
 - Mounts are `nosuid`; `efs-fuse` refuses to start with `-o suid`
   ([why](../status/2026-11/k220-set-id-skip-20261130.md)). `mount(8)` and
   `/etc/fstab` run libfuse's mount helper, which adds `suid` unless the
-  options say `nosuid`, so both need it:
-  `mount -t fuse.efs-fuse <addr:port> <mountpoint> -o nosuid`, or the fstab
-  line `<addr:port> <mountpoint> fuse.efs-fuse nosuid 0 0`. The helper looks
+  options say `nosuid` (it adds `dev` the same way), so give both:
+  `mount -t fuse.efs-fuse <addr:port> <mountpoint> -o nosuid,nodev`, or the fstab
+  line `<addr:port> <mountpoint> fuse.efs-fuse nosuid,nodev 0 0`. The helper looks
   for `efs-fuse` with its own short `PATH` (install it in `/usr/bin` or
   `/usr/local/bin`) and does not pass your environment variables on.
 - FUSE splice reads are off and the switch is gone (`EFS_FUSE_SPLICE_READ`

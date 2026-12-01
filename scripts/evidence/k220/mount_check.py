@@ -9,7 +9,8 @@ K220 on live mounts, one private three-member TCP cluster on one host:
 Exit 0 when every cell ran; the modes are reported. With --check, also assert what this branch is meant to do
 (older heads: leave it off). Linux, FUSE. Build first: make all efsd.
 mount(8) drops the environment: for `mount -t` and fstab, an `efs-fuse` (here: a wrapper that execs the tree's) must be
-in /usr/local/bin or /usr/bin, e.g. bind-mounted over /usr/local/bin inside the `unshare -Urm` namespace."""
+in /usr/local/bin or /usr/bin, e.g. bind-mounted over /usr/local/bin inside an
+`unshare -Urm --propagation slave` namespace."""
 import os, platform, shutil, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -109,7 +110,8 @@ def helper_mount(c, name, how, opts):
             time.sleep(0.1)
         assert not os.path.exists(f'/proc/{pid}'), f'efs-fuse {pid} still running'
     if 'nosuid' in (opts or '').split(','):
-        expect(rc == 0 and up and 'nosuid' in flags, f'{label} mounts nosuid')
+        asked = {'nosuid', 'nodev'} & set(opts.split(','))
+        expect(rc == 0 and up and asked <= set(flags), f'{label} mounts {sorted(asked)}')
     else:
         left = [p.parent.name for p in Path('/proc').glob('[0-9]*/cmdline')
                 if os.fsencode(path) in (p.read_bytes() if p.exists() else b'').split(b'\0')]
@@ -173,11 +175,11 @@ try:
     b.close()
     for n, opts in enumerate(('suid', 'rw,dev,suid', 'nosuid')):
         option_mount(c, f's{n}', opts)
-    for n, opts in enumerate((None, 'rw', 'rw,suid', 'rw,nosuid')):
+    for n, opts in enumerate((None, 'rw', 'rw,suid', 'rw,nosuid', 'rw,nosuid,nodev')):
         helper_mount(c, f'h{n}', 'mount.fuse3', opts)
-    for n, opts in enumerate((None, 'nosuid')):
+    for n, opts in enumerate((None, 'nosuid', 'nosuid,nodev')):
         helper_mount(c, f'm{n}', 'mount -t', opts)
-    for n, opts in enumerate(('defaults', 'nosuid')):
+    for n, opts in enumerate(('defaults', 'nosuid', 'nosuid,nodev')):
         helper_mount(c, f'f{n}', 'fstab', opts)
 finally:
     c.stop_all()
