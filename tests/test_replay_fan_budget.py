@@ -104,6 +104,14 @@ int main(void) {
  /* ... and so does one outside any wait scope, deadline or not. */
  { struct replay_fan u={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER};efs_wait_begin(&u.over);
   verdict=EFS_ERR_QUOTA;calls=0;assert(!efs_wait_current());replay_fan_thread(&u);assert(calls==64&&u.error==EFS_ERR_QUOTA); }
+ /* B of silence. A caller in a scope whose end is far past B claims no further pair, before that end ... */
+ { uint64_t far=fake_now+100*(uint64_t)EFS_WAIT_B_MS;struct efs_wait_scope scope;deadline=far;efs_wait_scope_enter(&scope,far);
+  struct replay_fan v={.pp=p,.n=64,.deadline=far,.absolute_ms=far,.mu=PTHREAD_MUTEX_INITIALIZER,.rec=efs_wait_record()};efs_wait_begin(&v.over);
+  silence=EFS_WAIT_B_MS;stamp=0;verdict=EFS_ERR_BUSY;calls=0;replay_fan_thread(&v);assert(calls==1&&v.next==1&&v.error==EFS_ERR_BUSY&&fake_now<far);
+  efs_wait_scope_leave(&scope); }
+ /* ... and one in no scope with no deadline claims every pair, however long each takes. */
+ { struct replay_fan v={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER};deadline=0;efs_wait_begin(&v.over);
+  silence=EFS_WAIT_B_MS;verdict=EFS_ERR_BUSY;calls=0;assert(!efs_wait_current());replay_fan_thread(&v);assert(calls==64&&v.error==EFS_ERR_BUSY);silence=0; }
  return 0;
 }
 '''

@@ -4254,3 +4254,105 @@ On the Mac at head C the changed tests pass, run through their eleven Python har
 **Not run:** `make test-all`, the other 140 `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, a mounted case of a `write()` cut while it waits for cache room or in a line. No budget row was written.
 
 Logs: `/Users/mike/efs-artifacts/k171-piece-c-step2-20261130/` (`xorinox/` the earlier heads, `xorinox-merged/` heads A to C, A's in `old-3889/`; `SHA256SUMS` sha256 `04c453ee10dc842e`; `mac/` holds the mutant scripts and their output). Head D: its subdirectory `xorinox-line/`, with its own `SHA256SUMS`, sha256 `af1133a4610c8807`. Head E: `xorinox-wbcut/` (sha256 of its `SHA256SUMS` `3aa7604d177be38d`) and `mac-wbcut/`, the mutants and the case failing without the fix (`0ec5af55082d28f7`). Head F: `xorinox-merged-b05e/` (`96147d91558f88bc`).
+
+## 47. Piece C step 3: removing the 30 s of `write()`, `close()` and the flush (design, Nov 30; not built)
+
+Purpose: K171/K172, D64. Verdict: **NOTRUN** (no production code, no mounted run). Base: devel `448c7ee80`, branch `claude/k171-step3`. The code and its mounted cases wait for gate room. `B` = `EFS_WAIT_B_MS` = 30 s; no new constant. Statements below are by reading unless a test is named.
+
+### What an application will see
+
+| Call | Today | After |
+|---|---|---|
+| blocking `write()` | count, or `-1 EAGAIN` / `EIO` when 30 s have passed | count, however long, while its data advances; `-1 EIO` `B` after the last progress (a short count first if a prefix was accepted, the error on the next call); `ENOSPC` as K176; never `EAGAIN` |
+| `write()` with `O_NONBLOCK` | as above | `EAGAIN` where it was `EAGAIN` |
+| `close()`, `fsync()`, `fdatasync()`, `O_SYNC` `write()` | `-1 EIO` when the flush has run 30 s | 0 once stored and published; `-1 EIO` `B` after the last progress |
+| `fallocate()`, `utimensat()` | their flush ends at 30 s (`EAGAIN` when that was a wait for cache room) | the flush follows progress; `EIO` in place of that `EAGAIN` |
+| `ftruncate()`, `truncate()`, `open(O_TRUNC)`, `read()` | 8 s | unchanged |
+
+### One row per total removed
+
+| Total | What ends the call after | Unit case on `448c7ee80` |
+|---|---|---|
+| `efs_fuse_write`, `efs_fuse_write_buf`: `now + 30000` | each wait's own progress end (step 1) and the loops below | `test_write_budget.py`: red |
+| `ll_run.c:337`, `:362`: `now + 30000` around the privilege removal | the entry's wait scope, with the removal inside it (below) | none; `test_write_privileges.py` flips |
+| `efs_append_flush_report`: `now + 30000` | the flush's own progress ends. Truncate keeps its 8 s (the caller's deadline); `fallocate()` and `utimensat()` set none, so progress is their only end | `test_write_budget.py`: red |
+| `fuse_pressure_flush`: `now + 30000` | the finite loops of section 45; a call waiting for the file's append stripe follows the drain's progress | `test_pressure_cohort.py`: red |
+
+`efs_wb_enqueue_owned` already gives a job of a wait scope no deadline (step 1).
+
+**Errno.** Convert `-EAGAIN` to `-EIO` once, in the two write entries, after `efs_fuse_sync_write_result` and before `fuse_interrupt_end`, unless `fi->flags & O_NONBLOCK`. Inner sites keep `-EAGAIN`: K176's `ENOSPC` and quota mappings read it. `fallocate()` and `utimensat()` map the flush's `EFS_ERR_AGAIN` to `EIO` at their call sites. Case: `test_write_budget.py`, red (its second assertion seen red with only the totals removed).
+
+### Ends that must come in the same change
+
+1. **Append reservation loop** (`append_reserve_offset`). Without a deadline only the count of 400 rounds ends it, and one round can take `B` (a reservation answered `BUSY` is resent inside the request until `B` has passed without progress): up to 400 x `B`. End: a wait of the loop, renewed by progress (a publication, an identity turn), not by a refusal. The same wait must clip the abandon that follows, else the halted-leader `write()` takes about 41 s (30 + the abandon's 10 + the holder query's 1) against the test's 35; clipped, the abandon goes to the background worker and the query keeps its 1 s. K191's rule (send no reservation with less than one answer time left) reads the thread deadline, so it must read this wait's end instead. Case: `test_append_reserve_budget.py`, red.
+2. **`REPORT` wait for applied records.** It ends a `fsync()` while one replay round that takes over `B` is progressing. **Proposed, needs a ruling:** after a replay round that succeeded and lasted `B` or more, one more `REPORT` goes out, once per applied record's renewal; the same before the recovery round after a `PARTIAL` (`write.c:3793`). Cost bound: one more send and one more replay round. Renewing for every successful replay, or not counting replay time, has no end beside a writer that always wins. Case: `test_k122_report_loop.py`, red.
+3. **Replay fan.** Its own wait is renewed only by a finished replay. Renew it also by the progress of its own replays (their `PUT`'s acknowledgements and finished old-object reads), never by the operation's record (the case that a stamped record renews nothing stays). No case yet: it needs the signal the change adds. The two cases the step 1 review named are in `test_replay_fan_budget.py` and pass today (they pin behaviour): in a scope with a far end, `B` of silence stops the claims; with no scope and no deadline every pair is claimed.
+4. **Write-back worker's overlap wait** (`writeback.c:313`): job deadline 0, before the scope join, so an untimed `pthread_cond_wait`. It ends when the job ahead ends, and every job ahead has a progress end. Proposed: follow the overlapping jobs' records, as `efs_wb_sync_ino` does, and end the waiting job `BUSY` `B` after their last progress. No case yet. `efs_wb_sync_ino` already waits this way (step 1); `efs_wb_sync` at unmount has no deadline today and does not change.
+5. **`wb_lock_budget`**: its callers are the lock and flock requests, the lease worker's release drain, open, adopt and pending create. No `write()`, `fsync()` or `FLUSH` path was found to reach it, and step 3 changes none of their deadlines. No new end.
+6. **`get_wait_budget`** (`read.c`, K176's): a writer's reads of old chunks run as one step with a thread deadline (step 1, change 7); another waiter ends with the fetching batch's own 30 s. No change proposed; needs the K176 session's agreement.
+7. **Pressure thread at unmount.** `fuse_pressure_stop` joins a drain that no longer ends at 30 s, and a controlled unmount waits at most 60 s. Proposed: the stop cancels the drain's record (step 2's cancel); a stopped drain loses nothing.
+
+### Privilege removal inside the wait (`ll_run.c` beyond `:337`/`:362`; needs a ruling)
+
+With the 30 s gone and nothing in its place, the attribute read before a non-root `write()` runs with no scope and no deadline (the RPC's 16 attempts). Proposed: the two entries take the request's inode in place of their unused `path` and remove the privileges after the interrupt registration, which also closes section 46's first limit.
+
+```
+ ll_write_run, ll_write_buf_run
+-    previous / deadline / efs_client_rpc_set_deadline_ms(...)
+-    n = past_deadline ? -EAGAIN : fuse_kill_write_privileges(ino, fi, size, off);
+-    if (n == 0)
+-        n = efs_fuse_write(NULL, buf, size, off, fi);
++    n = efs_fuse_write(ino, buf, size, off, fi);
+-    efs_client_rpc_set_deadline_ms(previous);
+
+ efs_fuse_write, efs_fuse_write_buf, inside the scope, after fuse_interrupt_watch()
++    rc = fuse_kill_write_privileges(ino, fi, size, off);
++    if (rc == 0) rc = ...run...
+```
+
+The attribute read and the mode change then end `B` after they start.
+
+### Left over from section 46
+
+A queued or one-chunk write-back job is still started after a cancel: the worker looks at the job's record before it starts and ends it as cancelled (no sticky error, as wave 191). The pid-namespace check is a separate small change. The exit's `close()` is bounded by `B` without progress instead of 30 s in all.
+
+### Limits and open points
+
+- A mount's `O_APPEND` hold that another mount keeps open still ends the waiter at the 400 rounds (about 26 s), `EIO` where it was `EIO`: a count, not progress.
+- A `write()` whose publication units still need publishing after 8 flushes gets `-1 EBUSY`, as today.
+- Every foreground caller becomes "a scope with no deadline", so the replay fan stops claiming after a hard failure for them too; a failed round leaves the `REPORT` loop either way.
+- A lost exchange can no longer be "cut by the call's deadline", so on a full store a drain's network error stays `EIO` (K176 mapped the cut one to `ENOSPC`).
+- `ftruncate()` keeps its 8 s and can answer `EAGAIN`, which D64 reserves for `O_NONBLOCK`; not changed without a ruling.
+- Not in this plan (design note): the member pool's 5 s, the errno of an unsent sync `REPORT` on a full store, `usleep` in the abandon, cache and report room waits that do not follow the `PUT`, a drain that applied nothing counting as one.
+
+### Tests the code change flips
+
+- `test_write_privileges.py`: `EAGAIN` for a `write()` past its deadline, and two mutant strings quoting the `ll_run.c` lines.
+- `test_k191_late_reserve.py` (mounted): it forces a reservation with under 1 s of the 30 s left and wants `EAGAIN`; that state needs the new wait's end.
+- `test_k171_halted_leader_abandon.py` (35 s) and `unknown_drain.py` `stuck` (`EIO`, 29 to 32 s) should hold; not run.
+- `scripts/evidence/k170-linux/mounted_fault.py` expects `EAGAIN` at the deadline.
+- The inner `-EAGAIN` cases (`test_pressure_admission.py`, `test_pressure_wait_budget.py`, `test_append_reserve_budget.py`) keep their errnos.
+
+### Mounted cases owed (not written) and gate time
+
+| Case | Wanted (today) | Where |
+|---|---|---|
+| Slow store: `write()`, `fsync()`, `close()` that need over 30 s and keep progressing | count, 0, 0 (`-1 EIO` at 30 s) | gate row |
+| Members stopped: blocked `write()`, `fsync()`, `close()`; `kill -9` of the blocked writer | `-1 EIO` `B` after the last progress; the process ends | gate row |
+| All members answer probes and finish nothing, after a good flush | `fsync()` `-1 EIO` in about 90 s (accepted if measured) | evidence script only |
+
+Unit cases add no gate command. The two rows, estimated at 60 s and 2 slots each (the halted-leader row: 45 s measured for one 30 s wait), raise the budget model of `test_make_test_recipe.py` from 1,721 to **1,751 of 1,750 s**; at 1 slot each, 1,736. Keeping 30 s free therefore needs **31 s** more room (16 s at 1 slot). This replaces the earlier "about 33 s". Estimates: no row was measured, nor was the effect of the change on existing rows.
+
+### Unit cases and runs
+
+The red cases are a separate commit on this branch; **it must not reach devel before the code** (it fails `make test`). Mac (Apple clang), `PYTHONDONTWRITEBYTECODE=1 python3 tests/<name>.py`. Not run: Linux, sanitizers.
+
+| Test | On `448c7ee80` | With a throwaway patch (not committed) |
+|---|---|---|
+| `test_write_budget.py` | fails: an entry sets 30 s; with only that removed, fails: blocking `write()` answers `EAGAIN` | passes |
+| `test_pressure_cohort.py` | fails: the drain has a 30 s end | passes |
+| `test_k122_report_loop.py` | fails: no `REPORT` after a replay round longer than `B` | passes (the proposed rule of item 2) |
+| `test_append_reserve_budget.py` | fails: the loop goes on after a reservation that took `B` | passes |
+| `test_replay_fan_budget.py`, two new cases | pass; each fails with a source mutant (a far deadline holds the claims; an unscoped fan ends at `B`) | not needed |
+
+The throwaway patch only shows that the cases can pass; it is not the design (`k171-step3-scratch.patch` in the session notes, `sha256` first 16 digits `7cfc2c0d2ce3fd2f`).
