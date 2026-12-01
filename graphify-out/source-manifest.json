@@ -1047,6 +1047,7 @@
     "scripts/evidence/stage3/telemetry_stub.c": 1,
     "scripts/evidence/stop-all/compare.py": 3,
     "scripts/evidence/stop-all/gate.sh": 3,
+    "scripts/evidence/stop-all/san.sh": 4,
     "scripts/evidence/stop-all/stop-rep.sh": 3,
     "scripts/evidence/structure/validate.py": 2,
     "scripts/evidence/t1/split_k_register.py": 7,
@@ -3918,6 +3919,7 @@
     "scripts/evidence/stage3/telemetry_stub.c": "d3475e9cacfb9970f965b04755c75385df4ee32e66788866dc8850973efc1d13",
     "scripts/evidence/stop-all/compare.py": "078b420c4534a0d7323dea280e9ab9040fc68e9c591837a69ad09967b94903f4",
     "scripts/evidence/stop-all/gate.sh": "cbe8e1ceae12dd978a86d2b387be131b505e677643f481cce5ac195340d6cb6d",
+    "scripts/evidence/stop-all/san.sh": "e90109d053402e2cf1af60c6d02d46dccfeb05c36ed5370a5967cddd436b43d0",
     "scripts/evidence/stop-all/stop-rep.sh": "25cf24622727657b773580e9c81bcc8ecb10d8a332f0036dde6414fa0e7ad954",
     "scripts/evidence/structure/validate.py": "1d65ea7acebf244299ada6cd2406cdc637f7104f841e0c6ac50915da7ffe006f",
     "scripts/evidence/t1/split_k_register.py": "e440b79f12f4f49002f58e21fe058e6f51d1e01767a0938814c48d859705623d",
@@ -5715,5 +5717,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "b234eb967bfb170d0c8b057ab0b5926b6d999ebb"
+  "source_commit": "1607ee42e61d8d7078599a9af320f6cdfb1d0d26"
 }
