@@ -88,6 +88,7 @@ int efs_client_session_admit(uint32_t shard,const struct efs_opid *id){
  }
  return EFS_OK;
 }
+int efs_client_rpc_put_ticket_reject(const struct efs_put_ticket *t){(void)t;return EFS_OK;}
 int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,uint32_t *done)
 {(void)t;*done=n;__atomic_add_fetch(&retired,n,__ATOMIC_ACQ_REL);return EFS_OK;}
 static int batch_held,batch_release,batch_pulse;static uint32_t batch_n;
