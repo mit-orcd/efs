@@ -8,7 +8,7 @@ after a backlog of at most 1,000 records; 0 wrong sizes or bytes in 1,200 reads 
 another member down. The control (ordinary stop, 9 member stops in 6 runs, 600 + 600 reads) ended the same. Found beside
 it, and not harmless: a stop or exit while a member rebuilds a damaged reclaim journal leaves the rebuild undone, and
 the dead files' fragments stay (store-level harness, 6 of 6 per case; not run with daemons).** The forced stops come from
-a measurement build with added park lines. Devel was at `fcd3fe178`; later devel up to `2eb8c8bcf` leaves `reclaim.c`,
+a measurement build with added park lines. Devel was at `fcd3fe178`; later devel up to `230166f89` leaves `reclaim.c`,
 `efsd.c`, `store.c` and `recovery.c` unchanged and was not run. RDMA NOTRUN.
 
 ## In operator terms: forced stop in `reclaim` or `usage-flush`
