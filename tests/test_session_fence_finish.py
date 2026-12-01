@@ -63,7 +63,9 @@ int main(void){uint8_t uuid[16]={42};const struct efs_session_rpc rpc={&owned,NU
   barriers=cleanups=finished=0;
   assert(efs_session_revoke(&rpc,uuid,&res)==EFS_ERR_BUSY && finished && cleanups==2);
   assert(!strcmp(res.phase,"cleanup")&&res.shard==7&&res.last.rc==EFS_ERR_NET);
-  assert(!strcmp(res.reason,mode==4?"append-open-by-other-session":"uncertified-busy"));
+  /* mode 4 stops after a certified wait with no answer: the outcome is unknown, the wait is named apart */
+  assert(!strcmp(res.reason,mode==4?"outcome-unknown":"uncertified-busy"));
+  assert(!strcmp(res.waited,mode==4?"append-open-by-other-session":"")&&!res.unfinished&&!res.refused);
  }
  puts("Session fence CLI: exact epoch participant and FINISH barriers; BUSY/STALE never report completion or start cleanup PASS");}
 '''
