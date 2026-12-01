@@ -27194,8 +27194,9 @@ rename_done:
  * cross-shard transaction, never mutate foreign shards in the inode log. */
 /* The existing atomic completion applies all captured single-shard effects
  * in one WAL record. Use it for one fully published owned reservation only;
- * foreign lanes, multiple reservations and follower coordinators retain the
- * catch-up plus transaction path. No payload or FileID is inferred. */
+ * foreign lanes and multiple reservations retain the catch-up plus transaction
+ * path. A hosted follower forwards the same bound completion to its leader.
+ * No payload or FileID is inferred. */
 static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,
     uint64_t published,const struct efs_meta_row *row,
     const struct efs_opid *owner,int *hint,int *handled)
@@ -27206,9 +27207,9 @@ static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,
     pthread_mutex_lock(&h->mu);
     struct efs_raft *r=group_raft(h,group);
     uint32_t voters=r?efs_raft_voters(r):0;
-    int leader=r && efs_raft_role(r)==EFS_RAFT_LEADER && voters && (voters&(voters-1));
+    int hosted=host_hosts(h,group) && r && voters && (voters&(voters-1));
     pthread_mutex_unlock(&h->mu);
-    if(!leader)return EFS_OK;
+    if(!hosted)return EFS_OK;
     uint64_t offset=0,length=0;uint32_t count=1;
     int rc=efs_meta_apply_append_open(h->kv,ino,&offset,&length,&count);
     if(rc)return rc;
@@ -27229,10 +27230,8 @@ static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,
     wr64be(cmd+1,ino);wr64be(cmd+9,row->generation);wr64be(cmd+17,offset);
     memcpy(cmd+25,owner->client_uuid,16);wr32be(cmd+41,owner->session_epoch);
     wr64be(cmd+45,row->content_epoch);memcpy(cmd+53,value,sizeof(value));
-    uint64_t index=0,term=0;
-    *handled=1;
-    rc=host_propose_mode(h,group,cmd,sizeof(cmd),&index,&term,hint,1);
-    if(!rc)rc=host_wait_verdict(h,group,index,term,hint);
+    *handled=1; /* An ambiguous submit must not enter the catch-up fallback. */
+    rc=host_propose_wait(h,group,cmd,sizeof(cmd),hint);
     return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
 }
 

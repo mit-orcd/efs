@@ -1700,6 +1700,8 @@ Add findings under an unused identity in the [queue](#appendix-2--work-queue--or
 Keep supporting pages discoverable in the catalog. Accepted design does not
 establish completed implementation.
 
+[Qualified guard/stop integration candidate on frozen9305](../status/2026-12/qualified-guard-stop-integration-20261201.md) ports only the two reviewed corrections and tests. Local model/compile checks and original local stop-start failure are explicit; source-bound Linux evidence is carried separately. No mtime repair/runtime/merge PASS.
+
 
 ## Appendix 2 — Work queue — ordered items and source findings
 

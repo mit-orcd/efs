@@ -64,3 +64,5 @@ Add findings under an unused identity in the [queue](work-queue.md), checking
 [work-item details](../backlog/work-items.md) and decisions for collisions.
 Keep supporting pages discoverable in the catalog. Accepted design does not
 establish completed implementation.
+
+[Qualified guard/stop integration candidate on frozen9305](2026-12/qualified-guard-stop-integration-20261201.md) ports only the two reviewed corrections and tests. Local model/compile checks and original local stop-start failure are explicit; source-bound Linux evidence is carried separately. No mtime repair/runtime/merge PASS.
