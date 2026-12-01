@@ -1659,7 +1659,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| Timing and deferred-close follow-up | Scoped PASS on 347d45400, including wave 185: 986 native, 8 live, 113 ASan/UBSan, 100 TSan and 4 hardware RDMA gates. Original failures, limits and release-wide open gates retained; task cleanup complete. | [Combined qualification](../testing/test-gates-20261130.md), [retirement diagnosis](../status/2026-11/native-retire-efficiency-20261130.md) |
+| Test efficiency round 2 | Combined wave 188 candidate in qualification. Earlier F2 scoped runtime gates passed; timing and original failures remain source-bound. | [Current qualification](../testing/test-efficiency-round2-20261130.md), [previous qualification](../testing/test-gates-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](../status/2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](../status/k/K174.md) |
 | Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist: dated task history and K register](../status/alpha-1.0-2plus1-checklist.md) |
