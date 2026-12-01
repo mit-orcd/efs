@@ -10562,7 +10562,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
         if ((whole_ended || e->sent_whole) && !e->whole_seq) {
             if (owns_body)
                 e->sent_whole = 0;
-            else if (gen)
+            else if (gen && gen == object_gen) /* a span's answer names its base, maybe another mount's */
                 e->sent_whole = gen;
         }
         if (owns_body) {

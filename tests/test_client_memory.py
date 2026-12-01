@@ -318,6 +318,7 @@ int main(void) {
         WHOLE(23,32);IS(21,0);assert(e->sent_whole==21);                 /* no verdict for 22 yet */
         e->snap_seq=32;assert(!dcache_note_committed(1,0,22,22,31));assert(e->sent_whole==22);
         assert(!dcache_note_committed(1,0,0,22,31));assert(e->sent_whole==22); /* no object named: unchanged */
+        assert(!dcache_note_committed(1,0,55,22,31));assert(e->sent_whole==22); /* a span's base is not our object */
         WHOLE(24,33);IS(22,0);
         /* a replay's object, built on a fetched base, keeps that base and view, and the next rests on it */
         SENT(25,77,34);IS(77,1);assert(e->sent_whole==25);
