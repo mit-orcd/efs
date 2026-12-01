@@ -87,16 +87,22 @@ def main():
                     longest = max(longest, time.monotonic() - began)
             results.append((done, err, longest))
 
+        def mount_proc():  # threads and resident MiB of the first mount's efs-fuse
+            f = dict(l.split(':', 1) for l in Path(f'/proc/{m.p.pid}/status').read_text().splitlines() if ':' in l)
+            return int(f['Threads']), int(f['VmRSS'].split()[0]) / 1024
+
         pt = threading.Thread(target=prober)
         pt.start()
         time.sleep(3)
         quiet = [s for s in samples]
+        proc0 = mount_proc()
         slow(True)
         t0 = time.monotonic()
         wts = [threading.Thread(target=writer, args=(fd, n)) for n, fd in enumerate(fds)]
         for t in wts:
             t.start()
         time.sleep(window)
+        proc1 = mount_proc()
         stop.set()
         pt.join()
         during = [s for s in samples if s[0] >= t0]
@@ -112,6 +118,8 @@ def main():
                   f'{statistics.median(s[2] for s in during):.3f} s', flush=True)
         else:
             print(f'{writers} writers, {window:g} s window: no probe finished', flush=True)
+        print(f'efs-fuse of the first mount: threads {proc0[0]} before, {proc1[0]} at the end of the window; '
+              f'VmRSS {proc0[1]:.0f} MiB before, {proc1[1]:.0f} MiB at the end', flush=True)
         ok = [r for r in results if r[1] is None]
         errs = sorted({r[1] for r in results if r[1]})
         print(f'writers: {len(ok)} of {writers} wrote all {PIECES} pieces; errno {errs or "none"}; longest write() '
