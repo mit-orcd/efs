@@ -7,7 +7,8 @@ short table for it):
   A creates K224_OLD (200) files of 1 KiB; B opens each and keeps it open (its rows stay).
   K224_TRUNC (16) threads on B call truncate(path, n) and open(O_WRONLY|O_TRUNC) on those files without pause, while
   K224_CREATE (8) threads on A create K224_NEW (800) empty files and K224_LOOK (8) threads on B open each as soon as it
-  exists and keep it open, which takes the directory past 257, 513 and 769 inodes during the truncates.
+  exists and keep it open, which takes the directory past rows 257 and 513 during the truncates (two reallocations of
+  the list per round, as the measurement build prints them).
 After a round every descriptor is closed. A round is DIED when B's log has `fatal SIG` or its process has ended; B is then
 mounted again. K224_CPUS=0,1 confines mount B's process to those CPUs (more preemption inside the client).
 EFS_EVIDENCE_PORTS=lo-hi is required; stores are deleted with EFS_RUN_RM. Linux, FUSE. result.json and logs in <out>.
