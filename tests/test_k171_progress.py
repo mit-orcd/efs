@@ -2121,6 +2121,70 @@ static void case_cancel(void)
     LEAVE(me);
 }
 
+/* The interrupt that could not cancel leaves a question on the record. Every
+ * look asks it, on whichever thread; the first yes cancels. */
+static int ask_says, asked, asked_arg;
+static int ask_probe(int arg)
+{
+    __atomic_add_fetch(&asked, 1, __ATOMIC_ACQ_REL);
+    asked_arg = arg;
+    return LOAD(ask_says);
+}
+static void ev_yes(void *p) { (void)p; ask_says = 1; } /* wakes nobody */
+static void ev_wake(void *p) { (void)p; efs_cv_broadcast(&gcv); }
+static void c_asks(struct actor *a) { a->arg = (uint64_t)efs_progress_cancelled(a->ptr); }
+static void case_cancel_ask(void)
+{
+    reset();
+    struct efs_wait_scope me;
+    ENTER(me);
+    ask_says = asked = 0;
+    assert(!efs_wait_cancelled() && !asked);
+    efs_wait_cancel_ask(&me.own, ask_probe, 77);
+    assert(!asked); /* registering asks nothing */
+    assert(!efs_wait_cancelled() && asked == 1 && asked_arg == 77);
+    struct efs_wait loop;
+    efs_wait_begin(&loop);
+    assert(!efs_wait_over(&loop) && asked == 2);
+    /* A sleep on its own record: an event does not wake it, so it learns at
+     * the expiry it went to sleep with, B after what it had seen. */
+    uint64_t t = now;
+    Bx.ptr = &me.own;
+    Bx.arg = 0;
+    act(&Bx, c_join);
+    at_time(t + 100, ev_yes, NULL);
+    at_time(t + B / 2, ev_event, &Bx);
+    assert(give_up(&me.own) == t + B);
+    act(&Bx, c_unjoin);
+    int count = asked;
+    assert(efs_wait_cancelled() && efs_wait_over(&loop) && asked == count); /* no more asking */
+    efs_wait_done(&loop);
+    LEAVE(me);
+    ENTER(me); /* the next operation, in the same storage, has no question */
+    assert(!efs_wait_cancelled() && asked == count);
+    /* A broadcast of its condition makes a sleeper look, and learn there. */
+    ask_says = 0;
+    efs_wait_cancel_ask(&me.own, ask_probe, 78);
+    t = now;
+    at_time(t + 100, ev_yes, NULL);
+    at_time(t + 200, ev_wake, NULL);
+    assert(give_up(NULL) == t + 200 && asked_arg == 78);
+    LEAVE(me);
+    /* A job's look is enough, and it wakes the owner's sleep at once. */
+    ask_says = 0;
+    idle(&C);
+    C.ptr = NULL;
+    efs_wait_cancel_ask(&C.scope.own, ask_probe, 79);
+    sleep_on(&C, c_wait);
+    ask_says = 1;
+    Bx.ptr = &C.scope.own;
+    act(&Bx, c_asks);
+    assert(Bx.arg == 1);
+    finish(&C);
+    assert(C.arg);
+    done(&C);
+}
+
 /* A cancel between the look and the sleep. */
 static struct efs_wait_scope *racing;
 static void cancel_racing(void) { efs_wait_cancel(&racing->own); }
@@ -2358,7 +2422,7 @@ int main(int argc, char **argv)
         K(line_refused_renews_nobody),
         K(own_wakes), K(counted_at_close), K(filtered_wakes), K(line_wakes_head), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
-        K(queue_moves), K(no_overtake), K(cancel), K(cancel_before_sleep),
+        K(queue_moves), K(no_overtake), K(cancel), K(cancel_ask), K(cancel_before_sleep),
         K(cancel_sleeping), K(cancel_lock), K(reported_once),
         K(short_wait_silent), K(timeout_log), K(thread_cancel),
     };
@@ -2740,7 +2804,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 65\n' in r.stdout, r.stdout
+        assert 'RAN 66\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

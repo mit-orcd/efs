@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171 step 2: SIGKILL a process blocked in write() or fsync() on a mount whose cluster cannot answer.
 
-    python3 interrupt_mounted.py <built tree> <down|silent|slow|signal> <op> [<op> ...]      op: osync fsync append
+    python3 interrupt_mounted.py <built tree> <down|silent|slow>[-usr1]|signal <op> [<op> ...]   op: osync fsync append
 
 Three loopback daemons and one efs-fuse mount (the tree's tests/k33_daemons.py; TCP). For each op a writer
 process makes the call on its own thread after the cluster stopped answering: `down` SIGKILLs members 2 and 3
@@ -9,6 +9,9 @@ process makes the call on its own thread after the cluster stopped answering: `d
 member answer a fragment PUT only after 20 s (EFS_FAULT_DEST_FILE). 2 s later the writer gets SIGKILL. Printed,
 from that signal: `call_ended`, when the writing thread left the kernel's wait for the reply (its memory is
 released, seen as VmSize gone from its status file), and `reaped`, which also holds the exit's close().
+With `-usr1` the thread in the call first gets a handled SIGUSR1, 1 s after the call began (its request is
+interrupted then, once, and not again); the SIGKILL follows at 2 s. Asserted for these: the call has ended 30 s
+and the process is reaped 60 s after the SIGKILL (each of the two calls ends by its own 30 s cap).
 `signal` instead sends SIGUSR1 (handled) at 1 s to a thread in the call, resumes the members at 5 s and wants
 the call to succeed. After each case the members are brought back, a new file is written, synced and read, and then
 another process opens the writer's own file, writes more (appends, for `append`), calls fsync() and reads: what the
@@ -71,7 +74,9 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'writer':
         return writer(*sys.argv[2:])
     tree, mode, ops = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3:]
-    assert mode in ('down', 'silent', 'slow', 'signal') and ops
+    handled = mode.endswith('-usr1')
+    mode = mode.removesuffix('-usr1')
+    assert mode in ('down', 'silent', 'slow', 'signal') and ops and not (handled and mode == 'signal')
     sys.path.insert(0, str(tree / 'tests'))
     import k33_daemons as k
     assert k.fuse_ok(), 'no /dev/fuse, fusermount3 or efs-fuse'
@@ -124,11 +129,14 @@ def main():
             p.stdin.write('go\n')
             p.stdin.flush()
             start = time.monotonic()
-            if mode == 'signal':
+            def usr1():
                 time.sleep(1)
                 assert in_call(p.pid, tid), 'setup: the call ended before the signal'
                 nr = {'x86_64': 234, 'aarch64': 131}[os.uname().machine]
                 assert ctypes.CDLL(None).syscall(nr, p.pid, tid, int(signal.SIGUSR1)) == 0
+
+            if mode == 'signal':
+                usr1()
                 time.sleep(4)
                 assert in_call(p.pid, tid), 'the call ended while the cluster could not answer'
                 resume()
@@ -136,7 +144,9 @@ def main():
                 print(f'{mode} {op}: {out!r} {time.monotonic() - start:.2f} s after the call began, exit {p.returncode}', flush=True)
                 assert out.startswith('returned') and p.returncode == 0
             else:
-                time.sleep(2)
+                if handled:
+                    usr1()
+                time.sleep(1 if handled else 2)
                 assert in_call(p.pid, tid), 'setup: the call ended before the kill'
                 os.kill(p.pid, signal.SIGKILL)
                 killed = time.monotonic()
@@ -148,8 +158,10 @@ def main():
                     time.sleep(0.01)
                 reaped = time.monotonic() - killed
                 said = m.text()[seen:]
-                print(f'{mode} {op}: call_ended={reaped if ended is None else ended:.2f} reaped={reaped:.2f} '
+                ended = reaped if ended is None else ended
+                print(f'{mode}{"-usr1" if handled else ""} {op}: call_ended={ended:.2f} reaped={reaped:.2f} '
                       f'exit {p.returncode} said {p.stdout.read().strip()!r}', flush=True)
+                assert not handled or ended <= 30 and reaped <= 60, 'not reaped in the stated time'
                 resume()
                 # What the mount said about the call, until it was reaped.
                 for line in [x for x in said.splitlines() if 'retry-stop' in x or 'write-admission-fail' in x][:8]:

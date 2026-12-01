@@ -257,20 +257,23 @@ static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static int fuse_write_admission_error(const char *e,const char *st,int rc,size_t n,off_t o,const struct fuse_file_info *f) {(void)e;(void)st;(void)n;(void)o;(void)f;return rc;}
 /* The call under test: the interrupt arrives while it runs, then it answers `result`. */
 static int arrive,result,saw_cancel,runs,sync_result,sync_arrive,sync_saw;
-static int body(void) {runs++;if(arrive)interrupt_now();saw_cancel=efs_wait_cancelled();return result;}
+static const char *later;static int saw_before; /* what the status says by the call's next look */
+static int at_once; /* cancelled by the callback itself: it alone can wake a sleep */
+static int body(void) {runs++;if(arrive){interrupt_now();at_once=efs_wait_current()->rec->cancelled;}if(later){saw_before=efs_wait_cancelled();status=later;}saw_cancel=efs_wait_cancelled();return result;}
 static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;return body();}
 static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;return body();}
 static struct efs_progress *rec_seen[2];static int phases;
 static int fuse_fsync_run(fuse_ino_t ino,int data,struct fuse_file_info *fi,const char *caller) {
- (void)ino;(void)data;(void)fi;(void)caller;if(sync_arrive)interrupt_now();sync_saw=efs_wait_cancelled();
+ (void)ino;(void)data;(void)fi;(void)caller;if(sync_arrive){interrupt_now();at_once=efs_wait_current()->rec->cancelled;}if(later){saw_before=efs_wait_cancelled();status=later;}sync_saw=efs_wait_cancelled();
  /* Both phases' own scopes report into the call's record, so one cancel covers them. */
  for(int i=0;i<2;i++){struct efs_wait_scope x;efs_wait_scope_enter(&x,0);rec_seen[i]=efs_wait_record();efs_wait_scope_leave(&x);}
  phases++;return sync_result;}
-''' + parser + maybe('fuse_call_interrupted').replace('fopen(', 'status_fopen(') + maybe('fuse_interrupt_watch') + maybe('fuse_interrupt_end') + \
+''' + parser + maybe('sigkill_pending').replace('fopen(', 'status_fopen(') + \
+    maybe('fuse_call_interrupted').replace('fopen(', 'status_fopen(') + maybe('fuse_interrupt_watch') + maybe('fuse_interrupt_end') + \
     fn('efs_fuse_sync_write_result') + fn('efs_fuse_write') + fn('efs_fuse_write_buf') + fn('efs_fuse_fsync_ino') + r'''
 #define KILL_PENDING "Name:\tcp\nSigPnd:\t0000000000000100\nShdPnd:\t0000000000000000\n"
 static void reset(const char *text) {
- req.func=NULL;req.interrupted=req.sets=req.clears=0;status=text;opens=runs=arrive=sync_arrive=saw_cancel=sync_saw=phases=0;sync_result=0;result=-EIO;t_req=&req;}
+ req.func=NULL;req.interrupted=req.sets=req.clears=0;later=NULL;saw_before=at_once=0;status=text;opens=runs=arrive=sync_arrive=saw_cancel=sync_saw=phases=0;sync_result=0;result=-EIO;t_req=&req;}
 static int call(int entry,struct fuse_file_info *fi) {
  struct fuse_bufvec buf={0};
  int rc=entry==0?efs_fuse_write(NULL,NULL,4096,0,fi):entry==1?efs_fuse_write_buf(NULL,&buf,0,fi):efs_fuse_fsync_ino(42,0,fi);
@@ -282,13 +285,18 @@ int main(void) {
   int *res=entry==2?&sync_result:&result;
   /* Killed while it runs: its waits are cancelled and a failure is EINTR. */
   reset(KILL_PENDING);*at=1;*res=-EIO;assert(call(entry,&fi)==-EINTR&&*saw&&opens==1&&req.sets==1&&req.clears==1&&!req.func);
+  assert(at_once);
   /* Interrupted before it registered: the same, from inside the registration. */
   reset(KILL_PENDING);req.interrupted=1;*res=-EAGAIN;assert(call(entry,&fi)==-EINTR&&*saw&&opens==1);
   /* What was accepted stays accepted. */
   reset(KILL_PENDING);*at=1;*res=entry==2?0:4096;assert(call(entry,&fi)==(entry==2?0:4096)&&*saw);
   /* An ordinary signal, a SIGKILL pending only for the process, no such line, no such file: nothing changes. */
   const char *no[]={"SigPnd:\t0000000000000200\n","SigPnd:\t0000000000000000\nShdPnd:\t0000000000000100\n","Name:\tcp\n",NULL};
-  for(int i=0;i<4;i++){reset(no[i]);*at=1;*res=-EIO;assert(call(entry,&fi)==-EIO&&!*saw&&opens==1&&req.clears==1);}
+  for(int i=0;i<4;i++){reset(no[i]);*at=1;*res=-EIO;assert(call(entry,&fi)==-EIO&&!*saw&&opens>1&&req.clears==1);}
+  /* The ordinary signal alone: the call returns its own count. */
+  reset(no[0]);*at=1;*res=entry==2?0:4096;assert(call(entry,&fi)==(entry==2?0:4096)&&!*saw);
+  /* An ordinary signal, then SIGKILL: no second interrupt comes, and the next look reads it. */
+  reset(no[0]);*at=1;later=KILL_PENDING;*res=-EIO;assert(call(entry,&fi)==-EINTR&&!at_once&&!saw_before&&*saw&&req.sets==1);
   /* Nobody interrupted: the file is not read. */
   reset(KILL_PENDING);*res=-EIO;assert(call(entry,&fi)==-EIO&&!opens&&req.sets==1&&req.clears==1);
   /* No request (not a FUSE call): nothing is registered. */

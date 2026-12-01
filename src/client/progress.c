@@ -733,9 +733,23 @@ void efs_wait_cancel(struct efs_progress *rec)
     pthread_mutex_unlock(&state_mu);
 }
 
-int efs_progress_cancelled(const struct efs_progress *rec)
+void efs_wait_cancel_ask(struct efs_progress *rec, int (*ask)(int), int arg)
 {
-    return rec && __atomic_load_n(&rec->cancelled, __ATOMIC_ACQUIRE);
+    rec->ask_arg = arg;
+    __atomic_store_n(&rec->ask, ask, __ATOMIC_RELEASE);
+}
+
+int efs_progress_cancelled(struct efs_progress *rec)
+{
+    if (!rec)
+        return 0;
+    if (__atomic_load_n(&rec->cancelled, __ATOMIC_ACQUIRE))
+        return 1;
+    int (*ask)(int) = __atomic_load_n(&rec->ask, __ATOMIC_ACQUIRE);
+    if (!ask || !ask(rec->ask_arg))
+        return 0;
+    efs_wait_cancel(rec);
+    return 1;
 }
 
 int efs_wait_cancelled(void)

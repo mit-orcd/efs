@@ -555,19 +555,28 @@ static int status_sigkill_pending(FILE *status)
     return 0;
 }
 
-/* libfuse calls this once for an interrupted request, under that request's lock.
- * Only a pending SIGKILL ends the call's waits: an ordinary signal must not turn
- * a write into an error. An unreadable file leaves the call as it was. */
-static void fuse_call_interrupted(fuse_req_t req, void *rec)
+/* Thread tid, blocked in the request being served. An unreadable file says no:
+ * the call stays as it was. */
+static int sigkill_pending(int tid)
 {
     char path[32];
-    snprintf(path, sizeof(path), "/proc/%d/status", (int)fuse_req_ctx(req)->pid);
+    snprintf(path, sizeof(path), "/proc/%d/status", tid);
     FILE *status = fopen(path, "re");
     if (!status)
-        return;
-    if (status_sigkill_pending(status))
-        efs_wait_cancel(rec);
+        return 0;
+    int pending = status_sigkill_pending(status);
     fclose(status);
+    return pending;
+}
+
+/* libfuse calls this once for an interrupted request, under that request's lock.
+ * Only a pending SIGKILL ends the call's waits: an ordinary signal must not turn
+ * a write into an error. The kernel sends no second interrupt for a SIGKILL
+ * that follows a handled signal, so from here on every look reads again. */
+static void fuse_call_interrupted(fuse_req_t req, void *rec)
+{
+    efs_wait_cancel_ask(rec, sigkill_pending, (int)fuse_req_ctx(req)->pid);
+    efs_progress_cancelled(rec);
 }
 
 /* Inside the call's wait scope, no lock held: the callback may run here. */
