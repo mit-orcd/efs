@@ -1,6 +1,6 @@
 # K223: SIGTERM to efsd beside a frozen member (Dec 1)
 
-Row: [K223](../k/K223.md). Release gate: NOTRUN (the lead gates the landing).
+Row: [K223](../k/K223.md). Release gate: the change passed in wave 207 (`244e1dc48`, the lead's run); follow-ups NOTRUN.
 **Verdict: PASS for the lead's acceptance: 0 forced stops of 112 beside a frozen member and every orderly stop 5.1 to
 5.6 s (all under 10 s). Devel in the same series: 5 forced of 112, orderly 35.1 to 35.6 s. Over RDMA (follow-up run):
 0 forced of 20, orderly 5.2 to 5.6 s.**
@@ -68,7 +68,8 @@ addresses, TCP carrying the setup), one cluster at a time, the two trees interle
 | forced (exit 3, `raft-host`) | 2 | **0** |
 | orderly stop, s: min to max | 34.8 to 35.3 (18) | **5.2 to 5.6** (20) |
 
-All three members logged `transport rdma: rdma on mlx5_0` in all 40 runs, and no log records a failed upgrade. Whether
+All three members logged `transport rdma: rdma on mlx5_0` in all 40 runs, and no log records a failed upgrade; in this
+mode `peer_connect` destroys a connection whose upgrade fails, so the formed clusters' peer connections were RDMA. Whether
 a particular stop caught an exchange waiting on the completion queue is not measured; by reading, an RDMA reply wait
 polls the connection's TCP socket and ends when it reads end of file (`message_pause`, `tcp_retired` in
 `src/common/rdma.c`), which a local `shutdown()` produces. The host was not quiet: the wave 208 gate ran on it from
@@ -139,15 +140,18 @@ stack dump on efs-fuse (`SIGUSR1`, which sends `SIGUSR2` to every thread), `SIGI
 
 "None seen": a search of the deadline setters, not a walk of every caller's thread.
 
-This is about signal stops only. A VM pause or a suspend delivers no signal, so no receive returns `EINTR` and the new
-code does not run.
+This is about signal stops only. A VM pause or a suspend delivers no signal, and without `EINTR` a wait ends when it
+did before.
 
 ## A finisher item cut by the stop (by reading)
 
 The finisher is the background thread that resends a transaction's unanswered resolve messages ([K148](../k/K148.md)).
-The stop ends the peer waits first, joins the recovery thread, and only then stops the finisher. A resolve in flight to
-another member ends as a network error: the finisher logs `txn-finish ... resolve ... (recovery)`, drops the item and
-retires nothing; or it sees the host stopping and returns. Its queue is in memory and is gone at exit. What the
+The stop ends the peer waits first, joins the recovery thread, and only then stops the finisher, so for that while an
+item that needs another member gets one of two answers (`host_rpc_submit`, `host_remote_cmd_impl`). A checkout the pool
+refuses is busy: the finisher retries it, logs nothing, and returns when the host stops it. An exchange cut after the
+400 ms routing window is an I/O error: on a resolve or a decision it logs `txn-finish ... (recovery)`, drops the item
+and retires nothing (a cut younger than the window is tried again and ends as busy). A resolve for a group this member
+still leads can still apply meanwhile. The queue is in memory and is gone at exit. What the
 transaction left is in replicated state (the decision record, intents on shards not yet resolved), so nothing is lost:
 the leader of each shard's group finds it once the mark made when the record was applied is 5 s old, resolves it with
 the recorded verdict (an undecided one is aborted) and retires it; a restarted member marks every shard and walks them
