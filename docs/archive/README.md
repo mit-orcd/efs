@@ -114,16 +114,16 @@ an item is open or closed; reconcile its evidence before changing status.
 - [Round-5 protocol review](protocol-review-20261007-round5.md) — W82–W85,
   isolated failing reproductions and current comparison references.
 - [Stale-read fixture patch](round5-stale-read-repro.patch) and
-  [output](round5-stale-read-output.txt) — isolated old-leader coverage failure.
+  output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round5-stale-read-output.txt`) — isolated old-leader coverage failure.
 - [PUT-hint fixture](round5-path-hint-repro.c) and
-  [output](round5-path-hint-output.txt) — sequential collision/lost-reply failure.
+  output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round5-path-hint-output.txt`) — sequential collision/lost-reply failure.
 
 - [Round-6 contract/evidence review](contract-review-20261007-round6.md) —
   W23 raw-evidence correction, committed GC checkpoint and W86–W89/D31.
 - [Earlier contract wording](contract-wording-before-round6-20261007.md) —
   retained W23 and quorum-loss explanation before correction.
 - [Span replay fixture](round6-span-replay-repro.c),
-  [output](round6-span-replay-output.txt) and
+  output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round6-span-replay-output.txt`) and
   dependency fingerprints (archived raw evidence: `archive/raw-evidence-20261021:docs/archive/round6-fixture-dependencies.json`) — isolated W88
   metadata failure; not a passing public-path acceptance gate.
 

@@ -1,6 +1,10 @@
 # EFS defect-navigation graph
 
-The canonical graph is `graphify-out/graph.json`. It is a directed multigraph:
+The canonical local graph is `graphify-out/graph.json`. The entire
+`graphify-out/` directory is generated and Git-ignored, including graphs, reports,
+manifests, validation results, and query/session caches. Never commit or push these
+outputs. Keep the builder, configuration, curated links, and tests in Git; rebuild
+the graph locally after cloning. It is a directed multigraph:
 parallel relationship types are retained. Source hashes and extractor identity
 are in `source-manifest.json`; `GRAPH_REPORT.md` records limitations.
 `graph.html` is rebuilt as a community overview above 5,000 nodes. This is
@@ -36,9 +40,8 @@ the canonical builder: it does not recreate EFS's contract/oracle links.
 The optional local hook installer preserves existing hooks and their non-graphify
 behavior. On the primary checkout it replaces generic graphify rebuilds with this
 builder; linked worktrees retain the generic hooks' skip behavior. Other branches
-without this configuration retain their original hooks. A hook rebuild changes
-generated files after a commit; stage an explicitly reviewed graph snapshot when
-it should be included in a commit. Hooks are local Git configuration, so each clone
+without this configuration retain their original hooks. A hook rebuild refreshes
+ignored local outputs after a commit; do not stage or force-add graph snapshots. Hooks are local Git configuration, so each clone
 must run the installer. No system/global Git setting is changed.
 
 `--out PATH` builds a review candidate elsewhere; `--validate-only` checks an
