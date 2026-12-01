@@ -8442,6 +8442,44 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nrange,
     *sp = rlen[0];
 }
 
+/* D71/K217: a re-dirtied copy of the chunk that holds the lost byte would store given-up bytes above the size. Zeroes
+ * this client's bytes from that byte on and ends its ranges there; how the entry is stored stays as it was, and a whole
+ * image (an unconditional store sends all of it, patched or not) stays whole. 0: nothing of this client's is left below
+ * the byte, and the entry is left clean, to be discarded. Every PUT of a cached body asks this before it copies. Caller
+ * holds the slot's mutex. */
+static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
+{
+    uint64_t base = (uint64_t)e->ci * data_chunk_size(), lost = efs_client_lost_byte(e->ino);
+    /* No byte, one past this entry's end, or the whole chunk past it (a REPORT holds that one). */
+    if (lost <= base || lost - base >= e->wend || efs_writer_state_owned(e->writer))
+        return 1;
+    uint32_t cut = (uint32_t)(lost - base);
+    int whole = e->base_gen == EFS_CHUNK_BASE_UNCOND || !e->nrange, own = whole;
+    if (whole)
+        memset(e->data + cut, 0, e->len - cut);
+    for (uint8_t i = 0; i < e->nrange; i++) {
+        uint32_t end = e->roff[i] + e->rlen[i], from = e->roff[i] > cut ? e->roff[i] : cut;
+        if (end > from) {
+            memset(e->data + from, 0, end - from);
+            e->rlen[i] -= end - from;
+        }
+        own |= e->rlen[i] != 0;
+    }
+    e->wend = cut;
+    ++e->mutation;
+    if (own)
+        return 1;
+    e->committed_object = e->object_gen;
+    e->committed_seq = e->object_seq;
+    if (e->dirty) {
+        e->dirty = 0;
+        dcache_dirty_unlink(e, s);
+        dcache_note_dirty_bytes(-(int64_t)e->len);
+    }
+    dcache_pin_release(e);
+    return 0;
+}
+
 /* W3: steal one dirty (ino,ci) so the PUT can run on the write pipeline
  * (hash+EC+PUT of chunk N+1 while N is in flight). Same dirty-clear and
  * unpublished-base merge as dcache_flush_slot_inner. Returns 1 if *copy_out
@@ -8485,6 +8523,11 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         pthread_mutex_unlock(mu);
         pthread_mutex_unlock(io);
         return EFS_ERR_BUSY;
+    }
+    if (!dcache_cut_at_lost(e, s)) {
+        pthread_mutex_unlock(mu);
+        pthread_mutex_unlock(io);
+        return 0;
     }
     len = e->len;
     have_base = e->have_base;
@@ -8874,6 +8917,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         if (efs_writer_state_owned(e->writer)) {
             rc = EFS_ERR_BUSY;
             break;
+        }
+        if (!dcache_cut_at_lost(e, s)) {
+            e = e->next;
+            continue;
         }
         /* Reclaim (have_only=0) must not GET+PUT an unpublished sparse
          * append chunk. Two such flushes read the same zero base and the
@@ -11004,6 +11051,11 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         rc = replay_span_without_body(ino, ci, absent);
         pthread_mutex_unlock(io);
         return rc;
+    }
+    if (!dcache_cut_at_lost(e, s)) {
+        pthread_mutex_unlock(dcache_mu(s));
+        pthread_mutex_unlock(io);
+        return EFS_OK;
     }
     bg = e->base_gen;
     len = e->len;
