@@ -4,7 +4,14 @@ Dates: Nov 30 to Dec 1 2026. Branch `claude/k106-hello-wait-7a67a5`, first measu
 with devel `928afd40d` and `d0b45490d` merged. Row
 [K106](../k/K106.md) (VERIFY, blocks alpha), the part its Owed line calls wait (b). The ruling this builds is the
 coordinator's on the design note: option B, the queued-reply guard, the backlog rule, new budget rows, the per-PUT
-mark kept.
+mark kept. Its third item, as received on Dec 1:
+
+> 3. The readable-reply guard (silent only if a zero-timeout poll finds nothing readable) and the backlog rule for a
+> member already marked (a connect that uses the whole local bound counts as still silent): yes to both, each with a unit
+> case and a mutant.
+
+The design note had described the backlog rule and not proposed it. It also gave the bound as 5 s; a connect's own bound
+is 2 s, and the code uses that (see [What changed](#what-changed)).
 
 ## Verdict
 
