@@ -59,36 +59,6 @@ static int dup_bytes(const uint8_t *src, uint32_t n, uint8_t **out)
     return EFS_OK;
 }
 
-static struct kv_rec *clone_list(const struct kv_rec *src)
-{
-    struct kv_rec *head = NULL, **pp = &head;
-
-    while (src) {
-        struct kv_rec *r = calloc(1, sizeof(*r));
-        if (!r) {
-            free_list(head);
-            return NULL;
-        }
-        if (dup_bytes(src->key, src->klen, &r->key) != EFS_OK) {
-            free(r);
-            free_list(head);
-            return NULL;
-        }
-        r->klen = src->klen;
-        if (dup_bytes(src->val, src->vlen, &r->val) != EFS_OK) {
-            free(r->key);
-            free(r);
-            free_list(head);
-            return NULL;
-        }
-        r->vlen = src->vlen;
-        *pp = r;
-        pp = &r->next;
-        src = src->next;
-    }
-    return head;
-}
-
 static int mem_put(void *ctx, const uint8_t *key, uint32_t klen,
                    const uint8_t *val, uint32_t vlen)
 {
@@ -234,11 +204,17 @@ static int mem_scan_prefix(void *ctx, const uint8_t *prefix, uint32_t plen,
     return mem_scan_from(ctx, prefix, plen, NULL, 0, cb, user);
 }
 
+/* Prepare every input byte before touching the store. Only the batch's
+ * records are copied; unrelated records stay in place. The commit phase
+ * allocates nothing, so any validation/allocation failure leaves the whole
+ * store unchanged, including when a batch repeats a key. */
 static int mem_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
 {
     struct kv_mem *m = ctx;
-    struct kv_mem staging;
-    struct kv_rec *keep;
+    struct prepared_item {
+        uint8_t op;
+        struct kv_rec *rec;
+    } *prepared;
     uint32_t i;
     int rc = EFS_OK;
 
@@ -251,33 +227,60 @@ static int mem_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
     if (n == 0)
         return EFS_OK;
     m->batches++;
-    memset(&staging, 0, sizeof(staging));
-    staging.magic = KV_MEM_MAGIC;
-    if (m->head) {
-        staging.head = clone_list(m->head);
-        if (!staging.head)
-            return EFS_ERR_NOMEM;
-    }
+    prepared = calloc(n, sizeof(*prepared));
+    if (!prepared)
+        return EFS_ERR_NOMEM;
     for (i = 0; i < n; i++) {
         const struct efs_kv_item *it = &items[i];
-        if (it->op == EFS_KV_PUT) {
-            rc = mem_put(&staging, it->key, it->klen, it->val, it->vlen);
-        } else if (it->op == EFS_KV_DEL) {
-            rc = mem_del(&staging, it->key, it->klen);
-            if (rc == EFS_ERR_NOT_FOUND)
-                rc = EFS_OK;
-        } else {
+        struct kv_rec *r;
+
+        if ((it->op != EFS_KV_PUT && it->op != EFS_KV_DEL) ||
+            !it->key || it->klen == 0 ||
+            (it->op == EFS_KV_PUT && it->vlen > 0 && !it->val)) {
             rc = EFS_ERR_INVAL;
+            goto out;
         }
-        if (rc != EFS_OK) {
-            free_list(staging.head);
-            return rc;
+        prepared[i].op = it->op;
+        r = calloc(1, sizeof(*r));
+        if (!r) {
+            rc = EFS_ERR_NOMEM;
+            goto out;
+        }
+        prepared[i].rec = r;
+        rc = dup_bytes(it->key, it->klen, &r->key);
+        if (rc != EFS_OK)
+            goto out;
+        r->klen = it->klen;
+        if (it->op == EFS_KV_PUT) {
+            rc = dup_bytes(it->val, it->vlen, &r->val);
+            if (rc != EFS_OK)
+                goto out;
+            r->vlen = it->vlen;
         }
     }
-    keep = m->head;
-    m->head = staging.head;
-    free_list(keep);
-    return EFS_OK;
+    /* Apply in input order: PUT/DEL/PUT on one key leaves the last PUT.
+     * Copied keys also make inputs borrowed from existing records safe. */
+    for (i = 0; i < n; i++) {
+        struct kv_rec *r = prepared[i].rec;
+        struct kv_rec **pp = find_slot(m, r->key, r->klen);
+        struct kv_rec *old = *pp;
+
+        if (old && kv_key_cmp(old->key, old->klen, r->key, r->klen) == 0) {
+            *pp = old->next;
+            old->next = NULL;
+            free_list(old);
+        }
+        if (prepared[i].op == EFS_KV_PUT) {
+            r->next = *pp;
+            *pp = r;
+            prepared[i].rec = NULL; /* store owns this record now */
+        }
+    }
+out:
+    for (i = 0; i < n; i++)
+        free_list(prepared[i].rec);
+    free(prepared);
+    return rc;
 }
 
 static void mem_destroy(void *ctx)

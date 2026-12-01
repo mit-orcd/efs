@@ -91,7 +91,7 @@ kernel's "clear set-ID" flag with a write.
 | Writers | non-root: uid 246111. uid 0: the whole run, members and mount included, under `unshare -Urm`, so uid 0 inside the mount's user namespace. Real root on the host: not run |
 | Workload | a new mount per cell; each process `write()`s sequentially to its own new file: 4 KiB x 25,000 (1 process) or x 5,000 (8), 1 MiB x 1,024 or x 192 (8); buffers start on a page boundary except the unaligned cell (16 bytes past); size and last block of every file checked |
 | Series | count x 2 then rate x 5, one cluster per head, writer and round, head order alternating by round, Nov 30 16:09 to 16:31 EST |
-| Scripts | [write_rate.py](../../../scripts/evidence/write-getattr/write_rate.py) `a57f7b3afadf…`, [run_write.sh](../../../scripts/evidence/write-getattr/run_write.sh) `8a9de49f1076…`, [summarize.py](../../../scripts/evidence/write-getattr/summarize.py) |
+| Scripts | [write_rate.py](../../../scripts/evidence/write-getattr/write_rate.py) `a57f7b3afadf…`, [run_write.sh](../../../scripts/evidence/write-getattr/run_write.sh) `8a9de49f1076…`, [summarize.py](../../../scripts/evidence/write-getattr/summarize.py); hashes and behaviour as of `ecd9cec9f` (later extended for the [K220 page](k220-write-leader-network-20261130.md)) |
 
 ## Reproduce
 
@@ -111,4 +111,6 @@ on the Mac, hashes in `SHA256SUMS` there.
 ## Not measured
 
 A real network between mount and member (each waiting `write()` then costs its round trip), RDMA, `O_APPEND`,
-`O_DIRECT`, `O_SYNC`, files with set-ID bits, a halted member, several mounts, writes beyond 1.5 GiB.
+`O_DIRECT`, `O_SYNC`, files with set-ID bits, a halted member, several mounts, writes beyond 1.5 GiB. A real network,
+RDMA and a stopped or killed metadata leader were measured later the same day:
+[K220 page](k220-write-leader-network-20261130.md).
