@@ -1746,6 +1746,7 @@ static void *chunk_get_worker(void *arg)
         job->ino, job->ci, job->chunk, chunk_size, &observed, &have_observed);
     uint64_t observed_key = have_observed ? efs_chunk_read_key(&observed) : 0;
     if (job->rc == EFS_OK) {
+        uint64_t discards = efs_dcache_discards(); /* K217: read before the overlay */
         int whole = !efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size) && observed_key;
         if (job->cacheable && have_observed && job->owned) {
             /* Prefetch: the buffer becomes the cache way, no copy. */
@@ -1758,6 +1759,9 @@ static void *chunk_get_worker(void *arg)
         } else if (acq == 1) {
             rdcache_cancel(job->ino, job->ci);
         }
+        /* K217: bytes were discarded since: the image just stored may hold them. */
+        if (efs_dcache_discards() != discards)
+            efs_rdcache_invalidate(job->ino, job->ci);
     } else if (acq == 1) {
         rdcache_cancel(job->ino, job->ci);
     }

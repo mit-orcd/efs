@@ -10547,6 +10547,21 @@ static void export_forget_unreported(efs_ino_t ino, uint32_t ci)
     efs_client_unlock_dir(ino);
 }
 
+/* K217: bytes this mount discarded may sit in a cached chunk image. The count moves first, so a fetch that laid them
+ * over its image and stores it after the invalidate sees it moved (chunk_get_worker). */
+static uint64_t g_dcache_discards;
+
+uint64_t efs_dcache_discards(void)
+{
+    return __atomic_load_n(&g_dcache_discards, __ATOMIC_ACQUIRE);
+}
+
+static void dcache_forget_images(efs_ino_t ino, uint32_t ci)
+{
+    __atomic_add_fetch(&g_dcache_discards, 1, __ATOMIC_RELEASE);
+    efs_rdcache_invalidate(ino, ci);
+}
+
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
@@ -10556,11 +10571,12 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
     struct dcache_ent *e;
-    int noted = 0;
+    int noted = 0, settled, stalled = 0;
 
     pthread_mutex_lock(&g_unit_mu);
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
+    settled = !e; /* K217: nothing newer of the chunk is left to publish */
     if (!e) /* nothing says how far its bytes reached: the whole chunk */
         end = base + data_chunk_size();
     if (e && e->object_gen == gen && e->object_seq == seq) {
@@ -10571,15 +10587,35 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         e->committed_seq = seq;
         if (!e->dirty && !e->data && e->pin_held)
             dcache_pin_release(e);
+        /* shortcut: with an older PUT of the chunk in flight the cached copy stays; drop it when that PUT ends. */
+        settled = !e->dirty && !e->snapshots && !efs_writer_state_owned(e->writer);
     }
     if (end)
         noted = efs_client_lost_note(ino, base, end);
+    int drop = settled && !noted;
+    if (drop && e) {
+        stalled = e->stalled; /* its pending error ends with the entry; the caller recorded the loss */
+        e->stalled = 0;
+        dcache_pin_release(e);
+    }
     pthread_mutex_unlock(dcache_mu(s));
-    if (end && unit_kill(ino, ci, &at, &end)) /* and a unit goes from its first byte */
+    if (end && unit_kill(ino, ci, &at, &end)) { /* and a unit goes from its first byte */
         noted |= efs_client_lost_note(ino, at, end);
+        drop = 0; /* K201 discards a dead unit whole, at the next claim */
+    }
     pthread_mutex_unlock(&g_unit_mu);
+    if (stalled)
+        wb_error_record_resolve(ino);
     if (noted)
         wb_error_given_up(ino);
+    /* K217: no lost byte for K201 to discard from, so the cached copies go here, or read() on this mount keeps showing
+     * bytes nobody publishes: the body, the read cache's image and the row naming the given-up object. */
+    if (drop) {
+        putid_drop_snapshot(ino, ci, gen, seq); /* first: a pull keeps a row an identity still owns */
+        dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
+        dcache_forget_images(ino, ci);
+        efs_client_map_opened(ino);             /* the next read() asks for the row again */
+    }
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.
@@ -10705,7 +10741,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
         dcache_drop_locked(ino, ci, 0);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
-    efs_rdcache_invalidate(ino, ci);
+    dcache_forget_images(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     int still = dcache_find_meta(s, ino, ci) != NULL;
     pthread_mutex_unlock(dcache_mu(s));
