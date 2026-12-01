@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171/D64, mounted: write(), fsync() and close() have no 30 s total; they end for lack of progress.
 
-    python3 tests/test_k171_cap_removed.py slow|stopped|slowroom|onedown
+    python3 tests/test_k171_cap_removed.py slow|stopped|slowroom|slowqueue|onedown
 
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd) and efs-fuse mounts; the legs run side by side. Every leg's result and duration is printed before anything is asserted, so a run on a build with the cap shows
 what that build answers.
@@ -17,6 +17,10 @@ stopped  Evidence, not a gate row. All three members are SIGSTOPped; one mount h
          the errnos only (EIO; EAGAIN for O_NONBLOCK). Printed: each duration.
 slowroom Evidence. The 32 MiB cache, every fragment PUT answered after 8 s: blocking write()s wait for room behind
          uploads that progress, one of them for more than 30 s, and all succeed. With the cap: -1 EAGAIN at 30 s.
+slowqueue
+         Evidence. As slowroom with a second blocking writer on another file, begun once the first one waits for room,
+         so it queues behind the first one's drain: every write() of both returns its count. The longest call of each is
+         printed.
 onedown  Evidence. Member 3 is SIGKILLed first: write(), O_SYNC write(), fsync() and close() succeed.
 
 From the daemons' start on, a run has one bound (200 s times the harness's slow factor). Skipped (NOTRUN, exit 0)
@@ -220,6 +224,26 @@ def slowroom(c, m, faults):
     assert (m.path / 'full').stat().st_size == ROOM_WRITES * PIECE
 
 
+def slowqueue(c, m, faults):
+    fds = [new(m.path / n) for n in ('first', 'second')]
+    for f in faults.values():
+        f.write_text(f'slow:{ROOM_SLOW_MS} put\n')
+    at = [calls(), calls()]
+    legs = [Leg('first writer', writes(fds[0], at[0], ROOM_WRITES))]
+    blocked(legs[0], at[0])
+    at[1]['since'] = time.monotonic()
+    legs.append(Leg('second writer', writes(fds[1], at[1], ROOM_WRITES)))
+    report('slowqueue', legs)
+    for name, a in zip(('first writer', 'second writer'), at):
+        said('slowqueue', name, a)
+    for f in faults.values():
+        f.unlink()
+    assert [leg.got for leg in legs] == ['all written'] * 2, 'a write() that waited for room behind progressing uploads failed'
+    for fd, name in zip(fds, ('first', 'second')):
+        os.close(fd)
+        assert (m.path / name).stat().st_size == ROOM_WRITES * PIECE
+
+
 def onedown(c, m, faults):
     fds = {n: new(m.path / n, os.O_SYNC if n == 'osync' else 0) for n in ('plain', 'osync')}
     c.stop(3, signal.SIGKILL)
@@ -238,7 +262,7 @@ def onedown(c, m, faults):
 
 
 def main():
-    cases = {'slow': slow, 'stopped': stopped, 'slowroom': slowroom, 'onedown': onedown}
+    cases = {'slow': slow, 'stopped': stopped, 'slowroom': slowroom, 'slowqueue': slowqueue, 'onedown': onedown}
     if len(sys.argv) != 2 or sys.argv[1] not in cases:
         sys.exit(__doc__.split('\n\n')[1])
     mode = sys.argv[1]
@@ -260,7 +284,7 @@ def main():
             for i in (1, 2, 3):
                 c.start(i, join=None if i == 1 else 1, extra_env={'EFS_FAULT_DEST_FILE': str(faults[i])})
             c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-            extra = {'EFS_DCACHE_HARD_BYTES': str(32 * MB)} if mode in ('stopped', 'slowroom') else {}
+            extra = {'EFS_DCACHE_HARD_BYTES': str(32 * MB)} if mode in ('stopped', 'slowroom', 'slowqueue') else {}
             cases[mode](c, k.Mount(c, 1, 'mnt', env={**c.env, **extra}), faults)
         except BaseException as e:
             failed.append(e)
