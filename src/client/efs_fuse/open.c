@@ -1526,7 +1526,14 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
     if (fi && !efs_mode_is_dir(row.mode)) {
         t_open_read_size = (fi->flags & O_ACCMODE) == O_RDONLY && S_ISREG(row.mode) ?
             row.size : 0;
-        int hrc = efs_open_acquire(row.ino);
+        /* Only this call's fresh authoritative row may supply FileID. A
+         * write-only append does not need OPEN's read mapping/prefetch; its
+         * partial close still obtains fresh merge-base authority. */
+        int reuse = row.generation && S_ISREG(row.mode) &&
+                    (fi->flags & O_ACCMODE) == O_WRONLY &&
+                    (fi->flags & O_APPEND) && !(fi->flags & O_TRUNC);
+        int hrc = reuse ? efs_open_acquire_fileid(row.ino, row.generation) :
+                          efs_open_acquire(row.ino);
         t_open_read_size = 0;
         if (hrc != EFS_OK) {
             efs_file_close(fi);

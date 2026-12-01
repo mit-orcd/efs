@@ -98,6 +98,11 @@ int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,
     uint64_t owner,uint64_t a,uint64_t b,struct efs_msg_inode_reply*out)
 {(void)ex;(void)ino;(void)op;(void)owner;(void)a;(void)b;(void)out;assert(0);return EFS_ERR_INVAL;}
 static unsigned fileid_notes;
+static unsigned refresh_calls, access_calls, stage_pins, stage_unpins;
+static int refresh_rc, access_rc;
+static uint64_t fresh_generation = 99, last_open_generation;
+static uint32_t fresh_mode = S_IFREG | 0644;
+static const struct fuse_ctx *test_ctx;
 void efs_client_put_fileid_note(efs_ino_t ino, uint64_t gen)
 {
     assert(ino && gen == 99);
@@ -110,7 +115,7 @@ int efs_client_lease_begin(struct efs_client_lease_request *r, efs_ino_t ino,
     assert(!r->active && gen);
     assert(!!(flags & EFS_LEASE_EDGE_CLEAR_PENDING) == !!token);
     pthread_mutex_lock(&stub_mu);
-    if (flags & EFS_LEASE_EDGE_OPEN) begins_open++;
+    if (flags & EFS_LEASE_EDGE_OPEN) { begins_open++; last_open_generation = gen; }
     else if (flags & EFS_LEASE_EDGE_CLEAR_PENDING) begins_clear++;
     else begins_close++;
     int busy = (begin_busy && (!busy_flags || flags == busy_flags)) ||
@@ -203,12 +208,19 @@ void append_abandon_stop(void) {}
 void efs_client_receipt_collector_start(void) {}
 void efs_client_receipt_collector_stop(void) {}
 void lookup_pin_expire(void) {}
-void efs_client_stage_pin(efs_ino_t ino) { (void)ino; }
+void efs_client_stage_pin(efs_ino_t ino) { (void)ino; stage_pins++; }
 void efs_client_append_closed(efs_ino_t ino) { (void)ino; } /* K188: asserted in test_fuse_lease_retention.py */
-void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; }
-int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out) { (void)ino; (void)out; return EFS_OK; }
+void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; stage_unpins++; }
+int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out)
+{
+    refresh_calls++;
+    if (refresh_rc) return refresh_rc;
+    *out = (struct efs_inode){.ino=ino, .mode=fresh_mode,
+                              .generation=fresh_generation, .size=1};
+    return EFS_OK;
+}
 struct efs_client g_client;
-const struct fuse_ctx *ll_ctx(void) { return NULL; }
+const struct fuse_ctx *ll_ctx(void) { return test_ctx; }
 /* Permission policy is exercised by test_five_permissions; this fixture owns
  * lease state and supplies the same ordinary-open access request. */
 int fuse_open_access_mask(int flags)
@@ -216,7 +228,7 @@ int fuse_open_access_mask(int flags)
     int mode = flags & O_ACCMODE;
     return (mode != O_WRONLY ? R_OK : 0) | (mode != O_RDONLY ? W_OK : 0);
 }
-int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid, int mask) { (void)ino; (void)uid; (void)gid; (void)mask; return 0; }
+int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid, int mask) { (void)ino; (void)uid; (void)gid; assert(mask); access_calls++; return access_rc; }
 int command_script(const char *term) { (void)term; return 0; }
 int commands_enabled(void) { return 0; }
 void efs_file_close(struct fuse_file_info *fi) { fi->fh = 0; }
@@ -922,6 +934,78 @@ static void test_concurrent_churn(void)
     assert(!efs_open_retained() && opens == before + 8000);
 }
 
+/* Actual FUSE caller plus real open-reference/retained lease machinery.
+ * Only the network/server verdict is modeled. */
+static void fresh_generation_write_only_append(void)
+{
+    reset_stub();
+    struct fuse_ctx ctx = {.uid=1000, .gid=1000};
+    test_ctx=&ctx; refresh_rc=access_rc=0;
+    fresh_generation=99; fresh_mode=S_IFREG|0644;
+    struct fuse_file_info fi={.flags=O_WRONLY|O_APPEND};
+    unsigned f=fetches, b=begins_open, r=refresh_calls, a=access_calls;
+    unsigned pins=stage_pins, unpins=stage_unpins;
+    assert(efs_fuse_open_ino(61001,&fi)==0 && fi.fh==61001);
+    assert(refresh_calls==r+1 && access_calls==a+1);
+    assert(stage_pins==pins+1 && stage_unpins==unpins+1);
+    assert(fetches==f && begins_open==b+1 && last_open_generation==99);
+    /* Existing open still gets fresh DAC but shares the proven lease. */
+    struct fuse_file_info second={.flags=O_WRONLY|O_APPEND};
+    assert(efs_fuse_open_ino(61001,&second)==0);
+    assert(refresh_calls==r+2 && begins_open==b+1 && fetches==f);
+    assert(!last_close(61001)); drop(61001);
+
+    /* Noneligible flags/unknown generation preserve the original fetch. */
+    int flags[]={O_RDONLY,O_RDWR|O_APPEND,O_WRONLY,O_WRONLY|O_APPEND|O_TRUNC};
+    for(unsigned i=0;i<sizeof(flags)/sizeof(flags[0]);i++) {
+        fi=(struct fuse_file_info){.flags=flags[i]}; f=fetches;
+        assert(efs_fuse_open_ino(61002+i,&fi)==0 && fetches==f+1);
+        drop(61002+i);
+    }
+    fresh_generation=0; fi=(struct fuse_file_info){.flags=O_WRONLY|O_APPEND}; f=fetches;
+    assert(efs_fuse_open_ino(61006,&fi)==0 && fetches==f+1 && last_open_generation==99);
+    drop(61006); fresh_generation=99;
+
+    /* Nonregular files cannot enter the reuse branch. */
+    fresh_mode=S_IFIFO|0644; fi=(struct fuse_file_info){.flags=O_WRONLY|O_APPEND};
+    f=fetches; assert(efs_fuse_open_ino(61011,&fi)==0 && fetches==f+1);
+    drop(61011); fresh_mode=S_IFREG|0644;
+
+    /* Neither a failed fresh read nor a denied permission can admit OPEN. */
+    b=begins_open; f=fetches; refresh_rc=EFS_ERR_NOT_FOUND;
+    fi=(struct fuse_file_info){.flags=O_WRONLY|O_APPEND};
+    assert(efs_fuse_open_ino(61007,&fi)!=0 && !fi.fh);
+    assert(begins_open==b && fetches==f); refresh_rc=0;
+    access_rc=-EACCES;
+    assert(efs_fuse_open_ino(61007,&fi)==-EACCES && !fi.fh);
+    assert(begins_open==b && fetches==f); access_rc=0;
+
+    /* A stale/deleted generation verdict remains final; no fallback fetch. */
+    known=1; open_rc=EFS_ERR_STALE; fresh_generation=77;
+    unsigned notes=fileid_notes; b=begins_open; f=fetches;
+    assert(efs_fuse_open_ino(61008,&fi)!=0 && !fi.fh);
+    assert(last_open_generation==77 && begins_open==b+1 && fetches==f);
+    assert(fileid_notes==notes && !efs_client_ino_is_open(61008));
+    fresh_generation=99; open_rc=EFS_ERR_NOT_FOUND;
+    assert(efs_fuse_open_ino(61009,&fi)!=0 && !fi.fh && fetches==f);
+    assert(fileid_notes==notes && !efs_client_ino_is_open(61009));
+    known=0; open_rc=0;
+
+    /* Unknown OPEN retains exact identity; reopening cannot bypass a pending
+     * failed CLOSE, and eventual cleanup never substitutes a new FileID. */
+    open_rc=EFS_ERR_IO; b=begins_open; f=fetches;
+    assert(efs_fuse_open_ino(61010,&fi)!=0 && !fi.fh && fetches==f);
+    assert(efs_open_retained()==1 && begins_open==b+1);
+    close_rc=EFS_ERR_IO; open_rc=0;
+    assert(efs_fuse_open_ino(61010,&fi)!=0 && !fi.fh && begins_open==b+1);
+    close_rc=0;
+    assert(release_pending(61010)==0 && !efs_client_ino_is_open(61010));
+    assert(efs_fuse_open_ino(61010,&fi)==0 && begins_open==b+2 && fetches==f);
+    drop(61010);
+    test_ctx=NULL; refresh_rc=access_rc=0;
+    assert(stage_pins==stage_unpins && !efs_open_retained());
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -945,6 +1029,7 @@ int main(int argc, char **argv)
     RUN(fuse_lease_retention_adoption);
     RUN(fuse_lease_retention_combined);
     RUN(test_concurrent_churn);
+    RUN(fresh_generation_write_only_append);
     if (g_list)
         return 0;
     if (run_unmatched())
