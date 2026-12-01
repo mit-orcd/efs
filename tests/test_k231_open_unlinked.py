@@ -104,6 +104,57 @@ def hardlink():
         a = k.Mount(c, 1, 'mntA')
         d = a.path / 'd'
         d.mkdir()
+        for held, victim in (('a', 'a'), ('b', 'b'), ('b', 'a'), ('a', 'b')):  # the name the descriptor holds, the name renamed over
+            for p in ('a', 'b', 'o'):
+                (d / p).unlink(missing_ok=True)
+            (d / 'a').write_bytes(b'x' * 100)
+            os.link(d / 'a', d / 'b')
+            fd = os.open(d / held, os.O_RDWR)
+            assert os.pwrite(fd, b'P' * 50, 0) == 50
+            (d / 'o').write_bytes(b'n' * 10)
+            os.rename(d / 'o', d / victim)  # the victim keeps its other link
+            assert os.fstat(fd).st_nlink == 1, os.fstat(fd).st_nlink
+            assert os.pwrite(fd, b'Q' * 200, 100) == 200  # past the old end
+            os.fsync(fd)
+            assert os.fstat(fd).st_size == 300
+            want = b'P' * 50 + b'x' * 50 + b'Q' * 200
+            assert os.pread(fd, 300, 0) == want
+            os.close(fd)
+            other = 'b' if victim == 'a' else 'a'  # the surviving name of the old file
+            assert (d / other).read_bytes() == want, 'the other link lost the data'
+            assert os.stat(d / other).st_nlink == 1
+            assert (d / victim).read_bytes() == b'n' * 10
+        # unlink() of one of two links leaves the other with st_nlink 1 (not 0: no double decrement)
+        for p in ('a', 'b'):
+            (d / p).unlink(missing_ok=True)
+        (d / 'a').write_bytes(b'u' * 10)
+        os.link(d / 'a', d / 'b')
+        os.unlink(d / 'a')
+        assert os.stat(d / 'b').st_nlink == 1, os.stat(d / 'b').st_nlink
+        bad = [x for x in a.logp.read_text(errors='replace').splitlines() if 'efs_rc=-5' in x or 'report-sync-fail' in x]
+        assert not bad, bad[:3]
+        print('K231 %s: PASS (20 rounds)' % mode)
+    finally:
+        c.stop_all()
+        subprocess.run(['rm', '-rf', str(work)])
+
+
+def hardlink():
+    if not k.fuse_ok():
+        print('NOTRUN: needs FUSE')
+        return
+    work = Path(tempfile.mkdtemp(prefix='efs-k231h-', dir=os.environ.get('TMPDIR')))
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env.update(EFS_TRANSPORT='tcp')
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1)
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, 3, groups=(0, 2), timeout=30)
+        a = k.Mount(c, 1, 'mntA')
+        d = a.path / 'd'
+        d.mkdir()
         for first_open in ('a', 'b'):  # a is the first name (the canonical row), b the link
             for p in ('a', 'b', 'o'):
                 (d / p).unlink(missing_ok=True)
