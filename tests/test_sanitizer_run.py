@@ -50,9 +50,18 @@ def check_scheduler(d):
     assert rc == 1 and 'unknown selected entries: missing' in out and 'PASS known' not in out, (rc, out)
 
     skipped = d / 'skipped.py'
-    skipped.write_text("print('NOTRUN: required fixture never executed')\n")
-    rc, out = run_gate(d, 'asan', [('skip', str(skipped))], CC=str(cc_probe))
-    assert rc == 1 and 'entry reported NOTRUN' in out, (rc, out)
+    skipped.write_text("""import sys
+print({
+    'skip': 'NOTRUN: required fixture never executed',
+    'prefixed': 'K36 recovery: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)',
+    'leak': 'NOTRUN: independent ASan/LSan runtime probe: host refuses '
+            'LeakSanitizer thread attachment; functional controls still run',
+}[sys.argv[1]])
+""")
+    rc, out = run_gate(d, 'asan', [(n, f'{skipped} {n}') for n in ('skip', 'prefixed', 'leak')],
+                       CC=str(cc_probe))
+    assert rc == 1 and 'FAIL skip: entry reported NOTRUN' in out, (rc, out)
+    assert 'FAIL prefixed: entry reported NOTRUN' in out and 'PASS leak' in out, (rc, out)
 
     buildtree = d / 'tree'
     (buildtree / 'tests').mkdir(parents=True)

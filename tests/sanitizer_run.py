@@ -41,6 +41,9 @@ AUDITED = frozenset([
      for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired')])
 EXPECTED = {'asan': 113, 'tsan': 100}
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+NOTRUN = re.compile(rb'^(?:[^:\r\n]+: )?NOTRUN(?=[: \t(]|$)')
+OPTIONAL_LEAK_PROBE = (b'NOTRUN: independent ASan/LSan runtime probe: host refuses '
+                       b'LeakSanitizer thread attachment; functional controls still run')
 PATTERNS = {
     'tsan': [('ThreadSanitizer reports', re.compile(rb'^WARNING: ThreadSanitizer:'))],
     'asan': [('AddressSanitizer errors', re.compile(rb'^==\d+==ERROR: AddressSanitizer')),
@@ -162,8 +165,9 @@ class Entry:
                                 first = path
                     # A separate leak capability probe used by some harnesses
                     # can skip its leak-only subcheck and still run the entry.
-                    if (line.startswith(b'NOTRUN:') and not
-                            line.startswith(b'NOTRUN: independent ASan/LSan runtime probe:')):
+                    verdict_line = line.rstrip(b'\r\n')
+                    if NOTRUN.match(verdict_line) and not (
+                            self.mode == 'asan' and verdict_line == OPTIONAL_LEAK_PROBE):
                         notrun = True
             if path == self.out:
                 tail = last
