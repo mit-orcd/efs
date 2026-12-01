@@ -1,7 +1,7 @@
 # K227: partial fcntl unlock at every byte, devel against the fix branch (Dec 1)
 
 Row: [K227](../k/K227.md). Release gate: NOTRUN (facts only, no product change). **Verdict: on the branch
-`896433a54` every probe's range, type and errno equals the local tmpfs reference in all 17 states; the only difference
+`9524dbc8d` every probe's range, type and errno equals the local tmpfs reference in all 17 states; the only difference
 left is `l_pid` (EFS reports 0 where the reference reports the holder's pid). On devel `55df57d87` 3,740 of 17,680
 probes differ in range, type or errno (two mounts).** RDMA NOTRUN.
 
@@ -25,7 +25,7 @@ range, type or errno.
 
 ## Result (probes that differ from the tmpfs reference, of 17,680)
 
-| Layout | devel `55df57d87`: range/type/errno | `l_pid` only | branch `896433a54`: range/type/errno | `l_pid` only |
+| Layout | devel `55df57d87`: range/type/errno | `l_pid` only | branch `9524dbc8d`: range/type/errno | `l_pid` only |
 |---|---|---|---|---|
 | A on mount a, B on mount b | **3,740** | 1,030 | **0** | 3,130 |
 | both on mount a | **3,540** | 1,030 | **0** | 3,130 |
@@ -41,7 +41,7 @@ cell of the archive (devel: 1,823 lines).
 
 fcstor010 (loopback, TCP), three members, mounts on members 1 and 2, builds `-O3` from `6ede10a1e` plus `git diff` to
 each head (blob hashes checked). Binaries: devel `efsd` `278087cf...`, `efs-fuse` `8fb4705f...`; branch `efsd`
-`451b33c0...`, `efs-fuse` `22918cc8...`. Driver
+`2399ecad...`, `efs-fuse` `6626b036...`. Driver
 [`scripts/evidence/k227/ranges.py`](../../../scripts/evidence/k227/ranges.py) (written for this witness):
 
 ```sh
@@ -49,7 +49,7 @@ EFS_EVIDENCE_PORTS=19400-19499 python3 scripts/evidence/k227/ranges.py run <buil
 ```
 
 Raw JSON and logs stay outside Git: Mac `~/efs-artifacts/k231-k227-witness-20261201/`
-(`SHA256SUMS` SHA-256 `a4cc07e57582b7dac7d1b4844364aa12eda9da895ba95f3a6fd4a5e527a89851`). Reference was tmpfs only; ext4
+(`SHA256SUMS` SHA-256 `13ed8057b18b23bdb32ff92b231162c1cdc5ea038ddcfc648122e7262d39fcae`). An earlier run on `896433a54` (before the review fixes) gave the same counts. Reference was tmpfs only; ext4
 or xfs NOTRUN (the same kernel lock code serves all three). Host cleaned.
 
 NOTRUN: OFD locks, `flock()`, blocking `F_SETLKW`, more than two processes, a third mount, locks surviving a mount
@@ -58,5 +58,5 @@ restart, RDMA, lock ranges beyond 260 bytes or past end of file.
 ## Proposed text
 
 - K227: "Witness (facts session, every byte of 17 states, two processes, two mounts, tmpfs reference): branch
-  `896433a54` 0 of 17,680 probes differ in range, type or errno (devel `55df57d87`: 3,740 of 17,680); `l_pid` of
+  `9524dbc8d` 0 of 17,680 probes differ in range, type or errno (devel `55df57d87`: 3,740 of 17,680); `l_pid` of
   `F_GETLK` is 0 where the reference gives the holder's pid (3,130 probes) — open separately if it matters."
