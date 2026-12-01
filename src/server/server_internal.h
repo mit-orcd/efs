@@ -39,6 +39,8 @@ struct server_peer_arm {
 };
 struct efs_conn *server_peer_conn_new_armed(const char *host, uint16_t port, const struct server_peer_arm *ar);
 struct efs_conn *server_peer_conn_get_armed(const char *host, uint16_t port, const struct server_peer_arm *ar);
+/* The stop: ends every handshake and checked-out connection and refuses new ones (peer_pool.c, K223). */
+void server_peer_pool_stop(void);
 /* Return conn to the pool after a successful request/response. */
 void server_peer_conn_release(const char *host, uint16_t port, struct efs_conn *c);
 /* Close and discard a broken conn (net/protocol error). */
