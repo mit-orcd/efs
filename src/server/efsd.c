@@ -377,6 +377,7 @@ static int sd_usage(struct efsd_server *s)
  * boundary and recovery is WAL replay at next start. */
 static int sd_raft(struct efsd_server *s)
 {
+    server_peer_pool_stop(); /* K223: the threads joined below may be waiting on a member that answers nothing */
     server_stop_heartbeat(s);
     server_raft_host_stop();
     return 0;

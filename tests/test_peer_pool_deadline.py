@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Production pool checkout honors the caller budget without borrowing slots."""
+"""Production pool checkout honors the caller budget without borrowing slots; the daemon's stop ends every wait on a
+member that answers nothing (K223)."""
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
+efsd=(root/'src/server/efsd.c').read_text()
+sd=efsd[efsd.index('static int sd_raft('):efsd.index('static int sd_peers(')]
+assert 'server_peer_pool_stop();' in sd and sd.index('server_peer_pool_stop();') < sd.index('server_stop_heartbeat(s)') \
+    < sd.index('server_raft_host_stop()'), 'the stop ends peer waits before it joins the threads that wait'
 code=r'''
 #include "efs/network.h"
 #include "efs/rdma.h"
@@ -12,6 +17,7 @@ code=r'''
 #include <time.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <sys/socket.h>
 void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
@@ -30,23 +36,74 @@ static int controlled_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct t
  assert(delta>=(remaining<0?4990:2)*1000000LL);waits++;return ETIMEDOUT;}
 #define pthread_cond_timedwait controlled_wait
 #define pthread_cond_signal watch_signal
+/* K223: no sockets: a shut fd is recorded, and a parked handshake waits for its own. */
+static int test_shutdown(int fd,int how);
+#define shutdown test_shutdown
 #include "peer_pool.c"
+#undef shutdown
 #undef pthread_cond_timedwait
 #undef pthread_cond_signal
 int efs_connect_tcp(const char *host,uint16_t port){(void)host;(void)port;connects++;connect_dl=dl;return live_fd;}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
-struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;return fd<0?NULL:&live_conn;}
-void efs_conn_destroy(struct efs_conn *conn){(void)conn;destroys++;}
+static struct efs_conn second_conn;
+struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;if(fd<0)return NULL;
+ struct efs_conn *c=fd==1001?&second_conn:&live_conn;c->fd=fd;return c;}
+void efs_conn_destroy(struct efs_conn *conn){(void)conn;__atomic_add_fetch(&destroys,1,__ATOMIC_SEQ_CST);} /* two dials end at once */
 int efs_conn_peer_closed(const struct efs_conn *conn){(void)conn;return 0;}
+int efs_conn_fd_matches(const struct efs_conn *conn){return conn->fd!=2003;} /* 2003: the number was reused */
 int efs_rdma_available(void){return rdma_on;}
 int efs_rdma_client_upgrade(struct efs_conn *conn){(void)conn;return upgrade_rc;}
-static int test_cut,cut_in_declare,declare_rc;
-int efs_conn_declare(struct efs_conn *c){(void)c;if(cut_in_declare)test_cut=1;return declare_rc;}
+static int test_cut,cut_in_declare,declare_rc,declares,park_declare,stop_in_declare;
+static pthread_mutex_t shut_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t shut_cv=PTHREAD_COND_INITIALIZER;
+static int shut[16],shuts,parked;
+static int was_shut(int fd){for(int i=0;i<shuts;i++)if(shut[i]==fd)return 1;return 0;}
+static int test_shutdown(int fd,int how){assert(how==SHUT_RDWR);pthread_mutex_lock(&shut_mu);assert(shuts<16);
+ shut[shuts++]=fd;pthread_cond_broadcast(&shut_cv);pthread_mutex_unlock(&shut_mu);return 0;}
+int efs_conn_declare(struct efs_conn *c){declares++;if(cut_in_declare)test_cut=1;
+ if(stop_in_declare){server_peer_pool_stop();return 0;} /* the reply arrived just before the stop */
+ if(!park_declare)return declare_rc;
+ pthread_mutex_lock(&shut_mu);parked++;pthread_cond_broadcast(&shut_cv);
+ while(!was_shut(c->fd))pthread_cond_wait(&shut_cv,&shut_mu);
+ pthread_mutex_unlock(&shut_mu);return -1;}
 int efs_rdma_transport(void){return EFS_TRANSPORT_AUTO;}
 static int armed_fd,arms,disarms,arm_refuses;
 static int test_arm(int fd,void *ctx){assert(ctx==&armed_fd);armed_fd=fd;arms++;if(arm_refuses)test_cut=1;return arm_refuses;}
 static void test_disarm(void *ctx){assert(ctx==&armed_fd);disarms++;}
+static void *pooled_dial(void *arg){(void)arg;return server_peer_conn_get("127.0.0.1",17432);}
+static void *private_dial(void *arg){(void)arg;return server_peer_conn_new("127.0.0.1",17432);}
+static void wait_parked(int n){pthread_mutex_lock(&shut_mu);while(parked<n)pthread_cond_wait(&shut_cv,&shut_mu);
+ pthread_mutex_unlock(&shut_mu);}
+static void stop_ends_peer_waits(struct peer_slot *p){
+ for(int i=0;i<EFS_PEER_CONNS_PER_NODE;i++){p->conn[i]=NULL;p->busy[i]=0;}
+ p->fail_streak=0;p->down_until_ms=0;remaining=-1;rdma_on=0;declare_rc=0;cut_in_declare=0;arm_refuses=0;
+ /* A pooled and a private dial wait in the hello of a member that answers nothing; slot 5 is in an exchange and
+  * slot 6 idle. The stop shuts the two handshakes and the exchange, not the idle connection. */
+ static struct efs_conn exchange,idle,stale;exchange.fd=2001;idle.fd=2002;stale.fd=2003;
+ p->conn[5]=&exchange;p->busy[5]=1;p->conn[6]=&idle;p->conn[7]=&stale;p->busy[7]=1;
+ pthread_t a,b;void *ra=&live_conn,*rb=&live_conn;park_declare=1;
+ live_fd=1000;assert(!pthread_create(&a,NULL,pooled_dial,NULL));wait_parked(1);
+ live_fd=1001;assert(!pthread_create(&b,NULL,private_dial,NULL));wait_parked(2);
+ server_peer_pool_stop();
+ assert(!pthread_join(a,&ra) && !pthread_join(b,&rb) && !ra && !rb);
+ assert(shuts==3 && was_shut(1000) && was_shut(1001) && was_shut(2001) && !was_shut(2002) && !was_shut(2003));
+ assert(!g_dials && !p->busy[0] && !p->conn[0]);
+ /* Afterwards no handshake and no checkout starts, an idle connection included. */
+ park_declare=0;live_fd=1000;p->fail_streak=0;p->down_until_ms=0;
+ int d=declares,n=connects,w=arms;const struct server_peer_arm ar={test_arm,test_disarm,&armed_fd,&test_cut};
+ assert(!server_peer_conn_new("127.0.0.1",17432) && !server_peer_conn_new_armed("127.0.0.1",17432,&ar));
+ assert(declares==d && connects==n+2 && arms==w && !g_dials);
+ assert(!server_peer_conn_get("127.0.0.1",17432) && connects==n+2 && !p->busy[6]);
+ /* A new pool (server_peer_pool_init) dials again. */
+ p->conn[5]=NULL;p->conn[6]=NULL;p->conn[7]=NULL;server_peer_pool_shutdown();server_peer_pool_init();
+ p=peer_slot_for("127.0.0.1",17432);assert(p && server_peer_conn_get("127.0.0.1",17432)==&live_conn && declares==d+1);
+ server_peer_conn_drop("127.0.0.1",17432,&live_conn);
+ /* A hello answered while the stop runs: the connection is not handed out into a slot the stop already passed. */
+ stop_in_declare=1;int gone=destroys;
+ assert(!server_peer_conn_get("127.0.0.1",17432) && destroys==gone+1 && !p->busy[0] && !p->conn[0] && !g_dials);
+ puts("peer pool: the daemon's stop shuts parked handshakes and checked-out connections and refuses new ones (K223) PASS");
+}
 int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  struct peer_slot *p=peer_slot_for("127.0.0.1",17432);assert(p);
  for(int i=0;i<EFS_PEER_CONNS_PER_NODE;i++){p->conn[i]=&owners[i];p->busy[i]=1;}
@@ -140,6 +197,7 @@ int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  live_fd=-1;assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && p->fail_streak==3 && p->down_until_ms);
  live_fd=1000;p->fail_streak=0;p->down_until_ms=0;
  assert(!server_peer_conn_get("127.0.0.1",17432) && p->fail_streak==1 && !p->busy[0]);
+ stop_ends_peer_waits(p);
  puts("peer pool: auto-mode upgrade broken after its send destroys the connection, an unsent or refused one stays tcp (K100) PASS");
  puts("peer pool: a dial its caller cut or refused does not count toward the down cooldown, every other failed dial does (K205) PASS");
  puts("peer pool: heartbeat ends a connect cooldown without creating slots PASS");
