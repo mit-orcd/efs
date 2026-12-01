@@ -71,6 +71,21 @@ records, 64 lanes), median 4.6 to 5.3 µs a call, 90th percentile 18 µs, longes
 summed over a run of 6 to 8 s** (under 0.04%). The run of the shared-file cases: 121 calls, median 1.4 µs, 0.35 ms in
 all. The call runs inside the serving member's log sync hold.
 
+## Delta review follow-ups (Dec 1, after wave 218 took `b909f836d`)
+
+Comment, test and mutants only; no code change.
+
+- The epoch and FileID test in `host_pub_narrow` reads the row the pack already checked each record against, so it does
+  not guard a truncate or replacement made since. That is the apply's refusal (`publish.c`). The comment says so, and
+  the harness cases that set another epoch or FileID on the row are marked as covering a guard.
+- New harness cases: the floor starts from the cached row's size; a failed allocation of the by-file list lowers
+  nothing, ends the `REPORT` in phase `size-cut` and batches no record.
+- What a program sees on that allocation failure (read from source, not forced): the member answers the `REPORT` with
+  an error status, the client does not resend it, and that `fsync()` returns -1 with `EIO`; the `REPORT`'s records are
+  not published and the mount marks them dirty again for a later `fsync()` or `close()`.
+- Mac: `test_k190_cut` PASS; `narrow_mutants.py` now has 22 mutants, 22 killed by an assertion. No host run: the unit
+  test and the mutants compile on the Mac, and the product diff is a comment.
+
 ## Environment
 
 fcstor009, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25. Three members and the mounts on one host over TCP,
