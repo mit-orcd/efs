@@ -100,10 +100,10 @@ def word(got):
     return 'ok' if got['rc'] == 0 else got['errno']
 
 
-def partial(a, b, first, second, n):
+def partial(a, b, first, second, n):  # n is unique in the cluster: a new file
     out = {}
     for what, (at, length) in UNLOCKS.items():
-        name = 'p-%s-%d' % (what, n)
+        name = 'p-%s-%s' % (what, n)
         (first / name).write_bytes(bytes(256))
         a.ok('open', 'f', str(first / name))
         b.ok('open', 'f', str(second / name))
@@ -115,6 +115,7 @@ def partial(a, b, first, second, n):
             got[p] = word(b.call('lock', 'f', 'F_SETLK', 'w', p, 25))
             if got[p] == 'ok':
                 b.ok('lock', 'f', 'F_SETLK', 'u', p, 25)
+        a.ok('lock', 'f', 'F_SETLK', 'u', 0, 100)  # leave nothing locked: before K226 close() releases nothing
         a.ok('close', 'f')
         b.ok('close', 'f')
         right = {p: 'ok' if p >= 100 or at <= p < at + length else 'EAGAIN' for p in PIECES}
@@ -124,7 +125,7 @@ def partial(a, b, first, second, n):
 
 
 def blocked_open(a, b, c, d, holder, waiter, other, n):
-    name = 'o-%d' % n
+    name = 'o-%s' % n
     (holder / name).write_bytes(bytes(256))
     a.ok('open', 'f', str(holder / name))
     b.ok('open', 'f', str(waiter / name))
@@ -146,22 +147,25 @@ def blocked_open(a, b, c, d, holder, waiter, other, n):
     if out['open_waiter_mount']['rc'] == 0:
         c.ok('close', 'late')
     c.ok('close', 'early')
+    if out['waiter']['rc'] == 0:
+        b.ok('lock', 'f', 'F_SETLK', 'u', 0, 1)
     a.ok('close', 'f')
     b.ok('close', 'f')
     return out
 
 
-def series(mode, mounts, rounds, record):
+def series(mode, mounts, rounds, record, tag):
     """mounts: (holder's, waiter's or B's, the third party's other mount or None)."""
     procs = [Proc() for _ in range(4)]
     try:
-        for n in range(rounds):
+        for r in range(rounds):
+            n = '%s-%d' % (tag, r)
             if mode == 'partial':
                 got = partial(procs[0], procs[1], mounts[0], mounts[1], n)
             else:
                 got = blocked_open(*procs, mounts[0], mounts[1], mounts[2], n)
             record.append(got)
-            print('round', n, json.dumps(got), flush=True)
+            print('round', r, json.dumps(got), flush=True)
     finally:
         for p in procs:
             p.close()
@@ -203,7 +207,7 @@ def main():
     if kind == 'local':
         mode, rounds = sys.argv[3], int(sys.argv[4])
         record = []
-        series(mode, (where, where, None), rounds, record)
+        series(mode, (where, where, None), rounds, record, 'local')
         print('local %s: %d rounds\n%s' % (mode, len(record), summary(mode, record)))
         return
     assert kind == 'run' and 'EFS_EVIDENCE_PORTS' in os.environ
@@ -228,7 +232,7 @@ def main():
         for label, trio in (('one mount', (one, one, None)),
                             ('two mounts', (one, two, None) if mode == 'partial' else (two, one, two))):
             record = result['mounts'].setdefault(label, [])
-            series(mode, trio, rounds, record)
+            series(mode, trio, rounds, record, label.split()[0])
             (out / 'result.json').write_text(json.dumps(result, indent=1))
     finally:
         for m in mounts:
