@@ -33,6 +33,9 @@ load) for r in 1 2 3; do for tr in tcp rdma; do
 stop) for r in 1 2 3; do for s in 4.5 5.5; do over tcp stop$s-r$r K106_STOP_S=$s ../scripts/evidence/task-gg/healthy_load.py; done; done ;;
 smoke) over tcp false-cut-append test_k114_false_cut.py append; over rdma false-cut-append test_k114_false_cut.py append
        over tcp moves-pulse K106_PULSE=1 ../scripts/evidence/task-gg/leader_moves.py ;;
+final-load) for tr in tcp rdma; do over $tr healthy16-pulse-final K106_PULSE=1 ../scripts/evidence/task-gg/healthy_load.py
+            over $tr moves-pulse-final K106_PULSE=1 ../scripts/evidence/task-gg/leader_moves.py; done ;;
+final-halt) for r in 1 2 3; do for tr in tcp rdma; do over $tr halt-final-r$r test_k106_halt_fsync_live.py; done; done ;;
 halt) for r in 1 2 3 4 5; do for tr in tcp rdma; do over $tr halt-r$r test_k106_halt_fsync_live.py; done; done ;;
 k34k35) for tr in tcp rdma; do for t in k34_stop_put k35_fsync_degraded; do plain $tr $t python3 tests/test_$t.py; done; done
         plain tcp k35_placement python3 tests/test_k35_placement.py ;;

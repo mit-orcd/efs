@@ -7,7 +7,8 @@ mark kept.
 
 ## Verdict
 
-**PASS on one host for the list the ruling names; not gated, not reviewed.** No call paid a second 5 s for the same
+**PASS on one host for the list the ruling names, on `d639cfa26` and again on the head handed over; not gated, not
+reviewed.** No call paid a second 5 s for the same
 stopped member in 62 forced runs, and under the 400 ms pulse there were 0 `node-dial-silent` lines and 0 degraded
 stripes in 18 runs. One cost to weigh: a member stopped **5.5 s** was marked by a single dial in 1 of 3 branch runs of
 one scenario (1 degraded stripe); devel marked nothing at 5.5 s.
@@ -61,12 +62,26 @@ fcstor013 from `git archive` of `6ede10a1e` plus `git diff --binary 6ede10a1e <h
 | `tests/faults/efsd` | `fa7fc945280270af` | `09e1f860d10755ea` |
 | `efs-mgmt` | `2a610ad52358778a` | `86fdce9766e2461f` |
 
-**Devel moved after the runs.** Devel `928afd40d` (waves 191 to 194) is merged into the branch (`e10feb40e`); one
-conflict, in `tests/test_node_waiter_cut.py` (devel's shared harness build beside the renamed scenarios). It changes no
-line of `node_cache.c`; it does change `write.c` and server code. Rerun on `e10feb40e` (5,173 blobs, 0 differ; `efs-fuse`
-`4edacb439827a82f`): the unit list above with its 22 scenarios, the 15 mutants, and the scenarios twice more with the
-harness cache on, all pass. **Every live, forced, sanitizer and 13-mount result below is from `d639cfa26`** and was not
-rerun on the merged head.
+### The head handed over
+
+Devel `928afd40d` (waves 191 to 194) was merged afterwards (`e10feb40e`; one conflict, in
+`tests/test_node_waiter_cut.py`: devel's shared harness build beside the renamed scenarios). It changes no line of
+`node_cache.c`, but it changes `write.c` (the PUT replay and pool also stop for a cancelled operation) and server code.
+So the build and the list below ran again on `d1b57d6af` (`e10feb40e` plus documents and the graph; 5,173 blobs, 0
+differ; `efs-fuse` `434aa51ca3392961`, `efsd` `491829fa83473113`):
+
+| Run on `d1b57d6af` | Result |
+|---|---|
+| Unit list with the 22 waiter-cut scenarios, 15 mutants (on `e10feb40e`); scenarios twice with the harness cache | pass |
+| TSan and ASan+UBSan unit runs (24 each), `sanitizer_check.sh` TSan (12 entries) and ASan (`member_view`) | pass |
+| `test_k114_false_cut.py`, 7 kinds, TCP and RDMA | 14 of 14 |
+| `test_k34_stop_put.py`, `test_k35_fsync_degraded.py` (TCP, RDMA), `test_k35_placement.py` | pass |
+| `healthy_load.py`, `leader_moves.py`, 400 ms pulse, one round per transport | 4 of 4, 0 errors, 0 `node-dial-silent`, 0 degraded |
+| `test_k106_halt_fsync_live.py`, 3 rounds per transport | 6 of 6, 0 errors, longest 6.07 to 6.12 s, 0 `node-dial-silent` |
+
+The ASan call first failed because the runner asked for `waiter_cut_*` entries, which devel's script now refuses (they
+are TSan entries only); rerun with `member_view` alone it passes. **The forced runs, the stop runs, the 13-mount
+measurement, the in-flight and read-site tests and `make test` are from `d639cfa26`** and were not rerun.
 
 ## Environment
 
@@ -108,7 +123,7 @@ and `/tmp/efs-k106-dev` (devel) a `patch.gz` and `blobs.txt` made with the two c
   `test_k190_swept_base_live.py`, `test_rdma_xprt`, the seven `test_rdma_segmented` cases and
   `test_txn_stack_frames.py`. The 15th is `test_declaration_gate` ([not run](#not-run-limits)).
 - Budget rows: `dial_marks`, `dial_all_threads`, `dial_first`, 5 s each (measured 0.17 s), replacing the three rows of
-  the scenarios they replace; net 0 s; modeled gate 1,720 of 1,750 s.
+  the scenarios they replace; net 0 s; modeled gate 1,720 of 1,750 s on `d639cfa26`, 1,721 s (223 rows) with `928afd40d` merged.
 
 ### The live tests the ruling names
 
@@ -215,8 +230,9 @@ connect says nothing there, the mark runs out and callers dial in line (the back
   `node_cache.c`).
 - A member that is slow rather than stopped, for longer than 5 s, was only forced with `SIGSTOP`.
 - Raw logs: `fcstor013:~/efs-artifacts/k106-hello-20261130/branch-d639cfa26-runs.tar.gz`, SHA-256
-  `3fb52eea044515a4aa57ba6a3e8fab1577a7aa1e4a0217a2c9f58814663566d3` (before-runs on `d60ecf587` beside it,
-  `SHA256SUMS`).
+  `3fb52eea044515a4aa57ba6a3e8fab1577a7aa1e4a0217a2c9f58814663566d3`; `final-d1b57d6af-runs.tar.gz`,
+  `52555e01fff2b6b10357245fa2270549d7b0d0243ccaedf310dd3a9adb7ddade` (before-runs on `d60ecf587` and the merged-head
+  unit logs beside them, `SHA256SUMS`).
 
 ## Proposed K106 text
 
