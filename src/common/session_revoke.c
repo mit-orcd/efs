@@ -226,6 +226,8 @@ struct sess_stage {
     uint64_t left[EFS_SESSION_BITS / 64];
     uint32_t failed;
     uint64_t reason; /* salt of the reply that failed the stage */
+    uint64_t waited; /* the certified wait a stopping failure followed: its outcome is unknown */
+    uint64_t visited[EFS_SESSION_BITS / 64]; /* cleanup shards whose step ended: proved empty, cleaned, refused */
     const char *phase;
     struct efs_msg_raft_mkfs_reply last;
 };
@@ -241,6 +243,10 @@ static void sess_stage_fail(struct sess_stage *st, int stop, int rc, uint32_t sh
     st->rc = rc;
     st->failed = shard;
     st->phase = phase;
+    if (stop && reason) { /* a stop after a certified wait: the step may have applied, so the wait says nothing now */
+        st->waited = reason;
+        reason = 0;
+    }
     st->reason = reason ? reason : r->salt;
     st->last = *r;
 }
@@ -273,6 +279,7 @@ static int sess_item_step(struct sess_stage *st, uint32_t i,
         else
             __atomic_fetch_add(&st->probe_failed, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&st->pending, (uint32_t)__builtin_popcountll(pending), __ATOMIC_RELAXED);
+        __atomic_fetch_or(&st->visited[u->word], u->mask & ~pending, __ATOMIC_RELAXED);
         *phase = "cleanup";
         int held = EFS_OK;
         for (uint32_t b = 0; b < 64; b++) {
@@ -284,14 +291,17 @@ static int sess_item_step(struct sess_stage *st, uint32_t i,
             rc = efs_session_cleanup_bounded(st->rpc, st->uuid, st->old_epoch, sh, 0, once, r, last_wait_reason);
             if (rc == EFS_OK)
                 rc = efs_session_cleanup_bounded(st->rpc, st->uuid, st->old_epoch, sh, 1, once, r, last_wait_reason);
-            if (rc == EFS_OK)
+            if (rc == EFS_OK) {
+                __atomic_fetch_or(&st->visited[u->word], 1ull << b, __ATOMIC_RELAXED);
                 continue;
+            }
             /* No answer, no leader or an unknown outcome stops the stage. */
             if (rc != EFS_ERR_BUSY || r->rc != EFS_ERR_BUSY || !*last_wait_reason)
                 return rc;
             pthread_mutex_lock(&st->mu);
             sess_stage_fail(st, 0, rc, sh, *phase, *last_wait_reason, r);
             st->left[sh / 64u] |= 1ull << (sh % 64u);
+            __atomic_fetch_or(&st->visited[u->word], 1ull << b, __ATOMIC_RELAXED);
             __atomic_store_n(&st->refused, st->refused + 1, __ATOMIC_RELAXED);
             pthread_mutex_unlock(&st->mu);
             held = SESS_REFUSED;
@@ -446,7 +456,9 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     struct efs_msg_raft_mkfs_reply r = {.leader_hint = -1};
     uint32_t ssh, epoch = 0, old_epoch = 0, state = 0, word, ntouch = 0, nunit = 0, stopped = 0;
     uint32_t cleaned = 0, probe_failed = 0;
-    const char *reason = "";
+    const char *reason = "", *waited = "";
+    uint64_t todo[EFS_SESSION_BITS / 64] = {0};
+    uint32_t unfinished = 0;
     static __thread struct sess_unit units[2 * (EFS_SESSION_BITMAP / 8u)];
     struct sess_stage stage;
     uint64_t t0 = sess_now_ms(), t_fence = 0, t_cleanup = 0, mark;
@@ -540,7 +552,14 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     probe_failed = stage.probe_failed;
     if (rc != EFS_OK) {
         stopped = stage.failed;
-        reason = efs_session_cleanup_reason(stage.reason, rc);
+        reason = stage.waited ? "outcome-unknown" : efs_session_cleanup_reason(stage.reason, rc);
+        if (stage.waited)
+            waited = efs_session_cleanup_reason(stage.waited, EFS_ERR_BUSY);
+        for (uint32_t i = 0; i < nunit; i++)
+            todo[units[i].word] |= units[i].mask & ~stage.visited[units[i].word];
+        todo[stopped / 64u] &= ~(1ull << (stopped % 64u)); /* the stop line names it */
+        for (uint32_t w = 0; w < EFS_SESSION_BITS / 64; w++)
+            unfinished += (uint32_t)__builtin_popcountll(todo[w]);
         goto out;
     }
     memset(payload, 0, sizeof(payload));
@@ -570,8 +589,33 @@ out:
         res->cleaned = cleaned;
         res->probe_failed = probe_failed;
         res->reason = reason;
+        res->waited = waited;
+        res->unfinished = unfinished;
+        memcpy(res->todo, todo, sizeof(res->todo));
         res->refused = stage.refused;
         memcpy(res->left, stage.left, sizeof(res->left));
     }
     return rc;
+}
+
+void efs_session_revoke_report(FILE *f, const char *pfx, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                               const struct efs_session_revoke_result *res)
+{
+    char hex[2 * EFS_OPID_UUID_LEN + 1];
+
+    for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
+        snprintf(hex + 2 * i, 3, "%02x", uuid[i]);
+    /* The first refused shard is the one the stop line names. */
+    for (uint32_t sh = 0; sh < EFS_SESSION_BITS; sh++)
+        if ((res->left[sh / 64] >> (sh % 64) & 1) && sh != res->shard)
+            fprintf(f, "%ssession cleanup refused: uuid=%s epoch=%u shard=%u (another fence does not clean it)\n",
+                    pfx, hex, res->old_epoch, sh);
+    if (!res->unfinished)
+        return;
+    fprintf(f, "%ssession cleanup unfinished: uuid=%s epoch=%u shards=%u list=", pfx, hex, res->old_epoch,
+            res->unfinished);
+    for (uint32_t sh = 0, n = 0; sh < EFS_SESSION_BITS; sh++)
+        if (res->todo[sh / 64] >> (sh % 64) & 1)
+            fprintf(f, n++ ? ",%u" : "%u", sh);
+    fprintf(f, "; resume each with cleanup-leases and cleanup-appends <uuid> <epoch> <shard>\n");
 }

@@ -87,7 +87,8 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
             if(uncertified||(late==2&&refused_calls[sh]==2)){r->index=5;failed_once=1;}
             if(late==1&&refused_calls[sh]==2){failed_once=1;pthread_mutex_unlock(&mu);leave();return r->rc=EFS_ERR_NET;}
             pthread_mutex_unlock(&mu);leave();
-            r->salt=EFS_MD_SESSION_APPEND_WAIT_OPEN;return r->rc=EFS_ERR_BUSY;
+            r->salt=r->index?0xdead:EFS_MD_SESSION_APPEND_WAIT_OPEN; /* an uncertified BUSY carries no certified salt */
+            return r->rc=EFS_ERR_BUSY;
         }
         cleaned[sh][1]++;
         pthread_mutex_unlock(&mu);leave();r->salt=1;return r->rc=EFS_OK;
@@ -151,6 +152,16 @@ static void progress(void *ctx,const char *stage,uint32_t done,uint32_t total)
     if(done>*top)*top=done;
     pthread_mutex_unlock(&mu);
 }
+static struct efs_session_revoke_result lr;
+static int todo_has(uint32_t sh){return lr.todo[sh/64]>>(sh%64)&1;}
+static const char *report_text(void)
+{
+    static char text[16384];uint8_t uuid[16]={9};
+    FILE *f=tmpfile();assert(f);
+    efs_session_revoke_report(f,"efs: ",uuid,&lr);
+    fflush(f);rewind(f);size_t n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
+    return text;
+}
 static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
 {
     memset(fenced,0,sizeof(fenced));memset(acked,0,sizeof(acked));memset(cleaned,0,sizeof(cleaned));
@@ -176,7 +187,17 @@ static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
         want_left++;waited+=refused_calls[sh]==2;
         assert(cleaned[sh][0]==1&&!cleaned[sh][1]&&refused_calls[sh]>=1&&refused_calls[sh]<=2);
     }
-    assert(res.refused==want_left);res_refused=res.refused;
+    assert(res.refused==want_left);res_refused=res.refused;lr=res;
+    /* K205: a shard the stopped stage left unfinished (never taken, or stopped at by another worker) is listed, never the stop's shard or a refused one. */
+    unsigned nu=0;
+    for(unsigned w=0;w<EFS_SESSION_BITS/64;w++)nu+=__builtin_popcountll(res.todo[w]);
+    assert(res.unfinished==nu&&(!nu||!strcmp(res.phase,"cleanup")));
+    for(unsigned i=0;i<N;i++)if(todo_has(shard_of(i)))assert(shard_of(i)!=res.shard&&!(res.left[shard_of(i)/64]>>(shard_of(i)%64)&1));
+    if(expect&&!strcmp(res.phase,"cleanup")) {
+        /* no answer after a certified wait says outcome-unknown and names the wait; an uncertified BUSY names itself */
+        assert(late==1?!strcmp(res.reason,"outcome-unknown")&&!strcmp(res.waited,"append-open-by-other-session"):!*res.waited);
+        if(late==2||uncertified)assert(!strcmp(res.reason,"uncertified-busy"));
+    } else assert(!*res.waited&&!nu);
     if(want_left&&!fail_clean) {
         /* Every other shard is clean; at one worker only the first refusal is waited for. */
         for(unsigned i=0;i<N;i++)if(!refusing(shard_of(i)))assert(cleaned[shard_of(i)][0]==1&&cleaned[shard_of(i)][1]==1);
@@ -211,7 +232,13 @@ int main(void)
     /* K205: shard 21 is the second of five in the first unit (word 0, odd); shard_of(N/3) is in a far later one. */
     assert(touched(7)&&touched(21)&&touched(35));
     refuse[0]=21;refuse[1]=shard_of(N/3);
-    run(0,EFS_ERR_BUSY,"cleanup",21);assert(refused_calls[21]==2&&refused_calls[refuse[1]]==1);
+    run(0,EFS_ERR_BUSY,"cleanup",21);assert(refused_calls[21]==2&&refused_calls[refuse[1]]==1&&!lr.unfinished);
+    {   /* the stop line names the first refused shard: the lines name the uuid and the other shard once */
+        const char *t=report_text();char want[96];
+        assert(!strstr(t,"shard=21 (")&&!strstr(t,"unfinished"));
+        snprintf(want,sizeof(want),"efs: session cleanup refused: uuid=09000000000000000000000000000000 epoch=%u shard=%u (",lr.old_epoch,refuse[1]);
+        assert(strstr(t,want));
+    }
     run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);
     refuse_all=1;run(0,EFS_ERR_BUSY,"cleanup",7);run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);refuse_all=0;
     /* A failure that stops the stage is what is reported, with the refused shard still listed. */
@@ -225,6 +252,11 @@ int main(void)
     refuse[1]=shard_of(N/3);
     for(late=1;late<=2;late++) {
         run(0,EFS_ERR_BUSY,"cleanup",21);assert(!res_refused&&refused_calls[21]==2&&!refused_calls[refuse[1]]);
+        assert(todo_has(refuse[1])&&todo_has(35)&&!todo_has(21)&&lr.unfinished>1); /* one worker: the shards after 21 */
+        {   char want[64];const char *t=report_text();
+            snprintf(want,sizeof(want),"session cleanup unfinished: uuid=09000000000000000000000000000000 epoch=%u shards=%u list=",lr.old_epoch,lr.unfinished);
+            assert(strstr(t,want)&&strstr(t,",35,")&&strstr(t,"; resume each with cleanup-leases and cleanup-appends"));
+        }
         run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);assert(!res_refused);
     }
     late=0;refuse[0]=refuse[1]=EFS_SESSION_BITS;probe_fail=0;

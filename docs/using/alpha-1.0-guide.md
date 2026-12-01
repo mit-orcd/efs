@@ -268,7 +268,8 @@ the [failure route](../how-it-works/failure-routes.md#append-foreign-open):
    holds the rows now: retry the write and fence nothing.
 3. Fence: `efs-mgmt raft-session NODE:PORT fence UUID`. If it prints
    `session cleanup incomplete`, resume it with `cleanup-leases` and
-   `cleanup-appends` as that message says.
+   `cleanup-appends` as that message says, for the named shard and for every
+   shard on its `session cleanup refused` and `session cleanup unfinished` lines.
 
 With one member down the fence still completes (K163, K168): the command
 keeps its 15 s deadline for BEGIN, the session reads and the final ACK, retries

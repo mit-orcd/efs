@@ -55,7 +55,8 @@ In the cleanup stage only, a shard that ends on a certified refusal (a `BUSY` th
 nothing) no longer stops the stage: the unit goes on to its next shard and the workers take the next unit.
 
 * Anything else still stops it as before: no answer, no leader, a `BUSY` whose outcome is unknown, any other error.
-  That failure is then the one reported, and the shards not tried are not listed.
+  That failure is then the one reported. Every other shard left without a finished step (never taken, or stopped at by
+  another worker) is listed in one `session cleanup unfinished` line (follow-up, below).
   This includes a shard whose budget ends, after a certified wait, on a request with no answer or on an uncertified
   `BUSY`: the step may have applied. Review found that the first version of the fix (up to `9a222baf4`) counted both
   as a refusal and printed the shard as refused.
@@ -64,6 +65,25 @@ nothing) no longer stops the stage: the unit goes on to its next shard and the w
   its certified refusal is its answer. A step already waiting keeps its 20 s.
 * The revoke still fails (exit 1, the same `session cleanup incomplete` line). It adds
   `session cleanup refused: epoch=<E> shard=<S>` per shard left (`efs: ...` and `refused=<n>` from a mount's unmount).
+  A lease-phase refusal skips that shard's append phase (by reading).
+
+## Follow-up after the review (branch `claude/k205-followups`)
+
+* **No answer after a certified wait.** When the budget of a step ends with no answer after a certified wait, the stage
+  stops as before, but the `session cleanup incomplete` line now prints `reason=outcome-unknown waited=<the wait's
+  reason>` instead of the wait's reason as if nothing had changed (it printed `reason=append-open-by-other-session`
+  there). An uncertified `BUSY` names itself (`uncertified-busy`). The first words of the line are unchanged. The
+  unmount line carries the same two fields.
+* **Shards left.** One line `session cleanup unfinished: uuid=<U> epoch=<E> shards=<n> list=<s,s,...>; resume each
+  with cleanup-leases and cleanup-appends <uuid> <epoch> <shard>` names every touched shard whose step did not finish
+  and is neither the stop line's shard nor a refused one (`efs: ` prefix and `unfinished=<n>` from a mount). A shard
+  the probe proved empty or that was cleaned is not listed. A second worker that stopped at another shard in the same
+  stage is listed too, since that shard is not clean.
+* **The refused lines carry the uuid**, and the first refused shard, which the stop line already names, is not printed a
+  second time.
+* Checks: `test_session_revoke_parallel.py` (the unfinished set, the reason and the printed lines, with a stub that
+  gives an uncertified `BUSY` no certified salt), `test_session_fence_finish.py` mode 4, `test_k114_read_sites.py` and
+  the mutants script: 18 of 18 refused (13 before, five new).
 
 Duration of a failed revoke, by reading: about 20 s plus the steps in flight before; now up to about 40 s (a step begun
 just before the first refusal) plus one request for each remaining refused shard over 16 workers. Progress is reported

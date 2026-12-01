@@ -2058,10 +2058,9 @@ static int cmd_raft_session_fence(const char *host, uint16_t port,
     struct efs_session_revoke_result res;
     int rc = efs_session_revoke(&rpc, uuid, &res), st;
     if (rc != EFS_OK && !strcmp(res.phase, "cleanup"))
-        fprintf(stderr,"session cleanup incomplete: epoch=%u shard=%u rc=%d reason=%s; resume cleanup-leases and cleanup-appends for that epoch/shard\n",res.old_epoch,res.shard,rc,res.reason);
-    for (uint32_t sh = 0; rc != EFS_OK && sh < EFS_SESSION_BITS; sh++)
-        if (res.left[sh / 64] >> (sh % 64) & 1)
-            fprintf(stderr,"session cleanup refused: epoch=%u shard=%u (another fence does not clean it)\n",res.old_epoch,sh);
+        fprintf(stderr,"session cleanup incomplete: epoch=%u shard=%u rc=%d reason=%s%s%s; resume cleanup-leases and cleanup-appends for that epoch/shard\n",
+                res.old_epoch,res.shard,rc,res.reason,*res.waited?" waited=":"",res.waited);
+    if (rc != EFS_OK) efs_session_revoke_report(stderr,"",uuid,&res);
     if (rc != EFS_OK) fprintf(stderr,"session fence incomplete: phase=%s epoch=%u rc=%d%s\n",res.phase,res.epoch,rc,
                               rc==EFS_ERR_NOT_PRIMARY?" (no member admitted the request: members were down, or refused the protocol declaration)":"");
     st = 0;
