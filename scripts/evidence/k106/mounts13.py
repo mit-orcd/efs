@@ -81,16 +81,18 @@ try:
     for line in ss('-a', f'dport = :{port}'):
         seen[line.split()[3]] = float('inf')  # open before the stop: not an attempt
     attempts = []  # (time, process)
-    full = None
+    full, queue = None, [0, 0]
     t_stop = time.time()
     c.procs[3].send_signal(signal.SIGSTOP)
     try:
         while time.time() < t_stop + HOLD:
             now = time.time()
             q = ss('-l', f'sport = :{port}')
-            if full is None and q and int(q[0].split()[1]) >= int(q[0].split()[2]) > 0:
+            assert len(q) == 1, q
+            queue = [int(x) for x in q[0].split()[1:3]]  # connections waiting for accept(), backlog
+            if full is None and queue[0] >= queue[1] > 0:
                 full = now - t_stop
-                print(f'accept queue of member 3 full after {full:.0f} s: {q[0].split()[:3]}', flush=True)
+                print(f'accept queue of member 3 full after {full:.0f} s: {queue}', flush=True)
             for line in ss('-a', '-p', f'dport = :{port}'):
                 x = line.split()
                 who = re.search(r'\("([^"]+)",pid=', line)
@@ -111,7 +113,7 @@ try:
     [t.join(timeout=max(0, deadline - time.time())) for t in ts]
     stuck = sum(t.is_alive() for t in ts)
 
-    print(f'mounts={MOUNTS} hold={HOLD}s transport={env["EFS_TRANSPORT"]} full_after={full and round(full)}s '
+    print(f'mounts={MOUNTS} hold={HOLD}s transport={env["EFS_TRANSPORT"]} full_after={"never" if full is None else f"{full:.0f}s"} last_queue/backlog={queue[0]}/{queue[1]} '
           f'ListenOverflows/Drops +{after[0] - before[0]}/+{after[1] - before[1]} (host-wide) stuck_threads={stuck}')
     cuts = sorted({0, min(60, HOLD), min(full or HOLD, HOLD), HOLD})
     spans = [(f'+{a:.0f}..{b:.0f} s' + (' queue full' if full and a >= full else ''), a, b) for a, b in zip(cuts, cuts[1:])]
