@@ -2024,9 +2024,57 @@ static void case_old_release(void)
     assert(now == t + B);
     assert(!me.own.event_ms);
     t = now;
-    assert(give_up(&me.own) == t + B);
+    assert(give_up(&me.own) == t); /* its B went in the queue: stalled_series */
     LEAVE(me);
     release(&Bx);
+}
+
+/* K171: what an operation spent in a queue with nothing advancing comes out of
+ * the B of the waits it begins next, until it advances. */
+static void ev_pass_silent(void *p) { release(p); }
+static void case_stalled_series(void)
+{
+    for (int advance = 0; advance < 3; advance++) {
+        reset();
+        holder(&Bx);
+        struct efs_wait_scope me;
+        uint64_t t = now;
+        at_time(t + B / 2, ev_pass_silent, &Bx);
+        ENTER(me);
+        assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_OK && now == t + B / 2);
+        now += 3;
+        if (advance == 0) {
+            assert(give_up(&me.own) == t + B);   /* what is left of one B */
+        } else {
+            if (advance == 1)
+                efs_wait_event();
+            else
+                efs_wait_operation_moved(now);
+            uint64_t at = ++now;
+            assert(give_up(&me.own) == at + B);  /* a whole one again */
+        }
+        efs_qlock_unlock(&lock);
+        LEAVE(me);
+    }
+    /* The holder's event while queued is where the stall starts. */
+    reset();
+    holder(&A);
+    struct efs_wait_scope me;
+    uint64_t t = now;
+    at_time(t + B / 4, ev_event, &A);
+    at_time(t + B / 2, ev_pass_silent, &A);
+    ENTER(me);
+    assert(efs_qlock_lock(&lock, 7, "waiter") == EFS_OK && now == t + B / 2);
+    assert(give_up(&me.own) == t + B / 4 + B);
+    efs_qlock_unlock(&lock);
+    LEAVE(me);
+    /* Time outside a queue does not count. */
+    reset();
+    ENTER(me);
+    now += 3 * B;
+    t = now;
+    assert(give_up(&me.own) == t + B);
+    LEAVE(me);
 }
 
 /* The queue moving renews the wait behind it, and only that wait; the last
@@ -2422,7 +2470,7 @@ int main(int argc, char **argv)
         K(line_refused_renews_nobody),
         K(own_wakes), K(counted_at_close), K(filtered_wakes), K(line_wakes_head), K(watch_wakes), K(slot_wakes), K(missed_wake),
         K(handoff), K(merge), K(moved), K(joined_job), K(old_release),
-        K(queue_moves), K(no_overtake), K(cancel), K(cancel_ask), K(cancel_before_sleep),
+        K(queue_moves), K(stalled_series), K(no_overtake), K(cancel), K(cancel_ask), K(cancel_before_sleep),
         K(cancel_sleeping), K(cancel_lock), K(reported_once),
         K(short_wait_silent), K(timeout_log), K(thread_cancel),
     };
@@ -2804,7 +2852,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 66\n' in r.stdout, r.stdout
+        assert 'RAN 67\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

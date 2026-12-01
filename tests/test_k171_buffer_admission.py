@@ -32,7 +32,7 @@ uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 /* The shape of the admission loop: reset, try, wait. A storm is a notification
  * before every wait. It holds what it reserved until told to go. */
 struct writer {
-    pthread_t th; uint64_t bytes, end; int scoped, storm; int rc, done, go, stormed;
+    pthread_t th; uint64_t bytes, end, next; int scoped, storm; int rc, done, go, stormed;
 };
 static void *admit(void *arg) {
     struct writer *c = arg;
@@ -50,6 +50,11 @@ static void *admit(void *arg) {
         if (c->rc != EFS_OK) break;
     }
     efs_buf_pressure_end(&w);
+    if (c->scoped) { /* when a wait the call begins now would give up */
+        struct efs_wait next;
+        efs_wait_begin(&next);
+        c->next = efs_wait_until(&next, NULL);
+    }
     STORE(c->done, 1);
     UNTIL(LOAD(c->go));
     efs_buf_unreserve();
@@ -187,6 +192,8 @@ static void an_acknowledged_put_renews_the_queue(void) {
     drop(); drop(); hold_mb(30); drop(); advance(0, 2);
     advance(B / 10, 0); end(&a); end(&b);    /* B after the last PUT */
     assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
+    /* Their B went in the queue since that PUT: the drain either runs next gets none of its own. */
+    assert(a.next == fake_now && b.next == fake_now);
     /* One that never fits holds nobody out: the PUTs of the others' writes do not keep it. */
     struct writer never = { .bytes = 40 * MB, .scoped = 1 };
     block(&never);

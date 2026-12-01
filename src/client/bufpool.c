@@ -298,6 +298,7 @@ int efs_buf_pressure_wait(uint64_t end_ms)
     pthread_mutex_lock(&g_bp_mu);
     for (;;) {
         efs_wait_moved(&w->wait, w->moved_ms);
+        efs_wait_operation_moved(w->moved_ms); /* room came nearer */
         /* In a scope the wait ends without movement, notified or not. The
          * condition comes first: the head whose room is there is not refused. */
         if (efs_wait_current()) {
@@ -318,6 +319,8 @@ int efs_buf_pressure_wait(uint64_t end_ms)
         if (rc != EFS_OK)
             break;
     }
+    /* Queued with the room no nearer: the drains this writer runs next share the wait's B. */
+    efs_wait_operation_stalled(&w->wait);
     pthread_mutex_unlock(&g_bp_mu);
     return rc;
 }

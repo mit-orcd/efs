@@ -127,15 +127,32 @@ static void relays_wake(struct efs_progress *rec)
             sleeper_wake(s);
 }
 
+/* Whether this raised *p to at. */
+static int ms_raise(uint64_t *p, uint64_t at)
+{
+    uint64_t old = load(p);
+    do {
+        if (old >= at)
+            return 0;
+    } while (!__atomic_compare_exchange_n(p, &old, at, 0, __ATOMIC_ACQ_REL,
+                                          __ATOMIC_ACQUIRE));
+    return 1;
+}
+
+/* The later of floor and the operation's last advance. */
+static uint64_t advanced_at(const struct efs_progress *rec, uint64_t floor)
+{
+    uint64_t event = load(&rec->event_ms), moved = load(&rec->moved_ms);
+    if (event > floor)
+        floor = event;
+    return moved > floor ? moved : floor;
+}
+
 /* An event: only a rise wakes. */
 static void stamp(struct efs_progress *rec, uint64_t at)
 {
-    uint64_t old = load(&rec->event_ms);
-    do {
-        if (old >= at)
-            return;
-    } while (!__atomic_compare_exchange_n(&rec->event_ms, &old, at, 0,
-                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    if (!ms_raise(&rec->event_ms, at))
+        return;
     pthread_mutex_lock(&state_mu);
     rec_wake(rec, EVENT);
     pthread_mutex_unlock(&state_mu);
@@ -486,7 +503,26 @@ void efs_progress_hand_over(struct efs_progress *slot,
 void efs_wait_begin(struct efs_wait *w)
 {
     memset(w, 0, sizeof(*w));
-    w->since_ms = efs_wait_now_ms();
+    w->since_ms = w->from_ms = efs_wait_now_ms();
+    if (t_scope && !t_scope->follow_only) {
+        uint64_t stalled = load(&t_scope->rec->stalled_ms);
+        if (stalled && advanced_at(t_scope->rec, stalled) == stalled)
+            w->from_ms = stalled;
+    }
+}
+
+void efs_wait_operation_moved(uint64_t at_ms)
+{
+    if (t_scope)
+        ms_raise(&t_scope->rec->moved_ms, at_ms);
+}
+
+void efs_wait_operation_stalled(const struct efs_wait *w)
+{
+    if (!t_scope || t_scope->follow_only)
+        return;
+    struct efs_progress *rec = t_scope->rec;
+    ms_raise(&rec->stalled_ms, advanced_at(rec, w->from_ms));
 }
 
 void efs_wait_moved(struct efs_wait *w, uint64_t at_ms)
@@ -545,7 +581,7 @@ static uint64_t look(struct efs_wait *w, const struct efs_progress *source)
         else
             step_drop(&w->behind, 0);
     }
-    uint64_t until = (w->seen_ms > w->since_ms ? w->seen_ms : w->since_ms) +
+    uint64_t until = (w->seen_ms > w->from_ms ? w->seen_ms : w->from_ms) +
                      EFS_WAIT_B_MS;
     w->plain_ms = until;
     /* A step that closed without progress during this wait, after what it has
@@ -989,6 +1025,7 @@ static int qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
     }
     qlock_source(l, &me, &source); /* before this record can be the holder's */
     efs_wait_end(&w, &source);
+    efs_wait_operation_stalled(&w);
     qlock_unqueue(l, &me);
     if (rc == EFS_OK)
         qlock_take(l, ino, op);

@@ -16,6 +16,13 @@
  * event passes up a chain of waiters unchanged and waiters in a cycle cannot
  * renew each other.
  *
+ * Waits in series. After a wait in a queue (an efs_qlock, the cache room line)
+ * the operation is stalled since its last advance in that wait (its record's
+ * event or efs_wait_operation_moved), or the wait's start if none: a wait it
+ * begins from then on starts there, not at "now", until a newer advance. So a
+ * call behind a silent holder gives its own work what is left of one B, not
+ * another (K171). Time outside queues never counts.
+ *
  * Steps. A source inside a step that has its own bound, ending at or after the
  * waiter's expiry, keeps the waiter while it is in that step; at the latest B
  * after the step's end (a step that overran). One step end counts per event, and
@@ -27,8 +34,8 @@
  * end and B; and when the longer step ends first, it goes back to the shorter.
  * Steps are ordered by a counter, not the clock.
  *
- * The longest wait on one source after its last event, or after the wait began
- * if later ("seen"), with L the longest step bound the source uses and d the
+ * The longest wait on one source after its last event, or after the wait's
+ * start if later ("seen"), with L the longest step bound the source uses and d the
  * time one wake of the sleeper, with the relock of its mutex, takes to reach its
  * look (the first one is due at seen + B):
  *   the first counted step is open at a look no later than that one, so it ends
@@ -141,6 +148,7 @@ struct efs_watch;
 /* Zero one to use it as a hand-over slot. */
 struct efs_progress {
     uint64_t event_ms; /* monotonic ms of the last event; 0 none */
+    uint64_t moved_ms, stalled_ms; /* see "Waits in series" */
     uint64_t step_end_ms, step_bound_ms; /* the latest-ending open step */
     uint64_t step_seq;   /* that step's place in the order of steps */
     uint64_t step_since; /* the oldest open step's; 0 none */
@@ -212,7 +220,8 @@ void efs_progress_hand_over(struct efs_progress *slot,
                             const struct efs_progress *from);
 
 struct efs_wait {
-    uint64_t since_ms;
+    uint64_t since_ms;      /* when it began */
+    uint64_t from_ms;       /* where its B starts: since_ms, or the stall's */
     uint64_t seen_ms;       /* newest source event or movement */
     uint64_t step_used_ms;  /* the step end counted since that */
     uint64_t step_used_seq; /* that step's place in the order of steps */
@@ -236,6 +245,12 @@ void efs_wait_done(struct efs_wait *w);
  * this wait, never a record. Only movement toward a target fixed when the wait
  * began counts. */
 void efs_wait_moved(struct efs_wait *w, uint64_t at_ms);
+/* Movement the current operation as a whole benefits from, though no event of
+ * its own: the cache room it queues for came nearer. Success only: a release
+ * or a job gone after a failure is none. */
+void efs_wait_operation_moved(uint64_t at_ms);
+/* w was spent in a queue: see "Waits in series". */
+void efs_wait_operation_stalled(const struct efs_wait *w);
 /* Monotonic ms at which the wait expires as things stand; 0 = never. source is
  * NULL (only time passes) or the current operation's own record (a retry loop or
  * a sleep of its own). Another record is looked at by efs_wait_cond only. */
