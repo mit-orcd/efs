@@ -1,7 +1,9 @@
 # A stop ends the rejoin thread's pause at once (Dec 1)
 
-**Verdict: PASS on fcstor007 for the unit cases, two mutants, TSan runs and member stop times. NOTRUN: a whole gate, the
-ASan list, a real (non-loopback) cluster.** Ruled by the coordinator on Nov 30 / Dec 1 after the K96 start-and-stop
+**Verdict: PASS on fcstor007 for the unit cases, two mutants, load, the sanitizer entries named below and member stop
+times. The whole suite in a namespace has one failure devel's run did not, `test_k109_stalled_member_unmount.py`; devel
+fails the same way when repeated ([below](#whole-suite-and-the-k109-stop)). NOTRUN: a gate outside a namespace, the full
+sanitizer lists, a real (non-loopback) cluster.** Ruled by the coordinator on Nov 30 / Dec 1 after the K96 start-and-stop
 measurement: a sleep in product code that a stop cannot end. Linked rows: K96 (the test that showed it), K1/W145 (a
 stop is bounded).
 
@@ -63,11 +65,41 @@ the median but noisy; the `together` stop 1 was one 50 ms look later in the seco
 The K96 test itself runs writers for longer than the pause, so by its stop a joiner's thread has normally ended: no gain
 is claimed for that test.
 
+## Whole suite and the K109 stop
+
+`make test-all` through `scripts/make_test_summary.sh`, 8 jobs, fcstor007, one private network, mount and pid namespace
+per run (`scripts/evidence/rejoin-wait/gate.sh`), 990 commands each:
+
+| Tree | FAIL | NOTRUN | Over budget |
+| --- | --- | --- | --- |
+| branch: `57058bbe5` plus the `src` and `tests` diff | 19 | 4 | 8 |
+| devel `8e31fc39d` (differs from `57058bbe5` in the K96 test, its harness and documents) | 18 | 4 | 6 |
+
+The 18 devel failures are the same 18 commands on the branch (RDMA programs, tests that time out waiting for a child in
+the pid namespace, `posix_expiry.py --private`, and others; none passes on one tree and fails on the other). The 19th is
+K109's `--sigstop` case: node 1's stop was forced after 50 s in phase `raft-host` (`rc=3`). The two extra over-budget
+rows on the branch: `test_query_delta` 5.1 of 5 s, `test_k96_status_slots_live.py` 11.0 of 10 s.
+
+The case alone, 8 per tree at once (`scripts/evidence/rejoin-wait/k109-rep.sh`):
+
+| Series | devel forced | branch forced |
+| --- | --- | --- |
+| 48 runs per tree | 0 | 2 |
+| 112 runs per tree, stacks captured 42 s after the SIGTERM (`scripts/evidence/rejoin-wait/k109-dbg-patch.py`) | 4 | 3 |
+
+Orderly stops took 35.1 to 35.6 s on both trees (first series). All 7 captured forced stops, 4 on devel, show the
+same two stacks: the teardown thread in `server_raft_host_stop` joining, and a `host_sender` in `server_peer_conn_new`
+-> `peer_connect` -> `efs_conn_declare` -> `recv`, dialing the frozen member. So this is older than this change and not
+in code it touches. In the user's terms: `SIGTERM` to a member while another member is stopped (accepts, never answers)
+can end with exit status 3 instead of 0 after 50 s; the log says `put_sync`, `reclaim_journal` and `usage_flush` were
+done. By reading, the dial is not armed with a cut flag, so the stop cannot end it before its 30 s receive timeout; not
+fixed here. (The `--silent2` case, repeated by mistake first, passed 80 of 80 on each tree.)
+
 ## Reproduce
 
-`scripts/evidence/rejoin-wait/run.sh` (header: the three inputs and the work directory), then `load.sh` in the same
-directory. The probe is
-`git show 804eaea3e:scripts/evidence/k96/k96-setup-probe.py`. About 9 minutes. Raw logs and inputs: ORCD
+`scripts/evidence/rejoin-wait/run.sh` (header: the three inputs and the work directory), then
+`scripts/evidence/rejoin-wait/load.sh`. The probe is
+`git show 804eaea3e:scripts/evidence/k96/k96-setup-probe.py`. About 9 minutes; `gate.sh` about 20 minutes per tree. Raw logs and inputs: ORCD
 `~/efs-artifacts/rejoin-wait-20261201/` (`SHA256SUMS`); no build trees are kept.
 
 ## Left alone
