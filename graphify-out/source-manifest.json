@@ -2857,7 +2857,7 @@
     "docs/using/alpha-1.0-surface.md": "eb903386f5b12ac8209a6224912cd8d5a500b391fad28207c716af105d58620e",
     "docs/using/benchmarks.md": "3f444b5bd106ee68f3588eec58db1b9f3b2561931aa7ed521eeea61a622805a9",
     "docs/using/efs-commands.md": "46d6349308feb56e1748ab85f9563d92b4c407493971f2b16275dfc3ca2ce9d0",
-    "docs/using/power-user.md": "5985ca6e99b62506c23f3e6cd5166af711bba023cae2d3b8fa1072dcdbe4d607",
+    "docs/using/power-user.md": "9e6d72c7b36032655c73fe966ea41bb89be4b1a14e1ae7c4d60321a91dedc59b",
     "docs/using/quickstart.md": "1dd489385c52c25f597323799ce166ba05e21545150933f2de354b3399493414",
     "docs/using/v030-candidate.md": "3d118a12771046de4f9602445cf944b354a0577402dc658da53758cc847aef7a",
     "include/efs/batch_obs.h": "1735b9e8db75c29224c2fda10c817ab1e007c3c3bec5749d5387943c75776b32",
@@ -5693,5 +5693,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a3a19e4421530d3ae6b83587a0cf3fad96e2458f"
+  "source_commit": "d0b45490da28866025209fab3b966bdccb3cf85e"
 }
