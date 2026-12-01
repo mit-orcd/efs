@@ -40,7 +40,11 @@ the rule: scripts/evidence/k201/repro.py late).
   hold: no later REPORT names the chunk, each claims size 0, and the second mount reads the 100 stored bytes. After it:
   close() and fsync() return EIO and the second mount reads the same. ftruncate(100), 200 bytes at 100, fsync(): the
   second mount reads 300 bytes.
-Arguments: the cases to run (default all but dropped and window). On a tree without the rule new, killed and rewrite fail and overwrite and
+- tail (run by name, no gate row): window's writes, but the held PUT is never released: the hook ends it after 8 s as a
+  failure before it sends, and the chunk is dirtied again with the given-up bytes in it. close() and fsync() return EIO,
+  ftruncate(300) succeeds, and both mounts read zeros from the old size 100 up; below it the written bytes. Then
+  ftruncate(100) ends the error.
+Arguments: the cases to run (default all but dropped, window and tail). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
 """
 import errno, itertools, os, re, signal, sys, tempfile, threading, time
@@ -53,8 +57,8 @@ from k33_daemons import Cluster, Mount, fuse_ok, payload
 if not fuse_ok():
     print('K201 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
-ALL = ['new', 'killed', 'overwrite', 'hole', 'rewrite', 'dropped', 'window']
-CASES = sys.argv[1:] or ALL[:5]  # dropped has its own gate row; window has none, it is run by name
+ALL = ['new', 'killed', 'overwrite', 'hole', 'rewrite', 'dropped', 'window', 'tail']
+CASES = sys.argv[1:] or ALL[:5]  # dropped has its own gate row; window and tail have none, run by name
 assert set(CASES) <= set(ALL), CASES
 BLK, N = 1 << 17, 8
 SIZE, TAIL = N * BLK, b'x'
@@ -76,6 +80,10 @@ def held_writer(name):
     os.mkfifo(fifo)
     release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
     return fault_writer(name, EFS_FAULT_U1_HOLD=str(hold)), hold, fifo, release
+
+
+def shape(v):
+    return v[0], ''.join(f'{chr(c) if c else "0"}x{len(list(g))} ' for c, g in itertools.groupby(v[1])).strip()
 
 
 def result(call, *args):
@@ -314,15 +322,16 @@ try:
             assert end == (101, old[:100] + TAIL), ('mid', 'after the truncate', end[0])
             assert drops == ['100'], ('mid', 'discarded once', drops)
         w.close()
-    if 'window' in CASES:
-        with open(other.path / 'g', 'xb') as f:
-            f.write(b'g')
-        give, hold = work / 'window.giveup', work / 'window.hold'
-        fifo = work / 'window.release'
+    for case in [k for k in ('window', 'tail') if k in CASES]:
+        if not (other.path / 'g').exists():
+            with open(other.path / 'g', 'xb') as f:
+                f.write(b'g')
+        give, hold = work / f'{case}.giveup', work / f'{case}.hold'
+        fifo = work / f'{case}.release'
         os.mkfifo(fifo)
         release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-        w = fault_writer('w-window', EFS_FAULT_U1_HOLD=str(hold), EFS_FAULT_GIVE_UP=str(give))
-        fd = os.open(w.path / 'win', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        w = fault_writer(f'w-{case}', EFS_FAULT_U1_HOLD=str(hold), EFS_FAULT_GIVE_UP=str(give))
+        fd = os.open(w.path / case, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
         ino = os.fstat(fd).st_ino
         stored = b'0' * 100
         assert os.pwrite(fd, stored, 0) == 100
@@ -338,7 +347,7 @@ try:
                 os.close(os.open(w.path / 'g', os.O_RDONLY))
                 if until and not i % 64 and re.search(until, w.text()[mark:]):
                     return
-            assert not until, ('window', 'no REPORT of every file', until)
+            assert not until, (case, 'no REPORT of every file', until)
 
         closes(4000)  # primes that count: fewer closes are left to do inside the hold
         hold.write_text(f'detached 0 {fifo}\n')
@@ -359,25 +368,39 @@ try:
         after(given, rf'report-irec ino={ino} ')
         mark = len(w.text())
         closes(6000, rf'report-irec ino={ino} ', mark)  # the REPORT of the window
-        during = see(other, 'win')
+        during = see(other, case)
         log = w.text()
         assert 'u1-released' not in log, 'setup: the hold ended before the look'
         sent = re.findall(rf' report ino={ino} ci=0 .*', log[given:])
         claims = re.findall(rf' report-irec ino={ino} size=(\d+) ', log[given:])
-        os.write(release, b'R')
+        if case == 'window':
+            os.write(release, b'R')
         t.join(30)
         assert not t.is_alive(), 'close() did not return'
-        after(given, rf'u1-released phase=detached ino={ino} ci=0 rc=0\n')
+        after(given, rf'u1-released phase=detached ino={ino} ci=0 rc={0 if case == "window" else "-[0-9]+"}\n')
         got = [flushed[0], result(os.fsync, fd)]
-        ended = see(other, 'win')
+        if case == 'tail':
+            grow = [result(os.ftruncate, fd, 300), result(os.fsync, fd)]
+            kept = b'1' * 50 + b'2' * 50 + bytes(200)
+            there, here = see(other, case), os.pread(fd, 400, 0)
+            cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
+                   result(os.close, fd)]
+            grown = see(other, case)
+            print(f'K217 tail: close()/fsync() {got}; ftruncate(300)/fsync() {grow}, other mount {shape(there)}, writer '
+                  f'{shape((len(here), here))}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
+            assert got[1] == 'EIO' and grow == ['OK', 'EIO'], ('tail', 'errors', got, grow)
+            assert there == (300, kept), ('tail', 'zeros above the old size on the other mount', shape(there))
+            assert here == kept, ('tail', 'zeros above the old size on the writer', shape((len(here), here)))
+            assert cut == ['OK'] * 4 and grown == (300, kept[:100] + b'3' * 200), ('tail', 'afterwards', cut, shape(grown))
+            os.close(release)
+            w.close()
+            continue
+        ended = see(other, case)
         # the file's end is claimed again once the error ends
         cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
                result(os.close, fd)]
-        grown = see(other, 'win')
+        grown = see(other, case)
         drops = re.findall(rf'report-drop ino={ino} lost=(-?\d+) ', w.text())
-
-        def shape(v):
-            return v[0], ''.join(f'{chr(c)}x{len(list(g))} ' for c, g in itertools.groupby(v[1])).strip()
 
         print(f'K201 window: during the hold: records of the chunk sent after the give-up {len(sent)}, size claims '
               f'{claims}, other mount {shape(during)}; after it: close()/fsync() {got}, other mount {shape(ended)}, '

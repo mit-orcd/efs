@@ -17,6 +17,8 @@ span's PUT based on c289, the span's dcache body gone):
   lost        the span's own object cannot be read: fail closed (writeback
               error on the inode), release the identity, REPORT goes on
   transient   the committed image fetch is BUSY: retained, retried later
+  given up    (D71) the body is there and a byte of the chunk was given up: the replayed PUT carries nothing at or
+              past it, the published bytes there come from the fetched image; nothing below it, nothing is stored
 """
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
@@ -87,6 +89,8 @@ static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci)
 static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci)
 {struct dcache_ent *e=dcache_find_meta(s,ino,ci);return e&&e->data?e:NULL;}
 static void dcache_pin_release(struct dcache_ent *e){e->pin_held=0;}
+static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
+static void dcache_note_dirty_bytes(int64_t n){(void)n;}
 static uint64_t loss_at,loss_end;
 static void wb_error_given_up(efs_ino_t ino){(void)ino;}
 static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -119,6 +123,8 @@ static int dcache_trace_on(void){return 0;}
 static void cbase_note(const struct efs_chunk_rec *r){(void)r;}
 static void cbase_reconcile(const struct efs_chunk_rec *r,uint64_t g){(void)r;(void)g;}
 static uint32_t data_chunk_size(void){return LEN;}
+static uint64_t lost_byte=UINT64_MAX;
+uint64_t efs_client_lost_byte(efs_ino_t ino){(void)ino;return lost_byte;}
 static void dcache_install_image(struct dcache_ent *e,uint8_t *img,uint32_t len,uint64_t seq)
 {(void)e;(void)img;(void)len;(void)seq;}
 uint64_t efs_client_epoch_get(efs_ino_t ino){(void)ino;return 0;}
@@ -165,7 +171,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
-    fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
+    fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + r'''
 static void reset(void)
@@ -291,6 +297,29 @@ int main(void)
   if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7);
   free(slot.data);shown=shown_by_put=0;
  }
+ /* D71: a re-dirtied body holds bytes of a given-up write() from byte 600 on. 0: two ranges, 1: a whole image,
+  * 2: nothing of this client's below the byte. */
+ for(int shape=0;shape<3;shape++){
+  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.dirty=1;
+  memset((uint8_t *)slot.data+550,'F',150);lost_byte=(uint64_t)CI*LEN+600;slot.wend=700;
+  slot.object_gen=SPAN_A;slot.object_seq=slot.snap_seq=5;
+  if(shape==1){slot.have_base=1;slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.wend=LEN;}
+  else{slot.base_gen=OLD_BASE;slot.nrange=1;slot.roff[0]=550;slot.rlen[0]=150;}
+  if(shape==0){slot.nrange=2;slot.roff[1]=100;slot.rlen[1]=4;}
+  if(shape==2){slot.roff[0]=600;slot.rlen[0]=100;}
+  assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK);
+  if(shape==2){assert(!nput&&!fetches&&!slot.dirty&&!dcache_unpublished(&slot));}
+  else{
+   assert(nput==1);
+   for(uint32_t i=0;i<LEN;i++){
+    int own=shape==1?i<600:(i>=100&&i<104)||(i>=550&&i<600);
+    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):'P'));
+   }
+   assert(put_end==600&&put_bg==NEW_BASE);
+  }
+  free(slot.data);
+ }
+ lost_byte=UINT64_MAX;
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;
  built=round_after_stale(&rc,&rec);

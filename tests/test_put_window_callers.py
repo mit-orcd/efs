@@ -5,6 +5,7 @@ The flusher functions are cut out of src/client/write.c and compiled with the
 REAL src/client/put_window.c; the cache, the PUT and the RPCs are stubs.
 put_win_open/put_win_close are counted by wrappers around the real ones.
 Each close also asks for the file's REPORT (K201), but a gone inode's direct flush.
+fail also: after a byte of the chunk was given up (D71), the next PUT of a re-dirtied copy carries nothing at or past it.
 Usage: test_put_window_callers.py [scenario ...]   (default: all)
 Scenarios: ok fail retired drain nomem fetch fetch_retired mixed retry
 After each: put_win_wait(ino, 0) == 0 (no window left) and opens == closes.
@@ -93,6 +94,7 @@ static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci) {
     (void)s;struct dcache_ent *e=&g_dcache.e[0];return e->ino==ino&&e->ci==ci?e:NULL;
 }
 static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci) { return dcache_find(s,ino,ci); }
+__attribute__((unused)) static uint64_t data_chunk_size(void) { return CS; } /* used by the cut */
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s) { (void)s;e->on_dirty=0; }
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty=e->on_dirty=1; }
@@ -131,15 +133,28 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
 static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,const uint32_t *off,const uint32_t *len,uint32_t cs,uint32_t *o,uint32_t *l) {
     (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
 }
+/* D71: the byte the client gave up, and what the last PUT carried. */
+static uint64_t lost_byte=UINT64_MAX;
+uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino;return lost_byte; }
+static uint32_t want_end=504,sent_end,nputs,give_up_at; /* want_end 0: only recorded */
+static uint8_t sent[CS];
+/* A newer write() of [550,700), accepted and given up from `at` on: its bytes and range stay in the entry. */
+static void failed_write(uint32_t at) {
+    struct dcache_ent *e=&g_dcache.e[0];memset(e->data+550,'F',150);
+    e->roff[e->nrange]=550;e->rlen[e->nrange]=150;e->nrange++;e->wend=700;lost_byte=at;
+}
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
-    assert(end==504);(void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
+    assert(!want_end||end==want_end);(void)ino;(void)ci;nputs++;sent_end=end;memcpy(sent,body,len);(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
+    if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=e->given_up_seq=++e->snap_seq;}
     return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
-    for(uint32_t i=0;i<batch;i++)assert(jobs[i].flush_end==504);
+    for(uint32_t i=0;i<batch;i++){assert(!want_end||jobs[i].flush_end==want_end);nputs++;sent_end=jobs[i].flush_end;
+        memcpy(sent,jobs[i].flush_buf,jobs[i].flush_len);}
+    if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     for(uint32_t i=0;i<batch;i++)jobs[i].rc=(i==0&&job0_rc)?job0_rc:put_rc;
     return EFS_OK;
 }
@@ -149,6 +164,8 @@ source += function('dcache_snapshot_done_locked') + '\n'
 source += function('dcache_full_overwrite') + '\n'
 source += 'static uint64_t cbase_hint(efs_ino_t i, uint32_t c, uint64_t d) { (void)i; (void)c; (void)d; return 0; }\n'
 source += function('dcache_fetch_merge_base') + '\n'
+if re.search(r'^static int dcache_cut_at_lost\(', write, re.M):
+    source += function('dcache_cut_at_lost') + '\n'
 source += function('dcache_steal_dirty_budgeted') + '\n' + function('dcache_flush_keep') + '\n'
 source += function('dcache_snapshot_committed_after') + '\n'
 source += function('dcache_retire_gone') + '\n'
@@ -166,6 +183,7 @@ static void reset(void) {
     releases=retire_checks=drops=wb_errors=0;
     give_up_in_put=0;given_up_drops=0;
     expect_completion=expect_dirty=expect_retired=0;
+    lost_byte=UINT64_MAX;want_end=504;nputs=give_up_at=0;
 }
 /* steal one snapshot and queue it; returns steal's rc, or add's when stolen */
 static int steal_add(struct flush_pipe *p,int *added) {
@@ -194,6 +212,48 @@ static void pipe_one(int rc0) { /* steal, queue, drain */
     assert(flush_pipe_drain(&p)==rc0);
     assert(p.n==0&&p.copies[0]==NULL);
     expect_completion=0;
+}
+/* [lo,hi) of the last PUT is `c`; the published base the stubs fetch is zeros. */
+static void carried_at(int line,uint32_t lo,uint32_t hi,uint8_t c) {
+    for(uint32_t j=lo;j<hi;j++)if(sent[j]!=c){fprintf(stderr,"FAIL line %d: byte %u carried %u, want %u\n",line,j,sent[j],c);exit(1);}
+}
+#define carried(...) carried_at(__LINE__,__VA_ARGS__)
+static void flush_again(int direct) { /* the next flush of the entry as it now is */
+    if(direct) { g_dcache.e[0].dirty=1;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK); }
+    else pipe_one(0);
+}
+static void given_up_cases(void) {
+    for(int direct=0;direct<2;direct++) {
+        /* Route 1: an earlier PUT fails before it sends, after a newer write() was given up at byte 600. */
+        reset();put_rc=EFS_ERR_IO;give_up_at=600;
+        if(direct)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);else pipe_one(EFS_ERR_IO);
+        check("given up: earlier PUT fails");assert(g_dcache.e[0].dirty);
+        put_rc=EFS_OK;want_end=0;flush_again(direct);check("given up: re-dirtied copy");
+        carried(600,CS,0);carried(550,600,'F');carried(500,504,'O');carried(20,24,'O');carried(24,500,0);assert(sent_end==600);
+        /* The same over a whole-chunk image, which a PUT would store without fetching a base. */
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;g_dcache.e[0].wend=CS;
+        memset(g_dcache.e[0].data+550,'F',150);lost_byte=600;want_end=0;flush_again(direct);
+        check("given up: whole image");carried(600,CS,0);carried(550,600,'F');carried(0,550,'O');assert(sent_end==600);
+        /* Route 2: a running write() re-dirties the discardable chunk. */
+        reset();failed_write(600);g_dcache.e[0].object_gen=g_dcache.e[0].committed_object=9;
+        memset(g_dcache.e[0].data+10,'N',4);g_dcache.e[0].roff[3]=10;g_dcache.e[0].rlen[3]=4;g_dcache.e[0].nrange=4;
+        want_end=0;flush_again(direct);check("given up: re-dirtied by a write");
+        carried(600,CS,0);carried(550,600,'F');carried(500,504,'O');carried(20,24,'O');carried(10,14,'N');assert(sent_end==600);
+        /* Nothing of this client's lies below the byte: nothing is stored, and the entry may be discarded. */
+        reset();g_dcache.e[0].nrange=0;failed_write(550);g_dcache.e[0].object_gen=9;
+        if(direct)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);
+        else { uint8_t *c;uint32_t l,en,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
+               assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&en,&d,&dl,&o,&h)==0); }
+        assert(!nputs&&!opens&&!closes&&!releases&&!dirty_bytes);
+        assert(!g_dcache.e[0].dirty&&!g_dcache.e[0].on_dirty&&!g_dcache.e[0].pin_held);
+        assert(g_dcache.e[0].committed_object==9&&g_dcache.e[0].committed_seq==g_dcache.e[0].object_seq);
+        /* No cut: no byte given up, one at or past this entry's end, or the whole chunk past it (a REPORT holds it). */
+        const uint64_t keep[3]={UINT64_MAX,700,0};
+        for(int k=0;k<3;k++) {
+            reset();failed_write(600);lost_byte=keep[k];want_end=700;flush_again(direct);check("given up: no cut");
+            carried(550,700,'F');
+        }
+    }
 }
 int main(int argc,char **argv) {
     const char *sc=argc>1?argv[1]:"";
@@ -236,6 +296,7 @@ int main(int argc,char **argv) {
         check("concurrent full refusal");
         assert(g_dcache.e[0].dirty && g_dcache.e[0].on_dirty && dirty_bytes==CS);
         for(unsigned j=0;j<CS;j++)assert(g_dcache.e[0].data[j]=='N');
+        given_up_cases();
     } else if(!strcmp(sc,"retired")) {
         put_rc=EFS_ERR_NOT_FOUND;gone=1;pipe_one(0);check("retired pipe");
         reset();put_rc=EFS_ERR_NOT_FOUND;gone=1;
