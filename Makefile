@@ -859,6 +859,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
 	python3 tests/test_flock_description_release.py
+	python3 tests/test_k226_record_lock_release.py
 	python3 tests/test_readdir_permission_authority.py
 	python3 tests/test_pending_create_command.py
 	python3 tests/test_symlink_read_rpc.py
@@ -1684,6 +1685,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k120_flock_resend.py leader
 	python3 tests/test_k146_flock_release_retry.py
 	python3 tests/test_k21_flock_admission.py
+	python3 tests/test_k226_lock_release_mounted.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
